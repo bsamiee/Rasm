@@ -150,7 +150,7 @@ template <typename Weight, typename Quantize>
         const float3 entry = covered ? quantize(value) : value;
         const float3 error = (value - entry) * strength;
         each(0U, uint(metal::all(at >= out_start && at < out_end)), 1U, [&](const uint) { output.write(covered ? premultiply_translucent(float4(entry, raw.a)) : raw, at); });
-        each(0U, covered ? metal::min(reach.y, work_size.y - local_at.y) : 0U, 1U, [&](const uint row) {
+        each(0U, covered && metal::any(error != 0.0F) ? metal::min(reach.y, work_size.y - local_at.y) : 0U, 1U, [&](const uint row) {
             const uint first = row == 0U ? before + 1U : before - metal::min(before, local_at.x);
             each(first, metal::min(reach.x, work_size.x + before - local_at.x), 1U, [&](const uint column) {
                 const float share = weight(row * reach.x + column).x;

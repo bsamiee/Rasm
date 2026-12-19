@@ -57,7 +57,7 @@ public class DisplayListBenchmarks {
         ImmutableArray<double> initialOffsets = new DeterministicLcg(352u).Generate(Grips, static (rng, _) => rng.NextRange(1d, 2.5d)).Items;
         _initialOffset = initialOffsets[0];
         BaySpan initial = new(toSeq(initialOffsets).Map(static offset => new BaySlot(offset)).Strict());
-        _scope = RhinoBenchHost.OpenSession(Cancellation,
+        _scope = RhinoBenchHost.OpenSession(
             DisplayBenchHarness.InDocument(document =>
                 from source in IO.lift(() => StateSource.Held(initial))
                 from store in Scopes.Acquired(Store.Open(source, RhinoQuantities.Of(document)))
@@ -86,7 +86,7 @@ public class DisplayListBenchmarks {
                 _boundsA = CurrentBounds(_initialOffset, cancellation);
                 DigestValidator.Require(nameof(Drag), _boundsA.IsValid && _boundsB.IsValid
                     && double.Abs(_boundsB.Max.Y - _boundsA.Max.Y - DragShift) <= 1e-3d);
-            }).Scope;
+            }, Cancellation).Scope;
     }
 
     [Benchmark]

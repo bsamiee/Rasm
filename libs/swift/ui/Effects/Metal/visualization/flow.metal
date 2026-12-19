@@ -77,16 +77,11 @@ struct Trail_vertex {
         alive ? shader_flow_particle{position, age, state.lifetime, state.radius, state.gain, state.generation, 0U} : Flow_emitter{placement, picture, spray}.particle(index, state.generation + 1U);
 }
 
-[[vertex]] auto flow_trails_screen(const uint index [[vertex_id]]) -> Visualization_vertex {
-    const float2 cell = strip_corner(index);
-    return {visualization_clip(cell, float2(1.0F)), cell, 0U};
-}
-
-[[fragment]] auto flow_trails_fade(const Visualization_vertex input [[stage_in]],
+[[fragment]] auto flow_trails_fade(const float4 position [[position]],
     const metal::texture2d<float, metal::access::read> history [[texture(0)]],
     const constant float& retention [[buffer(0)]],
     const constant uint& frame [[buffer(1)]]) -> float4 {
-    const uint2 at = uint2(input.position.xy);
+    const uint2 at = uint2(position.xy);
     const float4 old = retention > 0.0F ? history.read(at) : float4(0.0F);
     const float4 faded = old * retention;
     const half4 stored = half4(old);

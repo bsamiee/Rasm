@@ -7,6 +7,7 @@ version = "0.1.0"
 dependencies = [
     # --- [CORE]
 
+    "anyio",
     "expression",                 # Results and options used to exercise notice publishing
     "hypothesis",                 # Generated notice durations
     "msgspec",                    # Decode ntfy publish requests

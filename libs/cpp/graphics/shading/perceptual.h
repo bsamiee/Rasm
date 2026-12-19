@@ -32,7 +32,7 @@ static inline auto polar_lab(const float3 lab, const float reference) -> float3 
     return float3(lab.x, chroma, delta - math_tau * metal::round(delta / math_tau));
 }
 
-static inline auto perceptual_mix(const float4 from, const float4 to, const float amount) -> float4 {
+static inline auto perceptual_mix(const float4 from, const float4 to, const float amount, const bool preserve_negatives = false) -> float4 {
     const auto mixed = [&] {
         const float3 start = rgb_to_oklab(from.rgb);
         const float3 end = rgb_to_oklab(to.rgb);
@@ -43,8 +43,8 @@ static inline auto perceptual_mix(const float4 from, const float4 to, const floa
             return rotation(sweep * safe_div(amount * chroma.y, reach)) * (start.yz / chroma.x);
         };
         const float2 axis = chroma.x == 0.0F ? safe_normalize(end.yz) : chroma.y == 0.0F ? start.yz / chroma.x : hue();
-        const float3 lab = float3(metal::mix(start.x, end.x, amount), reach * axis);
-        return float4(metal::max(oklab_to_rgb(lab), 0.0F), metal::mix(from.a, to.a, amount));
+        const float3 rgb = oklab_to_rgb(float3(metal::mix(start.x, end.x, amount), reach * axis));
+        return float4(preserve_negatives ? rgb : metal::max(rgb, 0.0F), metal::mix(from.a, to.a, amount));
     };
     return amount == 0.0F ? from : amount == 1.0F ? to : mixed();
 }

@@ -5,6 +5,7 @@ public import Foundation
 @unsafe @preconcurrency internal import MetalFX
 public import QuartzCore
 internal import Synchronization
+internal import VectorLayout
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -24,7 +25,7 @@ private struct Dispatch: Sendable {
         arguments.threadgroupMemory.forEach { binding in scope.encoder.setThreadgroupMemoryLength(binding.length, index: binding.index) }
         switch grid {
         case .threads(let threads, _): scope.encoder.dispatchThreads(threadsPerGrid: threads, threadsPerThreadgroup: group)
-        case .threadgroups(let groups, _): scope.encoder.dispatchThreadgroups(threadgroupsPerGrid: groups, threadsPerThreadgroup: group)
+        case .threadgroups(let groups, _), .cooperative(let groups, _): scope.encoder.dispatchThreadgroups(threadgroupsPerGrid: groups, threadsPerThreadgroup: group)
         case .indirect(let buffer, let offset): scope.encoder.dispatchThreads(indirectBuffer: buffer.gpuAddress + UInt64(offset))
         }
     }
@@ -82,22 +83,24 @@ private struct VectorRasterPass: Sendable {
     let attachments: RenderAttachments
     let pipeline: any MTLRenderPipelineState
     let geometry: VectorGeometryBuffers
-    let primitiveCount: Int
+    let scene: VectorScene
 
     func encode(into graph: inout PassGraph) throws(RenderingError) {
         let vertex = try graph.argumentTable(buffers: [.buffer(geometry.uniforms), .buffer(geometry.primitives)])
         let fragment = try graph.argumentTable(buffers: [
-            .address(0), .buffer(geometry.primitives), .buffer(geometry.molecules), .address(0), .address(0), .buffer(geometry.clipSpans), .buffer(geometry.clips)
+            .address(0), .buffer(geometry.primitives), .buffer(geometry.points), .address(0), .address(0), .buffer(geometry.clipSpans), .buffer(geometry.clips)
         ])
-        let usages = [geometry.uniforms, geometry.primitives, geometry.molecules, geometry.clipSpans, geometry.clips].map { buffer in
+        let usages = [geometry.uniforms, geometry.primitives, geometry.points, geometry.clipSpans, geometry.clips].map { buffer in
             PassResourceUsage(resource: buffer, access: .read(stages: [.vertex, .fragment]))
         }
+        scene.images.forEach { graph.residency.retain($0) }
+        let reads = scene.images.map { PassResourceUsage(resource: $0, access: .read(stages: .fragment)) }
         try render.descriptor.withLock { descriptor throws(RenderingError) in
-            try graph.renderPass(descriptor: descriptor, label: render.label, outputs: attachments.usages, usages: usages) { scope in
+            try graph.renderPass(descriptor: descriptor, label: render.label, outputs: attachments.usages, usages: usages + reads) { scope in
                 scope.setArgumentTable(vertex, atStages: .vertex)
                 scope.setArgumentTable(fragment, atStages: .fragment)
                 scope.setRenderPipelineState(pipeline)
-                scope.encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: primitiveCount)
+                scope.encoder.drawPrimitives(primitiveType: .triangleStrip, vertexStart: 0, vertexCount: 4, instanceCount: scene.primitives.count)
             }
         }
     }
@@ -192,13 +195,13 @@ private enum PreparedPass: Sendable {
             }
         case .vector(let pipeline, let buffers, let target):
             let table = try buffers.bindResolve(output: target, into: &graph)
-            let usages = buffers.resolveBuffers.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } + [PassResourceUsage(resource: target, access: .write(stages: .dispatch))]
+            let usages = buffers.reads + [PassResourceUsage(resource: target, access: .write(stages: .dispatch))]
             try graph.computePass(label: "Vector resolve", usages: usages) { scope in
                 scope.setComputePipelineState(pipeline)
                 scope.setArgumentTable(table)
                 let width = pipeline.threadExecutionWidth
-                let height = min(buffers.viewportSize.height, pipeline.maxTotalThreadsPerThreadgroup / width)
-                scope.encoder.dispatchThreads(threadsPerGrid: buffers.viewportSize, threadsPerThreadgroup: MTLSize(width: width, height: height, depth: 1))
+                let height = min(target.height, pipeline.maxTotalThreadsPerThreadgroup / width)
+                scope.encoder.dispatchThreads(threadsPerGrid: MTLSize(width: target.width, height: target.height, depth: 1), threadsPerThreadgroup: MTLSize(width: width, height: height, depth: 1))
             }
         case .vectorRaster(let raster): try raster.encode(into: &graph)
         case .native(let label, let usages, let body): try graph.computePass(label: label, usages: usages, body)
@@ -218,7 +221,6 @@ public final class Renderer: Sendable {
     let imageContexts = Mutex<[Bool: ImageResources]>([:])
     private let libraries = Mutex<[URL: PipelineLibrary]>([:])
     private let pipelineArchive: URL?
-    private let vectorPreparation: VectorPreparation
 
     public static var shared: Renderer {
         get throws(RenderingError) {
@@ -249,7 +251,6 @@ public final class Renderer: Sendable {
     public init(device: any MTLDevice, configuration: FrameRing.Configuration, pipelineArchive: URL? = nil) throws(RenderingError) {
         self.device = device
         self.pipelineArchive = pipelineArchive
-        vectorPreparation = VectorPreparation(device: device)
         offscreen = try FrameRing(device: device, configuration: configuration)
     }
 
@@ -507,15 +508,13 @@ public final class Renderer: Sendable {
             return .model(name: name, pipeline: pipeline, arguments: bound)
         case .vector(let scene, let target):
             try RenderingError.require(target.device === device, .sameDevice)
-            try RenderingError.require(target.textureType == .type2D, .textureType(.type2D))
-            try RenderingError.require(target.width == scene.viewportWidth && target.height == scene.viewportHeight, .matchingExtent)
             let library = try pipelineLibrary()
             switch target.usage {
+            case _ where scene.prefersRaster(target): return .vectorRaster(try await prepareVectorRaster(scene: scene, target: target, ring: ring, library: library))
             case let usage where usage.contains(.shaderWrite):
-                let buffers = try await vectorPreparation.binned(for: scene, ring: ring, library: library)
+                let buffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library)
                 let pipeline = try await library.computePipeline(functionName: "vector_resolve_compute")
                 return .vector(pipeline: pipeline, buffers: buffers, target: target)
-            case let usage where usage.contains(.renderTarget): return .vectorRaster(try await prepareVectorRaster(scene: scene, target: target, library: library))
             default: throw .init(.unmet(.textureUsage(.shaderWrite)))
             }
         default: return try Self.prepareImmediate(operation, device: device, history: ring.history)
@@ -618,9 +617,10 @@ public final class Renderer: Sendable {
         return PreparedRenderCommand(pipeline: pipeline, depthStencil: command.depthStencil, invocation: invocation, arguments: arguments)
     }
 
-    private func prepareVectorRaster(scene: VectorSceneData, target: any MTLTexture, library: PipelineLibrary) async throws(RenderingError) -> VectorRasterPass {
+    private func prepareVectorRaster(scene: VectorScene, target: any MTLTexture, ring: FrameRing, library: PipelineLibrary) async throws(RenderingError) -> VectorRasterPass {
         let label = "Vector raster"
-        let background = scene.backgroundColor
+        try scene.match(target)
+        let background = scene.uniforms.backgroundColor
         let descriptor = MTL4RenderPassDescriptor.color(
             target, load: .clear, clear: MTLClearColorMake(Double(background.x * background.w), Double(background.y * background.w), Double(background.z * background.w), Double(background.w)))
         let render = Pass.Render(descriptor: descriptor, label: label, rasterization: .init())
@@ -629,8 +629,8 @@ public final class Renderer: Sendable {
             try await library.renderPipeline(
                 vertexFunction: "vector_quad_vertex", fragmentFunction: "vector_resolve_fragment", colorPixelFormats: attachments.colorFormats, rasterSampleCount: attachments.sampleCount)
         }
-        async let geometry = Result { () async throws(RenderingError) in try await vectorPreparation.raster(for: scene) }
-        return VectorRasterPass(render: render, attachments: attachments, pipeline: try await resolve.get(), geometry: try await geometry.get(), primitiveCount: scene.primitives.count)
+        async let geometry = Result { () async throws(RenderingError) in try await ring.vectors.raster(for: scene) }
+        return VectorRasterPass(render: render, attachments: attachments, pipeline: try await resolve.get(), geometry: try await geometry.get(), scene: scene)
     }
 
     private static func finalizeCompute(
@@ -667,7 +667,7 @@ public final class Renderer: Sendable {
                             alignment: MemoryLayout<MTLDispatchThreadsIndirectArguments>.alignment)
                     )
                 }()
-            case .threads, .threadgroups: (try Self.threadgroupSize(for: grid, pipeline: pipeline), nil)
+            case .threads, .threadgroups, .cooperative: (try Self.threadgroupSize(for: grid, pipeline: pipeline), nil)
             }
         let memoryLimit = device.maxThreadgroupMemoryLength
         let dynamicMemory = bound.threadgroupMemory.reduce(pipeline.staticThreadgroupMemoryLength) { total, binding in binding.length <= memoryLimit - total ? total + binding.length : memoryLimit + 1
@@ -705,6 +705,11 @@ public final class Renderer: Sendable {
             extent = threads
             group = stated ?? (requiresGroup ? required : MTLSize(width: width, height: height, depth: 1))
         case .threadgroups(let groups, let threads): (extent, group) = (groups, threads)
+        case .cooperative(let groups, let simdgroups):
+            let width = pipeline.threadExecutionWidth
+            try RenderingError.require(simdgroups > 0 && simdgroups <= maximum / width, .parameters)
+            extent = groups
+            group = MTLSize(width: simdgroups * width, height: 1, depth: 1)
         case .indirect: (extent, group) = (MTLSize(width: 1, height: 1, depth: 1), MTLSize(width: 1, height: 1, depth: 1))
         }
         let matches = !requiresGroup || (group.width, group.height, group.depth) == (required.width, required.height, required.depth)

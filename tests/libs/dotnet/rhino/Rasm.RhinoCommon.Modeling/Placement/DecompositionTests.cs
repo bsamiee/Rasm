@@ -76,7 +76,7 @@ public sealed class DecompositionTests {
             Vector3d shift = (1d - fraction) * 2d * ((frame.Origin - origin) * frame.ZAxis) * frame.ZAxis
                 + fraction * 2d * ((endPoint - origin) * endNormal) * endNormal;
             Vector3d normal = NormalAt(fraction * angle);
-            Assert.All<Point3d>([origin, new(Vector3d.XAxis), new(Vector3d.YAxis), new(Vector3d.ZAxis)], point =>
+            Assert.All([origin, new(Vector3d.XAxis), new(Vector3d.YAxis), new(Vector3d.ZAxis)], point =>
                 RhinoHost.PointsClose(point - 2d * ((point - origin) * normal) * normal + shift, between * point, RhinoMath.SqrtEpsilon));
 
             Vector3d NormalAt(double radians) {

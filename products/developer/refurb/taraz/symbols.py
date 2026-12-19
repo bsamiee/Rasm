@@ -75,6 +75,11 @@ def typed(expression: Expression, /) -> Type | SymbolNode | None:
             return found
 
 
+def value_type(expression: Expression, /) -> Type:
+    """Value type of an expression, with unknown types represented as mypy's Any."""
+    return found if isinstance(found := typed(expression), Type) else AnyType(TypeOfAny.special_form)
+
+
 def classed(expression: Expression, /) -> TypeInfo | None:
     """Class of an expression's value, through the bound of a type variable and the fallback of a literal, tuple, or callable, or the class it names."""
     found = typed(expression)
@@ -107,7 +112,7 @@ def named(node: SymbolNode | None, /) -> TypeInfo | None:
 
 def formals(call: CallExpr, /) -> Mapping[int, tuple[ProperType, ...]]:
     """Members of each argument's declared type, under the first signature taking the call of a class's constructor or the function, overload set, or decorated function its callee resolves to, and empty where none takes it."""
-    actuals = tuple(found if isinstance(found := typed(argument), Type) else AnyType(TypeOfAny.special_form) for argument in call.args)
+    actuals = tuple(map(value_type, call.args))
     callee, declared = typed(call.callee), call.callee.node if isinstance(call.callee, RefExpr) else None
     signatures = next(
         (
@@ -148,4 +153,4 @@ EMPTY = tuple(map(fullname, (expression.Nothing, expression.Error)))
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("EMPTY", "STRUCT", "TYPING", "based", "classed", "formals", "fullname", "named", "resolved", "special", "typed")
+__all__ = ("EMPTY", "STRUCT", "TYPING", "based", "classed", "formals", "fullname", "named", "resolved", "special", "typed", "value_type")

@@ -81,7 +81,8 @@ template <typename Read, typename Tint>
 template <typename Color, typename Glow, typename Read>
 [[gnu::always_inline]] static inline auto noise_light(const Noise_layer parameters, const float2 position, const float2 extent, const Color color, const Glow glow, const Read read) -> float4 {
     const uint field = seeded(parameters.seed);
-    const float2 local = transform(parameters.frame) * float3(position, 1.0F);
+    const metal::float3x2 affine = transform(parameters.frame);
+    const float2 local = affine * float3(position, 1.0F);
     const bool burning = parameters.flame.y > 0.0F;
     const float rise = burning ? local.y / parameters.flame.y : 0.0F;
     const float height = metal::saturate(rise);
@@ -104,7 +105,8 @@ template <typename Color, typename Glow, typename Read>
     };
     const float4 shaped = parameters.has_vortex_shape == 0U ? float4(point, 0.0F, 0.0F) : parameters.radius > 0.0F ? vortex() : float4(0.0F);
     const float4 at = parameters.warp == 0.0F ? shaped : warped(shaped);
-    const auto sample = [&](const float4 site) { return noise_sample(parameters.noise, site, branch(field, 0U)).value; };
+    const float footprint = parameters.warp == 0.0F && parameters.has_vortex_shape == 0U && !burning ? noise_footprint(affine) : 0.0F;
+    const auto sample = [&](const float4 site) { return noise_sample(parameters.noise, site, branch(field, 0U), footprint).value; };
     const float noise = sample(at);
     const float level = (noise - 0.5F) * parameters.contrast + 0.5F;
     const float pixel = 1.0F / metal::min(extent.x, extent.y);

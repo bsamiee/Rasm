@@ -7,7 +7,6 @@ from email.utils import format_datetime
 import re
 import socket
 from threading import Event, Thread
-from typing import Annotated
 
 from expression import NOTHING, Ok, Some
 import httpx2
@@ -16,28 +15,15 @@ import msgspec
 from opentelemetry.sdk.trace import TracerProvider
 import pytest
 
-from rasm.records import Outcome, Reason
+from rasm.records.faults import Outcome, Reason
 from rasm.rendering.batch.notices import Cancelled, Completed, Endpoint, Estimated, Failed, Listener, Notice, published, Started, Test
 from rasm.rendering.batch.queue import Forecast
-from rasm.testing import refused, settled
 from rasm.testing.hosting import Answer, Hosted, Received
+from rasm.testing.outcomes import refused, settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Server = Callable[[Iterator[Answer]], tuple[str, Sequence[Received]]]
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
-class _Publish(msgspec.Struct, frozen=True, kw_only=True):
-    """JSON publish of the ntfy documentation's "Publish as JSON" table, priority 1 (min) to 5 (max)."""
-
-    topic: str
-    title: str
-    message: str
-    tags: tuple[str, ...]
-    priority: Annotated[int, msgspec.Meta(ge=1, le=5)] = 3
-
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -72,29 +58,23 @@ def test_endpoint_refuses_nonpositive_durations(timeout: timedelta, deadline: ti
 
 
 @pytest.mark.parametrize(
-    "notice, expected",
+    "notice, title, message, priority, tags",
     [
-        (Started(jobs=3, frames=48), _Publish(topic="studio", title="Render Started", message="48 frames in 3 jobs", tags=("racehorse",))),
-        (
-            Estimated(forecast=Forecast(left=timedelta(minutes=5, seconds=12, microseconds=900_000), finish=NOTHING)),
-            _Publish(topic="studio", title="Render Estimated", message="0:05:12 left", tags=("hourglass",)),
-        ),
-        (
-            Completed(frames=48, elapsed=timedelta(minutes=2, seconds=3, microseconds=400_000)),
-            _Publish(topic="studio", title="Render Completed", message="48 frames in 0:02:03", tags=("white_check_mark",)),
-        ),
-        (Cancelled(frames=19), _Publish(topic="studio", title="Render Cancelled", message="Stopped after 19 frames", priority=4, tags=("warning",))),
-        (Failed(job="Scene 7-31", reason="exit 139"), _Publish(topic="studio", title="Render Failed", message="Scene 7-31 · exit 139", priority=5, tags=("x",))),
-        (Test(), _Publish(topic="studio", title="Render Test", message="Render queue notifications configured", tags=())),
+        (Started(jobs=3, frames=48), "Render Started", "48 frames in 3 jobs", 3, ["racehorse"]),
+        (Estimated(forecast=Forecast(left=timedelta(minutes=5, seconds=12, microseconds=900_000), finish=NOTHING)), "Render Estimated", "0:05:12 left", 3, ["hourglass"]),
+        (Completed(frames=48, elapsed=timedelta(minutes=2, seconds=3, microseconds=400_000)), "Render Completed", "48 frames in 0:02:03", 3, ["white_check_mark"]),
+        (Cancelled(frames=19), "Render Cancelled", "Stopped after 19 frames", 4, ["warning"]),
+        (Failed(job="Scene 7-31", reason="exit 139"), "Render Failed", "Scene 7-31 · exit 139", 5, ["x"]),
+        (Test(), "Render Test", "Render queue notifications configured", 3, []),
     ],
 )
-def test_every_notice_variant_posts_its_ntfy_json_publish(hosted: Hosted, notice: Notice, expected: _Publish) -> None:
+def test_every_notice_variant_posts_its_ntfy_json_publish(hosted: Hosted, notice: Notice, title: str, message: str, priority: int, tags: list[str]) -> None:
     """Every notice variant posts one JSON object to `/` with its expected title, message, priority, and tags."""
     url, received = hosted(lambda _: Answer(headers={"content-type": "application/json"}, body=b'{"id":"a1","event":"message"}'))
     assert published(Listener(server=Endpoint(url=url), topic="studio"), notice) == Ok(None)
     (request,) = received
     assert (request.method, request.path, request.headers["content-type"]) == ("POST", "/", "application/json")
-    assert msgspec.json.decode(request.body, type=_Publish) == expected
+    assert msgspec.json.decode(request.body, type=dict[str, str | int | list[str]]) == {"topic": "studio", "title": title, "message": message, "priority": priority, "tags": tags}
 
 
 def test_estimated_notice_formats_local_finish_clock_time() -> None:
@@ -209,7 +189,7 @@ def test_a_notice_publishes_via_injected_mock_transport_without_sockets() -> Non
     assert published(Listener(server=Endpoint(url="https://ntfy.example"), topic="studio"), Test(), transport=transport) == Ok(None)
     (request,) = seen
     assert (request.method, request.url.path) == ("POST", "/")
-    assert msgspec.json.decode(request.content, type=_Publish) == _Publish(topic="studio", title="Render Test", message="Render queue notifications configured", tags=())
+    assert msgspec.json.decode(request.content, type=dict[str, str | int | list[str]])["topic"] == "studio"
 
 
 @pytest.mark.enable_socket

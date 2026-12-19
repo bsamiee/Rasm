@@ -45,9 +45,9 @@ public enum ClickHouseMutationMode {
 }
 
 internal interface IClickHouseHostedAddress {
-    string ActivitySourceName { get; }
+    public string ActivitySourceName { get; }
 
-    StoreAddress WithLoggers(Option<ILoggerFactory> loggers);
+    public StoreAddress WithLoggers(Option<ILoggerFactory> loggers);
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -195,7 +195,7 @@ public closed record MergeEngine<T> where T : class {
             Summing { Columns.IsEmpty: true } => ("SummingMergeTree", Option<(Option<ColumnDescriptor>, Option<ColumnDescriptor>)>.None),
             Summing { Columns: var columns } => columns.Traverse(described).As()
                 .Bind(resolved => Fault.Unless(
-                        resolved.Map(static column => column.ColumnName).Distinct(StringComparer.Ordinal).Count() == resolved.Count,
+                        resolved.Map(static column => column.ColumnName).Distinct().Count == resolved.Count,
                         DataReason.Invalid,
                         (Row: typeof(T), Engine: this))
                     .Map(_ => (
@@ -289,7 +289,7 @@ public sealed record TableStorage<T>(MergeEngine<T> Engine, Seq<ColumnRef<T>> Or
         Fin<HashMap<string, string>> allCodecs = (simpleCodecs, chainCodecs)
             .Apply((simple, chains) => {
                 Seq<(string Column, string Codec)> combined = (simple + chains).Strict();
-                return Fault.Unless(combined.Map(static pair => pair.Column).Distinct(StringComparer.Ordinal).Count() == combined.Count,
+                return Fault.Unless(combined.Map(static pair => pair.Column).Distinct().Count == combined.Count,
                         DataReason.Invalid,
                         (Row: typeof(T), Codecs, CodecChains))
                     .Map(_ => toHashMap(combined));
@@ -300,7 +300,7 @@ public sealed record TableStorage<T>(MergeEngine<T> Engine, Seq<ColumnRef<T>> Or
         return (
                 Engine.Resolve(Described),
                 OrderBy.Traverse(Named).As().Bind(columns => Fault.Unless(
-                    columns.Distinct(StringComparer.Ordinal).Count() == columns.Count, DataReason.Invalid, (Row: typeof(T), OrderBy)).Map(_ => columns)),
+                    columns.Distinct().Count == columns.Count, DataReason.Invalid, (Row: typeof(T), OrderBy)).Map(_ => columns)),
                 partitionSpec.Bind(spec => spec.Traverse(expr => expr.Sql(Quoted)).As()),
                 ttlSpec.Bind(rules => rules.Traverse(rule => rule.Sql(Quoted)).As())
                     .Map(static rendered => rendered.IsEmpty ? Option<string>.None : Some(string.Join(", ", rendered))),
@@ -331,15 +331,13 @@ public sealed class ClickHouseTables {
 
     internal ClickHouseTables(IDataContext context, HashMap<Type, TableLayout> layouts) => (_context, _layouts) = (context, layouts);
 
-    public ITable<T> Table<T>(ClickHouseReadMode mode = ClickHouseReadMode.Physical) where T : class {
-        if (!Enum.IsDefined(mode))
-            throw Fault.Of(DataReason.Invalid, (Row: typeof(T), Mode: mode)).ToException();
-        if (mode is ClickHouseReadMode.Physical)
-            return _context.GetTable<T>();
-        if (!_layouts.Find(typeof(T)).Bind(static layout => layout.Replacement).IsSome)
-            throw Fault.Of(DataReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(T), Mode: mode)).ToException();
-        return _context.GetTable<T>().AsClickHouse().FinalHint();
-    }
+    public ITable<T> Table<T>(ClickHouseReadMode mode = ClickHouseReadMode.Physical) where T : class
+        => mode switch {
+            ClickHouseReadMode.Physical => _context.GetTable<T>(),
+            ClickHouseReadMode.Logical when _layouts.Find(typeof(T)).Exists(static layout => layout.Replacement.IsSome)
+                => _context.GetTable<T>().AsClickHouse().FinalHint(),
+            ClickHouseReadMode.Logical => throw Fault.Of(DataReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(T), Mode: mode)).ToException(),
+        };
 }
 
 public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Schema = default) : StoreAddress, IClickHouseHostedAddress {
@@ -390,11 +388,11 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
         => Operation.For<ClickHouseInterpreter, bool>(Replay.Idempotent, (engine, scope) => engine.ExistsMode(mode, where, scope));
 
     public static Operation<Seq<TResult>> Query<TResult>(Func<IDataContext, ClickHouseTables, IQueryable<TResult>> build)
-        => Operation.For<ClickHouseInterpreter, Seq<TResult>>(Replay.Idempotent, (engine, scope) => engine.QueryWithTables(build, scope));
+        => Operation.For<ClickHouseInterpreter, Seq<TResult>>(Replay.Idempotent, (engine, _) => engine.QueryWithTables(build));
 
     public static Operation<TResult> Stream<TRow, TResult>(Func<IDataContext, ClickHouseTables, IQueryable<TRow>> build,
         Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume)
-        => Operation.For<ClickHouseInterpreter, TResult>(Replay.Once, (engine, scope) => engine.StreamWithTables(build, consume, scope));
+        => Operation.For<ClickHouseInterpreter, TResult>(Replay.Once, (engine, _) => engine.StreamWithTables(build, consume));
 
     public static Operation<TResult> QuerySql<TResult>(string sql, Func<DbDataReader, CancellationToken, ValueTask<TResult>> consume,
         ClickHouseParameterCollection? parameters = null, QueryOptions? options = null)
@@ -423,56 +421,65 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now) {
         static IO<object?> ProbeReadOnly(ClickHouseDataSource source)
-            => IO.liftAsync(env => source.GetClient().ExecuteScalarAsync("SELECT toUInt64(getSetting('readonly'))", cancellationToken: env.Token));
+            => IO.liftAsync(env => source.GetClient().ExecuteScalarAsync(ClickHouseAccess.ReadOnly, cancellationToken: env.Token));
 
         static bool IsReadOnlyError(Error error)
             => error.Exception.Exists(static thrown => thrown is ClickHouseServerException { ErrorCode: (int)ClickHouseErrorCode.ReadOnly });
 
+        Fin<HashMap<Type, TableLayout>> ResolveLayouts(MappingSchema mapping)
+            => toSeq(Layouts.AsIterable())
+                .Traverse<Fin, (Type Key, TableLayout Value)>(table => table.Value(mapping.GetEntityDescriptor(table.Key))
+                    .Map(layout => (table.Key, Value: layout))).As().Map(static layouts => toHashMap(layouts));
+
+        IO<ClickHouseClientSettings> Settings()
+            => (from nonEmpty in IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(Connection), DataReason.Invalid, typeof(ClickHouseAddress)))
+                from parsed in IO.lift(() => new ClickHouseClientSettings(Connection) { LoggerFactory = Loggers.ValueUnsafe() })
+                from validated in IO.lift(parsed.Validate)
+                select parsed).MapFail(static error => Fault.Of(DataReason.Invalid, typeof(ClickHouseAddress), inner: error));
+
+        static IO<(ClickHouseDataSource Source, bool Owned, bool Writable)> OpenOwned(ClickHouseClientSettings settings)
+            => ClickHouseAccess.Open(
+                IO.lift(() => new ClickHouseDataSource(settings)),
+                Some(IO.lift(() => new ClickHouseDataSource(new ClickHouseClientSettings(settings) {
+                    JsonReadMode = JsonReadMode.None,
+                    JsonWriteMode = JsonWriteMode.None,
+                }))),
+                ProbeReadOnly,
+                IsReadOnlyError);
+
         return from valid in IO.lift(Fault.Unless(KeyBatchSize > 0 && InsertBatchSize > 0, DataReason.Invalid, (Address: typeof(ClickHouseAddress), KeyBatchSize, InsertBatchSize)))
                let schema = Schema.IfNone(StoreSchema.Empty)
                let mapping = ClickHouseSchema.Mapped(schema)
-               from layouts in IO.lift(toSeq(Layouts.AsIterable())
-                   .Traverse(table => table.Value(mapping.GetEntityDescriptor(table.Key)).Map(layout => (table.Key, Value: layout)))
-                   .As())
+               from layouts in IO.lift(ResolveLayouts(mapping))
                from opened in DataSource.Match(
-                   Some: static borrowed => ProbeReadOnly(borrowed)
-                       .Map(level => (Source: borrowed, OwnsSource: false, Writable: level is 0UL))
-                       .IfFail(error => IsReadOnlyError(error)
-                           ? IO.pure((Source: borrowed, OwnsSource: false, Writable: false))
-                           : IO.fail<(ClickHouseDataSource Source, bool OwnsSource, bool Writable)>(ClickHouseInterpreter.Faulted(typeof(ClickHouseAddress), error))),
-                   None: () => (
-                           from nonEmpty in IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(Connection), DataReason.Invalid, typeof(ClickHouseAddress)))
-                           from parsed in IO.lift(() => new ClickHouseClientSettings(Connection) { LoggerFactory = Loggers.ValueUnsafe() })
-                           from validated in IO.lift(parsed.Validate)
-                           select parsed)
-                       .MapFail(static error => Fault.Of(DataReason.Invalid, typeof(ClickHouseAddress), inner: error))
-                       .Bind(static settings => IO.lift(() => new ClickHouseDataSource(settings))
-                           .Using(
-                               static initial => ProbeReadOnly(initial)
-                                   .Map(level => level switch {
-                                       0UL => Some((Source: initial, Writable: true)),
-                                       2UL => Some((Source: initial, Writable: false)),
-                                       _ => Option<(ClickHouseDataSource Source, bool Writable)>.None,
-                                   })
-                                   .IfFail(static error => IsReadOnlyError(error)
-                                       ? IO.pure(Option<(ClickHouseDataSource Source, bool Writable)>.None)
-                                       : IO.fail<Option<(ClickHouseDataSource Source, bool Writable)>>(error)),
-                               static (initial, outcome) => outcome.Match(
-                                   Succ: kept => kept.IsSome ? unitIO : IO.liftVAsync(() => initial.DisposeAsync().ToUnit()),
-                                   Fail: _ => IO.liftVAsync(() => initial.DisposeAsync().ToUnit())))
-                           .Bind(kept => kept.Match(
-                               Some: static ready => IO.pure((ready.Source, OwnsSource: true, ready.Writable)),
-                               None: () => IO.lift(() => new ClickHouseDataSource(new ClickHouseClientSettings(settings) {
-                                       JsonReadMode = JsonReadMode.None,
-                                       JsonWriteMode = JsonReadMode.None,
-                                   }))
-                                   .Transferring(static reading => ProbeReadOnly(reading).Map(static _ => (Source: reading, OwnsSource: true, Writable: false)))))
-                           .MapFail(static error => ClickHouseInterpreter.Faulted(typeof(ClickHouseAddress), error))))
-               select (StoreInterpreter)new ClickHouseInterpreter(
-                   now,
-                   new ClickHouseDatabase(opened.Source, opened.OwnsSource, mapping, schema, toHashMap(layouts), KeyBatchSize, InsertBatchSize, opened.Writable),
-                   None);
+                   Some: static source => ClickHouseAccess.Borrow(source, ProbeReadOnly, IsReadOnlyError),
+                   None: () => Settings().Bind(OpenOwned)).MapFail(static error => ClickHouseInterpreter.Faulted(typeof(ClickHouseAddress), error))
+               from interpreter in IO.lift(() => new ClickHouseDatabase(opened.Source, opened.Owned, mapping, schema, layouts, KeyBatchSize, InsertBatchSize, opened.Writable))
+                   .Transferring(database => IO.lift<StoreInterpreter>(() => new ClickHouseInterpreter(now, database, None)))
+               select interpreter;
     }
+}
+
+file static class ClickHouseAccess {
+    internal const string ReadOnly = "SELECT toUInt64(getSetting('readonly'))";
+
+    internal static IO<(T Source, bool Owned, bool Writable)> Borrow<T>(T source, Func<T, IO<object?>> probe, Func<Error, bool> readOnly)
+        => probe(source).Map(level => (Source: source, Owned: false, Writable: level is 0UL))
+            | @catch(readOnly, _ => IO.pure((Source: source, Owned: false, Writable: false)));
+
+    internal static IO<(T Source, bool Owned, bool Writable)> Open<T>(IO<T> acquire, Option<IO<T>> compatibility,
+        Func<T, IO<object?>> probe, Func<Error, bool> readOnly) where T : IAsyncDisposable
+        => compatibility.Match(
+            Some: fallback => acquire.Using(
+                    source => probe(source).Map(level => level switch {
+                        0UL or 2UL => Some((Source: source, Owned: true, Writable: level is 0UL)),
+                        _ => Option<(T Source, bool Owned, bool Writable)>.None,
+                    }) | @catch(readOnly, static _ => IO.pure(Option<(T Source, bool Owned, bool Writable)>.None)),
+                    static (source, outcome) => outcome.Exists(static kept => kept.IsSome) ? unitIO : IO.liftVAsync(() => source.DisposeAsync().ToUnit()))
+                .Bind(found => found.Match(
+                    Some: static kept => IO.pure(kept),
+                    None: () => fallback.Transferring(source => probe(source).Map(_ => (Source: source, Owned: true, Writable: false))))),
+            None: () => acquire.Transferring(source => probe(source).Map(level => (Source: source, Owned: true, Writable: level is 0UL))));
 }
 
 // --- [EXPERIMENTAL_TCP] ----------------------------------------------------------------
@@ -521,56 +528,39 @@ public sealed record ClickHouseTcpAddress(ClickHouseTcpSource Source) : StoreAdd
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now) {
         static IO<object?> ProbeReadOnly(IClickHouseTcpClient client)
-            => IO.liftVAsync(env => client.ExecuteScalarAsync("SELECT toUInt64(getSetting('readonly'))", cancellationToken: env.Token));
+            => IO.liftVAsync(env => client.ExecuteScalarAsync(ClickHouseAccess.ReadOnly, cancellationToken: env.Token));
 
         static bool IsReadOnlyError(Error error)
             => error.Exception.Exists(static thrown => thrown is ClickHouseTcpServerException { Code: ClickHouseErrorCode.ReadOnly });
 
-        IO<(IClickHouseTcpClient Client, bool OwnsClient, bool Writable)> OpenOwned(IO<ClickHouseTcpClientOptions> parse)
+        IO<(IClickHouseTcpClient Source, bool Owned, bool Writable)> OpenOwned(IO<ClickHouseTcpClientOptions> parse)
             => parse
                 .Map(parsed => parsed.LoggerFactory is null && Loggers.IsSome
                     ? parsed with { LoggerFactory = Loggers.ValueUnsafe() }
                     : parsed)
                 .MapFail(static error => Fault.Of(DataReason.Invalid, typeof(ClickHouseTcpAddress), inner: error))
-                .Bind(static options => IO.lift(() => new ClickHouseTcpClient(options))
-                    .MapFail(static error => Fault.Of(DataReason.Invalid, typeof(ClickHouseTcpAddress), inner: error))
-                    .Using(
-                        initial => ProbeReadOnly(initial)
-                            .Map(level => level switch {
-                                0UL => Some((Client: (IClickHouseTcpClient)initial, Writable: true)),
-                                2UL => Some((Client: (IClickHouseTcpClient)initial, Writable: false)),
-                                _ when !options.SendJsonAndDynamicSerializationSettings => Some((Client: (IClickHouseTcpClient)initial, Writable: false)),
-                                _ => Option<(IClickHouseTcpClient Client, bool Writable)>.None,
-                            })
-                            .IfFail(error => IsReadOnlyError(error) && options.SendJsonAndDynamicSerializationSettings
-                                ? IO.pure(Option<(IClickHouseTcpClient Client, bool Writable)>.None)
-                                : IO.fail<Option<(IClickHouseTcpClient Client, bool Writable)>>(error)),
-                        static (initial, outcome) => outcome.Match(
-                            Succ: kept => kept.IsSome ? unitIO : IO.liftVAsync(() => initial.DisposeAsync().ToUnit()),
-                            Fail: _ => IO.liftVAsync(() => initial.DisposeAsync().ToUnit())))
-                    .Bind(kept => kept.Match(
-                        Some: static ready => IO.pure((ready.Client, OwnsClient: true, ready.Writable)),
-                        None: () => IO.lift(() => new ClickHouseTcpClient(options with { SendJsonAndDynamicSerializationSettings = false }))
-                            .Transferring(static reading => ProbeReadOnly(reading).Map(static _ => ((IClickHouseTcpClient)reading, OwnsClient: true, Writable: false)))))
-                    .MapFail(static error => ClickHouseInterpreter.Faulted(typeof(ClickHouseTcpAddress), error)));
+                .Bind(static options => ClickHouseAccess.Open(
+                        IO.lift(() => new ClickHouseTcpClient(options))
+                            .MapFail(static error => Fault.Of(DataReason.Invalid, typeof(ClickHouseTcpAddress), inner: error)),
+                        options.SendJsonAndDynamicSerializationSettings
+                            ? Some(IO.lift(() => new ClickHouseTcpClient(options with { SendJsonAndDynamicSerializationSettings = false })))
+                            : None,
+                        ProbeReadOnly,
+                        IsReadOnlyError)
+                    .Map(static opened => (Source: (IClickHouseTcpClient)opened.Source, opened.Owned, opened.Writable)));
 
-        static IO<(IClickHouseTcpClient Client, bool OwnsClient, bool Writable)> OpenBorrowed(IClickHouseTcpClient borrowed)
-            => ProbeReadOnly(borrowed)
-                .Map(level => (Client: borrowed, OwnsClient: false, Writable: level is 0UL))
-                .IfFail(error => IsReadOnlyError(error)
-                    ? IO.pure((Client: borrowed, OwnsClient: false, Writable: false))
-                    : IO.fail<(IClickHouseTcpClient Client, bool OwnsClient, bool Writable)>(ClickHouseInterpreter.Faulted(typeof(ClickHouseTcpAddress), error)));
+        IO<(IClickHouseTcpClient Source, bool Owned, bool Writable)> Open()
+            => Source switch {
+                string connection => OpenOwned(IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(connection), DataReason.Invalid, typeof(ClickHouseTcpAddress)))
+                    .Bind(_ => IO.lift(() => ClickHouseTcpClientOptions.FromConnectionString(connection)))),
+                ClickHouseTcpClientOptions options => OpenOwned(IO.pure(options)),
+                ClickHouseTcpClient client => ClickHouseAccess.Borrow<IClickHouseTcpClient>(client, ProbeReadOnly, IsReadOnlyError),
+                ClickHouseTcpDataSource dataSource => ClickHouseAccess.Borrow(dataSource.GetClient(), ProbeReadOnly, IsReadOnlyError),
+            };
 
         return from valid in IO.lift(Fault.Unless(InsertBatchSize > 0, DataReason.Invalid, (Address: typeof(ClickHouseTcpAddress), InsertBatchSize)))
-               from opened in Source switch {
-                   string connection => OpenOwned(
-                       IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(connection), DataReason.Invalid, typeof(ClickHouseTcpAddress)))
-                           .Bind(_ => IO.lift(() => ClickHouseTcpClientOptions.FromConnectionString(connection)))),
-                   ClickHouseTcpClientOptions options => OpenOwned(IO.pure(options)),
-                   ClickHouseTcpClient client => OpenBorrowed(client),
-                   ClickHouseTcpDataSource dataSource => OpenBorrowed(dataSource.GetClient()),
-               }
-               select (StoreInterpreter)new ClickHouseTcpInterpreter(now, opened.Client, opened.OwnsClient, opened.Writable, InsertBatchSize);
+               from opened in Open().MapFail(static error => ClickHouseInterpreter.Faulted(typeof(ClickHouseTcpAddress), error))
+               select (StoreInterpreter)new ClickHouseTcpInterpreter(now, opened.Source, opened.Owned, opened.Writable, InsertBatchSize);
     }
 }
 #pragma warning restore CHTCP0001

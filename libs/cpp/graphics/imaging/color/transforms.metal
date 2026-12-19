@@ -104,8 +104,6 @@ INSTANTIATE_COLOR_STEP("aces_fitted", aces_fitted_applied);
 INSTANTIATE_COLOR_STEP("aces_forward", aces_forward_applied);
 INSTANTIATE_COLOR_STEP("aces_inverse", aces_inverse_applied);
 
-[[stitchable]] auto aces(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 { return stepped(color, step, aces_applied); }
-
 INSTANTIATE_VISIBLE("color_step_unpremultiply", alpha_visible, false);
 INSTANTIATE_VISIBLE("color_step_premultiply", alpha_visible, true);
 
@@ -128,10 +126,17 @@ INSTANTIATE_VISIBLE("color_step_premultiply", alpha_visible, true);
     constant uint* step_indices [[buffer(4)]]) {
     const uint2 position = grid_position(origin);
     const uint2 extent = texture_extent(output);
-    const auto execute = [&](const auto& self, const float4 color, const device uchar* const record, const uint index) -> float4 {
-        return index < step_count ? self(self, table[step_indices[index]](color, position, extent, record), next_record(record), index + 1U) : color;
-    };
-    output.write(execute(execute, input.read(position), steps, 0U), position);
+
+    const struct {
+        float4 color;
+        const device uchar* record;
+    } initial{input.read(position), steps};
+
+    const auto executed = fold(0U, step_count, 1U, initial, [&](const uint index, const auto current) {
+        const auto [color, record] = current;
+        return decltype(current){table[step_indices[index]](color, position, extent, record), next_record(record)};
+    });
+    output.write(executed.color, position);
 }
 
 [[kernel]] void color_cube3d(metal::texture2d<float, metal::access::write> output [[texture(0)]],

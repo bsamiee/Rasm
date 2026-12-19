@@ -1,0 +1,242 @@
+using System.Collections;
+using System.Numerics;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text.Json;
+using CommunityToolkit.HighPerformance;
+using CommunityToolkit.HighPerformance.Helpers;
+using Metal;
+using Rasm.Imaging;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
+using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Quantization;
+using Rasm.Traversals;
+
+namespace Rasm.Metal.Pipelines;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+public sealed record MaterialPlanes<T>(T BaseColor, T Properties, T Direction, T Features) {
+    public Option<T> Coating { get; init; }
+    public Option<T> CoatTransmission { get; init; }
+
+    internal Seq<T> Ordered => [BaseColor, Properties, Direction, Features];
+}
+
+public sealed class MaterialPattern {
+    private readonly KernelDispatch _dispatch;
+    private readonly (float Planar, float Projected) _scale;
+    private readonly bool _requiresSource;
+    private readonly bool _glazed;
+
+    private MaterialPattern(KernelDispatch dispatch, shader_surface_finish finish, bool source, bool glazed)
+        => (_dispatch, _scale, _requiresSource, _glazed) = (dispatch, (finish.scale, finish.projected_scale), source, glazed);
+
+    // --- [PATTERNS]
+
+    public static Fin<MaterialPattern> Paper(shader_paper pattern, params ReadOnlySpan<shader_paper_fold> folds)
+        => Packed(pattern with { folds = (uint)folds.Length }, pattern.finish, Positive(pattern.scale) && Positive(pattern.laid),
+            MemoryMarshal.AsBytes(folds), work: 1L + folds.Length);
+
+    public static Fin<MaterialPattern> Timber(shader_timber pattern)
+        => Packed(pattern, pattern.finish, Positive(pattern.board) && Positive(pattern.ring_spacing) && pattern.latewood_fraction is > 0 and <= 1);
+
+    public static Fin<MaterialPattern> Stone(shader_stone pattern)
+        => Packed(pattern, pattern.finish, Positive(pattern.slab) && Positive(pattern.vein_scale) && Positive(pattern.sharpness));
+
+    public static Fin<MaterialPattern> Concrete(shader_concrete pattern)
+        => Packed(pattern, pattern.finish, Positive(pattern.panel));
+
+    public static Fin<MaterialPattern> Running(shader_masonry pattern) => Bond(pattern, []);
+
+    public static Fin<MaterialPattern> Flemish(shader_masonry pattern) => Bond(pattern, []);
+
+    public static Fin<MaterialPattern> Herringbone(shader_masonry pattern) => Bond(pattern, []);
+
+    public static Fin<MaterialPattern> Patterned(shader_masonry pattern, shader_masonry_course first, params ReadOnlySpan<shader_masonry_course> rest)
+        => Bond(pattern, [first, .. rest]);
+
+    private static Fin<MaterialPattern> Bond(shader_masonry pattern, shader_masonry_course[] courses, [CallerMemberName] string bond = "")
+        => Packed(pattern with { courses = (uint)courses.Length }, pattern.finish,
+            Positive(pattern.module) && Positive(pattern.mortar_width) && courses.All(static course => Positive(course.brick_width) && float.IsFinite(course.offset)),
+            MemoryMarshal.AsBytes(courses.AsSpan()), work: 1L + courses.Length, name: $"Masonry{bond}");
+
+    public static Fin<MaterialPattern> Fabric(shader_fabric pattern, ReadOnlySpan2D<bool> warpOnTop)
+        => warpOnTop.IsEmpty || warpOnTop.Length > MetalTypes.shader_weave_words * BitOperations.PopCount(uint.MaxValue)
+            ? Fault.Of(ImagingReason.Range, (warpOnTop.Width, warpOnTop.Height))
+            : Woven(pattern, warpOnTop);
+
+    private static Fin<MaterialPattern> Woven(shader_fabric pattern, ReadOnlySpan2D<bool> weave) {
+        bool[] cells = new bool[weave.Length];
+        weave.CopyTo(cells);
+        Span<uint> words = pattern.warp_on_top;
+        words.Clear();
+        CollectionsMarshal.AsBytes(new BitArray(cells)).CopyTo(MemoryMarshal.AsBytes(words));
+        int warp = cells.AsSpan().Count(value: true);
+        return Packed(pattern with {
+            columns = (uint)weave.Width,
+            rows = (uint)weave.Height,
+            warp_share = (float)warp / cells.Length,
+        }, pattern.finish, Positive(pattern.threads), name: nameof(Fabric));
+    }
+
+    public static Fin<MaterialPattern> LiquidMetal(shader_liquid_metal pattern)
+        => Packed(pattern, pattern.finish, Positive(pattern.flow_scale) && (pattern.masked != 0 || Positive(pattern.half_extent)), source: pattern.masked != 0);
+
+    public static Fin<MaterialPattern> MetalFlake(shader_metal_flake pattern)
+        => Packed(pattern, pattern.finish, Positive(pattern.pitch) && pattern.density is >= 0 and <= 1 && pattern.flake_radius is >= 0 and <= float.MaxValue);
+
+    public static Fin<MaterialPattern> Ceramic(shader_ceramic pattern)
+        => Packed(pattern, pattern.finish, Positive(pattern.tile) && Positive(pattern.depth) && Positive(pattern.crackle_scale), glazed: true);
+
+    public static Fin<MaterialPattern> Terrazzo(shader_terrazzo pattern, params ReadOnlySpan<Vector4> chips)
+        => Packed(pattern with { chips = (uint)chips.Length }, pattern.finish,
+            !chips.IsEmpty && Positive(pattern.smallest_chip) && pattern.largest_chip >= pattern.smallest_chip && float.IsFinite(pattern.largest_chip)
+            && pattern.density is >= 0 and <= 1, MemoryMarshal.AsBytes(chips));
+
+    public static Fin<MaterialPattern> Linear(shader_machined pattern) => Machined(pattern);
+
+    public static Fin<MaterialPattern> Circular(shader_machined pattern) => Machined(pattern);
+
+    public static Fin<MaterialPattern> Crossed(shader_machined pattern) => Machined(pattern);
+
+    private static Fin<MaterialPattern> Machined(shader_machined pattern, [CallerMemberName] string direction = "")
+        => Packed(pattern, pattern.finish, Positive(pattern.groove_spacing), name: $"Machined{direction}");
+
+    public static Fin<MaterialPattern> Lit(shader_lit pattern)
+        => Packed(pattern, pattern.finish, float.IsFinite(pattern.relief), source: pattern.sourced != 0 || pattern.relief != 0);
+
+    public static Fin<MaterialPattern> ThinFilm(shader_thin_film pattern)
+        => Packed(pattern, pattern.finish,
+            float.IsFinite(pattern.variation) && pattern.finish.film is {
+                thickness: >= 0 and <= float.MaxValue, refractive_index: >= 1 and <= float.MaxValue,
+                substrate_index: >= 1 and <= float.MaxValue, strength: >= 0 and <= 1,
+            }, source: pattern.sourced != 0 || pattern.variation != 0);
+
+    private static bool Positive(Vector2 size) => Positive(size.X) && Positive(size.Y);
+
+    private static bool Positive(float value) => value is > 0 and <= float.MaxValue;
+
+    private static Fin<MaterialPattern> Packed<T>(
+        T record, shader_surface_finish finish, bool valid, ReadOnlySpan<byte> payload = default, long work = 1, bool source = false, bool glazed = false, [CallerMemberName] string name = "")
+        where T : unmanaged
+        => valid && finish is { opacity: >= 0 and <= 1, roughness: >= 0 and <= 1, metalness: >= 0 and <= 1, anisotropy: >= -1 and <= 1, sheen: >= 0 and <= 1 }
+            && float.IsFinite(finish.origin.X) && float.IsFinite(finish.origin.Y) && float.IsFinite(finish.origin.Z)
+            ? new MaterialPattern(Parameters.Of(record).Appending(payload).Called($"bake_{JsonNamingPolicy.SnakeCaseLower.ConvertName(name)}") with { WorkUnits = work }, finish, source, glazed)
+            : Fault.Of(ImagingReason.Range, record);
+
+    // --- [BAKING]
+
+    public IO<Unit> Bake(
+        PassEncoder encoder, MaterialPlanes<IMTLTexture> destinations, Option<IMTLTexture> positionsInMeters = default, Option<IMTLTexture> charts = default,
+        Option<IMTLTexture> straightLinearSrgb = default)
+        => from inputs in IO.lift(() => Inputs(encoder.Device, Extent(destinations.BaseColor), positionsInMeters, charts, straightLinearSrgb))
+           let primary = destinations.Ordered
+           let layers = Seq(destinations.Coating, destinations.CoatTransmission)
+           let outputs = primary + layers.Choose(identity)
+           let reads = inputs.Choose(identity)
+           from writable in IO.lift(Fault.Unless(primary.ForAll(FloatRgba) && layers.Choose(identity).ForAll(static texture => texture.PixelFormat is MTLPixelFormat.RGBA32Float)
+               && outputs.ForAll(texture => texture.Supports(encoder.Device, MTLTextureUsage.ShaderWrite)), ImagingReason.Unsupported, destinations))
+           from matched in IO.lift(Fault.Unless(outputs.ForAll(texture => Extent(texture) == Extent(destinations.BaseColor)), MetalReason.Mismatch, destinations))
+           from separate in IO.lift(Fault.Unless(outputs.Map((output, index) =>
+               (reads + outputs.Take(index)).ForAll(input => !output.SharesStorage(input))).ForAll(identity), ImagingReason.Unsupported, destinations))
+           from baked in encoder.Dispatch(_dispatch, primary, inputs + layers)
+           select baked;
+
+    public IO<MaterialPlanes<PixelFrame>> ReadBack(
+        PassEncoder encoder, PixelExtent extent, Option<IMTLTexture> straightLinearSrgb = default, bool includeCoating = false)
+        => ReadBack(encoder, extent, None, None, straightLinearSrgb, 0f, includeCoating);
+
+    public IO<MaterialPlanes<PixelFrame>> ReadBack(
+        PassEncoder encoder, IMTLTexture positionsInMeters, Option<IMTLTexture> charts = default, Option<IMTLTexture> straightLinearSrgb = default,
+        float gutterPixels = 0f, bool includeCoating = false)
+        => IO.lift(() => PixelExtent.Validated(int.CreateChecked(positionsInMeters.Width), int.CreateChecked(positionsInMeters.Height)))
+            .Bind(extent => ReadBack(encoder, extent, Some(positionsInMeters), charts, straightLinearSrgb, gutterPixels, includeCoating));
+
+    public IO<MaterialPlanes<PixelFrame>> ReadBack(
+        PassEncoder encoder, PixelFrame source, Option<IMTLTexture> positionsInMeters = default, Option<IMTLTexture> charts = default,
+        float gutterPixels = 0f, bool includeCoating = false)
+        => use(IO.lift(() => encoder.Textures.Leased(source, ColorMetadata.LinearSrgb.Encoding)))
+            .Bind(lease => ReadBack(encoder, source.Extent, positionsInMeters, charts, Some(lease.Texture), gutterPixels, includeCoating)).Bracket();
+
+    public static ImageFile.Exr Master(MaterialPlanes<PixelFrame> planes) => new(Seq<ExrLayer<PixelFrame>>(
+        new(None, planes.BaseColor, ExrChannels.RgbOpacity),
+        new(nameof(planes.Properties), planes.Properties, ExrChannels.Xyzw),
+        new(nameof(planes.Direction), planes.Direction, ExrChannels.Xyzw),
+        new(nameof(planes.Features), planes.Features, ExrChannels.Xyzw))
+        + planes.Coating.Map(static coat => new ExrLayer<PixelFrame>(nameof(planes.Coating), coat, ExrChannels.Xyzw)).ToSeq()
+        + planes.CoatTransmission.Map(static tint => new ExrLayer<PixelFrame>(nameof(planes.CoatTransmission), tint, ExrChannels.Xyzw)).ToSeq(),
+        OutputDepth.Float32, ExrCompression.Zip, Multipart: false);
+
+    private IO<MaterialPlanes<PixelFrame>> ReadBack(
+        PassEncoder encoder, PixelExtent extent, Option<IMTLTexture> positions, Option<IMTLTexture> charts, Option<IMTLTexture> source,
+        float gutterPixels, bool includeCoating)
+        => (from bounded in IO.lift(TexturePool.Bounded(extent))
+            from gutter in IO.lift(Fault.Unless(float.IsFinite(gutterPixels) && gutterPixels >= 0f, ImagingReason.Range, gutterPixels))
+            from inputs in IO.lift(() => Inputs(encoder.Device, ((nuint)bounded.Width, (nuint)bounded.Height), positions, charts, source))
+            let shape = new TextureShape(bounded, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderWrite | MTLTextureUsage.ShaderRead)
+            let allocate = use(IO.lift(() => encoder.Textures.Leased(shape, MTLStorageMode.Shared))).Map(static lease => lease.Texture)
+            let data = new PixelContent.Values()
+            let color = new PixelContent.Colors(AlphaConvention.Straight, ColorMetadata.LinearSrgb.Encoding)
+            from planes in new MaterialPlanes<PixelContent>(color, data, data, data).Ordered
+                .MapM(content => allocate.Map(texture => (Texture: texture, Content: content)))
+            let optional = includeCoating ? allocate.Map(Some) : IO.pure(Option<IMTLTexture>.None)
+            from coat in optional
+            from tint in _glazed ? optional : IO.pure(Option<IMTLTexture>.None)
+            from completed in encoder.Dispatch(_dispatch, planes.Map(static plane => plane.Texture), inputs.Add(coat).Add(tint))
+            let properties = planes[1]
+            from nearest in positions.IsSome && gutterPixels >= 1f ? encoder.AtlasDonors(properties.Texture, bounded, gutterPixels).Map(Some) : IO.pure(Option<IMTLBuffer>.None)
+            let donors = nearest.Fold(nint.Zero, static (_, buffer) => buffer.Contents)
+            select new MaterialPlanes<PixelFrame>(
+                Read(planes[0], bounded, donors),
+                Read(properties, bounded, donors, preserveCoverage: true),
+                Read(planes[2], bounded, donors),
+                Read(planes[3], bounded, donors)) {
+                Coating = coat.Map(texture => Read((texture, data), bounded, donors)),
+                CoatTransmission = tint.Map(texture => Read((texture, data), bounded, donors)),
+            }).Bracket();
+
+    private Fin<Seq<Option<IMTLTexture>>> Inputs(
+        IMTLDevice device, (nuint Width, nuint Height) extent, Option<IMTLTexture> positions, Option<IMTLTexture> charts, Option<IMTLTexture> source) {
+        float scale = positions.IsSome ? _scale.Projected : _scale.Planar;
+        Seq<Option<IMTLTexture>> inputs = [positions, charts, source];
+        Seq<IMTLTexture> supplied = inputs.Choose(identity);
+        return from scaled in Fault.Unless(Positive(scale), ImagingReason.Range, scale)
+               from available in Fault.Unless(!_requiresSource || source.IsSome, MetalReason.Missing, nameof(source))
+               from supported in Fault.Unless(
+                   supplied.ForAll(texture => texture.Supports(device, MTLTextureUsage.ShaderRead))
+                   && positions.ForAll(static texture => texture.PixelFormat is MTLPixelFormat.RGBA32Float)
+                   && charts.ForAll(texture => positions.IsSome && texture.PixelFormat is MTLPixelFormat.R32Uint)
+                   && source.ForAll(FloatRgba),
+                   ImagingReason.Unsupported, (positions, charts, source))
+               from matched in Fault.Unless(supplied.ForAll(texture => Extent(texture) == extent), MetalReason.Mismatch, extent)
+               select inputs;
+    }
+
+    private static (nuint Width, nuint Height) Extent(IMTLTexture texture) => (texture.Width, texture.Height);
+
+    private static bool FloatRgba(IMTLTexture texture) => texture.PixelFormat is MTLPixelFormat.RGBA16Float or MTLPixelFormat.RGBA32Float;
+
+    private static unsafe PixelFrame Read((IMTLTexture Texture, PixelContent Content) plane, PixelExtent extent, nint donors, bool preserveCoverage = false)
+        => new(default, extent, extent, plane.Content, pixels => {
+            fixed (float* start = pixels) {
+                plane.Texture.GetBytes((nint)start, (nuint)(extent.Width * sizeof(Vector4)), MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0);
+                ignore(donors == nint.Zero ? unit : Extended((Vector4*)start, (uint*)donors, pixels.Length / 4, preserveCoverage));
+            }
+        });
+
+    private static unsafe Unit Extended(Vector4* samples, uint* donors, int count, bool preserveCoverage) {
+        ParallelHelper.For(0, count, new Gutter(samples, donors, preserveCoverage));
+        return unit;
+    }
+
+    private readonly unsafe struct Gutter(Vector4* samples, uint* donors, bool preserveCoverage) : IAction {
+        public void Invoke(int i) {
+            uint donor = donors[i];
+            _ = donor != uint.MaxValue
+                ? samples[i] = preserveCoverage ? new(samples[donor].AsVector3(), samples[i].W) : samples[donor]
+                : default;
+        }
+    }
+}

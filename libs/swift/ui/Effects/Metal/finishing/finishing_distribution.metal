@@ -96,14 +96,19 @@ static inline auto match_lookup(const metal::texture3d<float> table, const float
     const uint here = pixel_index(pixel, record.image.x);
     const auto displaced = [&] {
         const uint phase = pcg(uint3(id, here, record.seed)).x & 7U;
-        const auto available = [&](const auto& self, const uint step) -> float2 {
-            const uint ring = (phase + step) % 8U;
-            const int cell = int(ring + ring / 4U);
-            const uint2 next = uint2(int2(pixel) + int2(cell % 3 - 1, cell / 3 - 1));
-            const bool free = metal::all(next < record.image) && grid[pixel_index(next, record.image.x)] == UINT_MAX;
-            return free ? float2(next) + 0.5F : step < 7U ? self(self, step + 1U) : previous;
-        };
-        return available(available, 0U);
+        return fold(
+            0U,
+            8U,
+            1U,
+            previous,
+            [&](const uint step, const float2 held) {
+                const uint ring = (phase + step) % 8U;
+                const int cell = int(ring + ring / 4U);
+                const uint2 next = uint2(int2(pixel) + int2(cell % 3 - 1, cell / 3 - 1));
+                const bool free = metal::all(next < record.image) && grid[pixel_index(next, record.image.x)] == UINT_MAX;
+                return free ? float2(next) + 0.5F : held;
+            },
+            [&](const float2 held) { return metal::all(held == previous); });
     };
     seeds[id] = total > 0.0F ? metal::mix(previous, center, record.relaxation) : grid[here] != id ? displaced() : previous;
 }

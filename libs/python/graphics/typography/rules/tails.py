@@ -7,11 +7,12 @@ lazy from expression import Ok
 lazy from fontTools.misc.bezierTools import segmentSegmentIntersections
 lazy from fontTools.misc.transform import Offset, Transform
 
-lazy from rasm.records import Outcome
+lazy from rasm.records.faults import Outcome
 
 from ..faces.declaration import Code, Em, Ratio, Script
 from . import measures
-lazy from ..faces.glyphs import Glyph, Joinings, Letter, Source
+lazy from ..faces.glyphs import Glyph, Letter, Source
+lazy from ..faces.joining import Joinings
 lazy from ..outlines import paths
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -47,32 +48,30 @@ class Tails(measures.Rule, frozen=True, kw_only=True):
                         for ys in (sorted(hit.pt[1] for edge in edges for hit in segmentSegmentIntersections(edge, ((x, box.ymin - 1), (x, box.ymax + 1))) if 0 <= hit.t1 < 1),)
                         if len(ys) == 2
                     }
-                    ordered = sorted(columns)
-                    breaks = accumulate((after != before + 1 or abs(columns[after] - columns[before]) > self.slope * step for before, after in pairwise(ordered)), initial=0)
-                    run = max((tuple(index for index, _ in group) for _, group in groupby(zip(ordered, breaks, strict=True), key=lambda pair: pair[1])), key=len, default=(0,))
+                    breaks = accumulate((after != before + 1 or abs(high - low) > self.slope * step for (before, low), (after, high) in pairwise(columns.items())), initial=0)
+                    run = max((tuple(index for index, _ in group) for _, group in groupby(zip(columns, breaks, strict=False), key=lambda pair: pair[1])), key=len, default=(0,))
                     x0, x1 = box.xmin + margin + run[0] * step, box.xmin + margin + run[-1] * step
-                    cut, middle = min(excess, (1 - self.least) * (x1 - x0)), (paths.bounds(tuple(*dot for dot in dots)) or box).middle[0]
-                    return (
-                        own
-                        if cut <= 0
-                        else msgspec.structs.replace(
-                            glyph,
-                            advance=glyph.advance - cut,
-                            contours=paths.union(
-                                paths.strip(body, box.xmin - 1, x0 + 1),
-                                paths.transformed(paths.strip(body, x0, x1), Transform().translate(x0, 0).scale(1 - cut / (x1 - x0), 1).translate(-x0, 0)),
-                                paths.transformed(paths.strip(body, x1 - 1, box.xmax + 1), Offset(-cut, 0)),
-                                *(paths.transformed(dot, Offset(-cut * min(max((middle - x0) / (x1 - x0), 0.0), 1.0), 0)) for dot in dots),
-                            ),
-                            anchors=tuple(msgspec.structs.replace(anchor, x=anchor.x - cut * min(max((anchor.x - x0) / (x1 - x0), 0.0), 1.0)) for anchor in glyph.anchors),
-                        )
+                    run_width = x1 - x0
+                    cut = min(excess, (1 - self.least) * run_width)
+                    if cut <= 0:
+                        return own
+
+                    def displacement(x: float, /) -> float:
+                        return -cut * min(max((x - x0) / run_width, 0.0), 1.0)
+
+                    middle = (paths.bounds(tuple(*dot for dot in dots)) or box).middle[0]
+                    return msgspec.structs.replace(
+                        glyph,
+                        advance=glyph.advance - cut,
+                        contours=paths.union(
+                            paths.strip(body, box.xmin - 1, x0 + 1),
+                            paths.transformed(paths.strip(body, x0, x1), Transform().translate(x0, 0).scale(1 - cut / run_width, 1).translate(-x0, 0)),
+                            paths.transformed(paths.strip(body, x1 - 1, box.xmax + 1), Offset(-cut, 0)),
+                            *(paths.transformed(dot, Offset(displacement(middle), 0)) for dot in dots),
+                        ),
+                        anchors=tuple(msgspec.structs.replace(anchor, x=anchor.x + displacement(anchor.x)) for anchor in glyph.anchors),
                     )
                 case _:
                     return own
 
         return Ok(source.replaced(*(shortened(own) for own in source.by_role(Letter) if not own.name.form.left and joinings.get(own.name.codes[0], (None, ""))[1] in self.groups)))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Tails"]

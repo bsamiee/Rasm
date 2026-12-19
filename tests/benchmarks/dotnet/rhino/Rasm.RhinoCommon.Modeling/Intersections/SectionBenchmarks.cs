@@ -30,7 +30,7 @@ public class SectionBenchmarks {
             Vector3d step = Vector3d.ZAxis * (_box.Diagonal.Z / (Planes + 1));
             FrameArray.Linear floors = new(new Plane(_box.Min + step, Vector3d.ZAxis), step, Planes);
             _section = new Section(floors).Run(ModelGrid.Model, new SectionSubject.Shape(shell));
-            using SectionShapes probe = RhinoBenchHost.Run(_section);
+            using SectionShapes probe = RhinoBenchHost.Run(_section, CancellationToken.None);
             _expected = Validate(probe);
         } catch {
             Release();
@@ -39,7 +39,7 @@ public class SectionBenchmarks {
     }
 
     [Benchmark]
-    public SectionShapes Cut() => _slices = RhinoBenchHost.Run(DigestValidator.Required(_section));
+    public SectionShapes Cut() => _slices = RhinoBenchHost.Run(DigestValidator.Required(_section), CancellationToken.None);
 
     [IterationCleanup]
     public void Verify() {

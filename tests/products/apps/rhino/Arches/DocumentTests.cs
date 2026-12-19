@@ -79,21 +79,23 @@ public sealed class DocumentTests(Fixtures fixtures) {
         Arch row = Springings.Semicircle.Rowed(new ArchRow(3) { Pier = Some(2d) }).ThrowIfFail();
         await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             from id in Arch.Definition.Add(doc, row)
-            let owner = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(id))
+            let owner = Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false)
             let originals = Arch.Definition.ObjectIds(owner).ToFrozenSet()
+            from saved in IO.lift(Arch.Definition.State(owner))
             from initial in IO.lift(() => {
                 Assert.Equal(3, originals.Count);
-                Assert.Equal(row, Arch.Definition.State(owner).ThrowIfFail());
-                Assert.All(originals, bay => Assert.IsAssignableFrom<Curve>(doc.Objects.FindId(bay)?.Geometry));
+                Assert.Equal(row, saved);
+                Assert.All(originals, bay => Assert.IsType<Curve>(doc.Objects.FindId(bay)?.Geometry, exactMatch: false));
             })
             from edited in Arch.Definition.Edit(doc, owner, state => state.Rowed(state.Row with { Pier = Some(4d) }))
+            let current = Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false)
+            from changed in IO.lift(Arch.Definition.State(current))
             from checkedRow in IO.lift(() => {
-                RhinoObject current = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(id));
                 Seq<Guid> bays = Arch.Definition.ObjectIds(current);
                 Assert.True(originals.SetEquals(bays));
-                Assert.Equal(4d, Arch.Definition.State(current).ThrowIfFail().Pier);
-                BoundingBox[] bounds = bays.Select(bay => Assert.IsAssignableFrom<Curve>(doc.Objects.FindId(bay)?.Geometry).GetBoundingBox(accurate: true))
-                    .OrderBy(static box => box.Min.X).ToArray();
+                Assert.Equal(4d, changed.Pier);
+                BoundingBox[] bounds = [.. bays.Select(bay => Assert.IsType<Curve>(doc.Objects.FindId(bay)?.Geometry, exactMatch: false)
+                    .GetBoundingBox(accurate: true)).OrderBy(static box => box.Min.X)];
                 Assert.Equal(4d, bounds[1].Min.X - bounds[0].Max.X, doc.ModelAbsoluteTolerance);
                 Assert.Equal(4d, bounds[2].Min.X - bounds[1].Max.X, doc.ModelAbsoluteTolerance);
             })

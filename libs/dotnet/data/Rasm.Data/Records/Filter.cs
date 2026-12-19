@@ -220,7 +220,9 @@ public sealed record ColumnRef<T> where T : class {
                         FilterValue.Binary { Value: var bytes } when Leaf == typeof(ImmutableArray<byte>) => bytes.IsDefault ? [] : bytes,
                         FilterValue.Binary { Value: var bytes } when Leaf == typeof(ReadOnlyMemory<byte>)
                             => new ReadOnlyMemory<byte>(ImmutableCollectionsMarshal.AsArray(bytes) ?? []),
-                        _ => Convert.ChangeType(value.Clr, Leaf, CultureInfo.InvariantCulture),
+                        FilterValue.Flag or FilterValue.Integer or FilterValue.Real or FilterValue.Exact or FilterValue.Text or FilterValue.Uuid
+                            or FilterValue.Timestamp or FilterValue.CalendarDate or FilterValue.Binary or FilterValue.Choice or FilterValue.Span
+                            => Convert.ChangeType(value.Clr, Leaf, CultureInfo.InvariantCulture),
                     })
                 .Run()
                 .MapFail(error => Fault.Of(DataReason.Invalid, (Row: typeof(T), Column: MemberName, Value: value), inner: error))
@@ -369,23 +371,16 @@ public sealed record ColumnRef<T> where T : class {
                     : Converted(value, mapping).Bind(constant => Order(column, constant));
 
         Fin<Expression> Order(ColumnDescriptor column, Expression constant) {
-            if (Member.PropertyType == typeof(string))
-                return Expression.MakeBinary(
-                    op is CompareOp.Gt ? ExpressionType.GreaterThan : ExpressionType.LessThan,
-                    Expression.Call(ColumnRef.s_ordinal, Access(row), constant),
-                    Expression.Constant(0));
-
-            if (ColumnRef.SupportsBinaryOrder(Member.PropertyType))
-                return Try.lift(Expression () => Expression.MakeBinary(
-                        op is CompareOp.Gt ? ExpressionType.GreaterThan : ExpressionType.LessThan,
-                        Access(row),
-                        constant))
-                    .Run()
-                    .MapFail(error => Fault.Of(DataReason.Invalid, (Column: MemberName, Op: op, Value: value), inner: error));
-
-            return ProviderConstant(column, constant).Map(bound => op is CompareOp.Gt
-                ? StoreMapping.GreaterThan(Access(row), bound)
-                : StoreMapping.LessThan(Access(row), bound));
+            ExpressionType comparison = op is CompareOp.Gt ? ExpressionType.GreaterThan : ExpressionType.LessThan;
+            MemberExpression access = Access(row);
+            return Member.PropertyType == typeof(string)
+                ? Expression.MakeBinary(comparison, Expression.Call(ColumnRef.s_ordinal, access, constant), Expression.Constant(0))
+                : ColumnRef.SupportsBinaryOrder(Member.PropertyType)
+                    ? Try.lift(Expression () => Expression.MakeBinary(comparison, access, constant)).Run()
+                        .MapFail(error => Fault.Of(DataReason.Invalid, (Column: MemberName, Op: op, Value: value), inner: error))
+                    : ProviderConstant(column, constant).Map(bound => op is CompareOp.Gt
+                        ? StoreMapping.GreaterThan(access, bound)
+                        : StoreMapping.LessThan(access, bound));
         }
 
         Fin<Expression> ProviderConstant(ColumnDescriptor column, Expression constant) {

@@ -242,8 +242,7 @@ public sealed record RenderCheck(Func<RenderPlan, IO<Seq<RenderFinding>>> Find) 
                             return Conversions.Present(texture.FileName).Map(static path => (Path: path, Texture: Option<Guid>.None));
                     }).Strict());
 
-        Seq<RenderContent> surroundings = toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>())
-            .Choose(usage => Optional<RenderContent>(settings.RenderEnvironment(usage, RenderSettings.EnvironmentPurpose.ForRendering)))
+        Seq<RenderContent> surroundings = RenderEnvironments.ForRendering(doc, settings).Choose(static row => row.Environment.Map<RenderContent>(identity))
             + Conversions.Present(ground.Enabled, ground.MaterialInstanceId).Bind(id => Optional<RenderContent>(doc.RenderMaterials.Find(id))).ToSeq();
 
         Seq<(string Path, Option<Guid> Texture, Seq<Guid> Objects, Option<string> Owner)> surfaces = FrameLayers.Members(FrameLayers.Objects(doc))

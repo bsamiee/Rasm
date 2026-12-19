@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Runtime.InteropServices;
 
 namespace Rasm.RhinoCommon.Host;
@@ -14,7 +15,7 @@ internal static partial class RhinoProfile {
     internal static unsafe string OwnerHome {
         get {
             Account* account = GetAccount(GetRealUserId());
-            string? home = account == null ? null : Marshal.PtrToStringUTF8(account->Home);
+            string? home = account is null ? null : Marshal.PtrToStringUTF8(account->_home);
             return home is not null && Path.IsPathFullyQualified(home)
                 ? home
                 : throw new InvalidOperationException("Could not resolve the macOS account's home directory.");
@@ -49,6 +50,7 @@ internal static partial class RhinoProfile {
             } catch (Exception cleanup) {
                 throw new AggregateException(publication, cleanup);
             }
+
             throw;
         }
     }
@@ -69,7 +71,7 @@ internal static partial class RhinoProfile {
         static bool Matches(string path, bool directory) {
             try {
                 FileAttributes attributes = File.GetAttributes(path);
-                return (attributes & FileAttributes.ReparsePoint) == 0 && attributes.HasFlag(FileAttributes.Directory) == directory;
+                return !attributes.HasFlag(FileAttributes.ReparsePoint) && attributes.HasFlag(FileAttributes.Directory) == directory;
             } catch (IOException error) when (error is FileNotFoundException or DirectoryNotFoundException) {
                 return false;
             }
@@ -78,19 +80,19 @@ internal static partial class RhinoProfile {
 
     [StructLayout(LayoutKind.Sequential)]
     private readonly struct Account {
-        internal readonly nint Name;
-        internal readonly nint Password;
-        internal readonly uint User;
-        internal readonly uint Group;
-        internal readonly long Changed;
-        internal readonly nint Class;
-        internal readonly nint FullName;
-        internal readonly nint Home;
+        internal readonly nint _name;
+        internal readonly nint _password;
+        internal readonly uint _user;
+        internal readonly uint _group;
+        internal readonly long _changed;
+        internal readonly nint _class;
+        internal readonly nint _fullName;
+        internal readonly nint _home;
     }
 
     [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "getuid")]
     private static partial uint GetRealUserId();
 
     [LibraryImport("/usr/lib/libSystem.B.dylib", EntryPoint = "getpwuid")]
-    private static unsafe partial Account* GetAccount(uint user);
+    private static partial Account* GetAccount(uint user);
 }

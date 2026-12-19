@@ -34,12 +34,6 @@ static inline auto region_reach(const float2 point, const float4 rectangle) -> f
     return metal::max3(outside.x, outside.y, 0.0F);
 }
 
-template <typename T, typename Step, typename Done>
-static inline auto regions_folded(const uint count, const T initial, const Step step, const Done done) -> decltype(done(initial)) {
-    const auto fold = [&](const auto& self, const uint index, const T held) -> decltype(done(initial)) { return index < count ? self(self, index + 1U, step(index, held)) : done(held); };
-    return fold(fold, 0U, initial);
-}
-
 static inline auto over(const float4 foreground, const float4 background) -> float4 { return blend_normal_premul(background, foreground); }
 
 static inline auto composited(const Site at, const float4 overlay) -> half4 { return at.shown(over(overlay, at.linear(at.color))); }
@@ -70,11 +64,9 @@ static inline auto merged_control(const Site at, const shader_control_merge reco
         const float4 rim_lit = premultiply(record.rim_color, stroke * (0.65F + 0.35F * metal::saturate(directional)));
         return over(rim_lit, float4(shaded, color.a) * fill);
     };
-    return regions_folded(
-        record.regions,
-        Merge_field{float4(0.0F), float2(0.0F), metal::max(record.rim, at.pixel) + 3.0F * record.radius, 0.0F},
-        [&](const uint index, const Merge_field held) {
-            const auto merged = [&] {
+    const Merge_field merged =
+        fold(0U, record.regions, 1U, Merge_field{float4(0.0F), float2(0.0F), metal::max(record.rim, at.pixel) + 3.0F * record.radius, 0.0F}, [&](const uint index, const Merge_field held) {
+            const auto nearby = [&] {
                 const Field_contour contour = region_contour(point, regions[index].region);
                 const float nearest = metal::min(held.nearest, contour.distance);
                 const float lead = nearest - contour.distance;
@@ -85,9 +77,9 @@ static inline auto merged_control(const Site at, const shader_control_merge reco
                 };
                 return lead >= -record.support ? joined() : held;
             };
-            return region_reach(point, regions[index].region.rectangle) <= metal::max(held.nearest, 0.0F) + record.support ? merged() : held;
-        },
-        [&](const Merge_field field) { return field.weight > 0.0F ? blended(field) : float4(0.0F); });
+            return region_reach(point, regions[index].region.rectangle) <= metal::max(held.nearest, 0.0F) + record.support ? nearby() : held;
+        });
+    return merged.weight > 0.0F ? blended(merged) : float4(0.0F);
 }
 
 struct Control_merge {
@@ -122,13 +114,9 @@ struct Spotlight {
         const device shader_region* const regions = at.items<shader_region>();
         const float2 point = at.position - at.bounds.xy;
         const float4 current = at.linear(original);
-        const float distance = regions_folded(
-            record.regions,
-            metal::max3(record.feather, record.rim, at.pixel),
-            [&](const uint index, const float held) {
-                return region_reach(point, regions[index].rectangle) < metal::max(held, 1e-4F) ? metal::min(held, region_distance(point, regions[index])) : held;
-            },
-            [](const float held) { return held; });
+        const float distance = fold(0U, record.regions, 1U, metal::max3(record.feather, record.rim, at.pixel), [&](const uint index, const float held) {
+            return region_reach(point, regions[index].rectangle) < metal::max(held, 1e-4F) ? metal::min(held, region_distance(point, regions[index])) : held;
+        });
         const float outside = 1.0F - falloff(distance / metal::max(record.feather, at.pixel), record.falloff);
         const float3 resting = metal::mix(current.rgb, float3(rec709_luma(current.rgb)), record.desaturation * outside);
         const float rim = record.rim > 0.0F && distance > 0.0F ? falloff(distance / record.rim, record.falloff) : 0.0F;
@@ -225,20 +213,21 @@ struct Voice_orb {
         const float dist_unit = metal::fast::sqrt(sq);
         const float distance = (dist_unit - 1.0F) * radius;
         const float coverage = sdf_aa_fill(distance, at.pixel);
-        const float halo = record.halo_gain * sdf_analytic_shadow(metal::max(0.0F, distance), metal::max(record.rim * 1.15F, at.pixel)) * (1.0F - coverage) * (0.38F + 0.62F * record.level);
+        const float halo =
+            record.color.a * record.halo_gain * sdf_analytic_shadow(metal::max(0.0F, distance), metal::max(record.rim * 1.15F, at.pixel)) * (1.0F - coverage) * (0.38F + 0.62F * record.level);
         const auto lit = [&] {
             const float facing = metal::fast::sqrt(metal::max(0.0F, 1.0F - sq));
             const float3 normal = float3(position, facing);
             const float turn = 2.0F * record.phase;
             const float2 turn_phase = float2(metal::cospi(turn), metal::sinpi(turn));
-            const float swirl_angle = turn * (1.0F + 2.2F * record.agitation) + (1.0F - facing) * (1.4F + 2.4F * record.agitation);
+            const float swirl_angle = turn_phase.y * (1.0F + 2.2F * record.agitation) + (1.0F - facing) * (1.4F + 2.4F * record.agitation);
             const float2 spun = rotation(swirl_angle) * position;
             const float3 sample_a = float3(spun, facing) * (record.frequency * (1.15F + 1.4F * record.agitation)) + float3(0.0F, turn_phase.x, turn_phase.y);
             const float3 sample_b = float3(position.yx, facing) * (record.frequency * 2.1F) - float3(turn_phase.y, 0.0F, turn_phase.x);
             const float n1 = record.turbulence > 0.0F ? gradient_noise(sample_a, record.seed) : 0.0F;
             const float n2 = record.turbulence > 0.0F ? gradient_noise(sample_b, branch(record.seed, 1U)) : 0.0F;
             const float ribbon_a = metal::fast::powr(0.5F + 0.5F * metal::sinpi(2.4F * spun.y + turn + 1.6F * record.turbulence * n1), 2.5F);
-            const float ribbon_b = metal::fast::powr(0.5F + 0.5F * metal::cospi(3.2F * (spun.x - spun.y) - 1.4F * turn + 1.4F * record.turbulence * n2), 3.0F);
+            const float ribbon_b = metal::fast::powr(0.5F + 0.5F * metal::cospi(3.2F * (spun.x - spun.y) - turn + 1.4F * record.turbulence * n2), 3.0F);
             const float speaking_wave = metal::saturate(0.5F + 0.5F * metal::sinpi(5.0F * dist_unit - 2.0F * turn + n1)) * (record.bands.x * 0.45F + record.bands.y * 0.55F + record.bands.z * 0.35F);
             const float fresnel = fresnel_schlick(facing, 0.06F);
             const float3 accent = record.color.rgb;
@@ -253,7 +242,7 @@ struct Voice_orb {
             const float3 sphere_rgb = metal::max((deep + plasma) * record.emission + accent * edge_glow + highlight, 0.0F);
             const float sphere_alpha = metal::saturate(metal::mix(record.opacity.x, record.opacity.y, metal::saturate(fresnel + 0.45F * energy))) * record.color.a;
             const float4 interior = premultiply(float4(sphere_rgb, sphere_alpha), coverage);
-            const float4 outer = float4(accent * (halo * (0.75F + 0.5F * record.emission)), metal::saturate(halo * 0.55F * record.color.a));
+            const float4 outer = float4(accent * (halo * (0.75F + 0.5F * record.emission)), metal::saturate(halo * 0.55F));
             return composited(at, over(interior, outer));
         };
         return coverage + halo > 0.001F ? lit() : at.color;
@@ -301,7 +290,7 @@ struct Liquid_level {
                 const float3 site(uv.x * metal::max(record.waves.x, record.waves.y), metal::cospi(traveled), metal::sinpi(traveled));
                 const float noise = record.noise > 0.0F && record.amplitude > 0.0F ? record.noise * gradient_noise(site, record.seed) : 0.0F;
                 const float2 ripple = metal::sinpi(2.0F * (record.waves * uv.x + record.phase + noise));
-                const float2 back_ripple = metal::sinpi(2.0F * (record.waves * float2(1.18F, 0.85F) * uv.x - record.phase * 0.72F + float2(0.37F, 0.61F) - noise * 0.7F));
+                const float2 back_ripple = metal::sinpi(2.0F * (record.waves * float2(1.18F, 0.85F) * uv.x + record.back_phase + float2(0.37F, 0.61F) - noise * 0.7F));
                 const float tilt = (uv.x - 0.5F) * record.tilt;
                 const float wave = metal::dot(ripple, float2(0.67F, 0.33F)) * record.amplitude;
                 const float back_wave = metal::dot(back_ripple, float2(0.62F, 0.38F)) * (record.amplitude * 0.85F);
@@ -373,19 +362,19 @@ struct Scan_reveal {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-INSTANTIATE_IMAGE_EFFECT("control_merge", color_effect, Control_merge);
-INSTANTIATE_IMAGE_EFFECT("content_merge", layer_effect, Content_merge);
-INSTANTIATE_IMAGE_EFFECT("pointer_light", color_effect, Pointer_light);
-INSTANTIATE_IMAGE_EFFECT("contrast_veil", layer_effect, Contrast_veil<false>);
-INSTANTIATE_IMAGE_EFFECT("mapped_contrast_veil", layer_effect, Contrast_veil<true>);
-INSTANTIATE_IMAGE_EFFECT("spotlight", color_effect, Spotlight<Site>);
-INSTANTIATE_IMAGE_EFFECT("layer_spotlight", layer_effect, Spotlight<Layer_site>);
-INSTANTIATE_IMAGE_EFFECT("selection_ants", color_effect, Selection_ants);
-INSTANTIATE_IMAGE_EFFECT("voice_orb", color_effect, Voice_orb);
-INSTANTIATE_IMAGE_EFFECT("pixel_loupe", layer_effect, Pixel_loupe);
-INSTANTIATE_IMAGE_EFFECT("liquid_level", color_effect, Liquid_level);
-INSTANTIATE_IMAGE_EFFECT("hold_fill", color_effect, Hold_fill);
-INSTANTIATE_IMAGE_EFFECT("scan_reveal", color_effect, Scan_reveal);
+INSTANTIATE_IMAGE_EFFECT("control_merge", half4, Control_merge);
+INSTANTIATE_IMAGE_EFFECT("content_merge", SwiftUI::Layer, Content_merge);
+INSTANTIATE_IMAGE_EFFECT("pointer_light", half4, Pointer_light);
+INSTANTIATE_IMAGE_EFFECT("contrast_veil", SwiftUI::Layer, Contrast_veil<false>);
+INSTANTIATE_IMAGE_EFFECT("mapped_contrast_veil", SwiftUI::Layer, Contrast_veil<true>);
+INSTANTIATE_IMAGE_EFFECT("spotlight", half4, Spotlight<Site>);
+INSTANTIATE_IMAGE_EFFECT("layer_spotlight", SwiftUI::Layer, Spotlight<Layer_site>);
+INSTANTIATE_IMAGE_EFFECT("selection_ants", half4, Selection_ants);
+INSTANTIATE_IMAGE_EFFECT("voice_orb", half4, Voice_orb);
+INSTANTIATE_IMAGE_EFFECT("pixel_loupe", SwiftUI::Layer, Pixel_loupe);
+INSTANTIATE_IMAGE_EFFECT("liquid_level", half4, Liquid_level);
+INSTANTIATE_IMAGE_EFFECT("hold_fill", half4, Hold_fill);
+INSTANTIATE_IMAGE_EFFECT("scan_reveal", half4, Scan_reveal);
 
 [[kernel]] void selection_ants_field(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float> distance [[texture(1)]],

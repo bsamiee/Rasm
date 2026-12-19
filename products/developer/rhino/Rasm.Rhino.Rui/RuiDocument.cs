@@ -68,9 +68,9 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
     public Fin<RuiScript> Script(Option<Macro> macro, Presentation presentation)
         => macro.Traverse(static held => held.Text).As().Map(text => new RuiScript(
             Uuid.NewNameBased(Id, "macro_item/" + string.Concat(
-                Seq(presentation.Name, text.IfNone(""), presentation.Caption, presentation.Help.Map(static help => "/" + help).IfNone(""),
-                    presentation.Icon.Map(icon => IconId(icon).ToString("D")).IfNone(""), presentation.Platforms.Key)
-                .Map(static field => string.Create(CultureInfo.InvariantCulture, $"{field.Length}:{field}")))),
+                Seq<Option<string>>(presentation.Name, text, presentation.Caption, presentation.Help.Map(static help => "/" + help),
+                    presentation.Icon.Map(icon => IconId(icon).ToString("D")), presentation.Platforms.Key)
+                .Map(static part => part.Match(static field => string.Create(CultureInfo.InvariantCulture, $"{field.Length}:{field}"), static () => "0:")))),
             text, macro, presentation));
 
     public Guid IconId(IconResource icon)
@@ -139,15 +139,15 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
            let containers = Containers(file, declared.Containers).Strict()
            let tabs = containers.Bind(static held => held.Tabs.Map(static tab => (tab.Id, tab.Tab.Toolbar, tab.Scope))).Strict()
            from identified in Fault.Unless(tabs.ForAll(static tab => tab.Id != Guid.Empty), RhinoReason.Invalid, nameof(ToolbarTab.Identity))
-           let repeated = toSeq(tabs.GroupBy(static tab => tab.Id)).Find(static group => group.Skip(1).Any())
-           from distinct in Fault.Unless(repeated.IsNone, RuiReason.Repeated, repeated.Map(static group => group.Key))
+           let repeated = toSeq(tabs.GroupBy(static tab => tab.Id)).Find(static rows => rows.Skip(1).Any())
+           from distinct in Fault.Unless(repeated.IsNone, RuiReason.Repeated, repeated.Map(static rows => rows.Key))
            let copies = toSeq(tabs.GroupBy(tab => document.ToolbarId(tab.Toolbar, tab.Scope)).SelectMany(static held =>
                held.Skip(1).Select(tab => (Tab: tab.Id, Copy: Uuid.NewNameBased(held.Key, tab.Id.ToString("D")), tab.Toolbar, tab.Scope))))
            let copied = toHashMap(copies.Map(static held => (held.Tab, held.Copy)))
            let roots = (declared.Toolbars.Map(static toolbar => (Toolbar: toolbar, Scope: toolbar.Presentation.Platforms))
                + tabs.Map(static tab => (tab.Toolbar, tab.Scope))).Distinct()
                .Map(held => (Id: document.ToolbarId(held.Toolbar, held.Scope), held.Toolbar, held.Scope)).Strict()
-           let toolbars = Reached(roots).Map(static held => (Id: held.Id, Owner: held.Id, held.Toolbar, held.Scope))
+           let toolbars = Reached(roots).Map(static held => (held.Id, Owner: held.Id, held.Toolbar, held.Scope))
                + copies.Map(held => (Id: held.Copy, Owner: document.ToolbarId(held.Toolbar, held.Scope), held.Toolbar, held.Scope))
            from layout in (
                toolbars.Traverse(held => ToolbarElements.Toolbar(document, held.Id, held.Owner, held.Toolbar, held.Scope)).As(),

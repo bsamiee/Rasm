@@ -79,22 +79,21 @@ Choose the representation at the point where its value becomes known.
 
 ## [04]-[ITERATION]
 
-Map independent outputs over the grid, expand static taps with packs, and keep variable work in tail-position folds.
+Map independent outputs over the grid, expand static taps with packs, and express variable work as a bounded fold.
 
 ```metal
 static inline auto strongest(const metal::array<float3, 9> window, constant metal::float3x3* const weights, const uint count) -> float3 {
-    const auto peak = [=](const auto& self, const float3 held, const uint index) -> float3 {
+    return fold(0U, count, 1U, float3(0.0F), [&](const uint index, const float3 peak) {
         const auto response = [=](const auto... tap) { return (... + (window[tap] * weights[index][tap / 3U][tap % 3U])); };
-        return index < count ? self(self, metal::max(held, metal::abs(response(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U))), index + 1U) : held;
-    };
-    return peak(peak, float3(0.0F), 0U);
+        return metal::max(peak, metal::abs(response(0U, 1U, 2U, 3U, 4U, 5U, 6U, 7U, 8U)));
+    });
 }
 ```
 
 - Derive static tap indices with `metal::integer_sequence` when the stencil follows one pattern
-- Keep the self-call in tail position and let the terminal arm project the accumulator into the output
-- Aggregate returns and noninlined closures can leave recursive calls in AIR. Keep state in registers and inline where tail lowering needs it
-- Keep runtime folds within the GPU's execution and call-stack limits. Compile tail-call loops at an optimization level that lowers them
+- Define the fold over a half-open range with positive stride and an initial accumulator. Keep its traversal at constant stack depth
+- Put termination on the state before the next step. A covered pixel can stop sampling early when the step has no collective operations
+- A tail-position lambda can still consume GPU stack per element. Inlining and compiler optimization alone give no bound across pipeline specializations and instrumentation modes
 - Use `simd_sum` for lane contributions and `simd_prefix_exclusive_sum` for ranks. Inactive lanes contribute no value
 - Let a group subtotal feed the next scope. Fill padding with the reduction identity and keep barriers in uniform group flow
 - Pick a stable winner with the score extremum, a tie-breaking lane reduction, and one shuffle of the winning record

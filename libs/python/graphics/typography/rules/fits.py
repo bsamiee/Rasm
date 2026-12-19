@@ -15,12 +15,12 @@ lazy from fontTools.misc.transform import Offset
 lazy from pathops import PathOp
 lazy from scipy.optimize import root_scalar
 
-lazy from rasm.records import Outcome
+lazy from rasm.records.faults import Outcome
 
 from ..faces.declaration import Code, Em, Ratio
 from . import measures
 lazy from ..faces.glyphs import Glyph, Letter, Point, Source
-lazy from ..faces.names import Form
+lazy from ..faces.names import Form, GlyphName
 lazy from ..outlines import measure, paths
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -100,11 +100,11 @@ def _fit(rule: Outlines, joins: tuple[float, float] | None, canonical: tuple[tup
             whole, dots = measures.dotted(copy.replace(glyph, contours=smoothed), nuqta)
         case _:
             whole, dots = smoothed, ()
-    match joins, glyph.role:
-        case (low, high), Letter(form=Form(left=True)) if (ink := paths.bounds(whole)) and ink.ymin < low:
+    match joins, glyph:
+        case (low, high), Glyph(role=Letter(), name=GlyphName(form=Form(left=True))) if (ink := paths.bounds(whole)) and ink.ymin < low:
             under = paths.combined(whole, (copy.replace(ink, ymax=low).contour,), PathOp.INTERSECTION)
             cut = paths.combined(whole, tuple(*piece for piece in paths.pieces(under) if (extent := paths.bounds(piece)) and extent.width < (high - low) / 2), PathOp.DIFFERENCE)
-        case (_, _), Letter(form=Form(left=True)):
+        case (_, _), Glyph(role=Letter(), name=GlyphName(form=Form(left=True))):
             cut = paths.union(whole)
         case _:
             cut = whole
@@ -151,8 +151,3 @@ def _fit(rule: Outlines, joins: tuple[float, float] | None, canonical: tuple[tup
             return copy.replace(glyph, contours=(*body, *lifted))
         case _:
             return copy.replace(glyph, contours=(*body, *(*dot for dot in redrawn)))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Outlines"]

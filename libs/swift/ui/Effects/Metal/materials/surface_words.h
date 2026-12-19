@@ -2,48 +2,13 @@
 
 #include <metal_stdlib>
 
-#include "graphics/shading/color.h"
 #include "graphics/shading/primitives.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr constant float material_sqrt_three = 1.7320508075688772F;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Surface_words {
-    const device float* values;
-
-    auto operator[](const uint index) const -> float4 { return float4(reinterpret_cast<const device packed_float4*>(values)[index]); }
-};
-
-struct Surface_location {
-    float3 point;
-    float3 dx;
-    float3 dy;
-
-    auto footprint() const -> float { return metal::max(metal::fast::length(dx), metal::fast::length(dy)); }
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-static inline auto surface_frame(const Surface_location location) -> metal::float3x3 {
-    const float3 tangent = safe_normalize(location.dx);
-    const float3 normal = safe_normalize(metal::cross(location.dx, location.dy));
-    return metal::length_squared(normal) > 0.0F ? metal::float3x3(tangent, metal::cross(normal, tangent), normal) : metal::float3x3(1.0F);
-}
-
-static inline auto surface_seed(const float2 words) -> uint { return uint(words.x) | (uint(words.y) << 16U); }
-
-static inline auto height_differential(const float2 slope, const float2 span) -> float4 {
-    const float2 gradient = slope / metal::max(span, 1e-6F);
-    return float4(safe_normalize(float3(-gradient, 1.0F)), metal::length_squared(gradient));
-}
-
-static inline auto sky_coordinate(const float3 heading, const float3 sun) -> float2 {
-    const float azimuth = metal::acos(metal::clamp(metal::dot(safe_normalize(heading.xz), safe_normalize(sun.xz)), -1.0F, 1.0F)) * M_1_PI_F;
-    return float2(azimuth, 0.5F + 0.5F * metal::copysign(metal::fast::sqrt(metal::abs(heading.y)), heading.y));
-}
 
 static inline auto view_ray(const float2 uv, const float aspect, const float4 camera) -> float3 {
     const float3 forward = safe_normalize(camera.xyz);
@@ -53,4 +18,13 @@ static inline auto view_ray(const float2 uv, const float aspect, const float4 ca
     const float3 vertical = metal::cross(forward, right);
     const float2 screen = (2.0F * uv - 1.0F) * float2(aspect, -1.0F) * camera.w;
     return safe_normalize(forward + screen.x * right + screen.y * vertical);
+}
+
+static inline auto studio_environment(
+    const float3 bearing, const float2 roughness_level, const metal::float3x3 colors = metal::float3x3(float3(0.39F, 0.47F, 0.59F), float3(0.56F, 0.42F, 0.30F), float3(0.85F))) -> float3 {
+    const float width = roughness_level.x * roughness_level.x;
+    const float sky = 0.25F + 0.75F * metal::smoothstep(-0.75F, 0.75F, bearing.y);
+    const float edge = metal::fast::exp(-metal::abs(bearing.y + 0.18F) / (0.12F + width));
+    const float strip = metal::fast::exp(-metal::abs(bearing.x + 0.37F) / (0.11F + width)) * metal::smoothstep(-0.45F, 0.3F, bearing.y);
+    return roughness_level.y * (colors * float3(sky, edge, strip));
 }

@@ -1,4 +1,5 @@
 #include "graphics/effects/reprojection.h"
+#include "graphics/effects/viewport_operations.h"
 #include "graphics/shading/instantiation.h"
 #include "graphics/shading/primitives.h"
 
@@ -11,7 +12,7 @@ struct Clip_projection {
 
     auto point(const uint2 size, const float2 at, const float depth) const -> float3 { return viewport::unproject(camera, size, float3(at, depth)); }
 
-    auto direction(const uint2 size, const float2 at) const -> float3 { return viewport::view_ray(camera, size, at).direction; }
+    auto ray(const uint2 size, const float2 at) const -> float3 { return viewport::view_ray(camera, size, at).direction; }
 
     auto project(const uint2 size, const float3 world) const -> Projected {
         const float4 projected = viewport::project(camera, size, world);
@@ -36,7 +37,7 @@ template <typename Depth>
     const constant shader_relight_source* const lights [[buffer(2)]],
     const uint2 id [[thread_position_in_grid]]) {
     const float4 original = source.read(id);
-    const auto normal_at = [&](const auto derived) { return metal::is_null_texture(normals) ? derived() : normals.read(id).xyz; };
+    const auto normal_at = [&](const auto derived, const float3) { return metal::is_null_texture(normals) ? derived() : normals.read(id).xyz; };
     const auto albedo_at = [&] { return metal::is_null_texture(albedo) ? unpremultiply(original).rgb / metal::max(record.prior_illumination, FLT_MIN) : unpremultiply(albedo.read(id)).rgb; };
     output.write(reprojection::relight(
                      original, reprojection::Depth_field<Depth>{texture, record.depth}, Clip_projection{view}, record, id, normal_at, albedo_at, [&](const uint index) { return lights[index]; }),

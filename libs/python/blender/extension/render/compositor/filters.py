@@ -1,77 +1,64 @@
-"""Compositor filters, GPU FFT PSF convolution, separable Blender 5.4 Repeat Zone block means, and emitted light spectra."""
+"""Compositor neighborhood statistics, sampling, point-spread functions, and glare."""
 
 from collections.abc import Iterator, Mapping
 from functools import reduce
 from itertools import starmap
-from typing import Annotated, Final, get_args, Literal
+from types import MappingProxyType
+from typing import Final, Literal
 
 import bpy
-from expression import NOTHING, Ok, Option, Some
-import msgspec
+from expression import Some
 import numpy
 from numpy.typing import NDArray
-import PyOpenColorIO
 
-from rasm.imaging.color import colorimetry
-from rasm.imaging.color.processors import rgb, Stops
-from rasm.records import accumulated, Case, Outcome
-
-from ...data.lifecycle.identity import Identity, Key
-from ...data.rna.descriptors import Value
-from ...nodes.expressions import float_to_int, integer_math, sampled, W
-from ...nodes.graph import Component, Expr, Generated, math, menus, mixed, Ramp, repeat_zone, rgba, Scalar, switched, Term, vector, where, xyz
-from ...nodes.interface import decoded, Interface, InterfacePanel, item_key, MenuItem, MenuItems, Socket, StockInput
-from .effects import chosen, GraphInputs, path_key, Step
-from .geometry import cased, dimensions, FrameSpace, luminance, PixelGrid, uv_mapped
+from ...nodes.images import Generated
+from ...nodes.interface import Interface, Socket
+from ...nodes.stock import StockInput
+from ...nodes.terms import Component, Expr, float_to_int, integer_math, math, repeat_zone, rgba, Scalar, switched, Term, vector, where, xyz
+from .coordinates import dimensions, FrameSpace, PixelGrid, uv_mapped
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Spectrum = Tint | Incandescence | Gradient
-type ColorField = Annotated[tuple[float, float, float, float], bpy.types.NodeSocketColor]
-type TemperatureField = Annotated[float, StockInput(node=bpy.types.ShaderNodeBlackbody, input="Temperature")]
+type GlareType = Literal["Bloom", "Ghosts", "Streaks", "Fog Glow", "Simple Star", "Sun Beams", "Kernel"]
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+type GlareQuality = Literal["High", "Medium", "Low"]
 
-SPECTRUM: Final[Key] = "spectrum"
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
-class Tint(Case, frozen=True, kw_only=True):
-    """Color graded from start to end by field tone."""
-
-    start: Annotated[ColorField, msgspec.Meta(description="Scene-linear color at tone 0")] = (1.0, 1.0, 1.0, 1.0)
-    end: Annotated[ColorField, msgspec.Meta(description="Scene-linear color at tone 1")] = (1.0, 1.0, 1.0, 1.0)
-
-
-class Incandescence(Case, frozen=True, kw_only=True):
-    """Unit-luminance blackbody color graded from cool to hot temperature by field tone."""
-
-    cool: Annotated[TemperatureField, msgspec.Meta(description="Temperature at tone 0")] = 1000.0
-    hot: Annotated[TemperatureField, msgspec.Meta(description="Temperature at tone 1")] = 2000.0
-
-
-class Gradient(Case, frozen=True, kw_only=True):
-    """Color read from a color ramp at field tone."""
-
-    ramp: Ramp = Ramp()
-
-
-class Emission(msgspec.Struct, frozen=True, kw_only=True):
-    """Light a generator adds over its coverage, colored by tone, its luminance at full density in stops."""
-
-    spectrum: Spectrum = Incandescence()
-    intensity: Annotated[Stops, msgspec.Meta(description="Luminance at full density in stops")] = 2.0
-
-
-# --- [INTERFACES] -----------------------------------------------------------------------
-
-SPECTRUM_KINDS: Final = get_args(Spectrum.__value__)
-COLOR_MENU: Final = Socket(key="color", kind=bpy.types.NodeSocketMenu, description="Spectrum coloring each tone", items=MenuItems.of(Spectrum).items)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [STATISTICS]
+
+def glare(
+    image: Term,
+    kind: GlareType = "Fog Glow",
+    /,
+    *,
+    quality: GlareQuality = "High",
+    threshold: Term = 0.0,
+    smoothness: Term = 0.0,
+    inputs: Mapping[str, Term] = MappingProxyType({}),
+    output: Literal["Image", "Glare", "Highlights"] = "Glare",
+) -> Expr:
+    """Builds glare from the selected optical effect, highlights, and kernel inputs."""
+    merged: dict[str, Term] = {"Image": image, "Type": kind, "Quality": quality, "Highlights Threshold": threshold, "Highlights Smoothness": smoothness, **inputs}
+    return Expr(kind=bpy.types.CompositorNodeGlare, inputs=tuple(merged.items()), socket=output, socket_type=bpy.types.NodeSocketColor)
+
+
+HIGHLIGHTS: Final = Interface(
+    inputs=(
+        Socket(key="threshold", kind=StockInput(node=bpy.types.CompositorNodeGlare, input="Highlights Threshold")),
+        Socket(key="smoothness", kind=StockInput(node=bpy.types.CompositorNodeGlare, input="Highlights Smoothness")),
+    )
+)
+
+
+def highlight(source: Scalar, threshold: Scalar, smoothness: Scalar) -> Expr:
+    """Unclamped scene-linear highlights of a source at full quality, read at the Glare node's `Highlights`."""
+    return Expr(
+        kind=bpy.types.CompositorNodeGlare,
+        inputs=(("Image", source), ("Highlights Threshold", threshold), ("Highlights Smoothness", smoothness), ("Quality", "High")),
+        socket="Highlights",
+        socket_type=bpy.types.NodeSocketColor,
+    )
 
 
 def ranked(source: Expr, offsets: tuple[tuple[float, float], ...], rank: int) -> tuple[Expr, Expr]:
@@ -110,14 +97,10 @@ def bilateral(value: Expr, guide: Expr, coverage: Expr, frame: FrameSpace, fallb
     weighted = coverage * value
     sides: tuple[tuple[Component, Component], ...] = (("Red", "Green"), ("Blue", "Alpha"))
 
+    size = frame.pixel_size((radius, radius, 0.0))
+
     def blurred_pair(lower: int, upper: int) -> Expr:
-        red, green, blue, alpha = weighted * weights[lower], coverage * weights[lower], weighted * weights[upper], coverage * weights[upper]
-        return Expr(
-            kind=bpy.types.CompositorNodeBlur,
-            inputs=(("Image", rgba(red, green, blue, alpha)), ("Size", frame.pixel_size((radius, radius, 0.0)))),
-            socket="Image",
-            socket_type=bpy.types.NodeSocketColor,
-        )
+        return blurred(rgba(*(moment * weights[index] for index in (lower, upper) for moment in (weighted, coverage))), size)
 
     cells = tuple(
         (weights[index], grid[moment], grid[mass]) for lower in range(0, 2 * pairs, 2) for grid in (blurred_pair(lower, lower + 1),) for index, (moment, mass) in zip((lower, lower + 1), sides)
@@ -125,9 +108,6 @@ def bilateral(value: Expr, guide: Expr, coverage: Expr, frame: FrameSpace, fallb
     first, *rest = cells
     numerator, denominator = (reduce(lambda total, cell: math("MULTIPLY_ADD", cell[0], cell[side], total), rest, math("MULTIPLY", first[0], first[side])) for side in (1, 2))
     return where(denominator > 0.0, numerator / denominator, fallback)
-
-
-# --- [SAMPLING]
 
 
 def tiled(tile: Expr, position: Expr, density: Scalar, correlation: NDArray[numpy.float64]) -> Expr:
@@ -154,9 +134,6 @@ def tiled(tile: Expr, position: Expr, density: Scalar, correlation: NDArray[nump
     return rgba(red, green, blue, alpha)
 
 
-# --- [CONVOLUTION]
-
-
 def blurred(image: Term, size: Term, *, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketColor) -> Expr:
     """Blurs an image through the exact Gaussian over a pixel size per axis, its result read in `socket_type`."""
     return Expr(kind=bpy.types.CompositorNodeBlur, inputs=(("Image", image), ("Size", size), ("Type", "Gaussian")), socket="Image", socket_type=socket_type)
@@ -167,8 +144,16 @@ def filtered(image: Term, kind: str) -> Expr:
     return Expr(kind=bpy.types.CompositorNodeFilter, inputs=(("Image", image), ("Type", kind)), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
+def denoised(image: Term, /, *, albedo: Term | None = None, normal: Term | None = None, hdr: Term | None = None, prefilter: Term | None = None, quality: Term | None = None) -> Expr:
+    """Applies native spatial denoising with optional guides and the host's defaults for omitted controls."""
+    controls = (("Albedo", albedo), ("Normal", normal if albedo is not None else None), ("HDR", hdr), ("Prefilter", prefilter), ("Quality", quality))
+    return Expr(
+        kind=bpy.types.CompositorNodeDenoise, inputs=(("Image", image), *((socket, value) for socket, value in controls if value is not None)), socket="Image", socket_type=bpy.types.NodeSocketColor
+    )
+
+
 def convolve_psf(image: Term, kernel_image: Term, /, *, color: bool = True, normalize: bool = False) -> Expr:
-    """Convolves `image` with a point-spread function image on Blender 5.4's GPU FFT `CompositorNodeConvolve`."""
+    """Convolves `image` with a point-spread function image on Blender's `CompositorNodeConvolve`."""
     kernel_type, kernel_socket = ("Color", "Color Kernel") if color else ("Float", "Float Kernel")
     return Expr(
         kind=bpy.types.CompositorNodeConvolve,
@@ -181,21 +166,12 @@ def convolve_psf(image: Term, kernel_image: Term, /, *, color: bool = True, norm
 def convolved(source: Term, kernel: Generated) -> Expr:
     """Convolves a source by a generated color kernel, unnormalized."""
     image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(kernel), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(kernel.ownership.key)
-    return convolve_psf(source, image, color=True, normalize=False)
-
-
-def rgba_add(a: Expr, b: Expr) -> Expr:
-    """Adds two RGBA images component-wise across Red, Green, Blue, and Alpha."""
-    return rgba(a["Red"] + b["Red"], a["Green"] + b["Green"], a["Blue"] + b["Blue"], a["Alpha"] + b["Alpha"])
-
-
-def rgba_scale(color: Expr, factor: Scalar) -> Expr:
-    """Scales all four RGBA channels by a scalar factor."""
-    return rgba(color["Red"] * factor, color["Green"] * factor, color["Blue"] * factor, color["Alpha"] * factor)
+    return convolve_psf(source, image)
 
 
 def block_mean(frame: FrameSpace, source: Scalar, length: Scalar) -> Expr:
     """Averages occupied displayed-square bins via two separable 1D binary-lifting pyramid Repeat Zones (0 `CompositorNodeConvolve` passes, exact float32 HDR arithmetic on CPU and GPU)."""
+    channels: tuple[Component, Component, Component, Component] = ("Red", "Green", "Blue", "Alpha")
     sides = dimensions(source)
     span = switched(math("GREATER_THAN", length, 0.0), (1.0, 1.0, 0.0), frame.pixel_size(length))
     origin = vector("MULTIPLY", sides, frame.margin)
@@ -215,15 +191,15 @@ def block_mean(frame: FrameSpace, source: Scalar, length: Scalar) -> Expr:
             block, accum, cursor, remaining, step = state["Block"], state["Accum"], state["Cursor"], state["Remaining"], state["Step"]
             next_remaining = math("FLOOR", remaining * 0.5)
             take = (remaining - next_remaining * 2.0) > 0.5
-            sample_uv = xyz((cursor + 0.5) / sides["X"], (pixel["Y"] + 0.5) / sides["Y"], 1.0) if axis == "X" else xyz((pixel["X"] + 0.5) / sides["X"], (cursor + 0.5) / sides["Y"], 1.0)
-            neighbor_uv = (
-                xyz((pixel["X"] + step + 0.5) / sides["X"], (pixel["Y"] + 0.5) / sides["Y"], 1.0) if axis == "X" else xyz((pixel["X"] + 0.5) / sides["X"], (pixel["Y"] + step + 0.5) / sides["Y"], 1.0)
-            )
-            sampled_block = uv_mapped(block, sample_uv, interpolation="Nearest", extension=("Clip", "Clip"))
-            neighbor_block = uv_mapped(block, neighbor_uv, interpolation="Nearest", extension=("Clip", "Clip"))
+
+            def sampled_at(along: Expr) -> Expr:
+                x, y = (((along if coordinate == axis else pixel[coordinate]) + 0.5) / sides[coordinate] for coordinate in ("X", "Y"))
+                return uv_mapped(block, xyz(x, y, 1.0), interpolation="Nearest")
+
+            sampled_block, neighbor_block = sampled_at(cursor), sampled_at(pixel[axis] + step)
             return {
-                "Block": rgba_add(block, neighbor_block),
-                "Accum": where(take, rgba_add(accum, sampled_block), accum),
+                "Block": rgba(*(block[channel] + neighbor_block[channel] for channel in channels)),
+                "Accum": where(take, rgba(*(accum[channel] + sampled_block[channel] for channel in channels)), accum),
                 "Cursor": cursor + take * step,
                 "Remaining": next_remaining,
                 "Step": step * 2.0,
@@ -240,97 +216,13 @@ def block_mean(frame: FrameSpace, source: Scalar, length: Scalar) -> Expr:
             ),
             step_body,
         )
-        return rgba_scale(finished["Accum"], math("DIVIDE", 1.0, count[axis]))
+        reciprocal = math("DIVIDE", 1.0, count[axis])
+        return rgba(*(finished["Accum"][channel] * reciprocal for channel in channels))
 
     averaged = pass_1d(pass_1d(source, "X"), "Y")
     return switched(math("GREATER_THAN", length, 0.0), source, averaged)
 
 
-# --- [EMISSION]
-
-
-def spectra(key: Key, chosen_spectrum: Spectrum, description: str, toggle: Option[bool] = NOTHING) -> InterfacePanel:
-    """Spectrum panel at `key`: color menu defaulting to the chosen case, then tint and blackbody panels, the ramp held by the record."""
-    cases = tuple(InterfacePanel.of(item_key(type(case)), case, name=MenuItem.of(type(case)).name) for case in cased(SPECTRUM_KINDS, chosen_spectrum) if not isinstance(case, Gradient))
-    color_menu = msgspec.structs.replace(COLOR_MENU, default_value=MenuItem.of(type(chosen_spectrum)).name)
-    return InterfacePanel.of(key, Interface(inputs=(color_menu,), panels=cases), description=description, toggle=toggle)
-
-
-def emission(key: Key, light: Emission, description: str, toggle: Option[bool] = NOTHING) -> InterfacePanel:
-    """Emission panel at `key`: luminance in stops, then the spectrum panel defaulting to the light's case."""
-    own = InterfacePanel.of(key, light, description=description, toggle=toggle)
-    return msgspec.structs.replace(own, panels=InterfacePanel.of(key, Interface(panels=(spectra(SPECTRUM, light.spectrum, "Color emitted at each tone"),))).panels)
-
-
-def emitted(shell: GraphInputs, panel: InterfacePanel, light: Emission, tones: tuple[Scalar, *tuple[Scalar, ...]]) -> Outcome[tuple[Expr, ...]]:
-    """Returns scene-linear emitted light at each tone through the color menu of an emission panel."""
-
-    def read(*path: object) -> Expr:
-        return shell.input(panel.socket(*path))
-
-    ramp = light.spectrum.ramp if isinstance(light.spectrum, Gradient) else Gradient().ramp
-    brightness = math("POWER", 2.0, read(Emission.intensity))
-
-    def toned(index: int, tone: Scalar) -> Outcome[tuple[Expr, Expr, Expr]]:
-        body = Expr(
-            kind=bpy.types.ShaderNodeBlackbody,
-            inputs=(("Temperature", mixed(tone, read(SPECTRUM, Incandescence, Incandescence.cool), read(SPECTRUM, Incandescence, Incandescence.hot))),),
-            socket="Color",
-            socket_type=bpy.types.NodeSocketColor,
-        )
-        gradient = Expr(kind=bpy.types.ShaderNodeValToRGB, inputs=(("Fac", tone),), content=Some(ramp), socket="Color", socket_type=bpy.types.NodeSocketColor)
-        named = item_key(panel.key, SPECTRUM, Gradient, Gradient.ramp) if index == 0 else item_key(panel.key, index, Gradient.ramp)
-        tint = mixed(tone, read(SPECTRUM, Tint, Tint.start), read(SPECTRUM, Tint, Tint.end))
-        return luminance(shell.config, body).map(lambda level: (tint, vector("DIVIDE", body, level), gradient.keyed(named)))
-
-    def lit(cases: tuple[tuple[Expr, Expr, Expr], ...]) -> tuple[Expr, ...]:
-        columns = {MenuItem.of(kind): tuple(case[position] for case in cases) for position, kind in enumerate(SPECTRUM_KINDS)}
-        return tuple(vector("SCALE", color, brightness) for color in menus(shell.input(panel, SPECTRUM, COLOR_MENU), columns))
-
-    return accumulated(starmap(toned, enumerate(tones))).map(lit)
-
-
-def colored(values: Mapping[Key, Value], current: Spectrum, /, *path: Step) -> Outcome[Spectrum]:
-    """Returns the selected spectrum under a panel path, retaining its current ramp."""
-    return (
-        chosen(values, SPECTRUM_KINDS, *path, COLOR_MENU)
-        .map(lambda kind: current if isinstance(current, kind) else kind())
-        .bind(lambda case: decoded(case, values, item_key(path_key(*path), type(case))))
-    )
-
-
-def spectrum(identity: Identity, request: Spectrum, tones: NDArray[numpy.float64], config: PyOpenColorIO.Config) -> Outcome[NDArray[numpy.float64]]:
-    """Evaluates scene-linear RGB of linear tints, host ramps, or unit-luminance blackbodies integrated against the observer at each tone."""
-    match request:
-        case Tint(start=start, end=end):
-            return Ok((1.0 - tones[:, None]) * numpy.asarray(start[:3]) + tones[:, None] * numpy.asarray(end[:3]))
-        case Gradient(ramp=ramp):
-            gradient = Expr(kind=bpy.types.ShaderNodeValToRGB, inputs=(("Fac", W),), content=Some(ramp), socket="Color", socket_type=bpy.types.NodeSocketColor)
-            return sampled(identity, {"w": tones}, gradient).map(lambda values: values[0][:, :3].astype(numpy.float64))
-        case Incandescence(cool=cool, hot=hot):
-            return rgb(config, PyOpenColorIO.ROLE_SCENE_LINEAR, colorimetry.blackbody((1.0 - tones) * cool + tones * hot))
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "SPECTRUM",
-    "Emission",
-    "Gradient",
-    "Incandescence",
-    "Spectrum",
-    "Tint",
-    "bilateral",
-    "block_mean",
-    "blurred",
-    "colored",
-    "convolve_psf",
-    "convolved",
-    "emission",
-    "emitted",
-    "filtered",
-    "ranked",
-    "spectra",
-    "spectrum",
-    "tiled",
-]
+__all__ = ["HIGHLIGHTS", "bilateral", "block_mean", "blurred", "convolve_psf", "convolved", "denoised", "filtered", "glare", "highlight", "ranked", "tiled"]

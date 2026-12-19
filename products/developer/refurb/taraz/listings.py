@@ -10,8 +10,9 @@ from typing import override, Self
 from mypy.nodes import AssignmentStmt, BreakStmt, BytesExpr, CallExpr, Context, Expression, ForStmt, GeneratorExpr, IntExpr, ListComprehension, ListExpr, ReturnStmt, StarExpr, StrExpr, TupleExpr
 from refurb.checks.common import is_true_literal
 
-from .patterns import captured
-from .rules import COPIES, File, Rule
+from .modules import Module
+from .patterns import captured, MATERIALIZED
+from .rules import Rule
 from .symbols import fullname, resolved
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -70,7 +71,7 @@ class ErrorUnorderedEntry(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each listing read at an index, through `next` or `pop`, as the last item of an unpacking, or by a loop leaving at its first entry."""
         taken: Iterable[tuple[Context, Expression]] = chain(
             file.firsts,
@@ -84,7 +85,7 @@ class ErrorUnorderedEntry(Rule):
             ),
         )
         looped = ((found, found.expr) for found in file.nodes(ForStmt) if found.else_body is None and any(isinstance(step, ReturnStmt | BreakStmt) for step in found.body.body))
-        listings = chain(((found, _listing(captured(source, *COPIES) or source)) for found, source in taken), ((found, _listing(source)) for found, source in looped))
+        listings = chain(((found, _listing(captured(source, *MATERIALIZED) or source)) for found, source in taken), ((found, _listing(source)) for found, source in looped))
         return (
             cls.at(found, f"Path taken from `{file.line(listing)}` depends on filesystem order, build the known path directly or `match` listed results against `case [<path>]`")
             for found, listing in dict.fromkeys(listings)

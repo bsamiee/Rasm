@@ -37,7 +37,19 @@ def parts(path: Path, /) -> Result[dict[str, OpenImageIO.ImageBuf], Faults]:
 - `get_pixels(OpenImageIO.FLOAT)` returns `(height, width, channels)` top row first, and `np.flipud` gives `Image.pixels` row order
 - Missing files open with `has_error` set and `nsubimages` 0, `geterror()` reading the cause OpenImageIO otherwise prints at teardown
 
-## [02]-[CRYPTOMATTE]
+## [02]-[WINDOWS]
+
+Carry EXR data and display windows separately. Data windows locate stored samples, including overscan or a rendered region. Display windows define the frame.
+
+- Use `ImageSpec.roi` for the data window and `roi_full` for the display window in OpenImageIO
+- Translate inclusive EXR maxima to exclusive OpenImageIO ROI bounds when crossing the API boundary
+- Keep the data origin with array reads and map array indices back into that window before composing or comparing regions
+- Preserve a shared display window across multipart output and keep each part's own data window
+- Keep data windows, channel lists, compression, line order, and tile layout unchanged for packed copies
+- Use typed sample transfer for data-window or channel-name edits
+- Keep channel sampling and `HALF`, `FLOAT`, or `UINT` storage through a transfer. Converting `UINT` through `float32` can change IDs
+
+## [03]-[CRYPTOMATTE]
 
 Cryptomatte parts `<layer>.CryptoObjectNN`, `CryptoMaterialNN`, and `CryptoAssetNN` hold channels `r`, `g`, `b`, `a`:
 - Parts hold ranks as (id, coverage) pairs in `r`, `g` and `b`, `a`, depth 6 filling `CryptoObject00` to `02`
@@ -70,7 +82,7 @@ def matte(path: Path, layer: str, names: frozenset[str], /) -> Result[NDArray[np
 
 `matte(path, "ViewLayer.CryptoObject", frozenset({"Cube"}))` returns the cube's coverage top row first. Layers the file lacks fail naming the file, and names the manifest lacks fail naming the layer.
 
-## [03]-[FILE_OUTPUT]
+## [04]-[FILE_OUTPUT]
 
 File Output parts and channels take item names and socket types:
 - Multilayer parts take the item name with no layer prefix (`beauty`), channels `<item>.<channel>`
@@ -78,7 +90,7 @@ File Output parts and channels take item names and socket types:
 - Items fed a cryptomatte result write lowercase `r`, `g`, `b`, `a`
 - Multilayer files fill an unlinked single-value input across the frame, and single-layer files skip it
 
-## [04]-[METADATA]
+## [05]-[METADATA]
 
 Render metadata sits in the first part's header alone, every later part holding format attributes:
 - `use_stamp_*` flags write header keys whether or not `use_stamp` burns them into pixels
@@ -88,7 +100,7 @@ Render metadata sits in the first part's header alone, every later part holding 
 - EXR headers name the written linear space in `colorInteropID` (`lin_rec709_scene`, `lin_ap1_scene` under an `ACEScg` override)
 - OpenImageIO reads `colorInteropID` and PNG `CICP` as `oiio:ColorSpace` (`srgb_rec709_scene` under `sRGB`, `pq_rec2020_display` under `Rec.2100-PQ`)
 
-## [05]-[WRITES]
+## [06]-[WRITES]
 
 Bundled `OpenImageIO` writes images through file paths, its Python module holding no `IOProxy`:
 - `OpenImageIO.get_string_attribute("output_format_list")` lists the build's writers, Blender's build holding no JPEG XL, PSD, DDS, or raw writer

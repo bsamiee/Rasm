@@ -73,12 +73,12 @@ public static class Events {
     public static Operation<StreamReceipt> Append<T>(StreamKey stream, Seq<T> events, Option<Precondition> when = default, Seq<(string Kind, string Value)> tags = default)
         where T : class
         => (
-                Fault.Unless(stream.IsValid && !events.IsEmpty, DataReason.Invalid, (Stream: stream, Events: typeof(T), Count: events.Count)),
+                Fault.Unless(stream.IsValid && !events.IsEmpty, DataReason.Invalid, (Stream: stream, Events: typeof(T), events.Count)),
                 Precondition.Validate(when, PreconditionSubset.EventAppend),
                 Fault.Unless(
                     !when.Exists(rule => rule is Precondition.AtVersion { Version: var version } && version > long.MaxValue - events.Count),
                     DataReason.Invalid,
-                    (Stream: stream, When: when, Count: events.Count)),
+                    (Stream: stream, When: when, events.Count)),
                 ValidTags(tags))
             .Apply(static (_, _, _, distinct) => distinct)
             .As()
@@ -139,23 +139,22 @@ public static class Events {
                 int take = maxEvents.Match(
                     Some: cap => (int)long.Min(pageSize, cap - state.Read),
                     None: () => pageSize);
-                if (take <= 0 || maxPages.Exists(cap => state.Pages >= cap))
-                    return IO.pure(Next.Done<(TState State, long Cursor, int Pages, long Read), EventHistoryOutcome<TState>>(
-                        new EventHistoryOutcome<TState>(state.State, state.Cursor, state.Read, EndOfHistory: false)));
-
-                return from page in store.Run(ReadPage<T>(take, stream, distinct, state.Cursor))
-                       from nextState in page.Events.FoldM(state.State, fold)
-                       let nextRead = state.Read + page.Events.Count
-                       let nextPages = state.Pages + 1
-                       let reachedBound = maxPages.Exists(cap => nextPages >= cap) || maxEvents.Exists(cap => nextRead >= cap)
-                       select !page.HasMore || page.Events.IsEmpty
-                           ? Next.Done<(TState State, long Cursor, int Pages, long Read), EventHistoryOutcome<TState>>(
-                               new EventHistoryOutcome<TState>(nextState, page.NextSequence, nextRead, EndOfHistory: true))
-                           : reachedBound
-                               ? Next.Done<(TState State, long Cursor, int Pages, long Read), EventHistoryOutcome<TState>>(
-                                   new EventHistoryOutcome<TState>(nextState, page.NextSequence, nextRead, EndOfHistory: false))
-                               : Next.Loop<(TState State, long Cursor, int Pages, long Read), EventHistoryOutcome<TState>>(
-                                   (nextState, page.NextSequence, nextPages, nextRead));
+                return take <= 0 || maxPages.Exists(cap => state.Pages >= cap)
+                    ? IO.pure(Next.Done<(TState State, long Cursor, int Pages, long Read), EventHistoryOutcome<TState>>(
+                        new EventHistoryOutcome<TState>(state.State, state.Cursor, state.Read, EndOfHistory: false)))
+                    : from page in store.Run(ReadPage<T>(take, stream, distinct, state.Cursor))
+                      from nextState in page.Events.FoldM(state.State, fold)
+                      let nextRead = state.Read + page.Events.Count
+                      let nextPages = state.Pages + 1
+                      let reachedBound = maxPages.Exists(cap => nextPages >= cap) || maxEvents.Exists(cap => nextRead >= cap)
+                      select !page.HasMore || page.Events.IsEmpty
+                          ? Next.Done<(TState State, long Cursor, int Pages, long Read), EventHistoryOutcome<TState>>(
+                              new EventHistoryOutcome<TState>(nextState, page.NextSequence, nextRead, EndOfHistory: true))
+                          : reachedBound
+                              ? Next.Done<(TState State, long Cursor, int Pages, long Read), EventHistoryOutcome<TState>>(
+                                  new EventHistoryOutcome<TState>(nextState, page.NextSequence, nextRead, EndOfHistory: false))
+                              : Next.Loop<(TState State, long Cursor, int Pages, long Read), EventHistoryOutcome<TState>>(
+                                  (nextState, page.NextSequence, nextPages, nextRead));
             }).As());
     }
 
@@ -164,7 +163,7 @@ public static class Events {
             (Valid: true, Previous: afterSequence),
             static (state, item) => (state.Valid && item.Sequence > state.Previous, item.Sequence)).Valid;
         if (!ordered)
-            return Fault.Of(DataReason.Corrupt, (Row: typeof(T), AfterSequence: afterSequence, Count: rows.Count));
+            return Fault.Of(DataReason.Corrupt, (Row: typeof(T), AfterSequence: afterSequence, rows.Count));
 
         bool hasMore = rows.Count > pageSize;
         Seq<RecordedEvent<T>> slice = hasMore ? rows.Take(pageSize).Strict() : rows;

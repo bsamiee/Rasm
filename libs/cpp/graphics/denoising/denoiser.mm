@@ -226,7 +226,9 @@ auto settings_of(const metal_denoise_request& request) -> std::expected<Settings
                    : !has_albedo && has_normal ? invalid("normal guide requires albedo")
                    : !has_albedo && clean_aux  ? invalid("clean guides require albedo")
                                                : build(Beauty_mode{
-                                                     .encoding = srgb ? Color_encoding::ldr_srgb : linear ? Color_encoding::ldr_linear : Color_encoding::hdr_linear,
+                                                     .encoding = srgb     ? Color_encoding::ldr_srgb
+                                                                 : linear ? Color_encoding::ldr_linear
+                                                                          : Color_encoding::hdr_linear,
                                                      .clean_aux = clean_aux
                                                  });
         }
@@ -265,34 +267,31 @@ auto plane_of(const metal_denoise_plane& plane, Extent extent, id<MTLDevice> dev
                    : !supported_storage                                                          ? invalid("Metal buffer requires shared or private storage")
                    : plane.byte_offset % pixel.component != 0U || stride % pixel.component != 0U ? invalid("image offset and row stride must align to the scalar component")
                    : stride < row                                                                ? invalid("image row stride is smaller than its four-channel width")
-                   : !fits ? invalid("Metal buffer is smaller than the requested four-channel image")
-                           : std::expected<std::optional<Plane>, Failure>{
-                                 Plane{.buffer = static_cast<void* _Nonnull>(plane.buffer), .offset = plane.byte_offset, .row_bytes = stride, .format = pixel}
-                             };
+                   : !fits
+                       ? invalid("Metal buffer is smaller than the requested four-channel image")
+                       : std::expected<std::optional<Plane>, Failure>{Plane{.buffer = static_cast<void* _Nonnull>(plane.buffer), .offset = plane.byte_offset, .row_bytes = stride, .format = pixel}};
         };
         return format ? layout(*format) : invalid("unknown image format");
     };
-    return plane.buffer != nullptr                               ? decode()
-           : plane.byte_offset != 0U || plane.row_bytes != 0U    ? invalid("image layout supplied without a Metal buffer")
-                                                                 : std::expected<std::optional<Plane>, Failure>{};
+    return plane.buffer != nullptr                            ? decode()
+           : plane.byte_offset != 0U || plane.row_bytes != 0U ? invalid("image layout supplied without a Metal buffer")
+                                                              : std::expected<std::optional<Plane>, Failure>{};
 }
 
 auto request_of(const metal_denoise_request& request, id<MTLDevice> device) -> std::expected<Request, Failure> {
     return settings_of(request).and_then([&](const Settings& settings) -> std::expected<Request, Failure> {
         const Extent extent{.width = request.width, .height = request.height};
         const std::array raw{request.image, request.output, request.albedo, request.normal};
-        return std::ranges::fold_left(
-                   std::views::indices(raw.size()),
-                   std::expected<std::array<std::optional<Plane>, 4U>, Failure>{},
-                   [&](std::expected<std::array<std::optional<Plane>, 4U>, Failure> held, std::size_t slot) {
-                       return std::move(held).and_then([&](std::array<std::optional<Plane>, 4U> decoded) {
-                           return plane_of(raw[slot], extent, device).transform([&](const std::optional<Plane>& plane) {
-                               decoded[slot] = slot == 1U ? plane.or_else([&] { return decoded[0]; }) : plane;
-                               return decoded;
-                           });
-                       });
-                   }
-               )
+        return std::ranges::fold_left(std::views::indices(raw.size()),
+            std::expected<std::array<std::optional<Plane>, 4U>, Failure>{},
+            [&](std::expected<std::array<std::optional<Plane>, 4U>, Failure> held, std::size_t slot) {
+                return std::move(held).and_then([&](std::array<std::optional<Plane>, 4U> decoded) {
+                    return plane_of(raw[slot], extent, device).transform([&](const std::optional<Plane>& plane) {
+                        decoded[slot] = slot == 1U ? plane.or_else([&] { return decoded[0]; }) : plane;
+                        return decoded;
+                    });
+                });
+            })
             .transform([&](const std::array<std::optional<Plane>, 4U>& planes) { return Request{.planes = planes, .settings = settings, .extent = extent}; });
     });
 }
@@ -353,7 +352,11 @@ auto execute(metal_denoiser& denoiser, const Request& request) -> std::expected<
     };
     const auto commit = [&] -> std::expected<void, Failure> {
         lane.filter.commit();
-        return checked(denoiser.device);
+        return checked(denoiser.device).transform_error([&](Failure failure) {
+            const auto affected = std::span{denoiser.filters}.first(failure.status == metal_status_out_of_memory ? denoiser.filters.size() : 0U);
+            std::ranges::fill(affected | std::views::transform(&Lane::configured), std::nullopt);
+            return failure;
+        });
     };
     const auto matches_plane = [](const std::optional<Plane>& plane, const std::optional<Binding>& binding) static noexcept {
         return binding.transform([](const Binding& held) static noexcept { return held.plane; }) == plane;
@@ -366,54 +369,50 @@ auto execute(metal_denoiser& denoiser, const Request& request) -> std::expected<
             return found != bindings.end() ? found->transform([](const Binding& held) static { return held.storage; }) : std::nullopt;
         };
         const Configuration seed{.settings = request.settings, .extent = request.extent};
-        return std::ranges::fold_left(
-                   std::views::indices(spec.slots),
-                   std::expected<Configuration, Failure>{seed},
-                   [&](std::expected<Configuration, Failure> held, std::size_t slot) -> std::expected<Configuration, Failure> {
-                       return std::move(held).and_then([&](Configuration next) -> std::expected<Configuration, Failure> {
-                           const auto& plane = request.planes[slot];
-                           auto prior = previous.and_then([slot](const Configuration& prior_config) { return prior_config.images[slot]; });
-                           const auto reuse = [&] -> std::expected<Configuration, Failure> {
-                               next.images[slot] = std::move(prior);
-                               return std::move(next);
-                           };
-                           const auto remove = [&] -> std::expected<Configuration, Failure> {
-                               lane.filter.unsetImage(names[slot]);
-                               return checked(denoiser.device).transform([&] { return std::move(next); });
-                           };
-                           const auto attach = [&](const Plane& target) -> std::expected<Configuration, Failure> {
-                               auto cached = find_storage(std::span{next.images}.first(slot), target.buffer).or_else([&] {
-                                   return previous.and_then([&](const Configuration& prior_config) { return find_storage(prior_config.images, target.buffer); });
-                               });
-                               auto storage = cached ? std::move(*cached) : denoiser.device.newBuffer((__bridge id<MTLBuffer>)target.buffer);
-                               const auto imported = storage ? std::expected<void, Failure>{} : checked(denoiser.device).and_then([] -> std::expected<void, Failure> {
-                                   return std::unexpected{Failure{.status = metal_status_failed, .message = "Open Image Denoise could not import Metal buffer"}};
-                               });
-                               return imported.and_then([&] -> std::expected<Configuration, Failure> {
-                                   lane.filter.setImage(
-                                       names[slot], storage, target.format.rgb, request.extent.width, request.extent.height, target.offset, 4U * target.format.component, target.row_bytes);
-                                   next.images[slot] = Binding{.plane = target, .storage = std::move(storage)};
-                                   return checked(denoiser.device).transform([&] { return std::move(next); });
-                               });
-                           };
-                           return previous && previous->extent == request.extent && matches_plane(plane, prior) ? reuse()
-                                  : plane                                                                       ? attach(*plane)
-                                  : previous && !prior                                                          ? std::expected<Configuration, Failure>{std::move(next)}
-                                                                                                                : remove();
-                       });
-                   }
-               )
+        return std::ranges::fold_left(std::views::indices(spec.slots),
+            std::expected<Configuration, Failure>{seed},
+            [&](std::expected<Configuration, Failure> held, std::size_t slot) -> std::expected<Configuration, Failure> {
+                return std::move(held).and_then([&](Configuration next) -> std::expected<Configuration, Failure> {
+                    const auto& plane = request.planes[slot];
+                    auto prior = previous.and_then([slot](const Configuration& prior_config) { return prior_config.images[slot]; });
+                    const auto reuse = [&] -> std::expected<Configuration, Failure> {
+                        next.images[slot] = std::move(prior);
+                        return std::move(next);
+                    };
+                    const auto remove = [&] -> std::expected<Configuration, Failure> {
+                        lane.filter.unsetImage(names[slot]);
+                        return checked(denoiser.device).transform([&] { return std::move(next); });
+                    };
+                    const auto attach = [&](const Plane& target) -> std::expected<Configuration, Failure> {
+                        auto cached = find_storage(std::span{next.images}.first(slot), target.buffer).or_else([&] {
+                            return previous.and_then([&](const Configuration& prior_config) { return find_storage(prior_config.images, target.buffer); });
+                        });
+                        auto storage = cached ? std::move(*cached) : denoiser.device.newBuffer((__bridge id<MTLBuffer>)target.buffer);
+                        const auto imported = storage ? std::expected<void, Failure>{} : checked(denoiser.device).and_then([] -> std::expected<void, Failure> {
+                            return std::unexpected{Failure{.status = metal_status_failed, .message = "Open Image Denoise could not import Metal buffer"}};
+                        });
+                        return imported.and_then([&] -> std::expected<Configuration, Failure> {
+                            lane.filter.setImage(names[slot], storage, target.format.rgb, request.extent.width, request.extent.height, target.offset, 4U * target.format.component, target.row_bytes);
+                            next.images[slot] = Binding{.plane = target, .storage = std::move(storage)};
+                            return checked(denoiser.device).transform([&] { return std::move(next); });
+                        });
+                    };
+                    return previous && previous->extent == request.extent && matches_plane(plane, prior) ? reuse()
+                           : plane                                                                       ? attach(*plane)
+                           : previous && !prior                                                          ? std::expected<Configuration, Failure>{std::move(next)}
+                                                                                                         : remove();
+                });
+            })
             .and_then([&](Configuration built) -> std::expected<Configuration, Failure> {
                 const auto prior_settings = previous.transform([](const Configuration& prior_config) static noexcept { return prior_config.settings; });
-                std::ranges::for_each(filter_settings(request.settings, prior_settings) | std::views::join, [&](const Filter_setting& setting) {
-                    setting.value.visit([&](const auto value) { lane.filter.set(setting.name, value); });
-                });
+                std::ranges::for_each(filter_settings(request.settings, prior_settings) | std::views::join,
+                    [&](const Filter_setting& setting) { setting.value.visit([&](const auto value) { lane.filter.set(setting.name, value); }); });
                 return checked(denoiser.device).and_then(commit).transform([&] { return std::move(built); });
             })
             .transform([&](Configuration built) { lane.configured.emplace(std::move(built)); });
     };
-    const bool unchanged = lane.configured && lane.configured->extent == request.extent && lane.configured->settings == request.settings
-                           && std::ranges::equal(request.planes, lane.configured->images, matches_plane);
+    const bool unchanged =
+        lane.configured && lane.configured->extent == request.extent && lane.configured->settings == request.settings && std::ranges::equal(request.planes, lane.configured->images, matches_plane);
     return (lane.filter ? std::expected<void, Failure>{} : open_filter()).and_then([&] { return unchanged ? std::expected<void, Failure>{} : bind(); }).and_then([&] {
         denoiser.pending = true;
         lane.filter.executeAsync();

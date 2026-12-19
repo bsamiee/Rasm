@@ -19,6 +19,10 @@
     };
     flake-parts.follows = "platform/flake-parts";
     nixpkgs.follows = "platform/nixpkgs";
+    openpbr-bsdf = {
+      url = "github:adobe/openpbr-bsdf";
+      flake = false;
+    };
     aftereffects-reference = {
       url = "github:AdobeDocs/uxp-after-effects";
       flake = false;
@@ -56,6 +60,12 @@
               pkgs.hdf5_2
               llvm.openmp
             ];
+            openpbr = pkgs.writeTextDir "lib/pkgconfig/openpbr-bsdf.pc" ''
+              Name: OpenPBR BSDF
+              Description: Adobe OpenPBR reference shading headers
+              Version: ${inputs.openpbr-bsdf.shortRev}
+              Cflags: -I${inputs.openpbr-bsdf}
+            '';
             cppLlvmPackages = [
               sysroot
               (lib.getBin llvm.llvm)
@@ -193,7 +203,12 @@
                 requires = [ "base" ];
                 cpp.vcpkg = false;
                 compilerCache = { };
-                variables = lib.optionalAttrs isDarwin {
+                variables = {
+                  PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
+                    [ pkgs.proj ] ++ lib.optional isLinux pkgs.openblasCompat ++ lib.optional isDarwin openpbr
+                  );
+                }
+                // lib.optionalAttrs isDarwin {
                   XCODE_XCCONFIG_FILE = "@root@/.config/xcode/xcode.xcconfig";
                 };
               };
@@ -218,9 +233,6 @@
                   DYLINT_HOME = "@cache@/dylint";
                   CLANG_PATH = lib.getExe' sysroot "clang";
                   LIBCLANG_PATH = "${sysroot}/lib";
-                  PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
-                    [ pkgs.proj ] ++ lib.optional isLinux pkgs.openblasCompat
-                  );
                 };
               };
 

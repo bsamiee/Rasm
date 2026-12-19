@@ -2,7 +2,7 @@
 
 ## [01]-[TASKS]
 
-Dependent steps chain on one result: `await (await loaded(index)).bind(named).abind(loaded)` reads an index file, decodes a `Path` through synchronous `named`, and reads it, and a failed step returns its faults with no later read. `await anyio.functools.reduce(lambda held, item: held.abind(lambda state: <step>(state, item)), items, initial=Ok(<seed>))` folds state through dependent awaited steps until the first fault. Independent awaits start together, and the anyio member follows the shape of the work:
+Dependent steps chain on one result: `await (await loaded(index)).bind(named).abind(loaded)` reads an index, decodes a `Path`, and reads it while each step succeeds. An async fold with `abind` skips step calls after a fault and still pulls subsequent items. Use a bounded or short-circuiting consumer when producing those items starts work. Independent awaits start together, with the AnyIO member chosen by the shape of the work:
 - `anyio.gather` returns a typed tuple, and `paired(*await anyio.gather(loaded(left), loaded(right)))` keeps the faults of every failed read
 - `accumulated(await anyio.amap(loaded, paths))` combines a batch into one outcome holding every fault in input order
 - `async with anyio.as_completed(*coroutines) as done` yields handles as tasks finish, `await <handle>` reads each, and block exit cancels the rest

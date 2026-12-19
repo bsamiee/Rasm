@@ -12,14 +12,15 @@ import-namespaces = ["rasm"]
 dependencies = [
     # --- [ENTRIES]
 
-    "concurrent-log-handler",             # Size and time rotation with retention under one lock file every appending process takes
-    "msgspec",                            # `LOG_*` variables converted to each log setting's type
-    "structlog",                          # Bound loggers over stdlib loggers, context-local fields, the formatter of stdlib handlers, and its call site, exception, and JSON processors
+    "concurrent-log-handler",                # Size and time rotation with retention under one lock file every appending process takes
+    "msgspec",                               # `LOG_*` variables converted to each log setting's type
+    "opentelemetry-instrumentation>=0.67b2", # Maps stdlib logging levels through the public OpenTelemetry logs API
+    "structlog",                             # Bound loggers over stdlib loggers, context-local fields, the formatter of stdlib handlers, and its call site, exception, and JSON processors
 
     # --- [TRACES]
 
-    "opentelemetry-api",                  # Current span ids of each entry, a no-op without the SDK
-    "opentelemetry-semantic-conventions", # Code, exception, event, and service attribute names of each record
+    "opentelemetry-api",                     # Current span ids of each entry, a no-op without the SDK
+    "opentelemetry-semantic-conventions",    # Code, exception, event, and service attribute names of each record
 ]
 
 [project.optional-dependencies]

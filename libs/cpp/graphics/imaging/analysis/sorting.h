@@ -6,6 +6,8 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+enum { image_row_sort_threads = 256 };
+
 typedef struct Spans_parameters {
     packed_float3 axis;
     Grading_style_parameters style;

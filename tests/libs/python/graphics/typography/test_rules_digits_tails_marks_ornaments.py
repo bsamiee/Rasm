@@ -5,12 +5,13 @@ import functools
 import msgspec
 import pytest
 
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
 from rasm.testing.fonts import draw_ttf
+from rasm.testing.outcomes import refused, settled
 from rasm.typography.faces.declaration import Advance, Face, OrnamentFace, TextNaskh, Values
-from rasm.typography.faces.glyphs import Anchor, Joining, Ornament, Point, Source
+from rasm.typography.faces.glyphs import Anchor, Ornament, Point, Source
 from rasm.typography.faces.importing import imported
+from rasm.typography.faces.joining import Joining
 from rasm.typography.faces.layout import Contextual, Single
 from rasm.typography.outlines.measure import perimeter
 from rasm.typography.outlines.paths import area, pieces
@@ -61,8 +62,7 @@ def test_digits_shares_persian_drawings_restrokes_outlier_scales_zero_and_emits_
     assert area(after.drawn("uni0661").contours) == pytest.approx(area(after.drawn("uni06F1").contours), rel=1e-3)
     assert area(after.drawn("uni0664").contours) != pytest.approx(area(after.drawn("uni06F4").contours), rel=1e-2)
 
-    stroke_before = 2 * area(before.drawn("uni06F2").contours) / perimeter(before.drawn("uni06F2").contours)
-    stroke_after = 2 * area(after.drawn("uni06F2").contours) / perimeter(after.drawn("uni06F2").contours)
+    stroke_before, stroke_after = (2 * area(outline) / perimeter(outline) for outline in (source.drawn("uni06F2").contours for source in (before, after)))
     assert stroke_after > stroke_before * 2.0
 
     zero_box = _box(after, "uni06F0")
@@ -70,10 +70,10 @@ def test_digits_shares_persian_drawings_restrokes_outlier_scales_zero_and_emits_
 
     digit_names = tuple(name for name in glyphs if name != "uni0627")
     assert len({round(after.named[name].advance, 2) for name in digit_names}) == 1
-    assert all(f"{name}.pnum" in after.named for name in digit_names)
-    singles = {tag: lookup.mapping for lookup in after.lookups if isinstance(lookup, Single) for tag in lookup.features}
-    assert singles["pnum"]["uni06F1"] == "uni06F1.pnum"
-    assert singles["tnum"]["uni06F1.pnum"] == "uni06F1"
+    alternates = {name: f"{name}.pnum" for name in digit_names}
+    assert after.named.keys() >= set(alternates.values())
+    singles = {(tag, left, right) for lookup in after.lookups if isinstance(lookup, Single) for tag in lookup.features for left, right in lookup.mapping.items()}
+    assert singles >= {entry for left, right in alternates.items() for entry in (("pnum", left, right), ("tnum", right, left))}
 
 
 def test_digits_proportional_mode_prunes_stale_digit_mappings_and_keeps_other_features(rebuilt: functools.partial[Source]) -> None:
@@ -93,9 +93,7 @@ def test_digits_proportional_mode_prunes_stale_digit_mappings_and_keeps_other_fe
     assert after.named["uni06F1"].advance < after.named["uni06F3"].advance
     assert after.named["uni06F1.tnum"].advance == pytest.approx(after.named["uni06F3.tnum"].advance)
     assert any(isinstance(lookup, Single) and "ss01" in lookup.features and lookup.mapping.get("A") == "B" for lookup in after.lookups)
-    tnum_maps = [lookup.mapping for lookup in after.lookups if isinstance(lookup, Single) and "tnum" in lookup.features]
-    assert not any(mapping.get("uni06F1") == "uni06F1.old" for mapping in tnum_maps)
-    assert any(mapping.get("uni06F1") == "uni06F1.tnum" for mapping in tnum_maps)
+    assert {target for lookup in after.lookups if isinstance(lookup, Single) and "tnum" in lookup.features and (target := lookup.mapping.get("uni06F1")) is not None} == {"uni06F1.tnum"}
 
 
 # --- [TAILS]
@@ -125,9 +123,8 @@ def test_tails_compresses_long_final_tail_shifts_dots_and_anchors_and_skips_shor
     assert len(pieces(after.drawn("uni0628.fina").contours)) == 2
     (anchor_after,) = after.named["uni0628.fina"].anchor("top").to_list()
     assert anchor_after.x < 600.0
-    assert after.bounds("uni0628") == anchored.bounds("uni0628")
-    assert after.bounds("uni0628.init") == anchored.bounds("uni0628.init")
-    assert after.bounds("uni0627.fina") == anchored.bounds("uni0627.fina")
+    untouched = ("uni0628", "uni0628.init", "uni0627.fina")
+    assert tuple(map(after.bounds, untouched)) == tuple(map(anchored.bounds, untouched))
 
 
 # --- [MARKS_QURANIC_AND_WORDSIGNS]

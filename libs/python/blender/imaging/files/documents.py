@@ -1,12 +1,12 @@
 """Layered TIFF documents with Photoshop layer data and Linear Raw DNG frames through tifffile."""
 
-from collections.abc import Sequence
+from collections.abc import Callable, Iterator, Sequence
 import fractions
 import functools
 import io
 import pathlib
 import struct
-from typing import Final, Self
+from typing import Self
 
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.extra.result import catch
@@ -15,9 +15,11 @@ import numpy
 from numpy.typing import NDArray
 import psdtags
 import PyOpenColorIO
+from scipy.constants import centi, inch
 import tifffile
 
-from rasm.records import Fault, Finite, joined, Outcome, Reason
+from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.fields import Finite
 
 from ..errors import ImagingReason
 from ..geometry.lenses import Optics
@@ -27,12 +29,6 @@ from .images import profile, written
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type DocumentLayers = tuple[PixelLayer | LayerGroup, ...]
-type LayerStack = tuple[tuple[PixelLayer | LayerGroup, ...], ...]
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-IMAGE_SOURCE_DATA_TAG: Final = 37724
-DEFAULT_DENSITY: Final = 72.0 / 0.0254
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -67,61 +63,31 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     colorspace: str
     density: float
 
-    @classmethod
-    def layer_names(cls, path: pathlib.Path) -> Outcome[tuple[str, ...]]:
-        """Reads Photoshop layer and group names from TIFF tag 37724 headers without decoding composite or channel pixels.
+    @staticmethod
+    def layer_names(path: pathlib.Path) -> Outcome[tuple[str, ...]]:
+        """Reads Photoshop layer and group names without decoding the composite or channel pixels."""
 
-        Returns:
-            Ordered layer and group names (excluding synthetic group-closing dividers), `UNREADABLE` fault on IO error, or `CORRUPT_IMAGE` fault on malformed TIFF/PSD data.
-        """
-        try:
-            tag_data = psdtags.read_tifftag(path, IMAGE_SOURCE_DATA_TAG)
-        except OSError as error:
-            return Error(Fault.of(Reason.UNREADABLE, path, error))
-        except (tifffile.TiffFileError, ValueError, KeyError, IndexError) as error:
-            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, path, error))
-        if tag_data is None:
-            return Ok(())
-        if not isinstance(tag_data, (bytes, bytearray, memoryview)):
-            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, path, f"unexpected ImageSourceData tag type {type(tag_data).__name__}"))
-        try:
-            headers = read_layer_headers(bytes(tag_data))
-        except (ValueError, struct.error, AssertionError, KeyError, IndexError) as error:
-            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, path, error))
-        return Ok(tuple(unicode_name(layer) for layer in headers if section_divider(layer) is not psdtags.PsdSectionDividerType.BOUNDING_SECTION_DIVIDER))
+        def names(_page: tifffile.TiffPage, data: bytes | None) -> Outcome[tuple[str, ...]]:
+            headers = read_layer_headers(data) if data is not None else ()
+            return Ok(tuple(unicode_name(layer) for layer in headers if (setting := section_divider(layer)) is None or setting.kind is not psdtags.PsdSectionDividerType.BOUNDING_SECTION_DIVIDER))
+
+        return _read_page(path, names)
 
     @classmethod
     def read(cls, path: pathlib.Path, *, colorspace: str = "") -> Outcome[Self]:
-        """Reads a layered TIFF document's composite plane, resolution density, and Photoshop layer tree.
+        """Reads a layered TIFF document's composite plane, resolution density, and Photoshop layer tree."""
 
-        Returns:
-            Decoded document, `UNREADABLE` fault on IO error, or `CORRUPT_IMAGE` fault on malformed TIFF or PSD layer data.
-        """
-        try:
-            with tifffile.TiffFile(path) as tif:
-                page = tif.pages[0].aspage()
-                raw_composite = numpy.asarray(page.asarray())
-                density = page_density(page)
-                source_tag = page.tags.valueof(IMAGE_SOURCE_DATA_TAG)
-        except OSError as error:
-            return Error(Fault.of(Reason.UNREADABLE, path, error))
-        except (tifffile.TiffFileError, ValueError, KeyError, IndexError) as error:
-            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, path, error))
+        def document(page: tifffile.TiffPage, data: bytes | None) -> Outcome[Self]:
+            source = numpy.asarray(page.asarray())
+            match typed_plane(source):
+                case None:
+                    return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, path, f"unsupported composite dtype {source.dtype}"))
+                case composite:
+                    records = psdtags.TiffImageSourceData.frombytes(data, name=path.name).layers.layers if data is not None else ()
+                    layers = rebuild_layer_tree(records, (composite.shape[0], composite.shape[1]), composite.dtype)
+                    return Ok(cls(layers=layers, composite=composite, colorspace=colorspace, density=page_density(page)))
 
-        composite = typed_plane(raw_composite)
-        if composite is None:
-            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, path, f"unsupported composite dtype {raw_composite.dtype}"))
-        if source_tag is None:
-            return Ok(cls(layers=(), composite=composite, colorspace=colorspace, density=density))
-        if not isinstance(source_tag, (bytes, bytearray, memoryview)):
-            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, path, f"unexpected ImageSourceData tag type {type(source_tag).__name__}"))
-        try:
-            parsed = psdtags.TiffImageSourceData.frombytes(bytes(source_tag), name=path.name)
-            height, width = composite.shape[:2]
-            layers = rebuild_layer_tree(parsed.layers.layers, (height, width), composite.dtype)
-        except (ValueError, struct.error, AssertionError, KeyError, IndexError) as error:
-            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, path, error))
-        return Ok(cls(layers=layers, composite=composite, colorspace=colorspace, density=density))
+        return _read_page(path, document)
 
     def written(self, path: pathlib.Path, config: PyOpenColorIO.Config) -> Outcome[pathlib.Path]:
         """Writes layered TIFF with colorspace ICC profile.
@@ -183,6 +149,7 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         tagged = catch(source.tifftag, exception=struct.error)(compression=psdtags.PsdCompressionType.ZIP, maxworkers=tifffile.TIFF.MAXWORKERS).map_error(
             functools.partial(Fault.of, Reason.UNWRITABLE, path)
         )
+        resolution = self.density * inch
         return joined(
             lambda tagged, iccprofile: written(
                 path,
@@ -195,7 +162,7 @@ class Document(msgspec.Struct, frozen=True, kw_only=True, eq=False):
                     compression=tifffile.COMPRESSION.ADOBE_DEFLATE,
                     predictor=tifffile.PREDICTOR.HORIZONTAL if numpy.issubdtype(self.composite.dtype, numpy.integer) else tifffile.PREDICTOR.NONE,
                     iccprofile=iccprofile.to_optional(),
-                    resolution=(self.density * 0.0254, self.density * 0.0254),
+                    resolution=(resolution, resolution),
                     resolutionunit=tifffile.RESUNIT.INCH,
                     byteorder=source.byteorder,
                     metadata=None,
@@ -275,6 +242,24 @@ class LinearRaw(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def _read_page[T](path: pathlib.Path, decode: Callable[[tifffile.TiffPage, bytes | None], Outcome[T]]) -> Outcome[T]:
+    """Opens the composite page and decodes its optional Photoshop tag within the file lifetime."""
+    try:
+        with tifffile.TiffFile(path) as tif:
+            page = tif.pages[0].aspage()
+            match page.tags.valueof("ImageSourceData"):
+                case None:
+                    return decode(page, None)
+                case bytes() | bytearray() | memoryview() as data:
+                    return decode(page, bytes(data))
+                case other:
+                    return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, path, f"unexpected ImageSourceData tag type {type(other).__name__}"))
+    except OSError as error:
+        return Error(Fault.of(Reason.UNREADABLE, path, error))
+    except (tifffile.TiffFileError, ValueError, struct.error, AssertionError, KeyError, IndexError) as error:
+        return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, path, error))
+
+
 def typed_plane(array: "NDArray[numpy.generic[object]]") -> NDArray[Coded] | None:
     """Narrows a decoded TIFF or big-endian PSD channel array to a native-endian `Coded` dtype or returns None."""
     match (array.dtype.kind, array.dtype.itemsize):
@@ -291,21 +276,22 @@ def typed_plane(array: "NDArray[numpy.generic[object]]") -> NDArray[Coded] | Non
 def page_density(page: tifffile.TiffPage) -> float:
     """Computes pixel density in pixels per meter from TIFF resolution tags."""
     raw = page.tags.valueof("XResolution")
-    if raw is None:
-        return DEFAULT_DENSITY
-    if isinstance(raw, tuple) and len(raw) == 2:
-        numerator, denominator = raw
-        rate = float(numerator) / float(denominator) if denominator else 0.0
-    else:
-        rate = float(raw)
-    if rate <= 0.0:
-        return DEFAULT_DENSITY
-    unit = page.tags.valueof("ResolutionUnit")
-    if unit == tifffile.RESUNIT.CENTIMETER:
-        return rate * 100.0
-    if unit == tifffile.RESUNIT.INCH:
-        return rate / 0.0254
-    return rate
+    match raw:
+        case None | (_, 0):
+            rate = 0.0
+        case numerator, denominator:
+            rate = float(numerator) / float(denominator)
+        case _:
+            rate = float(raw)
+    match rate, page.tags.valueof("ResolutionUnit"):
+        case value, _ if value <= 0.0:
+            return 72.0 / inch
+        case _, tifffile.RESUNIT.CENTIMETER:
+            return rate / centi
+        case _, tifffile.RESUNIT.INCH:
+            return rate / inch
+        case _:
+            return rate
 
 
 def unicode_name(layer: psdtags.PsdLayer) -> str:
@@ -313,10 +299,9 @@ def unicode_name(layer: psdtags.PsdLayer) -> str:
     return next((item.value for item in layer.info if isinstance(item, psdtags.PsdString) and item.key == psdtags.PsdKey.UNICODE_LAYER_NAME), layer.name)
 
 
-def section_divider(layer: psdtags.PsdLayer) -> psdtags.PsdSectionDividerType | None:
-    """Returns the Photoshop section divider type of `layer`, or None for a pixel layer."""
-    setting = next((item for item in layer.info if isinstance(item, psdtags.PsdSectionDividerSetting)), None)
-    return None if setting is None else setting.kind
+def section_divider(layer: psdtags.PsdLayer) -> psdtags.PsdSectionDividerSetting | None:
+    """Returns the Photoshop section divider of a layer, or None for pixel data."""
+    return next((item for item in layer.info if isinstance(item, psdtags.PsdSectionDividerSetting)), None)
 
 
 def read_layer_headers(data: bytes) -> tuple[psdtags.PsdLayer, ...]:
@@ -332,20 +317,14 @@ def read_layer_headers(data: bytes) -> tuple[psdtags.PsdLayer, ...]:
         psdformat = psdtags.PsdFormat(marker)
         stream.seek(-4, io.SEEK_CUR)
 
-        def scan() -> tuple[psdtags.PsdLayer, ...]:
-            if stream.read(4) != psdformat:
-                return ()
+        while stream.read(4) == psdformat:
             key = psdtags.PsdKey(psdformat.read_signature(stream))
             size = psdformat.read_size(stream, key)
-            start = stream.tell()
             if size > 0 and key in psdtags.PsdLayers.TYPES:
                 count = abs(int(psdformat.read(stream, "h")))
                 return tuple(psdtags.PsdLayer.read(stream, psdformat) for _ in range(count))
-            padded = size + (4 - size % 4) % 4
-            stream.seek(start + padded)
-            return scan()
-
-        return scan()
+            stream.seek(size + (-size % 4), io.SEEK_CUR)
+        return ()
 
 
 def place_channel(plane: NDArray[Coded] | None, rectangle: psdtags.PsdRectangle, canvas: tuple[int, int], dtype: numpy.dtype[Coded], *, fill: float = 0.0) -> NDArray[Coded]:
@@ -366,35 +345,35 @@ def place_channel(plane: NDArray[Coded] | None, rectangle: psdtags.PsdRectangle,
 
 def rebuild_layer_tree(records: Sequence[psdtags.PsdLayer], canvas: tuple[int, int], dtype: numpy.dtype[Coded]) -> DocumentLayers:
     """Reconstructs bottom-first `PixelLayer` and nested `LayerGroup` nodes from flat Photoshop layer records."""
-    opaque = 1.0 if dtype.type is numpy.float32 else float(numpy.iinfo(numpy.uint8 if dtype.type is numpy.uint8 else numpy.uint16).max)
+    sample, remaining = dtype.type, reversed(records)
+    opaque = float(numpy.iinfo(sample).max) if issubclass(sample, numpy.unsignedinteger) else 1.0
 
-    def step(stack: LayerStack, layer: psdtags.PsdLayer) -> LayerStack:
-        setting = next((item for item in layer.info if isinstance(item, psdtags.PsdSectionDividerSetting)), None)
-        kind = None if setting is None else setting.kind
-        if kind is psdtags.PsdSectionDividerType.BOUNDING_SECTION_DIVIDER:
-            return (*stack, ())
-        if kind in {psdtags.PsdSectionDividerType.OPEN_FOLDER, psdtags.PsdSectionDividerType.CLOSED_FOLDER}:
-            if len(stack) == 1:
-                message = f"unmatched layer group section divider for {unicode_name(layer)!r}"
-                raise ValueError(message)
-            mode = setting.blendmode if setting is not None and setting.blendmode is not None else layer.blendmode
-            group = LayerGroup(name=unicode_name(layer), layers=stack[-1], mode=mode, opacity=layer.opacity / 255.0, visible=not bool(layer.flags & psdtags.PsdLayerFlag.VISIBLE))
-            return (*stack[:-2], (*stack[-2], group))
+    def placed(layer: psdtags.PsdLayer, name: str, opacity: float, *, visible: bool) -> PixelLayer:
         by_id = {channel.channelid: typed_plane(numpy.asarray(channel.data)) for channel in layer.channels if channel.data is not None}
         rgb = numpy.stack(tuple(place_channel(by_id.get(psdtags.PsdChannelId(index)), layer.rectangle, canvas, dtype) for index in range(3)), axis=-1)
         alpha = place_channel(by_id.get(psdtags.PsdChannelId.TRANSPARENCY_MASK), layer.rectangle, canvas, dtype, fill=opaque)
         mask_plane = by_id.get(psdtags.PsdChannelId.USER_LAYER_MASK)
         mask: Option[NDArray[Coded]] = Some(place_channel(mask_plane, rectangle, canvas, dtype)) if mask_plane is not None and (rectangle := layer.mask.rectangle) is not None else NOTHING
-        pixel_layer = PixelLayer(
-            name=unicode_name(layer), color=rgb, alpha=alpha, mask=mask, mode=layer.blendmode, opacity=layer.opacity / 255.0, visible=not bool(layer.flags & psdtags.PsdLayerFlag.VISIBLE)
-        )
-        return (*stack[:-1], (*stack[-1], pixel_layer))
+        return PixelLayer(name=name, color=rgb, alpha=alpha, mask=mask, mode=layer.blendmode, opacity=opacity, visible=visible)
 
-    final = functools.reduce(step, records, ((),))
-    if len(final) != 1:
-        message = "unclosed layer group in ImageSourceData"
-        raise ValueError(message)
-    return final[0]
+    def children(group: str | None = None) -> Iterator[PixelLayer | LayerGroup]:
+        for layer in remaining:
+            name, opacity, visible = unicode_name(layer), layer.opacity / 255.0, not bool(layer.flags & psdtags.PsdLayerFlag.VISIBLE)
+            match section_divider(layer):
+                case psdtags.PsdSectionDividerSetting(kind=psdtags.PsdSectionDividerType.BOUNDING_SECTION_DIVIDER):
+                    break
+                case psdtags.PsdSectionDividerSetting(kind=psdtags.PsdSectionDividerType.OPEN_FOLDER | psdtags.PsdSectionDividerType.CLOSED_FOLDER, blendmode=mode):
+                    yield LayerGroup(name=name, layers=tuple(children(name))[::-1], mode=layer.blendmode if mode is None else mode, opacity=opacity, visible=visible)
+                case _:
+                    yield placed(layer, name, opacity, visible=visible)
+        else:
+            if group is not None:
+                raise ValueError(f"Unmatched layer group section divider for {group!r}")
+            return
+        if group is None:
+            raise ValueError("Unclosed ImageSourceData layer group")
+
+    return tuple(children())[::-1]
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

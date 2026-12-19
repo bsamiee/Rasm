@@ -52,62 +52,24 @@ public closed record ParameterOwner {
             Effect { Value: var data } => data.GetParameter(name),
         })
             from lent in Scopes.Acquired(IO.pure(held.Bind(static found => Optional(found as IDisposable))))
-            from value in IO.lift(held.Bind(found => Optional(new NamedValue(name, found).Value)).Traverse(found => Conversions.Cast<T>(found, name)).As())
+            from value in IO.lift(held.Bind(static found => Optional(found switch {
+                Variant variant => variant.AsObject(),
+                Field field => field.ValueAsObject(),
+                _ => found,
+            })).Traverse(found => Conversions.Cast<T>(found, name)).As())
             select value).Bracket();
 
     public IO<Unit> Write(string name, object value)
         => this switch {
             Content { Value: var content, Requirement: var requirement } => requirement.Match(
-                Some: extra => IO.lift(() => Variant(value).Bind(held => Native.Value<byte>((content.Id, name, extra), _ => Written(content, name, extra, held), content)))
-                    .Map(static _ => unit)
+                Some: extra => use(() => new Variant(value))
+                    .Bind(variant => Calls.Accepted(() => content.SetExtraRequirementParameter(name, extra, variant, RenderContent.ExtraRequirementsSetContexts.Program)))
+                    .Bracket()
                     .OnMainThread,
                 None: () => Calls.Accepted(() => content.SetParameter(name, value))),
             Meshes { Value: var owner, Provider: var provider } => IO.lift(() => owner.SetCustomRenderMeshParameter(provider, name, value)),
             Effect { Value: var data } => Calls.Accepted(() => data.SetParameter(name, value)),
         };
-
-    // --- [VARIANTS]
-
-    private static Fin<(rhino_variant Value, string Text, byte[] Bytes)> Variant(object? value)
-        => value switch {
-            null => Held(rhino_variant_kind.@null, []),
-            bool flag => Held(rhino_variant_kind.@bool, [flag ? 1d : 0d]),
-            int number => Held(rhino_variant_kind.integer, [number]),
-            float number => Held(rhino_variant_kind.@float, [number]),
-            double number => Held(rhino_variant_kind.@double, [number]),
-            Color color => Variant(new Color4f(color)),
-            Color4f color => Held(rhino_variant_kind.color, [color.R, color.G, color.B, color.A]),
-            Vector2d vector => Held(rhino_variant_kind.vector2, [vector.X, vector.Y]),
-            Point2d point => Held(rhino_variant_kind.vector2, [point.X, point.Y]),
-            Vector3d vector => Held(rhino_variant_kind.vector3, [vector.X, vector.Y, vector.Z]),
-            Point3d point => Held(rhino_variant_kind.vector3, [point.X, point.Y, point.Z]),
-            Point4d point => Held(rhino_variant_kind.point4, [point.X, point.Y, point.Z, point.W]),
-            Transform xform => Held(rhino_variant_kind.matrix, [.. Enumerable.Range(0, 16).Select(entry => xform[entry / 4, entry % 4])]),
-            Guid id => Held(rhino_variant_kind.uuid, []).Map(held => held with { Value = held.Value with { id = id } }),
-            DateTime time => Held(rhino_variant_kind.time, []).Map(held => held with { Value = held.Value with { time = new DateTimeOffset(time).ToUnixTimeSeconds() } }),
-            string text => Held(rhino_variant_kind.@string, []).Map(held => held with { Text = text }),
-            byte[] bytes => Held(rhino_variant_kind.buffer, []).Map(held => held with { Bytes = bytes }),
-            _ => Fault.Of(RhinoReason.Unsupported, value.GetType()),
-        };
-
-    private static Fin<(rhino_variant Value, string Text, byte[] Bytes)> Held(rhino_variant_kind kind, ReadOnlySpan<double> values) {
-        rhino_variant held = new() { kind = kind };
-        values.CopyTo(held.values);
-        return (held, "", []);
-    }
-
-    private static unsafe rhino_status Written(RenderContent content, string name, string extra, (rhino_variant Value, string Text, byte[] Bytes) held) {
-        fixed (char* parameter = name, requirement = extra, text = held.Text)
-        fixed (byte* bytes = held.Bytes) {
-            rhino_variant variant = held.Value with { text = new() { units = (ushort*)text, count = (nuint)held.Text.Length }, bytes = bytes, count = (nuint)held.Bytes.Length };
-            return HostNative.rhino_content_requirement_write(
-                (void*)content.CppPointer,
-                new() { units = (ushort*)parameter, count = (nuint)name.Length },
-                new() { units = (ushort*)requirement, count = (nuint)extra.Length },
-                &variant,
-                rhino_requirement_context.program);
-        }
-    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -165,13 +127,15 @@ public static class ContentField {
 
     // --- [FIELDS]
 
-    public static ContentField<TState> Of<TState, T>(string key, Lens<TState, T> value, FieldTexture texture = FieldTexture.None) where TState : notnull where T : notnull
-        => new(
+    public static ContentField<TState> Of<TState, T>(string key, Lens<TState, T> value, FieldTexture texture = FieldTexture.None) where TState : notnull where T : notnull {
+        Fin<FieldKind> kind = Kind(key, typeof(T));
+        return new(
             key,
-            (row, content, prompt, state) => Kind(key, typeof(T)).Bind(kind => Bound(row, content, prompt, value.Get(state), typeof(T), kind, texture)),
-            (field, state) => Kind(key, typeof(T)).Bind(kind => Conversions.Cast<T>(kind.Read(field), key)).Map(read => value.Set(read, state)),
+            (row, content, prompt, state) => kind.Bind(found => Bound(row, content, prompt, value.Get(state), typeof(T), found, texture)),
+            (field, state) => kind.Bind(found => Conversions.Cast<T>(found.Read(field), key)).Map(read => value.Set(read, state)),
             state => value.Get(state),
             file: false);
+    }
 
     public static ContentField<TState> File<TState>(string key, Lens<TState, string> path) where TState : notnull
         => new(

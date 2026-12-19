@@ -410,7 +410,7 @@ internal static class ArchGuides {
             .Filter(row => row.First > low + ArchProfile.Tolerance && row.First < high - ArchProfile.Tolerance)
             .Map(row => (count / (left ? row.First : 2d - row.First) - adjustment, arch.At(row.Second.Middle))).Strict();
         return Rail.Through([(At: from, Point: arch.At(section.Across(start).Middle)),
-            .. (start < end ? interior : interior.Rev()), (At: to, Point: arch.At(section.Across(end).Middle))]);
+            .. start < end ? interior : interior.Rev(), (At: to, Point: arch.At(section.Across(end).Middle))]);
     }
 
     private static Line BedLine(Arch arch, RingSection section, double station)

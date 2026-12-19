@@ -41,19 +41,19 @@ struct Xray_density {
 
 static inline auto quad_corner(const uint vertex_number) -> float2 { return float2(float(vertex_number & 1U), float((vertex_number >> 1U) & 1U)) * 2.0F - 1.0F; }
 
-static inline auto dash_coverage(const float arc, const float phase, const float footprint, const float4 first, const float4 second) -> float {
-    const float4 a = float4(first.x, first.x + first.y, first.x + first.y + first.z, metal::dot(first, 1.0F));
-    const float4 b = a.w + float4(second.x, second.x + second.y, second.x + second.y + second.z, metal::dot(second, 1.0F));
-    const float total = b.w;
+static inline auto dash_coverage(const float2 arc, const float phase, const float footprint, const float4 first, const float4 second) -> float {
+    const float first_period = metal::dot(first, 1.0F);
+    const float total = first_period + metal::dot(second, 1.0F);
     const float lit = metal::dot(first.xz + second.xz, 1.0F);
     const auto sampled = [&] {
-        const float at = metal::fract((arc + phase) / total) * total;
-        const float4 start(0.0F, a.y, a.w, b.y);
-        const float4 end(a.x, a.z, b.x, b.z);
-        const float4 offset = metal::abs(at - metal::mix(start, end, 0.5F));
-        const float4 edge = metal::select(float4(INFINITY), metal::min(offset, total - offset) - (end - start) * 0.5F, end > start);
-        const float distance = metal::min(metal::min3(edge.x, edge.y, edge.z), edge.w);
-        return metal::mix(metal::saturate(0.5F - distance / footprint), lit / total, metal::smoothstep(0.4F * total, total, footprint));
+        const float4 start(0.0F, first.x + first.y, first_period, first_period + second.x + second.y);
+        const float4 widths = float4(first.xz, second.xz);
+        const float cycles = footprint / total;
+        const float period = metal::dot(metal::precise::fmod(float3(arc, phase), float3(total)), 1.0F) / total;
+        const float at = metal::fract(period - metal::fract(0.5F * cycles)) * total;
+        const float span = metal::fract(cycles) * total;
+        const auto area = [&](const float4 relative) { return metal::max(0.0F, metal::min(span, widths - relative) - metal::max(0.0F, -relative)); };
+        return metal::saturate(metal::fma(footprint - span, lit / total, metal::dot(area(at - start) + area(at - total - start), 1.0F)) / footprint);
     };
     return total <= 0.0F || lit >= total ? 1.0F : lit > 0.0F ? sampled() : 0.0F;
 }
@@ -92,14 +92,13 @@ static inline auto dash_coverage(const float arc, const float phase, const float
     const float4 clip = corner.x < 0.0F ? first : second;
     const float2 offset = padding * (normal * corner.y + tangent * corner.x) * float2(2.0F, -2.0F) / options.xy;
     const float4 position = float4(clip.xy + offset * clip.w, clip.zw);
-    const float2 arc_range = metal::mix(float2(start.w), float2(end.w), clipped);
     const bool projected_arc = attributes.y > 0.0F;
-    const float arc_length = projected_arc ? segment_pixels : arc_range.y - arc_range.x;
+    const float arc_length = projected_arc ? segment_pixels : (end.w - start.w) * (clipped.y - clipped.x);
     const float2 depths = float2(first.z / metal::max(first.w, 1e-6F), second.z / metal::max(second.w, 1e-6F));
     return {
         clipped.x > clipped.y ? float4(2.0F, 2.0F, 2.0F, 1.0F) : position,
         float4(start_pixel, end_pixel),
-        float4(projected_arc ? start.w : arc_range.x, arc_length, depths),
+        float4(projected_arc ? start.w : metal::mix(start.w, end.w, clipped.x), arc_length, depths),
         float4(clipped, attributes.z, attributes.y),
         1.0F / metal::max(float2(first.w, second.w), 1e-6F),
         pencil_line ? unit_draws(int4(as_type<int>(attributes.x), int(pass), 0, 0), as_type<uint>(settings.graphite.w)).xy : float2(0.0F),
@@ -123,7 +122,7 @@ static inline auto dash_coverage(const float arc, const float phase, const float
     const float reciprocal = metal::mix(in.reciprocal_depth.x, in.reciprocal_depth.y, progress);
     const float perspective = progress * in.reciprocal_depth.y / reciprocal;
     const float world_distance = metal::mix(in.segment.x, in.segment.y, perspective) * in.segment.z;
-    const float arc = in.arc.x + (in.segment.w > 0.0F ? progress : perspective) * in.arc.y;
+    const float arc = (in.segment.w > 0.0F ? progress : perspective) * in.arc.y;
     const float arc_aa = metal::max(metal::fwidth(arc), 1e-6F);
     const float4 visibility = settings.visibility;
     const float depth_delta = line_occlusion ? ndc_depth - shading::scene_depth(settings.camera.projection, scene.read(uint2(pixel))) - visibility.x : -INFINITY;
@@ -149,7 +148,7 @@ static inline auto dash_coverage(const float arc, const float phase, const float
     };
     const float edge = pen.cap == shader_draft_cap_round ? metal::fast::length(segment_offset(pixel, start, end)) - radius : rectangular();
     const float coverage = metal::saturate(0.5F - edge) * metal::saturate(width);
-    const float dash = dash_coverage(arc, pen.phase, arc_aa, pen.first, pen.second);
+    const float dash = dash_coverage(float2(in.arc.x, arc), pen.phase, arc_aa, pen.first, pen.second);
     const float grain = pencil_line ? metal::mix(1.0F, shading::random_pixel(uint2(pixel), branch(seed, 1U)).x, pencil.w) : 1.0F;
     const float fade = hidden ? 1.0F - visibility.y * metal::smoothstep(0.0F, visibility.z, depth_delta) : 1.0F;
     return shading::with_coverage(stroke, coverage * dash * grain * fade);

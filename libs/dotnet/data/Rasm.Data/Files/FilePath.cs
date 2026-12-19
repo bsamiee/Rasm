@@ -152,26 +152,22 @@ public sealed partial class FolderPath : DomainType<FolderPath, string> {
         return string.Equals(normalizedPath, normalizedRoot, comparison)
             || (normalizedPath.StartsWith(normalizedRoot, comparison)
                 && normalizedPath.Length > normalizedRoot.Length
-                && (normalizedRoot.EndsWith(Path.DirectorySeparatorChar) || normalizedPath[normalizedRoot.Length] == Path.DirectorySeparatorChar));
+                && (Path.EndsInDirectorySeparator(normalizedRoot) || normalizedPath[normalizedRoot.Length] == Path.DirectorySeparatorChar));
     }
 
     private static Fin<string> Canonical(string full, int depth) {
         if (depth > 40)
             return Fault.Of(DataReason.AccessDenied, full);
 
-        string normalized = Path.GetPathRoot(full) is { } root && string.Equals(full, root, StringComparison.Ordinal)
-            ? full
-            : Path.TrimEndingDirectorySeparator(full);
-        if (Path.GetDirectoryName(normalized) is not { Length: > 0 } parent || string.Equals(parent, normalized, StringComparison.Ordinal))
-            return normalized;
-
-        return Canonical(parent, depth).Bind(resolvedParent => {
-            string candidate = Path.Join(resolvedParent, Path.GetFileName(normalized));
-            FileInfo info = new(candidate);
-            return info.LinkTarget is { } raw
-                ? Canonical(Path.GetFullPath(raw, resolvedParent), depth + 1)
-                : candidate;
-        });
+        string normalized = Path.TrimEndingDirectorySeparator(full);
+        return Path.GetDirectoryName(normalized) is { Length: > 0 } parent && !string.Equals(parent, normalized, StringComparison.Ordinal)
+            ? Canonical(parent, depth).Bind(resolvedParent => {
+                string candidate = Path.Join(resolvedParent, Path.GetFileName(normalized));
+                return new FileInfo(candidate).LinkTarget is { } raw
+                    ? Canonical(Path.GetFullPath(raw, resolvedParent), depth + 1)
+                    : candidate;
+            })
+            : normalized;
     }
 
     public string To() => _value;

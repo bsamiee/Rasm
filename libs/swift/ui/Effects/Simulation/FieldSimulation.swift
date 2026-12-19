@@ -90,17 +90,20 @@ public enum FieldSimulation: Sendable {
             settings.allSatisfy { $0.isFinite && $0 >= 0 } && [fluid.buoyancy, fluid.swirl, fluid.lightDirection.x, fluid.lightDirection.y].allSatisfy(\.isFinite)
                 && (1...(Int.max / 2)).contains(fluid.pressureIterations) && fluid.sourceHeight <= 1 && (0...1).contains(fluid.advectionCorrection), .parameters)
         let mask = try blocked(by: obstacles, image: obstacleImage, over: injection, in: context, session: session.instance(ObjectIdentifier(Fluid.self)), into: &graph)
-        let field = try stored(Fluid.self, at: destination, formats: [.rg32Float, .rg32Float, .r32Float, .r32Float, .rgba16Float, .rgba16Float, .rgba16Float], session: session, in: graph)
+        let field = try stored(Fluid.self, at: destination, formats: [.rg32Float, .rg32Float, .r32Float, .r32Float, .rgba16Float, .rgba16Float], session: session, in: graph)
         let velocity = field.textures[0]
         let advected = field.textures[1]
         let divergence = field.textures[2]
         let pressure = field.textures[3]
         let dye = field.textures[4]
-        let predictor = field.textures[5]
-        let nextDye = field.textures[6]
+        let nextDye = field.textures[5]
+        let predictor =
+            deltaTime > 0 && fluid.advectionCorrection > 0
+            ? try session.instance(ObjectIdentifier(Fluid.self)).resources(of: Fluid.self, for: (destination.width, destination.height), in: graph) { allocator throws(RenderingError) in
+                try allocator.texture(width: destination.width, height: destination.height, pixelFormat: .rgba16Float, label: "Fluid.Advection")
+            } : nil
         let motion = SIMD4(deltaTime, exp(-fluid.damping * deltaTime), fluid.buoyancy, fluid.swirl)
         let transport = SIMD4(deltaTime, exp(-fluid.dissipation * deltaTime), fluid.injectionRate, fluid.advectionCorrection)
-        let swirls = fluid.swirl != 0 && deltaTime > 0
         let extent = SIMD2(Float(destination.width), Float(destination.height))
         let direction = SIMD2<Double>(fluid.lightDirection)
         let travel = direction == .zero ? .zero : simd_normalize(direction) * (Double(fluid.lightReach) * Double(min(extent.x, extent.y)))
@@ -108,23 +111,26 @@ public enum FieldSimulation: Sendable {
         let light = SIMD2<Float>(simd_clamp(travel, -bounds, bounds))
         let lighting = SIMD4(light.x, light.y, fluid.shadowDepth, fluid.sourceHeight * extent.y)
         let initialization = [velocity, pressure, dye].map { texture in EffectLibrary.seed("field_zero", arguments: field.seeds, textures: [texture]) }
-        let vorticity = swirls ? [EffectLibrary.pass("field_fluid_vorticity", textures: [divergence, velocity])] : []
-        let cells = destination.width * destination.height
-        let pressurePasses: [Pass] = relaxations(sweeps: fluid.pressureIterations, over: max(destination.width, destination.height)).compactMap { half, relaxation in
-            let parity = half % 2
-            let threads = (cells + 1 - parity) / 2
-            return threads > 0
-                ? EffectLibrary.pass(
-                    "field_fluid_pressure", textures: [pressure, divergence, mask], buffers: [.value(SIMD2(Float(parity), relaxation))], grid: .threads(MTLSize(width: threads, height: 1, depth: 1)))
-                : nil
-        }
-        let passes =
-            initialization + vorticity + [
+        func step() -> [Pass] {
+            let swirls = fluid.swirl != 0
+            let vorticity = swirls ? [EffectLibrary.pass("field_fluid_vorticity", textures: [divergence, velocity])] : []
+            let cells = destination.width * destination.height
+            let pressurePasses = relaxations(sweeps: fluid.pressureIterations, over: max(destination.width, destination.height)).compactMap { half, relaxation -> Pass? in
+                let parity = half % 2
+                let threads = (cells + 1 - parity) / 2
+                return threads > 0
+                    ? EffectLibrary.pass(
+                        "field_fluid_pressure", textures: [pressure, divergence, mask], buffers: [.value(SIMD2(Float(parity), relaxation))],
+                        grid: .threads(MTLSize(width: threads, height: 1, depth: 1))) : nil
+            }
+            return vorticity + [
                 EffectLibrary.pass("field_fluid_velocity", textures: [advected, velocity, force, dye, swirls ? divergence : nil, mask], buffers: [.value(motion)], constants: [0: .bool(swirls)]),
-                EffectLibrary.pass("field_fluid_divergence", textures: [divergence, advected])
-            ] + pressurePasses + [
-                EffectLibrary.pass("field_fluid_project", textures: [velocity, advected, pressure, mask]),
-                EffectLibrary.pass("field_fluid_dust_predict", textures: [predictor, dye, velocity, mask], buffers: [.value(deltaTime)]),
+                EffectLibrary.pass("field_fluid_divergence", textures: [divergence, advected, mask])
+            ] + pressurePasses + [EffectLibrary.pass("field_fluid_project", textures: [velocity, advected, pressure, mask])]
+        }
+        let prediction = predictor.map { EffectLibrary.pass("field_fluid_dust_predict", textures: [$0, dye, velocity, mask], buffers: [.value(deltaTime)]) }
+        let passes =
+            initialization + (deltaTime > 0 ? step() : []) + [prediction].compactMap(\.self) + [
                 EffectLibrary.pass("field_fluid_dust", textures: [destination, nextDye, dye, velocity, injection, predictor, mask], buffers: [.value(transport), .value(lighting)])
             ]
         try EffectLibrary.encode(passes, into: &graph, retiring: field.seeds, preserving: [(nextDye, dye)])

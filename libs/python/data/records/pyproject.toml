@@ -3,7 +3,7 @@
 [project]
 name              = "rasm-records"
 version           = "0.1.0"
-description       = "Record model every Rasm Python package builds on: fault results, field domains, record files and stores, and keyed record trees"
+description       = "Typed result accumulation, immutable record editing, atomic record files, and keyed tree diffs"
 classifiers       = ["Private :: Do Not Upload"]
 requires-python   = ">=3.13"
 import-names      = ["rasm.records"]

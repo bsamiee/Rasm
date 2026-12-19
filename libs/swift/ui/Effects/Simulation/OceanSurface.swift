@@ -139,7 +139,7 @@ public struct OceanSurface: Equatable, Sendable {
     public func encode(
         _ workspace: Workspace, to output: any MTLTexture, into graph: inout PassGraph, sky: ClearSky.Lookup? = nil, context: EffectContext = .idle, persistentFoam: (any MTLTexture)? = nil
     ) throws(RenderingError) {
-        try output.validateWrite(inputs: [sky?.scattering].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
+        try output.validateWrite(inputs: [sky?.scattering, sky?.optics.depth].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         try RenderingError.require(workspace.waveMaps.device === output.device, .sameDevice)
         try RenderingError.require(persistentFoam.map { texture in workspace.foamMaps.contains { $0 === texture } } ?? true, .parameters)
         let absorption = [waterAbsorption.x, waterAbsorption.y, waterAbsorption.z]
@@ -156,7 +156,8 @@ public struct OceanSurface: Equatable, Sendable {
             foam_coverage: min(max(foam, 0), 1), roughness: min(max(waterRoughness, 0.015), 1), refractive_index: refractiveIndex, depth: max(sea.depth, 0.01),
             horizon: Float(sin(horizonSoftness.radians)), encoding: encoding)
         let function = sky == nil ? "render_ocean" : "render_ocean_with_sky"
-        let pass = EffectLibrary.pass(function, textures: [output, workspace.waveMaps, sky?.scattering, persistentFoam], buffers: [.value(parameters)])
+        let buffers = [Pass.Argument.value(parameters)] + (sky.map { [.value($0.record)] } ?? [])
+        let pass = EffectLibrary.pass(function, textures: [output, workspace.waveMaps, sky?.scattering, persistentFoam, sky?.optics.depth], buffers: buffers)
         try EffectLibrary.encode([pass], into: &graph)
     }
 

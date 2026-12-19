@@ -170,11 +170,11 @@ static inline auto ranked(const float4 value, const int rank) -> float4 { return
 template <int Span, typename T, typename Step, typename Done, typename... Bound>
 static inline auto lattice_fold(const T initial, const int rank, const Step& step, const Done& done, const Bound... bound) {
     const int count = int4(Span, Span * Span, Span * Span * Span, Span * Span * Span * Span)[rank - 1];
-    const auto fold = [&](const auto& self, const T state, const int index) -> decltype(done(initial)) {
-        const int4 offset = int4(index) / int4(1, Span, Span * Span, Span * Span * Span) % Span + (1 - Span) / 2;
-        return index < count ? self(self, step(state, ranked(float4(offset), rank), bound...), index + 1) : done(state);
+    const auto sampled = [&](const uint index, const T state) {
+        const int4 offset = int4(int(index)) / int4(1, Span, Span * Span, Span * Span * Span) % Span + (1 - Span) / 2;
+        return step(state, ranked(float4(offset), rank), bound...);
     };
-    return fold(fold, initial, 0);
+    return done(fold(0U, uint(count), 1U, initial, sampled));
 }
 
 static inline auto lattice_split(const Noise_point point) -> Lattice_point {
@@ -251,11 +251,8 @@ template <typename T, typename Term>
 }
 
 static inline auto noise_distorted(const Noise_point point, const float distortion, const uint field) -> Noise_point {
-    const auto moved = [&](const auto& self, const float4 held, const int axis) -> float4 {
-        const auto shifted = [&] { return metal::select(held, held + distortion * gradient_noise(point, branch(field, uint(axis))), int4(0, 1, 2, 3) == axis); };
-        return axis < point.rank ? self(self, shifted(), axis + 1) : held;
-    };
-    return distortion == 0.0F ? point : Noise_point{moved(moved, point.at, 0), point.rank};
+    const auto moved = [&](const uint axis, const float4 held) { return metal::select(held, held + distortion * gradient_noise(point, branch(field, axis)), uint4(0U, 1U, 2U, 3U) == axis); };
+    return distortion == 0.0F ? point : Noise_point{fold(0U, uint(point.rank), 1U, point.at, moved), point.rank};
 }
 
 static inline auto white(const Noise_point point, const uint field) -> float4 { return unit_draws(lattice_split(point).cell, field); }
@@ -396,11 +393,11 @@ static inline auto gabor(const Noise_point point, const metal_gabor_parameters w
         };
         return spread < 1.0F ? phasor + wave() : phasor;
     };
-    const auto summed = [&](const auto& self, const float2 phasor, const uint impulse) -> float2 {
+    const auto summed = [&](const uint impulse, const float2 phasor) {
         const uint2 fields = uint2(branch(field, 2U * impulse), branch(field, 2U * impulse + 1U));
-        return impulse < impulses ? self(self, lattice_fold<3>(phasor, rank, packet, [](const float2 sum) { return sum; }, fields), impulse + 1U) : phasor;
+        return lattice_fold<3>(phasor, rank, packet, [](const float2 sum) { return sum; }, fields);
     };
-    return summed(summed, float2(0.0F), 0U) / (6.0F * metal::sqrt(float(impulses) * 0.5F * metal::exp2(-1.0F - float(rank) / 2.0F)));
+    return fold(0U, impulses, 1U, float2(0.0F), summed) / (6.0F * metal::sqrt(float(impulses) * 0.5F * metal::exp2(-1.0F - float(rank) / 2.0F)));
 }
 
 // --- [MAGIC]
@@ -414,13 +411,14 @@ static inline auto magic_sample(const float3 point, const uint depth, const floa
     const float3 seed =
         float3(metal::sin((wrapped.x + wrapped.y + wrapped.z) * 5.0F), metal::cos((-wrapped.x + wrapped.y - wrapped.z) * 5.0F), -metal::cos((-wrapped.x - wrapped.y + wrapped.z) * 5.0F))
         * metal::select(distortion, 1.0F, depth == 0U);
-    const auto turned = [&](const auto& self, const float3 held, const uint index) -> float3 {
+    const auto turned = [&](const uint index, const float3 held) {
         const float4 signs = 1.0F - 2.0F * float4((negated >> index) & 1U);
         const float angle = metal::dot(signs.xyz, held);
         const float wave = ((sine >> index) & 1U) != 0U ? metal::sin(angle) : metal::cos(angle);
-        return index < depth && metal::any((written >> index) != 0U) ? self(self, metal::select(held, float3(signs.w * wave * distortion), bool3((written >> index) & 1U)), index + 1U) : held;
+        return metal::select(held, float3(signs.w * wave * distortion), bool3((written >> index) & 1U));
     };
-    const float3 swirled = turned(turned, seed, 0U);
+    const uint turns = metal::min(depth, uint(metal::numeric_limits<uint>::digits) - metal::clz(written.x | written.y | written.z));
+    const float3 swirled = fold(0U, turns, 1U, seed, turned);
     return 0.5F - (distortion == 0.0F ? swirled : swirled / (2.0F * distortion));
 }
 
@@ -428,24 +426,34 @@ static inline auto magic_sample(const float3 point, const uint depth, const floa
 
 template <typename T, typename Place, typename Step, typename Done>
 static inline auto octave_fold(const T initial, const Place origin, const metal_octaves_parameters octaves, const Step& step, const Done& done) {
-    const float detail = metal::select(octaves.detail, 0.0F, octaves.roughness == 0.0F);
-    const auto fold = [&](const auto& self, const T state, const Place place, const float amplitude, const int octave) -> decltype(done(initial)) {
-        const float weight = metal::min(1.0F, detail - float(octave - 1));
-        return weight > 0.0F ? self(self, step(state, place, amplitude, weight), place * octaves.lacunarity, amplitude * octaves.roughness, octave + 1) : done(state);
+    constexpr uint exact_steps = 1U << metal::numeric_limits<float>::digits;
+    const float requested = octaves.roughness == 0.0F ? 0.0F : octaves.detail;
+    const float detail = metal::isfinite(requested) ? metal::min(requested, float(exact_steps)) : -1.0F;
+    const uint count = detail > -1.0F ? 1U + uint(metal::ceil(detail)) : 0U;
+    Place place = origin;
+    float amplitude = 1.0F;
+    const auto sampled = [&](const uint octave, const T state) {
+        const T next = step(state, place, amplitude, metal::min(1.0F, detail - float(int(octave) - 1)));
+        place = place * octaves.lacunarity;
+        amplitude *= octaves.roughness;
+        return next;
     };
-    return fold(fold, initial, origin, 1.0F, 0);
+    return done(fold(0U, count, 1U, initial, sampled));
 }
 
-static inline auto fractal(const Noise_point point, const metal_octaves_parameters octaves, const metal_perlin_parameters perlin, const uint field) -> float {
+static inline auto fractal(const Noise_point point, const metal_octaves_parameters octaves, const metal_perlin_parameters perlin, const uint field, const float footprint = 0.0F) -> float {
     const float offset = perlin.offset;
     const float gain = perlin.gain;
     switch (perlin.fractal) {
     case metal_fractal_code_fbm: {
-        const auto stepped = [&](const float3 held, const Noise_point scaled, const float amplitude, const float weight) {
-            const float2 sums = held.yz + float2(gradient_noise(scaled, field), 1.0F) * amplitude;
-            return float3(metal::mix(held.x, sums.x / sums.y, weight), sums);
+        const auto stepped = [&](const float4 held, const Noise_point scaled, const float amplitude, const float weight) {
+            const float span = held.w;
+            const float visible = 1.0F - metal::smoothstep(0.5F, 1.0F, span);
+            const float value = visible > 0.0F ? visible * gradient_noise(scaled, field) : 0.0F;
+            const float2 sums = held.yz + float2(value, 1.0F) * amplitude;
+            return float4(metal::mix(held.x, sums.x / sums.y, weight), sums, span * metal::abs(octaves.lacunarity));
         };
-        return octave_fold(float3(0.0F), point, octaves, stepped, [](const float3 held) { return held.x; });
+        return octave_fold(float4(0.0F, 0.0F, 0.0F, footprint), point, octaves, stepped, [](const float4 held) { return held.x; });
     }
     case metal_fractal_code_multifractal: {
         const auto stepped = [&](const float held, const Noise_point scaled, const float amplitude, const float weight) {
@@ -481,7 +489,9 @@ static inline auto fractal(const Noise_point point, const metal_octaves_paramete
     }
 }
 
-static inline auto fbm(const Noise_point point, const metal_octaves_parameters octaves, const uint field) -> float { return fractal(point, octaves, {metal_fractal_code_fbm, 0.0F, 0.0F}, field); }
+static inline auto fbm(const Noise_point point, const metal_octaves_parameters octaves, const uint field, const float footprint = 0.0F) -> float {
+    return fractal(point, octaves, {metal_fractal_code_fbm, 0.0F, 0.0F}, field, footprint);
+}
 
 // --- [VORONOI]
 
@@ -559,13 +569,37 @@ static inline auto wave_level(const metal_wave_profile_code profile, const float
     }
 }
 
+static inline auto wave_filtered(const metal_wave_profile_code profile, const float periods, const float span) -> float {
+#pragma METAL fp math_mode(safe)
+    const auto integrated = [&] {
+        const auto primitive = [&](const float phase) -> float {
+            const float turn = metal::fract(phase);
+            const float shorter = metal::min(turn, 1.0F - turn);
+            switch (profile) {
+            case metal_wave_profile_code_sine:
+                return -metal::sinpi(2.0F * turn) / (2.0F * math_tau);
+            case metal_wave_profile_code_saw:
+                return 0.5F * turn * (turn - 1.0F);
+            case metal_wave_profile_code_triangle:
+                return (turn <= 0.5F ? shorter : -shorter) * (shorter - 0.5F);
+            case metal_wave_profile_code_square:
+                return -0.5F * shorter;
+            }
+        };
+        const float phase = periods - metal::rint(periods);
+        const float radius = 0.5F * span;
+        return metal::saturate(0.5F + (primitive(phase + radius) - primitive(phase - radius)) / span);
+    };
+    return metal::isinf(span) ? 0.5F : span >= metal::sqrt(FLT_EPSILON) ? integrated() : wave_level(profile, periods);
+}
+
 // --- [SOURCES]
 
-static inline auto basis_sample(const metal_noise_source_parameters source, const float4 point, const uint field) -> Noise_sample {
+static inline auto basis_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const float footprint = 0.0F) -> Noise_sample {
     const bool warped = source.basis != metal_noise_basis_code_magic && source.basis != metal_noise_basis_code_wave;
     const Noise_point placed = noise_distorted({point, source.dimensions}, warped ? source.distortion : 0.0F, branch(field, 0U));
     const auto perlin = [&]() -> float {
-        const float folded = fractal(placed, source.octaves, source.perlin, branch(field, 1U));
+        const float folded = fractal(placed, source.octaves, source.perlin, branch(field, 1U), footprint);
         return metal::select(folded, 0.5F + 0.5F * folded, source.perlin.fractal == metal_fractal_code_fbm);
     };
     const auto magic = [&]() -> float {
@@ -581,7 +615,7 @@ static inline auto basis_sample(const metal_noise_source_parameters source, cons
             const Noise_point within{float4(point.xy, 0.0F, slice) * (math_tau / 20.0F * source.wave.detail_scale), source.dimensions};
             return periods + source.distortion * fbm(within, source.octaves, branch(field, 0U)) / math_tau;
         };
-        return wave_level(source.wave.profile, source.distortion == 0.0F ? periods : bent());
+        return source.distortion == 0.0F ? wave_filtered(source.wave.profile, periods, footprint) : wave_level(source.wave.profile, bent());
     };
     switch (source.basis) {
     case metal_noise_basis_code_perlin:
@@ -599,17 +633,24 @@ static inline auto basis_sample(const metal_noise_source_parameters source, cons
     }
 }
 
-static inline auto noise_sample(const metal_noise_source_parameters source, const float4 point, const uint field) -> Noise_sample {
+static inline auto noise_footprint(const metal::float3x2 frame) -> float {
+    const float2 widths(metal::length_squared(frame[0]), metal::length_squared(frame[1]));
+    const float skew = 2.0F * metal::dot(frame[0], frame[1]);
+    return metal::sqrt(0.5F * (widths.x + widths.y + metal::length(float2(widths.x - widths.y, skew))));
+}
+
+static inline auto noise_sample(const metal_noise_source_parameters source, const float4 point, const uint field, const float footprint = 0.0F) -> Noise_sample {
     const bool wave = source.basis == metal_noise_basis_code_wave;
     const bool bands = wave && source.wave.type == metal_wave_type_code_bands && source.distortion == 0.0F;
     const float2 drift = float2(source.drift_x, source.drift_y);
     const float2 xy = (point.xy - float2(bands ? 0.0F : drift.x, drift.y)) / float2(source.scale_x, source.scale_y);
     const float4 site = float4(bands ? xy.x - drift.x : xy.x, xy.y, point.z / source.scale_x + source.evolution, point.w);
+    const float span = footprint > 0.0F ? footprint / (bands ? source.scale_x : metal::min(source.scale_x, source.scale_y)) : 0.0F;
     const auto periodic = [&] {
         const float2 phase = metal::fmod(point.xz, float2(source.scale_x)) / source.scale_x + float2(-drift.x, source.evolution);
         const float4 sample = float4(bands ? phase.x : site.x, site.y, phase.y, site.w);
-        return Noise_sample{basis_sample(source, sample, field).value, site};
+        return Noise_sample{basis_sample(source, sample, field, span).value, site};
     };
-    return wave ? periodic() : basis_sample(source, site, field);
+    return wave ? periodic() : basis_sample(source, site, field, span);
 }
 #endif

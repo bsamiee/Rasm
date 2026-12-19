@@ -5,6 +5,10 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#if defined(BENCH_COUNTING_VARIABLE) && defined(__linux__)
+#include <bit>
+#endif
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
@@ -19,12 +23,27 @@ namespace {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+auto retry(std::invocable auto pending) noexcept -> void {
+    while (pending()) {
+    }
+}
+
+template <std::invocable Action>
+auto perform(bool active, const Action& action) noexcept -> void {
+    constexpr void (*execute)(const Action&) noexcept = [](const Action& work) static noexcept { work(); };
+    constexpr void (*skip)(const Action&) noexcept = [](const Action&) static noexcept {};
+    const auto selected = active ? execute : skip;
+    selected(action);
+}
+
 class Control final {
 public:
     auto lock() noexcept -> void {
-        while (held_.test_and_set(std::memory_order_acquire)) {
-            held_.wait(true, std::memory_order_relaxed);
-        }
+        retry([this] noexcept {
+            const bool busy = held_.test_and_set(std::memory_order_acquire);
+            perform(busy, [this] noexcept { held_.wait(true, std::memory_order_relaxed); });
+            return busy;
+        });
     }
 
     auto unlock() noexcept -> void {
@@ -52,30 +71,25 @@ public:
     auto enter(std::optional<std::uint64_t> requested = std::nullopt) noexcept -> bool {
         auto held = state_.load(std::memory_order_relaxed);
         const auto interval = requested.value_or(held & ~writers);
-        while ((interval & accepting) != 0U && (held & ~writers) == interval && (held & writers) != writers) {
-            if (state_.compare_exchange_weak(held, held + 1U, std::memory_order_acquire, std::memory_order_relaxed)) {
-                return true;
-            }
-        }
-        return false;
+        const auto eligible = [interval](std::uint64_t observed) noexcept { return (interval & accepting) != 0U && (observed & ~writers) == interval && (observed & writers) != writers; };
+        retry([&] noexcept { return eligible(held) && !state_.compare_exchange_weak(held, held + 1U, std::memory_order_acquire, std::memory_order_relaxed); });
+        return eligible(held);
     }
 
     auto leave() noexcept -> void {
         const auto previous = state_.fetch_sub(1U, std::memory_order_release);
-        if ((previous & (writers | accepting)) == 1U) {
-            state_.notify_all();
-        }
+        perform((previous & (writers | accepting)) == 1U, [this] noexcept { state_.notify_all(); });
     }
 
     auto close() noexcept -> bool {
-        if (!recording()) {
-            return false;
-        }
-        state_.fetch_and(~accepting, std::memory_order_acq_rel);
-        for (auto held = state_.load(std::memory_order_acquire); (held & writers) != 0U; held = state_.load(std::memory_order_acquire)) {
-            state_.wait(held, std::memory_order_acquire);
-        }
-        return true;
+        const auto previous = state_.fetch_and(~accepting, std::memory_order_acq_rel);
+        retry([this] noexcept {
+            const auto held = state_.load(std::memory_order_acquire);
+            const bool draining = (held & writers) != 0U;
+            perform(draining, [this, held] noexcept { state_.wait(held, std::memory_order_acquire); });
+            return draining;
+        });
+        return (previous & accepting) != 0U;
     }
 
 private:
@@ -112,51 +126,24 @@ struct Site {
 class Sites final {
 public:
     auto at(const std::array<const void*, bench_stack_depth>& stack) noexcept [[clang::lifetimebound]] -> Site& {
-        if (stack.front() == nullptr) {
-            return unattributed_;
-        }
         const auto bytes = std::as_bytes(std::span{stack});
-        const auto bucket_index = static_cast<std::uint32_t>(XXH3_64bits(bytes.data(), bytes.size()) % buckets_.size());
-        auto& bucket = buckets_[bucket_index];
-        auto held = bucket.load(std::memory_order_acquire);
-        for (;;) {
-            const auto head = held & ~inserting;
-            if (const auto existing = find(head, stack); existing != 0U) {
-                return sites_[existing - 1U];
-            }
-            while (held == (head | inserting)) {
-                held = bucket.load(std::memory_order_acquire);
-            }
-            if (held == head && bucket.compare_exchange_strong(held, head | inserting, std::memory_order_acquire, std::memory_order_acquire)) {
-                const auto index = insert(head, bucket_index, stack);
-                bucket.store(index == 0U ? head : index, std::memory_order_release);
-                return index == 0U ? unattributed_ : sites_[index - 1U];
-            }
-        }
+        return stack.front() == nullptr ? unattributed_.front() : resolve(static_cast<std::uint32_t>(XXH3_64bits(bytes.data(), bytes.size()) % buckets_.size()), stack);
     }
 
     auto clear() noexcept -> void {
         const auto used = used_.exchange(0U, std::memory_order_relaxed);
-        std::ranges::for_each(std::span{sites_}.first(used), [this](Site& site) noexcept {
-            if (site.previous == 0U) {
-                buckets_[site.bucket].store(0U, std::memory_order_relaxed);
-            }
-            site.clear();
-        });
-        unattributed_.clear();
+        const auto active = std::span{sites_}.first(used);
+        auto first_in_bucket = active | std::views::filter([](const Site& site) static noexcept { return site.previous == 0U; });
+        std::ranges::for_each(first_in_bucket, [this](const Site& site) noexcept { buckets_[site.bucket].store(0U, std::memory_order_relaxed); });
+        std::ranges::for_each(active, &Site::clear);
+        unattributed_.front().clear();
     }
 
-    auto copy(bench_site* _Nullable output, std::size_t capacity) const noexcept -> std::size_t {
+    auto copy(std::span<bench_site> output) const noexcept -> std::size_t {
         const auto attributed = std::span{sites_}.first(used_.load(std::memory_order_relaxed));
-        const bool has_unattributed = unattributed_.count.load(std::memory_order_relaxed) != 0U;
-        const auto required = attributed.size() + static_cast<std::size_t>(has_unattributed);
-        if (output != nullptr && required != 0U && required <= capacity) {
-            const auto records = std::views::counted(output, static_cast<std::ptrdiff_t>(required));
-            std::ranges::transform(attributed, records.begin(), &Site::read);
-            if (has_unattributed) {
-                records.back() = unattributed_.read();
-            }
-        }
+        const auto unattributed = std::span{unattributed_}.first(static_cast<std::size_t>(unattributed_.front().count.load(std::memory_order_relaxed) != 0U));
+        const auto required = attributed.size() + unattributed.size();
+        perform(required != 0U && required <= output.size(), [&] noexcept { std::ranges::transform(std::array{attributed, unattributed} | std::views::join, output.begin(), &Site::read); });
         return required;
     }
 
@@ -165,52 +152,101 @@ private:
     static constexpr std::uint32_t inserting = (std::numeric_limits<std::uint32_t>::max() >> 1U) + 1U;
     static_assert(site_capacity < inserting);
 
+    auto resolve(std::uint32_t bucket_index, const std::array<const void*, bench_stack_depth>& stack) noexcept [[clang::lifetimebound]] -> Site& {
+        auto& bucket = buckets_[bucket_index];
+        auto held = bucket.load(std::memory_order_acquire);
+        std::uint32_t selected{};
+        const auto claim = [&](std::uint32_t head) noexcept {
+            const auto busy = head | inserting;
+            retry([&] noexcept {
+                held = held == busy ? bucket.load(std::memory_order_acquire) : held;
+                return held == busy;
+            });
+            const bool acquired = held == head && bucket.compare_exchange_strong(held, busy, std::memory_order_acquire);
+            perform(acquired, [&] noexcept {
+                selected = insert(head, bucket_index, stack);
+                bucket.store(selected == 0U ? head : selected, std::memory_order_release);
+            });
+            return !acquired;
+        };
+        retry([&] noexcept {
+            const auto head = held & ~inserting;
+            selected = find(head, stack);
+            return selected == 0U && claim(head);
+        });
+        return selected == 0U ? unattributed_.front() : sites_[selected - 1U];
+    }
+
     auto find(std::uint32_t head, const std::array<const void*, bench_stack_depth>& stack) const noexcept -> std::uint32_t {
-        while (head != 0U && sites_[head - 1U].stack != stack) {
-            head = sites_[head - 1U].previous;
-        }
+        retry([this, &head, &stack] noexcept {
+            const bool advance = head != 0U && sites_[head - 1U].stack != stack;
+            head = advance ? sites_[head - 1U].previous : head;
+            return advance;
+        });
         return head;
     }
 
     auto insert(std::uint32_t head, std::uint32_t bucket, const std::array<const void*, bench_stack_depth>& stack) noexcept -> std::uint32_t {
         auto used = used_.load(std::memory_order_relaxed);
-        while (used < sites_.size()) {
-            if (used_.compare_exchange_weak(used, used + 1U, std::memory_order_relaxed, std::memory_order_relaxed)) {
-                auto& site = sites_[used];
-                site.stack = stack;
-                site.previous = head;
-                site.bucket = bucket;
-                return used + 1U;
-            }
-        }
-        return 0U;
+        retry([this, &used] noexcept { return used < site_capacity && !used_.compare_exchange_weak(used, used + 1U, std::memory_order_relaxed); });
+        const auto initialize = [&] noexcept {
+            auto& site = sites_[used];
+            site.stack = stack;
+            site.previous = head;
+            site.bucket = bucket;
+            return used + 1U;
+        };
+        return used < site_capacity ? initialize() : 0U;
     }
 
     std::array<std::atomic<std::uint32_t>, site_capacity> buckets_{};
     std::array<Site, site_capacity> sites_{};
     alignas(128) std::atomic<std::uint32_t> used_{};
-    Site unattributed_{};
+    std::array<Site, 1> unattributed_{};
 };
 
 struct Ledger {
-    Control control;
-    std::int64_t base{};
+    Sites sites;
     alignas(128) Admission admission;
     alignas(128) std::atomic<std::uint64_t> count{};
     std::atomic<std::uint64_t> bytes{};
     std::atomic<std::int64_t> live{};
     std::atomic<std::int64_t> peak{};
-    Sites sites;
     alignas(128) std::atomic<std::uint64_t> contention{};
+#if defined(BENCH_COUNTING_VARIABLE) && defined(__linux__)
+    std::atomic<std::uintptr_t> interposer{};
+#endif
+    std::int64_t base{};
+    Control control;
 
-    auto stop() noexcept -> void {
-        if (admission.close()) {
-            bench::stop_trace();
-        }
+    auto stop() noexcept -> void { perform(admission.close(), bench::stop_trace); }
+
+    auto moved(std::size_t taken, std::size_t released, const std::array<const void*, bench_stack_depth>& stack) noexcept -> void {
+        const auto change_live = [&] noexcept {
+            const auto change = std::uint64_t{taken} - std::uint64_t{released};
+            const auto previous = live.fetch_add(static_cast<std::int64_t>(change), std::memory_order_relaxed);
+            const auto next = static_cast<std::int64_t>(static_cast<std::uint64_t>(previous) + change);
+            const auto raise_peak = [this, next] noexcept {
+                auto maximum = peak.load(std::memory_order_relaxed);
+                retry([&] noexcept { return maximum < next && !peak.compare_exchange_weak(maximum, next, std::memory_order_relaxed); });
+            };
+            perform(taken > released, raise_peak);
+        };
+        const auto allocate = [&] noexcept {
+            count.fetch_add(1U, std::memory_order_relaxed);
+            bytes.fetch_add(taken, std::memory_order_relaxed);
+            sites.at(stack).add(taken);
+        };
+        perform(taken != released, change_live);
+        perform(taken != 0U, allocate);
     }
 };
 
-constinit Ledger ledger{};
+auto ledger() noexcept -> Ledger& {
+    [[clang::no_destroy]] static constinit Ledger state{};
+    return state;
+}
+
 static_assert(std::atomic<std::uint32_t>::is_always_lock_free && std::atomic<std::uint64_t>::is_always_lock_free && std::atomic<std::int64_t>::is_always_lock_free);
 
 }
@@ -218,46 +254,25 @@ static_assert(std::atomic<std::uint32_t>::is_always_lock_free && std::atomic<std
 // --- [RECORDING] -----------------------------------------------------------------------
 
 bench::Allocation_event::Allocation_event() noexcept
-    : admitted_{ledger.admission.enter()} {}
+    : admitted_{ledger().admission.enter()} {}
 
 #if defined(__linux__) && defined(BENCH_COUNTING_VARIABLE)
 bench::Allocation_event::Allocation_event(std::uint64_t interval) noexcept
-    : admitted_{ledger.admission.enter(interval)} {}
+    : admitted_{ledger().admission.enter(interval)} {}
 
-auto bench::Allocation_event::interval() noexcept -> std::uint64_t { return ledger.admission.interval(); }
+auto bench::Allocation_event::interval() noexcept -> std::uint64_t { return ledger().admission.interval(); }
 #endif
 
 bench::Allocation_event::~Allocation_event() {
-    if (admitted_) {
-        ledger.admission.leave();
-    }
+    perform(admitted_, [] static noexcept { ledger().admission.leave(); });
 }
 
 auto bench::Allocation_event::moved(std::size_t taken, std::size_t released, const std::array<const void*, bench_stack_depth>& stack) const noexcept -> void {
-    if (!admitted_) {
-        return;
-    }
-    if (taken != released) {
-        const auto growth = std::uint64_t{taken} - std::uint64_t{released};
-        const auto previous = ledger.live.fetch_add(static_cast<std::int64_t>(growth), std::memory_order_relaxed);
-        if (taken > released) {
-            const auto next = static_cast<std::int64_t>(static_cast<std::uint64_t>(previous) + growth);
-            auto peak = ledger.peak.load(std::memory_order_relaxed);
-            while (peak < next && !ledger.peak.compare_exchange_weak(peak, next, std::memory_order_relaxed, std::memory_order_relaxed)) {
-            }
-        }
-    }
-    if (taken != 0U) {
-        ledger.count.fetch_add(1U, std::memory_order_relaxed);
-        ledger.bytes.fetch_add(taken, std::memory_order_relaxed);
-        ledger.sites.at(stack).add(taken);
-    }
+    perform(admitted_, [&] noexcept { ledger().moved(taken, released, stack); });
 }
 
 auto bench::Allocation_event::contended() const noexcept -> void {
-    if (admitted_) {
-        ledger.contention.fetch_add(1U, std::memory_order_relaxed);
-    }
+    perform(admitted_, [] static noexcept { ledger().contention.fetch_add(1U, std::memory_order_relaxed); });
 }
 
 extern "C" void bench_contended() noexcept { bench::Allocation_event{}.contended(); }
@@ -265,14 +280,13 @@ extern "C" void bench_contended() noexcept { bench::Allocation_event{}.contended
 #if defined(BENCH_COUNTING_VARIABLE) && defined(__linux__)
 namespace {
 
-constinit std::atomic<const void*> interposer_marker{};
-static_assert(decltype(interposer_marker)::is_always_lock_free);
+static_assert(std::atomic<std::uintptr_t>::is_always_lock_free);
 
 }
 
-auto bench::interposer_address() noexcept -> const void* _Nullable { return interposer_marker.load(std::memory_order_acquire); }
+auto bench::interposer_address() noexcept -> std::uintptr_t { return ledger().interposer.load(std::memory_order_acquire); }
 
-extern "C" void bench_register_interposer(const void* marker) noexcept { interposer_marker.store(marker, std::memory_order_release); }
+extern "C" void bench_register_interposer(const void* marker) noexcept { ledger().interposer.store(std::bit_cast<std::uintptr_t>(marker), std::memory_order_release); }
 #endif
 
 // --- [READING] -------------------------------------------------------------------------
@@ -280,45 +294,54 @@ extern "C" void bench_register_interposer(const void* marker) noexcept { interpo
 extern "C" bool bench_ledger_hooked() noexcept { return bench::trace_hooked(); }
 
 extern "C" void bench_ledger_clear() noexcept {
-    const std::scoped_lock held{ledger.control};
-    ledger.stop();
-    ledger.sites.clear();
+    auto& state = ledger();
+    const std::scoped_lock held{state.control};
+    state.stop();
+    state.sites.clear();
 #if defined(__APPLE__) && defined(BENCH_COUNTING_VARIABLE)
     bench::clear_trace();
 #endif
 }
 
 extern "C" void bench_ledger_start() noexcept {
-    const std::scoped_lock held{ledger.control};
-    ledger.stop();
-    const auto live = ledger.live.load(std::memory_order_relaxed);
-    ledger.base = live;
-    ledger.peak.store(live, std::memory_order_relaxed);
+    auto& state = ledger();
+    const std::scoped_lock held{state.control};
+    state.stop();
+    const auto live = state.live.load(std::memory_order_relaxed);
+    state.base = live;
+    state.peak.store(live, std::memory_order_relaxed);
     bench::start_trace();
-    ledger.admission.open();
+    state.admission.open();
 }
 
 extern "C" void bench_ledger_stop() noexcept {
-    const std::scoped_lock held{ledger.control};
-    ledger.stop();
+    auto& state = ledger();
+    const std::scoped_lock held{state.control};
+    state.stop();
 }
 
 extern "C" auto bench_ledger_read() noexcept -> bench_reading {
-    const std::scoped_lock held{ledger.control};
+    auto& state = ledger();
+    const std::scoped_lock held{state.control};
     const auto total = [](const auto& counter) static noexcept { return static_cast<double>(counter.load(std::memory_order_relaxed)); };
     auto reading = bench::traced_events();
-    reading.alloc_count += total(ledger.count);
-    reading.alloc_bytes += total(ledger.bytes);
-    reading.live_bytes += total(ledger.live);
-    const auto peak = static_cast<std::uint64_t>(ledger.peak.load(std::memory_order_relaxed));
-    const auto base = static_cast<std::uint64_t>(ledger.base);
+    reading.alloc_count += total(state.count);
+    reading.alloc_bytes += total(state.bytes);
+    reading.live_bytes += total(state.live);
+    const auto peak = static_cast<std::uint64_t>(state.peak.load(std::memory_order_relaxed));
+    const auto base = static_cast<std::uint64_t>(state.base);
     reading.peak_bytes += static_cast<double>(peak - base);
-    reading.lock_contention += total(ledger.contention);
+    reading.lock_contention += total(state.contention);
     return reading;
 }
 
 extern "C" auto bench_ledger_copy_sites(bench_site* output, std::size_t capacity) noexcept -> bench_site_extent {
-    const std::scoped_lock held{ledger.control};
-    const bool recording = ledger.admission.recording();
-    return {.required = recording ? 0U : ledger.sites.copy(output, capacity), .recording = recording};
+    auto& state = ledger();
+    const std::scoped_lock held{state.control};
+    const bool recording = state.admission.recording();
+    const auto destination = [&] noexcept {
+        const auto extent = static_cast<std::ptrdiff_t>(std::min(capacity, std::size_t{bench_site_capacity}));
+        return output == nullptr ? std::span<bench_site>{} : std::views::counted(output, extent);
+    };
+    return {.required = recording ? 0U : state.sites.copy(destination()), .recording = recording};
 }

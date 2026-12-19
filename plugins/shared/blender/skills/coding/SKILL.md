@@ -116,7 +116,7 @@ Overrides reach the members an operator reads alone:
 - `screen=` of another workspace switches the window's workspace and the active object's mode for the block
 - Areas outside the screen and regions outside the area raise `TypeError` at `__enter__`, and members passed as `None` enter with no raise
 - `temp_override` accepts unknown keywords with no raise
-- Background runs hold `window` and `screen` but no area, editor operators overriding with a `screen.areas` `VIEW_3D` area and its `WINDOW` region
+- Select synchronous execution in `bpy.app.background` even when Blender supplies a window and screen
 
 Operator calls fail by raising (`RuntimeError`, `TypeError`) or by a return set holding no success, and `called` turns both into a fault keeping the exception or set as `cause`. Stubs type each operator as a class with `__new__` stating its properties, and `called` takes them through a `ParamSpec` ty checks per call. `object.join` reads `active_object` and `selected_editable_objects` and leaves joined meshes at zero users, one `batch_remove` after the call clearing them on a join and nothing on a failure:
 
@@ -143,9 +143,8 @@ Calls and their return sets:
 - Failing or raising `poll` makes the call raise `RuntimeError("Operator bpy.ops.<op>.poll() failed, context is incorrect")`
 - `ERROR`, `ERROR_INVALID_INPUT`, `ERROR_INVALID_CONTEXT`, and `ERROR_OUT_OF_MEMORY` reports raise as one `RuntimeError` in either return set
 - `FINISHED` means a built-in operator ran (`mesh.fill_grid` on an odd loop adds no face), and dependent work reads the data it wrote
-- Calls return `{'FINISHED'}`, `{'RUNNING_MODAL'}`, `{'INTERFACE'}`, `{'CANCELLED'}`, or `{'PASS_THROUGH'}`
-- `CANCELLED` and `PASS_THROUGH` mean failure, built-in operators returning `CANCELLED` with nothing to act on
-- Work behind `RUNNING_MODAL` or `INTERFACE` finishes after the call in a GUI session, dependent reads running from a later timer step
+- `PASS_THROUGH` forwards an event and can accompany `RUNNING_MODAL`. `CANCELLED` ends an invocation
+- Read modal results after the operation completes. `RUNNING_MODAL` and `INTERFACE` describe pending interaction
 - `window.workspace` and file-browser `params` writes apply one event-loop pass later, dependent work running from a timer or modal step
 - `area.type` and `show_region_*` writes apply inside the write
 
@@ -279,7 +278,7 @@ Handler, timer, msgbus, and modal bodies run in a context Blender chose:
 
 ## [06]-[BOUNDARIES]
 
-Each entry point translates the result once into Blenders form:
+Operator, script, and registered CLI entry points call the same operation with explicit data targets and translate its result at their boundary.
 
 | [INDEX] | [ENTRY]                         | [RESULT]                                                                   |
 | :-----: | :------------------------------ | :------------------------------------------------------------------------- |
@@ -290,6 +289,7 @@ Each entry point translates the result once into Blenders form:
 |  [05]   | Update callback, handler, timer | Faults logged through a structlog logger, a raise printing its traceback   |
 |  [06]   | `RenderEngine.render`           | `report({'ERROR'}, ...)` cancelling render                                 |
 |  [07]   | `--python` script               | `sys.exit` of `None`, or of faults joined by newlines for exit 1           |
+|  [08]   | Registered CLI command          | Integer exit status                                                       |
 
 Helpers below an operator body return faults as the error and skipped-item faults as the success value, and the body reports each once:
 

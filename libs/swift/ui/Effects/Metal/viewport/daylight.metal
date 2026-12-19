@@ -56,17 +56,12 @@ static inline auto visibility(const metal::raytracing::instance_acceleration_str
         const float3 normal = shading::unit(normals.read(p).xyz);
         const float3 origin = shading::lifted(world.xyz, normal, tracing.x);
         const uint mask = as_type<uint>(tracing.z);
-        const uint count = settings.count;
-        const auto sum = [&](const auto& self, const uint index, const float total) __attribute__((always_inline)) -> float {
-            const auto integrate_sample = [&]() {
-                const float4 sun = sunlight[index];
-                const float cosine = metal::dot(normal, sun.xyz);
-                const float weight = energy_weighted ? sun.w * cosine : sun.w;
-                return cosine > 0.0F ? metal::fma(weight, visibility(scene, origin, sun.xyz, tracing.y, mask), total) : total;
-            };
-            return index < count ? self(self, index + 1U, integrate_sample()) : total;
-        };
-        return sum(sum, 0U, has_accumulation ? previous.read(p).r : 0.0F);
+        return fold(0U, settings.count, 1U, has_accumulation ? previous.read(p).r : 0.0F, [&](const uint index, const float total) {
+            const float4 sun = sunlight[index];
+            const float cosine = metal::dot(normal, sun.xyz);
+            const float weight = energy_weighted ? sun.w * cosine : sun.w;
+            return cosine > 0.0F ? metal::fma(weight, visibility(scene, origin, sun.xyz, tracing.y, mask), total) : total;
+        });
     };
     output.write(float4(world.w > 0.0F ? integrate() : 0.0F), p);
 }
@@ -88,18 +83,14 @@ static inline auto visibility(const metal::raytracing::instance_acceleration_str
         const float2 scramble = shading::random_pixel(p, 109U);
         const metal::float3x3 frame = shading::basis(normal);
         const float3 origin = shading::lifted(world.xyz, normal, tracing.x);
-        const auto sum = [&](const auto& self, const uint index, const float2 held) -> float2 {
-            const auto sample = [&]() {
-                const float2 point = shading::progressive_sample(sequence + index, scramble);
-                const float3 direction = shading::cone_sample(frame, metal::fast::sqrt(point.x), point.y);
-                const float altitude = metal::dot(sky.xyz, direction);
-                const float weight = energy_weighted ? (1.0F + sky.w * (2.0F * metal::max(altitude, 0.0F) - 1.0F)) : 1.0F;
-                const float visible = altitude > 0.0F ? visibility(scene, origin, direction, tracing.y, as_type<uint>(tracing.z)) : 0.0F;
-                return float2(weight * visible, weight);
-            };
-            return index < count ? self(self, index + 1U, held + sample()) : held;
-        };
-        return sum(sum, 0U, has_accumulation ? previous.read(p).rg : float2(0.0F));
+        return fold(0U, count, 1U, has_accumulation ? previous.read(p).rg : float2(0.0F), [&](const uint index, const float2 held) {
+            const float2 point = shading::progressive_sample(sequence + index, scramble);
+            const float3 direction = shading::cone_sample(frame, metal::fast::sqrt(point.x), point.y);
+            const float altitude = metal::dot(sky.xyz, direction);
+            const float weight = energy_weighted ? (1.0F + sky.w * (2.0F * metal::max(altitude, 0.0F) - 1.0F)) : 1.0F;
+            const float visible = altitude > 0.0F ? visibility(scene, origin, direction, tracing.y, as_type<uint>(tracing.z)) : 0.0F;
+            return held + float2(weight * visible, weight);
+        });
     };
     output.write(float4(world.w > 0.0F ? integrate() : float2(0.0F), 0.0F, world.w), p);
 }

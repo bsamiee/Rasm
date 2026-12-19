@@ -412,7 +412,7 @@ internal func vectorPaths(_ count: Int, width: Int, height: Int, phase: Float = 
     }
 }
 
-internal func vectorScene(_ count: Int, resolution: Resolution, phase: Float = 0) -> VectorSceneData {
+internal func vectorScene(_ count: Int, resolution: Resolution, phase: Float = 0) -> VectorScene {
     VectorGeometry.buildScene(
         paths: vectorPaths(count, width: resolution.width, height: resolution.height, phase: phase), viewportWidth: UInt32(resolution.width), viewportHeight: UInt32(resolution.height))
 }

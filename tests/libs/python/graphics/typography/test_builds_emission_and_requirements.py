@@ -1,21 +1,24 @@
 """Shaping binaries, corpora, expectations, end-to-end font construction/WOFF2, feature emission chunking, remaining requirements, and `verified`."""
 
 from functools import partial
-from io import BytesIO
+from io import BytesIO, StringIO
 
 from expression import NOTHING, Some
+from fontTools.feaLib import ast
+from fontTools.feaLib.parser import Parser
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.ttLib import TTFont
 import msgspec
 import pytest
 
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
 from rasm.testing.fonts import draw_ttf, probe_font
+from rasm.testing.outcomes import refused, settled
 from rasm.typography.builds import compressed, constructed, metered
 from rasm.typography.faces.coverage import Coverage
 from rasm.typography.faces.declaration import DotMatrix, Face, OrnamentFace, Ringed, Sheared, TextNaskh
-from rasm.typography.faces.glyphs import Joining, VerticalMetrics
+from rasm.typography.faces.glyphs import VerticalMetrics
+from rasm.typography.faces.joining import Joining
 from rasm.typography.requirements import (
     Covered,
     Distinct,
@@ -37,10 +40,6 @@ from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.expectations import Expected
 from rasm.typography.shaping.runs import Binary
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type _Rect = tuple[int, int, int, int]
-
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 NASKH = Face(family="Probe", style="Regular", genre=TextNaskh())
@@ -52,19 +51,19 @@ BEH = {"uni0628": (600, ((0, 0, 600, 150), (265, -200, 335, -130)))}
 
 
 def test_binary_of_refuses_invalid_bytes_and_ttfont_matches_bytes_shaping() -> None:
-    """`Binary.of` refuses unreadable bytes, `Binary(TTFont)` topo-sorts tables matching byte-backed shaping, empty text produces empty `Shaped`, and equality follows byte value vs table identity."""
+    """Byte and table inputs each open a single face with the same shaping, and empty text produces an empty run."""
     refused(Binary.of(b"not a font"), Reason.UNREADABLE)
 
     data = draw_ttf({"a": (400, ((0, 0, 350, 500),)), "b": (450, ((0, 0, 400, 500),))})
     from_bytes = settled(Binary.of(data))
-    from_table = Binary(data=TTFont(BytesIO(data)))
-
-    assert (from_bytes.upem, from_bytes.order, from_bytes.encoded) == (from_table.upem, from_table.order, from_table.encoded)
-    assert from_bytes.shaped("ab") == from_table.shaped("ab")
-    assert from_bytes.shaped("ab").width == 850.0
-    assert len(from_bytes.shaped("ab").clusters) == 2
-    assert not from_bytes.shaped("").placed
-    assert not from_bytes.shaped("").serialized
+    run, empty = map(from_bytes.shaped, ("ab", ""))
+    with TTFont(BytesIO(data)) as font:
+        from_table = Binary(data=font)
+        assert from_bytes.face.count == from_table.face.count == 1
+        assert (from_bytes.upem, from_bytes.order, from_bytes.encoded) == (from_table.upem, from_table.order, from_table.encoded)
+        assert run == from_table.shaped("ab")
+    assert (run.width, len(run.clusters)) == (850.0, 2)
+    assert (empty.placed, empty.serialized) == ((), "")
 
 
 def test_corpus_derives_languages_lines_zwj_forms_pairs_and_isolated_mark_word_runs(corpus: Corpus) -> None:
@@ -126,8 +125,8 @@ def test_constructed_ornament_and_text_faces_compile_deterministically_emit_stat
     updated = VerticalMetrics(ascender=920, descender=-280, win_ascent=950, win_descent=310)
     metered(ornament_built.font, ornament_built.ufo.info, updated)
     header = Binary(data=ornament_built.font).header
-    assert (header.hhea.ascent, header.hhea.descent) == (920, -280)
-    assert (header.os2.us_win_ascent, header.os2.us_win_descent) == (950, 310)
+    assert (header.ascent, header.descent) == (920, -280)
+    assert (header.us_win_ascent, header.us_win_descent) == (950, 310)
     assert (ornament_built.ufo.info.ascender, ornament_built.ufo.info.descender) == (920, -280)
 
     text_data, _, _ = probe_font(2, with_features=True, required=(0x0627, 0x0628))
@@ -160,16 +159,30 @@ def test_feature_writer_chunks_contextual_rules_at_64_isolates_ligatures_and_ord
         **dict.fromkeys(names, (300, ((0, 0, 100, 100),))),
     }
     ctx = (*(f"sub [uni0628 uni0644] {root}' {name} by {name};" for name in contexts), f"ignore sub [uni0628 uni0644] {root}' {root};")
-    features = f"feature liga {{ sub uni0644 uni0627 by uni0644_uni0627; sub uni0628 uni0627 by uni0628_uni0627; }} liga;\nfeature calt {{ {' '.join(ctx)} }} calt;"
+    features = f"feature rlig {{ sub uni0644 uni0627 by uni0644_uni0627; sub uni0628 uni0627 by uni0628_uni0627; }} rlig;\nfeature calt {{ {' '.join(ctx)} }} calt;"
     data = draw_ttf(glyphs, features=features)
     built = settled(constructed(Binary(data=data), NASKH, corpus, joinings=joinings))
-    fea = built.ufo.features.text
+    with StringIO(built.ufo.features.text) as source:
+        statements = Parser(source, glyphNames=built.font.getGlyphOrder()).parse().statements
+    lookups = tuple(block.statements for block in statements if isinstance(block, ast.LookupBlock))
+    (contextual,) = (rules for rules in lookups if any(isinstance(rule, ast.IgnoreSubstStatement) for rule in rules))
+    (ligatures,) = (rules for rules in lookups if any(isinstance(rule, ast.LigatureSubstStatement) for rule in rules))
+    assert tuple(type(rule) for rule in contextual if isinstance(rule, ast.ChainContextSubstStatement | ast.SubtableStatement | ast.IgnoreSubstStatement)) == (
+        *((ast.ChainContextSubstStatement,) * 64),
+        ast.SubtableStatement,
+        ast.ChainContextSubstStatement,
+        ast.IgnoreSubstStatement,
+    )
+    assert tuple(type(rule) for rule in ligatures if isinstance(rule, ast.LigatureSubstStatement | ast.SubtableStatement)) == (
+        ast.LigatureSubstStatement,
+        ast.SubtableStatement,
+        ast.LigatureSubstStatement,
+    )
+    assert tuple(frozenset(rule.glyphSet()) for rule in contextual if isinstance(rule, ast.GlyphClassDefinition)) == (frozenset({"uni0628", "uni0644"}),)
 
-    assert "subtable;" in fea
-    assert "ignore sub " in fea
-    assert "@lookup" in fea
-    mark_block = fea[fea.index("feature mark {") :]
-    assert mark_block.index("lookup mark2base") < mark_block.index("lookup lookup")
+    mark = next(block for block in statements if isinstance(block, ast.FeatureBlock) and block.name == "mark")
+    positions = tuple(type(rule) for ref in mark.statements if isinstance(ref, ast.LookupReferenceStatement) for rule in ref.lookup.statements)
+    assert positions.index(ast.MarkBasePosStatement) < positions.index(ast.ChainContextPosStatement)
 
 
 # --- [REQUIREMENTS_AND_VERIFIED]
@@ -194,12 +207,7 @@ def test_covered_requirement_flags_unmapped_required_and_unrecorded_mapped() -> 
 
 def test_mark_line_and_identity_resolve_medial_and_final_zwj_forms(corpus: Corpus) -> None:
     """`MarkLine` and `Identity` resolve medial and final forms shaped under HarfBuzz ZWJ cluster merging instead of reporting `.notdef` or skipping them."""
-    glyphs = {
-        **dict.fromkeys(("uni0628", "uni0628.init", "uni0628.medi"), BEH["uni0628"]),
-        "uni0628.fina": BEH["uni0628"],
-        **dict.fromkeys(("uni064E", "uni064F"), (0, ((-40, 0, 40, 50),))),
-        "uni200D": (0, ()),
-    }
+    glyphs = dict.fromkeys(("uni0628", "uni0628.init", "uni0628.medi", "uni0628.fina"), BEH["uni0628"]) | dict.fromkeys(("uni064E", "uni064F"), (0, ((-40, 0, 40, 50),))) | {"uni200D": (0, ())}
     aligned_fea = (
         "markClass uni064E <anchor 0 0> @A;\nmarkClass uni064F <anchor 0 0> @B;\n"
         "feature mark { pos base [uni0628 uni0628.init uni0628.medi uni0628.fina] <anchor 300 250> mark @A <anchor 300 260> mark @B; } mark;\n"
@@ -313,7 +321,7 @@ def test_mark_side_finds_a_kasra_over_the_baseline(corpus: Corpus) -> None:
 
 
 @pytest.mark.parametrize("stroke,found", [((-11, 0, 100, 150), ()), ((-11, 200, 100, 350), ("uni0627.fina uni0628.init in با",))])
-def test_mark_clearance_reads_a_stencil_stroke_at_a_join_as_body(corpus: Corpus, stroke: _Rect, found: tuple[str, ...]) -> None:
+def test_mark_clearance_reads_a_stencil_stroke_at_a_join_as_body(corpus: Corpus, stroke: tuple[int, int, int, int], found: tuple[str, ...]) -> None:
     """A piece of dot size crossing the baseline at its joining edge is a stencil face's joining stroke and overlaps its neighbour by the join, one above the baseline a loose piece colliding with it."""
     glyphs = {
         "uni0628": (600, ((0, 0, 600, 150), (265, -200, 335, -130))),
@@ -335,7 +343,7 @@ def test_a_join_overlapping_by_the_least_reach_composites_at_or_above_the_band_f
 
 
 @pytest.mark.parametrize("tail,dots,found", [((100, 850, 160, 871), 2, ()), ((100, 850, 161, 870), 1, ("uni062A",))])
-def test_identity_pairs_a_piece_across_the_fragment_floor_and_finds_a_lost_dot(corpus: Corpus, tail: _Rect, dots: int, found: tuple[str, ...]) -> None:
+def test_identity_pairs_a_piece_across_the_fragment_floor_and_finds_a_lost_dot(corpus: Corpus, tail: tuple[int, int, int, int], dots: int, found: tuple[str, ...]) -> None:
     """A wasla tail at a quarter nuqta in the original and just over it in the build is the same piece, as on Sorb's `ٱ`, and a teh drawn with one dot loses one."""
     stem, head, teh = (100, 0, 160, 700), (60, 760, 260, 820), ((0, 0, 600, 150), (200, 250, 270, 320), (330, 250, 400, 320))
     cmap = {0x0628: "uni0628", 0x062A: "uni062A", 0x0671: "uni0671"}

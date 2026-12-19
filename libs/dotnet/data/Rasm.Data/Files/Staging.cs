@@ -265,8 +265,9 @@ public static class StagedSet {
     public static IO<StageManifest> Publish(Store store, Guid stageId, string prefix, Seq<StagedItem> items, DigestKind digest,
         Option<Func<StageManifest, IO<Unit>>> checkpoint = default, Option<Precondition> condition = default)
         => from prepared in store.Run(Prepare(stageId, prefix, items.Map(static item => (item.RelativeName, item.DestinationKey))))
-           from written in (checkpoint.Traverse(step => step(prepared)).As() >> items.Zip(prepared.Entries).MapM(row =>
-               store.Run(StageWrite(row.Second, row.First.Source))).Map(unit))
+           from written in (from started in checkpoint.Traverse(step => step(prepared)).As()
+                            from staged in items.Zip(prepared.Entries).IterM(row => store.Run(StageWrite(row.Second, row.First.Source)))
+                            select unit)
                | @catch(error => store.Run(prepared.Discard()).Uninterrupted
                    .MapFail(cleanup => error + cleanup) >> IO.fail<Unit>(error))
            from sealedSet in store.Run(prepared.Seal(digest))
@@ -311,11 +312,7 @@ public static class StagedSet {
            select new PublishedSet(committed.StageId, manifestKey, revision, StageVisibility.CommittedManifest, committed.Receipts);
 
     public static Operation<Option<StageManifest>> ReadManifest(string manifestKey)
-        => Blob.Read(manifestKey, static (_, content) => IO.liftAsync(async env => {
-            await using MemoryStream buffer = new();
-            await content.CopyToAsync(buffer, env.Token).ConfigureAwait(false);
-            return buffer.ToArray();
-        })).MapFin(found => found.Traverse(static bytes => StageManifest.Codec.Decode(new EncodedBytes(CodecKind.Json, bytes))).As());
+        => Blob.Read(manifestKey, static (_, content) => StageManifest.Codec.Read(content));
 
     private static Fin<(string RelativeName, string DestinationKey)> RelativeEntry(FolderPath folder, FilePath path)
         => from inside in Fault.Unless(FolderPath.IsWithin(folder.To(), path.To()), DataReason.Invalid, (Folder: folder, Path: path))
@@ -369,7 +366,6 @@ public static class StagedSet {
 
     private static IO<(FilePath Path, FileReceipt Receipt)> WriteDirectoryItem(FolderPath scratchDir, Seq<NamePart> parts, StagedItem item, DigestKind digest, Durability durability)
         => from path in IO.lift(scratchDir.File(parts))
-           from created in FilePublication.OffUi(FilePublication.Answered(path.Folder, IO.lift(() => Directory.CreateDirectory(path.Folder))))
            from written in item.Source switch {
                StagedSource.Bytes { Data: var data } => FilePublication.Write(path, FilePublication.Writing(data), FileWriteMode.CreateNew, durability),
                StagedSource.Writer { Encode: var encode } => FilePublication.Write(path, encode, FileWriteMode.CreateNew, durability),

@@ -9,6 +9,7 @@ from typing import Annotated, Final, get_args, override
 
 import bpy
 from expression import Ok, Some
+import msgspec
 import numpy
 import OpenImageIO
 import PyOpenColorIO
@@ -17,19 +18,26 @@ from rasm.blender.data.ids.images import Tag
 from rasm.blender.data.ids.ownership import Ownership, Saved
 from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.data.rna.properties import choices
+from rasm.blender.data.rna.enums import choices
 from rasm.blender.data.rna.snapshots import Snapshot
-from rasm.blender.nodes.graph import Expr, Generated, mixed, switched, vector
-from rasm.blender.nodes.interface import Interface, MenuItem, MenuItems, Socket
+from rasm.blender.nodes.images import Generated
+from rasm.blender.nodes.interface import Interface, Socket
+from rasm.blender.nodes.items import MenuItem, MenuItems
+from rasm.blender.nodes.terms import Expr, mixed, switched, vector
 from rasm.blender.render.compositor.color_ops import space_item
-from rasm.blender.render.compositor.effects import captured, chosen, CompositorEffect, CompositorRecord, DerivedInputs, EffectScale, GraphInputs, Holds, Mix, precise, valued
-from rasm.blender.render.compositor.geometry import dimensions, PixelGrid, uv_mapped
+from rasm.blender.render.compositor.coordinates import dimensions, PixelGrid, uv_mapped
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
+from rasm.blender.render.compositor.holds import Holds
+from rasm.blender.render.compositor.inputs import captured, chosen, CompositorOwner, DerivedInputs, GraphInputs, valued
 from rasm.blender.render.outputs.formats import code_step, rounds_straight
-from rasm.blender.render.outputs.results import Finish, Written
+from rasm.blender.render.outputs.receipts import Written
+from rasm.blender.render.outputs.results import Finish
 from rasm.blender.settings.attachments import Attachment
 from rasm.imaging.files.buffers import blue_noise_tpdf, Coding, Depth, IntegerDepth
-from rasm.imaging.files.images import Format, ImageFile, read_file, Storage
-from rasm.records import accumulated, content_hash, Fault, Outcome, Reason
+from rasm.imaging.files.formats import Format, Storage
+from rasm.imaging.files.images import ImageFile, read_file
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.stores import content_hash
 from rasm.rendering.outputs import Output
 
 from ..formation.display import displayed_frame
@@ -112,53 +120,63 @@ class DiffusedCopy(bpy.types.PropertyGroup):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def coded(_identity: Identity, scene: bpy.types.Scene, _entry: bpy.types.SceneCompositorEffect) -> Outcome[Mapping[Key, Value]]:
+def coded(_identity: Identity, scene: bpy.types.Scene, _entry: CompositorOwner) -> Outcome[Mapping[Key, Value]]:
     """Reads the output code step and whether the writer rounds straight color from the scene's output format."""
     settings = scene.render.image_settings
     return Ok({STEP.key: code_step(settings), STRAIGHT.key: rounds_straight(settings)})
 
 
 def copied(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outcome[None]:
-    """Writes a diffused PNG copy of a written float frame as the compositor stack displays it, when a render-enabled dither entry diffuses.
-
-    Args:
-        scene: Scene holding the dither entries.
-        file: Finished single-layer EXR and its display window.
-        identity: Extension owning entries, copy settings, and software stamp.
-
-    Returns:
-        None, or entry, attachment, format, read, formation, and write faults.
-    """
-    config = PyOpenColorIO.GetCurrentConfig()
-    suffix = Format.writer("png").map(lambda row: row.suffixes[0]).to_result_with(partial(Fault.of, Reason.ABSENT, "OpenImageIO writers", member="png"))
+    """Writes the formed camera frame as an error-diffused PNG beside the float master."""
 
     def write(settings: DiffusedCopy, extension: str) -> Outcome[None]:
-        target = Path(file.path).with_suffix(extension) if scene.render.use_file_extension else Path(f"{file.path}{extension}")
+        config, path = PyOpenColorIO.GetCurrentConfig(), Path(file.path)
+        target = path.with_suffix(extension) if scene.render.use_file_extension else Path(f"{path}{extension}")
         storage = Storage(depth=COPY_DEPTHS[settings.depth], coding=Coding.DIFFUSED)
 
         def displayed(source: ImageFile) -> Outcome[None]:
-            plane = file.display.map(lambda window: source.pixels[window.ybegin : window.yend, window.xbegin : window.xend]).default_value(source.pixels)
-            return (
-                displayed_frame(identity, scene, numpy.repeat(plane, 3, axis=-1) if plane.shape[-1] == 1 else plane, source.colorspace, config)
-                .bind(lambda shown: ImageFile(pixels=shown.pixels, colorspace=shown.colorspace, header=source.header).written(target, storage, identity.manifest.stamp, config))
-                .map(lambda _: None)
-            )
+            def cropped(window: OpenImageIO.ROI) -> Outcome[ImageFile]:
+                header = OpenImageIO.ImageSpec(source.header)
+                dx, dy = header.full_x, header.full_y
+                header.roi_full = OpenImageIO.ROI(window.xbegin + dx, window.xend + dx, window.ybegin + dy, window.yend + dy, header.full_z, header.full_z + header.full_depth)
+                return msgspec.structs.replace(source, header=header).display_pixels().map(lambda values: msgspec.structs.replace(source, pixels=values))
 
-        return read_file(Path(file.path), config).bind(displayed)
+            def formed(image: ImageFile) -> Outcome[None]:
+                plane = image.pixels
+                match plane.shape[-1]:
+                    case 1:
+                        colors = numpy.repeat(plane, 3, axis=-1)
+                    case 2:
+                        colors = image.rgba()
+                    case _:
+                        colors = plane
+                return (
+                    displayed_frame(identity, scene, colors, image.colorspace, config)
+                    .bind(lambda shown: msgspec.structs.replace(image, pixels=shown.pixels, colorspace=shown.colorspace).written(target, storage, identity.manifest.stamp, config))
+                    .map(lambda _: None)
+                )
+
+            return file.display.filter(lambda window: (window.height, window.width) != source.pixels.shape[:2]).map(cropped).default_value(Ok(source)).bind(formed)
+
+        return read_file(path, config).bind(displayed)
 
     diffusing = accumulated(
         captured(identity, entry).map(valued).bind(lambda values: chosen(values, Method, METHOD)).map(lambda method: method is Method.DIFFUSED)
         for entry in dither.entries(identity, scene)
         if entry.enable_for_render
-    ).map(lambda found: scene.render.use_compositing and any(found))
-    return diffusing.bind(lambda diffuses: COPY.read(identity, scene).bind(lambda settings: suffix.bind(partial(write, settings))) if diffuses else Ok(None))
+    )
+
+    def copy(settings: DiffusedCopy) -> Outcome[None]:
+        return Format.writer("png").map(lambda row: row.suffixes[0]).to_result_with(partial(Fault.of, Reason.ABSENT, "OpenImageIO writers", member="png")).bind(partial(write, settings))
+
+    return diffusing.bind(lambda found: COPY.read(identity, scene).bind(copy) if scene.render.use_compositing and any(found) else Ok(None))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 COPY: Final = Attachment(key="diffusion", form=DiffusedCopy, owner=bpy.types.Scene)
 dither: Final = CompositorEffect(
-    record=Dither,
+    Dither,
     interface=Interface(inputs=(METHOD,)),
     mix=Mix.RESULT,
     scale=EffectScale.FINE,
@@ -177,4 +195,4 @@ diffuse: Final = Finish(run=copied, outputs=frozenset({Output.PREVIEW}), formats
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Dither", "diffuse", "dither"]
+__all__ = ["diffuse", "dither"]

@@ -8,7 +8,7 @@ lazy from expression import Ok
 lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.ttLib import TTFont
 
-lazy from rasm.records import Outcome
+lazy from rasm.records.faults import Outcome
 
 from ..faces.declaration import Band
 from . import measures
@@ -96,13 +96,4 @@ class Records(measures.Rule, frozen=True, kw_only=True):
 
 def _reach(binary: Binary[TTFont], texts: tuple[tuple[str, str | None], ...], /) -> tuple[float, float]:
     """Baseline and actual outline extrema after native substitutions and positioning under each run's language, a run shaping to glyph 0 left out as text the face does not draw, the runs `LineMetrics` reads."""
-    return reduce(
-        lambda held, box: (max(held[0], box.ymax), min(held[1], box.ymin)),
-        (box for text, language in texts for extents in (binary.placed_extents(text, language),) if all(placed.glyph != binary.order[0] for placed, _ in extents) for _, box in extents),
-        (0.0, 0.0),
-    )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Metrics", "Records"]
+    return reduce(lambda held, box: (max(held[0], box.ymax), min(held[1], box.ymin)), (box for text, language in texts if (box := binary.run_extent(text, language)) is not None), (0.0, 0.0))

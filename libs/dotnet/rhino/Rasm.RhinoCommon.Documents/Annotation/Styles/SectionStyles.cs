@@ -36,7 +36,7 @@ public closed record SectionPlotWeight {
     public static SectionPlotWeight FromHost(double millimeters)
         => !RhinoMath.IsValidDouble(millimeters) || millimeters < NoPlotHost ? new FromObject()
             : millimeters < 0d ? new NoPlot()
-            : millimeters == 0d ? new Default()
+            : millimeters is 0d ? new Default()
             : new Millimeters(millimeters);
 
     public Fin<double> ToHost()
@@ -52,7 +52,7 @@ public closed record SectionPlotWeight {
         => this switch {
             FromObject => !RhinoMath.IsValidDouble(host) || host < NoPlotHost,
             NoPlot => host is >= NoPlotHost and < 0d,
-            Default => host == 0d,
+            Default => host is 0d,
             Millimeters weight => host == weight.Value,
         };
 }
@@ -104,12 +104,6 @@ public sealed class SectionStyles : Table<SectionStyle> {
         => Table.Find(doc, address).Map(row => doc.SectionStyles.InUse(row.Index, out int idefs, out int objects, out int layers)
             ? new SectionStyleUsage(idefs, objects, layers)
             : new SectionStyleUsage(0, 0, 0)).OnMainThread;
-
-    public static IO<int> PurgeUnused(RhinoDoc doc)
-        => Commits.Commit(doc, nameof(PurgeUnused), IO.lift(() => {
-            Seq<int> removable = Table.Live(doc).Filter(static row => !row.IsReference && !row.InUse).Map(static row => row.Index).Strict();
-            return removable.IsEmpty ? 0 : doc.SectionStyles.Delete(removable, quiet: true);
-        }), new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
     public static IO<Option<Linetype>> CustomBoundaryLinetype(SectionStyle style) => Scopes.Acquired(IO.lift(() => Optional(style.GetBoundaryLinetype())));
 

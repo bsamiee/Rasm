@@ -1,8 +1,10 @@
 """Lookup records layout rules return and the feature emitter writes."""
 
 from typing import Annotated
+lazy from collections.abc import Iterator, Sequence
 
 import msgspec
+lazy from fontTools.ttLib.tables.otBase import BaseTable, BaseTTXConverter
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -19,6 +21,7 @@ class Adjustment(msgspec.Struct, frozen=True, kw_only=True):
     dx: int = 0
     dy: int = 0
     advance: int = 0
+    vertical_advance: int = 0
 
 
 class Chain[T](msgspec.Struct, frozen=True, kw_only=True):
@@ -80,6 +83,24 @@ class Lifts(_Lookup, frozen=True, kw_only=True):
 
 type Lookups = Single | Ligatures | Contextual | Positions | Pairs | Lifts
 
-# --- [EXPORTS] --------------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
-__all__ = ["Adjustment", "Chain", "Contextual", "Lifts", "Ligatures", "Lookups", "Pairs", "Positions", "Single", "Tag"]
+
+def native_layout(table: BaseTTXConverter | None, /) -> tuple[Sequence[BaseTable], Sequence[BaseTable], Sequence[BaseTable]]:
+    """Returns the native script, feature, and lookup lists, including their OpenType 1.2 layout forms."""
+    match table:
+        case BaseTTXConverter(table=BaseTable(ScriptList=scripts, FeatureList=features, LookupList=lookups)):
+            match table.table:
+                case BaseTable(ScriptList2=large_scripts, FeatureList2=large_features, LookupList2=large_lookups):
+                    selected = large_scripts or scripts, large_features or features, large_lookups or lookups
+                case _:
+                    selected = scripts, features, lookups
+            scripts, features, lookups = selected
+            return (scripts.ScriptRecord if scripts is not None else (), features.FeatureRecord if features is not None else (), lookups.Lookup if lookups is not None else ())
+        case _:
+            return (), (), ()
+
+
+def subtables(lookup: BaseTable, /) -> Iterator[BaseTable]:
+    """Unwraps native extension subtables without changing their priority."""
+    return (getattr(entry.value, "ExtSubTable", None) or entry.value for entry in lookup.iterSubTables())

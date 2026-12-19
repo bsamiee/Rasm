@@ -2,6 +2,7 @@ using System.Drawing;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Documents.Editing;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rhino;
 using Rhino.DocObjects;
@@ -45,16 +46,16 @@ public class ObjectEditsBenchmarks {
 
     [GlobalSetup]
     public void Prepare()
-        => _scope = RhinoBenchHost.OpenSession(Cancellation, RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
+        => _scope = RhinoBenchHost.OpenSession(RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
             _document = document;
-            (_layerA, _layerB, _edited, _untouched) = RhinoBenchHost.OnMainThread(() => {
+            (_layerA, _layerB, _edited, _untouched) = RhinoBenchHost.Run(IO.lift(() => {
                 int first = document.Layers.Add("BatchA", Color.SteelBlue);
                 int second = document.Layers.Add("BatchB", Color.DarkOrange);
                 DigestValidator.Require(nameof(Commit), first >= 0 && second >= 0);
                 using ObjectAttributes attributes = new() { LayerIndex = first };
                 ImmutableArray<(Guid Id, Line Baseline)> placed = new DeterministicLcg(381u).Generate(Objects, (rng, index) => {
                     cancellation.ThrowIfCancellationRequested();
-                    (Point3d start, DeterministicLcg next) = rng.NextPoint(50d);
+                    (Point3d start, DeterministicLcg next) = rng.NextTriple(-50d, 50d, static (x, y, z) => new Point3d(x, y, z));
                     Line line = new(start, start + new Vector3d(2d + index % 5, 1d, 0d));
                     Guid id = document.Objects.AddLine(line, attributes);
                     DigestValidator.Require(nameof(Commit), id != Guid.Empty);
@@ -64,7 +65,7 @@ public class ObjectEditsBenchmarks {
                 int stride = Objects / Edits;
                 return (first, second, toSeq(Enumerable.Range(0, Edits).Select(index => placed[index * stride])).Strict(),
                     stride > 1 ? Some(placed[1]) : None);
-            });
+            }).OnMainThread, cancellation);
             _ids = _edited.Map(static row => row.Id).Strict();
             ObjectTarget target = new ObjectTarget.Ids(_ids);
             Transform shiftForward = Transform.Translation(Vector3d.YAxis);
@@ -90,7 +91,7 @@ public class ObjectEditsBenchmarks {
             ValidateAndPurge(cancellation);
             _ = Commit(cancellation);
             ValidateAndPurge(cancellation);
-        }).Scope;
+        }, Cancellation).Scope;
 
     [Benchmark]
     public Committed<Seq<Guid>> Commit() => Commit(Cancellation);

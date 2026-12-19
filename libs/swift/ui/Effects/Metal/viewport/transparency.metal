@@ -1,5 +1,6 @@
 #include "graphics/effects/viewport_operations.h"
 #include "graphics/shading/blend.h"
+#include "graphics/shading/fields.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -12,9 +13,9 @@ struct Glass_vertex {
 
 struct Glass_layers {
     half4 colors [[raster_order_group(0)]][glass_layer_count];
-    ushort depths [[raster_order_group(0)]][glass_layer_count];
-    uint radiance [[raster_order_group(0)]];
-    half2 density [[raster_order_group(0)]];
+    float depths [[raster_order_group(0)]][glass_layer_count];
+    float4 weighted [[raster_order_group(0)]];
+    float optical [[raster_order_group(0)]];
 };
 
 struct Glass_store {
@@ -23,31 +24,14 @@ struct Glass_store {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr constant ushort glass_empty_depth = metal::numeric_limits<ushort>::max();
-constexpr constant float glass_depth_scale = float(glass_empty_depth - 1U);
-constexpr constant float glass_radiance_limit = float(metal::numeric_limits<half>::max());
-
-static inline auto unpack_radiance(const uint value) -> float3 {
-    const float4 rgbe = metal::unpack_unorm4x8_to_float(value);
-    return rgbe.rgb * metal::ldexp(1.0F, int(metal::rint(rgbe.w * 255.0F)) - 128);
-}
-
-static inline auto pack_radiance(const float3 sum) -> uint {
-    const float3 bounded = metal::min(sum, glass_radiance_limit);
-    const float peak = metal::max(FLT_MIN, metal::max(bounded.x, metal::max(bounded.y, bounded.z)));
-    const int exponent = metal::ilogb(peak) + 1;
-    return metal::pack_float_to_unorm4x8(float4(bounded * metal::ldexp(1.0F, -exponent), float(exponent + 128) / 255.0F));
-}
-
 template <uint... Slot>
 static inline auto empty_layers(metal::integer_sequence<uint, Slot...>) -> Glass_store {
-    return {{{}, {(static_cast<void>(Slot), glass_empty_depth)...}, 0U, half2(0.0H)}};
+    return {{{}, {(static_cast<void>(Slot), 2.0F)...}, float4(0.0F), 0.0F}};
 }
 
 template <uint... Slot>
 static inline auto insert(const Glass_layers previous, const float4 color, const float depth, const float falloff, metal::integer_sequence<uint, Slot...>) -> Glass_store {
-    const ushort quantized = ushort(metal::rint(metal::saturate(depth) * glass_depth_scale));
-    const uint rank = (... + uint(previous.depths[Slot] <= quantized));
+    const uint rank = (... + uint(previous.depths[Slot] <= depth));
     const auto layered = [rank](const auto& values, const auto incoming, const auto at) {
         constexpr uint slot = decltype(at)::value;
         constexpr uint back = slot == 0U ? slot : slot - 1U;
@@ -56,13 +40,13 @@ static inline auto insert(const Glass_layers previous, const float4 color, const
     constexpr uint last = sizeof...(Slot) - 1U;
     const bool displaces = rank <= last;
     const float4 tail = displaces ? float4(previous.colors[last]) : color;
-    const float tail_depth = metal::min(float(displaces ? previous.depths[last] : quantized), glass_depth_scale) / glass_depth_scale;
+    const float tail_depth = metal::min(displaces ? previous.depths[last] : depth, 1.0F);
     const float weight = 1.0F / (1.0F + falloff * tail_depth);
-    const float optical = -metal::fast::log2(metal::max(1.0F - tail.a, 0x1p-16F));
-    const uint radiance = tail.a > 0.0F ? pack_radiance(unpack_radiance(previous.radiance) + tail.rgb * weight) : previous.radiance;
-    const half2 density = half2(metal::min(float2(previous.density) + float2(tail.a * weight, optical), float2(glass_radiance_limit, 32.0F)));
-    const half4 retained = half4(metal::min(color, glass_radiance_limit));
-    return {{{layered(previous.colors, retained, metal::integral_constant<uint, Slot>{})...}, {layered(previous.depths, quantized, metal::integral_constant<uint, Slot>{})...}, radiance, density}};
+    const float extinction = tail.a < 0x1p-12F ? tail.a * (1.0F + 0.5F * tail.a) : -metal::log(metal::max(1.0F - tail.a, 0x1p-16F));
+    const float optical = metal::min(previous.optical + extinction, 32.0F);
+    const float4 weighted = metal::min(previous.weighted + tail * weight, FLT_MAX);
+    const half4 retained = half4(metal::min(color, float(metal::numeric_limits<half>::max())));
+    return {{{layered(previous.colors, retained, metal::integral_constant<uint, Slot>{})...}, {layered(previous.depths, depth, metal::integral_constant<uint, Slot>{})...}, weighted, optical}};
 }
 
 static inline auto composite(const Glass_layers, const float4 tail, metal::integer_sequence<uint>) -> float4 { return tail; }
@@ -91,8 +75,7 @@ static inline auto composite(const Glass_layers layers, const float4 tail, metal
 }
 
 [[fragment]] float4 viewport_glass_resolve(const Glass_layers layers [[imageblock_data]], const constant shader_glass_layers& settings [[buffer(0)]]) {
-    const float weight = float(layers.density.x);
-    const float alpha = (1.0F - metal::fast::exp2(-float(layers.density.y))) * settings.tail_opacity;
-    const float3 radiance = weight > 0.0F && alpha > 0.0F ? unpack_radiance(layers.radiance) / weight * alpha : float3(0.0F);
+    const float alpha = optical_coverage(layers.optical) * settings.tail_opacity;
+    const float3 radiance = layers.weighted.w > 0.0F && alpha > 0.0F ? layers.weighted.rgb / layers.weighted.w * alpha : float3(0.0F);
     return composite(layers, float4(radiance, alpha), metal::make_integer_sequence<uint, glass_layer_count>{});
 }

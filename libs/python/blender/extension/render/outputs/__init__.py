@@ -1,1 +1,1 @@
-"""Render output formats, Blender 5.4 path templates, framing, completed results, and exports."""
+"""Render output formats, path templates, framing, completed results, and exports."""

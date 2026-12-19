@@ -186,7 +186,7 @@ internal sealed partial class FolderInterpreter {
 
         private IO<FileReceipt> Sealed(StageEntry entry, FilePath path, DigestKind digest)
             => (from confined in IO.lift(() => owner._address.Confined(path))
-                from stream in use(() => path.OpenFlushable())
+                from stream in use(path.OpenFlushable)
                 from before in FilePublication.Identity(stream.SafeFileHandle, path)
                 from identity in IO.lift(before.ToFin(Fault.Of(DataReason.Invalid, path)))
                 from hashed in HashedStream(stream, digest)

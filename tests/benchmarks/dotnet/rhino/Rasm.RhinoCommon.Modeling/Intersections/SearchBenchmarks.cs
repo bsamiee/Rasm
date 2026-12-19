@@ -38,7 +38,7 @@ public class SearchBenchmarks {
     }
 
     [Benchmark]
-    public Seq<Seq<int>> Within() => RhinoBenchHost.Run(DigestValidator.Required(_search));
+    public Seq<Seq<int>> Within() => RhinoBenchHost.Run(DigestValidator.Required(_search), CancellationToken.None);
 
     [GlobalCleanup]
     public void Verify()

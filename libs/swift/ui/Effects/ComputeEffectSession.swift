@@ -545,7 +545,7 @@ extension MTLTexture {
 
     internal func validateWrite(inputs: [any MTLTexture] = [], device: (any MTLDevice)? = nil, matchingSize: Bool = true, usage required: MTLTextureUsage = .shaderWrite) throws(RenderingError) {
         try validateField(inputs: inputs, device: device ?? self.device, matchingSize: matchingSize)
-        try RenderingError.require(usage.contains(required), .textureUsage(usage))
+        try RenderingError.require(usage == .unknown || usage.contains(required), .textureUsage(usage))
         let sampled = required.contains(.shaderWrite) ? [self] + inputs : inputs
         try RenderingError.require(sampled.allSatisfy { !$0.isFramebufferOnly }, .framebufferAccess)
         try RenderingError.require(sampled.allSatisfy { $0.storageMode != .memoryless }, .storageMode(.memoryless))

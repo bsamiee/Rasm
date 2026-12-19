@@ -174,9 +174,9 @@ REPAIRS = frozendict(
 
 
 @pytest.mark.parametrize("version", ["3.13", "3.15"], scope="module")
-def test_only_flattening_searches_listings_and_existence_tests_an_owner_states_report(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
+def test_only_flattening_searches_listings_and_existence_tests_an_owner_states_report(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
     """A finding names an allocation, a capture contract, an unspecified order, or the flattening its target interpreter states, and each rewrite keeps the source expression's evaluation policy."""
-    assert unmatched[case] == ((), ())
+    assert unmatched == ((), ())
 
 
 @given(rows=strategies.lists(strategies.dictionaries(strategies.sampled_from("abc"), strategies.integers(), max_size=3), max_size=5))

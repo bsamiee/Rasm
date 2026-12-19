@@ -1,16 +1,15 @@
-"""Blender 5.4 file and project colorspaces, view/display settings with white balance and curve mapping, display-following subscriptions, and pure graph color-origin tracing."""
+"""file and project colorspaces, view/display settings with white balance and curve mapping, display-following subscriptions, and pure graph color-origin tracing."""
 
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager
 from functools import cache, cached_property, partial, reduce
-from itertools import starmap, takewhile
+from itertools import takewhile
 from pathlib import Path
 import shutil
-from types import MappingProxyType
-from typing import Annotated, Final, Literal, override, Self
+from typing import Annotated, Final, Literal, override
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some, try_downcast
+from expression import NOTHING, Nothing, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 import numpy
@@ -19,26 +18,26 @@ import PyOpenColorIO
 
 from rasm.imaging.color.authoring import ConfigBuild
 from rasm.imaging.color.colorimetry import WhitePoint
+from rasm.imaging.color.identifiers import named_space
 from rasm.imaging.color.processors import called, color_space, DisplayView, hdr, pq, WorkingSpace
-from rasm.records import accumulated, combined, committed, Fault, files_copied, folder_made, joined, Name, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
+from rasm.records.fields import Name
+from rasm.records.stores import committed, files_copied, folder_made
 
 from ...commands.operators import Call, Done, Empty, Operator
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, Subscription
 from ...data.rna.conditions import Condition, Setting
-from ...data.rna.descriptors import Descriptor, written
+from ...data.rna.descriptors import Descriptor, Value, written
 from ...data.rna.paths import id_data, RnaPath, Struct
-from ...data.rna.snapshots import assigned
-from ...nodes.graph import member_paths, Members
-from ...nodes.interface import interface_sockets, owned, socket_at
-from ...nodes.reconcile import active_output, feeds
+from ...nodes.addressing import interface_sockets, owned
+from ...nodes.sockets import socket_at
+from ...nodes.trees import active_output, feeds
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type ColorSpace = Annotated[Name, Descriptor(root=bpy.types.ColorManagedInputColorspaceSettings, prop=bpy.types.ColorManagedInputColorspaceSettings.bl_rna.properties["name"])]
 type EmulationMode = Literal["OFF", "AUTO"]
-type OcioConfigSource = Literal["BLENDER_OCIO", "OCIO", "PROJECT", "BLENDER", "FALLBACK"]
-type ProjectOcioConfig = Literal["BLENDER", "ACES_2_0_STUDIO", "ACES_1_3_STUDIO", "PATH"]
 type ColorOrigin = str | DisplayView
 type TraceState = tuple[bpy.types.NodeSocket, tuple[bpy.types.CompositorNodeGroup, ...]]
 
@@ -51,119 +50,8 @@ DISPLAY_NODE: Final[Key] = "display"
 EXPOSURE: Final = Descriptor.of(bpy.types.ColorManagedViewSettings, ("exposure",), bpy.types.FloatProperty).prop
 NO_LOOK: Final[str] = "None"
 TINT_PER_DUV: Final = 3000.0
-CURVE_SAMPLES: Final = 1024
 
 # --- [MODELS] ---------------------------------------------------------------------------
-
-
-class FileColorspace(msgspec.Struct, frozen=True, kw_only=True):
-    """Blender 5.4 `bpy.data.colorspace` snapshot naming the blend file's working colorspace and OCIO source."""
-
-    working_space: str
-    working_space_interop_id: str
-    ocio_config_source: OcioConfigSource
-    ocio_config_path: str
-    is_failed_opencolorio_config: bool
-    is_missing_opencolorio_config: bool
-
-    @classmethod
-    def current(cls) -> Self:
-        """Reads the active blend file's native Blender 5.4 colorspace state from `bpy.data.colorspace`."""
-        space = bpy.data.colorspace
-        return cls(
-            working_space=str(space.working_space),
-            working_space_interop_id=space.working_space_interop_id,
-            ocio_config_source=space.ocio_config_source,
-            ocio_config_path=space.ocio_config_path,
-            is_failed_opencolorio_config=space.is_failed_opencolorio_config,
-            is_missing_opencolorio_config=space.is_missing_opencolorio_config,
-        )
-
-    @property
-    def working(self) -> WorkingSpace:
-        """Explicit `WorkingSpace` carrying interop ID when present."""
-        return WorkingSpace(name=self.working_space, interop_id=self.working_space_interop_id or None)
-
-
-class ProjectColorspace(msgspec.Struct, frozen=True, kw_only=True):
-    """Blender 5.4 `bpy.data.project` OpenColorIO configuration snapshot."""
-
-    ocio_config: ProjectOcioConfig
-    ocio_config_path: str
-
-    @classmethod
-    def current(cls) -> Option[Self]:
-        """Reads the active Blender 5.4 project's OCIO configuration from `bpy.data.project` when a project is open."""
-        return option.of_optional(bpy.data.project).map(lambda project: cls(ocio_config=project.ocio_config, ocio_config_path=project.ocio_config_path))
-
-
-class Settings(msgspec.Struct, frozen=True, kw_only=True):
-    """Host settings record with unset members keeping the host's values, nested records standing for pointer members."""
-
-    def members(self, owner: RnaPath = ()) -> Members:
-        """Set members by path under `owner`, nested records flattened to their member paths."""
-        return {
-            path: value
-            for name, held in msgspec.structs.asdict(self).items()
-            for path, value in (held.members((*owner, name)).items() if isinstance(held, Settings) else (((*owner, name), held),) if isinstance(held, bool | int | float | str) else ())
-        }
-
-
-class DisplaySettings(Settings, frozen=True, kw_only=True):
-    """`ColorManagedDisplaySettings` members."""
-
-    display_device: str | msgspec.UnsetType = msgspec.UNSET
-    emulation: EmulationMode | msgspec.UnsetType = msgspec.UNSET
-
-
-class ViewSettings(Settings, frozen=True, kw_only=True):
-    """`ColorManagedViewSettings` members, the white point left to the temperature and tint it derives from."""
-
-    view_transform: str | msgspec.UnsetType = msgspec.UNSET
-    look: str | msgspec.UnsetType = msgspec.UNSET
-    exposure: float | msgspec.UnsetType = msgspec.UNSET
-    gamma: float | msgspec.UnsetType = msgspec.UNSET
-    use_curve_mapping: bool | msgspec.UnsetType = msgspec.UNSET
-    use_white_balance: bool | msgspec.UnsetType = msgspec.UNSET
-    white_balance_temperature: float | msgspec.UnsetType = msgspec.UNSET
-    white_balance_tint: float | msgspec.UnsetType = msgspec.UNSET
-
-
-class ColorManagement(Settings, frozen=True, kw_only=True):
-    """Display and view settings of one color-managed owner, keeping host-only display `emulation`."""
-
-    display_settings: DisplaySettings = DisplaySettings()
-    view_settings: ViewSettings = ViewSettings()
-    emulation: EmulationMode | msgspec.UnsetType = msgspec.UNSET
-
-    @override
-    def members(self, owner: RnaPath = ()) -> Members:
-        """Returns host display and view member paths, writing host-only `emulation` under `display_settings` when set."""
-        display = (
-            msgspec.structs.replace(self.display_settings, emulation=self.emulation)
-            if self.emulation is not msgspec.UNSET and self.display_settings.emulation is msgspec.UNSET
-            else self.display_settings
-        )
-        return {**display.members((*owner, "display_settings")), **self.view_settings.members((*owner, "view_settings"))}
-
-    @classmethod
-    def of(cls, view: DisplayView, /, *, emulation: EmulationMode = "AUTO") -> "ColorManagement":
-        """Returns the settings a view forms through, including Blender 5.4 white balance, curve toggle, and display emulation."""
-        wb = view.white_balance
-        return cls(
-            display_settings=DisplaySettings(display_device=view.display, emulation=emulation),
-            view_settings=ViewSettings(
-                view_transform=view.view,
-                look=NO_LOOK if view.looks_override is None else view.looks_override,
-                exposure=view.exposure,
-                gamma=view.gamma,
-                use_curve_mapping=view.curve_lut is not None,
-                use_white_balance=wb is not None,
-                white_balance_temperature=wb.temperature if wb is not None else msgspec.UNSET,
-                white_balance_tint=tint_of(wb) if wb is not None else msgspec.UNSET,
-            ),
-            emulation=emulation,
-        )
 
 
 class ConfigView(msgspec.Struct, frozen=True, kw_only=True):
@@ -206,7 +94,9 @@ class ConfigInstall(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @property
     def merged(self) -> Outcome[tuple[PyOpenColorIO.Config, ConfigBuild]]:
         """Bundled base configuration and the application build with the views and prior installation's views kept."""
-        base, earlier = (str(Path(folder, "config.ocio")) for folder in (bpy.utils.system_resource("DATAFILES", path="colormanagement"), self.folder))  # ty: ignore[missing-attribute]
+        name = f"{PyOpenColorIO.OCIO_CONFIG_DEFAULT_NAME}{PyOpenColorIO.OCIO_CONFIG_DEFAULT_FILE_EXT}"
+        base = str(Path(bpy.utils.system_resource("DATAFILES", path="colormanagement"), name))  # ty: ignore[missing-attribute]
+        earlier = str(self.folder / name)
 
         def kept(config: PyOpenColorIO.Config, rows: tuple[PyOpenColorIO.ViewTransform, ...], prior: Option[PyOpenColorIO.Config]) -> Outcome[tuple[PyOpenColorIO.Config, ConfigBuild]]:
             build = msgspec.structs.replace(self.build, view_transforms=(*self.build.view_transforms, *rows))
@@ -220,24 +110,21 @@ class ConfigInstall(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             )
         )
 
-    def staged(self, stage: Path) -> Outcome[PyOpenColorIO.Config]:
-        """Stages full build in caller's resource scope."""
-        return self.merged.bind(lambda parts: parts[1].staged(parts[0], stage))
-
     def written(self, identity: Identity) -> Outcome[Path]:
         """Installs the complete configuration Blender reads on restart."""
         kept = self.folder / identity.manifest.id
+        name = f"{PyOpenColorIO.OCIO_CONFIG_DEFAULT_NAME}{PyOpenColorIO.OCIO_CONFIG_DEFAULT_FILE_EXT}"
 
         def staged(stage: Path) -> Outcome[object]:
             prior = kept if kept.is_dir() else self.folder
             return (
-                self
-                .staged(stage)
-                .bind(lambda config: committed(stage / "config.ocio", config.serialize().encode()))
+                self.merged
+                .bind(lambda parts: parts[1].staged(parts[0], stage))
+                .bind(lambda config: committed(stage / name, config.serialize().encode()))
                 .bind(lambda _: files_copied(((prior, stage / identity.manifest.id),)) if prior.is_dir() else folder_made(stage / identity.manifest.id))
             )
 
-        return committed(self.folder, staged).map(lambda folder: folder / "config.ocio")
+        return committed(self.folder, staged).map(lambda folder: folder / name)
 
     def restored(self, identity: Identity) -> Outcome[Path]:
         """Restores the folder content the first installation replaced."""
@@ -291,11 +178,12 @@ class DisplayFollowing(msgspec.Struct, frozen=True, kw_only=True):
         def scene_followed(scene: bpy.types.Scene) -> Outcome[bool]:
             selected = self.entries(identity, scene) if self.entries is not None else None
             held = {node: entry for entry, node in displays(identity, scene, entries=selected, node_key=self.node_key)}
+            on_match = self.on_match
 
-            def synced(node: bpy.types.CompositorNodeConvertToDisplay, view: DisplayView) -> Outcome[bool]:
-                return self.on_match(identity, scene, held[node], node, view) if self.on_match is not None else Ok(True)
+            def synced(matched: tuple[tuple[bpy.types.CompositorNodeConvertToDisplay, DisplayView], ...]) -> Outcome[bool]:
+                return Ok(bool(matched)) if on_match is None else accumulated(on_match(identity, scene, held[node], node, view) for node, view in matched).map(lambda _: bool(matched))
 
-            return followed(scene, held).bind(lambda matched: accumulated(starmap(synced, matched)).map(lambda results: bool(matched) or any(results)))
+            return followed(scene, held).bind(synced)
 
         def sync_displays() -> Outcome[Option[str]]:
             return accumulated(map(scene_followed, bpy.data.scenes)).map(lambda changed: Some("Follow Display Device") if any(changed) else NOTHING)
@@ -317,22 +205,20 @@ class HdrWindow(Condition, frozen=True, kw_only=True):
 
     def formed(self, context: bpy.types.Context) -> bool:
         """Whether the context scene's preview forms the frame into an HDR display space, absolute PQ under `absolute`, without mutating RNA or sampling curves."""
-        config = PyOpenColorIO.GetCurrentConfig()
-        source: Option[ColorOrigin] = linear_space(config)
-        return (
-            option
-            .of_optional(context.scene)
-            .bind(
-                lambda scene: (
-                    flow(config, (entry for entry in scene.compositor_effects if entry.enable_for_preview), source)
-                    .default_value(source)
-                    .bind(lambda origin: Some(origin) if isinstance(origin, DisplayView) else Some(bare_view(scene)).filter(lambda _: not config.getColorSpace(origin).isData()))
-                )
-            )
-            .bind(lambda view: view.colorspace(config))
-            .filter(pq if self.absolute else hdr)
-            .is_some()
-        )
+
+        def preview(scene: bpy.types.Scene) -> Option[PyOpenColorIO.ColorSpace]:
+            config = PyOpenColorIO.GetCurrentConfig()
+            source: Option[ColorOrigin] = linear_space(config)
+            entries = (entry for entry in scene.compositor_effects if entry.enable_for_preview)
+            match flow(config, entries, source).default_value(source):
+                case Some(DisplayView() as view):
+                    return view.colorspace(config)
+                case Some(str(name)):
+                    return named_space(config, name).filter(lambda space: not space.isData()).bind(lambda _: bare_view(scene).colorspace(config))
+                case _:
+                    return NOTHING
+
+        return option.of_optional(context.scene).bind(preview).filter(pq if self.absolute else hdr).is_some()
 
     @override
     def holds(self, context: bpy.types.Context, item: Option[Struct] = NOTHING) -> bool:
@@ -349,14 +235,10 @@ class HdrWindow(Condition, frozen=True, kw_only=True):
 # --- [FILE_AND_PROJECT]
 
 
-def file_colorspace() -> FileColorspace:
-    """Reads Blender 5.4 `bpy.data.colorspace` state for the active blend file."""
-    return FileColorspace.current()
-
-
-def project_colorspace() -> Option[ProjectColorspace]:
-    """Reads Blender 5.4 `bpy.data.project` OCIO configuration when a project is open."""
-    return ProjectColorspace.current()
+def working_space() -> WorkingSpace:
+    """Returns the blend file's working space, including its OCIO interop identifier."""
+    colorspace = bpy.data.colorspace
+    return WorkingSpace(name=colorspace.working_space, interop_id=colorspace.working_space_interop_id or None)
 
 
 # --- [COLORS]
@@ -372,21 +254,19 @@ def tint_of(white: WhitePoint) -> float:
     return white.duv * TINT_PER_DUV
 
 
-def sampled_curve_mapping(mapping: bpy.types.CurveMapping, *, samples: int = CURVE_SAMPLES) -> NDArray[numpy.float32]:
-    """Samples an initialized Blender `ColorManagedViewSettings.curve_mapping` onto a read-only `(samples, 3)` float32 RGB LUT over `[0, 1]` without mutating RNA (exact for `STANDARD` tone)."""
+def sampled_curve_mapping(mapping: bpy.types.CurveMapping, *, samples: int = 1024) -> NDArray[numpy.float32]:
+    """Samples Blender's RGB channels or a film-like master in normalized curve coordinates."""
     curves = tuple(mapping.curves)
-    grid = numpy.linspace(0.0, 1.0, samples, dtype=numpy.float64)
-    black = tuple(float(channel) for channel in mapping.black_level)
-    white = tuple(float(channel) for channel in mapping.white_level)
-
-    def channel_lut(channel: int) -> NDArray[numpy.float32]:
-        span = max(white[channel] - black[channel], 1e-6)
-        normalized = (grid - black[channel]) / span
-        combined_vals = tuple(mapping.evaluate(curves[3], float(value)) for value in normalized) if len(curves) > 3 else tuple(float(value) for value in normalized)
-        channel_curve = curves[channel] if channel < len(curves) else curves[0]
-        return numpy.fromiter((mapping.evaluate(channel_curve, value) for value in combined_vals), dtype=numpy.float32, count=samples)
-
-    table = numpy.ascontiguousarray(numpy.stack(tuple(map(channel_lut, range(3))), axis=-1), dtype=numpy.float32)
+    grid = numpy.linspace(0.0, 1.0, samples).tolist()
+    master = partial(mapping.evaluate, curves[3]) if len(curves) > 3 else float
+    table = (
+        numpy.fromiter(map(master, grid), dtype=numpy.float32, count=samples)
+        if mapping.tone == "FILMLIKE"
+        else numpy.stack(
+            tuple(numpy.fromiter((master(mapping.evaluate(curve, value)) for value in grid), dtype=numpy.float32, count=samples) for curve in (curves[:3] if len(curves) >= 3 else curves[:1] * 3)),
+            axis=-1,
+        )
+    )
     table.setflags(write=False)
     return table
 
@@ -395,46 +275,56 @@ def sampled_curve_mapping(mapping: bpy.types.CurveMapping, *, samples: int = CUR
 
 
 def bare_view(holder: bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay | bpy.types.ImageFormatSettings) -> DisplayView:
-    """Reads only display and view transform from `holder` without sampling curves or validating white balance."""
-    match holder:
-        case bpy.types.bpy_struct(view_settings=bpy.types.ColorManagedViewSettings(view_transform=view), display_settings=bpy.types.ColorManagedDisplaySettings(display_device=display)):
-            return DisplayView(display=display, view=view)
-        case _:
-            raise TypeError(holder)
+    """Reads display and transform without sampling curves or white balance."""
+    return DisplayView(display=holder.display_settings.display_device, view=holder.view_settings.view_transform)
 
 
 def viewed(holder: bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay | bpy.types.ImageFormatSettings) -> DisplayView:
-    """Reads an owner's OCIO display, view, look, exposure, gamma, and Blender 5.4 white balance and curve mapping."""
-    match holder:
-        case bpy.types.bpy_struct(view_settings=bpy.types.ColorManagedViewSettings() as view_settings, display_settings=bpy.types.ColorManagedDisplaySettings(display_device=display)):
-            white_balance = (
-                catch(white_of, exception=msgspec.ValidationError)(view_settings.white_balance_temperature, view_settings.white_balance_tint).to_option().to_optional()
-                if view_settings.use_white_balance
-                else None
-            )
-            curve_lut = sampled_curve_mapping(view_settings.curve_mapping) if view_settings.use_curve_mapping and view_settings.curve_mapping is not None else None
-            return DisplayView(
-                display=display,
-                view=view_settings.view_transform,
-                looks_override=None if view_settings.look == NO_LOOK else view_settings.look,
-                exposure=view_settings.exposure,
-                gamma=view_settings.gamma,
-                white_balance=white_balance,
-                curve_lut=curve_lut,
-            )
-        case _:
-            raise TypeError(holder)
+    """Reads the host owner's full OCIO view, including its white balance and curves."""
+    settings = holder.view_settings
+    white_balance = (
+        catch(white_of, exception=msgspec.ValidationError)(settings.white_balance_temperature, settings.white_balance_tint).to_option().to_optional() if settings.use_white_balance else None
+    )
+    table, levels, preserves_hue = (
+        (
+            sampled_curve_mapping(curves),
+            ((curves.black_level.r, curves.black_level.g, curves.black_level.b), (curves.white_level.r, curves.white_level.g, curves.white_level.b)),
+            curves.tone == "FILMLIKE",
+        )
+        if settings.use_curve_mapping and (curves := settings.curve_mapping) is not None
+        else (None, None, False)
+    )
+    return DisplayView(
+        display=holder.display_settings.display_device,
+        view=settings.view_transform,
+        looks_override=None if settings.look == NO_LOOK else settings.look,
+        exposure=settings.exposure,
+        gamma=settings.gamma,
+        white_balance=white_balance,
+        curve_lut=table,
+        curve_levels=levels,
+        curve_preserves_hue=preserves_hue,
+    )
 
 
-def displayed(scene: bpy.types.Scene, view: DisplayView, /, *, emulation: EmulationMode = "AUTO") -> Outcome[None]:
-    """Writes a view to the scene in host order, preserving host display emulation."""
-    return assigned(scene, member_paths(ColorManagement.of(view, emulation=emulation).members()))
+def view_members(view: DisplayView, /, *, emulation: EmulationMode = "AUTO", tone: bool = True) -> Mapping[RnaPath, Value]:
+    """Returns native view writes in host order. Set `tone=False` when exposure and gamma are applied by the graph."""
+    white = view.white_balance
+    viewing: dict[str, Value] = {
+        "view_transform": view.view,
+        "look": view.looks_override or NO_LOOK,
+        **({"exposure": view.exposure, "gamma": view.gamma} if tone else {}),
+        "use_curve_mapping": view.curve_lut is not None,
+        "use_white_balance": white is not None,
+        **({"white_balance_temperature": white.temperature, "white_balance_tint": tint_of(white)} if white is not None else {}),
+    }
+    return {("display_settings", "display_device"): view.display, ("display_settings", "emulation"): emulation, **{("view_settings", member): value for member, value in viewing.items()}}
 
 
 def followed(scene: bpy.types.Scene, nodes: Iterable[bpy.types.CompositorNodeConvertToDisplay]) -> Outcome[tuple[tuple[bpy.types.CompositorNodeConvertToDisplay, DisplayView], ...]]:
     """Writes the scene display device to each display node showing another, returning each written node with the view Blender matched."""
-    display = bare_view(scene).display
-    return accumulated(written(node, ("display_settings", "display_device"), display).map(lambda _: (node, viewed(node))) for node in nodes if bare_view(node).display != display)
+    display = str(scene.display_settings.display_device)
+    return accumulated(written(node, ("display_settings", "display_device"), display).map(lambda _: (node, viewed(node))) for node in nodes if node.display_settings.display_device != display)
 
 
 def displays(
@@ -442,34 +332,7 @@ def displays(
 ) -> tuple[tuple[bpy.types.SceneCompositorEffect, bpy.types.CompositorNodeConvertToDisplay], ...]:
     """Returns compositor effects in stack order owning a `CompositorNodeConvertToDisplay` node at `node_key`."""
     candidates = scene.compositor_effects if entries is None else entries
-    return tuple(
-        (entry, node)
-        for entry in candidates
-        for group in option.of_optional(entry.node_group).to_list()
-        for node in option.of_optional(owned(group, identity).get(node_key)).bind(lambda found: option.of_optional(try_downcast(bpy.types.CompositorNodeConvertToDisplay, found))).to_list()
-    )
-
-
-def viewing(
-    identity: Identity, scene: bpy.types.Scene, /, *, entries: Iterable[bpy.types.SceneCompositorEffect] | None = None, node_key: Key = DISPLAY_NODE
-) -> bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay:
-    """Returns the earliest owned `CompositorNodeConvertToDisplay` node in `scene`, else `scene` itself."""
-    return next((node for _, node in displays(identity, scene, entries=entries, node_key=node_key)), scene)
-
-
-def formed_view(
-    identity: Identity,
-    scene: bpy.types.Scene,
-    /,
-    *,
-    reader: Callable[[Identity, bpy.types.Scene], Outcome[Option[DisplayView]]] | None = None,
-    entries: Iterable[bpy.types.SceneCompositorEffect] | None = None,
-    node_key: Key = DISPLAY_NODE,
-) -> Outcome[Option[DisplayView]]:
-    """Returns the earliest formation entry's view, Nothing without one."""
-    if reader is not None:
-        return reader(identity, scene)
-    return Ok(option.of_optional(next((viewed(node) for _, node in displays(identity, scene, entries=entries, node_key=node_key)), None)))
+    return tuple((entry, node) for entry in candidates if (group := entry.node_group) is not None if isinstance(node := owned(group, identity).get(node_key), bpy.types.CompositorNodeConvertToDisplay))
 
 
 def current_view(
@@ -482,7 +345,11 @@ def current_view(
     node_key: Key = DISPLAY_NODE,
 ) -> Outcome[DisplayView]:
     """Returns the earliest formation entry's view, else the scene's view."""
-    return formed_view(identity, scene, reader=reader, entries=entries, node_key=node_key).map(lambda found: found.default_with(lambda: viewed(scene)))
+    match reader:
+        case None:
+            return Ok(viewed(next((node for _, node in displays(identity, scene, entries=entries, node_key=node_key)), scene)))
+        case _:
+            return reader(identity, scene).map(lambda found: found.default_with(lambda: viewed(scene)))
 
 
 def entering_space(config: PyOpenColorIO.Config, entry: bpy.types.SceneCompositorEffect, identifier: str) -> Option[str]:
@@ -517,70 +384,63 @@ def trace_origin(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket:
     completed: dict[TraceState, Option[ColorOrigin]] = {}
 
     @cache
-    def linked(owner: bpy.types.NodeTree) -> Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]:
-        return feeds((owner,))
+    def linked(owner: bpy.types.NodeTree | None) -> Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]:
+        return feeds((owner,) if owner is not None else ())
 
-    def sources(
-        inlet: bpy.types.NodeSocket, stack: tuple[bpy.types.CompositorNodeGroup, ...], fed: Mapping[bpy.types.NodeSocket, tuple[tuple[bpy.types.Node, bpy.types.NodeSocket], ...]]
-    ) -> tuple[Option[ColorOrigin], tuple[TraceState, ...]]:
-        match inlet.is_output, inlet.node, stack:
-            case False, _, _:
-                return linear, tuple((outlet, stack) for _, outlet in fed.get(inlet, ()))
-            case _, bpy.types.Node(mute=True) as node, _:
+    def sources(inlet: bpy.types.NodeSocket, stack: tuple[bpy.types.CompositorNodeGroup, ...]) -> Option[ColorOrigin] | tuple[TraceState, ...]:
+        fed = linked(stack[-1].node_tree if stack else tree)
+        match inlet.is_output, inlet.node:
+            case False, _:
+                return tuple((outlet, stack) for _, outlet in fed.get(inlet, ())) or linear
+            case _, bpy.types.Node(mute=True) as node:
                 source = next((link.from_socket for link in node.internal_links if link.to_socket == inlet), None)
-                return linear, ((source, stack),) if source is not None else ()
-            case _, bpy.types.NodeGroupInput(), ():
-                return entering(inlet.identifier), ()
-            case _, bpy.types.NodeGroupInput(), (*enclosing, parent):
-                source = socket_at(parent.inputs, inlet.identifier).to_option().to_optional()
-                return NOTHING, ((source, tuple(enclosing)),) if source is not None else ()
-            case _, bpy.types.CompositorNodeConvertToDisplay(inputs=bpy.types.bpy_prop_collection() as inputs) as display, _:
+                return ((source, stack),) if source is not None else linear
+            case _, bpy.types.NodeGroupInput() if stack:
+                enclosing, parent = stack[:-1], stack[-1]
+                return tuple((held, enclosing) for held in socket_at(parent.inputs, inlet.identifier).to_option().to_list()) or NOTHING
+            case _, bpy.types.NodeGroupInput():
+                return entering(inlet.identifier)
+            case _, bpy.types.CompositorNodeConvertToDisplay(inputs=bpy.types.bpy_prop_collection() as inputs) as display:
                 invert = inputs["Invert"]
-                return (NOTHING if invert in fed else linear if invert.default_value else Some(bare_view(display))), ()
-            case _, bpy.types.CompositorNodeConvertColorSpace(to_color_space=name, to_interop_id=interop), _:
-                target = str(interop) if str(interop) not in {"", "NONE"} else name
-                return color_space(config, target).to_option().map(PyOpenColorIO.ColorSpace.getName).or_else_with(
-                    lambda: option.of_optional(config.getColorSpace(name)).map(PyOpenColorIO.ColorSpace.getName)
-                ), ()
-            case _, bpy.types.CompositorNodeImage(image=bpy.types.Image(colorspace_settings=bpy.types.ColorManagedInputColorspaceSettings(is_data=True, name=name))), _:
-                return Some(name), ()
-            case _, bpy.types.CompositorNodeGroup(node_tree=bpy.types.NodeTree(is_missing=False) as inner) as node, _:
-                source = active_output(inner).bind(lambda output: socket_at(output.inputs, inlet.identifier)).to_option().to_optional()
-                return linear, ((source, (*stack, node)),) if source is not None else ()
-            case _, bpy.types.Node() as node, _:
-                return linear, tuple((held, stack) for held in node.inputs if isinstance(held, bpy.types.NodeSocketColor))
+                match invert:
+                    case bpy.types.NodeSocketBool() if invert in fed:
+                        return NOTHING
+                    case bpy.types.NodeSocketBool(default_value=True):
+                        return linear
+                    case _:
+                        return Some(bare_view(display))
+            case _, bpy.types.CompositorNodeConvertColorSpace() as conversion:
+                target = named_space(config, conversion.to_color_space, interop_id=str(conversion.to_interop_id))
+                input_space = named_space(config, conversion.from_color_space, interop_id=str(conversion.from_interop_id)).filter(PyOpenColorIO.ColorSpace.isData)
+                return target.filter(PyOpenColorIO.ColorSpace.isData).or_else(input_space).or_else(target).map(PyOpenColorIO.ColorSpace.getName)
+            case _, bpy.types.CompositorNodeImage(image=bpy.types.Image(colorspace_settings=bpy.types.ColorManagedInputColorspaceSettings(is_data=True) as settings)):
+                return named_space(config, settings.name, interop_id=str(settings.interop_id)).map(PyOpenColorIO.ColorSpace.getName)
+            case _, bpy.types.CompositorNodeGroup(node_tree=bpy.types.NodeTree(is_missing=False) as inner) as node:
+                outlets = active_output(inner).bind(lambda output: socket_at(output.inputs, inlet.identifier)).to_option()
+                return tuple((held, (*stack, node)) for held in outlets.to_list()) or linear
+            case _, bpy.types.Node() as node:
+                return tuple((held, stack) for held in node.inputs if isinstance(held, bpy.types.NodeSocketColor)) or linear
             case _:
-                return linear, ()
+                return linear
 
     def resolve(state: TraceState, active: frozenset[TraceState]) -> Option[ColorOrigin]:
-        if state in completed:
-            return completed[state]
-        if state in active:
-            return NOTHING
-        inlet, stack = state
-        owner = tree if not stack else stack[-1].node_tree
-        fed = linked(owner) if owner is not None else MappingProxyType({})
-        fallback, children = sources(inlet, stack, fed)
-        next_active = active | {state}
-
-        def merge(acc: tuple[bool, Option[ColorOrigin]], child: TraceState) -> tuple[bool, Option[ColorOrigin]]:
-            disagrees, agreed = acc
-            if disagrees:
-                return True, NOTHING
-            value = resolve(child, next_active)
-            if value.is_none():
-                return True, NOTHING
-            if agreed.is_some() and agreed != value:
-                return True, NOTHING
-            return False, agreed.or_else(value)
-
-        if not children:
-            result = fallback
-        else:
-            disagrees, agreed = reduce(merge, children, (False, NOTHING))
-            result = NOTHING if disagrees else agreed
-        completed[state] = result
-        return result
+        match completed.get(state):
+            case None if state in active:
+                return NOTHING
+            case None:
+                visited = active | {state}
+                match sources(*state):
+                    case (first, *rest):
+                        initial = resolve(first, visited)
+                        result = initial.filter(lambda _: all(resolve(child, visited) == initial for child in rest))
+                    case Some() | Nothing() as origin:
+                        result = origin
+                    case _:
+                        result = NOTHING
+                completed[state] = result
+                return result
+            case cached:
+                return cached
 
     return resolve((socket, ()), frozenset())
 
@@ -602,8 +462,9 @@ def flow(config: PyOpenColorIO.Config, entries: Iterable[bpy.types.SceneComposit
                 linear: Option[ColorOrigin] = linear_space(config)
                 return Some(
                     active_output(tree)
+                    .bind(lambda output: socket_at(output.inputs, socket.identifier))
+                    .map(lambda outlet: trace_origin(config, tree, outlet, lambda identifier: incoming if identifier == first else linear))
                     .to_option()
-                    .map(lambda output: trace_origin(config, tree, output.inputs[socket.identifier], lambda identifier: incoming if identifier == first else linear))
                     .default_value(linear)
                 )
             case _:
@@ -619,34 +480,23 @@ __all__ = [
     "DISPLAY_NODE",
     "EXPOSURE",
     "NO_LOOK",
-    "ColorManagement",
     "ColorOrigin",
     "ColorSpace",
     "ConfigInstall",
     "ConfigView",
     "DisplayFollowing",
-    "DisplaySettings",
     "EmulationMode",
-    "FileColorspace",
     "HdrWindow",
-    "OcioConfigSource",
-    "ProjectColorspace",
-    "ProjectOcioConfig",
-    "Settings",
-    "ViewSettings",
     "current_view",
-    "displayed",
     "displays",
     "entering_space",
-    "file_colorspace",
     "flow",
     "followed",
-    "formed_view",
-    "project_colorspace",
     "sampled_curve_mapping",
     "tint_of",
     "traced",
+    "view_members",
     "viewed",
-    "viewing",
     "white_of",
+    "working_space",
 ]

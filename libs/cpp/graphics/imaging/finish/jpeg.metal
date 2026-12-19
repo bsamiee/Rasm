@@ -12,7 +12,7 @@ constexpr constant uint jpeg_coded_samples = jpeg_samples + 2U * jpeg_block_samp
 
 // --- [RESAMPLING]
 
-inline auto resize_center(const uint2 index, const float2 ratio) -> float2 { return (float2(index) + 0.5F) * ratio - 0.5F; }
+inline auto resize_center(const uint2 index, const float2 ratio) -> float2 { return metal::fma(float2(index) + 0.5F, ratio, float2(-0.5F)); }
 
 inline auto resize_taps(const float2 center, const float2 reach) -> int4 {
     const int2 first = int2(metal::ceil(center - reach));
@@ -21,24 +21,29 @@ inline auto resize_taps(const float2 center, const float2 reach) -> int4 {
 
 template <typename T, typename Step>
 inline auto window_fold(const T initial, const int4 window, const Step& step) -> T {
-    const auto fold = [&](const auto& self, const T state, const int2 at) -> T {
-        const int2 next = metal::select(at + int2(1, 0), int2(window.x, at.y + 1), bool2(at.x == window.z));
-        return metal::all(at <= window.zw) ? self(self, step(state, at), next) : state;
-    };
-    return fold(fold, initial, window.xy);
+    const uint2 span = uint2(metal::max(window.zw - window.xy + 1, 0));
+    return fold(0U, span.y, 1U, initial, [&](const uint row, const T held) {
+        return fold(0U, span.x, 1U, held, [&](const uint column, const T sum) { return step(sum, window.xy + int2(uint2(column, row))); });
+    });
 }
 
-[[gnu::always_inline]] inline auto box_texel(const metal::texture2d<float, metal::access::read> input, const float2 ratio, const uint2 at) -> float4 {
-    const float2 scale = metal::max(ratio, 1.0F);
+[[gnu::always_inline]] inline auto resized_texel(const metal::texture2d<float, metal::access::read> input, const float2 ratio, const uint2 at) -> float4 {
     const float2 center = resize_center(at, ratio);
-    const int4 taps = resize_taps(center, 0.5F * scale);
-    const int4 window = taps + int4(metal::abs(center.xyxy - float4(taps)) / scale.xyxy > 0.5F) * int4(1, 1, -1, -1);
-    const int2 span = metal::max(window.zw - window.xy + 1, 0);
-    const float4 sum = window_fold(float4(0.0F), window, [&](const float4 total, const int2 tap) {
+    const float2 reach = 0.5F * (metal::max(ratio, 1.0F) + 1.0F);
+    const auto associated = [&](const int2 tap) {
         const float4 stored = clamped(input, tap);
-        return stored.a == 0.0F ? total : total + (stored.a > 0.0F && stored.a < 1.0F ? stored : premultiply(stored));
-    });
-    return float4(unpremultiply(sum).rgb, sum.a / float(metal::max(span.x * span.y, 1)));
+        return stored.a == 0.0F ? float4(0.0F) : stored.a > 0.0F && stored.a < 1.0F ? stored : premultiply(stored);
+    };
+    const auto gathered = [&] {
+        return window_fold(float4(0.0F), resize_taps(center, reach), [&](const float4 total, const int2 tap) {
+            const float2 share = metal::saturate(reach - metal::abs(float2(tap) - center));
+            const float weight = share.x * share.y;
+            return weight > 0.0F ? total + weight * associated(tap) : total;
+        });
+    };
+    const float4 sum = metal::all(ratio == 1.0F) ? associated(int2(at)) : gathered();
+    const float2 area = metal::max(ratio, 1.0F);
+    return float4(unpremultiply(sum).rgb, sum.a / (area.x * area.y));
 }
 
 // --- [JPEG]
@@ -127,7 +132,7 @@ inline auto jpeg_held(const uint4 layout, const uint component, const uint2 pixe
         const uint2 inside = metal::min(uint2(1U) << order, coded - corner);
         const uint2 end = corner + inside;
         pass(inside.y << order.x, [&](const uint at) {
-            const float4 texel = box_texel(input, narrow, corner + pixel_at(at));
+            const float4 texel = resized_texel(input, narrow, corner + metal::min(pixel_at(at), inside - 1U));
             const float4 first = generations > 0U ? jpeg_encoded(layout, texel.rgb) : texel;
             pixels[at] = float4(first.xyz, texel.a);
             spectra[at] = first.w;

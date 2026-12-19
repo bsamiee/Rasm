@@ -361,15 +361,14 @@ public static class SearchIndex {
 
     public static Fin<Seq<(TId Row, double Score)>> Fuse<TId>(SearchMode mode, Seq<(TId Row, double Score)> lexical, Seq<(TId Row, double Score)> nearest, int limit,
         Option<VectorMetric> vectorMetric = default, IComparer<TId>? tieBreaker = null) where TId : notnull {
-        if (limit < 1)
-            return Fault.Of(DataReason.Invalid, (Mode: mode.GetType(), Limit: limit));
-
-        if (mode is SearchMode.Hybrid invalid && (!Enum.IsDefined(invalid.Fusion) || !Enum.IsDefined(invalid.Normalization)
+        Fin<Unit> ready = limit < 1
+            ? Fault.Of(DataReason.Invalid, (Mode: mode.GetType(), Limit: limit))
+            : mode is SearchMode.Hybrid invalid && (!Enum.IsDefined(invalid.Fusion) || !Enum.IsDefined(invalid.Normalization)
                 || invalid.VectorWeight is not (>= 0d and <= 1d)
-                || (invalid.Fusion is HybridFusion.ReciprocalRank && invalid.RankConstant < 0)))
-            return Fault.Of(DataReason.Invalid, invalid);
-
-        return ValidateFusion(mode, vectorMetric).Map(_ => {
+                || (invalid.Fusion is HybridFusion.ReciprocalRank && invalid.RankConstant < 0))
+                ? Fault.Of(DataReason.Invalid, invalid)
+                : ValidateFusion(mode, vectorMetric);
+        return ready.Map(_ => {
             IComparer<TId>? resolvedTie = tieBreaker
                 ?? (typeof(IComparable<TId>).IsAssignableFrom(typeof(TId)) || typeof(IComparable).IsAssignableFrom(typeof(TId))
                     ? Comparer<TId>.Default

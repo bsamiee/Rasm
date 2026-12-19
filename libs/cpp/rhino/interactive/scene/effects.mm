@@ -1171,7 +1171,8 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, c
             const simd_float2 xy = screen_of(view, at + ON_2dVector{across, down});
             return Surface_vertex{.clip = {xy.x, xy.y, 0.0F, 1.0F}, .world = {}, .plane = {static_cast<float>(across), static_cast<float>(down)}};
         };
-        const std::array corners{corner(-radius, -radius), corner(radius, -radius), corner(-radius, radius), corner(radius, radius)};
+        const double edge = radius + 1.0;
+        const std::array corners{corner(-edge, -edge), corner(edge, -edge), corner(-edge, edge), corner(edge, edge)};
         const auto rim_at = [&](ON_2dPoint origin) -> std::optional<ON_2dPoint> {
             const auto on_clip = [&](const ON_Curve& curve) -> std::optional<ON_2dPoint> {
                 const ON_3dPoint local = in_clip(origin);

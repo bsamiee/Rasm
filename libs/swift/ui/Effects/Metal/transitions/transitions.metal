@@ -106,43 +106,31 @@ template <typename Transition, typename Target = Cleared_image, typename... Imag
     return load_record<Transition>(ptr, size, [&] { return layer.sample(position); }, [&](const Transition transition) { return paired_layer(position, transition, progress, sources); });
 }
 
-INSTANTIATE_STITCHABLE("transition_linear_crossfade_clear", layer_transition, shader_linear_crossfade);
-INSTANTIATE_STITCHABLE("transition_map_wipe_clear", layer_transition, shader_map_wipe);
-INSTANTIATE_STITCHABLE("transition_map_wipe_mask", layer_transition, shader_map_wipe, Cleared_image, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_container_morph_clear", layer_transition, shader_container_morph);
-INSTANTIATE_STITCHABLE("transition_displace_crossfade_clear", layer_transition, shader_displace_crossfade);
-INSTANTIATE_STITCHABLE("transition_cross_zoom_clear", layer_transition, shader_cross_zoom);
-INSTANTIATE_STITCHABLE("transition_whip_pan_clear", layer_transition, shader_whip_pan);
-INSTANTIATE_STITCHABLE("transition_page_curl_clear", layer_transition, shader_page_curl);
-INSTANTIATE_STITCHABLE("transition_tile_flip_clear", layer_transition, shader_tile_flip);
-INSTANTIATE_STITCHABLE("transition_tile_flip_mask", layer_transition, shader_tile_flip, Cleared_image, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_panel_fold_clear", layer_transition, shader_panel_fold);
-INSTANTIATE_STITCHABLE("transition_linear_crossfade_image", layer_transition, shader_linear_crossfade, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_map_wipe_image", layer_transition, shader_map_wipe, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_container_morph_image", layer_transition, shader_container_morph, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_displace_crossfade_image", layer_transition, shader_displace_crossfade, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_cross_zoom_image", layer_transition, shader_cross_zoom, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_whip_pan_image", layer_transition, shader_whip_pan, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_page_curl_image", layer_transition, shader_page_curl, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_tile_flip_image", layer_transition, shader_tile_flip, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_panel_fold_image", layer_transition, shader_panel_fold, metal::texture2d<half>, metal::texture2d<half>);
+#define INSTANTIATE_TRANSITION(name) \
+    INSTANTIATE_STITCHABLE("transition_" #name "_clear", layer_transition, shader_##name); \
+    INSTANTIATE_STITCHABLE("transition_" #name "_image", layer_transition, shader_##name, metal::texture2d<half>, metal::texture2d<half>)
 
-INSTANTIATE_STITCHABLE("transition_liquid_wipe_clear", layer_transition, shader_liquid_wipe);
-INSTANTIATE_STITCHABLE("transition_liquid_wipe_image", layer_transition, shader_liquid_wipe, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_genie_warp_clear", layer_transition, shader_genie_warp);
-INSTANTIATE_STITCHABLE("transition_genie_warp_image", layer_transition, shader_genie_warp, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_crosswarp_clear", layer_transition, shader_crosswarp);
-INSTANTIATE_STITCHABLE("transition_crosswarp_image", layer_transition, shader_crosswarp, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_swirl_clear", layer_transition, shader_swirl);
-INSTANTIATE_STITCHABLE("transition_swirl_image", layer_transition, shader_swirl, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_pixelate_clear", layer_transition, shader_pixelate);
-INSTANTIATE_STITCHABLE("transition_pixelate_image", layer_transition, shader_pixelate, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_radial_sweep_clear", layer_transition, shader_radial_sweep);
-INSTANTIATE_STITCHABLE("transition_radial_sweep_image", layer_transition, shader_radial_sweep, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_wind_dissolve_clear", layer_transition, shader_wind_dissolve);
-INSTANTIATE_STITCHABLE("transition_wind_dissolve_image", layer_transition, shader_wind_dissolve, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_geometric_grid_clear", layer_transition, shader_geometric_grid);
+INSTANTIATE_TRANSITION(linear_crossfade);
+INSTANTIATE_TRANSITION(map_wipe);
+INSTANTIATE_TRANSITION(container_morph);
+INSTANTIATE_TRANSITION(displace_crossfade);
+INSTANTIATE_TRANSITION(cross_zoom);
+INSTANTIATE_TRANSITION(whip_pan);
+INSTANTIATE_TRANSITION(page_curl);
+INSTANTIATE_TRANSITION(tile_flip);
+INSTANTIATE_TRANSITION(panel_fold);
+INSTANTIATE_TRANSITION(liquid_wipe);
+INSTANTIATE_TRANSITION(genie_warp);
+INSTANTIATE_TRANSITION(crosswarp);
+INSTANTIATE_TRANSITION(swirl);
+INSTANTIATE_TRANSITION(pixelate);
+INSTANTIATE_TRANSITION(radial_sweep);
+INSTANTIATE_TRANSITION(wind_dissolve);
+INSTANTIATE_TRANSITION(geometric_grid);
+INSTANTIATE_TRANSITION(fluid_dust);
+
+INSTANTIATE_STITCHABLE("transition_map_wipe_mask", layer_transition, shader_map_wipe, Cleared_image, metal::texture2d<half>);
+INSTANTIATE_STITCHABLE("transition_tile_flip_mask", layer_transition, shader_tile_flip, Cleared_image, metal::texture2d<half>);
 INSTANTIATE_STITCHABLE("transition_geometric_grid_mask", layer_transition, shader_geometric_grid, Cleared_image, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_geometric_grid_image", layer_transition, shader_geometric_grid, metal::texture2d<half>, metal::texture2d<half>);
-INSTANTIATE_STITCHABLE("transition_fluid_dust_clear", layer_transition, shader_fluid_dust);
-INSTANTIATE_STITCHABLE("transition_fluid_dust_image", layer_transition, shader_fluid_dust, metal::texture2d<half>, metal::texture2d<half>);
+
+#undef INSTANTIATE_TRANSITION

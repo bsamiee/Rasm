@@ -1,11 +1,14 @@
 """Host refusal reasons and Blender report rendering over faults."""
 
+from collections.abc import Callable, Iterable
 from enum import StrEnum
+from functools import partial
 from typing import TYPE_CHECKING
 
 import bpy
+from expression.extra.result import catch
 
-from rasm.records import Fault, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -27,6 +30,11 @@ class HostReason(StrEnum):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def attempt[R, **P](subject: object, action: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs) -> Outcome[R]:
+    """Calls a host action and preserves its return value separately from raised faults."""
+    return catch(lambda: (action(*args, **kwargs),), exception=Exception)().map_error(partial(Fault.of, HostReason.REFUSED, subject)).map(lambda result: result[0])
+
+
 def report_level(fault: Fault, /) -> "rna_enums.WmReportItems":
     """Returns the report type a fault raises: invalid input, invalid context, or error."""
     match fault.reason:
@@ -38,11 +46,6 @@ def report_level(fault: Fault, /) -> "rna_enums.WmReportItems":
             return "ERROR"
 
 
-def rendered(faults: tuple[Fault, ...], /) -> tuple[tuple["rna_enums.WmReportItems", str], ...]:
-    """Returns the report type and message of each fault in input order, each reason template translated before its fields fill it."""
+def rendered(faults: Iterable[Fault], /) -> tuple[tuple["rna_enums.WmReportItems", str], ...]:
+    """Returns Blender report levels and translated fault messages in input order."""
     return tuple((report_level(fault), fault.filled(bpy.app.translations.pgettext_rpt(fault.reason))) for fault in faults)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["HostReason", "rendered", "report_level"]

@@ -4,14 +4,13 @@ from collections.abc import Sequence
 import hashlib
 from typing import Literal
 
-from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def digest_array(array: "NDArray[numpy.generic[object]]", /) -> str:
+def digest_array(array: "numpy.ndarray[tuple[int, ...], numpy.dtype[numpy.generic[object]] | numpy.dtypes.StringDType[object]]", /) -> str:
     """Computes a 64-bit BLAKE2b digest over shape, dtype, and fixed-width element bytes in C order."""
     match array.dtype:
         case numpy.dtypes.StringDType():
@@ -27,9 +26,10 @@ def digest_array(array: "NDArray[numpy.generic[object]]", /) -> str:
         case _, True:
             hasher.update(numpy.asarray(array).reshape(-1).view(numpy.uint8).data)
         case _:
-            elements = numpy.asarray(array).view(numpy.dtype((numpy.void, array.itemsize)))
-            with numpy.nditer(elements, flags=("external_loop", "buffered"), op_flags=(("readonly", "contig"),), order="C", buffersize=max(1, 256 * 1024 // array.itemsize)) as chunks:
-                seq.iter(hasher.update)(numpy.ascontiguousarray(chunk).view(numpy.uint8).data for chunk in chunks)
+            elements = numpy.asarray(array).view((numpy.void, array.itemsize))
+            with numpy.nditer(elements, flags=("external_loop", "buffered"), order="C", buffersize=max(1, 256 * 1024 // array.itemsize)) as chunks:
+                for chunk in chunks:
+                    hasher.update(numpy.ascontiguousarray(chunk).view(numpy.uint8).data)
     return hasher.hexdigest()
 
 
@@ -38,24 +38,15 @@ def synthetic_hdr_grid(
 ) -> NDArray[numpy.float32]:
     """Generates a scene-linear plate with identical radiance across layouts and exact subnormal shadow bits."""
     rgba = channels == 4
-    storage = numpy.empty((height, 2 * width if strided else width, 4 if rgba else 3), dtype=numpy.float32)
-    plate = storage[:, ::2] if strided else storage
+    column_step = 2 if strided else 1
+    plate = numpy.empty((height, width * column_step, channels), dtype=numpy.float32)[:, ::column_step]
     y = numpy.linspace(0.0, 1.0, height, dtype=numpy.float32)[:, None]
     x = numpy.linspace(0.0, 1.0, width, dtype=numpy.float32)[None, :]
-    workspace = numpy.empty(plate.shape[:2], dtype=numpy.float32)
-    numpy.multiply(0.15 * numpy.sin(x * 12.0), numpy.cos(y * 8.0), out=workspace)
-    numpy.add(0.04 + 0.85 * x, workspace, out=plate[..., 0])
-    numpy.add(x * 9.0, y * 5.0, out=workspace)
-    numpy.cos(workspace, out=workspace)
-    numpy.multiply(0.20, workspace, out=workspace)
-    numpy.add(0.05 + 0.70 * y, workspace, out=plate[..., 1])
+    plate[..., 0] = 0.04 + 0.85 * x + (0.15 * numpy.sin(x * 12.0)) * numpy.cos(y * 8.0)
+    plate[..., 1] = 0.05 + 0.70 * y + 0.20 * numpy.cos(x * 9.0 + y * 5.0)
     blue = plate[..., 2]
-    numpy.add(x, y, out=workspace)
-    numpy.multiply(0.5, workspace, out=workspace)
-    numpy.subtract(1.0, workspace, out=workspace)
-    numpy.multiply(0.60, workspace, out=workspace)
-    numpy.add(0.06, workspace, out=blue)
-    numpy.random.default_rng(seed).random(dtype=numpy.float32, out=workspace)
+    blue[:] = 0.06 + 0.60 * (1.0 - 0.5 * (x + y))
+    workspace = numpy.random.default_rng(seed).random(plate.shape[:2], dtype=numpy.float32)
     numpy.multiply(workspace, 0.10, out=workspace)
     numpy.add(blue, workspace, out=blue)
     match rgba:
@@ -91,8 +82,3 @@ def swatch_row(colors: Sequence[tuple[float, ...]], /, *, rows: int = 4) -> NDAr
     swatches = numpy.asarray(colors, dtype=numpy.float32)
     row = swatches.reshape(len(colors), swatches.shape[-1])
     return numpy.broadcast_to(row, (rows, *row.shape)).copy()
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["digest_array", "swatch_row", "synthetic_hdr_grid", "uniform_rgba"]

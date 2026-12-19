@@ -18,7 +18,14 @@ namespace Rasm.RhinoCommon.Documents.Annotation.Styles;
 public sealed record StyleSpec {
     private static readonly HashMap<EqStringOrdinalIgnoreCase, string, Func<RhinoDoc, FilePath, IO<StyleSpec>>> s_readers
         = HashMap<EqStringOrdinalIgnoreCase, string, Func<RhinoDoc, FilePath, IO<StyleSpec>>>(
-        (".3dm", ReadArchive),
+        (ModelFormat.Extension.To(), static (doc, path) => Scopes.Acquired(
+            Archives.Use(new ArchiveSource.Located(path) {
+                Filter = Some((
+                    Tables: File3dm.TableTypeFilter.SectionStyle | File3dm.TableTypeFilter.Hatchpattern | File3dm.TableTypeFilter.Linetype | File3dm.TableTypeFilter.Dimstyle,
+                    Objects: File3dm.ObjectTypeFilter.None)),
+            }, read => IO.lift(() => Materialize(doc, read.Model))),
+            static bundle => IO.lift(() => Calls.Disposed(bundle.Owned)))
+            .Map(static bundle => bundle.Spec)),
         (".pat", static (_, path) =>
             Scopes.Acquired(Calls.Many(() => HatchPattern.ReadFromFile(path.To(), quiet: true)))
                 .Map(static rows => new StyleSpec { HatchPatterns = rows.Map(Styles.HatchPatterns.Table.Copied).Strict() })),
@@ -61,16 +68,6 @@ public sealed record StyleSpec {
         => IO.lift(file.Extension.Bind(static extension => s_readers.Find(extension.To())).ToFin(Fault.Of(RhinoReason.Unsupported, file)))
             .Bind(read => read(doc, file)).OnMainThread;
 
-    private static IO<StyleSpec> ReadArchive(RhinoDoc doc, FilePath path)
-        => Scopes.Acquired(
-            Archives.Use(new ArchiveSource.Located(path) {
-                Filter = Some((
-                    Tables: File3dm.TableTypeFilter.SectionStyle | File3dm.TableTypeFilter.Hatchpattern | File3dm.TableTypeFilter.Linetype | File3dm.TableTypeFilter.Dimstyle,
-                    Objects: File3dm.ObjectTypeFilter.None)),
-            }, read => IO.lift(() => Materialize(doc, read.Model))),
-            static bundle => IO.lift(() => Calls.Disposed(bundle.Owned)))
-            .Map(static bundle => bundle.Spec);
-
     private static Fin<(StyleSpec Spec, Seq<ModelComponent> Owned)> Materialize(RhinoDoc doc, File3dm model) {
         Seq<HatchPattern> sourcePatterns = Conversions.Rows(model.AllHatchPatterns).Filter(static row => !row.IsDeleted && !string.IsNullOrWhiteSpace(row.Name)).Strict();
         Seq<Linetype> sourceLines = Conversions.Rows(model.AllLinetypes).Filter(static row => !row.IsDeleted && !string.IsNullOrWhiteSpace(row.Name)).Strict();
@@ -110,7 +107,7 @@ public sealed record StyleSpec {
         using Linetype? custom = style.GetBoundaryLinetype();
         return custom is not null
             ? Option<Step<SectionStyle>>.None
-            : style.BoundaryLinetypeIndex < 0 && style.BoundaryLinetypeIndex != RhinoMath.UnsetIntIndex
+            : style.BoundaryLinetypeIndex is < 0 and not RhinoMath.UnsetIntIndex
                 ? LinetypeRef.FromHost(style.BoundaryLinetypeIndex).Map(builtIn => Styles.SectionStyles.SetBoundary(doc, builtIn))
                 : Reference<Linetype>(style, style.BoundaryLinetypeIndex, strokes).Map(found => found.Map(line => Styles.SectionStyles.SetBoundary(doc, new LinetypeRef.Row(line))));
     }

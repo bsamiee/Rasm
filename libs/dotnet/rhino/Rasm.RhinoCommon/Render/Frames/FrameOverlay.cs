@@ -40,17 +40,10 @@ public closed record OverlayFormat {
     public sealed record Coverage : OverlayFormat;
     public sealed record Over(Memory2D<byte> Image) : OverlayFormat;
 
-    internal int PixelBytes
-        => this switch {
-            Rgba or Over => 4,
-            Coverage => 1,
-        };
+    internal int PixelBytes => Native is rhino_overlay_format.coverage ? sizeof(byte) : sizeof(uint);
 
     internal Option<ReadOnlyMemory2D<byte>> Seed
-        => this switch {
-            Over { Image: var image } => Some<ReadOnlyMemory2D<byte>>(image),
-            Rgba or Coverage => None,
-        };
+        => this is Over { Image: var image } ? Some<ReadOnlyMemory2D<byte>>(image) : None;
 
     internal rhino_overlay_format Native
         => this switch {

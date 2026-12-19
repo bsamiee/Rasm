@@ -96,10 +96,14 @@ public sealed class StatisticsAndMeasurementsTests {
     }
 
     [Fact]
-    public void ComparisonUsesStraightColorAndNormalizesErrorByReferenceEnergy() {
-        PixelExtent extent = PixelExtent.Validated(2, 1).ThrowIfFail();
-        PixelPass source = TextureSamples.Pass([new(0.25f, 0.0625f, 0.125f, 0.25f), new(0f, 0.125f, 0f, 0.5f)], extent);
-        PixelPass reference = TextureSamples.Pass([new(0.25f, 0.125f, 0.5f, 0.5f), new(0f, 0.5f, 0f, 1f)], extent);
+    public void ComparisonNormalizesStraightColorErrorOverMutuallyCoveredTexels() {
+        PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
+        PixelPass source = TextureSamples.Pass([
+            new(0.25f, 0.0625f, 0.125f, 0.25f), new(0f, 0.125f, 0f, 0.5f), new(0.5f, 0.25f, 0f, 0f), Vector4.One,
+        ], extent);
+        PixelPass reference = TextureSamples.Pass([
+            new(0.25f, 0.125f, 0.5f, 0.5f), new(0f, 0.5f, 0f, 1f), new(0.25f, 0.25f, 0.25f, 1f), new(0.25f, 0f, 0.5f, 0f),
+        ], extent);
 
         MeasuredValue.Comparison difference = Assert.IsType<MeasuredValue.Comparison>(
             PassEncoder.Measure(source, new Measurement.Comparison(reference)).Run());
@@ -108,20 +112,8 @@ public sealed class StatisticsAndMeasurementsTests {
         Assert.Equal(Some(0.6d), difference.Nrmse.Map(static error => double.Round(error, 6, MidpointRounding.ToEven)));
         Assert.Equal(new Vector4(0.5f, 0f, 0.5f, 1f), difference.Difference.View.Span[0, 0]);
         Assert.Equal(new Vector4(0f, 0.25f, 0f, 1f), difference.Difference.View.Span[0, 1]);
-    }
-
-    [Fact]
-    public void ComparisonExcludesTexelsEitherFrameLeavesUncovered() {
-        PixelExtent extent = PixelExtent.Validated(3, 1).ThrowIfFail();
-        PixelPass source = TextureSamples.Pass([new(0.25f, 0.0625f, 0.125f, 0.25f), new(0f, 0.125f, 0f, 0.5f), new(0.5f, 0.25f, 0f, 0f)], extent);
-        PixelPass reference = TextureSamples.Pass([new(0.25f, 0.125f, 0.5f, 0.5f), new(0f, 0.5f, 0f, 1f), new(0.25f, 0.25f, 0.25f, 1f)], extent);
-
-        MeasuredValue.Comparison difference = Assert.IsType<MeasuredValue.Comparison>(
-            PassEncoder.Measure(source, new Measurement.Comparison(reference)).Run());
-
-        Assert.Equal(10d * double.Log10(32d / 3d), difference.Psnr, 1e-5d);
-        Assert.Equal(Some(0.6d), difference.Nrmse.Map(static error => double.Round(error, 6, MidpointRounding.ToEven)));
         Assert.Equal(Vector4.Zero, difference.Difference.View.Span[0, 2]);
+        Assert.Equal(Vector4.Zero, difference.Difference.View.Span[0, 3]);
     }
 
     [Theory]
@@ -162,21 +154,21 @@ public sealed class StatisticsAndMeasurementsTests {
     }
 
     [Fact]
-    public void HistogramSeparatesChannelsAndUsesStopBinsAboveUnity() {
+    public void HistogramCountsStraightCoveredChannelsInStopBinsAboveUnity() {
         PixelExtent extent = PixelExtent.Validated(4, 1).ThrowIfFail();
-        Vector4[] pixels = [new(0.2f, 0.55f, 2f, 1f), new(1f, 0.2f, 4f, 1f), Vector4.Zero, new(1f, 0.275f, 0.275f, 0.5f)];
+        Vector4[] pixels = [new(0.2f, 0.55f, 2f, 1f), new(1f, 0.2f, 4f, 1f), new(3f, 2f, 5f, 0f), new(1f, 0.275f, 0.275f, 0.5f)];
         PixelPass source = TextureSamples.Pass(pixels, extent);
         Scope.Histogram histogram = Scope.Histogram.Validated(4, 2, Gamut.StandardRgb).ThrowIfFail();
 
-        MeasuredValue.Counts measured = Assert.IsType<MeasuredValue.Counts>(PassEncoder.Measure(source, new Measurement.Scope(histogram)).Run());
+        MeasuredValue.Histogram measured = Assert.IsType<MeasuredValue.Histogram>(PassEncoder.Measure(source, new Measurement.Scope(histogram)).Run());
 
-        float[][] expected = [
-            [1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f],
-            [1f, 0f, 2f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f],
-            [0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f],
-            [0f, 0f, 2f, 1f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f],
+        uint[][] expected = [
+            [1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0],
+            [1, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            [0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1],
+            [0, 0, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
         ];
-        Assert.Equal(expected, measured.Planes.Select(static plane => plane.Span.GetRowSpan(0).ToArray()), static (want, actual) => want.AsSpan().SequenceEqual(actual));
+        Assert.Equal(expected, measured.Planes.Select(static plane => plane.ToArray()), static (want, actual) => want.AsSpan().SequenceEqual(actual));
     }
 
     [Fact]

@@ -170,15 +170,15 @@ public enum GlassEffect: DrawnEffect {
         [context.resolveColor(tint, fallback: \.surface, opacity: min(max(tintOpacity, 0), 1)), context.resolveColor(rim, fallback: \.border, opacity: min(max(rimOpacity, 0), 1))]
     }
 
-    private static func indexOverride(_ value: CGFloat?) -> Float { value.map(Float.init).flatMap { $0.isFinite ? max(1, $0) : nil } ?? 0 }
+    internal static func indexOverride(_ value: CGFloat?) -> Float { value.map(Float.init).flatMap { $0.isFinite ? max(1, $0) : nil } ?? 0 }
 }
 
 extension MaterialLighting {
-    internal var glassLightColors: [Color] { lights.prefix(Self.lightCapacity).map(\.color) }
+    internal var glassLightColors: [Color] { lights.map(\.color) }
 
     internal func glassLighting(in context: EffectContext, overriding color: Color? = nil) -> (record: GlassLightingRecord, lights: Data) {
         let tint = color.map(context.resolveLinearSRGB)
-        let emitters = lights.prefix(Self.lightCapacity).compactMap { light -> FinishLightRecord? in
+        let emitters = lights.compactMap { light -> FinishLightRecord? in
             switch light.bearing() {
             case let direction where direction.z > 0 && light.intensity.isFinite && light.intensity > 0:
                 return tint.map { tint in FinishLightRecord(direction: direction, color: SIMD4(tint.x, tint.y, tint.z, 0) * (light.intensity * tint.w)) } ?? light.record(in: context)

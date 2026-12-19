@@ -46,7 +46,7 @@ public class MeshClashesBenchmarks {
     }
 
     [Benchmark]
-    public Seq<MeshClash> Find() => RhinoBenchHost.Run(DigestValidator.Required(_clashes));
+    public Seq<MeshClash> Find() => RhinoBenchHost.Run(DigestValidator.Required(_clashes), CancellationToken.None);
 
     [GlobalCleanup]
     public void Verify() {

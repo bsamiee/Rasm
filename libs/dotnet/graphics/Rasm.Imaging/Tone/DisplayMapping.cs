@@ -94,9 +94,7 @@ public closed record DisplayMapping {
     }
 
     private static Func<Vector4, Vector4> ScalarSignal(Scalar scalar, PixelFrame frame) {
-        int component = scalar.Component == ChannelSource.InputGreen || scalar.Component == ChannelSource.SourceGreen ? 1
-            : scalar.Component == ChannelSource.InputBlue || scalar.Component == ChannelSource.SourceBlue ? 2
-            : scalar.Component == ChannelSource.InputAlpha || scalar.Component == ChannelSource.SourceAlpha ? 3 : 0;
+        int component = scalar.Component.Key % (ChannelSource.SourceRed.Key - ChannelSource.InputRed.Key);
         (double, double) interval = scalar.Interval.Filter(static held => float.IsFinite(held.Low) && held.Low < held.High && float.IsFinite(held.High))
             .Map(static held => ((double)held.Low, (double)held.High)).IfNone(() => RangeOf(Samples(frame).Select(sample => (double)sample[component])));
         return sample => sample[component] switch {

@@ -106,7 +106,7 @@ Callback kinds pair one acquisition with one release on the same object, pushed 
 | [INDEX] | [KIND]       | [ACQUIRE]                                                          | [RELEASE]                                            |
 | :-----: | :----------- | :----------------------------------------------------------------- | :--------------------------------------------------- |
 |  [01]   | App handler  | `app.handlers.<list>.append(fn)`, `fn` decorated `@persistent`     | `app.handlers.<list>.remove(fn)`                     |
-|  [02]   | Timer        | `app.timers.register(fn, first_interval=<delay>, persistent=True)` | `app.timers.unregister(fn)` when `is_registered(fn)` |
+|  [02]   | Timer        | `app.timers.register(fn, first_interval=<delay>, persistent=...)` | `app.timers.unregister(fn)` when `is_registered(fn)` |
 |  [03]   | Message bus  | `msgbus.subscribe_rna(key=<key>, owner=owner, args=(), notify=fn)` | `msgbus.clear_by_owner(owner)`                       |
 |  [04]   | Draw handler | `handle = <Space>.draw_handler_add(fn, args, <region>, <type>)`    | `<Space>.draw_handler_remove(handle, <region>)`      |
 |  [05]   | UI extension | `<Menu>.append(fn)` or `prepend(fn)`, panels and headers alike     | `<Menu>.remove(fn)`                                  |
@@ -119,11 +119,12 @@ Callback kinds pair one acquisition with one release on the same object, pushed 
 Acquisitions follow Blender identity rules:
 - Handler lists, timers, UI extensions, manual maps, and message bus keys hold one entry per acquisition call
 - Timers store one callable and match it by identity, each read of a bound method building a new object
+- Use `persistent=True` for extension-owned timers that span file loads
 - `bpy.app.timers.unregister` raises `ValueError` for a function no longer registered, a timer that stopped itself included
 - `persistent(fn)` marks and returns plain functions and lambdas, and raises `ValueError` on a bound method, `functools.partial`, or callable instance
 - Handler lists keep bound methods of a `persistent` function across file loads
 - `<Menu>.remove` drops the first equal entry, a fresh bound method of one object included, and ignores an absent one
-- Message bus subscriptions take one private `object()` owner per extension
+- Give each message bus subscription lifetime its own owner so releasing it keeps sibling subscriptions active
 
 Presets resolve through Blenders paths:
 - Typed presets are JSON records decoded by record type, in place of the Python files `script.execute_preset` runs

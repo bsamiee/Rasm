@@ -138,28 +138,10 @@ public readonly record struct MeshingSignature(
             Some: static held => {
                 using SubDDisplayParameters subd = held.SubDDisplayParameters();
                 return new MeshingSignature(
-                    HasParameters: true,
-                    held.Tolerance,
-                    held.RelativeTolerance,
-                    held.MinimumTolerance,
-                    held.MinimumEdgeLength,
-                    held.MaximumEdgeLength,
-                    held.GridAspectRatio,
-                    held.GridAngle,
-                    held.GridAmplification,
-                    held.RefineAngle,
-                    held.GridMinCount,
-                    held.GridMaxCount,
-                    (uint)held.TextureRange,
-                    subd.DisplayDensity(SubD.Empty),
-                    checked((byte)subd.MeshLocation),
-                    subd.DisplayDensityIsAbsolute,
-                    held.JaggedSeams,
-                    held.RefineGrid,
-                    held.SimplePlanes,
-                    held.ComputeCurvature,
-                    held.ClosedObjectPostProcess,
-                    held.DoublePrecision);
+                    HasParameters: true, held.Tolerance, held.RelativeTolerance, held.MinimumTolerance, held.MinimumEdgeLength, held.MaximumEdgeLength,
+                    held.GridAspectRatio, held.GridAngle, held.GridAmplification, held.RefineAngle, held.GridMinCount, held.GridMaxCount, (uint)held.TextureRange,
+                    subd.DisplayDensity(SubD.Empty), checked((byte)subd.MeshLocation), subd.DisplayDensityIsAbsolute,
+                    held.JaggedSeams, held.RefineGrid, held.SimplePlanes, held.ComputeCurvature, held.ClosedObjectPostProcess, held.DoublePrecision);
             },
             None: static () => Default);
 }
@@ -172,19 +154,10 @@ public readonly record struct GeometryRevision(
     int VertexCount,
     int FaceCount,
     LengthUnit Units) {
-    public static GeometryRevision Of(RhinoObject obj, Option<LengthUnit> units = default) {
-        GeometryBase geometry = obj.Geometry;
-        (int parts, int vertices, int faces) = Counts(geometry);
-        Option<AnalysisObjectId> source = Optional(obj.Document).Map(doc => AnalysisObjectId.Of(doc, obj));
-        return new(
-            source,
-            geometry.ObjectType,
-            geometry.DataCRC(0u),
-            parts,
-            vertices,
-            faces,
-            units.IfNone(() => obj.Document?.ModelUnits ?? LengthUnit.None));
-    }
+    public static GeometryRevision Of(RhinoObject obj, Option<LengthUnit> units = default)
+        => Of(obj.Geometry, units.IfNone(() => obj.Document?.ModelUnits ?? LengthUnit.None)) with {
+            Source = Optional(obj.Document).Map(doc => AnalysisObjectId.Of(doc, obj)),
+        };
 
     public static GeometryRevision Of(GeometryBase geometry, LengthUnit units = default) {
         (int parts, int vertices, int faces) = Counts(geometry);
@@ -636,6 +609,11 @@ public sealed class AnalysisMeshCache : IDisposable {
 
         public void Touch(long tick) => LastUsed = tick;
 
+        public void Retire() {
+            Painted?.Retire();
+            Prepared.Retire();
+        }
+
         public AnalysisMeshStorage? ReplacePainted(AnalysisMeshStorage next, long tick) {
             AnalysisMeshStorage? prior = Painted;
             Painted = next;
@@ -771,10 +749,7 @@ public sealed class AnalysisMeshCache : IDisposable {
             _entries.Clear();
         }
 
-        foreach (CachedEntry entry in retired) {
-            entry.Painted?.Retire();
-            entry.Prepared.Retire();
-        }
+        retired.ForEach(static entry => entry.Retire());
     }
 
     private static GeometryRevision RevisionFor(RhinoObject obj, Mesh[] meshes, LengthUnit units) {
@@ -888,29 +863,20 @@ public sealed class AnalysisMeshCache : IDisposable {
                 }
             }
 
-            foreach (CachedEntry drop in retired) {
-                drop.Painted?.Retire();
-                drop.Prepared.Retire();
-            }
+            retired.ForEach(static entry => entry.Retire());
 
             return returned;
         });
     }
 
     private void RemoveWhere(Func<AnalysisMeshKey, bool> predicate) {
-        List<CachedEntry> removed = [];
+        List<KeyValuePair<AnalysisMeshKey, CachedEntry>> removed;
         lock (_gate) {
-            AnalysisMeshKey[] keys = [.. _entries.Keys.Where(predicate)];
-            foreach (AnalysisMeshKey key in keys) {
-                removed.Add(_entries[key]);
-                _entries.Remove(key);
-            }
+            removed = [.. _entries.Where(pair => predicate(pair.Key))];
+            removed.ForEach(pair => _entries.Remove(pair.Key));
         }
 
-        foreach (CachedEntry entry in removed) {
-            entry.Painted?.Retire();
-            entry.Prepared.Retire();
-        }
+        removed.ForEach(static pair => pair.Value.Retire());
     }
 }
 

@@ -1,50 +1,57 @@
 """Native and viewport renders, replayed render engines, sample settings, temporary overrides, and render scopes."""
 
-from collections.abc import Callable, Generator, Iterable, Mapping
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
 import datetime
 from enum import auto, Enum
 from functools import cached_property, partial
-from itertools import accumulate, groupby, islice, takewhile
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, Literal, Self, TYPE_CHECKING, TypeGuard
+from typing import Annotated, ClassVar, Final, TYPE_CHECKING, TypeGuard
 
 import bpy
-from expression import Error, fst, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
-import numpy
-from numpy.typing import NDArray
 
-from rasm.imaging.files.multilayer import Layer, Multilayer
-from rasm.records import accumulated, combined, content_hash, Fault, joined, label, Outcome, paired, Reason, Retention
+from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
+from rasm.records.fields import Retention
+from rasm.records.stores import content_hash
+from rasm.rendering.batch.queue import Frames
 
-from ...commands import operators
 from ...commands.invocations import Popup
-from ...commands.operators import BoundBody, Call, called, Done, Operator, PopupKind, PopupTarget
+from ...commands.native import called, Setting
+from ...commands.operators import BoundBody, Call, Done, Operator
+from ...commands.placements import PopupKind, PopupTarget
+from ...data.ids.evaluation import SceneSample
 from ...data.ids.ownership import retained
-from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import Acquisitions, Declaration, entered, Startup, Tier
-from ...data.rna.conditions import Scenes, Setting
+from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Acquisitions, Declaration, Startup
+from ...data.rna import conditions
+from ...data.rna.conditions import Scenes
 from ...data.rna.descriptors import Descriptor, written
+from ...data.rna.enums import enum_choices
 from ...data.rna.paths import Native, rooted, struct_at
-from ...data.rna.properties import enum_choices
-from ...data.rna.restoration import BeforeAfter
-from ...data.rna.snapshots import assigned, Snapshot, SNAPSHOT_DECODER
-from ...errors import HostReason, rendered
-from ...settings.attachments import Attached, Attachment, Recovery, RetentionSettings
+from ...data.rna.restoration import BeforeAfter, temporary
+from ...data.rna.snapshots import Snapshot, SNAPSHOT_DECODER
+from ...errors import HostReason
+from ...settings.attachments import Attached, Attachment
+from ...settings.preferences import RetentionSettings
 from ...settings.presets import Preset
+from ...settings.recovery import Recovery
 from ...ui.elements.menus import PresetMenu
 from ...ui.elements.panels import Preference
+from ...ui.layout.presets import Captured, menu_key
 from ...ui.layout.rows import Layout, Opens, OperatorButton
 from ...ui.layout.sections import Section
-from ...ui.layout.values import Captured, menu_key, Store
-from ..layers.passes import assign_use, layer_of, solo_uses, used
+from ...ui.layout.stores import Store
+from ..layers.passes import layer_of, solo_uses, used
 from ..layers.routing import PassRouting, RoutingRow
-from ..outputs.framing import Framed, FrameSize, Framing, RenderRegion
+from ..outputs.framing import Framed, FrameSize
 from ..outputs.paths import OutputPath, today
-from ..outputs.results import animation_files, COMBINED, RENDER_ORIGINS, still_files
+from ..outputs.receipts import animation_files, still_files
+from ..outputs.results import RENDER_ORIGINS
+from .engine import Tile
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -80,210 +87,8 @@ ENGINE_SAMPLES: Final = MappingProxyType({
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class EnginePass(msgspec.Struct, frozen=True, kw_only=True):
-    """Render pass with channel count from `chanid` length."""
-
-    name: str
-    chanid: str
-
-    @property
-    def kind(self) -> Literal["VALUE", "VECTOR", "COLOR"]:
-        """Registered pass type: one channel a value, RGB or RGBA a color, others a vector."""
-        return "VALUE" if len(self.chanid) == 1 else "COLOR" if self.chanid.upper() in {"RGB", "RGBA"} else "VECTOR"
-
-
-class Tile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Result rectangle at bottom-left offset in one view, the host's view name (empty for a single-view render), pass planes top row first."""
-
-    x: int
-    y: int
-    planes: tuple[tuple[EnginePass, NDArray[numpy.float32]], *tuple[tuple[EnginePass, NDArray[numpy.float32]], ...]]
-    view: str
-    stamps: tuple[tuple[str, str], ...] = ()
-
-    @classmethod
-    def replayed(cls, file: Multilayer, scene: bpy.types.Scene, /) -> Outcome[Mapping[str, tuple[Self, ...]]]:
-        """Returns the tiles of each scene view layer a saved multilayer render holds, one per view, under the first part's header stamps.
-
-        Planes a file holds at the whole canvas of a border render are cropped to the border window the engine writes.
-        """
-        names = tuple(sorted((layer.name for layer in scene.view_layers), key=len, reverse=True))
-        framing = Framing.of(scene.render)
-        (width, height), window = framing.bounds
-        stamps = tuple((attribute.name, value) for part in islice(file.parts.values(), 1) for attribute in part.extra_attribs if isinstance(value := attribute.value, str))
-
-        def cropped(values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-            bordered = isinstance(framing.extent, RenderRegion) and values.shape[:2] == (height, width)
-            return numpy.ascontiguousarray(values[window.ybegin : window.yend, window.xbegin : window.xend] if bordered else values)
-
-        def plane(owner: str, layer: Layer) -> Outcome[tuple[str, str, EnginePass, NDArray[numpy.float32]]]:
-            name = layer.name[len(owner) + 1 :]
-            known = {held.name: tuple(held.chanid) for held in (Engine.combined, Engine.vector, Engine.uv)}.get(name, layer.channels)
-            declared = EnginePass(name=name, chanid="".join(known))
-            return file.plane(layer, known).map(lambda values: (owner, file.parts[layer.part].get_string_attribute("view"), declared, cropped(values)))
-
-        def grouped(planes: tuple[tuple[str, str, EnginePass, NDArray[numpy.float32]], ...]) -> Mapping[str, tuple[Self, ...]]:
-            ordered = sorted(planes, key=lambda row: (row[0], row[1]))
-            return {
-                owner: tuple(
-                    cls(x=0, y=0, planes=(entries[0], *entries[1:]), view=view, stamps=stamps)
-                    for view, view_rows in groupby(owner_rows, key=lambda row: row[1])
-                    for entries in (tuple((row[2], row[3]) for row in view_rows),)
-                    if entries
-                )
-                for owner, owner_rows in groupby(ordered, key=lambda row: row[0])
-            }
-
-        return accumulated(plane(owner, layer) for layer in file.layers for owner in option.of_optional(next((name for name in names if layer.name.startswith(f"{name}.")), None)).to_list()).map(
-            grouped
-        )
-
-
-class Engine(msgspec.Struct, frozen=True, kw_only=True):
-    """Render engine with explicit native flag overrides and callbacks, labeled by its key."""
-
-    # --- [STATE]
-
-    combined: ClassVar[EnginePass] = EnginePass(name=COMBINED, chanid="RGBA")
-    vector: ClassVar[EnginePass] = EnginePass(name="Vector", chanid="XYZW")
-    uv: ClassVar[EnginePass] = EnginePass(name="UV", chanid="UVA")
-    key: Key
-    render: Callable[[bpy.types.Scene, bpy.types.ViewLayer], Iterable[Outcome[Tile]]]
-    flags: Mapping[bpy.types.BoolProperty, bool] = MappingProxyType({})
-    passes: tuple[EnginePass, ...] = ()
-    pass_builder: Option[Callable[[bpy.types.Scene, bpy.types.ViewLayer], tuple[EnginePass, ...]]] = NOTHING
-    view_update: Option[Callable[[bpy.types.RenderEngine, bpy.types.Context, bpy.types.Depsgraph], Outcome[None]]] = NOTHING
-    view_draw: Option[Callable[[bpy.types.RenderEngine, bpy.types.Context, bpy.types.Depsgraph], Outcome[None]]] = NOTHING
-    bake: Option[Callable[[bpy.types.RenderEngine, bpy.types.Depsgraph, bpy.types.Object, "rna_enums.BakePassTypeItems", int, int, int], Outcome[None]]] = NOTHING
-    compat_engines: frozenset[str] = frozenset()
-
-    # --- [CALLBACKS]
-
-    def built(self, identity: Identity) -> type[bpy.types.RenderEngine]:
-        """Builds `RenderEngine` subclass from callback bodies."""
-
-        def write_tiles(engine: bpy.types.RenderEngine, layer: str, tiles: Iterable[Outcome[Tile]]) -> tuple[Fault, ...]:
-            absent = Fault.of(Reason.ABSENT, engine, member=bpy.types.RenderResult)
-
-            def scanned(final: bpy.types.RenderResult) -> tuple[Fault, ...]:
-                def wrote(tile: Tile) -> Outcome[int]:
-                    seq.iter(lambda field: final.stamp_data_add_field(field[0], field[1]))(tile.stamps)
-                    height, width = tile.planes[0][1].shape[:2]
-                    match engine.begin_result(tile.x, tile.y, width, height, layer=layer, view=tile.view):
-                        case None:
-                            return Error(absent)
-                        case result:
-                            with ExitStack() as scope:
-                                scope.callback(lambda: engine.end_result(result, cancel=engine.test_break()))
-                                return accumulated(
-                                    Error(Fault.of(Reason.ABSENT, result, member=pass_.name))
-                                    if found is None
-                                    else catch(found.rect.foreach_set, exception=TypeError)(plane[-result.resolution_y :, : result.resolution_x][::-1].ravel()).map_error(
-                                        partial(Fault.of, Reason.INVALID, pass_.name)
-                                    )
-                                    for pass_, plane in tile.planes
-                                    for found in (result.layers[0].passes.find_by_name(pass_.name, tile.view),)
-                                ).map(lambda _: result.resolution_x * result.resolution_y)
-
-                def advanced(area: Outcome[int], answer: Outcome[Tile]) -> Outcome[int]:
-                    def reported(total: int) -> int:
-                        engine.update_progress(total / (engine.resolution_x * engine.resolution_y))
-                        return total
-
-                    return area.bind(lambda prior: answer.bind(wrote).map(lambda covered: reported(prior + covered)))
-
-                totals: Iterable[Outcome[int]] = accumulate(takewhile(lambda _: not engine.test_break(), tiles), advanced, initial=Ok(0))
-                return next((outcome.error for outcome in totals if isinstance(outcome, Error)), ())
-
-            return option.of_optional(engine.get_result()).map(scanned).default_value(absent)
-
-        def update_render_passes(engine: bpy.types.RenderEngine, scene: bpy.types.Scene, renderlayer: bpy.types.ViewLayer) -> None:
-            """Registers Combined, then engine passes."""
-            seq.iter(lambda pass_: engine.register_pass(scene, renderlayer, pass_.name, len(pass_.chanid), pass_.chanid, pass_.kind))((
-                self.combined,
-                *self.passes,
-                *self.pass_builder.map(lambda build: build(scene, renderlayer)).default_value(()),
-            ))
-
-        def render(engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph) -> None:
-            """Writes body tiles into the render depsgraph's view layer, reporting each fault at ERROR level."""
-            scene, layer = depsgraph.scene, depsgraph.view_layer
-            failed = (
-                write_tiles(engine, layer.name, self.render(scene, layer))
-                if isinstance(scene, bpy.types.Scene) and isinstance(layer, bpy.types.ViewLayer)
-                else Fault.of(Reason.ABSENT, depsgraph, member=bpy.types.ViewLayer)
-            )
-            seq.iter(lambda item: engine.report({"ERROR"}, item[1]))(rendered(failed))
-
-        def view_update(engine: bpy.types.RenderEngine, context: bpy.types.Context, depsgraph: bpy.types.Depsgraph) -> None:
-            """Runs viewport update, logging faults."""
-            seq.iter(lambda body: identity.telemetry.faulted(body(engine, context, depsgraph)))(self.view_update.to_list())
-
-        def view_draw(engine: bpy.types.RenderEngine, context: bpy.types.Context, depsgraph: bpy.types.Depsgraph) -> None:
-            """Draws under scene display space shader, unbinding it after, logging faults."""
-            with ExitStack() as scope:
-                engine.bind_display_space_shader(depsgraph.scene)
-                scope.callback(engine.unbind_display_space_shader)
-                seq.iter(lambda body: identity.telemetry.faulted(body(engine, context, depsgraph)))(self.view_draw.to_list())
-
-        def bake(engine: bpy.types.RenderEngine, depsgraph: bpy.types.Depsgraph, target: bpy.types.Object, pass_type: "rna_enums.BakePassTypeItems", pass_filter: int, width: int, height: int) -> None:
-            """Runs native bake body and reports its faults."""
-            seq.iter(
-                lambda body: seq.iter(lambda item: engine.report({"ERROR"}, item[1]))(body(engine, depsgraph, target, pass_type, pass_filter, width, height).swap().map(rendered).default_value(()))
-            )(self.bake.to_list())
-
-        name = identity.name(bpy.types.RenderEngine, self.key)
-        namespace: dict[str, object] = {
-            "__module__": identity.package,
-            "bl_idname": name,
-            "bl_label": label(self.key),
-            **{prop.identifier: value for prop, value in self.flags.items()},
-            "update_render_passes": update_render_passes,
-            "render": render,
-            **({"view_update": view_update} if self.view_update.is_some() else {}),
-            **({"view_draw": view_draw} if self.view_draw.is_some() else {}),
-            **({"bake": bake} if self.bake.is_some() else {}),
-        }
-        return type(name, (bpy.types.RenderEngine,), namespace)
-
-    # --- [REGISTRATION]
-
-    @classmethod
-    @contextmanager
-    def replayed(cls, identity: Identity, key: Key, tiles: Callable[[bpy.types.Scene, bpy.types.ViewLayer], tuple[Tile, ...]]) -> Generator[Outcome[str]]:
-        """Registers a postprocess engine writing the tiles the caller holds for each rendered scene and view layer until scope exit."""
-
-        def passes(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> tuple[EnginePass, ...]:
-            return tuple({held.name: held for tile in tiles(scene, layer) for held, _ in tile.planes if held.name != cls.combined.name}.values())
-
-        replay = cls(key=key, render=lambda scene, layer: map(Ok, tiles(scene, layer)), pass_builder=Some(passes)).built(identity)
-        with ExitStack() as scope:
-            yield entered(identity, scope, (replay,)).map(lambda _: replay.bl_idname)
-
-    @contextmanager
-    def joined(self, name: str) -> Generator[Outcome[None]]:
-        """Adds engine to `COMPAT_ENGINES` sets holding a `compat_engines` name until scope exit."""
-        with ExitStack() as scope:
-
-            def join_panel(panel: type[bpy.types.Panel]) -> None:
-                match getattr(panel, "COMPAT_ENGINES", None):
-                    case set(engines) if self.compat_engines.intersection(engines) and name not in engines:
-                        engines.add(name)
-                        scope.callback(engines.discard, name)
-                    case _:
-                        pass
-
-            seq.iter(join_panel)(bpy.types.Panel.__subclasses__() if self.compat_engines else ())
-            yield Ok(None)
-
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
-        """Acquires engine class, then `COMPAT_ENGINES` memberships."""
-        engine = self.built(identity)
-        return engine, (Tier.INTERFACE, self.joined(engine.bl_idname))
-
-
 class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
-    """Native render options, an explicit layer rendered alone and absent frame bounds keeping the scene range."""
+    """Native render options and an optional raw producer indexed by whole scene frame."""
 
     animation: bool = False
     write_still: bool = False
@@ -293,7 +98,7 @@ class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
     review: bool = True
     raw: Callable[[bpy.types.Scene, int], Outcome[Mapping[str, tuple[Tile, ...]]]] | None = None
 
-    def native_parameters(self) -> dict[str, operators.Setting | Option[operators.Setting]]:
+    def native_parameters(self) -> dict[str, Setting | Option[Setting]]:
         """Returns only settings accepted by the native render operators."""
         return {"animation": self.animation, "write_still": self.write_still, "layer": self.layer, "frame_start": self.frame_start, "frame_end": self.frame_end}
 
@@ -304,7 +109,11 @@ class RenderCall(msgspec.Struct, frozen=True, kw_only=True):
                 return Ok(range(scene.frame_current, scene.frame_current + 1))
             case True:
                 start, end = self.frame_start.default_value(scene.frame_start), self.frame_end.default_value(scene.frame_end)
-                return Ok(range(start, end + 1, scene.frame_step)) if start <= end else Error(Fault.of(Reason.OUTSIDE, scene, (start, end), member="animation frame range"))
+                return Ok(Frames(start=start, end=end, step=scene.frame_step).numbers) if start <= end else Error(Fault.of(Reason.OUTSIDE, scene, (start, end), member="animation frame range"))
+
+    def selected_layer(self, scene: bpy.types.Scene, /) -> Outcome[Option[bpy.types.ViewLayer]]:
+        """Resolves the requested layer against the render scene, absent for a multilayer render."""
+        return self.layer.map(lambda name: layer_of(scene, name).map(Some)).default_value(Ok(NOTHING))
 
 
 class Launch(bpy.types.PropertyGroup):
@@ -343,7 +152,7 @@ class RenderBinding(msgspec.Struct, frozen=True):
         def rerouted() -> Outcome[None]:
             return self.routing.reconciled(scene, bpy.context, self.routing.pathed.path(scene, day)).map(lambda _: None)
 
-        return self.framed.recovery.reverted(scene).bind(lambda _: self.recovery.reverted(scene)).bind(lambda held: rerouted() if held else Ok(None))
+        return paired(self.framed.recovery.reverted(scene), self.recovery.reverted(scene)).bind(lambda restored: rerouted() if any(restored) else Ok(None))
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -355,42 +164,25 @@ class RenderBinding(msgspec.Struct, frozen=True):
 def render_scope(scene: bpy.types.Scene, layer: Option[bpy.types.ViewLayer]) -> Generator[None]:
     """Holds the producing scene, native interface lock (`use_lock_interface = True`), and layer policy."""
     settings = scene.render
-    locked, single = settings.use_lock_interface, settings.use_single_layer
-    solo = layer.map(solo_uses).default_value(())
-    uses = tuple((held, held.use) for held, _ in solo)
-
-    def restored() -> None:
-        seq.iter(assign_use)(uses)
-        settings.use_single_layer = single
-        settings.use_lock_interface = locked
-
-    with ExitStack() as rollback:
-        rollback.callback(restored)
-        settings.use_lock_interface = True
-        settings.use_single_layer = layer.is_some() or single
-        seq.iter(assign_use)(solo)
-        with bpy.context.temp_override(scene=scene):
-            active = bpy.context.view_layer
-            chosen = layer.default_with(lambda: active if active is not None and active.use else next(iter(used(scene)), scene.view_layers[0]))
-            with bpy.context.temp_override(view_layer=chosen):
-                yield
+    with ExitStack() as scope, bpy.context.temp_override(scene=scene):
+        temporary(scope, settings, use_lock_interface=True, use_single_layer=layer.is_some() or settings.use_single_layer)
+        seq.iter(lambda entry: temporary(scope, entry[0], use=entry[1]))(entry for chosen in layer.to_list() for entry in solo_uses(chosen) if entry[0].use != entry[1])
+        active = bpy.context.view_layer
+        chosen = layer.default_with(lambda: active if active is not None and active.id_data == scene and active.use else next(iter(used(scene)), scene.view_layers[0]))
+        with bpy.context.temp_override(view_layer=chosen):
+            yield
 
 
 def native(identity: Identity, scene: bpy.types.Scene, call: RenderCall) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
     """Renders under the native lock with the paths of the native write mode as receipts."""
-    receipts = Some(animation_files) if call.animation else Some(still_files) if call.write_still else NOTHING
+    receipts = Some(animation_files) if call.animation and scene.render.save_output else Some(still_files) if not call.animation and call.write_still else NOTHING
 
     def rendered_layer(layer: Option[bpy.types.ViewLayer]) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
-        with render_scope(scene, layer), RENDER_ORIGINS[identity].requested(scene, call.layer, receipts, animation=call.animation, review=call.review):
-            return called(bpy.ops.render.render, call.native_parameters())
+        with render_scope(scene, layer), ExitStack() as scope, RENDER_ORIGINS[identity].requested(scene, call.layer, receipts, animation=call.animation, review=call.review) as request:
+            seq.iter(lambda owner: SceneSample.preserve(scope, owner))(Some(scene).filter(lambda _: call.animation).to_list())
+            return combined(lambda status, _: status, called(bpy.ops.render.render, call.native_parameters()), request.outcome)
 
-    return call.layer.map(lambda name: layer_of(scene, name).map(Some)).default_value(Ok(NOTHING)).bind(rendered_layer)
-
-
-def restore_frame(scene: bpy.types.Scene, frame: int, subframe: float, camera: bpy.types.Object | None) -> None:
-    """Restores the scene's evaluated frame and its previously active camera."""
-    scene.frame_set(frame, subframe=subframe)
-    scene.camera = camera
+    return call.selected_layer(scene).bind(rendered_layer)
 
 
 # --- [SLOTS]
@@ -413,18 +205,16 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     @cached_property
     def rendering(self) -> Operator[Launch]:
         """Slot render command binding overrides on call."""
-        return Operator.of(Launch, invoke=Some(Popup[Launch](partial(bpy.types.WindowManager.invoke_props_dialog))), options=frozenset())(
-            BoundBody[RenderBinding, Launch](self.bound, self.render_slot)
-        )
+        return Operator.of(Launch, invoke=Some(Popup[Launch].dialog()), options=frozenset())(BoundBody[RenderBinding, Launch](self.bound, self.render_slot))
 
     @cached_property
     def viewporting(self) -> Operator[Launch]:
         """Viewport render command binding overrides on call."""
         return Operator.of(
             Launch,
-            invoke=Some(Popup[Launch](partial(bpy.types.WindowManager.invoke_props_dialog))),
+            invoke=Some(Popup[Launch].dialog()),
             options=frozenset(),
-            condition=Some(Setting(descriptor=Descriptor(root=bpy.types.SpaceView3D, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("VIEW_3D",))),
+            condition=Some(conditions.Setting(descriptor=Descriptor(root=bpy.types.SpaceView3D, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("VIEW_3D",))),
         )(BoundBody[RenderBinding, Launch](self.bound, self.render_viewport))
 
     # --- [OVERRIDES]
@@ -447,7 +237,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         def viewport(_identity: Identity, scene: bpy.types.Scene, options: RenderCall) -> Outcome[frozenset["rna_enums.OperatorReturnItems"]]:
             with render_scope(scene, NOTHING):
-                return called(bpy.ops.render.opengl, options.native_parameters() | {"view_context": True})
+                return called(bpy.ops.render.opengl, {"animation": options.animation, "write_still": options.write_still})
 
         return self.launched(bound, call, viewport, NOTHING)
 
@@ -488,41 +278,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                     .map(lambda _: None)
                 )
 
-            def slotted(rollback: ExitStack, version: int) -> Outcome[Option[str]]:
-                title = f"{member} v{version}"
-
-                def changed(image: bpy.types.Image) -> Outcome[Option[str]]:
-                    slots = image.render_slots
-                    rollback.callback(written, slots, ("active_index",), slots.active_index)
-                    match TargetSlot[record.slot]:
-                        case TargetSlot.DISPLAYED:
-                            return option.of_optional(slots.active).map(lambda slot: renamed(slot).map(lambda _: NOTHING)).default_value(Ok(Some(title)))
-                        case TargetSlot.NEW:
-                            return (
-                                catch(slots.new, exception=RuntimeError)(name=title)
-                                .map_error(partial(Fault.of, HostReason.REFUSED, f"{image!r}.render_slots.new"))
-                                .bind(partial(added, image))
-                                .map(lambda _: NOTHING)
-                            )
-
-                def renamed(slot: bpy.types.RenderSlot) -> Outcome[None]:
-                    rollback.callback(written, slot, ("name",), slot.name)
-                    return written(slot, ("name",), title).map(lambda _: None)
-
-                def added(image: bpy.types.Image, slot: bpy.types.RenderSlot) -> Outcome[None]:
-                    rollback.callback(dropped, image, slot)
-                    return written(image.render_slots, ("active",), slot).map(lambda _: None)
-
-                return option.of_optional(scene.render_image).map(changed).default_value(Ok(Some(title)))
-
-            def dropped(image: bpy.types.Image, slot: bpy.types.RenderSlot) -> Outcome[None]:
-                return (
-                    written(image.render_slots, ("active",), slot)
-                    .bind(lambda _: called(bpy.ops.image.remove_render_slot, {}, override=Some(call.context.temp_override(edit_image=image))))
-                    .map(lambda _: None)
-                )
-
-            def rendered_call(title: Option[str]) -> Outcome[Done]:
+            def rendered_call(title: Option[str]) -> Outcome[None]:
                 options = RenderCall(animation=record.animation, write_still=record.write_still and not record.animation, layer=chosen)
 
                 def named(name: str) -> Outcome[None]:
@@ -534,18 +290,17 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                         .default_value(Ok(None))
                     )
 
-                return render(identity, scene, options).bind(lambda _: title.map(named).default_value(Ok(None))).bind(lambda _: bound.restored(day, scene)).map(lambda _: Done())
+                return render(identity, scene, options).bind(lambda _: title.map(named).default_value(Ok(None)))
 
-            with ExitStack() as rollback:
-                outcome = retained(
-                    joined(
-                        lambda captured, versioned: prepared(captured, versioned).bind(lambda _: slotted(rollback, versioned[0])),
-                        Snapshot.capture(scene, owned=identity.owns),
-                        bound.routing.pathed.path(scene, day).map(lambda path: (bound.routing.pathed.attached.struct(scene).version, path)),
-                    ).bind(rendered_call),
-                    rollback,
-                )
-            return outcome.or_else_with(lambda faults: paired(Error(faults), bound.restored(day, scene)).map(lambda _: Done()))
+            with ExitStack() as rollback, ExitStack() as recovery:
+                recovery.callback(identity.telemetry.reported(bound.restored), day, scene)
+                outcome = joined(
+                    lambda captured, versioned: prepared(captured, versioned).bind(lambda _: selected_slot(rollback, call.context, scene, TargetSlot[record.slot], f"{member} v{versioned[0]}")),
+                    Snapshot.capture(scene, owned=identity.owns),
+                    bound.routing.pathed.path(scene, day).map(lambda path: (bound.routing.pathed.attached.struct(scene).version, path)),
+                ).bind(rendered_call)
+                recovery.pop_all()
+                return retained(paired(outcome, bound.restored(day, scene)).map(lambda _: Done()), rollback)
 
         def checked(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Outcome[Done]:
             return bound.recovery.stored.read(scene).bind(lambda held: Error(Fault.of(HostReason.TAKEN, scene, member=bound.recovery.stored.name)) if held.is_some() else scene_render(scene, layer))
@@ -581,7 +336,7 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
     # --- [SECTIONS]
 
     @cached_property
-    def section(self) -> Section[RenderOverride]:
+    def section(self) -> Section:
         """Render buttons and override settings, their stored values kept under the render history retention, the slots registering what the buttons bind."""
         return Section(
             key="render",
@@ -598,6 +353,31 @@ class RenderSlots(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def selected_slot(scope: ExitStack, context: bpy.types.Context, scene: bpy.types.Scene, destination: TargetSlot, title: str, /) -> Outcome[Option[str]]:
+    """Selects a slot or defers naming until Blender creates a Render Result."""
+    image = scene.render_image
+    if image is None:
+        return Ok(Some(title))
+    slots = image.render_slots
+    scope.callback(written, slots, ("active_index",), slots.active_index)
+
+    def remove(slot: bpy.types.RenderSlot) -> Outcome[None]:
+        return written(slots, ("active",), slot).bind(lambda _: called(bpy.ops.image.remove_render_slot, {}, override=Some(context.temp_override(edit_image=image)))).map(lambda _: None)
+
+    def activate(slot: bpy.types.RenderSlot) -> Outcome[Option[str]]:
+        scope.callback(remove, slot)
+        return written(slots, ("active",), slot).map(lambda _: NOTHING)
+
+    match destination, slots.active:
+        case TargetSlot.NEW, _:
+            return catch(slots.new, exception=RuntimeError)(name=title).map_error(partial(Fault.of, HostReason.REFUSED, slots, member=slots.new.__name__)).bind(activate)
+        case TargetSlot.DISPLAYED, bpy.types.RenderSlot() as slot:
+            scope.callback(written, slot, ("name",), slot.name)
+            return written(slot, ("name",), title).map(lambda _: NOTHING)
+        case _:
+            return Ok(Some(title))
+
+
 def reads_render(node: bpy.types.Node) -> TypeGuard[bpy.types.CompositorNodeRLayers | bpy.types.CompositorNodeCryptomatteV2]:
     """Answers whether a compositor node reads a scene render: a Render Layers node, or a Cryptomatte node sourcing the render."""
     match node:
@@ -605,21 +385,6 @@ def reads_render(node: bpy.types.Node) -> TypeGuard[bpy.types.CompositorNodeRLay
             return True
         case _:
             return False
-
-
-def engined[T](sources: tuple[bpy.types.Scene, ...], engine: str, body: Callable[[], Outcome[T]]) -> Outcome[T]:
-    """Runs body with every source rendering through `engine`, each source's own engine restored after on every path."""
-    held = tuple((source.render, source.render.engine) for source in sources)
-    member = ("engine",)
-
-    def restore() -> Outcome[tuple[None, ...]]:
-        return accumulated(assigned(render, {member: prior}) for render, prior in held)
-
-    with ExitStack() as rollback:
-        rollback.callback(restore)
-        answer = accumulated(assigned(render, {member: engine}) for render, _ in held).bind(lambda _: body())
-        rollback.pop_all()
-    return paired(answer, restore()).map(fst)
 
 
 def samples(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Option[int]:
@@ -659,23 +424,4 @@ def samples(scene: bpy.types.Scene, layer: bpy.types.ViewLayer) -> Option[int]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "ENGINE_SAMPLES",
-    "RENDER_HISTORY",
-    "Engine",
-    "Isolation",
-    "Launch",
-    "Render",
-    "RenderBinding",
-    "RenderCall",
-    "RenderOverride",
-    "RenderSlots",
-    "TargetSlot",
-    "Tile",
-    "engined",
-    "native",
-    "reads_render",
-    "render_scope",
-    "restore_frame",
-    "samples",
-]
+__all__ = ["ENGINE_SAMPLES", "RENDER_HISTORY", "Render", "RenderCall", "RenderSlots", "native", "reads_render", "render_scope", "samples"]

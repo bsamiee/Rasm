@@ -8,7 +8,8 @@ from typing import override, Self
 from mypy.nodes import Decorator, FuncDef, OverloadedFuncDef, TypeAlias, TypeInfo
 from mypy.types import CallableType, get_proper_type, Instance, TupleType, Type, TypeAliasType, UnionType, UnpackType
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import EMPTY, fullname
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -70,7 +71,7 @@ class ErrorUntypedFault(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each function and alias stating the type, a coroutine by what its awaitable returns, and each overload on its own."""
         return (
             cls.at(declaration, f"`{declaration.name}` declares `{untyped.name}` as `Result` error type, declare the package fault type")

@@ -12,7 +12,7 @@ import numpy
 from numpy.typing import NDArray
 from scipy import constants
 
-from rasm.records import Finite
+from rasm.records.fields import Finite
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -159,9 +159,6 @@ COLORCHECKER_CLASSIC_XYY: Final[NDArray[numpy.float64]] = numpy.array(
 COLORCHECKER_CLASSIC_XYY.setflags(write=False)
 
 
-ROBERTSON_ARRAY: Final[NDArray[numpy.float64]] = numpy.array(ROBERTSON_1968_TABLE, dtype=numpy.float64)
-ROBERTSON_ARRAY.setflags(write=False)
-
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
@@ -257,55 +254,49 @@ def blackbody(temperatures: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
 # --- [TEMPERATURE]
 
 
+@cache
+def robertson_isotherms() -> NDArray[numpy.float64]:
+    table = numpy.asarray(ROBERTSON_1968_TABLE, dtype=numpy.float64)
+    slopes = table[:, 3]
+    directions = numpy.column_stack((numpy.ones_like(slopes), slopes)) / numpy.hypot(1.0, slopes)[:, None]
+    isotherms = numpy.column_stack((table[:, :3], directions))
+    isotherms.setflags(write=False)
+    return isotherms
+
+
+def interpolated_isotherms(upper: NDArray[numpy.intp], weight: NDArray[numpy.float64]) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64], NDArray[numpy.float64]]:
+    table = robertson_isotherms()
+    rows = table[upper - 1] * weight[:, None] + table[upper] * (1.0 - weight[:, None])
+    direction = rows[:, 3:]
+    return rows[:, 0], rows[:, 1:3], direction / numpy.hypot.reduce(direction, axis=1, keepdims=True)
+
+
 def cct_to_uv(cct_duv: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
     """Converts `(CCT, Duv)` pairs to CIE 1960 UCS `(u, v)` chromaticity via Robertson 1968."""
     data = numpy.asarray(cct_duv, dtype=numpy.float64)
-    shape = data.shape
-    pairs = data.reshape(-1, 2)
-    r_itl, u_itl, v_itl, t_itl = ROBERTSON_ARRAY.T
-    length = numpy.hypot(1.0, t_itl)
-    du_itl, dv_itl = 1.0 / length, t_itl / length
-    mired = 1.0e6 / pairs[:, 0]
-    duv = pairs[:, 1]
-    mask = mired[:, None] < r_itl[1:]
-    index = numpy.where(numpy.any(mask, axis=1), numpy.argmax(mask, axis=1), len(ROBERTSON_1968_TABLE) - 2)
-    factor = (r_itl[index + 1] - mired) / (r_itl[index + 1] - r_itl[index])
-    u_val = u_itl[index] * factor + u_itl[index + 1] * (1.0 - factor)
-    v_val = v_itl[index] * factor + v_itl[index + 1] * (1.0 - factor)
-    du_val = du_itl[index] * factor + du_itl[index + 1] * (1.0 - factor)
-    dv_val = dv_itl[index] * factor + dv_itl[index + 1] * (1.0 - factor)
-    norm = numpy.hypot(du_val, dv_val)
-    out = numpy.stack((u_val - duv * du_val / norm, v_val - duv * dv_val / norm), axis=-1)
-    return numpy.asarray(out.reshape(shape), dtype=numpy.float64)
+    temperature, duv = data.reshape(-1, 2).T
+    mired = 1.0e6 / temperature
+    stops = robertson_isotherms()[:, 0]
+    upper = numpy.clip(numpy.searchsorted(stops, mired, side="right"), 1, len(stops) - 1)
+    _, locus, direction = interpolated_isotherms(upper, (stops[upper] - mired) / (stops[upper] - stops[upper - 1]))
+    return (locus - duv[:, None] * direction).reshape(data.shape)
 
 
 def uv_to_cct(uv: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
     """Converts CIE 1960 UCS `(u, v)` chromaticity pairs to `(CCT, Duv)` via Robertson 1968."""
     data = numpy.asarray(uv, dtype=numpy.float64)
-    shape = data.shape
     pairs = data.reshape(-1, 2)
-    r_itl, u_itl, v_itl, t_itl = ROBERTSON_ARRAY.T
-    length = numpy.hypot(1.0, t_itl)
-    du_itl, dv_itl = 1.0 / length, t_itl / length
-    u_col = pairs[:, 0:1]
-    v_col = pairs[:, 1:2]
-    dt = -(u_col - u_itl[1:]) * dv_itl[1:] + (v_col - v_itl[1:]) * du_itl[1:]
-    mask = dt <= 0.0
-    index = numpy.where(numpy.any(mask, axis=1), numpy.argmax(mask, axis=1) + 1, len(ROBERTSON_1968_TABLE) - 1)
-    rows = numpy.arange(len(index))
-    dt_curr = -numpy.minimum(dt[rows, index - 1], 0.0)
-    dt_prev = dt[rows, numpy.maximum(index - 2, 0)]
-    denom = dt_prev + dt_curr
-    safe_ratio = numpy.divide(dt_curr, denom, out=numpy.zeros_like(dt_curr), where=denom != 0.0)
-    factor = numpy.where(index > 1, safe_ratio, 0.0)
-    cct = 1.0e6 / (r_itl[index - 1] * factor + r_itl[index] * (1.0 - factor))
-    u_iso = u_itl[index - 1] * factor + u_itl[index] * (1.0 - factor)
-    v_iso = v_itl[index - 1] * factor + v_itl[index] * (1.0 - factor)
-    du_iso = du_itl[index] * (1.0 - factor) + du_itl[index - 1] * factor
-    dv_iso = dv_itl[index] * (1.0 - factor) + dv_itl[index - 1] * factor
-    norm = numpy.hypot(du_iso, dv_iso)
-    duv = -((pairs[:, 0] - u_iso) * (du_iso / norm) + (pairs[:, 1] - v_iso) * (dv_iso / norm))
-    return numpy.asarray(numpy.stack((cct, duv), axis=-1).reshape(shape), dtype=numpy.float64)
+    table = robertson_isotherms()
+    normals = table[1:, (4, 3)] * (-1.0, 1.0)
+    distances = (pairs[:, 0:1] - table[1:, 1]) * normals[:, 0] + (pairs[:, 1:2] - table[1:, 2]) * normals[:, 1]
+    indices = numpy.broadcast_to(numpy.arange(1, len(table)), distances.shape)
+    upper = numpy.minimum.reduce(indices, where=distances <= 0.0, initial=len(table) - 1, axis=1)
+    rows = numpy.arange(len(pairs))
+    above = -numpy.minimum(distances[rows, upper - 1], 0.0)
+    span = above + distances[rows, numpy.maximum(upper - 2, 0)]
+    weight = numpy.divide(above, span, out=numpy.zeros_like(span), where=(upper > 1) & (span != 0.0))
+    mired, locus, direction = interpolated_isotherms(upper, weight)
+    return numpy.stack((1.0e6 / mired, -numpy.vecdot(pairs - locus, direction)), axis=-1).reshape(data.shape)
 
 
 # --- [CHROMATICITY]

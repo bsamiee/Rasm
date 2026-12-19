@@ -93,6 +93,8 @@ typedef struct shader_fluted_glass {
 
 // --- [LIQUIDS]
 
+enum { shader_liquid_mass_units = 1U << 9U };
+
 typedef struct shader_organic_glass {
     shader_glass_lighting lighting;
     simd_float2 center;
@@ -135,6 +137,9 @@ typedef struct shader_jelly {
     float absorption;
     float edge;
     float footprint;
+    float index;
+    float dispersion;
+    metal_optical_material material;
 } shader_jelly;
 
 typedef struct shader_caustics {
@@ -145,6 +150,7 @@ typedef struct shader_caustics {
     float focusing;
     float turbulence;
     float dispersion;
+    uint32_t seed;
 } shader_caustics;
 
 static_assert(sizeof(shader_clear_glass) == 96U && alignof(shader_clear_glass) == 16U);

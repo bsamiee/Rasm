@@ -183,17 +183,19 @@ public static unsafe class ClippingPlanes {
             bool everything = typed.Exists(static plane => !plane.ClippingPlaneGeometry.ParticipationListsEnabled);
             Seq<Plane> equations = typed.Map(static plane => plane.ClippingPlaneGeometry.Plane).Strict();
             return Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings {
-                    NormalObjects = true,
-                    LockedObjects = true,
-                    ReferenceObjects = true,
-                }))
+                NormalObjects = true,
+                LockedObjects = true,
+                ReferenceObjects = true,
+            }))
                 .Filter(held => held is not ClippingPlaneObject
                     && (everything || typed.Exists(plane => plane.ObjectParticipates(held.Id)))
                     && (unclippedFills || held.Geometry.GetBoundingBox(accurate: false) is not { IsValid: true } box || (
                         Conversions.Rows(box.GetCorners()) is var corners
                         && (corners.IsEmpty || equations.Exists(plane => {
-                            Seq<double> distances = corners.Map(plane.DistanceTo).Strict();
-                            return distances.Min() <= RhinoMath.SqrtEpsilon && distances.Max() >= -RhinoMath.SqrtEpsilon;
+                            (double lower, double upper) = corners.Map(plane.DistanceTo).Fold(
+                                (Lower: double.PositiveInfinity, Upper: double.NegativeInfinity),
+                                static (span, distance) => (Math.Min(span.Lower, distance), Math.Max(span.Upper, distance)));
+                            return lower <= RhinoMath.SqrtEpsilon && upper >= -RhinoMath.SqrtEpsilon;
                         })))))
                 .Strict();
         });

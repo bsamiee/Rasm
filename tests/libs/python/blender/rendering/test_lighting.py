@@ -11,7 +11,7 @@ import pytest
 from rasm.imaging.analysis.lighting import Lighting, LightingReading, PaletteEntry
 from rasm.rendering.errors import RenderReason
 from rasm.rendering.lighting.rigs import AmbientLight, Arranged, Disk, Light, LightRole, Matched, PlacedLight, Point, Rig, RIGS, Spot, Sun
-from rasm.testing import refused, settled
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -213,14 +213,6 @@ def test_scaling_overflow_returns_overflow_fault(ocio_config: PyOpenColorIO.Conf
 def test_placed_light_power_overflow_returns_overflow_fault() -> None:
     """Float64 overflow in radiant power computation returns a `RenderReason.OVERFLOW` fault."""
     assert len(refused(PlacedLight(light=Light(emitter=Point()), reach=1e200, irradiance=1e200).power, RenderReason.OVERFLOW)) == 1
-
-
-def test_light_models_blender_54_exposure_normalize_spread_and_ies_profile() -> None:
-    """Light and Disk hold Blender 5.4 exposure, normalize, area spread, and optional IES profile fields."""
-    disk = Disk(spread=math.radians(60.0))
-    light = Light(emitter=disk, exposure=1.5, normalize=False, ies_profile="/profiles/spot.ies")
-    assert (light.exposure, light.normalize, light.ies_profile) == (1.5, False, "/profiles/spot.ies")
-    assert disk.spread == pytest.approx(math.radians(60.0))
 
 
 # --- [PRESETS]

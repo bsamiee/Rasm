@@ -19,7 +19,7 @@ def quotas(limit: int, raw: bytes, /) -> tuple[Result[Quota[int], Faults], ...]:
 
 ## [02]-[TEMPLATES]
 
-Text another program parses builds from a t-string, one renderer escapes each interpolation for the target and passes literals unchanged:
+Template strings retain interpolation values and formatting metadata for a grammar-specific renderer (PEP 750). `argv` accepts trusted command syntax with each interpolation occupying a whole argument:
 
 ```python
 def rendered(escape: Callable[[str], str], template: Template, /) -> str:
@@ -30,9 +30,10 @@ def argv(template: Template, /) -> tuple[str, ...]:
     return tuple(shlex.split(rendered(shlex.quote, template)))
 ```
 
-`argv(t"grep -n {pattern} {path}")` keeps each value one argument whatever it holds, and `rendered(html.escape, ...)` serves markup. Queries render `rendered(lambda _: "?", template)` with `template.values` as parameters:
+`argv(t"grep -n -- {pattern} {path}")` keeps each value one argument. Database queries render placeholders and pass the values separately to the driver:
 - Iterating a `Template` yields literal strings and `Interpolation` parts in source order, empty strings left out
 - `template.values` holds each interpolation's value in order, and the placeholder follows the database driver's `paramstyle`
+- Apply an escaper in the syntactic context it handles. Text content, attributes, URLs, and identifiers have distinct grammars
 
 ## [03]-[FILE_WRITES]
 

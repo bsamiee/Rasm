@@ -28,7 +28,7 @@ public class SceneBatchBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         ImmutableArray<(uint Id, Transform Pose, uint Material)> rows = new DeterministicLcg(351u).Generate(Instances, static (rng, index) => {
-            (Point3d origin, DeterministicLcg next) = rng.NextPoint(120d);
+            (Point3d origin, DeterministicLcg next) = rng.NextTriple(-120d, 120d, static (x, y, z) => new Point3d(x, y, z));
             (int material, DeterministicLcg after) = next.NextInt(0, 64);
             return (((uint)index, Transform.Translation(origin.X, origin.Y, origin.Z), (uint)material), after);
         }).Items;

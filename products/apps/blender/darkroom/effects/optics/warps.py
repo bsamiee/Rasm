@@ -13,19 +13,23 @@ import msgspec
 
 from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.nodes.expressions import euler_to_rotation, EXPRESSIONS, rotate_vector
-from rasm.blender.nodes.graph import composed, Expr, inverted, math, switched, Term, transformed, vector, xyz
-from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, MenuItem, Socket
+from rasm.blender.nodes.expressions import EXPRESSIONS
+from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, Socket
+from rasm.blender.nodes.items import MenuItem
+from rasm.blender.nodes.matrices import composed, inverted, transformed
+from rasm.blender.nodes.terms import Expr, math, switched, Term, vector, xyz
 from rasm.blender.nodes.textures import evolving, Noise
-from rasm.blender.render.compositor.effects import captured, CompositorEffect, CompositorRecord, DerivedInputs, EffectScale, FRAME_SCALE, GraphInputs, Mix, path_key, precise, Step, value, valued
-from rasm.blender.render.compositor.geometry import Border, BORDERS, dimensions, extended, PIN_ROWS, pin_rows, pinned, shorter
-from rasm.blender.render.compositor.optics import camera_info, CLOCK, Clock, clock, LENGTH, OPENING, origin, RATE, reaimed, SEED, seen, shutter, ShutterPoses, timing, to_camera_space, trailed
-from rasm.blender.render.compositor.stacks import AFFINE
+from rasm.blender.render.compositor.coordinates import Border, BORDERS, dimensions, extended, PIN_ROWS, pin_rows, pinned, shorter
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, precise
+from rasm.blender.render.compositor.inputs import captured, CompositorOwner, DerivedInputs, FRAME_SCALE, GraphInputs, path_key, Step, value, valued
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clock, LENGTH, OPENING, origin, RATE, SEED, shutter, ShutterPoses, timing, trailed
+from rasm.blender.render.compositor.optics import camera_info, reaimed, seen, to_camera_space
+from rasm.blender.render.compositor.stack_graph import AFFINE
 from rasm.blender.scene.cameras import camera_type
 from rasm.imaging.geometry.frames import Homography, Quad
 from rasm.imaging.geometry.panoramas import Equirectangular, folded, from_polar, Panoramas, to_polar
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import accumulated, combined, Fault, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -183,9 +187,10 @@ class Projection(CompositorRecord, frozen=True, kw_only=True):
         across, along = (offset["X"], offset["Y"]) if self.panorama.centered else (frame.fraction["X"], frame.fraction["Y"])
         rx, ry, rz, coverage = self.panorama.to_ray((across, along, unit), EXPRESSIONS)
         up = to_camera_space((0.0, 0.0, 1.0))
-        level = euler_to_rotation(xyz(-math("ARCTAN2", -up["Z"], vector("LENGTH", xyz(up["X"], up["Y"]))), 0.0, -math("ARCTAN2", up["X"], up["Y"])))
+        angles = xyz(-math("ARCTAN2", -up["Z"], vector("LENGTH", xyz(up["X"], up["Y"]))), 0.0, -math("ARCTAN2", up["X"], up["Y"]))
+        level = Expr.of(bpy.types.FunctionNodeEulerToRotation, angles, socket_type=bpy.types.NodeSocketRotation)
         ray = xyz(rx, ry, rz)
-        turned = rotate_vector(ray, level) if self.panorama.upright else ray
+        turned = Expr.of(bpy.types.FunctionNodeRotateVector, ray, level, socket_type=bpy.types.NodeSocketVector) if self.panorama.upright else ray
         tiling, tiled = read(TILING, TILE_CENTER), read(TILING, COUNT)
         sampled = {
             KALEIDOSCOPE: frame.sampled(vector("DIVIDE", xyz(x, y) + center, frame.extent)),
@@ -208,7 +213,7 @@ def pin_quad(values: Mapping[Key, Value]) -> Outcome[Option[Quad]]:
     return combined(lambda corner_pin, corners: Some(Quad(corners=corners)) if corner_pin else NOTHING, value(values, bool, CORNER_PIN), corners)
 
 
-def pinned_rows(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect) -> Outcome[Mapping[Key, Value]]:
+def pinned_rows(identity: Identity, _scene: bpy.types.Scene, entry: CompositorOwner) -> Outcome[Mapping[Key, Value]]:
     """Derives the corner pin homography rows, the identity while the pin is off or its corners form no strictly convex map."""
     return captured(identity, entry).map(valued).bind(pin_quad).bind(lambda quad: quad.map(Homography.of).default_value(Ok(NOTHING))).map(pin_rows)
 
@@ -236,10 +241,9 @@ def checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 transform: Final = CompositorEffect(
-    record=Transform,
+    Transform,
     interface=Interface(inputs=(TRAVEL, TURN, ZOOM, EXTENSION, MOTION_BLUR), panels=(CORNER_PIN, PERSPECTIVE, PLACEMENT, SHAKE)),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("transform", "move", "rotate", "scale", "zoom", "shear", "skew", "corner pin", "keystone", "perspective", "tilt", "camera shake", "handheld", "jitter", "motion blur"),
     main=path_key(PLACEMENT, AFFINE.inputs[1]),
     usual=(-radians(10.0), radians(10.0)),
@@ -248,10 +252,9 @@ transform: Final = CompositorEffect(
     animates=Some(POSES.keyed),
 )
 projection: Final = CompositorEffect(
-    record=Projection,
+    Projection,
     interface=Interface(inputs=(MODE,), panels=MODES.panels),
     mix=Mix.RESULT,
-    scale=EffectScale.BROAD,
     synonyms=("kaleidoscope", "mirror", "symmetry", "tile", "tiling", "repeat", "polar", "polar coordinates", "little planet", "panorama", "equirectangular", "fisheye", "projection"),
     main=path_key(KALEIDOSCOPE, MAGNIFICATION),
     usual=(0.5, 4.0),
@@ -259,4 +262,4 @@ projection: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Projection", "Transform", "projection", "transform"]
+__all__ = ["projection", "transform"]

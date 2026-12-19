@@ -12,14 +12,15 @@ from typing import Annotated, Final, Self
 from uuid import NAMESPACE_URL, uuid5
 
 import bpy
-from expression import NOTHING, Option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 
 from ...errors import HostReason
 from ..rna.paths import addon_preferences, root_in, Struct
+from .acquisitions import EventListeners
 from .scheduler import Scheduler
 from .telemetry import Telemetry
 
@@ -80,6 +81,7 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     folder: Path
     telemetry: Telemetry
     scheduler: Scheduler
+    listeners: EventListeners = msgspec.field(default_factory=EventListeners)
 
     # --- [NAMES]
 
@@ -123,11 +125,11 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             Identity, or unreadable manifest fault, unregistered package fault, or unwritable folder fault.
         """
         path = importlib.resources.files(package) / "blender_manifest.toml"
-        manifest = (
-            catch(path.read_bytes, exception=OSError)()
-            .bind(lambda data: catch(lambda: msgspec.toml.decode(data, type=Manifest), exception=msgspec.DecodeError)())
-            .map_error(partial(Fault.of, Reason.UNREADABLE, path))
-        )
+        manifest: Outcome[Manifest]
+        try:
+            manifest = Ok(msgspec.toml.decode(path.read_bytes(), type=Manifest))
+        except (OSError, msgspec.DecodeError) as error:
+            manifest = Error(Fault.of(Reason.UNREADABLE, path, error))
         folder = (
             catch(bpy.utils.extension_path_user, exception=ValueError)(package, create=True)
             .map_error(partial(Fault.of, HostReason.UNREGISTERED, package))
@@ -136,12 +138,8 @@ class Identity(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         )
 
         def built(held: Manifest, directory: Path, kind: type[Self] = cls) -> Self:
-            telemetry = Telemetry(package, directory, extension=held.id, version=held.version)
-            return kind(package=package, manifest=held, folder=directory, telemetry=telemetry, scheduler=Scheduler(telemetry.logged))
+            events = EventListeners()
+            telemetry = Telemetry(package, directory, extension=held.id, version=held.version, events=events)
+            return kind(package=package, manifest=held, folder=directory, telemetry=telemetry, scheduler=Scheduler(telemetry.logged, events=events), listeners=events)
 
         return combined(built, manifest, folder)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Identity", "Key", "Manifest"]

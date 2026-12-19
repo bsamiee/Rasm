@@ -20,6 +20,7 @@ using NodaTime.Text;
 using PolyType.Abstractions;
 using PolyType.ReflectionProvider;
 using PolyType.Utilities;
+using Rasm.Traversals;
 using Thinktecture.Text.Json.Serialization;
 using UnitsNet.Serialization.SystemTextJson;
 using UnitsNet.Serialization.SystemTextJson.Value;
@@ -180,6 +181,10 @@ public closed record StoreCodec<T> {
     public Fin<T> Decode(EncodedBytes bytes) => Decoding(bytes.Kind, new ReadOnlySequence<byte>(bytes.Bytes), static data => data.First);
 
     public Fin<T> Decode(CodecKind kind, in ReadOnlySequence<byte> bytes) => Decoding(kind, bytes, static data => data.ToArray());
+
+    internal IO<T> Read(Stream stream)
+        => IO.lift(() => PipeReader.Create(stream, new StreamPipeReaderOptions(leaveOpen: true)))
+            .Using(reader => Read(Kind, reader), static reader => IO.liftVAsync(() => reader.CompleteAsync().ToUnit()));
 
     public IO<T> Read(CodecKind kind, PipeReader reader)
         => IO.lift(Accepted(kind))
@@ -400,8 +405,6 @@ public sealed class HashMapMarshaler<TKey, TValue> : IMarshaler<HashMap<TKey, TV
 [GenerateShapeFor<ChangeNotice>]
 internal sealed partial class StoreShapes;
 
-file delegate TCollection SpanBuilder<TItem, out TCollection>(ReadOnlySpan<TItem> items);
-
 file static class CollectionIo {
     internal static ITypeShape<T> ShapeFor<T>(ITypeShapeProvider provider) => provider.GetTypeShape<T>() ?? StoreCodec.Shapes.GetTypeShapeOrThrow<T>();
 
@@ -410,7 +413,7 @@ file static class CollectionIo {
         SerializationContext context,
         int count,
         MessagePackConverter<TItem?> elementConverter,
-        SpanBuilder<TItem?, TCollection> build) {
+        Func<ReadOnlySpan<TItem?>, TCollection> build) {
         int maxPrealloc = context.Security.MaxCollectionPreallocation;
         if (count <= maxPrealloc) {
             TItem?[] rented = ArrayPool<TItem?>.Shared.Rent(count);
@@ -426,7 +429,7 @@ file static class CollectionIo {
             }
         }
 
-        List<TItem?> items = new(maxPrealloc);
+        List<TItem?> items = [];
         for (int i = 0; i < count; i++) {
             context.CancellationToken.ThrowIfCancellationRequested();
             items.Add(elementConverter.Read(ref reader, context));
@@ -441,7 +444,7 @@ file static class CollectionIo {
         int count,
         MessagePackConverter<TKey> keyConverter,
         MessagePackConverter<TValue?> valueConverter,
-        SpanBuilder<(TKey, TValue?), TMap> build) {
+        Func<ReadOnlySpan<(TKey, TValue?)>, TMap> build) {
         int maxPrealloc = context.Security.MaxCollectionPreallocation;
         if (count <= maxPrealloc) {
             (TKey, TValue?)[] rented = ArrayPool<(TKey, TValue?)>.Shared.Rent(count);
@@ -460,7 +463,7 @@ file static class CollectionIo {
             }
         }
 
-        List<(TKey, TValue?)> items = new(maxPrealloc);
+        List<(TKey, TValue?)> items = [];
         for (int i = 0; i < count; i++) {
             context.CancellationToken.ThrowIfCancellationRequested();
             TKey key = keyConverter.Read(ref reader, context) is { } held
@@ -493,23 +496,23 @@ file sealed class CollectionConverterFactory : IMessagePackConverterFactory {
                 context.TypeShapeProvider ?? StoreCodec.Shapes)
             : null;
 
-    private static MessagePackConverter CreateOption<T>(ITypeShapeProvider provider) => new OptionConverter<T>(CollectionIo.ShapeFor<T>(provider));
+    private static OptionConverter<T> CreateOption<T>(ITypeShapeProvider provider) => new(CollectionIo.ShapeFor<T>(provider));
 
-    private static MessagePackConverter CreateSeq<T>(ITypeShapeProvider provider) => new SeqConverter<T>(CollectionIo.ShapeFor<T?>(provider));
+    private static SeqConverter<T> CreateSeq<T>(ITypeShapeProvider provider) => new(CollectionIo.ShapeFor<T?>(provider));
 
-    private static MessagePackConverter CreateLst<T>(ITypeShapeProvider provider) => new LstConverter<T>(CollectionIo.ShapeFor<T?>(provider));
+    private static LstConverter<T> CreateLst<T>(ITypeShapeProvider provider) => new(CollectionIo.ShapeFor<T?>(provider));
 
-    private static MessagePackConverter CreateArr<T>(ITypeShapeProvider provider) => new ArrConverter<T>(CollectionIo.ShapeFor<T?>(provider));
+    private static ArrConverter<T> CreateArr<T>(ITypeShapeProvider provider) => new(CollectionIo.ShapeFor<T?>(provider));
 
-    private static MessagePackConverter CreateSet<T>(ITypeShapeProvider provider) => new SetConverter<T>(CollectionIo.ShapeFor<T?>(provider));
+    private static SetConverter<T> CreateSet<T>(ITypeShapeProvider provider) => new(CollectionIo.ShapeFor<T?>(provider));
 
-    private static MessagePackConverter CreateHashSet<T>(ITypeShapeProvider provider) => new HashSetConverter<T>(CollectionIo.ShapeFor<T?>(provider));
+    private static HashSetConverter<T> CreateHashSet<T>(ITypeShapeProvider provider) => new(CollectionIo.ShapeFor<T?>(provider));
 
-    private static MessagePackConverter CreateMap<TKey, TValue>(ITypeShapeProvider provider)
-        => new MapConverter<TKey, TValue>(CollectionIo.ShapeFor<TKey>(provider), CollectionIo.ShapeFor<TValue?>(provider));
+    private static MapConverter<TKey, TValue> CreateMap<TKey, TValue>(ITypeShapeProvider provider)
+        => new(CollectionIo.ShapeFor<TKey>(provider), CollectionIo.ShapeFor<TValue?>(provider));
 
-    private static MessagePackConverter CreateHashMap<TKey, TValue>(ITypeShapeProvider provider)
-        => new HashMapConverter<TKey, TValue>(CollectionIo.ShapeFor<TKey>(provider), CollectionIo.ShapeFor<TValue?>(provider));
+    private static HashMapConverter<TKey, TValue> CreateHashMap<TKey, TValue>(ITypeShapeProvider provider)
+        => new(CollectionIo.ShapeFor<TKey>(provider), CollectionIo.ShapeFor<TValue?>(provider));
 }
 
 file sealed class OptionConverter<T>(ITypeShape<T> elementShape) : MessagePackConverter<Option<T>> {

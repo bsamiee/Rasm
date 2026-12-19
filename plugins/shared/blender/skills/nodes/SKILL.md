@@ -28,7 +28,8 @@ Tree kinds decide node classes and socket types:
 - Built-in tree, node, and socket classes hold their idname in `__name__` alone, Python classes in `bl_idname`
 - `nodes.new(bl_idname)` raises `RuntimeError` for a class the tree refuses or the build lacks
 - `interface.new_socket` raises `TypeError` listing socket types the tree kind takes
-- Geometry, shader, and compositor trees take Bundles, Menu Switch, and Index Switch, geometry trees all zones, shader trees Repeat and Closure zones
+- Geometry, shader, and compositor trees support bundles, Menu Switch, Index Switch, and Repeat and Closure zones
+- Simulation and For Each zones belong to geometry trees
 - Texture trees take `TextureNode*` classes and Float, Vector, and Color sockets alone
 - `nodes.new` maps aliased classes to current ones (`ShaderNodeBsdfGlossy` to `ShaderNodeBsdfAnisotropic`), and matches read the created `bl_idname`
 - Find built-in nodes by `bl_idname` and state: `tree.get_output_node("ALL")` in shader trees, `NodeGroupOutput` with `is_active_output` in groups
@@ -165,9 +166,11 @@ Zone bodies run per kind:
 - Simulation outputs replay cached frames when stepped back and compute one step on a jump past the cache
 - For Each bodies run once per element of the output's `domain`, input items taking a field outside and one value inside the zone
 - For Each main items return a field on that domain read on the zone output's `Geometry`, and generation items join each pass's geometry
+- Each group of For Each generation fields follows its owning Geometry item in the generation collection
 
 Closures and bundles match items by exact, case-sensitive name:
 - Evaluate Closure items match the closure's input and output items by name, and with no closure linked same-named inputs pass through
+- Set a closure socket's `closure_type` to match its native curve or ramp value when using closures to pass editable curves and ramps
 - Missing closure outputs report `ERROR` in `node_warnings` and read the default, and type differences convert with an `INFO` entry
 - Separate Bundle reads Combine Bundle items by name and ignores extra keys, missing names and unconvertible types reading the default with `ERROR`
 - Bundle item names store `/*&|"^~!,{}()+$#@[];:?<>.-%\=` and leading and trailing spaces as `_`, duplicates taking `_001`
@@ -181,7 +184,7 @@ Item collections (`capture_items`, `bake_items`, `bundle_items`, `index_switch_i
 - `enum_items` and `rasterize_items` take `new(name)`, `index_switch_items` and `combine_list_items` take `new()`
 - Repeat and For Each items hold `socket_type`, Simulation items add `attribute_domain`, Bake items `attribute_domain` and `is_attribute`
 - For Each generation items hold `domain` (Capture Attribute on the node), closure, Evaluate Closure, and bundle items `structure_type`
-- Item sockets follow collection order after the node's fixed sockets and take each item rename
+- Resolve item sockets by native identifier on their owning side because fixed and extension sockets can interrupt item order
 - Item socket identifiers come from a counter per node (`Item_<n>`, For Each `Input_<n>`, `Main_<n>`, `Generation_<n>`) that `clear()` keeps
 - Capture items take identifiers `Value`, `Value_1` on inputs and `Attribute`, `Attribute_1` on outputs
 - Repeat Output starts with one `Geometry` item in geometry trees and none in shader trees, `Item_0` on both zone nodes once paired

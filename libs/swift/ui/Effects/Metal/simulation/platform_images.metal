@@ -12,6 +12,10 @@ static inline auto depth_at(const metal::texture2d<float, metal::access::read> d
 
 static inline auto depth_at(const metal::depth2d<float, metal::access::read> depth, const uint2 p) -> float { return depth.read(p); }
 
+static inline auto previous_world(const float4 current, const uint id, const device metal::float4x4* const transforms, const uint count) -> float4 {
+    return id < count ? transforms[id] * current : current;
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [[kernel]] void image_pyramid_depth(
@@ -43,11 +47,10 @@ template <typename Depth>
     const float2 projected = (center / extent - 0.5F) * float2(2.0F, -2.0F);
     const float4 current = inverse_view_projection * float4(projected, depth_at(depth, gid), 1.0F);
     const uint id = object_ids.read(gid).r;
-    const bool valid_id = id < objects;
-    const float4 previous = previous_view_projection * (valid_id ? previous_from_current[id] * current : current);
+    const float4 previous = previous_view_projection * previous_world(current, id, previous_from_current, objects);
     const bool valid = previous.w > 0.0F && previous.z >= 0.0F && previous.z <= previous.w && metal::all(metal::isfinite(previous));
     const float2 reprojected = valid ? (previous.xy / previous.w * float2(0.5F, -0.5F) + 0.5F) * extent : center;
-    const float alert = valid && metal::all(reprojected >= 0.0F) && metal::all(reprojected < extent) ? (valid_id ? reactivity[id] : 0.0F) : 1.0F;
+    const float alert = valid && metal::all(reprojected >= 0.0F) && metal::all(reprojected < extent) ? (id < objects ? reactivity[id] : 0.0F) : 1.0F;
     motion.write(float4(reprojected - center, 0.0F, 0.0F), gid);
     reactive.write(float4(metal::saturate(alert)), gid);
 }
@@ -99,29 +102,37 @@ INSTANTIATE_KERNEL("frame_inputs_depth", frame_reprojection, metal::depth2d<floa
     metal::texture2d<float, metal::access::read> position [[texture(4)]],
     metal::texture2d<float, metal::access::sample> history [[texture(5)]],
     metal::texture2d<float, metal::access::sample> previous_position [[texture(6)]],
+    metal::texture2d<uint, metal::access::read> object_ids [[texture(7)]],
     constant float2& temporal [[buffer(0)]],
+    const device metal::float4x4* const previous_from_current [[buffer(1)]],
+    constant uint& objects [[buffer(2)]],
     const uint2 gid [[thread_position_in_grid]]) {
     constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
     const float2 p = float2(gid) + 0.5F + motion.read(gid).xy;
     const float4 current = incoming.read(gid);
     const float4 world = position.read(gid);
     const bool visible = world.w > 0.0F && metal::all(metal::isfinite(world.xyz)) && metal::all(p >= 0.0F) && metal::all(p < float2(output.get_width(), output.get_height()));
-    const auto reproject = [&]() {
+    const auto reproject = [&](const float3 expected) {
         const float2 foot = p - 0.5F;
         const int2 origin = int2(metal::floor(foot));
         const float2 phase = metal::fract(foot);
         const auto tap = [&](const int2 offset, const float share) {
             const float4 previous = previous_position.read(edge, origin, offset);
             const auto transport = [&]() {
-                const float similarity = 1.0F - metal::smoothstep(0.5F * temporal.y, temporal.y, metal::fast::distance(world.xyz, previous.xyz));
+                const float similarity = 1.0F - metal::smoothstep(0.5F * temporal.y, temporal.y, metal::fast::distance(expected, previous.xyz));
                 const float weight = share * similarity;
                 return weight > 0.0F ? float4(history.read(edge, origin, offset).rgb, 1.0F) * weight : float4(0.0F);
             };
-            return previous.w > 0.0F && metal::all(metal::isfinite(previous.xyz)) ? transport() : float4(0.0F);
+            return share > 0.0F && previous.w > 0.0F && metal::all(metal::isfinite(previous.xyz)) ? transport() : float4(0.0F);
         };
         return tap(int2(0, 0), (1.0F - phase.x) * (1.0F - phase.y)) + tap(int2(1, 0), phase.x * (1.0F - phase.y)) + tap(int2(0, 1), (1.0F - phase.x) * phase.y) + tap(int2(1, 1), phase.x * phase.y);
     };
-    const float4 previous = visible && temporal.x > 0.0F ? reproject() : float4(0.0F);
+    const auto gather = [&] {
+        const uint id = objects > 0U ? object_ids.read(gid).r : objects;
+        const float4 expected = previous_world(float4(world.xyz, 1.0F), id, previous_from_current, objects);
+        return expected.w != 0.0F && metal::all(metal::isfinite(expected)) ? reproject(expected.xyz / expected.w) : float4(0.0F);
+    };
+    const float4 previous = visible && temporal.x > 0.0F ? gather() : float4(0.0F);
     const auto accumulated = [&] {
         const auto near = [&](const int2 offset) { return incoming.read(edge, int2(gid), offset).rgb; };
         const float3 up = near(int2(0, -1));

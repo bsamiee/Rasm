@@ -89,8 +89,8 @@ internal sealed class EnginePipeline : RenderPipeline {
         private static Fin<Unit> Ended(RenderWindow window, rhino_render_outcome outcome)
             => Native.Available
                 ? Native.Value<byte>(window.SessionId, _ => HostNative.rhino_render_window_finish(window.SessionId, outcome), window).Map(static _ => unit)
-                : Try.lift(() => window.EndAsyncRender(outcome is rhino_render_outcome.failed
-                    ? RenderWindow.RenderSuccessCode.Failed : RenderWindow.RenderSuccessCode.Completed)).Run();
+                : Try.lift(() => window.EndAsyncRender(outcome is rhino_render_outcome.completed
+                    ? RenderWindow.RenderSuccessCode.Completed : RenderWindow.RenderSuccessCode.Failed)).Run();
     }
 
     // --- [STATE]
@@ -106,11 +106,6 @@ internal sealed class EnginePipeline : RenderPipeline {
     private readonly Option<Region> _region;
     private readonly Option<CameraView> _camera;
     private readonly EngineContext _context;
-
-    private EnginePipeline(
-        RhinoDoc doc, PlugIn plugIn, RunMode mode, RenderEngine engine, RenderStart start, bool preview,
-        Option<Region> region, Size size, EngineContext context, Option<CameraView> camera)
-        : this(doc, plugIn, mode, engine, start, preview, region, size, context, context, camera) { }
 
     private EnginePipeline(
         RhinoDoc doc, PlugIn plugIn, RunMode mode, RenderEngine engine, RenderStart start, bool preview,
@@ -145,7 +140,7 @@ internal sealed class EnginePipeline : RenderPipeline {
         => (from plugIn in IO.lift(Session.PlugIn)
             from context in Scopes.Acquired(IO.lift(() => new EngineContext(engine.Caption.Local)), context => when(mode is RunMode.Scripted, IO.lift(context.Dispose).OnMainThread).As())
             from pipeline in Scopes.Acquired(
-                IO.lift(() => new EnginePipeline(doc, plugIn, mode, engine, start, preview, region, Sized(doc, region), context, camera)).OnMainThread,
+                IO.lift(() => new EnginePipeline(doc, plugIn, mode, engine, start, preview, region, Sized(doc, region), context, context, camera)).OnMainThread,
                 static opened => IO.lift(opened.Dispose).OnMainThread)
             from confirmed in engine.ConfirmationSeconds.Traverse(seconds => IO.lift(() => ignore(pipeline.ConfirmationSeconds = seconds)).OnMainThread).As()
             from code in IO.lift(() => region

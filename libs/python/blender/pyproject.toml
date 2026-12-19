@@ -21,7 +21,8 @@ dev   = [
     # --- [STUBS]
 
     "fake-bpy-module-latest",                               # Stubs for bpy, bmesh, mathutils, and gpu
-    "pyopencolorio-stubs",
+    "imaging-stubs",
+    "materialx>=1.39.6",                                    # Host module for the generated MaterialX submodule stubs
     "scipy-stubs",
     "types-networkx",
     "types-psutil",
@@ -50,6 +51,7 @@ constraint-dependencies = [
     "idna==3.10",
     "numpy==2.3.4",
     "opencolorio==2.5.0",
+    "openexr==3.4.10",
     "openimageio==3.1.16.0",
     "packaging==25.0",
     "pip==26.2.2",
@@ -81,20 +83,21 @@ members = [
     "../../../products/apps/blender/*",
     "../../../tests/benchmarks/python/blender/*",
     "../../../tests/libs/python/blender/*",
+    "../../../tests/libs/python/stubs/imaging-stubs",
     "../../../tests/products/apps/blender/*",
     "../../../tests/support/python/blender_host",
 ]
 
 [tool.uv.sources]
-pyopencolorio-stubs = { workspace = true }
-rasm-blender-host   = { workspace = true }
-rasm-extension      = { workspace = true }
-rasm-imaging        = { workspace = true }
-rasm-records        = { workspace = "../../.." }
-rasm-rendering      = { workspace = true }
-rasm-telemetry      = { workspace = "../../.." }
-rasm-testing        = { workspace = "../../.." }
-refurb-taraz        = { workspace = "../../.." }
+imaging-stubs     = { path = "../stubs/imaging-stubs", editable = false }
+rasm-blender-host = { workspace = true }
+rasm-extension    = { workspace = true }
+rasm-imaging      = { workspace = true }
+rasm-records      = { workspace = "../../.." }
+rasm-rendering    = { workspace = true }
+rasm-telemetry    = { workspace = "../../.." }
+rasm-testing      = { workspace = "../../.." }
+refurb-taraz      = { workspace = "../../.." }
 
 # --- [TY] -------------------------------------------------------------------------------
 
@@ -105,7 +108,3 @@ project-manager = { project = "uv" }                                            
 rules           = { all = "error", unsound-assignment = "ignore", unsound-return = "ignore" }                                                                             # mypy infers the lambdas ty reads as `Unknown` in an annotated assignment or return, and `no-any-return` owns `Any` returned
 src             = { exclude-scripts = true }
 terminal        = { error-on-warning = true }
-
-[[tool.ty.overrides]]
-include = ["opencolorio-stubs/hatch_build.py"]
-rules   = { lost-keyword-for-regular-parameter = "ignore" } # pybind11-stubgen 3.0.0 names one parameter two ways across its own mixins (`attr` and `value`), which the hook class composing them inherits

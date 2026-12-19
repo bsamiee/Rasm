@@ -68,8 +68,7 @@ public struct ImageColorMatch: Sendable {
 
     public static func fit(source: any MTLTexture, reference: any MTLTexture, into model: any MTLTexture) throws(RenderingError) -> [Pass] {
         try ImageGPU.requireDisjoint([source, reference], from: model)
-        try RenderingError.require(source.textureType == .type2D && reference.textureType == .type2D && model.textureType == .type2D, .textureType(.type2D))
-        try RenderingError.require(source.device === model.device && reference.device === model.device, .sameDevice)
+        try ImageGPU.requireCompatible([source, reference], model)
         try RenderingError.require(model.width == 64 && model.height == 3, .parameters)
         let stats = try ImageGPU.surface(model, width: 64, height: 4, format: .rgba32Float)
         let group = Pass.Grid.threadgroups(MTLSize(width: 1, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1))
@@ -77,8 +76,7 @@ public struct ImageColorMatch: Sendable {
     }
 
     public func pass(from source: any MTLTexture, model: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
-        try ImageGPU.match([source], target)
-        try ImageGPU.requireDisjoint([model], from: target)
+        try ImageGPU.match([source], target, sampling: [model])
         try RenderingError.require(model.width == 64 && model.height == 3, .parameters)
         try RenderingError.require(
             (0...1).contains(settings.strength) && (0...1).contains(settings.tone) && (0...1).contains(settings.color) && (0...1).contains(settings.neutralProtection)

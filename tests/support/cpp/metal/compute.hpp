@@ -61,7 +61,7 @@ struct Threadgroup_memory {
     NSUInteger index{};
     NSUInteger length{};
 
-    constexpr auto blocks() const noexcept -> NSUInteger { return length / alignment + (length % alignment != 0U); }
+    constexpr auto blocks() const noexcept -> NSUInteger { return length / alignment + (length % alignment == 0U ? 0U : 1U); }
 };
 
 struct Texture_layout {

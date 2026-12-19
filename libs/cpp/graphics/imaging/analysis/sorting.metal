@@ -26,9 +26,9 @@
         const bool2 within = bool2(metric >= parameters.low, metric <= parameters.high);
         const bool member = wrapped ? metal::any(within) : metal::all(within);
         const bool later = wrapped && (within.x == descending);
-        return float4(descending ? -metric : metric, float(member), float(later), 0.0F);
+        return metal::isfinite(metric) ? float4(descending ? -metric : metric, float(member), float(later), 0.0F) : float4(0.0F);
     };
-    output.write(stored.a > 0.0F ? keyed() : float4(0.0F), position);
+    output.write(stored.a > 0.0F && present(stored) ? keyed() : float4(0.0F), position);
 }
 
 [[kernel]] void sort_rows(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -91,14 +91,14 @@
     output.write(ranked(0U, 1U, 2U, 3U), position);
 }
 
-[[kernel, max_total_threads_per_threadgroup(256)]] void image_row_sort(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+[[kernel, max_total_threads_per_threadgroup(image_row_sort_threads)]] void image_row_sort(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
     constant Row_sort_stage& stage [[buffer(0)]],
     const uint2 position [[thread_position_in_grid]],
     const uint index [[thread_index_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]],
     const uint lanes [[threads_per_simdgroup]]) {
-    threadgroup float4 held[2][256];
+    threadgroup float4 held[2][image_row_sort_threads];
     const auto stored = [&](const uint column) { return column < input.get_width() ? input.read(uint2(column, position.y)) : float4(-INFINITY, 0.0F, 0.0F, 0.0F); };
     const auto key = [](const float4 value) __attribute__((always_inline)) { return metal::select(float4(-INFINITY), value.xwzy, metal::isfinite(value.xwzy)); };
     const auto chosen = [&](const float4 own, const float4 other, const uint block, const uint step) __attribute__((always_inline)) {
@@ -109,7 +109,15 @@
         const bool high = ((position.x & block) == 0U) == first;
         return high == (order == 0.0F ? first : order > 0.0F) ? own : other;
     };
-    const auto network = [&](const auto& self, const float4 own, const uint3 at) -> float4 {
+
+    const struct {
+        float4 value;
+        uint3 step;
+    } initial{stored(position.x), uint3(stage.block, stage.step, 0U)};
+
+    const auto network = [&](const uint, const auto current) {
+        const float4 own = current.value;
+        const uint3 at = current.step;
         const auto shared = [&]() __attribute__((always_inline)) {
             held[at.z][index] = own;
             metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
@@ -119,8 +127,10 @@
         const float4 other = crosses_simdgroup ? shared() : metal::simd_shuffle_xor(own, ushort(at.y));
         const float4 kept = chosen(own, other, at.x, at.y);
         const uint3 next = uint3(at.y > 1U ? uint2(at.x, at.y >> 1U) : uint2(at.x << 1U, at.x), at.z ^ uint(crosses_simdgroup));
-        return next.x <= stage.last ? self(self, kept, next) : kept;
+        return decltype(current){kept, next};
     };
-    const float4 own = stored(position.x);
-    output.write(stage.step < size.x ? network(network, own, uint3(stage.block, stage.step, 0U)) : chosen(own, stored(position.x ^ stage.step), stage.block, stage.step), position);
+    const auto pending = [&](const auto current) { return current.step.x <= stage.last; };
+    const uint levels = uint(sizeof(uint) * 8U) - metal::clz(size.x);
+    const uint stages = levels * (levels + 1U) / 2U;
+    output.write(stage.step < size.x ? fold(0U, stages, 1U, initial, network, pending).value : chosen(initial.value, stored(position.x ^ stage.step), stage.block, stage.step), position);
 }

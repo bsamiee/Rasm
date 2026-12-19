@@ -23,11 +23,11 @@ using Xunit.v3;
 namespace Rasm.RhinoCommon.Host;
 
 public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
-    private static readonly ConcurrentBag<object> s_abandonedFixtures = new();
+    private static readonly ConcurrentBag<object> s_abandonedFixtures = [];
     private static readonly Atom<Option<string>> s_abandoned = Atom(Option<string>.None);
 
     private static IO<Unit> Usable
-        => IO.lift(() => s_abandoned.Value.Match(
+        => IO.lift(static () => s_abandoned.Value.Match(
             Some: static name => Fin.Fail<Unit>(Error.New(new InvalidOperationException(
                 $"The runner cancelled {name} while it could still hold Rhino's main thread. No further tests can use this host."))),
             None: static () => unit));
@@ -69,10 +69,10 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
     public static IO<T> Observed<T>(HostEvent<T> notice, IO<Unit> trigger)
         => IO.env.Bind(caller =>
             (from raised in IO.lift(static () => new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously))
-             from scope in Scopes.Acquired(IO.lift(static () => EnvIO.New()), static held => IO.lift(held.Dispose).OnMainThread)
+             from scope in Scopes.Acquired(IO.lift(static () => EnvIO.New(token: CancellationToken.None)), static held => IO.lift(held.Dispose).OnMainThread)
              from subscribed in notice.Subscribe(value => ignore(raised.TrySetResult(value))).Scoped(scope.Resources).OnMainThread
              from started in trigger.Scoped(Some(caller)).OnMainThread
-             from received in raised.Task.IsCompletedSuccessfully ? IO.liftAsync(() => raised.Task) : Session.Waited(raised.Task.WaitAsync, notice.Label)
+             from received in raised.Task.IsCompletedSuccessfully ? IO.liftAsync(env => raised.Task.WaitAsync(env.Token)) : Session.Waited(raised.Task.WaitAsync, notice.Label)
              select received).Bracket());
 
     internal static IO<Unit> CancelBeforeResume(CancellationTokenSource source)
@@ -82,14 +82,14 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
             return unit;
         });
 
-    public static ValueTask<Fixture<RhinoDoc>> Document(CancellationToken cancellation)
-        => (Usable >> (IO.lift(cancellation.ThrowIfCancellationRequested) >> RhinoProcess.Opened(RhinoPlatform.Mode))
+    public static IO<Fixture<RhinoDoc>> Document
+        => Usable >> (IO.env.Bind(static env => IO.lift(env.Token.ThrowIfCancellationRequested)) >> RhinoProcess.Opened(RhinoPlatform.Mode))
             .Bind(doc => IO.lift(() => {
                 uint serial = doc.RuntimeSerialNumber;
                 return OwnedFixture(doc, result =>
                     when(IO.lift(() => result is TestResult.Failed || RhinoFaults.Current.Pending), Attached(serial)).As()
                         .Ensuring(WithLiveDocument(serial, _ => RhinoProcess.Closed(doc)).Map(unit)));
-            })).OnMainThread).RunAsync(CancellationToken.None);
+            })).OnMainThread;
 
     internal static Fixture<T> OwnedFixture<T>(T value, Func<TestResult, IO<Unit>> settle) {
         ITestContext context = TestContext.Current;
@@ -113,7 +113,7 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     public static IO<Unit> Write(RhinoDoc doc, string path)
         => IO.lift(() => {
-            using FileWriteOptions options = new() { SuppressDialogBoxes = true, SuppressAllInput = true, UpdateDocumentPath = false, WriteUserData = true };
+            using FileWriteOptions options = new() { SuppressDialogBoxes = true, UpdateDocumentPath = false, WriteUserData = true };
             return Fault.Unless(doc.Write3dmFile(path, options), RhinoReason.Declined, path);
         }).OnMainThread;
 

@@ -100,6 +100,6 @@ public static class Expect {
     }
 
     private static Seq<TError> FailureLeaves<TError>(Error failure) where TError : Error
-        => failure.FoldM<Seq, TError>(static error => error.Filter<TError>() is TError { IsEmpty: false } matched
+        => failure.FoldM(static error => error.Filter<TError>() is TError { IsEmpty: false } matched
             ? Seq(matched) : Seq<TError>()).As();
 }

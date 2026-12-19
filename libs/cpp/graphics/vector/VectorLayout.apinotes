@@ -24,8 +24,8 @@ Tags:
     SwiftName: fillColor
   - Name: stroke_color
     SwiftName: strokeColor
-  - Name: molecule_offset
-    SwiftName: moleculeOffset
+  - Name: point_offset
+    SwiftName: pointOffset
   - Name: quad_count
     SwiftName: quadCount
   - Name: stroke_width
@@ -34,11 +34,15 @@ Tags:
     SwiftName: fillRule
   - Name: blend_mode
     SwiftName: blendMode
+  - Name: fill_image
+    SwiftName: fillImage
+  - Name: stroke_image
+    SwiftName: strokeImage
 - Name: vector_clip
   SwiftName: VectorClipRecord
   Fields:
-  - Name: molecule_offset
-    SwiftName: moleculeOffset
+  - Name: point_offset
+    SwiftName: pointOffset
   - Name: quad_count
     SwiftName: quadCount
   - Name: fill_rule

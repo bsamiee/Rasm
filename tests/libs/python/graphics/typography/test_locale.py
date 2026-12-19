@@ -5,9 +5,10 @@ import functools
 
 from rasm.testing.fonts import draw_ttf
 from rasm.typography.faces.declaration import DotMatrix, Face, TextNaskh
-from rasm.typography.faces.glyphs import Control, Joining, Source
+from rasm.typography.faces.glyphs import Control, Source
+from rasm.typography.faces.joining import Joining
 from rasm.typography.faces.layout import Ligatures, Single
-from rasm.typography.outlines.paths import pieces
+from rasm.typography.outlines.paths import bounds, pieces
 from rasm.typography.rules.locale import Locale
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -41,10 +42,10 @@ def test_locale_seats_a_strayed_madda_over_the_alef(rebuilt: functools.partial[S
     """A madda drawn right of the alef, over the letter after it, is centred on the stem."""
     glyphs = {"uni0627": (300, ((100, 0, 160, 700),)), "uni0622": (600, ((100, 0, 160, 700), (300, 760, 500, 800)))}
     source = rebuilt(Face(family="Probe", style="Regular", genre=DotMatrix()), draw_ttf(glyphs), Locale)
-    alef, madda = source.bounds("uni0627"), source.bounds("uni0622")
-    assert alef is not None
-    assert madda is not None
-    assert abs((madda[0] + madda[2]) / 2 - (alef[0] + alef[2]) / 2) <= (alef[2] - alef[0]) / 2
+    stem, mark = sorted(filter(None, map(bounds, pieces(source.drawn("uni0622").contours))), key=lambda box: box.ymin)
+    assert (stem.xmin, stem.xmax) == (100.0, 160.0)
+    assert (mark.ymin, mark.ymax) == (760.0, 800.0)
+    assert stem.xmin <= mark.middle[0] <= stem.xmax
 
 
 def test_locale_keeps_a_final_alef_madda_over_its_stem(rebuilt: functools.partial[Source]) -> None:

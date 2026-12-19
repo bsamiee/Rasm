@@ -1,11 +1,9 @@
 internal import Algorithms
-internal import Containers
 internal import Dispatch
 internal import Foundation
-@unsafe @preconcurrency public import Metal
-public import ShadingLayout
+internal import ShadingLayout
 internal import Synchronization
-public import VectorLayout
+internal import VectorLayout
 internal import simd
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -32,244 +30,6 @@ public struct Point16: Hashable, BitwiseCopyable, Sendable {
     }
 }
 
-public enum VectorSegment: Equatable, Sendable {
-    case line(SIMD2<Float>, SIMD2<Float>)
-    case quadratic(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)
-    case cubic(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)
-}
-
-public struct VectorClip: Equatable, Sendable {
-    public let segments: [VectorSegment]
-    public let fillRule: VectorFillRule
-    public let opacity: Float
-
-    public init(segments: [VectorSegment], fillRule: VectorFillRule = .nonZero, opacity: Float = 1) {
-        self.segments = segments
-        self.fillRule = fillRule
-        self.opacity = opacity.isFinite ? min(max(opacity, 0), 1) : 0
-    }
-}
-
-private struct VectorClipDescriptor: Hashable, Sendable {
-    let bounds: SIMD4<Float>
-    let moleculeOffset: UInt32
-    let quadCount: UInt32
-    let fillRule: VectorFillRule
-    let opacity: Float
-
-    var abiClip: VectorClipRecord { VectorClipRecord(bounds: bounds, moleculeOffset: moleculeOffset, quadCount: quadCount, opacity: opacity, fillRule: fillRule) }
-}
-
-public struct VectorPath: Equatable, Sendable {
-    public let segments: [VectorSegment]
-    public let fillColor: SIMD4<Float>
-    public let strokeColor: SIMD4<Float>
-    public let strokeWidth: Float
-    public let fillRule: VectorFillRule
-    public let blendMode: ShaderBlendMode
-    public let clips: [VectorClip]
-
-    public init(
-        segments: [VectorSegment], fillColor: SIMD4<Float>, strokeColor: SIMD4<Float> = .zero, strokeWidth: Float = 0, fillRule: VectorFillRule = .nonZero, blendMode: ShaderBlendMode = .normal,
-        clips: [VectorClip] = []
-    ) {
-        self.segments = segments
-        self.fillColor = fillColor
-        self.strokeColor = strokeColor
-        self.strokeWidth = strokeWidth
-        self.fillRule = fillRule
-        self.blendMode = blendMode
-        self.clips = clips
-    }
-}
-
-public struct VectorPrimitiveDescriptor: Hashable, Sendable {
-    public let bounds: SIMD4<Float>
-    public let fillColor: SIMD4<Float>
-    public let strokeColor: SIMD4<Float>
-    public let moleculeOffset: UInt32
-    public let quadCount: UInt32
-    public let strokeWidth: Float
-    public let fillRule: VectorFillRule
-    public let blendMode: ShaderBlendMode
-    public let geometryDigest: UInt64
-    fileprivate let clips: [VectorClipDescriptor]
-}
-
-public struct VectorSceneBuffers: Sendable {
-    public let uniformBuffer: any MTLBuffer
-    public let primitiveBuffer: any MTLBuffer
-    public let moleculeBuffer: any MTLBuffer
-    public let tileBinBuffer: any MTLBuffer
-    public let tilePrimitiveBuffer: any MTLBuffer
-    public let clipSpanBuffer: any MTLBuffer
-    public let clipBuffer: any MTLBuffer
-    public let tileGridSize: MTLSize
-    public let viewportSize: MTLSize
-    public let primitiveCount: Int
-
-    var resolveBuffers: [any MTLBuffer] { [uniformBuffer, primitiveBuffer, moleculeBuffer, tileBinBuffer, tilePrimitiveBuffer, clipSpanBuffer, clipBuffer] }
-
-    public func bindResolve(output: any MTLTexture, into graph: inout PassGraph) throws(RenderingError) -> any MTL4ArgumentTable {
-        switch (output.width, output.height) {
-        case (viewportSize.width, viewportSize.height): try VectorGeometry.bindBuffers(resolveBuffers, into: &graph, output: output)
-        default: throw .init(.unmet(.matchingExtent))
-        }
-    }
-}
-
-struct VectorGeometryBuffers: Sendable {
-    let uniforms: any MTLBuffer
-    let primitives: any MTLBuffer
-    let molecules: any MTLBuffer
-    let clipSpans: any MTLBuffer
-    let clips: any MTLBuffer
-}
-
-public struct VectorSceneData: Hashable, Sendable {
-    public let viewportWidth: UInt32
-    public let viewportHeight: UInt32
-    public let tileSize: UInt32
-    public let backgroundColor: SIMD4<Float>
-    public let primitives: [VectorPrimitiveDescriptor]
-    public let molecules: [Point16]
-    public let deduplicatedGeometryCount: Int
-    private let hash: Int
-
-    fileprivate init(
-        viewportWidth: UInt32, viewportHeight: UInt32, tileSize: UInt32, backgroundColor: SIMD4<Float>, primitives: [VectorPrimitiveDescriptor], molecules: [Point16], deduplicatedGeometryCount: Int
-    ) {
-        self.viewportWidth = viewportWidth
-        self.viewportHeight = viewportHeight
-        self.tileSize = tileSize
-        self.backgroundColor = backgroundColor
-        self.primitives = primitives
-        self.molecules = molecules
-        self.deduplicatedGeometryCount = deduplicatedGeometryCount
-        var hasher = Hasher()
-        hasher.combine(viewportWidth)
-        hasher.combine(viewportHeight)
-        hasher.combine(tileSize)
-        hasher.combine(backgroundColor)
-        hasher.combine(primitives)
-        hasher.combine(molecules)
-        hash = hasher.finalize()
-    }
-
-    public func hash(into hasher: inout Hasher) { hasher.combine(hash) }
-
-    public var tileGrid: MTLSize {
-        let tiles = vector_tile_grid(uniforms)
-        return MTLSize(width: Int(tiles.x), height: Int(tiles.y), depth: 1)
-    }
-
-    private var uniforms: VectorTileUniforms {
-        .init(backgroundColor: backgroundColor, viewportWidth: viewportWidth, viewportHeight: viewportHeight, tileSize: tileSize, primitiveCount: UInt32(clamping: primitives.count))
-    }
-
-    func makeGeometryBuffers(device: any MTLDevice) throws(RenderingError) -> VectorGeometryBuffers {
-        try RenderingError.require(primitives.count <= Int(UInt32.max), .capacity(primitives.count, limit: Int(UInt32.max)))
-        let abiPrimitives = primitives.map { descriptor in
-            VectorPrimitive(
-                bounds: descriptor.bounds, fillColor: descriptor.fillColor, strokeColor: descriptor.strokeColor, moleculeOffset: descriptor.moleculeOffset, quadCount: descriptor.quadCount,
-                strokeWidth: descriptor.strokeWidth, fillRule: descriptor.fillRule, blendMode: UInt16(descriptor.blendMode.rawValue))
-        }
-        let offsets = primitives.reductions(0) { total, primitive in total + primitive.clips.count }
-        let clipCount = offsets.last ?? 0
-        let clipLimit = min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<VectorClipRecord>.stride)
-        try RenderingError.require(clipCount <= clipLimit, .capacity(clipCount, limit: clipLimit))
-        let spans: [VectorClipSpan] = offsets.adjacentPairs().map { start, end in VectorClipSpan(offset: UInt32(start), count: UInt32(end - start)) }
-        let clips = primitives.flatMap { $0.clips.lazy.map(\.abiClip) }
-
-        return VectorGeometryBuffers(
-            uniforms: try device.buffer(copying: uniforms, label: "VectorUniforms"), primitives: try device.buffer(copying: abiPrimitives.span, label: "VectorPrimitives"),
-            molecules: try device.buffer(copying: molecules.span, label: "VectorMolecules"), clipSpans: try device.buffer(copying: spans.span, label: "VectorClipSpans"),
-            clips: try device.buffer(copying: clips.span, label: "VectorClips"))
-    }
-
-    public func makeBuffers(frameRing: FrameRing, pipelineLibrary: PipelineLibrary) async throws(RenderingError) -> VectorSceneBuffers {
-        try await makeBuffers(frameRing: frameRing, pipelineLibrary: pipelineLibrary, geometry: makeGeometryBuffers(device: frameRing.device))
-    }
-
-    func makeBuffers(frameRing: FrameRing, pipelineLibrary: PipelineLibrary, geometry: VectorGeometryBuffers) async throws(RenderingError) -> VectorSceneBuffers {
-        let device = frameRing.device
-        let grid = tileGrid
-        let tileCount = UInt64(grid.width) * UInt64(grid.height)
-        let tileLimit = min(UInt64(UInt32.max), UInt64(device.maxBufferLength / MemoryLayout<VectorTileBin>.stride))
-        try RenderingError.require(tileCount <= tileLimit, .capacity(Int(clamping: tileCount), limit: Int(clamping: tileLimit)))
-        let ranges = primitives.map { [uniforms] in VectorTileRange(bounds: $0.bounds, strokeWidth: $0.strokeWidth, uniforms: uniforms) }
-        let indexCount = max(1, ranges.reduce(UInt64.zero) { total, range in total + UInt64(range.extent.x) * UInt64(range.extent.y) })
-        let stride = MemoryLayout<UInt32>.stride
-        let indexLimit = min(Int(UInt32.max), device.maxBufferLength / stride)
-        try RenderingError.require(indexCount <= UInt64(indexLimit), .capacity(Int(clamping: indexCount), limit: indexLimit))
-        let rangeBuffer = try device.buffer(copying: ranges.span, label: "VectorTileRanges")
-        let tileBinBuffer = try device.buffer(of: VectorTileBin.self, count: Int(tileCount), options: .storageModeShared, label: "VectorTileBins")
-        let tilePrimitiveBuffer = try device.buffer(of: UInt32.self, count: Int(indexCount), options: .storageModeShared, label: "VectorTilePrimitives")
-        let pipeline = try await pipelineLibrary.computePipeline(functionName: "vector_tile_bins")
-        let required = MTLSize(width: pipeline.threadExecutionWidth, height: 1, depth: 1)
-        let spans = MTLSize(width: 1 + (grid.width - 1) / required.width, height: grid.height, depth: grid.depth)
-        let group = try Renderer.threadgroupSize(for: .threadgroups(spans, threadsPerThreadgroup: required), pipeline: pipeline)
-        let ticket = try await frameRing.submit(label: "VectorTileBins") { graph throws(RenderingError) in
-            let table = try VectorGeometry.bindBuffers([geometry.uniforms, rangeBuffer, tileBinBuffer, tilePrimitiveBuffer], into: &graph)
-            let usages =
-                [geometry.uniforms, rangeBuffer].map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
-                + [tileBinBuffer, tilePrimitiveBuffer].map { PassResourceUsage(resource: $0, access: .write(stages: .dispatch)) }
-            try graph.computePass(label: "VectorTileBins", usages: usages) { pass in
-                pass.setArgumentTable(table)
-                pass.setComputePipelineState(pipeline)
-                pass.encoder.dispatchThreadgroups(threadgroupsPerGrid: spans, threadsPerThreadgroup: group)
-            }
-        }
-        _ = try await ticket.completion()
-        return VectorSceneBuffers(
-            uniformBuffer: geometry.uniforms, primitiveBuffer: geometry.primitives, moleculeBuffer: geometry.molecules, tileBinBuffer: tileBinBuffer, tilePrimitiveBuffer: tilePrimitiveBuffer,
-            clipSpanBuffer: geometry.clipSpans, clipBuffer: geometry.clips, tileGridSize: grid, viewportSize: MTLSize(width: Int(viewportWidth), height: Int(viewportHeight), depth: 1),
-            primitiveCount: primitives.count)
-    }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-actor VectorPreparation {
-    private static let defaultCacheCapacity = 8
-
-    private let device: any MTLDevice
-    private var geometry = BoundedCache<VectorSceneData, VectorGeometryBuffers>(capacity: defaultCacheCapacity)
-    private var bins = BoundedCache<VectorSceneData, VectorSceneBuffers>(capacity: defaultCacheCapacity)
-    private var pending: [VectorSceneData: Task<Result<VectorSceneBuffers, RenderingError>, Never>] = [:]
-
-    init(device: any MTLDevice) { self.device = device }
-
-    func raster(for scene: VectorSceneData) throws(RenderingError) -> VectorGeometryBuffers {
-        switch geometry.touch(scene) {
-        case let held?: return held
-        case nil:
-            let result = try scene.makeGeometryBuffers(device: device)
-            geometry.insert(result, forKey: scene)
-            return result
-        }
-    }
-
-    func binned(for scene: VectorSceneData, ring: FrameRing, library: PipelineLibrary) async throws(RenderingError) -> VectorSceneBuffers {
-        switch bins.touch(scene) {
-        case let result?: return result
-        case nil:
-            switch pending[scene] {
-            case let task?: return try await task.value.get()
-            case nil:
-                let geometry = try raster(for: scene)
-                let task = Task { await Result { () async throws(RenderingError) in try await scene.makeBuffers(frameRing: ring, pipelineLibrary: library, geometry: geometry) } }
-                pending[scene] = task
-                let outcome = await task.value
-                pending[scene] = nil
-                let built = try outcome.get()
-                bins.insert(built, forKey: scene)
-                return built
-            }
-        }
-    }
-}
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public enum VectorGeometry: Sendable {
@@ -280,21 +40,21 @@ public enum VectorGeometry: Sendable {
         public var parallelPathThreshold: Int
         public var outlinerCosThreshold: Float
         public var degenerateDistanceSquared: Float
-        public var cubicFlatnessToleranceScaled: Float
+        public var cubicTolerance: Float
         public var maxCubicSubdivisionDepth: Int
         public var maxOutlinerSubdivisionDepth: Int
 
         public static let standard = Self()
 
         public init(
-            tileSize: UInt32 = 16, parallelPathThreshold: Int = 16, outlinerCosThreshold: Float = 0.70710678, degenerateDistanceSquared: Float = 1e-10, cubicFlatnessToleranceScaled: Float = 13.5,
-            maxCubicSubdivisionDepth: Int = 4, maxOutlinerSubdivisionDepth: Int = 3
+            tileSize: UInt32 = 16, parallelPathThreshold: Int = 16, outlinerCosThreshold: Float = Float(0.5).squareRoot(), degenerateDistanceSquared: Float = 1e-10, cubicTolerance: Float = 0.25,
+            maxCubicSubdivisionDepth: Int = 5, maxOutlinerSubdivisionDepth: Int = 3
         ) {
             self.tileSize = max(tileSize, 1)
             self.parallelPathThreshold = max(parallelPathThreshold, 1)
             self.outlinerCosThreshold = outlinerCosThreshold
             self.degenerateDistanceSquared = max(degenerateDistanceSquared, 0)
-            self.cubicFlatnessToleranceScaled = max(cubicFlatnessToleranceScaled, 0)
+            self.cubicTolerance = max(cubicTolerance, 0)
             self.maxCubicSubdivisionDepth = max(maxCubicSubdivisionDepth, 0)
             self.maxOutlinerSubdivisionDepth = max(maxOutlinerSubdivisionDepth, 0)
         }
@@ -302,60 +62,55 @@ public enum VectorGeometry: Sendable {
 
     // --- [SCENE_BUILDING]
 
+    private struct Shape: Hashable, Sendable {
+        let extent: SIMD2<Float>
+        let points: [Point16]
+    }
+
     private struct PreparedGeometry: Sendable {
-        let bounds: SIMD4<Float>
-        let molecules: [Point16]
-        let quadCount: UInt32
-        let digest: UInt64
+        let origin: SIMD2<Float>
+        let shape: Shape
+        var bounds: SIMD4<Float> { SIMD4(lowHalf: origin, highHalf: shape.extent) }
+        var quadCount: UInt32 { UInt32(shape.points.count / 3) }
     }
 
     private struct PreparedPath: Sendable {
+        let path: VectorPath
         let geometry: PreparedGeometry
-        let fillColor: SIMD4<Float>
-        let strokeColor: SIMD4<Float>
-        let strokeWidth: Float
-        let fillRule: VectorFillRule
-        let blendMode: ShaderBlendMode
-        let clips: [(geometry: PreparedGeometry?, fillRule: VectorFillRule, opacity: Float)]
+        let clips: [PreparedGeometry?]
     }
 
-    public static func buildScene(
-        paths: [VectorPath], viewportWidth: UInt32, viewportHeight: UInt32, backgroundColor: SIMD4<Float> = .zero, configuration: Configuration = .standard
-    ) -> VectorSceneData {
+    public static func buildScene(paths: [VectorPath], viewportWidth: UInt32, viewportHeight: UInt32, backgroundColor: SIMD4<Float> = .zero, configuration: Configuration = .standard) -> VectorScene {
         let prepared =
             paths.count < configuration.parallelPathThreshold ? paths.compactMap { preparePath($0, configuration: configuration) } : preparePathsConcurrently(paths, configuration: configuration)
-        let built = prepared.reduce(into: (primitives: [VectorPrimitiveDescriptor](), molecules: [Point16](), cache: [UInt64: [(offset: UInt32, count: UInt32, extent: SIMD2<Float>)]]())) {
-            scene, item in
+        let built = prepared.reduce(into: (primitives: [VectorPrimitive](), points: [Point16](), spans: [VectorClipSpan](), clips: [VectorClipRecord](), offsets: [Shape: UInt32]())) { scene, item in
             func intern(_ geometry: PreparedGeometry) -> UInt32 {
-                let extent = geometry.bounds.highHalf
-                let cached = scene.cache[geometry.digest]?.first { candidate in
-                    let start = Int(candidate.offset)
-                    return candidate.extent == extent && candidate.count == geometry.quadCount && scene.molecules[start..<(start + geometry.molecules.count)].elementsEqual(geometry.molecules)
-                }
-                switch cached {
-                case let cached?: return cached.offset
+                switch scene.offsets[geometry.shape] {
+                case let offset?: return offset
                 case nil:
-                    let offset = UInt32(scene.molecules.count)
-                    scene.molecules.append(contentsOf: geometry.molecules)
-                    scene.cache[geometry.digest, default: []].append((offset: offset, count: geometry.quadCount, extent: extent))
+                    let offset = UInt32(scene.points.count)
+                    scene.points.append(contentsOf: geometry.shape.points)
+                    scene.offsets[geometry.shape] = offset
                     return offset
                 }
             }
-
+            let path = item.path
             let offset = intern(item.geometry)
-            let clipDescriptors = item.clips.map { clip in
-                VectorClipDescriptor(
-                    bounds: clip.geometry?.bounds ?? .zero, moleculeOffset: clip.geometry.map(intern) ?? 0, quadCount: clip.geometry?.quadCount ?? 0, fillRule: clip.fillRule, opacity: clip.opacity)
-            }
             scene.primitives.append(
-                VectorPrimitiveDescriptor(
-                    bounds: item.geometry.bounds, fillColor: item.fillColor, strokeColor: item.strokeColor, moleculeOffset: offset, quadCount: item.geometry.quadCount, strokeWidth: item.strokeWidth,
-                    fillRule: item.fillRule, blendMode: item.blendMode, geometryDigest: item.geometry.digest, clips: clipDescriptors))
+                VectorPrimitive(
+                    bounds: item.geometry.bounds, fillColor: path.fillColor, strokeColor: path.strokeColor, pointOffset: offset, quadCount: item.geometry.quadCount,
+                    strokeWidth: path.strokeWidth.isFinite ? max(path.strokeWidth, 0) : 0, fillRule: path.fillRule, blendMode: UInt16(path.blendMode.rawValue), fillImage: .init(), strokeImage: .init()
+                ))
+            scene.spans.append(VectorClipSpan(offset: UInt32(scene.clips.count), count: UInt32(item.clips.count)))
+            let clips = zip(path.clips, item.clips).map { clip, geometry in
+                VectorClipRecord(bounds: geometry?.bounds ?? .zero, pointOffset: geometry.map(intern) ?? 0, quadCount: geometry?.quadCount ?? 0, opacity: clip.opacity, fillRule: clip.fillRule)
+            }
+            scene.clips.append(contentsOf: clips)
         }
-
-        return VectorSceneData(
-            viewportWidth: max(viewportWidth, 1), viewportHeight: max(viewportHeight, 1), tileSize: max(configuration.tileSize, 1), backgroundColor: backgroundColor, primitives: built.primitives,
-            molecules: built.molecules, deduplicatedGeometryCount: built.cache.values.reduce(0) { sum, entries in sum + entries.count })
+        let uniforms = VectorTileUniforms(
+            backgroundColor: backgroundColor, viewportWidth: max(viewportWidth, 1), viewportHeight: max(viewportHeight, 1), tileSize: max(configuration.tileSize, 1),
+            primitiveCount: UInt32(built.primitives.count))
+        return VectorScene(uniforms: uniforms, primitives: built.primitives, points: built.points, spans: built.spans, clips: built.clips, uniqueCount: built.offsets.count)
     }
 
     private static func preparePathsConcurrently(_ paths: [VectorPath], configuration: Configuration) -> [PreparedPath] {
@@ -373,9 +128,7 @@ public enum VectorGeometry: Sendable {
 
     private static func preparePath(_ path: VectorPath, configuration: Configuration) -> PreparedPath? {
         prepareGeometry(path.segments, configuration: configuration).map { geometry in
-            PreparedPath(
-                geometry: geometry, fillColor: path.fillColor, strokeColor: path.strokeColor, strokeWidth: path.strokeWidth.isFinite ? max(path.strokeWidth, 0) : 0, fillRule: path.fillRule,
-                blendMode: path.blendMode, clips: path.clips.map { clip in (geometry: prepareGeometry(clip.segments, configuration: configuration), fillRule: clip.fillRule, opacity: clip.opacity) })
+            PreparedPath(path: path, geometry: geometry, clips: path.clips.map { prepareGeometry($0.segments, configuration: configuration) })
         }
     }
 
@@ -387,13 +140,13 @@ public enum VectorGeometry: Sendable {
             let origin = bounds.lowHalf
             let extent = bounds.highHalf
             let invExtent = SIMD2<Float>(extent.x > 1e-6 ? 1.0 / extent.x : 0, extent.y > 1e-6 ? 1.0 / extent.y : 0)
-            let molecules = quadratics.flatMap { quad in
+            let points = quadratics.flatMap { quad in
                 [
                     Point16(point: quad.p0, origin: origin, inverseExtent: invExtent, isCurve: false), Point16(point: quad.p1, origin: origin, inverseExtent: invExtent, isCurve: true),
                     Point16(point: quad.p2, origin: origin, inverseExtent: invExtent, isCurve: false)
                 ]
             }
-            return PreparedGeometry(bounds: bounds, molecules: molecules, quadCount: count, digest: contentDigest(molecules.span, bounds: bounds))
+            return PreparedGeometry(origin: origin, shape: Shape(extent: extent, points: points))
         default: return nil
         }
     }
@@ -422,29 +175,6 @@ public enum VectorGeometry: Sendable {
     public static func subdivideOutliner(
         _ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>, configuration: Configuration = .standard
     ) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] { isFinite(p0) && isFinite(p1) && isFinite(p2) ? subdivideOutliner(p0, p1, p2, depth: 0, configuration: configuration) : [] }
-
-    public static func contentDigest(_ molecules: [Point16], bounds: SIMD4<Float>) -> UInt64 { contentDigest(molecules.span, bounds: bounds) }
-
-    public static func contentDigest(_ molecules: Span<Point16>, bounds: SIMD4<Float>) -> UInt64 {
-        let prime1: UInt64 = 11_400_714_785_074_694_791
-        let prime2: UInt64 = 14_029_467_366_897_019_727
-        let prime3: UInt64 = 1_609_587_929_392_839_161
-        let prime5: UInt64 = 2_870_177_450_012_600_261
-
-        func mixLane(_ acc: UInt64, _ value: UInt64) -> UInt64 {
-            let lane = value &* prime2
-            let mixed = acc ^ ((lane << 31) | (lane >> 33)) &* prime1
-            return ((mixed << 27) | (mixed >> 37)) &* prime1 &+ prime3
-        }
-
-        let packed = molecules.indices.reduce(prime5 &+ UInt64(molecules.count &* 4)) { acc, index in mixLane(acc, UInt64(molecules[index].packed)) }
-        let widthBits = bounds.z.isZero ? UInt64.zero : UInt64(bounds.z.bitPattern)
-        let heightBits = bounds.w.isZero ? UInt64.zero : UInt64(bounds.w.bitPattern)
-        let acc = mixLane(mixLane(packed, widthBits), heightBits)
-        let avalanche1 = (acc ^ (acc >> 33)) &* prime2
-        let avalanche2 = (avalanche1 ^ (avalanche1 >> 29)) &* prime3
-        return avalanche2 ^ (avalanche2 >> 32)
-    }
 
     // --- [PRIVATE]
 
@@ -482,7 +212,8 @@ public enum VectorGeometry: Sendable {
                 case .line(let a, let b): isFinite(a) && isFinite(b) && simd_length_squared(b - a) > configuration.degenerateDistanceSquared ? [(a, a * 0.5 + b * 0.5, b)] : []
                 case .quadratic(let p0, let p1, let p2): [(p0, p1, p2)]
                 case .cubic(let p0, let p1, let p2, let p3):
-                    isFinite(p0) && isFinite(p1) && isFinite(p2) && isFinite(p3) ? approximateCubicAsQuadratics(p0, p1, p2, p3, depth: 0, configuration: configuration) : []
+                    isFinite(p0) && isFinite(p1) && isFinite(p2) && isFinite(p3)
+                        ? quadratics(p0, p1, p2, p3, tolerance: configuration.cubicTolerance, depth: configuration.maxCubicSubdivisionDepth) : []
                 }
             switch segment {
             case .line: return curves
@@ -492,26 +223,20 @@ public enum VectorGeometry: Sendable {
         }
     }
 
-    private static func approximateCubicAsQuadratics(
-        _ p0: SIMD2<Float>, _ p1: SIMD2<Float>, _ p2: SIMD2<Float>, _ p3: SIMD2<Float>, depth: Int, configuration: Configuration
-    ) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)] {
-        let inflectionVector = p3 - 3 * p2 + 3 * p1 - p0
-        let tolerance = configuration.cubicFlatnessToleranceScaled
-        switch simd_length_squared(inflectionVector) {
-        case (tolerance * tolerance).nextUp... where depth < configuration.maxCubicSubdivisionDepth:
-            let p01 = p0 * 0.5 + p1 * 0.5
-            let p12 = p1 * 0.5 + p2 * 0.5
-            let p23 = p2 * 0.5 + p3 * 0.5
-            let p012 = p01 * 0.5 + p12 * 0.5
-            let p123 = p12 * 0.5 + p23 * 0.5
-            let mid = p012 * 0.5 + p123 * 0.5
-            return approximateCubicAsQuadratics(p0, p01, p012, mid, depth: depth + 1, configuration: configuration)
-                + approximateCubicAsQuadratics(mid, p123, p23, p3, depth: depth + 1, configuration: configuration)
-        default:
-            let m0 = simd_mix(p0, p1, SIMD2<Float>(repeating: 0.75))
-            let m1 = simd_mix(p3, p2, SIMD2<Float>(repeating: 0.75))
-            let mid = m0 * 0.5 + m1 * 0.5
-            return [(p0, m0, mid), (mid, m1, p3)]
+    package static func quadratics(_ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, _ d: SIMD2<Float>, tolerance: Float, depth: Int) -> [(p0: SIMD2<Float>, p1: SIMD2<Float>, p2: SIMD2<Float>)]
+    {
+        let thirdDifference = (d - a) - 3 * (c - b)
+        let residual = simd_length_squared(thirdDifference) / 432
+        switch residual {
+        case (tolerance * tolerance).nextUp... where depth > 0:
+            let ab = 0.5 * a + 0.5 * b
+            let bc = 0.5 * b + 0.5 * c
+            let cd = 0.5 * c + 0.5 * d
+            let first = 0.5 * ab + 0.5 * bc
+            let second = 0.5 * bc + 0.5 * cd
+            let middle = 0.5 * first + 0.5 * second
+            return quadratics(a, ab, first, middle, tolerance: tolerance, depth: depth - 1) + quadratics(middle, second, cd, d, tolerance: tolerance, depth: depth - 1)
+        default: return [(a, 0.5 * (b + c) + 0.25 * ((b - a) + (c - d)), d)]
         }
     }
 
@@ -525,8 +250,4 @@ public enum VectorGeometry: Sendable {
     }
 
     private static func isFinite(_ point: SIMD2<Float>) -> Bool { point.x.isFinite && point.y.isFinite }
-
-    fileprivate static func bindBuffers(_ buffers: [any MTLBuffer], into graph: inout PassGraph, output: (any MTLTexture)? = nil) throws(RenderingError) -> any MTL4ArgumentTable {
-        try graph.argumentTable(buffers: buffers.map { .buffer($0) }, textures: [output])
-    }
 }

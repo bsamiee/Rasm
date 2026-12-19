@@ -1,11 +1,9 @@
 #if !WINDOWS
 using System.Runtime.Versioning;
 using Metal;
-using ObjCRuntime;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal;
 using Rasm.Metal.Pipelines;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Widgets;
 using SkiaSharp;
 using Xunit;
@@ -18,20 +16,23 @@ public sealed class CameraFrameTests {
 
     [Fact]
     public Task ARetainedFrameKeepsItsTextureAfterItsSourceReleases()
-        => RhinoHost.RunAsync(RhinoHost.Native(IO.lift(() => {
-            TexturePool pool = PassEncoder.Default.Run().Textures;
-            TextureShape shape = new(PixelExtent.Validated(23, 13).ThrowIfFail(), MTLPixelFormat.RGBA8Unorm, MTLTextureUsage.ShaderRead);
-            using SKColorSpace colors = SKColorSpace.CreateSrgb();
-            CameraFrame frame = new(pool.Mapped(shape).ThrowIfFail()) { ColorSpace = Some(colors) };
-            NativeHandle allocation = frame.Texture.Texture.Handle;
-            Option<CameraFrame> kept = frame.Retain();
-            frame.Dispose();
-            Assert.True(frame.Retain().IsNone);
-            using CameraFrame copy = kept.IfNone(() => throw new InvalidOperationException("The retained camera frame was unavailable."));
-            Assert.Equal(allocation, copy.Texture.Texture.Handle);
-            Assert.Equal(Some(colors), copy.ColorSpace);
-            using TextureLease meanwhile = pool.Mapped(shape).ThrowIfFail();
-            Assert.NotEqual(allocation, meanwhile.Texture.Handle);
-        })));
+        => RhinoHost.RunAsync(RhinoHost.Native((
+            from encoder in PassEncoder.Default
+            from size in IO.lift(static () => PixelExtent.Validated(23, 13))
+            let shape = new TextureShape(size, MTLPixelFormat.RGBA8Unorm, MTLTextureUsage.ShaderRead)
+            from colors in use(SKColorSpace.CreateSrgb)
+            from texture in IO.lift(() => encoder.Textures.Mapped(shape))
+            let frame = new CameraFrame(texture) { ColorSpace = Some(colors) }
+            let allocation = frame.Texture.Texture.Handle
+            from copy in use(() => frame.Retain().IfNone(static () => throw new InvalidOperationException("The retained camera frame was unavailable.")))
+            from released in IO.lift(frame.Dispose)
+            from meanwhile in use(IO.lift(() => encoder.Textures.Mapped(shape)))
+            from verified in IO.lift(() => {
+                Assert.True(frame.Retain().IsNone);
+                Assert.Equal(allocation, copy.Texture.Texture.Handle);
+                Assert.Equal(Some(colors), copy.ColorSpace);
+                Assert.NotEqual(allocation, meanwhile.Texture.Handle);
+            })
+            select unit).Bracket()));
 }
 #endif

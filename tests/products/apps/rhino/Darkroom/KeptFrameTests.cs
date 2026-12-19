@@ -3,6 +3,7 @@ using System.Numerics;
 using CommunityToolkit.HighPerformance;
 using Darkroom.Interface;
 using Darkroom.Queue;
+using Rasm.Data.Files;
 using Rasm.Imaging.Effects;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents.Events;
@@ -44,15 +45,15 @@ public sealed class KeptFrameTests(Studio studio) {
             from replaced in KeptFrames.Keep(remove.Id, 0, print, 32)
             from replacedAgain in KeptFrames.Keep(remove.Id, 0, print, 32)
             from removed in queue.Write(new Commit<RenderQueue>("Remove Dusk", current => current.Removed(remove.Id)))
-            from remaining in RenderQueue.Read(doc)
+            from afterRemoval in RenderQueue.Read(doc)
             from undone in IO.lift(doc.Undo)
-            from restored in RenderQueue.Read(doc)
+            from afterUndo in RenderQueue.Read(doc)
             from index in KeptFrames.Index(remove.Id)
             from poses in toSeq(KeptSize.Items).MapM(size =>
                 from saved in KeptFrames.Find(doc, pinned, size)
                 from frame in use(IO.lift(saved.ToFin(Error.New($"Missing pinned {size}"))))
                 select frame.Camera.Pose)
-            select (remaining.Entries.Map(static entry => entry.Id), restored.Entries.Map(static entry => entry.Id),
+            select (afterRemoval.Entries.Map(static entry => entry.Id), afterUndo.Entries.Map(static entry => entry.Id),
                 index.Map(static image => image.Moment.To()), poses)).OnMainThread);
 
         Assert.Equal(Seq(keep.Id), remaining);
@@ -209,8 +210,8 @@ public sealed class KeptFrameTests(Studio studio) {
                 let view = new DarkroomView { Entry = Some(entry.Id), Tool = Some<PictureTool>(new PictureTool.Compare(split, new CompareSide.Prior())) }
                 let room = Studio.Room(doc) with { Stack = EffectChain.Empty, Picture = picture, View = view }
                 from shown in use(RenderPicture.Shown(PictureCache.Of(doc), room, colors[0], room.Shown(session))(size))
-                from source in use(IO.lift(() => Assert.IsType<ImageSource.Backed>(MetalImages.Backed(shown.Texture).ThrowIfFail())))
-                from image in use(IO.lift(source.Open(new PaintDevice.Raster())))
+                from source in use(IO.lift(() => MetalImages.Backed(shown.Texture)))
+                from image in use(IO.lift(() => Assert.IsType<ImageSource.Backed>(source).Open(new PaintDevice.Raster())))
                 from pixels in use(() => SKBitmap.FromImage(image))
                 select Seq(1, 4, 7).Map(i => pixels.GetPixel(i * size.Width / 8, size.Height / 2)).Strict())
             select pairs).OnMainThread);

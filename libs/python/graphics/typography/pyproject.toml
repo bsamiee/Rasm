@@ -7,6 +7,7 @@ description       = "Font engineering over font bytes and design records: face i
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.typography"]
 import-namespaces = ["rasm"]
+requires-python   = ">=3.15"
 
 dependencies = [
     # --- [CORE]
@@ -52,3 +53,8 @@ dev-mode-dirs              = ["../../../../.config/python/rasm-typography"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/typography" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../pyproject.toml" # Ruff reads this manifest's `requires-python` through its own table

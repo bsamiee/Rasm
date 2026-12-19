@@ -23,7 +23,8 @@ static inline auto depth_crease(const metal::texture2d<float, metal::access::rea
 
 // --- [REFLECTION]
 
-static inline auto trace_reflection(const metal::texture2d<float, metal::access::read> pyramid, const shader_view_camera view, const shading::Ray_segment ray, const float4 trace) -> float4 {
+static inline auto trace_reflection(const metal::texture2d<float, metal::access::read> pyramid, const shader_view_camera view, const shading::Ray_segment ray, const uint2 source, const float4 trace)
+    -> float4 {
     const uint2 size = texture_extent(pyramid);
     const uint max_mip = pyramid.get_num_mip_levels() - 1U;
     const float4 clip_start = view.projection * float4(ray.origin, 1.0F);
@@ -31,39 +32,47 @@ static inline auto trace_reflection(const metal::texture2d<float, metal::access:
     const float2 depths(viewport::view_depth(view, ray.origin), metal::dot(ray.direction, view.forward));
     const float2 direction = (clip_travel.xy * clip_start.w - clip_start.xy * clip_travel.w) * float2(1.0F, -1.0F);
     const float2 toward = metal::select(float2(-INFINITY), float2(INFINITY), direction >= 0.0F);
-    const auto march = [&](const auto& self, const float distance, const uint mip, const uint remaining) -> float4 {
-        const float4 clip = clip_start + distance * clip_travel;
-        const float4 projected = shading::on_screen(clip, size);
-        const float2 pixel = metal::nextafter(projected.xy, toward);
-        const bool active = remaining > 0U && distance < trace.x && clip.w > 0.0F && clip.z >= 0.0F && clip.z <= clip.w && shading::inside_extent(pixel, size);
-        const uint2 level_extent = metal::max(uint2(1U), size >> mip);
-        const uint2 cell = metal::min((active ? uint2(pixel) : uint2(0U)) >> mip, level_extent - 1U);
-        const float nearest = active ? pyramid.read(cell, mip).r : INFINITY;
-        const auto cell_exit = [&] {
-            const uint2 last = metal::select((cell + 1U) << mip, size, cell + 1U == level_extent);
-            const float2 wall = shading::clip_to_ndc(float2(metal::select(cell << mip, last, direction > 0.0F)), float2(size));
-            const float2 delta = safe_div(wall * clip.w - clip.xy, clip_travel.xy - wall * clip_travel.w, float2(INFINITY));
-            const float2 forward = metal::select(float2(INFINITY), delta, direction != 0.0F && delta >= 0.0F);
-            const float near_exit = clip_travel.z < 0.0F ? -clip.z / clip_travel.z : INFINITY;
-            const float far_exit = clip_travel.z > clip_travel.w ? (clip.w - clip.z) / (clip_travel.z - clip_travel.w) : INFINITY;
-            return metal::min(trace.x, distance + metal::min(metal::min(forward.x, forward.y), metal::min(near_exit, far_exit)));
-        };
-        const float exit = active ? cell_exit() : distance;
-        const float2 path = metal::fma(float2(depths.y), float2(distance, exit), float2(depths.x));
-        const bool behind = active && metal::isfinite(nearest) && metal::max(path.x, path.y) >= nearest;
-        const bool hit = behind && mip == 0U && metal::min(path.x, path.y) <= nearest + trace.y;
-        const auto intersection = [&] {
-            const float edge = metal::clamp(path.x, nearest, nearest + trace.y);
-            const float travel = metal::clamp(distance + safe_div(edge - path.x, depths.y), distance, exit);
-            const float2 at = shading::on_screen(clip_start + travel * clip_travel, size).xy;
-            return float4(at, travel, 1.0F);
-        };
-        const bool refine = behind && mip > 0U;
-        const uint next_mip = refine ? mip - 1U : metal::min(mip + 1U, max_mip);
-        const float next_distance = refine ? distance : metal::nextafter(exit, INFINITY);
-        return hit ? intersection() : active ? self(self, next_distance, next_mip, remaining - 1U) : float4(0.0F);
-    };
-    return march(march, trace.x / trace.z, 0U, uint(trace.z) * 2U);
+    const float4 result = fold(
+        0U,
+        uint(trace.z) * 2U,
+        1U,
+        float4(0.0F),
+        [&](const uint, const float4 held) {
+            const float distance = held.x;
+            const uint mip = uint(held.y);
+            const float4 clip = clip_start + distance * clip_travel;
+            const float4 projected = shading::on_screen(clip, size);
+            const float2 pixel = metal::select(projected.xy, metal::nextafter(projected.xy, toward), direction != 0.0F);
+            const bool active = distance < trace.x && clip.w > 0.0F && clip.z >= 0.0F && clip.z <= clip.w && shading::inside_extent(pixel, size);
+            const uint2 level_extent = metal::max(uint2(1U), size >> mip);
+            const uint2 cell = metal::min((active ? uint2(pixel) : uint2(0U)) >> mip, level_extent - 1U);
+            const float nearest = active ? pyramid.read(cell, mip).r : INFINITY;
+            const auto cell_exit = [&] {
+                const uint2 last = metal::select((cell + 1U) << mip, size, cell + 1U == level_extent);
+                const float2 wall = shading::clip_to_ndc(float2(metal::select(cell << mip, last, direction > 0.0F)), float2(size));
+                const float2 delta = safe_div(wall * clip.w - clip.xy, clip_travel.xy - wall * clip_travel.w, float2(INFINITY));
+                const float2 forward = metal::select(float2(INFINITY), delta, direction != 0.0F && delta >= 0.0F);
+                const float near_exit = clip_travel.z < 0.0F ? -clip.z / clip_travel.z : INFINITY;
+                const float far_exit = clip_travel.z > clip_travel.w ? (clip.w - clip.z) / (clip_travel.z - clip_travel.w) : INFINITY;
+                return metal::min(trace.x, distance + metal::min(metal::min(forward.x, forward.y), metal::min(near_exit, far_exit)));
+            };
+            const float exit = active ? cell_exit() : distance;
+            const float2 path = metal::fma(float2(depths.y), float2(distance, exit), float2(depths.x));
+            const bool behind = active && metal::isfinite(nearest) && metal::max(path.x, path.y) >= nearest;
+            const bool hit = behind && mip == 0U && metal::any(cell != source) && metal::min(path.x, path.y) <= nearest + trace.y;
+            const auto intersection = [&] {
+                const float edge = metal::clamp(path.x, nearest, nearest + trace.y);
+                const float travel = metal::clamp(distance + safe_div(edge - path.x, depths.y), distance, exit);
+                const float2 at = shading::on_screen(clip_start + travel * clip_travel, size).xy;
+                return float4(at, travel, 1.0F);
+            };
+            const bool refine = behind && mip > 0U;
+            const uint next_mip = refine ? mip - 1U : metal::min(mip + 1U, max_mip);
+            const float next_distance = refine ? distance : metal::nextafter(exit, INFINITY);
+            return hit ? intersection() : active ? float4(next_distance, float(next_mip), 0.0F, 0.0F) : float4(0.0F, 0.0F, 0.0F, -1.0F);
+        },
+        [](const float4 held) { return held.w == 0.0F; });
+    return result.w > 0.0F ? result : float4(0.0F);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -101,23 +110,23 @@ static inline auto trace_reflection(const metal::texture2d<float, metal::access:
     const float4 base = color.read(p);
     const auto shade = [&]() {
         const int radius = int(style.z);
-        const int2 pixel = int2(p);
-        const auto bend = [&](const int2 axis) {
-            const float3 positive = clamped(normals, pixel + radius * axis).xyz;
-            const float3 negative = clamped(normals, pixel - radius * axis).xyz;
-            const float3 tangent = shading::unit(shading::surface_delta(positions, p, center.xyz, axis));
-            return metal::dot(positive - negative, tangent);
-        };
-        const float curvature = 0.5F * (bend(int2(1, 0)) + bend(int2(0, 1)));
         const float depth = viewport::view_depth(view, center.xyz);
-        const auto disparity = [&](const int2 axis) {
-            const float neighbor = viewport::positive_depth(view, clamped(positions, pixel + radius * axis));
-            const float difference = depth - neighbor;
-            return difference > 0.0F && difference < style.w ? difference / style.w : 0.0F;
+        const float3 normal = shading::unit(normals.read(p).xyz);
+        const auto feature = [&](const int2 axis) {
+            const auto sample = [&](const int2 direction) {
+                const int2 at = int2(p) + radius * direction;
+                const float4 point = clamped(positions, at);
+                const float difference = depth - viewport::positive_depth(view, point);
+                const float gap = difference > 0.0F && difference < style.w ? difference / style.w : 0.0F;
+                const bool adjacent = point.w > 0.0F && metal::abs(difference) < style.w;
+                const float response = adjacent ? metal::dot(shading::unit(clamped(normals, at).xyz) - normal, shading::unit(point.xyz - center.xyz)) : 0.0F;
+                return float2(response, gap);
+            };
+            return sample(axis) + sample(-axis);
         };
-        const float cavity = 0.25F * (disparity(int2(1, 0)) + disparity(int2(-1, 0)) + disparity(int2(0, 1)) + disparity(int2(0, -1)));
-        const float ridge = metal::saturate(metal::max(curvature, 0.0F) * style.x);
-        const float valley = metal::saturate((metal::max(-curvature, 0.0F) + cavity) * style.y);
+        const float2 measured = feature(int2(1, 0)) + feature(int2(0, 1));
+        const float ridge = metal::saturate(0.5F * metal::max(measured.x, 0.0F) * style.x);
+        const float valley = metal::saturate((0.5F * metal::max(-measured.x, 0.0F) + 0.25F * measured.y) * style.y);
         return float4(metal::mix(base.rgb * (1.0F - valley), float3(base.a), ridge), base.a);
     };
     output.write(center.w > 0.0F ? shade() : base, p);
@@ -134,12 +143,12 @@ static inline auto trace_reflection(const metal::texture2d<float, metal::access:
     const float4 style = settings.style;
     const auto shade = [&]() {
         const float depth = metal::fast::log2(center);
-        const float foreground = depth_crease(positions, view, p, depth, int(style.y));
-        const float surround = depth_crease(positions, view, p, depth, int(style.z));
+        const float foreground = style.w < 1.0F || style.y == style.z ? depth_crease(positions, view, p, depth, int(style.y)) : 0.0F;
+        const float surround = style.w > 0.0F && style.y != style.z ? depth_crease(positions, view, p, depth, int(style.z)) : foreground;
         const float gain = metal::fast::exp2(-style.x * metal::mix(foreground, surround, style.w));
         return float4(gain * base.rgb, base.a);
     };
-    output.write(metal::isfinite(center) ? shade() : base, p);
+    output.write(style.x > 0.0F && metal::isfinite(center) ? shade() : base, p);
 }
 
 [[kernel]] void viewport_contact_shadow(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -238,7 +247,7 @@ static inline auto trace_reflection(const metal::texture2d<float, metal::access:
             };
             return valid_sample ? blend() : present;
         };
-        return position.w > 0.0F && (history_resting || clip.w > 0.0F) && shading::inside_extent(prior, size) ? history() : present;
+        return position.w > 0.0F && (history_resting || (clip.w > 0.0F && clip.z >= 0.0F && clip.z <= clip.w)) && shading::inside_extent(prior, size) ? history() : present;
     };
     output.write(has_history ? restore() : present, p);
 }
@@ -286,20 +295,23 @@ static inline auto trace_reflection(const metal::texture2d<float, metal::access:
     const uint2 size = texture_extent(positions);
     const float3 orientation = metal::cross(ground.across, ground.up);
     const float3 normal = shading::unit(normals.read(p).xyz);
-    const bool floor = surface.w > 0.0F && metal::abs(metal::dot(surface.xyz - ground.origin, orientation)) < appearance.x && metal::abs(metal::dot(normal, orientation)) > 0.75F;
+    const bool floor = surface.w > 0.0F && metal::abs(metal::dot(surface.xyz - ground.origin, orientation)) < appearance.x && metal::length_squared(normal) > 0.5F
+                       && metal::abs(metal::dot(normal, orientation)) >= settings.normal_alignment;
+    const float4 environment = premultiply(settings.environment);
     const auto reflected = [&]() {
         const float3 incident = viewport::view_ray(view, size, shading::sample_position(p)).direction;
-        const shading::Ray_segment ray = {surface.xyz + normal * appearance.y, metal::reflect(incident, normal)};
-        const float4 hit = trace_reflection(depth_pyramid, view, ray, trace);
+        const shading::Ray_segment ray = {shading::lifted(surface.xyz, normal, appearance.y), metal::reflect(incident, normal)};
+        const float4 hit = trace_reflection(depth_pyramid, view, ray, p, trace);
         const auto shade = [&]() {
             const float2 uv = hit.xy / float2(size);
             const float margin = metal::min(metal::min(uv.x, uv.y), 1.0F - metal::max(uv.x, uv.y));
-            const float edge = metal::smoothstep(0.0F, appearance.w, margin);
+            const float edge = appearance.w > 0.0F ? metal::smoothstep(0.0F, appearance.w, margin) : 1.0F;
             const float mip = metal::fast::log2(1.0F + appearance.z * hit.z / trace.y);
             const float4 color = color_pyramid.sample(blurred, uv, metal::level(mip));
-            return metal::mix(premultiply(settings.environment), color, edge * (1.0F - metal::smoothstep(0.75F * trace.x, trace.x, hit.z)));
+            const float fade = settings.distance_fade_start < 1.0F ? 1.0F - metal::smoothstep(settings.distance_fade_start, 1.0F, hit.z / trace.x) : 1.0F;
+            return metal::mix(environment, color, edge * fade);
         };
-        const float4 reflection = hit.w > 0.0F ? shade() : premultiply(settings.environment);
+        const float4 reflection = hit.w > 0.0F ? shade() : environment;
         const float facing = metal::saturate(-metal::dot(incident, normal));
         const float fresnel = fresnel_schlick(facing, trace.w);
         return reflection * (fresnel * surface.w);

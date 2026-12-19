@@ -42,6 +42,21 @@ static inline auto tensor_direction(const float3 tensor) -> float3 {
 
 static inline auto plate_density(const float3 color, const float3 paper) -> float3 { return -metal::fast::log(metal::clamp(color / metal::max(paper, 1e-5F), 1e-5F, 1.0F)); }
 
+static inline auto region_sample(const metal::texture2d<float> image, const metal::texture2d<uint, metal::access::read> labels, const uint owner, const float2 position, const float4 fallback)
+    -> float4 {
+    const float2 texel = metal::clamp(position, 0.5F, float2(texture_extent(image)) - 0.5F) - 0.5F;
+    const int2 base = int2(metal::floor(texel));
+    const float2 phase = metal::fract(texel);
+    const auto masked = [&](const int2 step) { return float(labels.read(artwork_nearest, base + step).r == owner); };
+    const float2 horizontal(1.0F - phase.x, phase.x);
+    const float4 support((1.0F - phase.y) * horizontal, phase.y * horizontal);
+    const float4 inside(masked(int2(0, 0)), masked(int2(1, 0)), masked(int2(0, 1)), masked(int2(1, 1)));
+    const float4 weights = support * inside;
+    const float total = metal::dot(weights, float4(1.0F));
+    const auto tap = [&](const uint index) { return weights[index] > 0.0F ? weights[index] * image.read(artwork_nearest, base + int2(index & 1U, index >> 1U)) : float4(0.0F); };
+    return metal::all((inside == 1.0F) | (support == 0.0F)) ? image.sample(artwork_pixel, position) : total > 0.0F ? (tap(0U) + tap(1U) + tap(2U) + tap(3U)) / total : fallback;
+}
+
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 // --- [STRUCTURE_TENSOR]
@@ -154,14 +169,14 @@ INSTANTIATE_KERNEL("ink_tensor_columns", ink_tensor_blur, 1U);
     const uint2 id [[thread_position_in_grid]]) {
     const float2 p = texel_center(id);
     const float4 center = source.sample(artwork_pixel, p);
-    const uint label = metal::is_null_texture(regions) ? 0U : regions.read(id).r;
-    const auto matches = [&](const float2 at) { return metal::is_null_texture(regions) || regions.read(artwork_nearest, int2(metal::floor(at))).r == label; };
+    const bool scoped = !metal::is_null_texture(regions);
+    const uint label = scoped ? regions.read(id).r : 0U;
     const auto tap = [&](const int column, const int row) {
         const float2 at = p + float2(float(column), float(row)) * spacing;
-        const float4 color = source.sample(artwork_pixel, at);
-        const float weight = matches(at) ? color.a : 0.0F;
+        const float4 color = scoped ? region_sample(source, regions, label, at, float4(0.0F)) : source.sample(artwork_pixel, at);
+        const float weight = color.a;
         const float luma = straight_luma(color);
-        return metal::float2x4(float4(color.rgb * float(weight > 0.0F), weight), float4(luma * weight, luma * luma * weight, 0.0F, 0.0F));
+        return metal::float2x4(color, float4(luma * weight, luma * luma * weight, 0.0F, 0.0F));
     };
     const auto halves = [&](const int row) -> Wash_halves {
         const metal::float2x4 middle = tap(0, row);
@@ -190,16 +205,18 @@ INSTANTIATE_KERNEL("ink_tensor_columns", ink_tensor_blur, 1U);
     const float2 field = at / record.scale;
     const float2 tide = record.bleed > 0.0F || record.bloom > 0.0F ? float2(gradient_noise(field, record.seed), gradient_noise(field, branch(record.seed, 1U))) : float2(0.0F);
     const float2 phase = at + record.bleed * tide;
-    const float4 paint = unpremultiply(pigment.sample(artwork_pixel, phase));
-    const float difference = metal::fast::length(central_difference([&](const float2 p) { return straight_luma(pigment.sample(artwork_pixel, p)); }, phase, 1.0F));
-    const auto bordered = [&](const auto... step) {
-        const int2 base = int2(metal::floor(phase));
-        const auto label = [&](const int2 offset) { return regions.read(artwork_nearest, base + offset).r; };
-        const uint own = label(int2(0));
-        return (... || (label(step) != own));
+    const bool scoped = !metal::is_null_texture(regions);
+    const uint owner = scoped ? regions.read(id).r : 0U;
+    const float4 center = pigment.read(id);
+    const auto sample = [&](const float2 point) { return scoped ? region_sample(pigment, regions, owner, point, center) : pigment.sample(artwork_pixel, point); };
+    const float4 paint = unpremultiply(sample(phase));
+    const auto bordered = [&](const auto... step) { return (... || (regions.read(artwork_nearest, int2(id) + step).r != owner)); };
+    const bool border = scoped && bordered(int2(1, 0), int2(0, 1), int2(-1, 0), int2(0, -1));
+    const auto edge_response = [&] {
+        const float2 gradient = central_difference([&](const float2 point) { return straight_luma(sample(point)); }, phase, 1.0F);
+        return metal::smoothstep(record.edge_range.x, record.edge_range.y, metal::fast::length(gradient));
     };
-    const bool border = !metal::is_null_texture(regions) && bordered(int2(1, 0), int2(0, 1), int2(-1, 0), int2(0, -1));
-    const float edge = border ? 1.0F : metal::smoothstep(record.edge_range.x, record.edge_range.y, difference);
+    const float edge = border ? 1.0F : record.edge_darkening > 0.0F || record.bloom > 0.0F ? edge_response() : 0.0F;
     const auto height_at = [&] {
         const float2 extent = float2(texture_extent(pigment));
         const float2 surface = rotation(record.paper_angle) * (at - 0.5F * extent) + 0.5F * extent;

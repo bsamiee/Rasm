@@ -176,7 +176,7 @@ public enum ChartVisualization: Sendable {
         let uniforms = SeriesStyleRecord(viewport: SIMD4(extent.x, extent.y, bounds.x, bounds.y), style: SIMD4(width * 0.5, baseline, RasterVisualization.unit(fillOpacity), 0), line: color)
         return try samples.plot(range, into: target, load: load) { columns, count throws(RenderingError) in
             Pass(
-                vertex: "chart_fullscreen", fragment: "series_line", into: target, vertexCount: 4, primitive: .triangleStrip, blend: .premultipliedAlpha, load: load,
+                vertex: "viewport_fullscreen_vertex", fragment: "series_line", into: target, vertexCount: 3, primitive: .triangle, blend: .premultipliedAlpha, load: load,
                 library: .bundle(EffectLibrary.bundle),
                 fragmentBindings: Pass.bindings(buffers: [
                     .buffer(columns), .value(uniforms), .buffer(try target.device.buffer(copying: fill.stops.span, label: "SeriesRamp")), .value(SIMD2(count, fill.count))
@@ -201,7 +201,7 @@ public enum ChartVisualization: Sendable {
             remaining: remaining)
         return try samples.plot(range, into: target, load: load, bucketWidth: bar, peak: peak) { columns, count in
             Pass(
-                vertex: "chart_fullscreen", fragment: "waveform_strip", into: target, vertexCount: 4, primitive: .triangleStrip, blend: .premultipliedAlpha, load: load,
+                vertex: "viewport_fullscreen_vertex", fragment: "waveform_strip", into: target, vertexCount: 3, primitive: .triangle, blend: .premultipliedAlpha, load: load,
                 library: .bundle(EffectLibrary.bundle), fragmentBindings: Pass.bindings(buffers: [.buffer(columns), .value(uniforms), .value(count)]))
         }
     }

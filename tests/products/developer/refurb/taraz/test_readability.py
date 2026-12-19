@@ -256,6 +256,9 @@ CASES = frozendict(
 
         missing = object()  # expect: TRZ123 `missing` `Nothing`
 
+        def absent(value: object) -> bool:
+            return value is missing
+
         class Item:
             def __init__(self) -> None:
                 self.pending: list[int] = []
@@ -425,7 +428,7 @@ REPAIRS = frozendict(
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def test_only_relays_copies_cells_sentinels_discards_races_and_reexports_report(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
+def test_only_relays_copies_cells_sentinels_discards_races_and_reexports_report(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
     """Reports each definition that relays, renames, or copies another, and each value nothing reads.
 
     Reported are relays, renaming imports, and renaming `type` statements, each renamed copy of a definition, a conditional module cell, an `object()` sentinel, a discarded iteration, `Option`, or `Result`, an existence test before a read of the same path, and an imported `__all__` name.
@@ -433,7 +436,7 @@ def test_only_relays_copies_cells_sentinels_discards_races_and_reexports_report(
     Ownership, deferred types, domains, shared instantiations, snapshots, copies differing in an operation, type, default, or capture,
     local and instance state, copies of held collections, returned iterations and results, a `Nothing`-typed call, a test whose read is deferred or redirected, and a declared export pass.
     """
-    assert unmatched[case] == ((), ())
+    assert unmatched == ((), ())
 
 
 def test_a_repair_leaves_the_stated_source(repaired: frozendict[str, str], repair: str) -> None:

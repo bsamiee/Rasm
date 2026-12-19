@@ -1,65 +1,33 @@
-"""Compositor color operations: OCIO colorspace conversions with 5.4 interop IDs, Convert to Display, 5.4 socket-driven Color Balance and Glare, grading nodes, ST.2084/BT.2390 EETF, and tetrahedral LUT tables."""
+"""Compositor color spaces, alpha, color balance, and channel operations."""
 
 from collections.abc import Callable, Mapping
-from functools import cache, partial, reduce
-from itertools import starmap
+from functools import cache, partial
 from math import log
 from types import MappingProxyType
-from typing import Annotated, Final, Literal
+from typing import Final, Literal
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-import msgspec
 import numpy
-from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.imaging.color.colorimetry import ST2084_CONSTANTS
-from rasm.imaging.color.luts import cube_split, Lattice, Logarithmic, Rational, Uniform
-from rasm.imaging.color.processors import color_space, converted, DisplayView, GRAY, lin_to_log, luma, processor
-from rasm.imaging.files.buffers import applied
-from rasm.records import combined, content_hash, Fault, Outcome, Reason
+from rasm.imaging.color.processors import DisplayView, GRAY, lin_to_log, luma, processor
+from rasm.records.faults import combined, Fault, Outcome, Reason
 
-from ...data.ids.images import Tag
-from ...data.ids.ownership import Ownership, Saved
 from ...data.lifecycle.identity import Key
 from ...data.rna.descriptors import Value
-from ...nodes.expressions import built, grouped, placed
-from ...nodes.graph import (
-    Component,
-    composed,
-    equal,
-    Expr,
-    Generated,
-    group_input,
-    inverted,
-    math,
-    matrix,
-    Members,
-    mixed,
-    Points,
-    rgba,
-    Scalar,
-    switched,
-    Term,
-    transform,
-    transformed,
-    vector,
-    where,
-    xyz,
-)
+from ...nodes.graph import Members
+from ...nodes.groups import built, placed
 from ...nodes.interface import Interface, Socket
+from ...nodes.matrices import composed, inverted, matrix, transform, transformed
 from ...nodes.reconcile import NodeGroup
-from ..color.spaces import ColorManagement, EmulationMode, file_colorspace
+from ...nodes.terms import Component, equal, Expr, group_input, math, mixed, rgba, Scalar, Term, vector, where, xyz
+from ..color.spaces import EmulationMode, view_members
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type ColorBalanceType = Literal["Lift/Gamma/Gain", "Offset/Power/Slope (ASC-CDL)", "White Point"]
-type GlareType = Literal["Bloom", "Ghosts", "Streaks", "Fog Glow", "Simple Star", "Sun Beams", "Kernel"]
-type GlareQuality = Literal["High", "Medium", "Low"]
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
 COLOR_INPUT: Final = Socket(key="image", kind=bpy.types.NodeSocketColor)
 COLOR_RESULT: Final = Socket(key="result", name="Image", kind=bpy.types.NodeSocketColor)
 AXES: Final[tuple[Component, Component, Component]] = ("X", "Y", "Z")
@@ -67,125 +35,72 @@ MATRIX: Final = tuple(
     Socket(key=key, kind=bpy.types.NodeSocketVector, description=description, hide_in_modifier=True)
     for key, description in (("red", "First matrix row"), ("green", "Second matrix row"), ("blue", "Third matrix row"), ("offset", "Matrix offset"))
 )
-TILES: Final = Ownership(kind=bpy.types.Image, key="table", saved=Saved.USED)
 SATURATION_LUMA: Final = tuple(PyOpenColorIO.CDLTransform().getSatLumaCoefs())
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
-class Zone(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """One `GradingRGBMSW` zone of `GradingToneTransform` as node terms: channel adjustments, master adjustment, start, and width in stops."""
-
-    rgb: tuple[Expr, Expr, Expr]
-    master: Expr
-    start: Expr
-    width: Expr
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [SPACES]
-
 
 def space_item(config: PyOpenColorIO.Config, name: str) -> Outcome[str]:
     """Returns conversion-node item of a role or colorspace."""
+    return space_endpoint(config, name).map(lambda endpoint: endpoint[0])
+
+
+def space_endpoint(config: PyOpenColorIO.Config, name: str, /) -> Outcome[tuple[str, str]]:
     return (
-        Ok(name)
+        Ok((name, bpy.data.colorspace.working_space_interop_id))
         if name == PyOpenColorIO.ROLE_SCENE_LINEAR
-        else option.of_optional(config.getColorSpace(name)).map(PyOpenColorIO.ColorSpace.getName).to_result_with(partial(Fault.of, Reason.ABSENT, config.getName(), member=name))
+        else option.of_optional(config.getColorSpace(name)).map(lambda space: (space.getName(), space.getInteropID())).to_result_with(partial(Fault.of, Reason.ABSENT, config.getName(), member=name))
     )
 
 
-def interop_item(config: PyOpenColorIO.Config, name: str) -> Option[str]:
-    """Resolves the ASWF Color Interop Forum identifier for `name` from `config` or Blender 5.4 `bpy.data.colorspace`, absent when untagged."""
-    resolved = color_space(config, name).to_option().map(PyOpenColorIO.ColorSpace.getInteropID).filter(bool)
-    if resolved.is_some():
-        return resolved
-    if name == PyOpenColorIO.ROLE_SCENE_LINEAR:
-        return Some(file_colorspace().working_space_interop_id).filter(bool)
-    return NOTHING
-
-
 def converted_color(key: Key, config: PyOpenColorIO.Config, source: str, target: str, entering: Term) -> Outcome[Expr]:
-    """Converts straight RGB between colorspaces via Blender 5.4 `CompositorNodeConvertColorSpace`, populating both names and interop IDs when available."""
+    """Converts straight RGB between OCIO spaces using their native names and available interop IDs."""
 
-    def build(source_space: str, target_space: str) -> Expr:
-        members: dict[str, str] = {"from_color_space": source_space, "to_color_space": target_space}
-        source_interop = interop_item(config, source)
-        target_interop = interop_item(config, target)
-        full_members: Members = {
-            **members,
-            **({"from_interop_id": source_interop.value} if source_interop.is_some() else {}),
-            **({"to_interop_id": target_interop.value} if target_interop.is_some() else {}),
-        }
-        return Expr(kind=bpy.types.CompositorNodeConvertColorSpace, inputs=(("Image", entering),), members=full_members, socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(key)
+    def build(inbound: tuple[str, str], outbound: tuple[str, str]) -> Expr:
+        members: Members = {member: value for side, (name, tag) in (("from", inbound), ("to", outbound)) for member, value in ((f"{side}_color_space", name), (f"{side}_interop_id", tag)) if value}
+        return Expr(kind=bpy.types.CompositorNodeConvertColorSpace, inputs=(("Image", entering),), members=members, socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(key)
 
-    return combined(build, space_item(config, source), space_item(config, target))
+    return combined(build, space_endpoint(config, source), space_endpoint(config, target))
 
 
 def convert_to_display(image: Term, view: DisplayView, /, *, invert: Term = False, emulation: EmulationMode = "AUTO", key: Option[Key] = NOTHING) -> Expr:
-    """Builds Blender 5.4 `CompositorNodeConvertToDisplay` with exposure and `ShaderNodeGamma` in forward (`invert=False`) or exact inverse (`invert=True`) order."""
-    management = ColorManagement.of(view, emulation=emulation)
-    node_members = msgspec.structs.replace(management, view_settings=msgspec.structs.replace(management.view_settings, exposure=msgspec.UNSET, gamma=msgspec.UNSET)).members()
+    """Applies the display transform, exposure in stops, and gamma or reverses those operations."""
+    node_members = view_members(view, emulation=emulation, tone=False)
 
-    def apply_gamma(source: Term, exponent: float) -> Expr:
+    def scaled(source: Term, exposure: float) -> Expr:
+        return vector("SCALE", source, 2.0**exposure)
+
+    def gamma(source: Term, exponent: float) -> Expr:
         return Expr(kind=bpy.types.ShaderNodeGamma, inputs=(("Color", source), ("Gamma", exponent)), socket="Color", socket_type=bpy.types.NodeSocketColor)
 
-    match invert:
-        case bool() as reversed_dir if not reversed_dir:
-            entering = vector("SCALE", image, 2.0**view.exposure) if view.exposure else image
-            node = Expr(kind=bpy.types.CompositorNodeConvertToDisplay, inputs=(("Image", entering), ("Invert", False)), members=node_members, socket="Image", socket_type=bpy.types.NodeSocketColor)
-            formed = key.map(node.keyed).default_value(node)
-            return apply_gamma(formed, view.inverse_gamma) if view.gamma != 1.0 else formed
-        case bool():
-            entering = apply_gamma(image, view.gamma) if view.gamma != 1.0 else image
-            node = Expr(kind=bpy.types.CompositorNodeConvertToDisplay, inputs=(("Image", entering), ("Invert", True)), members=node_members, socket="Image", socket_type=bpy.types.NodeSocketColor)
-            formed = key.map(node.keyed).default_value(node)
-            return vector("SCALE", formed, 2.0 ** (-view.exposure)) if view.exposure else formed
-        case _:
-            forward_in = vector("SCALE", image, 2.0**view.exposure) if view.exposure else image
-            inverse_in = apply_gamma(image, view.gamma) if view.gamma != 1.0 else image
-            entering = where(invert, inverse_in, forward_in) if view.exposure or view.gamma != 1.0 else image
-            node = Expr(kind=bpy.types.CompositorNodeConvertToDisplay, inputs=(("Image", entering), ("Invert", invert)), members=node_members, socket="Image", socket_type=bpy.types.NodeSocketColor)
-            formed = key.map(node.keyed).default_value(node)
-            if not view.exposure and view.gamma == 1.0:
-                return formed
-            forward_out = apply_gamma(formed, view.inverse_gamma) if view.gamma != 1.0 else formed
-            inverse_out = vector("SCALE", formed, 2.0 ** (-view.exposure)) if view.exposure else formed
-            return where(invert, inverse_out, forward_out)
+    exposed, graded = view.exposure != 0.0, view.gamma != 1.0
+
+    def directed[T: Term](source: T, forward: T | Expr, inverse: T | Expr) -> T | Expr:
+        return inverse if invert is True else forward if invert is False else where(invert, inverse, forward) if exposed or graded else source
+
+    entering = directed(image, scaled(image, view.exposure) if exposed else image, gamma(image, view.gamma) if graded else image)
+    node = Expr(kind=bpy.types.CompositorNodeConvertToDisplay, inputs=(("Image", entering), ("Invert", invert)), members=node_members, socket="Image", socket_type=bpy.types.NodeSocketColor)
+    formed = key.map(node.keyed).default_value(node)
+    return directed(formed, gamma(formed, view.inverse_gamma) if graded else formed, scaled(formed, -view.exposure) if exposed else formed)
 
 
 def color_balance(image: Term, kind: ColorBalanceType = "Lift/Gamma/Gain", /, *, factor: Term = 1.0, inputs: Mapping[str, Term] = MappingProxyType({})) -> Expr:
-    """Builds Blender 5.4 `CompositorNodeColorBalance` driven strictly through Menu and value input sockets (`Type`, `Input Temperature`, `Output Temperature`, `Color Lift`, etc.)."""
+    """Applies the selected color balance method with the supplied input controls."""
     merged: dict[str, Term] = {"Image": image, "Factor": factor, "Type": kind, **inputs}
     return Expr(kind=bpy.types.CompositorNodeColorBalance, inputs=tuple(merged.items()), socket="Image", socket_type=bpy.types.NodeSocketColor)
 
 
-def glare(
-    image: Term,
-    kind: GlareType = "Fog Glow",
-    /,
-    *,
-    quality: GlareQuality = "High",
-    threshold: Term = 0.0,
-    smoothness: Term = 0.0,
-    inputs: Mapping[str, Term] = MappingProxyType({}),
-    output: Literal["Image", "Glare", "Highlights"] = "Glare",
-) -> Expr:
-    """Builds Blender 5.4 `CompositorNodeGlare` driven strictly through Menu and value input sockets (`Type`, `Quality`, `Highlights Threshold`, `Kernel Data Type`, etc.)."""
-    merged: dict[str, Term] = {"Image": image, "Type": kind, "Quality": quality, "Highlights Threshold": threshold, "Highlights Smoothness": smoothness, **inputs}
-    return Expr(kind=bpy.types.CompositorNodeGlare, inputs=tuple(merged.items()), socket=output, socket_type=bpy.types.NodeSocketColor)
-
-
 def pointwise_color(key: Key, entering: Expr, operation: Callable[[Expr], Outcome[Expr]]) -> Outcome[Expr]:
     """Applies straight-color graph to associated RGB, zero alpha keeping transformed RGB."""
-    alpha = entering["Alpha"]
+    return operation(straight(entering)).map(lambda adjusted: associated_color(key, adjusted, entering["Alpha"]))
 
-    def associated(adjusted: Expr) -> Expr:
-        restored = with_alpha(adjusted, alpha)
-        return where(equal(alpha, 0.0), restored, Expr(kind=bpy.types.CompositorNodePremulKey, inputs=(("Image", restored),), socket="Image", socket_type=bpy.types.NodeSocketColor)).keyed(key)
 
-    return operation(straight(entering)).map(associated)
+def associated_color(key: Key, adjusted: Expr, alpha: Expr, /) -> Expr:
+    """Associates RGB with alpha while keeping transformed RGB at zero alpha."""
+    restored = with_alpha(adjusted, alpha)
+    associated = Expr(kind=bpy.types.CompositorNodePremulKey, inputs=(("Image", restored),), socket="Image", socket_type=bpy.types.NodeSocketColor)
+    return where(equal(alpha, 0.0), restored, associated).keyed(key)
 
 
 def straight(image: Term) -> Expr:
@@ -198,9 +113,6 @@ def with_alpha(image: Term, alpha: Term, *, masked: bool = False) -> Expr:
     return Expr(
         kind=bpy.types.CompositorNodeSetAlpha, inputs=(("Image", image), ("Alpha", alpha), ("Type", "Apply Mask" if masked else "Replace Alpha")), socket="Image", socket_type=bpy.types.NodeSocketColor
     )
-
-
-# --- [COORDINATES]
 
 
 def rgb_converter_group(key: Key, name: str, body: Callable[[Expr, Expr, Expr], tuple[Expr, Expr, Expr]]) -> Outcome[NodeGroup]:
@@ -301,9 +213,6 @@ def hsy_group(direction: PyOpenColorIO.TransformDirection, weights: tuple[float,
     return rgb_converter_group("rgb_to_hsy" if forward else "hsy_to_rgb", "RGB to HSY" if forward else "HSY to RGB", forward_hsy if forward else inverse_hsy)
 
 
-# --- [MATRICES_AND_CHANNELS]
-
-
 def spanned(points: tuple[Expr, ...], white: Term) -> Expr:
     """RGB-to-XYZ matrix of chromaticity points, columns scaled to the XYZ white."""
     columns = matrix({
@@ -311,7 +220,7 @@ def spanned(points: tuple[Expr, ...], white: Term) -> Expr:
         for column, point in enumerate(points, 1)
         for cell, value in (((1, column), point["X"] / point["Y"]), ((2, column), 1.0), ((3, column), (1.0 - point["X"] - point["Y"]) / point["Y"]))
     })
-    return composed(columns, transform("Scale", transformed(white, inverted(columns), kind=bpy.types.FunctionNodeTransformDirection)))
+    return composed(columns, transform(scale=transformed(white, inverted(columns), kind=bpy.types.FunctionNodeTransformDirection)))
 
 
 def extreme(operation: Literal["MINIMUM", "MAXIMUM"], value: Expr) -> Expr:
@@ -367,9 +276,6 @@ def from_ycc(level: Expr, blue_difference: Expr, red_difference: Expr, weights: 
     return xyz(red, (level - red * red_weight - blue * blue_weight) / green_weight, blue)
 
 
-# --- [GRADES]
-
-
 def matrix_values(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform) -> Outcome[dict[Key, Value]]:
     """Returns the `MATRIX` values of a transform its optimized processor reduces to one matrix, refusing any other operation."""
 
@@ -420,162 +326,13 @@ def primary(
     return saturated(contrasted, saturation)
 
 
-# --- [TONES]
-
-
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_segment"))
-def tone_segment(value: Expr | float, start: Expr | float, end: Expr | float, level: Expr | float, start_slope: Expr | float, end_slope: Expr | float) -> Expr:
-    """Quadratic piece with linear slope between endpoints."""
-    run = value - start
-    return math("MULTIPLY_ADD", run, math("MULTIPLY_ADD", run / (end - start) * 0.5, end_slope - start_slope, start_slope), level)
-
-
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_inverse"))
-def tone_inverse(value: Expr, start: Expr, end: Expr, level: Expr, start_slope: Expr | float, end_slope: Expr | float) -> Expr:
-    """Stable root of quadratic piece."""
-    span, constant = end - start, level - value
-    linear = start_slope * span
-    root = math("SQRT", math("MULTIPLY_ADD", (end_slope - start_slope) * span * constant, -2.0, linear * linear))
-    return math("MULTIPLY_ADD", constant * -2.0 / (root + linear), span, start)
-
-
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_pivot"))
-def tone_pivot(value: Expr, low: Expr, high: Expr, low_slope: Expr | float, high_slope: Expr | float, reverse: Expr) -> Expr:
-    """Forward and inverse quadratic pairs joined at pivot midpoint."""
-    middle, knee = math("MULTIPLY_ADD", high - low, 0.5, low), math("MULTIPLY_ADD", low_slope + high_slope, -0.5, 2.0)
-    crest = tone_segment(middle, low, middle, low, low_slope, knee)
-    below, above, under, within = value - low, value - high, value < low, value < high
-    rising = where(value < middle, tone_segment(value, low, middle, low, low_slope, knee), tone_segment(value, middle, high, crest, knee, high_slope))
-    falling = where(value < crest, tone_inverse(value, low, middle, low, low_slope, knee), tone_inverse(value, middle, high, crest, knee, high_slope))
-    forward = where(within, where(under, math("MULTIPLY_ADD", below, low_slope, low), rising), math("MULTIPLY_ADD", above, high_slope, high))
-    return switched(reverse, forward, where(within, where(under, below / low_slope + low, falling), above / high_slope + high))
-
-
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_slope"))
-def tone_slope(adjustment: Expr) -> Expr:
-    """OCIO end slope symmetric about adjustment one."""
-    return math("MAXIMUM", 1.0 - abs(adjustment - 1.0), 0.01)
-
-
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_highlights"))
-def tone_highlights(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr:
-    """Highlight pivot pair with minimum gap."""
-    pivot = start + width
-    return tone_pivot(value, math("MINIMUM", start, pivot - 0.01), pivot, 1.0, tone_slope(adjustment), adjustment < 1.0)
-
-
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_shadows"))
-def tone_shadows(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr:
-    """Shadow pivot pair with minimum gap."""
-    pivot = start - width
-    return tone_pivot(value, pivot, math("MAXIMUM", start, pivot + 0.01), tone_slope(adjustment), 1.0, adjustment > 1.0)
-
-
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_midtones"))
-def tone_midtones(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr:
-    """Equal-area midtone curve between linear-style endpoints."""
-    low, high = -5.5, 7.5
-    extent = math("MINIMUM", math("MAXIMUM", width, 0.01), 12.35)
-    reach, tenth = extent * 0.51, extent * -0.1
-    center = math("MINIMUM", math("MAXIMUM", start, reach + low), high - reach)
-    first = math("MULTIPLY_ADD", extent, -0.5, center)
-    second, third, fourth = math("MULTIPLY_ADD", extent, 0.25, first), math("MULTIPLY_ADD", extent, 0.75, first), first + extent
-    swing = math("MULTIPLY_ADD", math("MINIMUM", math("MAXIMUM", adjustment, 0.01), 1.99), 0.9, -0.9)
-    fall = math("MULTIPLY_ADD", swing, math("MULTIPLY_ADD", first - low, -0.4, tenth) / (high - third), 1.0)
-    rise = math("MULTIPLY_ADD", swing, math("MULTIPLY_ADD", high - fourth, -0.4, tenth) / (low - second), 1.0)
-    upper = center > 1.0
-    knots: tuple[Expr | float, ...] = (low, first, second, third, fourth, high)
-    slopes: tuple[Expr | float, ...] = (1.0, switched(upper, math("MULTIPLY_ADD", swing, 0.4, 1.0), rise), swing + 1.0, 1.0 - swing, switched(upper, fall, math("MULTIPLY_ADD", swing, -0.4, 1.0)), 1.0)
-    spans = tuple(zip(knots, knots[1:], slopes, slopes[1:]))
-    levels = reduce(lambda held, span: (*held, tone_segment(span[1], span[0], span[1], held[-1], span[2], span[3])), spans, knots[:1])
-    pieces = tuple(tone_segment(value, left, right, level, entering, leaving) for (left, right, entering, leaving), level in zip(spans, levels))
-    picked = reduce(lambda previous, step: where(value < step[0], previous, step[1]), zip(knots[1:-1], pieces[1:]), pieces[0])
-    return where(value < high, where(value < low, value, picked), value - high + levels[-1])
-
-
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_whites"))
-def tone_whites(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr:
-    """White compression and inverse expansion with quadratic HDR extension."""
-    end, slope = start + width, tone_slope(adjustment)
-    mean = slope + 1.0
-    gain, flat, under, inside = mean * 0.5, 1.0 / slope, value < start, value < end
-    falling = where(under, value, where(inside, tone_segment(value, start, end, start, 1.0, slope), math("MULTIPLY_ADD", value - end, slope, math("MULTIPLY_ADD", mean, width * 0.5, start))))
-    square = (flat - 1.0 / math("MULTIPLY_ADD", slope, 0.99, 0.01)) * 50.0 / width
-    twice = square * end
-    linear = math("MULTIPLY_ADD", twice, -2.0, flat)
-    quadratic = math("MULTIPLY_ADD", math("MULTIPLY_ADD", square, value, linear), value, width / gain + start - (twice + linear) * end)
-    back = (tone_inverse(math("MULTIPLY_ADD", value - start, gain, start), start, end, start, 1.0, slope) - start) / gain + start
-    return switched(adjustment < 1.0, where(inside, where(under, value, back), quadratic), falling)
-
-
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_blacks"))
-def tone_blacks(value: Expr, adjustment: Expr, start: Expr, width: Expr) -> Expr:
-    """Black compression and inverse expansion from shadow-derived start."""
-    low, slope = start - width, tone_slope(adjustment)
-    mean = slope + 1.0
-    floor, gain, inside = start - mean * (width * 0.5), mean * 0.5, value < start
-    falling = where(value < low, math("MULTIPLY_ADD", value - low, slope, floor), where(inside, tone_segment(value, low, start, floor, slope, 1.0), value))
-    scaled = math("MULTIPLY_ADD", value - start, gain, start)
-    inner = where(scaled < floor, (scaled - floor) / slope + low, tone_inverse(scaled, low, start, floor, slope, 1.0))
-    return switched(adjustment > 1.0, where(inside, (inner - start) / gain + start, value), falling)
-
-
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_contrast_end"))
-def tone_contrast_end(value: Expr, gain: Expr, limit: Expr | float) -> Expr:
-    """Contrast shoulder, reflected for negative endpoint."""
-    flat, level = 1.0 / gain, limit * 0.25
-    first = flat * level
-    least, doubled = (limit - first) * 0.3, limit / (gain + 1.0) * 2.0
-    last = doubled - first
-    wide, narrow, middle = limit < last, last - first < least, math("MULTIPLY_ADD", least, 0.5, first)
-    start, end = switched(wide, first, doubled - limit), switched(wide, switched(narrow, last, first + least), limit)
-    slope = switched(wide, switched(narrow, flat, (limit - gain * middle) / (limit - middle)), flat)
-    tail = math("MULTIPLY_ADD", value - end, slope, tone_segment(end, start, end, level, gain, slope))
-    return where(value < end, where(value < start, value * gain, tone_segment(value, start, end, level, gain, slope)), tail)
-
-
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_contrast"))
-def tone_contrast(value: Expr, contrast: Expr) -> Expr:
-    """S-contrast with independent positive and negative shoulders."""
-    steep = 1.0 / math("MULTIPLY_ADD", math("MINIMUM", contrast, 1.99), -0.8125, 1.8125)
-    gain = switched(contrast > 1.0, math("MULTIPLY_ADD", math("MAXIMUM", contrast, 0.01), 0.71875, 0.28125), steep)
-    return where(value < 0.0, -tone_contrast_end(-value, gain, 5.5), tone_contrast_end(value, gain, 6.5))
-
-
-def tone(color: Expr, *, blacks: Zone, shadows: Zone, midtones: Zone, highlights: Zone, whites: Zone, contrast: Expr) -> Outcome[Expr]:
-    """`GradingToneTransform` in `GRADING_LIN` style on OCIO's log stop axis: zone chain per channel with master placement, then S-contrast."""
-    whites_start, whites_end = (tone_highlights(edge, highlights.master, highlights.start, highlights.width) for edge in (whites.start, whites.start + whites.width))
-    blacks_start, blacks_end = (tone_shadows(edge, shadows.master, shadows.start, shadows.width) for edge in (blacks.start, blacks.start - blacks.width))
-    placed_zones = (
-        (midtones, tone_midtones, midtones.start, midtones.width),
-        (highlights, tone_highlights, highlights.start, highlights.width),
-        (whites, tone_whites, whites_start, whites_end - whites_start),
-        (shadows, tone_shadows, shadows.start, shadows.width),
-        (blacks, tone_blacks, blacks_start, blacks_start - blacks_end),
-    )
-    offsets = (*(deviation - 1.0 for zone in (blacks, shadows, midtones, highlights, whites) for deviation in (zone.master, *zone.rgb)), contrast - 1.0)
-    total = reduce(lambda held, offset: math("MULTIPLY_ADD", offset, offset, held), offsets[1:], offsets[0] * offsets[0])
-
-    def graded(index: int, value: Expr) -> Expr:
-        steps = ((group, adjustment, low, extent) for zone, group, low, extent in placed_zones for adjustment in (zone.rgb[index], zone.master))
-        return tone_contrast(reduce(lambda held, step: step[0](held, *step[1:]), steps, value), contrast)
-
-    def returned(entering: Expr) -> Outcome[Expr]:
-        return logarithmic(PyOpenColorIO.TRANSFORM_DIR_INVERSE, rgba(*starmap(graded, enumerate((entering["Red"], entering["Green"], entering["Blue"])))))
-
-    return logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, color).bind(returned).map(lambda linear: switched(total > 0.0, linear, vector("MINIMUM", linear, (65504.0, 65504.0, 65504.0))))
-
-
-# --- [GAMUT_AND_PQ]
-
-
-def gamut_compression(color: Expr, *, limits: tuple[Expr, Expr, Expr], thresholds: tuple[Expr, Expr, Expr], power: Expr) -> Expr:
+def gamut_compression(color: Expr, *, limits: tuple[Expr | float, Expr | float, Expr | float], thresholds: tuple[Expr | float, Expr | float, Expr | float], power: Expr | float) -> Expr:
     """`FixedFunctionTransform` `FIXED_FUNCTION_ACES_GAMUT_COMP_13` with bounded powers and a defined zero-achromatic case."""
     channels = (color["Red"], color["Green"], color["Blue"])
     achromatic = math("MAXIMUM", math("MAXIMUM", channels[0], channels[1]), channels[2])
     sign, inverse = math("SIGN", achromatic), 1.0 / power
 
-    def channel(value: Expr, bound: Expr, floor: Expr) -> Expr:
+    def channel(value: Expr, bound: Expr | float, floor: Expr | float) -> Expr:
         headroom = 1.0 - floor
         scale = headroom / (1.0 - (headroom / (bound - floor)) ** power) ** inverse
         distance = sign - value / abs(achromatic)
@@ -616,119 +373,22 @@ def eetf(codes: Expr, *, source: Scalar, target: Scalar, black: Scalar = 0.0, kn
     return vector("SCALE", vector("MINIMUM", vector("MAXIMUM", lifted, floor), peak), reference)
 
 
-# --- [LATTICES_AND_CURVES]
-
-
-@grouped(kind=bpy.types.CompositorNodeTree, key=Some("grades_tetrahedral"))
-def tetrahedral(encoded: Annotated[Expr, bpy.types.NodeSocketVector], tile: Annotated[Expr, bpy.types.NodeSocketColor], size: Expr | float) -> Mapping[Key, Expr]:
-    """Tetrahedral interpolation of a packed table tile at encoded coordinates over the table's cube size."""
-    limit = size - 1.0
-    limits = xyz(limit, limit, limit)
-    index = vector("MINIMUM", vector("MAXIMUM", (0.0, 0.0, 0.0), encoded * limits), limits)
-    base = vector("FLOOR", index)
-    fraction = index - base
-    red, green, blue = fraction["X"], fraction["Y"], fraction["Z"]
-    ordered = (red > green, green > blue, red > blue)
-    unordered = tuple(1.0 - order for order in ordered)
-    largest = (ordered[0] * ordered[2], unordered[0] * ordered[1])
-    smallest = (unordered[0] * unordered[2], ordered[0] * ordered[1])
-    toward, away = xyz(*largest, 1.0 - (largest[0] + largest[1])), xyz(*smallest, 1.0 - (smallest[0] + smallest[1]))
-    high, low = vector("DOT_PRODUCT", fraction, toward), vector("DOT_PRODUCT", fraction, away)
-    middle = vector("DOT_PRODUCT", fraction, (1.0, 1.0, 1.0)) - high - low
-    opposite = vector("ADD", base, (1.0, 1.0, 1.0))
-    reciprocal = 1.0 / size
-    square = reciprocal * reciprocal
-    cells: tuple[tuple[Expr | float, ...], ...] = (
-        (square, reciprocal, 0.0, square * 0.5),
-        (0.0, 0.0, -reciprocal, math("MULTIPLY_ADD", reciprocal, -0.5, 1.0)),
-        (0.0, 0.0, 0.0, 1.0),
-        (0.0, 0.0, 0.0, 1.0),
-    )
-    addressing = matrix({(row, column): cell for row, row_cells in enumerate(cells, 1) for column, cell in enumerate(row_cells, 1)})
-    vertices = (base, vector("MINIMUM", base + toward, limits), vector("MINIMUM", opposite - away, limits), vector("MINIMUM", opposite, limits))
-
-    def lookup(vertex: Expr, weight: Expr) -> Expr:
-        mapped = Expr(
-            kind=bpy.types.CompositorNodeMapUV,
-            inputs=(("Image", tile), ("UV", transformed(vertex, addressing)), ("Interpolation", "Nearest"), ("Extension X", "Extend"), ("Extension Y", "Extend")),
-            socket="Image",
-            socket_type=bpy.types.NodeSocketColor,
-        )
-        return vector("SCALE", mapped, weight)
-
-    terms = tuple(map(lookup, vertices, (1.0 - high, high - middle, middle - low, low)))
-    return {"color": sum(terms[1:], terms[0])}
-
-
-def tabled(key: Key, name: str, lattice: Lattice, plane: NDArray[numpy.float32], source: Expr, config: PyOpenColorIO.Config) -> Outcome[Expr]:
-    """Samples packed outputs at lattice-encoded coordinates."""
-    match lattice.shaper:
-        case Uniform(low=low, high=high):
-            scale = max(abs(low), abs(high))
-            encoded = vector("DIVIDE", vector("SUBTRACT", vector("DIVIDE", source, (scale,) * 3), (low / scale,) * 3), (high / scale - low / scale,) * 3)
-        case Logarithmic(low=low, span=span):
-            tiny = float(numpy.finfo(numpy.float32).tiny)
-            encoded = xyz(*(math("MULTIPLY_ADD", math("LOGARITHM", math("MAXIMUM", source[axis] + 2.0**low, tiny), 2.0), 1.0 / span, -low / span) for axis in AXES))
-        case Rational():
-            positive = vector("MAXIMUM", source, (0.0,) * 3)
-            encoded = positive / (positive + (1.0,) * 3)
-
-    def sampled_table(data: str) -> Expr:
-        image = Generated(ownership=TILES, content=content_hash(Lattice, lattice, arrays=(plane,)), name=name, plane=lambda: Ok(Some(plane)), tag=Tag(space=Some(data)))
-        return tetrahedral(encoded, Expr(kind=bpy.types.CompositorNodeImage, content=Some(image), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(key), float(lattice.size))
-
-    return space_item(config, PyOpenColorIO.ROLE_DATA).map(sampled_table)
-
-
-def latticed(key: Key, name: str, config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, lattice: Lattice, source: Expr) -> Outcome[Expr]:
-    """Samples a transform with no node form at the lattice's nodes into a tetrahedral table of the straight RGB source."""
-    return lattice.samples().bind(lambda samples: converted(config, transform_op, samples)).bind(lambda plane: tabled(key, name, lattice, plane, source, config))
-
-
-def suffixed(key: Key, name: str, config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, source: Expr) -> Outcome[tuple[PyOpenColorIO.GroupTransform, Expr]]:
-    """Tables a transform from its first 3D table on at that table's own lattice."""
-    return cube_split(config, transform_op).bind(lambda parts: parts[1].map(lambda found: tabled(key, name, *found, source, config)).default_value(Ok(source)).map(lambda table: (parts[0], table)))
-
-
-def curved(config: PyOpenColorIO.Config, transform_op: PyOpenColorIO.Transform, domain: tuple[float, float], count: int = 257) -> Outcome[tuple[Points, Points, Points]]:
-    """Samples a channel-separable transform's unoptimized processor on a grey ramp over `domain` into one curve table per RGB channel."""
-    ramp = numpy.linspace(*domain, count, dtype=numpy.float32)
-
-    def tables(plane: NDArray[numpy.float32]) -> tuple[Points, Points, Points]:
-        inputs = tuple(map(float, ramp))
-        red, green, blue = (tuple(zip(inputs, map(float, channel))) for channel in plane[0].T)
-        return red, green, blue
-
-    return (
-        processor(config, transform_op).map(lambda built_proc: applied(built_proc.getOptimizedCPUProcessor(PyOpenColorIO.OPTIMIZATION_NONE), numpy.repeat(ramp[None, :, None], 3, axis=2))).map(tables)
-    )
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
     "AXES",
     "COLOR_INPUT",
     "COLOR_RESULT",
-    "MATRIX",
-    "TILES",
     "ColorBalanceType",
-    "GlareQuality",
-    "GlareType",
-    "Zone",
+    "associated_color",
     "cdl",
     "color_balance",
     "convert_to_display",
     "converted_color",
-    "curved",
     "eetf",
-    "extreme",
     "from_ycc",
     "gamut_compression",
-    "glare",
     "hsy",
-    "interop_item",
-    "latticed",
     "logarithmic",
     "matrix_values",
     "matrixed",
@@ -740,10 +400,6 @@ __all__ = [
     "spanned",
     "st2084",
     "straight",
-    "suffixed",
-    "tabled",
-    "tetrahedral",
-    "tone",
     "with_alpha",
     "ycc",
 ]

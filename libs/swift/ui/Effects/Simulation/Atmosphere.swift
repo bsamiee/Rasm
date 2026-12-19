@@ -35,10 +35,18 @@ public struct ClearSky: Equatable, Sendable {
         public var rayleighScaleHeight: Float
         public var aerosolScaleHeight: Float
         public var aerosolAsymmetry: Float
+        public var rayleighScattering: SIMD3<Float>
+        public var aerosolExtinction: Float
+        public var aerosolAlbedo: Float
+        public var ozoneAbsorption: SIMD3<Float>
+        public var ozonePeakAltitude: Float
+        public var ozoneHalfWidth: Float
 
         public init(
             observerAltitude: Float = 0.16, turbidity: Float = 2, groundAlbedo: SIMD3<Float> = SIMD3(0.18, 0.17, 0.15), planetRadius: Float? = nil, atmosphereHeight: Float = 100,
-            rayleighScaleHeight: Float = 8, aerosolScaleHeight: Float = 1.2, aerosolAsymmetry: Float = 0.76
+            rayleighScaleHeight: Float = 8, aerosolScaleHeight: Float = 1.2, aerosolAsymmetry: Float = 0.76, rayleighScattering: SIMD3<Float> = SIMD3(0.005802, 0.013558, 0.033100),
+            aerosolExtinction: Float = 0.003996, aerosolAlbedo: Float = 0.9134, ozoneAbsorption: SIMD3<Float> = SIMD3(0.000650, 0.001881, 0.000085), ozonePeakAltitude: Float = 25,
+            ozoneHalfWidth: Float = 15
         ) {
             self.observerAltitude = observerAltitude
             self.turbidity = turbidity
@@ -48,13 +56,58 @@ public struct ClearSky: Equatable, Sendable {
             self.rayleighScaleHeight = rayleighScaleHeight
             self.aerosolScaleHeight = aerosolScaleHeight
             self.aerosolAsymmetry = aerosolAsymmetry
+            self.rayleighScattering = rayleighScattering
+            self.aerosolExtinction = aerosolExtinction
+            self.aerosolAlbedo = aerosolAlbedo
+            self.ozoneAbsorption = ozoneAbsorption
+            self.ozonePeakAltitude = ozonePeakAltitude
+            self.ozoneHalfWidth = ozoneHalfWidth
+        }
+
+        fileprivate var medium: Self {
+            var profile = self
+            profile.observerAltitude = 0
+            return profile
+        }
+
+        fileprivate var record: SkyMediumRecord {
+            let aerosol = max(aerosolExtinction, 0) * max(turbidity, 0)
+            return SkyMediumRecord(
+                ground: simd_clamp(groundAlbedo, .zero, SIMD3(repeating: 1)), rayleigh: pointwiseMax(rayleighScattering, .zero), ozone: pointwiseMax(ozoneAbsorption, .zero),
+                scale_heights: pointwiseMax(SIMD2(rayleighScaleHeight, aerosolScaleHeight), SIMD2(repeating: 0.001)), ozone_layer: SIMD2(ozonePeakAltitude, max(ozoneHalfWidth, 0.001)),
+                aerosol: SIMD2(aerosol * simd_clamp(aerosolAlbedo, 0, 1), aerosol), planet_radius: max(planetRadius, 1), atmosphere_height: max(atmosphereHeight, 0.002),
+                aerosol_asymmetry: simd_clamp(aerosolAsymmetry, -0.99, 0.99))
+        }
+
+        public func prepare(into graph: inout PassGraph, reusing optics: Optics? = nil) throws(RenderingError) -> Optics {
+            let profile = medium
+            switch optics {
+            case let prepared? where prepared.air == profile && prepared.depth.device === graph.commandQueue.device: return prepared
+            default: ()
+            }
+            let session = ComputeEffectSession(device: graph.commandQueue.device)
+            let format: MTLPixelFormat = session.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
+            let depth = try session.makeTexture(width: 256, height: 96, pixelFormat: format, label: "Atmospheric optical depth")
+            let scattered = try session.makeTexture(width: 48, height: 32, pixelFormat: format, label: "Atmospheric multiple scattering")
+            let mediumRecord = Pass.Argument.value(record)
+            let passes = [
+                EffectLibrary.pass("atmosphere_optical_depth", textures: [depth], buffers: [mediumRecord]),
+                EffectLibrary.pass("atmosphere_multiple_scattering", textures: [scattered, depth], buffers: [mediumRecord])
+            ]
+            try EffectLibrary.encode(passes, into: &graph, label: "Effects.ClearSky.optics")
+            return Optics(air: profile, depth: depth, scattered: scattered)
         }
     }
 
-    public struct Lookup: Sendable {
+    public struct Optics: Sendable {
         fileprivate let air: Air
-        fileprivate let sunHeight: Float
-        fileprivate let samples: UInt32
+        let depth: any MTLTexture
+        fileprivate let scattered: any MTLTexture
+    }
+
+    public struct Lookup: Sendable {
+        let optics: Optics
+        let record: SkyAirRecord
         let scattering: any MTLTexture
     }
 
@@ -64,11 +117,13 @@ public struct ClearSky: Equatable, Sendable {
     public var camera: BackgroundCamera
     public var samples: Int
     public var solarAngularRadius: Angle
-    public var solarRadiance: SIMD3<Float>
+    public var solarIrradiance: SIMD3<Float>
+    public var solarLimbDarkening: Float
+    public var showSolarDisc: Bool
 
     public init(
         sun: SIMD3<Float>, air: Air = .init(), exposure: Float = 1, camera: BackgroundCamera = .init(), samples: Int = 24, solarAngularRadius: Angle = .radians(0.00465),
-        solarRadiance: SIMD3<Float> = SIMD3(18, 16.4, 13)
+        solarIrradiance: SIMD3<Float> = SIMD3(repeating: 14), solarLimbDarkening: Float = 0.6, showSolarDisc: Bool = true
     ) {
         self.air = air
         self.sun = sun
@@ -76,31 +131,43 @@ public struct ClearSky: Equatable, Sendable {
         self.camera = camera
         self.samples = samples
         self.solarAngularRadius = solarAngularRadius
-        self.solarRadiance = solarRadiance
+        self.solarIrradiance = solarIrradiance
+        self.solarLimbDarkening = solarLimbDarkening
+        self.showSolarDisc = showSolarDisc
     }
 
-    public func prepare(into graph: inout PassGraph, width: Int = 192, height: Int = 160) throws(RenderingError) -> Lookup {
+    public func prepare(into graph: inout PassGraph, optics: Optics? = nil, width: Int = 192, height: Int = 160) throws(RenderingError) -> Lookup {
+        let optics = try air.prepare(into: &graph, reusing: optics)
         let session = ComputeEffectSession(device: graph.commandQueue.device)
-        let table = try session.makeTexture(width: width, height: height, pixelFormat: .rgba16Float, label: "Atmospheric scattering")
-        let atmosphere = max(air.atmosphereHeight, 0.002)
-        let record = SkyAirRecord(
-            ground: air.groundAlbedo, altitude: min(max(air.observerAltitude, 0.001), min(atmosphere - 0.001, 0.99 * atmosphere)), turbidity: max(air.turbidity, 0), sun: normalizedSun.y,
-            samples: sampleCount, scale_heights: pointwiseMax(SIMD2(air.rayleighScaleHeight, air.aerosolScaleHeight), SIMD2(repeating: Float.ulpOfOne)), planet_radius: max(air.planetRadius, 1),
-            atmosphere_height: atmosphere, aerosol_asymmetry: min(max(air.aerosolAsymmetry, -0.99), 0.99))
-        try EffectLibrary.encode([EffectLibrary.pass("clear_sky_scattering", textures: [table], buffers: [.value(record)])], into: &graph, label: "Effects.ClearSky.scattering")
-        return Lookup(air: air, sunHeight: record.sun, samples: record.samples, scattering: table)
+        let format: MTLPixelFormat = session.device.supports32BitFloatFiltering ? .rgba32Float : .rgba16Float
+        let table = try session.makeTexture(width: width, height: height, pixelFormat: format, label: "Atmospheric radiance")
+        let record = self.record
+        let pass = EffectLibrary.pass("clear_sky_scattering", textures: [table, optics.depth, optics.scattered], buffers: [.value(record)])
+        try EffectLibrary.encode([pass], into: &graph, label: "Effects.ClearSky.scattering")
+        return Lookup(optics: optics, record: record, scattering: table)
     }
 
-    public func canReuse(_ table: Lookup) -> Bool { table.air == air && table.sunHeight == normalizedSun.y && table.samples == sampleCount }
+    public func canReuse(_ table: Lookup) -> Bool {
+        let air = record
+        let prepared = table.record
+        return table.optics.air == self.air.medium && prepared.altitude == air.altitude && prepared.sun.y == air.sun.y && prepared.samples == air.samples && prepared.irradiance == air.irradiance
+            && prepared.solar_radius == air.solar_radius
+    }
 
     public func encode(_ table: Lookup, to output: any MTLTexture, into graph: inout PassGraph, visibility: (any MTLTexture)? = nil, colorSpace: PixelColorSpace? = nil) throws(RenderingError) {
         try RenderingError.require(canReuse(table), .parameters)
-        try output.validateField(inputs: [table.scattering, visibility].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
-        let radius = Float(min(max(solarAngularRadius.radians, 0), Double.pi / 4))
-        let radiance = pointwiseMax(solarRadiance, SIMD3<Float>.zero)
+        let textures = [table.scattering, visibility, table.optics.depth]
+        try output.validateField(inputs: textures.compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
+        let radius = table.record.solar_radius
+        let limb = simd_clamp(solarLimbDarkening, 0, 1)
+        let projectedRadius = sin(radius)
+        let projectedArea = Float.pi * projectedRadius * projectedRadius * (1 - limb / 3)
+        let energy = projectedArea > 0 ? table.record.irradiance / projectedArea : .zero
+        let limit = output.pixelFormat == .rgba16Float ? Float(Float16.greatestFiniteMagnitude) : Float.greatestFiniteMagnitude
         let record = ClearSkyRecord(
-            camera: camera.record, sun: normalizedSun, exposure: max(exposure, 0), encoding: colorSpace?.displayEncoding ?? .linearSRGB, solar_radius: radius, solar_radiance: radiance)
-        let pass = EffectLibrary.pass(visibility == nil ? "clear_sky" : "clear_sky_masked", textures: [output, table.scattering, visibility], buffers: [.value(record)])
+            camera: camera.record, sun: normalizedSun, solar_radiance: energy, exposure: max(exposure, 0), encoding: colorSpace?.displayEncoding ?? .linearSRGB,
+            solar_radius: showSolarDisc ? radius : 0, limb_darkening: limb, observer_radius: table.record.medium.planet_radius + table.record.altitude, output_limit: limit)
+        let pass = EffectLibrary.pass(visibility == nil ? "clear_sky" : "clear_sky_masked", textures: [output] + textures, buffers: [.value(record), .value(table.record.medium)])
         try EffectLibrary.encode([pass], into: &graph, label: "Effects.ClearSky")
     }
 
@@ -115,7 +182,11 @@ public struct ClearSky: Equatable, Sendable {
         return length.isFinite && length > 0 ? sun / length : SIMD3(0, 1, 0)
     }
 
-    private var sampleCount: UInt32 { UInt32(min(max(samples, 4), 256)) }
+    fileprivate var record: SkyAirRecord {
+        SkyAirRecord(
+            medium: air.record, irradiance: pointwiseMax(solarIrradiance, .zero), sun: normalizedSun, altitude: max(air.observerAltitude, 0),
+            solar_radius: Float(simd_clamp(solarAngularRadius.radians, 0, Double.pi / 4)), samples: UInt32(min(max(samples, 4), 256)))
+    }
 }
 
 public struct CloudLayer: Equatable, Sendable {
@@ -151,9 +222,13 @@ public struct CloudLayer: Equatable, Sendable {
     public var sun: SIMD3<Float>
     public var sunlight: Float
     public var steps: Int
-    public var maxDistance: Float
-    public var observerAltitude: Float
-    public var planetRadius: Float
+    public var maxDistance: Float?
+    public var atmosphere: ClearSky.Air
+    public var scatteringAlbedo: Float
+    public var forwardAsymmetry: Float
+    public var backwardAsymmetry: Float
+    public var forwardShare: Float
+    public var shadowSteps: Int
     public var shadingScale: Float
     public var historyOffset: SIMD2<Float>
     public var historyRejection: Float
@@ -162,8 +237,9 @@ public struct CloudLayer: Equatable, Sendable {
 
     public init(
         sun: SIMD3<Float>, genus: Genus = .cumulus, altitude: ClosedRange<Float>? = nil, coverage: Float = 0.54, density: Float = 2.5, turbulenceScale: Float = 3, edgeErosion: Float = 0.23,
-        wind: SIMD2<Float> = SIMD2(0.015, 0), sunlight: Float = 7, steps: Int = 32, maxDistance: Float = 70, observerAltitude: Float = 0.16, camera: BackgroundCamera = .init(), seed: UInt32 = 0,
-        planetRadius: Float? = nil, shadingScale: Float = 1, historyOffset: SIMD2<Float> = .zero, historyRejection: Float = 1
+        wind: SIMD2<Float> = SIMD2(0.015, 0), sunlight: Float = 7, steps: Int = 32, maxDistance: Float? = nil, atmosphere: ClearSky.Air = .init(), camera: BackgroundCamera = .init(), seed: UInt32 = 0,
+        shadingScale: Float = 1, historyOffset: SIMD2<Float> = .zero, historyRejection: Float = 1, scatteringAlbedo: Float = 0.998, forwardAsymmetry: Float = 0.62, backwardAsymmetry: Float = -0.25,
+        forwardShare: Float = 0.84, shadowSteps: Int = 8
     ) {
         self.genus = genus
         self.altitude = altitude ?? genus.altitude
@@ -176,8 +252,12 @@ public struct CloudLayer: Equatable, Sendable {
         self.sunlight = sunlight
         self.steps = steps
         self.maxDistance = maxDistance
-        self.observerAltitude = observerAltitude
-        self.planetRadius = planetRadius ?? terrestrialRadius
+        self.atmosphere = atmosphere
+        self.scatteringAlbedo = scatteringAlbedo
+        self.forwardAsymmetry = forwardAsymmetry
+        self.backwardAsymmetry = backwardAsymmetry
+        self.forwardShare = forwardShare
+        self.shadowSteps = shadowSteps
         self.shadingScale = shadingScale
         self.historyOffset = historyOffset
         self.historyRejection = historyRejection
@@ -187,49 +267,75 @@ public struct CloudLayer: Equatable, Sendable {
 
     public func encode(
         to output: any MTLTexture, at time: Double, into graph: inout PassGraph, history: (any MTLTexture)? = nil, historyWeight: Float = 0.8, resolutionScale: Double = 0.5,
-        session: ComputeEffectSession? = nil
+        session: ComputeEffectSession? = nil, sky: ClearSky.Lookup? = nil, optics: ClearSky.Optics? = nil
     ) throws(RenderingError) {
-        try output.validateWrite(inputs: [history].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
+        try output.validateWrite(inputs: [history, sky?.optics.depth].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         try RenderingError.require(resolutionScale.isFinite && resolutionScale > 0 && resolutionScale <= 1, .parameters)
         let session = session ?? ComputeEffectSession(device: output.device)
+        let lighting = try lighting(sky: sky, optics: optics, into: &graph)
         switch resolutionScale {
-        case 1: try march(to: output, at: time, history: history, historyWeight: historyWeight, session: session, into: &graph)
+        case 1: try march(to: output, at: time, history: history, historyWeight: historyWeight, lighting: lighting, session: session, into: &graph)
         default:
-            let layer = try sampled(width: output.width, height: output.height, scale: resolutionScale, at: time, history: history, historyWeight: historyWeight, session: session, into: &graph)
+            let layer = try sampled(
+                width: output.width, height: output.height, scale: resolutionScale, at: time, history: history, historyWeight: historyWeight, lighting: lighting, session: session, into: &graph)
             try EffectLibrary.encode([EffectLibrary.pass("cloud_resolve", textures: [output, layer])], into: &graph, label: "Effects.CloudLayer.resolve")
         }
     }
 
-    private func march(to output: any MTLTexture, at time: Double, history: (any MTLTexture)?, historyWeight: Float, session: ComputeEffectSession, into graph: inout PassGraph) throws(RenderingError)
-    {
+    private struct Lighting {
+        let optics: ClearSky.Optics
+        let air: SkyAirRecord
+    }
+
+    private func lighting(sky: ClearSky.Lookup?, optics: ClearSky.Optics?, into graph: inout PassGraph) throws(RenderingError) -> Lighting {
+        switch sky {
+        case let sky?: return Lighting(optics: sky.optics, air: sky.record)
+        case nil:
+            let clear = ClearSky(sun: sun, air: atmosphere, solarIrradiance: SIMD3(repeating: max(sunlight, 0)))
+            let optics = try atmosphere.prepare(into: &graph, reusing: optics)
+            return Lighting(optics: optics, air: clear.record)
+        }
+    }
+
+    private func march(
+        to output: any MTLTexture, at time: Double, history: (any MTLTexture)?, historyWeight: Float, lighting: Lighting, session: ComputeEffectSession, into graph: inout PassGraph
+    ) throws(RenderingError) {
         let travel = SIMD2<Float>(SIMD2<Double>(wind) * time)
+        let ground = lighting.air.medium.planet_radius
+        let chord: (Float) -> Float = { height in sqrt(max(0, height * (2 * ground + height))) }
+        let reach = maxDistance ?? (chord(altitude.upperBound) + chord(lighting.air.altitude))
         try RenderingError.require(
-            [travel.x, travel.y, altitude.lowerBound, altitude.upperBound, coverage, density, turbulenceScale, edgeErosion, sunlight, observerAltitude, maxDistance, historyWeight].allSatisfy(
-                \.isFinite), .parameters)
+            [travel.x, travel.y, altitude.lowerBound, altitude.upperBound, coverage, density, turbulenceScale, edgeErosion, reach, historyWeight].allSatisfy(\.isFinite), .parameters)
         let jitter = history == nil ? 0 : Float(time.truncatingRemainder(dividingBy: 1))
         let record = CloudsRecord(
-            camera: camera.record, sun: sun, base: SIMD2(altitude.lowerBound, max(altitude.upperBound, altitude.lowerBound + 0.01)), travel: travel, coverage: min(max(coverage, 0), 1),
-            density: max(density, 0), turbulence: max(turbulenceScale, 0.001), sunlight: max(sunlight, 0), altitude: observerAltitude, reach: max(maxDistance, 0.01),
-            history: min(max(historyWeight, 0), 1), steps: UInt32(min(max(steps, 4), 64)), seed: seed, erosion: min(max(edgeErosion, 0), 1), jitter: jitter, profile: genus.profile,
-            history_offset: historyOffset, planet_radius: planetRadius.isFinite ? max(planetRadius, 1) : terrestrialRadius, history_rejection: historyRejection.isFinite ? max(historyRejection, 0) : 1)
+            camera: camera.record, base: SIMD2(altitude.lowerBound, max(altitude.upperBound, altitude.lowerBound + 0.01)), travel: travel, coverage: simd_clamp(coverage, 0, 1),
+            density: max(density, 0), turbulence: max(turbulenceScale, 0.001), reach: max(reach, 0.01), history: simd_clamp(historyWeight, 0, 1), steps: UInt32(min(max(steps, 4), 128)), seed: seed,
+            erosion: simd_clamp(edgeErosion, 0, 1), jitter: jitter, shadow_steps: UInt32(min(max(shadowSteps, 2), 64)), profile: genus.profile, history_offset: historyOffset,
+            history_rejection: historyRejection.isFinite ? max(historyRejection, 0) : 1, scattering_albedo: simd_clamp(scatteringAlbedo, 0, 1),
+            phase: SIMD3(simd_clamp(forwardAsymmetry, -0.99, 0.99), simd_clamp(backwardAsymmetry, -0.99, 0.99), simd_clamp(forwardShare, 0, 1)))
         let quality = shadingScale.isFinite ? min(max(shadingScale, 0.25), 2) : 1
         let side = min(128, Int((Float(max(48, (max(output.width, output.height) + 7) / 8)) * quality).rounded(.up)))
         let slices = Int((Float(max(8, Int(record.steps) / 2)) * quality).rounded(.up))
         let shading = try session.resources(of: CloudsRecord.self, for: (side, slices), in: graph) { allocator throws(RenderingError) in
             try allocator.texture(width: side, height: slices, pixelFormat: .rg16Float, label: "Effects.CloudLayer.Shading", depth: side)
         }
-        let parameters = Pass.Argument.value(record)
-        let shade = EffectLibrary.pass("cloud_shading", textures: [shading], buffers: [parameters])
-        let march = EffectLibrary.pass(history == nil ? "cloud_layer" : "cloud_layer_temporal", textures: [output, shading, history], buffers: [parameters])
+        let parameters = [Pass.Argument.value(record), Pass.Argument.value(lighting.air)]
+        let shade = EffectLibrary.pass("cloud_shading", textures: [shading], buffers: parameters)
+        let march = EffectLibrary.pass(
+            history == nil ? "cloud_layer" : "cloud_layer_temporal", textures: [output, shading, history, lighting.optics.depth, lighting.optics.scattered], buffers: parameters)
         try EffectLibrary.encode([shade, march], into: &graph, label: "Effects.CloudLayer")
     }
 
     public func encodeQuarterSize(
-        width: Int, height: Int, at time: Double, session: ComputeEffectSession, into graph: inout PassGraph, history: (any MTLTexture)? = nil
-    ) throws(RenderingError) -> any MTLTexture { try sampled(width: width, height: height, scale: 0.25, at: time, history: history, historyWeight: 0.8, session: session, into: &graph) }
+        width: Int, height: Int, at time: Double, session: ComputeEffectSession, into graph: inout PassGraph, history: (any MTLTexture)? = nil, sky: ClearSky.Lookup? = nil,
+        optics: ClearSky.Optics? = nil
+    ) throws(RenderingError) -> any MTLTexture {
+        let lighting = try lighting(sky: sky, optics: optics, into: &graph)
+        return try sampled(width: width, height: height, scale: 0.25, at: time, history: history, historyWeight: 0.8, lighting: lighting, session: session, into: &graph)
+    }
 
     private func sampled(
-        width: Int, height: Int, scale: Double, at time: Double, history: (any MTLTexture)?, historyWeight: Float, session: ComputeEffectSession, into graph: inout PassGraph
+        width: Int, height: Int, scale: Double, at time: Double, history: (any MTLTexture)?, historyWeight: Float, lighting: Lighting, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) -> any MTLTexture {
         let (width, height) = (max(1, Int(Double(width) * scale)), max(1, Int(Double(height) * scale)))
         let layers = try session.resources(of: Self.self, for: (width, height), in: graph) { allocator throws(RenderingError) in
@@ -237,7 +343,7 @@ public struct CloudLayer: Equatable, Sendable {
         }
         let output = history.map { StorageIdentity.overlaps($0, layers[0]) } == true ? layers[1] : layers[0]
         try output.validateWrite(inputs: [history].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
-        try march(to: output, at: time, history: history, historyWeight: historyWeight, session: session, into: &graph)
+        try march(to: output, at: time, history: history, historyWeight: historyWeight, lighting: lighting, session: session, into: &graph)
         return output
     }
 }

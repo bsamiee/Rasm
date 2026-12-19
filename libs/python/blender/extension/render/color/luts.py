@@ -1,15 +1,14 @@
-"""LUT formats, tetrahedral lattice export delegating to `rasm.imaging.color.luts`, compositor chain LUT baking, tone views, strip bakes, and targeted cache invalidation on reload."""
+"""LUT formats, compositor and sequencer bakes, and file reloads through OCIO."""
 
-from collections.abc import Generator, Iterable, Sequence
+from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager, ExitStack
 from functools import cached_property, partial
-import hashlib
 import os
 from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, Protocol
+from typing import Annotated, ClassVar, Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -21,72 +20,28 @@ import PyOpenColorIO
 
 from rasm.imaging.color.luts import Lattice, LATTICE_SIZES, LutFormat, LutOutput, Shaper
 from rasm.imaging.color.processors import converted, DisplayView
-from rasm.imaging.files.images import ImageFile, read_file, Storage
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.imaging.files.formats import Storage
+from rasm.imaging.files.images import ImageFile, read_file
+from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
+from rasm.records.stores import content_hash
 
 from ...commands.invocations import Save
-from ...commands.operators import Call, called, Done, Operator
+from ...commands.native import called
+from ...commands.operators import Call, Done, Operator
 from ...data.ids.ownership import Mark, Ownership, Saved
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, Resource
 from ...data.rna.conditions import Count, Job
 from ...data.rna.descriptors import Descriptor, Value
+from ...data.rna.enums import case_choices, choices
 from ...data.rna.paths import rna, RnaPath, rooted
-from ...data.rna.properties import case_choices, choices
 from ...data.rna.snapshots import assigned, Snapshot
 from ...nodes.graph import member_paths
-from ..outputs.formats import OutputFormat
+from ..compositor.catalog import OfferedEffects
 from ..outputs.results import intermediate, INTERMEDIATES
 from ..previews.runtime import PreviewScene
-from .buffers import invalidate_processor_cache
-from .spaces import viewed
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class OwnedKey(Protocol):
-    """Minimal ownership descriptor carrying only its ownership key."""
-
-    @property
-    def key(self) -> Key:
-        """Ownership key."""
-        ...
-
-
-class PinnedRef(Protocol):
-    """Minimal pinned-entry protocol carrying its ownership key."""
-
-    @property
-    def ownership(self) -> OwnedKey:
-        """Group tree ownership descriptor for this pinned entry."""
-        ...
-
-
-class RowRef(Protocol):
-    """Minimal offered-effect protocol carrying its unique record kind key."""
-
-    @property
-    def kind(self) -> Key:
-        """Unique effect kind key."""
-        ...
-
-
-class EffectCatalog(Protocol):
-    """Minimal compositor effect catalog interface for LUT selection and chain baking without coupling to compositor modules."""
-
-    @property
-    def pinned(self) -> Sequence[PinnedRef]:
-        """Pinned compositor entries excluded from user LUT bakes."""
-        ...
-
-    def row(self, identity: Identity, entry: bpy.types.SceneCompositorEffect) -> Option[RowRef]:
-        """Resolves the catalog effect definition owning `entry`, Nothing for user groups."""
-        ...
-
-    def pointwise(self, identity: Identity, entry: bpy.types.SceneCompositorEffect) -> Outcome[object]:
-        """Validates whether `entry` is pointwise-compatible for LUT sampling."""
-        ...
-
+from ..sessions.capture import capture_format
+from .spaces import viewed, working_space
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -101,17 +56,36 @@ class LatticeFields(bpy.types.PropertyGroup):
     size: Annotated[int, bpy.props.IntProperty(name="Size", description="Nodes along each axis", min=LATTICE_SIZES.start, max=LATTICE_SIZES[-1], default=Lattice().size)]
     spacing: Annotated[str, bpy.props.EnumProperty(name="Shaper", description="Encoding before table", items=case_choices(Shaper), default=type(Lattice().shaper).__name__)]
 
+    def lattice(self) -> Lattice:
+        """The lattice described by these fields in its native OCIO shaper."""
+        return Lattice(size=self.size, shaper=msgspec.convert({"kind": self.spacing}, Shaper.__value__))
+
 
 class Baking(LatticeFields):
     """Native bake format and its sampled lattice."""
 
     format: Annotated[str, bpy.props.EnumProperty(name="Format", items=choices((row.name, f"{row.name} (.{row.extension})", "") for row in LutFormat.bakeable()))]
 
+    def writer(self, lattice: Lattice | None = None) -> LutOutput:
+        """Returns a writer sampling at the supplied or selected lattice where the native format needs one."""
+        form = FORMATS[self.format]
+        return LutOutput(format=form, lattice=NOTHING if form in LutFormat.writable() else Some(LatticeFields.lattice(self) if lattice is None else lattice))
+
+    def baked(self, path: Path, sample: Callable[[NDArray[numpy.float32]], Outcome[NDArray[numpy.float32]]], /) -> Outcome[tuple[Path, ...]]:
+        """Writes the selected LUT from an operation sampled over the form's lattice."""
+        lattice = Baking.lattice(self)
+        return lattice.samples().bind(sample).bind(lambda values: Baking.writer(self, lattice).written({path: lattice.transform(values)}))
+
 
 class Writing(bpy.types.PropertyGroup):
     """Exact transform output in a native matrix-capable format."""
 
     format: Annotated[str, bpy.props.EnumProperty(name="Format", items=choices((row.name, f"{row.name} (.{row.extension})", "") for row in LutFormat.writable()))]
+
+    @property
+    def writer(self) -> LutOutput:
+        """The selected exact transform writer."""
+        return LutOutput(format=FORMATS[self.format])
 
 
 class ToneView(LatticeFields):
@@ -148,23 +122,24 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     def sequenced(self, call: Call[Baking], active: bpy.types.Strip, space: str) -> Outcome[Done]:
         """Samples strip modifiers in one sequencer render over their native space."""
-        lattice = lattice_of(call.properties)
+        config = PyOpenColorIO.GetCurrentConfig()
+        output = capture_format(config)
 
-        def arranged(scene: bpy.types.Scene, nodes: Path, look: Path) -> Outcome[None]:
-            match scene.sequence_editor_create().strips.new_image(name="Lattice", filepath=str(nodes), channel=1, frame_start=1), scene.sequencer_colorspace_settings:
+        def arranged(scene: bpy.types.Scene, look: Path, size: tuple[int, int], nodes: Path) -> Outcome[None]:
+            frame = scene.frame_start
+            match scene.sequence_editor_create().strips.new_image(name=nodes.stem, filepath=str(nodes), channel=1, frame_start=frame), scene.sequencer_colorspace_settings:
                 case bpy.types.ImageStrip(
                     colorspace_settings=bpy.types.ColorManagedInputColorspaceSettings() as strip_space
                 ) as strip, bpy.types.ColorManagedSequencerColorspaceSettings() as sequencer:
                     settings: dict[RnaPath, Value] = {
-                        ("render", "resolution_x"): lattice.size**2,
-                        ("render", "resolution_y"): lattice.size,
+                        ("render", "resolution_x"): size[0],
+                        ("render", "resolution_y"): size[1],
                         ("render", "resolution_percentage"): 100,
                         ("render", "use_sequencer"): True,
                         ("render", "use_compositing"): False,
                         ("render", "filepath"): str(look),
-                        **member_paths(OutputFormat(media_type="IMAGE", file_format="OPEN_EXR", color_depth="32").members(("render", "image_settings"))),
-                        ("frame_start",): 1,
-                        ("frame_end",): 1,
+                        **member_paths(output.members(("render", "image_settings"))),
+                        ("frame_end",): frame,
                     }
                     return paired(assigned(scene, settings), assigned(sequencer, {("name",): space}), assigned(strip_space, {("name",): space})).bind(
                         lambda _: accumulated(
@@ -174,28 +149,19 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 case strip, _:
                     return Error(Fault.of(Reason.ABSENT, strip, member="colorspace_settings"))
 
-        def rendered(scene: bpy.types.Scene, config: PyOpenColorIO.Config, folder: Path) -> Outcome[ImageFile]:
+        def rendered(folder: Path, scene: bpy.types.Scene, plane: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
+            height, width = plane.shape[:2]
             return (
-                lattice
-                .samples()
-                .bind(lambda plane: ImageFile(pixels=plane, colorspace=space).written(folder / "nodes.exr", Storage(), {}, config))
-                .bind(lambda nodes: arranged(scene, nodes, folder / "look"))
+                ImageFile(pixels=plane, colorspace=space)
+                .written(folder / "nodes.exr", Storage(), {}, config)
+                .bind(partial(arranged, scene, folder / "look", (width, height)))
                 .bind(lambda _: called(bpy.ops.render.render, {"scene": scene.name, "animation": True}))
-                .bind(lambda _: read_file(Path(scene.render.frame_path(frame=1)), config))
+                .bind(lambda _: read_file(Path(scene.render.frame_path(frame=scene.frame_start)), config, channels=Some((0, 1, 2))))
+                .bind(lambda look: converted(config, PyOpenColorIO.ColorSpaceTransform(src=look.colorspace, dst=space), look.pixels))
             )
 
-        def tabled(config: PyOpenColorIO.Config, look: ImageFile) -> Outcome[PyOpenColorIO.GroupTransform]:
-            return converted(config, PyOpenColorIO.ColorSpaceTransform(src=look.colorspace, dst=space), numpy.ascontiguousarray(look.pixels[..., :3])).map(lattice.transform)
-
-        config = PyOpenColorIO.GetCurrentConfig()
-        with self.staged(call.identity) as built, TemporaryDirectory(dir=bpy.app.tempdir) as folder:
-            return (
-                built
-                .bind(lambda scene: rendered(scene, config, Path(folder)))
-                .bind(lambda look: tabled(config, look))
-                .bind(lambda transform: output(call.properties).written({call.paths[0]: transform}))
-                .map(Done.wrote)
-            )
+        with self.staged(call.identity) as built, TemporaryDirectory(dir=bpy.app.tempdir or None) as folder:
+            return built.bind(lambda scene: Baking.baked(call.properties, call.paths[0], partial(rendered, Path(folder), scene))).map(Done.wrote)
 
     def bake_strip(self, call: Call[Baking]) -> Outcome[Done]:
         """Bake active strip modifiers in sequencer space."""
@@ -213,12 +179,14 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
-class LutSession(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class LutSession:
     """Per-session LUT modification stamps, active OCIO-bypass aliases, and managed temporary alias folder."""
 
-    folder: Path
-    stamps: dict[str, tuple[int, int]]
-    aliases: dict[str, str]
+    __slots__ = ("files", "folder")
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.files: dict[str, tuple[tuple[int, int, int, int, int], str]] = {}
 
 
 @contextmanager
@@ -226,7 +194,7 @@ def lut_session(identity: Identity) -> Generator[LutSession]:
     """Holds a session-scoped temporary folder for modified LUT reload aliases until extension unregister."""
     base = bpy.app.tempdir if bpy.app.tempdir and Path(bpy.app.tempdir).is_dir() else None
     with TemporaryDirectory(prefix=f"{identity.manifest.id}_luts_", dir=base) as folder:
-        yield LutSession(folder=Path(folder), stamps={}, aliases={})
+        yield LutSession(Path(folder))
 
 
 STAMPS: Final = Resource[LutSession](made=lut_session)
@@ -234,23 +202,12 @@ STAMPS: Final = Resource[LutSession](made=lut_session)
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def lattice_of(fields: LatticeFields) -> Lattice:
-    """Returns the tetrahedral lattice `fields` chooses, delegating to `rasm.imaging.color.luts.Lattice`."""
-    return Lattice(size=fields.size, shaper=msgspec.convert({"kind": fields.spacing}, Shaper.__value__))
-
-
-def output(properties: Baking) -> LutOutput:
-    """Returns the exact writer of a format `GroupTransform` writes, else a bake at the form's lattice."""
-    row = FORMATS[properties.format]
-    return LutOutput(format=row, lattice=NOTHING if row in LutFormat.writable() else Some(lattice_of(properties)))
-
-
 def extension(properties: Baking | Writing) -> tuple[str]:
     """Returns the chosen format's file extension."""
     return (f".{FORMATS[properties.format].extension}",)
 
 
-def selected(rows: EffectCatalog, identity: Identity, scene: bpy.types.Scene, kinds: Option[frozenset[Key]] = NOTHING) -> tuple[tuple[bpy.types.SceneCompositorEffect, ...], tuple[Fault, ...]]:
+def selected(rows: OfferedEffects, identity: Identity, scene: bpy.types.Scene, kinds: Option[frozenset[Key]] = NOTHING) -> tuple[tuple[bpy.types.SceneCompositorEffect, ...], tuple[Fault, ...]]:
     """Returns render-enabled pointwise entries matching `kinds` (all non-pinned entries when unset) and faults of skipped entries."""
     pinned = frozenset(held.ownership.key for held in rows.pinned)
 
@@ -262,31 +219,26 @@ def selected(rows: EffectCatalog, identity: Identity, scene: bpy.types.Scene, ki
     return tuple(entry for entry, read_out in checked if read_out.is_ok()), tuple(fault for _, read_out in checked for fault in read_out.swap().default_value(()))
 
 
-def closing(rows: EffectCatalog, identity: Identity, scene: bpy.types.Scene, entries: Iterable[bpy.types.SceneCompositorEffect], *, formation_kind: Key | None = None) -> Option[DisplayView]:
+def closing(rows: OfferedEffects, identity: Identity, scene: bpy.types.Scene, entries: Iterable[bpy.types.SceneCompositorEffect], *, formation_kind: Key | None = None) -> Option[DisplayView]:
     """Returns the scene view closing `entries` when none already performs display formation."""
     has_formation = formation_kind is not None and any(rows.row(identity, entry).filter(lambda row: row.kind == formation_kind).is_some() for entry in entries)
     return NOTHING if has_formation else Some(viewed(scene))
 
 
-def bake_chain_lut(rows: EffectCatalog, call: Call[Baking], *, formation_kind: Key | None = None, kinds: Option[frozenset[Key]] = NOTHING, preview: PreviewScene | None = None) -> Outcome[Done]:
+def bake_chain_lut(rows: OfferedEffects, call: Call[Baking], *, formation_kind: Key | None = None, kinds: Option[frozenset[Key]] = NOTHING, preview: PreviewScene | None = None) -> Outcome[Done]:
     """Samples render-enabled pointwise compositor entries onto a tetrahedral lattice and writes the requested LUT file."""
-    lattice = lattice_of(call.properties)
     sampler = preview if preview is not None else PreviewScene()
 
     def baked(scene: bpy.types.Scene) -> Outcome[Done]:
         entries, left = selected(rows, call.identity, scene, kinds)
         view = closing(rows, call.identity, scene, entries, formation_kind=formation_kind)
+        config, working = PyOpenColorIO.GetCurrentConfig(), working_space()
 
         def form_values(values: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
-            return view.map(lambda held: held.form(PyOpenColorIO.GetCurrentConfig(), values)).default_value(Ok(values))
+            return view.map(lambda held: held.form(config, values, working)).default_value(Ok(values))
 
-        return (
-            lattice
-            .samples()
-            .bind(lambda plane: sampler.sampled(call.identity, scene, entries, plane))
-            .bind(form_values)
-            .bind(lambda values: output(call.properties).written({call.paths[0]: lattice.transform(values)}))
-            .map(lambda paths: Done(notes=Done.wrote(paths).notes, skipped=left))
+        return Baking.baked(call.properties, call.paths[0], lambda plane: sampler.sampled(call.identity, scene, entries, plane).bind(form_values)).map(
+            lambda paths: msgspec.structs.replace(Done.wrote(paths), skipped=left)
         )
 
     return rooted(bpy.types.Scene, call.context).bind(baked)
@@ -309,51 +261,30 @@ def reloaded(identity: Identity, path: str, config: PyOpenColorIO.Config) -> Out
         )
 
     def held(status: os.stat_result) -> Outcome[str]:
-        stamp = (status.st_mtime_ns, status.st_size)
-        if name not in session.stamps:
-            session.stamps[name] = stamp
-            session.aliases[name] = name
-            return Ok(name)
-        if session.stamps[name] == stamp:
-            return Ok(session.aliases[name])
-        prior_alias = session.aliases.get(name)
-        invalidate_processor_cache(path=name)
-        if prior_alias is not None and prior_alias != name:
-            invalidate_processor_cache(path=prior_alias)
+        stamp = (status.st_dev, status.st_ino, status.st_mtime_ns, status.st_ctime_ns, status.st_size)
+        match session.files.get(name):
+            case None:
+                session.files[name] = stamp, name
+                return Ok(name)
+            case previous, active if previous == stamp:
+                return Ok(active)
+            case _, prior_alias:
+                pass
         config.clearProcessorCache()
-        digest = hashlib.blake2b(f"{name}\0{stamp[0]}\0{stamp[1]}".encode(), digest_size=12).hexdigest()
-        alias = session.folder / f"{digest}{resolved.suffix}"
+        alias = session.folder / f"{content_hash(LutSession, name, stamp).hex()}{resolved.suffix}"
 
         def record(active: str) -> str:
-            if prior_alias is not None and prior_alias not in {name, active}:
-                Path(prior_alias).unlink(missing_ok=True)
-            session.stamps[name] = stamp
-            session.aliases[name] = active
+            match prior_alias:
+                case previous if previous not in {name, active}:
+                    Path(previous).unlink(missing_ok=True)
+            session.files[name] = stamp, active
             return active
 
-        return link_alias(alias).map(record)
+        return link_alias(alias).bind(lambda active: catch(record, exception=OSError)(active).map_error(partial(Fault.of, Reason.UNWRITABLE, alias)))
 
     return catch(resolved.stat, exception=OSError)().map_error(partial(Fault.of, Reason.UNREADABLE, resolved)).bind(held)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "FORMATS",
-    "Baking",
-    "EffectCatalog",
-    "LatticeFields",
-    "LutExport",
-    "OwnedKey",
-    "PinnedRef",
-    "RowRef",
-    "ToneView",
-    "Writing",
-    "bake_chain_lut",
-    "closing",
-    "extension",
-    "lattice_of",
-    "output",
-    "reloaded",
-    "selected",
-]
+__all__ = ["Baking", "LutExport", "ToneView", "Writing", "bake_chain_lut", "closing", "extension", "reloaded", "selected"]

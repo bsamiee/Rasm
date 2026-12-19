@@ -2,7 +2,6 @@ using System.Globalization;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
-using Rhino.DocObjects;
 using Rhino.UI;
 using UnitsNet;
 using static Rhino.DocObjects.DimensionStyle;
@@ -30,8 +29,8 @@ public sealed record LengthText(double Value, LengthUnit Units, string Text, Len
             }));
 
     private static Fin<LengthText> ParseWith(string text, Rhino.Input.StringParserSettings settings) {
-        using LengthValue? parsed = LengthValue.Create(text, settings, out bool parsedAll);
-        return parsed is not null && parsedAll && !parsed.IsUnset()
+        using LengthValue parsed = LengthValue.Create(text, settings, out bool parsedAll);
+        return parsedAll && !parsed.IsUnset()
             ? new LengthText(parsed.Length(), parsed.Units, parsed.LengthString, parsed.LengthStringFormat, parsed.ContextLocaleId)
             : Fault.Of(RhinoReason.Unreadable, text);
     }
@@ -141,18 +140,18 @@ public sealed partial class DocumentUnits {
             : text;
     }
 
-    public Fin<string> FormatArea(double area, DimensionStyle style, bool alternate = false)
-        => Length.IsKnownUnitSystem(out UnitSystem system)
+    public Fin<string> FormatArea(double area, Rhino.DocObjects.DimensionStyle style, bool alternate = false)
+        => Length.IsKnownUnitSystem(out Rhino.UnitSystem system)
             ? Localization.FormatArea(area, system, style, alternate)
             : Fault.Of(RhinoReason.Unsupported, Length);
 
-    public Fin<string> FormatVolume(double volume, DimensionStyle style, bool alternate = false)
-        => Length.IsKnownUnitSystem(out UnitSystem system)
+    public Fin<string> FormatVolume(double volume, Rhino.DocObjects.DimensionStyle style, bool alternate = false)
+        => Length.IsKnownUnitSystem(out Rhino.UnitSystem system)
             ? Localization.FormatVolume(volume, system, style, alternate)
             : Fault.Of(RhinoReason.Unsupported, Length);
 
-    public Fin<string> FormatDistanceAndTolerance(double distance, DimensionStyle style, bool alternate = false)
-        => Length.IsKnownUnitSystem(out UnitSystem system)
+    public Fin<string> FormatDistanceAndTolerance(double distance, Rhino.DocObjects.DimensionStyle style, bool alternate = false)
+        => Length.IsKnownUnitSystem(out Rhino.UnitSystem system)
             ? Localization.FormatDistanceAndTolerance(distance, system, style, alternate)
             : Fault.Of(RhinoReason.Unsupported, Length);
 

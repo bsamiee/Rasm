@@ -75,9 +75,9 @@ CASES = frozendict(
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def test_a_log_field_lost_to_event_text_a_positional_value_or_a_discarded_binding_reports(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
+def test_a_log_field_lost_to_event_text_a_positional_value_or_a_discarded_binding_reports(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
     """f-string and `%` events report as formatted text, values past the event as positional arguments, and a discarded `bind` as discarded.
 
     Literal and typed spreads, nested spreads, and final aliases, `log` reading its event after the level; keyword fields, a used binding, a value after a spread of unknown length, a name rebound off structlog, and another logger pass.
     """
-    assert unmatched[case] == ((), ())
+    assert unmatched == ((), ())

@@ -1,6 +1,7 @@
 """Theme colors, region overlap, HDR display capabilities, and interface metrics."""
 
 from collections.abc import Iterable
+from colorsys import hls_to_rgb, rgb_to_hls
 from enum import IntEnum
 import math
 from typing import Final, Self, SupportsFloat, TYPE_CHECKING
@@ -47,34 +48,6 @@ class Checker(msgspec.Struct, frozen=True, kw_only=True):
     cell: int
 
 
-class HdrDisplay(msgspec.Struct, frozen=True, kw_only=True):
-    """Blender 5.4 HDR display capability across the GPU backend, window surface, and scene view transform."""
-
-    gpu_supported: bool
-    window_supported: bool
-    view_is_hdr: bool
-
-    @property
-    def active(self) -> bool:
-        """Whether the GPU backend, window surface, and active view transform all output HDR color."""
-        return self.gpu_supported and self.window_supported and self.view_is_hdr
-
-    @classmethod
-    def read(cls, window: bpy.types.Window | None = None, scene: bpy.types.Scene | None = None) -> Self:
-        """Reads HDR capability from `gpu.capabilities.hdr_support_get()`, `Window.support_hdr_color`, and `view_settings.is_hdr`."""
-        active_window = window if window is not None else bpy.context.window
-        active_scene = scene if scene is not None else bpy.context.scene
-        try:
-            gpu_supported = bool(gpu.capabilities.hdr_support_get())
-        except SystemError:
-            gpu_supported = False
-        return cls(
-            gpu_supported=gpu_supported,
-            window_supported=bool(active_window.support_hdr_color) if active_window is not None else False,
-            view_is_hdr=bool(active_scene.view_settings.is_hdr) if active_scene is not None else False,
-        )
-
-
 class Metrics(msgspec.Struct, frozen=True, kw_only=True):
     """Interface scale and pixel size with Blender's derived sizes."""
 
@@ -87,9 +60,9 @@ class Metrics(msgspec.Struct, frozen=True, kw_only=True):
     # --- [READS]
 
     @classmethod
-    def read(cls) -> Self:
+    def read(cls, context: bpy.types.Context | None = None, /) -> Self:
         """Reads metrics from running preferences, falling back to view scale while no window sets system scale."""
-        match bpy.context.preferences:
+        match (context if context is not None else bpy.context).preferences:
             case bpy.types.Preferences(system=system, view=view) as preferences:
                 return cls(scale=system.ui_scale if system.ui_scale > 0.0 else view.ui_scale, pixel_size=int(system.pixel_size), preferences=preferences)
             case other:
@@ -136,13 +109,23 @@ class Metrics(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [STYLES]
 
+    @property
+    def theme(self) -> bpy.types.Theme:
+        """Active Blender theme."""
+        return self.preferences.themes[0]
+
+    @property
+    def styles(self) -> bpy.types.ThemeStyle:
+        """Active UI font roles for use with the default BLF face."""
+        return self.preferences.ui_styles[0]
+
     def font(self, style: bpy.types.ThemeFontStyle, factor: float = 1.0) -> float:
         """Returns a theme font style's size times `factor` in device pixels."""
         return float(self.scaled(style.points * factor))
 
     def checker(self) -> Checker:
         """Reads transparency checker."""
-        ui = self.preferences.themes[0].user_interface
+        ui = self.theme.user_interface
         return Checker(primary=display_color(ui.transparent_checker_primary), secondary=display_color(ui.transparent_checker_secondary), cell=ui.transparent_checker_size * self.pixel_size)
 
 
@@ -178,6 +161,8 @@ class Theme(msgspec.Struct, frozen=True, kw_only=True):
                 return display_color(theme.user_interface.panel_text)
             case _, "CHANNELS":
                 return display_color(theme.regions.channels.text)
+            case _, "SCRUBBING":
+                return display_color(theme.regions.scrubbing.text)
             case _:
                 return display_color(self.editor.text)
 
@@ -187,22 +172,27 @@ class Theme(msgspec.Struct, frozen=True, kw_only=True):
         match self.region:
             case "CHANNELS":
                 return display_color(self.preferences.themes[0].regions.channels.text_selected)
+            case "SCRUBBING":
+                return self.text
             case _:
                 return display_color(self.editor.text_hi)
 
     @property
     def back(self) -> Color:
         """Region background display color, opaque unless the region overlaps."""
-        theme, space = self.preferences.themes[0], self.editor
+        theme = self.preferences.themes[0]
         match self.space, self.region:
             case "SEQUENCE_EDITOR", "PREVIEW":
                 stored = theme.sequence_editor.preview_back
             case _, "WINDOW" | "PREVIEW":
+                space = self.editor
                 stored = space.gradients.high_gradient if isinstance(space, bpy.types.ThemeSpaceGradient) else space.back
             case _, "HEADER" | "FOOTER" | "TOOL_HEADER":
-                stored = space.header
+                stored = self.editor.header
             case _, "CHANNELS":
                 stored = theme.regions.channels.back
+            case _, "SCRUBBING":
+                return display_color(theme.regions.scrubbing.back)
             case _, "NAVIGATION_BAR":
                 stored = theme.regions.sidebars.tab_back
             case _, "ASSET_SHELF":
@@ -218,6 +208,14 @@ class Theme(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def hdr_active(window: bpy.types.Window | None, scene: bpy.types.Scene | None, /) -> bool:
+    """Reads whether the backend, window and chosen scene can output HDR."""
+    try:
+        return bool(window is not None and window.support_hdr_color and scene is not None and scene.view_settings.is_hdr and gpu.capabilities.hdr_support_get())
+    except SystemError:
+        return False
+
+
 def overlaps(preferences: bpy.types.Preferences, space: "rna_enums.SpaceTypeItems", region: "rna_enums.RegionTypeItems") -> bool:
     """Returns whether a region of the editor draws over its window region under the region overlap preference and the 3D View header alpha."""
     match space, region:
@@ -227,32 +225,54 @@ def overlaps(preferences: bpy.types.Preferences, space: "rna_enums.SpaceTypeItem
             return False
         case "VIEW_3D", "HEADER":
             return display_color(preferences.themes[0].view_3d.space.header)[3] < 1.0
-        case "NODE_EDITOR", "TOOLS" | "UI" | "ASSET_SHELF" | "ASSET_SHELF_HEADER":
+        case "NODE_EDITOR" | "VIEW_3D" | "IMAGE_EDITOR", "TOOLS" | "UI" | "ASSET_SHELF" | "ASSET_SHELF_HEADER":
             return True
-        case "VIEW_3D" | "IMAGE_EDITOR", "TOOLS" | "UI" | "TOOL_PROPS" | "FOOTER" | "TOOL_HEADER" | "ASSET_SHELF" | "ASSET_SHELF_HEADER":
+        case "VIEW_3D" | "IMAGE_EDITOR", "TOOL_PROPS" | "FOOTER" | "TOOL_HEADER":
             return True
         case _:
             return False
 
 
 def display_color(values: Shade) -> Color:
-    """Returns RGB or RGBA as a pure 4-float display RGBA tuple, alpha 1 when absent."""
-    match values:
-        case mathutils.Color(r=red, g=green, b=blue):
-            return (float(red), float(green), float(blue), 1.0)
-        case Iterable():
-            channels = tuple(float(channel) for channel in values if isinstance(channel, SupportsFloat))
-        case _:
-            raise TypeError(values)
-    match channels:
-        case (red, green, blue):
-            return (red, green, blue, 1.0)
-        case (red, green, blue, alpha, *_):
-            return (red, green, blue, alpha)
+    """Returns display-encoded RGBA with opaque alpha for RGB input."""
+    if isinstance(values, mathutils.Color):
+        return values.r, values.g, values.b, 1.0
+    if not isinstance(values, Iterable):
+        raise TypeError(values)
+    channels: Iterable[object] = values
+    match tuple(float(channel) for channel in channels if isinstance(channel, SupportsFloat)):
+        case (red, green, blue, *alpha):
+            return red, green, blue, alpha[0] if alpha else 1.0
         case _:
             raise ValueError(values)
 
 
+def widget_colors(widget: bpy.types.ThemeWidgetColors, /, *, selected: bool = False, hovered: bool = False) -> tuple[Color, Color, Color]:
+    """Returns a native widget role's unshaded fill, outline, and text."""
+    if selected:
+        return display_color(widget.inner_sel), display_color(widget.outline_sel), display_color(widget.text_sel)
+    fill, outline, text = map(display_color, (widget.inner, widget.outline, widget.text))
+    if not hovered:
+        return fill, outline, text
+    weights = (0.2126, 0.7152, 0.0722)
+    dark = math.sumprod(text[:3], weights) > math.sumprod(fill[:3], weights)
+    red, green, blue, alpha = ((rest + active) * 0.5 for rest, active in zip(outline, display_color(widget.outline_sel), strict=True))
+    fill_factor, text_factor = (1.2, 1.25) if dark else (1.1, 0.8)
+    return _hovered(fill, fill_factor), (red, green, blue, alpha), _hovered(text, text_factor)
+
+
+def shaded_color(color: Color, offset: int, /) -> Color:
+    """Offsets RGB by a native theme color amount in byte units and keeps alpha."""
+    shade = offset / 255.0
+    red, green, blue = (min(1.0, max(0.0, channel + shade)) for channel in color[:3])
+    return red, green, blue, color[3]
+
+
+def _hovered(color: Color, factor: float, /) -> Color:
+    hue, lightness, saturation = rgb_to_hls(*color[:3])
+    return (*hls_to_rgb(hue, min(1.0, lightness * factor), min(1.0, saturation * 1.15)), color[3])
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CLEAR", "Checker", "Color", "HdrDisplay", "Metrics", "Shade", "Spacing", "Theme", "display_color", "overlaps"]
+__all__ = ["CLEAR", "Checker", "Color", "Metrics", "Shade", "Spacing", "Theme", "display_color", "hdr_active", "overlaps", "shaded_color", "widget_colors"]

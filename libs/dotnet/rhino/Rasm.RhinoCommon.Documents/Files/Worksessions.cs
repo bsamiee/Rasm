@@ -55,7 +55,7 @@ public static class Worksessions {
     public static IO<WorksessionInfo> Info(RhinoDoc doc, bool checkForUpdates = true) => IO.lift(() => Snapshot(doc, checkForUpdates)).OnMainThread;
 
     public static IO<Seq<WorksessionInfo>> Catalog
-        => IO.lift(() => Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: true)).Map(static doc => Snapshot(doc, checkForUpdates: false))).OnMainThread;
+        => IO.lift(static () => Conversions.Rows(RhinoDoc.OpenDocuments(includeHeadless: true)).Map(static doc => Snapshot(doc, checkForUpdates: false))).OnMainThread;
 
     public static IO<RhinoDoc> Open(FilePath path)
         => path.Existing.Bind(static held => IO.lift(() => Conversions.Required(Worksession.Open(held), subject: held)).OnMainThread);

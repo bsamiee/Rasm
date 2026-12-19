@@ -23,6 +23,7 @@ typedef struct Sky_profile {
 
 typedef struct Sky_sweep {
     uint32_t axis;
+    float retention;
 } Sky_sweep;
 
 typedef struct Peak_key {
@@ -49,7 +50,7 @@ typedef struct Geometry_key {
 static_assert(sizeof(Level_channel_code) == 4U && alignof(Level_channel_code) == 4U);
 static_assert(sizeof(Geometry_key_code) == 4U && alignof(Geometry_key_code) == 4U);
 static_assert(sizeof(Sky_profile) == 4U && alignof(Sky_profile) == 4U);
-static_assert(sizeof(Sky_sweep) == 4U && alignof(Sky_sweep) == 4U);
+static_assert(sizeof(Sky_sweep) == 8U && alignof(Sky_sweep) == 4U);
 static_assert(sizeof(Peak_key) == 20U && alignof(Peak_key) == 4U);
 static_assert(sizeof(Level_key) == 28U && alignof(Level_key) == 4U);
 static_assert(sizeof(Geometry_key) == 24U && alignof(Geometry_key) == 4U);

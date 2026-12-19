@@ -111,7 +111,7 @@ public closed record ProceduralField {
 
     public sealed record SkyProfile(PixelPass Input, float Band = 0.14f) : ProceduralField;
 
-    public sealed record SkyKey(PixelPass Input, PixelPass Profile) : ProceduralField;
+    public sealed record SkyKey(PixelPass Input, PixelPass Profile, float ReachRetention = 0.8f) : ProceduralField;
 
     public sealed record LevelKey(PixelPass Input, EdgeSource Channel, LevelRange Levels, float Softness) : ProceduralField;
 

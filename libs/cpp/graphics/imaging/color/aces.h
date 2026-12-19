@@ -241,7 +241,9 @@ template <bool Inverse>
 
 template <typename Margin>
 inline auto aces_root(const Margin margin, const float2 span, const float accuracy) -> float {
-    const auto narrowed = [=](const auto& self, const float3 points, const float3 margins, const float3 steps, const uint budget) -> float {
+    constexpr uint attempts = 101U;
+    const auto narrowed = [&](const uint index, const auto current) {
+        const float3 points = current.bracket[0], margins = current.bracket[1], steps = current.bracket[2];
         const bool3 widened = bool3(metal::sign(margins.y) == metal::sign(margins.z));
         const float3 bracket = metal::select(points, points.xyx, widened);
         const float3 heights = metal::select(margins, margins.xyx, widened);
@@ -260,10 +262,18 @@ inline auto aces_root(const Margin margin, const float2 span, const float accura
                                   && 2.0F * metal::abs(fraction.x) < metal::min(3.0F * middle * denominator - metal::abs(tolerance * denominator), metal::abs(taken.y * denominator));
         const float2 step = metal::select(float2(middle), float2(metal::abs(fraction.x) / denominator, taken.x), bool2(interpolated));
         const float next = metal::select(at.y + metal::select(metal::copysign(tolerance, middle), step.x, metal::abs(step.x) > tolerance), at.y, converged);
-        return converged || budget == 0U ? next : self(self, float3(at.y, next, at.z), float3(held.y, margin(next), held.z), float3(step, middle), budget - 1U);
+        const bool refining = !converged && index + 1U < attempts;
+        return decltype(current){metal::float3x3(float3(at.y, next, at.z), float3(held.y, refining ? margin(next) : held.y, held.z), float3(step, middle)), refining};
     };
     const float last = margin(span.y);
-    return last >= 0.0F ? span.y : narrowed(narrowed, span.xyy, float3(margin(span.x), last, last), float3(NAN), 100U);
+    const auto coupled = [&] {
+        const struct {
+            metal::float3x3 bracket;
+            bool refining;
+        } initial{metal::float3x3(span.xyy, float3(margin(span.x), last, last), float3(NAN)), true};
+        return fold(0U, attempts, 1U, initial, narrowed, [](const auto current) { return current.refining; }).bracket[0].y;
+    };
+    return last >= 0.0F ? span.y : coupled();
 }
 
 inline auto aces_reach_limit(const Aces_rendering parameters, const float hue) -> float {

@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/effects/glass.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/primitives.h"
@@ -7,7 +8,6 @@
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-constexpr constant float liquid_mass_units = 512.0F;
 constexpr constant uint liquid_grid_channels = sizeof(packed_int3) / sizeof(int);
 
 static inline auto limit_speed(const float2 v, const float limit) -> float2 { return v * metal::min(1.0F, limit / metal::max(metal::fast::length(v), FLT_MIN)); }
@@ -40,14 +40,14 @@ static inline auto blue_texels(const metal::texture2d<float> image, const float2
     const float2 sample = metal::clamp(point.xy / scale.x - 0.5F, 0.0F, float2(size.x - 1U, size.y - 1U));
     const uint2 first = uint2(sample);
     const float2 fraction = sample - float2(first);
+    const float4 prefix = float(shader_liquid_mass_units) * float4((1.0F - fraction.x) * (1.0F - fraction.y), 1.0F - fraction.y, 1.0F - fraction.x * fraction.y, 1.0F);
+    const float2 velocity = metal::clamp(point.zw / scale.y, -1.0F, 1.0F);
+    const auto total = [&](const float mass) { return int3(metal::round(float3(1.0F, velocity) * mass)); };
     const auto deposit = [&](const uint corner) {
         const uint2 offset(corner % 2U, corner / 2U);
         const uint2 next = metal::min(first + offset, size - 1U);
-        const float2 blend = metal::select(1.0F - fraction, fraction, bool2(offset));
-        const int mass = int(metal::round(liquid_mass_units * blend.x * blend.y));
-        const int2 momentum = int2(metal::round(float(mass) * metal::clamp(point.zw / scale.y, -1.0F, 1.0F)));
         device metal::atomic_int* const target = grid + liquid_grid_channels * (next.y * size.x + next.x);
-        const int3 quantities(mass, momentum);
+        const int3 quantities = total(prefix[corner]) - (corner > 0U ? total(prefix[corner - 1U]) : int3(0));
         each([&](const uint channel) { metal::atomic_fetch_add_explicit(target + channel, quantities[channel], metal::memory_order_relaxed); },
             metal::make_integer_sequence<uint, liquid_grid_channels>{});
     };
@@ -60,7 +60,7 @@ static inline auto blue_texels(const metal::texture2d<float> image, const float2
     constant float& rest_density [[buffer(2)]],
     const uint2 gid [[thread_position_in_grid]]) {
     const int3 cell(grid[gid.y * output.get_width() + gid.x]);
-    const float mass = float(cell.x) / liquid_mass_units;
+    const float mass = float(cell.x) / float(shader_liquid_mass_units);
     const float2 velocity = float2(cell.yz) * (scale.y / float(metal::max(1, cell.x)));
     output.write(float4(velocity, mass, metal::max(mass - rest_density, 0.0F)), gid);
 }
@@ -83,11 +83,12 @@ static inline auto blue_texels(const metal::texture2d<float> image, const float2
     const float2 extent(container.get_width(), container.get_height());
     const float2 clipped = metal::clamp(proposed, 0.5F, extent - 0.5F);
     const float clearance = container.sample(linear, clipped).r;
-    const float2 gradient = safe_normalize(central_difference([&](const float2 at) { return container.sample(linear, at).r; }, clipped, 1.0F));
-    const float2 resolved = clearance > 0.0F ? metal::clamp(clipped - clearance * gradient, 0.5F, extent - 0.5F) : clipped;
-    const float2 bounce = clearance > 0.0F ? velocity - (1.0F + solver.w) * metal::max(0.0F, metal::dot(velocity, gradient)) * gradient
-                                           : metal::select(velocity, -solver.w * velocity, (proposed - clipped) * velocity > 0.0F);
-    points[index] = float4(resolved, bounce);
+    const auto collided = [&] {
+        const float2 gradient = safe_normalize(central_difference([&](const float2 at) { return container.sample(linear, at).r; }, clipped, 1.0F));
+        const float2 resolved = metal::clamp(clipped - clearance * gradient, 0.5F, extent - 0.5F);
+        return float4(resolved, velocity - (1.0F + solver.w) * metal::max(0.0F, metal::dot(velocity, gradient)) * gradient);
+    };
+    points[index] = clearance > 0.0F ? collided() : float4(clipped, metal::select(velocity, -solver.w * velocity, (proposed - clipped) * velocity > 0.0F));
 }
 
 [[kernel]] void liquid_particles_surface(metal::texture2d<float, metal::access::write> output [[texture(0)]],

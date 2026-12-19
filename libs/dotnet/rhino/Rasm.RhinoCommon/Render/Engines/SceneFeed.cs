@@ -2,7 +2,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
@@ -181,9 +181,7 @@ public sealed class SceneFeed : ChangeQueue {
            select (source.Id(), new SceneMesh(meshes, mappings, source.OcsTransform, attributes, original));
 
     private static IO<TexturePlacement> Copied(MappingChannel channel)
-        => from mapping in Scopes.Acquired(Calls.Of(() => channel.Mapping))
-           from shape in TextureShape.Of(mapping)
-           select new TexturePlacement(channel.Channel, shape) { Local = Some(channel.Local) };
+        => Scopes.Acquired(Calls.Of(() => channel.Mapping)).Map(mapping => new TexturePlacement(channel.Channel, mapping) { Local = Some(channel.Local) });
 
     protected override void ApplyMeshInstanceChanges(List<uint> deleted, List<MeshInstance> addedOrChanged)
         => Collect(toSeq(addedOrChanged).MapM(Copied).Map(instances => new SceneBatch { Instances = Changed(deleted, instances) }));

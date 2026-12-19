@@ -268,13 +268,16 @@ public static class UserText {
             edits);
 
     public static IO<Unit> Write(RhinoDoc doc, ComponentRef<InstanceDefinition> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => IO.lift(() => (address switch {
-                ComponentRef<InstanceDefinition>.ById { Id: var id } => Optional(doc.InstanceDefinitions.Find(id, ignoreDeletedInstanceDefinitions: true)),
-                ComponentRef<InstanceDefinition>.ByIndex { Index: var index } => index >= 0 && index < doc.InstanceDefinitions.Count ? Optional(doc.InstanceDefinitions[index]) : None,
-                ComponentRef<InstanceDefinition>.ByName { Name: var name } => Optional(doc.InstanceDefinitions.Find(name)),
-            }).Filter(static row => !row.IsDeleted).ToFin(Fault.Of(RhinoReason.Missing, address)))
-            .Bind(definition => Apply(definition, edits, None).Map(unit))
-            .OnMainThread;
+        => (from definition in IO.lift(Fin<InstanceDefinition> () => {
+            InstanceDefinition? candidate = address switch {
+                ComponentRef<InstanceDefinition>.ById byId => doc.InstanceDefinitions.Find(byId.Id, ignoreDeletedInstanceDefinitions: true),
+                ComponentRef<InstanceDefinition>.ByIndex byIndex => byIndex.Index >= 0 && byIndex.Index < doc.InstanceDefinitions.Count ? doc.InstanceDefinitions[byIndex.Index] : null,
+                ComponentRef<InstanceDefinition>.ByName byName => doc.InstanceDefinitions.Find(byName.Name),
+            };
+            return Optional(candidate).Filter(static row => !row.IsDeleted).ToFin(Fault.Of(RhinoReason.Missing, address));
+        })
+            from applied in Apply(definition, edits, None)
+            select unit).OnMainThread;
 
     public static Step<T> Staged<T>(HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Func<T, TextOwner> owner) where T : class
         => new(target => Apply(owner(target), edits, None).Map(_ => target), edits) {

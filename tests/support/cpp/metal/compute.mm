@@ -178,10 +178,14 @@ auto valid_bindings(id<MTLDevice> _Nonnull device, const Dispatch& dispatch) -> 
 
 auto disjoint_copy(id<MTLBuffer> _Nonnull source, id<MTLBuffer> _Nonnull destination) -> bool {
     const auto disjoint = [bytes = source.length](std::uint64_t left, std::uint64_t right) { return std::max(left, right) - std::min(left, right) >= bytes; };
+    const auto shared_disjoint = [&] {
+        const auto from = buffer_span<const std::byte>(source);
+        const auto to = buffer_span<const std::byte>(destination);
+        return !from.empty() && to.size() >= from.size() && (std::less_equal{}(std::to_address(from.end()), to.data()) || std::less_equal{}(std::to_address(to.first(from.size()).end()), from.data()));
+    };
     const auto heap = source.heap;
     return disjoint(source.gpuAddress, destination.gpuAddress) && (heap == nil || heap != destination.heap || heap.type != MTLHeapTypePlacement || disjoint(source.heapOffset, destination.heapOffset))
-           && (source.storageMode != MTLStorageModeShared || destination.storageMode != MTLStorageModeShared
-               || disjoint(reinterpret_cast<std::uintptr_t>(source.contents), reinterpret_cast<std::uintptr_t>(destination.contents)));
+           && (source.storageMode != MTLStorageModeShared || destination.storageMode != MTLStorageModeShared || shared_disjoint());
 }
 
 auto memory_fits(std::span<const Threadgroup_memory> memory, NSUInteger static_bytes, NSUInteger limit) -> bool {
@@ -404,8 +408,8 @@ auto launch(Encoder _Nonnull encoder, const Compiled_draw& compiled) -> void {
 auto step_label(const std::variant<Kernel, Fill, Copy, Compiled_render>& command) -> std::string_view {
     return command.visit<std::string_view>(Overloaded{
         [](const Kernel& kernel) -> std::string_view { return kernel.dispatch.pass_label.empty() ? kernel.dispatch.entry : kernel.dispatch.pass_label; },
-        [](const Fill&) { return "fill"; },
-        [](const Copy&) { return "copy"; },
+        [](const Fill&) { return std::string_view{"fill"}; },
+        [](const Copy&) { return std::string_view{"copy"}; },
         [](const Compiled_render& render) -> std::string_view { return render.label.empty() ? std::string_view{"render"} : render.label; }
     });
 }
@@ -746,8 +750,8 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                         const auto width = made.threadExecutionWidth;
                         const auto row = MTLSizeMake(width, 1, 1);
                         const auto group_size = dispatch.simd_rows ? row : dispatch.threadgroup;
-                        dispatch.threadgroups = dispatch.simd_rows ? MTLSizeMake(1U + (extent.width - 1U) / width, extent.height, extent.depth) : dispatch.threadgroups;
-                        const MTLSize sizing_grid = dispatch.threadgroups ? group_size.value_or(row) : extent;
+                        const auto threadgroups = dispatch.simd_rows ? std::optional{MTLSizeMake(1U + (extent.width - 1U) / width, extent.height, extent.depth)} : dispatch.threadgroups;
+                        const MTLSize sizing_grid = threadgroups ? group_size.value_or(row) : extent;
                         return present(made.reflection, Compute_failure::pipeline, "Missing compute binding reflection")
                             .and_then([&](MTLComputePipelineReflection* reflection) {
                                 return required_bindings(reflection.bindings, dispatch.buffers, dispatch.textures, dispatch.threadgroup_memory, dispatch.entry);
@@ -759,9 +763,10 @@ auto Compute_harness::compile(std::span<const Step> steps) const -> std::expecte
                             })
                             .and_then([&] { return resolve_group(sizing_grid, held.device, made, group_size); })
                             .and_then([&](MTLSize group) {
-                                const auto grid = dispatch.threadgroups.value_or(dispatch.grid);
-                                const auto extent_group = dispatch.threadgroups ? group : MTLSizeMake(1U, 1U, 1U);
+                                const auto grid = threadgroups.value_or(dispatch.grid);
+                                const auto extent_group = threadgroups ? group : MTLSizeMake(1U, 1U, 1U);
                                 return require(dispatch_extent_fits(grid, extent_group), Compute_failure::grid, "Dispatch extent exceeds Metal's grid coordinates").transform([&] {
+                                    dispatch.threadgroups = threadgroups;
                                     return Kernel{.pipeline = made, .group = group, .dispatch = std::move(dispatch)};
                                 });
                             });
@@ -850,7 +855,7 @@ auto Compute_harness::commit(std::span<const std::variant<Kernel, Fill, Copy, Co
                 const id<MTL4CommandAllocator> allocator = held.allocators[slot];
                 const id<MTL4CommandBuffer> command_buffer = held.commands[slot];
                 const auto encode_start = clock();
-                const auto report = std::make_shared<Gpu_commit::Report>();
+                auto pending = std::make_shared<Gpu_commit::Report>();
                 Timeline timeline{.heap = held.counter_heaps[slot], .mode = mode};
                 [allocator reset];
                 [command_buffer beginCommandBufferWithAllocator:allocator];
@@ -864,17 +869,16 @@ auto Compute_harness::commit(std::span<const std::variant<Kernel, Fill, Copy, Co
                         const std::span<const std::variant<Kernel, Fill, Copy, Compiled_render>> steps{batch};
                         const Overloaded encode{
                             [&](const Compiled_render& render) {
-                                return encode_render(command_buffer, held.vertex_table, held.fragment_table, render, step_label(steps.front()), report->retained_objects, timeline);
+                                return encode_render(command_buffer, held.vertex_table, held.fragment_table, render, step_label(steps.front()), pending->retained_objects, timeline);
                             },
-                            [&](const auto&) { return encode_compute(command_buffer, held.compute_table, steps, report->retained_objects, timeline); }
+                            [&](const auto&) { return encode_compute(command_buffer, held.compute_table, steps, pending->retained_objects, timeline); }
                         };
                         return steps.front().visit(encode);
                     });
                 });
                 [command_buffer endCommandBuffer];
-                return encoded.transform([&] {
+                return encoded.transform([&, report = std::move(pending)] {
                     report->residency = residency;
-                    const auto delivery = report;
                     const auto device = held.device;
                     const auto recorded = std::move(timeline);
                     const std::uint64_t mark = held.submitted + 1U;
@@ -887,12 +891,12 @@ auto Compute_harness::commit(std::span<const std::variant<Kernel, Fill, Copy, Co
                                 require(valid, Compute_failure::command, std::format("{} reported a failed Metal 4 commit or missing GPU interval", device.name.UTF8String), feedback.error)
                                     .and_then([&] { return resolved_spans(recorded, device); })
                                     .transform([&](std::vector<Pass_timing> spans) { return Commit_timing{.gpu = interval, .encode_ns = 0.0, .cpu_wait_ns = 0.0, .spans = std::move(spans)}; });
-                            const std::scoped_lock guard{delivery->lock};
-                            delivery->residency.reset();
-                            delivery->retained_objects.clear();
-                            delivery->outcome = std::move(outcome);
+                            const std::scoped_lock guard{report->lock};
+                            report->residency.reset();
+                            report->retained_objects.clear();
+                            report->outcome = std::move(outcome);
                         }
-                        delivery->landed.notify_all();
+                        report->landed.notify_all();
                     }];
                     const std::array<id<MTL4CommandBuffer>, 1> submitted{command_buffer};
                     [held.queue waitForEvent:held.written value:held.submitted];
@@ -1018,10 +1022,12 @@ auto select_device() -> std::expected<id<MTLDevice>, Compute_error> {
     @autoreleasepool {
         NSArray<id<MTLDevice>>* const listed = MTLCopyAllDevices();
         const id<MTLDevice> fallback = MTLCreateSystemDefaultDevice();
-        auto candidates = std::views::indices(listed.count + 1U)
-                          | std::views::transform([listed, fallback](NSUInteger at) -> id<MTLDevice> { return at == 0U ? fallback : listed[at - 1U]; })
-                          | std::views::filter([](id<MTLDevice> device) { return device != nil; });
-        return candidates.empty() ? failure(Compute_failure::device, "No Metal device") : present(std::ranges::max(candidates, {}, family_rank), Compute_failure::device, "No Metal device");
+        auto candidates = std::views::indices(listed.count + 1U) | std::views::transform([listed, fallback](NSUInteger at) -> std::optional<id<MTLDevice>> {
+            const id<MTLDevice> device = at == 0U ? fallback : listed[at - 1U];
+            return device == nil ? std::nullopt : std::optional{device};
+        }) | std::views::join;
+        const auto best = std::ranges::fold_left_first(candidates, [](id<MTLDevice> held, id<MTLDevice> next) { return family_rank(held) < family_rank(next) ? next : held; });
+        return present(best.value_or(nil), Compute_failure::device, "No Metal device");
     }
 }
 

@@ -8,12 +8,13 @@ from fontTools.ttLib import TTFont
 import msgspec
 import pytest
 
-from rasm.testing import settled
 from rasm.testing.fonts import draw_ttf
+from rasm.testing.outcomes import settled
 from rasm.typography.faces.declaration import Face, OrnamentFace, Sheared, TextNaskh
-from rasm.typography.faces.glyphs import Anchor, Joining, Letter, Point, Source
+from rasm.typography.faces.glyphs import Anchor, Letter, Point, Source
 from rasm.typography.faces.importing import imported
-from rasm.typography.faces.layout import Lifts, Pairs
+from rasm.typography.faces.joining import Joining
+from rasm.typography.faces.layout import Adjustment, Lifts, Pairs
 from rasm.typography.rules.metrics import Metrics, Records
 from rasm.typography.rules.plans import planned
 from rasm.typography.rules.spacing import Spacing
@@ -52,28 +53,27 @@ def test_spacing_never_kerns_a_tatweel(rebuilt: functools.partial[Source]) -> No
 def test_spacing_tightens_no_pair_into_the_vowels_its_letters_carry(corpus: Corpus) -> None:
     """A loose waw before qaf tightens toward the rhythm alef sets only until a kasra under the qaf would meet the waw's descender."""
     glyphs = {"uni0627": (300, ((50, 0, 150, 700),)), "uni0648": (400, ((100, 0, 400, 300), (-200, -300, 400, -200))), "uni0642": (500, ((0, 0, 500, 300),)), "uni0650": (0, ((-60, -40, 60, 0),))}
-    data = draw_ttf(glyphs)
+    original = Binary(data=draw_ttf(glyphs))
     rule = next(rule for rule in planned(NASKH) if isinstance(rule, Spacing))
-    held = settled(imported(data, NASKH, frozendict({0x0627: (Joining.RIGHT, "ALEF"), 0x0648: (Joining.RIGHT, "WAW"), 0x0642: (Joining.DUAL, "QAF")})))
+    held = settled(imported(original, NASKH, frozendict({0x0627: (Joining.RIGHT, "ALEF"), 0x0648: (Joining.RIGHT, "WAW"), 0x0642: (Joining.DUAL, "QAF")})))
     anchored = held.replaced(
         msgspec.structs.replace(held.named["uni0642"], anchors=(Anchor(name="bottom", x=450.0, y=-150.0),)),
         msgspec.structs.replace(held.named["uni0650"], anchors=(Anchor(name="_bottom", x=0.0, y=0.0),)),
     )
     bare, voweled = (
-        next(lookup for lookup in settled(rule.applied(source, original=Binary(data=data), corpus=corpus)).lookups if isinstance(lookup, Pairs)).values.get(("uni0648", "uni0642"))
+        next(lookup for lookup in settled(rule.applied(source, original=original, corpus=corpus)).lookups if isinstance(lookup, Pairs)).values.get(("uni0648", "uni0642"), Adjustment()).advance
         for source in (held, anchored)
     )
-    assert bare is not None
-    assert bare.advance < 0
-    assert voweled is None or voweled.advance > bare.advance
+    assert bare < 0
+    assert voweled > bare
 
 
 def test_ornament_win_metrics_cover_its_art_and_its_line(corpus: Corpus) -> None:
     """An ornament face's win metrics reach the top of its art at 900 and its line's 300 descent, the art's 200 under the baseline inside it."""
-    data = draw_ttf({"uniE000": (1000, ((0, -200, 1000, 900),))})
+    original = Binary(data=TTFont(BytesIO(draw_ttf({"uniE000": (1000, ((0, -200, 1000, 900),))}))))
     face = OrnamentFace(family="Probe", style="Regular")
     rule = next(rule for rule in planned(face) if isinstance(rule, Metrics))
-    vertical = rule.measured(settled(imported(data, face, frozendict())), corpus=corpus, binary=Binary(data=TTFont(BytesIO(data))))
+    vertical = rule.measured(settled(imported(original, face, frozendict())), corpus=corpus, binary=original)
     assert (vertical.win_ascent, vertical.win_descent) == (900, 300)
 
 
@@ -92,17 +92,17 @@ def test_spacing_sets_word_space_and_widens_it_under_wide_marks(rebuilt: functoo
 def test_metrics_clamps_marked_pitch_to_budget_and_pads_short_pitch_symmetrically(corpus: Corpus) -> None:
     """`Metrics` never clips plain prose, clamps tall marked runs inside `pitch[1]`, pads short runs to `pitch[0]` with any odd unit on top, and keeps win over every glyph and run."""
     glyphs = {"uni0627": (300, ((100, -100, 200, 700),)), "uni064E": (0, ((-50, 1400, 50, 1500),)), "uni0650": (0, ((-50, -900, 50, -800),))}
-    data = draw_ttf(glyphs)
-    source = settled(imported(data, NASKH, frozendict()))
-    binary = Binary(data=TTFont(BytesIO(data)))
+    binary = Binary(data=TTFont(BytesIO(draw_ttf(glyphs))))
+    source = settled(imported(binary, NASKH, frozendict()))
+    plain = msgspec.structs.replace(corpus, prose=frozendict({"fa": ("\u0627",)}))
 
-    tall = Metrics(pitch=(1.70, 2.04)).measured(source, corpus=msgspec.structs.replace(corpus, prose=frozendict({"fa": ("\u0627",)}), marked=("\u0627\u064e", "\u0627\u0650")), binary=binary)
+    tall = Metrics(pitch=(1.70, 2.04)).measured(source, corpus=msgspec.structs.replace(plain, marked=("\u0627\u064e", "\u0627\u0650")), binary=binary)
     assert tall.ascender >= 700
     assert tall.descender <= -100
     assert tall.ascender - tall.descender <= 2040
     assert (tall.win_ascent, tall.win_descent) == (1500, 900)
 
-    short = Metrics(pitch=(1.701, 2.04)).measured(source, corpus=msgspec.structs.replace(corpus, prose=frozendict({"fa": ("\u0627",)})), binary=binary)
+    short = Metrics(pitch=(1.701, 2.04)).measured(source, corpus=plain, binary=binary)
     assert short.ascender - short.descender == 1701
     assert (short.ascender - 700) - (-100 - short.descender) == 1
 
@@ -118,11 +118,7 @@ def test_records_measures_lowest_ppem_heights_and_sheared_caret_offset(corpus: C
         (Point(x=inner[0], y=inner[1]), Point(x=inner[0], y=inner[3]), Point(x=inner[2], y=inner[3]), Point(x=inner[2], y=inner[1])),
     )
     meem = msgspec.structs.replace(
-        base.named["uni0627"],
-        name=msgspec.structs.replace(base.named["uni0627"].name, stem=(0x0645,)),
-        role=Letter(joining=Joining.DUAL, form=base.named["uni0627"].name.form),
-        codes=frozenset({0x0645}),
-        contours=meem_contours,
+        base.named["uni0627"], name=msgspec.structs.replace(base.named["uni0627"].name, stem=(0x0645,)), role=Letter(joining=Joining.DUAL), codes=frozenset({0x0645}), contours=meem_contours
     )
     rule = next(item for item in planned(sheared) if isinstance(item, Records))
     done = settled(rule.applied(base.replaced(meem), original=Binary(data=data), corpus=corpus))

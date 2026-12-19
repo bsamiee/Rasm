@@ -5,6 +5,8 @@
 #include <catch2/reporters/catch_reporter_event_listener.hpp>
 #include <catch2/reporters/catch_reporter_registrars.hpp>
 
+#include <algorithm>
+#include <expected>
 #include <format>
 #include <optional>
 #include <utility>
@@ -18,12 +20,9 @@ public:
     using Catch::EventListenerBase::EventListenerBase;
 
     auto testCaseStarting(const Catch::TestCaseInfo&) -> void override {
-        const auto begin = [&] {
-            auto started = test::Geometry_kernel::open();
-            const auto hold = [&] { kernel_.emplace(std::move(*started)); };
-            started ? hold() : Catch::throw_runtime_error(std::format("TL_Begin returned {}", started.error()));
-        };
-        kernel_ ? void() : begin();
+        const auto started = kernel_ ? std::expected<void, int>{} : test::Geometry_kernel::open().transform([this](test::Geometry_kernel&& kernel) { kernel_.emplace(std::move(kernel)); });
+        const auto failure = started ? std::nullopt : std::optional{started.error()};
+        std::ranges::for_each(failure, [](int status) static { Catch::throw_runtime_error(std::format("TL_Begin returned {}", status)); });
     }
 
 private:

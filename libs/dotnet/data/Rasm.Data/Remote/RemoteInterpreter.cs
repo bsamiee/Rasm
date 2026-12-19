@@ -98,7 +98,7 @@ internal sealed class RemoteInterpreter(
                StoreCapabilities.Rows,
                new Command.SelectRowsSeek(
                    RemoteCatalog.Named<TRow>(),
-                   where.Map(static filter => FilterExpression.From(filter)),
+                   @where.Map(static filter => FilterExpression.From(filter)),
                    order.Map(static item => (Column: item.Column.MemberName, item.Order, item.Nulls)).Strict(),
                    after.Map(static cursor => cursor.Values.Map(static item => (Column: item.Column.MemberName, item.Value)).Strict()),
                    limit),
@@ -231,7 +231,7 @@ internal sealed class RemoteInterpreter(
                 path.Opened()
                     .IfFail(error => {
                         recordProducer(error);
-                        return IO.fail<Stream>(error);
+                        return IO.fail<FileStream>(error);
                     })
                     .Bind(content => Frame.Pump(content, writer, sending, recordProducer))
                     .Bracket()),
@@ -360,26 +360,23 @@ internal sealed class RemoteInterpreter(
             .Map(stream => IO.lift(static () => (
                     ProducerError: Atom(Option<Error>.None),
                     Committed: Atom(value: false),
-                    Replied: Atom(value: false),
-                    Completed: new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)))
-                .Bind(state => connection.Posted(
-                        connection.Upload(new Frame.Open(stream, connection.Receiving), sending, writer => send(writer, error => {
-                                if (!DataReason.IsCancelled(error))
-                                    _ = state.ProducerError.Swap(current => current || Some(error));
-                            })
-                            .Bind(result => iff(result.Open,
-                                new Frame.UploadCommitted(result.ByteCount).Written(writer, sending)
-                                    .Map(sent => {
-                                        if (sent)
-                                            _ = state.Committed.Swap(static _ => true);
-                                        return sent;
-                                    }),
-                                IO.pure(value: false)).As()), state.Completed),
-                        frame => {
+                    Replied: Atom(value: false)))
+                .Bind(state => connection.Upload(new Frame.Open(stream, connection.Receiving), sending,
+                        writer => send(writer, error => {
+                            if (!DataReason.IsCancelled(error))
+                                _ = state.ProducerError.Swap(current => current || Some(error));
+                        }).Bind(result => iff(result.Open,
+                            new Frame.UploadCommitted(result.ByteCount).Written(writer, sending)
+                                .Map(sent => {
+                                    if (sent)
+                                        _ = state.Committed.Swap(static _ => true);
+                                    return sent;
+                                }),
+                            IO.pure(value: false)).As()),
+                        sent => connection.Posted(sent, frame => {
                             _ = state.Replied.Swap(static _ => true);
                             return frame.Acknowledged<Reply.File>();
-                        })
-                    .Ensuring(IO.liftAsync(() => state.Completed.Task.ToUnit()))
+                        }))
                     .IfFail(error => DataReason.IsCancelled(error)
                         ? IO.fail<Reply.File>(error)
                         : state.ProducerError.Value.Match(

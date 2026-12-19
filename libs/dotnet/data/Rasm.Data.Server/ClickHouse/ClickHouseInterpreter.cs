@@ -108,7 +108,7 @@ internal sealed class ClickHouseDatabase : IAsyncDisposable {
                from validColumns in IO.lift(writable.Traverse(static column => ClickHouseTypes.ValidateIdentifier(column.ColumnName)).As())
                from nonEmpty in IO.lift(Fault.Unless(!writable.IsEmpty, DataReason.Invalid, (Row: typeof(TRow), Columns: validColumns)))
                from copied in IO.liftAsync(async env => {
-                   List<TRow> buffer = new(InsertBatchSize);
+                   List<TRow> buffer = [with(InsertBatchSize)];
                    long total = 0L;
                    await foreach (TRow row in rows.WithCancellation(env.Token).ConfigureAwait(false)) {
                        buffer.Add(row);
@@ -131,7 +131,7 @@ internal sealed class ClickHouseDatabase : IAsyncDisposable {
         InsertOptions options = new() { BatchSize = InsertBatchSize };
         bool typed = s_typedInsertEligible.GetOrAdd(
             (((LinqToDB.Internal.Common.IConfigurationID)Mapping).ConfigurationID, typeof(TRow)),
-            _ => IsTypedInsertEligible<TRow>(writable));
+            static (_, columns) => IsTypedInsertEligible<TRow>(columns), writable);
         if (typed) {
             client.RegisterBinaryInsertType<TRow>();
             return client.InsertBinaryAsync(table, rows, options, token);
@@ -149,34 +149,19 @@ internal sealed class ClickHouseDatabase : IAsyncDisposable {
     }
 
     private static bool IsTypedInsertEligible<TRow>(Seq<ColumnDescriptor> writable) where TRow : class {
-        if (writable.IsEmpty)
-            return false;
-        PropertyInfo[] properties = [
-            .. typeof(TRow)
-                .GetProperties(BindingFlags.Public | BindingFlags.Instance)
-                .Where(static property => property is { CanRead: true, GetMethod.IsPublic: true }
-                    && property.GetIndexParameters().Length is 0
-                    && property.GetCustomAttribute<ClickHouseNotMappedAttribute>() is null),
-        ];
-        if (properties.Length != writable.Count)
-            return false;
-        Dictionary<MemberInfo, ColumnDescriptor> byMember = writable.ToDictionary(static column => column.MemberInfo);
-        foreach (PropertyInfo property in properties) {
-            if (!byMember.TryGetValue(property, out ColumnDescriptor? column))
-                return false;
-            if (column.ValueConverter is not null || column.IsDiscriminator)
-                return false;
-            string expectedName = property.GetCustomAttribute<ClickHouseColumnAttribute>()?.Name ?? property.Name;
-            if (!string.Equals(column.ColumnName, expectedName, StringComparison.Ordinal))
-                return false;
-            if (column.ColumnName.Contains('\\', StringComparison.Ordinal)
-                || (column.ColumnName.StartsWith('`') && column.ColumnName.EndsWith('`')))
-                return false;
-            if (!IsDriverNativeType(property.PropertyType))
-                return false;
-        }
-
-        return true;
+        Seq<PropertyInfo> properties = toSeq(typeof(TRow).GetProperties(BindingFlags.Public | BindingFlags.Instance))
+            .Filter(static property => property is { CanRead: true, GetMethod.IsPublic: true }
+                && property.GetIndexParameters().Length is 0
+                && !Attribute.IsDefined(property, typeof(ClickHouseNotMappedAttribute))).Strict();
+        Dictionary<MemberInfo, ColumnDescriptor> byMember = properties.Count == writable.Count
+            ? writable.ToDictionary(static column => column.MemberInfo)
+            : [];
+        return !writable.IsEmpty && properties.Count == writable.Count && properties.ForAll(property =>
+            byMember.TryGetValue(property, out ColumnDescriptor? column)
+                && column is { ValueConverter: null, IsDiscriminator: false }
+                && string.Equals(column.ColumnName, property.GetCustomAttribute<ClickHouseColumnAttribute>()?.Name ?? property.Name, StringComparison.Ordinal)
+                && !column.ColumnName.Contains('\\', StringComparison.Ordinal) && column.ColumnName is not (['`'] or ['`', .., '`'])
+                && IsDriverNativeType(property.PropertyType));
     }
 
     private static bool IsDriverNativeType(Type type) {
@@ -312,7 +297,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
             .Bind(_ => format.Match<Fin<string>>(
                 Some: token => ClickHouseTypes.ValidateFormat(token).Bind(valid => {
                     string trimmed = query.TrimEnd();
-                    return Fault.Unless(!trimmed.EndsWith(';'), DataReason.Invalid, (Query: query, Format: valid))
+                    return Fault.Unless(trimmed[^1] is not ';', DataReason.Invalid, (Query: query, Format: valid))
                         .Map(_ => $"{trimmed} FORMAT {valid}");
                 }),
                 None: () => query));
@@ -375,17 +360,19 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
 
     // --- [REPLACING_READS]
 
-    internal Fin<IO<IO<Seq<TRow>>>> SelectMode<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order,
-        Option<int> limit, Option<Scope> scope) where TRow : class {
-        if (!Enum.IsDefined(mode))
-            return Fault.Of(DataReason.Invalid, (Row: typeof(TRow), Mode: mode));
-        if (mode is ClickHouseReadMode.Physical)
-            return SelectRows(where, order, limit, scope);
+    private static Fin<IO<IO<TResult>>> ReadMode<TResult>(ClickHouseReadMode mode, Func<Fin<IO<IO<TResult>>>> physical,
+        Func<Fin<IO<IO<TResult>>>> logical)
+        => mode switch {
+            ClickHouseReadMode.Physical => physical(),
+            ClickHouseReadMode.Logical => logical(),
+        };
 
-        return (ReplacingLayout<TRow>(mode),
+    internal Fin<IO<IO<Seq<TRow>>>> SelectMode<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> filter, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order,
+        Option<int> limit, Option<Scope> scope) where TRow : class
+        => ReadMode<Seq<TRow>>(mode, () => SelectRows(filter, order, limit, scope), () => (ReplacingLayout<TRow>(mode),
                 Fault.Unless(limit.ForAll(static count => count >= 1) && order.ForAll(static key => Enum.IsDefined(key.Order)),
                     DataReason.Invalid, (Row: typeof(TRow), Limit: limit, Order: order)),
-                where.Traverse(term => term.Predicate(database.Mapping)).As(),
+                filter.Traverse(term => term.Predicate(database.Mapping)).As(),
                 order.Traverse(key => database.Mapping.GetEntityDescriptor(typeof(TRow)).Described(key.Column.MemberName)).As())
             .Apply((_, _, predicate, _) => Run(typeof(TRow), db => IO.liftAsync(env => limit
                 .Fold(
@@ -397,22 +384,20 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
                         }),
                     static (rows, count) => rows.Take(count))
                 .ToArrayAsync(env.Token)).Map(static rows => toSeq(rows))))
-            .As();
-    }
+            .As());
 
-    internal Fin<IO<IO<Seq<TRow>>>> SelectMode<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> where, Seq<RowSort<TRow>> order, Option<RowCursor<TRow>> after,
-        Option<int> limit, Option<Scope> scope) where TRow : class {
-        if (!Enum.IsDefined(mode))
-            return Fault.Of(DataReason.Invalid, (Row: typeof(TRow), Mode: mode));
-        if (mode is ClickHouseReadMode.Physical)
-            return SelectRows(where, order, after, limit, scope);
+    internal Fin<IO<IO<Seq<TRow>>>> SelectMode<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> filter, Seq<RowSort<TRow>> order, Option<RowCursor<TRow>> after,
+        Option<int> limit, Option<Scope> scope) where TRow : class
+        => ReadMode<Seq<TRow>>(mode, () => SelectRows(filter, order, after, limit, scope), () => SelectFinal(mode, filter, order, after, limit));
 
+    private Fin<IO<IO<Seq<TRow>>>> SelectFinal<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> filter, Seq<RowSort<TRow>> order, Option<RowCursor<TRow>> after,
+        Option<int> limit) where TRow : class {
         EntityDescriptor entity = database.Mapping.GetEntityDescriptor(typeof(TRow));
         return from layout in ReplacingLayout<TRow>(mode)
                from valid in Fault.Unless(
                    limit.ForAll(static count => count >= 1)
                        && order.ForAll(static key => Enum.IsDefined(key.Order) && Enum.IsDefined(key.Nulls))
-                       && order.Map(static key => key.Column.MemberName).Distinct(StringComparer.Ordinal).Count() == order.Count,
+                       && order.Map(static key => key.Column.MemberName).Distinct().Count == order.Count,
                    DataReason.Invalid,
                    (Row: typeof(TRow), Limit: limit, Order: order))
                from descriptors in order.Traverse(key => entity.Described(key.Column.MemberName)).As()
@@ -423,42 +408,22 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
                        DataReason.Unsupported,
                        (Row: typeof(TRow), Column: entry.Sort.Column.MemberName)))
                    .As()
-               from predicate in where.Traverse(term => term.Predicate(database.Mapping)).As()
+               from predicate in filter.Traverse(term => term.Predicate(database.Mapping)).As()
                from seekPredicate in after.Traverse(cursor => LogicalSeekPredicate(entity, database.Mapping, order, descriptors, cursor)).As()
                let sorts = order.Zip(descriptors, static (sort, descriptor) => (Sort: sort, Nullable: IsNullableColumn(descriptor))).Strict()
                select Run(typeof(TRow), db => IO.liftAsync(env => limit
                    .Fold(
-                       ApplyOrder(
+                       SqlTables.Ordered(
                            seekPredicate.Fold(
                                predicate.Fold<IQueryable<TRow>>(db.GetTable<TRow>().AsClickHouse().FinalHint(), static (rows, held) => rows.Where(held)),
                                static (rows, held) => rows.Where(held)),
                            sorts),
                        static (rows, count) => rows.Take(count))
                    .ToArrayAsync(env.Token)).Map(static rows => toSeq(rows)));
-
-        static bool IsNullableColumn(ColumnDescriptor descriptor)
-            => descriptor.CanBeNull || Nullable.GetUnderlyingType(descriptor.MemberType) is not null || typeof(IOptional).IsAssignableFrom(descriptor.MemberType);
-
-        static Sql.NullsPosition NullPosition(NullOrder nulls, bool nullable)
-            => !nullable ? Sql.NullsPosition.None : nulls switch {
-                NullOrder.First => Sql.NullsPosition.First,
-                NullOrder.Last => Sql.NullsPosition.Last,
-            };
-
-        static IQueryable<TRow> ApplyOrder(IQueryable<TRow> source, Seq<(RowSort<TRow> Sort, bool Nullable)> keys)
-            => keys.Head.Match(
-                Some: first => {
-                    IOrderedQueryable<TRow> initial = first.Sort.Order switch {
-                        SortOrder.Ascending => source.OrderBy(first.Sort.Column.Selector, NullPosition(first.Sort.Nulls, first.Nullable)),
-                        SortOrder.Descending => source.OrderByDescending(first.Sort.Column.Selector, NullPosition(first.Sort.Nulls, first.Nullable)),
-                    };
-                    return keys.Tail.Fold(initial, static (ordered, next) => next.Sort.Order switch {
-                        SortOrder.Ascending => ordered.ThenBy(next.Sort.Column.Selector, NullPosition(next.Sort.Nulls, next.Nullable)),
-                        SortOrder.Descending => ordered.ThenByDescending(next.Sort.Column.Selector, NullPosition(next.Sort.Nulls, next.Nullable)),
-                    });
-                },
-                None: () => source);
     }
+
+    private static bool IsNullableColumn(ColumnDescriptor descriptor)
+        => descriptor.CanBeNull || Nullable.GetUnderlyingType(descriptor.MemberType) is not null || typeof(IOptional).IsAssignableFrom(descriptor.MemberType);
 
     private static Fin<Expression<Func<TRow, bool>>> LogicalSeekPredicate<TRow>(EntityDescriptor entity, MappingSchema mapping, Seq<RowSort<TRow>> order,
         Seq<ColumnDescriptor> descriptors, RowCursor<TRow> cursor) where TRow : class {
@@ -493,35 +458,35 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
         Fin<(Expression Equal, Option<Expression> After)> Term(RowSort<TRow> sort, ColumnDescriptor descriptor, ColumnRef<TRow> column, Option<FilterValue> value) {
             if (column != sort.Column)
                 return Fault.Of(DataReason.Invalid, (Row: typeof(TRow), Expected: sort.Column.MemberName, Actual: column.MemberName));
-            bool nullable = descriptor.CanBeNull
-                || Nullable.GetUnderlyingType(descriptor.MemberType) is not null
-                || typeof(IOptional).IsAssignableFrom(descriptor.MemberType);
+            bool nullable = IsNullableColumn(descriptor);
             MemberExpression access = Expression.MakeMemberAccess(row, descriptor.MemberInfo);
             return value.Match<Fin<(Expression Equal, Option<Expression> After)>>(
                 Some: held => {
                     Type unwrapped = UnwrapOptionOrNullable(descriptor.MemberType);
                     Type leaf = SeekLeafType(descriptor);
-                    if (!MatchesSeekKind(unwrapped, leaf, held))
-                        return Fault.Of(DataReason.Invalid, (Row: typeof(TRow), Column: sort.Column.MemberName, Value: held));
-                    return SeekConstant(descriptor, unwrapped, leaf, held, mapping).Map(bound => {
-                        Expression equal = Expression.Call(s_seekEqual.MakeGenericMethod(access.Type, bound.Type), access, bound);
-                        Expression strict = Expression.Call(
-                            (sort.Order is SortOrder.Ascending ? s_seekGreaterThan : s_seekLessThan).MakeGenericMethod(access.Type, bound.Type),
-                            access,
-                            bound);
-                        Expression afterExpr = sort.Nulls is NullOrder.Last && nullable
-                            ? Expression.OrElse(strict, Expression.Call(s_seekIsNull.MakeGenericMethod(access.Type), access))
-                            : strict;
-                        return (Equal: equal, After: Some(afterExpr));
-                    });
+                    return !MatchesSeekKind(unwrapped, leaf, held)
+                        ? Fault.Of(DataReason.Invalid, (Row: typeof(TRow), Column: sort.Column.MemberName, Value: held))
+                        : SeekConstant(descriptor, unwrapped, leaf, held, mapping).Map(bound => {
+                            Expression equal = Expression.Call(s_seekEqual.MakeGenericMethod(access.Type, bound.Type), access, bound);
+                            MethodInfo comparison = sort.Order switch {
+                                SortOrder.Ascending => s_seekGreaterThan,
+                                SortOrder.Descending => s_seekLessThan,
+                            };
+                            Expression strict = Expression.Call(comparison.MakeGenericMethod(access.Type, bound.Type), access, bound);
+                            Expression afterExpr = sort.Nulls is NullOrder.Last && nullable
+                                ? Expression.OrElse(strict, Expression.Call(s_seekIsNull.MakeGenericMethod(access.Type), access))
+                                : strict;
+                            return (Equal: equal, After: Some(afterExpr));
+                        });
                 },
                 None: () => !nullable
                     ? Fault.Of(DataReason.Invalid, (Row: typeof(TRow), Column: sort.Column.MemberName, Value: value))
                     : (
-                        Equal: (Expression)Expression.Call(s_seekIsNull.MakeGenericMethod(access.Type), access),
-                        After: sort.Nulls is NullOrder.First
-                            ? Some<Expression>(Expression.Call(s_seekIsNotNull.MakeGenericMethod(access.Type), access))
-                            : None));
+                        Equal: Expression.Call(s_seekIsNull.MakeGenericMethod(access.Type), access),
+                        After: sort.Nulls switch {
+                            NullOrder.First => Some<Expression>(Expression.Call(s_seekIsNotNull.MakeGenericMethod(access.Type), access)),
+                            NullOrder.Last => None,
+                        }));
         }
 
         static Fin<Expression> SeekConstant(ColumnDescriptor descriptor, Type unwrapped, Type leaf, FilterValue value, MappingSchema schema) {
@@ -622,37 +587,26 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
         };
     }
 
-    internal Fin<IO<IO<long>>> CountMode<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> where, Option<Scope> scope) where TRow : class {
-        if (!Enum.IsDefined(mode))
-            return Fault.Of(DataReason.Invalid, (Row: typeof(TRow), Mode: mode));
-        if (mode is ClickHouseReadMode.Physical)
-            return CountRows(where, scope);
+    internal Fin<IO<IO<long>>> CountMode<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> where, Option<Scope> scope) where TRow : class
+        => ReadMode<long>(mode, () => CountRows(where, scope),
+            () => ReadFinal(mode, where, static (rows, token) => rows.LongCountAsync(token)));
 
-        return (ReplacingLayout<TRow>(mode), where.Traverse(term => term.Predicate(database.Mapping)).As())
-            .Apply((_, predicate) => Run(typeof(TRow), db => IO.liftAsync(env => predicate
-                .Fold<IQueryable<TRow>>(db.GetTable<TRow>().AsClickHouse().FinalHint(), static (rows, held) => rows.Where(held))
-                .LongCountAsync(env.Token))))
+    internal Fin<IO<IO<bool>>> ExistsMode<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> where, Option<Scope> scope) where TRow : class
+        => ReadMode<bool>(mode, () => ExistsRows(where, scope),
+            () => ReadFinal(mode, where, static (rows, token) => rows.AnyAsync(token)));
+
+    private Fin<IO<IO<TResult>>> ReadFinal<TRow, TResult>(ClickHouseReadMode mode, Option<Filter<TRow>> where,
+        Func<IQueryable<TRow>, CancellationToken, Task<TResult>> execute) where TRow : class
+        => (ReplacingLayout<TRow>(mode), where.Traverse(term => term.Predicate(database.Mapping)).As())
+            .Apply((_, predicate) => Run(typeof(TRow), db => IO.liftAsync(env => execute(
+                predicate.Fold<IQueryable<TRow>>(db.GetTable<TRow>().AsClickHouse().FinalHint(), static (rows, held) => rows.Where(held)), env.Token))))
             .As();
-    }
 
-    internal Fin<IO<IO<bool>>> ExistsMode<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> where, Option<Scope> scope) where TRow : class {
-        if (!Enum.IsDefined(mode))
-            return Fault.Of(DataReason.Invalid, (Row: typeof(TRow), Mode: mode));
-        if (mode is ClickHouseReadMode.Physical)
-            return ExistsRows(where, scope);
-
-        return (ReplacingLayout<TRow>(mode), where.Traverse(term => term.Predicate(database.Mapping)).As())
-            .Apply((_, predicate) => Run(typeof(TRow), db => IO.liftAsync(env => predicate
-                .Fold<IQueryable<TRow>>(db.GetTable<TRow>().AsClickHouse().FinalHint(), static (rows, held) => rows.Where(held))
-                .AnyAsync(env.Token))))
-            .As();
-    }
-
-    internal Fin<IO<IO<Seq<TResult>>>> QueryWithTables<TResult>(Func<IDataContext, ClickHouseTables, IQueryable<TResult>> build, Option<Scope> scope)
+    internal Fin<IO<IO<Seq<TResult>>>> QueryWithTables<TResult>(Func<IDataContext, ClickHouseTables, IQueryable<TResult>> build)
         => Run(typeof(TResult), db => IO.liftAsync(env => build(db, new ClickHouseTables(db, database.Layouts)).ToArrayAsync(env.Token)).Map(static rows => toSeq(rows)));
 
     internal Fin<IO<IO<TResult>>> StreamWithTables<TRow, TResult>(Func<IDataContext, ClickHouseTables, IQueryable<TRow>> build,
-        Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume, Option<Scope> scope)
+        Func<IAsyncEnumerable<TRow>, CancellationToken, ValueTask<TResult>> consume)
         => Run(typeof(TRow), db => IO.liftVAsync(env => consume(build(db, new ClickHouseTables(db, database.Layouts)).AsAsyncEnumerable(), env.Token)));
 
     internal Fin<IO<IO<TResult>>> QuerySql<TResult>(string sql, ClickHouseParameterCollection? parameters, QueryOptions? options,
@@ -698,7 +652,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
            from versioned in Fault.Unless(layout.Version.IsSome, DataReason.Unsupported, (Engine: typeof(ClickHouseInterpreter), Row: typeof(TRow), Operation: nameof(AppendTombstones)))
            from keys in ValidReplacementKeys<TRow>(nameof(AppendTombstones), layout)
            from marked in Fault.Unless(
-               rows.ForAll(row => deleted.GetValue(row) is true or (byte)1),
+               rows.ForAll(row => deleted.MemberAccessor.GetValue(row) is true or (byte)1),
                DataReason.Invalid,
                (Row: typeof(TRow), DeletedColumn: deleted.ColumnName))
            select Inserted(rows);
@@ -756,19 +710,19 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
             .Map(static counts => counts.Sum(static count => count));
     }
 
-    private static async Task<HashSet<Seq<object?>>> ReadExistingKeysAsync<TRow>(IQueryable<TRow> query, Seq<ColumnDescriptor> keys, CancellationToken token)
+    private static async Task<LanguageExt.HashSet<Seq<object?>>> ReadExistingKeysAsync<TRow>(IQueryable<TRow> query, Seq<ColumnDescriptor> keys, CancellationToken token)
         where TRow : class {
         if (keys.Count is 1) {
-            Func<IQueryable<TRow>, ColumnDescriptor, CancellationToken, Task<HashSet<Seq<object?>>>> read =
+            Func<IQueryable<TRow>, ColumnDescriptor, CancellationToken, Task<LanguageExt.HashSet<Seq<object?>>>> read =
                 s_readSingleKey.MakeGenericMethod(typeof(TRow), keys[0].MemberType)
-                    .CreateDelegate<Func<IQueryable<TRow>, ColumnDescriptor, CancellationToken, Task<HashSet<Seq<object?>>>>>();
+                    .CreateDelegate<Func<IQueryable<TRow>, ColumnDescriptor, CancellationToken, Task<LanguageExt.HashSet<Seq<object?>>>>>();
             return await read(query, keys[0], token).ConfigureAwait(false);
         }
 
         if (keys.Count is 2) {
-            Func<IQueryable<TRow>, ColumnDescriptor, ColumnDescriptor, CancellationToken, Task<HashSet<Seq<object?>>>> read =
+            Func<IQueryable<TRow>, ColumnDescriptor, ColumnDescriptor, CancellationToken, Task<LanguageExt.HashSet<Seq<object?>>>> read =
                 s_readPairKeys.MakeGenericMethod(typeof(TRow), keys[0].MemberType, keys[1].MemberType)
-                    .CreateDelegate<Func<IQueryable<TRow>, ColumnDescriptor, ColumnDescriptor, CancellationToken, Task<HashSet<Seq<object?>>>>>();
+                    .CreateDelegate<Func<IQueryable<TRow>, ColumnDescriptor, ColumnDescriptor, CancellationToken, Task<LanguageExt.HashSet<Seq<object?>>>>>();
             return await read(query, keys[0], keys[1], token).ConfigureAwait(false);
         }
 
@@ -776,7 +730,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
         return toHashSet(found.Select(row => ClrKey(keys, row)));
     }
 
-    private static async Task<HashSet<Seq<object?>>> ReadSingleKeyAsync<TRow, TKey>(IQueryable<TRow> query, ColumnDescriptor key, CancellationToken token)
+    private static async Task<LanguageExt.HashSet<Seq<object?>>> ReadSingleKeyAsync<TRow, TKey>(IQueryable<TRow> query, ColumnDescriptor key, CancellationToken token)
         where TRow : class {
         ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
         Expression<Func<TRow, TKey>> selector = Expression.Lambda<Func<TRow, TKey>>(Expression.MakeMemberAccess(row, key.MemberInfo), row);
@@ -784,7 +738,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
         return toHashSet(found.Select(static value => Seq(NormalizedKeyPart(value))));
     }
 
-    private static async Task<HashSet<Seq<object?>>> ReadPairKeysAsync<TRow, TFirst, TSecond>(IQueryable<TRow> query, ColumnDescriptor first, ColumnDescriptor second,
+    private static async Task<LanguageExt.HashSet<Seq<object?>>> ReadPairKeysAsync<TRow, TFirst, TSecond>(IQueryable<TRow> query, ColumnDescriptor first, ColumnDescriptor second,
         CancellationToken token) where TRow : class {
         ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
         Expression<Func<TRow, TFirst>> firstSelector = Expression.Lambda<Func<TRow, TFirst>>(Expression.MakeMemberAccess(row, first.MemberInfo), row);
@@ -795,7 +749,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
     }
 
     private static Seq<object?> ClrKey<TRow>(Seq<ColumnDescriptor> keys, TRow row) where TRow : class
-        => keys.Map(key => NormalizedKeyPart(key.GetValue(row))).Strict();
+        => keys.Map(key => NormalizedKeyPart(key.MemberAccessor.GetValue(row))).Strict();
 
     private static object? NormalizedKeyPart(object? value)
         => value switch {
@@ -882,7 +836,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
         => Error.Many(error.FoldM(leaf => Seq(leaf switch {
             Fault<DataReason> => leaf,
             _ when leaf.Is(Errors.TimedOut) => Fault.Of(DataReason.Unavailable, subject, inner: leaf),
-            _ when leaf.Exception.ValueUnsafe() is ErrorException raised && raised.ToError() is Fault<DataReason> fault => fault,
+            _ when leaf.Exception.ValueUnsafe() is ErrorException raised && raised.ToError() is var original && original.IsType<Fault<DataReason>>() => original,
             _ => leaf.Exception.Bind(Classified).Map<Error>(held => Fault.Of(held.Reason, subject, held.Row, leaf)).IfNone(leaf),
         })).As());
 
@@ -935,7 +889,7 @@ internal sealed class ClickHouseTcpInterpreter(IO<Instant> now, IClickHouseTcpCl
     protected override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
         => IO.fail<TResult>(Fault.Of(DataReason.Unsupported, (Engine: typeof(ClickHouseTcpInterpreter), Scope: scope)));
 
-    private Fin<Unit> Unscoped<TSubject>(object operation, Option<Scope> scope)
+    private static Fin<Unit> Unscoped<TSubject>(object operation, Option<Scope> scope)
         => Fault.Unless(scope.IsNone, DataReason.Unsupported, (Engine: typeof(ClickHouseTcpInterpreter), Subject: typeof(TSubject), Operation: operation, Scope: scope));
 
     private Fin<Unit> Writable<TSubject>(object operation)
@@ -946,7 +900,7 @@ internal sealed class ClickHouseTcpInterpreter(IO<Instant> now, IClickHouseTcpCl
         return (Fault.Unless(chunkSize > 0, DataReason.Invalid, (Table: table, MaxRowsPerBlock: chunkSize)),
                 ClickHouseTypes.FormatTableReference(table),
                 columns.Traverse(ClickHouseTypes.FormatColumnReference).As()
-                    .Bind(quoted => Fault.Unless(quoted.Distinct(StringComparer.Ordinal).Count() == quoted.Count, DataReason.Invalid, (Table: table, Columns: columns)).Map(_ => quoted)))
+                    .Bind(quoted => Fault.Unless(quoted.Distinct().Count == quoted.Count, DataReason.Invalid, (Table: table, Columns: columns)).Map(_ => quoted)))
             .Apply((_, quotedTable, quotedColumns) => (
                 Sql: quotedColumns.IsEmpty
                     ? $"INSERT INTO {quotedTable} VALUES"
@@ -992,7 +946,7 @@ internal sealed class ClickHouseTcpInterpreter(IO<Instant> now, IClickHouseTcpCl
         => (Writable<TRow>(nameof(InsertRows)), Unscoped<TRow>(nameof(InsertRows), scope), InsertPlan(table, columns, options))
             .Apply((_, _, plan) => IO.liftAsync(async env => {
                 string baseId = string.IsNullOrWhiteSpace(options?.QueryId) ? Guid.CreateVersion7().ToString("N") : options.QueryId;
-                List<TRow> buffer = new(plan.ChunkSize);
+                List<TRow> buffer = [with(plan.ChunkSize)];
                 List<string> ids = [];
                 int batchIndex = 0;
                 await foreach (TRow row in rows.WithCancellation(env.Token).ConfigureAwait(false)) {

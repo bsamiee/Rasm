@@ -8,7 +8,8 @@ from typing import override, Self
 from mypy.nodes import AssignmentStmt, ClassDef, IndexExpr, NameExpr, RefExpr
 
 from .edits import Edit
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import fullname, named
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -39,7 +40,7 @@ class ErrorUnsubscriptableBuiltin(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each assigned value or base class subscripting such a class or an alias of one, under the name typeshed declares it by at the checked version."""
 
         def declared(value: IndexExpr, statement: AssignmentStmt | None) -> tuple[Edit, ...]:
@@ -49,11 +50,10 @@ class ErrorUnsubscriptableBuiltin(Rule):
                 case _:
                     return ()
 
-        if file.version >= (3, 14):
-            return ()
-        sites = chain(
-            ((statement.rvalue, statement) for statement in file.nodes(AssignmentStmt)),
-            ((base, None) for definition in file.nodes(ClassDef) for base in definition.base_type_exprs),
+        sites = (
+            chain(((statement.rvalue, statement) for statement in file.nodes(AssignmentStmt)), ((base, None) for definition in file.nodes(ClassDef) for base in definition.base_type_exprs))
+            if file.version < (3, 14)
+            else ()
         )
         return (
             cls.at(value, f"`{name}` has no `__class_getitem__` before Python 3.14, declare a `type` alias or annotate it unsubscripted", declared(value, statement))

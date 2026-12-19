@@ -24,10 +24,9 @@ extern "C" {
 #ifdef __cplusplus
 #ifdef __APPLE__
 #include <malloc/malloc.h>
-#include <pthread.h>
+#ifdef BENCH_COUNTING_VARIABLE
 #include <ptrauth.h>
-
-#define BENCH_INTERPOSER_SECTION "__bench_hooks"
+#endif
 #endif
 
 #include <array>
@@ -35,13 +34,17 @@ extern "C" {
 #include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <limits>
 #include <optional>
+#ifndef BENCH_COUNTING_VARIABLE
+#include <limits>
+#endif
 
 #ifdef __APPLE__
-extern "C" auto system_realloc(void* _Nullable block, std::size_t size) -> void* _Nullable __asm__("_realloc");
-extern "C" auto system_reallocarray(void* _Nullable block, std::size_t count, std::size_t width) -> void* _Nullable __asm__("_reallocarray$DARWIN_EXTSN");
-extern "C" auto system_reallocarrayf(void* _Nullable block, std::size_t count, std::size_t width) -> void* _Nullable __asm__("_reallocarrayf$DARWIN_EXTSN");
+extern "C" {
+[[gnu::nothrow]] auto system_realloc(void* _Nullable block, std::size_t size) noexcept -> void* _Nullable __asm__("_realloc");
+[[gnu::nothrow]] auto system_reallocarray(void* _Nullable block, std::size_t count, std::size_t width) noexcept -> void* _Nullable __asm__("_reallocarray$DARWIN_EXTSN");
+[[gnu::nothrow]] auto system_reallocarrayf(void* _Nullable block, std::size_t count, std::size_t width) noexcept -> void* _Nullable __asm__("_reallocarrayf$DARWIN_EXTSN");
+}
 #endif
 
 namespace bench {
@@ -56,45 +59,6 @@ struct Image {
 };
 
 #ifdef __APPLE__
-#ifdef __arm64e__
-#define BENCH_OBJC_REGISTER_HOOK(visit, reg) visit(objc_retain_x##reg, retain) visit(objc_release_x##reg, release)
-#define BENCH_OBJC_REGISTER_HOOKS(visit) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 1) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 2) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 3) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 4) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 5) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 6) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 7) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 8) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 9) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 10) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 11) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 12) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 13) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 14) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 15) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 19) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 20) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 21) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 22) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 23) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 24) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 25) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 26) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 27) \
-    BENCH_OBJC_REGISTER_HOOK(visit, 28)
-#define BENCH_OBJC_REGISTER_ALIASES(visit) BENCH_OBJC_REGISTER_HOOK(visit, 0)
-#else
-#define BENCH_OBJC_REGISTER_HOOKS(visit)
-#define BENCH_OBJC_REGISTER_ALIASES(visit)
-#endif
-#define BENCH_OBJC_HOOKS(visit) \
-    visit(objc_msgSend, msg_send) visit(objc_msgSendSuper2, msg_send) visit(objc_alloc, msg_send) visit(objc_alloc_init, msg_send) visit(objc_retain, retain) \
-        visit(objc_retainAutoreleasedReturnValue, retain) visit(objc_claimAutoreleasedReturnValue, retain) visit(objc_storeStrong, retain) visit(objc_release, release) \
-            visit(objc_autorelease, autorelease) visit(objc_autoreleaseReturnValue, autorelease) BENCH_OBJC_REGISTER_HOOKS(visit)
-#define BENCH_OBJC_IMPORTS(visit) BENCH_OBJC_HOOKS(visit) BENCH_OBJC_REGISTER_ALIASES(visit)
-
 struct Objc_traffic {
     static std::atomic<std::uint64_t> retain __asm__("_bench_objc_retain");
     static std::atomic<std::uint64_t> release __asm__("_bench_objc_release");
@@ -106,22 +70,24 @@ struct Objc_traffic {
 // --- [RECORDING] -----------------------------------------------------------------------
 
 #ifdef __APPLE__
+struct Trace_configuration;
+
 class Resize_event final {
 public:
-    static auto recording() noexcept -> bool;
+    static auto recording(std::optional<std::size_t> requested = std::nullopt) noexcept -> bool;
 
-    Resize_event(const void* _Nullable original, std::size_t requested, malloc_zone_t* _Nullable zone [[clang::lifetimebound]]) noexcept;
+    Resize_event(std::uintptr_t original, std::size_t requested, std::optional<malloc_zone_t&> zone) noexcept;
     Resize_event(Resize_event&&) = delete;
     auto operator=(Resize_event&&) -> Resize_event& = delete;
     ~Resize_event();
 
-    auto released(std::uintptr_t original, std::size_t requested, const malloc_zone_t* _Nullable zone) noexcept -> std::optional<std::size_t>;
+    auto released(std::uintptr_t original, std::size_t requested, std::optional<malloc_zone_t&> zone) noexcept -> std::optional<std::size_t>;
 
 private:
-    const pthread_key_t* _Nullable context_;
+    std::optional<const Trace_configuration&> context_;
     std::uintptr_t original_;
     std::size_t requested_;
-    const malloc_zone_t* _Nullable zone_;
+    std::optional<malloc_zone_t&> zone_;
     std::optional<std::size_t> size_;
     std::optional<void*> previous_;
 };
@@ -151,11 +117,11 @@ private:
 
 #ifdef BENCH_COUNTING_VARIABLE
 #if defined(__APPLE__) || defined(__linux__)
-auto interposer_address() noexcept -> const void* _Nullable;
+auto interposer_address() noexcept -> std::uintptr_t;
 
 auto interposer_image(auto image_of) noexcept -> Image {
-    const auto* const marker = interposer_address();
-    return marker == nullptr ? Image{} : image_of(std::bit_cast<std::uintptr_t>(marker));
+    const auto marker = interposer_address();
+    return marker == 0U ? Image{} : image_of(marker);
 }
 
 auto function_address(auto function) noexcept -> std::uintptr_t {

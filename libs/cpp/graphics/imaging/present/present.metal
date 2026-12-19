@@ -56,9 +56,13 @@ auto sampled(const float2 at, const metal::texture2d<float> source, constant Pre
     return uniforms.opacity == 0.0F ? float4(0.0F) : uniforms.opacity * sample();
 }
 
-auto mapped_premultiplied(const float4 linear, constant Present_color& color) -> float4 {
+auto transfer_of(const metal_pixel_encoding stored) -> metal_pixel_encoding { return {transferred(stored.encoding) ? metal_display_encoding_srgb : metal_display_encoding_linear_srgb, stored.alpha}; }
+
+auto mapped_color(const float4 linear, constant Present_color& color, const bool straight = false) -> float4 {
     const auto transform = [&](const float3 light) {
-        const float3 output = wide_gamut(color.destination.encoding) ? srgb_to_display_p3 * light : light;
+        const bool source_wide = wide_gamut(color.source.encoding);
+        const bool target_wide = wide_gamut(color.destination.encoding);
+        const float3 output = source_wide == target_wide ? light : source_wide ? display_p3_to_srgb * light : srgb_to_display_p3 * light;
         const float peak = color.destination_peak;
         const auto compressed = [&] {
             const float high = metal::max3(output.r, output.g, output.b);
@@ -79,15 +83,16 @@ auto mapped_premultiplied(const float4 linear, constant Present_color& color) ->
     case metal_pixel_alpha_premultiplied:
         return color.destination_peak <= 0.0F && !transferred(color.destination.encoding) ? float4(transform(linear.rgb), linear.a) : map_unpremultiplied(linear, transform);
     case metal_pixel_alpha_straight:
-        return float4(transform(unpremultiply(linear).rgb), linear.a);
+        return float4(transform(straight ? linear.rgb : unpremultiply(linear).rgb), linear.a);
     case metal_pixel_alpha_opaque:
         return float4(transform(linear.rgb), 1.0F);
     }
 }
 
 auto sampled_color(const float2 at, const metal::texture2d<float> source, constant Present_uniforms& uniforms, constant Present_color& color) -> float4 {
-    const bool decode_before_filter = transferred(color.source.encoding) || color.source.alpha == metal_pixel_alpha_straight;
-    return mapped_premultiplied(sampled(at, source, uniforms, decode_before_filter, [&](const float4 stored) { return display_decoded(stored, color.source); }), color);
+    const metal_pixel_encoding transfer = transfer_of(color.source);
+    const bool decode_before_filter = transferred(transfer.encoding) || transfer.alpha == metal_pixel_alpha_straight;
+    return mapped_color(sampled(at, source, uniforms, decode_before_filter, [transfer](const float4 stored) { return display_decoded(stored, transfer); }), color);
 }
 
 }
@@ -171,7 +176,12 @@ auto sampled_color(const float2 at, const metal::texture2d<float> source, consta
     const float4 stored = source.read(position);
     const bool identity =
         color.source.encoding == color.destination.encoding && color.source.alpha == color.destination.alpha && color.destination.alpha != metal_pixel_alpha_opaque && color.destination_peak <= 0.0F;
-    output.write(identity ? stored : mapped_premultiplied(display_decoded(stored, color.source), color), position);
+    const auto converted = [&] {
+        const metal_pixel_encoding transfer = transfer_of(color.source);
+        const bool straight = transfer.alpha == metal_pixel_alpha_straight && color.destination.alpha == metal_pixel_alpha_straight;
+        return straight ? mapped_color(float4(display_decoded(stored.rgb, transfer.encoding), stored.a), color, true) : mapped_color(display_decoded(stored, transfer), color);
+    };
+    output.write(identity ? stored : converted(), position);
 }
 
 [[kernel]] void depth_meters(

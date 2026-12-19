@@ -22,7 +22,10 @@ public sealed record DetailSiting {
     public Metric Hold { get; init; } = Gap.Group;
     public TimingCurve Glide { get; init; } = WidgetStyleSheet.ValueTransition;
 
-    internal Option<Vector2d> Axis => Toward.Filter(static direction => direction.IsValid && direction.Length > 0d).Map(static direction => direction / direction.Length);
+    internal Option<Vector2d> Axis => Toward.Filter(static direction => direction.IsValid).Bind(static direction => {
+        double length = double.Hypot(direction.X, direction.Y);
+        return length > 0d ? Some(direction / length) : None;
+    });
 
     internal Seq<Vector2d> Seats => Sites.Filter(static site => site.IsValid);
 
@@ -35,7 +38,7 @@ internal readonly record struct DetailSite(Vector2d Offset) : IInterpolated<Deta
     public Option<DetailSite> Toward(DetailSite to, float progress)
         => float.IsFinite(progress) ? Some(new DetailSite(Offset + (to.Offset - Offset) * progress)) : None;
 
-    public float Distance(DetailSite to) => (float)(to.Offset - Offset).Length;
+    public float Distance(DetailSite to) => (float)double.Hypot(to.Offset.X - Offset.X, to.Offset.Y - Offset.Y);
 }
 
 internal readonly record struct Box2d(Interval X, Interval Y) {
@@ -181,8 +184,11 @@ internal sealed class LensOutline {
         return Conversions.Present(turn is not 0d && reach > 0d && share is >= 0d and <= 1d, reach);
     }
 
-    private static double Distance((Vector2d From, Vector2d Along) edge, Vector2d at)
-        => (at - (edge.From + edge.Along * double.Clamp((at - edge.From) * edge.Along / edge.Along.SquareLength, 0d, 1d))).Length;
+    private static double Distance((Vector2d From, Vector2d Along) edge, Vector2d at) {
+        double nearest = double.Clamp((at - edge.From) * edge.Along / edge.Along.SquareLength, 0d, 1d);
+        Vector2d offset = at - (edge.From + edge.Along * nearest);
+        return double.Hypot(offset.X, offset.Y);
+    }
 
     private static bool Straddles((Vector2d From, Vector2d Along) edge, Vector2d at)
         => (edge.From.Y > at.Y) != (edge.From.Y + edge.Along.Y > at.Y)
@@ -199,7 +205,7 @@ internal sealed record DetailFootprint(double Radius, Option<LensOutline> Outlin
     internal Seq<Box2d> Boxes => Caption.IsEmpty ? [Body] : [Body, Caption];
 
     internal double Support(Vector2d axis)
-        => double.Max(Outline.Map(outline => Radius * outline.Support(axis)).IfNone(Radius * axis.Length),
+        => double.Max(Outline.Map(outline => Radius * outline.Support(axis)).IfNone(Radius * double.Hypot(axis.X, axis.Y)),
             Caption.IsEmpty ? double.NegativeInfinity : Caption.Support(axis));
 
     internal double Reach(Vector2d direction) => Outline.Map(outline => Radius * outline.Reach(direction)).IfNone(Radius);
@@ -207,7 +213,7 @@ internal sealed record DetailFootprint(double Radius, Option<LensOutline> Outlin
     internal double OuterReach(Vector2d direction) => Outline.Map(outline => Radius * outline.OuterReach(direction)).IfNone(Radius);
 
     internal double Depth(Vector2d at)
-        => double.Max(Outline.Map(outline => Radius * outline.Signed(at / Radius)).IfNone(Radius - at.Length),
+        => double.Max(Outline.Map(outline => Radius * outline.Signed(at / Radius)).IfNone(Radius - double.Hypot(at.X, at.Y)),
             Caption.IsEmpty ? double.NegativeInfinity : Caption.Depth(at));
 
     internal double Crossing(Vector2d from, Vector2d to) {
@@ -215,7 +221,7 @@ internal sealed record DetailFootprint(double Radius, Option<LensOutline> Outlin
         double nearest = along.SquareLength > 0d ? double.Clamp(-(from * along) / along.SquareLength, 0d, 1d) : 0d;
         double body = Outline.Match(
             Some: outline => Radius * outline.Crossing(from / Radius, to / Radius),
-            None: () => double.Max(0d, Radius - (from + along * nearest).Length));
+            None: () => double.Max(0d, Radius - double.Hypot(from.X + along.X * nearest, from.Y + along.Y * nearest)));
         return double.Max(body, Caption.IsEmpty ? 0d : Caption.Crossing(from, along));
     }
 }
@@ -296,9 +302,10 @@ internal sealed record DetailField(DetailFootprint Footprint, Box2d Room, double
             ? double.Max(0d, Reserved.Sum(reserved => Overlap(reserved.Inflated(Margin))) - overlapped)
             : 0d;
         double crossed = Obstacles.Map(segment => Footprint.Crossing(segment.From - site, segment.To - site)).Max(0d);
-        double turned = Toward.Map(axis => (1d - (site.Length > 0d ? site / site.Length * axis : 0d)) * (Footprint.Support(axis) + Footprint.Support(-axis)) / 2d)
+        double length = double.Hypot(site.X, site.Y);
+        double turned = Toward.Map(axis => (1d - (length > 0d ? site / length * axis : 0d)) * (Footprint.Support(axis) + Footprint.Support(-axis)) / 2d)
             .IfNone(0d);
         return new Standing(encroached > 0d, overlapped > 0d, crossed > 0d, crowded > 0d, Toward.Exists(axis => axis * site < Footprint.Support(-axis)),
-            encroached + double.Sqrt(overlapped) + double.Sqrt(crowded) + crossed + turned + site.Length);
+            encroached + double.Sqrt(overlapped) + double.Sqrt(crowded) + crossed + turned + length);
     }
 }

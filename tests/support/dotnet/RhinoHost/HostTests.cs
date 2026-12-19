@@ -22,37 +22,38 @@ public sealed class HostTests(Fixtures fixtures) {
     public void AReportedLicenseDenialKeepsStartupWaitingUntilPermissionArrives() {
         Atom<int> revocations = Atom(0);
         RhinoStartup startup = new(() => ignore(revocations.Swap(static count => count + 1)));
+        LicenseStateChangedEventArgs denied = new(callingRhinoCommonAllowed: false);
 
-        startup.LicenseChanged(null, new LicenseStateChangedEventArgs(false));
+        startup.LicenseChanged(sender: null, denied);
         startup.Initialized(canSave: true);
         Task<Unit> waiting = startup.LicensedAsync(CancellationToken.None);
         Assert.False(waiting.IsCompleted);
 
-        startup.LicenseChanged(null, new LicenseStateChangedEventArgs(true));
+        startup.LicenseChanged(sender: null, new LicenseStateChangedEventArgs(callingRhinoCommonAllowed: true));
         Assert.True(waiting.IsCompletedSuccessfully);
         Assert.True(startup.Ready);
 
         Assert.Equal(0, revocations.Value);
-        startup.LicenseChanged(null, new LicenseStateChangedEventArgs(false));
-        startup.LicenseChanged(null, new LicenseStateChangedEventArgs(false));
+        startup.LicenseChanged(sender: null, denied);
+        startup.LicenseChanged(sender: null, denied);
         Assert.Equal(1, revocations.Value);
     }
 
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
-    public async Task EndingAnUnlicensedHostCompletesItsStartupWait(bool faulted) {
+    public void EndingAnUnlicensedHostCompletesItsStartupWait(bool faulted) {
         RhinoStartup startup = new(static () => { });
         startup.Initialized(canSave: false);
         Task<Unit> waiting = startup.LicensedAsync(CancellationToken.None);
         InvalidOperationException failure = new("Rhino could not initialize.");
 
         Assert.False(waiting.IsCompleted);
-        _ = startup.Ended(faulted ? Fin.Fail<Unit>(Error.New(failure)) : unit);
-        Assert.True(waiting.IsFaulted);
-        startup.LicenseChanged(null, new LicenseStateChangedEventArgs(true));
-
-        InvalidOperationException reported = await Assert.ThrowsAsync<InvalidOperationException>(() => waiting);
+        _ = startup.Ended(faulted ? Error.New(failure) : unit);
+        AggregateException? fault = waiting.Exception;
+        Assert.NotNull(fault);
+        InvalidOperationException reported = Assert.IsType<InvalidOperationException>(Assert.Single(fault.InnerExceptions));
+        startup.LicenseChanged(sender: null, new LicenseStateChangedEventArgs(callingRhinoCommonAllowed: true));
         Assert.Equal(faulted, ReferenceEquals(failure, reported));
         Assert.Contains(faulted ? failure.Message : "before licensed operations", reported.Message, StringComparison.Ordinal);
         Assert.False(startup.Ready);
@@ -87,7 +88,7 @@ public sealed class HostTests(Fixtures fixtures) {
         string path = await fixtures.PathAsync("alerts.log");
         RhinoFaults faults = new(() => path);
         await File.WriteAllTextAsync(path, "Rhino refused an alert.\nÉchec du rendu.", TestContext.Current.CancellationToken);
-        ArgumentException reported = new("The render could not start.");
+        InvalidOperationException reported = new("The render could not start.");
         faults.Reported("render", reported);
 
         Fin<Unit> stopped = IO.lift(() => faults.Check("during shutdown", final: true)).RunSafe();
@@ -149,7 +150,7 @@ public sealed class HostTests(Fixtures fixtures) {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task AnObservedIdleEventKeepsItsTriggerAndSubscriptionOnTheirOwningScopes() {
         Atom<Option<bool>> detachedOnMainThread = Atom(Option<bool>.None);
-        Atom<bool> triggerReleased = Atom(false);
+        Atom<bool> triggerReleased = Atom(value: false);
         HostEvent<EventArgs> idle = HostEvent.Of<EventHandler, EventArgs>(
             static handler => {
                 Assert.True(RhinoApp.IsOnMainThread);
@@ -167,9 +168,9 @@ public sealed class HostTests(Fixtures fixtures) {
             >> Scopes.Released(triggerReleased.SwapIO(static _ => true).Map(unit));
 
         await RhinoHost.RunAsync(RhinoHost.Observed(deferred, trigger).Bind(_ => IO.lift(() => {
-            Assert.Equal(Some(true), detachedOnMainThread.Value);
+            Assert.Equal(Some(value: true), detachedOnMainThread.Value);
             Assert.False(triggerReleased.Value);
-        })));
+        }))).WaitAsync(TestContext.Current.CancellationToken);
 
         Assert.True(triggerReleased.Value);
     }
@@ -183,12 +184,14 @@ public sealed class HostTests(Fixtures fixtures) {
         DirectoryInfo plugIn = root.CreateSubdirectory(Path.Combine("Plug-ins", nameof(HostTests)));
         string system = root.CreateSubdirectory("System").FullName;
         Assembly assembly = typeof(HostTests).Assembly;
-        string runtime = $"net{Environment.Version.ToString(2)}";
-        string portable = Place(runtime, assembly.Location);
-        string windows = Place($"{runtime}-windows{Environment.OSVersion.Version.ToString(2)}", windowsHasRequestedIdentity ? assembly.Location : typeof(Uri).Assembly.Location);
-        _ = Place($"{runtime}-android", assembly.Location);
-        _ = Place($"{runtime}-windows{Environment.OSVersion.Version.Major + 1}.0", assembly.Location);
-        _ = Place($"net{Environment.Version.Major + 1}.0", assembly.Location);
+        Version runtime = System.Environment.Version;
+        Version os = System.Environment.OSVersion.Version;
+        string framework = $"net{runtime.ToString(2)}";
+        string portable = Place(framework, assembly.Location);
+        string windows = Place($"{framework}-windows{os.ToString(2)}", windowsHasRequestedIdentity ? assembly.Location : typeof(Uri).Assembly.Location);
+        _ = Place($"{framework}-android", assembly.Location);
+        _ = Place($"{framework}-windows{new Version(os.Major + 1, 0).ToString(2)}", assembly.Location);
+        _ = Place($"net{new Version(runtime.Major + 1, 0).ToString(2)}", assembly.Location);
 
         Assert.Equal(windowsHasRequestedIdentity ? windows : portable, RhinoPlatform.PlugInAssemblyPath(system)(assembly.GetName()));
 
@@ -233,6 +236,6 @@ public sealed class HostTests(Fixtures fixtures) {
             })
             select unit).Bracket().OnMainThread);
 
-        static IO<Unit> Close(RhinoDoc doc) => IO.lift(() => RhinoPlatform.Close(doc, RhinoProcess.HostKind)).OnMainThread;
+        static IO<Unit> Close(RhinoDoc doc) => IO.lift(() => RhinoPlatform.Close(doc.RuntimeSerialNumber, RhinoProcess.HostKind)).OnMainThread;
     }
 }

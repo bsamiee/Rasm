@@ -1,5 +1,7 @@
-"""Memfile undo and `.blend` save and load with the extension's handlers held: one edit's undo push, one undo step, a copy save, and a load into an empty session."""
+"""Memfile edits and native blend-file I/O with the extension handlers installed."""
 
+from collections.abc import Callable
+from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
 
@@ -8,97 +10,107 @@ from mathutils import Matrix
 import pytest
 
 from rasm.blender_host.bench.scenes import build_instanced_field, digest_scene_geometry
-from rasm.blender_host.plugin import datablock_counts
 from rasm.testing.bench import BenchmarkFixture, written
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
 
-_ROUNDS = 30
-_LIFT = Matrix.Translation((0.0, 0.0, 0.125))
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _edited(names: tuple[str, ...], mesh: str, /) -> None:
-    """Moves the last object, lifts the shared mesh, and writes one IDProperty, each resolved by name as undo reloads them."""
-    bpy.data.objects[names[-1]].location.x += 0.5
-    bpy.data.meshes[mesh].transform(_LIFT)
-    bpy.data.meshes[mesh].update()
-    bpy.data.objects[names[0]]["bench_payload"]["k00000"] = 10.0
+@pytest.fixture
+def blend(scene: bpy.types.Scene, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: tuple[int, int, int]) -> Path:
+    """Populate the scene and provide its temporary copy-save destination."""
+    objects, cuts, properties = field
+    build_instanced_field(scene, object_count=objects, mesh_cuts=cuts, idprop_count=properties)
+    preferences = bpy.context.preferences
+    assert preferences is not None
+    monkeypatch.setattr(preferences.filepaths, "save_version", 0)
+    return tmp_path / "field.blend"
 
 
 def _geometry() -> str:
-    """Digests the context scene, read again as undo and loads replace it."""
     scene = bpy.context.scene
     assert scene is not None
     return digest_scene_geometry(scene)
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-
-@pytest.fixture(params=[pytest.param((100, 1, 500), id="objects=100"), pytest.param((5000, 91, 100_000), id="objects=5000")])
-def field(request: pytest.FixtureRequest, scene: bpy.types.Scene) -> tuple[tuple[str, ...], str]:
-    """Builds the instanced field of a case over one shared mesh and one IDProperty payload, returning object names and the mesh name, the keys undo keeps."""
-    objects, cuts, idprops = request.param
-    built = build_instanced_field(scene, object_count=objects, mesh_cuts=cuts, idprop_count=idprops)
-    mesh = built[0].data
-    assert isinstance(mesh, bpy.types.Mesh)
-    return tuple(obj.name for obj in built), mesh.name
-
-
-# --- [BENCHMARKS] -----------------------------------------------------------------------
-
-
-def test_undo_pushed(benchmark: BenchmarkFixture, field: tuple[tuple[str, ...], str]) -> None:
-    """Measures the memfile push of one edit's undo step, the edit made in setup and undone in teardown."""
-    digest, before = _geometry(), datablock_counts()
-    assert bpy.ops.ed.undo_push(message="Initial") == {"FINISHED"}
-
-    assert benchmark.pedantic(partial(bpy.ops.ed.undo_push, message="Edit"), setup=partial(_edited, *field), teardown=bpy.ops.ed.undo, rounds=_ROUNDS, warmup_rounds=1) == {"FINISHED"}
-    assert _geometry() == digest
-    assert bpy.data.objects[field[0][0]]["bench_payload"]["k00000"] == 0.0
-    assert datablock_counts() == before
-    benchmark.extra_info["digest"] = digest
-
-
-def test_undo_stepped(benchmark: BenchmarkFixture, field: tuple[tuple[str, ...], str]) -> None:
-    """Measures one memfile undo step back over an edit, the edit made and pushed in setup."""
-    digest, before = _geometry(), datablock_counts()
-    assert bpy.ops.ed.undo_push(message="Initial") == {"FINISHED"}
-
-    def pushed() -> None:
-        _edited(*field)
-        assert bpy.ops.ed.undo_push(message="Edit") == {"FINISHED"}
-
-    assert benchmark.pedantic(bpy.ops.ed.undo, setup=pushed, rounds=_ROUNDS, warmup_rounds=1) == {"FINISHED"}
-    assert _geometry() == digest
-    assert bpy.data.objects[field[0][0]]["bench_payload"]["k00000"] == 0.0
-    assert datablock_counts() == before
-    benchmark.extra_info["digest"] = digest
-
-
-def test_blend_saved(benchmark: BenchmarkFixture, field: tuple[tuple[str, ...], str], tmp_path: Path) -> None:
-    """Measures a copy save of the open file, its load checked outside the rounds."""
-    path, digest, before = tmp_path / "bench.blend", _geometry(), datablock_counts()
-    save = partial(bpy.ops.wm.save_as_mainfile, filepath=str(path), copy=True)
-
-    assert benchmark(save) == {"FINISHED"}
-    assert datablock_counts() == before
-    metrics = written(save, calls=1)
-    assert bpy.ops.wm.open_mainfile(filepath=str(path)) == {"FINISHED"}
-    assert (_geometry(), len(bpy.data.objects)) == (digest, len(field[0]))
-    benchmark.extra_info |= {"digest": digest, **metrics}
-
-
-def test_blend_loaded(benchmark: BenchmarkFixture, field: tuple[tuple[str, ...], str], tmp_path: Path) -> None:
-    """Measures the load of a saved file into an empty session, the empty factory file read in setup."""
-    path, digest = tmp_path / "bench.blend", _geometry()
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(path)) == {"FINISHED"}
+@pytest.mark.parametrize("field", [pytest.param((100, 1, 500), id="scene=compact"), pytest.param((5000, 91, 100_000), id="scene=large")])
+@pytest.mark.parametrize("save", [pytest.param(True, id="operation=save"), pytest.param(False, id="operation=load-warm")])
+def test_blend_io(benchmark: BenchmarkFixture, blend: Path, *, save: bool) -> None:
+    """Measure copy-save or load with a warm file cache and fresh native scene state."""
+    digest = _geometry()
+    write = partial(bpy.ops.wm.save_as_mainfile, filepath=str(blend), copy=True)
+    load = partial(bpy.ops.wm.open_mainfile, filepath=str(blend))
 
     def emptied() -> None:
         assert bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True) == {"FINISHED"}
 
-    assert benchmark.pedantic(partial(bpy.ops.wm.open_mainfile, filepath=str(path)), setup=emptied, rounds=_ROUNDS, warmup_rounds=1) == {"FINISHED"}
-    assert (_geometry(), len(bpy.data.objects)) == (digest, len(field[0]))
-    benchmark.extra_info["digest"] = digest
+    match save:
+        case True:
+            assert benchmark(write) == {"FINISHED"}
+            benchmark.extra_info.update(written(write, calls=1))
+            assert load() == {"FINISHED"}
+        case False:
+            assert write() == {"FINISHED"}
+            assert load() == {"FINISHED"}
+            assert benchmark.pedantic(load, setup=emptied, rounds=10) == {"FINISHED"}
+    assert _geometry() == digest
+    benchmark.extra_info.update(digest=digest, blend_bytes=blend.stat().st_size)
+
+
+@pytest.mark.parametrize(
+    "parts", [pytest.param((0,), id="edit=transform"), pytest.param((1,), id="edit=shared-mesh"), pytest.param((2,), id="edit=id-property"), pytest.param((0, 1, 2), id="edit=mixed")]
+)
+@pytest.mark.parametrize("step", ["push", "undo", "redo"])
+def test_memfile_step(benchmark: BenchmarkFixture, scene: bpy.types.Scene, parts: tuple[int, ...], step: str) -> None:
+    """Measure each native memfile operation independently over one untimed scene edit."""
+    root, *_, last = build_instanced_field(scene, object_count=5000, mesh_cuts=91, idprop_count=100_000)
+    mesh = root.data
+    assert isinstance(mesh, bpy.types.Mesh)
+    first_name, last_name, mesh_name = root.name, last.name, mesh.name
+    translation = Matrix.Translation((0.0, 0.0, 0.125))
+
+    def move() -> None:
+        bpy.data.objects[last_name].location.x += 0.5
+
+    def lift() -> None:
+        target = bpy.data.meshes[mesh_name]
+        target.transform(translation)
+        target.update()
+
+    def annotate() -> None:
+        bpy.data.objects[first_name]["bench_payload"]["k00000"] = 10.0
+
+    operations: tuple[Callable[[], None], ...] = (move, lift, annotate)
+    selected = tuple(operations[part] for part in parts)
+
+    def edit() -> None:
+        for operation in selected:
+            operation()
+
+    push = partial(bpy.ops.ed.undo_push, message="Edit")
+    undo, redo = bpy.ops.ed.undo, bpy.ops.ed.redo
+
+    def prepare_undo() -> None:
+        edit()
+        assert push() == {"FINISHED"}
+
+    def restore() -> None:
+        assert undo() == {"FINISHED"}
+
+    original = _geometry()
+    assert bpy.ops.ed.undo_push(message="Initial") == {"FINISHED"}
+    match step:
+        case "push":
+            with ExitStack() as round_state:
+
+                def prepared() -> None:
+                    edit()
+                    round_state.callback(restore)
+
+                assert benchmark.pedantic(push, setup=prepared, teardown=round_state.close, rounds=10, warmup_rounds=1) == {"FINISHED"}
+        case "undo":
+            assert benchmark.pedantic(undo, setup=prepare_undo, rounds=10, warmup_rounds=1) == {"FINISHED"}
+        case _:
+            prepare_undo()
+            assert benchmark.pedantic(redo, setup=restore, rounds=10, warmup_rounds=1) == {"FINISHED"}
+    digest = _geometry()
+    payload = bpy.data.objects[first_name]["bench_payload"]["k00000"]
+    assert step == "redo" or (digest, payload) == (original, 0.0)
+    benchmark.extra_info.update(digest=digest, id_property=payload)

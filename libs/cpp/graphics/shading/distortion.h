@@ -92,19 +92,28 @@ static inline auto distorted(const metal_lens_distortion_parameters lens, const 
         const auto [scale, slope] = radial(lens, squared);
         return float2(radius * scale - reach, scale + 2.0F * squared * slope);
     };
-    const auto bracketed = [&](const auto& self, const float high, const uint left) -> float2 {
-        const float excess = radial_error(high).x;
-        return left > 0U && excess < 0.0F ? self(self, high * 2.0F, left - 1U) : float2(high, excess);
+    const auto bracketed = [&](const uint, const float2 held) {
+        const float high = held.x * 2.0F;
+        return float2(high, radial_error(high).x);
     };
-    const auto unbent = [&](const auto& self, const float radius, const float2 bracket, const uint left) -> float {
+    const auto unbent = [&](const uint, const float4 held) {
+        const float radius = held.x;
         const auto [excess, rate] = radial_error(radius);
-        const float2 narrowed = metal::select(bracket, float2(radius), bool2(excess < 0.0F, excess > 0.0F));
+        const float2 narrowed = metal::select(held.yz, float2(radius), bool2(excess < 0.0F, excess > 0.0F));
         const float middle = metal::mix(narrowed.x, narrowed.y, 0.5F);
         const float newton = rate > 0.0F ? radius - excess / rate : middle;
         const float next = newton >= narrowed.x && newton <= narrowed.y ? newton : middle;
-        return metal::abs(excess) <= tolerance ? radius : left > 0U && metal::abs(next - radius) > FLT_EPSILON * radius ? self(self, next, narrowed, left - 1U) : next;
+        const bool converged = metal::abs(excess) <= tolerance;
+        return float4(converged ? radius : next, narrowed, float(!converged && metal::abs(next - radius) > FLT_EPSILON * radius));
     };
-    const auto solved = [&](const auto& self, const float2 guess, const uint left) -> float3 {
+
+    struct Solve {
+        float2 guess;
+        float2 next;
+        float error;
+    };
+
+    const auto solved = [&](const float2 guess) {
         const float squared = metal::length_squared(guess);
         const auto [scale, slope] = radial(lens, squared);
         const float2 residual = bent(tangential, guess, squared, scale) - point;
@@ -112,19 +121,24 @@ static inline auto distorted(const metal_lens_distortion_parameters lens, const 
         const float mixed = 2.0F * (slope * guess.x * guess.y + metal::dot(guess, tangential.yx));
         const float determinant = metal::fma(diagonal.x, diagonal.y, -mixed * mixed);
         const float2 next = determinant != 0.0F ? guess - (diagonal.yx * residual - mixed * residual.yx) / determinant : guess;
-        const float error = metal::precise::length(residual);
-        return error > tolerance && left > 0U && metal::any(next != guess) && metal::all(metal::isfinite(next)) ? self(self, next, left - 1U) : float3(guess, error);
+        return Solve{guess, next, metal::precise::length(residual)};
     };
     const bool bounded = metal::isfinite(lens.fold);
     const float upper = bounded ? metal::precise::sqrt(lens.fold) : metal::max(reach, FLT_MIN);
-    const auto [high, excess] = bracketed(bracketed, upper, bounded ? 0U : 63U);
+    const auto [high, excess] = fold(0U, bounded ? 0U : 63U, 1U, float2(upper, radial_error(upper).x), bracketed, [](const float2 held) { return held.y < 0.0F; });
     const bool unfolded = metal::isfinite(reach) && excess >= 0.0F;
     const float start = metal::min(reach, high);
-    const float radius = unfolded ? unbent(unbent, start, float2(0.0F, high), 63U) : start;
+    const float radius = unfolded ? fold(0U, 64U, 1U, float4(start, 0.0F, high, 1.0F), unbent, [](const float4 held) { return held.w != 0.0F; }).x : start;
     const float2 seed = point * safe_div(radius, reach, 1.0F);
     return metal::all(tangential == 0.0F) ? present(seed, unfolded && metal::abs(radial_error(radius).x) <= tolerance) : [&] {
-        const float3 end = solved(solved, seed, 32U);
-        return present(end.xy, metal::isfinite(reach) && end.z <= tolerance && metal::length_squared(end.xy) <= lens.fold);
+        const Solve end = fold(
+            0U,
+            32U,
+            1U,
+            solved(seed),
+            [&](const uint, const Solve held) { return solved(held.next); },
+            [&](const Solve held) { return held.error > tolerance && metal::any(held.next != held.guess) && metal::all(metal::isfinite(held.next)); });
+        return present(end.guess, metal::isfinite(reach) && end.error <= tolerance && metal::length_squared(end.guess) <= lens.fold);
     }();
 }
 #endif

@@ -6,9 +6,11 @@ lazy from unicodedata import category
 
 import msgspec
 
+from ..faces.names import Form
+
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_JOINS = (("", ""), ("", "\N{ZERO WIDTH JOINER}"), ("\N{ZERO WIDTH JOINER}", "\N{ZERO WIDTH JOINER}"), ("\N{ZERO WIDTH JOINER}", ""))
+_JOINS = tuple(("\N{ZERO WIDTH JOINER}" * form.right, "\N{ZERO WIDTH JOINER}" * form.left) for form in Form)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -85,7 +87,8 @@ class Corpus(msgspec.Struct, frozen=True, kw_only=True, forbid_unknown_fields=Tr
         Returns:
             One run per letter and mark pair, the first letter and its marks outermost.
         """
-        return _runs(self.letters, 2, marks, (("", ""),) if around is None else ((around, around),))
+        context = around or ""
+        return _runs(self.letters, 2, marks, ((context, context),))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -95,8 +98,3 @@ def _runs(letters: tuple[int, ...], count: int, marks: tuple[str, ...], contexts
     """Every run of `count` letters, each letter followed by each mark sequence, between each context pair, the first letter outermost."""
     clusters = tuple(f"{chr(code)}{mark}" for code in letters for mark in marks)
     return tuple(f"{before}{''.join(chosen)}{after}" for chosen in product(clusters, repeat=count) for before, after in contexts)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Corpus"]

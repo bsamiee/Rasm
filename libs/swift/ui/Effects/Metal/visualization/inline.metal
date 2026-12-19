@@ -13,11 +13,7 @@
 
 template <int Fields>
 static inline auto reveal_slot(const device float* const slots, const int2 limits, const float axis) -> int {
-    const auto find = [&](const auto& self, const int2 span) -> int {
-        const int middle = span.x + (span.y - span.x) / 2;
-        return span.x == span.y ? span.x : self(self, axis < slots[Fields * middle + 1] ? int2(span.x, middle) : int2(middle + 1, span.y));
-    };
-    return find(find, limits);
+    return int(partition_point(uint(limits.x), uint(limits.y), [&](const uint middle) { return !(axis < slots[uint(Fields) * middle + 1U]); }));
 }
 
 [[stitchable]] auto glyph_reveal(const float2 position,
@@ -111,8 +107,7 @@ struct Gauge {
     }
 };
 
-INSTANTIATE_EFFECT("radial_gauge", color_effect, Gauge);
-INSTANTIATE_KERNEL("image_radial_gauge", image_effect, Gauge);
+INSTANTIATE_IMAGE_EFFECT("radial_gauge", half4, Gauge);
 
 [[stitchable]] auto image_compare_layer(const float2 position,
     const SwiftUI::Layer layer,

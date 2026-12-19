@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Drawing.Imaging;
 using CommunityToolkit.HighPerformance;
+using CommunityToolkit.HighPerformance.Helpers;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
@@ -44,7 +45,7 @@ public sealed class DepthReading {
         Range = IO.lift(() => (area.Size == frame ? range : cropped).Value).OnMainThread;
         Ids = IO.pure(Option<ReadOnlyMemory2D<uint>>.None);
         Picture = IO.pure(Option<Bitmap>.None);
-        Grayscale = area.Size == frame ? Calls.Of(capture.GrayscaleDib).OnMainThread : Depths.Bind(grid => Shade(grid, Range, DrawnHit));
+        Grayscale = Depths.Bind(grid => Shade(grid, Range, DrawnHit));
     }
 
     internal DepthReading(
@@ -76,20 +77,20 @@ public sealed class DepthReading {
             (double far, double span) = found.Map(static row => (row.Far, row.Far - row.Near)).IfNone((0d, 0d));
             return Scopes.Transfer(() => new Bitmap(grid.Width, grid.Height, PixelFormat.Format32bppArgb), bitmap =>
                 (from data in use(() => bitmap.LockBits(new Rectangle(System.Drawing.Point.Empty, bitmap.Size), ImageLockMode.WriteOnly, bitmap.PixelFormat), bitmap.UnlockBits)
-                 from copied in IO.lift(() => Shades(grid.Span, data, hit, far, span))
+                 from copied in IO.lift(() => ParallelHelper.For2D(..grid.Height, ..grid.Width, new Shading(grid, data.Scan0, data.Stride, hit, far, span)))
                  select bitmap).Bracket());
         });
 
-    private static unsafe void Shades(ReadOnlySpan2D<double> grid, BitmapData data, Func<double, bool> hit, double far, double span) {
-        for (int y = 0; y < grid.Height; y++) {
-            ReadOnlySpan<double> depths = grid.GetRowSpan(y);
-            Span<int> shades = new((void*)(data.Scan0 + (nint)y * data.Stride), depths.Length);
-            for (int x = 0; x < depths.Length; x++) {
-                double depth = depths[x];
-                double share = !hit(depth) ? 0d : span is > 0d ? double.Clamp((far - depth) / span, 0d, 1d) : 1d;
-                int gray = (int)double.Round(share * byte.MaxValue, MidpointRounding.AwayFromZero);
-                shades[x] = Color.FromArgb(gray, gray, gray).ToArgb();
-            }
+    private readonly unsafe struct Shading(ReadOnlyMemory2D<double> grid, nint pixels, int stride, Func<double, bool> hit, double far, double span) : IAction2D {
+        public void Invoke(int i, int j) {
+            double depth = grid.Span[i, j];
+            double share = (hit(depth), span) switch {
+                (false, _) => 0d,
+                (_, > 0d) => double.Clamp((far - depth) / span, 0d, 1d),
+                _ => 1d,
+            };
+            int gray = (int)double.Round(share * byte.MaxValue, MidpointRounding.AwayFromZero);
+            ((int*)(pixels + (nint)i * stride))[j] = Color.FromArgb(gray, gray, gray).ToArgb();
         }
     }
 

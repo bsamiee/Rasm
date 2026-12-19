@@ -49,9 +49,25 @@ struct Rule<Subject>: Sendable {
 - Default expressions infer generics left open by other arguments. Use a constrained overload when another argument can determine the type
 - Take a shared input once. Return related results as a tuple and use `inout` for exclusive updates to caller storage
 - `borrowing` lends a value, `consuming` takes ownership, and `borrow { }` lends stored data
+- Use `Span` for borrowed elements and `RawSpan` for borrowed bytes. Use `~Escapable` for a domain view that holds one or more spans
 - Call borrowed methods inside nonescaping closures (`map { operation($0) }`). Bound method values can capture `self` beyond its borrow
 - One-use bodies stay at the call unless the operation belongs to the type or expresses a recursive or generic relation
 - Declarations stay `internal`, `package` crosses modules, `public` states the library contract, and memberwise `init` is at most `internal`
+
+`@lifetime(copy self)` gives a subview the dependencies of its source view. Use `@lifetime(borrow owner)` when the result borrows an owning parameter.
+
+```swift
+struct TriangleMeshView: ~Escapable {
+    let positions: Span<SIMD3<Float>>
+    let indices: Span<UInt32>
+
+    @lifetime(copy self)
+    func vertexIndices(for triangle: Int) -> Span<UInt32> {
+        let start = 3 * triangle
+        return indices.extracting(start..<(start + 3))
+    }
+}
+```
 
 ## [03]-[BRANCHING]
 
@@ -169,6 +185,12 @@ func chargeAll(_ orders: IdentifiedArrayOf<Order>, through gateway: Gateway) asy
 - `makeStream(of:)` bridges a callback, `notifications(named:)` an observer, and `Observations { model.isReady }.contains(true)` awaits observed state
 - AsyncAlgorithms adds `merge`, `combineLatest`, `debounce(for:)`, `removeDuplicates()`, `chunks(ofCount:or:)`, and `share()`, which replays nothing
 - `try await operation?()` runs a selected async operation. `forEach` runs synchronous effects without collecting their results
+
+Build GPU passes from typed inputs and caller-owned destinations. Make each sampling domain hold its required inputs and let callers submit the work.
+
+- Pack imported C records at encoding. Derive a variable tail's start from its alignment and advance its elements by stride
+- Give deferred work owned bytes or buffers and keep referenced GPU allocations alive and resident through completion
+- Preserve the declared slots of absent optional bindings and describe all accesses to indirectly referenced allocations
 
 ## [07]-[DENSITY]
 

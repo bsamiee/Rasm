@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 from scipy.spatial.transform import RigidTransform, Rotation
 
-from rasm.records import Case, Finite, NonNegative, Positive, Unit
+from rasm.records.fields import Case, Finite, NonNegative, Positive, Unit
 
 from .arithmetic import Elementwise, Namespace
 from .frames import Quad
@@ -63,13 +63,13 @@ class Rectilinear(Panorama, frozen=True, kw_only=True):
     def to_ray[V: Elementwise, B](self, point: ImagePoint[V], ns: Namespace[V, B]) -> Ray[V]:
         """Lifts frame positions to unit rays."""
         s, t, coverage = point
-        width, height = self.sides
-        return (*normalized(ns, (s + (self.shift[0] - 0.5)) * width, (t + (self.shift[1] - 0.5)) * height, -1.0), coverage)
+        return (*_normalized(ns, *_lens_plane(self, s, t), -1.0), coverage)
 
-    def falloff[V: Elementwise, B](self, point: ImagePoint[V], ns: Namespace[V, B]) -> V:
+    def falloff[V: Elementwise](self, point: ImagePoint[V]) -> V:
         """Returns natural illumination falloff, the fourth power of the chief ray cosine, at frame positions."""
-        _, _, z, _ = self.to_ray(point, ns)
-        return z * z * (z * z)
+        across, up = _lens_plane(self, point[0], point[1])
+        cosine_squared = 1.0 / (across * across + up * up + 1.0)
+        return cosine_squared * cosine_squared
 
 
 class Equirectangular(Panorama, frozen=True, kw_only=True):
@@ -89,7 +89,8 @@ class Equirectangular(Panorama, frozen=True, kw_only=True):
         """Maps longitude and latitude to unit rays."""
         s, t, coverage = point
         longitude, latitude = (s - 0.5) * math.tau, (t - 0.5) * math.pi
-        return ns.cos(latitude) * ns.sin(longitude), ns.sin(latitude), ns.negative(ns.cos(latitude) * ns.cos(longitude)), coverage
+        radial = ns.cos(latitude)
+        return radial * ns.sin(longitude), ns.sin(latitude), ns.negative(radial * ns.cos(longitude)), coverage
 
 
 class CentralCylindrical(Panorama, frozen=True, kw_only=True):
@@ -112,7 +113,7 @@ class CentralCylindrical(Panorama, frozen=True, kw_only=True):
         """Lifts cylinder positions to rays, reversed or equal heights included."""
         s, t, coverage = point
         longitude = (s - 0.5) * math.tau
-        return (*normalized(ns, ns.sin(longitude), t * (self.height_max - self.height_min) + self.height_min, ns.negative(ns.cos(longitude))), coverage)
+        return (*_normalized(ns, ns.sin(longitude), t * (self.height_max - self.height_min) + self.height_min, ns.negative(ns.cos(longitude))), coverage)
 
 
 class MirrorBall(Panorama, frozen=True, kw_only=True):
@@ -153,8 +154,8 @@ class FisheyeEquidistant(Fisheye, frozen=True, kw_only=True):
         s, t, coverage = point
         across, up = s * 2.0 - 1.0, t * 2.0 - 1.0
         radial = ns.hypot(across, up)
-        angle, off = radial * (self.field_of_view / 2.0), ns.greater(radial, 0.0)
-        return ns.sin(angle) * over(ns, across, radial, off), ns.sin(angle) * over(ns, up, radial, off), ns.negative(ns.cos(angle)), ns.where(ns.less_equal(radial, 1.0), coverage, 0.0)
+        angle = radial * (self.field_of_view / 2.0)
+        return _fisheye_ray(across, up, radial, angle, ns.where(ns.less_equal(radial, 1.0), coverage, 0.0), ns)
 
 
 class FisheyeEquisolid(Fisheye, frozen=True, kw_only=True):
@@ -184,8 +185,7 @@ class FisheyeEquisolid(Fisheye, frozen=True, kw_only=True):
         radial = ns.hypot(across, up)
         outside = ns.greater(radial, self.radius)
         angle = ns.where(outside, 0.0, ns.asin(ns.minimum(radial / (2.0 * self.lens), 1.0)) * 2.0)
-        off = ns.greater(radial, 0.0)
-        return ns.sin(angle) * over(ns, across, radial, off), ns.sin(angle) * over(ns, up, radial, off), ns.negative(ns.cos(angle)), ns.where(outside, 0.0, coverage)
+        return _fisheye_ray(across, up, radial, angle, ns.where(outside, 0.0, coverage), ns)
 
 
 class Stereographic(Panorama, frozen=True, kw_only=True):
@@ -242,14 +242,15 @@ class Panini(Panorama, frozen=True, kw_only=True):
         ahead = ns.greater(depth, 0.0)
         perspective, cylindrical = self.weights
         ratio = over(ns, depth, horizontal, ahead)
-        projection = ratio * perspective + cylindrical
+        projection = (ratio * perspective + cylindrical) * self.span
         vertical = ratio * (1.0 - self.compression) + self.compression
-        return over(ns, x, horizontal * projection * self.span, ahead), over(ns, y * vertical, depth * projection * self.span, ahead), ns.where(ahead, coverage, 0.0)
+        return over(ns, x, horizontal * projection, ahead), over(ns, y * vertical, depth * projection, ahead), ns.where(ahead, coverage, 0.0)
 
     def to_ray[V: Elementwise, B](self, point: ImagePoint[V], ns: Namespace[V, B]) -> Ray[V]:
         """Lifts centered positions to rays, zero coverage without forward ray."""
         s, t, coverage = point
-        across, up = s * self.span, t * self.span
+        span = self.span
+        across, up = s * span, t * span
         perspective, cylindrical = self.weights
         length = ns.sqrt(across * across * (perspective * perspective) + 1.0)
         tangent, distant = across * perspective / length, across * cylindrical / length
@@ -259,7 +260,7 @@ class Panini(Panorama, frozen=True, kw_only=True):
         sine = across / length * (root * perspective + cylindrical / length)
         ahead = ns.logical_and(ns.greater(cosine, 0.0), ns.greater_equal(rest, 0.0))
         vertical = over(ns, cosine, cosine * (1.0 - self.compression) + self.compression, ahead)
-        x, y, z = normalized(ns, sine, up * (cosine * perspective + cylindrical) * vertical, ns.negative(cosine))
+        x, y, z = _normalized(ns, sine, up * (cosine * perspective + cylindrical) * vertical, ns.negative(cosine))
         return ns.where(ahead, x, 0.0), ns.where(ahead, y, 0.0), ns.where(ahead, z, 0.0), ns.where(ahead, coverage, 0.0)
 
 
@@ -274,15 +275,15 @@ class Camera(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def to_screen(self, points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Returns s, t, camera-space depth, and coverage, zero coverage at and behind camera."""
-        local = self.placement.apply(points, inverse=True)
-        s, t, coverage = self.lens.to_image((local[..., 0], local[..., 1], local[..., 2], numpy.ones_like(local[..., 0])), numpy)
-        return numpy.stack((s, t, -local[..., 2], coverage), axis=-1)
+        x, y, z = numpy.moveaxis(self.placement.apply(points, inverse=True), -1, 0)
+        s, t, coverage = self.lens.to_image((x, y, z, numpy.ones_like(z)), numpy)
+        return numpy.stack((s, t, -z, coverage), axis=-1)
 
     def to_world(self, screen: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Lifts s, t, and camera-space depth to world points in meters."""
-        (width, height), depth = self.lens.sides, screen[..., 2]
-        across, up = (screen[..., 0] + (self.lens.shift[0] - 0.5)) * width * depth, (screen[..., 1] + (self.lens.shift[1] - 0.5)) * height * depth
-        return self.placement.apply(numpy.stack((across, up, -depth), axis=-1))
+        s, t, depth = numpy.moveaxis(screen[..., :3], -1, 0)
+        across, up = _lens_plane(self.lens, s, t)
+        return self.placement.apply(numpy.stack((across * depth, up * depth, -depth), axis=-1))
 
 
 class PanoramaView(msgspec.Struct, frozen=True, kw_only=True):
@@ -306,23 +307,23 @@ class PanoramaView(msgspec.Struct, frozen=True, kw_only=True):
 
     def to_panorama(self, samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Maps view positions to source, keeping coverage."""
+        s, t, coverage = numpy.moveaxis(samples[..., :3], -1, 0)
+        x, y, z, coverage = self.view.to_ray((s, t, coverage), numpy)
+        x, y, z = numpy.moveaxis(self.rotation.apply(numpy.stack((x, y, z), axis=-1)), -1, 0)
+        s, t, held = self.source.to_image((x, y, z, coverage), numpy)
         origin, scale = self.frame
-        *ray, coverage = self.view.to_ray((samples[..., 0], samples[..., 1], samples[..., 2]), numpy)
-        turned = self.rotation.apply(numpy.stack(ray, axis=-1))
-        s, t, held = self.source.to_image((turned[..., 0], turned[..., 1], turned[..., 2], coverage), numpy)
         return numpy.stack((s / scale[0] + origin, t / scale[1] + origin, held), axis=-1)
 
     def to_view(self, samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Maps source positions into view, zero coverage behind view."""
-        *ray, coverage = self.source.to_ray(self._source(samples), numpy)
-        local = self.rotation.apply(numpy.stack(ray, axis=-1), inverse=True)
-        return numpy.stack(self.view.to_image((local[..., 0], local[..., 1], local[..., 2], coverage), numpy), axis=-1)
+        rays, coverage = self._source_rays(samples)
+        x, y, z = numpy.moveaxis(self.rotation.apply(rays, inverse=True), -1, 0)
+        return numpy.stack(self.view.to_image((x, y, z, coverage), numpy), axis=-1)
 
     def framing(self, quad: Quad, share: float) -> Option[Self]:
         """Aims view at quad filling `share` of frame, `NOTHING` for undefined, rearward, or zero-span corner rays."""
-        *ray, coverage = self.source.to_ray(self._source(quad.samples), numpy)
-        rays = numpy.stack(ray, axis=-1)
-        sides = rays[[0, 1]] + rays[[3, 2]]
+        rays, coverage = self._source_rays(quad.samples)
+        sides = rays[:2] + rays[2:][::-1]
         forward = sides.sum(axis=0)
         level = msgspec.structs.replace(self, heading=math.atan2(forward[0], -forward[2]), elevation=math.atan2(forward[1], math.hypot(forward[0], forward[2])), roll=0.0)
         leveled_sides = level.rotation.apply(sides, inverse=True)
@@ -330,16 +331,18 @@ class PanoramaView(msgspec.Struct, frozen=True, kw_only=True):
         aimed = msgspec.structs.replace(level, roll=math.atan2(across[1], across[0]))
         local = aimed.rotation.apply(rays, inverse=True)
         planar = numpy.divide(local[:, :2], -local[:, 2:], out=numpy.zeros_like(local[:, :2]), where=local[:, 2:] < 0.0)
-        spread = max(float(numpy.ptp(planar[:, 0])), float(numpy.ptp(planar[:, 1])) * self.view.aspect)
+        spread = float((numpy.ptp(planar, axis=0) * (1.0, self.view.aspect)).max())
         return (
             Some(msgspec.structs.replace(aimed, view=msgspec.structs.replace(self.view, field_of_view=2.0 * math.atan(spread / (2.0 * share)))))
             if bool(spread > 0.0 and numpy.all(coverage > 0.0) and numpy.all(local[:, 2] < 0.0) and numpy.all(leveled_sides[:, 2] < 0.0))
             else NOTHING
         )
 
-    def _source(self, samples: NDArray[numpy.float64]) -> ImagePoint[NDArray[numpy.float64]]:
+    def _source_rays(self, samples: NDArray[numpy.float64]) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
         origin, scale = self.frame
-        return (samples[..., 0] - origin) * scale[0], (samples[..., 1] - origin) * scale[1], samples[..., 2]
+        s, t, coverage = numpy.moveaxis(samples[..., :3], -1, 0)
+        x, y, z, coverage = self.source.to_ray(((s - origin) * scale[0], (t - origin) * scale[1], coverage), numpy)
+        return numpy.stack((x, y, z), axis=-1), coverage
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -386,10 +389,21 @@ def over[V: Elementwise, B](ns: Namespace[V, B], numerator: V, denominator: V, d
     return ns.where(defined, numerator / ns.where(defined, denominator, 1.0), 0.0)
 
 
-def normalized[V: Elementwise, B](ns: Namespace[V, B], x: V, y: V, z: V | float) -> tuple[V, V, V]:
+def _normalized[V: Elementwise, B](ns: Namespace[V, B], x: V, y: V, z: V | float) -> tuple[V, V, V]:
     """Scales a 3-vector to unit Euclidean length."""
     length = ns.sqrt(x * x + y * y + z * z)
     return x / length, y / length, z / length
+
+
+def _lens_plane[V: Elementwise](lens: Rectilinear, s: V, t: V) -> tuple[V, V]:
+    width, height = lens.sides
+    return (s + (lens.shift[0] - 0.5)) * width, (t + (lens.shift[1] - 0.5)) * height
+
+
+def _fisheye_ray[V: Elementwise, B](x: V, y: V, radius: V, angle: V, coverage: V, ns: Namespace[V, B]) -> Ray[V]:
+    off_axis = ns.greater(radius, 0.0)
+    radial = ns.sin(angle)
+    return over(ns, x, radius, off_axis) * radial, over(ns, y, radius, off_axis) * radial, ns.negative(ns.cos(angle)), coverage
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

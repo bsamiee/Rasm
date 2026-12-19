@@ -57,7 +57,7 @@ public sealed class RegistrationTests {
             select $"{Path.GetFileName(list)}: {id}");
     }
 
-    private static Compilation Referenced()
+    private static CSharpCompilation Referenced()
         => CSharpCompilation.Create(
             nameof(RegistrationTests),
             references: [.. MetadataReferences.Runtime, .. MetadataReferences.Packages],

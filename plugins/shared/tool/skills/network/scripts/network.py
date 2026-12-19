@@ -16,7 +16,7 @@ import sys
 from typing import Annotated, Literal, TypeForm
 lazy from collections import Counter, defaultdict
 lazy from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-lazy from contextlib import AsyncExitStack
+lazy from contextlib import AsyncExitStack, nullcontext
 lazy from datetime import datetime, timedelta, UTC
 lazy from functools import reduce
 lazy from heapq import nlargest
@@ -68,7 +68,6 @@ _SYSCTL_KEYS = (
     "net.classq.fq_codel.enable_ecn",
     "kern.ipc.maxsockbuf",
 )
-_REC_LABELS = (*((f"ghz5{k}Width{w}", f"5GHz {lbl} {w}MHz") for k, lbl in (("NonDfs", "non-DFS"), ("Dfs", "DFS")) for w in (80, 160)), ("ghz6Width160", "6GHz 160MHz"))
 _DEVICE_RULES: tuple[tuple[str, frozenset[str], str | None], ...] = (
     ("tv_media", frozenset({"_googlecast._tcp", "_androidtvremote2._tcp", "_nv_shield_remote._tcp"}), r"roku|webostv|appletv|chromecast|sonos|homepod|androidtv|\b(?:shield|tv)\b"),
     ("iot", frozenset({"_matter._tcp", "_matterc._udp", "_meshcop._udp", "_hap._tcp", "_ipp._tcp", "_printer._tcp"}), None),
@@ -214,7 +213,7 @@ def _rx(pat: str, text: str, /) -> str | None:
 
 
 def _pint(text: str | None, /) -> int | None:
-    return int(float(v)) if text is not None and (v := _rx(r"(-?\d+(?:\.\d+)?)", text)) is not None else None
+    return int(value) if (value := _rx(r"(-?\d+)", text or "")) is not None else None
 
 
 def _norm_mac(raw: str | None, /) -> str | None:
@@ -351,34 +350,47 @@ async def _collect_stack(route: _Route, /) -> _Obj:
 
 
 def _parse_wdutil(res: _Out[str], /) -> _Obj:
-    match res:
-        case _Failure(message):
-            return frozendict(error=message or "wdutil failed")
-        case str(text):
-            secs = dict(zip((p := re.split(r"(?m)^—+\n([A-Z0-9 ]+)\n—+\n", text))[1::2], p[2::2], strict=True))
-            w, a, nil = *({k.strip(): v.strip() for k, v in re.findall(r"(?m)^\s{4}([A-Za-z0-9 .]+?)\s+:\s*(.*)$", secs.get(s, ""))} for s in ("WIFI", "AWDL")), {None, "", "n/a", "None"}
-            i_s = (("rssi_dbm", "RSSI"), ("noise_dbm", "Noise"), ("cca_pct", "CCA"), ("mcs_index", "MCS Index"), ("nss", "NSS"), ("guard_interval_ns", "Guard Interval"))
-            s_s = (("interface", "Interface Name"), ("op_mode", "Op Mode"), ("phy_mode", "PHY Mode"), ("channel_spec", "Channel"), ("security", "Security"), ("btc_mode", "BTC Mode"))
-            b_s = (("supports_6e", w, "Supports 6e"), ("awdl_enabled", a, "AWDL Enabled"), ("awdl_real_time", a, "Real Time Mode"))
-            l_s = (("faults_last_hour", "WIFI FAULTS LAST HOUR"), ("recoveries_last_hour", "WIFI RECOVERIES LAST HOUR"))
-            tbl = {
-                **{k: _pint(w.get(v)) for k, v in i_s},
-                **{k: w.get(v) for k, v in s_s},
-                **{k: (t[v].lower() == "yes" if v in t else None) for k, t, v in b_s},
-                **{k: (None if (v := a.get(s)) in nil else v) for k, s in (("awdl_schedule_state", "Schedule State"), ("awdl_channel_sequence", "Channel Sequence"))},
-                **{k: (None if (v := ", ".join(x for ln in secs.get(s, "").splitlines() if (x := ln.strip()))) in nil else v) for k, s in l_s},
-            }
-            return frozendict(tbl, tx_rate_mbps=float(v) if (v := _rx(r"(-?\d+(?:\.\d+)?)", w.get("Tx Rate", ""))) is not None else None, awdl_airdrop_mode=a.get("AirDrop Disc Mode"), error=None)
+    if isinstance(res, _Failure):
+        return frozendict(error=res.error or "wdutil failed")
+
+    parts = re.split(r"(?m)^—+\n([A-Z0-9 ]+)\n—+\n", res)
+    sections = dict(zip(parts[1::2], parts[2::2], strict=True))
+    wifi_fields, awdl = ({key.strip(): value.strip() for key, value in re.findall(r"(?m)^[ \t]{4}([A-Za-z0-9 .]+?)[ \t]+:[ \t]*(.*)$", sections.get(section, ""))} for section in ("WIFI", "AWDL"))
+    integers = (("rssi_dbm", "RSSI"), ("noise_dbm", "Noise"), ("cca_pct", "CCA"), ("mcs_index", "MCS Index"), ("nss", "NSS"), ("guard_interval_ns", "Guard Interval"))
+    strings = (("interface", "Interface Name"), ("op_mode", "Op Mode"), ("phy_mode", "PHY Mode"), ("channel_spec", "Channel"), ("security", "Security"), ("btc_mode", "BTC Mode"))
+    flags = (("supports_6e", wifi_fields.get("Supports 6e")), ("awdl_enabled", awdl.get("AWDL Enabled")), ("awdl_real_time", awdl.get("Real Time Mode")))
+    faults, recoveries = (", ".join(filter(None, map(str.strip, sections.get(f"WIFI {section} LAST HOUR", "").splitlines()))) for section in ("FAULTS", "RECOVERIES"))
+    optional = {"awdl_schedule_state": awdl.get("Schedule State"), "awdl_channel_sequence": awdl.get("Channel Sequence"), "faults_last_hour": faults, "recoveries_last_hour": recoveries}
+    rate = _rx(r"(-?\d+(?:\.\d+)?)", wifi_fields.get("Tx Rate", ""))
+    return frozendict(
+        {key: _pint(wifi_fields.get(field)) for key, field in integers}
+        | {key: wifi_fields.get(field) for key, field in strings}
+        | {key: value.lower() == "yes" if value is not None else None for key, value in flags}
+        | {key: None if value in {None, "", "n/a", "None"} else value for key, value in optional.items()},
+        tx_rate_mbps=float(rate) if rate is not None else None,
+        awdl_airdrop_mode=awdl.get("AirDrop Disc Mode"),
+        error=None,
+    )
 
 
 def _wifi_metrics(view: _Obj | None, wd: _Obj, /) -> frozendict[str, object]:
     cur, coex = _map(view, "current"), _map(view, "coexistence")
-    fb = (("rssi_dbm", cur, "rssi", wd, "rssi_dbm"), ("noise_dbm", cur, "noise", wd, "noise_dbm"), ("cca_pct", wd, "cca_pct", cur, "channelUtilPct"))
-    vals = {k: v if (v := _int(a, ka)) is not None else _int(b, kb) for k, a, ka, b, kb in (*fb, ("mcs_index", wd, "mcs_index", cur, "mcsIndex"), ("nss", wd, "nss", cur, "nss"))}
-    vals |= {k: _int(cur, s) for k, s in (("channel_util_pct", "channelUtilPct"), ("station_count", "stationCount"), ("ap_max_nss", "apMaxNss"), ("max_link_speed_mbps", "maxLinkSpeedMbps"))}
-    rssi, noise, awdl = vals["rssi_dbm"], vals["noise_dbm"], aw if isinstance(aw := wd.get("awdl_enabled"), bool) else None
-    snr, tx = v if (v := _int(cur, "snr")) is not None else (None if rssi is None or noise is None else rssi - noise), v if (v := _flt(wd, "tx_rate_mbps")) is not None else _flt(cur, "txRateMbps")
-    return frozendict(vals, snr_db=snr, tx_rate_mbps=tx, awdl_enabled=awdl, airdrop_mode=_str(coex, "airDropMode") or _str(wd, "awdl_airdrop_mode"))
+    signal = {key: value if (value := _int(cur, field)) is not None else _int(wd, key) for key, field in (("rssi_dbm", "rssi"), ("noise_dbm", "noise"))}
+    radio = {key: value if (value := _int(wd, key)) is not None else _int(cur, field) for key, field in (("cca_pct", "channelUtilPct"), ("mcs_index", "mcsIndex"), ("nss", "nss"))}
+    direct = {
+        key: _int(cur, field) for key, field in (("channel_util_pct", "channelUtilPct"), ("station_count", "stationCount"), ("ap_max_nss", "apMaxNss"), ("max_link_speed_mbps", "maxLinkSpeedMbps"))
+    }
+    rssi, noise = signal["rssi_dbm"], signal["noise_dbm"]
+    snr = rssi - noise if rssi is not None and noise is not None else None
+    core_snr = _int(cur, "snr")
+    tx = _flt(wd, "tx_rate_mbps")
+    return frozendict(
+        signal | radio | direct,
+        snr_db=core_snr if core_snr is not None else snr,
+        tx_rate_mbps=tx if tx is not None else _flt(cur, "txRateMbps"),
+        awdl_enabled=awdl if isinstance(awdl := wd.get("awdl_enabled"), bool) else None,
+        airdrop_mode=_str(coex, "airDropMode") or _str(wd, "awdl_airdrop_mode"),
+    )
 
 
 async def _collect_wifi(*, mode: _ScanMode = "active", interface: str | None = None, include_scan_lists: bool = True) -> tuple[_Obj, tuple[_Finding, ...]]:
@@ -389,10 +401,18 @@ async def _collect_wifi(*, mode: _ScanMode = "active", interface: str | None = N
     cur, coex, spec, m = _map(view, "current"), _map(view, "coexistence"), _map(view, "spectrum"), _wifi_metrics(view, wd)
     rssi, snr, cca = _int(m, "rssi_dbm"), _int(m, "snr_db"), _int(m, "cca_pct")
     tx_rate, max_spd, nss, ap_nss = _flt(m, "tx_rate_mbps"), _int(m, "max_link_speed_mbps"), _int(m, "nss"), _int(m, "ap_max_nss")
-    rk = {"none": 0, "low": 1, "moderate": 2, "high": 3, "severe": 4}
-    candidates = ((lbl, c) for k, lbl in _REC_LABELS if (not k.startswith("ghz6") or cur.get("supports6GHz") is True) and (c := _map(spec, "recommendations", k)))
-    cands = sorted(candidates, key=lambda p: (rk.get(str(p[1].get("severity")), 9), _int(p[1], "overlappingCount") or 0, bool(_at(p[1], "channel", "dfs")), -(_int(p[1], "channel", "widthMHz") or 0)))
-    tgt = [f"{lbl} ch {_at(c, 'channel', 'number')} ({c.get('severity')}, {c.get('overlappingCount')} APs{', DFS' if _at(c, 'channel', 'dfs') else ''})" for lbl, c in cands[:3]]
+    severity = {name: rank for rank, name in enumerate(("none", "low", "moderate", "high", "severe"))}
+    supported_bands = {"5GHz", "6GHz"} if cur.get("supports6GHz") is True else {"5GHz"}
+    candidates = (
+        (
+            (severity.get(overlap, len(severity)), neighbors or 0, dfs, -(_int(channel, "widthMHz") or 0), band),
+            f"{band}{' DFS' if dfs else ''}{' non-DFS' if band == '5GHz' and not dfs else ''} {channel.get('widthMHz')}MHz ch {channel.get('number')} ({overlap}, {neighbors} APs{', DFS' if dfs else ''})",
+        )
+        for rec in map(_map, _map(spec, "recommendations").values())
+        if (band := _str(channel := _map(rec, "channel"), "band")) is not None and band in supported_bands
+        for overlap, neighbors, dfs in ((str(rec.get("severity")), _int(rec, "overlappingCount"), bool(channel.get("dfs"))),)
+    )
+    tgt = [label for _, label in sorted(candidates, key=lambda candidate: candidate[0])[:3]]
     ch_act = f"Move AP channel to {'; or '.join(tgt)}." if tgt else None
     ch_d = f"{ch.get('band')} ch {ch.get('number')}/{ch.get('widthMHz')}MHz" if (ch := _map(cur, "channel")) else str(wd.get("channel_spec") or "unknown")
     sec, rcands, roam = (_str(cur, "security") or _str(wd, "security") or "").lower(), [_map(c) for c in _seq(spec, "roamCandidates")], {str(x) for x in _seq(cur, "roam")}
@@ -400,7 +420,7 @@ async def _collect_wifi(*, mode: _ScanMode = "active", interface: str | None = N
     awdl_on = wd.get("awdl_enabled") is True or coex.get("awdlRealTimeMode") is True or m["airdrop_mode"] == "Everyone"
     ov_hit, cca_hit = (ov := _str(spec, "overlapSeverity")) in {"high", "severe"}, cca is not None and cca >= 50
     low_phy, one_nss = tx_rate is not None and max_spd is not None and max_spd > 0 and tx_rate / max_spd < 0.25, nss == 1 and ap_nss is not None and ap_nss >= 2
-    b = max((c for c in rcands if (d := _int(c, "rssiDelta")) is not None and d >= 12), key=lambda c: _int(c, "rssiDelta") or 0, default=None)
+    _, b = max(((delta, candidate) for candidate in rcands if (delta := _int(candidate, "rssiDelta")) is not None and delta >= 12), key=lambda item: item[0], default=(0, None))
     ev_ov = f"channel={ch_d}, aps={spec.get('overlappingCount')}, co_primary={spec.get('coPrimaryCount')}, agg_rssi={spec.get('aggregateOverlapRssi')} dBm"
     ev_cca = f"cca={cca}%, qbss={m['channel_util_pct']}%, sta={m['station_count']}, ch={wd.get('channel_spec') or ch_d}"
     ev_b = f"rssi={rssi} dBm, cand={_at(b, 'channel', 'band')} ch {_at(b, 'channel', 'number')} {_at(b, 'rssi')} dBm (+{_at(b, 'rssiDelta')} dB)"
@@ -428,8 +448,7 @@ async def _collect_wifi(*, mode: _ScanMode = "active", interface: str | None = N
 def _summarize_latency(host: str, samples: Sequence[tuple[int, float | None]], interval_ms: int, summary: tuple[int, int, float] | None, /) -> _Obj:
     ordered = sorted(samples, key=lambda item: item[0])
     rtts = tuple(ms for _, ms in ordered if ms is not None)
-    sent, received = summary[:2] if summary is not None else (len(ordered), len(rtts))
-    loss = summary[2] if summary is not None else 100.0 * (sent - received) / sent if sent else 0.0
+    sent, received, loss = summary or (len(ordered), len(rtts), 100.0 * (len(ordered) - len(rtts)) / max(1, len(ordered)))
     match rtts:
         case ():
             stats, spikes = dict.fromkeys(_LAT_KEYS), ordered
@@ -443,15 +462,24 @@ def _summarize_latency(host: str, samples: Sequence[tuple[int, float | None]], i
             spikes = tuple(item for item in ordered if item[1] is None or item[1] >= threshold)
     step = float(interval_ms)
     onsets = (spikes[0], *(cur for prev, cur in pairwise(spikes) if cur[0] - prev[0] > 1)) if rtts and len(spikes) >= 3 else ()
-    deltas = tuple((b[0] - a[0]) * step for a, b in pairwise(onsets) if b[0] > a[0])
+    deltas = tuple((b[0] - a[0]) * step for a, b in pairwise(onsets))
     median = statistics.median(deltas) if len(deltas) >= 2 else 0.0
     cv = statistics.pstdev(deltas) / median if median > 0.0 else None
     awdl = 512 * 1.024 * 0.8 <= median <= 512 * 1.024 * 1.2 and cv is not None and cv <= 0.35
     interval, variation, count = (round(median, 1), round(cv, 3), len(deltas)) if cv is not None else (None, None, 0)
     per = frozendict(detected=awdl or (cv is not None and cv <= 0.25 and count >= 3), median_interval_ms=interval, cv=variation, intervals_count=count, awdl_cadence_match=awdl)
-    grps = (tuple(g) for g in consecutive_groups(spikes, lambda item: item[0]))
-    b_rows = ((r, None if (p := max((x[1] for x in r if x[1] is not None), default=None)) is None else round(p, 2), round(len(r) * step, 1)) for r in grps)
-    bursts = tuple(frozendict(start_seq=r[0][0], end_seq=r[-1][0], count=len(r), peak_ms=pk, timeouts=sum(x[1] is None for x in r), duration_ms=d) for r, pk, d in b_rows)
+    bursts = tuple(
+        frozendict(
+            start_seq=run[0][0],
+            end_seq=run[-1][0],
+            count=len(run),
+            peak_ms=round(peak, 2) if peak is not None else None,
+            timeouts=sum(ms is None for _, ms in run),
+            duration_ms=round(len(run) * step, 1),
+        )
+        for run in map(tuple, consecutive_groups(spikes, lambda item: item[0]))
+        for peak in (max((ms for _, ms in run if ms is not None), default=None),)
+    )
     return frozendict(stats, host=host, sent=sent, received=received, loss_pct=round(loss, 2), spike_count=len(spikes) if rtts else 0, bursts=bursts, periodicity=per)
 
 
@@ -863,16 +891,20 @@ async def monitor(*, wifi: bool = False, duration: NonNegativeInt = 15, interval
     Returns:
         Latency, Wi-Fi sample, and finding summary of the whole run.
     """
-    async with await anyio.open_file(out or os.devnull, "ab") as sink:
+    async with await anyio.open_file(out, "ab") if out is not None else nullcontext() as sink:
         gw = _rx(r"(?m)^\s*gateway:\s*(\S+)", _ok(await _run_cmd(("route", "-n", "get", "default"))))
         chosen = targets or tuple(t for t in (gw, _WAN_V4, _WAN_V6) if t is not None)
         count, started_iso, started_mono = None if duration == 0 else max(1, (duration * 1000 + interval_ms - 1) // interval_ms), _now_iso(), time.monotonic()
         lock, encoder = anyio.Lock(), msgspec.json.Encoder()
 
         async def emit_ndjson(obj: object, /) -> None:
-            async with lock:
-                await sink.write(encoder.encode_lines((obj,)))
-                await sink.flush()
+            match sink:
+                case None:
+                    return
+                case _:
+                    async with lock:
+                        await sink.write(encoder.encode_lines((obj,)))
+                        await sink.flush()
 
         async def sample(raw: bytes, /) -> _Obj:
             ts, elapsed = _now_iso(), round(time.monotonic() - started_mono, 3)
@@ -886,6 +918,7 @@ async def monitor(*, wifi: bool = False, duration: NonNegativeInt = 15, interval
             return tuple([await sample(raw) async for raw in _lines(stream)])
 
         opened = await _attempt(anyio.open_process((*_WIFI_CMD, "--watch", "2000"), stderr=subprocess.DEVNULL), OSError) if wifi else None
+        readings: Awaitable[tuple[_Obj, ...]] | None
         async with AsyncExitStack() as cleanup:
             match opened:
                 case Ok(proc):
@@ -894,10 +927,10 @@ async def monitor(*, wifi: bool = False, duration: NonNegativeInt = 15, interval
                     cleanup.callback(catch(radio.terminate, exception=ProcessLookupError))
                     readings = tasks.start_soon(watch_wifi, radio.stdout)
                 case _:
-                    readings = (await cleanup.enter_async_context(anyio.create_task_group())).start_soon(watch_wifi, None)
-            lat_rows = await _run_fping(chosen, count=count, interval_ms=interval_ms, started=started_mono, emit=emit_ndjson)
+                    readings = None
+            lat_rows = await _run_fping(chosen, count=count, interval_ms=interval_ms, started=started_mono, emit=emit_ndjson if sink is not None else None)
         dur_s, findings = round(time.monotonic() - started_mono, 2), _dedupe(_classify_latency(lat_rows, gw))
-        report = frozendict(started_at=started_iso, duration_s=dur_s, interval_ms=interval_ms, targets=lat_rows, wifi_samples=await readings, findings=findings)
+        report = frozendict(started_at=started_iso, duration_s=dur_s, interval_ms=interval_ms, targets=lat_rows, wifi_samples=await readings if readings is not None else (), findings=findings)
         await emit_ndjson(report)
         return report
 

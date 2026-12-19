@@ -189,10 +189,22 @@ inline auto table_lanes(const metal_table_texture table, const uint3 rows) {
 
 template <int N, typename Before>
 inline auto knot_rank(const metal::vec<uint, N> count, const Before before) -> metal::vec<uint, N> {
-    const auto narrowed = [&](const auto& self, const metal::vec<uint, N> base, const metal::vec<uint, N> span) -> metal::vec<uint, N> {
-        return metal::any(span > 0U) ? self(self, metal::select(base, base + span - span / 2U, before(metal::min(base + span / 2U, metal::max(count, 1U) - 1U))), span / 2U) : base;
-    };
-    return narrowed(narrowed, metal::vec<uint, N>(0U), count);
+    const struct {
+        metal::vec<uint, N> base, span;
+    } initial{metal::vec<uint, N>(0U), count};
+
+    return fold(
+        0U,
+        uint(sizeof(uint) * 8U),
+        1U,
+        initial,
+        [&](const uint, const auto current) {
+            const auto [base, span] = current;
+            const auto half_span = span / 2U;
+            return decltype(current){metal::select(base, base + span - half_span, before(metal::min(base + half_span, metal::max(count, 1U) - 1U))), half_span};
+        },
+        [](const auto current) { return metal::any(current.span > 0U); })
+        .base;
 }
 
 template <typename Lanes>
@@ -226,12 +238,11 @@ template <typename Lanes>
 }
 
 [[gnu::always_inline]] inline auto tone_applied(const float3 color, const Tone_parameters parameters) -> float3 {
-    const auto graded = [&](const auto& self, const float3 held, const uint zone) -> float3 {
-        return zone < parameters.zone_count
-                   ? self(self, zone_curve(zone_curve(held, table_lanes(parameters.zones, 4U * zone + uint3(0U, 1U, 2U))), table_lanes(parameters.zones, uint3(4U * zone + 3U))), zone + 1U)
-                   : held;
-    };
-    return styled<log_curve_inverse>(parameters.style, graded(graded, styled<log_curve_forward>(parameters.style, color), 0U));
+    const float3 graded = fold(0U, parameters.zone_count, 1U, styled<log_curve_forward>(parameters.style, color), [&](const uint zone, const float3 held) {
+        const uint row = 4U * zone;
+        return zone_curve(zone_curve(held, table_lanes(parameters.zones, row + uint3(0U, 1U, 2U))), table_lanes(parameters.zones, uint3(row + 3U)));
+    });
+    return styled<log_curve_inverse>(parameters.style, graded);
 }
 
 template <int N, typename Lanes>

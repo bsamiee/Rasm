@@ -137,21 +137,16 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
             from written in this switch {
                 RhinoDoc document =>
                     from id in prior.Match(
-                        Some: held => ObjectEdits.Replace(document, held, shape, ObjectModes.Ignored)
-                            .Bind(replaced => IO.lift(() => Fault.Unless(document.Objects.ModifyAttributes(replaced, attributes, quiet: true), RhinoReason.Declined, key).Map(_ => replaced))),
+                        Some: held => ObjectEdits.Replace(document, held, shape, ObjectModes.Ignored),
                         None: () => ObjectEdits.Add(document, [new GeometryPair(shape, Some(attributes))]).Bind(added => IO.lift(added.Head.ToFin(Fault.Of(RhinoReason.Declined, key)))))
                     from found in IO.lift(() => Conversions.Required(document.Objects.FindId(id), subject: key))
-                    from keyed in IO.lift(() => {
-                        using ObjectAttributes? copy = found.Attributes.Duplicate();
-                        return Conversions.Required(copy, subject: key).Bind(updated => {
-                            key.AssignToDictionary(updated.UserDictionary);
-                            return Fault.Unless(
-                                updated.UserDictionary.Set(BakeKey.BakeObjectGuid, found.Id)
-                                && updated.UserDictionary.Set(BakeKey.BakeObjectHash, found.Geometry.DataCRC(0u).ToString(CultureInfo.InvariantCulture))
-                                && document.Objects.ModifyAttributes(found, updated, quiet: true),
-                                RhinoReason.Declined, key);
-                        });
-                    })
+                    from applied in prior.IsSome ? IO.pure(attributes)
+                        : Scopes.Acquired(IO.lift(() => Conversions.Required(found.Attributes.Duplicate(), subject: key)))
+                    let data = applied.UserDictionary
+                    from keyed in IO.lift(() => key.AssignToDictionary(data))
+                    from committed in IO.lift(() => Fault.Unless(data.Set(BakeKey.BakeObjectGuid, found.Id)
+                        && data.Set(BakeKey.BakeObjectHash, found.Geometry.DataCRC(0u).ToString(CultureInfo.InvariantCulture))
+                        && document.Objects.ModifyAttributes(found, applied, quiet: true), RhinoReason.Declined, key))
                     select id,
                 File3dm file =>
                     from id in Scopes.Acquired(
@@ -296,15 +291,16 @@ public sealed record Bake(string Process, Option<Guid> Source, ITree Values) {
 
     private IO<ObjectAttributes> Prepared(BakeTarget target, ObjectAttributes baseline, IPear pear, ITypeAssistant assistant, EnvIO staging)
         => from metadata in IO.lift(() => Optional(pear.TryMeta()))
-           let index = metadata.Bind(meta => Meta.UseLayer && meta.Get(StandardNames.Rhino.Layer, out int layer) ? Conversions.Present(layer) : None)
-           let path = metadata.Bind(meta => Meta.UseLayer && meta.Get(StandardNames.Rhino.Layer, out string layer) ? Conversions.Present(layer) : None)
-           from named in path.Traverse(layer => target.LayerNamed(layer, staging)).As()
-           from created in index.Traverse(layer => target.LayerAt(layer, staging)).As()
+           let index = metadata.Bind(meta => Meta.UseLayer && meta.Get(StandardNames.Rhino.Layer, out int stored) ? Conversions.Present(stored) : None)
+           from layer in index.Match(
+               Some: value => target.LayerAt(value, staging).Map(_ => Some(value)),
+               None: () => metadata.Bind(meta => Meta.UseLayer && meta.Get(StandardNames.Rhino.Layer, out string path) ? Conversions.Present(path) : None)
+                   .Traverse(path => target.LayerNamed(path, staging)).As())
            from attributes in Scopes.Acquired(IO.lift(() => target switch {
                RhinoDoc document => Meta.ModifyAttributes(baseline, document, metadata.ValueUnsafe()),
                File3dm file => Meta.ModifyAttributes(baseline, file, metadata.ValueUnsafe()),
            }))
-           from assigned in IO.lift(() => (index || named).Iter(layer => attributes.LayerIndex = layer))
+           from assigned in IO.lift(() => layer.Iter(value => attributes.LayerIndex = value))
            from adjusted in Scopes.Retained(attributes, IO.lift(() => target switch {
                RhinoDoc document => assistant.ModifyBakeAttributes(pear, document, attributes) ?? attributes,
                File3dm file => assistant.ModifyBakeAttributes(pear, file, attributes) ?? attributes,

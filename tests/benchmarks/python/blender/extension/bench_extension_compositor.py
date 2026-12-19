@@ -1,23 +1,28 @@
 """Compositor stacks of `rasm.blender.render`: a layer stack of 1 or 32 layers read from and written into its node group, and an offered grade placed at its rank among a scene's entries."""
 
 from functools import partial
+import math
 from typing import override
 
 import bpy
 from expression import Ok
-from expression.collections import seq
 import pytest
 
-from rasm.blender.nodes.graph import Expr
-from rasm.blender.nodes.interface import Interface, Socket
-from rasm.blender.render.compositor.catalog import OfferedEffects
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Entry, GraphInputs, Phase
-from rasm.blender.render.compositor.stacks import LayerStack, LayerStackExtension, LayerStackService, RenderPass, StackLayer
+from rasm.blender.nodes.sockets import new_group
+from rasm.blender.nodes.terms import Expr
+from rasm.blender.render.compositor.catalog import OfferedEffects, Phase
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Entry
+from rasm.blender.render.compositor.inputs import GraphInputs
+from rasm.blender.render.compositor.layers import LayerStack, RenderPass, StackLayer
+from rasm.blender.render.compositor.stack_editor import LayerStackExtension, VIEW
+from rasm.blender.render.compositor.stacks import LayerStackService
+from rasm.blender.settings.attachments import Attachment
 from rasm.blender_host.bench.scenes import digest_node_tree
-from rasm.blender_host.plugin import datablock_counts, Registered
-from rasm.records import Outcome
-from rasm.testing import settled
+from rasm.blender_host.plugin import Registered
+from rasm.blender_host.telemetry import datablock_counts
+from rasm.records.faults import Outcome
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -27,13 +32,13 @@ _ROUNDS = 30
 
 
 class _Grade(CompositorRecord, frozen=True):
-    """Pointwise grade effect a layer and a scene entry hold."""
+    """Scene-linear gain applied through Blender's Exposure node."""
 
     gain: float = 1.0
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        return Ok(shell.color)
+        return Ok(Expr(kind=bpy.types.CompositorNodeExposure, inputs=(("Image", shell.color), ("Exposure", math.log2(self.gain))), socket="Image", socket_type=bpy.types.NodeSocketColor))
 
 
 class _Finish(CompositorRecord, frozen=True):
@@ -48,9 +53,8 @@ class _Finish(CompositorRecord, frozen=True):
 
 
 def _offered() -> OfferedEffects:
-    """Offers a pointwise grade with a tint input, then a finish singleton ranked after it."""
-    grade = CompositorEffect(record=_Grade, interface=Interface(inputs=(Socket(key="tint", kind=bpy.types.NodeSocketColor, default_value=(1.0, 1.0, 1.0, 1.0)),)), pointwise=True)
-    return OfferedEffects(phases=(Phase(key="grade", members=(grade,)), Phase(key="finish", members=((CompositorEffect(record=_Finish, pointwise=True),),))))
+    """Offers a repeatable grade followed by a finish singleton."""
+    return OfferedEffects(phases=(Phase(key="grade", members=(CompositorEffect(_Grade, pointwise=True),)), Phase(key="finish", members=((CompositorEffect(_Finish, pointwise=True),),))))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -58,18 +62,15 @@ def _offered() -> OfferedEffects:
 
 @pytest.fixture(params=[pytest.param(1, id="layers=1"), pytest.param(32, id="layers=32")])
 def stack(request: pytest.FixtureRequest, registered: Registered, scene: bpy.types.Scene) -> tuple[LayerStackService, bpy.types.NodeTree, LayerStack]:
-    """Registers the stack extension over the offered effects and returns its service, the scene's empty head stack, and render pass layers each holding one grade of its own gain."""
+    """Registers the stack's native storage without scheduling scene edits for the detached group."""
     offered = _offered()
     extension = LayerStackExtension(rows=offered)
-    service = settled(extension.bound(registered((offered, extension))))
+    layered = extension.layered
+    storage = Attachment(key=layered.key, form=layered.form, owner=layered.owner)
+    service = settled(extension.bound(registered((storage, VIEW))))
     view = scene.view_layers[0].name
-    record = LayerStack(
-        layers=tuple(
-            StackLayer(key=f"layer_{index}", name=f"Layer {index:02d}", source=RenderPass(layer=view), effects=(Entry(record=_Grade(gain=1.0 + index * 0.05)),))
-            for index in range(1, request.param + 1)
-        )
-    )
-    return service, settled(service.made(scene, bpy.context)), record
+    record = LayerStack(tuple(StackLayer(f"layer_{index}", f"Layer {index:02d}", RenderPass(layer=view), (Entry(_Grade(gain=1.0 + index * 0.05)),)) for index in range(1, request.param + 1)))
+    return service, settled(new_group(bpy.types.CompositorNodeTree, "Layer Storage")), record
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
@@ -91,8 +92,10 @@ def test_layer_stack_written(benchmark: BenchmarkFixture, stack: tuple[LayerStac
     """Measures the store of every layer's structure and the native row order of a full stack, the empty stack written in setup."""
     service, tree, record = stack
     before = datablock_counts()
+    write = partial(service.written, tree)
+    empty = LayerStack()
 
-    benchmark.pedantic(lambda: settled(service.written(tree, record)), setup=lambda: settled(service.written(tree, LayerStack())), rounds=_ROUNDS, warmup_rounds=1)
+    benchmark.pedantic(lambda: settled(write(record)), setup=lambda: settled(write(empty)), rounds=_ROUNDS, warmup_rounds=1)
     assert settled(service.read(tree)) == record
     assert datablock_counts() == before
     benchmark.extra_info["digest"] = digest_node_tree(tree)
@@ -105,19 +108,18 @@ def test_offered_effects_placed(benchmark: BenchmarkFixture, registered: Registe
     active = registered((offered,))
     grade, finish = offered.rows
     scene.render.use_compositing = True
-    held = tuple(settled(offered.placed(active, scene, grade, Entry(record=_Grade(gain=1.0 + index * 0.05)))).name for index in range(effects))
-    last = settled(offered.placed(active, scene, finish, Entry(record=_Finish()))).name
+    place = partial(offered.placed, active, scene)
+    held = tuple(settled(place(grade, Entry(_Grade(gain=1.0 + index * 0.05)))).name for index in range(effects))
+    last = settled(place(finish, Entry(_Finish()))).name
     retained = frozenset((*held, last))
     before = datablock_counts()
+    record = Entry(_Grade(gain=0.5))
 
     def emptied() -> None:
-
-        def remove(name: str, /) -> None:
+        for name in (item.entry.name for item in offered.owned(active, scene) if item.entry.name not in retained):
             settled(offered.removed(active, scene, name))
 
-        seq.iter(remove)(item.entry.name for item in offered.owned(active, scene) if item.entry.name not in retained)
-
-    placed = benchmark.pedantic(lambda: settled(offered.placed(active, scene, grade, Entry(record=_Grade(gain=0.5)))).name, setup=emptied, rounds=_ROUNDS, warmup_rounds=1)
+    placed = benchmark.pedantic(lambda: settled(place(grade, record)).name, setup=emptied, rounds=_ROUNDS, warmup_rounds=1)
     names = tuple(item.entry.name for item in offered.owned(active, scene))
     assert names == (*held, placed, last)
     emptied()

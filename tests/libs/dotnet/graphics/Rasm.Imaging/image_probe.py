@@ -1,12 +1,12 @@
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["expression", "msgspec", "numpy", "openexr", "openexr-stubs", "openimageio", "pillow"]
+# dependencies = ["msgspec", "numpy", "openexr", "imaging-stubs", "openimageio", "pillow"]
 #
 # [tool.uv]
 # prerelease = "allow"
 #
 # [tool.uv.sources]
-# openexr-stubs = { path = "../../../../../libs/python/graphics/openexr-stubs" }
+# imaging-stubs = { path = "../../../../../libs/python/stubs/imaging-stubs" }
 # ///
 """Independent codec oracle answering one JSON request per stdin line through OpenEXR, OpenImageIO, and LittleCMS."""
 
@@ -20,7 +20,6 @@ from pathlib import Path
 import sys
 from typing import Final, Literal
 
-from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -103,17 +102,17 @@ class _ReadImage(msgspec.Struct, frozen=True, rename="camel", tag="read-image", 
         config.attribute("oiio:UnassociatedAlpha", int(self.unassociated_alpha))
         with closing(_required(OpenImageIO.ImageInput.open(self.path, config), OpenImageIO.geterror)) as image:
             spec = image.spec()
-            pixels = numpy.asarray(_required(image.read_image(OpenImageIO.UNKNOWN), image.geterror))
+            pixels = _required(image.read_image(OpenImageIO.UNKNOWN), image.geterror)
             return {
                 "format": image.format_name(),
-                "width": int(spec.width),
-                "height": int(spec.height),
-                "channelNames": list(spec.channelnames),
+                "width": spec.width,
+                "height": spec.height,
+                "channelNames": spec.channelnames,
                 "bitsPerSample": spec.get_int_attribute("oiio:BitsPerSample"),
                 "unassociatedAlpha": spec.get_int_attribute("tiff:UnassociatedAlpha"),
                 "dtype": str(pixels.dtype),
                 "pixels": pixels.astype(numpy.float64).ravel().tolist(),
-                "attributes": {param.name: value for param in spec.extra_attribs for value in (param.value,) if isinstance(value, (str, bool, int, float))},
+                "attributes": {param.name: value for param in spec.extra_attribs if isinstance(value := param.value, (str, bool, int, float))},
             }
 
 
@@ -124,14 +123,13 @@ class _ReadIcc(msgspec.Struct, frozen=True, tag="read-icc", tag_field="op"):
         opened = ImageCms.getOpenProfile(io.BytesIO(base64.b64decode(self.bytes)))
         sample = Image.new("RGB", (4, 1))
         sample.putdata([(0, 0, 0), (128, 128, 128), (255, 255, 255), (32, 128, 224)])
-        converted = ImageCms.applyTransform(sample, ImageCms.buildTransformFromOpenProfiles(opened, ImageCms.createProfile("sRGB"), "RGB", "RGB"))
-        assert converted is not None
+        converted = ImageCms.buildTransform(opened, ImageCms.createProfile("sRGB"), sample.mode, "RGB").apply(sample)
         return {
             "description": ImageCms.getProfileDescription(opened).strip(),
             "copyright": ImageCms.getProfileCopyright(opened).strip(),
             "colorSpace": str(opened.profile.xcolor_space).strip(),
             "connectionSpace": str(opened.profile.connection_space).strip(),
-            "convertedSamples": numpy.asarray(converted, dtype=numpy.int64).reshape(-1, 3).tolist(),
+            "convertedSamples": converted.get_flattened_data(),
         }
 
 
@@ -149,7 +147,8 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
     def answered(self) -> dict[str, object]:
         rgba = numpy.array([[[255, 255, 255, 0], [200, 100, 50, 128], [12, 34, 56, 255]]], dtype=numpy.uint8)
         rgb = rgba[..., :3]
-        inked = numpy.full((8, 8, 4), (255, 0, 255, 0), dtype=numpy.uint8)
+        video = numpy.array([[[16, 126, 235], [235, 16, 60]]], dtype=numpy.uint8)
+        inked = Image.new("CMYK", (8, 8), (255, 0, 255, 0))
         floats = numpy.array([[[0.25, 0.5, 0.75, 1.0], [0.125, 0.0625, 0.5, 0.5]]], dtype=numpy.float32)
         tints = ((-37.0, -50.0, 55.0), (74.0, -3.0, 48.0), (-5.0, 93.0, 89.0), (0.0, 0.0, 16.0))
         ramp = bytes(range(256))
@@ -162,51 +161,49 @@ class _WriteSamples(msgspec.Struct, frozen=True, tag="write-samples", tag_field=
 
         table = b"mft1" + bytes(4) + bytes((4, 3, 2, 0)) + _fixed(1, 0, 0, 0, 1, 0, 0, 0, 1) + ramp * 4 + b"".join(map(lab, product((0, 1), repeat=4))) + ramp * 3
         press = _profile(b"prtr", b"CMYK", b"Lab ", _named("Press") | {b"wtpt": b"XYZ " + bytes(4) + _fixed(0.9642, 1.0, 0.8249), b"A2B0": table, b"A2B1": table})
-        proofed = ImageCms.profileToProfile(
-            Image.fromarray(inked, "CMYK"), ImageCms.ImageCmsProfile(io.BytesIO(press)), ImageCms.createProfile("sRGB"), renderingIntent=ImageCms.Intent.RELATIVE_COLORIMETRIC, outputMode="RGB"
-        )
-        assert proofed is not None
-        printed = _coded(numpy.asarray(proofed), 255)
+        proof = ImageCms.buildTransform(ImageCms.getOpenProfile(io.BytesIO(press)), ImageCms.createProfile("sRGB"), inked.mode, "RGB", ImageCms.Intent.RELATIVE_COLORIMETRIC)
+        printed = _coded(numpy.asarray(proof.apply(inked)), 255)
         folder = Path(self.folder)
 
         def png(name: str, pixels: NDArray[numpy.uint8], chunks: Mapping[bytes, bytes], /, *, icc_profile: bytes | None = None) -> None:
             info = PngImagePlugin.PngInfo()
-            info.chunks.extend((chunk, data, False) for chunk, data in chunks.items())
+            for chunk, data in chunks.items():
+                info.add(chunk, data)
             Image.fromarray(pixels).save(folder / name, pnginfo=info, icc_profile=icc_profile)
 
-        def unassociated(name: str, pixels: NDArray[numpy.uint16 | numpy.float32], kind: OpenImageIO.BASETYPE, /) -> None:
-            spec = OpenImageIO.ImageSpec(pixels.shape[1], pixels.shape[0], pixels.shape[2], kind)
-            spec.attribute("oiio:UnassociatedAlpha", 1)
-            target = str(folder / name)
-            with closing(_required(OpenImageIO.ImageOutput.create(target), OpenImageIO.geterror)) as output:
-                _required(output.open(target, spec), output.geterror)
-                _required(output.write_image(pixels), output.geterror)
+        def unassociated(name: str, pixels: NDArray[numpy.uint16 | numpy.float32], /) -> None:
+            image = OpenImageIO.ImageBuf(pixels)
+            image.specmod().attribute("oiio:UnassociatedAlpha", 1)
+            _required(image.write(str(folder / name)), image.geterror)
 
         def exr(name: str, header: Mapping[str, object], /) -> None:
-            with OpenEXR.File(dict(header), {lane: floats[..., index].copy() for index, lane in enumerate("RGBA")}) as image:
+            with OpenEXR.File(dict(header), {"RGBA": floats}) as image:
                 image.write(str(folder / name))
 
         png("plain.png", rgba, {})
         png("linear.png", rgba, {b"gAMA": (100000).to_bytes(4, "big")})
         png("pq.png", rgb, {b"cICP": bytes((9, 16, 0, 1))})
-        png("video.png", numpy.array([[[16, 126, 235], [235, 16, 60]]], dtype=numpy.uint8), {b"cICP": bytes((12, 13, 0, 0))})
+        png("video.png", video, {b"cICP": bytes((12, 13, 0, 0))})
         png("p3.png", rgb, {}, icc_profile=_p3_profile())
-        unassociated("wide.png", rgba.astype(numpy.uint16) * 257, OpenImageIO.UINT16)
-        Image.fromarray(inked, "CMYK").save(folder / "press.jpg", quality=100, icc_profile=press)
-        Image.fromarray(inked, "CMYK").save(folder / "press.tif", icc_profile=press)
-        unassociated("float.tif", floats, OpenImageIO.FLOAT)
+        unassociated("wide.png", rgba.astype(numpy.uint16) * 257)
+        inked.save(folder / "press.jpg", quality=100, icc_profile=press)
+        inked.save(folder / "press.tif", icc_profile=press)
+        unassociated("float.tif", floats)
         exr("acescg.exr", {"chromaticities": (0.713, 0.293, 0.165, 0.83, 0.128, 0.044, 0.32168, 0.33767)})
         exr("archive.exr", {"acesImageContainerFlag": 1})
 
         scene = _coded(floats, 1)
+        rgba_samples = _coded(rgba, 255)
+        rgb_samples = _coded(rgb, 255)
+        black, white = 16, 235
         return {
             "samples": (
-                _Sample("plain.png", *srgb, _coded(rgba, 255)),
-                _Sample("linear.png", "standard-rgb", "linear", _coded(rgba, 255)),
-                _Sample("pq.png", "rec2020", "pq:203", _coded(rgb, 255)),
-                _Sample("video.png", "display-p3", "srgb", ((0.0, 110 / 219, 1.0, 1.0), (1.0, 0.0, 44 / 219, 1.0))),
-                _Sample("p3.png", "display-p3", "gamma:2", _coded(rgb, 255)),
-                _Sample("wide.png", *srgb, _coded(rgba, 255)),
+                _Sample("plain.png", *srgb, rgba_samples),
+                _Sample("linear.png", "standard-rgb", "linear", rgba_samples),
+                _Sample("pq.png", "rec2020", "pq:203", rgb_samples),
+                _Sample("video.png", "display-p3", "srgb", _coded(numpy.clip(video, black, white) - black, white - black)),
+                _Sample("p3.png", "display-p3", "gamma:2", rgb_samples),
+                _Sample("wide.png", *srgb, rgba_samples),
                 _Sample("press.jpg", *srgb, printed, tolerance=2 / 255),
                 _Sample("press.tif", *srgb, printed, tolerance=2 / 255),
                 _Sample("float.tif", "standard-rgb", "linear", scene),
@@ -229,10 +226,10 @@ def _fixed(*values: float) -> bytes:
 
 
 def _profile(kind: bytes, space: bytes, connection: bytes, tags: Mapping[bytes, bytes], /) -> bytes:
-    padded = {name: data + bytes(-len(data) % 4) for name, data in tags.items()}
-    starts = accumulate((len(data) for data in padded.values()), initial=132 + 12 * len(padded))
-    table = b"".join(name + start.to_bytes(4, "big") + len(data).to_bytes(4, "big") for (name, data), start in zip(padded.items(), starts, strict=False))
-    body = len(padded).to_bytes(4, "big") + table + b"".join(padded.values())
+    padded = tuple(data + bytes(-len(data) % 4) for data in tags.values())
+    starts = accumulate(map(len, padded), initial=132 + 12 * len(tags))
+    table = b"".join(name + start.to_bytes(4, "big") + len(data).to_bytes(4, "big") for (name, data), start in zip(tags.items(), starts, strict=False))
+    body = len(tags).to_bytes(4, "big") + table + b"".join(padded)
     header = bytes(4) + bytes.fromhex("02400000") + kind + space + connection + bytes(12) + b"acsp" + bytes(28) + _fixed(0.9642, 1.0, 0.8249) + bytes(48)
     return (128 + len(body)).to_bytes(4, "big") + header + body
 
@@ -263,29 +260,20 @@ def _p3_profile() -> bytes:
 
 def _coded(pixels: NDArray[numpy.uint8 | numpy.float32], levels: int, /) -> tuple[tuple[float, ...], ...]:
     wide = pixels.reshape(-1, pixels.shape[-1]).astype(numpy.float64) / levels
-    return tuple((*row[:3], row[3] if len(row) == 4 else 1.0) for row in wide.tolist())
+    return tuple(map(tuple, numpy.pad(wide, ((0, 0), (0, 4 - wide.shape[1])), constant_values=1).tolist()))
 
 
 _REQUESTS: Final = msgspec.json.Decoder(_ReadExr | _WriteExr | _ReadImage | _ReadIcc | _ReadJpegHeader | _WriteSamples)
 
 
-@catch(exception=KeyError)
-@catch(exception=OSError)
-@catch(exception=ValueError)
-@catch(exception=RuntimeError)
-def _answered(line: str, /) -> object:
-    return _REQUESTS.decode(line).answered()
-
-
 def _replied(line: str, /) -> str:
-    reply = _answered(line).map(lambda result: {"ok": True, "result": result}).map_error(lambda error: {"ok": False, "error": f"{type(error).__name__}: {error}"}).merge()
+    try:
+        reply = {"ok": True, "result": _REQUESTS.decode(line).answered()}
+    except (ImageCms.PyCMSError, KeyError, OSError, ValueError, RuntimeError) as error:
+        reply = {"ok": False, "error": f"{type(error).__name__}: {error}"}
     return f"{msgspec.json.encode(reply).decode()}\n"
 
 
-def _main() -> None:
+if __name__ == "__main__":
     with open(sys.stdout.fileno(), "w", encoding="utf-8", buffering=1, closefd=False) as replies:
         replies.writelines(map(_replied, filter(None, map(str.strip, sys.stdin))))
-
-
-if __name__ == "__main__":
-    _main()

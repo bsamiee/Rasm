@@ -17,7 +17,7 @@
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Grade>
-static inline auto graded(const Site at, const bool linear, const Grade grade) -> half4 {
+static inline auto graded(const Site at, const Grade grade, const bool linear = false) -> half4 {
     const auto encoding = linear && transferred(at.encoding) ? (wide_gamut(at.encoding) ? metal_display_encoding_linear_display_p3 : metal_display_encoding_linear_srgb) : at.encoding;
     return map_straight(at.color, [&](const half3 rgb) { return display_encoded(grade(display_decoded(float3(rgb), encoding)), encoding); });
 }
@@ -26,9 +26,9 @@ template <typename Step>
 static inline auto in_grade_space(const Site at, const shader_cdl_space space, const Step step) -> half4 {
     switch (space) {
     case shader_cdl_space_agx_log:
-        return graded(at, false, [&](const float3 rgb) { return agx_log<true>(step(agx_log<false>(rgb))); });
+        return graded(at, [&](const float3 rgb) { return agx_log<true>(step(agx_log<false>(rgb))); });
     case shader_cdl_space_linear:
-        return graded(at, false, step);
+        return graded(at, step);
     case shader_cdl_space_signal:
         return map_straight(at.color, [&](const half3 rgb) { return step(float3(rgb)); });
     }
@@ -41,29 +41,13 @@ static inline auto hue_window(const float hue, const float width, const float so
     return {packed_float3(hue, 0.0F, 0.0F), packed_float3(width, unbounded, unbounded), packed_float3(softness, 0.0F, 0.0F), style, packed_float3(rec709_luma_weights)};
 }
 
-static inline auto tint_mixed(const float3 from, const float3 to, const float amount, const bool wide) -> float3 {
-    const auto unclamped = [&] {
-        const float3 start = rgb_to_oklab(from);
-        const float3 end = rgb_to_oklab(to);
-        const float2 chroma = metal::fast::sqrt(float2(metal::length_squared(start.yz), metal::length_squared(end.yz)));
-        const float reach = metal::mix(chroma.x, chroma.y, amount);
-        const auto hue = [&] {
-            const float sweep = metal::precise::atan2(start.y * end.z - start.z * end.y, metal::dot(start.yz, end.yz));
-            return rotation(sweep * safe_div(amount * chroma.y, reach)) * (start.yz / chroma.x);
-        };
-        const float2 axis = chroma.x == 0.0F ? safe_normalize(end.yz) : chroma.y == 0.0F ? start.yz / chroma.x : hue();
-        return oklab_to_rgb(float3(metal::mix(start.x, end.x, amount), reach * axis));
-    };
-    return amount == 0.0F ? from : amount == 1.0F ? to : wide ? unclamped() : perceptual_mix(float4(from, 1.0F), float4(to, 1.0F), amount).rgb;
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Color_matrix {
     shader_color_matrix record;
 
     auto operator()(const Site at) const -> half4 {
-        return graded(at, false, [&](const float3 rgb) {
+        return graded(at, [&](const float3 rgb) {
             const float4 light(rgb, 1.0F);
             return float3(metal::dot(record.red, light), metal::dot(record.green, light), metal::dot(record.blue, light));
         });
@@ -74,7 +58,7 @@ struct Gamut_grade {
     shader_gamut_grade record;
 
     auto operator()(const Site at) const -> half4 {
-        return graded(at, false, [&](const float3 rgb) {
+        return graded(at, [&](const float3 rgb) {
             const float3 gained = metal::copysign(metal::powr(metal::abs(rgb), record.gamma), rgb) * record.gain.rgb;
             const float threshold = metal::mix(1.0F, record.onset, record.compression);
             return record.compression == 0.0F ? gained
@@ -116,16 +100,23 @@ struct Color_mixer {
     auto operator()(const Site at) const -> half4 {
         const Grading_style_parameters style = linear_hsy_style();
         const auto window = hue_window(record.hue + 1.0F / 6.0F, record.width, record.softness, style);
-        return graded(at, record.linear != 0U, [&](const float3 rgb) {
-            const float3 hsy = to_hsy(rgb, rec709_luma_weights, style);
-            const float share = hue_weight(hsy, window) * smooth_edge(record.chroma.x, record.chroma.y, hsy.y);
-            const float3 saturated = record.saturation == 0.0F ? rgb : from_hsy(float3(hsy.x, hsy.y * (1.0F + record.saturation), hsy.z), rec709_luma_weights, style);
-            const float3 prepared = saturated * metal::fast::exp2(record.luminance);
-            const float4 tint = at.straight(0U);
-            const float3 linear = display_decoded(tint.rgb, at.encoding);
-            const float3 adjusted = record.tint == 0.0F ? prepared : tint_mixed(prepared, linear, record.tint * tint.a, wide_gamut(at.encoding));
-            return metal::mix(rgb, adjusted, share);
-        });
+        return graded(
+            at,
+            [&](const float3 rgb) {
+                const float3 hsy = to_hsy(rgb, rec709_luma_weights, style);
+                const float share = hue_weight(hsy, window) * smooth_edge(record.chroma.x, record.chroma.y, hsy.y);
+                const auto mixed = [&] {
+                    const float3 saturated = record.saturation == 0.0F ? rgb : from_hsy(float3(hsy.x, hsy.y * (1.0F + record.saturation), hsy.z), rec709_luma_weights, style);
+                    const float3 prepared = saturated * metal::fast::exp2(record.luminance);
+                    const auto tinted = [&] {
+                        const float4 tint = at.straight(0U);
+                        return perceptual_mix(float4(prepared, 1.0F), float4(display_decoded(tint.rgb, at.encoding), 1.0F), record.tint * tint.a, wide_gamut(at.encoding)).rgb;
+                    };
+                    return metal::mix(rgb, record.tint != 0.0F ? tinted() : prepared, share);
+                };
+                return share > 0.0F ? mixed() : rgb;
+            },
+            record.linear != 0U);
     }
 };
 
@@ -133,7 +124,7 @@ struct Tone_shape {
     shader_tone_shape record;
 
     auto operator()(const Site at) const -> half4 {
-        return graded(at, false, [&](const float3 input) {
+        return graded(at, [&](const float3 input) {
             const float3 below = 1.0F - metal::saturate(input);
             const float3 lifted = input + record.lift * below * below;
             const float3 curved = metal::copysign(metal::powr(metal::abs(lifted), record.gamma), lifted) * record.gain;
@@ -154,7 +145,7 @@ struct Rgb_curves {
             };
         };
         const Grading_style_parameters style = {.saturation_scale = 1.0F, .style = grading_style_code_video, .encoding = {}};
-        return graded(at, false, [&](const float3 rgb) { return rgb_curved(rgb, style, record.preserve, lanes(record.rows.xyz), lanes(uint3(record.rows.w))); });
+        return graded(at, [&](const float3 rgb) { return rgb_curved(rgb, style, record.preserve, lanes(record.rows.xyz), lanes(uint3(record.rows.w))); });
     }
 };
 
@@ -176,7 +167,7 @@ struct Tone_map {
                 return eetf_applied(light, *at.items<Eetf_parameters>());
             }
         };
-        return graded(at, record.linear != 0U, [&](const float3 light) { return metal::mix(light, toned(light * record.exposure + record.bias), record.amount); });
+        return graded(at, [&](const float3 light) { return metal::mix(light, toned(light * record.exposure + record.bias), record.amount); }, record.linear != 0U);
     }
 };
 
@@ -184,7 +175,7 @@ struct Film_stock {
     Film_parameters record;
 
     auto operator()(const Site at) const -> half4 {
-        return graded(at, false, [&](const float3 light) { return film_applied(light, record); });
+        return graded(at, [&](const float3 light) { return film_applied(light, record); });
     }
 };
 
@@ -216,9 +207,8 @@ struct Clarity {
                 const float spatial = metal::fast::exp(spatial_scale * reach * reach);
                 return (... + pair(record.radius * reach * axis, spatial));
             };
-            const float2 inner = ring(0.5F, float2(1.0F, 0.0F), float2(0.0F, 1.0F), float2(M_SQRT1_2_F), float2(M_SQRT1_2_F, -M_SQRT1_2_F));
-            const float2 outer = ring(1.0F, float2(1.0F, 0.0F), float2(0.0F, 1.0F), float2(M_SQRT1_2_F), float2(M_SQRT1_2_F, -M_SQRT1_2_F));
-            const float2 total = float2(center_log, 1.0F) + inner + outer;
+            const auto measured = [&](const float reach) { return ring(reach, float2(1.0F, 0.0F), float2(0.0F, 1.0F), float2(M_SQRT1_2_F), float2(M_SQRT1_2_F, -M_SQRT1_2_F)); };
+            const float2 total = float2(center_log, 1.0F) + measured(0.5F) + measured(1.0F);
             const float detail = center_log - total.x / total.y;
             const auto eased = [&](const float2 band) {
                 return band.x < band.y && metal::all(metal::isfinite(band)) ? metal::smoothstep(band.x, band.y, center_log) : metal::step(metal::isfinite(band.x) ? band.x : band.y, center_log);
@@ -250,7 +240,7 @@ struct Gradient_grade {
     auto operator()(const Site at) const -> half4 {
         const device float4* const ramp = at.items<float4>();
         const device float* const stops = reinterpret_cast<const device float*>(ramp + record.stops);
-        return graded(at, false, [&](const float3 rgb) {
+        return graded(at, [&](const float3 rgb) {
             return ramp_mapped(rgb, rec709_luma_weights, [&](const float lightness) {
                 const float position = (lightness - record.lightness.x) / (record.lightness.y - record.lightness.x);
                 const uint index = partition_point(0U, record.stops, [&](const uint i) { return stops[i] <= position; });
@@ -349,26 +339,20 @@ struct Unchanged {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-#define INSTANTIATE_GRADE(NAME, FORM, TYPE) \
-    INSTANTIATE_EFFECT(NAME, FORM, TYPE); \
-    INSTANTIATE_KERNEL("image_" NAME, image_effect, TYPE)
-
-INSTANTIATE_GRADE("unchanged", color_effect, Unchanged);
-INSTANTIATE_GRADE("color_matrix", color_effect, Color_matrix);
-INSTANTIATE_GRADE("gamut_grade", color_effect, Gamut_grade);
-INSTANTIATE_GRADE("primary_grade", color_effect, Primary_grade);
-INSTANTIATE_GRADE("cube_grade", color_effect, Cube_grade);
-INSTANTIATE_GRADE("color_mixer", color_effect, Color_mixer);
-INSTANTIATE_GRADE("tone_shape", color_effect, Tone_shape);
-INSTANTIATE_GRADE("rgb_curves", color_effect, Rgb_curves);
-INSTANTIATE_GRADE("tone_map", color_effect, Tone_map);
-INSTANTIATE_GRADE("film_stock", color_effect, Film_stock);
-INSTANTIATE_GRADE("clarity", layer_effect, Clarity);
-INSTANTIATE_GRADE("solid_color", color_effect, Color_blend);
-INSTANTIATE_GRADE("gradient_grade", color_effect, Gradient_grade);
-INSTANTIATE_GRADE("chroma_key", color_effect, Chroma_key);
-INSTANTIATE_GRADE("vignette", color_effect, Vignette);
-INSTANTIATE_GRADE("threshold_matte", color_effect, Threshold_matte);
-INSTANTIATE_GRADE("contour_matte", layer_effect, Contour_matte);
-
-#undef INSTANTIATE_GRADE
+INSTANTIATE_IMAGE_EFFECT("unchanged", half4, Unchanged);
+INSTANTIATE_IMAGE_EFFECT("color_matrix", half4, Color_matrix);
+INSTANTIATE_IMAGE_EFFECT("gamut_grade", half4, Gamut_grade);
+INSTANTIATE_IMAGE_EFFECT("primary_grade", half4, Primary_grade);
+INSTANTIATE_IMAGE_EFFECT("cube_grade", half4, Cube_grade);
+INSTANTIATE_IMAGE_EFFECT("color_mixer", half4, Color_mixer);
+INSTANTIATE_IMAGE_EFFECT("tone_shape", half4, Tone_shape);
+INSTANTIATE_IMAGE_EFFECT("rgb_curves", half4, Rgb_curves);
+INSTANTIATE_IMAGE_EFFECT("tone_map", half4, Tone_map);
+INSTANTIATE_IMAGE_EFFECT("film_stock", half4, Film_stock);
+INSTANTIATE_IMAGE_EFFECT("clarity", SwiftUI::Layer, Clarity);
+INSTANTIATE_IMAGE_EFFECT("solid_color", half4, Color_blend);
+INSTANTIATE_IMAGE_EFFECT("gradient_grade", half4, Gradient_grade);
+INSTANTIATE_IMAGE_EFFECT("chroma_key", half4, Chroma_key);
+INSTANTIATE_IMAGE_EFFECT("vignette", half4, Vignette);
+INSTANTIATE_IMAGE_EFFECT("threshold_matte", half4, Threshold_matte);
+INSTANTIATE_IMAGE_EFFECT("contour_matte", SwiftUI::Layer, Contour_matte);

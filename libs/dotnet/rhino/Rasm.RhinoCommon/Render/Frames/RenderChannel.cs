@@ -57,9 +57,6 @@ public closed record RenderChannel {
 
     // --- [SAMPLES]
 
-    internal static Fin<Memory2D<float>> Samples(RenderWindow.Channel channel, Rectangle region)
-        => Exact(channel, region).Bind(read => Interleaved(region.Width, [read]));
-
     internal static Fin<Memory2D<float>> Exact(RenderWindow.Channel channel, Rectangle region)
         => from inside in Inside(region, channel.Width, channel.Height)
            let bytes = channel.PixelSize()
@@ -73,14 +70,15 @@ public closed record RenderChannel {
            from read in Try.lift(() => Read(channel, region, bytes / sizeof(float), order)).Run()
            select read;
 
-    internal static unsafe Fin<Memory2D<float>> Exact(Standard channel, rhino_channel_source source, Rectangle region)
-        => from inside in Inside(region, int.MaxValue, int.MaxValue)
-           let bytes = channel.PixelBytes
-           from bounds in Bounded(region, bytes, channel)
+    internal static Fin<Memory2D<float>> Exact(Standard channel, rhino_channel_source source, Rectangle region)
+        => from bounds in Bounded(region, channel.PixelBytes, channel)
            let width = (int)(bounds.Stride / sizeof(float))
            let data = GC.AllocateUninitializedArray<float>((int)(bounds.Bytes / sizeof(float)))
-           from filled in Native.Value<byte>(channel, _ => Filled<float>(data, region, bytes, block => Received(source, block)))
+           from filled in Read(channel, source, region, data)
            select new Memory2D<float>(data, region.Height, width);
+
+    internal static unsafe Fin<Unit> Read(Standard channel, rhino_channel_source source, Rectangle region, Span<float> target)
+        => Filled<float>(target, region, channel.PixelBytes, block => Received(source, block)).ToFin(channel, unit);
 
     internal static Fin<Unit> Written(RenderWindow.Channel channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
         => from inside in Inside(region, channel.Width, channel.Height)
@@ -125,8 +123,7 @@ public closed record RenderChannel {
 
     internal static Fin<Memory2D<byte>> Block(
         object subject, Rectangle region, int pixelBytes, Option<ReadOnlyMemory2D<byte>> seed, NativeEntry<rhino_pixels> fill, object held)
-        => from valid in Fault.Unless(RenderRegion.Fits(region, new Size(int.MaxValue, int.MaxValue)) && pixelBytes > 0, RhinoReason.OutOfRange, (subject, region, pixelBytes))
-           from bounds in Bounded(region, pixelBytes, subject)
+        => from bounds in Bounded(region, pixelBytes, subject)
            let data = GC.AllocateUninitializedArray<byte>((int)bounds.Bytes)
            let block = new Memory2D<byte>(data, region.Height, (int)bounds.Stride)
            from seeded in seed.Traverse(source => Fault.Unless(source.Height == block.Height && source.Width == block.Width,
@@ -144,13 +141,13 @@ public closed record RenderChannel {
 
     private static Fin<(long Stride, long Bytes)> Bounded(Rectangle region, int pixelBytes, object subject) {
         long stride = (long)region.Width * pixelBytes;
-        return Fault.Unless(pixelBytes > 0 && stride <= System.Array.MaxLength / region.Height, RhinoReason.OutOfRange, (subject, region, pixelBytes))
+        return Fault.Unless(pixelBytes > 0 && RenderRegion.Fits(region, new Size(int.MaxValue, int.MaxValue))
+                && stride <= System.Array.MaxLength / region.Height, RhinoReason.OutOfRange, (subject, region, pixelBytes))
             .Map(_ => (stride, stride * region.Height));
     }
 
     private static unsafe Fin<Unit> Send<T>(rhino_channel_source source, Rectangle region, int pixelBytes, ReadOnlyMemory2D<T> pixels, object subject) where T : unmanaged
-        => from inside in Inside(region, int.MaxValue, int.MaxValue)
-           from bounds in Bounded(region, pixelBytes, subject)
+        => from bounds in Bounded(region, pixelBytes, subject)
            from matches in Fault.Unless(pixels.Height == region.Height && (long)pixels.Width * sizeof(T) == bounds.Stride,
                RhinoReason.Mismatched, (subject, region, pixels.Width, pixels.Height))
            from written in Native.Value<byte>(subject, _ => Filled(Flat(pixels).Span, region, pixelBytes, block => Sent(source, block)))

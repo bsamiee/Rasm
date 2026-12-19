@@ -6,8 +6,8 @@ import numpy
 import pytest
 
 from rasm.rendering.errors import RenderReason
-from rasm.rendering.lighting.rigs import Blinds, Dapple, Gel, Highlight, ReferenceDistribution, ReferenceImage, REFERENCES, Rim
-from rasm.testing import refused, settled
+from rasm.rendering.lighting.references import Blinds, Dapple, Gel, Highlight, ReferenceDistribution, ReferenceImage, REFERENCES, Rim
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -22,7 +22,7 @@ namespace Rasm.RhinoCommon.Render.Content;
 public interface IDefinedContent<TState> where TState : notnull {
     public TState State { get; }
 
-    public IO<RenderContent> Change(Func<TState, TState> change);
+    public IO<RenderContent> Change(Func<TState, Fin<TState>> change);
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -41,7 +41,7 @@ public sealed record ContentDefinition<TState>(string Caption, string Help, stri
             Edited(scope).Signal().Feed,
             commit => scope.DocumentIO.Bind(doc => Commits.Commit(doc, commit.Name,
                 from held in Held(scope)
-                from changed in held.MapM(defined => IO.lift(commit.Change(defined.State)).Bind(next => defined.Change(_ => next)))
+                from changed in held.IterM(defined => defined.Change(commit.Change).Map(unit))
                 select unit)).Map(static _ => unit));
 
     private static IO<Seq<IDefinedContent<TState>>> Held(RowScope scope)
@@ -82,14 +82,20 @@ internal sealed class ContentBody<TState> where TState : notnull {
     // --- [STATE]
 
     public TState State
-        => _fields.FoldM(_definition.Default, static (state, bound) => bound.Row.Read(bound.Field, state)).As()
-            .IfFail(error => Session.Failed(error, _definition.Caption).Return(_definition.Default));
+        => Read().IfFail(error => Session.Failed(error, _definition.Caption).Return(_definition.Default));
 
-    public IO<RenderContent> Changed(Func<TState, TState> change) => Contents.Edit(_content, RenderContent.ChangeContexts.Program, Step.Then<RenderContent>(_ => Written(change)));
+    private Fin<TState> Read() => _fields.FoldM(_definition.Default, static (state, bound) => bound.Row.Read(bound.Field, state)).As();
 
-    private IO<RenderContent> Written(Func<TState, TState> change)
-        => from next in IO.lift(() => change(State))
-           from written in Calls.Each(_fields.Map(bound => new ParameterOwner.Content(_content).Write(bound.Row.Key, bound.Row.Value(next))))
+    public IO<RenderContent> Changed(Func<TState, Fin<TState>> change) => Contents.Edit(_content, RenderContent.ChangeContexts.Program, Step.Then<RenderContent>(_ => Written(change)));
+
+    private IO<RenderContent> Written(Func<TState, Fin<TState>> change)
+        => from current in IO.lift(Read)
+           from next in IO.lift(() => change(current))
+           let owner = new ParameterOwner.Content(_content)
+           from written in Calls.Each(_fields.Choose(bound => {
+               object value = bound.Row.Value(next);
+               return Conversions.Present(!Equals(bound.Row.Value(current), value), owner.Write(bound.Row.Key, value));
+           }))
            select _content;
 
     // --- [HOST]
@@ -130,7 +136,7 @@ public abstract class DefinedMaterial<TSelf, TState> : RenderMaterial, IDefinedC
 
     public TState State => _body.State;
 
-    public IO<RenderContent> Change(Func<TState, TState> change) => _body.Changed(change);
+    public IO<RenderContent> Change(Func<TState, Fin<TState>> change) => _body.Changed(change);
 
     protected abstract Material Simulated(TState state, RenderTexture.TextureGeneration generation);
 
@@ -175,9 +181,9 @@ public abstract class DefinedTexture<TSelf, TState> : RenderTexture, IDefinedCon
 
     public TState State => _body.State;
 
-    public IO<RenderContent> Change(Func<TState, TState> change) => _body.Changed(change);
+    public IO<RenderContent> Change(Func<TState, Fin<TState>> change) => _body.Changed(change);
 
-    protected abstract Color4f Sample(TState state, Point3d uvw, Vector3d duvwdx, Vector3d duvwdy);
+    protected abstract Color4f Sample(TState state, Point3d uvw, Vector3d duvwdx, Vector3d duvwdy, TextureEvaluatorFlags flags);
 
     public sealed override string TypeName => _body.TypeName;
 
@@ -207,8 +213,10 @@ public abstract class DefinedTexture<TSelf, TState> : RenderTexture, IDefinedCon
         });
 
     private sealed class Evaluator(TextureEvaluatorFlags flags, DefinedTexture<TSelf, TState> texture, TState state, Transform? mapping) : TextureEvaluator(flags) {
+        private readonly TextureEvaluatorFlags _flags = flags;
+
         public override Color4f GetColor(Point3d uvw, Vector3d duvwdx, Vector3d duvwdy)
-            => mapping is { } local ? texture.Sample(state, local * uvw, local * duvwdx, local * duvwdy) : texture.Sample(state, uvw, duvwdx, duvwdy);
+            => mapping is { } local ? texture.Sample(state, local * uvw, local * duvwdx, local * duvwdy, _flags) : texture.Sample(state, uvw, duvwdx, duvwdy, _flags);
     }
 }
 
@@ -220,7 +228,7 @@ public abstract class DefinedEnvironment<TSelf, TState> : RenderEnvironment, IDe
 
     public TState State => _body.State;
 
-    public IO<RenderContent> Change(Func<TState, TState> change) => _body.Changed(change);
+    public IO<RenderContent> Change(Func<TState, Fin<TState>> change) => _body.Changed(change);
 
     protected abstract IO<Unit> Simulated(TState state, SimulatedEnvironment simulation, bool isForDataOnly);
 

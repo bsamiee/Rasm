@@ -15,12 +15,12 @@ public sealed class Fixtures : INotifyTestLifecycleAsync {
         return ValueTask.CompletedTask;
     }
 
-    public ValueTask<T> TakeAsync<T>(IO<Fixture<T>> open) => TakeAsync<T>(open.RunAsync);
+    public ValueTask<T> TakeAsync<T>(IO<Fixture<T>> open) => TakeAsync(open.RunAsync);
 
     public ValueTask<T> TakeAsync<T>(Func<CancellationToken, ValueTask<Fixture<T>>> open)
         => TakeAsync(open, static fixture => fixture);
 
-    public ValueTask<T> OwnAsync<T>(IO<T> open) where T : IAsyncDisposable => OwnAsync<T>(open.RunAsync);
+    public ValueTask<T> OwnAsync<T>(IO<T> open) where T : IAsyncDisposable => OwnAsync(open.RunAsync);
 
     public ValueTask<T> OwnAsync<T>(Func<CancellationToken, ValueTask<T>> open) where T : IAsyncDisposable
         => TakeAsync(open, static resource => new Fixture<T>(resource, _ => IO.liftVAsync(() => resource.DisposeAsync().ToUnit())));

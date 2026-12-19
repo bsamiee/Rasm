@@ -189,15 +189,19 @@ auto gradient_of(const Reader& reader, rhino_range fill) -> std::optional<Primit
     const auto decoded = [&reader](const rhino_gradient& gradient) {
         return values::simple_array_of(slice(reader.rows().stops, gradient.stops),
             [&reader](const rhino_stop& stop) { return ON_ColorStop{color_at(reader, stop.color_components, stop.color), evaluate(reader, stop.position)}; })
-            .transform([&](ON_SimpleArray<ON_ColorStop> stops) {
-                std::ranges::stable_sort(std::span{stops}, {}, &ON_ColorStop::m_position);
-                return std::optional{Primitive_cache::Gradient{
-                    .type = static_cast<ON_GradientType>(gradient.type),
-                    .stops = std::move(stops),
-                    .from = place_of(reader, gradient.from),
-                    .to = place_of(reader, gradient.to),
-                    .repeat = evaluate(reader, gradient.repeat)
-                }};
+            .transform([&](ON_SimpleArray<ON_ColorStop> stops) -> std::optional<Primitive_cache::Gradient> {
+                const std::span colors{stops};
+                const auto sorted = [&] {
+                    std::ranges::stable_sort(colors, {}, &ON_ColorStop::m_position);
+                    return std::optional{Primitive_cache::Gradient{
+                        .type = static_cast<ON_GradientType>(gradient.type),
+                        .stops = std::move(stops),
+                        .from = place_of(reader, gradient.from),
+                        .to = place_of(reader, gradient.to),
+                        .repeat = evaluate(reader, gradient.repeat)
+                    }};
+                };
+                return !colors.empty() && std::ranges::all_of(colors, [](const ON_ColorStop& stop) static { return ON_IsValid(stop.m_position); }) ? sorted() : std::nullopt;
             })
             .value_or(std::nullopt);
     };
@@ -315,9 +319,10 @@ auto meshed_form(const ON_Brep& source, const ON_MeshParameters& parameters) -> 
     return form;
 }
 
+constexpr auto topology_stroke = [](std::unique_ptr<ON_Curve> curve) static { return curve ? std::optional{Stroke{.curve = std::move(curve)}} : std::nullopt; };
+
 auto topology_strokes(std::ranges::input_range auto&& curves) -> Primitive_cache {
-    const auto stroke = [](auto curve) static { return curve ? std::optional{Stroke{.curve = std::move(curve)}} : std::nullopt; };
-    return {.strokes = curves | std::views::transform(stroke) | std::views::join | std::views::as_rvalue | std::ranges::to<std::vector>()};
+    return {.strokes = curves | std::views::transform(topology_stroke) | std::views::join | std::views::as_rvalue | std::ranges::to<std::vector>()};
 }
 
 auto shows_edge(rhino_geometry_display display, std::invocable auto boundary, std::invocable auto feature) -> bool {
@@ -376,11 +381,7 @@ auto subd_edges(const ON_SubD& subd, rhino_geometry_display display) -> Primitiv
     auto [_, strokes] = std::ranges::fold_left(std::views::indices(subd.EdgeCount()), std::pair{subd.EdgeIterator(), std::vector<Stroke>{}}, [&](auto prior, unsigned int) {
         auto& [cursor, collected] = prior;
         const auto edge = values::borrowed(cursor++);
-        const auto build = [&] {
-            std::unique_ptr<ON_Curve> curve{edge->EdgeSurfaceCurve(true)};
-            curve ? collected.push_back(Stroke{.curve = std::move(curve)}) : static_cast<void>(0);
-        };
-        edge&& shown(*edge) ? build() : static_cast<void>(0);
+        collected.append_range(topology_stroke(std::unique_ptr<ON_Curve>{edge && shown(*edge) ? edge->EdgeSurfaceCurve(true) : nullptr}) | std::views::as_rvalue);
         return prior;
     });
     return {.strokes = std::move(strokes)};
@@ -390,9 +391,9 @@ auto build_geometry(const Reader& reader, const rhino_geometry_primitive& geomet
     const auto material = [&] {
         const ON_wString& texture = text_of(reader.rows(), geometry.texture);
         ON_Material finish;
-        finish.SetDisableLighting(geometry.lighting == rhino_preview_lighting_unlit || (geometry.lighting == rhino_preview_lighting_automatic && !texture.IsEmpty()));
+        const bool textured = !texture.IsEmpty() && finish.AddTexture(static_cast<const wchar_t*>(texture), ON_Texture::TYPE::bitmap_texture) >= 0;
+        finish.SetDisableLighting(geometry.lighting == rhino_preview_lighting_unlit || (geometry.lighting == rhino_preview_lighting_automatic && textured));
         finish.SetShine(static_cast<double>(geometry.gloss) * ON_Material::MaxShine);
-        texture.IsEmpty() ? static_cast<void>(0) : static_cast<void>(finish.AddTexture(static_cast<const wchar_t*>(texture), ON_Texture::TYPE::bitmap_texture));
         return CDisplayPipelineMaterial{finish};
     };
     const auto display = geometry.display;

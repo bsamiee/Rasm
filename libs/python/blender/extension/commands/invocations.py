@@ -1,126 +1,115 @@
-"""Invoke forms over Blender 5.4 window manager popups, confirmations, file and folder browsers, and cursor picks."""
+"""Window manager prompts, file selectors and cursor picks."""
 
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable
 from functools import partial
-import inspect
 from pathlib import Path
+from types import MethodType
 from typing import Annotated, ClassVar, Literal, Self, TYPE_CHECKING
 
 import bpy
 from bpy_extras.io_utils import ExportHelper, ImportHelper
-from expression import NOTHING, Ok, Option, option, Some
-from expression.collections import Block, seq
+from expression import Error, NOTHING, Ok, Option
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import Acquisitions
 from ..data.rna.descriptors import written
 from ..data.rna.paths import preferred, rna_definition, rooted
 from ..data.rna.properties import annotated
-from ..errors import HostReason, rendered
-from .operators import Body
+from ..errors import HostReason
+from .operators import Answer, Body, Call, Done
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type ConfirmIcon = Literal["NONE", "WARNING", "QUESTION", "ERROR", "INFO"]
-
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class Browsed(bpy.types.Operator):
+class _Browsed(bpy.types.Operator):
     """Operator a file or folder browser fills, the accepted folder its `directory`."""
 
     directory: Annotated[str, bpy.props.StringProperty(subtype="DIR_PATH", options={"HIDDEN", "SKIP_SAVE"})]
 
 
-class Opening(Browsed):
+class _Opening(_Browsed):
     """Import browser operator holding multi-file `files` beside `ImportHelper.filepath`."""
 
     filepath: str
     files: Annotated[Iterable[bpy.types.OperatorFileListElement], bpy.props.CollectionProperty(type=bpy.types.OperatorFileListElement, options={"HIDDEN", "SKIP_SAVE"})]
 
 
-class Saving(bpy.types.Operator):
-    """Export browser operator tracking replacement confirmation state."""
+class _Saving(bpy.types.Operator):
+    """Export browser operator holding the exact destinations approved in its popup."""
 
     filepath: str
-    replacing: Annotated[bool, bpy.props.BoolProperty(options={"HIDDEN", "SKIP_SAVE"})]
+    confirmed_paths: tuple[Path, ...] = ()
 
 
-class Suppressing(bpy.types.Operator):
+class _Suppressing(bpy.types.Operator):
     """Confirmation operator whose checkbox clears the add-on preferences flag after a run."""
 
     suppress: Annotated[bool, bpy.props.BoolProperty(name="Do not show again", options={"SKIP_SAVE"})]
 
 
 class Popup[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True):
-    """Window manager popup supporting Blender 5.4 `auto_keymap`, `confirm_text`, `cancel_default`, and `invoke_confirm`.
+    """Interactive opening of an operator using its call, native operator and event.
 
-    `call` binds host keywords, with operator, event, and draw arguments supplied in parameter order.
+    The opener also supports popovers, menus and pies by drawing with the active context's window manager.
     """
 
     asks: ClassVar[bool] = True
-    call: partial[set["rna_enums.OperatorReturnItems"]] | partial[None]
-    message: Option[Callable[[bpy.types.Context, T], Outcome[str]]] = NOTHING
-    draw: Option[Callable[[bpy.types.UILayout, bpy.types.Context, Identity], None]] = NOTHING
+    opening: Callable[[Call[T], bpy.types.Operator, bpy.types.Event], Outcome[set["rna_enums.OperatorReturnItems"] | None]]
+    undo: bool = False
 
     @classmethod
-    def dialog(cls, *, width: int = 300, title: str = "", confirm_text: str = "", cancel_default: bool = False, text_ctxt: str = "", translate: bool = True) -> Self:
-        """Builds a Blender 5.4 properties dialog exposing `confirm_text` and `cancel_default`."""
-        return cls(
-            call=partial(bpy.types.WindowManager.invoke_props_dialog, width=width, title=title, confirm_text=confirm_text, cancel_default=cancel_default, text_ctxt=text_ctxt, translate=translate)
-        )
+    def dialog(cls, show: Callable[[bpy.types.Operator], set["rna_enums.OperatorReturnItems"]] = bpy.types.WindowManager.invoke_props_dialog, /) -> Self:
+        """Shows operator properties for confirmation. Bind native presentation options to `show`."""
+        return cls(lambda _call, operator, _event: Ok(show(operator)))
 
     @classmethod
-    def props(cls, *, width: int = 300, auto_keymap: bool = False) -> Self:
-        """Builds a Blender 5.4 `invoke_popup` exposing `auto_keymap`."""
-        return cls(call=partial(bpy.types.WindowManager.invoke_popup, width=width, auto_keymap=auto_keymap))
+    def search(cls) -> Self:
+        """Searches the operator's primary enumerated property."""
+        return cls(lambda _call, operator, _event: Ok(bpy.types.WindowManager.invoke_search_popup(operator)))
+
+    @classmethod
+    def display(cls, *, width: int = 300, auto_keymap: bool = False) -> Self:
+        """Displays the operator layout with optional Blender accelerators."""
+        return cls(lambda _call, operator, _event: Ok(bpy.types.WindowManager.invoke_popup(operator, width=width, auto_keymap=auto_keymap)))
+
+    @classmethod
+    def properties(cls) -> Self:
+        """Applies operator property edits live with Blender's undo and redo integration."""
+        return cls(lambda _call, operator, event: Ok(bpy.types.WindowManager.invoke_props_popup(operator, event)), undo=True)
 
     @classmethod
     def confirm(
         cls,
-        *,
-        title: str = "",
-        message: str = "",
         confirm_text: str = "",
-        icon: ConfirmIcon = "NONE",
+        *,
+        message: str | Callable[[bpy.types.Context, T], Outcome[str]] = "",
+        icon: Literal["NONE", "WARNING", "QUESTION", "ERROR", "INFO"] = "NONE",
+        title: str = "",
         text_ctxt: str = "",
         translate: bool = True,
-        dynamic_message: Option[Callable[[bpy.types.Context, T], Outcome[str]]] = NOTHING,
     ) -> Self:
-        """Builds a Blender 5.4 `invoke_confirm` dialog with explicit `title`, `message`, `confirm_text`, and `icon`."""
-        return cls(
-            call=partial(bpy.types.WindowManager.invoke_confirm, title=title, message=message, confirm_text=confirm_text, icon=icon, text_ctxt=text_ctxt, translate=translate), message=dynamic_message
-        )
+        """Asks before execution and lets the caller compute the message from the context and properties."""
 
-    @classmethod
-    def popover(cls, draw: Callable[[bpy.types.UILayout, bpy.types.Context, Identity], None], /, *, ui_units_x: int = 0, from_active_button: bool = False, auto_keymap: bool = False) -> Self:
-        """Builds a Blender 5.4 `WindowManager.popover` exposing `auto_keymap`."""
-        return cls(call=partial(bpy.types.WindowManager.popover, ui_units_x=ui_units_x, from_active_button=from_active_button, auto_keymap=auto_keymap), draw=Some(draw))
-
-    def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:
-        """Derives the class invoking the bound host function."""
-        names = parameters(self.call.func)
-
-        def painted(popup: bpy.types.UIPopupMenu | bpy.types.UIPieMenu | bpy.types.UIPopover, context: bpy.types.Context) -> None:
-            seq.iter(lambda layout: seq.iter(lambda draw: draw(layout, context, body.identity))(self.draw.to_list()))(option.of_optional(popup.layout).to_list())
-
-        def opened(operator: bpy.types.Operator, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
-            return (
-                self.message
-                .map(lambda compute: compute(context, body.properties(operator)).map(lambda text: {"message": text}))
-                .default_value(Ok({}))
-                .bind(lambda keywords: opened_popup(self.call, names, {"self": context.window_manager, "operator": operator, "event": event, "draw_func": painted}, **keywords))
+        def confirmed(call: Call[T], operator: bpy.types.Operator, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"] | None]:
+            prompt = Ok(message) if isinstance(message, str) else message(call.context, call.properties)
+            return prompt.map(
+                lambda text: bpy.types.WindowManager.invoke_confirm(operator, event, title=title, message=text, confirm_text=confirm_text, icon=icon, text_ctxt=text_ctxt, translate=translate)
             )
 
-        redo = {"bl_options": base.bl_options | {"UNDO"}} if self.call.func == bpy.types.WindowManager.invoke_props_popup else {}
-        return (body.derived(base, {"invoke": body.invoking(opened), **redo}),)
+        return cls(confirmed)
+
+    def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:
+        """Binds the opener to the operator's form and native undo flags."""
+        options = (base.bl_options - {"UNDO_GROUPED"}) | {"UNDO"} if self.undo else base.bl_options
+        return (body.derived(base, {"invoke": body.invoking(lambda operator, context, event: self.opening(body.call(operator, context), operator, event)), "bl_options": options}),)
 
 
 class Suppressible[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
@@ -129,9 +118,7 @@ class Suppressible[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_o
     asks: ClassVar[bool] = True
     message: Callable[[bpy.types.Context, T], Outcome[str]]
     icon: "rna_enums.IconItems" = "NONE"
-    confirm_text: str = ""
-    cancel_default: bool = False
-    dialog: partial[set["rna_enums.OperatorReturnItems"]] = partial(bpy.types.WindowManager.invoke_props_dialog)
+    dialog: Callable[[bpy.types.Operator], set["rna_enums.OperatorReturnItems"]] = bpy.types.WindowManager.invoke_props_dialog
 
     @staticmethod
     def flag(key: Key, /) -> str:
@@ -140,41 +127,37 @@ class Suppressible[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_o
 
     def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:
         """Derives the class asking while the flag holds or no flag is declared, running the body directly otherwise."""
-        flag, form, names = self.flag(body.command.key), annotated(body.command.form), parameters(self.dialog.func)
-        dialog_call = (
-            partial(self.dialog, confirm_text=self.confirm_text, cancel_default=self.cancel_default)
-            if self.dialog.func == bpy.types.WindowManager.invoke_props_dialog and (self.confirm_text or self.cancel_default)
-            else self.dialog
-        )
+        flag, form = self.flag(body.command.key), annotated(body.command.form)
 
         def declared() -> Option[bpy.types.AddonPreferences]:
             return body.identity.preferences(bpy.types.AddonPreferences).filter(lambda held: flag in rna_definition(held).properties)
 
-        def cleared(operator: Suppressing, context: bpy.types.Context) -> Outcome[None]:
+        def answered(operator: _Suppressing, context: bpy.types.Context, answer: Answer) -> Answer:
             write = partial(preferred, package=body.identity.package, write=lambda held: written(held, (flag,), value=False))
-            return rooted(bpy.types.Preferences, context).bind(write).map(lambda _: None) if operator.suppress else Ok(None)
+            match answer:
+                case Done() if operator.suppress and declared().is_some():
+                    skipped = rooted(bpy.types.Preferences, context).bind(write).swap().default_value(())
+                    return msgspec.structs.replace(answer, skipped=(*answer.skipped, *skipped))
+                case _:
+                    return answer
 
-        def execute(operator: Suppressing, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
-            return body.finished(operator, body.performed(operator, context).bind(lambda answer: cleared(operator, context).map(lambda _: answer)))
+        def execute(operator: _Suppressing, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
+            return body.finished(operator, body.performed(operator, context).map(partial(answered, operator, context)))
 
         def listed(layout: bpy.types.UILayout, _context: bpy.types.Context, properties: T, _identity: object) -> None:
             seq.iter(lambda name: layout.prop(properties, name))(prop.identifier for prop in rna_definition(properties).properties if prop.identifier in form and not prop.is_hidden)
 
-        def draw(operator: Suppressing, context: bpy.types.Context) -> None:
-            match operator.layout:
-                case None:
-                    pass
-                case layout:
-                    layout.use_property_split = True
-                    seq.iter(lambda text: layout.label_multiline(text=text, icon=self.icon))(body.identity.telemetry.settled(self.message(context, body.properties(operator))).to_list())
-                    body.command.draw.default_value(listed)(layout, context, body.properties(operator), body.identity)
-                    seq.iter(lambda _: layout.prop(operator.properties, "suppress"))(declared().to_list())
+        def drawn(layout: bpy.types.UILayout, context: bpy.types.Context, properties: T, identity: Identity) -> None:
+            layout.use_property_split = True
+            seq.iter(lambda text: layout.label_multiline(text=text, icon=self.icon))(identity.telemetry.settled(self.message(context, properties)).to_list())
+            body.command.draw.default_value(listed)(layout, context, properties, identity)
+            seq.iter(lambda _: layout.prop(properties, "suppress"))(declared().to_list())
 
-        def asked(operator: Suppressing, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
+        def asked(operator: _Suppressing, context: bpy.types.Context, _event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
             asking = declared().map(lambda held: bool(getattr(held, flag))).default_value(value=True)
-            return opened_popup(dialog_call, names, {"self": context.window_manager, "operator": operator, "event": event}) if asking else Ok(execute(operator, context))
+            return Ok(self.dialog(operator) if asking else execute(operator, context))
 
-        return (body.derived(base, {"draw": draw, "execute": execute, "invoke": body.invoking(asked)}, Suppressing),)
+        return (body.derived(base, {"draw": body.drawing(drawn), "execute": execute, "invoke": body.invoking(asked)}, _Suppressing),)
 
 
 class Open[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
@@ -187,23 +170,19 @@ class Open[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
     def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:
         """Derives the `ImportHelper` class running the body over the chosen files."""
 
-        def execute(operator: Opening, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
-            chosen = tuple(Path(operator.directory, item.name) for item in operator.files if item.name)
-            return body.chose(operator, context, chosen or tuple(Path(path) for path in (operator.filepath,) if path))
+        def chosen(operator: _Opening, context: bpy.types.Context) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
+            return Ok(body.chose(operator, context, _selected_paths(operator.filepath, operator.directory, operator.files)))
 
-        return (
-            body.derived(
-                base,
-                {
-                    "__annotations__": {"filter_glob": globbed(self.extensions)},
-                    "check": checking(ImportHelper, body),
-                    "execute": execute,
-                    "invoke": body.invoking(lambda operator, context, _event: Ok(ImportHelper.invoke_popup(operator, context, confirm_text=self.confirm_text))),  # ty: ignore[invalid-argument-type]
-                },
-                ImportHelper,
-                Opening,
-            ),
-        )
+        def opened(operator: _Opening, context: bpy.types.Context, _event: bpy.types.Event) -> Outcome[set[str]]:
+            if not operator.properties.is_property_set("filepath") and (paths := _selected_paths("", operator.directory, operator.files)):
+                operator.filepath = str(paths[0])
+            show: Callable[[bpy.types.Context, str], set[str]] = MethodType(ImportHelper.invoke_popup, operator)
+            return Ok(show(context, self.confirm_text))
+
+        def check(operator: _Opening, context: bpy.types.Context) -> bool:
+            return _checking(body, operator, context, native=MethodType(ImportHelper.check, operator)(context))
+
+        return (body.derived(base, {"check": check, "execute": body.browsing(chosen), "invoke": body.invoking(opened)}, ImportHelper, _Opening, properties={"filter_glob": _globbed(self.extensions)}),)
 
 
 class Folder(msgspec.Struct, frozen=True):
@@ -215,16 +194,15 @@ class Folder(msgspec.Struct, frozen=True):
     def classed[T: bpy.types.PropertyGroup](body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:
         """Derives the class filtering the browser to folders and running the body over the accepted directory."""
 
-        def execute(operator: Browsed, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
-            return body.chose(operator, context, tuple(Path(path) for path in (operator.directory,) if path))
+        def chosen(operator: _Browsed, context: bpy.types.Context) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
+            return Ok(body.chose(operator, context, _selected_paths(operator.directory)))
 
-        def opened(operator: Browsed, _context: bpy.types.Context, _event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
-            bpy.types.WindowManager.fileselect_add(operator)
-            return Ok({"RUNNING_MODAL"})
+        def opened(operator: _Browsed, context: bpy.types.Context, _event: bpy.types.Event) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
+            return rooted(bpy.types.WindowManager, context).map(lambda manager: manager.fileselect_add(operator)).map(lambda _: {"RUNNING_MODAL"})
 
         return (
             body.derived(
-                base, {"__annotations__": {"filter_folder": bpy.props.BoolProperty(default=True, options={"HIDDEN", "SKIP_SAVE"})}, "execute": execute, "invoke": body.invoking(opened)}, Browsed
+                base, {"execute": body.browsing(chosen), "invoke": body.invoking(opened)}, _Browsed, properties={"filter_folder": bpy.props.BoolProperty(default=True, options={"HIDDEN", "SKIP_SAVE"})}
             ),
         )
 
@@ -239,39 +217,49 @@ class Save[T: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True
     def classed(self, body: Body[T], base: type[bpy.types.Operator], /) -> Acquisitions:
         """Derives the `ExportHelper` class, confirming replacement of existing destinations before the body runs."""
 
-        def located(operator: Saving) -> tuple[Path, ...]:
-            return tuple(found for path in (operator.filepath,) if path for found in self.destinations.map(lambda project: project(Path(path), body.properties(operator))).default_value((Path(path),)))
-
-        def replaced(operator: Saving, found: tuple[Path, ...]) -> set["rna_enums.OperatorReturnItems"]:
-            operator.replacing = True
+        def replaced(operator: _Saving, paths: tuple[Path, ...], found: tuple[Path, ...]) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
+            operator.confirmed_paths = paths
             iface = bpy.app.translations.pgettext_iface
-            return bpy.types.WindowManager.invoke_confirm(operator, None, title=iface("Replace existing files?"), message="\n".join(map(str, found)), confirm_text=iface("Replace"), translate=False)
+            try:
+                return Ok(
+                    bpy.types.WindowManager.invoke_confirm(operator, None, title=iface("Replace existing files?"), message="\n".join(map(str, found)), confirm_text=iface("Replace"), translate=False)
+                )
+            except (RuntimeError, TypeError) as error:
+                operator.confirmed_paths = ()
+                return Error(Fault.of(HostReason.REFUSED, operator.bl_idname, error))
 
-        def execute(operator: Saving, context: bpy.types.Context) -> set["rna_enums.OperatorReturnItems"]:
-            confirming = self.destinations.is_some() and operator.options.is_invoke and not operator.options.is_repeat and not operator.replacing
-            paths = located(operator)
-            return (
-                (present(paths).map_error(partial(Fault.of, Reason.UNREADABLE, paths)) if confirming else Ok(()))
-                .map(lambda found: replaced(operator, found) if found else body.chose(operator, context, paths))
-                .default_with(lambda faults: body.noted(operator, rendered(faults), "CANCELLED"))
+        def chosen(operator: _Saving, context: bpy.types.Context) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
+            approved, operator.confirmed_paths = operator.confirmed_paths, ()
+            paths = approved or tuple(
+                found for path in _selected_paths(operator.filepath) for found in self.destinations.map(lambda project: project(path, body.properties(operator))).default_value((path,))
             )
+            if not approved and self.destinations.is_some() and operator.options.is_invoke and not operator.options.is_repeat:
+                match _present(paths):
+                    case Error(error):
+                        return Error(Fault.of(Reason.UNREADABLE, paths, error))
+                    case Ok(found):
+                        if found:
+                            return replaced(operator, paths, found)
+            return Ok(body.chose(operator, context, paths))
 
         def extension(operator: bpy.types.Operator) -> str:
             return self.extensions(body.properties(operator))[0]
+
+        def opened(operator: _Saving, context: bpy.types.Context, event: bpy.types.Event) -> Outcome[set[str]]:
+            show: Callable[[bpy.types.Context, bpy.types.Event], set[str]] = MethodType(ExportHelper.invoke, operator)
+            return Ok(show(context, event))
+
+        def check(operator: _Saving, context: bpy.types.Context) -> bool:
+            return _checking(body, operator, context, native=MethodType(ExportHelper.check, operator)(context))
 
         unchecked = {"check_existing": bpy.props.BoolProperty(default=False, options={"HIDDEN", "SKIP_SAVE"})} if self.destinations.is_some() else {}
         return (
             body.derived(
                 base,
-                {
-                    "__annotations__": {"filter_glob": globbed(self.extensions), **unchecked},
-                    "filename_ext": property(extension),
-                    "check": checking(ExportHelper, body),
-                    "execute": execute,
-                    "invoke": body.invoking(lambda operator, context, event: Ok(ExportHelper.invoke(operator, context, event))),  # ty: ignore[invalid-argument-type]
-                },
+                {"filename_ext": property(extension), "check": check, "execute": body.browsing(chosen), "invoke": body.invoking(opened)},
                 ExportHelper,
-                Saving,
+                _Saving,
+                properties={"filter_glob": _globbed(self.extensions), **unchecked},
             ),
         )
 
@@ -290,24 +278,19 @@ class Pick(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def parameters[**P, R](function: Callable[P, R], /) -> tuple[str, ...]:
-    """Returns positional parameters of a window manager function."""
-    return (
-        Block
-        .of_seq(rna_definition(bpy.types.WindowManager).functions)
-        .filter(lambda candidate: not candidate.use_self and getattr(bpy.types.WindowManager, candidate.identifier) == function)
-        .try_head()
-        .map(lambda found: tuple(parameter.identifier for parameter in found.parameters if parameter.is_required if not parameter.is_output))
-        .default_with(lambda: tuple(name for name, parameter in inspect.signature(function).parameters.items() if parameter.kind in {parameter.POSITIONAL_ONLY, parameter.POSITIONAL_OR_KEYWORD}))
-    )
-
-
-def checking[T: bpy.types.PropertyGroup](helper: type[ImportHelper | ExportHelper], body: Body[T], /) -> Callable[[bpy.types.Operator, bpy.types.Context], bool]:
+def _checking[T: bpy.types.PropertyGroup](body: Body[T], operator: bpy.types.Operator, context: bpy.types.Context, /, *, native: bool) -> bool:
     """Class `check` running the file helper's check and the command's, redrawing when either changed a property."""
-    return lambda operator, context: any((helper.check(operator, context), *body.command.check.map(lambda callback: callback(operator, context)).to_list()))  # ty: ignore[invalid-argument-type]
+    declared = body.command.check.map(lambda callback: callback(operator, context)).default_value(value=False)
+    return native or declared
 
 
-def globbed[T: bpy.types.PropertyGroup](extensions: Callable[[T], tuple[str, ...]], /) -> bpy.props._PropertyDeferred:
+def _selected_paths(filename: str, directory: str = "", files: Iterable[bpy.types.OperatorFileListElement] = (), /) -> tuple[Path, ...]:
+    path = Path(bpy.path.abspath(filename)) if filename else None
+    folder = Path(bpy.path.abspath(directory)) if directory else path.parent if path is not None else Path()
+    return tuple(folder / item.name for item in files if item.name) or ((path,) if path is not None else ())
+
+
+def _globbed[T: bpy.types.PropertyGroup](extensions: Callable[[T], tuple[str, ...]], /) -> bpy.props._PropertyDeferred:
     """File browser `filter_glob` property over the extensions the properties choose."""
 
     def glob(properties: T) -> str:
@@ -316,23 +299,7 @@ def globbed[T: bpy.types.PropertyGroup](extensions: Callable[[T], tuple[str, ...
     return bpy.props.StringProperty(options={"HIDDEN", "SKIP_SAVE"}, get=glob)
 
 
-def opened_popup(
-    call: partial[set["rna_enums.OperatorReturnItems"]] | partial[None], names: tuple[str, ...], arguments: Mapping[str, object], /, **keywords: str
-) -> Outcome[set["rna_enums.OperatorReturnItems"]]:
-    """Calls a window manager function over the arguments it takes positionally, returning refused fault on raise."""
-    return (
-        catch(call, exception=TypeError)(*(arguments[name] for name in names), **keywords)
-        .map(lambda answer: set["rna_enums.OperatorReturnItems"](("INTERFACE",)) if answer is None else answer)
-        .map_error(partial(Fault.of, HostReason.REFUSED, call.func))
-    )
-
-
 @catch(exception=OSError)
-def present(paths: tuple[Path, ...], /) -> tuple[Path, ...]:
+def _present(paths: tuple[Path, ...], /) -> tuple[Path, ...]:
     """Returns the paths that exist, raising on stat refusal."""
     return tuple(path for path in paths if path.exists())
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["ConfirmIcon", "Folder", "Open", "Pick", "Popup", "Save", "Suppressible"]

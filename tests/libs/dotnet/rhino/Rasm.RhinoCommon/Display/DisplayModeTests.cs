@@ -33,7 +33,7 @@ public sealed class DisplayModeTests {
                           Assert.False(entry.InMenu);
                           Assert.Equal(actual.AllowObjectAssignment, entry.AllowObjectAssignment);
                           Assert.True(source.DisplayAttributes.ShowEdges);
-                          Assert.All(parallel.Keys.Keys, key => Assert.Equal(Some(Assert.IsType<ModeValue.Whole>(parallel.Keys[key]).Value),
+                          Assert.All(parallel.Keys.Keys.ToArray(), key => Assert.Equal(Some(Assert.IsType<ModeValue.Whole>(parallel.Keys[key]).Value),
                               keys.Rows.Find(key).Bind(ModeValue.Number<int>)));
                           DisplayPipelineAttributes lines = actual.DisplayAttributes;
                           Assert.True(lines.ShowHiddenLines);

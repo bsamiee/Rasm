@@ -1,8 +1,10 @@
 #include <metal_stdlib>
 
 #include "graphics/imaging/analysis/keys.h"
+#include "graphics/imaging/analysis/statistics.h"
 #include "graphics/imaging/grid.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/hash.h"
 #include "graphics/shading/perceptual.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
@@ -11,9 +13,14 @@
 
 namespace {
 
-constexpr constant float2 r2_step = float2(0.754877666F, 0.569840291F);
 constexpr constant uint profile_threads = 256U;
 constexpr constant int coarse_step = 4;
+
+auto adjacent(const int2 center, const uint tap) -> int2 { return center + int2(int(tap % 3U) - 1, int(tap / 3U) - 1); }
+
+auto borders(const metal::texture2d<float, metal::access::read> mask, const int2 center, const float value) -> bool {
+    return fold(0U, 9U, 1U, false, [&](const uint tap, const bool) { return clamped(mask, adjacent(center, tap)).r != value; }, [](const bool hit) { return !hit; });
+}
 
 inline auto light_stops(const float light) -> float { return metal::log2(metal::max(light, 1e-6F)); }
 
@@ -32,19 +39,12 @@ inline auto sky_lab(const float4 texel) -> float3 {
 inline auto is_green_foliage(const float3 rgb, const float3 lab) -> bool { return rgb.g > 1.04F * metal::max(rgb.r, rgb.b) && lab.y < -0.022F; }
 
 inline auto local_gradient(const metal::texture2d<float, metal::access::read> frame, const int2 position, const int step) -> float {
-    const auto sample = [&](const int2 offset) { return sky_lab(frame.read(uint2(metal::clamp(position + offset, int2(0), int2(texture_extent(frame)) - 1)))); };
+    const auto sample = [&](const int2 offset) { return sky_lab(clamped(frame, position + offset)); };
     const auto gradient = [&](const int2 axis) {
         const float3 change = sample(axis) - sample(-axis);
         return metal::abs(change.x) + 2.0F * metal::length(change.yz);
     };
     return gradient(int2(step, 0)) + gradient(int2(0, step));
-}
-
-inline auto quantile_from_hist(const threadgroup uint* const cumulative, const uint bins, const float share) -> float {
-    const uint total = cumulative[bins - 1U];
-    const uint rank = metal::min(total, metal::max(1U, uint(metal::ceil(share * float(total)))));
-    const uint bin = partition_point(0U, bins, [&](const uint at) { return cumulative[at] < rank; });
-    return float(bin) / float(bins - 1U);
 }
 
 inline auto sky_distance_squared(const float3 lab, const float4 center_l, const float4 std_ab, const float vertical, const bool night) -> float {
@@ -74,19 +74,23 @@ inline auto sky_distance_squared(const float3 lab, const float4 center_l, const 
         return cl * cl + ca * ca + cb * cb;
     };
     const bool allow_cloud = !night && center_l.z < -0.018F && (lab.z <= 0.004F || (lab.x >= 0.92F && lab.z <= 0.008F)) && lab.x >= target_l - 0.04F;
-    return metal::min(direct, metal::select(INFINITY, cloud_line(), allow_cloud));
+    return allow_cloud ? metal::min(direct, cloud_line()) : direct;
 }
 
 inline auto ray_clear(const metal::texture2d<float, metal::access::read> frame, const int2 center, const int2 target, const float luma_p, const float luma_q, const int radius) -> bool {
     const float low = metal::min(luma_p, luma_q) - 0.08F;
     const float high = metal::max(luma_p, luma_q) + 0.08F;
     const uint spans = radius >= 4 ? uint((radius + 1) / 2) : 1U;
-    const auto luma = [&](const uint step) { return rec709_luma(sky_color(frame.read(uint2(center + ((target - center) * int(step)) / int(spans))))); };
-    const auto clear = [&](const auto& self, const uint step) -> bool {
-        const float y = step < spans ? luma(step) : luma_p;
-        return step >= spans || (y >= low && y <= high && self(self, step + 1U));
-    };
-    return clear(clear, 1U);
+    return fold(
+        1U,
+        spans,
+        1U,
+        true,
+        [&](const uint step, const bool) {
+            const float y = rec709_luma(sky_color(frame.read(uint2(center + ((target - center) * int(step)) / int(spans)))));
+            return y >= low && y <= high;
+        },
+        [](const bool clear) { return clear; });
 }
 
 inline auto hexcone_hue(const float3 rgb) -> float {
@@ -128,8 +132,7 @@ inline auto smooth_hue_window(const float hue, const float low, const float high
     constexpr uint bins = 64U;
     threadgroup metal::atomic_uint frame_hist[bins];
     threadgroup metal::atomic_uint bot_hist[bins];
-    threadgroup uint frame_cdf[bins];
-    threadgroup uint bot_cdf[bins];
+    threadgroup uint2 cumulative[bins];
     threadgroup metal::float2x4 scratch[profile_threads];
     threadgroup metal::float2x4 merged;
     const uint2 extent = texture_extent(frame);
@@ -145,7 +148,7 @@ inline auto smooth_hue_window(const float hue, const float low, const float high
         static_cast<void>(metal::isfinite(luma) ? tally() : 0U);
     };
     const auto top = [&](const uint s) __attribute__((always_inline)) {
-        const float2 uv = metal::fract(0.5F + float(index * 4U + s) * r2_step);
+        const float2 uv = r2_sample(index * 4U + s);
         const uint2 at = metal::min(uint2(float2(uv.x, uv.y * band) * size), limit);
         const float3 rgb = sky_color(frame.read(at));
         const float3 lab = present(rgb) ? rgb_to_oklab(rgb) : rgb;
@@ -157,24 +160,19 @@ inline auto smooth_hue_window(const float hue, const float low, const float high
         metal::atomic_store_explicit(&bot_hist[bin], 0U, metal::memory_order_relaxed);
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    each(0U, 4U, 1U, [&](const uint s) { counted(frame_hist, metal::fract(0.5F + float(index * 4U + s) * r2_step)); });
+    each(0U, 4U, 1U, [&](const uint s) { counted(frame_hist, r2_sample(index * 4U + s)); });
     each(0U, 2U, 1U, [&](const uint s) {
-        const float2 uv = metal::fract(0.5F + float(index * 2U + s + threads * 4U) * r2_step);
+        const float2 uv = r2_sample(index * 2U + s + threads * 4U);
         counted(bot_hist, float2(uv.x, 0.55F + 0.45F * uv.y));
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    each(0U, uint(index == 0U), 1U, [&](const uint) {
-        const auto accumulate = [&](const auto& self, const uint bin, const uint2 prior) -> uint2 {
-            const uint2 next = prior + uint2(metal::atomic_load_explicit(&frame_hist[bin], metal::memory_order_relaxed), metal::atomic_load_explicit(&bot_hist[bin], metal::memory_order_relaxed));
-            frame_cdf[bin] = next.x;
-            bot_cdf[bin] = next.y;
-            return bin + 1U < bins ? self(self, bin + 1U, next) : next;
-        };
-        static_cast<void>(accumulate(accumulate, 0U, uint2(0U)));
-    });
+    const auto count = [&](const uint bin) {
+        return uint2(metal::atomic_load_explicit(&frame_hist[bin], metal::memory_order_relaxed), metal::atomic_load_explicit(&bot_hist[bin], metal::memory_order_relaxed));
+    };
+    histogram_prefix(wave == 0U ? bins : 0U, lane, count, [&](const uint bin, const uint2 through) { cumulative[bin] = through; });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const float frame_p95 = quantile_from_hist(frame_cdf, bins, 0.95F);
-    const float bot_p90 = quantile_from_hist(bot_cdf, bins, 0.90F);
+    const float frame_p95 = float(histogram_rank(bins, 0.95F, [&](const uint at) { return cumulative[at].x; })) / float(bins - 1U);
+    const float bot_p90 = float(histogram_rank(bins, 0.90F, [&](const uint at) { return cumulative[at].y; })) / float(bins - 1U);
     const auto classified = [&](const float4 sample) __attribute__((always_inline)) {
         const float3 lab = sample.xyz;
         const bool cool_day = lab.x >= 0.28F && lab.z <= -0.014F;
@@ -255,14 +253,13 @@ inline auto smooth_hue_window(const float hue, const float low, const float high
     metal::texture2d<float, metal::access::read> profile [[texture(2)]],
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
-    const float4 p0 = profile.read(uint2(0U, 0U));
-    const float4 p0_meta = profile.read(uint2(1U, 0U));
-    const float4 p1 = profile.read(uint2(2U, 0U));
-    const float4 p1_meta = profile.read(uint2(3U, 0U));
-    const float presence = p0_meta.z;
-    const bool night = p0_meta.w > 0.5F;
+    constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
+    const auto [first, meta] = profile.block_read<2, 1>(edge, int2(0));
+    const float presence = meta.z;
+    const bool night = meta.w > 0.5F;
     const float3 rgb = sky_color(frame.read(position));
-    const auto keyed = [&] {
+    const auto keyed = [&](const float4 p0, const float4 p0_meta) {
+        const auto [p1, p1_meta] = profile.block_read<2, 1>(edge, int2(2, 0));
         const float3 lab = rgb_to_oklab(rgb);
         const float vertical = (float(position.y) + 0.5F) / float(frame.get_height());
         const float d0 = sky_distance_squared(lab, p0, p0_meta, vertical, night);
@@ -270,17 +267,16 @@ inline auto smooth_hue_window(const float hue, const float low, const float high
         const float foliage = smootherstep(1.03F, 1.16F, safe_div(rgb.g, metal::max(rgb.r, rgb.b))) * smootherstep(-0.010F, -0.032F, lab.y);
         return float4(presence * smootherstep(3.2F, 1.15F, distance) * (1.0F - foliage), lab.x, float(!night && lab.z <= -0.032F && lab.x >= 0.40F), 1.0F);
     };
-    output.write(present(rgb) && present(p0) && present(p0_meta) ? keyed() : float4(0.0F, 0.0F, 0.0F, 1.0F), position);
+    output.write(present(rgb) && present(first) && present(meta) ? keyed(first, meta) : float4(0.0F, 0.0F, 0.0F, 1.0F), position);
 }
 
 [[kernel]] void sky_coarse(
     metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> key [[texture(1)]], constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
-    const int2 limit = int2(texture_extent(key)) - 1;
     constexpr uint side = uint(coarse_step) + 2U;
     const int2 base = int2(position) * coarse_step - 1;
     const auto [total, sky, count] = fold(0U, side * side, 1U, float3(0.0F), [&](const uint tap, const float3 held) {
-        const float like = key.read(uint2(metal::clamp(base + int2(int(tap % side), int(tap / side)), int2(0), limit))).r;
+        const float like = clamped(key, base + int2(int(tap % side), int(tap / side))).r;
         const float value = metal::isfinite(like) ? like : 0.0F;
         const float high = float(value > 0.45F);
         return held + float3(value, high * value, high);
@@ -299,20 +295,20 @@ inline auto smooth_hue_window(const float hue, const float low, const float high
     const bool reverse = (sweep.axis & 1U) != 0U;
     const uint2 oriented = across ? position : position.yx;
     const uint length = (across ? extent : extent.yx).x;
+    const float adjacent = metal::powr(sweep.retention, 1.0F / float(metal::max(length - 1U, 1U)));
     const auto at = [&](const uint step) {
         const uint2 cell(reverse ? length - 1U - step : step, oriented.y);
         return across ? cell : cell.yx;
     };
-    const auto walked = [&](const auto& self, const uint step, const float carry) -> float {
+    static_cast<void>(fold(0U, oriented.x == 0U ? length : 0U, 1U, 0.0F, [&](const uint step, const float carry) {
         const uint2 cell = at(step);
         const float2 sample(mask.read(cell).r, reached.read(cell).r);
         const auto [m, prior] = metal::select(float2(0.0F), sample, metal::isfinite(sample));
         const float seeded = cell.y == 0U ? metal::max(prior, m) : prior;
-        const float next = metal::max(seeded, metal::min(carry * 0.9992F, m));
+        const float next = metal::max(seeded, metal::min(carry * adjacent, m));
         output.write(float4(float3(next), 1.0F), cell);
-        return step + 1U < length ? self(self, step + 1U, next) : next;
-    };
-    static_cast<void>(oriented.x == 0U ? walked(walked, 0U, 0.0F) : 0.0F);
+        return next;
+    }));
 }
 
 [[kernel]] void sky_matte(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -320,7 +316,7 @@ inline auto smooth_hue_window(const float hue, const float low, const float high
     metal::texture2d<float, metal::access::read> key [[texture(2)]],
     metal::texture2d<float> reached [[texture(3)]],
     constant metal_grid_origin& origin [[buffer(1)]]) {
-    constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
+    constexpr metal::sampler linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
     const uint2 position = grid_position(origin);
     const uint2 extent = texture_extent(key);
     const int2 limit = int2(extent) - 1;
@@ -328,22 +324,20 @@ inline auto smooth_hue_window(const float hue, const float low, const float high
     const uint2 coarse_extent = texture_extent(reached);
     const int2 coarse_limit = int2(coarse_extent) - 1;
     const int2 coarse_at = metal::clamp(center / coarse_step, int2(0), coarse_limit);
-    const float2 uv = (float2(position) + 0.5F) / float2(extent);
+    const float2 coarse_site = (float2(position) + 0.5F) / float(coarse_step);
     const float3 color_p = sky_color(frame.read(position));
     const float luma_p = rec709_luma(color_p);
     const float4 key_val = key.read(position);
     const float like_p = key_val.r;
-    const float connected_here = reached.sample(linear, uv).r;
-    const auto boundary = [&](const auto& self, const uint tap) -> bool {
-        const int2 offset = int2(int(tap % 3U) - 1, int(tap / 3U) - 1);
-        return key.read(uint2(metal::clamp(center + offset, int2(0), limit))).r != like_p || (tap < 8U && self(self, tap + 1U));
-    };
+    const float connected_here = reached.sample(linear, coarse_site).r;
     const auto coverage = [&] {
         const float deep_blue_p = key_val.b;
         const float2 pocket_offsets[8] = {
             float2(0.0F, -0.04F), float2(0.0F, -0.09F), float2(0.0F, -0.16F), float2(0.0F, -0.25F), float2(0.0F, -0.38F), float2(0.0F, -0.55F), float2(-0.06F, -0.12F), float2(0.06F, -0.12F)
         };
-        const float above_reach = fold(0U, 8U, 1U, connected_here, [&](const uint tap, const float held) { return metal::max(held, reached.sample(linear, uv + pocket_offsets[tap]).r); });
+        const float above_reach = fold(0U, 8U, 1U, connected_here, [&](const uint tap, const float held) {
+            return metal::max(held, reached.sample(linear, coarse_site + pocket_offsets[tap] * (float2(extent) / float(coarse_step))).r);
+        });
         const float above_gate = smootherstep(0.45F, 0.80F, above_reach);
         const float pocket = deep_blue_p * smootherstep(0.72F, 0.90F, like_p) * above_gate;
         const int2 coarse_steps[4] = {int2(-1, 0), int2(1, 0), int2(0, -1), int2(0, 1)};
@@ -368,13 +362,11 @@ inline auto smooth_hue_window(const float hue, const float low, const float high
             const float has_both = smootherstep(0.01F, 0.12F, sky.w) * smootherstep(0.01F, 0.12F, ground.w) * smootherstep(0.0004F, 0.0025F, span_sq);
             return metal::saturate(metal::mix(like_p, proj, has_both * on_line) * gate);
         };
-        const auto gathered = [&](const auto& self, const uint tap, const float4 sky, const float4 ground) -> float {
-            const uint ring = tap / 8U;
-            const bool settled = tap % 8U == 0U && ring > 1U && sky.w >= 0.18F && ground.w >= 0.12F;
-            const auto sampled = [&]() -> metal::float2x4 {
-                const int r = ring_radii[ring];
-                const float rw = ring_weights[ring];
-                const int2 step = ring_dirs[tap % 8U];
+        const auto ring_samples = [&](const uint ring, const metal::float2x4 prior) {
+            const int r = ring_radii[ring];
+            const float rw = ring_weights[ring];
+            return fold(0U, uint(sizeof(ring_dirs) / sizeof(ring_dirs[0])), 1U, prior, [&](const uint tap, const metal::float2x4 held) {
+                const int2 step = ring_dirs[tap];
                 const int diag_r = (step.x != 0 && step.y != 0) ? metal::max((r * 7) / 10, 1) : r;
                 const int2 q = metal::clamp(center + step * diag_r, int2(0), limit);
                 const float3 color_q = sky_color(frame.read(uint2(q)));
@@ -387,17 +379,17 @@ inline auto smooth_hue_window(const float hue, const float low, const float high
                 const float sw = rw * smootherstep(0.75F, 0.94F, k_q) * smootherstep(0.35F, 0.70F, reach_q);
                 const float fg_sim = metal::exp(-metal::length_squared(color_p - color_q) * 5.0F);
                 const float fw = rw * (1.0F - smootherstep(0.02F, 0.18F, k_q)) * (0.20F + 0.80F * fg_sim);
-                return visible ? metal::float2x4(sky + float4(color_q * sw, sw), ground + float4(color_q * fw, fw)) : metal::float2x4(sky, ground);
-            };
-            const uint next = settled ? (ring + 1U) * 8U : tap + 1U;
-            const metal::float2x4 sums = settled ? metal::float2x4(sky, ground) : sampled();
-            return next < 40U ? self(self, next, sums[0], sums[1]) : blended(sums[0], sums[1]);
+                return visible ? held + metal::float2x4(float4(color_q * sw, sw), float4(color_q * fw, fw)) : held;
+            });
         };
-        return gathered(gathered, 0U, float4(0.0F), float4(0.0F));
+        const metal::float2x4 first = fold(0U, 2U, 1U, metal::float2x4(0.0F), ring_samples);
+        const metal::float2x4 sums =
+            fold(2U, uint(sizeof(ring_radii) / sizeof(ring_radii[0])), 1U, first, ring_samples, [](const metal::float2x4 held) { return !(held[0].w >= 0.18F && held[1].w >= 0.12F); });
+        return blended(sums[0], sums[1]);
     };
 
     const bool solid = like_p == 0.0F || (like_p == 1.0F && connected_here >= 0.8F);
-    const auto matte = [&] { return float4(solid && !boundary(boundary, 0U) ? like_p : coverage(), rgb_to_oklab(color_p)); };
+    const auto matte = [&] { return float4(solid && !borders(key, center, like_p) ? like_p : coverage(), rgb_to_oklab(color_p)); };
     output.write(present(color_p) ? matte() : float4(0.0F), position);
 }
 
@@ -407,20 +399,16 @@ inline auto smooth_hue_window(const float hue, const float low, const float high
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
     const uint2 extent = texture_extent(matte);
-    const int2 limit = int2(extent) - 1;
     const float2 site = (float2(position) + 0.5F) * float2(extent) / float2(texture_extent(frame)) - 0.5F;
     const int2 center = int2(site + 0.5F);
     const float4 sample = matte.read(uint2(center));
     const float alpha = sample.r;
-    const auto neighbor = [&](const uint tap) { return center + int2(int(tap % 3U) - 1, int(tap / 3U) - 1); };
-    const auto at = [&](const int2 point) { return matte.read(uint2(metal::clamp(point, int2(0), limit))); };
-    const auto boundary = [&](const auto& self, const uint tap) -> bool { return at(neighbor(tap)).r != alpha || (tap < 8U && self(self, tap + 1U)); };
     const float3 rgb = sky_color(frame.read(position));
     const auto bilateral = [&] {
         const float3 lab = metal::all(texture_extent(frame) == extent) ? sample.gba : rgb_to_oklab(rgb);
         const auto [sum, weights] = fold(0U, 9U, 1U, float2(0.0F), [&](const uint tap, const float2 held) {
-            const int2 point = neighbor(tap);
-            const float4 value = at(point);
+            const int2 point = adjacent(center, tap);
+            const float4 value = clamped(matte, point);
             const float3 delta = value.gba - lab;
             const float color_sq = metal::dot(delta * delta, float3(1.0F, 6.0F, 6.0F));
             const float weight = metal::exp(-color_sq / 0.00045F) / (1.0F + 0.5F * metal::distance_squared(site, float2(point)));
@@ -428,7 +416,7 @@ inline auto smooth_hue_window(const float hue, const float low, const float high
         });
         return weights > 0.0F ? metal::saturate(sum / weights) : alpha;
     };
-    const float value = present(rgb) ? (boundary(boundary, 0U) ? bilateral() : alpha) : 0.0F;
+    const float value = present(rgb) ? (borders(matte, center, alpha) ? bilateral() : alpha) : 0.0F;
     output.write(float4(float3(value), 1.0F), position);
 }
 

@@ -51,6 +51,11 @@ static inline auto particle_quad(const uint index) -> float2 { return float2(ind
 
 static inline auto particle_coordinate(const float2 p, const float2 extent) -> float4 { return float4((p / extent - 0.5F) * float2(2.0F, -2.0F), 0.0F, 1.0F); }
 
+static inline auto particle_ink(const Layer_particle sample, const float distance) -> half4 {
+    const float feather = metal::max(sample.softness, metal::fwidth(distance));
+    return sample.color * half(feather > 0.0F ? 1.0F - metal::smoothstep(1.0F - feather, 1.0F, distance) : float(distance < 1.0F));
+}
+
 static inline auto particle_image_sample(const metal::texture2d<float> image, const float2 uv, const float2 spacing) -> float4 {
     constexpr metal::sampler linear(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear);
     const auto tap = [&](const float2 corner) { return image.sample(linear, uv + spacing * corner); };
@@ -69,12 +74,7 @@ static inline auto image_luminance_key(const float4 color) -> uint {
 }
 
 static inline auto image_covered_count(const device uint2* const points, const uint slots) -> uint {
-    const auto search = [&](const auto& self, const uint count, const uint step) -> uint {
-        const uint candidate = count + step;
-        const uint covered = candidate <= slots && points[candidate - 1U].x != 0U ? candidate : count;
-        return step > 1U ? self(self, covered, step >> 1U) : covered;
-    };
-    return search(search, 0U, slots);
+    return partition_point(0U, slots, [&](const uint index) { return points[index].x != 0U; });
 }
 
 static inline auto image_rank(const uint index, const uint count, const uint total) -> uint { return uint(((ulong(index) * 2UL + 1UL) * count) / (2UL * total)); }
@@ -189,10 +189,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     return Layer_particle{particle_coordinate(particle.point.xy + local * particle.point.z, extent), local, half4(particle.ink), 0.28F};
 }
 
-[[fragment]] auto image_particles_ink(const Layer_particle in [[stage_in]]) -> half4 {
-    const float distance = metal::length(in.local);
-    return in.color * half(1.0F - metal::smoothstep(1.0F - metal::max(in.softness, metal::fwidth(distance)), 1.0F, distance));
-}
+[[fragment]] auto image_particles_ink(const Layer_particle in [[stage_in]]) -> half4 { return particle_ink(in, metal::length(in.local)); }
 
 [[vertex]] auto celebration_burst(constant float4& layout [[buffer(0)]],
     constant float4& launch [[buffer(1)]],
@@ -221,10 +218,7 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     return Layer_particle{particle_coordinate(center + displacement, layout.zw), local, half4(premultiply(ink * float4(float3(brightness), 1.0F), alpha)), 0.12F};
 }
 
-[[fragment]] auto celebration_paper(const Layer_particle in [[stage_in]]) -> half4 {
-    const float edge = metal::max(metal::abs(in.local.x), metal::abs(in.local.y));
-    return in.color * half(1.0F - metal::smoothstep(1.0F - metal::max(in.softness, metal::fwidth(edge)), 1.0F, edge));
-}
+[[fragment]] auto celebration_paper(const Layer_particle in [[stage_in]]) -> half4 { return particle_ink(in, metal::max(metal::abs(in.local.x), metal::abs(in.local.y))); }
 
 [[kernel]] void curl_ribbons_step(device Ribbon_sample* const history [[buffer(0)]],
     const device uint4& head [[buffer(1)]],
@@ -360,7 +354,4 @@ static inline auto ribbon_side(const float3 side, const float3 old_tangent, cons
     return age + 1U < valid && near.point.w > 0.0F ? segment() : hidden;
 }
 
-[[fragment]] auto curl_ribbons_ink(const Layer_particle in [[stage_in]]) -> half4 {
-    const float edge = metal::abs(in.local.x);
-    return in.color * half(1.0F - metal::smoothstep(1.0F - metal::max(in.softness, metal::fwidth(edge)), 1.0F, edge));
-}
+[[fragment]] auto curl_ribbons_ink(const Layer_particle in [[stage_in]]) -> half4 { return particle_ink(in, metal::abs(in.local.x)); }

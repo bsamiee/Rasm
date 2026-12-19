@@ -14,7 +14,8 @@ import structlog
 from structlog.stdlib import AsyncBoundLogger
 from structlog.typing import BindableLogger, FilteringBoundLogger
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import fullname, typed
 from .traversal import descended
 
@@ -57,15 +58,15 @@ def _method(callee: Expression, names: Collection[str], /) -> str | None:
 
 def _slots(argument: Expression, kind: ArgKind, /) -> tuple[tuple[Expression, int, bool], ...]:
     """Positional slots an argument fills: each item of a literal spread, the length of a typed tuple spread, exact while no variadic part or untyped spread precedes it."""
-    match argument, kind, None if isinstance(argument, TupleExpr | ListExpr) else typed(argument):
-        case _, ArgKind.ARG_POS, _:
+    match kind, argument:
+        case ArgKind.ARG_POS, _:
             return ((argument, 1, True),)
-        case TupleExpr(items=items) | ListExpr(items=items), ArgKind.ARG_STAR, _:
+        case ArgKind.ARG_STAR, TupleExpr(items=items) | ListExpr(items=items):
             return tuple(chain.from_iterable(_slots(item.expr, ArgKind.ARG_STAR) if isinstance(item, StarExpr) else _slots(item, ArgKind.ARG_POS) for item in items))
-        case _, ArgKind.ARG_STAR, TupleType() as spread:
+        case ArgKind.ARG_STAR, _ if isinstance(spread := typed(argument), TupleType):
             variadic = sum(1 - (item.type.min_len if isinstance(item.type, TypeVarTupleType) else 0) for item in spread.items if isinstance(item, UnpackType))
             return ((argument, spread.length() - variadic, find_unpack_in_list(spread.items) is None),)
-        case _, ArgKind.ARG_STAR, _:
+        case ArgKind.ARG_STAR, _:
             return ((argument, 0, False),)
         case _:
             return ()
@@ -98,7 +99,7 @@ class ErrorLostLogField(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each structlog call that loses a log field."""
 
         def formatted(event: Expression) -> bool:

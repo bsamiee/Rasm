@@ -9,7 +9,7 @@ import pytest
 from rasm.imaging.analysis.lighting import Lighting, LightingMood, LightingReading, PaletteEntry
 from rasm.imaging.color.processors import WorkingSpace
 from rasm.imaging.geometry.frames import Region
-from rasm.testing import settled
+from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -91,10 +91,10 @@ CASES = frozendict(
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def test_a_misused_result_or_option_reports_where_it_is_declared_or_iterated(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
+def test_a_misused_result_or_option_reports_where_it_is_declared_or_iterated(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
     """Text and exception errors report where declared, and an `Option` or `Result` reports where iterated.
 
     Each rejected type reports once at the alias or function stating it, an alias reporting only the types it adds to the alias it specializes, and a function returning a reported alias, the package fault, or a recursive fault union passes.
     A loop, a star unpacking, and an iterable parameter over an `Option` or `Result` report, and a parameter taking the `Option` itself or a value a pattern narrowed passes.
     """
-    assert unmatched[case] == ((), ())
+    assert unmatched == ((), ())

@@ -1,203 +1,269 @@
-"""Main-thread request scheduler enforcing GUI frame-interval pacing, lock backoff, and bounded background draining."""
+"""Main-thread work and deferred writes in their originating editor."""
 
-from collections.abc import Callable, Generator, Mapping
-from contextlib import AbstractContextManager, contextmanager, ExitStack
+from collections.abc import Callable, Generator, Iterable
+from contextlib import AbstractContextManager, contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass, field
-import functools
-from threading import Event, RLock
+from functools import partial
+from itertools import accumulate, chain
+from threading import current_thread, Event, Lock, main_thread
 from time import monotonic
-from types import MappingProxyType
-from typing import Final, override, Protocol, Self
+from typing import override, Protocol, runtime_checkable, Self, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, Some
-from expression.collections import seq
+from expression import Error, identity, NOTHING, Ok, Option, Some
 
-from rasm.records import Fault, Faults, Outcome
+from rasm.records.faults import Fault, Faults, Outcome, Reason
 
-from ...errors import HostReason
-from ..rna.paths import root_in
+from ...errors import attempt, HostReason
+from .acquisitions import EventListeners, FILE_CHANGED, FILE_CHANGING, timed
 
-# --- [TYPES] ----------------------------------------------------------------------------
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
+
+# --- [WORK]
 
 
 class WorkStep(Protocol):
-    """Request the host applies over later passes."""
+    """One main-thread operation returning any continuation."""
 
     def advanced(self) -> Outcome[Option[Self]]:
-        """Applies one step, returning the request left to apply, Nothing once done."""
+        """Advances work and returns any continuation."""
 
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
+@runtime_checkable
+class _Closable(Protocol):
+    def close(self) -> None: ...
 
-DEFAULT_MIN_INTERVAL: Final = 1.0 / 60.0
-DEFAULT_BACKOFF: Final = 0.05
 
-# --- [MODELS] ---------------------------------------------------------------------------
+@dataclass(frozen=True, slots=True)
+class _Origin:
+    window: int
+    screen: int
+    scene: int
+    view_layer: int
+    editor: tuple[int, int] | None
+    region: int | None
+
+    @classmethod
+    def capture(cls, context: bpy.types.Context, /) -> Self | None:
+        match getattr(context, "window", None):
+            case bpy.types.Window() as window:
+                area, region = context.area, context.region
+                return cls(
+                    window.as_pointer(),
+                    window.screen.session_uid,
+                    window.scene.session_uid,
+                    window.view_layer.as_pointer(),
+                    (area.as_pointer(), (area.spaces.active or area).as_pointer()) if area else None,
+                    region.as_pointer() if area and region else None,
+                )
+            case _:
+                return None
+
+    def override(self) -> "bpy.types.ContextTempOverride | None":
+        context = bpy.context
+        manager = context.window_manager
+        window = next((held for held in manager.windows if held.as_pointer() == self.window), None) if manager else None
+        if window is None or (window.screen.session_uid, window.scene.session_uid, window.view_layer.as_pointer()) != (self.screen, self.scene, self.view_layer):
+            return None
+        area = next((held for areas in (window.screen.areas, window.global_areas) for held in areas if (held.as_pointer(), (held.spaces.active or held).as_pointer()) == self.editor), None)
+        region = next((held for held in area.regions if held.as_pointer() == self.region), None) if area else None
+        return context.temp_override(window=window, area=area, region=region) if (area or self.editor is None) and (region or self.region is None) else None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
-class DeferredWrite:
-    """One deferred write call, equal to another call of the same write and scope with equal arguments, applying nothing once its scope closed."""
-
-    applied: functools.partial[Outcome[Option[str]]] = field(compare=False)
+class _Write:
+    arguments: tuple[tuple[object, ...], dict[str, object]]
+    origin: _Origin | None
     scope: Event
-    call: tuple[object, tuple[object, ...], Mapping[str, object]]
+    apply: Callable[[], Outcome[Option[str]]] = field(compare=False)
+    current: Callable[[], bool] = field(compare=False)
+    close: Callable[[], None] = field(compare=False)
 
     def advanced(self) -> Outcome[Option[Self]]:
-        """Runs the scoped write, pushing its undo step through the first window of GUI sessions."""
-        applied = self.applied() if self.scope.is_set() else Ok(NOTHING)
-        windows = () if bpy.app.background else tuple(window for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for window in manager.windows)[:1]
-        match applied, windows:
-            case Ok(Some(message)), (window,):
-                with bpy.context.temp_override(window=window):
-                    bpy.ops.ed.undo_push(message=message)
-            case _:
-                pass
-        return applied.map(lambda _: NOTHING)
+        if not self.scope.is_set():
+            self.close()
+            return Ok(NOTHING)
+        match nullcontext() if self.origin is None else self.origin.override():
+            case None:
+                return Error(Fault.of(Reason.ABSENT, "deferred write", member="originating window or editor"))
+            case override:
+                with override:
+                    answer = self.apply()
+                    match answer:
+                        case Ok(Some(message)) if self.origin is not None and self.current():
+                            return Ok(NOTHING) if bpy.ops.ed.undo_push(message=message) == {"FINISHED"} else Error(Fault.of(HostReason.REFUSED, message, member="undo step"))
+                        case _:
+                            return answer.map(lambda _: NOTHING)
 
 
-# --- [SERVICES] -------------------------------------------------------------------------
+# --- [OPERATIONS]
+
+
+def host_blocked(jobs: "Iterable[rna_enums.WmJobTypeItems]" = ("RENDER", "RENDER_PREVIEW"), /) -> bool:
+    """Whether Blender locks its interface or is running any of the given jobs."""
+    manager = bpy.context.window_manager
+    return bool(manager and manager.is_interface_locked) or any(map(bpy.app.is_job_running, jobs))
+
+
+def _discarded(requests: Iterable[WorkStep], /) -> tuple[Fault, ...]:
+    return tuple(
+        fault
+        for work in reversed({id(request): request for request in requests if isinstance(request, _Closable)}.values())
+        for fault in attempt(type(work).__name__, work.close).swap().default_value(())
+    )
+
+
+def _advanced(request: WorkStep, /) -> Outcome[Option[WorkStep]]:
+    return attempt(type(request).__name__, request.advanced).bind(identity).map_error(lambda faults: (faults[0], *faults[1:], *_discarded((request,))))
+
+
+def _refused(request: WorkStep, cause: HostReason, member: str, /) -> Error[Faults]:
+    return Error((*Fault.of(cause, type(request).__name__, member=member), *_discarded((request,))))
+
+
+# --- [LIFECYCLE]
 
 
 class Scheduler(AbstractContextManager["Scheduler"]):
-    """Main-thread deferred work queue with minimum 60Hz pacing, 0.05s lock/job backoff, and bounded background draining."""
+    """Owns a main-loop queue in the GUI and bounded synchronous work in background."""
 
-    # --- [STATE]
-
-    __slots__ = ("_backoff", "_loaded", "_lock", "_max_background_seconds", "_max_background_steps", "_min_interval", "_on_fault", "_pending", "_scope", "ticked")
+    __slots__ = ("_background", "_backoff", "_blocked", "_events", "_lock", "_max_seconds", "_max_steps", "_min_interval", "_on_fault", "_queue", "_scope")
 
     def __init__(
         self,
         on_fault: Callable[[Faults], None],
         /,
         *,
-        min_interval: float = DEFAULT_MIN_INTERVAL,
-        backoff: float = DEFAULT_BACKOFF,
+        events: EventListeners | None = None,
+        blocked: Callable[[], bool] = host_blocked,
+        min_interval: float = 1 / 60,
+        backoff: float = 0.05,
         max_background_steps: int = 256,
         max_background_seconds: float = 30.0,
     ) -> None:
-        """Initializes an empty request queue with configurable pacing and background bounds."""
-        self._on_fault = on_fault
-        self._min_interval = max(min_interval, DEFAULT_MIN_INTERVAL)
-        self._backoff = max(backoff, DEFAULT_BACKOFF)
-        self._max_background_steps = max(1, max_background_steps)
-        self._max_background_seconds = max(0.0, max_background_seconds)
-        self._scope = ExitStack()
-        self._pending: list[WorkStep] = []
-        self._lock = RLock()
-
-        def ticked() -> float | None:
-            """Advances queued work outside locked interfaces or running jobs, backing off cleanly while blocked."""
-            if host_blocked():
-                return self._backoff
-            with self._lock:
-                requests, self._pending[:] = tuple(self._pending), []
-                self._pending[:0] = [later for request in requests for later in request.advanced().map_error(self._on_fault).default_value(NOTHING).to_list()]
-                return self._min_interval if self._pending else None
-
-        def loaded(*_: object) -> None:
-            """Drops queued requests of the file a load replaced."""
-            with self._lock:
-                self._pending.clear()
-
-        bpy.app.handlers.persistent(loaded)
-        self.ticked, self._loaded = ticked, loaded
-
-    # --- [LIFECYCLE]
+        """Sets native readiness, timer intervals, and background work bounds."""
+        self._on_fault, self._blocked, self._background = on_fault, blocked, bpy.app.background
+        self._min_interval, self._backoff = max(min_interval, 0), max(backoff, 0)
+        self._max_steps, self._max_seconds = max_background_steps, max_background_seconds
+        self._events, self._scope, self._lock = events or EventListeners(), ExitStack(), Lock()
+        self._queue: list[WorkStep] | None = [] if self._background else None
 
     @override
     def __enter__(self) -> Self:
-        """Clears queued requests across file loads until scope exit."""
-        bpy.app.handlers.load_post.append(self._loaded)
-        self._scope.callback(bpy.app.handlers.load_post.remove, self._loaded)
+        with ExitStack() as stack:
+            self._events.attached(stack, lambda *_: self._reset(None), *FILE_CHANGING, bpy.app.handlers.exit_pre)
+            self._events.attached(stack, lambda *_: self._reset([]), *FILE_CHANGED)
+            if not self._background:
+                timed(stack, self._tick, self._min_interval)
+            stack.callback(self._reset, None)
+            self._reset([])
+            self._scope.push(stack.pop_all())
         return self
 
     @override
     def __exit__(self, *_: object) -> None:
-        """Drops queued requests, unregisters the queue timer, and removes handlers."""
-        with self._lock:
-            self._pending.clear()
-            if bpy.app.timers.is_registered(self.ticked):
-                bpy.app.timers.unregister(self.ticked)
         self._scope.close()
 
-    # --- [QUEUE]
+    def _reset(self, queue: list[WorkStep] | None, /) -> None:
+        with self._lock:
+            pending, self._queue = self._queue, queue
+        self._discard(pending or ())
+
+    def _discard(self, pending: Iterable[WorkStep], /) -> None:
+        if faults := _discarded(pending):
+            self._on_fault((faults[0], *faults[1:]))
+
+    def _tick(self) -> float:
+        queue = self._queue
+        if queue is None or not queue or self._blocked():
+            return self._backoff
+        with self._lock:
+            if self._queue is not queue:
+                return self._backoff
+            requests = tuple(queue)
+            queue.clear()
+
+        def advance(request: WorkStep) -> Option[WorkStep]:
+            if self._queue is not queue:
+                self._discard((request,))
+                return NOTHING
+            return _advanced(request).map_error(self._on_fault).default_value(NOTHING)
+
+        continued = tuple(work for index, request in enumerate(requests) if requests.index(request) == index for work in advance(request).to_list())
+        with self._lock:
+            retained = self._queue is queue
+            if retained:
+                queue[:0] = continued
+        self._discard(() if retained else continued)
+        return self._min_interval
 
     def queued(self, request: WorkStep, /) -> Outcome[None]:
-        """Applies the request's first step, returning its faults, and schedules any remainder."""
-        return request.advanced().bind(lambda later: later.map(self.waiting).default_value(Ok(None)))
+        """Applies one ready GUI step immediately on the main thread."""
+        queue = self._queue
+        if not self._background and current_thread() is main_thread() and queue is not None and not self._blocked() and self._queue is queue:
+            return _advanced(request).bind(lambda later: later.map(lambda work: self._submit(work, queue)).default_value(Ok(None)))
+        return self._submit(request, queue)
 
     def waiting(self, request: WorkStep, /) -> Outcome[None]:
-        """Queues request for the next unlocked GUI pass, or drains it within bounded steps and wall time in background mode."""
-        match bpy.app.background:
-            case True:
-                return self._drained(request)
-            case False:
-                with self._lock:
-                    if request not in self._pending:
-                        self._pending.append(request)
-                    seq.iter(lambda tick: bpy.app.timers.register(tick, first_interval=self._min_interval))(Some(self.ticked).filter(lambda tick: not bpy.app.timers.is_registered(tick)).to_list())
+        """Queues a GUI step or runs bounded background work on the main thread."""
+        return self._submit(request, self._queue)
+
+    def _submit(self, request: WorkStep, queue: list[WorkStep] | None, /) -> Outcome[None]:
+        with self._lock:
+            active = queue if self._queue is queue else None
+            if active is not None and not self._background:
+                active.append(request)
                 return Ok(None)
+        return self._drain(request, active) if active is not None and current_thread() is main_thread() else _refused(request, HostReason.CANCELLED, "inactive or unavailable scheduler")
 
-    def _drained(self, request: WorkStep, /) -> Outcome[None]:
-        """Drains a request synchronously in background mode, refusing with `HostReason.LOCKED` if blocked past step or wall-time bounds."""
-        deadline = monotonic() + self._max_background_seconds
-        pause = Event().wait
+    def _drain(self, request: WorkStep, queue: list[WorkStep], /) -> Outcome[None]:
+        deadline, pause = monotonic() + self._max_seconds, Event().wait
+        periods = (deadline - monotonic() for _ in range(self._max_steps))
 
-        def advanced(state: tuple[WorkStep, int]) -> Option[tuple[Outcome[None], Option[tuple[WorkStep, int]]]]:
-            work, steps = state
-            remaining = deadline - monotonic()
-            match (remaining <= 0.0, steps >= self._max_background_steps, host_blocked()):
-                case (True, _, _):
-                    return stopped(Fault.of(HostReason.LOCKED, work, f"background queue exceeded {self._max_background_seconds:g}s wall-time bound after {steps} steps"))
-                case (_, True, _):
-                    return stopped(Fault.of(HostReason.LOCKED, work, f"background queue exceeded {steps} steps"))
-                case (False, False, True):
-                    pause(min(self._backoff, remaining))
-                    return Some((Ok(None), Some((work, steps + 1))))
-                case (False, False, False):
-                    match work.advanced():
-                        case Ok(next_step):
-                            return Some((Ok(None), next_step.map(lambda held: (held, steps + 1))))
-                        case Error(faults):
-                            return stopped(faults)
+        def advanced(answer: Outcome[Option[WorkStep]], remaining: float) -> Outcome[Option[WorkStep]]:
+            match answer:
+                case Ok(Some(work)):
+                    active = self._queue is queue
+                    if not active or remaining <= 0:
+                        return _refused(work, HostReason.LOCKED if active else HostReason.CANCELLED, "headless work bounds or file lifetime")
+                    if self._blocked():
+                        pause(min(self._backoff, remaining))
+                        return answer
+                    return _advanced(work)
+                case _:
+                    return answer
 
-        def stopped(faults: Faults) -> Option[tuple[Outcome[None], Option[tuple[WorkStep, int]]]]:
-            return Some((Error(faults), NOTHING))
-
-        return next((outcome for outcome in seq.unfold(lambda state: state.bind(advanced))(Some((request, 0))) if outcome.is_error()), Ok(None))
+        initial: Outcome[Option[WorkStep]] = Ok(Some(request))
+        answers: Iterable[Outcome[Option[WorkStep]]] = accumulate(chain(periods, (0.0,)), advanced, initial=initial)
+        return next(answer for answer in answers if answer.to_option().bind(lambda work: work).is_none()).map(lambda _: None)
 
     @contextmanager
-    def deferred[**P](self, write: Callable[P, Outcome[Option[str]]], /) -> Generator[Callable[P, None]]:
-        """Scope yielding a callable queueing each distinct argument set of a write returning its undo step name."""
+    def deferred[**P](self, write: Callable[P, Outcome[Option[str]]], /, *, abandon: Callable[P, None] | None = None) -> Generator[Callable[P, None]]:
+        """Queues equivalent scoped writes once per pass and releases abandoned requests."""
         scope = Event()
         scope.set()
 
         def called(*args: P.args, **kwargs: P.kwargs) -> None:
-            """Queues the write while the scope is open."""
-            if scope.is_set():
-                result = self.waiting(DeferredWrite(applied=functools.partial(write, *args, **kwargs), scope=scope, call=(write, args, MappingProxyType(kwargs))))
-                match result:
-                    case Error(faults):
-                        self._on_fault(faults)
-                    case Ok():
-                        return
+            cleanup = ExitStack()
+            if abandon is not None:
+                cleanup.callback(abandon, *args, **kwargs)
+            if not scope.is_set():
+                cleanup.close()
+                return
+            queue = self._queue
+            request = _Write(
+                arguments=(tuple(args), dict(kwargs)),
+                origin=_Origin.capture(bpy.context) if not self._background and current_thread() is main_thread() else None,
+                scope=scope,
+                apply=partial(write, *args, **kwargs),
+                current=lambda: self._queue is queue,
+                close=cleanup.close,
+            )
+            if isinstance(answer := self._submit(request, queue), Error):
+                self._on_fault(answer.error)
 
-        with ExitStack() as stack:
-            stack.callback(scope.clear)
+        try:
             yield called
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def host_blocked() -> bool:
-    """Whether the window manager interface is locked or a blocking host job is active."""
-    locked = root_in(bpy.types.WindowManager, bpy.context).map(lambda manager: manager.is_interface_locked).default_value(value=False)
-    return locked or bpy.app.is_job_running("RENDER") or bpy.app.is_job_running("RENDER_PREVIEW")
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Scheduler", "WorkStep"]
+        finally:
+            scope.clear()

@@ -35,7 +35,7 @@ public class SolidBooleanBenchmarks {
     }
 
     [Benchmark]
-    public Shapes<Brep> Difference() => _cut = RhinoBenchHost.Run(DigestValidator.Required(_difference));
+    public Shapes<Brep> Difference() => _cut = RhinoBenchHost.Run(DigestValidator.Required(_difference), CancellationToken.None);
 
     [IterationCleanup]
     public void Verify() {

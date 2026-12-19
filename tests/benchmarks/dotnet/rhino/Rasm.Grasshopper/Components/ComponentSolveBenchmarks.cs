@@ -70,7 +70,7 @@ public class ComponentSolveBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         _last = null;
-        (_case, _scope) = RhinoBenchHost.OpenSession(Cancellation,
+        (_case, _scope) = RhinoBenchHost.OpenSession(
             from document in GrasshopperHost.Loaded >> GrasshopperHost.Inert
             from fixture in IO.lift(() => Configured(document)).OnMainThread
             select fixture,
@@ -79,7 +79,8 @@ public class ComponentSolveBenchmarks {
                 from checkedPrimary in Validated(fixture.Component, fixture.Primary, primary)
                 from alternate in fixture.Alternate.Solve
                 from checkedAlternate in Validated(fixture.Component, fixture.Alternate, alternate)
-                select unit, token));
+                select unit, token),
+            Cancellation);
     }
 
     private SolveCase Configured(Document document) {

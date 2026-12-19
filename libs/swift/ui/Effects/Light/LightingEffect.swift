@@ -370,10 +370,13 @@ public enum LightingEffect: DrawnEffect {
                 first: SIMD2(Float(first.x), Float(first.y)) + offset, second: SIMD2(Float(second.x), Float(second.y)) - offset, falloff: Float(max(0, falloff)),
                 opacity: Float(min(max(intensity, 0), 1)))
             return EffectDraw(LightFunction.ambientWash, record, colors: [context.resolveColor(primaryColor, fallback: \.accent), context.resolveColor(secondaryColor, fallback: \.surface)])
-        case .radianceCascades(let reach, let intensity, let threshold, let falloff, _, _):
+        case .radianceCascades(let reach, let intensity, let threshold, let falloff, let spacing, let levels):
+            let extent = max(Float(reach) * scale, 0)
+            let rays = 1 << (2 * min(max(1, levels), 6))
+            let steps = min(Float(max(1, budget.maxBlurTaps)), max(1, (extent / Float(max(1, spacing))).rounded(.up)))
             let record = RadianceRecord(
-                reach: max(Float(reach) * scale, 0), intensity: Float(max(0, intensity)), threshold: Float(max(threshold, 0)), falloff: Float(max(0, falloff)),
-                rays: UInt32(min(16, budget.maxBlurTaps + 4)))
+                reach: extent, intensity: Float(max(0, intensity)), threshold: Float(max(threshold, 0)), falloff: Float(max(0, falloff)), rays: UInt32(min(rays, budget.maxBlurTaps + 4)),
+                steps: UInt32(steps))
             return EffectDraw(LightFunction.radiance, record, reach: square(record.reach))
         case .indirectLighting(let radius, let occlusion, let bounce, let falloff, _, _):
             let record = IndirectLightRecord(radius: max(Float(radius) * scale, 0), occlusion: Float(min(max(occlusion, 0), 1)), bounce: Float(max(0, bounce)), falloff: Float(max(0, falloff)))

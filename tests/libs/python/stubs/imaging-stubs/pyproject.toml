@@ -1,0 +1,16 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "imaging-stubs-tests"
+version = "0.1.0"
+
+dependencies = [
+    "hatchling",         # Build hook interface `hatch_build.py` implements
+    "materialx==1.39.6",
+    "mitsuba-oidn",
+    "opencolorio",       # Module whose stubs the hook generates
+    "openexr",
+    "packaging",
+    "pybind11-stubgen",  # Parser, printer, and structures the hook extends
+    "pytest",            # Fixtures and parameters over the hook's rewrites
+]

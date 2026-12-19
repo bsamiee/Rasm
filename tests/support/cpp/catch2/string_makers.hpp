@@ -11,35 +11,10 @@
 #include <type_traits>
 #include <utility>
 
-template <typename Enum>
-    requires std::is_enum_v<Enum> && (!Catch::is_range<Enum>::value || Catch::Detail::IsStreamInsertable_v<Enum>)
-struct Catch::StringMaker<Enum> {
-    static auto convert(const Enum value) -> std::string {
-        if constexpr (requires(Catch::ReusableStringStream& stream) { operator<<(stream.get(), value); }) {
-            Catch::ReusableStringStream stream;
-            stream.operator<<(value);
-            return stream.str();
-        } else {
-            auto name = reflected_name(value);
-            return name.empty() ? std::format("{:d}", +std::to_underlying(value)) : std::move(name);
-        }
-    }
-
-private:
-    static auto reflected_name(Enum value) -> std::string {
-        if constexpr (!magic_enum::is_magic_enum_supported) {
-            return {};
-        } else if constexpr (magic_enum::enum_count<Enum>() == 0U) {
-            return {};
-        } else if constexpr (magic_enum::is_flags_enum_v<Enum>) {
-            return magic_enum::enum_flags_name<Enum, std::string>(value);
-        } else {
-            return std::string{magic_enum::enum_name(value)};
-        }
-    }
-};
-
 namespace test::detail {
+
+template <typename Enum>
+concept Has_reflected_names = magic_enum::is_magic_enum_supported && (magic_enum::enum_count<Enum>() != 0U);
 
 template <typename Error>
 auto format_refusal(const Error& error) -> std::string {
@@ -48,6 +23,38 @@ auto format_refusal(const Error& error) -> std::string {
 
 }
 
+template <typename Enum>
+    requires std::is_enum_v<Enum> && (!Catch::is_range<Enum>::value || Catch::Detail::IsStreamInsertable_v<Enum>)
+struct Catch::StringMaker<Enum> {
+    static auto convert(const Enum value) -> std::string { return format_enum(value); }
+
+private:
+    static auto format_enum(const Enum value) -> std::string
+        requires requires(Catch::ReusableStringStream& stream) { operator<<(stream.get(), value); }
+    {
+        return Catch::ReusableStringStream{}.operator<<(value).str();
+    }
+
+    static auto format_enum(Enum value) -> std::string {
+        auto name = reflected_name(value);
+        return name.empty() ? std::format("{:d}", +std::to_underlying(value)) : std::move(name);
+    }
+
+    static auto reflected_name(Enum value) -> std::string
+        requires test::detail::Has_reflected_names<Enum> && magic_enum::is_flags_enum_v<Enum>
+    {
+        return magic_enum::enum_flags_name<Enum, std::string>(value);
+    }
+
+    static auto reflected_name(Enum value) -> std::string
+        requires test::detail::Has_reflected_names<Enum>
+    {
+        return std::string{magic_enum::enum_name(value)};
+    }
+
+    static auto reflected_name(Enum) -> std::string { return {}; }
+};
+
 template <typename Error>
 struct Catch::StringMaker<std::unexpected<Error>> {
     static auto convert(const std::unexpected<Error>& refusal) -> std::string { return test::detail::format_refusal(refusal.error()); }
@@ -55,14 +62,14 @@ struct Catch::StringMaker<std::unexpected<Error>> {
 
 template <typename Value, typename Error>
 struct Catch::StringMaker<std::expected<Value, Error>> {
-    static auto convert(const std::expected<Value, Error>& outcome) -> std::string {
-        const auto accepted = [](const std::expected<Value, Error>& held) static -> std::string {
-            if constexpr (std::is_void_v<Value>) {
-                return "done";
-            } else {
-                return std::format("value({})", Catch::Detail::stringify(*held));
-            }
-        };
-        return outcome ? accepted(outcome) : test::detail::format_refusal(outcome.error());
+    static auto convert(const std::expected<Value, Error>& outcome) -> std::string { return outcome ? format_success(outcome) : test::detail::format_refusal(outcome.error()); }
+
+private:
+    static auto format_success(const std::expected<Value, Error>& outcome) -> std::string
+        requires(!std::is_void_v<Value>)
+    {
+        return std::format("value({})", Catch::Detail::stringify(*outcome));
     }
+
+    static auto format_success(const std::expected<Value, Error>&) -> std::string { return "done"; }
 };

@@ -8,26 +8,18 @@ prerelease-mode = "allow"
 
 [manifest]
 requirements = [
-    { name = "expression" },
+    { name = "imaging-stubs", directory = "../../../../../libs/python/stubs/imaging-stubs" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "openexr" },
-    { name = "openexr-stubs", directory = "../../../../../libs/python/graphics/openexr-stubs" },
     { name = "openimageio" },
     { name = "pillow" },
 ]
 
 [[package]]
-name = "expression"
-version = "7.0.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "typing-extensions" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/9d/6e/aff645c4123d7a0659653bd1a90e7250bbb9d575b7a1607284ebcd3cda33/expression-7.0.0.tar.gz", hash = "sha256:5c0876e786a87d79af6aebf8409f52c1f74b3821acedfd64f2329e623b621e02", size = 239711, upload-time = "2026-12-03T22:54:49.773Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/01/32/cb21e3c6330b55f2ced893105d0cbb11925d3c6b87a1839168b5c2d35650/expression-7.0.0-py3-none-any.whl", hash = "sha256:9b270a7585840a8cff43a707758b9f3c39d794384a45a35e18b417515e30ff79", size = 93998, upload-time = "2026-12-03T22:54:48.714Z" },
-]
+name = "imaging-stubs"
+version = "0.1.0"
+source = { directory = "../../../../../libs/python/stubs/imaging-stubs" }
 
 [[package]]
 name = "msgspec"
@@ -111,11 +103,6 @@ wheels = [
 ]
 
 [[package]]
-name = "openexr-stubs"
-version = "0.1.0"
-source = { directory = "../../../../../libs/python/graphics/openexr-stubs" }
-
-[[package]]
 name = "openimageio"
 version = "3.2.3.0"
 source = { registry = "https://pypi.org/simple" }
@@ -158,13 +145,4 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/fc/96/d6b82e8b8c06ad143b66b12e0b31051e4bf489b4fabca1f390a14fe1ebde/pillow-13.0.0-cp315-cp315t-win32.whl", hash = "sha256:c50c80e3591e5cf9a8dfa6007d4f10732f02e32263850999286e56ccd650cfb2", size = 6517200, upload-time = "2026-10-16T22:17:42.886Z" },
     { url = "https://files.pythonhosted.org/packages/60/d4/0062e6005e9b270b165015aafd343364ac378ec5a685431ea42baad33357/pillow-13.0.0-cp315-cp315t-win_amd64.whl", hash = "sha256:adb3c2124c68e480f4632d06cb7caa3b48a51678475f483b4edb1c6dee29ea43", size = 7287488, upload-time = "2026-10-16T22:17:45.56Z" },
     { url = "https://files.pythonhosted.org/packages/e4/81/b8eb349746be7bce47dd95337c6634e84910af91b59aaa9159c034c614fa/pillow-13.0.0-cp315-cp315t-win_arm64.whl", hash = "sha256:4a25756244bdcce3b50580baadf320fa48297f0eeb8e114ba64139a40d4d0fc8", size = 2698073, upload-time = "2026-10-16T22:17:47.556Z" },
-]
-
-[[package]]
-name = "typing-extensions"
-version = "4.16.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/f6/cc/6253133b5bb138fc3306cebfbda2c520f545d36b5be2c7255cc528bb45d6/typing_extensions-4.16.0.tar.gz", hash = "sha256:dc983d19a509c94dba722ee6abd33940f7c05a89e243c47e907eb4db6f1a43e5", size = 113555, upload-time = "2026-07-02T08:40:05.92Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/49/d3/b8441a820a491ddfc024b0b0cf0393375b75ea13866d9c66727e54c2fc80/typing_extensions-4.16.0-py3-none-any.whl", hash = "sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8", size = 45571, upload-time = "2026-07-02T08:40:04.659Z" },
 ]

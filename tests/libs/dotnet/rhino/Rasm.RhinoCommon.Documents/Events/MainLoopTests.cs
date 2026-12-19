@@ -1,4 +1,5 @@
 using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rhino.DocObjects;
 using Xunit;
@@ -13,7 +14,7 @@ public sealed class MainLoopTests {
     public async Task MailboxTurnsKeepTheLatestValuePerKeyAndForgetThePriorBatch() {
         Atom<Seq<HashMap<int, int>>> batches = Atom(Seq<HashMap<int, int>>());
         await RhinoHost.RunAsync(RhinoHost.Bound(
-            from post in MainLoop.Mailbox<int, int>(rows => ignore(batches.Swap(prior => prior.Add(rows))).Return(unitIO))
+            from post in MainLoop.Mailbox<int, int>(rows => IO.lift(() => ignore(batches.Swap(prior => prior.Add(rows)))))
             from first in (post(1, 2) >> post(2, 3) >> post(1, 5) >> MainLoop.Turn).OnMainThread
             from second in (post(2, 7) >> post(3, 11) >> post(2, 13) >> MainLoop.Turn).OnMainThread
             select unit));
@@ -27,12 +28,11 @@ public sealed class MainLoopTests {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task AThrowingPostLeavesTheRestOfItsIdleBatchToRun() {
         Point3d marker = new(2, 3, 5);
-        Point3d[] placed = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
-            from drained in (MainLoop.Post(IO.lift(static Unit () => throw new InvalidOperationException()))
+        Point3d placed = await RhinoHost.RunAsync(RhinoHost.Bound(RhinoHost.Headless(doc =>
+            (MainLoop.Post(IO.lift(static Unit () => throw new InvalidOperationException()))
                 >> MainLoop.Post(use(() => new Point(marker)).Bind(point => ObjectEdits.Add(doc, [new GeometryPair(point, None)])).Map(unit))
                 >> MainLoop.Turn).OnMainThread
-            from read in IO.lift(() => doc.Objects.Select(static found => Assert.IsType<PointObject>(found).PointGeometry.Location).ToArray()).OnMainThread
-            select read)));
-        Assert.Equal(marker, Assert.Single(placed));
+                .Bind(_ => IO.lift(() => Assert.IsType<PointObject>(Assert.Single(doc.Objects)).PointGeometry.Location).OnMainThread))));
+        Assert.Equal(marker, placed);
     }
 }

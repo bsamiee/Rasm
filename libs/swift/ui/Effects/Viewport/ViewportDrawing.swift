@@ -1,3 +1,4 @@
+internal import Concurrency
 public import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -90,10 +91,7 @@ public struct ViewportDrawing: Sendable {
     }
 
     private let format: MTLPixelFormat
-    private let drafting: any MTLRenderPipelineState
-    private let hidden: any MTLRenderPipelineState
-    private let pencil: any MTLRenderPipelineState
-    private let pencilHidden: any MTLRenderPipelineState
+    private let drafting: [any MTLRenderPipelineState]
     private let sectionWinding: any MTLRenderPipelineState
     private let sectionFill: any MTLRenderPipelineState
     private let xrayAccumulate: any MTLRenderPipelineState
@@ -103,20 +101,13 @@ public struct ViewportDrawing: Sendable {
     private let glassResolve: any MTLRenderPipelineState
 
     public static func prepare(using library: PipelineLibrary, format: MTLPixelFormat) async throws(RenderingError) -> Self {
-        let drafting = try await library.renderPipeline(
-            vertexFunction: "viewport_draft_vertex", fragmentFunction: "viewport_draft_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha],
-            functionConstants: [0: .bool(false), 1: .bool(false)])
-        let hidden = try await library.renderPipeline(
-            vertexFunction: "viewport_draft_vertex", fragmentFunction: "viewport_draft_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha],
-            functionConstants: [0: .bool(true), 1: .bool(false)])
-        let pencil = try await library.renderPipeline(
-            vertexFunction: "viewport_draft_vertex", fragmentFunction: "viewport_draft_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha],
-            functionConstants: [0: .bool(false), 1: .bool(true)])
-        let pencilHidden = try await library.renderPipeline(
-            vertexFunction: "viewport_draft_vertex", fragmentFunction: "viewport_draft_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha],
-            functionConstants: [0: .bool(true), 1: .bool(true)])
+        let drafting = try await (0..<4).concurrentMap { variant async throws(RenderingError) in
+            try await library.renderPipeline(
+                vertexFunction: "viewport_draft_vertex", fragmentFunction: "viewport_draft_fragment", colorPixelFormats: [format], blendModes: [.premultipliedAlpha],
+                functionConstants: [0: .bool(variant & 1 != 0), 1: .bool(variant & 2 != 0)])
+        }
         return try await Self(
-            format: format, drafting: drafting, hidden: hidden, pencil: pencil, pencilHidden: pencilHidden,
+            format: format, drafting: drafting,
             sectionWinding: library.renderPipeline(vertexFunction: "viewport_mesh_vertex", fragmentFunction: "viewport_section_winding", colorPixelFormats: [.r32Float], blendModes: [.additive]),
             sectionFill: library.renderPipeline(vertexFunction: "viewport_fullscreen_vertex", fragmentFunction: "viewport_section_cap", colorPixelFormats: [format], blendModes: [.premultipliedAlpha]),
             xrayAccumulate: library.renderPipeline(
@@ -136,14 +127,8 @@ public struct ViewportDrawing: Sendable {
         pencilStyle: Pencil? = nil, load: MTLLoadAction = .load
     ) throws(RenderingError) {
         let scene = hiddenStyle?.occlusion
-        try validateViewportRender(target, inputs: [scene].compactMap(\.self), device: graph.commandQueue.device, pipelineDevice: drafting.device, buffers: [segments.buffer], format: format)
-        let pipeline =
-            switch (hiddenStyle, pencilStyle) {
-            case (nil, nil): drafting
-            case (.some, nil): hidden
-            case (nil, .some): pencil
-            case (.some, .some): pencilHidden
-            }
+        let pipeline = drafting[(scene == nil ? 0 : 1) + (pencilStyle == nil ? 0 : 2)]
+        try validateViewportRender(target, inputs: [scene].compactMap(\.self), device: graph.commandQueue.device, pipelineDevice: pipeline.device, buffers: [segments.buffer], format: format)
         let passes = pencilStyle?.passes ?? 1
         let graphite = pencilStyle.map { style in SIMD4(1 / max(1e-6, style.wobbleWavelength), min(max(0, style.endPressure), 1), max(1e-4, style.pressureExponent), Float(bitPattern: style.seed)) }
         let strokeVariation = pencilStyle.map { style in SIMD4(max(0, style.overshoot), max(0, style.wobble), min(max(0, style.pressure), 1), min(max(0, style.paperGrain), 1)) }
@@ -228,7 +213,7 @@ public struct ViewportDrawing: Sendable {
     }
 
     private func validate(_ target: any MTLTexture, inputs: [any MTLTexture], device: any MTLDevice, geometry: ViewportGeometryBuffer<ViewportMeshVertex>) throws(RenderingError) {
-        try validateViewportRender(target, inputs: inputs, device: device, pipelineDevice: drafting.device, buffers: [geometry.buffer], format: format)
+        try validateViewportRender(target, inputs: inputs, device: device, pipelineDevice: sectionWinding.device, buffers: [geometry.buffer], format: format)
         try RenderingError.require(geometry.count.isMultiple(of: 3), .parameters)
     }
 }

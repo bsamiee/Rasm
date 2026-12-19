@@ -23,7 +23,7 @@ prerelease-mode = "allow"
 
 [manifest]
 members = [
-    "openexr-stubs",
+    "imaging-stubs",
     "rasm",
     "rasm-bench-data",
     "rasm-bench-graphics",
@@ -2876,6 +2876,18 @@ wheels = [
 ]
 
 [[package]]
+name = "imaging-stubs"
+version = "0.1.0"
+source = { editable = "libs/python/stubs/imaging-stubs" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "hatchling" },
+    { name = "packaging" },
+    { name = "pybind11-stubgen" },
+]
+
+[[package]]
 name = "img2pdf"
 version = "0.6.3"
 source = { registry = "https://pypi.org/simple" }
@@ -4483,17 +4495,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/8f/89/216cdc84ae04ca1543de90e9f80f7fea27ec132f2a419ebc05ae0ed7653b/openexr-3.5.5-cp315-cp315-manylinux_2_28_x86_64.whl", hash = "sha256:92d11b062f79bad6fa458e8e2d7fa9ba697795881cce505442b0516ff5824ceb", size = 1787098, upload-time = "2026-11-23T01:15:56.174Z" },
     { url = "https://files.pythonhosted.org/packages/22/3b/0976700e0fd7f6f1db69ddf95d9907b97713fe17b28875dedcc3e7ab61c9/openexr-3.5.5-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:04e9ded9321775ce67c07142ce98e3678a8082c83bf8616808f33b4fc840da7a", size = 2826315, upload-time = "2026-11-23T01:15:58.792Z" },
     { url = "https://files.pythonhosted.org/packages/b3/a3/989e445b11743b0ce1be770569437c6da40f948ab8cf868db4fbf13beffe/openexr-3.5.5-cp315-cp315-win_amd64.whl", hash = "sha256:5360134f8cda13ba00361efc1a5f7e76c006384ca05522e01695a425a5c6f920", size = 1306598, upload-time = "2026-11-23T01:16:00.338Z" },
-]
-
-[[package]]
-name = "openexr-stubs"
-version = "0.1.0"
-source = { editable = "libs/python/graphics/openexr-stubs" }
-
-[package.dev-dependencies]
-dev = [
-    { name = "hatchling" },
-    { name = "pybind11-stubgen" },
 ]
 
 [[package]]
@@ -6205,6 +6206,20 @@ wheels = [
 ]
 
 [[package]]
+name = "pyobjc-framework-metal"
+version = "13.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "pyobjc-core" },
+    { name = "pyobjc-framework-cocoa" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/27/71/cc9f0941006fcb8eb7747cc98d0741b782c6b9f873a97add26adbd409f0c/pyobjc_framework_metal-13.1.tar.gz", hash = "sha256:cbd641d32eb43f731ff6b8a4575d3d4430410093d32322266802814732f3187b", size = 244499, upload-time = "2026-11-24T20:26:00.981Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/64/64/0668155feeb801cd0031a46487783482d5b60ec85aafd34d3060ba770128/pyobjc_framework_metal-13.1-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:68bff80570f4ea32fba230485ff18589442872e478c0bcc3fe3bc630d704a56b", size = 78256, upload-time = "2026-11-24T20:20:09.844Z" },
+    { url = "https://files.pythonhosted.org/packages/bb/78/0a9afc9f0f991b1a00bb193724b31ccb93b1bcdea5825bd340f45e07c03e/pyobjc_framework_metal-13.1-cp315-cp315t-macosx_10_15_universal2.whl", hash = "sha256:e10cc78b0c1bb198d862d5b71776301ecfc1ad93d69432c9af12b8c2989d5ebe", size = 78823, upload-time = "2026-11-24T20:20:10.728Z" },
+]
+
+[[package]]
 name = "pyogrio"
 version = "0.13.0"
 source = { registry = "https://pypi.org/simple" }
@@ -7245,12 +7260,15 @@ data-storage = [
 dev = [
     { name = "brotli-stubs" },
     { name = "debugpy" },
+    { name = "imaging-stubs" },
     { name = "mypy" },
     { name = "numpy" },
     { name = "openexr" },
-    { name = "openexr-stubs" },
     { name = "pillow" },
     { name = "pydantic" },
+    { name = "pyobjc-core", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "pyobjc-framework-cocoa", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
+    { name = "pyobjc-framework-metal", marker = "sys_platform != 'linux' and sys_platform != 'win32'" },
     { name = "refurb" },
     { name = "refurb-taraz" },
     { name = "scipy-stubs" },
@@ -7376,9 +7394,9 @@ identification = [
     { name = "zxing-cpp" },
 ]
 imaging = [
+    { name = "imaging-stubs" },
     { name = "numpy" },
     { name = "openexr" },
-    { name = "openexr-stubs" },
     { name = "pillow" },
 ]
 life-cycle-assessment = [
@@ -7420,9 +7438,9 @@ mathematics = [
 media = [
     { name = "av" },
     { name = "colour-cxf" },
+    { name = "imaging-stubs" },
     { name = "numpy" },
     { name = "openexr" },
-    { name = "openexr-stubs" },
     { name = "pillow" },
     { name = "pillow-heif" },
     { name = "psd-tools" },
@@ -7654,6 +7672,7 @@ dependencies = [
     { name = "concurrent-log-handler" },
     { name = "msgspec" },
     { name = "opentelemetry-api" },
+    { name = "opentelemetry-instrumentation" },
     { name = "opentelemetry-semantic-conventions" },
     { name = "structlog" },
 ]

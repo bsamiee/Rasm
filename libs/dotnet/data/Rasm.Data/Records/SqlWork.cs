@@ -186,7 +186,6 @@ public abstract partial class SqlInterpreter {
 
     private IO<WorkId[]> PickWork(IQueryable<WorkRow> scoped, IQueryable<WorkRow> eligible, Instant at, int count, Option<string> partition, Option<int> maxActive) {
         return maxActive.Match(
-            None: () => IO.liftAsync(env => Dialect.Unlocked(OrderedReady(eligible).Take(count)).Select(static row => row.Id).ToArrayAsync(env.Token)),
             Some: cap => partition.IsSome
                 ? from active in IO.liftAsync(env => scoped.Where(row => row.Status == WorkStatus.Leased && row.VisibleAt > at).CountAsync(env.Token))
                   let budget = int.Min(count, int.Max(0, cap - active))
@@ -194,13 +193,14 @@ public abstract partial class SqlInterpreter {
                       ? IO.pure<WorkId[]>([])
                       : IO.liftAsync(env => Dialect.Unlocked(OrderedReady(eligible).Take(budget)).Select(static row => row.Id).ToArrayAsync(env.Token))
                   select picked
-                : PickUnpartitioned(cap));
+                : PickUnpartitioned(cap),
+            None: () => IO.liftAsync(env => Dialect.Unlocked(OrderedReady(eligible).Take(count)).Select(static row => row.Id).ToArrayAsync(env.Token)));
 
         IO<WorkId[]> PickUnpartitioned(int cap)
             => from activeRows in IO.liftAsync(env => scoped
                    .Where(row => row.Status == WorkStatus.Leased && row.VisibleAt > at)
                    .GroupBy(static row => row.Partition)
-                   .Select(static group => new { Partition = group.Key, Count = group.Count() })
+                   .Select(static partition => new { Partition = partition.Key, Count = partition.Count() })
                    .ToArrayAsync(env.Token))
                let initialCounts = toHashMap(activeRows.Select(static row => (row.Partition, row.Count)))
                let initialSaturated = toSeq(activeRows.Where(row => row.Count >= cap).Select(static row => row.Partition)).Strict()
@@ -230,7 +230,7 @@ public abstract partial class SqlInterpreter {
                                if (batch is [])
                                    return Next.Done<(Seq<WorkId> Picked, HashMap<string, int> Counts, Seq<string> Saturated), WorkId[]>([.. state.Picked]);
 
-                               (Seq<WorkId> Picked, HashMap<string, int> Counts, Seq<string> Saturated, bool Skipped) next = toSeq(batch).Fold(
+                               (Seq<WorkId> pickedIds, HashMap<string, int> counts, Seq<string> saturated, bool skipped) = toSeq(batch).Fold(
                                    (state.Picked, state.Counts, state.Saturated, Skipped: false),
                                    (acc, candidate) => {
                                        int current = acc.Counts.Find(candidate.Partition).IfNone(0);
@@ -245,10 +245,10 @@ public abstract partial class SqlInterpreter {
                                            : acc.Saturated.Add(candidate.Partition);
                                        return (acc.Picked, acc.Counts, marked, Skipped: true);
                                    });
-                               return next.Picked.Count >= count || !next.Skipped
-                                   ? Next.Done<(Seq<WorkId> Picked, HashMap<string, int> Counts, Seq<string> Saturated), WorkId[]>([.. next.Picked])
+                               return pickedIds.Count >= count || !skipped
+                                   ? Next.Done<(Seq<WorkId> Picked, HashMap<string, int> Counts, Seq<string> Saturated), WorkId[]>([.. pickedIds])
                                    : Next.Loop<(Seq<WorkId> Picked, HashMap<string, int> Counts, Seq<string> Saturated), WorkId[]>(
-                                       (next.Picked, next.Counts, next.Saturated));
+                                       (pickedIds, counts, saturated));
                            });
                    }).As()
                select picked;

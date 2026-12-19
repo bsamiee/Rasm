@@ -1,12 +1,13 @@
 """Statements discarding a parameter the function never reads."""
 
 from collections.abc import Iterable
-from itertools import chain
+from itertools import groupby
 from typing import override, Self
 
 from mypy.nodes import AssignmentStmt, DelStmt, Expression, FuncDef, ListExpr, NameExpr, Statement, TupleExpr
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .traversal import descended, evaluated, walked
 
 # --- [ERRORS] ---------------------------------------------------------------------------
@@ -36,27 +37,29 @@ class ErrorSilencedParameter(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each statement whose every value is a parameter the function reads nowhere else, bound to names nothing reads or deleted."""
         written = frozenset(target for _, target, _ in file.bindings if isinstance(target, NameExpr))
-        bound = {found: tuple(target for held, target, _ in file.bindings if held is found) for found in file.nodes(AssignmentStmt)}
+        bound = {statement: tuple(target for _, target, _ in entries) for statement, entries in groupby(file.bindings, key=lambda entry: entry[0])}
 
         def parts(value: Expression) -> tuple[Expression, ...]:
             return tuple(part for part in descended((value,), lambda held: held.items if isinstance(held, TupleExpr | ListExpr) else ()) if not isinstance(part, TupleExpr | ListExpr))
 
         def silenced(function: FuncDef) -> Iterable[tuple[Statement, tuple[NameExpr, ...]]]:
             parameters = frozenset(argument.variable for argument in function.arguments)
-            reads = tuple(found for found in walked(function.body, NameExpr) if found not in written)
+            reads = frozenset(walked(function.body, NameExpr)) - written
+            used = frozenset(read.node for read in reads)
             discards = tuple(
                 (statement, names)
                 for statement in evaluated(function.body, AssignmentStmt, DelStmt)
                 for values in (parts(statement.expr if isinstance(statement, DelStmt) else statement.rvalue),)
                 for names in (tuple(value for value in values if isinstance(value, NameExpr) and value.node in parameters),)
                 if names and len(names) == len(values)
-                if isinstance(statement, DelStmt) or all(isinstance(target, NameExpr) and not any(read.node is target.node for read in reads) for target in bound[statement])
+                if isinstance(statement, DelStmt) or all(isinstance(target, NameExpr) and target.node not in used for target in bound.get(statement, ()))
             )
-            held = frozenset(chain.from_iterable(names for _, names in discards))
-            return ((statement, names) for statement, names in discards if not any(read.node is name.node and read not in held for name in names for read in reads))
+            held = frozenset(name for _, names in discards for name in names)
+            remaining = frozenset(read.node for read in reads - held)
+            return ((statement, names) for statement, names in discards if remaining.isdisjoint(name.node for name in names))
 
         return (
             cls.at(

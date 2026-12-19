@@ -45,7 +45,7 @@ internal sealed unsafe class RealtimeHost(Func<rhino_realtime_event, Fin<rhino_s
                 maximum_passes = Conversions.Unset(session.Limit),
                 started = true,
                 completed = session.Completed,
-                frame_available = session.Locked || session.Frame.IsSome,
+                frame_available = session.Frame.IsSome,
                 paused = session.PausedAt.IsSome,
                 locked = session.Locked,
                 post_effects = session.Effects,
@@ -111,13 +111,14 @@ public abstract class RealtimeEngine<TSelf> : RealtimeDisplayMode where TSelf : 
                 from feed in SceneFeed.Of(new FeedSource.Document(doc, held.View, held.Attributes), TSelf.Definition.Feed with { NotifyChanges = !target.ForCapture },
                     Some(IO.lift(() => _runs.Value.Bind(static owned => owned.Value.Work.Wake)).Bind(static wake => wake.IfNone(unitIO))))
                 from world in feed.World
-                from work in Start(new RealtimeStart(target, doc, held.View, held.Viewport, feed) { Channels = channels })
+                from work in Scopes.Acquired(Start(new RealtimeStart(target, doc, held.View, held.Viewport, feed) { Channels = channels }),
+                    static work => work.Stop)
                 let run = new RealtimeRun(Atom(new RealtimeSession(target, now, Pass: 0, limit)), work, held.Viewport.Id, native)
-                from attached in unless(native.IsSome, Attached(run) | @catch(error => work.Stop.Bind(_ => IO.fail<Unit>(error)))).As()
+                from attached in unless(native.IsSome, Attached(run)).As()
                 select run).Scoped()
             from registered in unless(target.ForCapture, s_running.SwapIO(held => held.AddOrUpdate(run.Viewport, (TSelf)this)).Map(unit)).As()
             select unit)
-        .Catch(error => Closed.Bind(_ => IO.fail<Unit>(error))).As();
+        .Catch(error => Stopped.Bind(_ => IO.fail<Unit>(error))).As();
 
     private IO<Unit> Attached(RealtimeRun run)
         => from hud in (
@@ -148,9 +149,7 @@ public abstract class RealtimeEngine<TSelf> : RealtimeDisplayMode where TSelf : 
                 select true,
             None: static () => IO.pure(value: false));
 
-    internal IO<Unit> Stopped => _runs.Value.Traverse(static owned => owned.Value.Work.Stop).As().Map(static _ => unit).Ensuring(Closed);
-
-    private IO<Unit> Closed
+    internal IO<Unit> Stopped
         => from removed in s_running.SwapIO(held => _runs.Value
                .Map(static owned => owned.Value.Viewport)
                .Filter(viewport => held.Find(viewport).Exists(running => ReferenceEquals(running, this)))
@@ -160,14 +159,15 @@ public abstract class RealtimeEngine<TSelf> : RealtimeDisplayMode where TSelf : 
            select unit;
 
     internal IO<Unit> Hooked<T>(Func<RealtimeWork, Option<Func<T, IO<Unit>>>> hook, T value)
-        => _runs.Value.Bind(owned => hook(owned.Value.Work)).Traverse(react => react(value)).As().Map(static _ => unit);
+        => IO.lift(() => _runs.Value.Bind(owned => hook(owned.Value.Work)))
+            .Bind(active => active.Traverse(react => react(value)).As()).Map(static _ => unit);
 
     // --- [FRAMES]
 
     public sealed override bool IsRendererStarted() => Running.IsSome;
 
     public sealed override bool IsFrameBufferAvailable(ViewInfo view)
-        => Running.Exists(session => session.Locked || session.Frame.Exists(frame => session.Target.ForCapture || frame == ComputeViewportCrc(view)));
+        => Running.Exists(session => session.Frame.Exists(frame => session.Locked || session.Target.ForCapture || frame == ComputeViewportCrc(view)));
 
     public sealed override bool IsCompleted() => Running.Exists(static session => session.Completed);
 

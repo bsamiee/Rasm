@@ -55,16 +55,20 @@ static inline auto tile_interval(const vector_tile_range range, const uint2 firs
     const auto write_tile = [&]() __attribute__((always_inline)) {
         const vector_tile_bin entry{bin.x, bin.y};
         static_cast<void>(metal::simd_is_first() ? (bins[bin_base] = entry) : entry);
-        const auto scatter = [&](const auto& self, const uint slot, const uint batch) -> uint {
-            const uint index = batch * lanes + lane;
-            const uint3 range = interval(index);
-            const uint included = uint(range.y < range.z);
-            const uint rank = metal::simd_prefix_exclusive_sum(included);
-            const uint next = slot + metal::simd_sum(included);
-            static_cast<void>(included != 0U ? (indices[slot + rank] = index) : index);
-            return next < bin.x + bin.y ? self(self, next, batch + 1U) : next;
-        };
-        return bin.y != 0U ? scatter(scatter, bin.x, 0U) : bin.x;
+        return fold(
+            0U,
+            batches,
+            1U,
+            bin.x,
+            [&](const uint batch, const uint slot) __attribute__((always_inline)) {
+                const uint index = batch * lanes + lane;
+                const uint3 range = interval(index);
+                const uint included = uint(range.y < range.z);
+                const uint rank = metal::simd_prefix_exclusive_sum(included);
+                static_cast<void>(included != 0U ? (indices[slot + rank] = index) : index);
+                return slot + metal::simd_sum(included);
+            },
+            [end = bin.x + bin.y](const uint slot) { return slot < end; });
     };
     const auto write_span = [&]() __attribute__((always_inline)) {
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
@@ -74,18 +78,23 @@ static inline auto tile_interval(const vector_tile_range range, const uint2 firs
         static_cast<void>(lane < width ? (bins[bin_base + lane] = entry) : entry);
         return fold(0U, bin.y != 0U ? batches : 0U, 1U, offset, [&](const uint batch, const uint first_slot) {
             const uint2 coverage = interval(batch * lanes + lane).yz;
-            const auto scatter = [&](const auto& self, const uint slot, const metal::simd_vote::vote_t pending) __attribute__((always_inline)) -> uint {
-                const auto emit = [&]() __attribute__((always_inline)) {
-                    const ushort source = ushort(metal::ctz(pending));
+            const auto pending = static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(coverage.x < coverage.y));
+            const auto scattered = fold(
+                0U,
+                lanes,
+                1U,
+                metal::vec<metal::simd_vote::vote_t, 2>(first_slot, pending),
+                [&](const uint, const auto held) __attribute__((always_inline)) {
+                    const uint slot = uint(held.x);
+                    const ushort source = ushort(metal::ctz(held.y));
                     const uint2 covered = metal::simd_shuffle(coverage, source);
                     const uint index = batch * lanes + source;
                     const bool included = lane >= covered.x && lane < covered.y;
                     static_cast<void>(included ? (indices[slot] = index) : index);
-                    return slot + uint(included);
-                };
-                return pending != 0U ? self(self, emit(), pending & (pending - 1U)) : slot;
-            };
-            return scatter(scatter, first_slot, static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(coverage.x < coverage.y)));
+                    return metal::vec<metal::simd_vote::vote_t, 2>(slot + uint(included), held.y & (held.y - 1U));
+                },
+                [](const auto held) { return held.y != 0U; });
+            return uint(scattered.x);
         });
     };
     static_cast<void>(shared_span ? write_span() : width == 1U ? write_tile() : 0U);

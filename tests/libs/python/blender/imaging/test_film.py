@@ -11,10 +11,10 @@ import pytest
 from rasm.imaging.color.film import Film, FilmStock
 from rasm.imaging.color.luts import Lattice, Logarithmic
 from rasm.imaging.color.processors import converted
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
 from rasm.testing.arrays import synthetic_hdr_grid
 from rasm.testing.bench import clear_type_lookup_cache, memory_footprint, memory_footprint_budget
+from rasm.testing.outcomes import refused, settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

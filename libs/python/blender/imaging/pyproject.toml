@@ -7,6 +7,7 @@ description       = "Image science: OCIO color, film formation, OIIO and EXR fil
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.imaging"]
 import-namespaces = ["rasm"]
+requires-python   = "==3.13.*"
 
 dependencies = [
     # --- [CORE]
@@ -25,9 +26,19 @@ dependencies = [
 
     "imagecodecs",     # In-memory JPEG encoding and decoding for compressed image generations
     "opencolorio",     # Color processing, config authoring, and LUT baking
+    "openexr",
     "openimageio",     # Image IO and analysis
     "psdtags",         # Photoshop layer records for layered documents
     "tifffile",        # Linear Raw DNG and TIFF containers for layered documents
+]
+
+[project.optional-dependencies]
+denoise = ["mitsuba-oidn"]
+metal   = [
+    "materialx>=1.39.6; sys_platform == 'darwin'",
+    "pyobjc-core>=13.1; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa>=13.1; sys_platform == 'darwin'",
+    "pyobjc-framework-Metal>=13.1; sys_platform == 'darwin'",
 ]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
@@ -41,3 +52,8 @@ dev-mode-dirs              = ["../../../../.config/python/rasm-imaging"]
 exclude                    = ["*", "!*.py", "!*.tsv", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/imaging" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../pyproject.toml"

@@ -19,18 +19,23 @@ inline auto ramp_segment(const metal_table_texture bins, const metal_table_textu
         const uint row = index / table.get_width();
         return uint2(index - row * table.get_width(), row % table.get_height());
     };
-    const auto blocks = [=](const auto& next, const uint at, const uint last, const float4 sum) -> float4 {
-        const uint2 from = place(groups, at);
-        const uint span = metal::min(last - at, groups.get_width() - from.x);
-        return at < last ? next(next, at + span, last, sum + (groups.read(from + uint2(span - 1U, 0U)) - groups.read(from)) + totals.read(from)) : sum;
-    };
     return [=](const float low, const float high) __attribute__((always_inline)) -> float4 {
         const uint first = uint(low);
         const uint last = uint(high);
         const uint2 start = place(bins, first);
         const uint2 stop = place(bins, last);
-        return blocks(blocks, first / bins.get_width(), last / bins.get_width(), within.read(stop) - within.read(start)) + bins.read(stop) * (high - float(last))
-               - bins.read(start) * (low - float(first));
+        const uint left = first / bins.get_width();
+        const uint right = last / bins.get_width();
+        const uint width = groups.get_width();
+        const auto block = [&](const uint row, const float4 sum) {
+            const uint first_block = metal::max(left, row * width);
+            const uint last_block = metal::min(right, (row + 1U) * width) - 1U;
+            const uint2 from = place(groups, first_block);
+            return sum + (groups.read(place(groups, last_block)) - groups.read(from)) + totals.read(from);
+        };
+        const float4 endpoints = within.read(stop) - within.read(start);
+        const float4 sum = left < right ? fold(left / width, (right - 1U) / width + 1U, 1U, endpoints, block) : endpoints;
+        return sum + bins.read(stop) * (high - float(last)) - bins.read(start) * (low - float(first));
     };
 }
 

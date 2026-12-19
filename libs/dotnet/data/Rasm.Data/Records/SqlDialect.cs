@@ -225,29 +225,27 @@ public sealed record SqlDialect(IDataProvider Provider, Func<Error, Error> MapFa
         hasher.Append(length);
         hasher.Append(bytes);
     }
+
+    private sealed record DialectProfile(
+        string RowIdColumn,
+        bool TextualExact,
+        bool UsesRowLockHint,
+        Func<string, string> ExistingClause,
+        Func<string, string, string> NullSafeEqualsClause,
+        Func<string, string, string> RowValuesInClause,
+        Func<string, string, string, string, string, string, string> UpdateFromValuesSql,
+        Func<bool, string> BooleanLiteral,
+        Func<string, string> TextLiteral,
+        Func<decimal, string> ExactLiteral,
+        Func<Guid, string> UuidLiteral,
+        Func<Instant, string> TimestampLiteral,
+        Func<LocalDate, string> DateLiteral,
+        Func<ReadOnlySpan<byte>, string> BinaryLiteral,
+        Func<decimal, string> UlongEnumLiteral,
+        int SpanScale,
+        Func<long, string> SpanLiteral,
+        Func<string, string, string> ContainsClause,
+        Func<string, string, string> StartsWithClause,
+        Func<string, string, string> EndsWithClause,
+        Func<SqlDialect, DataConnection, string, Option<string>, IO<Unit>> AdmitLeaseLock);
 }
-
-file delegate string BinaryFormatter(ReadOnlySpan<byte> bytes);
-
-file sealed record DialectProfile(
-    string RowIdColumn,
-    bool TextualExact,
-    bool UsesRowLockHint,
-    Func<string, string> ExistingClause,
-    Func<string, string, string> NullSafeEqualsClause,
-    Func<string, string, string> RowValuesInClause,
-    Func<string, string, string, string, string, string, string> UpdateFromValuesSql,
-    Func<bool, string> BooleanLiteral,
-    Func<string, string> TextLiteral,
-    Func<decimal, string> ExactLiteral,
-    Func<Guid, string> UuidLiteral,
-    Func<Instant, string> TimestampLiteral,
-    Func<LocalDate, string> DateLiteral,
-    BinaryFormatter BinaryLiteral,
-    Func<decimal, string> UlongEnumLiteral,
-    int SpanScale,
-    Func<long, string> SpanLiteral,
-    Func<string, string, string> ContainsClause,
-    Func<string, string, string> StartsWithClause,
-    Func<string, string, string> EndsWithClause,
-    Func<SqlDialect, DataConnection, string, Option<string>, IO<Unit>> AdmitLeaseLock);

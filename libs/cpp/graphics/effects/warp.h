@@ -14,11 +14,9 @@
 #include "../shading/projections.h"
 #include "coverage.h"
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-enum { shader_ripple_capacity = 8 };
-
 // --- [TYPES] ---------------------------------------------------------------------------
+
+enum { shader_sort_line_limit = 1U << 15U };
 
 typedef enum shader_sort_metric : uint32_t { shader_sort_metric_luma, shader_sort_metric_hue, shader_sort_metric_saturation } shader_sort_metric;
 
@@ -33,11 +31,6 @@ typedef struct shader_ripple_wave {
     float speed;
     float decay;
 } shader_ripple_wave;
-
-typedef struct shader_ripple {
-    shader_ripple_wave waves[shader_ripple_capacity];
-    uint32_t count;
-} shader_ripple;
 
 typedef struct shader_heat_haze {
     shader_varying amplitude;
@@ -108,7 +101,6 @@ typedef struct shader_pixel_sort {
 
 static_assert(sizeof(shader_sort_metric) == 4U && alignof(shader_sort_metric) == 4U);
 static_assert(sizeof(shader_ripple_wave) == 32U && alignof(shader_ripple_wave) == 8U);
-static_assert(sizeof(shader_ripple) == 264U && alignof(shader_ripple) == 8U);
 static_assert(sizeof(shader_heat_haze) == 192U && alignof(shader_heat_haze) == 16U);
 static_assert(sizeof(shader_lens_warp) == 44U && alignof(shader_lens_warp) == 4U);
 static_assert(sizeof(shader_panorama) == 192U && alignof(shader_panorama) == 4U);

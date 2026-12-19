@@ -13,11 +13,12 @@ import PyOpenColorIO
 from scipy.cluster.vq import kmeans, vq
 from scipy.spatial.distance import cdist
 
-from rasm.records import AtLeastOne, Count, NonNegative, Outcome, paired, Positive, Unit
+from rasm.records.faults import Outcome
+from rasm.records.fields import AtLeastOne, Count, Frozen, NonNegative, Positive, Unit
 
 from ..color.colorimetry import srgb_eotf, WhitePoint, xyz_to_oklab
-from ..color.processors import basis, WorkingSpace
-from ..files.buffers import fitted, Frozen
+from ..color.processors import WorkingSpace
+from ..files.buffers import fitted
 from ..geometry.frames import Region
 from ..geometry.units import Percent
 from .metering import Samples
@@ -123,16 +124,13 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
     def read(self, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Option[LightingReading]]:
         """Reads lighting of plane fitted within `grid` pixels in explicit `working` space, or absence without covered samples inside `subject`."""
 
-        def measured(pair: tuple[Samples, NDArray[numpy.float64]]) -> Option[LightingReading]:
-            samples, matrix = pair
+        def measured(samples: Samples) -> Option[LightingReading]:
+            matrix = samples.basis
             covered = samples.finite
             height, width = covered.shape
             subject, central, core = (covered & region.mask(height, width) for region in (self.subject, self.center, self.core))
-            match bool(subject.any()):
-                case False:
-                    return NOTHING
-                case True:
-                    pass
+            if not subject.any():
+                return NOTHING
             levels = numpy.where(covered, numpy.maximum(samples.luminance, Samples.floor), numpy.nan)
             found = levels[subject]
             colors, raw = samples.color[subject].astype(numpy.float64), samples.luminance[subject]
@@ -141,19 +139,12 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
             coordinates = 2.0 * points - 1.0
             ordered = numpy.argsort(found, stable=True)
 
-            def ranks(share: tuple[float, float]) -> tuple[int, int]:
-                start = math.floor(found.size * share[0])
-                return start, max(math.ceil(found.size * share[1]), start + 1)
-
-            def band(share: tuple[float, float]) -> NDArray[numpy.intp]:
-                start, stop = ranks(share)
-                return ordered[start:stop]
-
             asymmetry = tuple(
                 float(((positive_mean := positive.mean()) - (negative_mean := negative.mean())) / (positive_mean + negative_mean)) if positive.size and negative.size else 0.0
                 for positive, negative in ((found[coordinates[:, axis] > 0.0], found[coordinates[:, axis] < 0.0]) for axis in (0, 1))
             )
-            weighted = band(self.weighted_band)
+            ranks = functools.partial(_rank_slice, found.size)
+            weighted = ordered[ranks(self.weighted_band)]
             weights = found[weighted] - found[weighted[0]]
             centroid = numpy.average(coordinates[weighted], axis=0, weights=weights) if weights.sum() > 0.0 else numpy.zeros(2, dtype=numpy.float64)
             gradients = numpy.stack((numpy.gradient(levels, axis=1) if width > 1 else numpy.zeros_like(levels), -numpy.gradient(levels, axis=0) if height > 1 else numpy.zeros_like(levels)), axis=-1)
@@ -165,19 +156,16 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
             cuts = numpy.r_[0, numpy.flatnonzero(ranked[1:] != ranked[:-1]) + 1, found.size]
             starts, stops = cuts[:-1], cuts[1:]
             group_means = numpy.add.reduceat(coordinates[ordered], starts, axis=0) / (stops - starts)[:, None]
-
-            def spatial_mean(share: tuple[float, float]) -> NDArray[numpy.float64]:
-                start, stop = ranks(share)
-                overlap = numpy.maximum(numpy.minimum(stops, stop) - numpy.maximum(starts, start), 0)
-                return numpy.asarray(numpy.average(group_means, axis=0, weights=overlap), dtype=numpy.float64)
-
-            shadow_to_highlight = self.shadow_gain * (spatial_mean(self.highlight_band) - spatial_mean(self.shadow_band))
+            overlap = tuple(numpy.maximum(numpy.minimum(stops, band.stop) - numpy.maximum(starts, band.start), 0) for band in map(ranks, (self.highlight_band, self.shadow_band)))
+            highlight, shadow = (numpy.average(group_means, axis=0, weights=band) for band in overlap)
+            shadow_to_highlight = self.shadow_gain * (highlight - shadow)
             stacked = numpy.stack((asymmetry, shadow_to_highlight, centroid, gradient), dtype=numpy.float64)
             mixed = stacked / numpy.maximum(1.0, numpy.linalg.norm(stacked, axis=-1, keepdims=True))
             direction = numpy.array(self.cue_weights, dtype=numpy.float64) @ mixed
 
             count = min(self.palette_size, found.size)
-            centers, _ = kmeans(colors, numpy.stack(tuple(colors[band((index / count, (index + 1) / count))].mean(axis=0) for index in range(count))), thresh=0.0, check_finite=False)
+            seeds = numpy.stack(tuple(colors[ordered[ranks((index / count, (index + 1) / count))]].mean(axis=0) for index in range(count)))
+            centers, _ = kmeans(colors, seeds, thresh=0.0, check_finite=False)
             labels, _ = vq(colors, centers, check_finite=False)
             counts = numpy.bincount(labels, minlength=centers.shape[0])
             clusters = numpy.argsort(-counts, stable=True)
@@ -185,15 +173,7 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
             means = numpy.stack(tuple(numpy.bincount(labels, weights=channel, minlength=counts.size)[clusters] for channel in (*colors.T, *points.T)), axis=-1) / counts[clusters, None]
             tristimulus = means[:, :3] @ matrix.T
             lab = xyz_to_oklab(tristimulus / numpy.maximum(tristimulus[:, 1:2], Samples.floor))
-            distances = cdist(lab, lab)
-
-            def merged(state: tuple[tuple[int, ...], NDArray[numpy.float64]], index: int) -> tuple[tuple[int, ...], NDArray[numpy.float64]]:
-                kept, shares = state
-                nearest = kept[int(numpy.argmin(distances[index, list(kept)]))]
-                return (kept, numpy.where(numpy.arange(shares.size) == nearest, shares + shares[index], shares)) if distances[index, nearest] < self.separation else ((*kept, index), shares)
-
-            first: tuple[tuple[int, ...], NDArray[numpy.float64]] = ((0,), counts[clusters].astype(numpy.float64) / found.size)
-            kept, shares = functools.reduce(merged, range(1, clusters.size), first)
+            shares = _merged_shares(cdist(lab, lab), counts[clusters] / found.size, self.separation)
 
             border = covered & ~central
             frame_mean, subject_mean = float(levels[covered].mean(dtype=numpy.float64)), float(found.mean(dtype=numpy.float64))
@@ -209,8 +189,8 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
                 lambda ring: ring > self.ring_ratio * subject_mean and subject_mean < self.subject_ratio * frame_mean
             ).default_value(value=False)
 
-            lit, filled = band(self.key_band), band(self.fill_band)
-            key, fill, ambient = (colors[held].mean(axis=0, dtype=numpy.float64) for held in (lit, filled, band(self.ambient_band)))
+            lit, filled, ambient_band = (ordered[ranks(band)] for band in (self.key_band, self.fill_band, self.ambient_band))
+            key, fill, ambient = (colors[held].mean(axis=0, dtype=numpy.float64) for held in (lit, filled, ambient_band))
             key_y, fill_y = (raw[held].mean(dtype=numpy.float64) for held in (lit, filled))
             darkest, brightest, lower, upper = numpy.percentile(found, (*self.range_percentiles, *self.variation_percentiles), method="inverted_cdf")
             spread = math.log2(float(brightest / darkest))
@@ -234,12 +214,33 @@ class Lighting(msgspec.Struct, frozen=True, kw_only=True):
                     key_white=WhitePoint.of(matrix @ key),
                     palette=tuple(
                         PaletteEntry(color=means[index, :3], position=(float(means[index, 3]), float(means[index, 4])), share=float(shares[index]))
-                        for index in sorted(kept, key=lambda index: float(shares[index]), reverse=True)
+                        for index in numpy.argsort(-shares, stable=True)
+                        if shares[index] > 0.0
                     ),
                 )
             )
 
-        return fitted(plane, (self.grid, self.grid), filtername="triangle").bind(lambda values: paired(Samples.of(config, values, working=working), basis(config, working))).map(measured)
+        return fitted(plane, (self.grid, self.grid), filtername="triangle").bind(lambda values: Samples.of(config, values, working=working)).map(measured)
+
+
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _rank_slice(size: int, share: tuple[float, float], /) -> "slice[int, int, None]":
+    start = math.floor(size * share[0])
+    return slice(start, max(math.ceil(size * share[1]), start + 1))
+
+
+def _merged_shares(distances: NDArray[numpy.float64], shares: NDArray[numpy.float64], separation: float, /) -> NDArray[numpy.float64]:
+    def assigned(owners: tuple[int, ...], index: int) -> tuple[int, ...]:
+        kept = tuple(dict.fromkeys(owners))
+        nearest = kept[int(numpy.argmin(distances[index, list(kept)]))]
+        return (*owners, nearest if distances[index, nearest] < separation else index)
+
+    owners = functools.reduce(assigned, range(1, shares.size), (0,))
+    merged = numpy.zeros_like(shares)
+    numpy.add.at(merged, list(owners), shares)
+    return merged
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

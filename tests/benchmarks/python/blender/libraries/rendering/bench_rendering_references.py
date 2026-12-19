@@ -1,24 +1,19 @@
-"""Benchmarks of `rasm.rendering.lighting.rigs`: seeded lighting references drawn and rasterized per distribution and size."""
+"""Benchmarks of `rasm.rendering.lighting.references`: seeded lighting references drawn and rasterized per distribution and size."""
 
 import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.rendering.lighting.rigs import ReferenceDistribution, ReferenceImage
-from rasm.testing import settled
+from rasm.rendering.lighting.references import ReferenceDistribution, ReferenceImage
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_DISTRIBUTIONS = tuple(pytest.param(member, id=f"distribution={member.name.lower()}") for member in ReferenceDistribution)
-_SIZES = (pytest.param(256, id="size=256"), pytest.param(2048, id="size=2048"))
+from rasm.testing.outcomes import settled
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("size", _SIZES)
-@pytest.mark.parametrize("distribution", _DISTRIBUTIONS)
+@pytest.mark.parametrize("size", [256, 2048], ids="size={}".format)
+@pytest.mark.parametrize("distribution", tuple(ReferenceDistribution), ids=lambda member: f"distribution={member.name.lower()}")
 def test_reference_image_drawn(benchmark: BenchmarkFixture, distribution: ReferenceDistribution, size: int) -> None:
     """Measures one seeded reference drawn from its distribution and rasterized to a square scene-linear plate."""
 

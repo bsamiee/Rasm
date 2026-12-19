@@ -9,7 +9,7 @@ from typing import Self
 import bpy
 from expression import NOTHING, Ok, Option, option
 
-from rasm.records import Outcome
+from rasm.records.faults import Outcome
 
 from .identity import Identity
 
@@ -55,8 +55,3 @@ def updated(
     """Passes the scene and depsgraph updates of ID types reporting a change kind (any for Nothing) to body, Ok(None) when none matches."""
     updates = tuple(item for item in depsgraph.updates if isinstance(item.id, ids) and changes.map(lambda kinds: bool(Change.of(item) & kinds)).default_value(value=True))
     return body(scene, updates) if updates else Ok(None)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Change", "located", "runtime", "updated"]

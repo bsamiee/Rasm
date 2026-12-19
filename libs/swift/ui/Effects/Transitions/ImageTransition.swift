@@ -530,6 +530,7 @@ private func encodePaired(
     _ record: some TransitionRecord & BitwiseCopyable, frame: TransitionFrame, from source: any MTLTexture, to destination: (any MTLTexture)?, into output: any MTLTexture, graph: inout PassGraph,
     maps: ((any MTLTexture)?, (any MTLTexture)?, (any MTLTexture)?) = (nil, nil, nil), filtering radius: CGFloat? = nil
 ) throws(RenderingError) {
+    try output.validateWrite(inputs: [source, destination, maps.0, maps.1, maps.2].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
     let filterable = { (image: any MTLTexture, pixels: PixelEncoding, graph: inout PassGraph) throws(RenderingError) in
         switch radius {
         case let radius? where frame.progress > 0 && frame.progress < 1: try filterablePyramid(image, pixels: pixels, radius: radius, graph: &graph)

@@ -122,8 +122,9 @@ extension SystemLibraryTarget {
         let flags = compilerFlags
         return flags.enumerated().compactMap { index, flag in
             switch flag {
-            case "-I", "-F": index + 1 < flags.count ? flag + flags[index + 1] : nil
-            case let joined where joined.hasPrefix("-I") || joined.hasPrefix("-F"): joined
+            case "-I", "-F", "-isystem": flags.dropFirst(index + 1).first.map { path in (flag == "-F" ? "-F" : "-isystem") + path }
+            case let joined where joined.hasPrefix("-I"): "-isystem" + joined.dropFirst(2)
+            case let joined where joined.hasPrefix("-F") || joined.hasPrefix("-isystem"): joined
             default: nil
             }
         }

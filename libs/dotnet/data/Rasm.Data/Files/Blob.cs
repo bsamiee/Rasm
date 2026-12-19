@@ -59,23 +59,23 @@ public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Diges
                  from head in target.HeadBlob(Key)
                  from read in target.ReadBlob(Key, new BlobRead.Full())
                  select head.Flatten().Bind(found => found.Match(
-                     None: static () => IO.pure(value: false),
                      Some: meta => meta.ByteCount != ByteCount
                          ? IO.pure(value: false)
                          : Revision.Exists(expected => meta.Revision == expected) && meta.Digest == Some(Digest)
                              ? IO.pure(value: true)
                              : read.Flatten().Using(
                                  opened => opened.Match(
-                                     None: static () => IO.pure(value: false),
-                                     Some: held => held.Meta.ByteCount != ByteCount ? IO.pure(value: false) : VerifyBytes(held.Content)),
-                                 static opened => opened.Traverse(static held => IO.liftVAsync(() => held.Content.DisposeAsync().ToUnit())).As().Map(static _ => unit)))).Map(IO.pure),
+                                     Some: held => held.Meta.ByteCount != ByteCount ? IO.pure(value: false) : VerifyBytes(held.Content),
+                                     None: static () => IO.pure(value: false)),
+                                 static opened => opened.Traverse(static held => IO.liftVAsync(() => held.Content.DisposeAsync().ToUnit())).As().Map(static _ => unit)),
+                     None: static () => IO.pure(value: false))).Map(IO.pure),
         });
 
     internal IO<bool> VerifyBytes(Stream content)
         => IO.lift(() => new DigestStream(content, Digest.Kind,
                 limit: ByteCount < long.MaxValue ? Some(ByteCount + 1) : None,
-                expectedLength: ByteCount,
-                leaveOpen: true))
+                leaveOpen: true,
+                expectedLength: ByteCount))
             .Using(hashing => IO.liftAsync(env => hashing.CopyToAsync(Stream.Null, env.Token).ToUnit())
                 .Bind(_ => IO.lift(hashing.Complete()))
                 .Map(actual => actual == Digest)
@@ -137,8 +137,8 @@ internal sealed class BlobStream(Stream content, long length = long.MaxValue, Op
 public static class Blob {
     public static Operation<Option<BlobMeta>> Head(string key) => new(Replay.Idempotent, (target, _, _) => target.HeadBlob(key));
 
-    public static Operation<Option<T>> Read<T>(string key, Func<BlobMeta, Stream, IO<T>> consume, Option<BlobRead> read = default)
-        => new(Replay.Once, (target, scope, _) =>
+    public static Operation<Option<T>> Read<T>(string key, Func<BlobMeta, Stream, IO<T>> consume, Option<BlobRead> read = default) {
+        return new(Replay.Once, (target, scope, _) =>
             from supported in Streaming(target, scope, None)
             from valid in Fault.Unless(
                 read.ForAll(static held => held is not BlobRead.Range range || (range.Offset >= 0 && range.Length.ForAll(static count => count > 0))),
@@ -147,13 +147,14 @@ public static class Blob {
             let chosen = read.IfNone(static () => new BlobRead.Full())
             from plan in target.ReadBlob(key, chosen)
             select IO.pure(plan.Flatten().Using(
-                found => found.Traverse(held =>
-                    from value in consume(held.Meta, held.Content)
-                    from verified in when(chosen is BlobRead.Verified,
-                        IO.liftAsync(env => held.Content.CopyToAsync(Stream.Null, env.Token).ToUnit())
-                            .Bind(_ => held.Content is DigestStream digest ? IO.lift(digest.Complete()).Map(static _ => unit) : unitIO)).As()
-                    select value).As(),
+                found => found.Traverse(held => consume(held.Meta, held.Content)
+                    >> when(chosen is BlobRead.Verified, Drain(held.Content)).As()).As(),
                 static found => found.Traverse(static held => IO.liftVAsync(() => held.Content.DisposeAsync().ToUnit())).As().Map(static _ => unit))));
+
+        static IO<Unit> Drain(Stream content)
+            => IO.liftAsync(env => content.CopyToAsync(Stream.Null, env.Token).ToUnit())
+                .Bind(_ => content is DigestStream digest ? IO.lift(digest.Complete()).Map(static _ => unit) : unitIO);
+    }
 
     public static Operation<WriteOutcome<FileReceipt>> Write(BlobTarget target, BlobSource source, Option<BlobHeaders> headers = default, Option<Precondition> when = default)
         => new(

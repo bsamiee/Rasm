@@ -27,10 +27,23 @@ static_assert(sizeof(metal_star_parameters) == 152U && alignof(metal_star_parame
 #ifdef __METAL_VERSION__
 static inline auto star_glare(const float gain) -> float { return gain / (1.0F + gain); }
 
+template <typename Emission>
+static inline auto star_palette(const uint count, const float draw, const Emission emission) -> float3 {
+    const uint last = count - 1U;
+    const float at = metal::saturate(draw) * float(last);
+    const uint first = metal::min(uint(at), last);
+    const float3 near = emission(first);
+    return first < last ? metal::mix(near, emission(first + 1U), at - float(first)) : near;
+}
+
 [[gnu::always_inline]] static inline auto star_reach(const metal_star_parameters stars, const float size, const float gain) -> float {
-    constexpr float seen = 0.001F;
-    const float lit = gain * star_glare(gain) / seen;
-    return size * metal::clamp(2.0F * metal::max(metal::fast::powr(metal::max(lit * stars.halo, 0.0F), 1.0F / 3.0F), metal::fast::sqrt(metal::max(lit * stars.spikes, 0.0F))), 3.5F, 64.0F);
+    constexpr float threshold = 0.001F;
+    constexpr float limit = 32.0F;
+    const float lit = gain * star_glare(gain);
+    const float2 peak = lit * metal::max(float2(stars.halo, stars.spikes), 0.0F);
+    const float2 bound = limit * limit * float2(limit, 1.0F);
+    const float2 reach = metal::min(peak, threshold * bound) / threshold;
+    return size * metal::max(2.0F * metal::max(metal::fast::powr(reach.x, 1.0F / 3.0F), metal::fast::sqrt(reach.y)), 3.5F);
 }
 
 [[gnu::always_inline]] static inline auto star_smear(const metal_star_parameters stars, const float2 at, const Scatter_lattice lattice) -> float2 {
@@ -113,15 +126,9 @@ template <typename Read, typename Tint>
         const float dn = x_major ? dir.y : dir.x;
         const float slope = cull_oriented ? dn / dm : 0.0F;
         const float n_half = cull_oriented ? perp_limit / (metal::abs(dm) * lattice.cell) + 1e-4F : 0.0F;
-        const float om = x_major ? lattice.origin.x : lattice.origin.y;
-        const float on = x_major ? lattice.origin.y : lattice.origin.x;
-        const float am = x_major ? at.x : at.y;
-        const float an = x_major ? at.y : at.x;
-        const int m_first = x_major ? first.x : first.y;
-        const int m_last = x_major ? last.x : last.y;
-        const int n_first = x_major ? first.y : first.x;
-        const int n_last = x_major ? last.y : last.x;
-        return Scatter_band{float4(om, on, am, an), int4(m_first, m_last, n_first, n_last), lattice, slope, n_half, max_radius2, x_major, cull_oriented};
+        const float4 axes = float4(lattice.origin, at);
+        const int4 cells = int4(first.x, last.x, first.y, last.y);
+        return Scatter_band{x_major ? axes : axes.yxwz, x_major ? cells : cells.zwxy, lattice, slope, n_half, max_radius2, x_major, cull_oriented};
     };
     const auto near_site = [&](const Scatter_band plan, const float2 site) __attribute__((always_inline)) {
         const float2 offset = at - site;

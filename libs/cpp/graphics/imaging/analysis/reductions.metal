@@ -30,11 +30,12 @@
     const uint2 position = grid_position();
     constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
     const uint2 origin = 2U * quads * position + 1U;
-    const auto reduce = [&](const auto& self, const float minimum, const uint2 tap) -> float {
-        const float4 quad = input.gather(edge, float2(origin + 2U * tap));
-        const float least = metal::fmin(minimum, metal::fmin(metal::fmin(quad.x, quad.y), metal::fmin(quad.z, quad.w)));
-        const uint2 next = metal::select(tap + uint2(1U, 0U), uint2(0U, tap.y + 1U), bool2(tap.x + 1U >= quads));
-        return next.y < quads ? self(self, least, next) : least;
-    };
-    output.write(float4(reduce(reduce, INFINITY, uint2(0U))), position);
+    const uint span = metal::max(quads, 1U);
+    const float minimum = fold(0U, span, 1U, INFINITY, [&](const uint y, const float prior) {
+        return fold(0U, span, 1U, prior, [&](const uint x, const float held) {
+            const float4 quad = input.gather(edge, float2(origin + 2U * uint2(x, y)));
+            return metal::fmin(held, metal::fmin(metal::fmin(quad.x, quad.y), metal::fmin(quad.z, quad.w)));
+        });
+    });
+    output.write(float4(minimum), position);
 }

@@ -1,6 +1,8 @@
-"""Light and shadow linking sets over native Blender 5.4 `UILayout.template_light_linking_collection`."""
+"""Choose light receivers and shadow blockers with Blender's native collection editor."""
 
 from collections.abc import Mapping
+from contextlib import ExitStack
+from functools import reduce
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final
 
@@ -8,17 +10,20 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 
-from rasm.records import Outcome
+from rasm.records.faults import Outcome
 
-from ...commands.operators import Answer, Call, called, Done, Operator, Placement, Unchanged
-from ...data.ids.ownership import Ownership, Saved
+from ...commands.operators import Answer, Call, Done, Operator, Unchanged
+from ...commands.placements import Placement
+from ...data.ids.ownership import Ownership, retained, Saved
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions
 from ...data.rna.descriptors import Descriptor
-from ...data.rna.paths import root_in, rooted, Struct, struct_at
-from ...data.rna.properties import choices
-from ...ui.layout.rows import operator_button, OperatorButton, realized, RowDraw
-from ..collections import created, relinked
+from ...data.rna.enums import choices
+from ...data.rna.paths import root_in, rooted, struct_at
+from ...ui.layout.members import Member
+from ...ui.layout.rows import OperatorButton, realized, RowDraw
+from ...ui.layout.widgets import LightLinking
+from ..collections import collection_entries, created, relinked
 from ..objects import active_object
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -43,7 +48,7 @@ class Unlinking(bpy.types.PropertyGroup):
 
 
 class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
-    """Receiver and blocker sets using native Blender 5.4 `LightLinking` rows, stock link operators, and one unlink operator."""
+    """Receiver and blocker sets using native `LightLinking` rows, stock link operators, and one unlink operator."""
 
     sets: ClassVar[Mapping[Descriptor, Ownership[bpy.types.Collection]]] = MappingProxyType({
         link: Ownership(kind=bpy.types.Collection, key=link.prop.identifier, saved=Saved.USED) for link in LINKERS
@@ -59,59 +64,67 @@ class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
         def reach(context: bpy.types.Context) -> Option[bpy.types.ObjectLightLinking]:
             return root_in(bpy.types.ViewLayer, context).bind(lambda layer: option.of_optional(layer.objects.active)).map(lambda item: item.light_linking)
 
-        def linking(link: Descriptor) -> RowDraw:
-            link_btn = Placement(LINKERS[link], {LINK_STATE.prop.identifier: "INCLUDE"})
-            unlink_btn = Placement(bpy.ops.object.light_linking_unlink_from_collection)
-
-            def draw_set(layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
-                match reach(context):
-                    case Some(light_linking):
-                        row = layout.row()
-                        row.column().template_light_linking_collection(row, light_linking, link.prop.identifier)
-                        controls = row.column(align=True)
-                        identity.telemetry.faulted(operator_button(controls, identity, link_btn, {"icon": "ADD", "text": ""}))
-                        identity.telemetry.faulted(operator_button(controls, identity, unlink_btn, {"icon": "REMOVE", "text": ""}))
-                    case _:
-                        return
-
-            return draw_set
-
-        unlinks = tuple(OperatorButton(target=Placement(light_linking_unlink, {"collection": link.prop.identifier})) for link in self.sets)
-        return realized((*(linking(link) for link in self.sets), *unlinks), identity)
+        return realized(
+            tuple(
+                LightLinking(
+                    target=Member(root=bpy.types.ObjectLightLinking, path=link.path, reach=Some(reach)),
+                    controls=(
+                        OperatorButton(target=Placement(LINKERS[link], {LINK_STATE.prop.identifier: LINK_STATE.prop.default}), keywords={"icon": "ADD", "text": ""}),
+                        OperatorButton(target=Placement(bpy.ops.object.light_linking_unlink_from_collection), keywords={"icon": "REMOVE", "text": ""}),
+                        OperatorButton(target=Placement(light_linking_unlink, {"collection": link.prop.identifier})),
+                    ),
+                )
+                for link in self.sets
+            ),
+            identity,
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 def linked(
-    emitter: bpy.types.Object, link: Descriptor, members: tuple[bpy.types.Object, ...], state: str, owner: bpy.types.Object, context: bpy.types.Context, identity: Identity
+    emitter: bpy.types.Object,
+    link: Descriptor,
+    members: tuple[bpy.types.Object | bpy.types.Collection, ...],
+    owner: bpy.types.Object,
+    identity: Identity,
+    /,
+    *,
+    state: str = LINK_STATE.prop.default,
+    replace: bool = False,
+    scope: Option[ExitStack] = NOTHING,
 ) -> Outcome[bpy.types.Collection]:
-    """Links objects into an emitter set at a state through the set's stock link operator.
+    """Writes object or collection link states without requiring an editor or selection."""
+    slot, ownership = emitter.light_linking, LightLinks.sets[link]
+    origin, wanted = Some(owner), dict.fromkeys(members)
 
-    The set is the collection in the emitter's link slot, an owned one created for an empty slot.
+    def write(descriptor: Descriptor, target: bpy.types.ObjectLightLinking | bpy.types.CollectionLightLinking, value: str | bpy.types.Collection, /) -> Outcome[None]:
+        return descriptor.write(target, value).map(lambda prior: prior.map(lambda before: rollback.callback(setattr, target, descriptor.prop.identifier, before))).map(lambda _: None)
 
-    Args:
-        emitter: Object with set receiving members.
-        link: Receiver or blocker member of `ObjectLightLinking`.
-        members: Objects to link.
-        state: `link_state` identifier.
-        owner: Object an owned collection serves, emitter or rig target.
-        context: Context the stock operator runs under with the emitter active and the objects selected.
-        identity: Identity marking an owned collection.
+    def configured(collection: bpy.types.Collection) -> Outcome[bpy.types.Collection]:
+        replace_owned = replace and ownership.marked(identity, collection).filter(lambda mark: mark.of == origin).is_some()
+        stale = tuple(item for item in collection_entries(collection) if item not in wanted) if replace_owned else ()
 
-    Returns:
-        Set collection, or faults of the slot collection and the operator call.
-    """
-    return (
-        struct_at(emitter.light_linking, link.path, bpy.types.Collection)
-        .map(Ok)
-        .default_with(
-            lambda: LightLinks.sets[link].made(
-                identity, lambda: created(NOTHING, f"{owner.name} {link.prop.name}"), of=Some(owner), filled=lambda held: link.write(emitter.light_linking, held).map(lambda _: held)
-            )
+        def set_states(_: tuple[bpy.types.Object | bpy.types.Collection, ...]) -> Outcome[None]:
+            entries = collection_entries(collection)
+            return reduce(lambda done, item: done.bind(lambda _: write(LINK_STATE, entries[item].light_linking, state)), wanted, Ok(None))
+
+        return (
+            relinked(collection, stale, linked=False, scope=Some(rollback))
+            .bind(lambda _: relinked(collection, tuple(wanted), linked=True, scope=Some(rollback)))
+            .bind(set_states)
+            .bind(lambda _: write(link, slot, collection))
+            .map(lambda _: collection)
         )
-        .bind(lambda held: called(LINKERS[link], {LINK_STATE.prop.identifier: state}, override=Some(context.temp_override(active_object=emitter, selected_objects=list(members)))).map(lambda _: held))
-    )
+
+    with ExitStack() as rollback:
+        collection = (
+            struct_at(slot, link.path, bpy.types.Collection)
+            .map(Ok)
+            .default_with(lambda: ownership.made(identity, lambda: created(NOTHING, f"{owner.name} {link.prop.name}"), of=origin, scope=Some(rollback)))
+        )
+        return retained(collection.bind(configured), rollback, scope)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

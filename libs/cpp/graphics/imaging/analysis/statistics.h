@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../shading/color.h"
 #include "../../shading/primitives.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
@@ -107,6 +108,7 @@ typedef struct Histogram_accumulate {
     float reference;
     float origin;
     float linear_span;
+    metal_pixel_alpha alpha;
 } Histogram_accumulate;
 
 typedef struct Waveform_parameters {
@@ -151,8 +153,33 @@ static_assert(sizeof(Lighting_levels) == 16U && alignof(Lighting_levels) == 4U);
 static_assert(sizeof(Lighting_gradients) == 4U && alignof(Lighting_gradients) == 4U);
 static_assert(sizeof(Lighting_band) == 20U && alignof(Lighting_band) == 4U);
 static_assert(sizeof(Reference_scene) == 36U && alignof(Reference_scene) == 4U);
-static_assert(sizeof(Histogram_accumulate) == 36U && alignof(Histogram_accumulate) == 4U);
+static_assert(sizeof(Histogram_accumulate) == 40U && alignof(Histogram_accumulate) == 4U);
 static_assert(sizeof(Waveform_parameters) == 20U && alignof(Waveform_parameters) == 4U);
 static_assert(sizeof(Vectorscope_parameters) == 76U && alignof(Vectorscope_parameters) == 4U);
 static_assert(sizeof(Chromaticity_parameters) == 72U && alignof(Chromaticity_parameters) == 4U);
 static_assert(sizeof(Chart_patches) == 84U && alignof(Chart_patches) == 4U);
+
+#ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+template <typename Read, typename Write>
+[[gnu::always_inline]] static inline auto histogram_prefix(const uint bins, const uint lane, const Read read, const Write write) -> void {
+    const uint width = metal::simd_sum(1U);
+    const auto zero = decltype(read(0U))(0U);
+    static_cast<void>(fold(0U, bins, width, zero, [&](const uint base, const auto prior) {
+        const uint bin = base + lane;
+        const auto through = prior + metal::simd_prefix_inclusive_sum(bin < bins ? read(bin) : zero);
+        const auto total = metal::simd_shuffle(through, ushort(width - 1U));
+        return bin < bins ? (write(bin, through), total) : total;
+    }));
+}
+
+template <typename Read>
+static inline auto histogram_rank(const uint bins, const float share, const Read read) -> uint {
+    const uint count = read(bins - 1U);
+    const uint rank = metal::min(count, metal::max(1U, uint(metal::ceil(share * float(count)))));
+    return partition_point(0U, bins, [&](const uint at) { return read(at) < rank; });
+}
+
+#endif

@@ -134,7 +134,12 @@ static inline auto iris_integral(const metal_iris_parameters iris, const T radiu
             };
             return half_width * integrate(term);
         };
-        const auto sweep = [&](const auto& self, const float start, const T sum) __attribute__((always_inline)) -> T {
+        struct Sweep {
+            float start;
+            T sum;
+        };
+        const auto sweep = [&](const uint, const Sweep held) {
+            const float start = held.start;
             const float4 later = metal::min(metal::select(float4(INFINITY), corners, corners > start), metal::select(float4(INFINITY), axes, axes > start));
             const float mark = metal::min(metal::min(later.x, later.y), metal::min(later.z, later.w));
             const float count = metal::ceil((start - phase) / sector);
@@ -145,10 +150,12 @@ static inline auto iris_integral(const metal_iris_parameters iris, const T radiu
             const float2 range = crossing(bearing(middle));
             const bool hit = !(range.y <= range.x);
             const float next = metal::select(mark, end, hit);
-            const T total = hit ? sum + quadrature(middle, (end - start) / 2.0F, boundary(split ? blade - half_sector : 0.0F)) : sum;
-            return next < math_tau ? self(self, next, total) : total;
+            const T total = hit ? held.sum + quadrature(middle, (end - start) / 2.0F, boundary(split ? blade - half_sector : 0.0F)) : held.sum;
+            return Sweep{next, total};
         };
-        return metal::select(sweep(sweep, 0.0F, T(0.0F)) / (6.0F * iris.squeeze), T(NAN), metal::any(metal::isnan(corners)));
+        const uint intervals = 8U + (split ? 2U * (uint(iris.blades) + 1U) : 0U);
+        const T sum = fold(0U, intervals, 1U, Sweep{0.0F, T(0.0F)}, sweep, [](const Sweep held) { return held.start < math_tau; }).sum;
+        return metal::select(sum / (6.0F * iris.squeeze), T(NAN), metal::any(metal::isnan(corners)));
     };
     return metal::select(metal::select(metal::any(!(empty || full)) ? integral() : T(0.0F), T((box.z - box.x) * (box.w - box.y)), full), T(0.0F), empty);
 }
@@ -156,11 +163,8 @@ static inline auto iris_integral(const metal_iris_parameters iris, const T radiu
 template <typename T>
 static inline auto iris_mass(const metal_iris_parameters iris, const T radius, const float ramp, const float4 box, const metal_table_texture rule) -> T {
     const uint nodes = rule.get_width();
-    const auto integrate = [&](const auto& term) __attribute__((always_inline)) {
-        const auto section = [&](const auto& self, const T sum, const uint node)
-                                 __attribute__((always_inline)) -> T { return node < nodes ? self(self, sum + term(rule.read(uint2(node, 0U)).xy), node + 1U) : sum; };
-        return section(section, T(0.0F), 0U);
-    };
+    const auto integrate = [&](const auto& term)
+                               __attribute__((always_inline)) { return fold(0U, nodes, 1U, T(0.0F), [&](const uint node, const T sum) { return sum + term(rule.read(uint2(node, 0U)).xy); }); };
     return iris_integral(iris, radius, ramp, box, integrate);
 }
 

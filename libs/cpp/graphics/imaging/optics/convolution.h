@@ -6,6 +6,8 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+enum { feature_inputs = 16, feature_width = 8, feature_height = 4, feature_channels = 32, feature_simdgroups = 4, feature_kernel = 3 };
+
 typedef struct Convolution {
     uint32_t width;
     uint32_t height;

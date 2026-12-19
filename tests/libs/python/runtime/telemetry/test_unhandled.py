@@ -1,5 +1,6 @@
 """Exceptions reaching the process hooks or leaving the scope of `telemetry.unhandled`: their records, the package filter, the hooks held before, and the hooks restored after."""
 
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack
 import functools
 import gc
@@ -12,11 +13,7 @@ import msgspec
 import pytest
 from structlog.stdlib import BoundLogger
 
-from rasm.telemetry import unhandled
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_JSON = msgspec.json.Decoder(dict[str, object])
+from rasm.telemetry.entries import unhandled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -46,7 +43,7 @@ class _Collected:
 )
 def test_process_hook_logs_eligible_exceptions_once(
     log: BoundLogger,
-    written: io.StringIO,
+    entries: Callable[[], Iterator[dict[str, object]]],
     held: list[type[BaseException]],
     monkeypatch: pytest.MonkeyPatch,
     error: BaseException,
@@ -57,46 +54,41 @@ def test_process_hook_logs_eligible_exceptions_once(
     """The process hook records eligible exceptions once, filters packages and interrupts, and delegates every exception."""
     monkeypatch.setattr(sys, "excepthook", lambda kind, _value, _frames: held.append(kind))
     with ExitStack() as stack:
-
-        def attach(_: int, /) -> None:
-            stack.enter_context(unhandled(log, *packages))
-
-        seq.iter(attach)(range(depth))
+        seq.iter(stack.enter_context)(unhandled(log, *packages) for _ in range(depth))
         caught = _raised(error)
         sys.excepthook(type(caught), caught, caught.__traceback__)
-    assert [
-        (line["severity_text"], line["body"], line["event_name"], msgspec.convert(line["attributes"], dict[str, object])["exception.type"])
-        for line in map(_JSON.decode, written.getvalue().splitlines())
-    ] == expected
+    assert [(line["severity_text"], line["body"], line["event_name"], msgspec.convert(line["attributes"], dict[str, object])["exception.type"]) for line in entries()] == expected
     assert held == [type(error)]
 
 
-def test_an_exception_ending_a_thread_is_one_error_record(log: BoundLogger, written: io.StringIO, held: list[type[BaseException]], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_exception_ending_a_thread_is_one_error_record(
+    log: BoundLogger, entries: Callable[[], Iterator[dict[str, object]]], held: list[type[BaseException]], monkeypatch: pytest.MonkeyPatch
+) -> None:
     """An exception ending a thread writes an `ERROR` record and reaches the thread hook held before."""
     monkeypatch.setattr(threading, "excepthook", lambda arguments: held.append(arguments.exc_type))
     with unhandled(log):
         thread = threading.Thread(target=functools.partial(msgspec.json.decode, b"frames"))
         thread.start()
         thread.join()
-    assert [(line["severity_text"], line["event_name"]) for line in map(_JSON.decode, written.getvalue().splitlines())] == [("ERROR", "DecodeError")]
+    assert [(line["severity_text"], line["event_name"]) for line in entries()] == [("ERROR", "DecodeError")]
     assert held == [msgspec.DecodeError]
 
 
-def test_an_unraisable_exception_is_one_error_record(log: BoundLogger, written: io.StringIO, held: list[type[BaseException]], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_an_unraisable_exception_is_one_error_record(log: BoundLogger, entries: Callable[[], Iterator[dict[str, object]]], held: list[type[BaseException]], monkeypatch: pytest.MonkeyPatch) -> None:
     """An exception a finalizer raises writes an `ERROR` record and reaches the unraisable hook held before."""
     monkeypatch.setattr(sys, "unraisablehook", lambda arguments: held.append(arguments.exc_type))
     with unhandled(log):
         _Collected()
         gc.collect()
-    assert [(line["severity_text"], line["body"]) for line in map(_JSON.decode, written.getvalue().splitlines())] == [("ERROR", "finalizer failed")]
+    assert [(line["severity_text"], line["body"]) for line in entries()] == [("ERROR", "finalizer failed")]
     assert held == [ValueError]
 
 
-def test_an_exception_leaving_the_scope_is_logged_and_raised(log: BoundLogger, written: io.StringIO) -> None:
+def test_an_exception_leaving_the_scope_is_logged_and_raised(log: BoundLogger, entries: Callable[[], Iterator[dict[str, object]]]) -> None:
     """An exception leaving the scope writes a `FATAL` record and propagates unchanged."""
     with pytest.raises(LookupError, match="no frame"), unhandled(log):
         raise LookupError("no frame")
-    assert [(line["severity_text"], line["event_name"]) for line in map(_JSON.decode, written.getvalue().splitlines())] == [("FATAL", "LookupError")]
+    assert [(line["severity_text"], line["event_name"]) for line in entries()] == [("FATAL", "LookupError")]
 
 
 def test_leaving_restores_the_held_hooks(log: BoundLogger, monkeypatch: pytest.MonkeyPatch) -> None:

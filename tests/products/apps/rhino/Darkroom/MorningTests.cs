@@ -70,19 +70,21 @@ public sealed class MorningTests(Fixtures fixtures) {
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
         WorkItem<QueueJob, QueueProgress> work = Studio.Work(WorkStatus.Completed, [shot]);
         DarkroomState room = Studio.Room(doc);
-        RunReading run = room.Run with { Work = Some(work), Kept = [(shot.Id, new KeptGeneration(shot.Id, SequenceNumber.MinValue, 1L, DateTime.UnixEpoch))] };
+        KeptGeneration print = new(shot.Id, SequenceNumber.MinValue, 1L, DateTime.UnixEpoch);
+        RunReading run = room.Run with { Work = Some(work), Kept = [(shot.Id, print)], RunPrints = [(shot.Id, print)] };
         DarkroomState morning = room with { Run = run, Queue = room.Queue.Added(shot) };
 
         Instant end = Instant.FromUtc(2026, 12, 17, 4, 30);
         TakeProgress skipped = new(None, [], None) { SkippedAt = Some(end), PriorFailure = Some("Out of memory") };
         RunReading failed = new(Some(work with { Checkpoint = Some(new QueueProgress(end, new BatchProgress([skipped]))) }),
-            Alive: false, None, new RenderFindings([]), [shot.Id]);
+            Alive: false, None, new RenderFindings([]), [shot.Id]) { Kept = run.Kept };
         DarkroomState empty = morning with { Run = failed };
         Assert.True(empty.MorningWall);
         Assert.Equal(shot, Assert.Single(Assert.Single(ViewRows.WallEntries.Member.Read(empty).ToSeq())));
         Assert.Empty(empty.Deliverable);
         Assert.False((morning with { Run = run with { Work = Some(work with { Status = WorkStatus.Cancelled }) } }).Walled);
         Assert.True(morning.MorningWall);
+        Assert.Equal(shot, Assert.Single(morning.Deliverable));
         DarkroomState closed = morning.ShutWall();
         DarkroomState browsing = closed with {
             Run = room.Run,
@@ -118,8 +120,8 @@ public sealed class MorningTests(Fixtures fixtures) {
         Assert.Equal(hover.Effects.Effects, Assert.IsType<PictureKind.Graded>(released.Shown(session)).Stack.Effects);
         Assert.Equal(document.Effects, Assert.IsType<PictureKind.Graded>(left.Shown(session)).Stack.Effects);
         Assert.Equal(look.Effects.Effects, Assert.IsType<PictureKind.Graded>(released.Shown(session with { Tool = DarkroomInterface.Views })).Stack.Effects);
-        Assert.Equal(look.Effects.Effects, room.ViewStack.Effects);
-        Assert.Equal(document.Effects, (left with { View = left.View with { Entry = None } }).ViewStack.Effects);
+        Assert.Equal(look.Effects.Effects, room.ViewStack.ThrowIfFail().Effects);
+        Assert.Equal(document.Effects, (left with { View = left.View with { Entry = None } }).ViewStack.ThrowIfFail().Effects);
     }
 
     [Fact]

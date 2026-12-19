@@ -73,14 +73,16 @@ public record PixelKernel(Assembly Library, string Entry, ReadOnlyMemory<byte> P
     public Seq<(int Offset, PixelPass Plane)> Planes { get; init; } = [];
     public Seq<PixelTable> Tables { get; init; } = [];
     public long Taps { get; init; } = 1L;
+    public Option<PixelExtent> Block { get; init; }
     public bool SupportsRegions { get; init; }
 
     public virtual bool Equals([NotNullWhen(true)] PixelKernel? other)
         => other is not null
-        && (EqualityContract, Library, Entry, Taps, SupportsRegions, Tables, Planes) == (other.EqualityContract, other.Library, other.Entry, other.Taps, other.SupportsRegions, other.Tables, other.Planes)
+        && (EqualityContract, Library, Entry, Taps, Block, SupportsRegions, Tables, Planes)
+            == (other.EqualityContract, other.Library, other.Entry, other.Taps, other.Block, other.SupportsRegions, other.Tables, other.Planes)
         && Parameters.Span.SequenceEqual(other.Parameters.Span);
 
-    public override int GetHashCode() => HashCode.Combine(Library, Entry, Taps, SupportsRegions, Tables, Planes, Parameters.Span.GetDjb2HashCode());
+    public override int GetHashCode() => HashCode.Combine(Library, Entry, Taps, Block, SupportsRegions, Tables, Planes, Parameters.Span.GetDjb2HashCode());
 }
 
 public sealed record PixelKernel<TParameters> : PixelKernel where TParameters : unmanaged {

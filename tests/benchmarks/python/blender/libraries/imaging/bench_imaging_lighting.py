@@ -6,9 +6,9 @@ import numpy
 import PyOpenColorIO
 
 from rasm.imaging.analysis.lighting import Lighting, LightingReading
-from rasm.testing import settled
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 

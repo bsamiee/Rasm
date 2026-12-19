@@ -42,7 +42,10 @@ static inline auto pair_texture_endpoint(
     const auto aligned = [&] {
         const float4 texel = image.read(at);
         const bool preserve = input.encoding == output.encoding && input.alpha == output.alpha;
-        return !preserve ? display_encoded(display_decoded(texel, input), output) : output.alpha == metal_pixel_alpha_opaque ? float4(texel.rgb, 1.0F) : texel;
+        const bool straight = input.alpha == metal_pixel_alpha_straight && output.alpha == metal_pixel_alpha_straight;
+        return preserve   ? float4(texel.rgb, output.alpha == metal_pixel_alpha_opaque ? 1.0F : texel.a)
+               : straight ? float4(display_encoded(display_decoded(texel.rgb, input.encoding), output.encoding), texel.a)
+                          : display_encoded(display_decoded(texel, input), output);
     };
     return metal::all(pair_texture_extent(image) == extent) ? aligned() : display_encoded(pair_texture_sample(image, (float2(at) + 0.5F) / extent, input, manual_filter), output);
 }
@@ -181,8 +184,7 @@ template <typename Sources, typename Path>
             };
             return metal::mix(shutter.interval.x, shutter.interval.y, shutter.taper > 0.0F ? tapered() : share);
         };
-        const auto gather = [&](const auto& self, const uint index, const float4 sum) -> float4 { return index < taps ? self(self, index + 1U, sum + sample(time(index))) : sum; };
-        return gather(gather, 0U, float4(0.0F)) / float(taps);
+        return fold(0U, taps, 1U, float4(0.0F), [&](const uint index, const float4 sum) { return sum + sample(time(index)); }) / float(taps);
     };
     return shutter.interval.x == shutter.interval.y ? sample(shutter.interval.x) : exposed();
 }

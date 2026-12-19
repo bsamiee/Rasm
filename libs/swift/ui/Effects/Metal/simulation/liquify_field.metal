@@ -34,8 +34,7 @@
         };
         return metal::all(metal::abs(at - stroke.center) < stroke.radius) ? warped() : at;
     };
-    const auto traced = [&](const auto& self, const uint remaining, const float2 at) -> float2 { return remaining > 0U ? self(self, remaining - 1U, origin(at, strokes[remaining - 1U])) : at; };
-    const float2 start = traced(traced, count, p);
+    const float2 start = fold(0U, count, 1U, p, [&](const uint index, const float2 at) { return origin(at, strokes[count - 1U - index]); });
     const auto interpolated = [&] {
         constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_edge);
         const float2 texel = start - 0.5F;

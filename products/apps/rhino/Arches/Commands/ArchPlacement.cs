@@ -389,7 +389,7 @@ internal static class ArchPlacement {
     private static Prompt<StageStep<Placing, PlacedArch>> Started(CommandRun run, Placing stage)
         => Prompt.Of(stage.BothSides ? "Middle of span" : "Start of span", new PointRequest {
             Faces = Conversions.Present<Func<FaceHit, bool>>(stage.Plane == ArchPlane.Facing, ArchGround.Surface),
-            Preview = Some<Func<PointMove, Widget>>(move => move.View.Space is Space.Model
+            Preview = Some<Func<PointMove, Widget>>(move => move.View.Space == Space.Model
                 ? GuideDrawing.Aimed(move, ArchGround.Resolved(move.Resolved, move.View, move.Face), stage.Plane) : Widget.Empty),
         }, pick => IO.lift(ArchGround.Of(pick))
             .Map(ground => stage with { Site = Some<PlacementSite>(new PlacementSite.Springing(ground)) })

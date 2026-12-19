@@ -56,11 +56,8 @@ public abstract class FramePassBenchmarks {
             PassEncoder encoder = use(PassEncoder.For(device)).Run(scope);
             _encoder = encoder;
             IMTLTexture Upload(PixelFrame frame) => use(IO.lift(() => encoder.Textures.Uploaded(frame))).Run(scope);
-            IMTLTexture AllocateTarget() {
-                using MTLTextureDescriptor destination = TexturePool.Described(Output, 1, MTLStorageMode.Shared);
-                destination.PixelFormat = MTLPixelFormat.RGBA32Float;
-                return use(IO.lift(() => encoder.Textures.Allocated(destination))).Run(scope);
-            }
+            IMTLTexture AllocateTarget()
+                => use(IO.lift(() => TexturePool.WithImage(Output, 1, MTLStorageMode.Shared, encoder.Textures.Allocated))).Run(scope);
 
             (IMTLTexture Read, UInt128 Digest, FrozenDictionary<GuideRole, IMTLTexture> Guides, FrozenDictionary<GuideRole, UInt128> GuideDigests) PreparedSource(uint seed) {
                 FramePixels source = Source(seed);

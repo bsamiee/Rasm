@@ -4,8 +4,8 @@ from typing import Annotated
 
 import bpy
 
-from rasm.blender.data import Registration
-from rasm.blender.settings import Attachment
+from rasm.blender.data.lifecycle.registration import Registration
+from rasm.blender.settings.attachments import Attachment
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
