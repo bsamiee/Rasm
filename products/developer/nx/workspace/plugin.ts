@@ -7,30 +7,45 @@ import { Array, Config, Effect, Predicate, Record, Schema } from 'effect';
 
 const HOOKS = '.config/hk.pkl';
 const UPGRADE_INPUTS = ['flake.nix', HOOKS, '.github/workflows/*.{yml,yaml}', '**/action.{yml,yaml}'];
-const UPDATE_ACTIONS = String.raw`set -euo pipefail
+const UPDATE_PINS = String.raw`set -euo pipefail
 mode=$1
 shift
 root=$PWD
 lock=.github/workflows/actions.lock
+runners=.github/workflows/runners.json
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-[[ ! -d .github ]] || tar -cf - .github | tar -xf - -C "$stage"
-tar -cf - "$@" | tar -xf - -C "$stage"
+files=()
+actions=()
+while [[ $1 != -- ]]; do
+    files+=("$1")
+    case $1 in *.yml|*.yaml) actions+=("$1") ;; esac
+    shift
+done
+shift
+for path in flake.lock "$lock" "$runners"; do [[ ! -f $path ]] || files+=("$path"); done
+tar -cf - "${'$'}{files[@]}" | tar -xf - -C "$stage"
 cd "$stage"
 git init --quiet
 git add --all
-rm -f "$lock"
-jactionlint update --apply
-[[ ! -f $root/flake.lock ]] || jq -r '.nodes as $nodes | $nodes[.root].inputs[] | strings | $nodes[.].locked | select(.type == "github") | "(\(.owner)/\(.repo | gsub("[.]"; "[.]"))(?:/[^@\\s]+)?)@[0-9a-f]{40}\t$1@\(.rev)"' "$root/flake.lock" |
-    while IFS=$'\t' read -r pattern replacement; do sd -- "$pattern" "$replacement" "$@"; done
-[[ ! -f $root/$lock ]] || gh-actions-lock --no-narrow --no-interactive
+[[ ! -f flake.nix ]] || (
+    cd "$root"
+    nix flake update "$@" --output-lock-file "$stage/flake.lock"
+)
+[[ ${'$'}{#actions[@]} == 0 || $# -gt 0 ]] || jactionlint update --apply
+[[ ! -f flake.lock || ${'$'}{#actions[@]} == 0 ]] || jq -r '.nodes as $nodes | $nodes[.root].inputs[] | strings | $nodes[.].locked | select(.type == "github") | "(\(.owner)/\(.repo | gsub("[.]"; "[.]"))(?:/[^@\\s]+)?)@[0-9a-f]{40}\t$1@\(.rev)"' flake.lock |
+    while IFS=$'\t' read -r pattern replacement; do sd -- "$pattern" "$replacement" "${'$'}{actions[@]}"; done
+[[ ! -f $runners ]] || nix eval --json --inputs-from "path:$stage" platform#lib.ciPlan.runners | (cd "$root" && oxfmt --stdin-filepath "$runners") >"$runners"
+[[ ! -f $root/$lock ]] || { rm -f "$lock"; gh-actions-lock --no-narrow --no-interactive; }
+[[ ! -f flake.lock || ! -f ${HOOKS} ]] || {
+    version=$(cd "$root" && nix eval --reference-lock-file "$stage/flake.lock" --raw .#hk.version)
+    sd -- 'download/v[^/]+/hk@[^#]+' "download/v$version/hk@$version" ${HOOKS}
+}
+git add -N --all
 case $mode in
-    apply) tar -cf - --exclude=.git . | tar -xf - -C "$root" ;;
+    apply) git diff --name-only -z | rsync -a --from0 --files-from=- ./ "$root/" ;;
     preview) git --no-pager diff ;;
 esac`;
-const PIN_HOOKS = String.raw`set -euo pipefail
-version=$(nix eval --raw .#hk.version)
-sd "$@" -- 'download/v[^/]+/hk@[^#]+' "download/v$version/hk@$version" ${HOOKS}`;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -45,12 +60,9 @@ const plugin = Plugin({
                 ? Effect.gen(function* () {
                       const [flakeFiles = [], hooks = [], ...actions] = yield* glob(UPGRADE_INPUTS);
                       const flake = Array.isReadonlyArrayNonEmpty(flakeFiles);
-                      const workflows = actions.flat();
-                      const commands = [
-                          ...(flake ? [{ apply: Array.make('nix', 'flake', 'update'), preview: Array.make('nix', 'flake', 'update', '--output-lock-file', '/dev/stdout') }] : []),
-                          ...(workflows.length > 0 ? [{ apply: Array.make('bash', '-c', UPDATE_ACTIONS, 'actions', 'apply', ...workflows), preview: Array.make('bash', '-c', UPDATE_ACTIONS, 'actions', 'preview', ...workflows) }] : []),
-                          ...(flake && hooks.length > 0 ? [{ apply: Array.make('bash', '-c', PIN_HOOKS, 'hooks'), preview: Array.make('bash', '-c', PIN_HOOKS, 'hooks', '--preview') }] : []),
-                      ];
+                      const files = [...flakeFiles, ...hooks, ...actions.flat()];
+                      const command = (mode: string) => Array.make('bash', '-c', UPDATE_PINS, 'pins', mode, ...files, '--');
+                      const commands = flake || actions.some(Array.isReadonlyArrayNonEmpty) ? [{ apply: command('apply'), preview: command('preview'), forwardAllArgs: true }] : [];
                       return {
                           ...unregistered('.'),
                           listings: UPGRADE_INPUTS,

@@ -1,0 +1,39 @@
+{
+    "name": "@rasm/metrics",
+    "version": "0.1.0",
+    "description": "Schema-bounded OpenTelemetry metrics, UCUM units, derived histogram boundaries, Node collectors, and OTLP export over Effect Metric",
+    "files": [
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
+    ],
+    "type": "module",
+    "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
+    "exports": {
+        "./collectors/host.node": "./collectors/host.node.ts",
+        "./collectors/os-counters": "./collectors/os-counters.ts",
+        "./collectors/v8.node": "./collectors/v8.node.ts",
+        "./errors": "./errors.ts",
+        "./host-resource.node": "./host-resource.node.ts",
+        "./measurement/boundaries": "./measurement/boundaries.ts",
+        "./measurement/instrument": "./measurement/instrument.ts",
+        "./measurement/operation": "./measurement/operation.ts",
+        "./measurement/unit": "./measurement/unit.ts",
+        "./meter": "./meter.ts",
+        "./otlp": "./otlp.ts",
+        "./package.json": "./package.json"
+    },
+    "dependencies": {
+        "@opentelemetry/semantic-conventions": "catalog:",
+        "@rasm/errors": "workspace:*"
+    },
+    "devDependencies": {
+        "@types/node": "catalog:",
+        "effect": "catalog:"
+    },
+    "peerDependencies": {
+        "effect": "catalog:peers"
+    }
+}

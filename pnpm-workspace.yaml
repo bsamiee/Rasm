@@ -299,6 +299,7 @@ catalog:
     '@pulumi/github': '6.16.0-alpha.1797255863'
     '@pulumi/pulumi': '3.281.0-alpha.x0db1c98'
     '@pulumi/tailscale': '1.0.0-alpha.1797259739'
+    '@pulumi/tls': '5.7.0-alpha.1797630815'
 
     # --- [COMPILERS]
 

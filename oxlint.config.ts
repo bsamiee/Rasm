@@ -132,7 +132,7 @@ export default defineConfig({
                     ...['nanoid', 'ulid', 'uuid'].map((name) => ({ name, message: 'Generate identifiers through `SecureRandom` from `effect/crypto`' })),
                     { name: 'netmask', message: 'Parse and inspect IP CIDR blocks through `NetAddress` from `effect/net`' },
                     { name: 'node:crypto', importNames: ['getRandomValues', 'randomBytes', 'randomInt', 'randomUUID'], message: 'Generate identifiers and bytes through `SecureRandom` from `effect/crypto`' },
-                    { name: 'node:perf_hooks', message: 'Read monotonic time through `Clock` from `effect`' },
+                    { name: 'node:perf_hooks', importNames: ['performance'], message: 'Read monotonic time through `Clock` from `effect`' },
                     { name: 'node:process', importNames: ['hrtime', 'nextTick'], message: 'Read monotonic time through `Clock`, and yield through `Effect.yieldNow`' },
                     { name: 'node:process', importNames: ['env'], message: 'Read `process.env` at each use, as the `env` export keeps the object `process.env` held at import and misses a replaced environment' },
                     ...['node:timers', 'node:timers/promises'].map((name) => ({ name, message: 'Schedule delays and intervals through `Effect.sleep`, `Effect.repeat` with a `Schedule`, or `Effect.yieldNow`' })),
