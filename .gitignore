@@ -15,7 +15,7 @@ node_modules/
 .cache
 .git/
 .mypy_worker.*.json
-.nx/migrate-runs
+.nx
 *.tsbuildinfo
 .swiftpm/configuration/registries.json
 .swiftpm/xcode/package.xcworkspace/contents.xcworkspacedata

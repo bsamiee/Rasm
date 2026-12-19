@@ -60,9 +60,9 @@ Workspace configuration and operations for Nx plugins.
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
 - Playwright targets set `parallelism: false` unless they wait on a `webServer` task, as each run sizes its workers from every CPU
 - SwiftPM owns its scratch directory. Xcode builds and runs its test schemes through `xcodebuild test`
-- After `nx clean rasm -c cache` succeeds, `nx reset` clears this checkout’s Nx cache, workspace data, and daemon state
-- Task outputs sit in `.cache/.build/nx/cache`, which `nx.json` `cacheDirectory` names, so Nx keeps nothing under `~/.nx/<id>/`
-- Graph, database, and plugin state sit in `.cache/.build/nx/workspace-data`, set as `NX_WORKSPACE_DATA_DIRECTORY` in the flake
+- After `nx clean rasm -c cache` succeeds, `nx reset` clears the shared Nx cache and database, and this checkout’s workspace data and daemon state
+- Every checkout and worktree of the repository shares one task cache and its database in `~/.nx/<workspace id>/`, so `nx.json` sets no `cacheDirectory` and no shell sets `NX_CACHE_DIRECTORY` or `NX_WORKSPACE_DATA_DIRECTORY`, as either one gives that checkout a private cache
+- Graph and plugin state stay per checkout in the ignored `.nx/workspace-data`
 - To isolate a run, set `NX_WORKSPACE_DATA_DIRECTORY="$dir/workspace-data"` and `NX_CACHE_DIRECTORY="$dir/cache"` under one scratch directory
 
 ## [05]-[REMOTE_CACHE]

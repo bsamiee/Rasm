@@ -127,7 +127,6 @@
                   FOUNDRY_CACHE_DIR = "@root@/.cache/.build/foundry";
                   HK_CACHE_DIR = "@root@/.cache/.build/hk";
                   HYPOTHESIS_STORAGE_DIRECTORY = "@root@/.cache/.build/hypothesis";
-                  NX_WORKSPACE_DATA_DIRECTORY = "@root@/.cache/.build/nx/workspace-data";
                   RYL_SCHEMA_ALLOWED_ORIGINS = "https://www.schemastore.org";
                   RYL_SCHEMA_CACHE_DIR = "@root@/.cache/.build/ryl/schemas";
                   TOMBI_CACHE_HOME = "@root@/.cache/.build/tombi";

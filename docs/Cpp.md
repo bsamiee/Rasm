@@ -52,7 +52,7 @@ Generated paths, which Git ignores:
 |  [11]   | `$XDG_CACHE_HOME/sccache/`                               | Compiler cache, one server per host user         |
 |  [12]   | `.cache/.build/vcpkg/<preset>/{buildtrees,packages}/`    | Port staging of one preset                       |
 |  [13]   | `.cache/.build/llvm/lto/`                                | ThinLTO cache of `release` and `xcode` links     |
-|  [14]   | `.cache/.build/nx/workspace-data/cpp/`                   | Configure records of `@rasm/nx-cpp`              |
+|  [14]   | `.nx/workspace-data/cpp/`                                | Configure records of `@rasm/nx-cpp`              |
 |  [15]   | `CMakeUserPresets.json`                                  | Local presets one machine adds                   |
 
 Layout rules:

@@ -6,7 +6,7 @@ import detectIndent from 'detect-indent';
 import { detectNewlineGraceful } from 'detect-newline';
 import { Array, Effect, FileSystem, Function, flow, Option, Record, Result, Schema, type SchemaAST, SchemaTransformation, String, Struct, UndefinedOr } from 'effect';
 import { applyEdits, type JSONPath, type ModificationOptions, modify } from 'jsonc-parser';
-import { cacheDirectoryForWorkspace, workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
+import { sharedDataDirectory, workspaceDataDirectoryForWorkspace } from 'nx/src/utils/cache-directory';
 import { isContainedRelativePath } from 'nx/src/utils/path';
 import { NxError } from '#/errors';
 
@@ -64,7 +64,7 @@ const NxWorkspace = {
         const prerequisites = taskGraph?.dependencies[createTaskId(projectName, targetName, configurationName)] ?? [];
         const manager = detectPackageManager(root);
         const { exec, ciInstall } = getPackageManagerCommand(manager, root);
-        const env = { NX_CACHE_DIRECTORY: cacheDirectoryForWorkspace(root), NX_WORKSPACE_DATA_DIRECTORY: workspaceDataDirectoryForWorkspace(root), NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined, CACHE_DIR: undefined };
+        const env = { NX_CACHE_DIRECTORY: sharedDataDirectory(root, 'cache'), NX_WORKSPACE_DATA_DIRECTORY: sharedDataDirectory(root, 'workspace-data'), NX_PROJECT_GRAPH_CACHE_DIRECTORY: undefined, CACHE_DIR: undefined };
         return (tree: string) =>
             Effect.gen(function* () {
                 const { run } = yield* Effect.promise(() => import('@rasm/process/child/run'));
