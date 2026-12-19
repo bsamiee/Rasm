@@ -1,0 +1,183 @@
+diff --git a/dist/chunks/encode-DnMVBLW1.cjs b/dist/chunks/encode-DnMVBLW1.cjs
+index d90d7b2..fef91a0 100644
+--- a/dist/chunks/encode-DnMVBLW1.cjs
++++ b/dist/chunks/encode-DnMVBLW1.cjs
+@@ -350,13 +350,13 @@ function transformGlyf(font, glyphInfo) {
+ 				flagStream[flagLen++] = onCurveBit | absDy >> 7 & 14 | ySign;
+ 				glyphStream[glyphLen++] = absDy;
+ 			} else if (dy === 0 && absDx < 1280) {
+-				flagStream[flagLen++] = onCurveBit | 10 | absDx >> 7 & 14 | xSign;
++				flagStream[flagLen++] = onCurveBit + 10 + (absDx >> 7 & 14) + xSign;
+ 				glyphStream[glyphLen++] = absDx;
+ 			} else if (absDx < 65 && absDy < 65) {
+-				flagStream[flagLen++] = onCurveBit | 20 | absDx - 1 & 48 | (absDy - 1 & 48) >> 2 | xySign;
++				flagStream[flagLen++] = onCurveBit + 20 + (absDx - 1 & 48) + ((absDy - 1 & 48) >> 2) + xySign;
+ 				glyphStream[glyphLen++] = (absDx - 1 & 15) << 4 | absDy - 1 & 15;
+ 			} else if (absDx < 769 && absDy < 769) {
+-				flagStream[flagLen++] = onCurveBit | 84 | (absDx - 1 >> 8) * 12 | absDy - 1 >> 6 & 12 | xySign;
++				flagStream[flagLen++] = onCurveBit + 84 + (absDx - 1 >> 8) * 12 + (absDy - 1 >> 6 & 12) + xySign;
+ 				glyphStream[glyphLen++] = absDx - 1;
+ 				glyphStream[glyphLen++] = absDy - 1;
+ 			} else if (absDx < 4096 && absDy < 4096) {
+@@ -574,7 +574,7 @@ function woff2Encode(data, options) {
+ 		tableDirectorySize += require_variable_length.sizeBase128(info.origLength);
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) tableDirectorySize += require_variable_length.sizeBase128(info.transformLength);
+ 	}
+-	const totalSize = 48 + tableDirectorySize + compressed.byteLength;
++	const totalSize = 48 + tableDirectorySize + compressed.byteLength + 3 & -4;
+ 	const output = new WriteBuffer(totalSize);
+ 	output.writeU32(require_variable_length.WOFF2_SIGNATURE);
+ 	output.writeU32(font.flavor);
+@@ -604,6 +604,7 @@ function woff2Encode(data, options) {
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) output.writeBase128(info.transformLength);
+ 	}
+ 	output.writeBytes(compressed);
++	output.writeBytes(new Uint8Array(totalSize - output.offset));
+ 	return output.getBytes();
+ }
+ Object.defineProperty(exports, "woff2Encode", {
+diff --git a/dist/chunks/encode-DshFNRjI.js b/dist/chunks/encode-DshFNRjI.js
+index 7406c78..6c70fda 100644
+--- a/dist/chunks/encode-DshFNRjI.js
++++ b/dist/chunks/encode-DshFNRjI.js
+@@ -350,13 +350,13 @@ function transformGlyf(font, glyphInfo) {
+ 				flagStream[flagLen++] = onCurveBit | absDy >> 7 & 14 | ySign;
+ 				glyphStream[glyphLen++] = absDy;
+ 			} else if (dy === 0 && absDx < 1280) {
+-				flagStream[flagLen++] = onCurveBit | 10 | absDx >> 7 & 14 | xSign;
++				flagStream[flagLen++] = onCurveBit + 10 + (absDx >> 7 & 14) + xSign;
+ 				glyphStream[glyphLen++] = absDx;
+ 			} else if (absDx < 65 && absDy < 65) {
+-				flagStream[flagLen++] = onCurveBit | 20 | absDx - 1 & 48 | (absDy - 1 & 48) >> 2 | xySign;
++				flagStream[flagLen++] = onCurveBit + 20 + (absDx - 1 & 48) + ((absDy - 1 & 48) >> 2) + xySign;
+ 				glyphStream[glyphLen++] = (absDx - 1 & 15) << 4 | absDy - 1 & 15;
+ 			} else if (absDx < 769 && absDy < 769) {
+-				flagStream[flagLen++] = onCurveBit | 84 | (absDx - 1 >> 8) * 12 | absDy - 1 >> 6 & 12 | xySign;
++				flagStream[flagLen++] = onCurveBit + 84 + (absDx - 1 >> 8) * 12 + (absDy - 1 >> 6 & 12) + xySign;
+ 				glyphStream[glyphLen++] = absDx - 1;
+ 				glyphStream[glyphLen++] = absDy - 1;
+ 			} else if (absDx < 4096 && absDy < 4096) {
+@@ -574,7 +574,7 @@ function woff2Encode(data, options) {
+ 		tableDirectorySize += sizeBase128(info.origLength);
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) tableDirectorySize += sizeBase128(info.transformLength);
+ 	}
+-	const totalSize = 48 + tableDirectorySize + compressed.byteLength;
++	const totalSize = 48 + tableDirectorySize + compressed.byteLength + 3 & -4;
+ 	const output = new WriteBuffer(totalSize);
+ 	output.writeU32(WOFF2_SIGNATURE);
+ 	output.writeU32(font.flavor);
+@@ -604,6 +604,7 @@ function woff2Encode(data, options) {
+ 		if ((info.tag === 0x676c7966 || info.tag === 0x6c6f6361) && info.transformVersion === 0 || info.tag === 0x686d7478 && info.transformVersion === 1) output.writeBase128(info.transformLength);
+ 	}
+ 	output.writeBytes(compressed);
++	output.writeBytes(new Uint8Array(totalSize - output.offset));
+ 	return output.getBytes();
+ }
+ export { woff2Encode as t };
+diff --git a/dist/decode.d.ts b/dist/decode.d.ts
+index 959e5b6..841580d 100644
+--- a/dist/decode.d.ts
++++ b/dist/decode.d.ts
+@@ -1,2 +1,2 @@
+-export { woffDecode } from './woff/decode';
+-export { woff2Decode } from './woff2/decode/decode';
++export { woffDecode } from './woff/decode.js';
++export { woff2Decode } from './woff2/decode/decode.js';
+diff --git a/dist/encode.d.ts b/dist/encode.d.ts
+index e73d1c7..0ad8a5d 100644
+--- a/dist/encode.d.ts
++++ b/dist/encode.d.ts
+@@ -1,2 +1,2 @@
+-export { woffEncode, type WoffEncodeOptions } from './woff/encode';
+-export { woff2Encode, type Woff2EncodeOptions } from './woff2/encode/encode';
++export { woffEncode, type WoffEncodeOptions } from './woff/encode.js';
++export { woff2Encode, type Woff2EncodeOptions } from './woff2/encode/encode.js';
+diff --git a/dist/index.d.ts b/dist/index.d.ts
+index 8c6f9da..63d9287 100644
+--- a/dist/index.d.ts
++++ b/dist/index.d.ts
+@@ -1,4 +1,4 @@
+-export { woffDecode } from './woff/decode';
+-export { woffEncode, type WoffEncodeOptions } from './woff/encode';
+-export { woff2Decode } from './woff2/decode/decode';
+-export { woff2Encode, type Woff2EncodeOptions } from './woff2/encode/encode';
++export { woffDecode } from './woff/decode.js';
++export { woffEncode, type WoffEncodeOptions } from './woff/encode.js';
++export { woff2Decode } from './woff2/decode/decode.js';
++export { woff2Encode, type Woff2EncodeOptions } from './woff2/encode/encode.js';
+diff --git a/dist/shared/variable-length.d.ts b/dist/shared/variable-length.d.ts
+index b9ec9eb..de1bf94 100644
+--- a/dist/shared/variable-length.d.ts
++++ b/dist/shared/variable-length.d.ts
+@@ -1,4 +1,4 @@
+-import type { ReadBuffer } from '../woff2/decode/buffer';
++import type { ReadBuffer } from '../woff2/decode/buffer.js';
+ export declare function read255UShort(buf: ReadBuffer): number | null;
+ export declare function readBase128(buf: ReadBuffer): number | null;
+ export declare function sizeBase128(value: number): number;
+diff --git a/dist/woff/index.d.ts b/dist/woff/index.d.ts
+index 99ed5bb..395316d 100644
+--- a/dist/woff/index.d.ts
++++ b/dist/woff/index.d.ts
+@@ -1,2 +1,2 @@
+-export { woffDecode } from './decode';
+-export { woffEncode, type WoffEncodeOptions } from './encode';
++export { woffDecode } from './decode.js';
++export { woffEncode, type WoffEncodeOptions } from './encode.js';
+diff --git a/dist/woff-decode.d.ts b/dist/woff-decode.d.ts
+index a25a619..ef54c26 100644
+--- a/dist/woff-decode.d.ts
++++ b/dist/woff-decode.d.ts
+@@ -1 +1 @@
+-export { woffDecode } from './woff/decode';
++export { woffDecode } from './woff/decode.js';
+diff --git a/dist/woff-encode.d.ts b/dist/woff-encode.d.ts
+index c320522..bed24ae 100644
+--- a/dist/woff-encode.d.ts
++++ b/dist/woff-encode.d.ts
+@@ -1 +1 @@
+-export { woffEncode, type WoffEncodeOptions } from './woff/encode';
++export { woffEncode, type WoffEncodeOptions } from './woff/encode.js';
+diff --git a/dist/woff2/encode/transform-glyf.d.ts b/dist/woff2/encode/transform-glyf.d.ts
+index 96f5ecf..0c08cfb 100644
+--- a/dist/woff2/encode/transform-glyf.d.ts
++++ b/dist/woff2/encode/transform-glyf.d.ts
+@@ -1,4 +1,4 @@
+-import { SfntFont, GlyphInfo } from './sfnt';
++import { SfntFont, GlyphInfo } from './sfnt.js';
+ export interface TransformedGlyf {
+     data: Uint8Array;
+     origLength: number;
+diff --git a/dist/woff2/encode/transform-hmtx.d.ts b/dist/woff2/encode/transform-hmtx.d.ts
+index 99f962d..acb3d61 100644
+--- a/dist/woff2/encode/transform-hmtx.d.ts
++++ b/dist/woff2/encode/transform-hmtx.d.ts
+@@ -1,4 +1,4 @@
+-import { SfntFont, GlyphInfo } from './sfnt';
++import { SfntFont, GlyphInfo } from './sfnt.js';
+ export interface TransformedHmtx {
+     data: Uint8Array;
+ }
+diff --git a/dist/woff2/index.d.ts b/dist/woff2/index.d.ts
+index abbfc67..d8c6d29 100644
+--- a/dist/woff2/index.d.ts
++++ b/dist/woff2/index.d.ts
+@@ -1,2 +1,2 @@
+-export { woff2Decode } from './decode/decode';
+-export { woff2Encode, type Woff2EncodeOptions } from './encode/encode';
++export { woff2Decode } from './decode/decode.js';
++export { woff2Encode, type Woff2EncodeOptions } from './encode/encode.js';
+diff --git a/dist/woff2-decode.d.ts b/dist/woff2-decode.d.ts
+index b8ab257..e8b4853 100644
+--- a/dist/woff2-decode.d.ts
++++ b/dist/woff2-decode.d.ts
+@@ -1 +1 @@
+-export { woff2Decode } from './woff2/decode/decode';
++export { woff2Decode } from './woff2/decode/decode.js';
+diff --git a/dist/woff2-encode.d.ts b/dist/woff2-encode.d.ts
+index 7e68ed5..295cf31 100644
+--- a/dist/woff2-encode.d.ts
++++ b/dist/woff2-encode.d.ts
+@@ -1 +1 @@
+-export { woff2Encode, type Woff2EncodeOptions } from './woff2/encode/encode';
++export { woff2Encode, type Woff2EncodeOptions } from './woff2/encode/encode.js';

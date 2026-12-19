@@ -250,7 +250,7 @@ catalog:
     opentype.js: 2.0.2 # OpenType CFF font writing with COLRv0 layers, CPAL palettes, and GSUB ligatures
     quran-meta: 7.1.0 # Quran divisions per riwayah
     utopia-core: 1.6.0 # Fluid viewport type and space scales
-    woff-lib: 0.1.0 # WOFF and WOFF2 decoding to sfnt bytes over the platform's zlib and Brotli
+    woff-lib: 0.2.0 # WOFF and WOFF2 decoding to sfnt bytes over the platform's zlib and Brotli
 
     # --- [DOCUMENTS]
 
@@ -268,7 +268,7 @@ catalog:
     pdfnative: 1.9.0 # PDF/X-4 check, page boxes, printer marks
     asn1js: 4.1.0 # ASN.1 structures used by the signature fixtures
     pkijs: 4.0.1 # CMS signature and RFC 3161 timestamp verification with certificate path building
-    playwright-core: 1.67.0-alpha-2026-12-14 # Chromium printing HTML, SVG, and web pages to tagged PDF with an outline, at the @playwright/test release
+    playwright-core: 1.67.0-alpha-2026-12-19 # Chromium printing HTML, SVG, and web pages to tagged PDF with an outline, at the @playwright/test release
     ppu-paddle-ocr: 6.12.0 # PaddleOCR page orientation, layout, tables, formulas, and script readers recognizing scanned pages
     printing-services: 1.6.0 # Cover dimensions and print service constants
 
@@ -389,7 +389,7 @@ catalog:
     '@axe-core/playwright': 4.14.2-ff3a772.0.sha-ff3a772
     '@cloudflare/vitest-plugin': 1.11.3
     '@effect/vitest': 4.2.1
-    '@playwright/test': 1.67.0-alpha-2026-12-14
+    '@playwright/test': 1.67.0-alpha-2026-12-19
     '@testcontainers/azurite': 12.2.3
     '@testcontainers/clickhouse': 12.2.3
     '@testcontainers/postgresql': 12.2.3
@@ -475,7 +475,7 @@ catalogs:
         '@opentelemetry/sdk-trace': ^3.0.0
         '@opentui/core': ^0.9.17
         '@opentui/keymap': ^0.9.17
-        '@playwright/test': ^1.67.0-0
+        '@playwright/test': ^1.67.0-alpha-2026-12-19
         '@pulumi/cloudflare': ^6.26.0-0
         '@pulumi/pulumi': ^3.281.0-0
         '@types/node': ^26.6.12
@@ -501,7 +501,7 @@ catalogs:
         onnxruntime-web: ^1.33.0-0
         oxlint: ^1.97.0
         pdfjs-dist: ^6.0.0
-        playwright-core: ^1.67.0-0
+        playwright-core: ^1.67.0-alpha-2026-12-19
         postcss: ^8.5.35
         ppu-paddle-ocr: ^6.12.0
         publint: ^0.3.25

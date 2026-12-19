@@ -1,0 +1,59 @@
+diff --git a/lib/coreBundle.js b/lib/coreBundle.js
+index 83a5490..d548587 100644
+--- a/lib/coreBundle.js
++++ b/lib/coreBundle.js
+@@ -10468,7 +10468,6 @@ function removeProcessHandlersIfNeeded() {
+ }
+ async function launchProcess(options) {
+   const stdio = options.stdio === "pipe" ? ["ignore", "pipe", "pipe", "pipe", "pipe"] : ["pipe", "pipe", "pipe"];
+-  options.log(`<launching> ${options.command} ${options.args ? options.args.join(" ") : ""}`);
+   const spawnOptions = {
+     // On non-windows platforms, `detached: true` makes child process a leader of a new
+     // process group, making it possible to kill child process tree with `.kill(-pid)` command.
+@@ -10480,7 +10479,14 @@ async function launchProcess(options) {
+     windowsHide: options.windowsHide,
+     stdio
+   };
+-  const spawnedProcess = childProcess.spawn(options.command, options.args || [], spawnOptions);
++  let spawnedProcess;
++  try {
++    options.log(`<launching> ${options.command} ${options.args ? options.args.join(" ") : ""}`);
++    spawnedProcess = childProcess.spawn(options.command, options.args || [], spawnOptions);
++  } catch (error) {
++    await removeFolders(options.tempDirectories);
++    throw error;
++  }
+   const cleanup = async () => {
+     options.log(`[pid=${spawnedProcess.pid || "N/A"}] starting temporary directories cleanup`);
+     const errors = await removeFolders(options.tempDirectories);
+@@ -42531,10 +42537,18 @@ var init_browserType = __esm({
+         let transport = void 0;
+         let browserProcess = void 0;
+         const exitPromise = new ManualPromise();
+-        const { launchedProcess, gracefullyClose, kill } = await progress2.race(launchProcess({
++        const { launchedProcess, gracefullyClose, kill } = await raceUncancellableOperationWithCleanup(progress2, async () => {
++          let amendedEnv;
++          try {
++            amendedEnv = this.amendEnvironment(env, prepared.userDataDir, isPersistent, options);
++          } catch (error) {
++            await removeFolders(prepared.tempDirectories);
++            throw error;
++          }
++          return await launchProcess({
+           command: prepared.executable,
+           args: prepared.browserArguments,
+-          env: this.amendEnvironment(env, prepared.userDataDir, isPersistent, options),
++          env: amendedEnv,
+           handleSIGINT,
+           handleSIGTERM,
+           handleSIGHUP,
+@@ -42558,7 +42572,8 @@ var init_browserType = __esm({
+             if (browserProcess && browserProcess.onclose)
+               browserProcess.onclose(exitCode, signal);
+           }
+-        }));
++        });
++        }, (launched) => launched.kill());
+         async function closeOrKill(timeout) {
+           let timer;
+           try {
