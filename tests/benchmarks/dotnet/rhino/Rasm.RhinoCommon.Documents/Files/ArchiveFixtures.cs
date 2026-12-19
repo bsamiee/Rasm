@@ -11,7 +11,7 @@ namespace Rasm.RhinoCommon.Documents.Benchmarks.Files;
 internal sealed record Building(File3dm Archive, Seq<int> Layers, Seq<int> Materials, Seq<int> Blocks, Seq<int> Groups) {
     internal Seq<Guid> Place(int count, int start)
         => toSeq(new DeterministicLcg(341u + (uint)start).Generate(count, (rng, offset) => {
-            (Point3d point, DeterministicLcg next) = rng.NextPoint(60d);
+            (Point3d point, DeterministicLcg next) = rng.NextTriple(-60d, 60d, static (x, y, z) => new Point3d(x, y, z));
             int index = start + offset;
             int layer = index % Layers.Count;
             using ObjectAttributes attributes = new() {

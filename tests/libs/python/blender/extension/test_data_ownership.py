@@ -1,5 +1,6 @@
 """Owned data-block lifetimes (`Saved.{NEVER,USED,ALWAYS}`), rollback, rebuild collision handling, linked-ID isolation, and import deduplication."""
 
+from collections.abc import Callable
 from pathlib import Path
 
 import bpy
@@ -9,9 +10,9 @@ import pytest
 from rasm.blender.data.ids.ownership import Ownership, Saved
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.errors import HostReason
-from rasm.blender_host.plugin import Registered
-from rasm.records import Fault, Outcome, Reason
-from rasm.testing import refused, settled
+from rasm.blender_host.plugin import BlendFile, Registered
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -36,7 +37,7 @@ def test_made_rolls_back_only_new_allocation_when_fill_refuses(identity: Identit
     assert worlds.found(identity) == NOTHING
 
 
-def test_saved_always_survives_blend_reload_and_reuses_singleton(identity: Identity, scene: bpy.types.Scene, tmp_path: Path) -> None:
+def test_saved_always_survives_blend_reload_and_reuses_singleton(identity: Identity, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """A `Saved.ALWAYS` singleton survives `.blend` save/reopen with zero users, stays distinct from unowned blocks, and reuses on subsequent `created` calls."""
     worlds = Ownership(kind=bpy.types.World, key="owned_world", saved=Saved.ALWAYS)
     foreign = bpy.data.worlds.new("Ownership witness")
@@ -48,13 +49,10 @@ def test_saved_always_survives_blend_reload_and_reuses_singleton(identity: Ident
     installed.color = (0.125, 0.375, 0.625)
     saved_names = (installed.name, foreign.name)
 
-    blend = tmp_path / "owned_world.blend"
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
-    assert bpy.ops.wm.open_mainfile(filepath=str(blend)) == {"FINISHED"}
+    reloaded = blend_file.reload()
 
     owner, unowned = (bpy.data.worlds[name] for name in saved_names)
-    assert bpy.context.scene is not None
-    assert bpy.context.scene.world == unowned
+    assert reloaded.world == unowned
     assert (unowned.color.r, unowned.color.g, unowned.color.b) == (0.25, 0.5, 0.75)
     assert (owner.color.r, owner.color.g, owner.color.b) == (0.125, 0.375, 0.625)
     assert worlds.found(identity) == Some(owner)
@@ -62,7 +60,7 @@ def test_saved_always_survives_blend_reload_and_reuses_singleton(identity: Ident
     assert "Unused name" not in bpy.data.worlds
 
 
-def test_saved_never_and_used_enforce_runtime_flags_reload_and_zero_user_purge(identity: Identity, scene: bpy.types.Scene, tmp_path: Path) -> None:
+def test_saved_never_and_used_enforce_runtime_flags_reload_and_zero_user_purge(identity: Identity, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """`Saved.NEVER` marks blocks runtime-only (dropped on save/reopen); `Saved.USED` sets neither flag and `removed()` purges only zero-user holders."""
     ephemeral = Ownership(kind=bpy.types.World, key="ephemeral_world", saved=Saved.NEVER)
     used_row = Ownership(kind=bpy.types.World, key="used_world", saved=Saved.USED, single=False)
@@ -82,9 +80,7 @@ def test_saved_never_and_used_enforce_runtime_flags_reload_and_zero_user_purge(i
     assert orphan_name not in bpy.data.worlds
     assert settled(ephemeral.removed(identity)) == 0
 
-    blend = tmp_path / "lifetimes.blend"
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
-    assert bpy.ops.wm.open_mainfile(filepath=str(blend)) == {"FINISHED"}
+    blend_file.reload()
     assert ephemeral.found(identity) == NOTHING
     assert used_row.found(identity).map(lambda block: block.name) == Some(kept_name)
 
@@ -106,7 +102,7 @@ def test_single_picks_lowest_session_uid_and_multi_serves_per_source(identity: I
     assert single.found(identity, of=Some(scene)) == Some(expected)
 
 
-def test_rebuilt_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(identity: Identity, scene: bpy.types.Scene, tmp_path: Path) -> None:
+def test_rebuilt_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(identity: Identity, scene: bpy.types.Scene, detached_library: Callable[[], Path]) -> None:
     """`rebuilt` remaps users and reclaims the replaced block's name, refuses unmarked blocks (`ABSENT`), and refuses taken local names (`TAKEN`) while restoring the built name."""
     worlds = Ownership(kind=bpy.types.World, key="rebuilt_world", saved=Saved.ALWAYS)
     unmarked = bpy.data.worlds.new("Unmarked")
@@ -126,45 +122,34 @@ def test_rebuilt_remaps_users_preserves_name_and_refuses_unmarked_or_taken_name(
     assert (replaced.color.r, replaced.color.g, replaced.color.b) == (0.5, 0.25, 0.125)
     assert worlds.found(identity) == Some(replaced)
 
-    lib_blend = tmp_path / "collide.blend"
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(lib_blend)) == {"FINISHED"}
-    bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
-    local_blocker = bpy.data.worlds.new("OriginalWorld")
-    assert bpy.ops.wm.link(directory=f"{lib_blend}/World/", filename="OriginalWorld") == {"FINISHED"}
-    linked_holder = bpy.data.worlds["OriginalWorld", str(lib_blend)]
-    assert linked_holder.library is not None
+    original_name = replaced.name
+    library_path = detached_library()
+    local_blocker = bpy.data.worlds.new(original_name)
+    assert bpy.ops.wm.link(directory=f"{library_path}/World/", filename=local_blocker.name) == {"FINISHED"}
+    linked_holder = bpy.data.worlds[local_blocker.name, str(library_path)]
+    library = linked_holder.library
+    assert library is not None
     assert worlds.marked(identity, linked_holder).is_some()
     assert not worlds.held(identity)
     assert worlds.found(identity) == NOTHING
-    built_holder: list[bpy.types.World] = []
-
-    def build_colliding() -> Outcome[bpy.types.World]:
-        candidate = bpy.data.worlds.new("UniqueBuilt")
-        built_holder.append(candidate)
-        return Ok(candidate)
-
-    refused(worlds.rebuilt(identity, linked_holder, build_colliding), HostReason.TAKEN)
-    assert local_blocker.name == "OriginalWorld"
-    assert built_holder[0].name == "UniqueBuilt"
+    replacement = "UniqueBuilt"
+    refused(worlds.rebuilt(identity, linked_holder, lambda: Ok(bpy.data.worlds.new(replacement))), HostReason.TAKEN)
+    assert linked_holder.library == library
+    assert local_blocker.name == original_name
+    assert replacement in bpy.data.worlds
 
 
-def test_import_merge_deduplicates_appended_saved_singleton(registered: Registered, tmp_path: Path) -> None:
+def test_import_merge_deduplicates_appended_saved_singleton(registered: Registered, detached_library: Callable[[], Path]) -> None:
     """Appending a `.blend` holding a marked singleton remaps users to the earliest local holder and removes the imported duplicate."""
     worlds = Ownership(kind=bpy.types.World, key="merged_world", saved=Saved.ALWAYS)
     active_identity = registered((worlds,))
     exported = settled(worlds.created(active_identity, bpy.data.worlds.new, "SharedWorld"))
-    exported.color = (0.1, 0.2, 0.3)
     exported_name = exported.name
-
-    blend = tmp_path / "export_singleton.blend"
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
-
-    bpy.ops.wm.read_homefile(use_empty=True, use_factory_startup=True)
+    library = detached_library()
     local = settled(worlds.created(active_identity, bpy.data.worlds.new, "LocalShared"))
     local.color = (0.8, 0.7, 0.6)
 
-    assert bpy.ops.wm.append(directory=f"{blend}/World/", filename=exported_name) == {"FINISHED"}
-    holders = worlds.held(active_identity)
-    assert len(holders) == 1
-    assert holders[0][0] == local
+    assert bpy.ops.wm.append(directory=f"{library}/World/", filename=exported_name) == {"FINISHED"}
+    ((held, _),) = worlds.held(active_identity)
+    assert held == local
     assert (local.color.r, local.color.g, local.color.b) == pytest.approx((0.8, 0.7, 0.6))

@@ -81,8 +81,16 @@ struct Tile_tones_row {
                 };
                 return Gpu_workload{.frames = {frame(first), frame(second)}, .output = counts, .pixels = extent.pixels(), .bytes = extent.pixels() * texel_bytes, .complexity = extent.pixels()};
             },
-            harness.upload(std::views::single(
-                Histogram_accumulate{.luminance = rec709_luminance, .bins_per_stop = bins_per_stop, .bins = histogram_bins, .floor = 1.0F, .reference = 1.0F, .origin = 0.0F, .linear_span = 1.0F})),
+            harness.upload(std::views::single(Histogram_accumulate{
+                .luminance = rec709_luminance,
+                .bins_per_stop = bins_per_stop,
+                .bins = histogram_bins,
+                .floor = 1.0F,
+                .reference = 1.0F,
+                .origin = 0.0F,
+                .linear_span = 1.0F,
+                .alpha = metal_pixel_alpha_straight
+            })),
             harness.upload(std::views::single(metal_grid_origin{})),
             harness.buffer(NSUInteger{histogram_planes * histogram_bins * sizeof(std::uint32_t)}),
             plane_of(harness, {.width = histogram_bins, .height = 1U}, MTLPixelFormatRGBA32Float),

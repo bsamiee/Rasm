@@ -208,10 +208,7 @@ static inline auto flare_light(const Flare_layer parameters, const float3 pixel,
                 return shrink > 0.0F && metal::fast::length(delta) <= (parameters.iris.circumradius * radius + ramp / 2.0F) / metal::min(parameters.iris.squeeze, 1.0F) ? float4(shaded(), place)
                                                                                                                                                                         : float4(0.0F);
             };
-            const auto summed = [&](const auto& self, const int ghost, const float3 sum) -> float3 {
-                return ghost < parameters.ghost_count ? self(self, ghost + 1, sum + colored(parameters.spectra.ghosts, reflection(ghost))) : sum;
-            };
-            return summed(summed, 0, direct);
+            return fold(0U, uint(parameters.ghost_count), 1U, direct, [&](const uint ghost, const float3 sum) { return sum + colored(parameters.spectra.ghosts, reflection(int(ghost))); });
         };
         return parameters.ghost_gain > 0.0F && parameters.ghost_size > 0.0F && parameters.ghost_count > 0 ? ghosts() : direct;
     };
@@ -230,11 +227,10 @@ static inline auto ray_light(const Ray_march parameters, const float2 point, con
             const float interval = 1.0F / float(count);
             const float2 step = delta * (interval * span / distance);
             const float offset = 0.5F + (parameters.jitter == 0.0F ? 0.0F : parameters.jitter * (unit_draws(int4(int2(point), 0, 0), seeded(parameters.seed)).x - 0.5F));
-            const auto integrated = [&](const auto& self, const uint index, const float4 sum) -> float4 {
+            const float4 sum = fold(0U, count, 1U, float4(0.0F), [&](const uint index, const float4 held) {
                 const float weight = optical_falloff(1.0F - (float(index) + 0.5F) * interval, parameters.falloff);
-                return index < count ? self(self, index + 1U, sum + weight * float4(tap(point + (float(index) + offset) * step), 1.0F)) : sum;
-            };
-            const float4 sum = integrated(integrated, 0U, float4(0.0F));
+                return held + weight * float4(tap(point + (float(index) + offset) * step), 1.0F);
+            });
             return sum.a > 0.0F ? sum.rgb / sum.a : tap(point);
         };
         return count > 1U ? marched() : tap(point);

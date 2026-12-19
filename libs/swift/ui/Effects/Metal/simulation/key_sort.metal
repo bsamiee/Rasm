@@ -2,6 +2,7 @@
 
 #include "graphics/effects/particles.h"
 #include "graphics/shading/instantiation.h"
+#include "graphics/shading/primitives.h"
 #include "simulation/packs.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -19,10 +20,7 @@ static inline auto reverses(const uint index, const uint stage, const uint mask)
 
 static inline auto precedes(const uint2 first, const uint2 second) -> bool { return first.x > second.x || (first.x == second.x && first.y < second.y); }
 
-static inline auto descending(const uint2 first, const uint2 second, const bool reversed) -> metal::array<uint2, 2> {
-    const bool exchanged = precedes(second, first) != reversed;
-    return {{exchanged ? second : first, exchanged ? first : second}};
-}
+static inline auto selected(const uint2 own, const uint2 other, const bool ahead) -> uint2 { return ahead == precedes(own, other) ? own : other; }
 
 static inline auto merged(const metal::array<uint2, 1> keys, const bool) -> metal::array<uint2, 1> { return keys; }
 
@@ -30,7 +28,8 @@ template <size_t Count>
 static inline auto merged(const metal::array<uint2, Count> keys, const bool reversed) -> metal::array<uint2, Count> {
     constexpr uint middle = uint(Count) / 2U;
     const auto parted = [&](const uint side) __attribute__((always_inline)) {
-        return merged(collected([&](const uint at) { return descending(keys[at], keys[at + middle], reversed)[side]; }, metal::make_integer_sequence<uint, middle>{}), reversed);
+        const bool ahead = (side == 0U) != reversed;
+        return merged(collected([&](const uint at) { return selected(keys[at], keys[at + middle], ahead); }, metal::make_integer_sequence<uint, middle>{}), reversed);
     };
     const auto upper = parted(0U);
     const auto lower = parted(1U);
@@ -63,10 +62,6 @@ INSTANTIATE_KERNEL("descending_key_exchange_4", exchange, 4U);
     const uint index = group * block_length + 2U * lane;
     const auto order = [&](const uint4 own, const uint stage, const uint step) __attribute__((always_inline)) {
         const bool reversed = reverses(index, stage, settings.direction_mask);
-        const auto adjacent = [&] {
-            const auto pair = descending(own.xy, own.zw, reversed);
-            return uint4(pair[0], pair[1]);
-        };
         const auto exchanged = [&] {
             const uint distance = 1U << (step - 1U);
             const auto across = [&] {
@@ -78,16 +73,15 @@ INSTANTIATE_KERNEL("descending_key_exchange_4", exchange, 4U);
             };
             const uint4 partner = distance < width ? metal::simd_shuffle_xor(own, ushort(distance)) : across();
             const bool ahead = ((lane & distance) == 0U) != reversed;
-            return uint4(ahead == precedes(own.xy, partner.xy) ? own.xy : partner.xy, ahead == precedes(own.zw, partner.zw) ? own.zw : partner.zw);
+            return uint4(selected(own.xy, partner.xy, ahead), selected(own.zw, partner.zw, ahead));
         };
-        return step == 0U ? adjacent() : exchanged();
+        return step == 0U ? uint4(selected(own.xy, own.zw, !reversed), selected(own.xy, own.zw, reversed)) : exchanged();
     };
-    const auto sorted = [&](const auto& self, const uint4 own, const uint2 at) -> uint4 {
-        const uint4 kept = order(own, at.x, at.y);
-        const uint2 next = at.y > 0U ? uint2(at.x, at.y - 1U) : uint2(at.x + 1U);
-        return next.y < shader_key_block_stages ? self(self, kept, next) : kept;
-    };
-    const uint4 ordered = sorted(sorted, uint4(keys[index], keys[index + 1U]), uint2(settings.stage, settings.step));
+    const uint stages = metal::max(settings.stage + 1U, uint(shader_key_block_stages));
+    const uint4 ordered = fold(settings.stage, stages, 1U, uint4(keys[index], keys[index + 1U]), [&](const uint stage, const uint4 held) {
+        const uint first = stage == settings.stage ? settings.step : stage;
+        return fold(0U, first + 1U, 1U, held, [&](const uint part, const uint4 current) { return order(current, stage, first - part); });
+    });
     keys[index] = ordered.xy;
     keys[index + 1U] = ordered.zw;
 }

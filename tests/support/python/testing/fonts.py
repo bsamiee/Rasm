@@ -4,7 +4,7 @@ from collections.abc import Collection, Iterable, Mapping
 from functools import lru_cache
 from hashlib import blake2s
 from io import BytesIO, StringIO
-from itertools import chain
+from itertools import chain, groupby
 import re
 from unicodedata import normalize
 
@@ -103,16 +103,16 @@ def _form(tag: str, pairs: tuple[tuple[str, str], ...], /) -> FeatureBlock:
 
 
 def _layout(builder: FontBuilder, names: Collection[str], features: str, /) -> None:
-    mappings = tuple((base, tag, glyph) for glyph in names for base, _, tag in (glyph.rpartition("."),) if tag in _POSITIONS and base in names)
-    forms = tuple(_form(tag, pairs) for tag in _POSITIONS if (pairs := tuple((base, glyph) for base, position, glyph in mappings if position == tag)))
+    positions = sorted(((tag, base, glyph) for glyph in names for base, _, tag in (glyph.rpartition("."),) if tag in _POSITIONS and base in names), key=lambda row: row[0])
+    forms = {tag: _form(tag, tuple((base, glyph) for _, base, glyph in glyphs)) for tag, glyphs in groupby(positions, key=lambda row: row[0])}
     match features, forms:
-        case "", ():
+        case "", empty if not empty:
             return
         case _:
             with StringIO(features) as source:
                 document = Parser(source, glyphNames=names).parse()
             index = max((offset + 1 for offset, statement in enumerate(document.statements) if isinstance(statement, LanguageSystemStatement)), default=0)
-            document.statements[index:index] = forms
+            document.statements[index:index] = (forms[tag] for tag in _POSITIONS if tag in forms)
             addOpenTypeFeatures(builder.font, document)
 
 
@@ -158,13 +158,14 @@ def _drawn(
     bold, italic = "bold" in words, "italic" in words
     builder = FontBuilder(1000, isTTF=True)
     epoch = timestampSinceEpoch(0)
-    builder.updateHead(created=epoch, modified=epoch, macStyle=bold | (italic << 1))
+    revision = 1.0
+    builder.updateHead(created=epoch, modified=epoch, macStyle=bold | (italic << 1), fontRevision=revision)
     builder.setupGlyphOrder(list(drawings))
     builder.setupCharacterMap(encoding, uvs=uvs)
     builder.setupGlyf(outlines)
     builder.setupHorizontalMetrics({name: (advance, outlines[name].xMin) for name, (advance, _) in drawings.items()})
     builder.setupHorizontalHeader(ascent=ascent, descent=descent)
-    builder.setupNameTable(_names(family, style, builder.font["head"].fontRevision))
+    builder.setupNameTable(_names(family, style, revision))
     builder.setupOS2(
         sTypoAscender=ascent, sTypoDescender=descent, usWinAscent=ascent, usWinDescent=-descent, usWeightClass=700 if bold else 400, fsSelection=italic | (bold << 5) | ((not (bold or italic)) << 6)
     )
@@ -200,7 +201,9 @@ def draw_ttf(
         Compiled TrueType bytes.
     """
     compile_font = _drawn if re.search(r"include\s*\(", features) else _cached_font
-    return compile_font(tuple(glyphs.items()), None if cmap is None else tuple(sorted(cmap.items())), tuple(sorted(variations.items())) if variations else (), features, family, style, ascent, descent)
+    encoding = None if cmap is None else tuple(sorted(cmap.items()))
+    selectors = () if variations is None else tuple(sorted(variations.items()))
+    return compile_font(tuple(glyphs.items()), encoding, selectors, features, family, style, ascent, descent)
 
 
 def probe_font(letter_count: int, /, *, with_features: bool, required: Iterable[int] = ()) -> tuple[bytes, dict[int, tuple[str, str]], tuple[int, ...]]:
@@ -264,8 +267,3 @@ def probe_font(letter_count: int, /, *, with_features: bool, required: Iterable[
     )
     features = f"languagesystem arab dflt;\n{ligature}" if with_features else ""
     return draw_ttf(glyphs, features=features, family="BenchProbe"), joinings, tuple(code for code, _ in chosen)
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["draw_ttf", "probe_font"]

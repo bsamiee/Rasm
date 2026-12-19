@@ -31,7 +31,8 @@ from mypy.nodes import (
 from mypy.types import OVERRIDE_DECORATOR_NAMES
 from refurb.checks.common import is_equivalent
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import fullname
 from .traversal import steps
 
@@ -86,7 +87,7 @@ class ErrorForwardingProperty(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each property returning a member chain, a `super()` member, or its own method's result, its setter and deleter as plain."""
 
         def plain(target: Expression, accessor: Decorator) -> bool:

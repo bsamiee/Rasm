@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.Loader;
@@ -10,7 +11,7 @@ using RhinoInside;
 namespace Rasm.RhinoCommon.Host;
 
 internal static partial class RhinoPlatform {
-    internal static partial string? AlertLog => null;
+    internal static partial Option<string> AlertLog => None;
 
     internal static partial void Prepare(string application) {
         Resolver.Initialize(new FileInfo(application) switch {
@@ -31,7 +32,7 @@ internal static partial class RhinoPlatform {
                 .Where(File.Exists)
                 .FirstOrDefault(path => ReadAssemblyName(path) is { } candidate &&
                     AssemblyName.ReferenceMatchesDefinition(requested, candidate) &&
-                    StringComparer.OrdinalIgnoreCase.Equals(requested.CultureName ?? string.Empty, candidate.CultureName ?? string.Empty) &&
+                    requested.CultureName.AsSpan().Equals(candidate.CultureName, StringComparison.OrdinalIgnoreCase) &&
                     (requested.Version is null || candidate.Version >= requested.Version) &&
                     (token is null || candidate.GetPublicKeyToken().AsSpan().SequenceEqual(token)));
         };
@@ -90,55 +91,45 @@ internal static partial class RhinoPlatform {
 
         void Dispatch() {
             DispatcherFrame frame = new();
-            DispatcherOperation? pending = null;
+            DispatcherTimer wake = new(DispatcherPriority.ApplicationIdle, frame.Dispatcher);
             bool invoking = false;
-            Action processIdle = ProcessIdle;
-            EventHandler idle = (_, _) => ((invoking, work.IsCompleted, frame.Continue, pending?.Status) switch {
-                (false, false, true, null or DispatcherOperationStatus.Completed or DispatcherOperationStatus.Aborted) => processIdle,
-                _ => null,
-            })?.Invoke();
-
+            Action run = ProcessIdle;
+            EventHandler idle = (sender, _) => (!invoking && !work.IsCompleted && frame.Continue && (sender == wake || !wake.IsEnabled) ? run : null)?.Invoke();
+            wake.Tick += idle;
             work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => frame.Continue = false);
             ComponentDispatcher.ThreadIdle += idle;
             try {
-                pending = Wake();
+                wake.Start();
                 Dispatcher.PushFrame(frame);
             } finally {
                 ComponentDispatcher.ThreadIdle -= idle;
-                _ = pending?.Abort();
+                wake.Stop();
             }
 
             _ = guard<Error>(work.IsCompleted, () => Error.New(new InvalidOperationException(
                 $"The Rhino dispatcher exited before the {hostKind} run completed."))).ToFin().ThrowIfFail();
 
-            DispatcherOperation Wake() => frame.Dispatcher.InvokeAsync(static () => { }, DispatcherPriority.ApplicationIdle);
-
             void ProcessIdle() {
                 invoking = true;
-                try {
-                    pending = (core.DoIdle(), work.IsCompleted, frame.Continue) switch {
-                        (true, false, true) => Wake(),
-                        _ => null,
-                    };
-                } catch (Exception error) {
-                    RhinoFaults.Current.Reported($"{nameof(RhinoCore)}.{nameof(RhinoCore.DoIdle)}", error);
-                } finally {
-                    invoking = false;
-                }
+                wake.Stop();
+                wake.IsEnabled = Try.lift(core.DoIdle).Run().IfFail(static error => {
+                    RhinoFaults.Current.Reported($"{nameof(RhinoCore)}.{nameof(RhinoCore.DoIdle)}", error.ToException());
+                    return false;
+                }) && !work.IsCompleted && frame.Continue;
+                invoking = false;
             }
         }
     }
 
     internal static partial RhinoDoc? Untitled() => RhinoDoc.Create(modelTemplateFileName: null);
 
-    internal static partial void Close(RhinoDoc doc, string hostKind) {
-        uint serial = doc.RuntimeSerialNumber;
+    internal static partial void Close(uint serial, string hostKind) {
+        uint? active = RhinoDoc.ActiveDoc?.RuntimeSerialNumber;
         _ = Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(static current => !current.IsClosing).Iter(Replace);
 
         void Replace(RhinoDoc current) {
-            uint? active = RhinoDoc.ActiveDoc?.RuntimeSerialNumber;
             _ = guard<Error>(active == serial, () => Error.New(new InvalidOperationException(
-                $"Rhino cannot replace viewed {hostKind} document {serial} while the active document is {active?.ToString() ?? "missing"}."))).ToFin().ThrowIfFail();
+                $"Rhino cannot replace viewed {hostKind} document {serial} while the active document is {active?.ToString(CultureInfo.InvariantCulture) ?? "missing"}."))).ToFin().ThrowIfFail();
 
             bool modified = current.Modified;
             current.Modified = false;

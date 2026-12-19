@@ -55,9 +55,9 @@ REPAIRS = frozendict(subscripted=("View = memoryview[int]\n", "type View = memor
 
 
 @pytest.mark.parametrize("version", ["3.13", "3.15"], scope="module")
-def test_a_version_gated_finding_reports_on_its_side_of_the_gate_alone(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
+def test_a_version_gated_finding_reports_on_its_side_of_the_gate_alone(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
     """A literal mapping proxy reports on Python 3.15 alone, and a runtime subscript of a class gaining `__class_getitem__` in Python 3.14 reports below it alone."""
-    assert unmatched[case] == ((), ())
+    assert unmatched == ((), ())
 
 
 @pytest.mark.parametrize("version", ["3.13"], scope="module")

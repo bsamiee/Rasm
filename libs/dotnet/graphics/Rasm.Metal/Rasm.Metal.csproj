@@ -78,6 +78,7 @@
         <MetalSource Include="$(NativeIncludeRoot)graphics/imaging/**/*.metal" />
         <MetalHeader Include="$(NativeIncludeRoot)graphics/imaging/**/*.h" />
         <BindingHeader Include="$(NativeIncludeRoot)graphics/shading/*.h" MethodClassName="MetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" />
+        <BindingHeader Include="$(NativeIncludeRoot)graphics/effects/material.h" MethodClassName="MetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" Access="Public" />
         <BindingHeader Include="@(MetalHeader)" MethodClassName="InternalMetalTypes" Namespace="$(RootNamespace).Pipelines" IncludeDirectory="$(NativeIncludeRoot)" />
     </ItemGroup>
 
@@ -88,7 +89,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Package Files">
-        <None Include="$(NativeIncludeRoot)graphics/imaging/grid.h" Pack="true" PackagePath="include/graphics/imaging/" />
+        <None Include="$(NativeIncludeRoot)graphics/imaging/**/*.h" Pack="true" PackagePath="include/graphics/imaging/%(RecursiveDir)" />
         <None Include="$(NativeIncludeRoot)graphics/effects/**/*.h" Pack="true" PackagePath="include/graphics/effects/%(RecursiveDir)" />
         <None Include="$(NativeIncludeRoot)graphics/shading/**/*.h" Pack="true" PackagePath="include/graphics/shading/%(RecursiveDir)" />
         <None Include="$(RepositoryRoot).config/dotnet/ClangSharp.targets" Pack="true" PackagePath="buildTransitive/ClangSharp.targets" />

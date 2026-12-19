@@ -1,6 +1,5 @@
 """Video path emulation: JPEG coding, digital corruption, tape playback, and analog reception in BT.601 luma and color difference, shown on a picture tube with vertical roll, power-off collapse, screen-glass glow, beam scanlines, phosphor masks, and glass curvature."""
 
-from collections.abc import Callable
 from functools import partial
 from itertools import product
 from types import MappingProxyType
@@ -14,21 +13,24 @@ from numpy.typing import NDArray
 import OpenImageIO
 
 from rasm.blender.nodes.expressions import EXPRESSIONS
-from rasm.blender.nodes.graph import Component, Expr, math, mixed, rgba, Scalar, switched, vector, where, xyz
-from rasm.blender.nodes.interface import decoded, Interface, InterfacePanel, MenuItem, Socket
+from rasm.blender.nodes.interface import decoded, Interface, InterfacePanel, Socket
+from rasm.blender.nodes.items import MenuItem
+from rasm.blender.nodes.terms import Component, Expr, math, mixed, rgba, Scalar, switched, Term, vector, where, xyz
 from rasm.blender.nodes.textures import WhiteNoise
 from rasm.blender.render.compositor.color_ops import from_ycc, ycc
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, FRAME_SCALE, GraphInputs, Mix, path_key, precise, Prepared, Stage, toggled, value
+from rasm.blender.render.compositor.coordinates import Border, extended, uv_mapped
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise, Prepared, Stage
 from rasm.blender.render.compositor.filters import blurred
-from rasm.blender.render.compositor.geometry import Border, dimensions, extended, uv_mapped
-from rasm.blender.render.compositor.optics import CLOCK, Clock, clocked, origin, SEED, timing
+from rasm.blender.render.compositor.inputs import FRAME_SCALE, GraphInputs, path_key, toggled, value
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED
 from rasm.blender.render.outputs.framing import capacity
 from rasm.imaging.color.colorimetry import ycbcr_weights
 from rasm.imaging.files.buffers import associated, Depth, located, pixels, rescaled, resized, unassociated
-from rasm.imaging.files.images import generations, Subsampling
+from rasm.imaging.files.formats import generations, Subsampling
 from rasm.imaging.geometry.arithmetic import Elementwise, gaussian, Namespace
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import accumulated, combined, Count, joined, Outcome
+from rasm.records.faults import accumulated, combined, joined, Outcome
+from rasm.records.fields import Count
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -112,7 +114,6 @@ class Compression(msgspec.Struct, frozen=True, kw_only=True):
     def applied(self, source: OpenImageIO.ImageBuf) -> Outcome[OpenImageIO.ImageBuf]:
         """Codes straight display RGB through box reduction to the coded width, JPEG generations, and triangle reconstruction."""
         spec = source.spec()
-        coded = Some(self.coded_width).filter(bool).map(partial(rescaled, spec))
 
         def cycled(image: OpenImageIO.ImageBuf) -> Outcome[OpenImageIO.ImageBuf]:
             return (
@@ -121,13 +122,7 @@ class Compression(msgspec.Struct, frozen=True, kw_only=True):
                 .bind(lambda values: located(values, image))
             )
 
-        return (
-            coded
-            .map(lambda held: resized(source, held, filtername="box"))
-            .default_value(Ok(source))
-            .bind(cycled)
-            .bind(lambda image: coded.map(lambda _: resized(image, spec, filtername="triangle")).default_value(Ok(image)))
-        )
+        return resized(source, rescaled(spec, self.coded_width), filtername="box").bind(cycled).bind(lambda image: resized(image, spec, filtername="triangle")) if self.coded_width else cycled(source)
 
 
 class Emulation(CompositorRecord, frozen=True, kw_only=True):
@@ -166,10 +161,10 @@ class Emulation(CompositorRecord, frozen=True, kw_only=True):
         def drawn(socket: Socket, lattice: Scalar | tuple[float, ...]) -> Expr:
             return white(vector("ADD", lattice, origin(seed, stream(Emulation, socket.key))))
 
-        def normals(socket: Socket, lattice: Scalar) -> tuple[Expr, Expr, Expr, Expr]:
+        def normals(socket: Socket, lattice: Scalar) -> tuple[Expr, Expr]:
             axes = vector("ADD", lattice, origin(seed, stream(Emulation, socket.key)))
-            first, second, third, fourth = (white(xyz(axes["X"], axes["Y"], index)) for index in range(4))
-            return (*gaussian(first, second, EXPRESSIONS), *gaussian(third, fourth, EXPRESSIONS))
+            first, second = (white(xyz(axes["X"], axes["Y"], index)) for index in range(2))
+            return gaussian(first, second, EXPRESSIONS)
 
         def corrupted(image: Expr) -> Expr:
             cells = drawn(COVERAGE, vector("FLOOR", vector("DIVIDE", frame.point, xyz(corrupting(CELL_WIDTH), corrupting(CELL_HEIGHT), 1.0))))
@@ -189,8 +184,8 @@ class Emulation(CompositorRecord, frozen=True, kw_only=True):
             return switched(held(CORRUPTION), image, from_ycc(luma, powered(blue_difference), powered(red_difference), weights))
 
         def played(image: Expr) -> Expr:
-            lower, upper = (Expr(kind=bpy.types.CompositorNodeLevels, inputs=(("Image", frame.fraction), ("Channel", "Green")), socket=socket) for socket in ("Minimum", "Maximum"))
-            first, support, rows, taps = canvases(lower, upper, lines, taping(JITTER_PERIOD), EXPRESSIONS)
+            lower = Expr(kind=bpy.types.CompositorNodeLevels, inputs=(("Image", frame.fraction), ("Channel", "Green")), socket="Minimum")
+            first, support, rows, taps = canvases(lower, lower.at("Maximum"), lines, taping(JITTER_PERIOD), EXPRESSIONS)
             padding = support * 2.0
             jitter_canvas, impulse_canvas = (
                 Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", xyz(1.0, extent)),), socket="Image", socket_type=bpy.types.NodeSocketColor) for extent in (rows, taps)
@@ -236,8 +231,8 @@ class Emulation(CompositorRecord, frozen=True, kw_only=True):
 
         image = received(played(corrupted(source)))
         aspect = frame.extent["X"] / frame.extent["Y"]
-        sides, scale = dimensions(source), held(FRAME_SCALE)
-        half_x, half_y = (0.5 / (sides[axis] * scale) for axis in ("X", "Y"))
+        camera_pixels = frame.extent * frame.scale
+        half_x, half_y = (0.5 / camera_pixels[axis] for axis in ("X", "Y"))
         rolled = extended(image, frame.sampled(xyz(x, math("MULTIPLY_ADD", held(DISPLAY, ROLL), time, y))), (Border.CLAMP, Border.PERIODIC), clipped=True)
         least = 1.0 / lines
         lowered = math("MULTIPLY_ADD", held(DISPLAY, COLLAPSE), -2.0, 1.0)
@@ -262,82 +257,72 @@ class Emulation(CompositorRecord, frozen=True, kw_only=True):
         fill = 1.0 - geometry["X"]
         triads = held(DISPLAY, PHOSPHORS, TRIADS)
         rows_per_frame = triads / aspect
-        reach = {"x": (x * triads, half_x * triads, geometry["Z"]), "y": (y * rows_per_frame, half_y * rows_per_frame, geometry["Y"])}
-        ends = {
-            (axis, parity, sign): math("MULTIPLY_ADD", half, sign, math("MULTIPLY_ADD", stagger, parity, center))
-            for axis, (center, half, stagger) in reach.items()
-            for parity in range(2)
-            for sign in (-1.0, 1.0)
-        }
+        horizontal = x * triads, half_x * triads, geometry["Z"]
+        vertical = y * rows_per_frame, half_y * rows_per_frame, geometry["Y"]
 
-        def primitive(at: Expr, gain: Scalar, start: Scalar, span: Scalar) -> Expr:
-            whole = math("FLOOR", at / 2.0)
-            return math("MULTIPLY_ADD", whole, gain, math("MINIMUM", math("MAXIMUM", math("MULTIPLY_ADD", whole, -2.0, at) - start, 0.0), span))
+        def covered(axis: tuple[Expr, Expr, Expr], parity: int, start: Term, span: Scalar) -> Expr:
+            center, half, stagger = axis
+            shifted = math("MULTIPLY_ADD", stagger, parity, center)
 
-        def covered(axis: str, parity: int, gain: Scalar, start: Scalar, span: Scalar) -> Expr:
-            return primitive(ends[axis, parity, 1.0], gain, start, span) - primitive(ends[axis, parity, -1.0], gain, start, span)
+            def primitive(sign: float) -> Expr:
+                at = math("MULTIPLY_ADD", half, sign, shifted)
+                whole = math("FLOOR", at / 2.0)
+                phase = vector("SUBTRACT", math("MULTIPLY_ADD", whole, -2.0, at), start)
+                return vector("MULTIPLY_ADD", whole, span, vector("MINIMUM", vector("MAXIMUM", phase, 0.0), span))
 
-        matrix = {(row, column): covered("y", column, fill, float(row), fill) for row, column in product(range(2), repeat=2)}
-        area = reach["y"][1] * 2.0 * (reach["x"][1] * 2.0)
+            return primitive(1.0) - primitive(-1.0)
+
+        offsets = tuple(index / 3.0 for index in range(3))
+        a, b, c, d = (covered(horizontal, row, tuple(column + offset for offset in offsets), 1.0 / 3.0) * covered(vertical, column, float(row), fill) for row, column in product(range(2), repeat=2))
+        area = vertical[1] * 2.0 * (horizontal[1] * 2.0)
         mask = held(DISPLAY, PHOSPHORS, MASKING)
-
-        def gained(index: int) -> Expr:
-            lit = {(row, column): covered("x", row, 1.0 / 3.0, column + index / 3.0, 1.0 / 3.0) * cell for (row, column), cell in matrix.items()}
-            integral = lit[0, 0] + lit[0, 1] + (lit[1, 0] + lit[1, 1])
-            return math("MULTIPLY_ADD", integral / area / fill * 3.0, mask, 1.0 - mask)
-
-        masked = switched(held(DISPLAY, PHOSPHORS), scanned, vector("MULTIPLY", scanned, rgba(gained(0), gained(1), gained(2))))
+        gain = vector("MULTIPLY_ADD", ((a + b) + (c + d)) / area / fill * 3.0, mask, 1.0 - mask)
+        masked = switched(held(DISPLAY, PHOSPHORS), scanned, vector("MULTIPLY", scanned, gain))
         bulge = held(DISPLAY, CURVATURE)
         offset = frame.point * (2.0, 2.0, 0.0) - frame.extent
         stretched = vector("SCALE", offset, math("SQRT", bulge) * 2.0 / (bulge + 1.0))
         real = 1.0 - (vector("LENGTH", stretched) > 1.0)
         lens = vector(
             "MULTIPLY_ADD",
-            vector("SCALE", offset / frame.extent, scale),
+            vector("SCALE", offset / frame.extent, held(FRAME_SCALE)),
             where(real, 1.0 / ((bulge + 1.0) * (vector("LENGTH", vector("ADD", stretched, (0.0, 0.0, 1.0))) + 1.0)), 0.0),
             xyz(0.5, 0.5, real),
         )
         return Ok(switched(held(DISPLAY), image, extended(masked, lens, Border.BLACK, clipped=True)))
 
-    @property
     @override
-    def prepared(self) -> Callable[[Stage], Outcome[Option[Prepared]]]:
-        """Codes the captured image before graph evaluation."""
+    def prepare(self, stage: Stage) -> Outcome[Option[Prepared]]:
+        """Accepts the tape canvases of the captured raster and codes the captured display image before the graph.
 
-        def prepared(stage: Stage) -> Outcome[Option[Prepared]]:
-            """Accepts the tape canvases of the captured raster and codes the captured display image before the graph.
+        Args:
+            stage: Captured display image, entry values, camera frame, and scene.
 
-            Args:
-                stage: Captured display image, entry values, camera frame, and scene.
+        Returns:
+            Coded image while compression is on, else Nothing, or the faults of the entry values, canvas sizes, and coding.
+        """
+        values, source = stage.values, stage.image
 
-            Returns:
-                Coded image while compression is on, else Nothing, or the faults of the entry values, canvas sizes, and coding.
-            """
-            values, source = stage.values, stage.image
+        def fitted(lines: int, period: float) -> Outcome[None]:
+            data, camera = stage.rasters
+            pitch = data.step[1]
+            extent = camera.bounds.top - camera.bounds.bottom
+            lower, upper, count, smoothing = (
+                numpy.asarray(item, dtype=numpy.float64)
+                for item in ((data.bounds.bottom + pitch / 2 - camera.bounds.bottom) / extent, (data.bounds.top - pitch / 2 - camera.bounds.bottom) / extent, lines, period)
+            )
+            _, _, rows, taps = canvases(lower, upper, count, smoothing, numpy)
+            return accumulated(capacity(stage.scene, (1, int(size))) for size in (taps, rows)).map(lambda _: None)
 
-            def fitted(lines: int, period: float) -> Outcome[None]:
-                data, camera = stage.rasters
-                pitch = data.step[1]
-                extent = camera.bounds.top - camera.bounds.bottom
-                lower, upper, count, smoothing = (
-                    numpy.asarray(item, dtype=numpy.float64)
-                    for item in ((data.bounds.bottom + pitch / 2 - camera.bounds.bottom) / extent, (data.bounds.top - pitch / 2 - camera.bounds.bottom) / extent, lines, period)
-                )
-                _, _, rows, taps = canvases(lower, upper, count, smoothing, numpy)
-                return accumulated(capacity(stage.scene, (1, int(size))) for size in (taps, rows)).map(lambda _: None)
+        def coded(compression: Compression) -> Outcome[OpenImageIO.ImageBuf]:
+            def straight(plane: NDArray[numpy.float32]) -> Outcome[OpenImageIO.ImageBuf]:
+                alpha = plane[..., 3:]
+                return located(plane[..., :3], source).bind(compression.applied).bind(pixels).bind(lambda rgb: located(associated(numpy.concatenate((rgb, alpha), axis=-1)), source))
 
-            def coded(compression: Compression) -> Outcome[OpenImageIO.ImageBuf]:
-                def straight(plane: NDArray[numpy.float32]) -> Outcome[OpenImageIO.ImageBuf]:
-                    alpha = plane[..., 3:]
-                    return located(plane[..., :3], source).bind(compression.applied).bind(pixels).bind(lambda rgb: located(associated(numpy.concatenate((rgb, alpha), axis=-1)), source))
+            return pixels(source).map(unassociated).bind(straight)
 
-                return pixels(source).map(unassociated).bind(straight)
-
-            taped = toggled(values, lambda: joined(fitted, value(values, int, LINES), value(values, float, TAPE, JITTER_PERIOD)), TAPE)
-            compressed = toggled(values, lambda: decoded(Compression(), values, COMPRESSION.key).bind(coded), COMPRESSION)
-            return combined(lambda _taped, compressed: compressed, taped, compressed)
-
-        return prepared
+        taped = toggled(values, lambda: joined(fitted, value(values, int, LINES), value(values, float, TAPE, JITTER_PERIOD)), TAPE)
+        compressed = toggled(values, lambda: decoded(Compression(), values, COMPRESSION.key).bind(coded), COMPRESSION)
+        return combined(lambda _taped, compressed: compressed, taped, compressed)
 
     requested = staticmethod(precise)
 
@@ -368,16 +353,15 @@ def canvases[V: Elementwise, B](lower: V, upper: V, lines: V, period: V, ns: Nam
 COMPRESSION: Final = InterfacePanel.of("compression", Compression(), toggle=Some(False))
 VIDEO_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=24.0))
 emulation: Final = CompositorEffect(
-    record=Emulation,
+    Emulation,
     interface=Interface(inputs=(LINES, SEED), panels=(COMPRESSION, CORRUPTION, TAPE, SIGNAL, DISPLAY, VIDEO_CLOCK)),
     mix=Mix.STRAIGHT,
     scale=EffectScale.FINE,
     synonyms=("crt", "vhs", "tape", "analog", "video", "television", "tv", "scanlines", "phosphor", "retro", "ntsc", "composite", "jpeg", "compression", "glitch", "broadcast", "tube"),
     main=path_key(DISPLAY, SCANLINES, DARKENING),
     usual=(0.1, 0.8),
-    derives=(timing,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Compression", "Emulation", "emulation"]
+__all__ = ["Compression", "emulation"]

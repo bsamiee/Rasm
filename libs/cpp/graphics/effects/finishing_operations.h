@@ -110,14 +110,23 @@ static inline auto edge_antialias(const Tap tap, const Protection protection, co
         const float other = level(neighbor);
         const float midpoint = 0.5F * (mid + other);
         const float polarity = metal::sign(mid - other);
-        const auto trace = [&](const auto& self, const float2 direction, const uint step) __attribute__((always_inline)) -> float2 {
-            const float2 sample = point + float(step) * direction;
-            const float2 border(level(tap(sample)), level(tap(sample + across)));
-            const bool end = (border.x - border.y) * polarity < 0.5F * normal_contrast;
-            return end ? float2(float(step), float((border.x + border.y) * 0.5F - midpoint > 0.0F)) : step < record.search ? self(self, direction, step + 1U) : float2(float(step), -1.0F);
+        const auto trace = [&](const float2 direction) {
+            return fold(
+                0U,
+                metal::max(record.search, 1U),
+                1U,
+                float2(0.0F, -1.0F),
+                [&](const uint index, const float2) {
+                    const float step = float(index + 1U);
+                    const float2 sample = point + step * direction;
+                    const float2 border(level(tap(sample)), level(tap(sample + across)));
+                    const bool end = (border.x - border.y) * polarity < 0.5F * normal_contrast;
+                    return float2(step, end ? float((border.x + border.y) * 0.5F > midpoint) : -1.0F);
+                },
+                [](const float2 hit) { return hit.y < 0.0F; });
         };
-        const float2 left = trace(trace, -along, 1U);
-        const float2 right = trace(trace, along, 1U);
+        const float2 left = trace(-along);
+        const float2 right = trace(along);
         const float2 nearest = left.x < right.x ? left : right;
         const float coverage = metal::saturate(0.5F - nearest.x / (left.x + right.x));
         const bool crosses = nearest.y >= 0.0F && (nearest.y > 0.0F) != (mid > midpoint);

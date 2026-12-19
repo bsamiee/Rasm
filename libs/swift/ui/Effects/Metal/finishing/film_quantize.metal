@@ -44,12 +44,13 @@ struct Film_damage {
         const float4 window = float4(record.marks.window);
         const float2 canvas = window.z > 0.0F ? window.zw : float2(extent);
         const float2 origin = window.xy - canvas * 0.5F;
-        const float4 scratched = film_damage(color, float2(pixel) + 0.5F + origin, canvas, record.marks, [&](const Spot_parameters spot, const uint index, const float2 offset) {
-            const shader_scatter placement = index == 0U ? record.specks : index == 1U ? record.dirt : record.blotches;
-            const auto read =
-                scatter_reader(placement, site.place(), [&](const float2 sample) { return at.clamped(sample); }, site.bounds.xy - origin * site.pixel, metal::min(canvas.x, canvas.y) * site.pixel);
-            return spots(spot, placement.elements, offset, canvas, read);
-        });
+        const float4 scratched =
+            film_damage(color, float2(pixel) + 0.5F + origin, canvas, record.marks, [&](const Spot_parameters spot, const uint index, const float2 offset) __attribute__((noinline)) {
+                const shader_scatter placement = index == 0U ? record.specks : index == 1U ? record.dirt : record.blotches;
+                const auto read =
+                    scatter_reader(placement, site.place(), [&](const float2 sample) { return at.clamped(sample); }, site.bounds.xy - origin * site.pixel, metal::min(canvas.x, canvas.y) * site.pixel);
+                return spots(spot, placement.elements, offset, canvas, read);
+            });
         return site.shown(record.flutter.depth > 0.0F ? flicker(scratched, record.flutter) : scratched);
     }
 };
@@ -145,15 +146,14 @@ struct Jpeg {
 
     auto operator()(const Layer_site at) const -> half4 {
         const Site site = at;
-        const bool linear = !transferred(site.encoding);
         const uint4 layout = jpeg_layout(record.color);
         const uint2 pixel = media_pixel(site.uv(), media_extent(site));
-        const auto coded = [&](const uint2 point, const uint2 stride) {
+        const auto coded = [&](const uint2 point, const uint2 stride) __attribute__((noinline)) {
             const float2 offset = (float2(point * stride) + 0.5F * float2(stride)) * site.pixel;
-            const float3 straight = metal::saturate(unpremultiply(float4(at.clamped(site.bounds.xy + offset))).rgb);
-            return jpeg_encoded(layout, linear ? srgb_encoded(straight) : straight);
+            const float3 straight = unpremultiply(site.linear(at.clamped(site.bounds.xy + offset))).rgb;
+            return jpeg_encoded(layout, srgb_encoded(metal::saturate(straight)));
         };
-        const auto plane = [&](const uint channel) {
+        const auto plane = [&](const uint channel) __attribute__((noinline)) {
             const uint2 step = uint2(1U) << jpeg_shift(layout, channel);
             const uint2 coordinate = pixel / step;
             const uint2 block = coordinate & ~(jpeg_side - 1U);
@@ -166,12 +166,8 @@ struct Jpeg {
             const float3 channels = layout.z == 1U ? float3(first) : float3(first, plane(1U), plane(2U));
             return jpeg_decoded(layout, float4(channels, layout.z == 4U ? plane(3U) : 0.0F)) / 255.0F;
         };
-        return record.generations > 0 ? map_straight(at.center(),
-                                            [&](const half3) {
-                                                const float3 rgb = decoded();
-                                                return linear ? srgb_decoded(rgb) : rgb;
-                                            })
-                                      : at.center();
+        const half4 center = at.center();
+        return record.generations > 0 && center.a > 0.0H ? site.shown(premultiply(float4(srgb_decoded(decoded()), float(center.a)))) : center;
     }
 };
 
@@ -288,32 +284,16 @@ struct Glyph_mosaic {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-INSTANTIATE_EFFECT("film_grain", color_effect, Film_grain);
-INSTANTIATE_EFFECT("film_damage", layer_effect, Film_damage);
-INSTANTIATE_EFFECT("phosphor", layer_effect, Phosphor);
-INSTANTIATE_EFFECT("tape_static", layer_effect, Tape_static);
-INSTANTIATE_EFFECT("block_glitch", layer_effect, Block_glitch);
-INSTANTIATE_EFFECT("jpeg_blocks", layer_effect, Jpeg);
-INSTANTIATE_EFFECT("dither_bayer", color_effect, Dither<Threshold::bayer>);
-INSTANTIATE_EFFECT("dither_gradient", color_effect, Dither<Threshold::gradient>);
-INSTANTIATE_EFFECT("dither_white", color_effect, Dither<Threshold::white>);
-INSTANTIATE_EFFECT("dither_blue", color_effect, Dither<Threshold::blue>);
-INSTANTIATE_EFFECT("halftone_screen", color_effect, Halftone_screen);
-INSTANTIATE_EFFECT("mosaic", layer_effect, Mosaic);
-INSTANTIATE_EFFECT("glyph_mosaic", layer_effect, Glyph_mosaic);
-
-// --- [TEXTURES]
-
-INSTANTIATE_KERNEL("image_film_grain", image_effect, Film_grain);
-INSTANTIATE_KERNEL("image_film_damage", image_effect, Film_damage);
-INSTANTIATE_KERNEL("image_phosphor", image_effect, Phosphor);
-INSTANTIATE_KERNEL("image_tape_static", image_effect, Tape_static);
-INSTANTIATE_KERNEL("image_block_glitch", image_effect, Block_glitch);
-INSTANTIATE_KERNEL("image_jpeg_blocks", image_effect, Jpeg);
-INSTANTIATE_KERNEL("image_dither_bayer", image_effect, Dither<Threshold::bayer>);
-INSTANTIATE_KERNEL("image_dither_gradient", image_effect, Dither<Threshold::gradient>);
-INSTANTIATE_KERNEL("image_dither_white", image_effect, Dither<Threshold::white>);
-INSTANTIATE_KERNEL("image_dither_blue", image_effect, Dither<Threshold::blue>);
-INSTANTIATE_KERNEL("image_halftone_screen", image_effect, Halftone_screen);
-INSTANTIATE_KERNEL("image_mosaic", image_effect, Mosaic);
-INSTANTIATE_KERNEL("image_glyph_mosaic", image_effect, Glyph_mosaic);
+INSTANTIATE_IMAGE_EFFECT("film_grain", half4, Film_grain);
+INSTANTIATE_IMAGE_EFFECT("film_damage", SwiftUI::Layer, Film_damage);
+INSTANTIATE_IMAGE_EFFECT("phosphor", SwiftUI::Layer, Phosphor);
+INSTANTIATE_IMAGE_EFFECT("tape_static", SwiftUI::Layer, Tape_static);
+INSTANTIATE_IMAGE_EFFECT("block_glitch", SwiftUI::Layer, Block_glitch);
+INSTANTIATE_IMAGE_EFFECT("jpeg_blocks", SwiftUI::Layer, Jpeg);
+INSTANTIATE_IMAGE_EFFECT("dither_bayer", half4, Dither<Threshold::bayer>);
+INSTANTIATE_IMAGE_EFFECT("dither_gradient", half4, Dither<Threshold::gradient>);
+INSTANTIATE_IMAGE_EFFECT("dither_white", half4, Dither<Threshold::white>);
+INSTANTIATE_IMAGE_EFFECT("dither_blue", half4, Dither<Threshold::blue>);
+INSTANTIATE_IMAGE_EFFECT("halftone_screen", half4, Halftone_screen);
+INSTANTIATE_IMAGE_EFFECT("mosaic", SwiftUI::Layer, Mosaic);
+INSTANTIATE_IMAGE_EFFECT("glyph_mosaic", SwiftUI::Layer, Glyph_mosaic);

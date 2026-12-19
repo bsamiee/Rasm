@@ -103,7 +103,9 @@ TEST_CASE("Two sparse threadgroup allocations serve full and partial groups with
         };
         const auto exact = permutation(exact_output, {rotated, reversed});
         const auto compiled = checked(harness.compile(std::array{exact}));
-        const NSUInteger static_bytes = std::get<Kernel>(compiled.front()).pipeline.staticThreadgroupMemoryLength;
+        REQUIRE(compiled.size() == 1U);
+        const NSUInteger static_bytes =
+            compiled.front().visit<NSUInteger>(Overloaded{[](const Kernel& kernel) static { return kernel.pipeline.staticThreadgroupMemoryLength; }, [](const auto&) static { return 0U; }});
         const NSUInteger limit = harness.device().maxThreadgroupMemoryLength;
         constexpr NSUInteger allocation_granule = 16U;
         constexpr NSUInteger rotated_allocation = ((rotated.length + allocation_granule - 1U) / allocation_granule) * allocation_granule;
@@ -113,8 +115,8 @@ TEST_CASE("Two sparse threadgroup allocations serve full and partial groups with
         const NSUInteger aligned_limit = dynamic_limit - dynamic_limit % allocation_granule;
         const NSUInteger remaining = aligned_limit - rotated_allocation;
         const auto grouped = permutation(grouped_output, {{.index = reversed.index, .length = remaining}, rotated}, MTLSizeMake(source.size() / lanes, 1U, 1U));
-        checked(harness.run(std::array{exact, grouped}));
-        CHECK_THAT(checked(harness.read<std::array<int, 4>>(exact_output)), Catch::Matchers::RangeEquals(std::views::concat(first_group, partial_group)));
+        const auto exact_pixels = checked(harness.run(std::array{exact, grouped}).and_then([&](const Commit_timing&) { return harness.read<std::array<int, 4>>(exact_output); }));
+        CHECK_THAT(exact_pixels, Catch::Matchers::RangeEquals(std::views::concat(first_group, partial_group)));
         CHECK_THAT(checked(harness.read<std::array<int, 4>>(grouped_output)), Catch::Matchers::RangeEquals(std::views::concat(first_group, last_group)));
 
         constexpr NSUInteger maximum = std::numeric_limits<NSUInteger>::max();
@@ -156,16 +158,18 @@ TEST_CASE("A texture bound to the wrong direction is refused before encoding", "
         CAPTURE(slot);
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
         const auto grid = MTLSizeMake(1U, 1U, 1U);
-        constexpr auto format = MTLPixelFormatRGBA32Float;
         constexpr std::array usages{MTLTextureUsageShaderWrite, MTLTextureUsageShaderRead};
         Dispatch pass{
             .entry = "texture_probe",
             .grid = grid,
             .buffers = {{.index = 0U, .buffer = checked(harness.upload(std::array{1.0F}))}},
-            .textures = {{.index = 0U, .texture = checked(harness.texture(grid, format, usages[0]))}, {.index = 1U, .texture = checked(harness.texture(grid, format, usages[1]))}}
+            .textures = {
+                {.index = 0U, .texture = checked(harness.texture(grid, MTLPixelFormatRGBA32Float, usages[0]))},
+                {.index = 1U, .texture = checked(harness.texture(grid, MTLPixelFormatRGBA32Float, usages[1]))}
+            }
         };
-        checked(harness.compile(std::array<Step, 1>{pass}));
-        pass.textures[slot].texture = checked(harness.texture(grid, format, usages[usages.size() - 1U - slot]));
+        REQUIRE(harness.compile(std::array<Step, 1>{pass}).has_value());
+        pass.textures[slot].texture = checked(harness.texture(grid, pass.textures[slot].texture.pixelFormat, usages[usages.size() - 1U - slot]));
         const auto result = harness.compile(std::array<Step, 1>{pass});
         REQUIRE_FALSE(result.has_value());
         CHECK(result.error().kind == Compute_failure::binding);
@@ -180,7 +184,7 @@ TEST_CASE("A second draw cannot borrow the first draw's fragment color", "[gpu]"
         auto bound = unbound;
         bound.fragment_buffers = {{.index = 3U, .buffer = checked(harness.upload(std::array{1.0F, 0.0F, 0.0F, 1.0F}))}};
         Render_pass pass{.colors = {{.texture = output}}, .draws = {bound, bound}};
-        checked(harness.compile(std::array<Step, 1>{pass}));
+        REQUIRE(harness.compile(std::array<Step, 1>{pass}).has_value());
         pass.draws.back() = unbound;
         const auto result = harness.compile(std::array<Step, 1>{pass});
         REQUIRE_FALSE(result.has_value());
@@ -247,8 +251,8 @@ TEST_CASE("Function constant order leaves output unchanged while values and pres
                            | std::views::transform([&](std::size_t at) { return progression(constants[at], at * sizeof(expected.front()), true); })
                            | std::ranges::to<std::vector>();
 
-        checked(harness.run(steps));
-        CHECK_THAT(checked(harness.read<std::array<int, shifts.size() + 1U>>(output)), Catch::Matchers::RangeEquals(expected));
+        const auto actual = checked(harness.run(steps).and_then([&](const Commit_timing&) { return harness.read<std::array<int, shifts.size() + 1U>>(output); }));
+        CHECK_THAT(actual, Catch::Matchers::RangeEquals(expected));
 
         const auto result = harness.compile(std::array{progression(std::array{addend, zero_stride}, 0U, false)});
         REQUIRE_FALSE(result.has_value());
@@ -263,24 +267,23 @@ TEST_CASE("Texture passes read rows without padding and report the first unwritt
         const auto harness = checked(Compute_harness::open(TEST_METALLIB));
         const auto padding = GENERATE(1UZ, 5UZ);
         CAPTURE(padding);
-        const auto grid = MTLSizeMake(3U, 2U, 1U);
-        const auto stride = grid.width + padding;
-        const auto source = std::views::indices(stride + grid.width) | std::views::transform([](std::size_t index) {
-            const auto sample = static_cast<float>(index + 1U);
-            return std::array{sample, -sample, sample * 0.5F, sample * 0.25F};
-        }) | std::ranges::to<std::vector>();
-        const auto bytes = std::as_bytes(std::span{source});
-        const Texture_layout layout{.bytes_per_row = stride * sizeof(source.front())};
+        constexpr std::array first{std::array{1.0F, -2.0F, 3.0F, 0.125F}, std::array{-5.0F, 4.0F, 0.5F, 0.5F}, std::array{7.0F, 6.0F, -4.0F, 0.625F}};
+        constexpr std::array second{std::array{0.5F, -4.0F, -2.0F, 0.0F}, std::array{11.0F, -7.0F, 2.0F, 0.25F}, std::array{-3.0F, 1.0F, 0.5F, 0.75F}};
+        const auto grid = MTLSizeMake(first.size(), 2U, 1U);
+        const auto pitched = std::views::concat(first, std::views::repeat(std::array{-11.0F, 23.0F, 7.0F, 1.0F}, padding), second) | std::ranges::to<std::vector>();
+        const auto bytes = std::as_bytes(std::span{pitched});
+        const Texture_layout layout{.bytes_per_row = (grid.width + padding) * sizeof(first.front())};
         const auto input = checked(harness.texture(grid, MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, bytes, layout));
         Dispatch probe{.entry = "texture_probe", .grid = grid, .buffers = {{.index = 0U, .buffer = checked(harness.upload(std::array{-1.0F}))}}, .textures = {{.index = 1U, .texture = input}}};
-        const auto pixels = rgba32f_pass(harness, probe);
-        REQUIRE(pixels.size() == grid.width * grid.height);
-        std::ranges::for_each(std::views::indices(pixels.size()), [&](std::size_t at) {
-            CAPTURE(at);
-            const auto& [red, green, blue, alpha] = pixels[at];
-            const auto index = at < grid.width ? at : at + padding;
-            CHECK(std::array{-red, -green, -blue, alpha - 0.25F} == source[index]);
-        });
+        constexpr std::array expected{
+            std::array{-1.0F, 2.0F, -3.0F, 0.375F},
+            std::array{5.0F, -4.0F, -0.5F, 0.75F},
+            std::array{-7.0F, -6.0F, 4.0F, 0.875F},
+            std::array{-0.5F, 4.0F, 2.0F, 0.25F},
+            std::array{-11.0F, 7.0F, -2.0F, 0.5F},
+            std::array{3.0F, -1.0F, -0.5F, 1.0F}
+        };
+        CHECK_THAT(rgba32f_pass(harness, probe), Catch::Matchers::RangeEquals(expected));
         const auto partial = harness.texture(grid, input.pixelFormat, input.usage, bytes.first(bytes.size() - 1U), layout);
         REQUIRE_FALSE(partial.has_value());
         CHECK(partial.error().kind == Compute_failure::texture);
@@ -549,9 +552,9 @@ TEST_CASE("Depth-tested rendering feeds compute and releases temporary resources
                 return checked(harness.commit(compiled, checked(harness.residency_scope(std::span{&compiled, 1U}))));
             }
         }();
-        checked(submission.wait());
+        const auto pixels = checked(submission.wait().and_then([&](const Commit_timing&) { return harness.read_texture<std::array<float, 4>>(output); }));
         const auto expected = clear_depth == 0.0 ? std::array{-0.5F, -0.25F, -1.0F, 0.75F} : std::array{-1.5F, -1.0F, -0.5F, 0.75F};
-        CHECK_THAT(checked(harness.read_texture<std::array<float, 4>>(output)), Catch::Matchers::RangeEquals(std::vector(count, expected)));
+        CHECK_THAT(pixels, Catch::Matchers::RangeEquals(std::vector(count, expected)));
         const id<MTLTexture> retained_target = observed_target;
         const id<MTLBuffer> retained_uniform = observed_uniform;
         CHECK(retained_target == nil);

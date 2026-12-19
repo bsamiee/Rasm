@@ -23,7 +23,8 @@ public class CloudEditBenchmarks : IDisposable {
     public void Prepare() {
         int columns = (int)double.Sqrt(Points);
         PointCloud scan = [with([.. new DeterministicLcg(315u).Generate(Points, (rng, index) => {
-            (Vector3d noise, DeterministicLcg next) = rng.NextVector(0.05d);
+            (Vector3d noise, DeterministicLcg next) = rng.NextTriple(-1d, 1d,
+                static (dx, dy, dz) => new Vector3d(dx * 0.05d, dy * 0.05d, dz * 0.05d));
             double x = index % columns;
             double y = index / columns;
             return (new Point3d(x, y, 2d * double.Sin(x * 0.1d) + double.Cos(y * 0.15d)) + noise, next);
@@ -31,7 +32,7 @@ public class CloudEditBenchmarks : IDisposable {
         _scan = scan;
         try {
             _estimate = new CloudEdit.Normals(Neighbors).Run(ModelGrid.Model, scan);
-            using Shapes<PointCloud> probe = RhinoBenchHost.Run(_estimate);
+            using Shapes<PointCloud> probe = RhinoBenchHost.Run(_estimate, CancellationToken.None);
             _expected = Digest(probe);
         } catch {
             Dispose();
@@ -40,7 +41,7 @@ public class CloudEditBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public Shapes<PointCloud> Normals() => _oriented = RhinoBenchHost.Run(DigestValidator.Required(_estimate));
+    public Shapes<PointCloud> Normals() => _oriented = RhinoBenchHost.Run(DigestValidator.Required(_estimate), CancellationToken.None);
 
     [IterationCleanup]
     public void Verify() {

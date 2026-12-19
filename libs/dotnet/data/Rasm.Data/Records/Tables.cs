@@ -32,17 +32,7 @@ public enum WriteMode {
 
 public sealed record RowSort<T>(ColumnRef<T> Column, SortOrder Order, NullOrder Nulls = NullOrder.Last) where T : class;
 
-public sealed record RowCursor<T>(Seq<(ColumnRef<T> Column, Option<FilterValue> Value)> Values) where T : class {
-    public static Fin<RowCursor<T>> From(T row, Seq<RowSort<T>> order) => From(row, order.Map(static sort => sort.Column));
-
-    public static Fin<RowCursor<T>> From(T row, Seq<ColumnRef<T>> columns)
-        => row is null
-            ? Fault.Of(DataReason.Invalid, (Row: typeof(T), Columns: columns.Map(static column => column.MemberName)))
-            : columns
-                .Traverse(column => column.ReadValue(row).Map(value => (Column: column, Value: value)))
-                .As()
-                .Map(static values => new RowCursor<T>(values.Strict()));
-}
+public sealed record RowCursor<T>(Seq<(ColumnRef<T> Column, Option<FilterValue> Value)> Values) where T : class;
 
 public sealed record FieldUpdate<T>(ColumnRef<T> Column, Option<FilterValue> Value) where T : class {
     private static readonly MethodInfo s_assign = StoreCodec.Family(Assign<object>);
@@ -80,6 +70,15 @@ public static class FieldUpdate {
 }
 
 public static class Tables {
+    public static Fin<RowCursor<T>> Cursor<T>(T row, Seq<RowSort<T>> order) where T : class => Cursor(row, order.Map(static sort => sort.Column));
+
+    public static Fin<RowCursor<T>> Cursor<T>(T row, Seq<ColumnRef<T>> columns) where T : class
+        => row is null
+            ? Fault.Of(DataReason.Invalid, (Row: typeof(T), Columns: columns.Map(static column => column.MemberName)))
+            : columns.Traverse(column => column.ReadValue(row).Map(value => (Column: column, Value: value)))
+                .As()
+                .Map(static values => new RowCursor<T>(values.Strict()));
+
     public static Operation<Seq<T>> Select<T>(Option<Filter<T>> where = default, Seq<(ColumnRef<T> Column, SortOrder Order)> order = default, Option<int> limit = default)
         where T : class => new(Replay.Idempotent, (target, scope, _) => target.SelectRows(where, order, limit, scope));
 

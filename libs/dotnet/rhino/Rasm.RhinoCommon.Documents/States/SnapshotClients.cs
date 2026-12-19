@@ -94,40 +94,40 @@ file sealed class SnapshotClientRegistry {
 
     internal static IO<Unit> Register<TClient>(Guid id, Func<TClient> create, Func<TClient, Action<uint>> evict) where TClient : SnapShotsClient
         => IO.lift(() => {
-                lock (s_shared._gate) return s_shared._state.Clients.ContainsKey(id);
-            }).Bind(present => present
-                ? unitIO
-                : Scopes.Transfer(create, client =>
-                    Calls.Accepted(() => SnapShotsClient.RegisterSnapShotClient(client))
-                        .Bind(_ => IO.lift(() => {
-                            EnvIO? created;
+            lock (s_shared._gate) return s_shared._state.Clients.ContainsKey(id);
+        }).Bind(present => present
+            ? unitIO
+            : Scopes.Transfer(create, client =>
+                Calls.Accepted(() => SnapShotsClient.RegisterSnapShotClient(client))
+                    .Bind(_ => IO.lift(() => {
+                        EnvIO? created;
+                        lock (s_shared._gate) {
+                            HashMap<Guid, (SnapShotsClient Client, Action<uint> Evict)> clients = s_shared._state.Clients.AddOrUpdate(id, (client, evict(client)));
+                            created = s_shared._state.Watcher is null ? EnvIO.New(token: CancellationToken.None) : null;
+                            s_shared._state = (clients, s_shared._state.Watcher ?? created);
+                        }
+
+                        if (created is null) return;
+                        Fin<Unit> subscribed = Session.Run(
+                            DocumentEvents.Closing.WithHeadless(HeadlessSources.All)
+                                .Subscribe(static args => {
+                                    HashMap<Guid, (SnapShotsClient Client, Action<uint> Evict)> clients;
+                                    lock (s_shared._gate) clients = s_shared._state.Clients;
+                                    clients.Values.Iter(entry => entry.Evict(args.DocumentSerialNumber));
+                                })
+                                .Scoped(Some(created)),
+                            nameof(Register));
+                        if (subscribed.IsFail) {
+                            EnvIO? retired;
                             lock (s_shared._gate) {
-                                HashMap<Guid, (SnapShotsClient Client, Action<uint> Evict)> clients = s_shared._state.Clients.AddOrUpdate(id, (client, evict(client)));
-                                created = s_shared._state.Watcher is null ? EnvIO.New(token: CancellationToken.None) : null;
-                                s_shared._state = (clients, s_shared._state.Watcher ?? created);
+                                bool owned = ReferenceEquals(s_shared._state.Watcher, created);
+                                retired = owned ? s_shared._state.Watcher : null;
+                                s_shared._state = owned ? (s_shared._state.Clients, null) : s_shared._state;
                             }
 
-                            if (created is null) return;
-                            Fin<Unit> subscribed = Session.Run(
-                                DocumentEvents.Closing.WithHeadless(HeadlessSources.All)
-                                    .Subscribe(static args => {
-                                        HashMap<Guid, (SnapShotsClient Client, Action<uint> Evict)> clients;
-                                        lock (s_shared._gate) clients = s_shared._state.Clients;
-                                        clients.Values.Iter(entry => entry.Evict(args.DocumentSerialNumber));
-                                    })
-                                    .Scoped(Some(created)),
-                                nameof(Register));
-                            if (subscribed.IsFail) {
-                                EnvIO? retired;
-                                lock (s_shared._gate) {
-                                    bool owned = ReferenceEquals(s_shared._state.Watcher, created);
-                                    retired = owned ? s_shared._state.Watcher : null;
-                                    s_shared._state = owned ? (s_shared._state.Clients, null) : s_shared._state;
-                                }
-
-                                retired?.Dispose();
-                            }
-                        }))))
+                            retired?.Dispose();
+                        }
+                    }))))
             .OnMainThread;
 }
 
@@ -169,7 +169,7 @@ file sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefinition<T
 
     public override bool SupportsObject(RhinoObject doc_object)
         => definition.Objects.Match(
-            Some: objects => Try.lift(() => objects.Supports(doc_object)).Run().IfFail(static error => Session.Failed(error, nameof(SupportsObject)).Return(value: false)),
+            Some: objects => Try.lift(() => objects.Supports(doc_object)).Run().IfFail(static error => Session.Failed(error, nameof(SupportsObject)).Return(anything: false)),
             None: static () => false);
 
     public override bool SaveObject(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveWriter archive)
@@ -180,11 +180,10 @@ file sealed class DefinedSnapshotClient<TDocument, TObject>(SnapshotDefinition<T
 
     public override bool ObjectTransformNotification(RhinoDoc doc, RhinoObject doc_object, ref Transform transform, BinaryArchiveReader archive) {
         SnapshotObject subject = new(doc, doc_object, transform);
-        return SupportsObject(doc_object) && definition.Transformed.Match(
-            None: static () => true,
-            Some: notify => Session.Run(IO.lift(() => notify(subject, archive)).Flatten()
-                    .Bind(static value => IO.lift(Fault.Unless(value.IsValid, RhinoReason.Invalid, value).Map(_ => value))))
-                is Fin<Transform>.Succ(var next) && (transform = next).IsValid);
+        return SupportsObject(doc_object) && (definition.Transformed.IsNone
+            || (definition.Transformed.Bind(notify => Session.Run(IO.lift(() => notify(subject, archive)).Flatten()
+                    .Bind(static value => IO.lift(Fault.Unless(value.IsValid, RhinoReason.Invalid, value).Map(_ => value)))).ToOption())
+                .ToNullable() is { } next && (transform = next).IsValid));
     }
 
     public override bool IsCurrentModelStateInAnySnapshot(

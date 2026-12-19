@@ -177,7 +177,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         (QueuedRender _, Fin<Seq<FilePath>> written) =
             Assert.Single(await RhinoHost.RunAsync(capture.Delivered(doc, LookLibrary.Empty, None, EffectCatalog.Standard.Initial, [shot]).OnMainThread));
         FilePath file = Assert.Single(written.ThrowIfFail());
-        (Point3d away, Point3d held, Point3d location, OutputProof.Read inspecting, Option<OutputProof> closed) = await RhinoHost.RunAsync((
+        (Point3d away, Point3d held, Point3d location, FilePath inspectedPath, Seq<string> layers, Option<OutputProof> closed) = await RhinoHost.RunAsync((
             from changed in RenderQueue.Of(doc).Write(new Commit<RenderQueue>("Switch to JPEG",
                 queue => queue with { Output = capture with { Targets = [new OutputTarget.Jpeg()] } }))
             from viewport in Calls.Of(() => doc.Views.ActiveView).Map(static active => active.ActiveViewport)
@@ -188,20 +188,20 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             from inspected in FileRows.Inspect(Assert.Single(before), file)
             from during in state.Read
             let opened = Assert.IsType<OutputProof.Read>(Assert.Single(Assert.Single(during).View.OutputProof.ToSeq()))
+            from proof in IO.lift(opened.Result)
             let stillAway = viewport.CameraLocation
-            from restored in ViewRows.Stand(doc, Assert.Single(opened.Result.ThrowIfFail().Camera.ToSeq()))
+            from restored in ViewRows.Stand(doc, Assert.Single(proof.Camera.ToSeq()))
             let landed = viewport.CameraLocation
             from released in FileRows.Close(change => DarkroomState.Write(doc, change))
             from after in state.Read
-            select (origin, stillAway, landed, opened, Assert.Single(after).View.OutputProof)).OnMainThread);
+            select (origin, stillAway, landed, opened.Path, proof.Sheets.Skip(1).Map(static sheet => sheet.Label), Assert.Single(after).View.OutputProof)).OnMainThread);
 
-        Assert.Equal(file, inspecting.Path);
+        Assert.Equal(file, inspectedPath);
         Assert.Equal(away, held);
         Assert.NotEqual(away, location);
         RhinoHost.PointsClose(camera.Pose.Frame.Origin, location, RhinoMath.SqrtEpsilon);
-        Assert.NotEmpty(inspecting.Result.ThrowIfFail().Sheets.Skip(1));
         string renderLayer = new LayerKey.Raw().Title(EffectChain.Empty, CultureInfo.InvariantCulture);
-        Assert.Contains(inspecting.Result.ThrowIfFail().Sheets, sheet => sheet.Label == renderLayer);
+        Assert.Contains(renderLayer, layers, StringComparer.Ordinal);
         Assert.True(closed.IsNone);
     }
 

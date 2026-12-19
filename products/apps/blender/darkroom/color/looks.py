@@ -1,7 +1,7 @@
-"""Darkroom color and formation controls: instant runtime film stocks (`Film`, `Film Nostalgia`, `Film Silver`) without restart, OCIO look gallery over the render proxy, LUT baking, Tone Response chart, and optional OCIO config export."""
+"""Film stock, OCIO look previews, tone response, and LUT export."""
 
 from collections.abc import Generator, Mapping
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from functools import partial
 from typing import Annotated, Final
 
@@ -9,24 +9,25 @@ from bl_ui.properties_render import RENDER_PT_color_management
 from bl_ui.space_topbar import TOPBAR_MT_file_export
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
-from expression.collections import seq
 import msgspec
 import PyOpenColorIO
 
 from rasm.blender.commands.invocations import Popup, Save
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator, Placement
-from rasm.blender.data.ids.ids import Handle
+from rasm.blender.commands.operators import Answer, Call, Done, Operator, Unchanged
+from rasm.blender.commands.placements import Placement
+from rasm.blender.data.ids.references import Handle
 from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.rna.conditions import Job
-from rasm.blender.data.rna.descriptors import written
+from rasm.blender.data.rna.descriptors import Descriptor
+from rasm.blender.data.rna.enums import choices, EnumItem, IconedItem
 from rasm.blender.data.rna.paths import id_data, root_in, rooted, Struct
-from rasm.blender.data.rna.properties import Callbacks, choices, IconedItem
+from rasm.blender.data.rna.properties import Callbacks
 from rasm.blender.nodes.interface import item_key
-from rasm.blender.render.color.luts import bake_chain_lut, Baking, closing, extension, lattice_of, LutExport, selected, ToneView
-from rasm.blender.render.color.spaces import ConfigInstall, ConfigView, NO_LOOK, viewed
-from rasm.blender.render.compositor.effects import entered, Entry
+from rasm.blender.render.color.luts import bake_chain_lut, Baking, closing, extension, LutExport, selected, ToneView
+from rasm.blender.render.color.spaces import ConfigInstall, ConfigView, NO_LOOK, viewed, working_space
+from rasm.blender.render.compositor.effects import Entry
+from rasm.blender.render.compositor.inputs import entered
 from rasm.blender.render.compositor.recipes import Valued
-from rasm.blender.render.previews.runtime import PreviewScene
 from rasm.blender.render.review.scopes import ToneResponse
 from rasm.blender.settings.attachments import Attachment
 from rasm.blender.ui.elements.menus import Append
@@ -37,119 +38,101 @@ from rasm.blender.ui.layout.sections import Section
 from rasm.blender.ui.layout.templates import Gallery
 from rasm.imaging.color.film import Film
 from rasm.imaging.color.processors import DisplayView
-from rasm.records import joined, Outcome
+from rasm.records.faults import Fault, Outcome, Reason
 
-from ..catalog import chain, stacks, tiles, tones
-from ..effects.formation.display import displays, encoding, Formation, formation, reformed
-from ..effects.formation.tone import film, FILM_STOCKS, FilmTone, STOCK
+from ..catalog import effect_chain, tones
+from ..effects.formation.display import current_view, displays, encoding, Formation, formation, reformed
+from ..effects.formation.tone import film, FILM_STOCKS, STOCK
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 TONE_KINDS: Final[frozenset[Key]] = frozenset(row.kind for row in tones)
-RESPONSE_KINDS: Final[frozenset[Key]] = frozenset(row.kind for row in (*tones, formation))
+RESPONSE_KINDS: Final[frozenset[Key]] = TONE_KINDS | {formation.kind}
+LOOK: Final = Descriptor(root=bpy.types.ColorManagedViewSettings, prop=bpy.types.ColorManagedViewSettings.bl_rna.properties["look"])
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
 class FormationLook(bpy.types.PropertyGroup):
-    """Look the formation's view applies, one of the OCIO looks Blender offers that view, read from the formation and written into it on each pick."""
+    """Look applied by the active display transform."""
 
     look: Annotated[str, bpy.props.EnumProperty(name="Look", description="Look the formation's view applies ahead of its transform", items=())]
 
 
 class FilmStockChoice(bpy.types.PropertyGroup):
-    """Film formation stock attached at runtime via the compositor LUT without restarting Blender."""
+    """Negative and print stock used by the Film effect."""
 
     stock: Annotated[
-        str,
-        bpy.props.EnumProperty(
-            name="Film Stock", description="Runtime negative and print film stock applied without restart", items=tuple((item.name, item.name, item.description) for _, item, _ in FILM_STOCKS)
-        ),
+        str, bpy.props.EnumProperty(name="Film Stock", description="Negative and print stock applied by the Film effect", items=tuple((item.name, item.name, item.description) for item in STOCK.items))
     ]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def config_looks(config: PyOpenColorIO.Config) -> tuple[str, ...]:
-    """Returns the disabled look and every look the configuration declares, the pick's values their positions."""
-    return (NO_LOOK, *config.getLookNames())
-
-
-def viewing_holder(identity: Identity, scene: bpy.types.Scene) -> bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay:
-    """Returns the earliest formation entry's display node, else the scene, the holder of the view a look applies to."""
+def _look_holder(identity: Identity, scene: bpy.types.Scene) -> bpy.types.Scene | bpy.types.CompositorNodeConvertToDisplay:
     return next((node for _, node in displays(identity, scene)), scene)
 
 
-def offered_looks(identity: Identity, owner: Struct, _context: bpy.types.Context | None) -> tuple[IconedItem, ...]:
-    """Item rows of the looks Blender offers the holder's view, labeled by the host, each under its tile through the formation."""
-    config = PyOpenColorIO.GetCurrentConfig()
-
-    def tile(scene: bpy.types.Scene, view: DisplayView, name: str) -> int:
-        record = Formation(display_view=msgspec.structs.replace(view, looks_override=None if name == NO_LOOK else name))
-        return tiles.icon(identity, scene, item_key(LOOKS.key, name), Valued(structure=Entry(record=record))).default_value(0)
-
-    return choices(
-        (name, label, option.of_optional(config.getLook(name)).map(PyOpenColorIO.Look.getDescription).default_value(""), tile(scene, view, name), index)
-        for scene in id_data(bpy.types.Scene, owner).to_list()
-        for holder in (viewing_holder(identity, scene),)
-        for view in (viewed(holder),)
-        for index, name in enumerate(config_looks(config))
-        for label in (bpy.types.UILayout.enum_item_name(holder.view_settings, "look", name),)
-        if label
-    )
+def _look_choices(settings: bpy.types.ColorManagedViewSettings) -> tuple[EnumItem, ...]:
+    names = dict.fromkeys((NO_LOOK, *PyOpenColorIO.GetCurrentConfig().getLookNames()))
+    member = LOOK.prop.identifier
+    return choices((name, label, bpy.types.UILayout.enum_item_description(settings, member, name)) for name in names if (label := bpy.types.UILayout.enum_item_name(settings, member, name)))
 
 
-def current_look(identity: Identity, owner: Struct) -> int:
-    """Returns the position of the look the holder's view applies."""
-    return config_looks(PyOpenColorIO.GetCurrentConfig()).index(
-        id_data(bpy.types.Scene, owner).bind(lambda scene: option.of_optional(viewed(viewing_holder(identity, scene)).looks_override)).default_value(NO_LOOK)
-    )
+def _with_look(name: str, view: DisplayView) -> DisplayView:
+    return msgspec.structs.replace(view, looks_override=None if name == NO_LOOK else name)
+
+
+def _offered_looks(identity: Identity, owner: Struct, _context: bpy.types.Context | None) -> tuple[IconedItem, ...]:
+    def offered(scene: bpy.types.Scene) -> tuple[IconedItem, ...]:
+        holder = _look_holder(identity, scene)
+        view = current_view(identity, scene).default_with(lambda _: viewed(holder))
+        return tuple(
+            (name, label, description, effect_chain.tiles.icon(identity, scene, item_key(LOOKS.key, name), Valued(Entry(Formation(display_view=_with_look(name, view))))).default_value(0), number)
+            for name, label, description, _, number in _look_choices(holder.view_settings)
+        )
+
+    return id_data(bpy.types.Scene, owner).map(offered).default_value(())
+
+
+def _current_look(identity: Identity, owner: Struct) -> int:
+    def number(settings: bpy.types.ColorManagedViewSettings) -> int:
+        return next((value for name, _, _, _, value in _look_choices(settings) if name == settings.look), 0)
+
+    return id_data(bpy.types.Scene, owner).map(lambda scene: number(_look_holder(identity, scene).view_settings)).default_value(0)
 
 
 @contextmanager
-def look_callbacks(identity: Identity) -> Generator[Mapping[str, Callbacks[FormationLook]]]:
-    """Binds the pick's items and live read, and defers each picked look's write into the formation."""
-
+def _look_callbacks(identity: Identity) -> Generator[Mapping[str, Callbacks[FormationLook]]]:
     def write(handle: Handle[bpy.types.Scene], look: str) -> Outcome[Option[str]]:
-        return (
-            handle
-            .resolve()
-            .bind(
-                lambda scene: reformed(
-                    identity,
-                    scene,
-                    lambda view: msgspec.structs.replace(view, looks_override=None if look == NO_LOOK else look),
-                    lambda: written(scene, ("view_settings", "look"), look).map(lambda prior: prior.is_some()),
-                )
-            )
-            .map(lambda wrote: Some(f"Look {look}") if wrote else NOTHING)
-        )
+        def applied(scene: bpy.types.Scene) -> Outcome[bool]:
+            return reformed(identity, scene, partial(_with_look, look), lambda: LOOK.write(scene.view_settings, look).map(lambda prior: prior.is_some()))
 
-    with identity.scheduler.deferred(write) as deferred:
+        return handle.resolve().bind(applied).map(lambda wrote: Some(f"Look {look}") if wrote else NOTHING)
+
+    with identity.scheduler.deferred(write) as defer:
 
         def pick(owner: Struct, value: int) -> None:
-            seq.iter(lambda scene: deferred(Handle.of(scene), config_looks(PyOpenColorIO.GetCurrentConfig())[value]))(id_data(bpy.types.Scene, owner).to_list())
+            selected = ((scene, name) for scene in id_data(bpy.types.Scene, owner).to_list() for name, _, _, _, number in _look_choices(_look_holder(identity, scene).view_settings) if value == number)
+            match next(selected, None):
+                case scene, look:
+                    defer(Handle.of(scene), look)
+                case _:
+                    pass
 
-        yield {"look": Callbacks[FormationLook](items=partial(offered_looks, identity), get=partial(current_look, identity), set=pick)}
+        yield {LOOK.prop.identifier: Callbacks[FormationLook](items=partial(_offered_looks, identity), get=partial(_current_look, identity), set=pick)}
 
 
-def offered_tones(identity: Identity, _owner: Struct, context: bpy.types.Context | None) -> tuple[IconedItem, ...]:
-    """Item rows of the context scene's tone entries in stack order, each titled by its effect."""
+def _offered_tones(identity: Identity, _owner: Struct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
     scenes = option.of_optional(context).bind(lambda held: root_in(bpy.types.Scene, held)).to_list()
-    entries = (held for scene in scenes for held in chain.owned(identity, scene) if held.row.kind in TONE_KINDS)
-    return choices(tuple((held.entry.name, held.entry.name, held.row.title, 0, index) for index, held in enumerate(entries)))
+    entries = (held for scene in scenes for held in effect_chain.rows.owned(identity, scene) if held.row.kind in TONE_KINDS)
+    return choices((held.entry.name, held.entry.name, held.row.title) for held in entries)
 
 
-def selected_tone_entries(identity: Identity, scene: bpy.types.Scene) -> tuple[tuple[bpy.types.SceneCompositorEffect, ...], bool]:
-    """Selects render-enabled pointwise tone and formation entries for `ToneResponse`."""
-    entries, faults = selected(chain, identity, scene, Some(RESPONSE_KINDS))
+def _selected_tone_entries(identity: Identity, scene: bpy.types.Scene) -> tuple[tuple[bpy.types.SceneCompositorEffect, ...], bool]:
+    entries, faults = selected(effect_chain.rows, identity, scene, Some(RESPONSE_KINDS))
     return entries, bool(faults)
-
-
-def tone_closing(identity: Identity, scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...]) -> Option[DisplayView]:
-    """Returns the scene view closing `entries` when `Formation` is absent."""
-    return closing(chain, identity, scene, entries, formation_kind=formation.kind)
 
 
 # --- [COMMANDS]
@@ -157,16 +140,25 @@ def tone_closing(identity: Identity, scene: bpy.types.Scene, entries: tuple[bpy.
 
 @Operator.of(FilmStockChoice, icon=Some("RENDER_ANIMATION"))
 def apply_film_stock(call: Call[FilmStockChoice]) -> Outcome[Answer]:
-    """Apply Film, Film Nostalgia, or Film Silver immediately via the runtime compositor LUT without restarting Blender."""
+    """Apply the selected negative and print stock to the Film effect."""
     chosen = call.properties.stock
+    values = {STOCK.key: chosen}
+    done = Done(notes=(("INFO", f"Applied {chosen}"),))
 
     def applied(scene: bpy.types.Scene) -> Outcome[Answer]:
-        return (
-            chain
-            .placed(call.identity, scene, film, Entry(record=FilmTone()))
-            .bind(lambda entry: entered(call.identity, entry, {STOCK.key: chosen}))
-            .map(lambda _: Done(notes=(("INFO", f"Applied {chosen}"),)))
-        )
+        match next(film.entries(call.identity, scene), None):
+            case bpy.types.SceneCompositorEffect() as entry:
+                return entered(call.identity, entry, values).map(lambda changed: done if changed else Unchanged(reason=f"{entry.name} already uses {chosen}"))
+            case _:
+                return (
+                    effect_chain.rows
+                    .placed(call.identity, scene, film, Entry(film.record()), values=values)
+                    .filter_with(
+                        lambda entry: effect_chain.rows.row(call.identity, entry) == Some(film),
+                        lambda entry: Fault.of(Reason.UNMET, entry.name, member=f"Remove this tone effect before applying {chosen}"),
+                    )
+                    .map(lambda _: done)
+                )
 
     return rooted(bpy.types.Scene, call.context).bind(applied)
 
@@ -174,43 +166,45 @@ def apply_film_stock(call: Call[FilmStockChoice]) -> Outcome[Answer]:
 @Operator.of(Baking, condition=Some(Job(kind="RENDER")), invoke=Some(Save[Baking](extensions=extension)), options=frozenset())
 def bake_chain(call: Call[Baking]) -> Outcome[Answer]:
     """Bake the render-enabled pointwise chain entries into a LUT sampled through the compositor."""
-    return bake_chain_lut(chain, call, formation_kind=formation.kind).map(lambda done: done)
+    return bake_chain_lut(effect_chain.rows, call, formation_kind=formation.kind, preview=effect_chain.tiles.preview)
 
 
-TONE_VIEW: Final = Attachment(
-    key="tone_view", form=ToneView, owner=bpy.types.WindowManager, callbacks=Some(lambda identity: nullcontext({"entry": Callbacks[ToneView](items=partial(offered_tones, identity))}))
+@Operator.of(
+    ToneView,
+    condition=Some(Job(kind="RENDER")),
+    callbacks=Some(lambda identity: {"entry": Callbacks[ToneView](items=partial(_offered_tones, identity))}),
+    invoke=Some(Popup.dialog()),
+    options=frozenset(),
 )
-
-
-@Operator.of(Empty, condition=Some(Job(kind="RENDER")), invoke=Some(Popup(partial(bpy.types.WindowManager.invoke_props_dialog))), draw=Some(TONE_VIEW.fields), options=frozenset())
-def install_tone_view(call: Call[Empty]) -> Outcome[Answer]:
+def install_tone_view(call: Call[ToneView]) -> Outcome[Answer]:
     """Export a sampled tone entry into Blender's user OCIO configuration (optional; read on restart)."""
+    identity, settings = call.identity, call.properties
 
-    def installed(scene: bpy.types.Scene, settings: ToneView) -> Outcome[Answer]:
-        lattice = lattice_of(settings)
+    def installed(scene: bpy.types.Scene) -> Outcome[Answer]:
+        lattice, space = ToneView.lattice(settings), working_space()
+        sampled = partial(effect_chain.tiles.preview.sampled, identity, scene)
         return (
-            chain
-            .found(call.identity, scene, settings.entry)
-            .bind(lambda held: chain.pointwise(call.identity, held.entry).map(lambda _: held.entry))
-            .bind(lambda entry: lattice.samples().bind(lambda plane: PreviewScene().sampled(call.identity, scene, (entry,), plane)))
-            .bind(lambda values: ConfigInstall(views=(ConfigView(name=settings.view, description=settings.description, transform=lambda: Ok(lattice.transform(values))),)).written(call.identity))
+            effect_chain.rows
+            .found(identity, scene, settings.entry)
+            .bind(lambda held: effect_chain.rows.pointwise(identity, held.entry).map(lambda _: held.entry))
+            .bind(lambda entry: lattice.samples().bind(partial(sampled, (entry,))))
+            .map(lattice.transform)
+            .bind(lambda transform: ConfigInstall(views=(ConfigView(name=settings.view, description=settings.description, transform=partial(Ok, transform), space=space),)).written(identity))
             .map(lambda path: Done(notes=(("INFO", f"Exported OCIO view {settings.view} into {path}"),)))
         )
 
-    settings = rooted(bpy.types.WindowManager, call.context).bind(lambda manager: TONE_VIEW.read(call.identity, manager))
-    return joined(installed, rooted(bpy.types.Scene, call.context), settings)
+    return rooted(bpy.types.Scene, call.context).bind(installed)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-film_install: Final = ConfigInstall(views=tuple(ConfigView(name=item.name, description=item.description, transform=stock.transform, space=Film.space) for _, item, stock in FILM_STOCKS))
-film_controls: Final = Layout(rows=tuple(OperatorButton(target=Placement(apply_film_stock, {"stock": item.name}), keywords={"text": item.name}) for _, item, _ in FILM_STOCKS), container=Some(aligned))
-LOOKS: Final = Attachment(key="looks", form=FormationLook, owner=bpy.types.Scene, callbacks=Some(look_callbacks))
+film_install: Final = ConfigInstall(views=tuple(ConfigView(name=item.name, description=item.description, transform=stock.transform, space=Film.space) for item, stock in FILM_STOCKS.items()))
+film_controls: Final = Layout(rows=tuple(OperatorButton(target=Placement(apply_film_stock, {STOCK.key: item.name}), keywords={"text": item.name}) for item in STOCK.items), container=Some(aligned))
+LOOKS: Final = Attachment(key="looks", form=FormationLook, owner=bpy.types.Scene, callbacks=Some(_look_callbacks))
 lut_export: Final = LutExport()
-tone_response: Final = ToneResponse(select=selected_tone_entries, closing=tone_closing, encoding=encoding)
+tone_response: Final = ToneResponse(select=_selected_tone_entries, closing=partial(closing, effect_chain.rows, formation_kind=formation.kind), encoding=encoding)
 rows: Final = (
     lut_export,
-    TONE_VIEW,
     tone_response,
     ToneResponse.header_row(),
     Append(target=TOPBAR_MT_file_export, rows=(OperatorButton(target=bake_chain), OperatorButton(target=lut_export.strip_baking))),
@@ -219,8 +213,8 @@ rows: Final = (
             key="image_formation",
             rows=(
                 film_controls,
-                Gallery(target=Member(root=LOOKS, path=("look",))),
-                stacks.look,
+                Gallery(target=Member(root=LOOKS, path=(LOOK.prop.identifier,))),
+                effect_chain.stacks.look,
                 Collapsible(
                     key=Some("ocio_config_export"),
                     title=Some("System OCIO Config Export"),
@@ -237,4 +231,4 @@ rows: Final = (
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["FilmStockChoice", "FormationLook", "apply_film_stock", "bake_chain", "film_controls", "film_install", "install_tone_view", "lut_export", "rows", "tone_response"]
+__all__ = ["apply_film_stock", "film_controls", "film_install", "rows", "tone_response"]

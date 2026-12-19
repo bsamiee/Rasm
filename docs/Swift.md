@@ -141,7 +141,7 @@ Swift and linker settings in force, each set in manifests and mirrored by its `a
 |  [04]   | `MemberImportVisibility`                     | `SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY`    | Members of imported modules alone |
 |  [05]   | `InferIsolatedConformances`                  | `SWIFT_APPROACHABLE_CONCURRENCY`                     | Isolated conformances inferred    |
 |  [06]   | `NonisolatedNonsendingByDefault`             | `SWIFT_APPROACHABLE_CONCURRENCY`                     | Async calls on the caller's actor |
-|  [07]   | `Lifetimes`                                  | `OTHER_SWIFT_FLAGS`                                  | Experimental `@_lifetime`         |
+|  [07]   | `Lifetimes`                                  | `OTHER_SWIFT_FLAGS`                                  | Lifetime dependencies             |
 |  [08]   | `LiteralExpressions`                         | `OTHER_SWIFT_FLAGS`                                  | Arithmetic in raw values          |
 |  [09]   | `.strictMemorySafety()`                      | `SWIFT_STRICT_MEMORY_SAFETY`                         | Unsafe constructs marked `unsafe` |
 |  [10]   | `.treatAllWarnings(as: .error)`              | `SWIFT_TREAT_WARNINGS_AS_ERRORS`                     | Every Swift warning fails         |
@@ -188,6 +188,7 @@ Layering rules:
 
 Metal compilation:
 - `MetalShaderPlugin` declares local, generated, and directly owned native shader inputs in a build command that produces `default.metallib`
+- `MetalShaderPlugin` excludes native kernels already compiled into a Swift dependency's metallib
 - SwiftPM tracks declared inputs to the whole build command. Compiler dependency files narrow recompilation within it to affected AIR objects
 - `MetalCompiler` applies `MTL_*` overrides after `metal.cfg`. Debug source recording reaches both AIR compilation and metallib linking
 - Exclude `Metal/` from target sources so the build command owns the shader library
@@ -290,7 +291,8 @@ Add shaders to a target:
 Add a C module:
 1. Place the module map and API notes in the module's folder
 2. Add a `.systemLibrary` row for headers alone, or a `.target` taking `cSettings` and `cxxSettings` for compiled sources, under `[NATIVE]`
-3. Run `nx sync`
+3. Declare the module as a direct dependency of each target that imports its types
+4. Run `nx sync`
 
 Add an app:
 1. Add its library target to `exported` under `[APPLICATIONS]` at `products/<category>/<app>`, excluding files only the app builds

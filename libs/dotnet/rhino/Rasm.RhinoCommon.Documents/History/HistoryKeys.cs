@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Runtime;
@@ -186,34 +187,32 @@ public static unsafe class HistoryKey {
         = new(
             1,
             static (id, doc, record, targets) => IO.lift(() => WriteObjRefs(doc, record, id, targets)),
-            static (id, context) => from doc in IO.lift(() => Conversions.Required(context.Data.Document, subject: context.Data.RecordId))
-                                    from rows in IO.lift(() => Read<rhino_object_component, rhino_object_component>(context, rhino_history_value_kind.obj_refs, id, static row => row))
-                                    from captures in rows.MapM(row => use(() => new ObjRef(doc, row.@object.id, row.component)).Bind(PickCapture.Of).Bracket())
-                                    select captures.Strict());
+            static (id, context) => ReadObjects(id, context, PickCapture.Of));
 
     public static HistoryKey<(PickCapture Target, T Held)> Object<T>(Func<RhinoObject, Fin<T>> read) where T : notnull
         => new(
             1,
             static (id, doc, record, value) => Referenced(doc, value.Target, reference => Calls.Accepted(() => record.SetObjRef(id, reference))),
-            (id, context) => (from reference in use(Calls.Of(() => context.Data.GetRhinoObjRef(id)))
-                              from target in PickCapture.Of(reference)
-                              from found in IO.lift(() => Conversions.Required(reference.Object(), subject: target.ObjectId))
-                              from held in IO.lift(() => read(found))
-                              select (target, held)).Bracket());
+            (id, context) => use(Calls.Of(() => context.Data.GetRhinoObjRef(id))).Bind(reference => HeldObject(reference, read)).Bracket());
 
     public static HistoryKey<Seq<(PickCapture Target, T Held)>> Objects<T>(Func<RhinoObject, Fin<T>> read) where T : notnull
         => new(
             1,
             static (id, doc, record, values) => IO.lift(() => WriteObjRefs(doc, record, id, values.Map(static value => value.Target).Strict())),
-            (id, context) => from doc in IO.lift(() => Conversions.Required(context.Data.Document, subject: context.Data.RecordId))
-                             from rows in IO.lift(() => Read<rhino_object_component, rhino_object_component>(context, rhino_history_value_kind.obj_refs, id, static row => row))
-                             from items in rows.MapM(row => (
-                                 from reference in use(() => new ObjRef(doc, row.@object.id, row.component))
-                                 from target in PickCapture.Of(reference)
-                                 from found in IO.lift(() => Conversions.Required(reference.Object(), subject: target.ObjectId))
-                                 from held in IO.lift(() => read(found))
-                                 select (target, held)).Bracket())
-                             select items.Strict());
+            (id, context) => ReadObjects(id, context, reference => HeldObject(reference, read)));
+
+    private static IO<Seq<T>> ReadObjects<T>(int slot, HistoryReadContext context, Func<ObjRef, IO<T>> read)
+        => from doc in IO.lift(Fin<RhinoDoc> () => Conversions.Required(context.Data.Document, subject: context.Data.RecordId))
+           from rows in IO.lift(Fin<Seq<rhino_object_component>> () =>
+               Read<rhino_object_component, rhino_object_component>(context, rhino_history_value_kind.obj_refs, slot, static row => row))
+           from objects in rows.MapM(row => use(() => new ObjRef(doc, row.@object.id, row.component)).Bind(read).Bracket())
+           select objects.Strict();
+
+    private static IO<(PickCapture Target, T Held)> HeldObject<T>(ObjRef reference, Func<RhinoObject, Fin<T>> read) where T : notnull
+        => from target in PickCapture.Of(reference)
+           from found in IO.lift(Fin<RhinoObject> () => Conversions.Required(reference.Object(), subject: target.ObjectId))
+           from held in IO.lift(() => read(found))
+           select (target, held);
 
     public static HistoryKey<(PickCapture Target, Point3d Point)> Point3dOnObject { get; } = new(
         1,
@@ -266,7 +265,7 @@ public static unsafe class HistoryKey {
     }
 
     private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<PolyEdge> edges) {
-        if (edges.IsEmpty) return WrittenRaw(record, slot, rhino_history_value_kind.poly_edges, null, 0);
+        if (edges.IsEmpty) return WrittenRaw(record, slot, rhino_history_value_kind.poly_edges, rows: null, count: 0);
         int segmentTotal = edges.Sum(static edge => edge.Segments.Count);
         int parameterTotal = edges.Sum(static edge => edge.Parameters.Count);
         uint serial = doc.RuntimeSerialNumber;
@@ -307,7 +306,7 @@ public static unsafe class HistoryKey {
     }
 
     private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<SubDChain> chains) {
-        if (chains.IsEmpty) return WrittenRaw(record, slot, rhino_history_value_kind.subd_edge_chains, null, 0);
+        if (chains.IsEmpty) return WrittenRaw(record, slot, rhino_history_value_kind.subd_edge_chains, rows: null, count: 0);
         int edgeTotal = chains.Sum(static chain => chain.Edges.Count);
         uint serial = doc.RuntimeSerialNumber;
         return WithPooled<int, Fin<Unit>>(edgeTotal, span => {

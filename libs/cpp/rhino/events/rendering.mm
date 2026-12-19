@@ -333,12 +333,14 @@ private:
         }
     };
 
+protected:
     auto enable(bool on) -> void override {
         Enable(on);
         const auto idle = on ? std::nullopt : std::optional{std::ref(*prior_texts_)};
         std::ranges::for_each(idle, [](Prior_texts& held) static { held.clear(); });
     }
 
+private:
     auto attach() -> std::expected<void, values::Rhino_error> override {
         return render::require_rdk(values::Rhino_error::declined)
             .and_then([this] {

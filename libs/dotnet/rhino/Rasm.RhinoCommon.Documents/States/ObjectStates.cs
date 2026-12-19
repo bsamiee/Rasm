@@ -179,45 +179,13 @@ public sealed class NamedPositions : NamedTable {
     // --- [HOLDS]
 
     protected internal override IO<DocumentHold> Hold(RhinoDoc doc, HoldScope scope)
-        => (from serial in IO.lift(() => doc.RuntimeSerialNumber)
-            from members in IO.lift(() => toHashSet(Conversions.Rows(doc.NamedPositions.Ids).Bind(id => Conversions.Rows(doc.NamedPositions.ObjectIds(id)))))
-            from captured in Scopes.Transfer(toSeq(members)
-                .Choose(id => Optional(doc.Objects.FindId(id)).Filter(static found => !found.IsDeleted && !found.IsReference))
-                .Map(static found =>
-                    from geometry in Calls.Of(found.Geometry.Duplicate)
-                    from attributes in Calls.Of(found.Attributes.Duplicate)
-                        | @catch(error => IO.lift(geometry.Dispose).Uninterrupted >> IO.fail<ObjectAttributes>(error))
-                    select new ObjectSnapshot(found.Id, found.RuntimeSerialNumber, geometry, attributes)))
-            let store = new ObjectSnapshotStore(captured)
-            from hold in Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), watcher =>
-                    DocumentEvents.ObjectReplacing.WithHeadless(HeadlessSources.All).In(doc)
-                        .Subscribe(store.Capture)
-                        .Scoped(Some(watcher))
-                        .Map(_ => {
-                            Atom<int> detached = Atom(0);
-                            IO<Unit> detach = IO.lift(() => {
-                                if (detached.Swap(static count => count < 2 ? count + 1 : count) is 1) watcher.Dispose();
-                            }).Uninterrupted;
-                            IO<Unit> release = detach >> IO.lift(store.DisposeAll).Uninterrupted;
-                            IO<Unit> revert = detach >> IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).OnMainThread.Bind(live => live.Match(
-                                None: static () => unitIO,
-                                Some: open => IO.lift(() => Calls.Each(store.Entries, (entry, index) =>
-                                    Optional(open.Objects.FindId(entry.Id)).Filter(static found => !found.IsDeleted && !found.IsReference).Match<Fin<Unit>>(
-                                        None: static () => unit,
-                                        Some: found => (found.RuntimeSerialNumber == entry.Serial
-                                                ? unit
-                                                : entry.Geometry switch {
-                                                    Light light => Fault.Unless(open.Lights.Modify(entry.Id, light), RhinoReason.Declined, entry.Id, index),
-                                                    var geometry => Fault.Unless(open.Objects.Replace(entry.Id, geometry, ignoreModes: true), RhinoReason.Declined, entry.Id, index),
-                                                })
-                                            .Bind(_ => Optional(open.Objects.FindId(entry.Id)).Match<Fin<Unit>>(
-                                                None: static () => unit,
-                                                Some: updated => Fault.Unless(open.Objects.ModifyAttributes(updated, entry.Attributes, quiet: true),
-                                                    RhinoReason.Declined, entry.Id, index)))))).Map(unit)));
-                            return new DocumentHold(revert, release);
-                        }))
-                | @catch(error => IO.lift(store.DisposeAll).Uninterrupted >> IO.fail<DocumentHold>(error))
-            select hold).OnMainThread;
+        => IO.lift(() => Conversions.Rows(doc.NamedPositions.Ids)
+                .Bind(id => Conversions.Rows(doc.NamedPositions.ObjectIds(id))).Distinct()
+                .Choose(id => Optional(doc.Objects.FindId(id)).Filter(ObjectSnapshot.IsLocal))
+                .Map(static found => Calls.Of(() => ObjectSnapshot.Copy(found))))
+            .Bind(Scopes.Transfer)
+            .Bind(captured => new ObjectSnapshotStore(captured).Hold(doc))
+            .OnMainThread;
 
     protected internal override IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport)
         => Hold(doc, new HoldScope(viewport.Map(static id => Seq(id)))).Map(static hold => new NamedWrite(hold.Revert, hold.Release));
@@ -349,19 +317,19 @@ public sealed class MarkupStates : NamedTable {
             Option<Guid> priorId = priorIndex.Bind(index => Optional(doc.Markups.FindIndex(index)).Map(static row => row.Id));
             Option<(RhinoView View, ViewInfo Info)> priorView = Optional(doc.Views.ActiveView).Map(static view => (View: view, Info: new ViewInfo(view.ActiveViewport)));
             IO<Unit> revert = IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).OnMainThread.Bind(live => live.Match(
-                None: static () => unitIO,
                 Some: open => {
                     IO<Unit> restoreView = priorView.Match(
-                        None: static () => unitIO,
                         Some: held => Commits.Drawn(open, new Redraw.View(held.View),
-                            Calls.Accepted(() => held.View.ActiveViewport.PushViewInfo(held.Info, includeTraceImage: true))));
+                            Calls.Accepted(() => held.View.ActiveViewport.PushViewInfo(held.Info, includeTraceImage: true))),
+                        None: static () => unitIO);
                     IO<Unit> restoreMode = priorMode switch {
                         MarkupMode.View => RestoreMarkup(open, priorId, priorIndex, static (table, index) => table.View(index)),
                         MarkupMode.Edit => RestoreMarkup(open, priorId, priorIndex, static (table, index) => table.Edit(index)),
                         MarkupMode.None or MarkupMode.Create => unitIO,
                     };
                     return Ended(open) >> restoreView >> restoreMode;
-                }));
+                },
+                None: static () => unitIO));
             IO<Unit> release = IO.lift(() => priorView.Iter(static held => held.Info.Dispose())).Uninterrupted;
             return new NamedWrite(revert, release);
         }).OnMainThread;
@@ -370,8 +338,8 @@ public sealed class MarkupStates : NamedTable {
         => IO.lift(() => (id.Bind(found => Conversions.Present(doc.Markups.Find(found, ignoreDeletedMarkups: true)))
                 || fallbackIndex.Filter(index => Optional(doc.Markups.FindIndex(index)).Exists(static row => !row.IsDeleted)))
             .Match<Fin<Unit>>(
-                None: static () => unit,
-                Some: index => Fault.Unless(apply(doc.Markups, index), RhinoReason.Declined, index)));
+                Some: index => Fault.Unless(apply(doc.Markups, index), RhinoReason.Declined, index),
+                None: static () => unit));
 
     // --- [HOSTS]
 
@@ -384,6 +352,36 @@ public sealed class MarkupStates : NamedTable {
 }
 
 file sealed record ObjectSnapshot(Guid Id, uint Serial, GeometryBase Geometry, ObjectAttributes Attributes) : IDisposable {
+    internal static bool IsLocal(RhinoObject value) => !value.IsDeleted && !value.IsReference;
+
+    internal static ObjectSnapshot? Copy(RhinoObject value) {
+        GeometryBase? geometry = value.Geometry.Duplicate();
+        ObjectAttributes? attributes = null;
+        try {
+            if (geometry is null || (attributes = value.Attributes.Duplicate()) is null) return null;
+            ObjectSnapshot snapshot = new(value.Id, value.RuntimeSerialNumber, geometry, attributes);
+            geometry = null;
+            attributes = null;
+            return snapshot;
+        } finally {
+            attributes?.Dispose();
+            geometry?.Dispose();
+        }
+    }
+
+    internal Fin<Unit> Restore(RhinoDoc doc, int index)
+        => Optional(doc.Objects.FindId(Id)).Filter(IsLocal).Match<Fin<Unit>>(
+            Some: found => (found.RuntimeSerialNumber == Serial
+                    ? unit
+                    : Fault.Unless(Geometry switch {
+                        Light light => doc.Lights.Modify(Id, light),
+                        _ => doc.Objects.Replace(Id, Geometry, ignoreModes: true),
+                    }, RhinoReason.Declined, Id, index))
+                .Bind(_ => Optional(doc.Objects.FindId(Id)).Match<Fin<Unit>>(
+                    Some: current => Fault.Unless(doc.Objects.ModifyAttributes(current, Attributes, quiet: true), RhinoReason.Declined, Id, index),
+                    None: static () => unit)),
+            None: static () => unit);
+
     public void Dispose() {
         Geometry.Dispose();
         Attributes.Dispose();
@@ -394,42 +392,49 @@ file sealed class ObjectSnapshotStore(Seq<ObjectSnapshot> initial) {
     private readonly Lock _gate = new();
     private (HashMap<Guid, ObjectSnapshot> Entries, bool Disposed) _state = (toHashMap(initial.Map(static item => (item.Id, item))), false);
 
-    internal Seq<ObjectSnapshot> Entries {
+    private Seq<ObjectSnapshot> Entries {
         get {
             lock (_gate) return toSeq(_state.Entries.Values).Strict();
         }
     }
 
-    internal void Capture(RhinoReplaceObjectEventArgs args) {
-        if (args.OldRhinoObject is not { IsDeleted: false, IsReference: false } old) return;
+    internal IO<DocumentHold> Hold(RhinoDoc doc)
+        => IO.lift(() => doc.RuntimeSerialNumber).Bind(serial =>
+            Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), watcher =>
+                DocumentEvents.ObjectReplacing.WithHeadless(HeadlessSources.All).In(doc)
+                    .Subscribe(Capture).Scoped(Some(watcher))
+                    .Map(_ => {
+                        int detached = 0;
+                        IO<Unit> detach = IO.lift(() => {
+                            if (Interlocked.Exchange(ref detached, 1) is 0) watcher.Dispose();
+                        }).Uninterrupted;
+                        return new DocumentHold(
+                            detach >> IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Match<Fin<Unit>>(
+                                Some: open => Calls.Each(Entries, (entry, index) => entry.Restore(open, index)).Map(static _ => unit),
+                                None: static () => unit)).OnMainThread,
+                            detach >> IO.lift(DisposeAll).Uninterrupted);
+                    })))
+            .Catch(error => IO.lift(DisposeAll).Uninterrupted >> IO.fail<DocumentHold>(error)).As();
+
+    private void Capture(RhinoReplaceObjectEventArgs args) {
+        if (args.OldRhinoObject is not { } old || !ObjectSnapshot.IsLocal(old)) return;
         lock (_gate)
             if (_state.Disposed || _state.Entries.ContainsKey(old.Id)) return;
-        GeometryBase? geometry = old.Geometry.Duplicate();
-        if (geometry is null) return;
-        ObjectAttributes? attributes = null;
         ObjectSnapshot? snapshot = null;
-        bool kept = false;
         try {
-            attributes = old.Attributes.Duplicate();
-            if (attributes is null) return;
-            snapshot = new(old.Id, old.RuntimeSerialNumber, geometry, attributes);
+            snapshot = ObjectSnapshot.Copy(old);
+            if (snapshot is null) return;
             lock (_gate)
-                if (!_state.Disposed && !_state.Entries.ContainsKey(old.Id)) {
-                    _state = (_state.Entries.Add(old.Id, snapshot), false);
-                    kept = true;
+                if (!_state.Disposed && !_state.Entries.ContainsKey(snapshot.Id)) {
+                    _state = (_state.Entries.Add(snapshot.Id, snapshot), false);
+                    snapshot = null;
                 }
         } finally {
-            if (!kept) {
-                if (snapshot is not null) snapshot.Dispose();
-                else {
-                    geometry.Dispose();
-                    attributes?.Dispose();
-                }
-            }
+            snapshot?.Dispose();
         }
     }
 
-    internal void DisposeAll() {
+    private void DisposeAll() {
         HashMap<Guid, ObjectSnapshot> removed;
         lock (_gate) {
             if (_state.Disposed) return;

@@ -62,13 +62,16 @@ static inline auto radial_menu_has_hole(const overlay_radial_menu_uniforms unifo
     const half center_fill = center_selected ? half(sdf_aa_fill(radial_dist - uniforms.commit_radius, radial_aa)) : 0.0H;
     const half center_ring = uniforms.deadzone_radius > 0.0F ? half(sdf_aa_stroke(radial_dist - uniforms.deadzone_radius, uniforms.border_width, radial_aa)) : 0.0H;
 
-    const float2 dir = safe_div(offset, float2(radial_dist));
-    const float cos_delta = metal::dot(dir, uniforms.sector_axis);
-    const float sector_aa = metal::max(metal::fwidth(cos_delta), FLT_EPSILON);
-    const float pointer_dist = metal::fast::distance(offset, (uniforms.pointer - uniforms.center) * inv_scale);
-    const float pointer_aa = overlay_aa_width(pointer_dist, pixel_width);
     const auto selection = [&] {
-        const half angular = uniforms.sector_cosine <= -1.0F ? 1.0H : half(field_coverage(uniforms.sector_cosine - cos_delta, sector_aa));
+        const float cosine = uniforms.sector_cosine;
+        const auto sector_coverage = [&] {
+            const float2 sector_point(metal::dot(offset, uniforms.sector_axis), metal::abs(wedge(uniforms.sector_axis, offset)));
+            const float sine = metal::sqrt(metal::max(1.0F - cosine * cosine, 0.0F));
+            const float lateral = metal::dot(sector_point, float2(-sine, cosine));
+            const float distance = metal::dot(sector_point, float2(cosine, sine)) >= 0.0F ? lateral : metal::copysign(radial_dist, lateral);
+            return half(field_coverage(distance, overlay_aa_width(distance, pixel_width)));
+        };
+        const half angular = cosine > -1.0F ? sector_coverage() : 1.0H;
         const half sector = angular * half(sdf_aa_fill(uniforms.commit_radius - radial_dist, radial_aa));
         const float step_w = uniforms.ring_step_width;
         const bool show_rings = step_w > 0.0F && uniforms.max_visited_ring > 0U;
@@ -83,7 +86,11 @@ static inline auto radial_menu_has_hole(const overlay_radial_menu_uniforms unifo
         const float ripple_wave = 1.0F - metal::smoothstep(0.0F, ripple_width, metal::abs(ripple_phase - 0.5F));
         const float ripple_filtered = metal::mix(ripple_wave, ripple_width, metal::saturate(safe_div(radial_aa, step_w)));
         const half ripple = reduce_motion || step_w <= 0.0F ? 0.0H : half(ripple_filtered * uniforms.ripple_amplitude);
-        const half pointer_cue = uniforms.border_width > 0.0F ? half(sdf_aa_fill(pointer_dist - uniforms.border_width * 2.0F, pointer_aa)) : 0.0H;
+        const auto pointer_coverage = [&] {
+            const float distance = metal::fast::distance(offset, (uniforms.pointer - uniforms.center) * inv_scale);
+            return half(sdf_aa_fill(distance - uniforms.border_width * 2.0F, overlay_aa_width(distance, pixel_width)));
+        };
+        const half pointer_cue = uniforms.border_width > 0.0F ? pointer_coverage() : 0.0H;
         return half2(sector, metal::saturate((ripple + step_tick * 0.35H + active_ring_boost) * sector + pointer_cue * 0.5H));
     };
     const auto [sector_mask, glow_strength] = has_selection ? selection() : half2(0.0H);

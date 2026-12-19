@@ -4,47 +4,41 @@ import datetime
 from pathlib import Path
 
 import bpy
-from expression import Some
+from expression import Ok, Some
 from expression.collections import seq
 import pytest
 
 from rasm.blender.data.rna.descriptors import written
+from rasm.blender.data.rna.enums import flagged
 from rasm.blender.render.layers.freestyle import FREESTYLE, freestyle_copy
-from rasm.blender.render.layers.layers import collection_state, LAYER_TAG, LAYERS, view_layer_override, view_layer_rename, view_layer_solo, view_layer_split, view_layer_tint
-from rasm.blender.render.layers.passes import EEVEE_DENOISING_PASSES, Family, PassFlags, PassRequest
+from rasm.blender.render.layers.passes import Family, PassFlags, PassRequest, required
 from rasm.blender.render.layers.routing import RoutingRow
+from rasm.blender.render.layers.view_layers import collection_state, LAYER_TAG, LAYERS, view_layer_override, view_layer_rename, view_layer_solo, view_layer_split, view_layer_tint
 from rasm.blender.render.outputs.paths import OutputPath, ScenePaths
-from rasm.blender_host.plugin import CallOp, Registered
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.blender_host.plugin import BlendFile, CallOp, Registered
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persists_across_reload(registered: Registered, call_op: CallOp, scene: bpy.types.Scene, tmp_path: Path) -> None:
+def test_view_layer_split_isolates_top_level_collections_is_idempotent_and_persists_across_reload(registered: Registered, call_op: CallOp, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """`view_layer_split` creates one isolated view layer per top-level collection, stays idempotent on repeat, and survives `.blend` save/reopen."""
     active = registered((LAYERS,))
     names = ("Hero", "Props", "Env")
     seq.iter(scene.collection.children.link)(map(bpy.data.collections.new, names))
 
-    settled(call_op(active, view_layer_split.key, {"others": "indirect_only"}))
-    assert set(names) <= {layer.name for layer in scene.view_layers}
+    def flags(scene: bpy.types.Scene) -> dict[tuple[str, str], bool]:
+        return {(name, child.collection.name): child.indirect_only for name in names for child in scene.view_layers[name].layer_collection.children if child.collection.name in names}
 
-    flags = {target: {child.collection.name: child.indirect_only for child in scene.view_layers[target].layer_collection.children} for target in names}
-    assert {(target, source): row[source] for target, row in flags.items() for source in names} == {(target, source): source != target for target in names for source in names}
-
+    split = {"others": "indirect_only"}
+    expected = {(target, source): source != target for target in names for source in names}
+    settled(call_op(active, view_layer_split.key, split))
+    assert flags(scene) == expected
     count_before = len(scene.view_layers)
-    refused(call_op(active, view_layer_split.key, {"others": "indirect_only"}), Reason.FAILED)
+    refused(call_op(active, view_layer_split.key, split), Reason.FAILED)
     assert len(scene.view_layers) == count_before
-
-    blend = tmp_path / "split_layers.blend"
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
-    assert bpy.ops.wm.open_mainfile(filepath=str(blend)) == {"FINISHED"}
-    reloaded = bpy.context.scene
-    assert reloaded is not None
-    assert set(names) <= {layer.name for layer in reloaded.view_layers}
-    hero_flags = {child.collection.name: child.indirect_only for child in reloaded.view_layers["Hero"].layer_collection.children}
-    assert (hero_flags["Hero"], hero_flags["Props"], hero_flags["Env"]) == (False, True, True)
+    assert flags(blend_file.reload()) == expected
 
 
 def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restrictions(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
@@ -59,7 +53,7 @@ def test_view_layer_rename_handles_cyclic_swap_and_solo_tint_override_and_restri
     assert [layer.name for layer in scene.view_layers] == ["01_Shot", "02_Shot", "03_Shot"]
 
     with bpy.context.temp_override(scene=scene, view_layer=second):
-        settled(call_op(active, view_layer_solo.key, {}))
+        settled(call_op(active, view_layer_solo.key))
     assert [layer.use for layer in scene.view_layers] == [False, True, False]
     third.use = True
 
@@ -98,23 +92,26 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     assert "use_pass_bloom" not in flag_ids
     assert "denoising_store_passes" in flag_ids
     assert "denoising_pass_use_albedo_roughness_weighting" not in flag_ids
-    assert EEVEE_DENOISING_PASSES == ("Denoising Depth", "Denoising Normal", "Denoising Roughness", "Denoising Diffuse Albedo", "Denoising Specular Albedo")
 
     routing_row = RoutingRow()
     paths_ext = ScenePaths()
     active = registered((paths_ext, routing_row))
     routing = settled(RoutingRow.bound(active))
-    eevee_preset = routing.listing().preset.stock["eevee_material_rebuild"]
-    assert Family.TRANSMISSION.name in str(eevee_preset.routing.tree)
+    layer = scene.view_layers[0]
+    layer_routing = routing.routing.struct(layer)
+    scene.render.engine = "BLENDER_EEVEE"
+    listing = routing.listing()
+    settled(listing.applied(bpy.context, listing.preset.stock["eevee_material_rebuild"]))
+    assert Family.TRANSMISSION in flagged(Family, layer_routing.totals)
+    denoising = settled(PassRequest.denoising(layer.name, engine=scene.render.engine))
+    settled(required(scene, bpy.context, (denoising,)))
+    assert layer.eevee.denoising_store_passes
 
     settled(written(scene.render, ("engine",), "CYCLES"))
     outputs = routing.pathed.attached.struct(scene)
     outputs.template = "{layer}/{pass}/{frame:4}"
     day = datetime.date(2026, 5, 1)
     explicit = settled(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), Some(tmp_path / "shot_01.blend"), day))
-    layer = scene.view_layers[0]
-    assert settled(PassRequest.denoising(layer.name, engine="BLENDER_EEVEE")).flags
-    layer_routing = routing.routing.struct(layer)
     layer_routing.split = "CLASSES"
     layer_routing.totals = {"DIFFUSE"}
     layer_routing.derived = {"DEPTH_MAP"}
@@ -130,7 +127,7 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     bad_obj = bpy.data.objects.new("Bad, Name", bpy.data.meshes.new("BadMesh"))
     scene.collection.objects.link(bad_obj)
     layer_routing.ids = {"OBJECT"}
-    refused(routing.reconciled(scene, bpy.context, OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), Some(tmp_path / "shot_01.blend"), day)), Reason.INVALID)
+    refused(routing.reconciled(scene, bpy.context, Ok(explicit)), Reason.INVALID)
 
 
 def test_freestyle_copy_propagates_settings_linesets_and_style_modifiers(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
@@ -147,7 +144,7 @@ def test_freestyle_copy_propagates_settings_linesets_and_style_modifiers(registe
     lineset.linestyle.color_modifiers.new(name="DepthTint", type="DISTANCE_FROM_CAMERA")
 
     with bpy.context.temp_override(scene=scene, view_layer=src):
-        settled(call_op(active, freestyle_copy.key, {}))
+        settled(call_op(active, freestyle_copy.key))
 
     assert dst.freestyle_settings.crease_angle == pytest.approx(1.25)
     assert "Outline" in dst.freestyle_settings.linesets

@@ -11,9 +11,9 @@ import pytest
 from rasm.imaging.color.film import Film
 from rasm.imaging.color.luts import Lattice, Logarithmic
 from rasm.imaging.color.processors import converted
-from rasm.testing import settled
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

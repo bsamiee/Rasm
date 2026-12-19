@@ -130,14 +130,16 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 
         IO<bool> Cpu(Staging staging, PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
             => from cpu in IO.lift(_definition.Cpu.ToFin(Fault.Of(RhinoReason.Unsupported, (typeof(TSelf), pipeline.GPUAllowed))))
-               from source in Calls.Of(read.CPU)
                from target in Calls.Of(write.CPU)
-               from samples in IO.lift(RenderChannel.Samples(source, rect))
+               from samples in Rgba(read)
                let output = new Memory2D<float>(samples.Span.ToArray())
-               from guides in Guides(pipeline, standards, (opened, _) => Calls.Of(opened.CPU).Bind(held => IO.lift(RenderChannel.Samples(held, rect))))
+               from guides in Guides(pipeline, standards, (opened, _) => Rgba(opened))
                from ran in cpu(state, Framed(pipeline, rect, staging, samples, output, guides, custom, fills, progress.Report))
                from written in IO.lift(() => RenderChannel.Written(target, rect, output))
                select true;
+
+        IO<Memory2D<float>> Rgba(PostEffectChannel channel)
+            => Calls.Of(channel.CPU).Bind(held => IO.lift(() => RenderChannel.Exact(held, rect).Bind(samples => RenderChannel.Interleaved(rect.Width, [samples]))));
 
         IO<PostEffectChannel> Filled(RenderChannel.Custom channel, Memory2D<byte> pixels)
             => from written in use(Calls.Of(() => pipeline.GetChannelForWrite(channel.Id)))

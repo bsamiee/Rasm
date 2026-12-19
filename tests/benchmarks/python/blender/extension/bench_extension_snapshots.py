@@ -5,23 +5,23 @@ from functools import partial
 from typing import Annotated
 
 import bpy
-from expression import Some
-from expression.collections import seq
+from expression import Option, Some
 import pytest
 
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.rna.descriptors import Descriptor
+from rasm.blender.data.rna.paths import PropertyRows
 from rasm.blender.data.rna.snapshots import assigned, Snapshot
 from rasm.blender.settings.attachments import Attachment
 from rasm.blender_host.bench.scenes import build_instanced_field, digest_scene_geometry
-from rasm.blender_host.plugin import datablock_counts, Registered
-from rasm.records import content_hash
-from rasm.testing import settled
+from rasm.blender_host.plugin import Registered
+from rasm.blender_host.telemetry import datablock_counts
+from rasm.records.stores import content_hash
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Rows = bpy.types.bpy_prop_collection_idprop[_Row]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -42,7 +42,7 @@ class _Settings(bpy.types.PropertyGroup):
 
     gain: Annotated[float, bpy.props.FloatProperty(default=1.0)]
     active_layer: Annotated[str, bpy.props.StringProperty(default="Beauty")]
-    rows: Annotated[_Rows, bpy.props.CollectionProperty(type=_Row)]
+    rows: Annotated[PropertyRows[_Row], bpy.props.CollectionProperty(type=_Row)]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -52,22 +52,19 @@ class _Owners:
     active: Identity
     settings: _Settings
     objects: tuple[bpy.types.Object, ...]
+    selection: Option[tuple[Descriptor, ...]]
 
     def captured(self) -> tuple[Snapshot, ...]:
         """Captures the settings record and the transform of every object."""
-        selection = Some(tuple(settled(Descriptor.resolve(self.objects[0], (member,), bpy.types.Property)) for member in ("location", "rotation_euler", "scale")))
-        return (settled(Snapshot.capture(self.settings, owned=self.active.owns)), *(settled(Snapshot.capture(obj, selection)) for obj in self.objects))
+        return (settled(Snapshot.capture(self.settings, owned=self.active.owns)), *(settled(Snapshot.capture(obj, self.selection)) for obj in self.objects))
 
     def changed(self) -> None:
         """Moves every object and empties the settings rows, the state each projection and restore starts from."""
         self.settings.gain = 9.0
         self.settings.rows.clear()
 
-        def move(pair: tuple[int, bpy.types.Object], /) -> None:
-            index, obj = pair
+        for index, obj in enumerate(self.objects):
             settled(assigned(obj, {("location",): (float(index), 0.5, 10.0)}))
-
-        seq.iter(move)(enumerate(self.objects))
 
     def projected(self, wanted: tuple[Snapshot, ...], present: tuple[Snapshot, ...], /) -> tuple[Snapshot, ...]:
         """Projects each wanted snapshot over its owner's present one, rotations and scales locked."""
@@ -75,12 +72,8 @@ class _Owners:
 
     def restored(self, snapshots: tuple[Snapshot, ...], /) -> None:
         """Writes each snapshot to its owner."""
-
-        def restore(pair: tuple[_Settings | bpy.types.Object, Snapshot], /) -> None:
-            owner, snapshot = pair
+        for owner, snapshot in zip((self.settings, *self.objects), snapshots, strict=True):
             settled(snapshot.apply(owner).outcome)
-
-        seq.iter(restore)(zip((self.settings, *self.objects), snapshots, strict=True))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -103,10 +96,8 @@ def owners(request: pytest.FixtureRequest, registered: Registered, scene: bpy.ty
     settings = settled(attachment.read(active, scene))
     settled(assigned(settings, {("gain",): 2.5, ("active_layer",): "Combined"}))
 
-    def add_row(index: int, /) -> None:
+    for index in range(rows):
         settled(assigned(settings.rows.add(), {("label",): f"row-{index:04d}", ("weight",): index * 0.25}))
-
-    seq.iter(add_row)(range(rows))
 
     def animated(obj: bpy.types.Object) -> bpy.types.Object:
         assert obj.keyframe_insert(data_path="location", frame=1)
@@ -116,7 +107,8 @@ def owners(request: pytest.FixtureRequest, registered: Registered, scene: bpy.ty
         return obj
 
     built = tuple(map(animated, build_instanced_field(scene, object_count=objects, mesh_cuts=1)))
-    return _Owners(active=active, settings=settings, objects=built)
+    selection = Some(tuple(settled(Descriptor.resolve(built[0], (member,), bpy.types.Property)) for member in ("location", "rotation_euler", "scale")))
+    return _Owners(active=active, settings=settings, objects=built, selection=selection)
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
@@ -127,9 +119,10 @@ def test_snapshot_capture(benchmark: BenchmarkFixture, owners: _Owners) -> None:
     before = datablock_counts()
 
     snapshots = benchmark(owners.captured)
-    assert tuple(settled(Snapshot.parsed("rna", text)) for text in _texts(snapshots)) == snapshots
+    texts = _texts(snapshots)
+    assert tuple(settled(Snapshot.parsed("rna", text)) for text in texts) == snapshots
     assert datablock_counts() == before
-    benchmark.extra_info |= {"digest": content_hash(Snapshot, _texts(snapshots)).hex(), **counted(owners.captured, calls=8)}
+    benchmark.extra_info |= {"digest": content_hash(Snapshot, texts).hex(), **counted(owners.captured, calls=8)}
 
 
 def test_snapshot_projected(benchmark: BenchmarkFixture, owners: _Owners) -> None:

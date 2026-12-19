@@ -1,5 +1,6 @@
-"""Rectangles, pixel rasters, and quads from the bottom left, exact 8x8 DLT projective homographies, ST maps, filtered warps, and displacement through smoothed, sloped, and tapped fields."""
+"""Rectangles, pixel rasters, and quads from the bottom left, projective homographies, ST maps, filtered warps, and displacement through smoothed, sloped, and tapped fields."""
 
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable
 import math
 from typing import Literal, Self
@@ -11,9 +12,10 @@ from numpy.typing import NDArray
 import OpenImageIO
 from scipy.ndimage import gaussian_filter, map_coordinates, sobel
 
-from rasm.records import Count, Fault, Finite, joined, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.fields import Count, Finite, Frozen
 
-from ..files.buffers import checked, Frozen, pixels
+from ..files.buffers import checked, pixels
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -42,11 +44,12 @@ class Region(msgspec.Struct, frozen=True, kw_only=True):
     def window(self, height: int, width: int) -> tuple["slice[int, int, None]", "slice[int, int, None]"]:
         """Returns row and column slices of a top-first plane holding the pixels whose centers lie strictly inside, intersected with the frame."""
 
-        def span(low: float, high: float, extent: int) -> "slice[int, int, None]":
-            start = min(max(math.floor(low * extent - 0.5) + 1, 0), extent)
-            return numpy.s_[start : min(max(math.ceil(high * extent - 0.5), start), extent)]
+        def span(extent: int, low: float, high: float, center: Callable[[int], float]) -> "slice[int, int, None]":
+            indices = range(extent)
+            start = bisect_right(indices, low, key=center)
+            return numpy.s_[start : bisect_left(indices, high, lo=start, key=center)]
 
-        return span(1.0 - self.top, 1.0 - self.bottom, height), span(self.left, self.right, width)
+        return span(height, -self.top, -self.bottom, lambda row: (row + 0.5) / height - 1.0), span(width, self.left, self.right, lambda column: (column + 0.5) / width)
 
     def mask(self, height: int, width: int) -> NDArray[numpy.bool]:
         """Returns the top-first plane mask of the pixels `window` holds."""
@@ -70,18 +73,27 @@ class Raster(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def step(self) -> NDArray[numpy.float64]:
         """Pixel width and height."""
-        return numpy.array(((self.bounds.right - self.bounds.left) / self.shape[1], (self.bounds.top - self.bounds.bottom) / self.shape[0]))
+        return numpy.divide(_size(self.bounds), self.shape[::-1])
 
     @property
     def corners(self) -> NDArray[numpy.float64]:
         """Bottom-left corner of each pixel as `(rows, columns, 2)`."""
-        step = self.step
-        return numpy.stack(numpy.meshgrid(self.bounds.left + numpy.arange(self.shape[1]) * step[0], self.bounds.top - (numpy.arange(self.shape[0]) + 1) * step[1]), axis=-1)
+        return self._grid(0.0, 1.0)
 
     @property
     def centers(self) -> NDArray[numpy.float64]:
         """Center of each pixel as `(rows, columns, 2)`."""
-        return self.corners + self.step / 2.0
+        return self._grid(0.5, 0.5)
+
+    def _grid(self, across: float, down: float) -> NDArray[numpy.float64]:
+        x, y = self.axes(across, down)
+        return numpy.stack(numpy.broadcast_arrays(x, y[:, None]), axis=-1)
+
+    def axes(self, across: float, down: float, /) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
+        """Returns global column and row positions at fractional pixel offsets from the top left."""
+        rows, columns = self.shape
+        width, height = _size(self.bounds)
+        return self.bounds.left + (numpy.arange(columns) + across) / columns * width, self.bounds.top - (numpy.arange(rows) + down) / rows * height
 
 
 class Quad(msgspec.Struct, frozen=True, kw_only=True):
@@ -123,24 +135,27 @@ class Homography(Frozen, frozen=True, kw_only=True, eq=False):
 
     @classmethod
     def of(cls, quad: Quad) -> Outcome[Option[Self]]:
-        """Returns exact 8x8 DLT projective map of `quad`, absent for a nonconvex quad, `OUTSIDE` fault when singular."""
+        """Returns the unit-square projective map of `quad`, absent for a nonconvex quad, `OUTSIDE` fault when singular."""
         if not quad.convex:
             return Ok(NOTHING)
+        upper_left, upper_right, lower_right, origin = numpy.asarray(quad.corners)
+        edges = numpy.stack((lower_right, upper_left), axis=1)
         try:
-            solved = solve_projective_dlt(Quad().samples[:, :2], quad.samples[:, :2])
+            gradient = numpy.linalg.solve(edges - upper_right[:, None], (upper_right - upper_left) - (lower_right - origin))
         except numpy.linalg.LinAlgError as error:
             return Error(Fault.of(Reason.OUTSIDE, cls, (quad.corners, error), member="corners of a projective quad"))
+        solved = numpy.block([[edges * (1.0 + gradient) - origin[:, None], origin[:, None]], [gradient[None, :], numpy.ones((1, 1))]])
         if not numpy.isfinite(solved).all():
             return Error(Fault.of(Reason.OUTSIDE, cls, (quad.corners, solved), member="corners of a projective quad"))
         return Ok(Some(cls(quad=quad, matrix=solved)))
 
     def to_image(self, samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Maps plane samples to image, zero coverage beyond vanishing line."""
-        return projected(self.matrix, samples)
+        return _projected(self.matrix, samples)
 
     def to_plane(self, samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Maps image samples to plane, zero coverage beyond vanishing line."""
-        return projected(numpy.asarray(numpy.linalg.inv(self.matrix), dtype=numpy.float64), samples)
+        return _projected(numpy.asarray(numpy.linalg.inv(self.matrix), dtype=numpy.float64), samples)
 
 
 class StMap(Frozen, frozen=True, kw_only=True, eq=False):
@@ -152,22 +167,9 @@ class StMap(Frozen, frozen=True, kw_only=True, eq=False):
     @classmethod
     def of(cls, mapped: NDArray[numpy.float64], extension: tuple[OpenImageIO.Wrap, OpenImageIO.Wrap], *, source_size: tuple[int, int]) -> Self:
         """Returns map of `(rows, columns, 3)` source positions with coverage, folding each axis at source texel centers."""
-
-        def folded(position: NDArray[numpy.float64], size: int, mode: OpenImageIO.Wrap) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64]]:
-            center = 0.5 / size
-            match mode:
-                case OpenImageIO.Wrap.Periodic:
-                    return numpy.mod(position, 1.0), numpy.ones_like(position)
-                case OpenImageIO.Wrap.Mirror:
-                    return numpy.clip(1.0 - numpy.abs(numpy.mod(position, 2.0) - 1.0), center, 1.0 - center), numpy.ones_like(position)
-                case OpenImageIO.Wrap.Clamp:
-                    return numpy.clip(position, center, 1.0 - center), numpy.ones_like(position)
-                case _:
-                    return numpy.clip(position, center, 1.0 - center), numpy.clip(numpy.minimum(position, 1.0 - position) * size + 0.5, 0.0, 1.0)
-
-        x, y = (folded(mapped[..., axis], size, mode) for axis, (size, mode) in enumerate(zip(source_size, extension)))
+        x, y = (_folded(mapped[..., axis], size, mode) for axis, (size, mode) in enumerate(zip(source_size, extension, strict=False)))
         coverage = mapped[..., 2] * x[1] * y[1]
-        return cls(plane=numpy.ascontiguousarray(numpy.stack((x[0], y[0], coverage, coverage), axis=-1), dtype=numpy.float32), extension=extension)
+        return cls(plane=numpy.ascontiguousarray(numpy.stack((x[0], y[0], coverage, coverage), axis=-1, dtype=numpy.float32)), extension=extension)
 
     @classmethod
     def bake(
@@ -180,8 +182,9 @@ class StMap(Frozen, frozen=True, kw_only=True, eq=False):
         source_size: tuple[int, int],
     ) -> Self:
         """Evaluates `mapping` once over output texel centers with unit coverage."""
-        s, t = numpy.meshgrid((numpy.arange(width) + 0.5) / width, 1.0 - (numpy.arange(height) + 0.5) / height)
-        return cls.of(mapping(numpy.stack((s, t, numpy.ones_like(s)), axis=-1)), extension, source_size=source_size)
+        x, y = Raster(bounds=Region(), shape=(height, width)).axes(0.5, 0.5)
+        samples = numpy.stack(numpy.broadcast_arrays(x, y[:, None], 1.0), axis=-1)
+        return cls.of(mapping(samples), extension, source_size=source_size)
 
     def warp(self, plane: NDArray[numpy.float32], *, filtername: str = "triangle", filterwidth: float = 2.0) -> Outcome[NDArray[numpy.float32]]:
         """Returns `plane` warped through filter, weighted by coverage."""
@@ -196,34 +199,32 @@ class StMap(Frozen, frozen=True, kw_only=True, eq=False):
         )
         st = OpenImageIO.ImageBuf(numpy.ascontiguousarray((self.plane[..., :3] * size + margin) / (size + 2.0 * margin), dtype=numpy.float32))
         roi = OpenImageIO.ROI(0, self.plane.shape[1], 0, self.plane.shape[0], 0, 1, 0, channels)
-        return joined(
-            lambda warped, weights: checked(OpenImageIO.ImageBufAlgo.mul(warped, weights)),
-            checked(OpenImageIO.ImageBufAlgo.st_warp(source, st, filtername, filterwidth, flip_t=True, roi=roi)),
-            checked(OpenImageIO.ImageBufAlgo.channels(st, (2,) * channels)),
-        ).bind(pixels)
+        return (
+            checked(OpenImageIO.ImageBufAlgo.st_warp(source, st, filtername, filterwidth, flip_t=True, roi=roi))
+            .bind(pixels)
+            .map(lambda warped: numpy.multiply(warped, self.plane[..., 2:3], out=warped))
+        )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def solve_projective_dlt(source: NDArray[numpy.float64], target: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
-    """Solves exact 3x3 projective homography `H` (`H[2, 2] == 1`) mapping four `(x, y)` `source` corners to `target` via 8x8 linear solve."""
-    xs, ys = source[:, 0], source[:, 1]
-    xd, yd = target[:, 0], target[:, 1]
-    zeros = numpy.zeros(4, dtype=numpy.float64)
-    ones = numpy.ones(4, dtype=numpy.float64)
-    a = numpy.empty((8, 8), dtype=numpy.float64)
-    a[0::2] = numpy.column_stack((xs, ys, ones, zeros, zeros, zeros, -xd * xs, -xd * ys))
-    a[1::2] = numpy.column_stack((zeros, zeros, zeros, xs, ys, ones, -yd * xs, -yd * ys))
-    b = numpy.empty(8, dtype=numpy.float64)
-    b[0::2] = xd
-    b[1::2] = yd
-    solution = numpy.linalg.solve(a, b)
-    return numpy.append(solution, 1.0).reshape(3, 3)
+def _size(bounds: Region) -> tuple[float, float]:
+    return bounds.right - bounds.left, bounds.top - bounds.bottom
+
+
+def _folded(position: NDArray[numpy.float64], size: int, mode: OpenImageIO.Wrap) -> tuple[NDArray[numpy.float64], NDArray[numpy.float64] | float]:
+    if mode == OpenImageIO.Wrap.Periodic:
+        return numpy.mod(position, 1.0), 1.0
+    center = 0.5 / size
+    if mode == OpenImageIO.Wrap.Mirror:
+        return numpy.clip(1.0 - numpy.abs(numpy.mod(position, 2.0) - 1.0), center, 1.0 - center), 1.0
+    coverage = 1.0 if mode == OpenImageIO.Wrap.Clamp else numpy.clip(numpy.minimum(position, 1.0 - position) * size + 0.5, 0.0, 1.0)
+    return numpy.clip(position, center, 1.0 - center), coverage
 
 
 @numpy.errstate(over="ignore")
-def projected(matrix: NDArray[numpy.float64], samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+def _projected(matrix: NDArray[numpy.float64], samples: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
     """Projects homogeneous `(..., 3)` samples through `matrix`, dropping points beyond the vanishing line."""
     finite = numpy.isfinite(samples[..., :2]).all(axis=-1, keepdims=True)
     homogeneous = numpy.where(finite, samples[..., :2], 0.0) @ matrix[:, :2].T + matrix[:, 2]
@@ -233,20 +234,22 @@ def projected(matrix: NDArray[numpy.float64], samples: NDArray[numpy.float64]) -
     return numpy.concatenate((numpy.where(covered, planar, 0.0), numpy.where(covered, samples[..., 2:], 0.0)), axis=-1)
 
 
-def softened(plane: NDArray[numpy.float64], raster: Raster, radius: float) -> NDArray[numpy.float64]:
-    """Returns `plane` over `raster` blurred by a Gaussian of `radius` global units, edges extended."""
-    return gaussian_filter(plane, radius / raster.step[::-1], axes=(0, 1), mode="nearest")
+def softened(plane: NDArray[numpy.float64], raster: Raster, radius: float, *, periodic: bool = False) -> NDArray[numpy.float64]:
+    """Returns `plane` over `raster` blurred by a Gaussian of `radius` global units, with optional periodic neighbors."""
+    return gaussian_filter(plane, radius / raster.step[::-1], axes=(0, 1), mode="wrap" if periodic else "nearest")
 
 
-def slope(plane: NDArray[numpy.float64], raster: Raster) -> NDArray[numpy.float64]:
-    """Returns the Sobel gradient of a scalar `plane` over `raster` per global unit, rightward and upward, as `(rows, columns, 2)`."""
-    return numpy.stack((sobel(plane, axis=1, mode="nearest") / (8.0 * raster.step[0]), -sobel(plane, axis=0, mode="nearest") / (8.0 * raster.step[1])), axis=-1)
+def slope(plane: NDArray[numpy.float64], raster: Raster, *, periodic: bool = False) -> NDArray[numpy.float64]:
+    """Returns the XY Sobel gradient of a scalar plane per global unit, with optional periodic neighbors."""
+    dx, dy = raster.step
+    mode = "wrap" if periodic else "nearest"
+    return numpy.stack((sobel(plane, axis=1, mode=mode) / (8.0 * dx), -sobel(plane, axis=0, mode=mode) / (8.0 * dy)), axis=-1)
 
 
 def tapped(plane: NDArray[numpy.float64], raster: Raster, points: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
     """Returns bilinear samples of a scalar `plane` over `raster` at global `(..., 2)` points, edges extended."""
-    step = raster.step
-    return map_coordinates(plane, numpy.stack(((raster.bounds.top - points[..., 1]) / step[1] - 0.5, (points[..., 0] - raster.bounds.left) / step[0] - 0.5)), order=1, mode="nearest", prefilter=False)
+    centers = (points - (raster.bounds.left, raster.bounds.top)) / (raster.step * (1.0, -1.0)) - 0.5
+    return map_coordinates(plane, numpy.moveaxis(centers, -1, 0)[::-1], order=1, mode="nearest", prefilter=False)
 
 
 def displaced(
@@ -262,7 +265,7 @@ def displaced(
     """Returns `plane` over `raster` sampled at each pixel's global source position through `extension`, weighted by `coverage`."""
     bounds = raster.bounds
     height, width = raster.shape
-    mapped = numpy.stack(((positions[..., 0] - bounds.left) / (bounds.right - bounds.left), (positions[..., 1] - bounds.bottom) / (bounds.top - bounds.bottom), coverage), axis=-1)
+    mapped = numpy.concatenate(((positions - (bounds.left, bounds.bottom)) / _size(bounds), coverage[..., None]), axis=-1)
     return StMap.of(mapped, extension, source_size=(width, height)).warp(plane, filtername=filtername, filterwidth=filterwidth)
 
 

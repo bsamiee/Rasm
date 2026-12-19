@@ -47,14 +47,13 @@ static inline auto particle_flocking(const float4 motion, const device float4* c
         return squared < flock.radius * flock.radius ? float4(flock.alignment * (other.zw - motion.zw) + (flock.cohesion - flock.separation / metal::max(squared, 1.0F)) * delta, 1.0F, 0.0F)
                                                      : float4(0.0F);
     };
-    const auto gathered = [&](const auto& self, const uint index, const uint end, const float4 sum) -> float4 { return index < end ? self(self, index + 1U, end, sum + pull(neighbors[index])) : sum; };
     const auto row = [&](const int step) __attribute__((always_inline)) {
         const int line = cell.y + step;
         const int2 low = metal::clamp(int2(cell.x - 1, line), int2(0), last);
         const uint base = uint(low.y) * flock.grid.x;
         const uint first = offsets[base + uint(low.x)];
         const uint end = line == low.y ? offsets[base + uint(metal::min(cell.x + 1, last.x)) + 1U] : first;
-        return gathered(gathered, first, end, float4(0.0F));
+        return fold(first, end, 1U, float4(0.0F), [&](const uint index, const float4 sum) { return sum + pull(neighbors[index]); });
     };
     const float4 total = row(-1) + row(0) + row(1);
     return total.xy / metal::max(total.z - 1.0F, 1.0F);
@@ -128,7 +127,9 @@ static inline auto particle_flocking(const float4 motion, const device float4* c
     const bool2 bounced = outward & (reflection >= 0.0F);
     const bool2 outside = (motion.xy < -size) | (motion.xy > uniforms.bounds.zw + size);
     const bool alive = (spawned || !expired) && !metal::any(outward & outside & !bounced);
-    const float4 reflected = float4(metal::clamp(motion.xy, 0.0F, uniforms.bounds.zw), -motion.zw * reflection);
+    const float2 wall = metal::select(float2(0.0F), uniforms.bounds.zw, upper);
+    const float2 elastic = metal::clamp(metal::fma(wall - motion.xy, reflection, wall), 0.0F, uniforms.bounds.zw);
+    const float4 reflected = float4(elastic, -motion.zw * reflection);
     particles[id] = shader_particle_state{metal::select(motion, reflected, bounced.xyxy), spawned ? 1.0F : metal::max(life, 0.0F), size, uint(alive), seed};
     const uint kept = uint(alive);
     const uint total = metal::simd_sum(kept);

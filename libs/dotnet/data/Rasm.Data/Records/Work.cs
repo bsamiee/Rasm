@@ -133,7 +133,7 @@ public closed record ReleaseAction {
     public sealed record Reclaim(Option<NodaTime.Duration> StaleAfter) : ReleaseAction;
 }
 
-public sealed record LeaseRunnerOptions(NodaTime.Duration LeaseDuration, NodaTime.Duration HeartbeatInterval) {
+public sealed record LeaseRunnerOptions(NodaTime.Duration LeaseDuration, NodaTime.Duration HeartbeatInterval, TimeProvider Clock) {
     public NodaTime.Duration InitialBackoff { get; init; } = NodaTime.Duration.FromMilliseconds(250);
 
     public NodaTime.Duration MaxBackoff { get; init; } = NodaTime.Duration.FromSeconds(5);
@@ -183,8 +183,8 @@ public sealed class LeaseScope<TData, TCheckpoint> {
     private readonly Atom<Instant> _expiresAt;
     private readonly Func<LeaseOutcome, Option<Error>, Unit> _signalLoss;
 
-    internal LeaseScope(Store store, Lease<TData, TCheckpoint> lease, LeaseRunnerOptions options, CancellationToken token,
-        Atom<Instant> expiresAt, Func<LeaseOutcome, Option<Error>, Unit> signalLoss)
+    internal LeaseScope(Store store, Lease<TData, TCheckpoint> lease, LeaseRunnerOptions options,
+        Atom<Instant> expiresAt, Func<LeaseOutcome, Option<Error>, Unit> signalLoss, CancellationToken token)
         => (_store, Lease, _options, Token, _expiresAt, _signalLoss) = (store, lease, options, token, expiresAt, signalLoss);
 
     public Lease<TData, TCheckpoint> Lease { get; }
@@ -199,7 +199,7 @@ public sealed class LeaseScope<TData, TCheckpoint> {
     public IO<LeaseTransition> Renew() => Apply(Lease.Extend(_options.LeaseDuration));
 
     private IO<LeaseTransition> Apply(Operation<LeaseTransition> operation)
-        => Work.ApplyWithBackoff(_store, operation, _options.BusyRetryDelay, _options.MaxBusyRetries)
+        => Work.ApplyWithBackoff(_store, operation, _options)
             .Bind(transition => {
                 _ = transition.ExpiresAt.Iter(next => _expiresAt.Swap(current => Instant.Max(current, next)));
                 return transition.Outcome switch {
@@ -368,7 +368,7 @@ public static class Work {
                     Fin<Seq<WorkSummary>> readyFin;
                     try {
                         readyFin = await store
-                            .Run(Inspect(queue, new WorkFilter(Partition: partition, Statuses: [WorkStatus.Ready], Limit: 1)))
+                            .Run(Inspect(queue, new WorkFilter(Limit: 1, Partition: partition, Statuses: [WorkStatus.Ready])))
                             .Try()
                             .runFin
                             .As()
@@ -396,7 +396,7 @@ public static class Work {
         async ValueTask<Option<NodaTime.Duration>> WaitIdleAsync(NodaTime.Duration current, CancellationToken token) {
             using CancellationTokenSource waitCts = CancellationTokenSource.CreateLinkedTokenSource(token);
             try {
-                Task delayTask = Task.Delay(current.ToTimeSpan(), waitCts.Token);
+                Task delayTask = Task.Delay(current.ToTimeSpan(), options.Clock, waitCts.Token);
                 if (options.WaitForSignal.ValueUnsafe() is not { } waitSignal) {
                     await delayTask.ConfigureAwait(false);
                     return Some(NodaTime.Duration.Min(options.MaxBackoff, current + current));
@@ -409,10 +409,7 @@ public static class Work {
                     await Task.WhenAll(delayTask, signalTask).ConfigureAwait(false);
                 } catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
 
-                if (token.IsCancellationRequested)
-                    return None;
-
-                return Some(ReferenceEquals(completed, signalTask)
+                return token.IsCancellationRequested ? None : Some(ReferenceEquals(completed, signalTask)
                     ? options.InitialBackoff
                     : NodaTime.Duration.Min(options.MaxBackoff, current + current));
             } catch (OperationCanceledException) when (token.IsCancellationRequested) {
@@ -445,7 +442,7 @@ public static class Work {
         int disposed = 0;
 
         Unit SignalLoss(LeaseOutcome outcome, Option<Error> cause) {
-            _ = loss.Swap(existing => existing || Some((outcome, cause)));
+            _ = loss.Swap(existing => existing || Some((Outcome: outcome, Cause: cause)));
             if (Volatile.Read(ref disposed) is 0) {
                 try {
                     jobCts.Cancel();
@@ -455,7 +452,7 @@ public static class Work {
             return unit;
         }
 
-        LeaseScope<TData, TCheckpoint> leaseScope = new(store, lease, options, jobCts.Token, expiresAt, SignalLoss);
+        LeaseScope<TData, TCheckpoint> leaseScope = new(store, lease, options, expiresAt, SignalLoss, jobCts.Token);
         Task heartbeatTask = HeartbeatAsync();
         Fin<WorkOutcome> jobResult;
         try {
@@ -509,7 +506,7 @@ public static class Work {
             using EnvIO heartbeatEnv = EnvIO.New(resources: null, token: heartbeatCts.Token, source: heartbeatCts, syncContext: null);
             while (!heartbeatCts.Token.IsCancellationRequested) {
                 try {
-                    await Task.Delay(options.HeartbeatInterval.ToTimeSpan(), heartbeatCts.Token).ConfigureAwait(false);
+                    await Task.Delay(options.HeartbeatInterval.ToTimeSpan(), options.Clock, heartbeatCts.Token).ConfigureAwait(false);
                 } catch (OperationCanceledException) {
                     return;
                 }
@@ -519,8 +516,7 @@ public static class Work {
                     beat = await ApplyWithBackoff(
                             store,
                             lease.Extend(options.LeaseDuration),
-                            options.BusyRetryDelay,
-                            options.MaxBusyRetries)
+                            options)
                         .Try()
                         .runFin
                         .As()
@@ -553,8 +549,7 @@ public static class Work {
             return await ApplyWithBackoff(
                     store,
                     Apply(lease.Queue, lease.Id, lease.Token, new LeaseAction.Finish(finalOutcome)),
-                    options.BusyRetryDelay,
-                    options.MaxBusyRetries)
+                    options)
                 .Try()
                 .runFin
                 .As()
@@ -563,12 +558,13 @@ public static class Work {
         }
     }
 
-    internal static IO<LeaseTransition> ApplyWithBackoff(Store store, Operation<LeaseTransition> operation, NodaTime.Duration baseDelay, int maxRetries)
+    internal static IO<LeaseTransition> ApplyWithBackoff(Store store, Operation<LeaseTransition> operation, LeaseRunnerOptions options)
         => Monad.recur<IO, (int Attempt, NodaTime.Duration Delay), LeaseTransition>(
-            (0, baseDelay),
-            state => store.Run(operation).Bind(transition => transition.Outcome is LeaseOutcome.Busy && state.Attempt < maxRetries
-                ? IO.yieldFor(state.Delay.ToTimeSpan()).Map(_ => Next.Loop<(int Attempt, NodaTime.Duration Delay), LeaseTransition>(
-                    (state.Attempt + 1, NodaTime.Duration.Min(NodaTime.Duration.FromSeconds(1), state.Delay + state.Delay))))
+            (0, options.BusyRetryDelay),
+            state => store.Run(operation).Bind(transition => transition.Outcome is LeaseOutcome.Busy && state.Attempt < options.MaxBusyRetries
+                ? IO.liftAsync(env => Task.Delay(state.Delay.ToTimeSpan(), options.Clock, env.Token).ToUnit())
+                    .Map(_ => Next.Loop<(int Attempt, NodaTime.Duration Delay), LeaseTransition>(
+                        (state.Attempt + 1, NodaTime.Duration.Min(NodaTime.Duration.FromSeconds(1), state.Delay + state.Delay))))
                 : IO.pure(Next.Done<(int Attempt, NodaTime.Duration Delay), LeaseTransition>(transition)))).As();
 
     private static Fin<WorkFilter> ValidFilter(string queue, WorkFilter where)

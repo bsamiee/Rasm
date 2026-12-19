@@ -35,19 +35,19 @@ static constexpr char interposer_marker = 0;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-static void record_movement(void* _Nullable taken, size_t released, uint64_t interval) {
-    if (interval != 0U && (taken != nullptr || released != 0U)) {
-        int* const error = &errno;
-        const int saved = *error;
-        bench_moved(interval, taken, released);
-        *error = saved;
-    }
+static void* _Nullable observe_movement(void* _Nullable taken, size_t released, uint64_t interval) {
+    int* const error = &errno;
+    const int saved = *error;
+    bench_moved(interval, taken, released);
+    *error = saved;
+    return taken;
 }
 
-static void* _Nullable allocated(void* _Nullable block) {
-    record_movement(block, 0U, block != nullptr ? bench_trace_interval() : 0U);
-    return block;
+static void* _Nullable record_movement(void* _Nullable taken, size_t released, uint64_t interval) {
+    return interval != 0U && (taken != nullptr || released != 0U) ? observe_movement(taken, released, interval) : taken;
 }
+
+static void* _Nullable allocated(void* _Nullable block) { return record_movement(block, 0U, block != nullptr ? bench_trace_interval() : 0U); }
 
 void* _Nullable malloc(size_t size) { return allocated(system_malloc(size)); }
 
@@ -55,64 +55,49 @@ void* _Nullable calloc(size_t count, size_t size) { return allocated(system_call
 
 void* _Nullable memalign(size_t alignment, size_t size) { return allocated(system_memalign(alignment, size)); }
 
-void* _Nullable aligned_alloc(size_t alignment, size_t size) {
-    if (!stdc_has_single_bit(alignment)) {
-        errno = EINVAL;
-        return nullptr;
-    }
-    return allocated(system_memalign(alignment, size));
-}
+void* _Nullable aligned_alloc(size_t alignment, size_t size) { return stdc_has_single_bit(alignment) ? allocated(system_memalign(alignment, size)) : ((void)(errno = EINVAL), nullptr); }
 
 void* _Nullable valloc(size_t size) { return allocated(system_valloc(size)); }
 
 void* _Nullable pvalloc(size_t size) { return allocated(system_pvalloc(size)); }
 
 int posix_memalign(void* _Nullable* _Nonnull block, size_t alignment, size_t size) {
-    if (alignment < sizeof(void*) || !stdc_has_single_bit(alignment)) {
-        return EINVAL;
-    }
-    void* const aligned = system_memalign(alignment, size);
-    if (aligned == nullptr) {
-        return ENOMEM;
-    }
-    *block = allocated(aligned);
-    return 0;
+    const bool valid = alignment >= sizeof(void*) && stdc_has_single_bit(alignment);
+    void* const aligned = valid ? system_memalign(alignment, size) : nullptr;
+    const int failure = valid ? ENOMEM : EINVAL;
+    return aligned != nullptr ? ((void)(*block = allocated(aligned)), 0) : failure;
 }
 
 void* _Nullable realloc(void* _Nullable block, size_t size) {
     const uint64_t interval = bench_trace_interval();
     const size_t previous = interval != 0U && block != nullptr ? malloc_usable_size(block) : 0U;
     void* const next = system_realloc(block, size);
-    record_movement(next, next != nullptr || size == 0U ? previous : 0U, interval);
-    return next;
+    return record_movement(next, next != nullptr || size == 0U ? previous : 0U, interval);
 }
 
 void free(void* _Nullable block) {
-    if (block != nullptr) {
-        const uint64_t interval = bench_trace_interval();
-        record_movement(nullptr, interval != 0U ? malloc_usable_size(block) : 0U, interval);
-        system_free(block);
-    }
+    const uint64_t interval = block != nullptr ? bench_trace_interval() : 0U;
+    const size_t released = interval != 0U ? malloc_usable_size(block) : 0U;
+    (void)record_movement(nullptr, released, interval);
+    system_free(block);
+}
+
+static int record_contention(uint64_t interval) {
+    int* const error = &errno;
+    const int saved = *error;
+    bench_trace_contended(interval);
+    *error = saved;
+    return 0;
 }
 
 int pthread_mutex_lock(pthread_mutex_t* mutex) {
     constexpr unsigned int shared = 1U << 7U;
     const uint64_t interval = bench_trace_interval();
-    if (interval == 0U || ((unsigned int)__atomic_load_n(&mutex->__data.__kind, __ATOMIC_RELAXED) & ~shared) > PTHREAD_MUTEX_ADAPTIVE_NP) {
-        return system_mutex_lock(mutex);
-    }
-    const int status = pthread_mutex_trylock(mutex);
-    if (status != EBUSY) {
-        return status;
-    }
-    const int acquired = system_mutex_lock(mutex);
-    if (acquired == 0) {
-        int* const error = &errno;
-        const int saved = *error;
-        bench_trace_contended(interval);
-        *error = saved;
-    }
-    return acquired;
+    const bool probe = interval != 0U && ((unsigned int)__atomic_load_n(&mutex->__data.__kind, __ATOMIC_RELAXED) & ~shared) <= PTHREAD_MUTEX_ADAPTIVE_NP;
+    const int status = probe ? pthread_mutex_trylock(mutex) : system_mutex_lock(mutex);
+    const bool contended = probe && status == EBUSY;
+    const int acquired = contended ? system_mutex_lock(mutex) : status;
+    return contended && acquired == 0 ? record_contention(interval) : acquired;
 }
 
 #pragma clang assume_nonnull end

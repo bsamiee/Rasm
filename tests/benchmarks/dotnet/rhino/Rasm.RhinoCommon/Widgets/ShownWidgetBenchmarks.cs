@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
@@ -32,12 +33,12 @@ public class ShownWidgetBenchmarks {
 
     [GlobalSetup]
     public void Prepare()
-        => ((_redraw, _verify), _scope) = RhinoBenchHost.OpenSession(Cancellation,
-            DisplayBenchHarness.InDocument(document =>
-                from scene in IO.lift(() => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: 128, BrepCount: 16, MeshResolution: 32)))
-                from ready in DisplayBenchHarness.InViewport(document, nameof(ShownWidgetBenchmarks), new Size(1_280, 720),
-                    view => Prepared(document, view, scene.Bounds), DisplayModeDescription.ShadedId, Some(scene.Bounds))
-                select ready));
+        => ((_redraw, _verify), _scope) = RhinoBenchHost.OpenSession(
+            DisplayBenchHarness.InDocument(document => IO.lift(environment =>
+                    DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: 128, BrepCount: 16, MeshResolution: 32), environment.Token))
+                .Bind(scene => DisplayBenchHarness.InViewport(document, nameof(ShownWidgetBenchmarks), new Size(1_280, 720),
+                    view => Prepared(document, view, scene.Bounds), DisplayModeDescription.ShadedId, Some(scene.Bounds)))),
+            cancellationToken: Cancellation);
 
     [Benchmark]
     public Unit RedrawToOverlay() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_redraw));
@@ -109,7 +110,7 @@ public class ShownWidgetBenchmarks {
             return DigestValidator.HashSpan(new ReadOnlySpan<int>((void*)rows.Scan0, count));
 
         int[] actual = GC.AllocateUninitializedArray<int>(count);
-        toSeq(Range(0, size.Height)).Iter(y => Marshal.Copy(rows.Scan0 + checked(y * rows.Stride), actual, y * size.Width, size.Width));
+        toSeq(Range(0, size.Height)).Iter(y => Marshal.Copy(rows.Scan0 + checked((nint)y * rows.Stride), actual, y * size.Width, size.Width));
         return DigestValidator.HashSpan(actual);
     }
 }

@@ -1,4 +1,3 @@
-internal import Algorithms
 public import CoreGraphics
 public import EffectsLayout
 public import Foundation
@@ -41,8 +40,6 @@ internal enum WarpFunction: String, EffectFunction {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
-    internal static let rippleCapacity = Int(shader_ripple_capacity)
-
     public struct RippleWave: Hashable, Sendable {
         fileprivate let origin: SIMD2<Float>
         fileprivate let start: Double
@@ -349,14 +346,13 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         case .pixelSort(let low, let high, let spanLength, let axis, let descending, let jitter, let seed, let metric)
         where isEnabled(context: context, budget: budget) && jitter.isFinite && (spanLength.map { $0.isFinite && $0 > 0 } ?? true):
             let device = graph.commandQueue.device
-            try destination.validateWrite(inputs: [source, image].compactMap(\.self), device: device, matchingSize: false)
-            try RenderingError.require(source.width == destination.width && source.height == destination.height, .matchingExtent)
+            try destination.validateWrite(inputs: [source], device: device)
             try RenderingError.require(session.device === device, .sameDevice)
             let pixel = Float(context.pixelLength)
             let vertical = axis == .vertical
             let lineLength = vertical ? source.height : source.width
             let lineCount = vertical ? source.width : source.height
-            try RenderingError.require(pixel.isFinite && pixel > 0 && lineLength > 0 && lineLength <= 65_534 && lineCount > 0, .parameters)
+            try RenderingError.require(pixel.isFinite && pixel > 0 && 1...Int(shader_sort_line_limit) ~= lineLength && lineCount > 0, .parameters)
             let record = Self.sortRecord(
                 low: low, high: high, spanLength: spanLength, vertical: vertical, descending: descending, jitter: jitter, seed: seed, metric: metric, scale: Float(budget.sampleScale), pixel: pixel)
             let padded = DescendingKeySort.paddedLength(for: lineLength)
@@ -364,14 +360,15 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
                 try allocator.buffer(of: SIMD2<UInt32>.self, count: lineCount * padded, label: "Warp.SortKeys")
             }
             graph.residency.retain(keys)
-            let frame = EffectFrameRecord(context, in: destination.pixelFormat, size: MemoryLayout<PixelSortRecord>.size)
-            let limit = EffectLimit(coverage: .whole, mix: 1, blend: .normal).record(at: context.time)
-            let keyPass = EffectLibrary.pass(
-                "pixel_sort_keys", textures: [source], buffers: [.buffer(keys), .value(frame), .value(record), .value(UInt32(padded))],
-                grid: .threads(MTLSize(width: 32, height: lineCount, depth: 1), threadsPerThreadgroup: MTLSize(width: 32, height: 1, depth: 1)))
+            let pipeline = try EffectLibrary.computePipeline("pixel_sort_keys", device: device)
+            let encoding = context.destination.stored(in: source.pixelFormat).displayEncoding
+            let keyPass = Pass(
+                pipeline: pipeline, bindings: Pass.bindings([source], buffers: [.buffer(keys), .value(encoding), .value(record), .value(UInt32(padded))]),
+                grid: .threadgroups(MTLSize(width: lineCount, height: 1, depth: 1), threadsPerThreadgroup: MTLSize(width: pipeline.threadExecutionWidth, height: 1, depth: 1)))
             let sortPasses = DescendingKeySort.passes(keys, length: padded, runs: lineCount) { kernel, arguments, grid in EffectLibrary.pass(kernel.function, buffers: arguments, grid: grid) }
+            let output = context.destination.stored(in: destination.pixelFormat).displayEncoding
             let gatherPass = EffectLibrary.pass(
-                "pixel_sort_gather", textures: [destination, source, image], buffers: [.buffer(keys), .value(frame), .value(record), .value(limit), .value(UInt32(padded))])
+                "pixel_sort_gather", textures: [destination, source], buffers: [.buffer(keys), .value(record), .value(UInt32(padded)), .value(encoding), .value(output)])
             try EffectLibrary.encode([keyPass] + sortPasses + [gatherPass], into: &graph, label: "Effects.pixel_sort")
         default:
             let effect = isEnabled(context: context, budget: budget) ? draw(in: context.size(of: destination), context: context, budget: budget) : .unchanged
@@ -390,7 +387,8 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         switch self {
         case .ripple(let waves):
             let live = Self.active(waves, scale: scale, time: context.time)
-            return Self.drawn(.ripple, RippleRecord(live), reach: SIMD2(repeating: live.reduce(0) { total, wave in total + abs(wave.amplitude) }))
+            let reach = live.reduce(0) { total, wave in total + abs(wave.amplitude) }
+            return live.isEmpty ? .unchanged : Self.drawn(.ripple, UInt32(live.count), reach: SIMD2(repeating: reach), payload: Data(elements: live))
         case .heatVibration(let amplitude, let cell, let vertical, let rise, let evolution, let noise, let seed):
             let field = (noise ?? Noise()).layout(cell: cell, rise: rise, evolution: evolution, time: context.time)
             let record = HeatHazeRecord(
@@ -643,7 +641,11 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
         low: CGFloat, high: CGFloat, spanLength: CGFloat?, vertical: Bool, descending: Bool, jitter: CGFloat, seed: Int32, metric: SortMetric, scale: Float, pixel: Float
     ) -> PixelSortRecord {
         let clampedJitter = Float(min(max(0, jitter), 1))
-        let span: UInt32 = spanLength.map { length in UInt32(max(1, (Float(length) * scale / pixel).rounded(.up))) } ?? 0
+        let span: UInt32 =
+            spanLength.map { length in
+                let texels = (Float(length) * scale / pixel).rounded(.up)
+                return UInt32(min(max(1, texels), Float(Int32.max / 4)))
+            } ?? 0
         return PixelSortRecord(
             seed: Self.seed(seed, stream: 0), vertical: vertical ? 1 : 0, low: Float(low), high: Float(high), jitter: clampedJitter, span: span, descending: descending ? 1 : 0, metric: metric)
     }
@@ -688,8 +690,7 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
     }
 
     private static func active(_ waves: [RippleWave], scale: Float, time: Double) -> [RippleWaveRecord] {
-        let live = waves.filter { $0.lifetime?.contains(time) == true }
-        return live.max(count: Self.rippleCapacity) { lhs, rhs in lhs.start < rhs.start }.map { wave in
+        waves.filter { $0.lifetime?.contains(time) == true }.map { wave in
             let elapsed = time - wave.start
             let attenuation = Float(exp(-elapsed * wave.damping))
             let crest = wave.crest ?? min(1, abs(wave.amplitude) * scale / 32)
@@ -697,13 +698,5 @@ public enum WarpEffect: DrawnEffect, FiniteSurfaceEffect {
                 origin: wave.origin, elapsed: Float(elapsed), crest: crest * attenuation, amplitude: wave.amplitude * scale * attenuation, frequency: wave.frequency, speed: wave.speed,
                 decay: wave.decay)
         }
-    }
-}
-
-extension RippleRecord {
-    fileprivate init(_ waves: [RippleWaveRecord]) {
-        let still = RippleWaveRecord()
-        let held: (Int) -> RippleWaveRecord = { index in index < waves.count ? waves[index] : still }
-        self.init(waves: (held(0), held(1), held(2), held(3), held(4), held(5), held(6), held(7)), count: UInt32(waves.count))
     }
 }

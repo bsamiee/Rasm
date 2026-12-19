@@ -55,8 +55,9 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
 
     private static Fin<(CodecKind Kind, FilePath Path)> Document(FilePath stem, CodecKind kind) => FilePath.From($"{stem.To()}{FileExtension.Mark}{kind.Key}").Map(path => (Kind: kind, Path: path));
 
-    internal static bool HasPrefixParent(string key, FrozenSet<string> all)
-        => key.LastIndexOf('/') is > 0 and var slash && (all.Contains(key[..slash]) || HasPrefixParent(key[..slash], all));
+    internal static bool HasPrefixParent(ReadOnlySpan<char> key, FrozenSet<string> all)
+        => key.LastIndexOf('/') is > 0 and var slash
+            && (all.GetAlternateLookup<ReadOnlySpan<char>>().Contains(key[..slash]) || HasPrefixParent(key[..slash], all));
 
     internal Fin<Unit> Confined(string path)
         => FolderPath.Canonical(Root.To()).Bind(canonicalRoot => {
@@ -69,13 +70,14 @@ public sealed record FolderAddress(FolderPath Root, Durability Durability = Dura
             return baseRoot.Bind(origin => {
                 string relative = Path.GetRelativePath(origin, full);
                 Seq<string> segments = relative is "." ? Seq<string>() : toSeq(relative.Split(Path.DirectorySeparatorChar));
-                return segments.FoldM(
-                    canonicalRoot,
-                    (current, segment) => new FileInfo(Path.Join(current, segment)) switch {
-                        { LinkTarget: { } raw } => FolderPath.Canonical(Path.GetFullPath(raw, current))
-                            .Bind(resolved => Fault.Unless(FolderPath.IsWithin(canonicalRoot, resolved), DataReason.AccessDenied, path).Map(_ => resolved)),
-                        var entry => entry.FullName,
-                    }).As().Map(static _ => unit);
+                return segments.FoldM(canonicalRoot, Resolve).As().Map(static _ => unit);
             });
+
+            Fin<string> Resolve(string current, string segment)
+                => new FileInfo(Path.Join(current, segment)) switch {
+                    { LinkTarget: { } raw } => FolderPath.Canonical(Path.GetFullPath(raw, current))
+                        .Bind<string>(resolved => FolderPath.IsWithin(canonicalRoot, resolved) ? resolved : Fault.Of(DataReason.AccessDenied, path)),
+                    var entry => entry.FullName,
+                };
         });
 }

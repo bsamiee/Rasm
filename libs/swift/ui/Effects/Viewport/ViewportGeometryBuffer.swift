@@ -52,15 +52,24 @@ public struct ViewportLineSegment: BitwiseCopyable, Sendable {
                     { a, b in
                         let first = camera.clipFromWorld * SIMD4(a, 1)
                         let second = camera.clipFromWorld * SIMD4(b, 1)
-                        let ka = min(first.z, first.w - 1e-6)
-                        let kb = min(second.z, second.w - 1e-6)
-                        let t = ka / (ka - kb)
-                        let crossing = first + (second - first) * t
-                        let start = ka >= 0 ? first : crossing
-                        let end = kb >= 0 ? second : crossing
-                        let a = SIMD2(start.x, start.y) / max(start.w, 1e-6)
-                        let b = SIMD2(end.x, end.y) / max(end.w, 1e-6)
-                        return max(ka, kb) >= 0 ? simd_length((b - a) * pixels * 0.5) : 0
+                        func span(_ head: Float, _ tail: Float) -> SIMD2<Float> {
+                            switch (head < 0, tail < 0) {
+                            case (true, true): SIMD2(1, 0)
+                            case (true, false): SIMD2(head / (head - tail), 1)
+                            case (false, true): SIMD2(0, head / (head - tail))
+                            case (false, false): SIMD2(0, 1)
+                            }
+                        }
+                        let near = span(first.z, second.z)
+                        let far = span(first.w - first.z, second.w - second.z)
+                        let eye = span(first.w - 1e-6, second.w - 1e-6)
+                        let start = max(near.x, far.x, eye.x)
+                        let end = min(near.y, far.y, eye.y)
+                        func projectedPoint(_ at: Float) -> SIMD2<Float> {
+                            let clip = first + (second - first) * at
+                            return clip.lowHalf / max(clip.w, 1e-6)
+                        }
+                        return start < end ? simd_length((projectedPoint(end) - projectedPoint(start)) * pixels * 0.5) : 0
                     }
                 )
             }

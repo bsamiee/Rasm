@@ -8,7 +8,7 @@ import msgspec
 lazy from expression import Error, Ok
 lazy from fontTools.misc.transform import Identity, Offset, Transform
 
-lazy from rasm.records import Fault, Outcome, Reason
+lazy from rasm.records.faults import Fault, Outcome, Reason
 
 from ..faces.declaration import Em
 from . import measures
@@ -69,8 +69,3 @@ class Joins(measures.Rule, frozen=True, kw_only=True):
                 return Ok(placed.replaced(*moved, *drawn))
             case _:
                 return Error(Fault.of(Reason.ABSENT, source.face.postscript, member="medial forms for a join band"))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Joins"]

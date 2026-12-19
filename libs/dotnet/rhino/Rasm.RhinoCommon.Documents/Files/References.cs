@@ -3,7 +3,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.FileIO;
-using Rhino.Render;
 
 namespace Rasm.RhinoCommon.Documents.Files;
 
@@ -74,9 +73,9 @@ public static class References {
             Option<Func<string, string?>> find = Some<Func<string, string?>>(doc.FindFile);
             Seq<ExternalReference> blocks = Conversions.Rows(doc.InstanceDefinitions)
                 .Filter(static row => row is { IsDeleted: false, IsLinkedType: true, IsReference: false })
-                .Map(row => LinkedBlock(row, host, find));
+                .Map<ExternalReference>(row => LinkedBlock(row, host, find));
             Seq<ExternalReference> models = Conversions.Rows(doc.Worksession.GetModels(checkWorksessionUpdates))
-                .Map(model => WorksessionEntry(model, host, find));
+                .Map<ExternalReference>(model => WorksessionEntry(model, host, find));
             Seq<ExternalReference> embedded = Conversions.Rows(doc.GetEmbeddedFilesList(missingOnly: false))
                 .Choose(path => Embedded(None, path, host, find));
             Seq<ExternalReference> materialTextures = Conversions.Rows(doc.Materials)
@@ -94,7 +93,7 @@ public static class References {
         => IO.lift(() => {
             Seq<ExternalReference> blocks = Conversions.Rows(model.AllInstanceDefinitions)
                 .Filter(static row => row is { IsDeleted: false, IsLinkedType: true, IsReference: false })
-                .Map(row => LinkedBlock(row, host, find));
+                .Map<ExternalReference>(row => LinkedBlock(row, host, find));
             Seq<ExternalReference> embedded = Conversions.Rows(model.EmbeddedFiles)
                 .Choose(file => Embedded(Conversions.Present(file.Id), file.Filename, host, find));
             Seq<ExternalReference> materialTextures = Conversions.Rows(model.AllMaterials)
@@ -118,13 +117,13 @@ public static class References {
                 : host.Bind(file => Try.lift(() => Path.GetFullPath(normalized, file.Folder)).ToOption());
         });
 
-    private static ExternalReference LinkedBlock(InstanceDefinitionGeometry definition, Option<FilePath> host, Option<Func<string, string?>> find) {
+    private static ExternalReference.LinkedBlock LinkedBlock(InstanceDefinitionGeometry definition, Option<FilePath> host, Option<Func<string, string?>> find) {
         Option<string> full = Conversions.Present(definition.SourceArchive);
         Option<string> relative = Conversions.Present(definition.SourceArchiveRelativePath);
         return new ExternalReference.LinkedBlock(definition.Id, definition.Name, definition.UpdateType, full, relative, Resolve(full, relative, host, find));
     }
 
-    private static ExternalReference WorksessionEntry(WorksessionModel model, Option<FilePath> host, Option<Func<string, string?>> find) {
+    private static ExternalReference.WorksessionModel WorksessionEntry(WorksessionModel model, Option<FilePath> host, Option<Func<string, string?>> find) {
         Option<string> full = Conversions.Present(model.Path);
         return new ExternalReference.WorksessionModel(
             model.SerialNumber, model.Alias, model.IsActiveModel, model.IsAttached, model.UpdateAvailable, full, Resolve(full, None, host, find));
@@ -138,7 +137,7 @@ public static class References {
         try {
             return Conversions.Rows(textures).Choose(texture => ReadTexture(owner, texture, host, find)).Strict();
         } finally {
-            Array.ForEach(textures, static texture => texture?.Dispose());
+            System.Array.ForEach(textures, static texture => texture?.Dispose());
         }
     }
 

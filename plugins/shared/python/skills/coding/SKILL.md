@@ -5,7 +5,7 @@ description: "Use when writing or reviewing Python, covering functional design w
 
 # [PYTHON_CODING]
 
-Code is functional and expression-oriented and targets Python 3.15 (`lazy` imports, `frozendict`, `TypeForm`, t-strings, comprehension unpacking), or the lowest release the member's own `requires-python`, else its uv workspace root's, admits where older. Examples use Expression, msgspec, anyio, and numpy types as standard library.
+Build values with expressions and put effects at their owning boundary. Use current Python features supported by the minimum interpreter in the package's `requires-python` or its uv workspace root's declaration. Embedded packages also run on their host's interpreter.
 
 [REFERENCES]:
 - [01]-[FUNCTIONS](references/functions.md): Functions as values, from operators and dispatch to iteration, topological order, and pipelines
@@ -19,15 +19,16 @@ Code is functional and expression-oriented and targets Python 3.15 (`lazy` impor
 ## [01]-[FUNCTIONS]
 
 Parameter types state every value a function accepts and return types every outcome its caller handles:
-- Constraints (`[S: (str, bytes)]`) return the argument's own type in place of overloads, and bounds name a `Protocol` of the operations a body reads
-- `**P` captures a wrapped function's parameters, `*Ts` ties an argument tuple to them (`Callable[[*Ts], R]`), `*args: object` erases both
+- Constraints (`[S: (str, bytes)]`) select one listed type, promoting subclasses to that type. A bound retains the caller's subtype
+- Bounds over structural types name a `Protocol` of the operations the body reads
+- `**P` preserves a callable's positional and keyword signature, and `*Ts` relates positional argument types to a tuple (`Callable[[*Ts], R]`)
 - `Protocol` types a callable `Callable` cannot spell (keyword parameters, `__name__`, overloads) beside the consumer reading it
 - Modules pass as a `Protocol` of the members a body reads, a module constant as a `@property` member
 - Subjects take positional-only `/` parameters, a value a caller varies is a keyword-only `*` parameter, required unless an owner states its default
-- Keyword sets shared across signatures are one `closed=True` `TypedDict` each spreads as `**options: Unpack[Options]`
+- Use `**options: Unpack[Options]` for shared keyword signatures and `closed=True` for an exact key set (PEP 692 and PEP 728)
 - Members differing only in a number, flag, type, or applied function are one generic member taking it as a parameter
 
-`smoothstep` takes a scalar or an array and returns the same type:
+`smoothstep` returns a scalar for a scalar and an array for an array:
 
 ```python
 def smoothstep[V: (float, npt.NDArray[np.float64])](values: V, /) -> V:
@@ -39,8 +40,22 @@ def smoothstep[V: (float, npt.NDArray[np.float64])](values: V, /) -> V:
 Functions failing on part of their input narrow it to a validated type or widen output to `Option[T]` or `Result[T, E]`:
 - `int -> Tier` is incomplete when some integers fail validation, `Quantity -> Tier` over a validated record covers every value
 - `dict.get`, `next`, `min`, and `max` take the value for absence as an argument, and `x or default` replaces `0` and `""`
-- `TypeIs[T]` predicates narrow both branches and `filter`, and `tuple(filter(<predicate>, values))` types `tuple[T, ...]`
+- `TypeIs[T]` narrows the first positional argument in both branches (PEP 742)
+- `T` must be assignable to the input type, and the predicate must accept exactly the values that belong to `T`
+- Predicates that accept only some values of a type use `bool` or a positive-only `TypeGuard[T]`
+- Capture a narrowed value before a callback outlives its mutable source. Read-only interfaces describe access, and copies establish ownership
 - Behavior a caller selects enters as the function it applies, a `bool` parameter holds data
+
+`longest_route` selects among nonempty routes. `filter` preserves the nonempty type of each candidate:
+
+```python
+def nonempty[T](values: tuple[T, ...], /) -> TypeIs[tuple[T, *tuple[T, ...]]]:
+    return bool(values)
+
+
+def longest_route[T](routes: Iterable[tuple[T, ...]], /) -> tuple[T, *tuple[T, ...]] | None:
+    return max(filter(nonempty, routes), key=len, default=None)
+```
 
 ### [01.2]-[PURITY]
 
@@ -70,24 +85,26 @@ content = read(Path.read_bytes)
 
 ## [02]-[EXPRESSIONS]
 
-Build a returned value in one expression (a comprehension, conditional expression, or record constructor):
-- Functions return a `tuple`, `frozenset`, or `frozendict` from every arm, a generator stays where laziness bounds memory
-- `Option` values flatten through `to_list()` (`tuple(*o.to_list() for o in options)`), `bind(identity)` flattens a nested `Option`
+Build the result from the operations the domain already defines:
+- Use arithmetic or a library reduction for a relation, a comprehension for a projection, and a conditional expression for one choice
+- Use an ordered lazy search for the first match, a mapping for keyed dispatch, and a case pattern when a branch extracts structured data
+- Bind a common projection once and build the result from it. Give dependent choices a typed operation named for the decision they make
+- Return immutable snapshots where values outlive traversal, and keep iterators where evaluation must stop early or memory must stay bounded
 - Reductions take the operator's own member: `sum(terms, start=zero)` over numbers and arrays, `math.prod`, `math.fsum`, `"".join`
-- Mapping views are sets: `a.items() ^ b.items()` holds every differing pair, `a.keys() - b.keys()` every key `b` lacks
+- Mapping key views support set operations. Item views support them when the values are hashable
 - Functions that parse return every value one parse yields together, in place of a second reader re-parsing the source
-- Callbacks nest one level, and deeper logic reshapes into a `match`, a table, or a relation
+- When a callback combines distinct operations, bind their shared input and pass a named operation for the remaining decision
 
-Comprehension unpacking flattens each element's parts into one collection, and a walrus binds what a filter tests and the element reads:
+Comprehension unpacking flattens each element's parts (PEP 798). `keys` accepts lines matching a pattern with a required whitespace-delimited `keys` group:
 
 ```python
 def keys(pattern: re.Pattern[str], lines: Iterable[str], /) -> frozenset[str]:
-    return frozenset(*hit.groups() for line in lines if (hit := pattern.fullmatch(line.strip())))
+    return frozenset(*hit.group("keys").split() for line in lines if (hit := pattern.fullmatch(line)) is not None)
 ```
 
 ### [02.1]-[PATTERN_MATCHING]
 
-Matches keep extraction, guards, and results of one decision together. `toggled` derives each transition from the one field that gates it:
+Match structured alternatives where a case's extracted fields determine its outcome. `toggled` derives each transition from the watch's running state:
 
 ```python
 class Watch(msgspec.Struct, frozen=True):
@@ -111,9 +128,9 @@ class Watch(msgspec.Struct, frozen=True):
 - `case (first, *rest): return sum(rest, first)` folds a non-empty sequence with no zero sentinel
 - Mapping patterns (`{"key": float(value), **rest}`) decode each key once, dotted value patterns (`Color.RED`) compare members
 - Guards test what no pattern expresses, a walrus in a guard binds a derived value its arm reads
-- Matches over a closed union return from each arm with no `case _:`, and a match closing on a guarded arm ends in `case _:`
+- Enumerate a closed union's cases so an added case reaches the type checker. A guarded case can fall through and needs its complementary outcome
 - Tuple subjects match state against command, and mypy checks them total where an early arm closes one position with `_` and later arms list the rest
-- Matches over decoded or external input end in `case _:` returning an `Error`
+- Decode open input at its owning boundary. A match that performs the decode returns a typed failure for unmatched input
 
 ## [03]-[RECORDS]
 
@@ -145,14 +162,14 @@ class Ramp(msgspec.Struct, frozen=True):
 - `__post_init__` raises `ValueError` for cross-field invariants on every construction, decode, and replacement
 - Transitions run `copy.replace`, where ty and mypy check each keyword, and a transition that can break an invariant returns a `Result`
 - Methods returning `copy.replace(self, ...)` declare the class name, as ty types it apart from `Self`
-- Fields hold frozen typed values (`tuple[T, ...]`, `frozenset[T]`, `frozendict[K, V]`, a frozen record), hashing a record hashes every field
+- Freezing a record or `frozendict` is shallow (PEP 814). Freeze contents too when callers share the value, and keep contents hashable for keys
 - Fields no consumer reads apart from another merge into it, and optional fields set together are one optional record
 - Keys that outlive a process hash a deterministic encoding, as `hash()` salts `str` and `bytes` per process
 - Use `python:msgspec` for msgspec records and codecs
 
 ### [03.1]-[UNIONS]
 
-Model fields one status gates as one case per status, states differing only by a value as one record of that value, and a two-case union with one payload case as a `T | None` field. One tagged base serves every record union in a package, and a callable `tag` derives each wire tag from its class name. Operations over every case are one function with one `match`:
+Give each distinct field set its own case and represent optional payloads with `T | None`. Share tag settings among cases using the same wire format. Derive tags from class names when names are part of the format, and declare explicit tags when wire identities must survive renames:
 
 ```python
 class Case(msgspec.Struct, frozen=True, tag_field="kind", tag=str.lower): ...
@@ -212,7 +229,7 @@ Fallible functions return a result type, one type per concern:
 
 | [INDEX] | [TYPE]         | [CONCERN]                                          |
 | :-----: | :------------- | :------------------------------------------------- |
-|  [01]   | `T \| None`    | Absence one `match` reads                          |
+|  [01]   | `T \| None`    | Absence read with an explicit `None` test          |
 |  [02]   | `Option[T]`    | Absence that nests or chains                       |
 |  [03]   | `Result[T, E]` | Expected failure with reasons, first failure stops |
 
@@ -314,7 +331,7 @@ def accepted(sizes: range, names: frozenset[str], entry: Entry, /) -> Result[Ent
     ).map(lambda _: entry)
 ```
 
-`Entry` is a record of `name` and `size`, and `accepted(range(5), frozenset({"a"}), Entry("b", 9))` fails with `size accepts range(0, 5), not 9` and a fault on `name`. `reduce(lambda held, item: held.bind(lambda state: step(state, item)), items, Ok(seed))` folds dependent steps until the first refused item.
+`Entry` has `name` and `size`. `accepted(range(5), frozenset({"a"}), Entry("b", 9))` produces faults for both fields. A fold over `Result.bind` skips later step calls after a failure and still consumes the remaining input. Use a short-circuiting consumer when reading the next item is itself work.
 
 ### [04.3]-[MATCHING]
 
@@ -349,7 +366,7 @@ Lone failed children exit with their own status, other faults with the status of
 
 ### [05.1]-[CODECS]
 
-Decode external bytes or builtins in one typed call through `msgspec.<format>.decode(raw, type=T)` or `msgspec.convert`. Module-level codecs hold a fixed type or decoder-only options (JSON `float_hook`). `TypeForm[T]` parameters accept any type form, `Annotated` included, and type the result as `T`. `stored` builds one decoder per form and returns the reader of its files:
+Decode external bytes or builtins in one typed call. `TypeForm[T]` relates a runtime type expression to the decoded value's type, including unions and `Annotated` (PEP 747). Use `type[T]` when the operation needs a class. `stored` builds one decoder per form and returns the reader of its files:
 
 ```python
 def stored[T](form: TypeForm[T], /) -> Callable[[Path], Result[T, Faults]]:
@@ -413,28 +430,27 @@ class Lease(msgspec.Struct, frozen=True):
 
 ## [06]-[MODULES]
 
-Each module holds one owner, and imports point down its layers, absolute from its package root:
+Each public module owns its declarations. Imports point to those modules and use absolute paths across package boundaries:
 
 ```python
 from expression.extra.result import catch
-lazy import numpy as np
+lazy import numpy
 
 lazy from signals import Trace
 
 
 @catch(exception=ValueError)
 def level(trace: Trace, share: float, /) -> float:
-    return float(np.quantile(trace.volts, share))
+    return float(numpy.quantile(trace.volts, share))
 ```
 
 `expression` loads with the module for the decorator `level` reads, `numpy` at the first call, and `Trace` at the first read of the function's annotations:
 - Sources take one statement, `import <module>` read through attributes or `from <module> import <names>`
-- Imports bind each name as its source declares it, community names (`np`, `npt`, `sp`) the one rename
+- Imports bind each name as its source declares it
 - Names another import or definition holds read through their module (`msgspec.Struct`)
-- Each package's `__init__.py` is its entry: a docstring, one import per private module of its public names, and `__all__`
-- Private modules and internal subpackages take `_`, siblings import them by that path and re-export nothing
-- Consumers import entries alone, so a module or subpackage no consumer imports stays private
-- Names a sibling module imports are public in their private module's `__all__`, names one file alone reads take `_` and leave every `__all__`
+- Package initializers mark packages. Expose a name there when the package root owns its public contract
+- Private modules and internal subpackages take `_`, and siblings import each name from its declaration
+- Keep a name file-local with `_` when its consumers are all in that file
 - Names a host or codec derives from (command key, wire tag) stay public or state the derived value
 - Annotations stay unquoted, runtime readers call `annotationlib.get_annotations`
 - Program modules hold boundary code alone in import-safe top-level code, `to_process` and `to_interpreter` workers re-import them
@@ -447,8 +463,9 @@ def level(trace: Trace, share: float, /) -> float:
 
 `lazy` binds a proxy and loads its module at the first read of the name, a saving only for a module nothing loads at startup or import time (`sys`, `os`, `abc`, a module an eager import loads):
 - Import-time reads (base, decorator, default argument, module constant, class body) reify a name, and its import stays eager
-- Records read their field annotations at class creation (`msgspec.Struct`, dataclass, `NamedTuple`), and those names reify there
-- Function annotations and `type` values reify at their first read
+- Class bodies and decorators that evaluate annotations resolve lazy names while the class is defined
+- Function annotations and `type` values resolve lazy names when evaluated (PEP 810)
+- Use `annotationlib.get_annotations` with `Format.FORWARDREF` when unresolved names are valid input (PEP 649 and PEP 749)
 - `lazy import a.b.c` binds `a`, and a read of `a.b.c.X` loads `a`, `a.b`, then `a.b.c`
 - Failed loads raise at the first read, chained to the `lazy` statement, and each later read retries
 - `lazy` imports raise `SyntaxError` inside `try`, a function, or a class body, and as `lazy from <module> import *`

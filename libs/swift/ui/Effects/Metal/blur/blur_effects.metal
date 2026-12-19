@@ -212,7 +212,7 @@ struct Gaussian {
 
     auto filtered(const Blur_surface surface, const float radius) const -> float4 {
         const float texel = 1.0F / metal::max(metal::fast::length(record.direction / surface.texel()), FLT_MIN);
-        return blur_gaussian(surface.taps(record.edge), Blur_footprint{surface.position(), radius, record.taps, record.sigma, 1.0F}, Blur_axis{record.direction, texel, 2.0F});
+        return blur_gaussian(surface.taps(record.edge), Blur_footprint{surface.position(), radius, record.taps, record.sigma}, Blur_axis{record.direction, texel, 2.0F});
     }
 };
 

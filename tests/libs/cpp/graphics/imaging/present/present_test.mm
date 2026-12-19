@@ -10,7 +10,6 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
-#include <cstdint>
 #include <limits>
 #include <ranges>
 #include <span>
@@ -28,50 +27,57 @@ namespace imaging {
 // --- [TESTS] ---------------------------------------------------------------------------
 
 TEST_CASE("The viewport intersects four crop edges with a directed half plane before flipping the image", "[gpu][present]") {
-    const auto flip = GENERATE(0U, 1U);
-    const Image image{.extent = MTLSizeMake(8, 8, 1)};
-    const Present_uniforms settings{.opacity = 0.5F, .flipped = flip, .software_linear = 1, .half_plane = {.start = {0, 0.25F}, .end = {1, 0.75F}}, .clip = {0.125F, 0.125F, 0.875F, 0.625F}};
-    const auto uniforms = checked(image.gpu.upload(std::array{settings}));
-    const auto input = std::views::indices(64) | std::views::transform([](int pixel) {
-        const int row = pixel / 8;
-        return std::array{static_cast<float>(pixel % 8) / 8, static_cast<float>(row) / 8, 0.25F, 1.0F};
-    }) | std::ranges::to<std::vector>();
-    const auto output = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageRenderTarget));
-    const test::metal::Render_pass pass{
-        .colors = {{.texture = output}},
-        .draws = {
-            {.vertex_entry = "present_vertex",
-                .fragment_entry = "present_fragment",
-                .vertex_buffers = {{.index = 0, .buffer = uniforms}},
-                .fragment_buffers = {{.index = 0, .buffer = uniforms}},
-                .fragment_textures = {{.index = 0, .texture = image.plane(input, 8)}}}
-        }
-    };
-    const auto actual = checked(image.gpu.run(std::array{Step{pass}}).and_then([&](const auto&) { return image.gpu.read_texture<std::array<float, 4>>(output); }));
-    std::ranges::for_each(std::views::indices(input.size()), [&](std::size_t pixel) {
-        const auto x = pixel % 8;
-        const auto y = pixel / 8;
-        const bool visible = x >= 1 && x < 7 && y >= 1 && y < 5 && 2 * y < x + 4;
-        const auto expected = visible ? std::array{static_cast<float>(x) / 16, static_cast<float>(flip != 0 ? 7 - y : y) / 16, 0.125F, 0.5F} : std::array<float, 4>{};
-        CAPTURE(flip, x, y);
-        CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
-    });
+    @autoreleasepool {
+        const auto flipped = GENERATE(0U, 1U);
+        constexpr auto side = 8UZ;
+        const Image image{.extent = MTLSizeMake(side, side, 1)};
+        const Present_uniforms settings{.opacity = 0.5F, .flipped = flipped, .software_linear = 1, .half_plane = {.start = {0, 0.25F}, .end = {1, 0.75F}}, .clip = {0.125F, 0.125F, 0.875F, 0.625F}};
+        const auto uniforms = checked(image.gpu.upload(std::array{settings}));
+        const auto input = std::views::indices(side * side) | std::views::transform([](std::size_t pixel) static {
+            constexpr auto step = 1.0F / static_cast<float>(side);
+            const auto row = pixel / side;
+            return std::array{static_cast<float>(pixel % side) * step, static_cast<float>(row) * step, 0.25F, 1.0F};
+        }) | std::ranges::to<std::vector>();
+        const auto output = checked(image.gpu.texture(image.extent, MTLPixelFormatRGBA32Float, MTLTextureUsageRenderTarget));
+        const test::metal::Render_draw draw{
+            .vertex_entry = "present_vertex",
+            .fragment_entry = "present_fragment",
+            .vertex_buffers = {{.index = 0, .buffer = uniforms}},
+            .fragment_buffers = {{.index = 0, .buffer = uniforms}},
+            .fragment_textures = {{.index = 0, .texture = image.plane(input, side)}}
+        };
+        const std::array<Step, 1> steps{test::metal::Render_pass{.colors = {{.texture = output}}, .draws = {draw}}};
+        const auto actual = checked(image.gpu.run(steps).and_then([&](const auto&) { return image.gpu.read_texture<std::array<float, 4>>(output); }));
+        constexpr std::array first_column{8U, 1U, 1U, 3U, 5U, 8U, 8U, 8U};
+        REQUIRE(actual.size() == input.size());
+        std::ranges::for_each(std::views::indices(input.size()), [&](std::size_t pixel) {
+            const auto x = pixel % side;
+            const auto y = pixel / side;
+            const auto source_row = flipped == 0 ? y : side - 1 - y;
+            const bool visible = x >= first_column[y] && x < 7U;
+            const auto expected = input[source_row * side + x] | std::views::transform([visible](float channel) { return visible ? channel * 0.5F : 0.0F; });
+            CAPTURE(flipped, x, y);
+            CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
+        });
+    }
 }
 
 TEST_CASE("Projected sheets obey source clipping and scene depth while discarding only cells incident to bad corners", "[gpu][present]") {
     @autoreleasepool {
-        const auto [worn, site, corner, sheet, rejected] = GENERATE(table<bool, std::size_t, float, float, bool>(
-            {{false, 0, 0, 2, false},
-                {false, 0, 0, 3, true},
-                {true, 4, 2.5F, 3, false},
-                {true, 0, 2.625F, 3, true},
-                {true, 8, 0, 3, true},
-                {true, 2, -1, 3, true},
-                {true, 6, std::numeric_limits<float>::infinity(), 3, true},
-                {true, 1, std::numeric_limits<float>::quiet_NaN(), 3, true}}));
+        static constexpr auto unlimited_jump = std::numeric_limits<float>::infinity();
+        const auto [worn, site, corner, sheet, maximum_jump, visible_cells] = GENERATE(table<unsigned, std::size_t, float, float, float, unsigned>(
+            {{0, 0, 0, 2, 0.5F, 0b1111U},
+                {0, 0, 0, 2.5F, 0.5F, 0b1111U},
+                {0, 0, 0, 3, 0.5F, 0b0000U},
+                {1, 4, 2.5F, 3, 0.5F, 0b1111U},
+                {1, 0, 1.375F, 3, 0.5F, 0b1110U},
+                {1, 8, 0, 3, unlimited_jump, 0b0111U},
+                {1, 2, -1, 3, unlimited_jump, 0b1101U},
+                {1, 6, unlimited_jump, 3, unlimited_jump, 0b1011U},
+                {1, 1, std::numeric_limits<float>::quiet_NaN(), 3, unlimited_jump, 0b1100U}}));
         const auto [flipped, software] = GENERATE(table<unsigned, unsigned>({{0, 1}, {1, 0}}));
         const auto clipped = GENERATE(false, true);
-        CAPTURE(worn, site, corner, sheet, flipped, software, clipped);
+        CAPTURE(worn, site, corner, sheet, maximum_jump, flipped, software, clipped);
         constexpr auto width = 16U;
         constexpr auto height = 8U;
         const Image image{.extent = MTLSizeMake(width, height, 1)};
@@ -89,59 +95,65 @@ TEST_CASE("Projected sheets obey source clipping and scene depth while discardin
         const auto source = checked(image.gpu.texture(MTLSizeMake(2, 2, 1), MTLPixelFormatRGBA16Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{light})));
         const auto depths = std::views::indices(9UZ) | std::views::transform([&](std::size_t node) { return node == site ? corner : 2.0F; }) | std::ranges::to<std::vector>();
         const auto surface = checked(image.gpu.texture(MTLSizeMake(3, 3, 1), MTLPixelFormatR32Float, MTLTextureUsageShaderRead, std::as_bytes(std::span{depths})));
-        const auto camera = [] static {
-            metal_camera_parameters value{};
-            value.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}};
-            value.lens.kind = metal_projection_code_orthographic;
-            value.lens.width = width;
-            value.lens.height = height;
-            value.lens.size = {2, 2};
-            return value;
-        }();
-        const auto columns = worn ? 2U : 1U;
+        const auto columns = worn + 1U;
         const Present_projected_uniforms uniforms{
             .world_to_clip = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, -0.25F, 0}, {0, 0, 0, 1}}},
-            .camera = camera,
+            .camera =
+                {.view_to_world = {.rows = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}},
+                    .lens =
+                        {.kind = metal_projection_code_orthographic,
+                            .upright = 0,
+                            .width = width,
+                            .height = height,
+                            .across = metal_wrap_mode_code_black,
+                            .down = metal_wrap_mode_code_black,
+                            .center = {},
+                            .size = {2, 2},
+                            .has_distortion = 0,
+                            .distortion = {},
+                            .sweep = 0,
+                            .focal_ratio = 0,
+                            .panini = {},
+                            .alpha = 0}},
             .sheet_depth = sheet,
-            .silhouette_threshold = 0.5F,
+            .silhouette_threshold = maximum_jump,
             .columns = columns,
             .rows = columns,
-            .worn = static_cast<std::uint32_t>(worn),
+            .worn = worn,
             .presentation = {
                 .opacity = 0.5F,
                 .flipped = flipped,
                 .software_linear = software,
-                .half_plane = clipped ? Present_half_plane{.start = {0, 0.25F}, .end = {1, 0.75F}} : Present_half_plane{},
-                .clip = {clipped ? 0.125F : 0.0F, clipped ? 0.125F : 0.0F, clipped ? 0.875F : 1.0F, clipped ? 0.625F : 1.0F}
+                .half_plane = clipped ? Present_half_plane{.start = {0, 0.25F}, .end = {1, 0.875F}} : Present_half_plane{},
+                .clip = clipped ? packed_float4{0.125F, 0.125F, 0.875F, 0.625F} : packed_float4{0, 0, 1, 1}
             }
         };
         const auto parameters = checked(image.gpu.upload(std::array{uniforms}));
-        const std::array steps{Step{test::metal::Render_pass{
-            .colors = {{.texture = target}},
-            .draws = {{.vertex_entry = "present_projected_vertex",
-                .fragment_entry = "present_projected_fragment",
-                .vertex_buffers = {{.index = 0, .buffer = parameters}},
-                .fragment_buffers = {{.index = 0, .buffer = parameters}},
-                .fragment_textures = {{.index = 0, .texture = source}},
-                .vertex_count = 6UZ * uniforms.columns * uniforms.rows,
-                .vertex_textures = {{.index = 0, .texture = surface}},
-                .depth_stencil_state = state}},
-            .depth = test::metal::Depth_attachment{.texture = scene_depth, .clear = 0.625, .store = MTLStoreActionDontCare}
-        }}};
+        const test::metal::Render_draw draw{
+            .vertex_entry = "present_projected_vertex",
+            .fragment_entry = "present_projected_fragment",
+            .vertex_buffers = {{.index = 0, .buffer = parameters}},
+            .fragment_buffers = {{.index = 0, .buffer = parameters}},
+            .fragment_textures = {{.index = 0, .texture = source}},
+            .vertex_count = 6UZ * uniforms.columns * uniforms.rows,
+            .vertex_textures = {{.index = 0, .texture = surface}},
+            .depth_stencil_state = state
+        };
+        const std::array<Step, 1> steps{
+            test::metal::Render_pass{.colors = {{.texture = target}}, .draws = {draw}, .depth = test::metal::Depth_attachment{.texture = scene_depth, .clear = 0.625, .store = MTLStoreActionDontCare}}
+        };
         const auto actual = checked(image.gpu.run(steps).and_then([&](const auto&) { return image.gpu.read_texture<std::array<float, 4>>(target); }));
+        constexpr std::array first_column{16U, 2U, 2U, 5U, 8U, 16U, 16U, 16U};
+        constexpr std::array red_steps{0U, 0U, 0U, 0U, 1U, 3U, 5U, 7U, 9U, 11U, 13U, 15U, 16U, 16U, 16U, 16U};
+        constexpr std::array green_steps{0U, 0U, 1U, 3U, 5U, 7U, 8U, 8U};
         REQUIRE(actual.size() == width * height);
-        const auto center = [](std::size_t coordinate, std::size_t size) static { return (static_cast<float>(coordinate) + 0.5F) / static_cast<float>(size); };
-        const auto ramp = [](float location) static { return std::clamp(location - 0.25F, 0.0F, 0.5F); };
-        const auto touches = [](std::size_t cell, std::size_t node) static { return cell == node || cell + 1 == node; };
         std::ranges::for_each(std::views::indices(width * height), [&](std::size_t pixel) {
             const auto x = pixel % width;
             const auto y = pixel / width;
-            const auto u = center(x, width);
-            const auto v = center(y, height);
             const auto sample_y = flipped != 0 ? height - 1 - y : y;
-            const bool hole = rejected && (!worn || (touches(x / (width / 2), site % 3) && touches(sample_y / (height / 2), site / 3)));
-            const bool visible = !clipped || (u >= 0.125F && u < 0.875F && v >= 0.125F && v < 0.625F && 2 * v < u + 0.5F);
-            const auto expected = visible && !hole ? std::array{ramp(u), ramp(center(sample_y, height)), 0.5F, 0.5F} : std::array<float, 4>{};
+            const auto cell = x / (width / 2) + 2 * (sample_y / (height / 2));
+            const bool visible = (visible_cells & (1U << cell)) != 0 && (!clipped || (x >= first_column[y] && x < 14U));
+            const auto expected = visible ? std::array{static_cast<float>(red_steps[x]) / 32, static_cast<float>(green_steps[sample_y]) / 16, 0.5F, 0.5F} : std::array<float, 4>{};
             CAPTURE(x, y);
             CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(expected, test::Tolerance{1e-6}));
         });

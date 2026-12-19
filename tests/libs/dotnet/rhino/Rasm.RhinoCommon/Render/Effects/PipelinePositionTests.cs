@@ -1,6 +1,7 @@
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Tone;
 using Rasm.RhinoCommon.Render.Effects;
 using Rhino.Render.PostEffects;
 using Xunit;

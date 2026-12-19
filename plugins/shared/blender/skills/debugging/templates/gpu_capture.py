@@ -1,51 +1,42 @@
 """Captures the Metal work of one call in a Blender launched with MTL_CAPTURE_ENABLED=1 into a .gputrace file."""
 
-from contextlib import ExitStack
-import ctypes
+from collections.abc import Generator
+from contextlib import contextmanager
 import os
+from pathlib import Path
+from pkgutil import resolve_name
+import sys
 
-import bpy
+if sys.platform == "darwin":
+    import bpy
+    import objc
 
-# --- [MODELS] ---------------------------------------------------------------------------
+    # --- [OPERATIONS] -------------------------------------------------------------------
 
+    @contextmanager
+    def capture(path: Path, /) -> Generator[None]:
+        """Captures Metal commands issued within the context to a trace file."""
+        if os.environ.get("MTL_CAPTURE_ENABLED") != "1":
+            raise RuntimeError("launch lacks MTL_CAPTURE_ENABLED=1")
+        with objc.autorelease_pool():
+            device = resolve_name("Metal:MTLCreateSystemDefaultDevice")()
+            lookup = resolve_name("objc:lookUpClass")
+            manager = lookup("MTLCaptureManager").sharedCaptureManager()
+            descriptor = lookup("MTLCaptureDescriptor").alloc().init()
+            descriptor.setCaptureObject_(device)
+            descriptor.setDestination_(resolve_name("Metal:MTLCaptureDestinationGPUTraceDocument"))
+            descriptor.setOutputURL_(lookup("NSURL").fileURLWithPath_(str(path.absolute())))
+            started, error = manager.startCaptureWithDescriptor_error_(descriptor, None)
+            if not started:
+                raise RuntimeError(error.localizedDescription() if error is not None else f"Metal could not start capture to {path}")
+            try:
+                yield
+            finally:
+                manager.stopCapture()
 
-class Id(ctypes.c_void_p):
-    """Objective-C reference, returned unconverted as a subclass of its ctypes type."""
+    # --- [COMPOSITION] ------------------------------------------------------------------
 
-
-# --- [SERVICES] -------------------------------------------------------------------------
-
-OBJC = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
-METAL = ctypes.CDLL("/System/Library/Frameworks/Metal.framework/Metal")
-OBJC.objc_getClass.restype = OBJC.sel_registerName.restype = METAL.MTLCreateSystemDefaultDevice.restype = Id
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def send(receiver: Id, selector: str, /, *arguments: Id | ctypes.c_long | ctypes.c_char_p) -> Id:
-    """Returns the answer of one Objective-C message typed by its arguments."""
-    return Id(ctypes.CFUNCTYPE(ctypes.c_void_p, Id, Id, *(type(argument) for argument in arguments))(("objc_msgSend", OBJC))(receiver, OBJC.sel_registerName(selector.encode()), *arguments))
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-match os.environ.get("MTL_CAPTURE_ENABLED"):
-    case "1":
-        pass
-    case _:
-        raise RuntimeError("launch lacks MTL_CAPTURE_ENABLED=1")
-manager = send(OBJC.objc_getClass(b"MTLCaptureManager"), "sharedCaptureManager")
-descriptor = send(OBJC.objc_getClass(b"MTLCaptureDescriptor"), "new")
-send(descriptor, "setCaptureObject:", METAL.MTLCreateSystemDefaultDevice())
-send(descriptor, "setDestination:", ctypes.c_long(2))
-send(descriptor, "setOutputURL:", send(OBJC.objc_getClass(b"NSURL"), "fileURLWithPath:", send(OBJC.objc_getClass(b"NSString"), "stringWithUTF8String:", ctypes.c_char_p(b"<absolute file>.gputrace"))))
-error = Id()
-send(manager, "startCaptureWithDescriptor:error:", descriptor, ctypes.cast(ctypes.pointer(error), Id))
-match error.value:
-    case None:
-        pass
-    case _:
-        raise RuntimeError(ctypes.string_at(send(send(error, "localizedDescription"), "UTF8String")).decode())
-with ExitStack() as capture:
-    capture.callback(send, manager, "stopCapture")
-    bpy.ops.render.render()
+    with capture(Path("<absolute file>.gputrace")):
+        bpy.ops.render.render()
+else:
+    raise RuntimeError("Metal capture requires macOS")

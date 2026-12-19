@@ -76,7 +76,7 @@ public sealed class OutputTests(Fixtures fixtures) {
     public async Task AnEarlierLensMapWithTheSameNameCannotCompleteThisDelivery() {
         FilePath print = FilePath.From(await fixtures.PathAsync("Garden.exr")).ThrowIfFail();
         FilePath lens = print.Folder[NamePart.Create("Garden_lens"), FileExtension.Create(".exr")];
-        FilePath earlier = FilePath.From(await fixtures.PathAsync("Garden_lens.exr")).ThrowIfFail();
+        FilePath earlier = FilePath.From(await fixtures.PathAsync(Path.GetFileName(lens.To()))).ThrowIfFail();
         DeliveryPlan plan = new([
             new PlannedFile.Print(new KeptGeneration(Guid.NewGuid(), SequenceNumber.MinValue, 1L, DateTime.UnixEpoch), 0, print, 2048),
             new PlannedFile.Auxiliary(new OutputExport.StMap(), lens, 1024),

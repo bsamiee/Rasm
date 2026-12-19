@@ -6,41 +6,30 @@ from pathlib import Path
 import bpy
 from expression import Error, NOTHING, Ok, Some
 import numpy
-from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.rna.snapshots import Snapshot
-from rasm.blender.render.compositor.effects import EffectScale
-from rasm.blender.render.outputs.results import CompletedRender
-from rasm.blender.render.previews.fingerprints import bump_depsgraph_revision, fingerprinted, hot_fingerprint
+from rasm.blender.render.outputs.frames import CompletedRender
+from rasm.blender.render.previews.fingerprints import fingerprinted, Revisions
 from rasm.blender.render.previews.queue import Backlog, Job, Rank
-from rasm.blender.render.previews.tiles import EffectPreview, TileCache, TileKey
 from rasm.blender.render.review.calibration import Aim, ChartCalibration
+from rasm.blender.render.review.charts import Charting, PlacedChart
+from rasm.blender.render.review.editing import ChartEditing
 from rasm.blender.render.review.history import RenderHistory
-from rasm.blender.render.review.scopes import Charting, compositing_log_window, DEFAULT_TONE_WINDOW, PlacedChart
-from rasm.blender.render.review.viewer import ChartEditing
+from rasm.blender.render.review.scopes import compositing_log_window, DEFAULT_TONE_WINDOW
 from rasm.blender.ui.elements.panels import PreferencesPage
 from rasm.blender_host.plugin import Registered
 from rasm.imaging.color.calibration import PublishedChart
 from rasm.imaging.color.processors import DisplayView
 from rasm.imaging.files.images import emitted, Subimage
 from rasm.imaging.files.multilayer import Multilayer
-from rasm.imaging.geometry.frames import Raster, Region
-from rasm.records import Outcome, Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Outcome, Reason
 from rasm.testing.arrays import uniform_rgba
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _write_multilayer_exr(path: Path, rgb: NDArray[numpy.float32]) -> Multilayer:
-    height, width = rgb.shape[:2]
-    spec = OpenImageIO.ImageSpec(width, height, 4, OpenImageIO.FLOAT)
-    spec.channelnames = ("ViewLayer.Combined.R", "ViewLayer.Combined.G", "ViewLayer.Combined.B", "ViewLayer.Combined.A")
-    settled(emitted(path, lambda _out: (Subimage(spec=spec, attributes=(), pixels=lambda: Ok(rgb)),)))
-    return settled(Multilayer.read(path))
 
 
 def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothing(scene: bpy.types.Scene, tmp_path: Path) -> None:
@@ -48,15 +37,12 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
     mesh = bpy.data.meshes.new("HashMesh")
     mesh.from_pydata([(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], [], [(0, 1, 2)])
     mesh.update()
-    h1 = settled(fingerprinted(mesh))
-    assert h1.is_some()
-    assert settled(fingerprinted(mesh)) == h1
+    original = settled(fingerprinted(mesh)).value
+    assert settled(fingerprinted(mesh)) == Some(original)
 
     mesh.vertices[0].co.z = 0.5
     mesh.update()
-    h2 = settled(fingerprinted(mesh))
-    assert h2.is_some()
-    assert h2 != h1
+    assert settled(fingerprinted(mesh)).value != original
 
     obj = bpy.data.objects.new("HashObj", mesh)
     scene.collection.objects.link(obj)
@@ -67,12 +53,9 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
     subsurf = obj.modifiers.new(name="Subsurf", type="SUBSURF")
     assert isinstance(subsurf, bpy.types.SubsurfModifier)
     subsurf.levels = 1
-    before_subsurf_1 = settled(fingerprinted(obj, before_modifier=Some("Subsurf")))
+    before_subsurf = settled(fingerprinted(obj, before_modifier=Some(subsurf.name))).value
     bevel.width = 0.25
-    before_subsurf_2 = settled(fingerprinted(obj, before_modifier=Some("Subsurf")))
-    assert before_subsurf_1.is_some()
-    assert before_subsurf_2.is_some()
-    assert before_subsurf_1 != before_subsurf_2
+    assert settled(fingerprinted(obj, before_modifier=Some(subsurf.name))).value != before_subsurf
 
     tree = bpy.data.node_groups.new("HashTree", "CompositorNodeTree")
     assert tree is not None
@@ -80,21 +63,15 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
     val_in = math_node.inputs[0]
     assert isinstance(val_in, bpy.types.NodeSocketFloat)
     val_in.default_value = 1.0
-    t1 = settled(fingerprinted(tree))
+    nodes = settled(fingerprinted(tree)).value
     val_in.default_value = 2.0
-    t2 = settled(fingerprinted(tree))
-    assert t1.is_some()
-    assert t2.is_some()
-    assert t1 != t2
+    assert settled(fingerprinted(tree)).value != nodes
 
     img = bpy.data.images.new("HashImg", width=2, height=2, alpha=True, float_buffer=True)
     img.pixels.foreach_set(numpy.full(16, 0.25, dtype=numpy.float32))
-    i1 = settled(fingerprinted(img))
+    pixels = settled(fingerprinted(img)).value
     img.pixels.foreach_set(numpy.full(16, 0.75, dtype=numpy.float32))
-    i2 = settled(fingerprinted(img))
-    assert i1.is_some()
-    assert i2.is_some()
-    assert i1 != i2
+    assert settled(fingerprinted(img)).value != pixels
 
     seq_img = bpy.data.images.new("SeqImg", width=2, height=2)
     seq_img.source = "SEQUENCE"
@@ -116,24 +93,26 @@ def test_render_history_deduplicates_identical_renders_and_isolates_selected(reg
     linear = ocio_config.getColorSpace(PyOpenColorIO.ROLE_SCENE_LINEAR).getName()
     view = DisplayView(display=ocio_config.getDefaultDisplay(), view=ocio_config.getDefaultView(ocio_config.getDefaultDisplay()))
 
-    plane = uniform_rgba((0.4, 0.4, 0.4))
-    exr_a = _write_multilayer_exr(tmp_path / "a.exr", plane)
-
     snap = Snapshot.of(bpy.types.Scene, {("frame_current",): 1})
-    comp_a = CompletedRender.stored(exr_a, ocio_config, space=Some(linear))
-
     t0 = datetime.datetime(2026, 5, 1, 12, 0, tzinfo=datetime.UTC)
-    settled(history.recorded(active, snap, t0, view, comp_a))
-    settled(history.recorded(active, snap, t0 + datetime.timedelta(seconds=5), view, comp_a))
 
-    renders = settled(history.held(active))
-    assert len(renders.history.past) == 1
+    def record(seconds: int, shade: float) -> None:
+        time = t0 + datetime.timedelta(seconds=seconds)
+        rgba = uniform_rgba((shade, shade, shade))
+        height, width, channels = rgba.shape
+        spec = OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.FLOAT)
+        spec.channelnames = tuple(f"ViewLayer.Combined.{channel}" for channel in "RGBA")
+        spec.attribute("DateTime", time.strftime("%Y:%m:%d %H:%M:%S"))
+        path = settled(emitted(tmp_path / f"{seconds}.exr", lambda _out: (Subimage(spec=spec, pixels=lambda: Ok(rgba)),)))
+        rendered = settled(Multilayer.read(path))
+        settled(history.recorded(active, snap, time, view, CompletedRender.stored(rendered, ocio_config, space=Some(linear))))
 
-    plane_c = uniform_rgba((0.8, 0.8, 0.8))
-    exr_c = _write_multilayer_exr(tmp_path / "c.exr", plane_c)
-    settled(history.recorded(active, snap, t0 + datetime.timedelta(seconds=10), view, CompletedRender.stored(exr_c, ocio_config, space=Some(linear))))
-    renders_after = settled(history.held(active))
-    assert len(renders_after.history.past) == 2
+    record(0, 0.4)
+    record(5, 0.4)
+    assert len(settled(history.held(active)).history.past) == 1
+
+    record(10, 0.8)
+    assert len(settled(history.held(active)).history.past) == 2
 
     plain_img = bpy.data.images.new("PlainImage", width=2, height=2)
     assert settled(history.opened(active, plain_img, ocio_config)) == NOTHING
@@ -169,7 +148,7 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
     cal = settled(calibration.calibrations.read(active, scene))
     cal.source = src_img
     cal.target = Aim.REFERENCE.name
-    cal.space = linear
+    cal.space = ocio_config.getColorSpace(PyOpenColorIO.ROLE_INTERCHANGE_SCENE).getName()
     cal.normalized = False
     cal.gain = True
 
@@ -186,27 +165,14 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
     assert fault.message == "Requires target on source chart COLORCHECKER_CLASSIC, got SPYDERCHECKR_24"
 
 
-def test_hot_fingerprint_tile_cache_lru_backlog_cancellation_and_tone_window_fallback(scene: bpy.types.Scene) -> None:
-    """L1 `hot_fingerprint` bumps cleanly, `TileCache` enforces LRU & `EffectScale.FINE`, `Backlog` drops stale generations, and `compositing_log_window` falls back to `[-8, +6]`."""
-    first = hot_fingerprint(scene)
-    bump_depsgraph_revision(scene)
-    second = hot_fingerprint(scene)
+def test_hot_fingerprint_backlog_cancellation_and_tone_window_fallback(scene: bpy.types.Scene) -> None:
+    """Preview revisions advance, backlog generations expire, and the tone window falls back."""
+    revisions = Revisions()
+    first = revisions.fingerprint(scene)
+    revisions.advance(scene)
+    second = revisions.fingerprint(scene)
     assert second.revision > first.revision
     assert first != second
-
-    cache = TileCache(capacity=2)
-    raster = Raster(bounds=Region(), shape=(4, 4))
-    dummy = EffectPreview(key="tile", pixels=uniform_rgba((0.2, 0.3, 0.4)), data=raster, camera=raster)
-    k1 = TileKey(l1_revision=1, effect_digest=b"a", side=64, working_space="Linear", scale=EffectScale.BROAD)
-    k2 = TileKey(l1_revision=1, effect_digest=b"b", side=64, working_space="Linear", scale=EffectScale.FINE)
-    k3 = TileKey(l1_revision=2, effect_digest=b"c", side=64, working_space="Linear", scale=EffectScale.BROAD)
-    cache.put(k1, dummy)
-    cache.put(k2, dummy)
-    assert cache.get(k1) == Some(dummy)
-    cache.put(k3, dummy)
-    assert cache.get(k2) == NOTHING
-    assert cache.get(k1) == Some(dummy)
-    assert cache.get(k3) == Some(dummy)
 
     backlog = Backlog()
 

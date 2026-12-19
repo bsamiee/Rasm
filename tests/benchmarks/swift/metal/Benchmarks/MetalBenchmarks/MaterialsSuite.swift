@@ -6,7 +6,7 @@ internal import simd
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-private let stone = (name: "stone", pattern: MaterialEffect.Pattern.stone(veinScale: 3.5, sharpness: 4, slabSize: SIMD2(0.6, 0.6), bookmatched: true, ground: .white, cloud: .gray, vein: .black))
+private let stone = (name: "stone", pattern: MaterialEffect.Pattern.stone(veinScale: 0.35, sharpness: 4, slabSize: SIMD2(0.6, 0.6), bookmatched: true, ground: .white, cloud: .gray, vein: .black))
 
 private let bonds: KeyValuePairs<String, MaterialEffect.MasonryBond> = [
     "running": .running, "flemish": .flemish, "herringbone": .herringbone, "patterned": .patterned(courses: [.init(offset: 0, brickWidth: 0.22), .init(offset: 0.5, brickWidth: 0.11)])
@@ -15,18 +15,21 @@ private let bonds: KeyValuePairs<String, MaterialEffect.MasonryBond> = [
 private let machinings: KeyValuePairs<String, MaterialEffect.Machining> = ["linear": .linear, "circular": .circular, "crossed": .crossed]
 
 private let catalogPatterns: KeyValuePairs<String, MaterialEffect.Pattern> = [
-    "paper": .paper(scale: 2, tooth: 0.4, fiber: 0.5, laidSpacing: 8, folds: [.init(center: SIMD2(0.5, 0.5), angle: .degrees(20), relief: 0.35)], tint: .white),
+    "paper": .paper(scale: 0.0002, tooth: 0.4, fiber: 0.5, laidSpacing: 0.008, folds: [.init(center: SIMD2(0.5, 0.5), angle: .degrees(20), relief: 0.35)], tint: .white),
     "timber": .timber(
         boardSize: SIMD2(0.4, 1.2), joint: 0.004, species: .init(ringSpacing: 0.012, latewoodFraction: 0.35, fiberDistortion: 0.25, poreDepth: 0.2, rayVisibility: 0.3), cutAngle: 0.2, contrast: 0.7,
         age: 0.3, earlywood: .yellow, latewood: .brown, patina: .gray), stone.name: stone.pattern,
     "concrete": .concrete(
-        panelSize: SIMD2(1.2, 0.6), tieGrid: SIMD2(2, 1), tieRadius: 0.015, boardWidth: 0.12, boardRelief: 0.3, jointWidth: 0.008, porePitch: 0.04, poreDensity: 0.4, stainAngle: 0.1,
-        stainStrength: 0.25, base: .gray, stain: .brown, recess: .black), "fabric": .fabric(weave: .twill, threadsPerMeter: SIMD2(400, 400), twist: 0.5, threadHeight: 0.35, warp: .blue, weft: .white),
-    "liquidMetal": .liquidMetal(speed: 0.6, flowScale: 3, displacement: 0.35, radius: 0.4, shape: .roundedBox(center: SIMD2(0.5, 0.5), halfExtent: SIMD2(0.35, 0.35)), tint: .gray),
+        panelSize: SIMD2(1.2, 0.6), tieGrid: SIMD2(2, 1), tieRadius: 0.015, boardWidth: 0.12, boardRelief: 0.0003, jointWidth: 0.008, porePitch: 0.04, poreDensity: 0.4, stainAngle: 0.1,
+        stainStrength: 0.25, base: .gray, stain: .brown, recess: .black),
+    "fabric": .fabric(weave: .twill, threadsPerMeter: SIMD2(400, 400), twist: 0.5, threadHeight: 0.00035, warp: .blue, weft: .white),
+    "liquidMetal": .liquidMetal(speed: 0.6, flowScale: 3, displacement: 0.0035, radius: 0.4, shape: .roundedBox(center: SIMD2(0.5, 0.5), halfExtent: SIMD2(0.35, 0.35)), tint: .gray),
     "metalFlake": .metalFlake(pitch: 0.008, density: 0.65, flakeRadius: 0.4, flakeRoughness: 0.25, binder: .blue, light: .cyan, dark: .indigo),
-    "ceramic": .ceramic(tileSize: SIMD2(0.15, 0.15), joint: 0.005, depth: 0.3, crackleScale: 6, crackleWidth: 0.05, pooling: 0.4, crackle: 0.35, glaze: .teal, absorption: .blue, mortar: .gray),
-    "terrazzo": .terrazzo(chipSize: 0.006...0.025, density: 0.6, chipRelief: 0.2, binder: .white, chips: [.black, .orange, .blue, .green, .yellow, .red]), "lit": .lit(base: .gray, colorRelief: 0.3),
-    "thinFilm": .thinFilm(MaterialLighting.Film(thickness: 420, refractiveIndex: 1.33, substrateIndex: 1.5), base: .gray, thicknessVariation: 0.4)
+    "ceramic": .ceramic(
+        tileSize: SIMD2(0.15, 0.15), joint: 0.005, depth: 0.003, crackleScale: 0.006, crackleWidth: 0.00005, pooling: 0.4, crackle: 0.35, glaze: .teal, absorption: .blue, mortar: .gray),
+    "terrazzo": .terrazzo(chipSize: 0.006...0.025, density: 0.6, chipRelief: 0.0002, binder: .white, chips: [.black, .orange, .blue, .green, .yellow, .red]),
+    "lit": .lit(base: .gray, colorReliefMeters: 0.0003),
+    "thinFilm": .thinFilm(MaterialLighting.Film(thicknessMicrometers: 0.420, refractiveIndex: 1.33, substrateIndex: 1.5), base: .gray, thicknessVariationMicrometers: 0.4)
 ]
 
 private let patterns: [(tags: [String: String], pattern: MaterialEffect.Pattern)] =
@@ -34,13 +37,13 @@ private let patterns: [(tags: [String: String], pattern: MaterialEffect.Pattern)
     + bonds.map { name, bond in
         (
             tags: ["pattern": "masonry", "bond": name],
-            pattern: MaterialEffect.Pattern.masonry(bond: bond, module: SIMD2(0.22, 0.07), origin: .zero, stagger: 0.5, mortarWidth: 0.01, depth: 0.4, light: .orange, dark: .red, mortar: .gray)
+            pattern: MaterialEffect.Pattern.masonry(bond: bond, module: SIMD2(0.22, 0.07), origin: .zero, stagger: 0.5, mortarWidth: 0.01, depth: 0.004, light: .orange, dark: .red, mortar: .gray)
         )
     }
     + machinings.map { name, direction in
         (
             tags: ["pattern": "machined", "direction": name],
-            pattern: MaterialEffect.Pattern.machined(direction: direction, center: SIMD2(0.5, 0.5), angle: 0, grooveSpacing: 0.003, grooveDepth: 0.3, tint: .gray)
+            pattern: MaterialEffect.Pattern.machined(direction: direction, center: SIMD2(0.5, 0.5), angle: 0, grooveSpacing: 0.003, grooveDepth: 0.00003, tint: .gray)
         )
     }
 

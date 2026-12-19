@@ -378,16 +378,14 @@ public static class NamedStates {
         => Held(doc, tables, new HoldScope(viewport.Map(static id => Seq(id))), body);
 
     public static IO<T> Held<T>(RhinoDoc doc, Seq<NamedTable> tables, HoldScope scope, IO<T> body)
-        => DocumentHold.Run(
-                doc,
-                scope,
-                IO.env.Bind(env => tables.Distinct().FoldM(DocumentHold.Empty, (held, table) => table.Hold(doc, scope).Scoped(Some(env))
-                        .Catch(error => Calls.Each(Seq(held.Revert, held.Release)).Map(unit)
-                            .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<DocumentHold>(error))
-                        .As().Map(held.Combine))
-                    .Uninterrupted),
-                body)
-            .OnMainThread;
+        => DocumentHold.Run(doc, scope, Hold(doc, scope, tables), body).OnMainThread;
+
+    internal static IO<DocumentHold> Hold(RhinoDoc doc, HoldScope scope, Seq<NamedTable> tables)
+        => IO.env.Bind(env => tables.Distinct().FoldM(DocumentHold.Empty, (held, table) => table.Hold(doc, scope).Scoped(Some(env))
+                .Catch(error => Calls.Each(Seq(held.Revert, held.Release)).Map(unit)
+                    .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<DocumentHold>(error))
+                .As().Map(held.Combine))
+            .Uninterrupted);
 
     // --- [EXCHANGE]
 
@@ -397,20 +395,20 @@ public static class NamedStates {
                 .As())
             .Bind(rows => use(static () => new File3dm()).Bind(archive =>
                     (IO.lift(() => {
-                            archive.Settings.ModelUnits = doc.ModelUnits;
-                            archive.Settings.PageUnits = doc.PageUnits;
-                            archive.Settings.ModelAbsoluteTolerance = doc.ModelAbsoluteTolerance;
-                            archive.Settings.ModelRelativeTolerance = doc.ModelRelativeTolerance;
-                            archive.Settings.ModelAngleToleranceRadians = doc.ModelAngleToleranceRadians;
-                            archive.Settings.ModelDistanceDisplayMode = doc.ModelDistanceDisplayMode;
-                            archive.Settings.ModelDistanceDisplayPrecision = doc.ModelDistanceDisplayPrecision;
-                            archive.Settings.PageAbsoluteTolerance = doc.PageAbsoluteTolerance;
-                            archive.Settings.PageRelativeTolerance = doc.PageRelativeTolerance;
-                            archive.Settings.PageAngleToleranceRadians = doc.PageAngleToleranceRadians;
-                            archive.Settings.PageDistanceDisplayMode = doc.PageDistanceDisplayMode;
-                            archive.Settings.PageDistanceDisplayPrecision = doc.PageDistanceDisplayPrecision;
-                        })
-                        >> rows.MapM(row => row.Archive(doc, row.Entries, archive))).OnMainThread
-                    >> IO.liftAsync(env => Task.Run(() => Archives.Write(archive, path).RunAsync(env).AsTask(), env.Token)))
+                        archive.Settings.ModelUnits = doc.ModelUnits;
+                        archive.Settings.PageUnits = doc.PageUnits;
+                        archive.Settings.ModelAbsoluteTolerance = doc.ModelAbsoluteTolerance;
+                        archive.Settings.ModelRelativeTolerance = doc.ModelRelativeTolerance;
+                        archive.Settings.ModelAngleToleranceRadians = doc.ModelAngleToleranceRadians;
+                        archive.Settings.ModelDistanceDisplayMode = doc.ModelDistanceDisplayMode;
+                        archive.Settings.ModelDistanceDisplayPrecision = doc.ModelDistanceDisplayPrecision;
+                        archive.Settings.PageAbsoluteTolerance = doc.PageAbsoluteTolerance;
+                        archive.Settings.PageRelativeTolerance = doc.PageRelativeTolerance;
+                        archive.Settings.PageAngleToleranceRadians = doc.PageAngleToleranceRadians;
+                        archive.Settings.PageDistanceDisplayMode = doc.PageDistanceDisplayMode;
+                        archive.Settings.PageDistanceDisplayPrecision = doc.PageDistanceDisplayPrecision;
+                    })
+                        >> rows.MapM(row => row.Archive(doc, row.Entries, archive)).Map(unit)).OnMainThread
+                    >> IO.liftAsync(env => Task.Run(() => Archives.Write(archive, path).RunAsync(env).AsTask(), env.Token)).Map(unit))
                 .Bracket());
 }

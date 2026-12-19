@@ -18,7 +18,7 @@
 [[kernel]] void cell_sort_reduce(
     const device uint4* const counts [[buffer(0)]], device uint* const totals [[buffer(1)]], const uint index [[thread_position_in_grid]], const uint block [[threadgroup_position_in_grid]]) {
     const uint4 own = counts[index];
-    const uint total = metal::simd_sum(own.x + own.y + own.z + own.w);
+    const uint total = metal::simd_sum((own.x + own.y) + (own.z + own.w));
     static_cast<void>(metal::simd_is_first() ? (totals[block] = total) : total);
 }
 

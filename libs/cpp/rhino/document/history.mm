@@ -84,7 +84,7 @@ constexpr auto report_label(rhino_history_value_kind kind) noexcept -> std::stri
 
 class Slot_probe final : public ON_TextLog {
 public:
-    enum class State : std::int32_t { absent, expecting_type, matched, mismatched };
+    enum class State : std::uint8_t { absent, expecting_type, matched, mismatched };
 
     explicit Slot_probe(int target, std::string_view expected) noexcept
         : expected_{expected}, target_{target} {}
@@ -116,14 +116,16 @@ private:
                                                                               : state_;
     }
 
-    auto AppendText(const char* _Nullable text) -> void override {
-        const std::string_view view = (state_ == State::absent || state_ == State::expecting_type) && text != nullptr ? std::string_view{static_cast<const char* _Nonnull>(text)} : std::string_view{};
-        consume(view);
+    template <typename Character>
+    auto pending(std::optional<const Character&> text) const noexcept -> std::basic_string_view<Character> {
+        return text && (state_ == State::absent || state_ == State::expecting_type) ? std::basic_string_view<Character>{std::addressof(*text)} : std::basic_string_view<Character>{};
     }
 
+protected:
+    auto AppendText(const char* _Nullable text) -> void override { consume(pending(values::borrowed(text))); }
+
     auto AppendText(const wchar_t* _Nullable text) -> void override {
-        const std::wstring_view view =
-            (state_ == State::absent || state_ == State::expecting_type) && text != nullptr ? std::wstring_view{static_cast<const wchar_t* _Nonnull>(text)} : std::wstring_view{};
+        const auto view = pending(values::borrowed(text));
         const auto is_space = [](wchar_t unit) static noexcept { return unit == L' ' || unit == L'\t' || unit == L'\r' || unit == L'\n'; };
         const auto leading = static_cast<std::size_t>(std::ranges::distance(view.begin(), std::ranges::find_if_not(view, is_space)));
         const auto trimmed = view.substr(leading);
@@ -133,6 +135,7 @@ private:
         consume(std::span{ascii}.first(length));
     }
 
+private:
     std::string_view expected_;
     int target_;
     State state_{State::absent};
@@ -172,19 +175,9 @@ template <typename Source, typename Found>
 auto values_at(const ON_HistoryRecord& record, const Source& source, int slot, rhino_history_value_kind kind, int (Source::*get)(int, Found&) const) -> std::expected<Found, values::Rhino_error> {
     Found found{};
     const int count = std::invoke(get, source, slot, found);
-    const auto resolve_empty = [&] -> std::expected<Found, values::Rhino_error> {
-        switch (probe_slot(record, slot, report_label(kind))) {
-        case Slot_probe::State::matched:
-            return std::move(found);
-        case Slot_probe::State::mismatched:
-        case Slot_probe::State::expecting_type:
-            return std::unexpected{values::Rhino_error::mismatched};
-        case Slot_probe::State::absent:
-            return std::unexpected{values::Rhino_error::missing};
-        }
-        std::unreachable();
-    };
-    return count > 0 ? std::expected<Found, values::Rhino_error>{std::move(found)} : resolve_empty();
+    const auto state = count > 0 ? Slot_probe::State::matched : probe_slot(record, slot, report_label(kind));
+    return state == Slot_probe::State::matched ? std::expected<Found, values::Rhino_error>{std::move(found)}
+                                               : std::unexpected{state == Slot_probe::State::absent ? values::Rhino_error::missing : values::Rhino_error::mismatched};
 }
 
 auto deliver_nested(const rhino_rows& receiver, const std::ranges::sized_range auto& found, auto own, auto row) -> std::expected<void, values::Rhino_error> {

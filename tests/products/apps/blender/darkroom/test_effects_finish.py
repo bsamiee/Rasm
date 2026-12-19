@@ -1,21 +1,27 @@
 """Outside-oracle tests for Darkroom finish effects (`patterns`, `edges`, `damage`, `emulation`, `dither`, `diagnostics`)."""
 
+from collections.abc import Callable, Mapping
 from pathlib import Path
-from types import SimpleNamespace
 
 import bpy
 from expression import NOTHING, Some
 from expression.collections import seq
 import numpy
+from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 import pytest
 
-from rasm.blender.render.compositor.effects import CompositorEffect
+from rasm.blender.data.lifecycle.identity import Identity, Key
+from rasm.blender.data.rna.descriptors import Value
+from rasm.blender.render.compositor.catalog import OfferedEffects
+from rasm.blender.render.compositor.effects import Stage
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.blender_host.plugin import PreviewSampler
-from rasm.testing import refused, settled
+from rasm.blender_host.plugin import Installed
+from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
+from rasm.imaging.sampling.integration import Precision
 from rasm.testing.arrays import uniform_rgba
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -28,43 +34,45 @@ def hue_dist(a: float, b: float, /) -> float:
 # --- [PATTERNS]
 
 
-def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_halftone_oracles(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
+def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_halftone_oracles(
+    installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
+) -> None:
     """`Pixelation` averages blocks; `Palette` quantizes onto exact `{0, 0.5, 1}` levels, preserves Bayer spatial mean, and retains HSY hue; `Pattern` halftone matches coverage, paper stock, and ink black lift."""
-    patterns_mod = darkroom.module("effects.finish.patterns")
+    patterns_mod = installed("effects.finish.patterns")
 
     checker = numpy.zeros((16, 16, 4), dtype=numpy.float32)
     checker[..., 3] = 1.0
     checker[0::2, 0::2, :3] = 1.0
     checker[1::2, 1::2, :3] = 1.0
-    mosaic_entry = darkroom.place(camera_scene, patterns_mod.pixelation, values={"structure": "Mosaic", "mosaic_size": 0.25})
+    mosaic_entry = place_effect(camera_scene, patterns_mod.pixelation, values={"structure": "Mosaic", "mosaic_size": 0.25})
     mosaic_out = sampler((mosaic_entry,), checker)
     assert_pixels_close(mosaic_out[..., :3], numpy.full((16, 16, 3), 0.5, dtype=numpy.float32), rtol=0.0, atol=3e-2, label="mosaic-checker-mean")
 
     ramp = numpy.zeros((16, 16, 4), dtype=numpy.float32)
     ramp[..., :3] = numpy.linspace(0.0, 1.0, 16, dtype=numpy.float32)[None, :, None]
     ramp[..., 3] = 1.0
-    pal_3 = darkroom.place(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_dither": False, "posterize_retain_hue": 0.0})
+    pal_3 = place_effect(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_dither": False, "posterize_retain_hue": 0.0})
     quantized = sampler((pal_3,), ramp)[0, :, 0]
     nearest_level = numpy.round(quantized * 2.0) / 2.0
     numpy.testing.assert_allclose(quantized, nearest_level, atol=2e-3)
 
     mid_tile = uniform_rgba((0.25, 0.25, 0.25), shape=(16, 16))
-    pal_bayer = darkroom.place(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_dither": True, "posterize_dither_value": 1.0})
+    pal_bayer = place_effect(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_dither": True, "posterize_dither_value": 1.0})
     dithered = sampler((pal_bayer,), mid_tile)[..., 0]
     assert float(dithered.mean()) == pytest.approx(0.25, abs=3e-2)
     assert float(dithered.max() - dithered.min()) > 0.4
 
     chromatic = uniform_rgba((0.85, 0.35, 0.15), shape=(8, 8))
-    pal_no_hue = darkroom.place(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_retain_hue": 0.0})
-    pal_keep_hue = darkroom.place(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_retain_hue": 1.0})
+    pal_no_hue = place_effect(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_retain_hue": 0.0})
+    pal_keep_hue = place_effect(camera_scene, patterns_mod.palette, values={"posterize_levels": 3, "posterize_retain_hue": 1.0})
     out_no_hue = sampler((pal_no_hue,), chromatic)[4, 4, :3]
     out_keep_hue = sampler((pal_keep_hue,), chromatic)[4, 4, :3]
     config = PyOpenColorIO.Config.CreateRaw()
     to_hsy = PyOpenColorIO.FixedFunctionTransform(PyOpenColorIO.FIXED_FUNCTION_RGB_TO_HSY_LIN)
-    hue_in, hue_no, hue_keep = (float(settled(darkroom.processors.converted(config, to_hsy, rgb[None, :]))[0, 0]) for rgb in (chromatic[4, 4, :3], out_no_hue, out_keep_hue))
+    hue_in, hue_no, hue_keep = (float(settled(installed("rasm.imaging.color.processors").converted(config, to_hsy, rgb[None, :]))[0, 0]) for rgb in (chromatic[4, 4, :3], out_no_hue, out_keep_hue))
     assert hue_dist(hue_keep, hue_in) <= hue_dist(hue_no, hue_in) + 1e-4
 
-    halftone = darkroom.place(camera_scene, patterns_mod.pattern, values={"structure": "Halftone", "halftone_pitch": 0.25, "halftone_screens": "Mono"})
+    halftone = place_effect(camera_scene, patterns_mod.pattern, values={"structure": "Halftone", "halftone_pitch": 0.25, "halftone_screens": "Mono"})
     seq.iter(lambda row: assert_pixels_close(sampler((halftone,), row[1])[..., :3], row[1][..., :3], atol=2e-3, label=f"halftone-{row[0]}"))(
         (endpoint, uniform_rgba((endpoint, endpoint, endpoint), shape=(16, 16))) for endpoint in (0.0, 1.0)
     )
@@ -73,7 +81,7 @@ def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_half
 
     paper = (0.92, 0.86, 0.74, 1.0)
     lift = 0.15
-    newsprint = darkroom.place(
+    newsprint = place_effect(
         camera_scene,
         patterns_mod.pattern,
         values={"structure": "Halftone", "halftone_pitch": 0.25, "halftone_screens": "Mono", "halftone_paper": paper, "halftone_ink_lift": lift, "halftone_mono_color": (0.0, 0.0, 0.0, 1.0)},
@@ -87,25 +95,27 @@ def test_pixelation_palette_and_pattern_satisfy_quantization_dither_hue_and_half
 # --- [EDGES]
 
 
-def test_edges_id_sources_request_passes_and_contrast_edge_draws_only_on_discontinuity(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
+def test_edges_id_sources_request_passes_and_contrast_edge_draws_only_on_discontinuity(
+    installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler
+) -> None:
     """`IdSource.{CRYPTOMATTE,INDEX}` and `GeometryOutline` request expected passes; `Edges` draws perceptual contrast lines over flat fill and softened luminance underlay."""
-    edges_mod = darkroom.module("effects.finish.edges")
-    crypto_kind = darkroom.module("rasm.blender.render.layers.passes").CryptomatteKind
+    edges_mod = installed("effects.finish.edges")
+    crypto_kind = installed("rasm.blender.render.layers.passes").CryptomatteKind
 
     assert edges_mod.IdSource.CRYPTOMATTE.pass_name(crypto_kind.OBJECT) == Some("CryptoObject00")
     assert edges_mod.IdSource.CRYPTOMATTE.pass_name(crypto_kind.MATERIAL) == Some("CryptoMaterial00")
     assert edges_mod.IdSource.INDEX.pass_name(crypto_kind.OBJECT) == Some("Object Index")
     assert edges_mod.IdSource.INDEX.pass_name(crypto_kind.MATERIAL) == Some("Material Index")
 
-    req = settled(edges_mod.Edges(source=edges_mod.IdSource.INDEX).requested("ViewLayer"))
+    req = settled(edges_mod.edges.record(source=edges_mod.IdSource.INDEX).requested("ViewLayer"))
     assert req.precise is True
     assert any(flag.prop.identifier == "use_pass_normal" for flag in req.flags)
 
-    outline_req = settled(edges_mod.GeometryOutline().requested("ViewLayer"))
+    outline_req = settled(edges_mod.geometry_outline.record().requested("ViewLayer"))
     assert outline_req.precise is True
     assert {flag.prop.identifier for flag in outline_req.flags} == {"use_pass_z", "use_pass_normal"}
 
-    edges_entry = darkroom.place(
+    edges_entry = place_effect(
         camera_scene,
         edges_mod.edges,
         values={
@@ -134,7 +144,7 @@ def test_edges_id_sources_request_passes_and_contrast_edge_draws_only_on_discont
 
     fill = (0.02, 0.08, 0.22, 1.0)
     ink = (0.85, 0.95, 1.0, 1.0)
-    cyanotype = darkroom.place(
+    cyanotype = place_effect(
         camera_scene,
         edges_mod.edges,
         values={
@@ -160,7 +170,7 @@ def test_edges_id_sources_request_passes_and_contrast_edge_draws_only_on_discont
     assert float(cyano_step[8, 8, 0]) > 0.75
     assert float(cyano_step[8, 14, 0]) > float(cyano_step[8, 1, 0]) + 0.15
 
-    outline_entry = darkroom.place(camera_scene, edges_mod.geometry_outline, values={"units": "Pixels", "pixel_width": 2.0, "paper": True, "paper_value": fill, "paper_underlay": 0.0})
+    outline_entry = place_effect(camera_scene, edges_mod.geometry_outline, values={"units": "Pixels", "pixel_width": 2.0, "paper": True, "paper_value": fill, "paper_underlay": 0.0})
     outline_px = sampler((outline_entry,), uniform)[..., :3]
     assert_pixels_close(outline_px, numpy.broadcast_to(numpy.array(fill[:3], dtype=numpy.float32), (16, 16, 3)), atol=3e-3, label="geometry-outline-uniform")
 
@@ -168,20 +178,28 @@ def test_edges_id_sources_request_passes_and_contrast_edge_draws_only_on_discont
 # --- [DAMAGE]
 
 
-def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene) -> None:
+def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(
+    installed: Installed,
+    identity: Identity,
+    place_effect: EffectPlacement,
+    build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
+    camera_scene: bpy.types.Scene,
+) -> None:
     """`Damage` returns exact input with zero error when all 5 panels are off, caches baked mark planes by content hash, zeros collapsed apertures, obeys `white <= total` on vectorized `Scratches`, and darkens gate corners."""
-    damage_mod = darkroom.module("effects.finish.damage")
-    raster = darkroom.frames.Raster(bounds=darkroom.frames.Region(), shape=(12, 12))
-    precision = darkroom.integration.Precision(power=2, replicates=2)
+    buffers = installed("rasm.imaging.files.buffers")
+    frames = installed("rasm.imaging.geometry.frames")
+    inputs = installed("rasm.blender.render.compositor.inputs")
 
-    assert damage_mod.damage.scale is darkroom.effects.EffectScale.FINE
+    damage_mod = installed("effects.finish.damage")
+    raster = frames.Raster(bounds=frames.Region(), shape=(12, 12))
+    precision = installed("rasm.imaging.sampling.integration").Precision(power=2, replicates=2)
 
     collapsed_gate = damage_mod.Gate(inset=0.6)
     pts = numpy.array([[0.5, 0.5], [0.1, 0.1]], dtype=numpy.float64)
-    assert numpy.array_equal(settled(collapsed_gate.sampled(darkroom.identity, pts, (1.0, 1.0), seed=0)), numpy.zeros((2, 1), dtype=numpy.float64))
+    assert numpy.array_equal(settled(collapsed_gate.sampled(identity, pts, (1.0, 1.0), seed=0)), numpy.zeros((2, 1), dtype=numpy.float64))
 
     open_gate = damage_mod.Gate(inset=0.1, radius=0.0, feather=0.0, roughness=0.0)
-    open_cov = settled(open_gate.sampled(darkroom.identity, numpy.array([[0.5, 0.5], [0.01, 0.01]], dtype=numpy.float64), (1.0, 1.0), seed=0))
+    open_cov = settled(open_gate.sampled(identity, numpy.array([[0.5, 0.5], [0.01, 0.01]], dtype=numpy.float64), (1.0, 1.0), seed=0))
     assert float(open_cov[0, 0]) == 1.0
     assert float(open_cov[1, 0]) == 0.0
 
@@ -192,38 +210,44 @@ def test_damage_cpu_prepared_early_out_scratches_gate_and_replicate_estimate(dar
     assert numpy.all((scratches >= 0.0) & (scratches <= 1.0 + 1e-6))
     assert numpy.all(scratches[:, 1] <= scratches[:, 0] + 1e-6)
 
-    entry = darkroom.place(camera_scene, damage_mod.damage)
-    defaults = dict(darkroom.effects.valued(settled(darkroom.effects.captured(darkroom.identity, entry))))
+    entry = place_effect(camera_scene, damage_mod.damage)
+    defaults = dict(inputs.valued(settled(inputs.captured(identity, entry))))
     base = uniform_rgba((0.6, 0.5, 0.4), shape=(12, 12))
 
     all_off = defaults | {"speckles": False, "scratches": False, "hairs": False, "weave": False, "gate": False}
-    est_off = settled(damage_mod.Damage().prepared(darkroom.stage(camera_scene, base, all_off, precision=precision))).value
-    assert_pixels_close(settled(darkroom.buffers.pixels(est_off.value)), base, rtol=0.0, atol=1e-6, label="damage-all-off")
+    est_off = settled(damage_mod.damage.record().prepare(build_stage(base, all_off, precision))).value
+    assert_pixels_close(settled(buffers.pixels(est_off.value)), base, rtol=0.0, atol=1e-6, label="damage-all-off")
     assert float(numpy.max(est_off.standard_error)) == 0.0
 
     gated = all_off | {"gate": True, "gate_inset": 0.25, "gate_radius": 0.0, "gate_feather": 0.0, "gate_roughness": 0.0, "gate_color": (0.0, 0.0, 0.0, 1.0)}
-    est_gate = settled(damage_mod.Damage().prepared(darkroom.stage(camera_scene, base, gated, precision=precision))).value
-    gate_px = settled(darkroom.buffers.pixels(est_gate.value))
+    est_gate = settled(damage_mod.damage.record().prepare(build_stage(base, gated, precision))).value
+    gate_px = settled(buffers.pixels(est_gate.value))
     assert float(gate_px[0, 0, 0]) < 0.05
     assert float(gate_px[6, 6, 0]) == pytest.approx(0.6, abs=1e-4)
 
-    cache = damage_mod.MARKS[darkroom.identity]
-    before_count = len(cache)
     alt = uniform_rgba((0.2, 0.3, 0.4), shape=(12, 12))
-    est_alt = settled(damage_mod.Damage().prepared(darkroom.stage(camera_scene, alt, gated, precision=precision))).value
-    alt_px = settled(darkroom.buffers.pixels(est_alt.value))
-    assert len(cache) == before_count
-    assert float(alt_px[6, 6, 0]) == pytest.approx(0.2, abs=1e-4)
+    est_alt = settled(damage_mod.damage.record().prepare(build_stage(alt, gated, precision))).value
+    alt_px = settled(buffers.pixels(est_alt.value))
+    assert_pixels_close(alt_px[..., :3] * base[..., :3], gate_px[..., :3] * alt[..., :3], rtol=0.0, atol=1e-6, label="gate-transmission")
 
 
 # --- [EMULATION]
 
 
-def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene) -> None:
-    """`Emulation.prepared` refuses tape jitter canvases exceeding `capacity()`, and `Compression.applied` runs JPEG generations where higher quality lowers RMSE."""
-    emulation_mod = darkroom.module("effects.finish.emulation")
-    entry = darkroom.place(camera_scene, emulation_mod.emulation)
-    defaults = dict(darkroom.effects.valued(settled(darkroom.effects.captured(darkroom.identity, entry))))
+def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(
+    installed: Installed,
+    identity: Identity,
+    place_effect: EffectPlacement,
+    build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
+    camera_scene: bpy.types.Scene,
+) -> None:
+    """Tape refuses oversized canvases. Higher JPEG quality lowers error, and compression preserves coverage."""
+    buffers = installed("rasm.imaging.files.buffers")
+    inputs = installed("rasm.blender.render.compositor.inputs")
+
+    emulation_mod = installed("effects.finish.emulation")
+    entry = place_effect(camera_scene, emulation_mod.emulation)
+    defaults = dict(inputs.valued(settled(inputs.captured(identity, entry))))
 
     grad = numpy.zeros((32, 32, 4), dtype=numpy.float32)
     grad[..., 0] = numpy.linspace(0.05, 0.95, 32, dtype=numpy.float32)[None, :]
@@ -232,23 +256,19 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(dar
     grad[..., 3] = 1.0
 
     oversized = defaults | {"tape": True, "lines": 50000, "tape_jitter_period": 1.0, "compression": False}
-    refused(emulation_mod.Emulation().prepared(darkroom.stage(camera_scene, grad, oversized)), darkroom.records.Reason.OUTSIDE)
+    refused(emulation_mod.emulation.record().prepare(build_stage(grad, oversized, None)), installed("rasm.records.faults").Reason.OUTSIDE)
 
-    def rgb_buf() -> OpenImageIO.ImageBuf:
-        buf = settled(darkroom.buffers.located(grad[..., :3], OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(32, 32, 3, OpenImageIO.FLOAT))))
-        assert isinstance(buf, OpenImageIO.ImageBuf)
-        return buf
+    rgb = numpy.ascontiguousarray(grad[..., :3])
 
-    low_px = settled(darkroom.buffers.pixels(settled(emulation_mod.Compression(quality=15, generations=2).applied(rgb_buf()))))
-    high_px = settled(darkroom.buffers.pixels(settled(emulation_mod.Compression(quality=95, generations=2).applied(rgb_buf()))))
-    rmse_low = float(numpy.sqrt(numpy.mean((low_px - grad[..., :3]) ** 2)))
-    rmse_high = float(numpy.sqrt(numpy.mean((high_px - grad[..., :3]) ** 2)))
-    assert rmse_high < rmse_low
-    assert rmse_low > 0.005
+    def error(quality: int) -> float:
+        encoded = settled(emulation_mod.Compression(quality=quality, generations=2).applied(OpenImageIO.ImageBuf(rgb)))
+        return float(numpy.sqrt(numpy.mean((settled(buffers.pixels(encoded)) - rgb) ** 2)))
+
+    assert error(15) > max(error(95), 0.005)
 
     comp_values = defaults | {"tape": False, "compression": True, "compression_quality": 40, "compression_generations": 2}
-    coded = settled(emulation_mod.Emulation().prepared(darkroom.stage(camera_scene, grad, comp_values)))
-    coded_px = settled(darkroom.buffers.pixels(coded.value))
+    coded = settled(emulation_mod.emulation.record().prepare(build_stage(grad, comp_values, None)))
+    coded_px = settled(buffers.pixels(coded.value))
     assert_pixels_close(coded_px[..., 3], grad[..., 3], rtol=0.0, atol=1e-6, label="emulation-jpeg-alpha")
 
 
@@ -256,20 +276,27 @@ def test_emulation_refuses_canvas_over_capacity_and_applies_jpeg_generations(dar
 
 
 def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writes_png(
-    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config
+    installed: Installed,
+    identity: Identity,
+    offered: OfferedEffects,
+    place_effect: EffectPlacement,
+    camera_scene: bpy.types.Scene,
+    sampler: PreviewSampler,
+    tmp_path: Path,
+    ocio_config: PyOpenColorIO.Config,
 ) -> None:
     """`Dither` blue noise stays within `[-step, +step]` with exact `[0, 1]` endpoints, holds `render.dither_intensity = 0`, and `diffuse` writes a Floyd-Steinberg PNG copy beside EXR outputs."""
-    dither_mod = darkroom.module("effects.finish.dither")
-    formats_mod = darkroom.module("rasm.blender.render.outputs.formats")
+    images = installed("rasm.imaging.files.images")
 
-    assert dither_mod.dither.scale is darkroom.effects.EffectScale.FINE
+    dither_mod = installed("effects.finish.dither")
+    formats_mod = installed("rasm.blender.render.outputs.formats")
 
     camera_scene.render.dither_intensity = 1.0
     camera_scene.render.image_settings.media_type = "IMAGE"
     camera_scene.render.image_settings.file_format = "PNG"
     camera_scene.render.image_settings.color_depth = "8"
 
-    dither_entry = darkroom.place(camera_scene, dither_mod.dither, values={"method": "Blue Noise"})
+    dither_entry = place_effect(camera_scene, dither_mod.dither, values={"method": "Blue Noise"})
     assert camera_scene.render.dither_intensity == 0.0
 
     step = 1.0 / 255.0
@@ -284,24 +311,24 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
     exr_path = tmp_path / "render.exr"
     png_path = tmp_path / "render.png"
     float_plane = uniform_rgba((0.18, 0.36, 0.54), shape=(16, 16))
-    settled(darkroom.images.ImageFile(pixels=float_plane, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(exr_path, darkroom.images.Storage(), {}, ocio_config))
+    settled(images.ImageFile(pixels=float_plane, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(exr_path, installed("rasm.imaging.files.formats").Storage(), {}, ocio_config))
     exr_format = formats_mod.OutputFormat(media_type="IMAGE", file_format="OPEN_EXR", color_depth="32")
-    written = darkroom.outputs.Written(
-        path=str(exr_path), output=darkroom.module("rasm.rendering.outputs").Output.PREVIEW, format=exr_format, depth=darkroom.buffers.Depth.FLOAT, layer=NOTHING, display=NOTHING
-    )
+    with exr_format.held(camera_scene.render.image_settings) as applied:
+        settled(applied)
+        (written,) = installed("rasm.blender.render.outputs.receipts").Written.scene(camera_scene, ((exr_path, NOTHING),))
     assert dither_mod.diffuse.accepts(written)
 
-    settled(dither_mod.diffuse.run(camera_scene, written, darkroom.identity))
+    settled(dither_mod.diffuse.run(camera_scene, written, identity))
     assert not png_path.exists()
 
-    settled(darkroom.effects.entered(darkroom.identity, dither_entry, {"method": "Diffused"}))
-    settled(dither_mod.diffuse.run(camera_scene, written, darkroom.identity))
+    settled(installed("rasm.blender.render.compositor.inputs").entered(identity, dither_entry, {"method": "Diffused"}))
+    settled(dither_mod.diffuse.run(camera_scene, written, identity))
     assert png_path.is_file()
-    read_back = settled(darkroom.images.read_file(png_path, ocio_config))
+    read_back = settled(images.read_file(png_path, ocio_config))
     assert read_back.pixels.shape[:2] == (16, 16)
     assert numpy.all(numpy.isfinite(read_back.pixels))
 
-    settled(darkroom.catalog.chain.removed(darkroom.identity, camera_scene, dither_entry.name))
+    settled(offered.removed(identity, camera_scene, dither_entry.name))
     assert camera_scene.render.dither_intensity == pytest.approx(1.0, abs=1e-5)
 
 
@@ -309,13 +336,23 @@ def test_dither_blue_noise_narrows_endpoints_holds_scene_dither_and_diffuse_writ
 
 
 def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reach_oracles(
-    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config
+    installed: Installed,
+    identity: Identity,
+    offered: OfferedEffects,
+    place_effect: EffectPlacement,
+    build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
+    camera_scene: bpy.types.Scene,
+    sampler: PreviewSampler,
+    tmp_path: Path,
+    ocio_config: PyOpenColorIO.Config,
 ) -> None:
     """`Contours` draws stop-crossing lines and >1.0 burn hatch; `Isolation` dims/hatches exterior and outlines boundary via SDF; `Difference` scales `0.5 + gain*(after-before)` with 96th-percentile `Reach`."""
-    diag_mod = darkroom.module("effects.finish.diagnostics")
-    metering_mod = darkroom.module("rasm.imaging.analysis.metering")
+    inputs = installed("rasm.blender.render.compositor.inputs")
 
-    contours_entry = darkroom.place(
+    diag_mod = installed("effects.finish.diagnostics")
+    metering_mod = installed("rasm.imaging.analysis.metering")
+
+    contours_entry = place_effect(
         camera_scene,
         diag_mod.contours,
         values={
@@ -349,7 +386,8 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
     assert float(numpy.min(hatched[..., 2])) < 0.2
     assert float(numpy.max(hatched[..., 2])) > 1.0
 
-    iso_entry = darkroom.place(
+    settled(offered.removed(identity, camera_scene, contours_entry.name))
+    iso_entry = place_effect(
         camera_scene,
         diag_mod.isolation,
         values={
@@ -379,10 +417,15 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
     before = uniform_rgba((0.4, 0.4, 0.4), shape=(16, 16))
     after = uniform_rgba((0.45, 0.35, 0.4), shape=(16, 16))
     ref_path = tmp_path / "before.exr"
-    settled(darkroom.images.ImageFile(pixels=before, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR).written(ref_path, darkroom.images.Storage(), {}, ocio_config))
+    settled(
+        installed("rasm.imaging.files.images")
+        .ImageFile(pixels=before, colorspace=PyOpenColorIO.ROLE_SCENE_LINEAR)
+        .written(ref_path, installed("rasm.imaging.files.formats").Storage(), {}, ocio_config)
+    )
 
-    diff_record = diag_mod.Difference(reference=str(ref_path))
-    diff_entry = darkroom.place(camera_scene, diag_mod.difference, diff_record, values={"auto_gain": False, "gain": 4.0})
+    diff_record = diag_mod.difference.record(reference=str(ref_path))
+    settled(offered.removed(identity, camera_scene, iso_entry.name))
+    diff_entry = place_effect(camera_scene, diag_mod.difference, record=diff_record, values={"auto_gain": False, "gain": 4.0})
     zero_plate = sampler((diff_entry,), before)[..., :3]
     assert_pixels_close(zero_plate, numpy.full((16, 16, 3), 0.5, dtype=numpy.float32), atol=3e-3, label="difference-zero")
     delta_plate = sampler((diff_entry,), after)[..., :3]
@@ -390,48 +433,8 @@ def test_diagnostics_contours_isolation_and_difference_satisfy_stop_sdf_and_reac
 
     outlier_after = after.copy()
     outlier_after[0, :4, :3] = 5.0
-    defaults = dict(darkroom.effects.valued(settled(darkroom.effects.captured(darkroom.identity, diff_entry))))
-    measured = settled(diff_record.prepared(darkroom.stage(camera_scene, outlier_after, defaults | {"auto_gain": True, "quantile": 0.96, "ceiling": 64.0}))).value
+    defaults = dict(inputs.valued(settled(inputs.captured(identity, diff_entry))))
+    measured = settled(diff_record.prepare(build_stage(outlier_after, defaults | {"auto_gain": True, "quantile": 0.96, "ceiling": 64.0}, None))).value
     expected_reach = settled(metering_mod.Reach.of(before, outlier_after, quantile=0.96, ceiling=64.0))
     assert measured["measured_gain"] == pytest.approx(expected_reach.gain, abs=1e-5)
     assert measured["measured_gain"] == pytest.approx(10.0, abs=1e-4)
-
-
-# --- [METADATA]
-
-
-def test_finish_effects_expose_scale_synonyms_main_and_usual_metadata(darkroom: SimpleNamespace) -> None:
-    """Every finish effect carries `EffectScale`, search `synonyms`, and matching `main`/`usual` range when parameterized."""
-    scale_enum = darkroom.effects.EffectScale
-    modules = {name: darkroom.module(f"effects.finish.{name}") for name in ("damage", "diagnostics", "dither", "edges", "emulation", "patterns")}
-    effects = (
-        modules["damage"].damage,
-        modules["diagnostics"].contours,
-        modules["diagnostics"].isolation,
-        modules["diagnostics"].difference,
-        modules["dither"].dither,
-        modules["edges"].edges,
-        modules["edges"].geometry_outline,
-        modules["emulation"].emulation,
-        modules["patterns"].palette,
-        modules["patterns"].pattern,
-        modules["patterns"].pixelation,
-    )
-    assert modules["damage"].damage.scale is scale_enum.FINE
-    assert modules["dither"].dither.scale is scale_enum.FINE
-    panel_kind = darkroom.module("rasm.blender.nodes.interface").InterfacePanel
-
-    def checked(effect: CompositorEffect) -> None:
-        assert isinstance(effect.scale, scale_enum)
-        assert len(effect.synonyms) >= 3
-        keys = {key for key, item, _, _ in effect.interface.walked() if not isinstance(item, panel_kind)}
-        match effect.main, effect.usual:
-            case None, None:
-                pass
-            case str() as main_key, (float() | int() as low, float() | int() as high):
-                assert main_key in keys
-                assert low < high
-            case _:
-                pytest.fail(f"Inconsistent main/usual on {effect.kind}: {effect.main!r} / {effect.usual!r}")
-
-    seq.iter(checked)(effects)

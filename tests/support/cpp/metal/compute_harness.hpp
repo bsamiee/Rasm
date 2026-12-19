@@ -27,15 +27,14 @@ namespace test::metal {
 
 template <typename Value>
 auto checked(std::expected<Value, Compute_error> result, std::source_location source = std::source_location::current()) -> Value {
-    return std::move(result)
-        .or_else([source](Compute_error&& error) -> std::expected<Value, Compute_error> {
-            const bool unsupported = error.kind == Compute_failure::feature;
-            Catch::AssertionHandler assertion(unsupported ? "SKIP" : "FAIL", {source.file_name(), source.line()}, {}, Catch::ResultDisposition::Normal);
-            assertion.handleMessage(unsupported ? Catch::ResultWas::ExplicitSkip : Catch::ResultWas::ExplicitFailure, std::move(error.detail));
-            assertion.complete();
-            __builtin_verbose_trap("Metal test failure", "Catch2 returned from a fatal failure or skip");
-        })
-        .value();
+    return *std::move(result).or_else([source](Compute_error&& error) -> std::expected<Value, Compute_error> {
+        auto [kind, detail] = std::move(error);
+        const bool unsupported = kind == Compute_failure::feature;
+        Catch::AssertionHandler assertion(unsupported ? "SKIP" : "FAIL", {source.file_name(), source.line()}, {}, Catch::ResultDisposition::Normal);
+        assertion.handleMessage(unsupported ? Catch::ResultWas::ExplicitSkip : Catch::ResultWas::ExplicitFailure, std::move(detail));
+        assertion.complete();
+        __builtin_verbose_trap("Metal test failure", "Catch2 returned from a fatal failure or skip");
+    });
 }
 
 inline auto run_rgba32f(const Compute_harness& harness, Dispatch pass, std::vector<Step> leading = {}) -> std::expected<std::vector<std::array<float, 4>>, Compute_error> {
@@ -54,22 +53,21 @@ inline auto run_rgba32f(const Compute_harness& harness, Dispatch pass, std::vect
     return make_output().and_then([&](id<MTLTexture> output) {
         constexpr std::array<std::uint32_t, 4> unwritten{0x7FC0'0001U, 0x7FC0'0002U, 0x7FC0'0003U, 0x7FC0'0004U};
         constexpr auto sentinel = std::bit_cast<std::array<float, 4>>(unwritten);
-        std::vector pixels(extent.width * extent.height, sentinel);
-        const auto region = MTLRegionMake2D(0U, 0U, extent.width, extent.height);
-        const auto row_bytes = extent.width * sizeof(sentinel);
-        [output replaceRegion:region mipmapLevel:0U withBytes:pixels.data() bytesPerRow:row_bytes];
+        [output replaceRegion:MTLRegionMake2D(0U, 0U, extent.width, extent.height)
+                  mipmapLevel:0U
+                    withBytes:std::vector(extent.width * extent.height, sentinel).data()
+                  bytesPerRow:extent.width * sizeof(sentinel)];
         pass.textures.push_back(Texture_binding{.index = output_slot, .texture = output});
-        const auto submit = [&](std::span<const Step> steps) {
-            return harness.run(steps).and_then([&](const Commit_timing&) -> std::expected<decltype(pixels), Compute_error> {
-                [output getBytes:pixels.data() bytesPerRow:row_bytes fromRegion:region mipmapLevel:0U];
-                const auto missing = std::ranges::find(pixels, unwritten, [](const std::array<float, 4>& pixel) static { return std::bit_cast<std::array<std::uint32_t, 4>>(pixel); });
-                const auto unpainted = [&] {
+        const auto submit = [&, entry = pass.entry](std::span<const Step> steps) {
+            return harness.run(steps)
+                .and_then([&](const Commit_timing&) { return harness.read_texture<std::array<float, 4>>(output); })
+                .and_then([&](std::vector<std::array<float, 4>> pixels) -> std::expected<std::vector<std::array<float, 4>>, Compute_error> {
+                    const auto missing = std::ranges::find(pixels, unwritten, [](const std::array<float, 4>& pixel) static { return std::bit_cast<std::array<std::uint32_t, 4>>(pixel); });
                     const auto index = static_cast<std::size_t>(missing - pixels.begin());
-                    const auto& entry = std::get<Dispatch>(steps.back()).entry;
-                    return failure(Compute_failure::readback, std::format("{} left RGBA32Float output unwritten at ({}, {})", entry, index % extent.width, index / extent.width));
-                };
-                return missing == pixels.end() ? std::expected<decltype(pixels), Compute_error>{std::move(pixels)} : unpainted();
-            });
+                    return missing == pixels.end()
+                               ? std::expected<std::vector<std::array<float, 4>>, Compute_error>{std::move(pixels)}
+                               : failure(Compute_failure::readback, std::format("{} left RGBA32Float output unwritten at ({}, {})", entry, index % extent.width, index / extent.width));
+                });
         };
         const auto batch = [&] {
             leading.emplace_back(std::move(pass));

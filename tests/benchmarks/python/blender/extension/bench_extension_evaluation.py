@@ -1,34 +1,37 @@
 """Evaluated instance copies, mesh acquisition and release, and repeated surface queries."""
 
 from functools import partial
+from itertools import product
 
 import bpy
 from expression import Some
 from mathutils import Vector
 import pytest
 
-from rasm.blender.data.ids.evaluation import hit, Instance, instances, meshed
+from rasm.blender.data.ids.evaluation import evaluated_depsgraph, geometry, hit, Instance, instances, meshed
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.nodes.graph import RESULT
+from rasm.blender.nodes.groups import built
+from rasm.blender.nodes.interface import Interface, Socket
+from rasm.blender.nodes.reconcile import made
+from rasm.blender.nodes.terms import Expr, group_input
 from rasm.blender_host.bench.scenes import build_instanced_field, digest_scene_geometry
-from rasm.blender_host.plugin import datablock_counts
-from rasm.testing import settled
+from rasm.blender_host.telemetry import datablock_counts
+from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _DOWN = Some(Vector((0.0, 0.0, -1.0)))
-_ORIGINS = tuple(Vector((((index % 16) - 7.5) * 0.02, ((index // 16) - 7.5) * 0.02, 5.0)) for index in range(256))
+_ORIGINS = tuple(Vector(((column - 7.5) * 0.02, (row - 7.5) * 0.02, 5.0)) for row, column in product(range(16), repeat=2))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _translations(copied: tuple[Instance, ...], /) -> tuple[tuple[str, tuple[float, ...]], ...]:
-    """Returns the measured instances' names and world translations in name order."""
-    return tuple(sorted((instance.source.name, tuple(row[3] for row in instance.matrix[:3])) for instance in copied))
-
-
-def _located(objects: tuple[bpy.types.Object, ...], /) -> tuple[tuple[str, tuple[float, ...]], ...]:
-    """Returns each object's name with its location in name order, the oracle of its evaluated instance."""
-    return tuple(sorted((obj.name, obj.location[:]) for obj in objects))
+def _translations(copied: tuple[Instance, ...], /) -> tuple[tuple[int, tuple[float, ...]], ...]:
+    """Returns each copied instance's original identity and world translation."""
+    return tuple(sorted((instance.source.session_uid, tuple(row[3] for row in instance.matrix[:3])) for instance in copied))
 
 
 def _vertices(target: bpy.types.Object, depsgraph: bpy.types.Depsgraph, /) -> int:
@@ -45,13 +48,11 @@ def _heights(target: bpy.types.Object, depsgraph: bpy.types.Depsgraph, /) -> tup
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-@pytest.fixture(params=[pytest.param((100, 1), id="objects=100"), pytest.param((5000, 8), id="objects=5000")])
+@pytest.fixture(params=[pytest.param(100, id="objects=100"), pytest.param(5000, id="objects=5000")])
 def field(request: pytest.FixtureRequest, scene: bpy.types.Scene) -> tuple[bpy.types.Object, ...]:
-    """Builds and evaluates the instanced field of a case."""
-    objects, cuts = request.param
-    built = build_instanced_field(scene, object_count=objects, mesh_cuts=cuts)
-    bpy.context.evaluated_depsgraph_get()
-    return built
+    """Builds the instanced field for one evaluation workload."""
+    count: int = request.param
+    return build_instanced_field(scene, object_count=count, mesh_cuts=1)
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
@@ -63,7 +64,7 @@ def test_instances(benchmark: BenchmarkFixture, scene: bpy.types.Scene, field: t
     before = datablock_counts()
     copy = partial(instances, depsgraph)
 
-    assert _translations(benchmark(copy)) == _located(field)
+    assert _translations(benchmark(copy)) == tuple(sorted((obj.session_uid, obj.location[:]) for obj in field))
     assert datablock_counts() == before
     benchmark.extra_info |= {"digest": digest_scene_geometry(scene), **counted(copy, calls=8)}
 
@@ -91,3 +92,50 @@ def test_hit(benchmark: BenchmarkFixture, scene: bpy.types.Scene) -> None:
     assert benchmark(_heights, target, depsgraph) == pytest.approx((0.2,) * len(_ORIGINS), abs=1e-5)
     assert datablock_counts() == before
     benchmark.extra_info["digest"] = digest_scene_geometry(scene)
+
+
+@pytest.mark.parametrize("first", [pytest.param(True, id="evaluation=first"), pytest.param(False, id="evaluation=dirty")])
+def test_modifier_evaluated(benchmark: BenchmarkFixture, identity: Identity, scene: bpy.types.Scene, *, first: bool) -> None:
+    """Measures graph acquisition after enabling a fresh subdivision modifier or editing its source mesh."""
+    (target,) = build_instanced_field(scene, object_count=1, mesh_cuts=24)
+    base = target.data
+    view_layer = bpy.context.view_layer
+    assert isinstance(base, bpy.types.Mesh)
+    assert view_layer is not None
+    level = 2
+    kind = bpy.types.NodeSocketGeometry
+    mesh_input = Socket(key="source", name="Geometry", kind=kind)
+    output = Socket(key=RESULT, name="Geometry", kind=kind)
+    subdivision = Expr.of(bpy.types.GeometryNodeSubdivideMesh, group_input(mesh_input.key, kind), level, socket="Mesh", socket_type=kind)
+    group = settled(built("subdivision", Interface(inputs=(mesh_input,), outputs=(output,)), {output.key: subdivision}, bpy.types.GeometryNodeTree))
+    tree = settled(made(group, identity))
+    assert isinstance(tree, bpy.types.GeometryNodeTree)
+
+    modifier = target.modifiers.new("Subdivision", "NODES")
+    assert isinstance(modifier, bpy.types.NodesModifier)
+    source = tree.copy() if first else tree
+    assert isinstance(source, bpy.types.GeometryNodeTree)
+    modifier.node_group = source
+    modifier.show_viewport = not first
+    view_layer.update()
+
+    def first_evaluation() -> None:
+        previous = modifier.node_group
+        modifier.show_viewport = False
+        copied = tree.copy()
+        assert isinstance(copied, bpy.types.GeometryNodeTree)
+        modifier.node_group = copied
+        assert previous is not None
+        bpy.data.node_groups.remove(previous)
+        view_layer.update()
+        modifier.show_viewport = True
+
+    def dirty_evaluation() -> None:
+        base.vertices[0].co.z = -base.vertices[0].co.z
+        base.update()
+
+    depsgraph = settled(benchmark.pedantic(partial(evaluated_depsgraph, view_layer), setup=first_evaluation if first else dirty_evaluation, rounds=15, warmup_rounds=1))
+    mesh = settled(geometry(target, depsgraph, point_attributes=None, instance_attributes=None)).mesh
+    assert mesh is not None
+    assert len(mesh.face_offsets) - 1 == len(base.polygons) * 3 * 4 ** (level - 1)
+    benchmark.extra_info["digest"] = digest_array(mesh.positions)

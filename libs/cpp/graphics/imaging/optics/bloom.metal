@@ -68,10 +68,9 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
         const auto dispersed = [&] { return parameters.shift == 0.0F ? source(0.0F) : float3(source(-parameters.shift).r, source(0.0F).g, source(parameters.shift).b); };
         return fade > 0.0F ? tint * dispersed() * fade : float3(0.0F);
     };
-    const auto sum = [&](const auto& self, const int copy, const float3 held) -> float3 {
-        return copy < parameters.count ? self(self, copy + 1, held + copied(copy)) : held / float(metal::max(parameters.count, 1));
-    };
-    output.write(float4(sum(sum, 0, float3(0.0F)), 0.0F), position);
+    const uint copies = uint(metal::max(parameters.count, 0));
+    const float3 sum = fold(0U, copies, 1U, float3(0.0F), [&](const uint copy, const float3 held) { return held + copied(int(copy)); });
+    output.write(float4(sum / float(metal::max(copies, 1U)), 0.0F), position);
 }
 
 [[kernel]] void spread_veiling(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Spread_veiling_parameters& parameters [[buffer(0)]]) {

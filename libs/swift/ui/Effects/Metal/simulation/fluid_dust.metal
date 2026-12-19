@@ -59,17 +59,18 @@ static inline auto confinement(const metal::texture2d<float, metal::access::read
     const float2 swirl = is_function_constant_defined(fluid_swirls) && fluid_swirls ? motion.w * confinement(vorticity, gid) : float2(0.0F);
     const float2 acceleration = force.read(gid).xy + float2(0.0F, -motion.z * dye.read(gid).a) + swirl;
     const float2 aperture = face_apertures(obstacles, gid, uint2(output.get_width(), output.get_height())).xy;
-    const float2 next = advected * motion.y + dt * acceleration;
-    output.write(float4(metal::select(float2(0.0F), next * aperture, aperture > 0.0F), 0.0F, 1.0F), gid);
+    output.write(float4(metal::select(float2(0.0F), metal::fma(dt, acceleration, advected * motion.y), aperture > 0.0F), 0.0F, 1.0F), gid);
 }
 
-[[kernel]] void field_fluid_divergence(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> velocity [[texture(1)]], const uint2 gid [[thread_position_in_grid]]) {
+[[kernel]] void field_fluid_divergence(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> velocity [[texture(1)]],
+    const metal::texture2d<float> obstacles [[texture(2)]],
+    const uint2 gid [[thread_position_in_grid]]) {
     constexpr metal::sampler zero(metal::coord::pixel, metal::address::clamp_to_zero);
-    const auto [right, bottom] = velocity.read(gid).xy;
-    const float left = velocity.read(zero, int2(gid), int2(-1, 0)).x;
-    const float top = velocity.read(zero, int2(gid), int2(0, -1)).y;
-    output.write(float4(right - left + bottom - top, 0.0F, 0.0F, 1.0F), gid);
+    const int2 p = int2(gid);
+    const float4 faces(velocity.read(gid).xy, velocity.read(zero, p, int2(-1, 0)).x, velocity.read(zero, p, int2(0, -1)).y);
+    const float4 apertures = face_apertures(obstacles, gid, uint2(output.get_width(), output.get_height()));
+    output.write(float4(metal::dot(faces, apertures * float4(1.0F, 1.0F, -1.0F, -1.0F)), 0.0F, 0.0F, 1.0F), gid);
 }
 
 [[kernel]] void field_fluid_pressure(metal::texture2d<float, metal::access::read_write> pressure [[texture(0)]],
@@ -102,7 +103,7 @@ static inline auto confinement(const metal::texture2d<float, metal::access::read
     const int2 p = int2(gid);
     const float2 gradient = float2(pressure.read(edge, p, int2(1, 0)).r, pressure.read(edge, p, int2(0, 1)).r) - pressure.read(gid).r;
     const float2 aperture = face_apertures(obstacles, gid, uint2(output.get_width(), output.get_height())).xy;
-    const float2 projected = velocity.read(gid).xy - gradient * aperture;
+    const float2 projected = velocity.read(gid).xy - gradient;
     output.write(float4(metal::select(float2(0.0F), projected, aperture > 0.0F), 0.0F, 1.0F), gid);
 }
 
@@ -128,7 +129,8 @@ static inline auto confinement(const metal::texture2d<float, metal::access::read
     constexpr metal::sampler nearest(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::nearest);
     const float dt = transport.x;
     const float2 p = float2(gid) + 0.5F;
-    const float4 forward = predicted.read(gid);
+    const bool corrects = !metal::is_null_texture(predicted);
+    const float4 forward = corrects ? predicted.read(gid) : dt > 0.0F ? dust.sample(fluid_linear, backtrace(velocity, obstacles, p, dt)) : dust.read(gid);
     const auto correct = [&] {
         const float2 departure = metal::floor(backtrace(velocity, obstacles, p, dt) - 0.5F) + 0.5F;
         const float4 a = dust.sample(nearest, departure);
@@ -139,15 +141,17 @@ static inline auto confinement(const metal::texture2d<float, metal::access::read
         const float4 corrected = forward + (0.5F * transport.w) * (dust.read(gid) - backward);
         return metal::clamp(corrected, metal::min(metal::min(a, b), metal::min(c, d)), metal::max(metal::max(a, b), metal::max(c, d)));
     };
-    const float4 advected = (dt > 0.0F && transport.w > 0.0F ? correct() : forward) * transport.y;
+    const float4 advected = (corrects ? correct() : forward) * transport.y;
     const float4 source = injection.read(gid);
     const float rise = float(output.get_height()) - p.y;
     const float height = metal::saturate(lighting.w - rise + 0.5F);
     const float alpha = source.a > 0.0F && dt > 0.0F && height > 0.0F && transport.z > 0.0F ? optical_coverage(source.a * dt * height * transport.z) : 0.0F;
     const float3 color = alpha > 0.0F ? source.rgb * (alpha / source.a) : float3(0.0F);
-    const float4 next = (float4(color, alpha) + advected * (1.0F - alpha)) * open_volume(obstacles, p);
+    const float volume = open_volume(obstacles, p);
+    const float4 next = volume > 0.0F ? float4(color, alpha) * volume + advected * (1.0F - alpha * volume) : float4(0.0F);
     const auto shaded = [&] {
-        const float toward = predicted.sample(fluid_linear, p + lighting.xy).a;
+        const float2 offset = p + lighting.xy;
+        const float toward = corrects ? predicted.sample(fluid_linear, offset).a : dust.sample(fluid_linear, dt > 0.0F ? backtrace(velocity, obstacles, offset, dt) : offset).a;
         return metal::fast::exp2(lighting.z * (next.a - toward));
     };
     const float light = next.a > 0.0F && lighting.z != 0.0F ? shaded() : 1.0F;

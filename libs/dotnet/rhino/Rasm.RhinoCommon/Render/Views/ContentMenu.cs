@@ -11,21 +11,14 @@ namespace Rasm.RhinoCommon.Render.Views;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
-public sealed partial class EngineScope {
-    public static readonly EngineScope Own = new(alwaysShow: false, static () => Session.Product);
-    public static readonly unsafe EngineScope Every = new(alwaysShow: true, static () => Native.Value<Guid>(nameof(Every), HostNative.rhino_universal_render_engine_read));
-
-    public bool AlwaysShow { get; }
-
-    [UseDelegateFromConstructor]
-    public partial Fin<Guid> TabEngineId();
-}
+public enum EngineScope { Own, Every }
 
 public sealed record ContentScope(RenderContentKind Kinds) {
     public HashSet<Guid> Types { get; init; }
 
     public bool Covers(RenderContent content) => Contents.Covers(Kinds, content) && (Types.IsEmpty || Types.Contains(content.TypeId));
+
+    internal bool Covers(Seq<RenderContent> selected) => !selected.IsEmpty && selected.ForAll(Covers);
 }
 
 public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentScope Scope, Func<Seq<RenderContent>, IO<Unit>> Run) {
@@ -34,7 +27,8 @@ public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentSc
     public bool TopLevel { get; init; }
 
     public static IO<Unit> Register(Seq<ContentMenuRow> rows)
-        => Calls.Each(rows.Map(static (row, order) => Icons.DrawingIcon(row.Icon, IconSlot.Small).Bind(icon => IO.lift(static () => Session.Product).Bind(product => IO.lift(() =>
+        => rows.IsEmpty ? unitIO : IO.lift(static () => Session.Product).Bind(product =>
+            Calls.Each(rows.Map((row, order) => Icons.DrawingIcon(row.Icon, IconSlot.Small).Bind(icon => IO.lift(() =>
                 RenderContentMenu.AddMenuItem(
                     product,
                     LocalText.Of(row.Caption).Local,
@@ -43,9 +37,9 @@ public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentSc
                     row.TopLevel,
                     icon,
                     collection => Session.Run(IO.lift(() => Conversions.Rows(collection)).Bind(row.Run).ToResult()).IfFail(Result.Failure),
-                    (collection, context) => Session.Run(IO.lift(() => row.Enabled(collection, context))).IfFail(alternative: false)))))))
-            .Map(static _ => unit);
+                    (collection, context) => Session.Run(IO.lift(() => row.Enabled(collection, context))).IfFail(alternative: false))))))
+                .Map(static _ => unit)).OnMainThread;
 
     private bool Enabled(RenderContentCollection? collection, RenderContentMenu.Context context)
-        => (Contexts.IsEmpty || Contexts.Exists(held => held == context)) && Conversions.Rows(collection) is { IsEmpty: false } selected && selected.ForAll(Scope.Covers);
+        => (Contexts.IsEmpty || Contexts.Exists(held => held == context)) && Scope.Covers(Conversions.Rows(collection));
 }

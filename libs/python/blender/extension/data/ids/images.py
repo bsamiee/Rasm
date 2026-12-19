@@ -1,10 +1,12 @@
-"""Host-only Blender image boundary: pixel buffer transfer, Blender 5.4 `imbuf` disk reads, and color-management metadata."""
+"""Transfer pixels between Blender images, memory buffers and disk."""
 
+from collections.abc import Buffer, Callable
 from contextlib import AbstractContextManager, ExitStack
 from functools import partial
+from math import prod
 import os
 from pathlib import Path
-from typing import Literal, Self
+from typing import Literal, overload, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, Some
@@ -14,19 +16,15 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import Fault, Outcome, Reason
-
-from ...errors import HostReason
-from ..rna.descriptors import Value
-from ..rna.paths import RnaPath
-from ..rna.snapshots import assigned
-
-# --- [TYPES] ----------------------------------------------------------------------------
+from rasm.blender.data.ids.ownership import kept_block, retained
+from rasm.blender.data.rna.descriptors import differing, Value, written
+from rasm.blender.data.rna.paths import RnaPath
+from rasm.blender.data.rna.snapshots import assigned
+from rasm.blender.errors import HostReason
+from rasm.records.faults import Fault, Outcome, Reason
 
 type AlphaMode = Literal["STRAIGHT", "PREMUL", "CHANNEL_PACKED", "NONE"]
 type Region = tuple[tuple[int, int], tuple[int, int]]
-
-# --- [MODELS] ---------------------------------------------------------------------------
 
 
 class ImageTag(msgspec.Struct, frozen=True, kw_only=True):
@@ -79,133 +77,236 @@ class Tag(msgspec.Struct, frozen=True, kw_only=True):
         """Writes requested native members in host order, letting Blender validate colorspace names."""
         return assigned(image, self.members())
 
+    def matches(self, image: bpy.types.Image, path: str, /) -> bool:
+        """Whether a file image holds the requested source and specified interpretation."""
+        match _tiled_path(path), self.sequence, image.source:
+            case (True, False, "TILED") | (False, True, "SEQUENCE") | (False, False, "FILE" | "MOVIE"):
+                return bool(image.filepath) and _path_key(path) == _path_key(image.filepath, image.library) and not differing(image, self.members())
+            case _:
+                return False
 
-# --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [LOADS]
+@overload
+def loaded(path: str, tag: Tag, *, scope: Option[ExitStack] = NOTHING) -> Outcome[bpy.types.Image]: ...
+@overload
+def loaded[T](path: str, tag: Tag, *, use: Callable[[bpy.types.Image], Outcome[T]], scope: Option[ExitStack] = NOTHING) -> Outcome[T]: ...
+def loaded[T](path: str, tag: Tag, *, use: Callable[[bpy.types.Image], Outcome[T]] | None = None, scope: Option[ExitStack] = NOTHING) -> Outcome[T | bpy.types.Image]:
+    """Reuses a compatible local image or transfers a new image to the caller's scope after use succeeds."""
+    consume: Callable[[bpy.types.Image], Outcome[T | bpy.types.Image]] = Ok if use is None else use
+
+    with ExitStack() as rollback:
+
+        def selected(image: bpy.types.Image) -> Outcome[T | bpy.types.Image]:
+            requested, reading = _path_key(path), _reading(image)
+            candidates = (
+                held
+                for held in bpy.data.images
+                if held != image
+                and held.library is None
+                and held.override_library is None
+                and held.asset_data is None
+                and not (held.is_runtime_data or any(held.keys()) or held.packed_files or held.is_dirty)
+                and held.filepath
+                and _path_key(held.filepath) == requested
+                and _reading(held) == reading
+            )
+            match next(candidates, None):
+                case None:
+                    return retained(consume(image), rollback, scope)
+                case held:
+                    rollback.close()
+                    return consume(held)
+
+        return _created(path, tag, Ok, scope=Some(rollback)).bind(selected)
 
 
-def loaded(path: str, tag: Tag) -> Outcome[bpy.types.Image]:
-    """Loads or reuses file image, then applies tag."""
-    return (
-        catch(bpy.data.images.load, exception=RuntimeError)(path, check_existing=True)
-        .map_error(partial(Fault.of, HostReason.REFUSED, path))
-        .bind(lambda image: tag.applied(image).map(lambda _: image))
-    )
+def acquired[T](path: str, tag: Tag, use: Callable[[bpy.types.Image], Outcome[T]], /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[T]:
+    """Loads an exclusive file image and transfers ownership after use succeeds."""
+
+    def owned(image: bpy.types.Image) -> Outcome[T]:
+        image[acquired.__name__] = True
+        return use(image)
+
+    return _created(path, tag, owned, scope=scope)
+
+
+def _created[T](path: str, tag: Tag, use: Callable[[bpy.types.Image], Outcome[T]], /, *, scope: Option[ExitStack]) -> Outcome[T]:
+    tiled = _tiled_path(path)
+    if tiled and tag.sequence:
+        return Error(Fault.of(Reason.OUTSIDE, path, member="image sequence or tiled source"))
+
+    def configured(image: bpy.types.Image) -> Outcome[T]:
+        reading = {("filepath_raw",): path, ("source",): "TILED", **tag.members()} if tiled else tag.members()
+        return assigned(image, reading).bind(lambda _: use(image))
+
+    if not tiled:
+        return kept_block(load_file(bpy.data, path), configured, scope)
+
+    with bpy.data.temp_data() as data:
+        first = _tiled(data, path).map(lambda image: image.filepath_from_user())
+    return kept_block(first.bind(partial(load_file, bpy.data)), configured, scope)
+
+
+def _tiled_path(path: str, /) -> bool:
+    return any(token in bpy.path.basename(path) for token in ("<UDIM>", "<UVTILE>"))
+
+
+def _tiled(data: bpy.types.BlendData, path: str, /) -> Outcome[bpy.types.Image]:
+    return load_file(data, bpy.path.abspath(path)).bind(lambda image: written(image, ("source",), "TILED").map(lambda _: image))
+
+
+def tiled_path(first: Path, *others: Path) -> Outcome[str]:
+    """Returns one native UDIM template covering the selected files, or the single selected path."""
+    if not others:
+        return Ok(str(first))
+
+    with bpy.data.temp_data() as data:
+
+        def inventory(image: bpy.types.Image, /) -> Outcome[str]:
+            tree = data.node_groups.new("Tiles", bpy.types.ShaderNodeTree.__name__)
+            node = tree.nodes.new(bpy.types.ShaderNodeTexImage.__name__)
+            if not isinstance(node, bpy.types.ShaderNodeTexImage):
+                return Error(Fault.of(HostReason.REFUSED, node))
+            user = node.image_user
+
+            def tile_path(tile: bpy.types.UDIMTile, /) -> str:
+                user.tile = tile.number
+                return _path_key(image.filepath_from_user(image_user=user))
+
+            files = frozenset(map(tile_path, image.tiles))
+            unmatched = tuple(path for path in (first, *others) if _path_key(str(path)) not in files)
+            return Error(Fault.of(HostReason.TAKEN, unmatched, member=first)) if unmatched else Ok(image.filepath)
+
+        return _tiled(data, str(first)).bind(inventory)
+
+
+def load_file(data: bpy.types.BlendData, path: str, /) -> Outcome[bpy.types.Image]:
+    return catch(data.images.load, exception=RuntimeError)(path).map_error(partial(Fault.of, HostReason.REFUSED, path))
+
+
+def _path_key(path: str, library: bpy.types.Library | None = None, /) -> str:
+    return os.path.normcase(os.path.realpath(bpy.path.abspath(path, library=library)))
+
+
+def _reading(image: bpy.types.Image, /) -> tuple[str, str, AlphaMode, bool, bool, bool, tuple[int, ...]]:
+    return image.source, image.colorspace_settings.name, image.alpha_mode, image.use_view_as_render, image.use_multiview, image.is_multiview, tuple(tile.number for tile in image.tiles)
 
 
 def disk_path(image: bpy.types.Image, /) -> Option[Path]:
     """Returns a resolved absolute disk path only for clean, unpacked, single-layer file images."""
-    if image.type == "MULTILAYER" or image.source != "FILE" or image.is_dirty or image.packed_file is not None:
+    if image.type == "MULTILAYER" or image.source != "FILE" or image.is_dirty or image.packed_files or image.is_multiview or not image.filepath:
         return NOTHING
-    raw = image.filepath_raw or image.filepath
-    if not raw:
-        return NOTHING
-    resolved = Path(os.path.abspath(bpy.path.abspath(raw, library=image.library)))
+    resolved = Path(os.path.abspath(image.filepath_from_user()))
     return Some(resolved) if resolved.is_file() else NOTHING
 
 
-def load_imbuf(path: Path, region: Region | None = None) -> Outcome[NDArray[numpy.float32]]:
-    """Loads a clean resolved absolute disk image via Blender 5.4 `imbuf.load` + `ImBuf.with_buffer`.
+def load_imbuf(source: Path | Buffer, region: Region | None = None) -> Outcome[NDArray[numpy.float32]]:
+    """Loads a disk image or encoded memory through Blender's float ImBuf acquisition.
 
     Args:
-        path: Resolved absolute filesystem path (never `//`-relative or unpacked in-memory data).
+        source: Resolved absolute filesystem path or an encoded image buffer such as `Image.packed_file.data`.
         region: Optional `((x_min, y_min), (x_max, y_max))` pixel sub-region.
 
     Returns:
         Owned float32 array shaped `(height, width, channels)` bottom-row-first, or invalid/absent/refused fault.
     """
-    if not path.is_absolute():
-        return Error(Fault.of(Reason.INVALID, path, "path must be resolved and absolute"))
-    if not path.is_file():
-        return Error(Fault.of(Reason.ABSENT, path.parent, member=path.name))
-    refused = partial(Fault.of, HostReason.REFUSED, path)
+    match source:
+        case Path() if not source.is_absolute():
+            return Error(Fault.of(Reason.INVALID, source, "path must be resolved and absolute"))
+        case Path() if not source.is_file():
+            return Error(Fault.of(Reason.ABSENT, source.parent, member=source.name))
+        case Path():
+            subject, acquire = source, partial(imbuf.load, os.fsdecode(source))
+        case _:
+            subject, acquire = imbuf.load_from_buffer, partial(imbuf.load_from_buffer, source)
     try:
         with ExitStack() as lifetime:
-            ibuf = imbuf.load(os.fsdecode(path))
+            ibuf = acquire()
             lifetime.callback(ibuf.free)
-            if ibuf.buffer_type != "FLOAT":
-                ibuf.convert_buffer_type("FLOAT")
-            guard = ibuf.with_buffer(write=False, region=region)
-            if not isinstance(guard, AbstractContextManager):
-                return Error(refused("ImBuf.with_buffer returned no context manager"))
-            with guard as view:
-                return Ok(numpy.array(view, dtype=numpy.float32, copy=True))
-    except (OSError, RuntimeError, ValueError) as error:
-        return Error(refused(error))
+            ibuf.convert_buffer_type("FLOAT")
+            match ibuf.with_buffer(region=region):
+                case AbstractContextManager() as buffer:
+                    view = lifetime.enter_context(buffer)
+                    return Ok(numpy.array(view, dtype=numpy.float32, copy=True))
+                case _:
+                    return Error(Fault.of(HostReason.REFUSED, subject, member=imbuf.types.ImBuf.with_buffer))
+    except (BufferError, OSError, RuntimeError, TypeError, ValueError) as error:
+        return Error(Fault.of(HostReason.REFUSED, subject, error))
 
 
 # --- [PIXELS]
 
 
+def pixel_shape(image: bpy.types.Image, /) -> Outcome[tuple[int, int, int]]:
+    width, height = map(int, image.size)
+    shape = (height, width, image.channels)
+    match image.type:
+        case "MULTILAYER":
+            return Error(Fault.of(Reason.UNMET, image, member="single-layer image"))
+        case _ if min(shape) <= 0:
+            return Error(Fault.of(Reason.ABSENT, image, member=image.filepath))
+        case _:
+            return Ok(shape)
+
+
+def copied_pixels(image: bpy.types.Image, buffer: NDArray[numpy.float32], /) -> Outcome[NDArray[numpy.float32]]:
+    return catch(image.pixels.foreach_get, exception=TypeError)(buffer.reshape(-1)).map_error(partial(Fault.of, HostReason.REFUSED, image)).map(lambda _: buffer)
+
+
 def read_pixels_into(image: bpy.types.Image, buf: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
-    """Copies image pixels directly into caller-owned float32 buffer via `image.pixels.foreach_get`.
+    """Copies pixels into a caller-owned contiguous float32 buffer with matching shape or element count."""
 
-    Primary host read path for all `bpy.types.Image` instances (packed, generated, painted, `//`-relative).
+    def copied(shape: tuple[int, int, int], /) -> Outcome[NDArray[numpy.float32]]:
+        match buf.dtype == numpy.float32 and buf.flags.c_contiguous, buf.shape:
+            case True, current if current == shape or current == (prod(shape),):
+                return copied_pixels(image, buf)
+            case _:
+                return Error(Fault.of(Reason.OUTSIDE, image, (buf.shape, buf.dtype), member=f"contiguous float32 buffer of shape {shape}"))
 
-    Returns:
-        The caller's filled buffer, or a fault if the image or buffer cannot be read.
-    """
-    if image.type == "MULTILAYER":
-        return Error(Fault.of(Reason.UNMET, image, member="single-layer image"))
-    width, height = int(image.size[0]), int(image.size[1])
-    channels = image.channels
-    if width <= 0 or height <= 0 or channels <= 0:
-        return Error(Fault.of(Reason.ABSENT, image, member=image.filepath))
-    expected = (height, width, channels)
-    flat_size = height * width * channels
-    if buf.dtype != numpy.float32 or not buf.flags.c_contiguous or buf.shape not in {expected, (flat_size,)}:
-        return Error(Fault.of(Reason.OUTSIDE, image, (buf.shape, buf.dtype), member=f"contiguous float32 buffer of shape {expected}"))
-    return catch(image.pixels.foreach_get, exception=TypeError)(buf.reshape(-1)).map_error(partial(Fault.of, HostReason.REFUSED, image)).map(lambda _: buf)
+    return pixel_shape(image).bind(copied)
 
 
 def pixels(image: bpy.types.Image) -> Outcome[NDArray[numpy.float32]]:
     """Reads float32 pixels bottom row first as `(height, width, channels)`, refusing `MULTILAYER` or empty buffers."""
-    if image.type == "MULTILAYER":
-        return Error(Fault.of(Reason.UNMET, image, member="single-layer image"))
-    width, height = int(image.size[0]), int(image.size[1])
-    channels = image.channels
-    if width <= 0 or height <= 0 or channels <= 0:
-        return Error(Fault.of(Reason.ABSENT, image, member=image.filepath))
-    plane = numpy.empty((height, width, channels), dtype=numpy.float32)
-    return read_pixels_into(image, plane)
+    return pixel_shape(image).bind(lambda shape: copied_pixels(image, numpy.empty(shape, dtype=numpy.float32)))
 
 
 def aspect(image: bpy.types.Image) -> Outcome[float]:
     """Returns the default image buffer's displayed width to height, absent fault without a buffer."""
-    width, height = int(image.size[0]), int(image.size[1])
+    width, height = map(int, image.size)
     display = image.display_aspect
     return Ok(width * display.x / (height * display.y)) if width and height else Error(Fault.of(Reason.ABSENT, image, member=image.filepath))
 
 
 def filled(image: bpy.types.Image, plane: NDArray[numpy.float32]) -> Outcome[None]:
     """Writes top-row-first associated float32 plane into image pixels, widening gray and padding channels."""
-    match plane.shape:
-        case (height, width, channels) if (width, height) == (int(image.size[0]), int(image.size[1])) and 0 < channels <= image.channels:
-            pass
-        case _:
-            return Error(Fault.of(Reason.OUTSIDE, image, plane.shape, member="image pixel dimensions"))
-    straight = unassociated(plane) if straight_alpha(image) else plane
-    color = numpy.repeat(straight, 3, axis=-1) if channels == 1 and image.channels >= 3 else straight
-    channels = color.shape[2]
-    if image.channels == channels:
-        buffer = numpy.ascontiguousarray(color[::-1])
+    width, height = map(int, image.size)
+    channels = image.channels
+    if plane.ndim != 3 or plane.shape[:2] != (height, width) or not 0 < plane.shape[2] <= channels:
+        return Error(Fault.of(Reason.OUTSIDE, image, plane.shape, member="image pixel dimensions"))
+    color = unassociated(plane[::-1]) if straight_alpha(image) else plane[::-1]
+    if color.shape[2] == 1 and channels >= 3:
+        color = numpy.broadcast_to(color, (height, width, 3))
+    if (written := color.shape[2]) == channels:
+        buffer = numpy.ascontiguousarray(color)
     else:
-        buffer = numpy.zeros((height, width, image.channels), dtype=numpy.float32)
-        buffer[..., :channels] = color[::-1]
+        buffer = numpy.zeros((height, width, channels), dtype=numpy.float32)
+        buffer[..., :written] = color
         buffer[..., 3:4] = 1.0
     return catch(image.pixels.foreach_set, exception=TypeError)(buffer.reshape(-1)).map_error(partial(Fault.of, HostReason.REFUSED, image)).map(lambda _: image.update())
 
 
 def unassociated(plane: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
     """Converts premultiplied RGBA float32 pixels to straight alpha without external imaging libraries."""
-    if plane.shape[-1] != 4:
-        return plane
-    result = numpy.array(plane, dtype=numpy.float32, copy=True)
-    alpha = result[..., 3:4]
-    numpy.divide(result[..., :3], alpha, out=result[..., :3], where=alpha > 0.0)
-    result[..., :3] = numpy.where(alpha > 0.0, result[..., :3], numpy.float32(0.0))
-    return result
+    match plane.shape[-1]:
+        case 4:
+            result = numpy.zeros_like(plane)
+            alpha = plane[..., 3:4]
+            result[..., 3:4] = alpha
+            numpy.divide(plane[..., :3], alpha, out=result[..., :3], where=alpha > 0.0)
+            return result
+        case _:
+            return plane
 
 
 def straight_alpha(image: bpy.types.Image) -> bool:
@@ -217,6 +318,4 @@ def straight_alpha(image: bpy.types.Image) -> bool:
             return False
 
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["AlphaMode", "ImageTag", "Region", "Tag", "aspect", "disk_path", "filled", "load_imbuf", "loaded", "pixels", "read_pixels_into", "straight_alpha"]
+__all__ = ["AlphaMode", "ImageTag", "Region", "Tag", "acquired", "aspect", "disk_path", "filled", "load_imbuf", "loaded", "pixels", "read_pixels_into", "straight_alpha", "tiled_path"]

@@ -7,7 +7,8 @@ from mypy.nodes import AssignmentStmt, ClassDef, Context, NameExpr, TypeAlias, V
 from mypy.types import get_proper_type, Instance, TupleType, Type, TypeAliasType, UnionType, UnpackType
 from refurb.checks.common import is_true_literal
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import STRUCT
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -58,7 +59,7 @@ class ErrorMutableStruct(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each mutable struct, and each mutable collection field of a frozen one, `frozen` being the option the first class in its resolution order sets."""
 
         def faults(definition: ClassDef) -> Iterable[tuple[Context, str]]:

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import blender from '@rasm/nx-blender';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, Record } from 'effect';
+import { Formatter, Record, Struct } from 'effect';
 import { describe, expect } from 'vitest';
 
 const { it } = Workspace;
@@ -72,7 +72,7 @@ describe('suite projects', () => {
         execFileSync(...workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, 'environment') }));
 
         const graph = await workspace.graph(blender, { testSupport: 'support/session', suites: { './suites/overlay/': { manifest: 'apps/marker/blender_manifest.toml', ui: true } } });
-        const scheduled = (project: string, target: string) => workspace.context({ graph, project, target }).taskGraph?.dependencies[`${project}:${target}`]?.map(({ id }) => id);
+        const scheduled = (project: string, target: string) => workspace.context({ graph, project, target }).taskGraph?.dependencies[`${project}:${target}`]?.map(Struct.get('id'));
         const configured = (project: string, target: string) => Record.keys(graph.nodes[project]?.data.targets?.[target]?.configurations ?? {});
 
         expect(

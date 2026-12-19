@@ -1,13 +1,30 @@
 """Sentinels marking absence by identity."""
 
 from collections.abc import Iterable
-from itertools import chain
+from itertools import chain, pairwise
 from typing import override, Self
 
-from mypy.nodes import AssignmentStmt, CallExpr, Decorator, EllipsisExpr, Expression, ExpressionStmt, FuncDef, NameExpr, OverloadedFuncDef, PassStmt, RefExpr, Statement, StrExpr, TypeInfo
+from mypy.nodes import (
+    AssignmentStmt,
+    CallExpr,
+    ComparisonExpr,
+    Decorator,
+    EllipsisExpr,
+    Expression,
+    ExpressionStmt,
+    FuncDef,
+    NameExpr,
+    OverloadedFuncDef,
+    PassStmt,
+    RefExpr,
+    Statement,
+    StrExpr,
+    TypeInfo,
+)
 from mypy.types import CallableType, get_proper_type, Instance, NoneType, TupleType, Type, UnionType
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .traversal import bound, descended
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -68,8 +85,8 @@ class ErrorIdentitySentinel(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
-        """Reports each module or class binding whose value, or one branch of it, is a sentinel, less instances of a class the module declares optional."""
+    def found(cls, file: Module, /) -> Iterable[Self]:
+        """Reports identity comparisons against module and class bindings that mark absence."""
         declared = (
             *chain.from_iterable((*function.type.arg_types, function.type.ret_type) for function in file.nodes(FuncDef) if isinstance(function.type, CallableType)),
             *(found.type for found in file.nodes(AssignmentStmt) if found.type is not None),
@@ -102,6 +119,14 @@ class ErrorIdentitySentinel(Rule):
                 case _:
                     return False
 
+        compared = frozenset(
+            operand.node
+            for found in file.nodes(ComparisonExpr)
+            for operation, operands in zip(found.operators, pairwise(found.operands), strict=True)
+            if operation in {"is", "is not"}
+            for operand in operands
+            if isinstance(operand, RefExpr) and operand.node is not None
+        )
         return (
             cls.at(
                 found,
@@ -110,5 +135,5 @@ class ErrorIdentitySentinel(Rule):
                 else f"`{file.line(target)}` is a sentinel that marks absence by identity, use `Option[<T>]` with `Nothing`, and `<T> | None` or `UnsetType = UNSET` on fields msgspec decodes",
             )
             for found, target, value in file.bindings
-            if value is not None and isinstance(target, NameExpr) and any(map(sentinel, bound((value,)))) and found in file.outer
+            if value is not None and isinstance(target, NameExpr) and target.node in compared and found in file.outer and any(map(sentinel, bound((value,))))
         )

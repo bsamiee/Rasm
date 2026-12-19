@@ -36,34 +36,30 @@ public static class GlyphFonts {
 internal static class CoreImageRendering {
     private const int ClusterPasses = 20;
 
-    private static readonly Fin<int> s_clusters = Clusters();
+    private static readonly Option<int> s_clusters = Clusters();
 
-    private static Fin<int> Clusters() {
+    private static Option<int> Clusters() {
         using CIKMeans filter = new();
-        return from count in Optional(filter.Attributes[CIFilterInputKey.Count] as NSDictionary).ToFin(Fault.Of(MetalReason.Missing, CIFilterInputKey.Count))
-               from most in Optional(count[CIFilterAttributes.Max] as NSNumber).ToFin(Fault.Of(MetalReason.Missing, CIFilterAttributes.Max))
+        return from count in Optional(filter.Attributes[CIFilterInputKey.Count] as NSDictionary)
+               from most in Optional(count[CIFilterAttributes.Max] as NSNumber)
                select most.Int32Value;
     }
 
     // --- [CONTOURS]
 
     internal static IO<Unit> Canny(Target target, ImageFilter.Canny settings)
-        => (from valid in IO.lift(Fault.Unless(
+        => IO.lift(Fault.Unless(
                 settings.Low is >= 0f and <= 1f && settings.High >= settings.Low && settings.High <= 1f
                     && settings.Sigma.ForAll(static sigma => sigma is >= 0f and < float.PositiveInfinity) && settings.HysteresisPasses.ForAll(static passes => passes >= 0),
                 ImagingReason.Range, settings))
-            from image in Textured(target.Source)
-            from filter in use(() => {
+            .Bind(_ => Filter(target.Scope, target.Source, target.Destination, image => {
                 CICannyEdgeDetector filter = new() {
                     InputImage = image, ThresholdLow = settings.Low, ThresholdHigh = settings.High, Perceptual = settings.Perceptual,
                 };
                 settings.Sigma.Iter(sigma => filter.GaussianSigma = sigma);
                 settings.HysteresisPasses.Iter(passes => filter.HysteresisPasses = passes);
                 return filter;
-            })
-            from output in Output(filter, filter.Name)
-            from rendered in Render(target.Scope, output, target.Destination, flipped: false)
-            select rendered).Bracket();
+            })).Bracket();
 
     // --- [PALETTES]
 
@@ -75,7 +71,8 @@ internal static class CoreImageRendering {
             }
             from written in dither.Match(
                 Some: dispatch => scope.Dispatch(dispatch with { WorkUnits = dispatch.WorkUnits + (long)entries.Width * (long)entries.Height }, destination, [input, entries]),
-                None: () => Nearest(scope, input, entries, destination))
+                None: () => Textured(entries.Texture)
+                    .Bind(entriesImage => Filter(scope, input, destination, image => new CIPalettize { InputImage = image, PaletteImage = entriesImage, Perceptual = false })))
             select written).Bracket();
 
     internal static IO<(MPSImage Colors, MPSImage Means)> ClusterMeans(CommandScope scope, MPSImage input, PixelExtent extent, Sample_region region, int count, bool stored)
@@ -90,7 +87,12 @@ internal static class CoreImageRendering {
                    Tile = Some(new MTLSize(256, 1, 1)),
                    Block = (count, 1),
                }, means, [colors, seeds])
-               : Cluster(scope, colors, extent, seeds, count, means)
+               : s_clusters.Exists(most => count <= most)
+                   ? Textured(seeds.Texture).Bind(centers => Filter(scope, colors, means, image => new CIKMeans {
+                       InputImage = image, InputExtent = new CGRect(0, 0, extent.Width, extent.Height), InputCount = count,
+                       InputPasses = ClusterPasses, Perceptual = false, Means = centers,
+                   }))
+                   : Cluster(scope, colors, extent, seeds, count, means)
            select ((MPSImage)colors, (MPSImage)means);
 
     private static IO<MPSImage> Reduce(CommandScope scope, MPSImage input, PixelExtent extent, int count) {
@@ -99,10 +101,7 @@ internal static class CoreImageRendering {
         return from strip in IO.lift(PixelExtent.Validated(count, 1))
                from sampled in pixels <= samples
                    ? IO.pure((Image: input, Extent: extent))
-                   : (from factor in IO.pure(double.Sqrt((double)samples / pixels))
-                      from coarseExtent in IO.lift(PixelExtent.Validated(
-                          int.Max(1, (int)double.Round(extent.Width * factor, MidpointRounding.ToEven)),
-                          int.Max(1, (int)double.Round(extent.Height * factor, MidpointRounding.ToEven))))
+                   : (from coarseExtent in IO.lift(Sampled(extent, (int)samples))
                       from coarse in scope.Scratch(coarseExtent)
                       from scaled in scope.Encode(MPSImageEdgeMode.Clamp, static d => new MPSImageBilinearScale(d), input, coarse)
                       select (Image: (MPSImage)coarse, Extent: coarseExtent))
@@ -112,35 +111,19 @@ internal static class CoreImageRendering {
                select (MPSImage)entries;
     }
 
-    private static IO<Unit> Nearest(CommandScope scope, MPSImage input, MPSImage entries, MPSImage destination)
-        => from image in Textured(input)
-           from palette in Textured(entries)
-           from filter in use(() => new CIPalettize { InputImage = image, PaletteImage = palette, Perceptual = false })
-           from output in Output(filter, filter.Name)
-           from written in Render(scope, output, destination, flipped: false)
-           select written;
+    private static Fin<PixelExtent> Sampled(PixelExtent extent, int samples) {
+        double across = double.Sqrt(samples * ((double)extent.Width / extent.Height));
+        int width = int.Clamp((int)double.Round(across, MidpointRounding.ToEven), 1, int.Min(extent.Width, samples));
+        return PixelExtent.Validated(width, int.Min(extent.Height, samples / width));
+    }
 
-    internal static IO<Unit> Cluster(CommandScope scope, MPSImage colors, PixelExtent extent, MPSTemporaryImage seeds, int count, MPSImage means)
-        => iff(
-            IO.lift(s_clusters).Map(most => count <= most),
-            Clustered(scope, colors, extent, seeds, count, means),
-            from moments in IO.lift(PixelExtent.Validated(count, 2))
-            from labels in scope.Scratch(extent)
-            from settled in toSeq(Range(0, ClusterPasses)).FoldM(seeds, (prior, _) => scope.Chain(moments, prior, (current, next) =>
-                scope.Dispatch("palette_labels", labels, [colors, current], count).Bind(_ => scope.Execute(new ClusterMoments(extent, count), [colors, labels], [next]))))
-            from copied in scope.Copy(means, [(settled, new Rectangle(0, 0, count, 1), Point.Empty)])
-            select copied).As();
-
-    private static IO<Unit> Clustered(CommandScope scope, MPSImage colors, PixelExtent extent, MPSImage seeds, int count, MPSImage means)
-        => from image in Textured(colors)
-           from centers in Textured(seeds)
-           from filter in use(() => new CIKMeans {
-               InputImage = image, InputExtent = new CGRect(0, 0, extent.Width, extent.Height), InputCount = count,
-               InputPasses = ClusterPasses, Perceptual = false, Means = centers,
-           })
-           from output in Output(filter, filter.Name)
-           from clustered in Render(scope, output, means, flipped: false)
-           select clustered;
+    private static IO<Unit> Cluster(CommandScope scope, MPSImage colors, PixelExtent extent, MPSTemporaryImage seeds, int count, MPSImage means)
+        => from moments in IO.lift(PixelExtent.Validated(count, 2))
+           from labels in scope.Scratch(extent)
+           from settled in toSeq(Range(0, ClusterPasses)).FoldM(seeds, (prior, _) => scope.Chain(moments, prior, (current, next) =>
+               scope.Dispatch("palette_labels", labels, [colors, current], count).Bind(_ => scope.Execute(new ClusterMoments(extent, count), [colors, labels], [next]))))
+           from copied in scope.Copy(means, [(settled, new Rectangle(0, 0, count, 1), Point.Empty)])
+           select copied;
 
     // --- [GLYPHS]
 
@@ -176,13 +159,13 @@ internal static class CoreImageRendering {
 
     // --- [RENDERING]
 
-    internal static readonly HeldResource<NSDictionary<NSString, NSObject>> s_tags = new(static () => ImageDecoding.s_light.Value.Map(static space => {
+    private static readonly HeldResource<NSDictionary<NSString, NSObject>> s_tags = new(static () => AppleColorSpaces.LinearSrgb.Value.Map(static space => {
         using NSDictionary tags = new CIImageInitializationOptions { ColorSpace = space }.Dictionary;
         return NSDictionary<NSString, NSObject>.FromObjectsAndKeys(tags.Values, tags.Keys, (nint)tags.Count);
     }));
 
     internal static Fin<CIContext> Context(IMTLCommandQueue queue)
-        => ImageDecoding.s_light.Value.Map(space => {
+        => AppleColorSpaces.LinearSrgb.Value.Map(space => {
             using NSAutoreleasePool pool = new();
             using NSDictionary options = new CIContextOptions {
                 WorkingColorSpace = space, OutputColorSpace = space, WorkingFormatField = (CIFormat?)CIFormat.Rgbaf.GetConstant(), CacheIntermediates = false,
@@ -191,8 +174,15 @@ internal static class CoreImageRendering {
             return CIContext.Create(queue, settings);
         });
 
-    private static IO<CIImage> Textured(MPSImage image)
-        => use(IO.lift(() => s_tags.Value.Bind(tags => Optional(CIImage.FromMetalTexture(image.Texture, tags)).ToFin(Fault.Of(MetalReason.Refused, image.PixelFormat)))));
+    internal static IO<CIImage> Textured(IMTLTexture texture)
+        => use(IO.lift(() => s_tags.Value.Bind(tags => Optional(CIImage.FromMetalTexture(texture, tags)).ToFin(Fault.Of(MetalReason.Refused, texture.PixelFormat)))));
+
+    private static IO<Unit> Filter(CommandScope scope, MPSImage source, MPSImage destination, Func<CIImage, CIFilter> create)
+        => from image in Textured(source.Texture)
+           from filter in use(() => create(image))
+           from output in Output(filter, filter.Name)
+           from rendered in Render(scope, output, destination, flipped: false)
+           select rendered;
 
     private static IO<CIImage> Output(CIFilter filter, object subject) => use(IO.lift(() => Optional(filter.OutputImage).ToFin(Fault.Of(MetalReason.Refused, subject))));
 

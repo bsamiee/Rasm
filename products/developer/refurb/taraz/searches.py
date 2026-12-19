@@ -1,6 +1,7 @@
 """Regex searches collecting every match to read or test one."""
 
 from collections.abc import Iterable
+from functools import cache
 from itertools import chain
 from re import findall, finditer, Pattern
 from typing import override, Self
@@ -8,8 +9,9 @@ from typing import override, Self
 from mypy.nodes import AssignmentStmt, CallExpr, Context, Expression, MemberExpr, NameExpr
 
 from .edits import Edit
-from .patterns import captured
-from .rules import COPIES, File, Rule
+from .modules import Module
+from .patterns import captured, MATERIALIZED
+from .rules import Rule
 from .symbols import fullname, resolved
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -22,7 +24,7 @@ _FINDITER = frozenset((fullname(finditer), f"{fullname(Pattern)}.{Pattern.findit
 
 def _collected(expression: Expression, /) -> CallExpr | None:
     """The search whose every match an expression holds: a whole copy of one, or a `findall` result."""
-    source = captured(expression, *COPIES)
+    source = captured(expression, *MATERIALIZED)
     match source or expression:
         case CallExpr() as call if resolved(call.callee) in (_FINDALL if source is None else _FINDALL | _FINDITER):
             return call
@@ -56,15 +58,19 @@ class ErrorCollectedSearch(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each match list read for its first item, held in a name read for that and its truth alone, tested for truth, or counted against zero or one."""
 
-        def first_alone(target: NameExpr) -> bool:
-            """Whether a variable's reads take its first item or its truth, the first item at least once."""
+        @cache
+        def indexed() -> tuple[frozenset[Expression], frozenset[Expression]]:
             zeroed = frozenset(held["source"] for _, held in file.matches("source[0]"))
             writes = frozenset(chain.from_iterable(found.lvalues for found in file.nodes(AssignmentStmt)))
-            reads = frozenset(found for found in file.nodes(NameExpr) if found.node is target.node) - {target}
-            return not zeroed.isdisjoint(reads) and writes.isdisjoint(reads) and reads <= zeroed | file.truths
+            return zeroed - writes, (zeroed | file.truths) - writes
+
+        def first_alone(target: NameExpr) -> bool:
+            zeroed, allowed = indexed()
+            reads = frozenset(file.references.get(target.node, ())) - {target}
+            return not zeroed.isdisjoint(reads) and reads <= allowed
 
         def searching(call: CallExpr) -> str | None:
             """The same call through `search`, none where the module binds no name for it or `regex` takes an option by name."""

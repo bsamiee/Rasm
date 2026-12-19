@@ -107,10 +107,13 @@ static inline auto lifted(const float3 point, const float3 normal, const float b
     return point + normal * metal::max(bias, 8.0F * FLT_EPSILON * magnitude);
 }
 
-static inline auto cone_sample(const metal::float3x3 frame, const float cosine, const float azimuth) -> float3 {
-    const float radial = metal::fast::sqrt(metal::max(0.0F, (1.0F - cosine) * (1.0F + cosine)));
+static inline auto cone_offset(const metal::float3x3 frame, const float offset, const float azimuth) -> float3 {
+    const float cosine = 1.0F - offset;
+    const float radial = metal::fast::sqrt(metal::max(0.0F, offset * (2.0F - offset)));
     return frame * float3(radial * metal::fast::cospi(2.0F * azimuth), radial * metal::fast::sinpi(2.0F * azimuth), cosine);
 }
+
+static inline auto cone_sample(const metal::float3x3 frame, const float cosine, const float azimuth) -> float3 { return cone_offset(frame, 1.0F - cosine, azimuth); }
 
 static inline auto progressive_sample(const uint index, const float2 scramble) -> float2 {
     return metal::fract(scramble + float2(float(index) * 0.6180339887498948F, float(metal::reverse_bits(index)) * 0x1p-32F));

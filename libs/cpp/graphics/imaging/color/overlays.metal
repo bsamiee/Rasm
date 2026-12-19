@@ -1,4 +1,5 @@
 #include "graphics/imaging/color/overlays.h"
+#include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/fields.h"
 #include "graphics/shading/varying.h"
@@ -14,7 +15,9 @@ auto dimmed(const float4 color, const Parameters parameters) -> float4 {
     return float4(rgb * parameters.dim, color.a);
 }
 
-auto inked(const float4 color, const metal_table_texture ink, const float opacity) -> float4 { return opacity > 0.0F ? metal::mix(color, ink.read(uint2(0U)), metal::saturate(opacity)) : color; }
+auto inked(const float4 color, const metal_table_texture ink, const float opacity) -> float4 {
+    return opacity > 0.0F ? blend_normal_premul(color, metal::saturate(opacity) * ink.read(uint2(0U))) : color;
+}
 
 auto stripe(const float2 point, const float pitch, const Hatch_geometry geometry) -> float {
     const auto covered = [&] {

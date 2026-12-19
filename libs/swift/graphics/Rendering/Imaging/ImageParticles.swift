@@ -65,36 +65,35 @@ public struct ImageParticles: Sendable {
         let bound = ImageGPU.attach(parameters, [(\.scene, depth), (\.elements.density.coverage, density), (\.elements.size.coverage, size), (\.elements.gain.coverage, brightness)])
         let bands = 1 + (target.height - 1) / Int(parameters.band)
         let field = try ImageGPU.surface(target, width: candidateCount, height: 5 * bands)
-        let candidates = try ImageGPU.surface(target, width: candidateCount, height: bands)
         let placed = ImageGPU.kernel(
             "dust_field", into: field, reading: [lattice.texture], buffers: [.value(DustField(particles: bound, width: UInt32(target.width), height: UInt32(target.height))), ImageGPU.origin],
             grid: .threads(MTLSize(width: candidateCount, height: bands, depth: 1)), indirectReads: textures)
-        let bounds = Pass("dust_order", bindings: [.texture(0): .texture(candidates), .texture(1): .texture(field), .buffer(1): ImageGPU.origin], library: .rendering)
-        let sorted = try Self.sorted(candidates)
+        let sorted = try Self.sorted(field, rows: bands)
         let draw = ImageGPU.kernel(
             "particle_layer", into: target, reading: [sorted.output, colors.texture, field, shutter.texture, quadrature.texture], buffers: [.value(bound), ImageGPU.origin], indirectReads: textures)
-        return [placed, bounds] + sorted.passes + [draw]
+        return [placed] + sorted.passes + [draw]
     }
 
-    private static func sorted(_ source: any MTLTexture) throws(RenderingError) -> (output: any MTLTexture, passes: [Pass]) {
+    private static func sorted(_ source: any MTLTexture, rows: Int) throws(RenderingError) -> (output: any MTLTexture, passes: [Pass]) {
         let levels = Int.bitWidth - (source.width - 1).leadingZeroBitCount
         let size = 1 << levels
         switch levels {
         case 0: return (source, [])
         default:
-            let pair = try [ImageGPU.surface(source, width: size), ImageGPU.surface(source, width: size)]
-            let local = min(levels, 8)
+            let local = min(levels, Int(image_row_sort_threads).trailingZeroBitCount)
+            let scratch = try (0..<(levels == local ? 1 : 2)).map { _ throws(RenderingError) in try ImageGPU.surface(source, width: size, height: rows) }
             let network = ((local - 1)..<levels).flatMap { level in
                 ((local - 1)...level).reversed().map { step in
-                    level < local ? RowSortStage(block: 2, step: 1, last: 2 << UInt32(level)) : RowSortStage(block: 2 << UInt32(level), step: 1 << UInt32(step), last: 2 << UInt32(level))
+                    let block: UInt32 = 2 << UInt32(level)
+                    return level < local ? RowSortStage(block: 2, step: 1, last: block) : RowSortStage(block: block, step: 1 << UInt32(step), last: block)
                 }
             }
-            let grid = Pass.Grid.threads(MTLSize(width: size, height: source.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 1 << local, height: 1, depth: 1))
+            let grid = Pass.Grid.threads(MTLSize(width: size, height: rows, depth: 1), threadsPerThreadgroup: MTLSize(width: 1 << local, height: 1, depth: 1))
             let passes = network.enumerated().map { index, stage in
-                let input = index == 0 ? source : pair[(index - 1) % 2]
-                return ImageGPU.kernel("image_row_sort", into: pair[index % 2], reading: [input], buffers: [.value(stage)], grid: grid)
+                let input = index == 0 ? source : scratch[(index - 1) % scratch.count]
+                return ImageGPU.kernel("image_row_sort", into: scratch[index % scratch.count], reading: [input], buffers: [.value(stage)], grid: grid)
             }
-            return (pair[(passes.count - 1) % 2], passes)
+            return (scratch[(passes.count - 1) % scratch.count], passes)
         }
     }
 }

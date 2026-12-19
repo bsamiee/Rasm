@@ -142,6 +142,7 @@ typedef struct shader_learned_tone_model {
 typedef struct shader_learned_tone_grade {
     float strength;
     packed_float2 gain_stops;
+    packed_float2 luminance;
 } shader_learned_tone_grade;
 
 static_assert(sizeof(shader_gamut_grade) == 32U && alignof(shader_gamut_grade) == 16U);
@@ -161,4 +162,4 @@ static_assert(sizeof(shader_matte) == 16U && alignof(shader_matte) == 4U);
 static_assert(sizeof(shader_tone_hidden_row) == 7U * sizeof(float) && alignof(shader_tone_hidden_row) == alignof(float));
 static_assert(sizeof(shader_tone_output_row) == 9U * sizeof(float) && alignof(shader_tone_output_row) == alignof(float));
 static_assert(sizeof(shader_learned_tone_model) == 110U * sizeof(float) && alignof(shader_learned_tone_model) == alignof(float));
-static_assert(sizeof(shader_learned_tone_grade) == 12U && alignof(shader_learned_tone_grade) == alignof(float));
+static_assert(sizeof(shader_learned_tone_grade) == 20U && alignof(shader_learned_tone_grade) == alignof(float));

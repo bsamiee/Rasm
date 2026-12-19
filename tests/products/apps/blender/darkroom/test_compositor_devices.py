@@ -1,7 +1,7 @@
 """Cycles device selection and CPU and GPU parity for Darkroom compositor stacks."""
 
-from collections.abc import Callable, Mapping
 from os import environ
+from pathlib import Path
 import sys
 from types import SimpleNamespace
 
@@ -12,16 +12,14 @@ import pytest
 
 from rasm.blender_host.bench.devices import available_backends, ComputeBackend, configure_cycles_device, resolve_backend
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.blender_host.plugin import preview_sampler, PreviewSampler
+from rasm.blender_host.plugin import Installed
 from rasm.blender_host.runner import GpuBackend
+from rasm.blender_host.sampling import EffectPlacement, preview_sampler, PreviewSampler
 from rasm.testing.arrays import synthetic_hdr_grid
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-STACKS = (
-    pytest.param(lambda catalog, stops: ((catalog.exposure, {stops: 0.75}), (catalog.primary, None), (catalog.white_balance, None), (catalog.curves, None)), id="stack=pointwise-grade"),
-    pytest.param(lambda catalog, stops: ((catalog.exposure, {stops: -0.5}), (catalog.neutral, None), (catalog.formation, None)), id="stack=tone-formation"),
-)
+STACKS = (pytest.param(0.75, False, id="stack=pointwise-grade"), pytest.param(-0.5, True, id="stack=tone-formation"))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -105,27 +103,36 @@ def test_metalrt_selects_compatible_devices_and_restores_settings(scene: bpy.typ
     assert scene.render.threads == 3
 
 
-@pytest.mark.parametrize("stack", STACKS)
+@pytest.mark.blender_replay
+@pytest.mark.parametrize("stops,formation", STACKS)
 def test_gpu_compositor_matches_cpu_compositor(
-    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, stack: Callable[[SimpleNamespace, str], tuple[tuple[object, Mapping[object, object] | None], ...]]
+    installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, blender_artifacts: Path, stops: float, *, formation: bool
 ) -> None:
     """A placed stack sampled on the GPU compositor matches the same stack on the CPU compositor within float tolerance, both moving the plate."""
-    entries = tuple(darkroom.place(camera_scene, effect, values=values) for effect, values in stack(darkroom.catalog, darkroom.module("effects.grade.exposure").STOPS.key))
+    exposure = installed("effects.grade.exposure")
+    first = place_effect(camera_scene, exposure.exposure, values={exposure.STOPS.key: stops})
+    effects = (
+        (installed("effects.formation.tone").neutral, installed("effects.formation.display").formation)
+        if formation
+        else (installed("effects.grade.primary").primary, installed("effects.grade.colorimetry").white_balance, installed("effects.grade.curves").curves)
+    )
+    entries = (first, *(place_effect(camera_scene, effect) for effect in effects))
     plate = synthetic_hdr_grid(48, 80, channels=4, seed=1187)
     sampler.device("CPU")
-    cpu_device = sampler.runtime.render.compositor_device
     runtime_uid = sampler.runtime.session_uid
-    with preview_sampler(sampler.identity, camera_scene, render_module=sampler.render_module, preview=sampler.preview) as borrowed:
+    baseline = {image.session_uid for image in bpy.data.images}
+    with preview_sampler(sampler.identity, camera_scene, preview=sampler.preview) as borrowed:
         assert borrowed.runtime.session_uid == runtime_uid
+        assert borrowed.runtime.render.compositor_device == "CPU"
         reference = borrowed(entries, plate)
-        created = {block.session_uid for owner in (borrowed.preview.image, borrowed.preview.capture) for block, _ in owner.held(borrowed.identity)}
-        assert len(created) == 2
+        created = {image.session_uid for image in bpy.data.images if image.is_runtime_data} - baseline
+        assert created, "A compositor sample owns a native runtime image"
     assert sampler.runtime.session_uid == runtime_uid
-    assert created.isdisjoint(block.session_uid for block in bpy.data.all_ids)
+    assert created.isdisjoint(image.session_uid for image in bpy.data.images)
     gpu.init()
     assert (backend := gpu.platform.backend_type_get()) not in {"NONE", "UNKNOWN"}, backend
     sampler.device("GPU")
     hardware = sampler(entries, plate)
-    assert (cpu_device, sampler.runtime.render.compositor_device) == ("CPU", "GPU")
+    assert sampler.runtime.render.compositor_device == "GPU"
     assert not numpy.allclose(reference[..., :3], plate[..., :3], atol=1e-3)
-    assert_pixels_close(hardware, reference, rtol=1e-3, atol=1e-4, label="gpu-against-cpu")
+    assert_pixels_close(hardware, reference, rtol=1e-3, atol=1e-4, artifacts=blender_artifacts, label="gpu-against-cpu")

@@ -173,10 +173,7 @@ public static class Instances {
     }
 
     private static Seq<BlockAttributeField> ParseBlockFields(string? text) {
-        if (string.IsNullOrEmpty(text))
-            return [];
-
-        return Scan(text, 0, []).Strict();
+        return string.IsNullOrEmpty(text) ? [] : Scan(text, 0, []).Strict();
 
         static Seq<BlockAttributeField> Scan(string source, int offset, Seq<BlockAttributeField> found) {
             int start = source.IndexOf("%<", offset, StringComparison.Ordinal);

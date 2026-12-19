@@ -85,7 +85,11 @@ inline auto footprint(const metal::texture2d<float, metal::access::read> image, 
         const auto tap = [&](const float2 shape, const float spread) __attribute__((always_inline)) { return weights_at(shape, spread, 1.0F); };
         const float4 core = aperture(iris_tap(parameters.iris, parameters.fringe), float2(0.0F), metal::min(metal::abs(own), parameters.cap) * scale);
         const bool guided = !metal::is_null_texture(parameters.depth);
-        const float center_diopter = guided ? diopters(clamped(parameters.depth, int2(position)).r) : 0.0F;
+        const auto border = parameters.border == metal_wrap_mode_code_black ? metal_wrap_mode_code_clamp : parameters.border;
+        const auto guide = [&](const metal_table_texture texture, const int2 tap_at) {
+            return border == metal_wrap_mode_code_clamp ? clamped(texture, tap_at).r : texel(texture, tap_at, border, border).r;
+        };
+        const float center_diopter = guided ? diopters(parameters.depth.read(position).r) : 0.0F;
         const float own_radius = metal::min(metal::abs(own), parameters.cap);
         const float area = M_PI_F * (1.0F - parameters.iris.obstruction * parameters.iris.obstruction) * stretch;
         const float highlight = metal::exp2(parameters.highlights) - 1.0F;
@@ -93,17 +97,18 @@ inline auto footprint(const metal::texture2d<float, metal::access::read> image, 
             const float4 average = held[0] / metal::max(held[1], float4(FLT_MIN));
             return metal::all(held[1] > 0.0F) ? average : metal::select(source.read(position), average, held[1] > 0.0F);
         };
-        const auto swept = [&](const auto& self, const int2 at, const float2 table, const metal::float2x4 held) -> float4 {
-            const int index = (at.y + bound.y) * span + at.x + bound.x;
-            const ushort slot = ushort(uint(index) & mask);
-            const int probe = index + int(lane & mask);
-            const float2 entry = !swirled && slot == 0 ? outline(-float2(int2(probe % span, probe / span) - bound)) : table;
+        const auto swept = [&](const uint row, const uint column, const metal::float3x4 state) {
+            const int2 at = int2(uint2(column, row)) - bound;
+            const ushort slot = ushort((row * uint(span) + column) & mask);
+            const uint probe = column + (lane & mask);
+            const auto projected = [&] { return outline(float2(bound) - float2(uint2(probe % uint(span), row + probe / uint(span)))); };
+            const float2 entry = !swirled && slot == 0 ? projected() : state[2].xy;
             const float2 shape = !swirled && mask != 0U ? metal::simd_broadcast(entry, slot) : entry;
             const int2 tapped = int2(position) + at;
             const bool center = metal::all(at == 0);
             const auto incoming = [&]() __attribute__((always_inline)) {
-                const float sample = center ? own : clamped(radii, tapped).r;
-                const bool behind = guided && !center && diopters(clamped(parameters.depth, tapped).r) < center_diopter * (1.0F - 1e-4F);
+                const float sample = center ? own : guide(radii, tapped);
+                const bool behind = guided && !center && diopters(guide(parameters.depth, tapped)) < center_diopter * (1.0F - 1e-4F);
                 const bool blocked = behind ? own <= 0.0F && sample >= 0.0F : !guided && !center && own < 0.0F && sample >= 0.0F;
                 const float effective = behind ? metal::min(metal::abs(sample), own_radius) : metal::abs(sample);
                 const auto covered = [&] {
@@ -121,13 +126,16 @@ inline auto footprint(const metal::texture2d<float, metal::access::read> image, 
                 const float peak = metal::max3(color.r, color.g, color.b);
                 const float gain = highlight == 0.0F ? 1.0F : 1.0F + highlight * metal::smoothstep(0.25F, 1.0F, safe_div(peak, color.a));
                 const float4 weighted = weights * float4(float3(gain), 1.0F);
-                const float4 sum = metal::select(held[0], metal::fma(weighted, color, held[0]), weights > 0.0F);
-                return metal::float2x4(sum, held[1] + weighted);
+                const float4 sum = metal::select(state[0], metal::fma(weighted, color, state[0]), weights > 0.0F);
+                return metal::float2x4(sum, state[1] + weighted);
             };
-            const metal::float2x4 next = metal::any(weights > 0.0F) ? accumulate() : held;
-            return metal::all(at == bound) ? done(next) : self(self, metal::select(at + int2(1, 0), int2(-bound.x, at.y + 1), bool2(at.x == bound.x)), entry, next);
+            const metal::float2x4 next = metal::any(weights > 0.0F) ? accumulate() : metal::float2x4(state[0], state[1]);
+            return metal::float3x4(next[0], next[1], float4(entry, 0.0F, 0.0F));
         };
-        return swept(swept, -bound, float2(0.0F), metal::float2x4(0.0F));
+        const auto total = fold(0U, uint(2 * bound.y + 1), 1U, metal::float3x4(0.0F), [&](const uint row, const metal::float3x4 held) {
+            return fold(0U, uint(span), 1U, held, [&](const uint column, const metal::float3x4 state) { return swept(row, column, state); });
+        });
+        return done(metal::float2x4(total[0], total[1]));
     };
     output.write(metal::any(bound > 0) ? gather() : source.read(position), position);
 }
@@ -155,14 +163,15 @@ inline auto reduce_bokeh(const metal::texture2d<float, metal::access::write> out
     const float2 part = metal::fract(at);
     const auto circles = footprint(radius, base);
     const float4 radii(circles[0].r, circles[1].r, circles[2].r, circles[3].r);
+    const float4 area = float4(1.0F - part.x, part.x, 1.0F - part.x, part.x) * float4(1.0F - part.y, 1.0F - part.y, part.y, part.y);
+    const float4 candidates = metal::select(float4(FLT_MAX), radii, area > 0.0F);
     const auto sharper = [](const float a, const float b) -> float {
         const float abs_a = metal::abs(a);
         const float abs_b = metal::abs(b);
         return abs_a < abs_b || (abs_a == abs_b && a < b) ? a : b;
     };
-    const float focus = sharper(sharper(radii.x, radii.y), sharper(radii.z, radii.w));
+    const float focus = sharper(sharper(candidates.x, candidates.y), sharper(candidates.z, candidates.w));
     const float4 separation = radii - focus;
-    const float4 area = float4(1.0F - part.x, part.x, 1.0F - part.x, part.x) * float4(1.0F - part.y, 1.0F - part.y, part.y, part.y);
     const float4 chosen = area / (1.0F + separation * separation);
     const float4 weights = chosen / metal::dot(chosen, float4(1.0F));
     const auto taps = footprint(source, base);

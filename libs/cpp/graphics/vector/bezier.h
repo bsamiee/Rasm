@@ -19,7 +19,8 @@ static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 p
         const auto roots = [&] {
             const float disc = metal::max(metal::fma(-a.y, c.y, b.y * b.y), 0.0F);
             const float q = b.y + metal::copysign(metal::precise::sqrt(disc), b.y);
-            const float2 pair = float2(disc == 0.0F ? q / a.y : c.y / q, q / a.y);
+            const float stable = q / a.y;
+            const float2 pair = float2(disc == 0.0F || q == 0.0F ? stable : c.y / q, stable);
             return metal::copysign(1.0F, b.y) < 0.0F ? pair.yx : pair;
         };
         const float2 t = a.y == 0.0F ? float2(c.y / (2.0F * b.y)) : roots();
@@ -46,12 +47,13 @@ static inline auto sq_bezier_winding(const metal::float3x2 curve, const float2 p
         const float h = metal::fma(4.0F * p, p * p, q * q);
         const auto gap = [=](const float root) __attribute__((always_inline)) {
             const float t = metal::saturate(root - kx);
-            const float2 half_slope = a + b * t;
+            const float2 half_slope = metal::fma(b, float2(t), a);
             const float2 point = metal::fma(a + half_slope, float2(t), d);
             const float derivative = 2.0F * metal::length_squared(half_slope) + metal::dot(point, b);
             const float step = derivative > 0.0F ? metal::dot(point, half_slope) / derivative : 0.0F;
             const float refined = metal::saturate(t - step);
-            return metal::min(metal::length_squared(point), metal::length_squared(d + (a * 2.0F + b * refined) * refined));
+            const float2 improved = metal::fma(metal::fma(b, float2(refined), 2.0F * a), float2(refined), d);
+            return metal::min(metal::length_squared(point), metal::length_squared(improved));
         };
         const auto single = [=]() __attribute__((always_inline)) {
             const float cube = -0.5F * (q + metal::copysign(metal::precise::sqrt(h), q));

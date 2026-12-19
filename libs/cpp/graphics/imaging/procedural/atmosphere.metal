@@ -25,7 +25,8 @@
         const Ray sight = ray(parameters.lens, window_of(parameters.lens), pixel);
         const float raw = depth.read(position).r;
         const float projection = view_depth(parameters.lens, sight.direction);
-        const float distance = surface_depth(raw) && projection > 0.0F ? raw / projection : raw >= depth_background_limit ? INFINITY : 0.0F;
+        const float end = surface_depth(raw) && projection > 0.0F ? raw / projection : raw >= depth_background_limit ? INFINITY : 0.0F;
+        const float distance = metal::min(end, parameters.cutoff);
         const auto attenuated = [&] {
             const float path = fog_path(parameters, sight, distance) * density;
             const auto modulated = [&] {
@@ -38,7 +39,7 @@
             const float light = parameters.glow > 0.0F ? fog_light(parameters, sight.direction) : 1.0F;
             return premultiply(float4(color.rgb * light, color.a), coverage);
         };
-        return distance > parameters.start && distance <= parameters.cutoff ? attenuated() : float4(0.0F);
+        return distance > parameters.start ? attenuated() : float4(0.0F);
     };
     output.write(density > 0.0F && parameters.extinction > 0.0F ? fogged() : float4(0.0F), position);
 }
@@ -46,36 +47,32 @@
 static inline auto starfield_radiance(constant Starfield_layer& parameters, const metal_table_texture colors, const float2 position, const float fallback_pixel) -> float3 {
     const metal::float3x2 frame = transform(parameters.frame);
     const float2 at = frame * float3(position, 1.0F);
-    const auto footprint = [&] {
-        const float2 widths(metal::length_squared(frame[0]), metal::length_squared(frame[1]));
-        const float skew = 2.0F * metal::dot(frame[0], frame[1]);
-        return metal::sqrt(0.5F * (widths.x + widths.y + metal::length(float2(widths.x - widths.y, skew))));
-    };
-    const float transformed_pixel = footprint();
+    const float transformed_pixel = noise_footprint(frame);
     const float pixel = transformed_pixel > 0.0F && metal::isfinite(transformed_pixel) ? transformed_pixel : fallback_pixel;
     const uint field = seeded(parameters.stars.elements.seed);
     const metal::float3x2 within = transform(parameters.within);
     const auto read = [within](const metal_varying_parameters number, const float2 site) __attribute__((always_inline)) { return varied(number, within * float3(site, 1.0F)); };
     const uint palette_size = colors.get_width();
     const uint star_colors = metal::min(parameters.star_colors, palette_size);
-    const auto tint = [&](const float draw) __attribute__((always_inline)) { return ramp_sample(colors, 0U, star_colors, 0.0F, draw).rgb; };
-    const auto cloud = [&](const metal_noise_source_parameters source, const uint lane) { return noise_sample(source, float4(at, 0.0F, 0.0F), branch(field, lane)).value; };
+    const auto palette = [&](const uint sample) { return premultiply(colors.read(uint2(sample, 0U))).rgb; };
+    const auto tint = [&](const float draw) __attribute__((always_inline)) { return star_palette(star_colors, draw, palette); };
+    const auto cloud = [&](const metal_noise_source_parameters source, const uint lane) { return noise_sample(source, float4(at, 0.0F, 0.0F), branch(field, lane), pixel).value; };
     const bool glowing = parameters.nebula_gain > 0.0F && parameters.nebula_density > 0.0F && star_colors < palette_size;
     const bool dusty = parameters.dust > 0.0F;
     const metal_varying_parameters density = parameters.stars.elements.density;
     const bool aligned = (glowing && parameters.nebula_alignment > 0.0F) || (dusty && parameters.dust_alignment > 0.0F);
-    const float body = aligned ? metal::saturate(read(metal_varying_parameters{density.coverage, 1.0F, density.least}, at)) : 1.0F;
+    const float2 uv = within * float3(at, 1.0F);
+    const float body = aligned ? metal::saturate(varied(metal_varying_parameters{density.coverage, 1.0F, density.least}, uv)) : 1.0F;
     const auto envelope = [&](const metal_table_texture mask, const float influence) {
-        const float coverage = metal::is_null_texture(mask) ? 1.0F : coverage_read(mask, within * float3(at, 1.0F));
+        const float coverage = metal::is_null_texture(mask) ? 1.0F : coverage_read(mask, uv);
         return metal::mix(1.0F, body, influence) * coverage;
     };
     const float cloud_density = glowing ? envelope(parameters.nebula_mask, parameters.nebula_alignment) : 0.0F;
     const float dust_density = dusty ? envelope(parameters.dust_mask, parameters.dust_alignment) : 0.0F;
     const auto emission = [&] {
         const float level = cloud(parameters.nebula, 3U);
-        const float4 hue = ramp_sample(colors, star_colors, palette_size - star_colors, 0.0F, level);
-        const float intensity = smootherstep(1.0F - parameters.nebula_density, 1.0F, level) * hue.a * parameters.nebula_gain;
-        return hue.rgb * intensity * metal::fast::powr(cloud_density, parameters.nebula_power);
+        const float3 radiance = star_palette(palette_size - star_colors, level, [&](const uint index) { return palette(star_colors + index); });
+        return radiance * (smootherstep(1.0F - parameters.nebula_density, 1.0F, level) * parameters.nebula_gain * metal::fast::powr(cloud_density, parameters.nebula_power));
     };
     const auto absorption = [&] {
         const float level = cloud(parameters.dust_noise, 4U);

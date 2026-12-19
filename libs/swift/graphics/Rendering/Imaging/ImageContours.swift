@@ -40,9 +40,10 @@ public enum ImageEdges: Sendable {
             }
         let resolved = EdgeResponseParameters(strongest: strongest, gain: gain)
         switch (operators.first, UInt32(exactly: operators.count)) {
-        case (let first?, let count?) where first.fitsTile && operators.dropFirst().allSatisfy(first.sharesWindow):
+        case (let first?, let count?) where first.tile != nil && operators.dropFirst().allSatisfy(first.sharesWindow):
             let record = ConvolutionEdgeParameters(window: first.window, response: resolved, count: count)
-            return [try ImageConvolution.sweep("convolution_edges_tiled", record, weights: operators.flatMap(\.weights), tiled: true, from: source, into: target)]
+            let weights = try target.device.buffer(copying: operators.flatMap(\.weights).span)
+            return [try first.sweep(weights: weights, into: target, reading: source, function: "convolution_edges_tiled", parameters: .value(record))]
         default:
             let response = try ImageGPU.surface(target)
             let totals = try [ImageGPU.surface(target), ImageGPU.surface(target)]
@@ -64,7 +65,7 @@ public enum ImageEdges: Sendable {
         try ImageGPU.requireDisjoint(reads, from: target)
         try RenderingError.require(width.isFinite && width >= 0 && least.isFinite && threshold.isFinite && (0...1).contains(minimumOpacity) && (0...1).contains(widthByStrength), .parameters)
         let labels = try [ImageGPU.surface(target), ImageGPU.surface(target)]
-        let colors = try [ImageGPU.table([ink], on: target.device), ImageGPU.table([underlay], on: target.device)]
+        let colors = try [ink, underlay].map { color throws(RenderingError) in try ImageContours.ink(color, on: target.device) }
         let flood = ImageContours.flood(labels, reach: 0.5 * (width * max(1, abs(least)) + 1))
         let parameters = ImageGPU.attach(
             LineParameters(width: .init(coverage: .init(), value: width, least: least), floor: minimumOpacity, widthByStrength: widthByStrength), [(\.width.coverage, coverage)])
@@ -123,7 +124,7 @@ public enum ImageContours: Sendable {
             let mask = marks[(stroke.marks.count - 1) % 2]
             let claim = claims[index % 2]
             let prior = index == 0 ? mask : claims[(index - 1) % 2]
-            let light = try ImageGPU.table([stroke.color], on: target.device)
+            let light = try Self.ink(stroke.color, on: target.device)
             var width = ImageGPU.attach(stroke.width, [(\.pixels.coverage, stroke.widthCoverage)])
             width.first = index == 0 ? 1 : 0
             width.hasTaper = stroke.taper == nil ? 0 : 1
@@ -144,6 +145,10 @@ public enum ImageContours: Sendable {
         return passes.flatMap(\.self)
     }
 
+    fileprivate static func ink(_ color: SIMD4<Float>, on device: any MTLDevice) throws(RenderingError) -> any MTLTexture {
+        try ImageGPU.table([color * SIMD4(color.w, color.w, color.w, 1)], on: device)
+    }
+
     fileprivate static func flood(_ labels: [any MTLTexture], reach: Float) -> (labels: any MTLTexture, passes: [Pass]) {
         let extent = Int(min(ceil(reach), Float(max(labels[0].width, labels[0].height))))
         let levels = Int.bitWidth - max(0, extent - 1).leadingZeroBitCount
@@ -157,7 +162,14 @@ public enum ImageContours: Sendable {
     private static func mark(_ mark: Mark, depth: any MTLTexture, prior: any MTLTexture, into target: any MTLTexture, first: Bool) throws(RenderingError) -> Pass {
         let beginning: UInt32 = first ? 1 : 0
         switch mark {
-        case .identity(let ids): return ImageGPU.kernel("outlines_identity", into: target, reading: [ids, depth, prior], buffers: [.value(IdentityOutlineParameters(first: beginning))])
+        case .identity(let ids):
+            let shader =
+                switch ids.pixelFormat {
+                case .r8Uint, .r16Uint, .r32Uint, .rg8Uint, .rg16Uint, .rg32Uint, .rgba8Uint, .rgb10a2Uint, .rgba16Uint, .rgba32Uint: "outlines_uint_identity"
+                case .r8Sint, .r16Sint, .r32Sint, .rg8Sint, .rg16Sint, .rg32Sint, .rgba8Sint, .rgba16Sint, .rgba32Sint: "outlines_int_identity"
+                default: "outlines_identity"
+                }
+            return ImageGPU.kernel(shader, into: target, reading: [ids, depth, prior], buffers: [.value(IdentityOutlineParameters(first: beginning))])
         case .crease(let normals, let radians):
             try RenderingError.require((0...Float.pi).contains(radians), .parameters)
             return ImageGPU.kernel("outlines_crease", into: target, reading: [normals, depth, prior], buffers: [.value(CreaseOutlineParameters(first: beginning, cosine: cos(radians)))])

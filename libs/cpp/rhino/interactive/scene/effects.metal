@@ -12,7 +12,6 @@
 
 struct Sample {
     float4 position [[position]];
-    float3 world [[user(locn1)]];
     float2 plane [[user(locn0)]];
 };
 
@@ -49,26 +48,28 @@ static inline auto bisector_of(const float2 incoming, const float2 outgoing) -> 
     return safe_normalize(metal::length_squared(middle) > FLT_MIN ? middle : float2(-incoming.y, incoming.x));
 }
 
-static inline auto dash_distance(const float along, const float dash_on, const float dash_cycle) -> float {
-    const float phase = folded(metal_wrap_mode_code_periodic, along, dash_cycle, 0.0F).x;
-    return phase <= dash_on ? -metal::min(phase, dash_on - phase) : metal::min(phase - dash_on, dash_cycle - phase);
-}
-
 static inline auto stroke_coverage(const Stroke_fragment sample, constant Stroke_uniforms& uniforms) -> float2 {
     const float axial = sample.local.x;
     const float2 end_local = sample.local - float2(sample.span, 0.0F);
-    const auto covered = [&] {
-        const float along = metal::mix(sample.alongs.x, sample.alongs.y, safe_div(axial, sample.span));
-        const float radius = stroke_radius(uniforms, metal::clamp(along, sample.alongs.x, sample.alongs.y));
-        const bool leading = -axial > end_local.x;
-        const uint end = leading ? uint(stroke_ends_start) : uint(stroke_ends_finish);
-        const bool flat = uniforms.cap == stroke_cap_flat && (sample.ends & end) != 0U;
-        const float beyond = metal::max(-axial, end_local.x);
-        const float body = flat ? metal::max(metal::abs(sample.local.y) - radius, beyond) : metal::length(float2(metal::max(beyond, 0.0F), sample.local.y)) - radius;
-        const float distance = uniforms.dash_cycle > 0.0F ? metal::max(body, dash_distance(along, uniforms.dash_on, uniforms.dash_cycle)) : body;
-        return float2(sdf_aa_fill(distance, 1.0F), sdf_aa_fill(distance - uniforms.spread, 1.0F));
+    const float along = metal::mix(sample.alongs.x, sample.alongs.y, safe_div(axial, sample.span));
+    const float radius = stroke_radius(uniforms, metal::clamp(along, sample.alongs.x, sample.alongs.y));
+    const uint end = -axial > end_local.x ? uint(stroke_ends_start) : uint(stroke_ends_finish);
+    const bool flat = uniforms.cap == stroke_cap_flat && (sample.ends & end) != 0U;
+    const float beyond = metal::max(-axial, end_local.x);
+    const float body = flat ? metal::max(metal::abs(sample.local.y) - radius, beyond) : metal::length(float2(metal::max(beyond, 0.0F), sample.local.y)) - radius;
+    const float aa = metal::max(metal::fwidth(body), 1.0F);
+    const float2 pad(0.0F, uniforms.spread);
+    const float2 coverage = metal::saturate(0.5F - (body - pad) / aa);
+    const auto dashed = [&] {
+        const float cycle = uniforms.dash_cycle;
+        const float2 open = metal::min(uniforms.dash_on + 2.0F * pad, cycle) / cycle;
+        const float2 phase = metal::fract((folded(metal_wrap_mode_code_periodic, along, cycle, 0.0F).x + pad) / cycle);
+        const float span = metal::max(1.0F, metal::fwidth(along)) / cycle;
+        const auto area = [open](const float2 x) { return metal::floor(x) * open + metal::min(metal::fract(x), open); };
+        return metal::min(coverage, metal::saturate((area(phase + 0.5F * span) - area(phase - 0.5F * span)) / span));
     };
-    return metal::dot(sample.local, sample.cuts.xy) >= 0.0F && metal::dot(end_local, sample.cuts.zw) <= 0.0F ? covered() : float2(0.0F);
+    const bool owns = metal::dot(sample.local, sample.cuts.xy) >= 0.0F && ((sample.ends & uint(stroke_ends_finish)) != 0U || metal::dot(end_local, sample.cuts.zw) < 0.0F);
+    return float(owns) * (uniforms.dash_cycle > 0.0F ? dashed() : coverage);
 }
 
 static inline auto stroke_coord(const Stroke_fragment sample) -> float3 {
@@ -97,7 +98,7 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
 
 [[vertex]] auto project(const uint index [[vertex_id]], constant Surface_vertex* const corners [[buffer(0)]]) -> Sample {
     const Surface_vertex corner = corners[index];
-    return Sample{float4(corner.clip), float3(corner.world), float2(corner.plane)};
+    return Sample{float4(corner.clip), float2(corner.plane)};
 }
 
 [[vertex]] auto stroke(const uint corner [[vertex_id]], const uint segment [[instance_id]], constant Stroke_point* const points [[buffer(0)]], constant Stroke_uniforms& uniforms [[buffer(1)]])
@@ -171,31 +172,35 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
     const float rim_width = uniforms.width + 2.0F * uniforms.spread;
     const auto inset_distance = [&] {
         const vector_clip clip = {
-            .bounds = float4(float2(-uniforms.radius), float2(diameter)), .molecule_offset = 0U, .quad_count = uniforms.clip_count, .opacity = 1.0F, .fill_rule = vector_fill_rule_non_zero
+            .bounds = float4(float2(-uniforms.radius), float2(diameter)), .point_offset = 0U, .quad_count = uniforms.clip_count, .opacity = 1.0F, .fill_rule = vector_fill_rule_non_zero
         };
         return vector_signed_distance(vector_field(clip, outline, sample.plane, rim_width + 1.0F), clip.fill_rule);
     };
     const float distance = uniforms.clip_count != 0U ? inset_distance() : metal::length(sample.plane) - uniforms.radius;
     const float edge = distance + 0.5F * rim_width;
-    const float fill = sdf_aa_fill(edge, 1.0F);
+    const float aa = metal::max(metal::fwidth(edge), 1.0F);
+    const float fill = sdf_aa_fill(edge, aa);
     const auto interior = [&] {
         constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_zero);
         constexpr metal::sampler nearest(metal::filter::nearest, metal::address::clamp_to_zero);
         constexpr metal_wrap_mode_code outside = metal_wrap_mode_code_black;
-        const auto premultiplied = [&](const metal::texture2d<float> texture, const float2 uv) {
+        const auto associated = [&](const metal::texture2d<float> texture, const float2 uv) {
             return bilinear(texture, uv * float2(texture_extent(texture)), outside, outside, float2(0.0F), [](const float4 color) { return premultiply(color); });
         };
         const float2 uv = uniforms.center + sample.plane * uniforms.texel;
+        const bool point_sample = uniforms.nearest != 0U;
         const bool straight = uniforms.opaque == 0U && uniforms.associated_alpha == 0U;
-        const auto sampled = [&] {
-            const float4 color = uniforms.nearest != 0U ? image.sample(nearest, uv) : image.sample(linear, uv);
-            return uniforms.opaque != 0U ? float4(color.rgb, 1.0F) : straight ? premultiply(color) : color;
+        const float4 color = point_sample ? image.sample(nearest, uv) : straight ? associated(image, uv) : image.sample(linear, uv);
+        const auto opaque = [&] {
+            const float2 border = metal::saturate(metal::min(uv, 1.0F - uv) * float2(texture_extent(image)) + 0.5F);
+            const float alpha = point_sample ? float(metal::all(uv >= 0.0F && uv < 1.0F)) : border.x * border.y;
+            return float4(color.rgb, alpha);
         };
-        const float4 picture = straight && uniforms.nearest == 0U ? premultiplied(image, uv) : sampled();
+        const float4 picture = uniforms.opaque != 0U ? opaque() : straight && point_sample ? premultiply(color) : color;
         const float4 tinted = blend_normal_premul(picture, uniforms.wash);
         const auto lettered = [&] {
             const float2 direction = float2(1.0F, uniforms.annotations == inset_annotations_bottom_up ? -1.0F : 1.0F);
-            return blend_normal_premul(tinted, premultiplied(annotations, 0.5F + sample.plane * direction / diameter));
+            return blend_normal_premul(tinted, associated(annotations, 0.5F + sample.plane * direction / diameter));
         };
         const auto ruled = [&] {
             const float2 delta = metal::abs(sample.plane - float2(0.0F, uniforms.baseline));
@@ -206,6 +211,6 @@ static inline auto sample_stops(const device Gradient_stop* const stops, const u
         };
         return (uniforms.annotations != inset_annotations_none ? lettered() : uniforms.ruler > 0.0F ? ruled() : tinted) * fill;
     };
-    const float4 frame = blend_normal_premul(uniforms.halo * sdf_aa_stroke(edge, rim_width, 1.0F), uniforms.rim * sdf_aa_stroke(edge, uniforms.width, 1.0F));
+    const float4 frame = blend_normal_premul(uniforms.halo * sdf_aa_stroke(edge, rim_width, aa), uniforms.rim * sdf_aa_stroke(edge, uniforms.width, aa));
     return uniforms.opacity * blend_normal_premul(fill > 0.0F ? interior() : float4(0.0F), frame);
 }

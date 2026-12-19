@@ -81,7 +81,7 @@
             <_CompilerFixture Include="%(_ResolvedFixturePack.PackageDirectory)/%(_ResolvedFixturePack.Folder)/*.dll" Group="%(_ResolvedFixturePack.Group)" />
             <_CompilerFixture Include="@(_AdditionalReference)" Group="Packages" />
             <_CompilerFixture Include="@(_AdditionalAnalyzer)" Group="Analyzers" />
-            <None Include="@(_CompilerFixture)" Link="Fixtures/%(Group)/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+            <None Include="@(_CompilerFixture)" Link="Fixtures/%(_CompilerFixture.Group)/%(_CompilerFixture.Filename)%(_CompilerFixture.Extension)" CopyToOutputDirectory="PreserveNewest" />
         </ItemGroup>
     </Target>
 </Project>

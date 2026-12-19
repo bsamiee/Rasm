@@ -1,8 +1,7 @@
-"""Node-graph reconciliation: modifier input stability across reorder, bystander preservation, nested panels, multi-input sort order, >63-byte `InterfaceKeys`, `MenuItems`, hash-guarded `Edited` (`Ramp`/`CurvePoints`), and `Generated` image reuse."""
+"""Preserve editable nodes and interface values across graph revisions."""
 
 import bpy
 from expression import Ok, Some
-from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
 import pytest
@@ -10,14 +9,17 @@ import pytest
 from rasm.blender.data.ids.evaluation import meshed
 from rasm.blender.data.ids.ownership import Ownership, Saved
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.rna.descriptors import written
-from rasm.blender.data.rna.paths import Struct
-from rasm.blender.nodes.graph import CurvePoints, End, Generated, Graph, INPUTS, Link, Node, Ramp, Stop
-from rasm.blender.nodes.interface import Interface, InterfaceKeys, InterfacePanel, MenuItem, MenuItems, owned, Socket
+from rasm.blender.data.rna.snapshots import assigned
+from rasm.blender.nodes.addressing import InterfaceKeys, owned
+from rasm.blender.nodes.content import CurvePoints, Ramp, Stop
+from rasm.blender.nodes.graph import End, Graph, INPUTS, Link, Node
+from rasm.blender.nodes.images import Generated
+from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.items import MenuItem, MenuItems
 from rasm.blender.nodes.reconcile import made, NodeGroup
 from rasm.blender_host.bench.scenes import digest_node_tree
-from rasm.records import content_hash
-from rasm.testing import settled
+from rasm.records.stores import content_hash
+from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -53,7 +55,6 @@ def _triangle_vertices(obj: bpy.types.Object, depsgraph: bpy.types.Depsgraph) ->
     with meshed(obj, depsgraph) as held:
         mesh = settled(held)
         (face,) = mesh.polygons
-        assert len(face.vertices) == 3
         return {tuple(mesh.vertices[index].co) for index in face.vertices}
 
 
@@ -66,7 +67,7 @@ def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(i
 
     original = Socket(key="first", kind=bpy.types.NodeSocketVector, default_value=(1.0, 2.0, 3.0))
     alternate = Socket(key="second", kind=bpy.types.NodeSocketVector, default_value=(9.0, 8.0, 7.0))
-    tree = settled(made(_translate_group((original, alternate), "first"), identity))
+    tree = settled(made(_translate_group((original, alternate), original.key), identity))
 
     bystander = tree.nodes.new(bpy.types.NodeFrame.__name__)
     bystander.label = "User's node"
@@ -77,18 +78,11 @@ def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(i
     assert isinstance(modifier, bpy.types.NodesModifier)
     modifier.node_group = tree
     translations = (("First", (4.0, -2.0, 8.0)), ("Second", (-3.0, 6.0, 2.0)))
-    sockets = tuple(modifier.path_resolve(f"properties.inputs.{initial_inputs[key]}") for key, _ in translations)
-    assert all(isinstance(socket, bpy.types.bpy_struct) for socket in sockets)
-
-    def translate(pair: tuple[Struct, tuple[str, tuple[float, float, float]]], /) -> None:
-        socket, (_, translation) = pair
-        settled(written(socket, ("value",), translation))
-
-    seq.iter(translate)(zip(sockets, translations, strict=True))
+    settled(assigned(modifier, {("properties", "inputs", initial_inputs[key], "value"): value for key, value in translations}))
 
     assert _triangle_vertices(moving, bpy.context.evaluated_depsgraph_get()) == {(4, -2, 8), (6, -2, 8), (4, 2, 8)}
 
-    assert settled(made(_translate_group((alternate, original), "second"), identity)) == tree
+    assert settled(made(_translate_group((alternate, original), alternate.key), identity)) == tree
     reconciled_inputs = _inputs_of(tree)
     assert list(reconciled_inputs) == ["Geometry", "Second", "First"]
     assert reconciled_inputs == initial_inputs
@@ -159,11 +153,11 @@ def test_multi_input_link_sort_order_reconciles_top_to_bottom(identity: Identity
 
     def link_order(tree: bpy.types.NodeTree) -> tuple[str, ...]:
         nodes = owned(tree, identity)
-        by_node = {node: key for key, node in nodes.items()}
+        by_node: dict[bpy.types.Node | None, str] = {node: key for key, node in nodes.items()}
         socket = nodes["join"].inputs["Geometry"]
         assert socket.links is not None
         links = sorted(socket.links, key=lambda link: link.multi_input_sort_id, reverse=True)
-        return tuple(by_node[node] for link in links if (node := link.from_node) is not None and node in by_node)
+        return tuple(by_node[link.from_node] for link in links)
 
     tree = settled(made(join_group(("a", "b", "c")), identity))
     assert link_order(tree) == ("a", "b", "c")
@@ -222,7 +216,6 @@ def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edi
 
     settled(made(build_group(reordered, ramp_v1, curves_v1), identity))
     expected_sockets = tuple((item.name, ids_before[item.name]) for item in reordered)
-    assert menu_node.outputs is not None
     assert menu_node.inputs is not None
     assert tuple((socket.name, socket.identifier) for socket in menu_node.outputs if isinstance(socket, bpy.types.NodeSocketBool)) == expected_sockets
     assert tuple((socket.name, socket.identifier) for socket in menu_node.inputs if isinstance(socket, bpy.types.NodeSocketFloat)) == expected_sockets

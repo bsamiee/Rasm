@@ -31,7 +31,7 @@ public class ArchiveGraphBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public ArchiveGraph Of() => RhinoBenchHost.Run(DigestValidator.Required(_index));
+    public ArchiveGraph Of() => RhinoBenchHost.Run(DigestValidator.Required(_index), CancellationToken.None);
 
     [GlobalCleanup]
     public void Verify() {

@@ -78,22 +78,25 @@ static_assert(__builtin_offsetof(Grid_layer, pattern) == 36U && __builtin_offset
 
 template <typename Site, typename Color>
 static inline auto color_field_shade(const float2 uv, const float2 aspect, const float falloff, const float hue, const float grain, const uint count, const Site site, const Color color) -> float4 {
-    const auto sum = [=](const auto& self, const uint index, const float4 accumulated, const float2 previous, const float nearest) -> float4 {
+    const auto sum = [=](const uint index, const metal::float2x4 held) {
         const float4 polar = color(index);
         const float distance = metal::length_squared((uv - site(index)) * aspect);
-        const float closest = metal::min(nearest, distance);
-        const float2 weight = metal::fast::exp(-falloff * (float2(nearest, distance) - closest));
+        const float closest = metal::min(held[1].z, distance);
+        const float2 weight = metal::fast::exp(-falloff * (float2(held[1].z, distance) - closest));
         const float opacity = weight.y * polar.w;
-        const float4 moments = accumulated * weight.x + float4(opacity * polar.x, opacity * polar.y, opacity, weight.y);
-        const float2 direction = previous * weight.x + opacity * polar.y * bearing(polar.z);
-        const auto painted = [&] {
-            const float2 average = moments.xy / moments.z;
-            const float angle = hue + (metal::any(direction != 0.0F) ? metal::precise::atan2(direction.y, direction.x) : 0.0F);
-            return float4(metal::max(oklab_to_rgb(float3(average.x, average.y * bearing(angle))) + grain, 0.0F), moments.z / moments.w);
-        };
-        return index + 1U < count ? self(self, index + 1U, moments, direction, closest) : moments.z > 0.0F ? painted() : float4(0.0F);
+        const float4 moments = held[0] * weight.x + float4(opacity * polar.x, opacity * polar.y, opacity, weight.y);
+        const float2 direction = held[1].xy * weight.x + opacity * polar.y * bearing(polar.z);
+        return metal::float2x4(moments, float4(direction, closest, 0.0F));
     };
-    return count > 0U ? sum(sum, 0U, float4(0.0F), float2(0.0F), MAXFLOAT) : float4(0.0F);
+    const auto held = fold(0U, count, 1U, metal::float2x4(float4(0.0F), float4(0.0F, 0.0F, MAXFLOAT, 0.0F)), sum);
+    const float4 moments = held[0];
+    const float2 direction = held[1].xy;
+    const auto painted = [&] {
+        const float2 average = moments.xy / moments.z;
+        const float angle = hue + (metal::any(direction != 0.0F) ? metal::precise::atan2(direction.y, direction.x) : 0.0F);
+        return float4(metal::max(oklab_to_rgb(float3(average.x, average.y * bearing(angle))) + grain, 0.0F), moments.z / moments.w);
+    };
+    return moments.z > 0.0F ? painted() : float4(0.0F);
 }
 
 static inline auto corner_shade(const float2 uv, const float ease, const float4 top_left, const float4 top_right, const float4 bottom_right, const float4 bottom_left) -> float4 {

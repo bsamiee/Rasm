@@ -1,4 +1,3 @@
-using System.Drawing;
 using Rasm.Drafting;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -86,7 +85,7 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
             select cloned,
             new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
-    public static IO<Bitmap> Preview(DimensionStyle style, Size pixels, bool transparent = false)
+    public static IO<System.Drawing.Bitmap> Preview(DimensionStyle style, System.Drawing.Size pixels, bool transparent = false)
         => IO.lift(() => Fault.Unless(pixels is { Width: > 0, Height: > 0 }, RhinoReason.OutOfRange, pixels))
             .Bind(_ => Scopes.Acquired(Calls.Of(() => style.CreatePreviewBitmap(pixels.Width, pixels.Height, transparent))))
             .OnMainThread;
@@ -171,8 +170,8 @@ public sealed class DimensionStyles : CurrentTable<DimensionStyle> {
     public static Step<DimensionStyle> SetClippingArrows(DimensionStyle.ClippingArrowType first, DimensionStyle.ClippingArrowType second, double length)
         => Step.Write<DimensionStyle>(style => IO.lift(() =>
             (Conversions.Known(first), Conversions.Known(second), Fault.Unless(length is >= 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, length))
-                .Apply((arrow1, arrow2, size) => {
-                    (style.ClippingArrowType1, style.ClippingArrowType2, style.ClippingArrowLength) = (arrow1, arrow2, size);
+                .Apply((arrow1, arrow2, _) => {
+                    (style.ClippingArrowType1, style.ClippingArrowType2, style.ClippingArrowLength) = (arrow1, arrow2, length);
                     return unit;
                 }).As())) with {
             Holds = Some<Func<DimensionStyle, bool>>(style => (style.ClippingArrowType1, style.ClippingArrowType2, style.ClippingArrowLength) == (first, second, length)),

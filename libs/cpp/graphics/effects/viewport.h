@@ -119,6 +119,8 @@ typedef struct shader_ground_reflection {
     simd_float4 trace;
     simd_float4 appearance;
     simd_float4 environment;
+    float normal_alignment;
+    float distance_fade_start;
 } shader_ground_reflection;
 
 typedef struct shader_surface_print {
@@ -200,7 +202,7 @@ static_assert(sizeof(shader_occlusion) == 192U && alignof(shader_occlusion) == 1
 static_assert(sizeof(shader_contact_shadow) == 208U && alignof(shader_contact_shadow) == 16U);
 static_assert(sizeof(shader_occluded_ghost) == 192U && alignof(shader_occluded_ghost) == 16U);
 static_assert(sizeof(shader_view_history) == 80U && alignof(shader_view_history) == 16U);
-static_assert(sizeof(shader_ground_reflection) == 256U && alignof(shader_ground_reflection) == 16U);
+static_assert(sizeof(shader_ground_reflection) == 272U && alignof(shader_ground_reflection) == 16U);
 static_assert(sizeof(shader_surface_print) == 80U && alignof(shader_surface_print) == 16U);
 static_assert(sizeof(shader_reference_grid) == 304U && alignof(shader_reference_grid) == 16U);
 static_assert(sizeof(shader_isoline_band) == 64U && alignof(shader_isoline_band) == 16U);

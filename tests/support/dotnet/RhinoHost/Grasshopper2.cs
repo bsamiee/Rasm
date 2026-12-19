@@ -55,7 +55,7 @@ public static class GrasshopperHost {
             : output.State.Data.Tree() switch {
                 Tree<T> typed => typed,
                 null => Fault.Of(RhinoReason.Missing, output.InstanceId),
-                var tree => Try.lift(() => tree.MapPears<T>((site, pear) => pear switch {
+                var tree => Try.lift(() => tree.MapPears((site, pear) => pear switch {
                     Pear<T> native => Fin.Succ(native),
                     { Item: T item } => Fin.Succ(Garden.Pear(item, pear.Meta)),
                     _ => Fault.Of(RhinoReason.Mismatched, (output.InstanceId, site, pear.Type, typeof(T))),

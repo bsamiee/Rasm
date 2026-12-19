@@ -4,6 +4,7 @@
 
 #include "graphics/shading/color.h"
 #include "graphics/shading/perceptual.h"
+#include "graphics/shading/primitives.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -17,16 +18,22 @@ static inline auto compare_magnitude(const Reference a, const Candidate b, const
     const float4 lab_a = compare_vector(a(float2(0.0F)), encoding);
     const float4 lab_b = compare_vector(b(float2(0.0F)), encoding);
     const float4 residual = lab_a - lab_b;
-    const auto reach = [=](const int row) { return int(metal::fast::sqrt(float(radius * radius - row * row) + 0.5F)); };
-    const auto nearest = [&](const int2 cell, const float2 held) {
-        const float4 nearby_b = compare_vector(b(float2(cell)), encoding);
-        const float4 nearby_a = compare_vector(a(float2(cell)), encoding);
-        return metal::min(held, float2(metal::length_squared(lab_a - nearby_b), metal::length_squared(lab_b - nearby_a)));
-    };
-    const auto search = [&](const auto& self, const int2 cell, const int limit, const float2 held) -> float2 {
-        const int2 step = cell.x < limit ? int2(cell.x + 1, cell.y) : int2(cell.y < radius ? -reach(cell.y + 1) : 0, cell.y + 1);
-        return cell.y <= radius ? self(self, step, cell.x < limit ? limit : -step.x, metal::any(cell != 0) ? nearest(cell, held) : held) : held;
-    };
-    const float2 best = search(search, int2(0, -radius), 0, float2(metal::length_squared(residual)));
-    return float2(metal::fast::sqrt(metal::max(best.x, best.y)), residual.x);
+    const float4 best = fold(0U, radius > 0 ? uint(2 * radius + 1) : 0U, 1U, float4(float2(metal::length_squared(residual)), float2(residual.x)), [&](const uint row, const float4 held) {
+        const int y = int(row) - radius;
+        const int reach = int(metal::fast::sqrt(float(radius * radius - y * y) + 0.5F));
+        return fold(0U, uint(2 * reach + 1), 1U, held, [&](const uint column, const float4 closest) {
+            const float2 shift(int(column) - reach, y);
+            const auto nearest = [&] {
+                const float4 forward = lab_a - compare_vector(b(shift), encoding);
+                const float4 reverse = compare_vector(a(shift), encoding) - lab_b;
+                const float2 distances(metal::length_squared(forward), metal::length_squared(reverse));
+                const bool2 nearer = distances < closest.xy;
+                return float4(metal::select(closest.xy, distances, nearer), metal::select(closest.zw, float2(forward.x, reverse.x), nearer));
+            };
+            return metal::any(shift != 0.0F) ? nearest() : closest;
+        });
+    });
+    const float tied = 0.5F * (best.z + best.w);
+    const float lightness = best.x > best.y ? best.z : best.y > best.x ? best.w : tied != 0.0F ? tied : residual.x;
+    return float2(metal::fast::sqrt(metal::max(best.x, best.y)), lightness);
 }

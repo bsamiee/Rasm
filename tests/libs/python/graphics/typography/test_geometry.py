@@ -3,6 +3,7 @@
 from itertools import chain, pairwise, repeat
 import math
 
+from fontTools.misc.arrayTools import calcBounds
 from fontTools.misc.transform import Transform
 from hypothesis import given, strategies
 import pytest
@@ -75,9 +76,7 @@ def test_offset_grows_an_outline_whose_raw_rim_refuses_the_boolean() -> None:
     )
     distance = 387.17793103448275
     grown = offset(outline, distance)
-    (xmin, ymin, xmax, ymax), (left, bottom, right, top) = (
-        (min(xs), min(ys), max(xs), max(ys)) for held in (outline, grown) for xs, ys in (([point.x for contour in held for point in contour], [point.y for contour in held for point in contour]),)
-    )
+    (xmin, ymin, xmax, ymax), (left, bottom, right, top) = (calcBounds(tuple((point.x, point.y) for contour in held for point in contour)) for held in (outline, grown))
     reaches = (xmin - left, ymin - bottom, right - xmax, top - ymax)
     assert all(distance - 1 <= reach <= 4 * distance for reach in reaches), reaches
     assert area(grown) > area(outline)

@@ -46,15 +46,19 @@ enum ImageGPU {
         return try device.texture(descriptor)
     }
 
-    static func match(_ inputs: [any MTLTexture], _ target: any MTLTexture) throws(RenderingError) {
-        try requireMatchingExtent(inputs, target)
-        try requireDisjoint(inputs, from: target)
+    static func match(_ inputs: [any MTLTexture], _ target: any MTLTexture, sampling tables: [any MTLTexture] = []) throws(RenderingError) {
+        try requireMatchingExtent(inputs, target, sampling: tables)
+        try requireDisjoint(inputs + tables, from: target)
     }
 
-    static func requireMatchingExtent(_ inputs: [any MTLTexture], _ target: any MTLTexture) throws(RenderingError) {
-        try RenderingError.require(([target] + inputs).allSatisfy { texture in texture.textureType == .type2D }, .textureType(.type2D))
-        try RenderingError.require(inputs.allSatisfy { input in input.device === target.device }, .sameDevice)
+    static func requireMatchingExtent(_ inputs: [any MTLTexture], _ target: any MTLTexture, sampling tables: [any MTLTexture] = []) throws(RenderingError) {
+        try requireCompatible(inputs + tables, target)
         try RenderingError.require(inputs.allSatisfy { input in input.width == target.width && input.height == target.height }, .matchingExtent)
+    }
+
+    static func requireCompatible(_ inputs: [any MTLTexture], _ target: any MTLTexture) throws(RenderingError) {
+        try RenderingError.require(target.textureType == .type2D && inputs.allSatisfy { $0.textureType == .type2D }, .textureType(.type2D))
+        try RenderingError.require(inputs.allSatisfy { input in input.device === target.device }, .sameDevice)
     }
 
     static func requireDisjoint(_ inputs: [any MTLTexture], from target: any MTLTexture) throws(RenderingError) {
@@ -68,13 +72,11 @@ enum ImageGPU {
     }
 
     static func kernel(
-        _ function: String, into target: any MTLTexture, reading inputs: [any MTLTexture] = [], buffers: [Pass.Argument] = [], grid: Pass.Grid? = nil, indirectReads: [any MTLAllocation]? = nil
+        _ function: String, into target: any MTLTexture, alsoWriting outputs: [any MTLTexture] = [], reading inputs: [any MTLTexture] = [], buffers: [Pass.Argument?] = [], grid: Pass.Grid? = nil,
+        indirectReads: [any MTLAllocation]? = nil
     ) -> Pass {
-        let buffers =
-            indirectReads.map { reads in
-                let uses = reads.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) }
-                return buffers.prefix(1).map { $0.declaringAccesses(uses) } + buffers.dropFirst()
-            } ?? buffers
-        return Pass(function, bindings: Pass.bindings([target] + inputs, buffers: buffers), library: .rendering, grid: grid)
+        let accesses = indirectReads.map { $0.map { PassResourceUsage(resource: $0, access: .read(stages: .dispatch)) } }
+        let arguments = accesses.map { uses in buffers.prefix(1).map { $0?.declaringAccesses(uses) } + buffers.dropFirst() } ?? buffers
+        return Pass(function, bindings: Pass.bindings([target] + outputs + inputs, buffers: arguments), library: .rendering, grid: grid)
     }
 }

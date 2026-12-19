@@ -1,6 +1,9 @@
 """Light shafts and lens flares generated about a frame position or a bound scene object seen through the camera."""
 
+from collections.abc import Callable, Mapping
 from enum import auto, Enum
+from functools import partial
+from itertools import starmap
 from math import tau
 from typing import Annotated, Final, override
 
@@ -11,21 +14,27 @@ import msgspec
 from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.rna.conditions import Present
 from rasm.blender.data.rna.descriptors import Descriptor
+from rasm.blender.nodes.content import Ramp, Stop
 from rasm.blender.nodes.expressions import EXPRESSIONS
-from rasm.blender.nodes.graph import Expr, math, mixed, Ramp, Scalar, Stop, switched, vector, xyz
-from rasm.blender.nodes.interface import Interface, InterfacePanel, MenuItem, MenuItems, Socket, StockInput
+from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.items import MenuItem, MenuItems
+from rasm.blender.nodes.stock import StockInput
+from rasm.blender.nodes.terms import Expr, math, mixed, repeat_zone, Scalar, switched, Term, vector, xyz
 from rasm.blender.nodes.textures import Noise
-from rasm.blender.render.compositor.effects import captured, chosen, CompositorEffect, CompositorRecord, depth_precise, EffectScale, entry_input, GraphInputs, path_key, valued
-from rasm.blender.render.compositor.filters import Emission, emission, emitted, Gradient, Tint
-from rasm.blender.render.compositor.geometry import bases, Basis, coverage, dimensions, highlight, HIGHLIGHTS, Perlin, rotated, textured
-from rasm.blender.render.compositor.optics import CLOCK, Clock, clocked, hashed, SEED, Sighted, timing
+from rasm.blender.render.compositor.coordinates import dimensions
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, depth_precise
+from rasm.blender.render.compositor.emission import Emission, emission, emitted, emitter, Gradient, Tint
+from rasm.blender.render.compositor.filters import glare, highlight, HIGHLIGHTS
+from rasm.blender.render.compositor.inputs import captured, chosen, entry_input, GraphInputs, path_key, valued
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, hashed, SEED
+from rasm.blender.render.compositor.optics import Sighted
+from rasm.blender.render.compositor.procedural import bases, Basis, Perlin, textured
+from rasm.blender.render.compositor.shapes import coverage, rotated
 from rasm.blender.render.layers.passes import PassRequest
 from rasm.blender.scene.cameras import camera_type
 from rasm.imaging.geometry.lenses import Aperture, fringed
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import accumulated, combined, Outcome, paired
-
-from .glare import glared
+from rasm.records.faults import accumulated, combined, Outcome, paired
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -106,12 +115,10 @@ class LightRays(CompositorRecord, frozen=True, kw_only=True):
         """Adds highlight shafts marched toward the source through its depth gaps."""
         key = highlight(shell.color, shell.input(THRESHOLD), shell.input(SMOOTHNESS))
         position, front, occluded = located(shell)
-        rays = glared(
+        rays = glare(
             vector("SCALE", key, 1.0 - occluded),
             "Sun Beams",
-            ("Sun Position", shell.space.sampled(position)),
-            ("Size", shell.input(LENGTH) * shell.space.greater / vector("LENGTH", dimensions(shell.color))),
-            ("Jitter", shell.input(JITTER)),
+            inputs={"Sun Position": shell.space.sampled(position), "Size": shell.input(LENGTH) * shell.space.greater / vector("LENGTH", dimensions(shell.color)), "Jitter": shell.input(JITTER)},
         )
         return Ok(mixed(1.0, shell.color, vector("SCALE", vector("MULTIPLY", rays, shell.input(COLOR)), front), blend="ADD"))
 
@@ -149,7 +156,8 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
             return math("MINIMUM", distance / length, 1.0), remaining * remaining
 
         position, front, occluded = located(shell)
-        axis, offset = position * frame.extent - center, frame.point - position * frame.extent
+        source = position * frame.extent
+        axis, offset = source - center, frame.point - source
         rho, pixel, radius = vector("LENGTH", offset), 1.0 / frame.greater, read(RADIUS)
         edge, diameter = rho - radius, Some(radius * 2.0)
         disc = coverage(edge, diameter, 0.0, pixel)
@@ -171,14 +179,17 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
             (HALO, self.halo_emission, coverage(math("MULTIPLY_ADD", width, -0.5, abs(delta)), Some(width), read(HALO, RING_EDGE), pixel), math("ADD", delta / width, 0.5, clamp=True)),
         )
         first, last, variation = read(GHOSTS, FIRST), read(GHOSTS, LAST), read(GHOSTS, VARIATION)
+        along = vector("DOT_PRODUCT", frame.point - center, axis) / vector("DOT_PRODUCT", axis, axis)
+        graded = math("DIVIDE", along - first, last - first, clamp=True)
+        reflections = GHOSTS.title
 
-        def imaged(index: int) -> tuple[Expr, Expr]:
+        def reflected(evaluate: Callable[[tuple[Scalar, *tuple[Scalar, ...]]], tuple[Expr, ...]], index: Expr, state: Mapping[str, Expr]) -> Mapping[str, Term]:
             drawn = hashed(seed, float(stream(LensFlare.ghosts_emission)), instance=index)
             shrink = 1.0 - variation * drawn["X"]
             slot = math("MULTIPLY_ADD", drawn["Y"] - 0.5, variation, index + 0.5) / self.count
             magnification = mixed(slot, first, last)
             flipped = vector("SCALE", frame.point - vector("MULTIPLY_ADD", axis, magnification, center), math("MULTIPLY_ADD", magnification < 0.0, -2.0, 1.0))
-            point = xyz(flipped["X"] * read(GHOSTS, SQUEEZE), flipped["Y"] * -1.0)
+            point = xyz(flipped["X"] * read(GHOSTS, SQUEEZE), -flipped["Y"])
             bearing, reach = math("ARCTAN2", point["Y"], point["X"]), vector("LENGTH", point)
             outer, inner = self.iris.radial(bearing, EXPRESSIONS), self.iris.radial(bearing, EXPRESSIONS, self.iris.obstruction)
             size = read(GHOSTS, GHOST_RADIUS) * shrink
@@ -191,22 +202,21 @@ class LensFlare(CompositorRecord, frozen=True, kw_only=True):
                 return switched(extent > 0.0, 0.0, held)
 
             channels = xyz(*map(channel, fringed(read(GHOSTS, FRINGE), EXPRESSIONS)))
-            return (vector("SCALE", channels, 1.0 / (shrink * shrink)) if self.iris.obstruction < 1.0 else xyz()), slot
+            mask = vector("SCALE", channels, 1.0 / (shrink * shrink)) if self.iris.obstruction < 1.0 else xyz()
+            light = evaluate((slot if self.grading is Grading.INSTANCE else graded,))[0]
+            return {reflections: state[reflections] + vector("MULTIPLY", mask, light)}
 
-        images = tuple(map(imaged, range(self.count)))
-        along = vector("DOT_PRODUCT", frame.point - center, axis) / vector("DOT_PRODUCT", axis, axis)
-        graded = math("DIVIDE", along - first, last - first, clamp=True)
-        head, *tail = (slot if self.grading is Grading.INSTANCE else graded for _, slot in images)
+        def lit(panel: InterfacePanel, light: Emission, weight: Expr, tone: Expr) -> Outcome[Expr]:
+            return emitted(shell, panel.panel(LIGHT), light, (tone,)).map(lambda colors: switched(read(panel), (0.0, 0.0, 0.0), vector("SCALE", colors[0], weight)))
 
-        def summed(section_lights: tuple[tuple[Expr, ...], ...], ghost_lights: tuple[Expr, ...]) -> Expr:
-            first_light, *lighted = (switched(read(panel), (0.0, 0.0, 0.0), vector("SCALE", light, weight)) for (panel, _, weight, _), (light, *_) in zip(sections, section_lights))
-            first_glow, *glows = (vector("MULTIPLY", mask, light) for (mask, _), light in zip(images, ghost_lights))
-            total = sum((*lighted, switched(read(GHOSTS), (0.0, 0.0, 0.0), sum(glows, first_glow))), first_light)
+        def summed(section_lights: tuple[Expr, ...], ghost_lights: Expr) -> Expr:
+            first, *rest = section_lights
+            total = sum(rest, first) + switched(read(GHOSTS), (0.0, 0.0, 0.0), ghost_lights)
             return mixed(1.0, shell.color, vector("SCALE", total, visible), blend="ADD")
 
-        return combined(
-            summed, accumulated(emitted(shell, panel.panel(LIGHT), light, (tone,)) for panel, light, _, tone in sections), emitted(shell, GHOSTS.panel(LIGHT), self.ghosts_emission, (head, *tail))
-        )
+        carry = ((reflections, bpy.types.NodeSocketVector, (0.0, 0.0, 0.0)),)
+        ghosts = emitter(shell, GHOSTS.panel(LIGHT), self.ghosts_emission).map(lambda evaluate: repeat_zone(self.count, carry, partial(reflected, evaluate), key=Some(GHOSTS.key))[reflections])
+        return combined(summed, accumulated(starmap(lit, sections)), ghosts)
 
     requested = staticmethod(depth_precise)
 
@@ -285,25 +295,22 @@ def source_checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 light_rays: Final = CompositorEffect(
-    record=LightRays,
+    LightRays,
     interface=Interface(inputs=(THRESHOLD, SMOOTHNESS, LENGTH, JITTER, COLOR), panels=(SOURCE,)),
-    scale=EffectScale.BROAD,
     synonyms=("light rays", "god rays", "sun beams", "sunbeams", "light shafts", "crepuscular rays", "volumetric light"),
     main=path_key(LENGTH),
     usual=(0.2, 0.8),
     check=Some(source_checked),
 )
 lens_flare: Final = CompositorEffect(
-    record=LensFlare,
+    LensFlare,
     interface=Interface(inputs=(RADIUS, SEED), panels=(SOURCE, HOTSPOT, STARBURST, ANAMORPHIC, HALO, GHOSTS)),
-    scale=EffectScale.BROAD,
     synonyms=("lens flare", "flare", "starburst", "halo", "ghosts", "anamorphic", "streak", "sun flare"),
     main=path_key(RADIUS),
     usual=(0.005, 0.03),
     check=Some(source_checked),
-    derives=(timing,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Grading", "LensFlare", "LightRays", "lens_flare", "light_rays"]
+__all__ = ["Grading", "lens_flare", "light_rays"]

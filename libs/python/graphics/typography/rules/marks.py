@@ -12,11 +12,12 @@ lazy from expression.extra.result import catch
 lazy from fontTools.misc.transform import Offset, Scale, Transform
 lazy import pathops
 
-lazy from rasm.records import Outcome
+lazy from rasm.records.faults import Outcome
 
 from ..faces.declaration import Em, Ratio, Recipe, Script
 from . import measures
-lazy from ..faces.glyphs import Glyph, Joinings, Mark, Point, Side, Source, traced
+lazy from ..faces.glyphs import Glyph, Mark, Point, Side, Source, traced
+lazy from ..faces.joining import Joinings
 lazy from ..faces.layout import Chain, Contextual, Ligatures, Single
 lazy from ..faces.names import Form, GlyphName
 lazy from ..outlines import measure, paths
@@ -55,17 +56,15 @@ class Marks(measures.Rule, frozen=True, kw_only=True):
                 def rebuilt(code: int, recipe: Recipe, /) -> tuple[tuple[Point, ...], ...]:
                     size = (self.small if " SMALL " in unicodedata.name(chr(code)) else 1.0) * span
                     match recipe:
-                        case Recipe.BAR:
+                        case Recipe.BAR | Recipe.DOUBLED:
                             turn = Offset(0.0, size / 4).rotate(math.radians(slant - measure.moments(stem.contours).angle)).translate(0.0, -size / 4)
-                            return measure.restroked(paths.transformed(_fit(stem.contours, lambda own: (math.hypot(size, size / 2) - pen) / own.height), turn), pen)
-                        case Recipe.DOUBLED:
-                            bar = rebuilt(code, Recipe.BAR)
-                            return paths.union(bar, paths.transformed(bar, Offset(*Transform().rotate(math.radians(slant)).transformVector((0.0, pen + stack)))))
-                        case Recipe.HEAD:
-                            return measure.restroked(_fit(head, lambda own: size / 2 / own.height), pen)
-                        case Recipe.HEADS:
-                            damma = rebuilt(code, Recipe.HEAD)
-                            return paths.union(damma, paths.transformed(damma, Offset(-size / 2 - stack, 0.35 * size / 2).scale(0.75).translate(-size / 2, 0.0)))
+                            shape = measure.restroked(paths.transformed(_fit(stem.contours, lambda own: (math.hypot(size, size / 2) - pen) / own.height), turn), pen)
+                            repeat = Offset(*Transform().rotate(math.radians(slant)).transformVector((0.0, pen + stack)))
+                            doubled = recipe is Recipe.DOUBLED
+                        case Recipe.HEAD | Recipe.HEADS:
+                            shape = measure.restroked(_fit(head, lambda own: size / 2 / own.height), pen)
+                            repeat = Offset(-size / 2 - stack, 0.35 * size / 2).scale(0.75).translate(-size / 2, 0.0)
+                            doubled = recipe is Recipe.HEADS
                         case Recipe.TEETH:
                             return measure.restroked(_fit(teeth, lambda own: size / own.width), pen)
                         case Recipe.RING:
@@ -88,14 +87,16 @@ class Marks(measures.Rule, frozen=True, kw_only=True):
                                     for x, y in ((-unit / 2, 0.0), (unit / 2, 0.0), (0.0, unit))
                                 )
                             )
+                    return paths.union(shape, paths.transformed(shape, repeat)) if doubled else shape
 
                 def changed(glyph: Glyph, code: int, /) -> Glyph:
                     recipe = script.recipes[code]
+                    codes = glyph.codes | {code}
                     match glyph.contours:
                         case ():
                             held = rebuilt(code, recipe)
                         case drawn if self.drawn or abs(measure.stroke(drawn) / pen - 1) <= self.tolerance:
-                            return copy.replace(source.named[glyph.name.text], codes=glyph.codes | {code}, advance=0.0)
+                            return copy.replace(source.named[glyph.name.text], codes=codes, advance=0.0)
                         case drawn:
                             held = measure.restroked(drawn, pen)
                     opened = tuple(
@@ -107,16 +108,12 @@ class Marks(measures.Rule, frozen=True, kw_only=True):
                         for void in voids
                         if (across := 2 * measure.inradius(void)) < least
                     )
-                    return copy.replace(glyph, codes=glyph.codes | {code}, advance=0.0, contours=paths.combined(held, paths.union(*opened), pathops.PathOp.DIFFERENCE) if opened else held)
+                    return copy.replace(glyph, codes=codes, advance=0.0, contours=paths.combined(held, paths.union(*opened), pathops.PathOp.DIFFERENCE) if opened else held)
 
                 return Ok(
                     source.replaced(
                         *(copy.replace(glyph, advance=0.0) for glyph in source.by_role(Mark)),
-                        *(
-                            changed(glyph, code) if glyph.name.text in source.named else copy.replace(glyph, contours=rebuilt(code, script.recipes[code]))
-                            for glyph, code in _targets(source, joinings, script.recipes)
-                            if isinstance(glyph.role, Mark)
-                        ),
+                        *(changed(glyph, code) for glyph, code in _targets(source, joinings, script.recipes) if isinstance(glyph.role, Mark)),
                     )
                 )
             case Error() as refused:
@@ -257,8 +254,3 @@ def _fit(contours: tuple[tuple[Point, ...], ...], scale: Callable[[paths.Box], f
             return contours
         case own:
             return paths.transformed(contours, Scale(scale(own)).translate(-own.middle[0], -own.ymin))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Marks", "QuranicMarks", "WordSigns"]

@@ -1,185 +1,169 @@
-"""Darkroom render queue from dispatch to written frames: the dispatch job preparing a ramped plane's queue, then the supervisor rendering every frame and delivering its temporal denoise companion, each round already a set of fresh Blender processes."""
+"""Prepare a saved Darkroom queue and supervise its delivery through fresh Blender workers."""
 
+from collections.abc import Callable
 from contextlib import ExitStack
 from functools import partial
-from importlib import import_module
-import os
+from os import fsdecode
 from pathlib import Path
-import shutil
-import subprocess
-from tempfile import mkdtemp
-from types import ModuleType, SimpleNamespace
+from statistics import median
+from tempfile import TemporaryDirectory
+from time import perf_counter_ns, time_ns
 
 import bpy
-from expression import NOTHING, Some
-from expression.collections import seq
-from expression.extra.result import catch
-import msgspec
+from expression import Ok
 import numpy
 import pytest
 
-from rasm.blender.render import Dispatcher, Sent
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.render.sessions.dispatch import QueueRun
+from rasm.blender.render.sessions.members import Category
+from rasm.blender.render.sessions.planning import Observed, ranged, RenderScope
 from rasm.blender_host.bench.devices import configure_cycles_cpu
-from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
-from rasm.blender_host.pixels import read_exr
-from rasm.testing import settled
+from rasm.blender_host.bench.scenes import attach_exr_compositor_sink, emission_plane
+from rasm.blender_host.pixels import pixel_at, read_exr
+from rasm.blender_host.plugin import CallOp, Installed
+from rasm.rendering.batch.targets import JobFile
 from rasm.testing.arrays import digest_array
-from rasm.testing.bench import BenchmarkFixture
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-_EXPOSURE = 1.0
-_QUEUES = (pytest.param(4, 64, 64, id="frames=4-size=64x64"), pytest.param(8, 1920, 1080, id="frames=8-size=1920x1080"))
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
-class _LogEntry(msgspec.Struct, frozen=True, kw_only=True):
-    """Severity of one structured worker log entry."""
-
-    severity_number: int
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _sent(dispatcher: Dispatcher, /) -> Sent:
-    """Reads the prepared queue, failing a refused or unpublished one."""
-    observed = settled(dispatcher.observation(bpy.context))
-    assert isinstance(observed, Some)
-    assert not observed.value.refused
-    sent = observed.value.sent
-    assert isinstance(sent, Some)
-    return sent.value
-
-
-# --- [BENCHMARKS] -----------------------------------------------------------------------
+from rasm.testing.bench import BenchmarkFixture, digest_bytes
+from rasm.testing.outcomes import settled
 
 
 @pytest.mark.enable_socket
-@pytest.mark.parametrize("frames,width,height", _QUEUES)
+@pytest.mark.parametrize("width,height", [pytest.param(320, 180, id="size=320x180"), pytest.param(1920, 1080, id="size=1920x1080")])
 def test_queue_pipeline(
     benchmark: BenchmarkFixture,
-    request: pytest.FixtureRequest,
-    addon: ModuleType,
-    darkroom: SimpleNamespace,
+    installed: Installed,
+    identity: Identity,
     camera_scene: bpy.types.Scene,
-    blender_artifacts: Path,
-    frames: int,
+    exposed: Callable[[bpy.types.Scene, float], bpy.types.SceneCompositorEffect],
+    call_op: CallOp,
+    tmp_path: Path,
     width: int,
     height: int,
 ) -> None:
-    """Measures one queue per round from dispatch to the supervisor's exit, every round's plan, progress, and interior temporal frames audited outside the timing and every round writing the same frames."""
+    """Measure dispatch and supervision of the same temporal sequence at both resolutions."""
     configure_cycles_cpu(camera_scene, threads=4, resolution=(width, height))
     camera_scene.render.compositor_device = "CPU"
-    camera_scene.compositor_effects.clear()
-    camera_scene.frame_end = frames
-    ramp = tuple((index + 2) / (frames + 6) for index in range(frames))
+    camera_scene.frame_end = 8
+    frames = tuple(ranged(camera_scene).numbers)
+    ramp = tuple(index / (len(frames) + 6) for index in range(2, len(frames) + 2))
+    exposure_stops = 1.0
     camera = camera_scene.camera
     assert camera is not None
     assert isinstance(camera.data, bpy.types.Camera)
-    camera.location = (0.0, 0.0, 16.0)
-    camera.data.type, camera.data.ortho_scale = "ORTHO", 16.0
-    mesh = bpy.data.meshes.new("BenchQueuePlane")
-    mesh.from_pydata(((-4.0, -4.0, 0.0), (4.0, -4.0, 0.0), (4.0, 4.0, 0.0), (-4.0, 4.0, 0.0)), (), ((0, 1, 2, 3),))
-    camera_scene.collection.objects.link(bpy.data.objects.new("BenchQueuePlane", mesh))
-    material = bpy.data.materials.new("BenchQueueEmission")
-    tree = material.node_tree
-    assert tree is not None
-    tree.nodes.clear()
-    emission = tree.nodes.new(bpy.types.ShaderNodeEmission.__name__)
-    tree.links.new(emission.outputs["Emission"], tree.nodes.new(bpy.types.ShaderNodeOutputMaterial.__name__).inputs["Surface"])
-    mesh.materials.append(material)
-    color = emission.inputs["Color"]
-    assert isinstance(color, bpy.types.NodeSocketColor)
+    camera.location.z = 16.0
+    camera.data.type, camera.data.ortho_scale = "ORTHO", camera.location.z
+    _, color = emission_plane(camera_scene, size=camera.data.ortho_scale / 2, name="Queue Ramp")
 
-    def keyframed(frame: int, value: float) -> None:
-        color.default_value = (value, value, value, 1.0)
-        assert color.keyframe_insert(data_path="default_value", frame=frame)
+    for frame, level in zip(frames, ramp, strict=True):
+        color.default_value = (level, level, level, 1.0)
+        color.keyframe_insert(data_path="default_value", frame=frame)
 
-    seq.iter(lambda frame: keyframed(*frame))(enumerate(ramp, start=1))
-    darkroom.place(camera_scene, darkroom.catalog.exposure, values={darkroom.catalog.STOPS.key: _EXPOSURE})
-    settings = settled(darkroom.temporal.temporal_denoise.settings.bound(darkroom.identity)).struct(camera_scene)
+    exposed(camera_scene, exposure_stops)
+    temporal = installed("render.temporal").temporal_denoise
+    settings = settled(temporal.settings.read(identity, camera_scene))
     settings.enabled, settings.value = True, 1.0
-    sink = attach_exr_compositor_sink(camera_scene)
-    queue = next(row for row in darkroom.renders.rows if isinstance(row, darkroom.render.QueueRun))
-    preferences = settled(queue.preference.read(darkroom.identity))
-    preferences.kind, preferences.folder = "JobFile", str(blender_artifacts)
-    preferences.command = preferences.topic = ""
-    preferences.awake = preferences.shutdown = False
-    dispatcher = settled(queue.bound(darkroom.identity))
-    host = dispatcher.host
-    load = partial(import_module, package=addon.__name__)
-    supervision, jobs, records = (load(path) for path in (".rasm.rendering.batch.supervision", ".rasm.rendering.batch.queue", ".rasm.records"))
-    domain, operator = darkroom.identity.name(bpy.types.Operator, queue.dispatching.key).split(".", 1)
-    dispatch = getattr(getattr(bpy.ops, domain), operator)
-    render_log = darkroom.identity.telemetry.logs / f"{host.commands[supervision.RunCommand.RENDER]}.log"
-    logged = catch(lambda: render_log.stat().st_size, exception=OSError)().default_value(0)
-    expected = tuple(range(1, frames + 1))
-    levels = numpy.asarray(ramp[1:-1], dtype=numpy.float32) * 2**_EXPOSURE
-    interior = numpy.stack((levels, levels, levels, numpy.ones_like(levels)), axis=-1)
-    digests: list[str] = []
 
+    sink = attach_exr_compositor_sink(camera_scene)
+    queue_type = installed("rasm.blender.render.sessions.dispatch").QueueRun
+    queue: QueueRun[Category] = next(row for row in installed("render.workflow").rows if isinstance(row, queue_type))
+    preferences = settled(queue.preference.read(identity))
+    dispatcher = settled(queue.bound(identity))
+    host = dispatcher.state.host
+    supervision, jobs, run_host = map(installed, ("rasm.rendering.batch.supervision", "rasm.rendering.batch.queue", "rasm.rendering.batch.host"))
     supervised = partial(supervision.Run, target=supervision.LocalMachine(retries=0, sampled=False))
+    blender = bpy.context.preferences
+    assert blender is not None
+    layout = blender.filepaths
+    observations: list[tuple[dict[str, int], dict[str, object]]] = []
+    elapsed: list[tuple[int, int, int]] = []
+    rounds = 3
+    levels = numpy.asarray(ramp[1:-1], dtype=numpy.float32) * 2**exposure_stops
+    expected = numpy.column_stack((levels, levels, levels, numpy.ones_like(levels)))
 
     def released() -> None:
-        dispatcher.state.unwatched()
-        dispatcher.state.preparing = NOTHING
+        settled(dispatcher.state.close())
         settled(host.pruned(lambda _: ()))
 
-    def setup() -> tuple[tuple[Path], dict[str, object]]:
-        folder = Path(mkdtemp(prefix="round-", dir=blender_artifacts))
-        sink.directory = str(Path(os.fsdecode(bpy.path.template_escape(str(folder / "composite")))) / "{blend_name}")
-        blender = bpy.context.preferences
-        assert blender is not None
-        blender.filepaths.render_output_directory = str(folder)
-        assert bpy.ops.wm.save_userpref() == {"FINISHED"}
-        assert bpy.ops.wm.save_as_mainfile(filepath=str(folder / "BenchQueue.blend")) == {"FINISHED"}
-        return (folder,), {}
+    def observation() -> Observed:
+        return settled(dispatcher.observation(bpy.context)).value
 
-    def pipeline(folder: Path, /) -> Path:
-        assert dispatch(scope="LAYER") == {"FINISHED"}
-        preparing = dispatcher.state.preparing
-        assert isinstance(preparing, Some)
-        _, process = preparing.value
-        with ExitStack() as cleanup:
-            cleanup.callback(process.wait)
-            cleanup.callback(process.kill)
+    def inspect_frame(path: Path, /) -> tuple[str, tuple[float, ...]]:
+        plane = read_exr(path)
+        assert plane.shape == (height, width, 4)
+        return digest_array(plane), pixel_at(plane, width // 2, height // 2)
+
+    with ExitStack() as profile, ExitStack() as round_files:
+        profile.callback(bpy.ops.wm.save_userpref)
+        profile.callback(setattr, layout, "render_output_directory", layout.render_output_directory)
+        profile.callback(setattr, layout, "save_version", layout.save_version)
+        layout.save_version = 0
+        for key, value in {"kind": JobFile.__name__, "folder": str(tmp_path), "command": "", "topic": "", "awake": False, "shutdown": False}.items():
+            if preferences.is_property_set(key, ghost=False):
+                profile.callback(setattr, preferences, key, getattr(preferences, key))
+            else:
+                profile.callback(preferences.property_unset, key)
+            setattr(preferences, key, value)
+
+        def setup() -> tuple[tuple[Path], dict[str, object]]:
+            folder = Path(round_files.enter_context(TemporaryDirectory(dir=tmp_path)))
+            round_files.callback(released)
+            sink.directory = str(Path(fsdecode(bpy.path.template_escape(str(folder / "composite")))) / "{blend_name}")
+            layout.render_output_directory = str(folder)
+            preferences.folder = str(folder)
+            assert bpy.ops.wm.save_userpref() == {"FINISHED"}
+            assert bpy.ops.wm.save_as_mainfile(filepath=str(folder / "BenchQueue.blend")) == {"FINISHED"}
+            return (folder,), {}
+
+        def pipeline(folder: Path, /) -> Path:
+            epoch, started = time_ns(), perf_counter_ns()
+            assert settled(call_op(identity, queue.dispatching.key, {"scope": RenderScope.LAYER.name})) == {"FINISHED"}
+            preparing = dispatcher.state.preparing
+            assert preparing is not None
+            _, process = preparing
             assert process.wait(timeout=60) == 0
-        binary, *args = host.argv(supervision.RunCommand.SUPERVISE, supervised(queue=_sent(dispatcher).issued[0]))
-        with (folder / "supervisor.log").open("wb") as stream:
-            subprocess.run((binary, "--offline-mode", *args), stdout=stream, stderr=subprocess.STDOUT, timeout=600, check=True)
-        return folder
+            observed = observation()
+            binary, *args = host.argv(run_host.RunCommand.SUPERVISE, supervised(queue=observed.sent.value.issued[0]))
+            dispatched = perf_counter_ns()
+            settled(host.run(observed.plan, (binary, "--offline-mode", *args), lambda child: Ok(child.wait(timeout=600)), owned=True))
+            elapsed.append((epoch, dispatched - started, perf_counter_ns() - dispatched))
+            return folder
 
-    def audited(folder: Path, /) -> None:
-        with ExitStack() as cleanup:
-            cleanup.callback(released)
-            sent = _sent(dispatcher)
-            base, temporal = sent.queue.jobs
-            assert (temporal.raw_source, temporal.prerequisites) == (0, (0,))
-            assert tuple(base.frames.numbers) == tuple(temporal.frames.numbers) == base.raw_frames == expected
-            stem = supervised(queue=sent.issued[0]).key_for(sent.queue, host).hex()
-            progress = settled(records.RecordFile(path=host.path(stem, supervision.RunFile.PROGRESS), decoder=jobs.PROGRESS_DECODER).read())
-            assert progress.ending is jobs.Ending.SUCCEEDED, (folder / "supervisor.log").read_text(encoding="utf-8", errors="replace")
-            assert not progress.pending
+        def collect(folder: Path, /) -> None:
+            epoch, dispatch_ns, supervision_ns = elapsed.pop()
+            observed = observation()
+            sent = observed.sent.value
+            base, denoised = sent.queue.jobs
+            assert tuple(base.frames.numbers) == base.raw_frames == frames == tuple(denoised.frames.numbers)
+            assert (denoised.raw_source, denoised.prerequisites) == (0, (0,))
+            ((progress, _),) = observed.progress.to_list()
+            assert progress.ending is jobs.Ending.SUCCEEDED
             assert tuple((mark.job, mark.frame) for mark in progress.marks) == sent.queue.steps
-            written = numpy.stack(tuple(map(read_exr, sorted((folder / "composite" / Path(temporal.file).stem).glob("*.exr")))))
-            assert written.shape == (frames, height, width, 4)
-            numpy.testing.assert_allclose(written[:, 0, 0], numpy.zeros((frames, 4)), rtol=0.0, atol=0.004)
-            numpy.testing.assert_allclose(written[1:-1, height // 2, width // 2], interior, rtol=0.0, atol=0.004)
-            digests.append(digest_array(written))
-        shutil.rmtree(folder)
+            paths = sorted((folder / "composite" / Path(denoised.file).stem).glob("*.exr"))
+            published = tuple(path.stat().st_mtime_ns - epoch for path in paths)
+            fingerprints, center = zip(*map(inspect_frame, paths), strict=True)
+            assert len(center) == len(frames)
+            numpy.testing.assert_allclose(center[1:-1], expected, rtol=0.0, atol=0.004)
+            sample = {
+                "queue_dispatch_ns": dispatch_ns,
+                "queue_supervision_ns": supervision_ns,
+                "queue_first_exr_write_ns": min(published),
+                "queue_worker_render_ns": round(progress.elapsed.total_seconds() * 1e9),
+            }
+            observations.append((
+                sample,
+                {
+                    "exr_write_ns_by_frame": published,
+                    "worker_ns_by_step": tuple(round(mark.elapsed.total_seconds() * 1e9) for mark in progress.marks),
+                    "digest": digest_bytes("".join(fingerprints).encode()),
+                },
+            ))
+            round_files.close()
 
-    with ExitStack() as cleanup:
-        cleanup.callback(released)
-        last = benchmark.pedantic(pipeline, setup=setup, teardown=audited, rounds=3, warmup_rounds=1)
-        match request.config.getoption("benchmark_disable"):
-            case True:
-                audited(last)
-            case _:
-                pass
-    with render_log.open("rb") as stream:
-        stream.seek(logged)
-        assert all(entry.severity_number < 17 for entry in msgspec.json.Decoder(_LogEntry).decode_lines(stream.read()))
-    assert len(set(digests)) == 1
-    benchmark.extra_info["digest"] = digests[0]
+        last = benchmark.pedantic(pipeline, setup=setup, teardown=collect, rounds=rounds, warmup_rounds=1)
+        if elapsed:
+            collect(last)
+    measured = observations[-rounds:]
+    benchmark.extra_info.update(
+        {name: median(sample[name] for sample, _ in measured) for name in measured[0][0]}, digest=measured[-1][1]["digest"], queue_observations=[sample | detail for sample, detail in measured]
+    )

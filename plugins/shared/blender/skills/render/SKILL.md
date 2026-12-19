@@ -167,6 +167,8 @@ Light linking on an emitter names `light_linking.receiver_collection` and `block
 - `new(name=...)` adds an active effect with `enable_for_render` and `enable_for_preview` on
 - Effects run in collection order, skipping effects with no group or with `enable_for_render` off, `render.use_compositing = False` skipping the stack
 - Viewport compositors read `enable_for_preview` in place of `enable_for_render`
+- Use `compositor_proxy_use_preview_scale` and `compositor_proxy_preview_scale` for interactive preview quality
+- Use `compositor_proxy_adapt_to_render_scale` to scale input media and pixel-unit values with render scale or viewport zoom
 - First enabled effects take `scene.view_layers[0]` Combined pass at their first input, transparent black while that layer's `use` is off
 - Effects with no Group Output node pass transparent black on, and a last enabled one blanks the render
 - Later effects take the previous effect's first output, transparent black after no output socket, opaque black after a `NodeSocketFloat` one
@@ -211,6 +213,7 @@ def stacked(context: bpy.types.Context, scene: bpy.types.Scene, groups: Sequence
 - Multilayer stills write `<directory>/<file_name>.exr` with one part per item, single-layer stills `<directory>/<file_name><item>.<ext>`
 - Animations insert frame numbers before extension (`sg_beauty0003.png`), and `#` runs in `file_name` take the frame in every render, stills included
 - Muted nodes and nodes with no linked input write nothing
+- For File Output nodes, collect written files from the owned output directory because node, item, and project variables affect their names
 
 ## [05]-[RENDERS]
 
@@ -257,7 +260,7 @@ Written names derive from `render.filepath`, its templates, and the scene format
 - Video names take the container extension and scene `frame_start` to `frame_end` whatever the call's range
 - `render.filepath` and File Output paths resolve templates (`{blend_name}`, `{scene_name}`, `{camera_name}`, `{resolution_x}`, `{fps}`)
 - Text joined into a template path doubles its braces (`{{`), a lone brace raising `RuntimeError` at `frame_path` and render
-- `render.frame_path(frame=..., view=...)` returns the written name with templates expanded, `bpy.path.abspath` leaving them in braces
+- Resolve scene animation output and its templates with `RenderSettings.frame_path(frame=..., view=...)`
 - `use_file_extension` swaps a known extension of another format (`a.jpg` written as `a.png`), and off it writes no extension
 - `render.file_extension` reads the suffix the scene format writes
 

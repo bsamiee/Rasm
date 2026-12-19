@@ -22,7 +22,7 @@ constexpr constant float deposit_units = 0x1p12F;
         const auto elements = starts.elements;
         const Coverage_place place{float4(0.0F, 0.0F, extent), float2(0.0F), 1.0F, metal_display_encoding_linear_srgb, {}};
         const auto read = scatter_reader(starts, place, [&](const float2 at) { return half4(half3(half(food.sample(linear, at).r)), 1.0H); });
-        const auto sample = [&](const auto& again, const uint attempt) __attribute__((always_inline)) -> float4 {
+        const auto sample = [&](const uint attempt, const float4 held) -> float4 {
             const float4 random = unit_draws(pcg(uint4(index, seed, attempt, 1U)));
             const float octave = metal::min(-metal::log2(metal::max(random.z, FLT_MIN)) * 0.5F, float(elements.levels - 1U));
             const auto lattice = scatter_lattice(elements, int(octave));
@@ -33,11 +33,11 @@ constexpr constant float deposit_units = 0x1p12F;
             const float2 offset = bearing(random.w * math_tau) * (metal::fast::sqrt(element.draw.x) * element.size * side);
             const float2 position = center + offset;
             const bool inside = metal::all(position >= 0.0F) && metal::all(position < extent);
-            return element.share > 0.0F && element.size > 0.0F && inside ? float4(position, draws.z * math_tau, element.gain * element.share)
-                   : attempt < 7U                                        ? again(again, attempt + 1U)
-                                                                         : float4(0.0F);
+            return element.share > 0.0F && element.size > 0.0F && inside ? float4(position, draws.z * math_tau, element.gain * element.share) : held;
         };
-        return sample(sample, 0U);
+        const auto searching = [](const float4 held) { return held.w < 0.0F; };
+        const float4 place_found = fold(0U, 8U, 1U, float4(0.0F, 0.0F, 0.0F, -1.0F), sample, searching);
+        return searching(place_found) ? float4(0.0F) : place_found;
     };
     agents[index] = starts.elements.levels > 0U ? clustered() : float4(draws.xy * extent, draws.z * math_tau, 1.0F);
 }
@@ -45,7 +45,7 @@ constexpr constant float deposit_units = 0x1p12F;
 [[kernel]] void trail_agents(device float4* const agents [[buffer(0)]],
     device metal::atomic_uint* const deposits [[buffer(1)]],
     constant float4& sensor [[buffer(2)]],
-    constant float3& movement [[buffer(3)]],
+    constant float4& movement [[buffer(3)]],
     constant uint2& key [[buffer(4)]],
     metal::texture2d<float, metal::access::sample> trail [[texture(0)]],
     metal::texture2d<float, metal::access::sample> food [[texture(1)]],
@@ -69,7 +69,12 @@ constexpr constant float deposit_units = 0x1p12F;
             const auto choose = [&] { return left == right ? (unit_draws(pcg(uint3(index, key.x, key.y))).x - 0.5F) * 2.0F : metal::sign(right - left); };
             return center >= metal::max(left, right) ? agent.z : coordinate_remainder(metal::fma(sensor.z, choose(), agent.z), math_tau);
         };
-        const float angle = sensor.x > 0.0F && sensor.z > 0.0F ? steered() : agent.z;
+        const float directed = sensor.x > 0.0F && sensor.z > 0.0F ? steered() : agent.z;
+        const auto perturbed = [&] {
+            const float turn = 2.0F * unit_draws(pcg(uint4(index, key.x, key.y, 3U))).x - 1.0F;
+            return coordinate_remainder(metal::fma(turn, movement.w, directed), math_tau);
+        };
+        const float angle = movement.w > 0.0F ? perturbed() : directed;
         const float2 direction = angle == agent.z ? heading : bearing(angle);
         const float2 position = metal::fract((agent.xy + direction * movement.x) / extent) * extent;
         agents[index] = float4(position, angle, agent.w);

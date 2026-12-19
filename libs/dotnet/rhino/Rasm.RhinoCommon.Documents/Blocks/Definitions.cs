@@ -300,20 +300,21 @@ public static class Definitions {
              }))
              from containerIds in updateNested && keepPlaced ? Containers(doc, definition) : IO.pure(Seq<Guid>())
              from moved in IO.lift(() => Fault.Unless(doc.InstanceDefinitions.ModifyInsertionPlane(local.Index, insertion), RhinoReason.Declined, definition))
-             from kept in moves.MapM(move => IO.lift(() => Fault.Unless(doc.Objects.Transform(move.Id, move.Compensation, deleteOriginal: true) != Guid.Empty, RhinoReason.Declined, move.Id)))
-             from nested in containerIds.MapM(containerId =>
-                 (from container in Local(doc, containerId)
-                  let parts = Conversions.Rows(container.GetObjects())
-                  from updated in parts.Exists(part => part.Geometry is InstanceReferenceGeometry reference && reference.ParentIdefId == definition)
-                      ? (from geometries in Scopes.Acquired(Scopes.Transfer(parts.Map(part =>
-                             part.Geometry is InstanceReferenceGeometry reference && reference.ParentIdefId == definition
-                                 ? IO.lift<GeometryBase>(() => new InstanceReferenceGeometry(reference.ParentIdefId, reference.Xform * origin))
-                                 : Calls.Copied(part.Geometry))))
-                         from attributes in Scopes.Acquired(Scopes.Transfer(parts.Map(static part => Calls.Of(part.Attributes.Duplicate))))
-                         from modified in Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(container.Index, geometries, attributes))
-                         select modified).Bracket()
-                      : unitIO
-                  select updated).Bracket())
+             from kept in moves.IterM(move => IO.lift(() => Fault.Unless(doc.Objects.Transform(move.Id, move.Compensation, deleteOriginal: true) != Guid.Empty, RhinoReason.Declined, move.Id)))
+             from nested in containerIds.IterM(containerId => Local(doc, containerId).Bind(container => {
+                 Seq<RhinoObject> parts = Conversions.Rows(container.GetObjects());
+                 Seq<GeometryBase> geometry = parts.Map(static part => part.Geometry).Strict();
+                 Seq<IO<GeometryBase>> geometries = geometry.Map(part => part is InstanceReferenceGeometry reference && reference.ParentIdefId == definition
+                     ? IO.lift<GeometryBase>(() => new InstanceReferenceGeometry(reference.ParentIdefId, reference.Xform * origin))
+                     : Calls.Copied(part));
+                 Seq<IO<ObjectAttributes>> attributes = parts.Map(static part => Calls.Of<ObjectAttributes>(part.Attributes.Duplicate));
+                 return geometry.Exists(part => part is InstanceReferenceGeometry reference && reference.ParentIdefId == definition)
+                     ? (from movedGeometry in Scopes.Acquired(Scopes.Transfer(geometries))
+                        from copiedAttributes in Scopes.Acquired(Scopes.Transfer(attributes))
+                        from modified in Calls.Accepted(() => doc.InstanceDefinitions.ModifyGeometry(container.Index, movedGeometry, copiedAttributes))
+                        select modified).Bracket()
+                     : unitIO;
+             }).Bracket())
              select unit).Bracket(),
             new Redraw.Silent()).Map(static _ => unit).OnMainThread;
 
@@ -387,8 +388,8 @@ public static class Definitions {
     private static Seq<(string Key, string Value)> SortedStrings(NameValueCollection? values)
         => values is null
             ? []
-            : toSeq(values.AllKeys).Choose(key => Optional(key).Map(name => (Key: name, Value: Conversions.Unset(Optional(values[name])))))
-                .OrderBy(static pair => pair.Key, StringComparer.Ordinal).Strict();
+            : toSeq(toSeq(values.AllKeys).Choose(key => Optional(key).Map(name => (Key: name, Value: Conversions.Unset(Optional(values[name])))))
+                .OrderBy(static pair => pair.Key, StringComparer.Ordinal)).Strict();
 
     private static IO<(uint Shape, UInt128 Dress, Seq<string> References)> Member(RhinoDoc doc, RhinoObject member)
         => (from dress in use(() => member.Attributes.Duplicate())
@@ -397,7 +398,7 @@ public static class Definitions {
             let sectionStyle = Optional(doc.SectionStyles.FindIndex(dress.SectionStyleIndex)).Map(static row => row.Name)
             let hatchPattern = member.Geometry is Hatch hatch ? Optional(doc.HatchPatterns.FindIndex(hatch.PatternIndex)).Map(static row => row.Name) : None
             let material = Optional(doc.Materials.FindIndex(dress.MaterialIndex)).Map(static row => $"{row.Id}:{row.RenderMaterialInstanceId}")
-            let renderMaterial = Optional(dress.RenderMaterial).Map(static row => $"{row.Id}")
+            let renderMaterial = Optional(member.RenderMaterial).Map(static row => $"{row.Id}")
             let references = Seq(
                 Conversions.Unset(Optional(doc.Layers.FindIndex(dress.LayerIndex)).Map(static row => row.FullPath)),
                 Conversions.Unset(linetype),

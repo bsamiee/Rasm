@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Collections.Generic;
+using System.Diagnostics.CodeAnalysis;
 using System.IO.Compression;
 using System.Net;
 using System.Text;
@@ -234,7 +235,7 @@ public sealed class ComputeSessionTests {
         });
         using HttpClient client = new(handler);
         ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(client) };
-        SolveContext context = SolveContext.From(LengthUnit.Meters, s_tolerances, dataVersion: 8, dataFormat: GrasshopperDataFormat.Resthopper).ThrowIfFail();
+        SolveContext context = SolveContext.From(UnitSystem.Meters, s_tolerances, dataVersion: 8, dataFormat: GrasshopperDataFormat.Resthopper).ThrowIfFail();
         byte[] definitionBytes = Encoding.UTF8.GetBytes("<ghx/>");
         RequestIdentity identity = RequestIdentity.Create(clock);
 
@@ -358,54 +359,60 @@ public sealed class ComputeSessionTests {
     // --- [CANCELLATION_AND_LIFECYCLE]
 
     [Fact]
-    public async Task CallerCancellationTimeProviderDeadlineAndCloseDrainBehaveDeterministically() {
+    public async Task CallerCancellationDeadlinesAndClosingInterruptRequestsAndPreserveTheBorrowedClient() {
         FakeTimeProvider clock = new();
-        TaskCompletionSource<Unit> entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        StubHandler handler = new(async (request, token) => {
-            string? path = request.RequestUri?.AbsolutePath;
-            _ = entered.TrySetResult(unit);
-            if (path is "/hang") {
-                await Task.Delay(Timeout.InfiniteTimeSpan, clock, token);
-                return TextResponse(HttpStatusCode.OK, "never");
-            }
-
-            return TextResponse(HttpStatusCode.OK, "healthy");
+        CancellationToken testCancellation = TestContext.Current.CancellationToken;
+        TaskCompletionSource<CancellationToken> entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        StubHandler handler = new(async (request, token) => request.RequestUri?.AbsolutePath switch {
+            "/hang" => await WaitForCancellationAsync(token),
+            "/healthcheck" => TextResponse(HttpStatusCode.OK, "healthy"),
+            var path => throw new InvalidOperationException($"Unexpected transport route: {path}"),
         });
         using HttpClient borrowed = new(handler);
         ComputeAddress address = ComputeAddress.From(s_endpoint).ThrowIfFail() with { Client = Some(borrowed) };
         GeometryCall hang = GeometryCall.Of("hang", []).ThrowIfFail();
         await using ComputeSession session = (await Expect.RunSafeAsync(ComputeSession.Open(address, clock))).ThrowIfFail();
 
-        using (CancellationTokenSource callerCancel = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken)) {
+        using (CancellationTokenSource callerCancel = CancellationTokenSource.CreateLinkedTokenSource(testCancellation)) {
             using EnvIO scope = EnvIO.New(token: callerCancel.Token);
-            Task<Fin<Seq<JsonElement>>> pending = session.Invoke(hang).RunSafeAsync(scope).AsTask();
-            _ = await entered.Task;
+            Task<OperationCanceledException> cancelled = Assert.ThrowsAnyAsync<OperationCanceledException>(() => session.Invoke(hang).RunSafeAsync(scope).AsTask());
+            CancellationToken transport = await entered.Task.WaitAsync(testCancellation);
             await callerCancel.CancelAsync();
-            Error cancelError = (await pending).RequireFailure();
-            Assert.True(Errors.Cancelled.Is(cancelError));
+            _ = await cancelled;
+            Assert.True(transport.IsCancellationRequested);
         }
 
         entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         RequestIdentity shortTimeout = RequestIdentity.From(Guid.CreateVersion7(clock.GetUtcNow()), timeout: Some(NodaTime.Duration.FromSeconds(2))).ThrowIfFail();
         Task<Fin<Seq<JsonElement>>> timedCall = Expect.RunSafeAsync(session.Invoke(hang, Some(shortTimeout)));
-        _ = await entered.Task;
-        clock.Advance(TimeSpan.FromSeconds(3));
+        CancellationToken timedTransport = await entered.Task.WaitAsync(testCancellation);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        Assert.False(timedTransport.IsCancellationRequested);
+        clock.Advance(TimeSpan.FromSeconds(1));
         Error timeoutError = (await timedCall).RequireFailure();
         Assert.True(Errors.TimedOut.Is(timeoutError));
 
         entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<Fin<Seq<JsonElement>>> inFlight = Expect.RunSafeAsync(session.Invoke(hang));
-        _ = await entered.Task;
+        CancellationToken closingTransport = await entered.Task.WaitAsync(testCancellation);
         Task<Fin<Unit>> close1 = Expect.RunSafeAsync(session.Close);
         Task<Fin<Unit>> close2 = Expect.RunSafeAsync(session.Close);
         _ = (await close1).ThrowIfFail();
         _ = (await close2).ThrowIfFail();
         _ = Expect.FailedReason(await inFlight, RhinoReason.Unavailable);
+        Assert.True(closingTransport.IsCancellationRequested);
         Assert.True(session.IsClosed);
         _ = await Expect.FailReasonAsync(session.Health(), RhinoReason.Unavailable);
 
-        using HttpResponseMessage afterClose = await borrowed.GetAsync(new Uri(s_endpoint, "healthcheck"), TestContext.Current.CancellationToken);
+        using HttpResponseMessage afterClose = await borrowed.GetAsync(new Uri(s_endpoint, "healthcheck"), testCancellation);
         Assert.Equal(HttpStatusCode.OK, afterClose.StatusCode);
+
+        async Task<HttpResponseMessage> WaitForCancellationAsync(CancellationToken token) {
+            Task wait = Task.Delay(Timeout.InfiniteTimeSpan, clock, token);
+            entered.SetResult(token);
+            await wait;
+            return TextResponse(HttpStatusCode.OK, "never");
+        }
     }
 
     // --- [LOCAL_HOST]
@@ -427,7 +434,8 @@ public sealed class ComputeSessionTests {
 
     private static HttpResponseMessage TextResponse(HttpStatusCode status, string text) => new(status) { Content = new StringContent(text, Encoding.UTF8, "text/plain") };
 
-    private static HttpResponseMessage JsonResponse(HttpStatusCode status, string json) => new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
+    private static HttpResponseMessage JsonResponse(HttpStatusCode status, [StringSyntax(StringSyntaxAttribute.Json)] string json)
+        => new(status) { Content = new StringContent(json, Encoding.UTF8, "application/json") };
 
     private static HttpResponseMessage AdvertiseGzip(HttpResponseMessage response) {
         _ = response.Headers.TryAddWithoutValidation("Accept-Encoding", "gzip");

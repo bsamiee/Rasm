@@ -2,19 +2,22 @@
 
 from collections.abc import Callable
 from contextlib import ExitStack
-from functools import partial
+from dataclasses import dataclass, field
+import os
 from pathlib import Path, PurePath
-from typing import override, Self
+from typing import override
 
 from blender_asset_tracer.blendfile.exceptions import BlendFileError
 from blender_asset_tracer.file_usage import Options
-from blender_asset_tracer.pack import BATPacker, BATPackReporter
+from blender_asset_tracer.pack import BATPacker, BATPackReporter, FileTransferProtocol
 from blender_asset_tracer.path_rewriting_process import BackgroundProcessNotRunningError
-import bpy
-from expression import Error, NOTHING, Ok, Option, option, Result, Some
+from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
-from rasm.records import Fault, Faults, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
+
+from ..errors import HostReason
+from .sessions import BlendFile, Pending
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -31,119 +34,112 @@ class Pack(msgspec.Struct, frozen=True, kw_only=True):
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
+@dataclass(slots=True)
 class PackReport(BATPackReporter):
-    """Reporter collecting copied paths and faults from a `BATPacker` transfer."""
-
-    __slots__ = ("_copied", "_faults")
-
-    def __init__(self) -> None:
-        """Starts with empty copy and fault lists."""
-        self._copied: list[Path] = []
-        self._faults: list[Fault] = []
-
-    @property
-    def copied(self) -> tuple[Path, ...]:
-        """Files copied into the pack directory, sorted by path."""
-        return tuple(sorted(self._copied))
-
-    @property
-    def skipped(self) -> tuple[Fault, ...]:
-        """Faults reported during packing, in encounter order."""
-        return tuple(self._faults)
+    copied: set[Path] = field(default_factory=set)
+    faults: list[Fault] = field(default_factory=list)
+    missing: dict[PurePath, Path] = field(default_factory=dict)
 
     @override
     def on_error_on_error(self, message: str, exception: Exception) -> None:
-        self._faults.extend(Fault.of(Reason.FAILED, message, exception))
+        self.faults.extend(Fault.of(Reason.FAILED, message, exception))
 
     @override
     def on_copy_start(self, src: Path, dest: PurePath) -> None:
-        pass
+        """Leaves retried copies to BAT until their terminal result."""
 
     @override
     def on_copy_done(self, src: Path, dest: PurePath) -> None:
-        self._copied.append(Path(dest))
+        self.copied.add(Path(dest))
 
     @override
     def on_copy_error(self, src: Path, dest: PurePath, errormsg: str) -> None:
-        self._faults.extend(Fault.of(Reason.UNWRITABLE, dest, errormsg))
+        self.faults.extend(Fault.of(Reason.UNWRITABLE, dest, errormsg))
 
     @override
     def on_rewrite_start(self, blendfile: Path, save_to: Path) -> None:
-        pass
+        """Awaits the rewrite result."""
 
     @override
     def on_rewrite_done(self, blendfile: Path, save_to: Path) -> None:
-        pass
+        """Leaves the rewritten file with BAT for transfer."""
 
     @override
     def on_rewrite_error(self, blendfile: Path, save_to: Path, errormsg: str) -> None:
-        self._faults.extend(Fault.of(Reason.UNWRITABLE, save_to, errormsg))
+        self.faults.extend(Fault.of(Reason.UNWRITABLE, save_to, errormsg))
 
     @override
     def on_missing_file(self, blendfile: Path, relpath_in_pack: PurePath) -> None:
-        self._faults.extend(Fault.of(Reason.ABSENT, blendfile.parent, member=blendfile.name))
+        self.missing[relpath_in_pack] = blendfile
 
-
-class Packing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Active `WorkStep` packing a saved `.blend` session and its linked dependencies into an isolated directory."""
-
-    packer: BATPacker
-    report: PackReport
-    release: ExitStack
-    finished: Callable[[Outcome[Pack]], Outcome[object]]
-
-    @classmethod
-    def started(cls, target: Path, project: Path, finished: Callable[[Outcome[Pack]], Outcome[object]], /) -> Outcome[Self]:
-        """Starts copying a clean saved session into `target`, holding abort until completion."""
-        report = PackReport()
-        packer = BATPacker(project, Options(), report, pack_target_dir=target)
-        release = ExitStack()
-        release.callback(packer.abort)
-        return (
-            option
-            .of_optional(bpy.data.filepath or None)
-            .filter(lambda _: not bpy.data.is_dirty)
-            .to_result_with(lambda: Fault.of(Reason.UNMET, "session", member="saved session file"))
-            .bind(lambda _: bat_called(packer.start).map_error(partial(Fault.of, Reason.UNREADABLE, project)).or_else_with(partial(aborted, release)))
-            .map(lambda _: cls(packer=packer, report=report, release=release, finished=finished))
+    def receipt(self, packer: BATPacker, optional: Callable[[Path], bool], /) -> Outcome[Pack]:
+        source = packer.source_file_info().source_path
+        origins = {info.relpath_in_pack: info.source_path for info in packer.all_files_to_copy().values()}
+        missing = tuple(
+            (origin != source and optional(origin), Fault(reason=Reason.ABSENT, subject=str(relative), member=str(origin)))
+            for relative, emitted in self.missing.items()
+            for origin in (origins.get(relative, emitted),)
         )
-
-    @property
-    def pack(self) -> Pack:
-        """Current pack summary: blend path, copied files, skipped faults, and transfer counts."""
-        return Pack(blend=self.packer.blendfile_location_abspath(), files=self.report.copied, skipped=self.report.skipped, transferred=self.packer.num_files_to_transfer())
-
-    def advanced(self) -> Outcome[Option[Self]]:
-        """Advances one transfer step, finalizing with the pack on completion or aborting on failure."""
-        stepped = bat_called(self.packer.step)
-        match stepped.map_error(partial(Fault.of, Reason.UNREADABLE, self.packer.project_root)):
-            case Ok(pending) if pending:
-                return Ok(Some(self))
-            case Ok():
-                self.release.pop_all()
-                return self.finished(Ok(self.pack)).map(lambda _: NOTHING)
-            case Error(faults):
-                self.release.close()
-                return self.finished(Error(faults)).map(lambda _: NOTHING)
+        match (*self.faults, *(fault for skipped, fault in missing if not skipped)):
+            case (first, *rest):
+                return Error((first, *rest))
+            case () if packer.is_aborted:
+                return Error(Fault.of(HostReason.CANCELLED, source))
+            case _:
+                return Ok(
+                    Pack(
+                        blend=packer.blendfile_location_abspath(),
+                        files=tuple(sorted(self.copied)),
+                        skipped=tuple(fault for skipped, fault in missing if skipped),
+                        transferred=packer.num_files_to_transfer(),
+                    )
+                )
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def aborted[T](release: ExitStack, faults: Faults) -> Outcome[T]:
-    """Aborts the held packer while preserving its refusal faults."""
-    release.close()
-    return Error(faults)
+def packing(
+    target: Path | FileTransferProtocol,
+    finished: Callable[[Outcome[Pack]], Outcome[object] | None],
+    /,
+    *,
+    project: Path | None = None,
+    options: Options | None = None,
+    optional: Callable[[Path], bool] = lambda _: False,
+) -> Outcome[Pending[Pack]]:
+    """Transfers a saved blend and its dependencies, preserving paths under its Blender project."""
+    session = BlendFile.read()
 
+    def started(source: Path) -> Outcome[Pending[Pack]]:
+        report = PackReport()
+        try:
+            packer = BATPacker(
+                Path(os.path.abspath(project or session.project or source.parent)),
+                Options() if options is None else options,
+                report,
+                pack_target_dir=target.absolute() if isinstance(target, Path) else None,
+                file_transfer=None if isinstance(target, Path) else target,
+            )
+            with ExitStack() as release:
+                release.callback(packer.abort)
+                packer.start()
+                release.pop_all()
+        except (AssertionError, OSError, BlendFileError, BackgroundProcessNotRunningError, RuntimeError, ValueError) as error:
+            return Error(Fault.of(Reason.UNREADABLE, source, error))
 
-def bat_called[T](step: Callable[[], T]) -> Result[T, OSError | BlendFileError | BackgroundProcessNotRunningError]:
-    """Executes a `BATPacker` operation, capturing expected IO, blend-format, and rewrite-process failures."""
-    try:
-        return Ok(step())
-    except (OSError, BlendFileError, BackgroundProcessNotRunningError) as error:
-        return Error(error)
+        def poll() -> Outcome[Option[Pack]]:
+            try:
+                return Ok(NOTHING) if packer.step() else report.receipt(packer, optional).map(Some)
+            except (AssertionError, OSError, BlendFileError, BackgroundProcessNotRunningError, RuntimeError, ValueError) as error:
+                packer.abort()
+                return Error(Fault.of(Reason.UNWRITABLE, source, error))
+
+        return Ok(Pending(target=source, poll=poll, finished=finished, cancel=packer.abort))
+
+    return session.path.filter(lambda _: not session.dirty).to_result_with(lambda: Fault.of(Reason.UNMET, "session", member="saved session file")).bind(started)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Pack", "Packing"]
+__all__ = ["Pack", "packing"]

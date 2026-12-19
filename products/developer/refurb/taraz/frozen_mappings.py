@@ -6,13 +6,14 @@ from itertools import chain
 from mypy.nodes import AssignmentStmt, DictExpr, DictionaryComprehension, Expression, FuncDef, NameExpr, ReturnStmt, Var
 from mypy.types import CallableType, get_proper_type, Instance
 
-from .rules import File, Form, Rule
+from .modules import Module
+from .rules import Form, Rule
 from .traversal import evaluated
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _exposed(file: File, found: Expression, held: Mapping[str, Expression], /) -> bool:
+def _exposed(file: Module, found: Expression, held: Mapping[str, Expression], /) -> bool:
     """Whether a proxy of a fresh dictionary reaches readers as `Mapping` alone, through an annotated name or a function's return."""
     return isinstance(held["mapping"], DictExpr | DictionaryComprehension) and any(
         isinstance(proper := get_proper_type(declared), Instance) and proper.type.fullname in {"typing.Mapping", "collections.abc.Mapping"}

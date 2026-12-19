@@ -130,11 +130,11 @@ public sealed class Linetypes : CurrentTable<Linetype> {
             }).Map(unit)
             : ordered.Count switch {
                 0 => IO.lift(row.RemoveTaper),
-                2 when ordered[0].X == 0d && ordered[1].X == 1d => IO.lift(() => {
+                2 when ordered[0].X is 0d && ordered[1].X is 1d => IO.lift(() => {
                     row.SetTaper(ordered[0].Y, ordered[1].Y);
                     return Fault.Unless(toSeq(row.GetTaperPoints()) == ordered, RhinoReason.Declined, ordered);
                 }),
-                3 when ordered[0].X == 0d && ordered[2].X == 1d => IO.lift(() => {
+                3 when ordered[0].X is 0d && ordered[2].X is 1d => IO.lift(() => {
                     row.SetTaper(ordered[0].Y, ordered[1], ordered[2].Y);
                     return Fault.Unless(toSeq(row.GetTaperPoints()) == ordered, RhinoReason.Declined, ordered);
                 }),

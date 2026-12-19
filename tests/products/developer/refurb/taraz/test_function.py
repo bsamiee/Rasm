@@ -241,23 +241,24 @@ REPAIRS = frozendict(
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def test_only_restated_defaults_discarded_failures_blocking_calls_and_silenced_parameters_report(unmatched: frozendict[str, tuple[tuple[str, ...], tuple[str, ...]]], case: str) -> None:
+def test_only_restated_defaults_discarded_failures_blocking_calls_and_silenced_parameters_report(unmatched: tuple[tuple[str, ...], tuple[str, ...]]) -> None:
     """A function keyword and a struct field equal to their literal default report, through every declaration a call resolves to.
 
     Aliases, final methods and final classes, overload implementations, struct subclasses, and template interpolations report.
     A changed value, a non-literal or factory default, a keyword a variadic parameter takes, a struct whose metaclass observes its fields, another module's default, an overridable method, a required field, a decorated function, and a name an assignment or loop rebinds pass.
     `rmtree` ignoring its errors, a blocking call a coroutine evaluates, and a parameter discarded by `_ =` or `del` report, and a deferred call or a read parameter passes.
     """
-    assert unmatched[case] == ((), ())
+    assert unmatched == ((), ())
 
 
 @pytest.mark.parametrize("restated", ["declared", "resolved", "wrapped"])
 def test_omitting_restatements_preserves_results_and_observable_keywords(sources: frozendict[str, Path], rewritten: frozendict[str, Path], restated: str, capsys: pytest.CaptureFixture[str]) -> None:
     """A wrapper or metaclass can observe even an argument equal to its default."""
-    assert rewritten[restated].read_bytes() != sources[restated].read_bytes()
-    run_path(str(sources[restated]))
+    original, edited = sources[restated], rewritten[restated]
+    assert edited.read_bytes() != original.read_bytes()
+    run_path(str(original))
     before = capsys.readouterr()
-    run_path(str(rewritten[restated]))
+    run_path(str(edited))
     assert capsys.readouterr() == before
 
 

@@ -10,7 +10,7 @@
 
 from contextlib import asynccontextmanager, AsyncExitStack
 from enum import StrEnum
-from functools import partial
+from functools import partial, reduce
 import os
 from pathlib import Path
 import re
@@ -20,7 +20,7 @@ lazy from collections import Counter
 lazy from collections.abc import AsyncGenerator, Iterable, Iterator, Sequence
 lazy from difflib import SequenceMatcher
 lazy from fnmatch import fnmatchcase
-lazy from itertools import accumulate, groupby, islice, pairwise
+lazy from itertools import accumulate, chain, groupby, islice, pairwise, zip_longest
 lazy import shlex
 lazy import shutil
 lazy import signal
@@ -29,7 +29,8 @@ lazy from uuid import uuid4
 
 from cyclopts import App, Parameter, validators
 from cyclopts.types import ExistingDirectory, PositiveInt
-from expression import Error, Ok, Result
+from expression import Error, Ok
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 lazy import anyio
@@ -60,8 +61,8 @@ _QUIET = 0.5
 _ANSWER = 10.0
 _ATTRS = frozendict({1: "bold", 2: "dim", 3: "italic", 4: "underline", 5: "blink", 6: "blink2", 7: "reverse", 8: "conceal", 9: "strike", 21: "underline2", 51: "frame", 52: "encircle", 53: "overline"})
 _SGR_OFF = frozendict({22: (1, 2), 23: (3,), 24: (4, 21), 25: (5, 6), 27: (7,), 28: (8,), 29: (9,), 54: (51, 52), 55: (53,)})
-_SGR_FG = frozendict({39: "", **{30 + i: f"color({i})" for i in range(8)}, **{90 + i: f"color({i + 8})" for i in range(8)}})
-_SGR_BG = frozendict({49: "", **{40 + i: f"color({i})" for i in range(8)}, **{100 + i: f"color({i + 8})" for i in range(8)}})
+_SGR_COLORS = frozendict({39: "", **{30 + i: f"color({i})" for i in range(8)}, **{90 + i: f"color({i + 8})" for i in range(8)}})
+_LOG_BOUNDARY = re.compile(r"\n(?=\d{4}-\d\d-\d\dT)")
 _ENTRY = re.compile(r'\d{4}-\d\d-\d\dT\S+ \[(?P<level>[A-Z]+)\] (?:(?P<quoted>"(?:[^"\\]|\\.)*")\n?$|(?P<text>.*))', re.DOTALL)
 _RECORD = re.compile(rf"\[{_RECORDER_NAME}\] \$\.ui\.log \(to debug\): PREVIEW \d+ (?P<more>[01]) (?P<chunk>.*)", re.DOTALL)
 _MODULE = re.compile(r"hooks module (?P<plugin>\S+)@inline (?P<verdict>(?:loaded|failed to load|reloaded).*)", re.DOTALL)
@@ -78,11 +79,9 @@ class _Fact(msgspec.Struct, frozen=True, cache_hash=True):
     parts: tuple[_Fact, ...] = ()
     fault: bool = False
 
-    def lines(self, depth: int = 0, /) -> Iterator[str]:
-        yield from (f"{'  ' * depth}{self.text}\n", *(line for part in self.parts for line in part.lines(depth + 1)))
-
-    def faults(self) -> Iterator[str]:
-        yield from (*((self.text,) if self.fault else ()), *(text for part in self.parts for text in part.faults()))
+    def walk(self, depth: int = 0, /) -> Iterator[tuple[int, _Fact]]:
+        yield depth, self
+        yield from chain.from_iterable(part.walk(depth + 1) for part in self.parts)
 
 
 # --- [STEPS]
@@ -103,24 +102,20 @@ class _Step(msgspec.Struct, frozen=True, kw_only=True):
             case "resize", [columns, rows] if all(part.isascii() and part.isdecimal() for part in (columns, rows)):
                 return cls(label=raw, sends=(("resize-window", "-x", columns, "-y", rows),))
             case "wait", [_, *_]:
-                match catch(lambda: re.compile(value), exception=re.PatternError)():
-                    case Ok(ok=until):
-                        return cls(label=raw, until=until)
-                    case Error(error=error):
-                        raise ValueError(f"{raw}: {error}") from error
+                try:
+                    return cls(label=raw, until=re.compile(value))
+                except re.PatternError as error:
+                    raise ValueError(f"{raw}: {error}") from error
             case "call", [tool, *_]:
                 _DECODE_DICT.decode(value.removeprefix(tool))
-                return cls.entered(raw, raw)
+                typed = raw
             case "say", [_, *_]:
                 _spoken(value)
-                return cls.entered(raw, raw)
+                typed = raw
             case "type", [_, *_]:
-                return cls.entered(raw, value)
+                typed = value
             case _:
                 raise ValueError(f"{raw}: key:KEYS, type:TEXT, wait:REGEX, resize:COLUMNS ROWS, call:TOOL JSON, say:TEXT")
-
-    @classmethod
-    def entered(cls, raw: str, typed: str, /) -> _Step:
         return cls(label=raw, typed=typed, sends=(("send-keys", "-l", typed), ("send-keys", "Enter")))
 
 
@@ -149,15 +144,14 @@ class _Record(msgspec.Struct, frozen=True):
 
     def facts(self, name: str, /) -> Iterator[_Fact]:
         links, own = tuple(link for link in self.links if link.plugin == name), name in {self.origin, self.args.get("plugin")}
-        match self.event, self.answer, own:
-            case event, _, True if event != "ui.render":
-                yield _Fact(_labeled(event.removeprefix("ui."), (*_leaves(self.args), *(() if self.answer is None else _leaves({"answer": self.answer})))))
-            case event, answer, False if event != "ui.render" and answer is not None and links:
-                yield _Fact(_labeled(f"answer {event.removeprefix('ui.')}", (*_leaves(self.args), *_leaves({"answer": answer}))))
-            case "ui.render", answer, _ if answer is not None and (own or links):
+        match self.event, self.answer:
+            case "ui.render", answer if answer is not None and (own or links):
                 yield _Fact(_labeled(f"draw {self.site}", (_jsx(answer),)))
-            case "ui.render", _, _ if self.rewrote and links:
+            case "ui.render", _ if self.rewrote and links:
                 yield _Fact(_labeled(f"rewrite {self.site}", _leaves(self.rewrote)))
+            case event, answer if event != "ui.render" and (own or (answer is not None and links)):
+                label = event.removeprefix("ui.")
+                yield _Fact(_labeled(label if own else f"answer {label}", chain(_leaves(self.args), () if answer is None else _leaves({"answer": answer}))))
         yield from (
             _Fact(_labeled(f"fault {self.site}", filter(None, (link.outcome, link.reason))), fault=True) for link in links if link.outcome in {"caught", "expired", "kept", "rejected", "skipped"}
         )
@@ -171,25 +165,40 @@ class _Style(msgspec.Struct, frozen=True):
     fg: str = ""
     bg: str = ""
 
-    def colored(self, target: str, mode: str, values: Sequence[str], /) -> _Style:
-        held = tuple(int(part) for part in values[: 1 if mode == "5" else 3] if part.isascii() and part.isdecimal() and int(part) <= 255)
-        color = f"color({held[0]})" if mode == "5" and len(held) == 1 else f"#{held[0]:02x}{held[1]:02x}{held[2]:02x}" if mode == "2" and len(held) == 3 else ""
-        return msgspec.structs.replace(self, fg=color or self.fg) if target == "38" else msgspec.structs.replace(self, bg=color or self.bg)
-
     def styled(self, params: Sequence[str], /) -> _Style:
-        match params:
-            case ["38" | "48" as target, "5" | "2" as mode, *rest]:
-                return self.colored(target, mode, rest).styled(rest[1 if mode == "5" else 3 :])
-            case [head, *rest] if (colon := head.split(":"))[0] in {"38", "48"} and len(colon) > 1:
-                return self.colored(colon[0], colon[1], colon[3:] if colon[1] == "2" and len(colon) >= 6 else colon[2:]).styled(rest)
-            case [head, *rest] if not head or (head.isascii() and head.isdecimal() and int(head) == 0):
-                return _Style().styled(rest)
-            case [head, *rest] if head.isascii() and head.isdecimal() and (code := int(head)):
-                return _Style(self.flags | {code} if code in _ATTRS else self.flags.difference(_SGR_OFF.get(code, ())), _SGR_FG.get(code, self.fg), _SGR_BG.get(code, self.bg)).styled(rest)
-            case [_, *rest]:
-                return self.styled(rest)
-            case _:
-                return self
+        def commands() -> Iterator[int | tuple[str, str, Sequence[str]]]:
+            tokens = iter(enumerate(params))
+            for index, token in tokens:
+                match token.split(":"):
+                    case ["38" | "48" as target, mode, *values]:
+                        yield target, mode, values[1:] if mode == "2" and len(values) >= 4 else values
+                    case ["38" | "48" as target] if index + 1 < len(params) and (mode := params[index + 1]) in {"5", "2"}:
+                        next(tokens)
+                        yield target, mode, tuple(value for _, value in islice(tokens, 1 if mode == "5" else 3))
+                    case [head] if not head or (head.isascii() and head.isdecimal()):
+                        yield int(head or "0")
+                    case _:
+                        pass
+
+        def applied(style: _Style, command: int | tuple[str, str, Sequence[str]], /) -> _Style:
+            match command:
+                case 0:
+                    return _Style()
+                case int(code):
+                    flags = style.flags | {code} if code in _ATTRS else style.flags.difference(_SGR_OFF.get(code, ()))
+                    return _Style(flags, _SGR_COLORS.get(code, style.fg), _SGR_COLORS.get(code - 10, style.bg))
+                case target, mode, values:
+                    held = tuple(n for part in values[: 1 if mode == "5" else 3] if part.isascii() and part.isdecimal() and (n := int(part)) <= 255)
+                    match mode, held:
+                        case "5", (n,):
+                            color = f"color({n})"
+                        case "2", (red, green, blue):
+                            color = f"#{red:02x}{green:02x}{blue:02x}"
+                        case _:
+                            return style
+                    return _Style(style.flags, color, style.bg) if target == "38" else _Style(style.flags, style.fg, color)
+
+        return reduce(applied, commands(), self)
 
     def look(self, *, blank: bool) -> str:
         flags, fg = (self.flags & {4, 9}, "") if blank and 7 not in self.flags else (self.flags, self.fg)
@@ -206,31 +215,21 @@ class _Line(msgspec.Struct, frozen=True):
     cells: _Cells = ()
 
     def then(self, line: str, /) -> _Line:
-        segments = tuple(wcwidth.iter_sequences(line.rsplit("\r", 1)[-1]))
-        styles = tuple(
-            accumulate(
-                segments, lambda style, segment: style.styled(segment[0][2:-1].split(";")) if segment[1] and segment[0].startswith("\x1b[") and segment[0].endswith("m") else style, initial=self.style
+        def painted(held: _Line, segment: tuple[str, bool], /) -> _Line:
+            text, escape = segment
+            style = held.style
+            if escape:
+                return _Line(style.styled(text[2:-1].split(";")) if text.startswith("\x1b[") and text.endswith("m") else style)
+            looks = style.look(blank=False), style.look(blank=True)
+            cells = (
+                tuple((glyph, looks[glyph == " "]) for glyph in text)
+                if text.isascii() and text.isprintable()
+                else tuple(*(((glyph, look), *(("", look),) * (wcwidth.width(glyph, control_codes="ignore") - 1))) for glyph in wcwidth.iter_graphemes(text) for look in (looks[not glyph.strip()],))
             )
-        )
-        return _Line(
-            styles[-1],
-            tuple(
-                cell
-                for (text, escape), style in zip(segments, styles[1:], strict=True)
-                if not escape
-                for looks in ((style.look(blank=False), style.look(blank=True)),)
-                for cell in (
-                    ((glyph, looks[glyph == " "]) for glyph in text)
-                    if text.isascii() and text.isprintable()
-                    else (
-                        cell
-                        for glyph in wcwidth.iter_graphemes(text)
-                        for look in (looks[not glyph.strip()],)
-                        for cell in ((glyph, look), *(("", look),) * (wcwidth.width(glyph, control_codes="ignore") - 1))
-                    )
-                )
-            ),
-        )
+            return _Line(style, cells)
+
+        parts = tuple(accumulate(wcwidth.iter_sequences(line.rsplit("\r", 1)[-1]), painted, initial=_Line(self.style)))
+        return _Line(parts[-1].style, tuple(*part.cells for part in parts))
 
 
 class _Shot(msgspec.Struct, frozen=True):
@@ -261,28 +260,8 @@ class _Seen(msgspec.Struct, frozen=True):
         changed = tuple(
             (index, spans)
             for _, start_a, stop_a, start, stop in codes
-            for offset, index in enumerate(range(start, stop), start_a)
-            for row, held in ((shot.rows[index], self.rows[offset] if offset < stop_a else ()),)
-            for inked in (tuple(x for x, (glyph, look) in enumerate(row) if glyph.strip() or look),)
-            for moved in (tuple(x for x in inked if held[x : x + 1] != row[x : x + 1]),)
-            for breaks in (tuple(n for n, (left, right) in enumerate(pairwise(moved), 1) if right - left > 3),)
-            if (
-                spans := tuple(
-                    (
-                        first,
-                        "".join(glyph for glyph, _ in row[first : last + 1]).rstrip() or "(blank)",
-                        ", ".join(
-                            f"{xs[0]}{f'-{xs[-1]}' if len(xs) > 1 else ''} {look}"
-                            for look, run in groupby((x for x in inked if first <= x <= last), key=lambda x: row[x][1])
-                            if look
-                            for xs in (tuple(run),)
-                        ),
-                    )
-                    for head, tail in pairwise((0, *breaks, len(moved)))
-                    if head < tail
-                    for first, last in ((moved[head], moved[tail - 1]),)
-                )
-            )
+            for index, (row, held) in enumerate(zip_longest(shot.rows[start:stop], self.rows[start_a : min(stop_a, start_a + stop - start)], fillvalue=()), start)
+            if (spans := _changed_spans(row, held))
         )
         scrolled = sum(max(0, stop_a - start_a - stop + start) for _, start_a, stop_a, start, stop in codes)
         folded = ((tuple(index for _, (index, _) in run), spans) for (_, spans), run in groupby(enumerate(changed), key=lambda item: (item[1][0] - item[0], item[1][1])))
@@ -299,6 +278,17 @@ class _Seen(msgspec.Struct, frozen=True):
 
 
 # --- [WIRE]
+
+
+class _RenderSite(msgspec.Struct, frozen=True, array_like=True):
+    component: str
+    request: str
+    surfaces: tuple[str, ...]
+    props: frozendict[str, object]
+
+    @property
+    def label(self) -> str:
+        return f"{self.component} {self.request}".rstrip()
 
 
 class _Manifest(msgspec.Struct, frozen=True):
@@ -404,20 +394,31 @@ class _Log:
     """Reads a debug log forward into entries and recorder records."""
 
     def __init__(self, stream: anyio.AsyncFile[str], name: str, /) -> None:
-        self.stream, self.name, self.pending, self.partial, self.entries, self.active = stream, name, "", "", list[tuple[str, str] | _Record](), float("-inf")
+        self.stream, self.name, self.pending = stream, name, ""
+        self.partial = ""
+        self.entries: list[tuple[str, str] | _Record] = []
+        self.active = float("-inf")
+
+    def append(self, hit: re.Match[str], /) -> None:
+        text = _DECODE_STR.decode(hit["quoted"]) if hit["quoted"] else hit["text"].rstrip("\n")
+        match _RECORD.match(text):
+            case re.Match() as chunk:
+                record = self.partial + chunk["chunk"]
+                match chunk["more"]:
+                    case "1":
+                        self.partial = record
+                    case _:
+                        self.entries.append(_DECODE_RECORD.decode(record))
+                        self.partial = ""
+                self.active = anyio.current_time()
+            case None:
+                self.entries.append((hit["level"], text))
+                self.active = anyio.current_time() if self.name in text else self.active
 
     async def read(self, *, final: bool = False) -> None:
-        whole = re.split(r"\n(?=\d{4}-\d\d-\d\dT)", self.pending + await self.stream.read())
+        whole = _LOG_BOUNDARY.split(self.pending + await self.stream.read())
         lines, self.pending = (whole, "") if final else (whole[:-1], whole[-1])
-        pieces = tuple(
-            (hit["level"], text, _RECORD.match(text))
-            for line in lines
-            if (hit := _ENTRY.match(line)) is not None
-            for text in (_DECODE_STR.decode(hit["quoted"]) if hit["quoted"] else hit["text"].rstrip("\n"),)
-        )
-        *done, self.partial = (self.partial + "".join(f"{chunk['chunk']}{'' if chunk['more'] == '1' else '\n'}" for *_, chunk in pieces if chunk)).split("\n")
-        self.entries.extend((*((level, text) for level, text, chunk in pieces if chunk is None), *map(_DECODE_RECORD.decode, done)))
-        self.active = anyio.current_time() if any(chunk or self.name in text for _, text, chunk in pieces) else self.active
+        seq.iter(self.append)(hit for line in lines if (hit := _ENTRY.match(line)) is not None)
 
 
 class _Terminal:
@@ -426,17 +427,19 @@ class _Terminal:
     def __init__(self, process: Process, log: _Log, plan: _Plan, socket: str, began: float, /) -> None:
         self.commands, self.output = _piped(process)
         self.log, self.plan, self.socket, self.began = log, plan, socket, began
-        self.drawn, self.done, self.exited, self.stack = float("-inf"), anyio.Event(), False, AsyncExitStack()
+        self.drawn, self.done, self.exited = float("-inf"), anyio.Event(), False
 
-    async def __aenter__(self) -> Self:
-        group = await self.stack.enter_async_context(anyio.create_task_group())
-        self.stack.callback(group.cancel_scope.cancel)
-        self.stack.push_async_callback(self.closed)
-        group.start_soon(self.pump)
-        return self
-
-    async def __aexit__(self, *_: object) -> None:
-        await self.stack.aclose()
+    @asynccontextmanager
+    async def running(self) -> AsyncGenerator[Self]:
+        cleanup = AsyncExitStack()
+        try:
+            group = await cleanup.enter_async_context(anyio.create_task_group())
+            cleanup.callback(group.cancel_scope.cancel)
+            cleanup.push_async_callback(self.closed)
+            group.start_soon(self.pump)
+            yield self
+        finally:
+            await cleanup.aclose()
 
     async def closed(self) -> None:
         with anyio.CancelScope(shield=True):
@@ -453,15 +456,14 @@ class _Terminal:
             self.done.set()
 
     async def pump(self) -> None:
-        async def ended() -> Result[bool, anyio.IncompleteRead | anyio.EndOfStream | anyio.BrokenResourceError | anyio.ClosedResourceError]:
+        async for _ in count():
             try:
                 line = await self.output.receive_until(b"\n", sys.maxsize)
-                self.drawn = anyio.current_time() if line.startswith(b"%output") else self.drawn
-                return Ok(line.startswith(b"%exit"))
-            except (anyio.IncompleteRead, anyio.EndOfStream, anyio.BrokenResourceError, anyio.ClosedResourceError) as error:
-                return Error(error)
-
-        await anext(n async for n in count() if (await ended()).default_with(lambda _: True))
+            except anyio.IncompleteRead, anyio.EndOfStream, anyio.BrokenResourceError, anyio.ClosedResourceError:
+                break
+            self.drawn = anyio.current_time() if line.startswith(b"%output") else self.drawn
+            if line.startswith(b"%exit"):
+                break
         self.done.set()
 
     async def settle(self, since: float, limit: float, /, *, quiet: float = _QUIET, until: re.Pattern[str] | None = None) -> str:
@@ -486,14 +488,11 @@ class _Terminal:
 
         return await anext(outcome async for _ in count() if (outcome := await polled()) is not None)
 
-    async def sent(self, _: None, entry: tuple[int, tuple[str, ...]], /) -> None:
-        index, command = entry
-        await (self.settle(anyio.current_time(), 2.0, quiet=0.15) if index else anyio.lowlevel.checkpoint())
-        await self.send(*command)
-
     async def captured(self, taken: tuple[_Shot, ...], step: _Step, /) -> tuple[_Shot, ...]:
         since = taken[-1].ended if taken else self.began
-        await anyio.functools.reduce(self.sent, enumerate(step.sends), None)
+        for index, command in enumerate(step.sends):
+            await (self.settle(anyio.current_time(), 2.0, quiet=0.15) if index else anyio.lowlevel.checkpoint())
+            await self.send(*command)
         settled = await self.settle(since, self.plan.limit, until=step.until)
         painted = (await anyio.run_process(("tmux", "-S", self.socket, "capture-pane", "-p", "-e", "-N"), cwd=self.plan.work, check=False)).stdout.decode(errors="replace")
         lines = islice(accumulate(painted.removesuffix("\n").split("\n") if painted else (), _Line.then, initial=_Line()), 1, None)
@@ -514,13 +513,7 @@ class _Headless:
 
     async def send(self, message: dict[str, object], kind: str, /, *, request_id: str | None = None) -> dict[str, object]:
         def answers(reply: dict[str, object], /) -> bool:
-            match reply:
-                case {"type": heard, "response": {"request_id": answered}} if heard == kind:
-                    return request_id in {None, answered}
-                case {"type": heard}:
-                    return heard == kind and request_id is None
-                case _:
-                    return False
+            return reply.get("type") == kind and (request_id is None or (isinstance(response := reply.get("response"), dict) and response.get("request_id") == request_id))
 
         await self.commands.send(_ENCODE_JSON.encode(message) + b"\n")
         with anyio.move_on_after(_ANSWER):
@@ -564,10 +557,12 @@ class _Plan(msgspec.Struct, frozen=True):
         plugins = (part for folder in (_RECORDER_NAME, "copy") for part in ("--plugin-dir", str(self.work / folder)))
         return ("claude", "--setting-sources", "project", "--strict-mcp-config", "--settings", str(self.work / "settings.json"), *plugins, "--debug-file", str(log))
 
-    def sites(self, panes: Iterable[str], heard: frozenset[str] | None, /) -> tuple[tuple[str, str], ...]:
-        found = tuple((c, req) for cs, req in self.hooks for c in cs or tuple(c for c in self.raised if heard is None or c in heard))
+    def sites(self, panes: Iterable[str], heard: frozenset[str] | None, props: frozendict[str, frozendict[str, object]], /) -> tuple[_RenderSite, ...]:
+        components = tuple(component for component in self.raised if heard is None or component in heard)
+        found = tuple((c, req) for cs, req in self.hooks for c in cs or components)
         opened = tuple(("Pane", p) for p in panes) if any(c == "Pane" for c, _ in found) else ()
-        return tuple(dict.fromkeys((*(s for s in found if s != ("Pane", "") or not opened), *opened)))
+        sites = dict.fromkeys((*(s for s in found if s != ("Pane", "") or not opened), *opened))
+        return tuple(_RenderSite(c, req, self.raised.get(c, _SURFACES), props.get(f"{c} {req}".rstrip(), frozendict())) for c, req in sites)
 
     async def watched(self, socket: str, /) -> tuple[_Fact, ...]:
         """Opens a muted read-only zellij pane on one terminal run, a refused pane as its fact."""
@@ -592,7 +587,7 @@ class _Plan(msgspec.Struct, frozen=True):
         steps = (_Step(label="start", until=re.compile(r"session\.start: raised|hooks modules not loaded")), *self.steps)
         async with await anyio.open_file(path, "w+", errors="replace") as stream:
             log = _Log(stream, self.name)
-            async with await anyio.open_process(command, cwd=self.work, env=self.environment, stderr=subprocess.DEVNULL) as process, _Terminal(process, log, self, socket, began) as terminal:
+            async with await anyio.open_process(command, cwd=self.work, env=self.environment, stderr=subprocess.DEVNULL) as process, _Terminal(process, log, self, socket, began).running() as terminal:
                 viewed = await self.watched(socket) if self.watch else ()
                 taken = await anyio.functools.reduce(terminal.captured, steps, tuple[_Shot, ...]())
             await log.read(final=True)
@@ -604,6 +599,29 @@ class _Plan(msgspec.Struct, frozen=True):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+# --- [SCREEN]
+
+
+def _changed_spans(row: _Cells, held: _Cells, /) -> tuple[tuple[int, str, str], ...]:
+    moved = tuple(x for x, cell in enumerate(row) if (cell[0].strip() or cell[1]) and (x >= len(held) or held[x] != cell))
+    breaks = tuple((left, right) for left, right in pairwise(moved) if right - left > 3)
+    return tuple(
+        (
+            first,
+            "".join(glyph for glyph, _ in cells).rstrip() or "(blank)",
+            ", ".join(
+                f"{first_cell}{f'-{last_cell}' if first_cell != last_cell else ''} {look}"
+                for look, span in groupby((x for x, (glyph, look) in enumerate(cells, first) if glyph.strip() or look), key=lambda x: row[x][1])
+                if look
+                for positions in (tuple(span),)
+                for first_cell, last_cell in ((positions[0], positions[-1]),)
+            ),
+        )
+        for first, last in zip((*moved[:1], *(right for _, right in breaks)), (*(left for left, _ in breaks), *moved[-1:]), strict=True)
+        for cells in (row[first : last + 1],)
+    )
+
 
 # --- [TEXT]
 
@@ -623,13 +641,17 @@ def _values(match: object, /) -> tuple[str, ...]:
 
 
 def _leaves(value: object, path: str = "", /) -> Iterator[str]:
+    children: Iterable[tuple[object, object]]
     match value:
         case dict() | frozendict():
-            yield from (leaf for key, part in value.items() for leaf in _leaves(part, f"{path}.{key}" if path else str(key)))
+            children = value.items()
         case list() | tuple():
-            yield from (leaf for key, part in enumerate(value) for leaf in _leaves(part, f"{path}.{key}" if path else str(key)))
+            children = enumerate(value)
         case _:
             yield f"{path}={value if isinstance(value, str) else _ENCODE_JSON.encode(value).decode()}"
+            return
+    prefix = f"{path}." if path else ""
+    yield from (leaf for key, part in children for leaf in _leaves(part, f"{prefix}{key}"))
 
 
 def _jsx(node: object, /) -> str:
@@ -655,15 +677,15 @@ def _drawn(node: object, /) -> Iterator[str]:
 
 
 def _labeled(label: str, leaves: Iterable[str], /) -> str:
-    return f"{s[:400]} cut={len(s) - 400}" if len(s := (f"{label}: {', '.join(leaves)}".removesuffix(": ") if label else ", ".join(leaves)).replace("\n", "\\n")) > 400 else s
+    body = ", ".join(leaves)
+    line = (f"{label}: {body}".removesuffix(": ") if label else body).replace("\n", "\\n")
+    return f"{line[:400]} cut={len(line) - 400}" if len(line) > 400 else line
 
 
 def _grouped(rows: Iterable[tuple[str, str, str]], /, *, fault: bool = False) -> tuple[_Fact, ...]:
-    keyed = tuple(((label, value), surface) for label, surface, value in rows)
-    return tuple(
-        _Fact(_labeled(f"{label} {' '.join(dict.fromkeys(surface for held, surface in keyed if held == (label, value)))}", (value,)), fault=fault)
-        for label, value in dict.fromkeys(held for held, _ in keyed)
-    )
+    keyed = dict.fromkeys(((label, value), surface) for label, surface, value in rows)
+    surfaces = {key: " ".join(surface for _, surface in run) for key, run in groupby(sorted(keyed, key=lambda row: row[0]), key=lambda row: row[0])}
+    return tuple(_Fact(_labeled(f"{label} {surfaces[label, value]}", (value,)), fault=fault) for label, value in dict.fromkeys(key for key, _ in keyed))
 
 
 # --- [ENGINE]
@@ -707,9 +729,10 @@ def _piped(process: Process, /) -> tuple[ByteSendStream, BufferedByteReceiveStre
 
 
 def _reported(name: str, began: float, facts: tuple[_Fact, ...], /) -> int:
-    faults = {fault for fact in facts for fault in fact.faults()}
+    rows = tuple(chain.from_iterable(map(_Fact.walk, facts)))
+    faults = {fact.text for _, fact in rows if fact.fault}
     sys.stdout.write(f"preview {name}: {f'failed faults={len(faults)}' if faults else 'passed'} seconds={anyio.current_time() - began:.1f}\n")
-    sys.stdout.writelines(line for fact in facts for line in fact.lines())
+    sys.stdout.writelines(f"{'  ' * depth}{fact.text}\n" for depth, fact in rows)
     return 1 if faults else 0
 
 
@@ -734,9 +757,10 @@ async def _workspace(name: str, /) -> AsyncGenerator[Path]:
     ])
     work = root / f"{name}-{os.getpid()}"
     await work.mkdir(parents=True)
-    async with AsyncExitStack() as cleanup:
-        cleanup.push_async_callback(purged, work)
+    try:
         yield Path(work)
+    finally:
+        await purged(work)
 
 
 @asynccontextmanager
@@ -744,7 +768,11 @@ async def _model() -> AsyncGenerator[tuple[str, list[bytes]]]:
     bodies = list[bytes]()
 
     def reply(body: bytes, /) -> tuple[bytes, bytes]:
-        asked = _DECODE_REQUEST.decode(body)
+        match _DECODE_REQUEST.decode(body):
+            case _Request(stream=False):
+                return b"application/json", b'{"input_tokens":1}'
+            case asked:
+                pass
         blocks = tuple((message.role, block.type, block.text) for message in asked.messages for block in ((_Block("text", message.content),) if isinstance(message.content, str) else message.content))
         texts = tuple(text for role, _, text in blocks if role == "user" and text.startswith(("call:", "say:")))
         done = sum(role == "assistant" and (kind == "tool_use" or (kind == "text" and text != _REPLY)) for role, kind, text in blocks)
@@ -752,55 +780,50 @@ async def _model() -> AsyncGenerator[tuple[str, list[bytes]]]:
         tool, _, given = given.partition(" ") if kind == "call" else ("", "", (_spoken(given) if kind == "say" else "") or _REPLY)
         block = {"type": "tool_use", "id": f"toolu_{uuid4().hex}", "name": tool, "input": {}} if tool else {"type": "text", "text": ""}
         delta = {"type": "input_json_delta", "partial_json": given} if tool else {"type": "text_delta", "text": given}
-        started = _ENCODE_JSON.encode({"type": "content_block_start", "index": 0, "content_block": block})
-        streamed = _ENCODE_JSON.encode({"type": "content_block_delta", "index": 0, "delta": delta})
-        return (
-            (
-                b"text/event-stream",
-                b'event: message_start\ndata: {"type":"message_start","message":{"id":"msg_preview","type":"message","role":"assistant","model":"preview","content":[],"usage":{"input_tokens":1,"output_tokens":1}}}\n\n'
-                + b"event: content_block_start\ndata: %b\n\nevent: content_block_delta\ndata: %b\n\n" % (started, streamed)
-                + b'event: content_block_stop\ndata: {"type":"content_block_stop","index":0}\n\nevent: message_delta\ndata: {"type":"message_delta","delta":{"stop_reason":"%b"},"usage":{"output_tokens":1}}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n'
-                % (b"tool_use" if tool else b"end_turn"),
-            )
-            if asked.stream
-            else (b"application/json", b'{"input_tokens":1}')
+        events = (
+            ("message_start", {"message": {"id": "msg_preview", "type": "message", "role": "assistant", "model": "preview", "content": [], "usage": {"input_tokens": 1, "output_tokens": 1}}}),
+            ("content_block_start", {"index": 0, "content_block": block}),
+            ("content_block_delta", {"index": 0, "delta": delta}),
+            ("content_block_stop", {"index": 0}),
+            ("message_delta", {"delta": {"stop_reason": "tool_use" if tool else "end_turn"}, "usage": {"output_tokens": 1}}),
+            ("message_stop", {}),
         )
+        return b"text/event-stream", b"".join(b"event: %b\ndata: %b\n\n" % (name.encode(), _ENCODE_JSON.encode({"type": name, **data})) for name, data in events)
 
-    async def serve(stream: SocketStream) -> Result[bytes, anyio.BrokenResourceError | anyio.ClosedResourceError | OSError | httptools.HttpParserError]:
+    async def serve(stream: SocketStream) -> None:
         requests = _Requests()
 
         async def answered(request: tuple[bytes, bytes, bool], /) -> bool:
             body, method, keep = request
-            bodies.extend((body,) if body else ())
+            if body:
+                bodies.append(body)
             kind, payload = reply(body) if body else (b"application/json", b"{}")
             head = b"HTTP/1.1 200 OK\r\nContent-Type: %b\r\nContent-Length: %d\r\nConnection: %b\r\n\r\n" % (kind, len(payload), b"keep-alive" if keep else b"close")
             await stream.send(head if method == b"HEAD" else head + payload)
             return keep
 
-        async def closing(chunk: bytes, /) -> bool:
-            requests.parser.feed_data(chunk)
-            completed, requests.completed = requests.completed, []
-            match await anext((request for request in completed if not await answered(request)), None), requests.waiting:
-                case tuple(), _:
-                    return True
-                case None, True:
-                    requests.waiting = False
-                    await stream.send(b"HTTP/1.1 100 Continue\r\n\r\n")
-                    return False
-                case _:
-                    return False
-
         async with stream:
             try:
-                return Ok(await anext((chunk async for chunk in stream if not chunk or await closing(chunk)), b""))
-            except (anyio.BrokenResourceError, anyio.ClosedResourceError, OSError, httptools.HttpParserError) as error:
-                return Error(error)
+                async for chunk in stream:
+                    if not chunk:
+                        return
+                    requests.parser.feed_data(chunk)
+                    completed, requests.completed = requests.completed, []
+                    for request in completed:
+                        if not await answered(request):
+                            return
+                    if requests.waiting:
+                        requests.waiting = False
+                        await stream.send(b"HTTP/1.1 100 Continue\r\n\r\n")
+            except anyio.BrokenResourceError, anyio.ClosedResourceError, OSError, httptools.HttpParserError:
+                return
 
     async with await anyio.create_tcp_listener(local_host="127.0.0.1", local_port=0) as listener, anyio.create_task_group() as group:
         group.start_soon(listener.serve, serve)
-        async with AsyncExitStack() as cleanup:
-            cleanup.callback(group.cancel_scope.cancel)
+        try:
             yield f"http://127.0.0.1:{listener.extra_attributes[SocketAttribute.local_port]()}", bodies
+        finally:
+            group.cancel_scope.cancel()
 
 
 # --- [STAGES]
@@ -820,7 +843,9 @@ async def _hosted(watch: str, outside: frozendict[str, str], /) -> None:
         await anext(n async for n in count() if await ready())
 
 
-async def _conversed(plan: _Plan, props: dict[str, dict[str, object]], heard: frozenset[str] | None, panes: tuple[str, ...], /) -> tuple[_Fact, tuple[str, ...], tuple[tuple[str, str, object], ...]]:
+async def _conversed(
+    plan: _Plan, props: frozendict[str, frozendict[str, object]], heard: frozenset[str] | None, panes: tuple[str, ...], /
+) -> tuple[_Fact, tuple[str, ...], tuple[tuple[str, str, object], ...]]:
     """Runs one headless session that attaches each remote surface, types each step, and renders each site, returning its fact, the panes open at its end, and its trees."""
     name, began, log = plan.name, anyio.current_time(), plan.work / "session.log"
     command = (*plan.command(log), "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence")
@@ -829,34 +854,26 @@ async def _conversed(plan: _Plan, props: dict[str, dict[str, object]], heard: fr
         async with await anyio.open_process(command, cwd=plan.work, env=plan.environment, stderr=subprocess.DEVNULL) as process:
             session = _Headless(process)
 
-            async def prompted(_: None, typed: str, /) -> None:
-                await session.send({"type": "user", "message": {"role": "user", "content": typed}}, "result")
+            try:
+                viewport = {"columns": plan.size[0], "rows": plan.size[1], "isFullscreen": True}
+                ended.extend([("refused attach", s, " ".join(_leaves(a))) for s in _REMOTE if "error" in (a := await session.ask("ui_attach", surface=s, client_id=s, viewport=viewport))])
                 await session.quiet()
-
-            async def captured(_: None, target: tuple[str, str, str], /) -> None:
-                component, request, surface = target
-                site = f"{component} {request}".rstrip()
-                given = props.get(site, {})
-                match await session.ask("ui_render", surface=surface, client_id=surface, component=component, instance_id=request or component, props=given):
-                    case {"tree": tree, "rewritten": rewritten, "props": dict(made)}:
-                        session_trees.append((site, f"session/{surface}", tree))
-                        rewrites.extend((f"rewrite {site}", surface, ", ".join(_leaves(changed))) for changed in ({k: v for k, v in made.items() if rewritten and given.get(k) != v},) if changed)
-                    case answer:
-                        refused.append((f"refused {site}", surface, " ".join(_leaves(answer))))
-
-            async def conversed() -> Result[tuple[str, ...], anyio.BrokenResourceError | anyio.IncompleteRead]:
-                try:
-                    viewport = {"columns": plan.size[0], "rows": plan.size[1], "isFullscreen": True}
-                    ended.extend([("refused attach", s, " ".join(_leaves(a))) for s in _REMOTE if "error" in (a := await session.ask("ui_attach", surface=s, client_id=s, viewport=viewport))])
+                for typed in filter(None, (entry.typed for entry in plan.steps)):
+                    await session.send({"type": "user", "message": {"role": "user", "content": typed}}, "result")
                     await session.quiet()
-                    await anyio.functools.reduce(prompted, (entry.typed for entry in plan.steps if entry.typed), None)
-                    opened = (*panes, *(pane for push in session.pushes for pane in _panes(push, name)))
-                    await anyio.functools.reduce(captured, ((*site, surface) for site in plan.sites(opened, heard) for surface in _REMOTE if surface in plan.raised.get(site[0], _SURFACES)), None)
-                    return Ok(opened)
-                except (anyio.BrokenResourceError, anyio.IncompleteRead) as error:
-                    return Error(error)
-
-            conversation = await conversed()
+                opened = (*panes, *(pane for push in session.pushes for pane in _panes(push, name)))
+                targets = ((site, surface) for site in plan.sites(opened, heard, props) for surface in _REMOTE if surface in site.surfaces)
+                for site, surface in targets:
+                    match await session.ask("ui_render", surface=surface, client_id=surface, component=site.component, instance_id=site.request or site.component, props=site.props):
+                        case {"tree": tree, "rewritten": rewritten, "props": dict(made)}:
+                            session_trees.append((site.label, f"session/{surface}", tree))
+                            if rewritten and (changed := {k: v for k, v in msgspec.convert(made, frozendict[str, object]).items() if site.props.get(k) != v}):
+                                rewrites.append((f"rewrite {site.label}", surface, ", ".join(_leaves(changed))))
+                        case answer:
+                            refused.append((f"refused {site.label}", surface, " ".join(_leaves(answer))))
+            except (anyio.BrokenResourceError, anyio.IncompleteRead) as error:
+                ended.append(("session", "ended", str(error)))
+                opened = panes
         await stream.seek(0)
         entries = _Log(stream, name)
         await entries.read(final=True)
@@ -865,8 +882,8 @@ async def _conversed(plan: _Plan, props: dict[str, dict[str, object]], heard: fr
         match push:
             case {"subtype": "ui_panes", "shown_id": shown} if held := _panes(push, name):
                 return _labeled("panes", (*held, f"shown={shown}"))
-            case {"subtype": str(kind), "plugin": plugin, "type": _, "uuid": _, "session_id": _, "written_at": _} if kind != "ui_log" and plugin == name:
-                return _labeled(kind.removeprefix("ui_"), _leaves({k: v for k, v in push.items() if k not in {"subtype", "plugin", "type", "uuid", "session_id", "written_at"}}))
+            case {"subtype": str(kind), "plugin": plugin, "type": _, "uuid": _, "session_id": _, "written_at": _, **payload} if kind != "ui_log" and plugin == name:
+                return _labeled(kind.removeprefix("ui_"), _leaves(payload))
             case _:
                 return ""
 
@@ -876,23 +893,22 @@ async def _conversed(plan: _Plan, props: dict[str, dict[str, object]], heard: fr
             (
                 *(() if plan.raised else (_Fact("types: none in the bundle, refusals not counted"),)),
                 *map(_Fact, dict.fromkeys(filter(None, map(described, session.pushes)))),
-                *_grouped((*ended, *(("session", "ended", str(error)) for error in conversation.swap().to_option().to_list())), fault=True),
+                *_grouped(ended, fault=True),
                 *_grouped(rewrites),
                 *_grouped(refused, fault=bool(plan.raised)),
                 *_engine(entries.entries, name),
             ),
         ),
-        conversation.default_value(panes),
+        opened,
         tuple(session_trees),
     )
 
 
-async def _mounted(plan: _Plan, props: dict[str, dict[str, object]], sites: tuple[tuple[str, str], ...], /) -> tuple[_Fact, tuple[tuple[str, str, object], ...]]:
+async def _mounted(plan: _Plan, sites: tuple[_RenderSite, ...], /) -> tuple[_Fact, tuple[tuple[str, str, object], ...]]:
     """Mounts each site on every surface it raises on through the plugin test kit, pressing each button, returning its fact and trees."""
     name, began, kit = plan.name, anyio.current_time(), anyio.Path(plan.work) / "kit"
-    table = tuple((c, req, plan.raised.get(c, _SURFACES), props.get(f"{c} {req}".rstrip(), {})) for c, req in sites)
     test = (
-        f"const NAME = {_ENCODE_JSON.encode(name).decode()}, SITES = {_ENCODE_JSON.encode(table).decode()};\n"
+        f"const NAME = {_ENCODE_JSON.encode(name).decode()}, SITES = {_ENCODE_JSON.encode(sites).decode()};\n"
         "import { test } from 'claude-code/testing';\n"
         "const mark = (...f) => console.log('@@' + JSON.stringify(f)), keys = (n) => (n && typeof n === 'object' ? [...(n.type === 'Button' && n.props?.key ? [n.props.key] : []), ...(n.children ?? []).flatMap(keys)] : []);\n"
         "test('preview', async ($) => { for (const [component, requestId, surfaces, props] of SITES) for (const surface of surfaces) {\n"
@@ -908,7 +924,7 @@ async def _mounted(plan: _Plan, props: dict[str, dict[str, object]], sites: tupl
     mounted = tuple((site, f"mount/{surface}", tree) for kind, site, surface, tree in marked if kind == "tree")
     return (
         _Fact(
-            f"mount: trees={len(mounted)} of={sum(len(surfaces) for _, _, surfaces, _ in table)} kit={'passed' if ran.returncode == 0 else 'failed'} seconds={anyio.current_time() - began:.1f}",
+            f"mount: trees={len(mounted)} of={sum(len(site.surfaces) for site in sites)} kit={'passed' if ran.returncode == 0 else 'failed'} seconds={anyio.current_time() - began:.1f}",
             (
                 *_grouped((label, surface, "" if value is None else ", ".join(_leaves(value))) for kind, label, surface, value in marked if kind == "press"),
                 *_grouped(((label, surface, str(value)) for kind, label, surface, value in marked if kind == "refused"), fault=True),
@@ -961,48 +977,51 @@ async def preview(
         case _, Error(error=error):
             sys.stderr.write(f"error: claude plugin validate exit={checked.returncode}: {(checked.stderr or checked.stdout).decode(errors='replace').strip() or error}\n")
             return 1
-        case Ok(ok=_Manifest(name=name)), Ok(ok=_Validation(success=False) as validation):
-            return _reported(name, began, (validation.fact(anyio.current_time() - began),))
         case Ok(ok=_Manifest(name=name)), Ok(ok=validation):
-            validated, hooks = validation.fact(anyio.current_time() - began), validation.hooks
-            types = await anyio.to_thread.run_sync(catch(partial(Path.read_text, encoding="utf-8"), exception=FileNotFoundError), source / ".claude-plugin" / "types" / "claude-code" / "index.d.ts")
-            pattern = r"Raised on (?:every attached surface|the (?P<surfaces>[a-z, ]+?) surfaces? only)\.\s*\*/\s*(?P<component>\w+)\??:"
-            raised = frozendict({hit["component"]: tuple(s for s in _SURFACES if hit["surfaces"] is None or s in hit["surfaces"]) for hit in re.finditer(pattern, types.default_value(""))})
-            settings = {
-                "remoteControlAtStartup": False,
-                "spinnerTipsEnabled": False,
-                "promptSuggestionEnabled": False,
-                "enabledPlugins": {"cc-plugin-promos@builtin": False},
-                "showTurnDuration": any(not components or "TurnDuration" in components for components, _ in hooks),
-            }
-            outside = frozendict({key: value for key, value in os.environ.items() if not key.startswith("ZELLIJ")} if watch else {})
-            login = {key: os.environ[key] for key in ("HOME", "LANG", "LOGNAME", "PATH", "SHELL", "TMPDIR", "USER") if key in os.environ}
-            recorder = (await anyio.Path(__file__).resolve()).parent / _RECORDER_NAME
-            async with _workspace(name) as work, _model() as (model, bodies):
-                environment = frozendict({"LANG": "en_US.UTF-8", **login, "CLAUDE_CODE_SANDBOXED": "1", "CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP": "1", "ANTHROPIC_BASE_URL": model})
-                plan = _Plan(work, name, step, size, limit, watch, outside, environment, hooks, raised)
-                await anyio.gather(
-                    anyio.to_thread.run_sync(shutil.copytree, source, work / "copy"),
-                    anyio.to_thread.run_sync(shutil.copytree, recorder, work / _RECORDER_NAME),
-                    anyio.to_thread.run_sync(partial(shutil.copytree, source, work / "kit", ignore=shutil.ignore_patterns("*.test.ts", "*.test.tsx"))),
-                    (anyio.Path(work) / "settings.json").write_bytes(_ENCODE_JSON.encode(settings)),
-                    *((_hosted(watch, outside),) if watch else ()),
-                )
-                live = await anyio.amap(plan.live, tuple(_Layout) if layout is None else tuple(dict.fromkeys(layout)))
-                records = tuple(record for _, batch in live for record in batch)
-                renders = tuple(record for record in records if record.event == "ui.render")
-                props = {r.site: msgspec.convert(passed, dict[str, object]) for r in renders if isinstance(passed := r.args.get("props"), dict)}
-                heard = frozenset(str(r.args.get("component")) for r in renders if any(link.plugin == name for link in r.links)) if live else None
-                panes = tuple(str(r.args["id"]) for r in records if r.event == "ui.open" and r.origin == name)
-                conversed_fact, opened, session_trees = await _conversed(plan, props, heard, panes)
-                mounted_fact, mounted = await _mounted(plan, props, plan.sites(opened, heard))
-            finals = {r.site: _jsx(r.answer) for r in renders if r.answer is not None and r.args.get("plugin") in {name, None}}
-            trees = _grouped((s, w, "same as live" if finals.get(s) == t else t) for s, w, t in sorted((s, w, _jsx(t)) for s, w, t in (*mounted, *session_trees)))
-            sent, own = tuple(body.decode(errors="replace") for body in bodies), tuple(r for r in records if name in {r.origin, r.args.get("plugin")})
-            texts = {t for r in own for t in _drawn(r.answer)} | {v for r in own if r.origin == name for v in r.args.values() if isinstance(v, str)}
-            reads = tuple(_Fact(_labeled("reads", (t,))) for t in sorted(texts) if len(t) >= 6 and any(t in body for body in sent))
-            model_fact = _Fact(f"model: requests={len(sent)} bytes={sum(map(len, bodies))}", reads)
-            return _reported(name, began, (validated, *(fact for fact, _ in live), mounted_fact, conversed_fact, *((_Fact("trees", trees),) if trees else ()), model_fact))
+            validated = validation.fact(anyio.current_time() - began)
+    if not validation.success:
+        return _reported(name, began, (validated,))
+
+    hooks = validation.hooks
+    types = await anyio.to_thread.run_sync(catch(partial(Path.read_text, encoding="utf-8"), exception=FileNotFoundError), source / ".claude-plugin" / "types" / "claude-code" / "index.d.ts")
+    pattern = r"Raised on (?:every attached surface|the (?P<surfaces>[a-z, ]+?) surfaces? only)\.\s*\*/\s*(?P<component>\w+)\??:"
+    raised = frozendict({hit["component"]: tuple(s for s in _SURFACES if hit["surfaces"] is None or s in hit["surfaces"]) for hit in re.finditer(pattern, types.default_value(""))})
+    settings = {
+        "remoteControlAtStartup": False,
+        "spinnerTipsEnabled": False,
+        "promptSuggestionEnabled": False,
+        "enabledPlugins": {"cc-plugin-promos@builtin": False},
+        "showTurnDuration": any(not components or "TurnDuration" in components for components, _ in hooks),
+    }
+    outside = frozendict({key: value for key, value in os.environ.items() if not key.startswith("ZELLIJ")} if watch else {})
+    login = {key: os.environ[key] for key in ("HOME", "LANG", "LOGNAME", "PATH", "SHELL", "TMPDIR", "USER") if key in os.environ}
+    recorder = (await anyio.Path(__file__).resolve()).parent / _RECORDER_NAME
+    async with _workspace(name) as work, _model() as (model, bodies):
+        environment = frozendict({"LANG": "en_US.UTF-8", **login, "CLAUDE_CODE_SANDBOXED": "1", "CLAUDE_CODE_RESTORE_CONFIG_FROM_BACKUP": "1", "ANTHROPIC_BASE_URL": model})
+        plan = _Plan(work, name, step, size, limit, watch, outside, environment, hooks, raised)
+        await anyio.gather(
+            anyio.to_thread.run_sync(shutil.copytree, source, work / "copy"),
+            anyio.to_thread.run_sync(shutil.copytree, recorder, work / _RECORDER_NAME),
+            anyio.to_thread.run_sync(partial(shutil.copytree, source, work / "kit", ignore=shutil.ignore_patterns("*.test.ts", "*.test.tsx"))),
+            (anyio.Path(work) / "settings.json").write_bytes(_ENCODE_JSON.encode(settings)),
+            *((_hosted(watch, outside),) if watch else ()),
+        )
+        live = await anyio.amap(plan.live, tuple(_Layout) if layout is None else tuple(dict.fromkeys(layout)))
+        records = tuple(*batch for _, batch in live)
+        renders = tuple(record for record in records if record.event == "ui.render")
+        props = frozendict({r.site: msgspec.convert(passed, frozendict[str, object]) for r in renders if isinstance(passed := r.args.get("props"), dict)})
+        heard = frozenset(str(r.args.get("component")) for r in renders if any(link.plugin == name for link in r.links)) if live else None
+        panes = tuple(str(r.args["id"]) for r in records if r.event == "ui.open" and r.origin == name)
+        conversed_fact, opened, session_trees = await _conversed(plan, props, heard, panes)
+        mounted_fact, mounted = await _mounted(plan, plan.sites(opened, heard, props))
+
+    finals = {r.site: _jsx(r.answer) for r in renders if r.answer is not None and r.args.get("plugin") in {name, None}}
+    trees = _grouped((s, w, "same as live" if finals.get(s) == t else t) for s, w, t in sorted((s, w, _jsx(t)) for s, w, t in (*mounted, *session_trees)))
+    sent, own = tuple(body.decode(errors="replace") for body in bodies), tuple(r for r in records if name in {r.origin, r.args.get("plugin")})
+    texts = {t for r in own for t in _drawn(r.answer)} | {v for r in own if r.origin == name for v in r.args.values() if isinstance(v, str)}
+    reads = tuple(_Fact(_labeled("reads", (t,))) for t in sorted(texts) if len(t) >= 6 and any(t in body for body in sent))
+    model_fact = _Fact(f"model: requests={len(sent)} bytes={sum(map(len, bodies))}", reads)
+    return _reported(name, began, (validated, *(fact for fact, _ in live), mounted_fact, conversed_fact, *((_Fact("trees", trees),) if trees else ()), model_fact))
 
 
 if __name__ == "__main__":

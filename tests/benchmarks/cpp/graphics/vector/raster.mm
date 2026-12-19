@@ -119,11 +119,13 @@ auto scene_of(Extent extent, std::uint32_t count, std::uint32_t tile_size, std::
             .bounds = simd_make_float4(left, top, side_w, side_h),
             .fill_color = simd_make_float4(red, green, blue, unit(0.45, 0.5)),
             .stroke_color = simd_make_float4(0.1F, 0.12F, 0.14F, 0.9F),
-            .molecule_offset = 0U,
+            .point_offset = 0U,
             .quad_count = static_cast<std::uint32_t>(diamond.size() / 3U),
             .stroke_width = at % 3U == 0U ? 2.5F : 0.0F,
             .fill_rule = at % 2U == 0U ? vector_fill_rule_non_zero : vector_fill_rule_even_odd,
-            .blend_mode = static_cast<std::uint16_t>(at % 7U == 0U ? blending_mode_code_multiply : blending_mode_code_normal)
+            .blend_mode = static_cast<std::uint16_t>(at % 7U == 0U ? blending_mode_code_multiply : blending_mode_code_normal),
+            .fill_image = {},
+            .stroke_image = {}
         };
     }) | std::ranges::to<std::vector>();
     const auto ranges = primitives
@@ -153,7 +155,7 @@ auto scene_of(Extent extent, std::uint32_t count, std::uint32_t tile_size, std::
     const vector_clip clip{
         .bounds =
             simd_make_float4(static_cast<float>(extent.width) * 0.1F, static_cast<float>(extent.height) * 0.1F, static_cast<float>(extent.width) * 0.8F, static_cast<float>(extent.height) * 0.8F),
-        .molecule_offset = 0U,
+        .point_offset = 0U,
         .quad_count = static_cast<std::uint32_t>(diamond.size() / 3U),
         .opacity = 1.0F,
         .fill_rule = vector_fill_rule_non_zero
@@ -166,7 +168,7 @@ auto scene_of(Extent extent, std::uint32_t count, std::uint32_t tile_size, std::
                 id<MTLBuffer> primitives_b,
                 id<MTLBuffer> ranges_a,
                 id<MTLBuffer> ranges_b,
-                id<MTLBuffer> molecules,
+                id<MTLBuffer> points,
                 id<MTLBuffer> spans,
                 id<MTLBuffer> clips,
                 id<MTLBuffer> bins,
@@ -187,7 +189,7 @@ auto scene_of(Extent extent, std::uint32_t count, std::uint32_t tile_size, std::
                             .buffers =
                                 {{.index = 0, .buffer = uniforms},
                                     {.index = 1, .buffer = primitives},
-                                    {.index = 2, .buffer = molecules},
+                                    {.index = 2, .buffer = points},
                                     {.index = 3, .buffer = bins},
                                     {.index = 4, .buffer = indices},
                                     {.index = 5, .buffer = spans},
@@ -208,7 +210,7 @@ auto scene_of(Extent extent, std::uint32_t count, std::uint32_t tile_size, std::
                             .vertex_entry = "vector_quad_vertex",
                             .fragment_entry = "vector_resolve_fragment",
                             .vertex_buffers = {{.index = 0, .buffer = uniforms}, {.index = 1, .buffer = primitives}},
-                            .fragment_buffers = {{.index = 1, .buffer = primitives}, {.index = 2, .buffer = molecules}, {.index = 5, .buffer = spans}, {.index = 6, .buffer = clips}},
+                            .fragment_buffers = {{.index = 1, .buffer = primitives}, {.index = 2, .buffer = points}, {.index = 5, .buffer = spans}, {.index = 6, .buffer = clips}},
                             .primitive = MTLPrimitiveTypeTriangleStrip,
                             .vertex_count = 4U,
                             .instance_count = count

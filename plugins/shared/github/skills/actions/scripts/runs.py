@@ -1,14 +1,14 @@
 #!/usr/bin/env -S uv run --locked --script
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["anyio", "cyclopts", "duckdb", "expression", "httpx2", "msgspec"]
+# dependencies = ["anyio", "cyclopts", "duckdb", "expression", "httpx2", "more-itertools", "msgspec"]
 #
 # [tool.uv]
 # prerelease = "allow"
 # ///
 """Reports GitHub Actions run history or one run's failures."""
 
-from contextlib import asynccontextmanager
+from contextlib import aclosing, asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, UTC
 from enum import auto, StrEnum
@@ -22,7 +22,7 @@ lazy from functools import partial, reduce
 lazy from heapq import nsmallest
 lazy from http import HTTPStatus
 lazy import io
-lazy from itertools import accumulate, chain, dropwhile, groupby, islice, repeat, starmap, takewhile
+lazy from itertools import accumulate, chain, dropwhile, groupby, islice, repeat, starmap, takewhile, tee
 lazy from pathlib import Path
 lazy import shlex
 lazy import subprocess
@@ -35,10 +35,11 @@ from cyclopts import App, Parameter, validators
 import msgspec
 lazy import anyio
 lazy import duckdb
-lazy from expression import Error, fst, Ok, Result, Some
+lazy from expression import Error, fst, Ok, Result, snd, Some
 lazy from expression.collections import seq
 lazy from expression.extra.result import catch
 lazy import httpx2
+lazy from more_itertools import map_reduce
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -268,37 +269,33 @@ class _Trace(msgspec.Struct, frozen=True, gc=False):
     @classmethod
     def read(cls, archive: zipfile.ZipFile, job: _Job, ran: tuple[_Step, ...], layout: Mapping[int, str] | str, /) -> _Trace:
         failed = frozenset(step.number for step in ran if step.conclusion in _FAILED)
-        image, body = _logged(archive, ran, failed, layout)
+        first = ran[0].number
+        body = map_reduce(_logged(archive, ran, failed, layout), keyfunc=fst, valuefunc=snd, reducefunc=tuple)
         facts = {
             fact: value
-            for line in takewhile(lambda line: line != "##[endgroup]", dropwhile(lambda line: line != "##[group]Runner Image", image))
+            for line in takewhile(lambda line: line != "##[endgroup]", dropwhile(lambda line: line != "##[group]Runner Image", body.get(first, ())))
             for fact, sep, value in (line.partition(": "),)
             if sep
         }
         return cls(
             job.id,
             tuple(
-                sorted(
-                    (
-                        _Event(number, outcome, _KEY_END.split(content[event.end() :], maxsplit=1)[0])
-                        for number, content in body
-                        if (event := _EVENT.match(content)) and (outcome := event.lastgroup) is not None
-                    ),
-                    key=lambda event: event.step,
-                )
+                _Event(number, outcome, _KEY_END.split(content[event.end() :], maxsplit=1)[0])
+                for number, lines in sorted(body.items())
+                for content in lines
+                if (event := _EVENT.match(content)) and (outcome := event.lastgroup) is not None
             ),
-            tuple(_Failure.read(step.number, [content for number, content in body if number == step.number]) for step in ran if step.number in failed),
+            tuple(_Failure.read(step.number, body.get(step.number, ())) for step in ran if step.number in failed),
             facts.get("Image"),
             facts.get("Version"),
         )
 
 
-def _logged(archive: zipfile.ZipFile, ran: tuple[_Step, ...], failed: frozenset[int], layout: Mapping[int, str] | str, /) -> tuple[Iterable[str], tuple[tuple[int, str], ...]]:
+def _logged(archive: zipfile.ZipFile, ran: tuple[_Step, ...], failed: frozenset[int], layout: Mapping[int, str] | str, /) -> Iterator[tuple[int, str]]:
     first = ran[0].number
     match layout:
         case str(member):
-            text = archive.read(member).decode("utf-8", "replace")
-            lines = (_ANSI.sub("", text) if "\x1b" in text else text).splitlines()
+            lines = _log_text(archive.read(member)).splitlines()
             bounds = tuple(
                 _Bound(
                     step.number,
@@ -309,15 +306,9 @@ def _logged(archive: zipfile.ZipFile, ran: tuple[_Step, ...], failed: frozenset[
                 for step in ran
                 if step.started_at
             )
-            return (
-                (content for number, content in _scanned(bounds, lines, lambda _: True) if number == first),
-                tuple((number, content) for number, content in _scanned(bounds, lines, lambda line: bool(failed) or "Cache " in line) if failed or content.startswith("Cache "))
-                if failed or "Cache " in text
-                else (),
-            )
+            yield from ((number, content) for number, content in _scanned(bounds, lines) if number == first or number in failed or content.startswith("Cache "))
         case steps:
-            read = {number: _log_lines(raw) for number, member in steps.items() if b"Cache " in (raw := archive.read(member)) or number == first or number in failed}
-            return read.get(first, ()), tuple((number, line) for number, lines in read.items() for line in lines)
+            yield from ((number, line) for number, member in steps.items() if b"Cache " in (raw := archive.read(member)) or number == first or number in failed for line in _log_lines(raw))
 
 
 class _Logs(msgspec.Struct, frozen=True, gc=False):
@@ -337,20 +328,21 @@ class _Logs(msgspec.Struct, frozen=True, gc=False):
         named = Counter(name for name, _, _ in running)
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
             members = tuple((*member.rpartition("/"), member) for member in archive.namelist())
-            tops = tuple((hit[2], bool(hit[1]), member) for _, slash, file, member in members if not slash and (hit := _WHOLE_LOG.fullmatch(file)))
+            tops = (((hit[2], bool(hit[1])), member) for _, slash, file, member in members if not slash and (hit := _WHOLE_LOG.fullmatch(file)))
+            whole = map_reduce(tops, keyfunc=fst, valuefunc=snd, reducefunc=tuple)
             nested = sorted((folder, int(hit[1]), member) for folder, slash, file, member in members if slash and (hit := _STEP_LOG.fullmatch(file)))
             repeated = Counter((folder, number) for folder, number, _ in nested)
             steps = {folder: {number: member for _, number, member in group if repeated[folder, number] == 1} for folder, group in groupby(nested, key=lambda entry: entry[0])}
-            matched = tuple(
-                (name, _Trace.read(archive, job, ran, layout))
+            matched = {
+                name: _Trace.read(archive, job, ran, layout)
                 for name, job, ran in running
                 if named[name] == 1
                 for by_step in (steps.get(name, {}),)
-                for files in (tuple(member for owner, legacy, member in tops if owner == name and not legacy) or tuple(member for owner, legacy, member in tops if owner == name and legacy),)
+                for files in (whole.get((name, False)) or whole.get((name, True), ()),)
                 for layout in ((by_step,) if by_step else files if len(files) == 1 else ())
-            )
-        found = {name for name, _, _ in tops} | steps.keys()
-        return cls(attempt, _Archive.READ, tuple(trace for _, trace in matched), len(running) - len(matched), len(found - {name for name, _ in matched}))
+            }
+        found = {name for name, _ in whole} | steps.keys()
+        return cls(attempt, _Archive.READ, tuple(matched.values()), len(running) - len(matched), len(found - matched.keys()))
 
 
 class _Run(msgspec.Struct, frozen=True, gc=False):
@@ -389,29 +381,25 @@ class _Run(msgspec.Struct, frozen=True, gc=False):
     async def recorded(self, gh: _GitHub, directory: Path, /, *, wanted: bool) -> str:
         path = directory / f"{self.id}.json"
         kept = (await _tried(anyio.Path(path).read_bytes(), FileNotFoundError)).bind(catch(msgspec.json.Decoder(_Record).decode, exception=msgspec.DecodeError)).to_option()
-        listed = (
-            reused
-            if (reused := kept.filter(lambda record: record.run.run_attempt == self.run_attempt).map(lambda record: record.jobs).to_optional()) is not None
-            else await gh.paged(f"{self.api}/jobs", tuple[_Job, ...], key="jobs", params={"filter": "all"})
-        )
-        attempted = (
-            (
-                tuple(msgspec.structs.replace(job, run_attempt=1) for job in listed if job.run_attempt in {None, 1})
-                if self.run_attempt == 1
-                else tuple(chain.from_iterable(await anyio.amap(partial(self.attempted, gh), range(1, self.run_attempt + 1))))
-            )
-            if any(job.run_attempt is None for job in listed)
-            else listed
-        )
+        reused = kept.filter(lambda record: record.run.run_attempt == self.run_attempt).map(lambda record: record.jobs).to_optional()
+        listed = reused if reused is not None else await gh.paged(f"{self.api}/jobs", tuple[_Job, ...], key="jobs", params={"filter": "all"})
+        match self.run_attempt, any(job.run_attempt is None for job in listed):
+            case _, False:
+                attempted = listed
+            case 1, True:
+                attempted = tuple(msgspec.structs.replace(job, run_attempt=1) for job in listed if job.run_attempt in {None, 1})
+            case attempt, True:
+                attempted = tuple(chain.from_iterable(await anyio.amap(partial(self.attempted, gh), range(1, attempt + 1))))
         jobs = tuple({job.id: job for job in attempted if job.run_attempt is not None and job.run_attempt <= self.run_attempt}.values())
         pulled = {entry.attempt: entry for record in kept.to_list() for entry in record.archives if entry.logs.settled}
-        by_attempt = {attempt: tuple(group) for attempt, group in groupby(sorted(jobs, key=lambda job: job.run_attempt or 1), key=lambda job: job.run_attempt or 1)}
-        missing = tuple(attempt for attempt in by_attempt if attempt not in pulled) if wanted else ()
-        fetched = {
-            attempt: msgspec.structs.replace(logs, traces=tuple(msgspec.structs.replace(trace, failures=tuple(_Failure(f.step, f.signature) for f in trace.failures)) for trace in logs.traces))
-            for attempt, logs in zip(missing, await anyio.amap(lambda attempt: self.archived(gh, by_attempt[attempt], attempt), missing), strict=True)
+        by_attempt = map_reduce(jobs, keyfunc=lambda job: job.run_attempt or 1, reducefunc=tuple)
+        attempts = sorted(by_attempt)
+        missing = tuple(attempt for attempt in attempts if attempt not in pulled) if wanted else ()
+        archives = pulled | {
+            logs.attempt: msgspec.structs.replace(logs, traces=tuple(msgspec.structs.replace(trace, failures=tuple(_Failure(f.step, f.signature) for f in trace.failures)) for trace in logs.traces))
+            for logs in await anyio.amap(lambda attempt: self.archived(gh, by_attempt[attempt], attempt), missing)
         }
-        record = _Record(self, jobs, tuple(pulled.get(attempt) or fetched.get(attempt) or _Logs(attempt, _Archive.UNREAD) for attempt in by_attempt))
+        record = _Record(self, jobs, tuple(archives.get(attempt, _Logs(attempt, _Archive.UNREAD)) for attempt in attempts))
         return f"{path}" if kept == Some(record) else await anyio.to_thread.run_sync(record.stored, path)
 
     async def diagnosed(self, gh: _GitHub, attempt: int, /) -> Iterator[str]:
@@ -434,14 +422,14 @@ class _Run(msgspec.Struct, frozen=True, gc=False):
         }
         blocks = {key: tuple(_VARYING.sub("#", line) for line in f.lines) for key, f in captured.items() if f.lines}
         names = {job.id: job.name for job in failed}
-        repeats = {block: {job: names[job] for job, number in targets if blocks.get((job, number)) == block} for block in dict.fromkeys(blocks[key] for key in targets if key in blocks)}
+        repeats = map_reduce(((blocks[key], key[0]) for key in targets if key in blocks), keyfunc=fst, valuefunc=snd, reducefunc=lambda ids: {job: names[job] for job in ids})
         rows = [
             {"name": job.name, "result": job.conclusion, "runner": ",".join(job.labels), "image": trace.image, "version": trace.version}
             | {"queue": job.started_at - job.created_at, "duration": (job.completed_at or job.started_at) - job.started_at}
             | {
                 "step": [
                     {"number": step.number, "name": step.name, "result": step.conclusion, "signature": f.signature, "jobs": len(same) if len(same) > 1 else 0}
-                    | {"same": "" if owner == job.id else same[owner], "cut": f.length - len(f.lines) if owner == job.id else 0, "log": [line for line in f.lines if owner == job.id and line.strip()]}
+                    | ({"cut": f.length - len(f.lines), "log": [line for line in f.lines if line.strip()]} if owner == job.id else {"same": same[owner]})
                     for step in job.steps
                     if step.conclusion in _FAILED
                     for f in (captured.get((job.id, step.number), _Failure(step.number, "")),)
@@ -504,10 +492,10 @@ class _Record(msgspec.Struct, frozen=True, gc=False):
 
     def stored(self, path: Path, /) -> str:
         path.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=path.parent, prefix=f".{path.name}.", delete_on_close=False) as stage:
-            stage.write(msgspec.json.encode(self))
-            stage.close()
-            Path(stage.name).replace(path)
+        with tempfile.TemporaryDirectory(dir=path.parent, prefix=f".{path.name}.") as directory:
+            stage = Path(directory, path.name)
+            stage.write_bytes(msgspec.json.encode(self))
+            stage.replace(path)
         return f"{path}"
 
 
@@ -515,25 +503,30 @@ class _Repository(_Owner, frozen=True, gc=False):
     default_branch: str
     private: bool
 
+    async def completed(self, gh: _GitHub, workflow: str, limit: int, filters: Mapping[str, str], /) -> tuple[tuple[_Run, ...], int]:
+        base = f"{self.api}/actions"
+        url = f"{base}/workflows/{quote(workflow, safe='')}/runs" if workflow else f"{base}/runs"
+        found = frozendict[int, _Run]()
+        total = 0
+        async with aclosing(gh.pages(url, _RunPage, params={"status": "completed", "exclude_pull_requests": "true", **filters})) as pages:
+            async for page in pages:
+                found = found | {run.id: run for run in page.workflow_runs}
+                total = page.total_count
+                if len(found) >= limit:
+                    break
+        return tuple(islice(found.values(), limit)), total
+
     async def history(self, gh: _GitHub, /, *, workflow: str, runs: int, logs: int, branch: str, event: str) -> Iterator[str]:
         base = f"{self.api}/actions"
         store = Path(os.environ.get("XDG_CACHE_HOME") or Path.home() / ".cache") / "github-actions"
         directory = (store if gh.host == "github.com" else store / gh.host) / self.full_name
         filters = {key: value for key, value in (("branch", branch), ("event", event)) if value}
-        (found, total), caches, usage, limit = await anyio.gather(
-            gh.folded(
-                f"{base}/workflows/{quote(workflow, safe='')}/runs" if workflow else f"{base}/runs",
-                msgspec.json.Decoder(_RunPage),
-                lambda held, page: (fst(held) | {run.id: run for run in page.workflow_runs}, page.total_count),
-                (frozendict[int, _Run](), 0),
-                params={"status": "completed", "exclude_pull_requests": "true", **filters},
-                until=lambda held: len(fst(held)) >= runs,
-            ),
+        (listed, total), caches, usage, limit = await anyio.gather(
+            self.completed(gh, workflow, runs, filters),
             _tried(gh.paged(f"{base}/caches", tuple[_Cache, ...], key="actions_caches"), _ApiError),
             _tried(gh.json(f"{base}/cache/usage", _Usage), _ApiError),
             _tried(gh.json(f"{base}/cache/storage-limit", _Limit), _ApiError),
         )
-        listed = tuple(found.values())[:runs]
         wanted = frozenset(run.id for run in listed[:logs])
         outcomes = await anyio.amap(lambda run: _tried(run.recorded(gh, directory, wanted=run.id in wanted), _ApiError), listed)
         refused = Counter(
@@ -637,30 +630,23 @@ class _GitHub:
     async def json[T](self, url: str, kind: TypeForm[T], /, *, params: Mapping[str, str | int] | None = None) -> T:
         return _decoded(await self.request(url, params=params), msgspec.json.Decoder(kind))
 
-    async def folded[S, P](
-        self,
-        url: str,
-        decoder: msgspec.json.Decoder[P],
-        step: Callable[[S, P], S],
-        state: S,
-        /,
-        *,
-        key: str | None = None,
-        params: Mapping[str, str | int] = frozendict(),
-        until: Callable[[S], bool] = lambda _: False,
-    ) -> S:
+    async def pages[P](self, url: str, kind: TypeForm[P], /, *, key: str | None = None, params: Mapping[str, str | int] = frozendict()) -> AsyncGenerator[P]:
+        decoder = msgspec.json.Decoder(kind)
+        base = self.client.base_url
         response = await self.request(url, params={"per_page": 100, **params})
-        held = step(state, _decoded(response, decoder, key=key))
-        match response.links, until(held):
-            case ({"next": {"url": str(link)}}, False) if (following := response.url.join(link)).scheme == self.client.base_url.scheme and following.netloc == self.client.base_url.netloc:
-                return await self.folded(str(following), decoder, step, held, key=key, until=until)
-            case ({"next": {"url": str()}}, False):
-                raise _ApiError(url, response.status_code, "Pagination link leaves the API host")
-            case _:
-                return held
+        while True:
+            yield _decoded(response, decoder, key=key)
+            match response.links:
+                case {"next": {"url": str(link)}} if ((following := response.url.join(link)).scheme, following.netloc) == (base.scheme, base.netloc):
+                    url = str(following)
+                    response = await self.request(url)
+                case {"next": {"url": str()}}:
+                    raise _ApiError(url, response.status_code, "Pagination link leaves the API host")
+                case _:
+                    return
 
     async def paged[T](self, url: str, kind: TypeForm[tuple[T, ...]], /, *, key: str | None = None, params: Mapping[str, str | int] = frozendict()) -> tuple[T, ...]:
-        return await self.folded(url, msgspec.json.Decoder(kind), lambda held, items: (*held, *items), tuple[T, ...](), key=key, params=params)
+        return tuple([item async for page in self.pages(url, kind, key=key, params=params) for item in page])
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -733,9 +719,13 @@ def _section(label: str, rows: Sequence[Mapping[str, object]], /, **fields: obje
 # --- [LOGS]
 
 
-def _log_lines(raw: bytes, /) -> list[str]:
+def _log_text(raw: bytes, /) -> str:
     text = raw.decode("utf-8", "replace")
-    return _STAMP.sub("", _ANSI.sub("", text) if "\x1b" in text else text).splitlines()
+    return _ANSI.sub("", text) if "\x1b" in text else text
+
+
+def _log_lines(raw: bytes, /) -> list[str]:
+    return _STAMP.sub("", _log_text(raw)).splitlines()
 
 
 def _stamped(line: str, /) -> tuple[str | None, str]:
@@ -746,26 +736,23 @@ def _stamped(line: str, /) -> tuple[str | None, str]:
             return None, line
 
 
-def _advanced(bounds: tuple[_Bound, ...], state: tuple[tuple[_Bound, ...], int], line: str, /) -> tuple[tuple[_Bound, ...], int]:
-    match state, "##[" in line or line.endswith("Post job cleanup."):
-        case _, False:
-            return state
-        case (opened, depth), True:
-            stamp, content = _stamped(line)
-            nested = depth + content.startswith("##[start-action") - content.startswith("##[end-action")
+def _advanced(bounds: tuple[_Bound, ...], state: tuple[tuple[_Bound, ...], int], line: tuple[str | None, str], /) -> tuple[tuple[_Bound, ...], int]:
+    opened, depth = state
+    stamp, content = line
+    nested = depth + content.startswith("##[start-action") - content.startswith("##[end-action")
+    match nested:
+        case 0 if content.startswith("##[group]Run ") or content == "Post job cleanup.":
             name = content.removeprefix("##[group]")
-            opens = nested == 0 and (content.startswith("##[group]Run ") or content == "Post job cleanup.")
             following = (bound for bound in bounds if bound.number > opened[-1].number and bound.holds(stamp))
-            return (*opened, *(nsmallest(1, following, key=lambda bound: (bound.name != name, bound.name == "Wait" or bound.name.startswith("Wait for all background "))) if opens else ())), nested
+            return (*opened, *nsmallest(1, following, key=lambda bound: (bound.name != name, bound.name == "Wait" or bound.name.startswith("Wait for all background ")))), nested
+        case _:
+            return opened, nested
 
 
-def _scanned(bounds: tuple[_Bound, ...], lines: Sequence[str], relevant: Callable[[str], bool], /) -> Iterator[tuple[int, str]]:
-    return (
-        (next((bound.number for bound in reversed(opened) if bound.holds(stamp)), opened[-1].number), content)
-        for (opened, _), line in zip(islice(accumulate(lines, partial(_advanced, bounds), initial=(bounds[:1], 0)), 1, None), lines, strict=True)
-        if relevant(line)
-        for stamp, content in (_stamped(line),)
-    )
+def _scanned(bounds: tuple[_Bound, ...], lines: Iterable[str], /) -> Iterator[tuple[int, str]]:
+    scanned, stamped = tee(map(_stamped, lines))
+    states = islice(accumulate(scanned, partial(_advanced, bounds), initial=(bounds[:1], 0)), 1, None)
+    return ((next((bound.number for bound in reversed(opened) if bound.holds(stamp)), opened[-1].number), content) for (opened, _), (stamp, content) in zip(states, stamped, strict=True))
 
 
 # --- [HISTORY]
@@ -787,11 +774,10 @@ def _column(info: msgspec.inspect.Type, /) -> str:
             return "VARCHAR"
 
 
-def _widened(split: Mapping[str, Sequence[str]], shapes: Mapping[str, str], position: int, /) -> dict[str, str]:
-    seen = {
-        shape: {part for _, part in group} for shape, group in groupby(sorted((shapes[key], part) for key, parts in split.items() for part in parts[position : position + 1]), key=lambda pair: pair[0])
-    }
-    return {key: shape + "".join("*" if len(seen[shape]) > 1 and any(c.isdigit() for c in part) else part for part in split[key][position : position + 1]) for key, shape in shapes.items()}
+def _widened(split: Mapping[str, Sequence[str]], shapes: dict[str, str], position: int, /) -> dict[str, str]:
+    parts = tuple((key, shape, part) for key, shape in shapes.items() for part in split[key][position : position + 1])
+    distinct = map_reduce(parts, keyfunc=lambda row: row[1], valuefunc=lambda row: row[2], reducefunc=set)
+    return shapes | {key: shape + ("*" if len(distinct[shape]) > 1 and any(map(str.isdigit, part)) else part) for key, shape, part in parts}
 
 
 async def _located(target: str, run: re.Match[str] | None, /) -> tuple[str, str]:

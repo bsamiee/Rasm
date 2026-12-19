@@ -233,26 +233,32 @@ static inline auto table_size(const metal_table_texture table) -> uint { return 
 
 static inline auto table_entry(const metal_table_texture table, const uint index) -> float4 { return table.read(uint2(index % table.get_width(), index / table.get_width())); }
 
-template <typename Body>
-[[gnu::always_inline]] static inline auto each(const uint first, const uint limit, const uint stride, const Body body) -> uint {
-    const auto visit = [&](const auto& self, const uint index) -> uint { return index < limit ? (body(index), self(self, index + stride)) : index; };
-    return visit(visit, first);
+template <typename State, typename Step, typename... Continue>
+[[gnu::always_inline]] static inline auto fold(const uint first, const uint limit, const uint stride, State state, const Step step, const Continue... continuing) -> State {
+    for (uint index = first; index < limit && (... && continuing(state)); index += stride) {
+        state = step(index, state);
+    }
+    return state;
 }
 
-template <typename State, typename Step>
-[[gnu::always_inline]] static inline auto fold(const uint first, const uint limit, const uint stride, const State initial, const Step step) -> State {
-    const auto visit = [&](const auto& self, const uint index, const State state) -> State { return index < limit ? self(self, index + stride, step(index, state)) : state; };
-    return visit(visit, first, initial);
+template <typename Body>
+[[gnu::always_inline]] static inline auto each(const uint first, const uint limit, const uint stride, const Body body) -> uint {
+    return fold(first, limit, stride, first, [&](const uint index, const uint) { return (body(index), index + stride); });
 }
 
 template <typename Predicate>
 static inline auto partition_point(const uint first, const uint last, const Predicate before) -> uint {
-    const auto search = [&](const auto& self, const uint low, const uint high) -> uint {
-        const uint middle = low + (high - low) / 2U;
-        const bool advance = low < high && before(middle);
-        return low < high ? self(self, advance ? middle + 1U : low, advance ? high : middle) : low;
-    };
-    return search(search, first, last);
+    return fold(
+        0U,
+        uint(sizeof(uint) * 8U) - metal::clz(last - first),
+        1U,
+        uint2(first, last),
+        [&](const uint, const uint2 span) {
+            const uint middle = span.x + (span.y - span.x) / 2U;
+            return before(middle) ? uint2(middle + 1U, span.y) : uint2(span.x, middle);
+        },
+        [](const uint2 span) { return span.x < span.y; })
+        .x;
 }
 
 template <typename Parameters>

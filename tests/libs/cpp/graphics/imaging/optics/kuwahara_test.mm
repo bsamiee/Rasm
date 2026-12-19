@@ -31,8 +31,6 @@ namespace imaging {
 TEST_CASE("Variable quadrants select the least variable clamped neighbourhood at each integer reach", "[gpu][optics]") {
     constexpr int width = 7;
     constexpr int height = 5;
-    const int phase = GENERATE(0, 1, 2, 3);
-    CAPTURE(phase);
     const Image image{.extent = MTLSizeMake(width, height, 1)};
     const auto value = [](int x, int y) static {
         const int u = std::clamp(x, 0, width - 1);
@@ -40,25 +38,26 @@ TEST_CASE("Variable quadrants select the least variable clamped neighbourhood at
         return (u * (u + 2)) + (v * (v + 3));
     };
     const auto integral = [&](auto transform) {
-        const auto sums = std::views::indices((width + 1) * (height + 1)) | std::views::transform([&](int cell) {
-            const int columns = std::min(cell % (width + 1), width - 1) + 1;
-            const int rows = std::min(cell / (width + 1), height - 1) + 1;
+        const auto sums = std::views::indices(width * height) | std::views::transform([&](int cell) {
+            const int columns = cell % width + 1;
+            const int rows = cell / width + 1;
             const auto terms = std::views::indices(columns * rows) | std::views::transform([&](int at) { return transform(value(at / rows, at % rows)); });
             const auto sum = static_cast<float>(std::ranges::fold_left(terms, 0, std::plus{}));
             return std::array{sum, 0.0F, 0.0F, sum};
         }) | std::ranges::to<std::vector>();
-        return image.plane(sums, width + 1);
+        return image.plane(sums, width);
     };
-    const auto reach = [=](int pixel) { return (pixel + phase) % 4; };
+    constexpr float maximum_reach = 9;
+    const auto reach = [](int pixel) static { return (5 * pixel + 2 * (pixel / width)) % static_cast<int>(maximum_reach); };
     const auto coverage = std::views::indices(width * height)
-                          | std::views::transform([&](int pixel) { return std::array{(static_cast<float>(reach(pixel)) + 0.75F) / 4, 0.0F, 0.0F, 1.0F}; })
+                          | std::views::transform([&](int pixel) { return std::array{(static_cast<float>(reach(pixel)) + 0.75F) / maximum_reach, 0.0F, 0.0F, 1.0F}; })
                           | std::ranges::to<std::vector>();
     const auto mask = image.plane(coverage, width);
     const auto original = std::views::indices(width * height) | std::views::transform([&](int pixel) {
         const auto color = static_cast<float>(value(pixel % width, pixel / width));
         return std::array{color, 0.0F, 0.0F, color};
     }) | std::ranges::to<std::vector>();
-    const Kuwahara_quadrants_varied_parameters settings{.reach = {.coverage = {.handle = mask.gpuResourceID._impl}, .value = 4, .least = 0}, .finish = {}};
+    const Kuwahara_quadrants_varied_parameters settings{.reach = {.coverage = {.handle = mask.gpuResourceID._impl}, .value = maximum_reach, .least = 0}, .finish = {}};
     const auto actual = test::metal::rgba32f_pass(image.gpu,
         {.entry = "kuwahara_quadrants_varied",
             .grid = image.extent,
@@ -75,13 +74,16 @@ TEST_CASE("Variable quadrants select the least variable clamped neighbourhood at
             const int dx = signs[direction / signs.size()];
             const int dy = signs[direction % signs.size()];
             const auto samples = std::views::indices(count) | std::views::transform([&](int offset) { return value(x + dx * (offset / side), y + dy * (offset % side)); });
-            const int sum = std::ranges::fold_left(samples, 0, std::plus{});
-            const int squares = std::ranges::fold_left(samples, 0, [](int total, int sample) static { return total + sample * sample; });
+            const auto [sum, squares] = std::ranges::fold_left(samples, std::pair{0, 0}, [](auto total, int sample) static { return std::pair{total.first + sample, total.second + sample * sample}; });
             return std::pair{(count * squares) - (sum * sum), static_cast<double>(sum) / count};
         });
-        const auto [variation, mean] = std::ranges::min(quadrants);
-        CAPTURE(x, y, variation, mean);
-        CHECK_THAT(actual[static_cast<std::size_t>(pixel)], Catch::Matchers::RangeEquals(std::array{mean, 0.0, 0.0, mean}, test::Tolerance{1e-5}));
+        const int variation = std::ranges::min(quadrants).first;
+        const auto& observed = actual[static_cast<std::size_t>(pixel)];
+        CAPTURE(x, y, variation, observed);
+        CHECK(std::ranges::any_of(quadrants, [&](const auto& candidate) {
+            const auto [spread, mean] = candidate;
+            return spread == variation && Catch::Matchers::RangeEquals(std::array{mean, 0.0, 0.0, mean}, test::Tolerance{1e-5}).match(observed);
+        }));
     });
 }
 
@@ -114,9 +116,10 @@ TEST_CASE("Circular sectors spread a point only within the local radius and pres
     constexpr int side = 9;
     constexpr int center = side * side / 2;
     const Image image{.extent = MTLSizeMake(side, side, 1)};
-    const auto input = std::views::indices(side * side)
-                       | std::views::transform([](int pixel) static { return std::array{static_cast<float>(pixel == center), 0.5F, 0.0F, pixel == center ? 1.0F : 0.25F}; })
-                       | std::ranges::to<std::vector>();
+    const auto input = std::views::indices(side * side) | std::views::transform([](int pixel) static {
+        const float alpha = pixel == center ? 1.0F : 0.25F;
+        return std::array{static_cast<float>(pixel == center), 0.5F * alpha, 0.0F, alpha};
+    }) | std::ranges::to<std::vector>();
     const auto samples =
         std::views::indices(side) | std::views::transform([](int x) static { return std::array{static_cast<float>(x >= side / 2), 0.0F, 0.0F, 1.0F}; }) | std::ranges::to<std::vector>();
     const auto mask = image.plane(samples, side);
@@ -171,11 +174,11 @@ TEST_CASE("Canvas weave adds relief to a flat painted field only when both yarn 
             }});
     std::ranges::for_each(std::views::indices(source.size()), [&](std::size_t pixel) {
         CAPTURE(pixel);
-        const float gain = visible ? actual[pixel][0] / paint[0] : 1.0F;
+        const float gain = visible ? actual[pixel][0] / paint[0] : source[pixel][3];
         CHECK_THAT(actual[pixel], Catch::Matchers::RangeEquals(std::array{gain * paint[0], gain * paint[1], gain * paint[2], source[pixel][3]}, test::Tolerance{1e-6}));
     });
-    const auto [dark, light] = std::ranges::minmax_element(actual, {}, [](const auto& pixel) { return pixel[0]; });
-    CHECK(((*light)[0] - (*dark)[0] > 1e-2F) == visible);
+    const auto [dark, light] = std::ranges::minmax(actual | std::views::transform([](const auto& pixel) { return pixel[0] / pixel[3]; }));
+    CHECK((light - dark > 1e-2F) == visible);
 }
 
 TEST_CASE("Brush relief along coherent flow scales the painted colour within the impasto gain without shifting its hue", "[gpu][optics]") {

@@ -1,8 +1,10 @@
 """Extension registration refusal rollback, PropertyGroup topo-sort, Resource renewal, typed Handlers, CliCommand, Identity naming, Telemetry, and Scheduler."""
 
 from base64 import b64encode
-from collections.abc import Generator
+from collections.abc import Generator, Iterator
 from contextlib import contextmanager, ExitStack
+from dataclasses import dataclass
+from itertools import repeat
 import logging
 from pathlib import Path
 from types import ModuleType
@@ -13,17 +15,19 @@ from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.lifecycle.registration import CliCommand, Registration, Resource, SceneHandler
+from rasm.blender.data.lifecycle.registration import Registration, Resource, SceneHandler
+from rasm.blender.data.lifecycle.registries import CliCommand
 from rasm.blender.data.lifecycle.scheduler import Scheduler, WorkStep
 from rasm.blender.data.lifecycle.telemetry import Telemetry
 from rasm.blender.errors import HostReason
 from rasm.blender.settings.attachments import Attachment
-from rasm.blender_host.plugin import Registered
-from rasm.records import Fault, Outcome, Reason
-from rasm.testing import refused, settled
+from rasm.blender_host.plugin import BlendFile, Registered
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.testing.outcomes import refused, settled
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
+
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -100,27 +104,16 @@ class _Payload(msgspec.Struct, frozen=True, kw_only=True):
     label: str
 
 
-class _StepQueue(WorkStep):
-    """Multi-step work item verifying synchronous background draining."""
-
-    __slots__ = ("log", "remaining")
-
-    def __init__(self, remaining: int, log: list[int]) -> None:
-        self.remaining = remaining
-        self.log = log
+@dataclass(frozen=True, slots=True)
+class _Work(WorkStep):
+    steps: Iterator[None]
 
     @override
-    def advanced(self) -> Outcome[Option["_StepQueue"]]:
-        """Records remaining count and yields next step until zero."""
-        self.log.append(self.remaining)
-        return Ok(Some(_StepQueue(self.remaining - 1, self.log))) if self.remaining > 1 else Ok(NOTHING)
-
-
-class _StalledWork(WorkStep):
-    """Work item that never completes, verifying bounded background `HostReason.LOCKED` refusal."""
-
-    @override
-    def advanced(self) -> Outcome[Option["_StalledWork"]]:
+    def advanced(self) -> Outcome[Option["_Work"]]:
+        try:
+            next(self.steps)
+        except StopIteration:
+            return Ok(NOTHING)
         return Ok(Some(self))
 
 
@@ -164,8 +157,11 @@ def test_foreign_class_collision_preserves_foreign_operator(addon: ModuleType, i
     operators = getattr(bpy.ops, category)
 
     def unregister_foreign() -> None:
-        if ForeignOperator.is_registered:
-            bpy.utils.unregister_class(ForeignOperator)
+        match ForeignOperator.is_registered:
+            case True:
+                bpy.utils.unregister_class(ForeignOperator)
+            case False:
+                pass
 
     bpy.utils.register_class(ForeignOperator)
     with ExitStack() as cleanup:
@@ -222,7 +218,7 @@ def test_property_group_topological_sort_and_cycle_refusal(addon: ModuleType, re
         refused(cyclic, HostReason.UNREGISTERED)
 
 
-def test_resource_lifecycle_and_load_post_renewal(addon: ModuleType, tmp_path: Path) -> None:
+def test_resource_lifecycle_and_load_post_renewal(addon: ModuleType, blend_file: BlendFile) -> None:
     """`Resource` is readable only inside registration scope, invokes cleanup on exit, and runs `renewed` after `.blend` load."""
     closed: list[int] = []
 
@@ -237,9 +233,7 @@ def test_resource_lifecycle_and_load_post_renewal(addon: ModuleType, tmp_path: P
         active = settled(outcome)
         assert state[active] == 1
 
-        blend = tmp_path / "renew.blend"
-        assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
-        assert bpy.ops.wm.open_mainfile(filepath=str(blend)) == {"FINISHED"}
+        blend_file.reload()
         assert state[active] == 11
 
     assert state.get(active) == NOTHING
@@ -314,10 +308,11 @@ def test_scheduler_and_telemetry_drain_bound_stalls_and_deduplicate_faults(tmp_p
     with ExitStack() as cleanup:
         cleanup.callback(telemetry.logger.removeHandler, capture)
         steps: list[int] = []
-        settled(scheduler.waiting(_StepQueue(3, steps)))
-        assert steps == [3, 2, 1]
+        expected = (3, 2, 1)
+        settled(scheduler.waiting(_Work(map(steps.append, expected))))
+        assert tuple(steps) == expected
 
-        refused(scheduler.waiting(_StalledWork()), HostReason.LOCKED)
+        refused(scheduler.waiting(_Work(repeat(None))), HostReason.LOCKED)
 
         fault = Fault.of(Reason.INVALID, "probe", "bad input")
         assert telemetry.spanned("probe.fail", lambda: Error(fault)) == Error(fault)

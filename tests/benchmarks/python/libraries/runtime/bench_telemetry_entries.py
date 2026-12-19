@@ -8,12 +8,13 @@ from itertools import cycle, islice
 import logging
 import os
 import pathlib
+from typing import TextIO
 
 import msgspec
-from opentelemetry.sdk.trace import TracerProvider
 import pytest
+lazy from opentelemetry.sdk.trace import TracerProvider
 
-from rasm.telemetry import logger, LogSettings, relayed
+from rasm.telemetry.entries import formatter, logger, relayed
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -71,22 +72,23 @@ class _Line(msgspec.Struct, frozen=True, kw_only=True):
 
 
 @pytest.fixture
-def handlers() -> Iterator[tuple[logging.Handler, logging.Handler, io.StringIO]]:
-    """Yields the JSON line handler timed rounds write through to the null device, and the one an oracle reads through its stream."""
-    with pathlib.Path(os.devnull).open("w", encoding="utf-8") as discarded, io.StringIO() as stream, ExitStack() as stack:
-        timed, checked = (stack.enter_context(closing(LogSettings().handler(sink, service="bench", version="0.1.0"))) for sink in (discarded, stream))
-        yield timed, checked, stream
+def log_output() -> Iterator[tuple[logging.StreamHandler[TextIO], io.StringIO]]:
+    """Yields a JSON line handler with a discard stream and a stream for reading records."""
+    with pathlib.Path(os.devnull).open("w", encoding="utf-8") as discarded, io.StringIO() as stream, closing(logging.StreamHandler[TextIO](discarded)) as handler:
+        handler.setFormatter(formatter(service="bench", version="0.1.0"))
+        yield handler, stream
 
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
 
-def test_logger_disabled(benchmark: BenchmarkFixture, handlers: tuple[logging.Handler, logging.Handler, io.StringIO], isolated_telemetry: Callable[[], list[logging.Handler]]) -> None:
+def test_logger_disabled(benchmark: BenchmarkFixture, log_output: tuple[logging.StreamHandler[TextIO], io.StringIO], isolated_telemetry: Callable[[], list[logging.Handler]]) -> None:
     """Level check of a `debug` entry a `warning` threshold filters, context merge included, the cost every disabled entry pays."""
-    _, checked, stream = handlers
+    handler, stream = log_output
     log = logger("bench.disabled")
     log.setLevel(logging.WARNING)
-    isolated_telemetry()[:] = [checked]
+    handler.setStream(stream)
+    isolated_telemetry()[:] = [handler]
     skipped = partial(log.debug, "Frame skipped", frame=12)
     assert benchmark(skipped) is None
     benchmark.extra_info |= counted(skipped, calls=4096)
@@ -97,42 +99,47 @@ def test_logger_disabled(benchmark: BenchmarkFixture, handlers: tuple[logging.Ha
 @pytest.mark.parametrize("fields, masked", _NESTING)
 def test_handler_formatted(
     benchmark: BenchmarkFixture,
-    handlers: tuple[logging.Handler, logging.Handler, io.StringIO],
+    log_output: tuple[logging.StreamHandler[TextIO], io.StringIO],
     isolated_telemetry: Callable[[], list[logging.Handler]],
     fields: dict[str, object],
     masked: dict[str, object],
 ) -> None:
     """One `info` entry through the logger chain into a JSON line: call site, credentials redacted at any depth, the current span's trace context, and resource."""
-    timed, checked, stream = handlers
+    handler, stream = log_output
     log = logger("bench.formatted")
     log.setLevel(logging.INFO)
-    isolated_telemetry()[:] = [timed]
+    isolated_telemetry()[:] = [handler]
     entered = partial(log.info, "Frame rendered", **fields)
-    with TracerProvider(shutdown_on_exit=False).get_tracer("bench").start_as_current_span("bench-entry") as span:
+    with ExitStack() as scope:
+        provider = TracerProvider(shutdown_on_exit=False)
+        scope.callback(provider.shutdown)
+        span = scope.enter_context(provider.get_tracer("bench").start_as_current_span("bench-entry"))
         benchmark(entered)
-        costs = {**counted(entered, calls=1024), **traced(entered)}
-        isolated_telemetry()[:] = [checked]
-        log.info("Frame rendered", **fields)
+        costs = counted(entered, calls=1024) | traced(entered)
+        handler.setStream(stream)
+        entered()
     line = msgspec.json.decode(stream.getvalue(), type=_Line)
     assert (line.body, line.severity_text, line.scope) == ("Frame rendered", "INFO", log.name)
-    assert (line.trace_id, line.span_id) == (f"{span.get_span_context().trace_id:032x}", f"{span.get_span_context().span_id:016x}")
+    context = span.get_span_context()
+    assert (line.trace_id, line.span_id) == (f"{context.trace_id:032x}", f"{context.span_id:016x}")
     assert line.attributes["code.function.name"] == test_handler_formatted.__name__
     assert {name: line.attributes[name] for name in fields} == masked
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode((line.body, masked), order="deterministic")), **costs}
 
 
 @pytest.mark.parametrize("pattern", _OUTPUT)
-def test_relayed(benchmark: BenchmarkFixture, handlers: tuple[logging.Handler, logging.Handler, io.StringIO], pattern: tuple[tuple[bytes, str | None], ...]) -> None:
+def test_relayed(benchmark: BenchmarkFixture, log_output: tuple[logging.StreamHandler[TextIO], io.StringIO], pattern: tuple[tuple[bytes, str | None], ...]) -> None:
     """Child output relayed line by line into a handler as `INFO` records: trailing space removed, blank lines left out, and a line that is no UTF-8 written as the `repr` of its bytes."""
-    timed, checked, stream = handlers
+    handler, stream = log_output
     rows = tuple(islice(cycle(pattern), 1024))
     output, expected = tuple(raw for raw, _ in rows), tuple(text for _, text in rows if text is not None)
 
-    def relay(handler: logging.Handler, /) -> tuple[str, ...]:
+    def relay() -> tuple[str, ...]:
         return tuple(relayed(output, handler, "bench.child"))
 
-    yielded = benchmark(relay, timed)
-    costs = {**counted(partial(relay, timed), calls=8), **traced(partial(relay, timed))}
-    assert yielded == relay(checked) == expected
+    yielded = benchmark(relay)
+    costs = counted(relay, calls=8) | traced(relay)
+    handler.setStream(stream)
+    assert yielded == relay() == expected
     assert tuple((line.body, line.severity_text, line.scope) for line in msgspec.json.Decoder(_Line).decode_lines(stream.getvalue())) == tuple((text, "INFO", "bench.child") for text in expected)
     benchmark.extra_info |= {"digest": digest_bytes("\n".join(yielded).encode()), **costs}

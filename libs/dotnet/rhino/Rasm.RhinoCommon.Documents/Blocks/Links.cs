@@ -166,21 +166,21 @@ public static class Links {
         bool skipNested = false,
         PathStyle? pathStyle = null)
         => Commits.Commit(doc, nameof(CreateFromFile),
-            (from valid in IO.lift(() =>
+            from valid in IO.lift(() =>
                  (Fault.Unless(ModelComponent.IsValidComponentName(metadata.Name), RhinoReason.Unqualified, metadata.Name),
                   Conversions.Known(updateType),
                   Conversions.Known(layerStyle),
                   Conversions.Known(conflict))
                      .Apply((_, _, _, _) => unit).As())
-             from existing in path.Existing
-             from index in IO.lift(() => Conversions.Present(doc.InstanceDefinitions.CreateFromFile(
-                     existing, metadata.Name, Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription),
-                     updateType, layerStyle, conflict, skipNested))
-                 .ToFin(Fault.Of(RhinoReason.Declined, path)))
-             from made in IO.lift(() => Conversions.Required(doc.InstanceDefinitions[index], subject: path))
-             let wantedStyle = pathStyle ?? PathStyle.Absolute
-             from relinked in when(made.IsLinkedType && PathStyle.Of(made) != wantedStyle, Relink(doc, made, path, updateType, layerStyle, wantedStyle)).As()
-             select made.Id),
+            from existing in path.Existing
+            from index in IO.lift(() => Conversions.Present(doc.InstanceDefinitions.CreateFromFile(
+                    existing, metadata.Name, Conversions.Unset(metadata.Description), Conversions.Unset(metadata.Url), Conversions.Unset(metadata.UrlDescription),
+                    updateType, layerStyle, conflict, skipNested))
+                .ToFin(Fault.Of(RhinoReason.Declined, path)))
+            from made in IO.lift(() => Conversions.Required(doc.InstanceDefinitions[index], subject: path))
+            let wantedStyle = pathStyle ?? PathStyle.Absolute
+            from relinked in when(made.IsLinkedType && PathStyle.Of(made) != wantedStyle, Relink(doc, made, path, updateType, layerStyle, wantedStyle)).As()
+            select made.Id,
             new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
     public static IO<Unit> Update(RhinoDoc doc, Guid definition, FilePath path, bool updateNested = true)
@@ -296,7 +296,7 @@ public static class Links {
         => from linetype in ResolveLinetype(doc, authored)
            from section in authored.SectionStyleName.Match(
                Some: name => SectionStyles.Table.TryFind(doc, new ComponentRef<SectionStyle>.ByName(name))
-                   .Map(found => found.Map(static row => LayerSteps.SectionStyle(doc, Some<ComponentRef<SectionStyle>>(new ComponentRef<SectionStyle>.ById(row.Id))))),
+                   .Map(found => found.Map(row => LayerSteps.SectionStyle(doc, Some<ComponentRef<SectionStyle>>(new ComponentRef<SectionStyle>.ById(row.Id))))),
                None: () => IO.pure(Some(LayerSteps.SectionStyle(doc, None))))
            let material = authored.RenderMaterialId.Match(
                Some: id => doc.RenderMaterials.Find(id) is not null ? Some(LayerSteps.Material(doc, Some(id))) : None,

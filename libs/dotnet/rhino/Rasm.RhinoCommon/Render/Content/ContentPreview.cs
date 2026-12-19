@@ -37,22 +37,33 @@ public sealed record ContentPreview(Size Size, PreviewQuality Quality) {
                     select drawn,
                 PreviewQuality.Rendered { Look: var look } =>
                     from looked in EditStage.InPlace<PreviewAppearance>().Apply(appearance, look)
-                    from signature in use(() => new PreviewJobSignature(Size.Width, Size.Height, unchecked((uint)ContentKeys.Of(nameof(PreviewJobSignature), stream => stream
-                        .Integer(content.RenderHash)
-                        .Integer(workflow.Hash)
-                        .Integer(Convert.ToInt32(LocalMapping))
-                        .Number(looked.Scale)
-                        .Number(looked.SceneScale)
-                        .Number(looked.RotationX())
-                        .Number(looked.RotationY())
-                        .Integer((int)looked.RotationType())
-                        .Rows(Optional(looked.Geometry()).Map(static geometry => geometry.ElementKind()).ToSeq(), static (held, kind) => held.Text(kind))
-                        .Rows(Optional(looked.Background()).ToSeq(), static (held, background) => held.Text(background.ElementKind()).Id(background.EnvironmentInstanceId()))
-                        .Rows(Optional(looked.Lighting()).Map(static lighting => lighting.ElementKind()).ToSeq(), static (held, kind) => held.Text(kind)))), content.Id))
+                    from signature in use(() => Signature(workflow, content, looked))
                     from drawn in IO.lift(() => Rendered(workflow, content, signature, looked))
                     select drawn,
             }
             select image).Bracket().OnMainThread;
+
+    private PreviewJobSignature Signature(LinearWorkflow workflow, RenderContent content, PreviewAppearance appearance) {
+        CrcRenderHashFlags flags = LocalMapping ? CrcRenderHashFlags.Normal : CrcRenderHashFlags.ExcludeLocalMapping;
+        uint hash = unchecked((uint)ContentKeys.Of(nameof(PreviewJobSignature), stream => stream
+            .Integer(Contents.Hash(content, flags, workflow: Some(workflow)))
+            .Integer(workflow.Hash)
+            .Integer(Convert.ToInt32(LocalMapping))
+            .Number(appearance.Scale)
+            .Number(appearance.SceneScale)
+            .Number(appearance.RotationX())
+            .Number(appearance.RotationY())
+            .Integer((int)appearance.RotationType())
+            .Rows(Optional(appearance.Geometry()).ToSeq(), static (held, geometry) => held.Text(geometry.ElementKind()))
+            .Rows(Optional(appearance.Background()).ToSeq(), (held, background) => {
+                Guid id = background.EnvironmentInstanceId();
+                Option<RenderContent> environment = Optional(content.DocumentAssoc).Bind(doc => Optional(RenderContent.FromId(doc, id)));
+                return held.Text(background.ElementKind()).Id(id).Rows(environment.ToSeq(), (current, value) =>
+                    current.Integer(Contents.Hash(value, workflow: Some(workflow))));
+            })
+            .Rows(Optional(appearance.Lighting()).ToSeq(), static (held, lighting) => held.Text(lighting.ElementKind()))));
+        return new PreviewJobSignature(Size.Width, Size.Height, hash, content.Id);
+    }
 
     private Fin<Option<Bitmap>> Quick(LinearWorkflow workflow, RenderContent content, PreviewSceneServer server, CreatePreviewReason reason) {
         Result result = Result.Nothing;

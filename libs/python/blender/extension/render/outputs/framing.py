@@ -16,7 +16,8 @@ import numpy
 import OpenImageIO
 
 from rasm.imaging.geometry.frames import Raster, Region
-from rasm.records import accumulated, Case, Fault, joined, NonNegative, Outcome, paired, Reason
+from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Reason
+from rasm.records.fields import Case, NonNegative
 
 from ...commands.operators import Answer, answered, Call, Empty, Operator
 from ...data.lifecycle.identity import Identity, Key
@@ -28,9 +29,12 @@ from ...data.rna.restoration import BeforeAfter
 from ...data.rna.snapshots import assigned, Snapshot
 from ...errors import HostReason
 from ...scene.cameras import render_cameras, widened
-from ...settings.attachments import Attached, Attachment, Recovery, Stored
+from ...settings.attachments import Attached, Attachment
+from ...settings.recovery import Recovery
+from ...settings.storage import Stored
 from ...ui.elements.menus import Append
-from ...ui.layout.rows import Label
+from ...ui.layout.text import Label
+from ...ui.resources.previews import ensure_gpu
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -39,8 +43,7 @@ type Extents = Whole | RenderRegion
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 RESOLUTION: Final = Descriptor.of(bpy.types.RenderSettings, ("resolution_x",), bpy.types.IntProperty).prop
-CPU_TEXTURE_LIMIT: Final = 32768
-DEFAULT_GPU_TEXTURE_LIMIT: Final = 8192
+INTERACTIVE_GPU_LIMIT: Final = 8192
 EDGES: Final = (("left", "border_min_x"), ("bottom", "border_min_y"), ("right", "border_max_x"), ("top", "border_max_y"))
 CAMERA_VIEW: Final = Setting(descriptor=Descriptor(root=bpy.types.RegionView3D, prop=bpy.types.RegionView3D.bl_rna.properties["view_perspective"]), accepted=("CAMERA",))
 
@@ -136,14 +139,14 @@ class Framing(msgspec.Struct, frozen=True, kw_only=True):
                 bounds=Region(left=(left * aspect + offset_x) / greater, bottom=(bottom + offset_y) / greater, right=(right * aspect + offset_x) / greater, top=(top + offset_y) / greater), shape=shape
             )
 
-        return (
-            data((-window.xbegin, window.yend - canvas[1], canvas[0] - window.xbegin, window.yend), (canvas[1], canvas[0]))
-            if isinstance(self.extent, Whole)
-            else data((window.xbegin, height - window.yend, window.xend, height - window.ybegin), (window.height, window.width))
-            if self.extent.crop
-            else data((0, 0, width, height), (height, width)),
-            original,
-        )
+        match self.extent:
+            case Whole():
+                current = data((-window.xbegin, window.yend - canvas[1], canvas[0] - window.xbegin, window.yend), (canvas[1], canvas[0]))
+            case RenderRegion(crop=True):
+                current = data((window.xbegin, height - window.yend, window.xend, height - window.ybegin), (window.height, window.width))
+            case RenderRegion():
+                current = data((0, 0, width, height), (height, width))
+        return current, original
 
     def scaled(self, ratio: Fraction) -> Self:
         """Returns the framing at full percentage with each frame side scaled by `ratio`, rounded up to a whole pixel."""
@@ -300,17 +303,19 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def gpu_texture_limit() -> int:
-    """Derives the active GPU maximum 2D texture dimension via `gpu.capabilities`, falling back safely before headless `gpu.init()`."""
-    try:
-        limit = int(gpu.capabilities.max_texture_size_get())
-    except (AttributeError, RuntimeError):
-        return DEFAULT_GPU_TEXTURE_LIMIT
-    return limit if limit > 0 else DEFAULT_GPU_TEXTURE_LIMIT
+    """Reads the device limit after acquiring the background context when necessary."""
+    return ensure_gpu().map(lambda _: gpu.capabilities.max_texture_size_get()).to_option().filter(lambda limit: limit > 0).default_value(INTERACTIVE_GPU_LIMIT)
 
 
-def capacity(scene: bpy.types.Scene, size: tuple[int, int]) -> Outcome[None]:
-    """Accepts canvas sizes within derived GPU or CPU compositor limits."""
-    bound = gpu_texture_limit() if scene.render.compositor_device == "GPU" else CPU_TEXTURE_LIMIT
+def capacity(scene: bpy.types.Scene, size: tuple[int, int], *, interactive: bool = False) -> Outcome[None]:
+    """Checks texture allocation or the full GPU canvas for a native interactive invocation."""
+    match scene.render.compositor_device, interactive:
+        case "GPU", True:
+            bound = min(gpu_texture_limit(), INTERACTIVE_GPU_LIMIT)
+        case "GPU", False:
+            bound = gpu_texture_limit()
+        case _:
+            bound = 32768
     return (
         Ok(size)
         .filter_with(lambda held: max(held) <= bound, lambda held: Fault.of(Reason.OUTSIDE, "Compositor canvas", " x ".join(map(str, held)), member=f"at most {bound} pixels per side"))
@@ -370,24 +375,3 @@ class FrameSize(msgspec.Struct, frozen=True, kw_only=True):
                 body=lambda: self.bound(identity).bind(lambda framed: accumulated(framed.recovery.reverted(scene) for scene in bpy.data.scenes).map(lambda _: None)),
             ),
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = [
-    "CPU_TEXTURE_LIMIT",
-    "DEFAULT_GPU_TEXTURE_LIMIT",
-    "RESOLUTION",
-    "Extents",
-    "FrameSize",
-    "Framed",
-    "Framing",
-    "Grown",
-    "Overscan",
-    "RenderRegion",
-    "Whole",
-    "camera_border",
-    "capacity",
-    "gpu_texture_limit",
-    "selection_border",
-]

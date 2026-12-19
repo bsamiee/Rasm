@@ -11,7 +11,7 @@ import pytest
 from rasm.imaging.analysis.temporal import reconstruct, rgb_to_hsv, TemporalDenoise, TemporalFrame
 from rasm.imaging.errors import ImagingReason
 from rasm.imaging.geometry.frames import displaced, Homography, Quad, Raster, Region, slope, softened, StMap, tapped
-from rasm.testing import refused, settled
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

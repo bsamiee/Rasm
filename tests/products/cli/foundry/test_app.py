@@ -8,9 +8,9 @@ from expression import Error
 import pytest
 import sysexits
 
-from rasm.cli import exited
-from rasm.foundry import app
-from rasm.records import Reason
+from rasm.cli.results import exited
+from rasm.foundry.cli import app
+from rasm.records.faults import Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -20,8 +20,7 @@ def test_declared_input_failures_keep_their_cli_status(name: str, status: int, t
     """A declaration with an empty name exits `EX_DATAERR` and a missing one `EX_NOINPUT`, each with one error line naming its path."""
     (tmp_path / "set.toml").write_text('name=""\ncorpus="x"\nfamilies=[]\n', encoding="utf-8")
     declaration = tmp_path / name
-    command, bound, _ = app.parse_args(["build", str(declaration), "--output", str(tmp_path / "build")], exit_on_error=False)
-    assert exited(anyio.run(partial(command, *bound.args, **bound.kwargs, cache=tmp_path / "cache"))) == status
+    assert exited(_built(declaration)) == status
     captured = capsys.readouterr()
     assert not captured.out
     assert captured.err.startswith(str(declaration))
@@ -34,7 +33,12 @@ def test_independent_corpus_and_selection_failures_accumulate(tmp_path: Path) ->
     declaration.write_text(
         'name="Set"\ncorpus="missing.toml"\n[[families]]\nname="Test"\noriginal="original"\ngenre={kind="kufi"}\n[[families.faces]]\nstyle="Regular"\noriginal="Test.ttf"\n', encoding="utf-8"
     )
-    command, bound, _ = app.parse_args(["build", str(declaration), "Missing", "--output", str(tmp_path / "build")], exit_on_error=False)
-    outcome = anyio.run(partial(command, *bound.args, **bound.kwargs, cache=tmp_path / "cache"))
-    named = outcome.map_error(lambda faults: tuple((fault.reason, fault.subject) for fault in faults))
+    named = _built(declaration, "Missing").map_error(lambda faults: tuple((fault.reason, fault.subject) for fault in faults))
     assert named == Error(((Reason.UNREADABLE, str(tmp_path / "missing.toml")), (Reason.ABSENT, "Set")))
+
+
+def _built(declaration: Path, /, *selection: str) -> Outcome[object]:
+    root = declaration.parent
+    command, bound, _ = app.parse_args(("build", str(declaration), *selection, "--output", str(root / "build")), exit_on_error=False)
+    outcome: Outcome[object] = anyio.run(partial(command, *bound.args, **bound.kwargs, cache=root / "cache"))
+    return outcome

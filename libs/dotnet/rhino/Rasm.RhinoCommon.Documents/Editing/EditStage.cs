@@ -498,7 +498,7 @@ public static unsafe class EditStage {
             && UserDataSame(left, right);
 
         static bool SameGuidSet(Guid[]? a, Guid[]? b)
-            => toSeq(a ?? []).OrderBy(static id => id).SequenceEqual(toSeq(b ?? []).OrderBy(static id => id));
+            => (a ?? []).Order().SequenceEqual((b ?? []).Order());
 
         static bool SamePlane(Plane a, Plane b)
             => a.IsValid == b.IsValid && (!a.IsValid || (
@@ -545,10 +545,10 @@ public static unsafe class EditStage {
                 .Number(frame.XAxis.X).Number(frame.XAxis.Y).Number(frame.XAxis.Z)
                 .Number(frame.YAxis.X).Number(frame.YAxis.Y).Number(frame.YAxis.Z)
                 .Rows(toSeq(attributes.GetGroupList() ?? []), static (held, group) => held.Integer(group))
-                .Rows(toSeq((attributes.GetHideInDetailOverrides() ?? []).OrderBy(static id => id)), static (held, id) => held.Id(id))
+                .Rows(toSeq((attributes.GetHideInDetailOverrides() ?? []).Order()), static (held, id) => held.Id(id))
                 .Integer(Convert.ToInt32(hasActive))
                 .Integer(Convert.ToInt32(hasActive && active))
-                .Rows(hasActive ? toSeq((activeIds ?? []).OrderBy(static id => id)) : Seq<Guid>(), static (held, id) => held.Id(id))
+                .Rows(hasActive ? toSeq((activeIds ?? []).Order()) : Seq<Guid>(), static (held, id) => held.Id(id))
                 .Rows(DecalCrcs(attributes), static (held, crc) => held.Integer(crc))
                 .Rows(MaterialRefRows(attributes), static (held, row) => held.Id(row.PlugIn).Id(row.Front).Id(row.Back)
                     .Integer((int)row.Source).Integer(row.FrontIndex).Integer(row.BackIndex));
@@ -758,12 +758,12 @@ public static unsafe class EditStage {
                     ? Seq(view.MainViewport.Id) + Conversions.Rows(page.GetDetailViews()).Map(static detail => detail.Id)
                     : Seq(view.MainViewport.Id))
                 .Distinct()
-                .OrderBy(static id => id)).Strict();
+                .Order()).Strict();
 
     private static bool UserStringsSame(int leftCount, int rightCount, Func<NameValueCollection?> readLeft, Func<NameValueCollection?> readRight)
         => leftCount == rightCount && (leftCount is 0 || (readLeft(), readRight()) switch {
             (null, null) => true,
-            ({ } left, { } right) when left.Count == right.Count =>
+            ( { } left, { } right) when left.Count == right.Count =>
                 left.AllKeys.All(key => key is not null && right.Get(key) is { } value && string.Equals(left.Get(key), value, StringComparison.Ordinal)),
             _ => false,
         });
@@ -771,7 +771,7 @@ public static unsafe class EditStage {
     private static XxHash128 AppendUserStrings(XxHash128 hash, int count, Func<NameValueCollection?> read)
         => count is 0 || read() is not { Count: > 0 } strings
             ? hash.Integer(0)
-            : toSeq(strings.AllKeys.OfType<string>().OrderBy(static key => key, StringComparer.Ordinal))
+            : toSeq(strings.AllKeys.OfType<string>().Order(StringComparer.Ordinal))
                 .Fold(hash.Integer(strings.Count), (held, key) => AppendText(held.Text(key), strings.Get(key)));
 
     private static bool UserDataSame(CommonObject left, CommonObject right)
@@ -789,7 +789,7 @@ public static unsafe class EditStage {
     private static Seq<(Guid TypeId, int DictCount, uint DictSerial, Transform Xform)> UserDataRows(CommonObject owner)
         => !owner.HasUserData
             ? []
-            : toSeq(owner.UserData.Where(static entry => entry is not null && entry.ShouldWrite)
+            : toSeq(owner.UserData.Where(static entry => entry?.ShouldWrite is true)
                 .Select(static entry => entry is UserDictionary dictionary
                     ? (TypeId: entry.GetType().GUID, DictCount: dictionary.Dictionary.Count, DictSerial: dictionary.Dictionary.ChangeSerialNumber, Xform: entry.Transform)
                     : (TypeId: entry.GetType().GUID, DictCount: -1, DictSerial: 0u, Xform: entry.Transform))

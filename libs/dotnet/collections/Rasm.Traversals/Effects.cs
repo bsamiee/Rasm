@@ -8,7 +8,7 @@ public static class Effects {
 
     extension<TItem>(Seq<TItem> items) {
         public IO<TState> FoldWhileM<TState>(TState initial, Func<TState, TItem, IO<Next<TState, TState>>> step)
-            => Monad.recur<IO, (TState State, Seq<TItem> Remaining), TState>(
+            => IO.lift(() => Monad.recur<IO, (TState State, Seq<TItem> Remaining), TState>(
                 (initial, items),
                 current => current.Remaining.Match(
                     Empty: () => IO.pure(Next.Done<(TState State, Seq<TItem> Remaining), TState>(current.State)),
@@ -16,7 +16,7 @@ public static class Effects {
                         ? ValueTask.FromCanceled<Next<TState, TState>>(scope.Token)
                         : step(current.State, head).RunAsync(scope)).Map(next => next.Match(
                         state => Next.Loop<(TState State, Seq<TItem> Remaining), TState>((state, tail)),
-                        Next.Done<(TState State, Seq<TItem> Remaining), TState>)))).As();
+                        Next.Done<(TState State, Seq<TItem> Remaining), TState>)))).As()).Flatten();
 
         public IO<TState> FoldM<TState>(TState initial, Func<TState, TItem, IO<TState>> step)
             => items.FoldWhileM(initial, (state, item) => step(state, item).Map(Next.Loop<TState, TState>));

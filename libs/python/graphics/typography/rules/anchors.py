@@ -21,7 +21,7 @@ lazy from ufo2ft.featureWriters.markFeatureWriter import LIGA_SEPARATOR, MARK_PR
 lazy from ufo2ft.filters.propagateAnchors import anchors_traversing_components, get_xy_rotation, rename_anchor_for_scale
 lazy from ufoLib2.objects import Component
 
-lazy from rasm.records import Outcome
+lazy from rasm.records.faults import Outcome
 
 from ..faces.declaration import Band, Code, Em, Ratio, Script
 from . import measures
@@ -136,8 +136,7 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
             moves = sorted(
                 (glyph.name.text, after, motion, other.name.text)
                 for glyph, _, parts in groups.values()
-                for other in letters
-                for after, shift, joined in ((True, -other.advance, glyph.name.form.left and other.name.form.right), (False, glyph.advance, other.name.form.left and glyph.name.form.right))
+                for other, after, shift, joined in _neighbors(glyph, letters)
                 if joined and any(box.grown(reach) & boxes[other.name.text].shifted(shift, 0) for _, box, _ in parts)
                 for near, loose in (tuple(paths.transformed(part, Offset(shift, 0)) for part in groups.get(other.name.text, (other, (other.contours, ()), ()))[1]),)
                 for motion in (
@@ -189,15 +188,13 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
                 (
                     (owner.name.text, (after, carried, lift), other.name.text)
                     for owner, outline, seat, _ in seated.values()
-                    for other in bases
-                    for after, shift, joined, facing, room in (
-                        (True, -other.advance, owner.name.form.left, other.name.form.right, boxes[owner.name.text].xmax - seat.middle[0]),
-                        (False, owner.advance, owner.name.form.right, other.name.form.left, seat.middle[0] - boxes[owner.name.text].xmin),
-                    )
-                    if joined == facing and seat.grown(clearance) & boxes[other.name.text].shifted(shift, 0)
+                    for other, after, shift, joined in _neighbors(owner, bases)
+                    if seat.grown(clearance) & boxes[other.name.text].shifted(shift, 0)
                     for carried, contours in enumerate((other.contours, *seated.get(other.name.text, ())[3:]))
                     for near in (paths.transformed(contours, Offset(shift, 0)),)
                     if (short := clearance - measure.gap(outline, near)) > 0
+                    for frame in (boxes[owner.name.text],)
+                    for room in (frame.xmax - seat.middle[0] if after else seat.middle[0] - frame.xmin,)
                     for lift in islice(
                         (
                             (otRound(dx * count), otRound(dy * count))
@@ -214,15 +211,12 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
             owners = _classes(((name, (move, other)) for name, move, other in shifted), variants)
             others = _classes(((other, (name, move)) for name, move, other in shifted), variants)
             rules = tuple(
-                rule
+                Chain(backtrack=context * (not after), input=moved, lookahead=context * after)
                 for owned, (after, carried, (dx, dy)), other in dict.fromkeys((owners[name], move, others[other]) for name, move, other in shifted)
                 for count in range(self.depth, 0, -1)
                 for moved in (((owned, None), (marks, Adjustment(dx=dx, dy=dy)), *((marks, None),) * (count - 1)),)
-                for rule in (
-                    (Chain(input=moved, lookahead=(other, *(marks,) * carried)),)
-                    if after
-                    else tuple(Chain(backtrack=(other, *(marks,) * before), input=moved) for before in range(carried, self.depth + 1))
-                )
+                for preceding_marks in ((carried,) if after else range(carried, self.depth + 1))
+                for context in ((other, *((marks,) * preceding_marks)),)
             )
             return (Lifts(features=frozendict(mark=frozendict()), mark_filtering=frozenset(marks), rules=rules),) if marks and rules else ()
 
@@ -249,7 +243,7 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
                         )
                     case held:
                         glyph = held
-                native_counts = {part.name: counts[part.name] for part in glyph.components if part.name in counts}
+                native_counts = {part.name: counts[part.name] for part in glyph.components}
                 propagate = partial(
                     anchors_traversing_components,
                     glyph_name=name,
@@ -260,9 +254,7 @@ class Anchors(measures.Rule, frozen=True, kw_only=True):
                     base_glyph_counts=native_counts,
                 )
                 anchors = propagate(existing_anchors=glyph.anchors) or (propagate(existing_anchors=anchored(glyph.decomposed(named)).anchors) if name in anchorable else [])
-                return named.add(name, copy.replace(glyph, anchors=msgspec.convert(anchors, tuple[Anchor, ...], from_attributes=True))), (
-                    counts.add(name, native_counts[name]) if name in native_counts else counts
-                )
+                return named.add(name, copy.replace(glyph, anchors=msgspec.convert(anchors, tuple[Anchor, ...], from_attributes=True))), counts.add(name, native_counts.get(name, 0))
 
             graph = TopologicalSorter({name: tuple(part.name for part in glyph.components) for name, glyph in source.named.items()})
             named, _ = reduce(placed, graph.static_order(), (Map[str, Glyph].empty(), Map[str, int].empty()))
@@ -331,13 +323,18 @@ def _anchored(above: float, below: float, stack: float, widths: Mapping[str, flo
 # --- [NEIGHBOURS]
 
 
+def _neighbors(owner: Glyph, candidates: Iterable[Glyph], /) -> Iterable[tuple[Glyph, bool, float, bool]]:
+    """Neighbors with facing joining forms, positioned in the owner's coordinate system."""
+    return (
+        (other, after, shift, joined)
+        for other in candidates
+        for after, shift, joined, facing in ((True, -other.advance, owner.name.form.left, other.name.form.right), (False, owner.advance, owner.name.form.right, other.name.form.left))
+        if joined == facing
+    )
+
+
 def _classes(rows: Iterable[tuple[str, Hashable]], variants: Mapping[str, tuple[str, ...]], /) -> dict[str, tuple[str, ...]]:
     """Glyphs each mapped to the class of glyphs holding the same rest of every row naming them, with their `calt` variants, so rules over the classes stay class-based."""
     signatures = {name: frozenset(rest for _, rest in group) for name, group in groupby(sorted(rows, key=lambda row: row[0]), key=lambda row: row[0])}
     shared = {signature: tuple(*variants.get(name, (name,)) for name, rests in signatures.items() if rests == signature) for signature in set(signatures.values())}
     return {name: shared[signature] for name, signature in signatures.items()}
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Anchors"]

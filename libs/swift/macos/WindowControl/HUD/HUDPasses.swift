@@ -112,7 +112,7 @@ enum HUDShaderPass: Hashable, Sendable {
     case zoneField(appearance: ZoneAppearance?)
     case tilingGuide(kind: GuideKind?)
     case focusBorder(style: FocusBorderStyle?, glowEnabled: Bool?)
-    case windowProxy(mode: WindowProxyMode?)
+    case windowProxy(mode: WindowProxyMode, textured: Bool = true)
 
     var entryPoints: (vertex: String, fragment: String) {
         switch self {
@@ -132,7 +132,7 @@ enum HUDShaderPass: Hashable, Sendable {
             case .zoneQuad(let appearance), .zoneField(let appearance): [0: appearance.map { value in .uint32(value.shaderValue.rawValue) }]
             case .tilingGuide(let kind): [1: kind.map { value in .uint32(value.rawValue) }]
             case .focusBorder(let style, let glowEnabled): [0: style.map { value in .uint32(value.shaderValue.rawValue) }, 1: glowEnabled.map(FunctionConstantValue.bool)]
-            case .windowProxy(let mode): [0: mode.map { value in .uint32(value.shaderValue.rawValue) }]
+            case .windowProxy(let mode, let textured): [0: .uint32(mode.shaderValue.rawValue), 1: .bool(textured)]
             }
         return FunctionConstants(values.compactMapValues(\.self))
     }
@@ -311,7 +311,7 @@ enum HUDPass {
         case .zoneField(let input): .zoneField(appearance: input.configuration.appearance)
         case .tilingGuides(let guides): .tilingGuide(kind: guides.uniformValue(of: \.kind))
         case .focusBorders(let input): .focusBorder(style: input.configuration.style, glowEnabled: input.instances.uniformValue { $0.glowRadius > 0 })
-        case .windowProxies(let input, let texture): .windowProxy(mode: input.mode == .edgePeek && texture != nil ? nil : input.mode)
+        case .windowProxies(let input, let texture): .windowProxy(mode: input.mode, textured: texture != nil)
         }
     }
 

@@ -13,30 +13,29 @@ import pytest
 
 from rasm.imaging.files import buffers
 from rasm.imaging.files.buffers import applied, checked, Coding, Depth, fitted, located, pixels, premultiplied, rgba, unassociated
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [CODING]
 
 
-@pytest.mark.parametrize("depth, levels_int", [(Depth.UINT8, 255), (Depth.UINT16, 65535)])
+@pytest.mark.parametrize("depth", [Depth.UINT8, Depth.UINT16])
 @pytest.mark.parametrize("coding", list(Coding))
 @given(data=strategies.data())
-def test_half_steps_round_to_the_even_code(depth: Depth, levels_int: int, coding: Coding, data: strategies.DataObject) -> None:
+def test_half_steps_round_to_the_even_code(depth: Depth, coding: Coding, data: strategies.DataObject) -> None:
     """Midpoints round to even where noise is absent, with dithered colors within the two adjacent codes."""
-    lower = data.draw(strategies.integers(min_value=0, max_value=levels_int - 1))
-    levels = numpy.float32(levels_int)
-    halfway = numpy.float32(lower + 0.5) / levels
-    assert float(halfway * levels) == lower + 0.5
-    expected = lower + (lower & 1)
-    pixel = numpy.full((1, 1, 4), halfway, dtype=numpy.float32)
-    coded = settled(depth.coded(pixel, coding))
-    bounded = coded[..., :3] if coding is Coding.BLUE_NOISE else coded[..., :0]
-    assert numpy.all((lower <= bounded) & (bounded <= lower + 1))
-    rounded = coded[..., 3:] if coding is Coding.BLUE_NOISE else coded
-    numpy.testing.assert_array_equal(rounded, numpy.full_like(rounded, expected))
+    levels = (1 << depth.bits) - 1
+    lower = data.draw(strategies.integers(min_value=0, max_value=levels - 1))
+    pixel = numpy.full((1, 1, 4), (lower + 0.5) / levels, dtype=numpy.float32)
+    codes = settled(depth.coded(pixel, coding))[0, 0]
+    match coding:
+        case Coding.BLUE_NOISE:
+            assert numpy.all((lower <= codes[:3]) & (codes[:3] <= lower + 1))
+            assert codes[3] == round(lower + 0.5)
+        case _:
+            numpy.testing.assert_array_equal(codes, round(lower + 0.5))
 
 
 def test_diffusion_carries_only_color_error_to_the_four_unvisited_neighbors() -> None:
@@ -54,16 +53,14 @@ def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int
     plane = rng.uniform(-0.1, 1.1, size=shape).astype(numpy.float32)
     levels = float(2**depth.bits - 1)
     integer = numpy.uint8 if levels == 255.0 else numpy.uint16
-    values = numpy.copy(plane, order="C")
-    values[numpy.isnan(values)] = 0.0
-    height, width, channels = values.shape
-    expected = numpy.zeros_like(values, dtype=integer)
-    expected[..., 3:] = numpy.rint(numpy.clip(values[..., 3:], 0.0, 1.0) * levels).astype(integer)
+    height, width, channels = shape
+    expected = numpy.rint(numpy.clip(plane, 0.0, 1.0) * levels).astype(integer)
     color_channels = min(3, channels)
     headroom = 0.5 / levels
-    work = numpy.pad(numpy.clip(values[..., :color_channels], -headroom, 1.0 + headroom) * levels, ((0, 1), (1, 1), (0, 0)))
+    work = numpy.pad(numpy.clip(plane[..., :color_channels], -headroom, 1.0 + headroom) * levels, ((0, 1), (1, 1), (0, 0)))
 
-    def diffuse(row: int, col: int) -> None:
+    def diffuse(pixel: tuple[int, int]) -> None:
+        row, col = pixel
         clamped = numpy.clip(work[row, col + 1], 0.0, levels)
         quantized = numpy.rint(clamped)
         expected[row, col, :color_channels] = quantized.astype(integer)
@@ -73,9 +70,8 @@ def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int
         work[row + 1, col + 1] += err * (5.0 / 16.0)
         work[row + 1, col + 2] += err * (1.0 / 16.0)
 
-    seq.iter(lambda pixel: diffuse(*pixel))(itertools.product(range(height), range(width)))
-    actual = settled(depth.coded(plane, Coding.DIFFUSED))
-    numpy.testing.assert_array_equal(actual, expected)
+    seq.iter(diffuse)(itertools.product(range(height), range(width)))
+    numpy.testing.assert_array_equal(settled(depth.coded(plane, Coding.DIFFUSED)), expected)
 
 
 @pytest.mark.parametrize("shape", [(0, 0, 3), (0, 5, 4), (5, 0, 4)])
@@ -95,7 +91,6 @@ def test_non_contiguous_strided_slice_matches_contiguous_copy(coding: Coding) ->
     backing = rng.uniform(0.0, 1.0, size=(12, 14, 4)).astype(numpy.float32)
     strided = backing[::2, ::3, :]
     snapshot = strided.copy()
-    assert not strided.flags.c_contiguous
     actual = settled(Depth.UINT8.coded(strided, coding))
     numpy.testing.assert_array_equal(actual, settled(Depth.UINT8.coded(snapshot, coding)))
     assert actual.flags.c_contiguous
@@ -169,6 +164,13 @@ def test_applied_transforms_straight_rgb_and_preserves_alpha() -> None:
     scaled_cpu = applied(cpu, associated)
     numpy.testing.assert_allclose(scaled_cpu, scaled_fn, rtol=1e-6)
 
+    rgb = numpy.arange(12, dtype=numpy.float32).reshape(2, 6) / 12.0
+    cross_channel = config.getProcessor(PyOpenColorIO.MatrixTransform(matrix=[0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 1])).getDefaultCPUProcessor()
+    gray = rgb[..., None]
+    rg = numpy.stack((rgb, rgb + 0.25), axis=-1)
+    numpy.testing.assert_array_equal(applied(cross_channel, gray), gray)
+    numpy.testing.assert_array_equal(applied(cross_channel, rg), rg[..., ::-1])
+
 
 # --- [BUFFERS_AND_WINDOWS]
 
@@ -209,7 +211,7 @@ def test_fitted_resized_located_and_checked_contracts() -> None:
 
     src_spec = OpenImageIO.ImageSpec(8, 6, 3, OpenImageIO.FLOAT)
     src_spec.x, src_spec.y = -2, 1
-    src_spec.full_x, src_spec.full_y, src_spec.full_width, src_spec.full_height = 0, 0, 12, 8
+    src_spec.full_x, src_spec.full_y, src_spec.full_width, src_spec.full_height = (0, 0, 12, 8)
     src_spec.attribute("custom:tag", "hello")
     src_buf = OpenImageIO.ImageBuf(src_spec)
     OpenImageIO.ImageBufAlgo.fill(src_buf, (0.25, 0.5, 0.75))

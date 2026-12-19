@@ -127,7 +127,7 @@ public sealed record FileOutput(OutputFolder Folder, Stem Stem, FileWriteMode Mo
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class FileViewer {
+public static partial class FileViewer {
     public static IO<Unit> Reveal(Seq<FilePath> files)
         => files switch {
             [] => unitIO,
@@ -153,47 +153,44 @@ public static class FileViewer {
                 .Map(unit));
 
     [SupportedOSPlatform("windows")]
-    private static unsafe void RevealFolder(FolderPath folder, Seq<FilePath> group) {
-        nint folderPidl = Shell.ILCreateFromPathW(folder.To());
+    private static void RevealFolder(FolderPath folder, Seq<FilePath> group) {
+        nint folderPidl = ILCreateFromPathW(folder.To());
         System.Collections.Generic.List<nint> owned = [];
         try {
             if (folderPidl is not 0) {
                 nint[] children = new nint[group.Count];
                 int count = 0;
                 foreach (FilePath file in group) {
-                    nint itemPidl = Shell.ILCreateFromPathW(file.To());
+                    nint itemPidl = ILCreateFromPathW(file.To());
                     if (itemPidl is not 0) {
                         owned.Add(itemPidl);
-                        children[count++] = Shell.ILFindLastID(itemPidl);
+                        children[count++] = ILFindLastID(itemPidl);
                     }
                 }
 
-                int hr;
-                fixed (nint* items = children)
-                    hr = Shell.SHOpenFolderAndSelectItems(folderPidl, (uint)count, count > 0 ? items : null, 0u);
+                int hr = SHOpenFolderAndSelectItems(folderPidl, (uint)count, count > 0 ? children : null, 0u);
                 if (hr >= 0) return;
             }
         } finally {
-            foreach (nint pidl in owned) Shell.ILFree(pidl);
-            if (folderPidl is not 0) Shell.ILFree(folderPidl);
+            foreach (nint pidl in owned) ILFree(pidl);
+            if (folderPidl is not 0) ILFree(folderPidl);
         }
 
         _ = group.Head.Iter(static first => {
             using Process? window = Process.Start(new ProcessStartInfo("explorer.exe") { UseShellExecute = false, ArgumentList = { "/select,", first.To() } });
         });
     }
-}
 
-file static partial class Shell {
     [LibraryImport("shell32.dll", StringMarshalling = StringMarshalling.Utf16)]
-    internal static partial nint ILCreateFromPathW(string path);
+    private static partial nint ILCreateFromPathW(string path);
 
     [LibraryImport("shell32.dll")]
-    internal static partial nint ILFindLastID(nint pidl);
+    private static partial nint ILFindLastID(nint pidl);
 
     [LibraryImport("shell32.dll")]
-    internal static partial void ILFree(nint pidl);
+    private static partial void ILFree(nint pidl);
 
     [LibraryImport("shell32.dll")]
-    internal static unsafe partial int SHOpenFolderAndSelectItems(nint pidlFolder, uint cidl, nint* apidl, uint dwFlags);
+    private static partial int SHOpenFolderAndSelectItems(
+        nint pidlFolder, uint cidl, [MarshalAs(UnmanagedType.LPArray, SizeParamIndex = 1)] nint[]? apidl, uint dwFlags);
 }

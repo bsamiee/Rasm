@@ -2,7 +2,6 @@
 
 #include <array>
 #include <cstddef>
-#include <expected>
 #include <format>
 #include <span>
 #include <string>
@@ -37,10 +36,10 @@ struct Image {
     MTLSize extent{};
 
     auto plane(std::span<const std::array<float, 4>> samples, NSUInteger width) const -> id<MTLTexture> {
-        const auto complete = width != 0 && !samples.empty() && samples.size() % width == 0;
-        return checked(complete ? gpu.texture(MTLSizeMake(width, samples.size() / width, 1), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(samples))
-                                : std::unexpected{test::metal::Compute_error{
-                                      .kind = test::metal::Compute_failure::texture, .detail = std::format("Expected complete rows, with {} pixels and width {}", samples.size(), width)}});
+        const auto pixels = samples.size();
+        const auto complete = width != 0U && pixels != 0U && pixels % width == 0U;
+        return checked(complete ? gpu.texture(MTLSizeMake(width, pixels / width, 1U), MTLPixelFormatRGBA32Float, MTLTextureUsageShaderRead, std::as_bytes(samples))
+                                : test::metal::failure(test::metal::Compute_failure::texture, std::format("Expected complete rows, with {} pixels and width {}", pixels, width)));
     }
 
     template <typename Parameters>

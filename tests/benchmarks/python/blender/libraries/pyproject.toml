@@ -7,13 +7,15 @@ version = "0.1.0"
 dependencies = [
     "colour-science",            # Published Digital SG patch chromaticities and XYZ/RGB conversion
     "expression",                # Result and Option values of the calls under test
+    "matplotlib",
+    "mitsuba-oidn",
     "msgspec",                   # Render queue and progress encodings the decoder benchmarks read back
     "numpy",                     # Contiguous, strided, and HDR float32 plates and coordinate grids
     "opencolorio",               # Configs, cache clearing, and file transforms applying written cubes
     "openimageio",               # Wrap modes and EXR type descriptors
     "psdtags",                   # Independent layered TIFF layer names of written documents
     "pytest",                    # Benchmark discovery, parametrization, and fixtures
-    "rasm-imaging",              # Comparison, metering, lighting, color, LUT, file, geometry, and sampling operations
+    "rasm-imaging[denoise]",     # Comparison, metering, lighting, color, LUT, file, geometry, and sampling operations
     "rasm-records",              # Results the integration fields answer in and content hashes of seeded draws and EXR parts
     "rasm-rendering",            # Render queues, progress forecasts, NREL SPA solar geometry, and lighting references
     "rasm-testing[arrays,ocio]", # Seeded plates, array digests, the session OCIO config, and settled outcomes

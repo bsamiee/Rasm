@@ -79,18 +79,20 @@ public struct Frame: Sendable {
 }
 
 public struct Pass: Sendable {
-    package static func bindings(_ textures: [(any MTLTexture)?] = [], buffers: [Argument] = []) -> [Binding: Argument] {
+    package static func bindings(_ textures: [(any MTLTexture)?] = [], buffers: [Argument?] = []) -> [Binding: Argument] {
         let inputs = textures.enumerated().lazy.map { index, texture in (Binding.texture(index), Argument.texture(texture)) }
-        let arguments = buffers.enumerated().lazy.map { index, value in
-            let slot: Binding =
-                switch value {
-                case .accelerationStructure: .accelerationStructure(index)
-                case .visibleFunctionTable: .visibleFunctionTable(index)
-                case .intersectionFunctionTable: .intersectionFunctionTable(index)
-                case .tensor: .tensor(index)
-                default: .buffer(index)
-                }
-            return (slot, value)
+        let arguments = buffers.enumerated().lazy.compactMap { index, argument in
+            argument.map { value in
+                let slot: Binding =
+                    switch value {
+                    case .accelerationStructure: .accelerationStructure(index)
+                    case .visibleFunctionTable: .visibleFunctionTable(index)
+                    case .intersectionFunctionTable: .intersectionFunctionTable(index)
+                    case .tensor: .tensor(index)
+                    default: .buffer(index)
+                    }
+                return (slot, value)
+            }
         }
         return Dictionary(uniqueKeysWithValues: chain(inputs, arguments))
     }
@@ -182,6 +184,7 @@ public struct Pass: Sendable {
     public enum Grid: Sendable {
         case threads(MTLSize, threadsPerThreadgroup: MTLSize? = nil)
         case threadgroups(MTLSize, threadsPerThreadgroup: MTLSize)
+        case cooperative(MTLSize, simdgroups: Int)
         case indirect(arguments: any MTLBuffer, offset: Int = 0)
     }
 
@@ -302,7 +305,7 @@ public struct Pass: Sendable {
         case spatial(source: any MTLTexture, target: any MTLTexture, mode: MTLFXSpatialScalerColorProcessingMode)
         case temporal(TemporalUpscaler.Frame, TemporalUpscaler)
         case model(name: String, arguments: [Binding: Argument], dimensions: [Int: [Int]], library: Library?)
-        case vector(VectorSceneData, target: any MTLTexture)
+        case vector(VectorScene, target: any MTLTexture)
         case native(label: String, usages: [PassResourceUsage], body: @Sendable (inout ComputePassScope) throws(RenderingError) -> Void)
     }
 
@@ -360,7 +363,7 @@ public struct Pass: Sendable {
         Self(.model(name: function, arguments: tensors.mapValues(Argument.tensor), dimensions: inputDimensions, library: library))
     }
 
-    public static func vector(_ scene: VectorSceneData, into target: any MTLTexture) -> Self { Self(.vector(scene, target: target)) }
+    public static func vector(_ scene: VectorScene, into target: any MTLTexture) -> Self { Self(.vector(scene, target: target)) }
 
     public static func encode(
         label: String, reads: [any MTLAllocation] = [], writes: [any MTLAllocation] = [], stages: MTLStages = [.dispatch, .blit],

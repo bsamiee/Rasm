@@ -1,4 +1,4 @@
-"""Procedural texture node settings (including Blender 5.4 `ShaderNodeTexGabor`), `bl_rna`-derived enum options, and time-evolving textures."""
+"""Procedural textures with native settings and animated inputs."""
 
 from collections.abc import Callable
 import math
@@ -11,12 +11,13 @@ import msgspec
 import numpy
 from numpy.typing import ArrayLike, NDArray
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 from ..data.rna.descriptors import Descriptor, Value
 from ..data.rna.paths import RnaPath
-from .graph import Expr, Scalar, Term, xyz
-from .interface import Socket, StockInput
+from .interface import Socket
+from .stock import StockInput
+from .terms import Expr, Scalar, Term, xyz
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -121,7 +122,7 @@ class Magic(NodeSettings, frozen=True, kw_only=True):
 
 
 class Gabor(NodeSettings, frozen=True, kw_only=True):
-    """Blender 5.4 Gabor Texture node: sparse windowed oscillations of one frequency and orientation."""
+    """Generate a Gabor texture from sparse oscillations with a shared frequency and orientation."""
 
     kind = bpy.types.ShaderNodeTexGabor
     coordinates = ("Vector",)

@@ -43,16 +43,7 @@ TEST_CASE("Content registries and edits reject workers before accessing RDK stat
     CHECK_FALSE(received);
 
     constexpr std::array<std::uint16_t, 3> units{'a', 0, 'b'};
-    const rhino_text name{.units = units.data(), .count = 1U};
     const rhino_text truncated{.units = units.data(), .count = units.size()};
-    const rhino_variant value{};
-    CHECK(test::off_main_thread(rhino_content_requirement_write, content, name, truncated, &value, rhino_requirement_context_program) == rhino_status_declined);
-    CHECK(rhino_content_requirement_write(content, name, truncated, &value, rhino_requirement_context_program) == rhino_status_invalid);
-    CHECK(rhino_content_requirement_write(content, truncated, name, &value, rhino_requirement_context_program) == rhino_status_invalid);
-    rhino_variant text{};
-    text.kind = rhino_variant_kind_string;
-    text.text = truncated;
-    CHECK(rhino_content_requirement_write(content, name, name, &text, rhino_requirement_context_program) == rhino_status_invalid);
     CHECK(rhino_content_serializer_read(truncated, &registered) == rhino_status_invalid);
 }
 

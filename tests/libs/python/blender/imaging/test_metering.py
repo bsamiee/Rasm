@@ -12,7 +12,7 @@ from rasm.imaging.analysis.metering import Bands, Chromaticity, ChromaticProfile
 from rasm.imaging.color import colorimetry
 from rasm.imaging.color.processors import DisplayView, GRAY, WorkingSpace
 from rasm.imaging.geometry.frames import Region
-from rasm.testing import settled
+from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -160,9 +160,9 @@ def test_stop_histogram_vectorscope_reach_tiles_and_wide_gamut_working_space(oci
     assert stop_hist.edges[-1] == pytest.approx(6.0)
     assert int(stop_hist.ungraded.sum()) == 3
     assert stop_hist.graded.is_some()
-    assert stop_hist.high_union_count == 2
-    assert stop_hist.covered_count == 3
-    assert stop_hist.high_percent == pytest.approx(200.0 / 3.0, rel=1e-4)
+    assert stop_hist.clipped.high_union_count == 2
+    assert stop_hist.clipped.covered_count == 3
+    assert stop_hist.clipped.high_percent == pytest.approx(200.0 / 3.0, rel=1e-4)
     zero_bin = int(numpy.searchsorted(stop_hist.edges, 0.0, side="right")) - 1
     assert stop_hist.ungraded[zero_bin] == 1
 

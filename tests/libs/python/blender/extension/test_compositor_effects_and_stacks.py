@@ -9,13 +9,17 @@ import pytest
 from rasm.blender.data.rna.snapshots import Snapshot
 from rasm.blender.files.interchange import length
 from rasm.blender.nodes.interface import Interface, Socket
-from rasm.blender.render.compositor.catalog import OfferedEffects
-from rasm.blender.render.compositor.effects import captured, CompositorEffect, CompositorRecord, Enabled, Entry, FRAME_METERS, Holds, Phase, Toward, valued
+from rasm.blender.render.compositor.catalog import OfferedEffects, Phase
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Entry
+from rasm.blender.render.compositor.entries import Enabled, Toward
+from rasm.blender.render.compositor.holds import Holds
+from rasm.blender.render.compositor.inputs import captured, FRAME_METERS, valued
+from rasm.blender.render.compositor.layers import Adjustment, Edit, LayerStack, RenderPass, StackLayer, StackTarget
 from rasm.blender.render.compositor.recipes import recorded, Valued
-from rasm.blender.render.compositor.stacks import Adjustment, Edit, EffectAt, EffectMaskAt, LayerAt, LayerMaskAt, LayerStack, LayerStackExtension, RenderPass, StackLayer
+from rasm.blender.render.compositor.stack_editor import LayerStackExtension
 from rasm.blender_host.plugin import Registered
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -42,10 +46,10 @@ class _TailEffect(CompositorRecord, frozen=True, kw_only=True):
 
 
 def _offered_bundle() -> tuple[OfferedEffects, CompositorEffect, CompositorEffect, CompositorEffect, CompositorEffect]:
-    first = CompositorEffect(record=_FirstEffect, interface=Interface(inputs=(Socket(key="tint", kind=bpy.types.NodeSocketColor, default_value=(0.5, 0.25, 0.1, 1.0)),)), pointwise=True)
-    rival_a = CompositorEffect(record=_RivalA, pointwise=True)
-    rival_b = CompositorEffect(record=_RivalB, pointwise=True)
-    tail = CompositorEffect(record=_TailEffect, holds=Holds(scene=Snapshot.of(bpy.types.Scene, {("render", "use_compositing"): True, ("render", "film_transparent"): True})))
+    first = CompositorEffect(_FirstEffect, interface=Interface(inputs=(Socket(key="tint", kind=bpy.types.NodeSocketColor, default_value=(0.5, 0.25, 0.1, 1.0)),)), pointwise=True)
+    rival_a = CompositorEffect(_RivalA, pointwise=True)
+    rival_b = CompositorEffect(_RivalB, pointwise=True)
+    tail = CompositorEffect(_TailEffect, holds=Holds(scene=Snapshot.of(bpy.types.Scene, {("render", "use_compositing"): True, ("render", "film_transparent"): True})))
     offered = OfferedEffects(phases=(Phase(key="first", members=(first,)), Phase(key="rivals", members=((rival_a, rival_b),)), Phase(key="last", members=(tail,))))
     return offered, first, rival_a, rival_b, tail
 
@@ -56,14 +60,14 @@ def test_offered_effects_phase_rank_rivals_holds_and_ownership_modes(registered:
     active = registered((offered,))
 
     shared_own, personal_own = rival_a.ownerships
-    assert rival_a.ownership(Entry(record=_RivalA())) == shared_own
-    assert rival_a.ownership(Entry(record=_RivalA(gain=2.0))) == personal_own
+    assert rival_a.ownership(Entry(_RivalA())) == shared_own
+    assert rival_a.ownership(Entry(_RivalA(gain=2.0))) == personal_own
 
     scene.render.film_transparent = False
-    tail_entry = settled(offered.placed(active, scene, tail, Entry(record=_TailEffect())))
+    tail_entry = settled(offered.placed(active, scene, tail, Entry(_TailEffect())))
     assert scene.render.film_transparent is True
-    first_entry = settled(offered.placed(active, scene, first, Entry(record=_FirstEffect())))
-    rival_entry = settled(offered.placed(active, scene, rival_a, Entry(record=_RivalA())))
+    first_entry = settled(offered.placed(active, scene, first, Entry(_FirstEffect())))
+    rival_entry = settled(offered.placed(active, scene, rival_a, Entry(_RivalA())))
 
     scene.unit_settings.scale_length = 0.5
     scene.unit_settings.system = "IMPERIAL"
@@ -77,7 +81,7 @@ def test_offered_effects_phase_rank_rivals_holds_and_ownership_modes(registered:
     assert valued(settled(captured(active, first_entry)))[FRAME_METERS.key] == 1.0
 
     assert [held.entry.name for held in offered.owned(active, scene)] == [first_entry.name, rival_entry.name, tail_entry.name]
-    assert settled(offered.placed(active, scene, rival_b, Entry(record=_RivalB()))) == rival_entry
+    assert settled(offered.placed(active, scene, rival_b, Entry(_RivalB()))) == rival_entry
 
     settled(offered.moved(active, scene, tail_entry.name, Some(Toward.UP)))
     assert [held.entry.name for held in offered.owned(active, scene)] == [first_entry.name, tail_entry.name, rival_entry.name]
@@ -87,7 +91,7 @@ def test_offered_effects_phase_rank_rivals_holds_and_ownership_modes(registered:
     settled(offered.pointwise(active, first_entry))
     refused(offered.pointwise(active, tail_entry), Reason.OUTSIDE)
 
-    second_tail = settled(offered.placed(active, scene, tail, Entry(record=_TailEffect())))
+    second_tail = settled(offered.placed(active, scene, tail, Entry(_TailEffect())))
     settled(offered.removed(active, scene, tail_entry.name))
     assert scene.render.film_transparent is True
     settled(offered.removed(active, scene, second_tail.name))
@@ -96,37 +100,39 @@ def test_offered_effects_phase_rank_rivals_holds_and_ownership_modes(registered:
 
 def test_layer_stack_composited_solo_matte_and_edited_index_remapping() -> None:
     """`LayerStack.composited` enforces visibility, solo, and track-matte consumption; `edited` remaps layers, effects, and masks cleanly."""
-    l0 = StackLayer(key="layer_1", name="Base", source=RenderPass(layer="ViewLayer"), effects=(Entry(record=_FirstEffect()), Entry(record=_RivalA())))
+    l0 = StackLayer("layer_1", "Base", RenderPass(layer="ViewLayer"), (Entry(_FirstEffect()), Entry(_RivalA())))
     l1 = StackLayer(key="layer_2", name="MatteSource", source=Adjustment())
     l2 = StackLayer(key="layer_3", name="MattedTop", source=Adjustment(), matte=True)
     l3 = StackLayer(key="layer_4", name="Hidden", source=Adjustment(), visible=False)
-    stack = LayerStack(layers=(l0, l1, l2, l3))
+    stack = LayerStack((l0, l1, l2, l3))
 
     assert [layer.key for layer, _ in stack.composited()] == ["layer_1", "layer_3"]
     assert stack.composited()[1][1] == Some(l1)
 
-    hidden_matte = LayerStack(layers=(l0, l1, replace(l2, visible=False)))
+    hidden_matte = LayerStack((l0, l1, replace(l2, visible=False)))
     assert [layer.key for layer, _ in hidden_matte.composited()] == ["layer_1", "layer_2"]
 
-    solo_stack = LayerStack(layers=(l0, replace(l1, solo=True), l2))
+    solo_stack = LayerStack((l0, replace(l1, solo=True), l2))
     assert [layer.key for layer, _ in solo_stack.composited()] == ["layer_2"]
     assert next(stack.fresh()) == "layer_5"
 
-    edited_stack, active_idx, order = settled(stack.edited(Edit.UP, LayerAt(layer=0), Ok))
+    saved_layer = StackTarget(layer=0)
+    first_effect = replace(saved_layer, entry=0)
+    edited_stack, active_idx, order = settled(stack.edited(Edit.UP, saved_layer, Ok))
     assert [layer.key for layer in edited_stack.layers[:2]] == ["layer_2", "layer_1"]
     assert active_idx == 1
     assert order[:2] == (Some(1), Some(0))
 
-    dup_fx, _, _ = settled(stack.edited(Edit.DUPLICATE, EffectAt(layer=0, entry=0), Ok))
+    dup_fx, _, _ = settled(stack.edited(Edit.DUPLICATE, first_effect, Ok))
     assert len(dup_fx.layers[0].effects) == 3
 
-    masked = settled(stack.masked(LayerAt(layer=0), 2))
+    masked = settled(stack.masked(saved_layer, 2))
     assert masked.layers[0].blend.masks == 2
-    rm_mask, _, _ = settled(masked.edited(Edit.REMOVE, LayerMaskAt(layer=0, mask=0), Ok))
+    rm_mask, _, _ = settled(masked.edited(Edit.REMOVE, replace(saved_layer, mask=0), Ok))
     assert rm_mask.layers[0].blend.masks == 1
 
-    fx_masked = settled(stack.masked(EffectAt(layer=0, entry=0), 1))
-    rm_fx_mask, _, _ = settled(fx_masked.edited(Edit.REMOVE, EffectMaskAt(layer=0, entry=0, mask=0), Ok))
+    fx_masked = settled(stack.masked(first_effect, 1))
+    rm_fx_mask, _, _ = settled(fx_masked.edited(Edit.REMOVE, replace(first_effect, mask=0), Ok))
     assert rm_fx_mask.layers[0].effects[0].blend.masks == 0
     refused(stack.layer(99), Reason.ABSENT)
 
@@ -143,9 +149,9 @@ def test_layer_stack_service_builds_reconciles_and_collects_stages(registered: R
     assert head_tree == tree
     assert entry == scene.compositor_effects[0]
 
-    layer = StackLayer(key="layer_1", name="Main", source=RenderPass(layer=scene.view_layers[0].name), effects=(Entry(record=_FirstEffect()),))
-    desired = LayerStack(layers=(layer,))
-    settled(service.rebuilt(scene, tree, desired, bpy.context))
+    layer = StackLayer("layer_1", "Main", RenderPass(layer=scene.view_layers[0].name), (Entry(_FirstEffect()),))
+    desired = LayerStack((layer,))
+    settled(service.reconciled(scene, tree, bpy.context, record=Some(desired)))
     assert settled(service.read(tree)) == desired
 
 
@@ -153,8 +159,8 @@ def test_recipes_recorded_captures_owned_entries_enables_and_values(registered: 
     """`recorded` captures owned stack entries, their `Enabled` flags."""
     offered, first, rival_a, *_ = _offered_bundle()
     active = registered((offered,))
-    e1 = settled(offered.placed(active, scene, first, Entry(record=_FirstEffect())))
-    e2 = settled(offered.placed(active, scene, rival_a, Entry(record=_RivalA(gain=2.5))))
+    e1 = settled(offered.placed(active, scene, first, Entry(_FirstEffect())))
+    e2 = settled(offered.placed(active, scene, rival_a, Entry(_RivalA(gain=2.5))))
     e1.enable_for_preview = False
 
     cap = settled(recorded(offered, active, scene))
@@ -162,4 +168,4 @@ def test_recipes_recorded_captures_owned_entries_enables_and_values(registered: 
     assert cap[e1.name].enables == frozenset({Enabled.RENDER})
     assert cap[e2.name].enables == frozenset(Enabled)
     assert isinstance(cap[e2.name], Valued)
-    assert cap[e2.name].structure == Entry(record=_RivalA(gain=2.5))
+    assert cap[e2.name].structure == Entry(_RivalA(gain=2.5))

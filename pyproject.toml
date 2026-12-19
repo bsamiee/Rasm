@@ -25,6 +25,9 @@ dev     = [
     # --- [DEBUGGING]
 
     "debugpy",                                                # `import debugpy` in the Blender debugging skill template, which root ty checks
+    "pyobjc-core; sys_platform == 'darwin'",                  # Objective-C autorelease pool in the Blender capture template
+    "pyobjc-framework-Cocoa; sys_platform == 'darwin'",       # Foundation file URLs in the Blender capture template
+    "pyobjc-framework-Metal; sys_platform == 'darwin'",       # Native GPU trace capture in the Blender capture template
 
     # --- [STUBS]
 
@@ -40,7 +43,7 @@ bench   = [{ include-group = "test" }, "rasm-testing[bench]"]
 imaging = [
     "numpy",                                                  # Pixel arrays
     "openexr",                                                # Named-channel, multipart, and tiled EXR read and write
-    "openexr-stubs",                                          # Stubs of openexr, generated from its pybind11 module
+    "imaging-stubs",                                          # Native OpenEXR signatures for the standalone interpreter
     "pillow",                                                 # Image IO and WebP decoding
 ]
 
@@ -403,10 +406,10 @@ extra-build-variables    = { pdal = { CXXFLAGS = "-D_LIBCPP_KEEP_TRANSITIVE_INCL
 
 [tool.uv.workspace]
 members = ["libs/python/*/*", "products/cli/*", "products/developer/refurb/*", "tests/benchmarks/python/libraries/*", "tests/libs/python/*/*", "tests/products/cli/*", "tests/products/developer/refurb/*", "tests/support/python/*"]
-exclude = ["**/blender*"]                                                                                                                                                                                                             # Each Blender uv root member sits below a `blender*` folder, and `*` crosses `/` in uv exclusion globs
+exclude = ["**/blender*", "tests/libs/python/stubs/*"]                                                                                                                                                                                # Each Blender uv root member sits below a `blender*` folder, and `*` crosses `/` in uv exclusion globs
 
 [tool.uv.sources]
-openexr-stubs   = { workspace = true }
+imaging-stubs   = { workspace = true }
 rasm-cli        = { workspace = true }
 rasm-foundry    = { workspace = true }
 rasm-records    = { workspace = true }
@@ -441,7 +444,7 @@ enable_error_code  = ["exhaustive-match", "redundant-self", "truthy-bool", "unus
 
 # --- [MODULES]
 
-overrides             = [{ module = ["bidi.*", "flip_evaluator.*", "fontTools.*", "icu.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*"], follow_untyped_imports = true }, { module = ["pathops"], implicit_reexport = true }]
+overrides             = [{ module = ["bidi.*", "flip_evaluator.*", "fontTools.*", "icu.*", "ots.*", "pathops.*", "pvlib.*", "sysexits", "ttfautohint.*", "ufo2ft.*", "uharfbuzz.*", "uniseg.*"], follow_untyped_imports = true }, { module = ["pathops"], implicit_reexport = true }]
 untyped_calls_exclude = ["flip_evaluator", "fontTools", "OpenImageIO.ColorConfig", "opentelemetry.distro", "opentelemetry.sdk._configuration", "ots", "pvlib", "pygit2.repository.Repository.checkout_tree", "skimage.metrics._structural_similarity.structural_similarity", "skimage.transform._geometric.ProjectiveTransform", "ufo2ft"] # Definitions these packages ship unannotated, OpenImageIO types `ColorConfig.get_cicp` only in releases newer than the one Blender bundles
 
 [tool.pydantic-mypy]
@@ -523,6 +526,7 @@ preview     = true
 src         = ["products/cli/*", "libs/python/*/*", "tests/support/python/*", "products/developer/refurb/*", "plugins/*/*/skills/*/templates"] # Skill templates are top-level modules of the folder their host loads them from
 
 [tool.ruff.per-file-target-version]
+"tests/libs/python/stubs/imaging-stubs/*.py"                            = "py313"
 "{libs/python,products/apps,tests/*/*,plugins/shared}/blender*/**/*.py" = "py313" # Blender's embedded interpreter loads every file under a category-level blender folder
 
 [tool.ruff.lint]
@@ -674,7 +678,6 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 
 "**/tests/**"                                         = ["assert", "implicit-namespace-package"]                                     # pytest imports each test file by rootdir path, a test root holds no package
 "tests/libs/python/runtime/telemetry/test_records.py" = ["banned-api"]                                                               # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
-"tests/products/cli/foundry/test_checks.py"           = ["import-private-name"]                                                      # A build reaches fontspector reports only after compiling a declared set from its originals, so cases read them through private `_checks`
 "tests/libs/python/runtime/telemetry/test_process.py" = ["banned-api"]                                                               # Cases log through third-party stdlib loggers and read the logger class the scope restores
 "tests/support/python/blender_host/bootstrap.py"      = ["import-outside-top-level", "import-private-name", "private-member-access"] # Test-env site-packages join sys.path before pytest loads, and UI timer mode drives pytest's Config lifecycle hooks
 "tests/support/python/blender_host/plugin.py"         = ["pytest-fixture-autouse"]                                                   # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
@@ -684,11 +687,10 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 
 "{libs/python/*/*,products/apps/*/*,products/cli/*,products/developer/refurb/*}/**/*.py" = ["relative-imports"] # Intra-package imports survive wheel remapping and Blender vendoring
 
-"libs/python/blender/extension/data/_lifecycle/reports.py" = ["import-private-name"]                                        # opentelemetry-semantic-conventions holds `process.exit.code` in `_incubating` alone
-"libs/python/blender/rendering/batch/supervision.py"       = ["import-private-name"]                                        # opentelemetry-api holds `EnvironmentSetter` in private `_envcarrier` alone
-"libs/python/runtime/telemetry/_entries.py"                = ["banned-api"]                                                 # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
-"libs/python/runtime/telemetry/export.py"                  = ["import-private-name"]                                        # opentelemetry-api holds the entry point lookup the SDK caches in private `_importlib_metadata` alone
-"libs/python/runtime/telemetry/process.py"                 = ["banned-api", "import-private-name", "private-member-access"] # Composition root the `logging` rows name, opentelemetry-api holds environment carriers and its cached entry point lookup, the SDK its exporter name resolution, and system-metrics its default table in private members alone
+"libs/python/blender/rendering/batch/supervision.py" = ["import-private-name"]                                        # opentelemetry-api holds `EnvironmentSetter` in private `_envcarrier` alone
+"libs/python/runtime/telemetry/entries.py"           = ["banned-api"]                                                 # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
+"libs/python/runtime/telemetry/export.py"            = ["import-private-name"]                                        # opentelemetry-api holds the entry point lookup the SDK caches in private `_importlib_metadata` alone
+"libs/python/runtime/telemetry/process.py"           = ["banned-api", "import-private-name", "private-member-access"] # Composition root the `logging` rows name, opentelemetry-api holds environment carriers and its cached entry point lookup, the SDK its exporter name resolution, and system-metrics its default table in private members alone
 
 # --- [TEMPLATES]
 
@@ -835,10 +837,10 @@ require-lazy = [
 # --- [TY] -------------------------------------------------------------------------------
 
 [tool.ty]
-analysis        = { allowed-unresolved-imports = ["icu.**", "uharfbuzz.**"], respect-type-ignore-comments = false, strict-equality-semantics = true, strict-generic-narrowing = true } # icu and uharfbuzz re-export compiled extensions without stubs, and ty reads `ty: ignore` alone
-project-manager = { project = "uv", script = "uv" }                                                                                                                                    # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
-rules           = { all = "error", unsound-return = "ignore" }                                                                                                                         # Reports the `Unknown` ty infers for lambdas, comprehensions, and empty `frozendict()` calls as returned `Any`, mypy `no-any-return` reports real `Any` returns
-src             = { exclude = ["libs/python/blender/", "products/apps/blender/", "tests/**/blender*/", "tests/support/python/testing/ocio.py"], exclude-scripts = true }               # Blender folders and the 3.13-only OCIO plugin resolve through the Blender uv root; PEP 723 scripts check through their own inline environments
+analysis        = { allowed-unresolved-imports = ["icu.**", "uharfbuzz.**"], respect-type-ignore-comments = false, strict-equality-semantics = true, strict-generic-narrowing = true }                             # icu and uharfbuzz re-export compiled extensions without stubs, and ty reads `ty: ignore` alone
+project-manager = { project = "uv", script = "uv" }                                                                                                                                                                # uv names the workspace root and environment, and each PEP 723 script's own, as preview rule `missing-direct-dependency` needs them under `all = "error"`
+rules           = { all = "error", unsound-return = "ignore" }                                                                                                                                                     # Reports the `Unknown` ty infers for lambdas, comprehensions, and empty `frozendict()` calls as returned `Any`, mypy `no-any-return` reports real `Any` returns
+src             = { exclude = ["libs/python/blender/", "products/apps/blender/", "tests/**/blender*/", "tests/libs/python/stubs/imaging-stubs/", "tests/support/python/testing/ocio.py"], exclude-scripts = true } # Blender folders and the 3.13-only OCIO plugin resolve through the Blender uv root; PEP 723 scripts check through their own inline environments
 terminal        = { error-on-warning = true }
 
 # --- [VULTURE] --------------------------------------------------------------------------
@@ -852,15 +854,15 @@ ignore_names      = ["[!_]*", "_*_"] # Public names are API, `_x_` and `__x__` n
 
 [tool.pytest]
 addopts                          = [
-    "--disable-plugin-autoload",                                 # Loads the plugins named below alone, never every `pytest11` entry point the environment holds
+    "--disable-plugin-autoload",                          # Loads the plugins named below alone, never every `pytest11` entry point the environment holds
     "-p",
     "hypothesispytest",
     "-p",
-    "pytester",                                                  # Inner pytest runs for the suites of pytest plugins
+    "pytester",                                           # Inner pytest runs for the suites of pytest plugins
     "-p",
     "randomly",
     "-p",
-    "pytest_socket",                                             # Named by its module to distinguish it from Python's `socket` module
+    "pytest_socket",                                      # Named by its module to distinguish it from Python's `socket` module
     "-p",
     "timeout",
     "-p",
@@ -877,7 +879,7 @@ filterwarnings                   = ["error"]
 parametrize_long_str_id_strategy = "disallow"
 strict                           = true
 timeout                          = "30"
-tmp_path_retention_policy        = "failed"                      # Keeps the folders of failed tests alone
+tmp_path_retention_policy        = "failed"               # Keeps the folders of failed tests alone
 
 # --- [TOMBI] ----------------------------------------------------------------------------
 

@@ -125,7 +125,7 @@ public struct SelectionAnts: Equatable, Sendable {
         distance: any MTLTexture, into output: any MTLTexture, graph: inout PassGraph, encoding: Distance = .signed, over source: (any MTLTexture)? = nil, phase: CGFloat = 0,
         context: EffectContext = .idle
     ) throws(RenderingError) {
-        try output.validateField(inputs: [distance, source].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
+        try output.validateWrite(inputs: [distance, source].compactMap(\.self), device: graph.commandQueue.device, matchingSize: false)
         let record = record(phase: phase, pixel: 1, distance: encoding, context: context)
         let frame = EffectFrameRecord(pixel: 1, encoding: context.destination.stored(in: output.pixelFormat).displayEncoding, size: Int32(MemoryLayout<SelectionAntsRecord>.size))
         try EffectLibrary.encode([EffectLibrary.pass("selection_ants_field", textures: [output, distance, source], buffers: [.value(frame), .value(record)])], into: &graph)
@@ -282,7 +282,7 @@ public enum InterfaceEffect: DrawnEffect {
     case pixelLoupe(center: CGPoint, zoom: CGFloat, region: SurfaceRegion? = nil, marked: SIMD2<Int32> = .zero, grid: Color = .black.opacity(0.5), mark: Color = .white)
     case liquidLevel(
         LiquidLevel, amplitude: CGFloat = 4, phase: Double? = nil, top: Color = .cyan, bottom: Color = .blue, rim: Color = .white.opacity(0.55), region: SurfaceRegion? = nil, meniscus: CGFloat = 2,
-        waveCount: SIMD2<Float> = SIMD2(1.65, 2.8), waveRate: SIMD2<Double> = SIMD2(1, -0.7), noise: CGFloat = 0.16, seed: UInt32 = 0)
+        waveCount: SIMD2<Float> = SIMD2(1.65, 2.8), waveRate: SIMD2<Double> = SIMD2(1, -0.7), noise: CGFloat = 0.16, seed: UInt32 = 0, backWaveRate: SIMD2<Double>? = nil)
     case holdFill(progress: CGFloat, press: CGPoint, region: SurfaceRegion? = nil, fill: Color = .accentColor, rim: Color = .white, edgeWidth: CGFloat = 1.5)
     case scanReveal(
         progress: CGFloat, angle: Angle = .zero, bandWidth: CGFloat = 18, analysis: Image, color: Color = .cyan, gridSpacing: CGFloat = 16, decay: CGFloat = 80, bandFeather: CGFloat = 0.25,
@@ -291,7 +291,8 @@ public enum InterfaceEffect: DrawnEffect {
     public var drivers: EffectDriver {
         switch self {
         case .selectionAnts(_, _, let style, _) where style.speed != 0: .clock
-        case .liquidLevel(let level, let amplitude, nil, _, _, _, _, _, _, let rate, _, _) where level.value > 0 && level.value < 1 && amplitude != 0 && rate != .zero: .clock
+        case .liquidLevel(let level, let amplitude, nil, _, _, _, _, _, _, let rate, _, _, let back)
+        where level.value > 0 && level.value < 1 && amplitude > 0 && (rate != .zero || (back ?? .zero) != .zero): .clock
         case .controlMerge, .mergedContent, .pointerLight, .contrastVeil, .spotlight, .selectionAnts, .voiceOrb, .pixelLoupe, .liquidLevel, .holdFill, .scanReveal: []
         }
     }
@@ -306,7 +307,7 @@ public enum InterfaceEffect: DrawnEffect {
         case .spotlight(_, let dim, _, let rim, _, _, _, _, _): [dim, rim]
         case .selectionAnts(_, _, let style, _): [style.first, style.second]
         case .voiceOrb(_, let first, let second, let third, _, _, _, _, _, let appearance): [first, second, third, appearance.ribbon, appearance.highlight]
-        case .liquidLevel(_, _, _, let first, let second, let third, _, _, _, _, _, _): [first, second, third]
+        case .liquidLevel(_, _, _, let first, let second, let third, _, _, _, _, _, _, _): [first, second, third]
         case .pixelLoupe(_, _, _, _, let first, let second), .holdFill(_, _, _, let first, let second, _): [first, second]
         }
     }
@@ -391,13 +392,15 @@ public enum InterfaceEffect: DrawnEffect {
                 region: resolved(region), grid: color(grid), mark: color(mark), center: SIMD2(Float(safeCenter.x), Float(safeCenter.y)), anchor: SIMD2(Float(anchor.x), Float(anchor.y)),
                 marked: SIMD2<Float>(marked), zoom: Float(zoom))
             return EffectDraw(InterfaceFunction.pixelLoupe, record, reach: reach)
-        case .liquidLevel(let level, let amplitude, let phase, let top, let bottom, let rim, let region, let meniscus, let waves, let rate, let noise, let seed):
+        case .liquidLevel(let level, let amplitude, let phase, let top, let bottom, let rim, let region, let meniscus, let waves, let rate, let noise, let seed, let back):
             let time = phase ?? context.time
-            let angle = rate * time
-            let turns = SIMD2(Float(angle.x.truncatingRemainder(dividingBy: 1)), Float(angle.y.truncatingRemainder(dividingBy: 1)))
+            func turns(_ rate: SIMD2<Double>) -> SIMD2<Float> {
+                let angle = rate * time
+                return SIMD2(Float(angle.x.truncatingRemainder(dividingBy: 1)), Float(angle.y.truncatingRemainder(dividingBy: 1)))
+            }
             let record = LiquidLevelRecord(
-                region: resolved(region ?? fallback), top: color(top), bottom: color(bottom), rim: color(rim), waves: waves, phase: turns, value: unit(level.value), tilt: Float(level.tilt),
-                amplitude: positive(amplitude), meniscus: positive(meniscus), noise: positive(noise), seed: seed)
+                region: resolved(region ?? fallback), top: color(top), bottom: color(bottom), rim: color(rim), waves: waves, phase: turns(rate), back_phase: turns(back ?? -0.72 * rate),
+                value: unit(level.value), tilt: Float(level.tilt), amplitude: positive(amplitude), meniscus: positive(meniscus), noise: positive(noise), seed: seed)
             return EffectDraw(InterfaceFunction.liquidLevel, record)
         case .holdFill(let progress, let press, let region, let fill, let rim, let edgeWidth):
             let region = region ?? fallback

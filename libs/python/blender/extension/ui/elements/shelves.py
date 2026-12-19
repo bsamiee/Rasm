@@ -1,21 +1,24 @@
-"""Asset shelves an extension registers with Blender 5.4 `ACTIVATE_FOR_CONTEXT_MENU` and shelf popover rows."""
+"""Native asset shelves and commands that act on the shelf's selected asset."""
 
 from collections.abc import Callable
 from functools import partial, wraps
-from typing import TYPE_CHECKING
+from typing import Literal, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Option, option, Some
+from expression import NOTHING, Ok, Option, option
 import msgspec
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
-from ...commands.operators import Answer, Call, Empty, Operator, Placement, PopupKind, PopupTarget
+from ...commands.native import Operation
+from ...commands.operators import Answer, Call, Command, Empty, Operator
+from ...commands.placements import idname, Placement, PopupKind, PopupTarget
+from ...data.lifecycle.acquisitions import Classes, Tier
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import acquired_rows, Acquisitions, Classes, Tier
+from ...data.lifecycle.registration import acquired_rows, Acquisitions
 from ...data.rna.conditions import Condition, polled
 from ...files.assets import AssetMark
-from ..layout.rows import realized, RowContent, RowDraw, ShelfPopover
+from ..layout.rows import Opens, realized, RowContent, RowDraw
 from ..resources.icons import Icon
 
 if TYPE_CHECKING:
@@ -25,87 +28,89 @@ if TYPE_CHECKING:
 
 
 class Shelf(msgspec.Struct, frozen=True, kw_only=True):
-    """Asset shelf listing assets marked by an extension or accepted by predicate, supporting Blender 5.4 `ACTIVATE_FOR_CONTEXT_MENU`."""
+    """Asset shelf with editor placement, native catalog state, and click and drag actions."""
 
     key: Key
-    space: "rna_enums.SpaceTypeItems"
-    filters: frozenset[str]
-    assets: frozenset[Key] | Callable[[bpy.types.AssetRepresentation], bool]
-    activate: Option[Callable[[Call[Empty], bpy.types.AssetRepresentation], Outcome[Answer]]] = NOTHING
-    drag: bool | Callable[[Call[Empty], bpy.types.AssetRepresentation], Outcome[Answer]] = True
-    active: Option[Callable[[bpy.types.Context], Option[bpy.types.AssetWeakReference]]] = NOTHING
+    space: "rna_enums.SpaceTypeItems" = "TOPBAR"
+    filters: tuple[bpy.types.Property, ...] = ()
+    assets: frozenset[Key] | Callable[[bpy.types.AssetRepresentation], bool] | None = None
+    activate: Command | Operation | None = None
+    drag: bool | Command | Operation = True
+    active: Callable[[bpy.types.Context], bpy.types.AssetWeakReference | None] | None = None
     menu: tuple[RowContent, ...] = ()
-    preview: Option[int] = NOTHING
-    visible: bool = False
-    catalogs_in_preferences: bool = True
-    activate_for_context_menu: Option[bool] = NOTHING
+    preview: int | None = None
+    options: frozenset[Literal["NO_ASSET_DRAG", "DEFAULT_VISIBLE", "STORE_ENABLED_CATALOGS_IN_PREFERENCES", "ACTIVATE_FOR_CONTEXT_MENU"]] = frozenset({"STORE_ENABLED_CATALOGS_IN_PREFERENCES"})
     condition: Option[Condition] = NOTHING
 
     @property
-    def popup(self) -> Placement:
-        """Placement buttons and keymaps open the shelf through as a popover."""
-        return Placement(PopupTarget(self.key, PopupKind.SHELF))
+    def target(self) -> PopupTarget:
+        """Native identity shared by the editor shelf and its popover."""
+        return PopupTarget(self.key, PopupKind.SHELF)
 
-    def popover(self, *, name: str = "", icon: Option[Icon] = NOTHING) -> ShelfPopover:
-        """Returns a `ShelfPopover` layout row invoking `template_asset_shelf_popover` for this shelf."""
-        return ShelfPopover(shelf=self.key, name=name, icon=icon)
+    @property
+    def popup(self) -> Placement:
+        """Open the shelf at the pointer through the window manager."""
+        return Placement(self.target)
+
+    def popover(self, *, name: str = "", icon: Option[Icon] = NOTHING) -> Opens:
+        """Draw Blender's asset shelf opener with an optional label and icon."""
+        return Opens(target=self.target, keywords={"name": name}, icon=icon)
 
     def acquisitions(self, identity: Identity, /) -> Acquisitions:
-        """Returns the action operators and menu rows, then the shelf class built when the interface tier opens."""
-        dragging = NOTHING if isinstance(self.drag, bool) else Some(self.drag)
-        actions = tuple(
-            (member, Operator(form=Empty, options=frozenset({"INTERNAL", "UNDO"}), run=wraps(use)(partial(acted, use)), named=Some(f"{role}_{self.key}")))
-            for role, member, offered in (("activate", "bl_activate_operator", self.activate), ("drag", "bl_drag_operator", dragging))
-            for use in offered.to_list()
-        )
+        """Acquire click and drag commands and context rows before registering the shelf."""
+        actions = {member: action for member, action in (("bl_activate_operator", self.activate), ("bl_drag_operator", self.drag)) if action is not None and not isinstance(action, bool)}
 
-        def classed() -> Outcome[tuple[type, ...]]:
-            """Builds the shelf class once its menu rows resolve."""
+        def asset_poll(_cls: type[bpy.types.AssetShelf], asset: bpy.types.AssetRepresentation) -> bool:
+            match self.assets:
+                case frozenset(keys):
+                    return AssetMark.key_of(identity, asset).filter(keys.__contains__).is_some()
+                case Callable() as accepts:
+                    return accepts(asset)
+                case _:
+                    return True
 
-            def listed(_cls: type[bpy.types.AssetShelf], asset: bpy.types.AssetRepresentation) -> bool:
-                """Whether the shelf lists the asset: one the extension marked under a named key, or one the predicate accepts."""
-                match self.assets:
-                    case frozenset(keys):
-                        return AssetMark.key_of(identity, asset).filter(keys.__contains__).is_some()
-                    case accepts:
-                        return accepts(asset)
+        def classed(menu: RowDraw | None) -> tuple[type, ...]:
+            name = idname(identity, self.target)
+            active = self.active
 
-            def built(draw: RowDraw) -> tuple[type, ...]:
-                name = identity.name(bpy.types.AssetShelf, self.key)
-                context_activate = self.activate_for_context_menu.default_with(lambda: self.activate.is_some() and bool(self.menu))
-                options = {
-                    *(("STORE_ENABLED_CATALOGS_IN_PREFERENCES",) if self.catalogs_in_preferences else ()),
-                    *(("DEFAULT_VISIBLE",) if self.visible else ()),
-                    *(("NO_ASSET_DRAG",) if self.drag is False else ()),
-                    *(("ACTIVATE_FOR_CONTEXT_MENU",) if context_activate else ()),
-                }
-                native = {
-                    "bl_idname": name,
-                    "bl_space_type": self.space,
-                    "bl_options": options,
-                    "asset_poll": classmethod(listed),
-                    **dict.fromkeys(self.filters, True),
-                    **polled(self.condition),
-                    **self.active.map(lambda active: {"get_active_asset": classmethod(lambda _cls: active(bpy.context).to_optional())}).default_value({}),
-                    **({"draw_context_menu": classmethod(lambda _cls, context, asset, layout: draw(layout, asset, context))} if self.menu else {}),
-                    **{member: identity.name(bpy.types.Operator, row.key) for member, row in actions},
-                    **self.preview.map(lambda size: {"bl_default_preview_size": size}).default_value({}),
-                }
-                return (type(name, (bpy.types.AssetShelf,), native),)
+            def active_asset(_cls: type[bpy.types.AssetShelf]) -> bpy.types.AssetWeakReference | None:
+                return active(bpy.context) if active is not None else None
 
-            return realized(self.menu, identity).map(built)
+            def context_menu(_cls: type[bpy.types.AssetShelf], context: bpy.types.Context, asset: bpy.types.AssetRepresentation, layout: bpy.types.UILayout) -> None:
+                if menu is not None:
+                    menu(layout, asset, context)
 
-        return (*(row for _, row in actions), *acquired_rows(self.menu), (Tier.INTERFACE, Classes(build=classed)))
+            return (
+                type(
+                    name,
+                    (bpy.types.AssetShelf,),
+                    {
+                        "bl_idname": name,
+                        "bl_space_type": self.space,
+                        "bl_options": {*self.options, "NO_ASSET_DRAG"} if self.drag is False else set(self.options),
+                        **dict.fromkeys((prop.identifier for prop in self.filters), True),
+                        **{member: idname(identity, action) for member, action in actions.items()},
+                        **polled(self.condition),
+                        **({"asset_poll": classmethod(asset_poll)} if self.assets is not None else {}),
+                        **({"get_active_asset": classmethod(active_asset)} if active is not None else {}),
+                        **({"draw_context_menu": classmethod(context_menu)} if menu is not None else {}),
+                        **({"bl_default_preview_size": self.preview} if self.preview is not None else {}),
+                    },
+                ),
+            )
+
+        return (*acquired_rows((*actions.values(), *self.menu)), (Tier.INTERFACE, Classes(build=lambda: realized(self.menu, identity).map(classed) if self.menu else Ok(classed(None)))))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def acted(use: Callable[[Call[Empty], bpy.types.AssetRepresentation], Outcome[Answer]], call: Call[Empty]) -> Outcome[Answer]:
-    """Runs a shelf action over the context asset, absent fault without one."""
-    return option.of_optional(call.context.asset).map(lambda asset: use(call, asset)).default_with(lambda: Error(Fault.of(Reason.ABSENT, "bpy.context", member="asset")))
+def asset_action(use: Callable[[Call[Empty], bpy.types.AssetRepresentation], Outcome[Answer]], /) -> Operator[Empty]:
+    """Make an undoable click or drag action over Blender's current asset."""
 
+    @Operator.of(Empty, options=frozenset({"INTERNAL", "UNDO"}))
+    @wraps(use)
+    def acted(call: Call[Empty]) -> Outcome[Answer]:
+        return option.of_optional(getattr(call.context, "asset", None)).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member="asset")).bind(partial(use, call))
 
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Shelf"]
+    return acted

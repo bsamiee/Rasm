@@ -61,7 +61,7 @@ static inline auto occluded_slice(const metal::texture2d<float, metal::access::r
     const uint hemisphere = metal::abs(normal_angle) < M_PI_F ? sectors(float2(normal_angle - M_PI_2_F, normal_angle + M_PI_2_F)) : 0U;
     const float stride = radius_pixels / float(steps);
     const float radius_squared = style.x * style.x;
-    const auto march = [&](const auto& self, const uint index, const uint mask) -> uint {
+    const auto march = [&](const uint index, const uint mask) {
         const auto sample = [&](const float side) __attribute__((always_inline)) {
             const float distance = metal::max(1.0F + float(index), stride * (float(index) + jitter + 0.5F));
             const float2 point = pixel + screen_axis * side * distance;
@@ -79,9 +79,9 @@ static inline auto occluded_slice(const metal::texture2d<float, metal::access::r
             };
             return inside_extent(point, size) ? blocked() : 0U;
         };
-        return index < steps ? self(self, index + 1U, mask | sample(-1.0F) | sample(1.0F)) : mask;
+        return mask | sample(-1.0F) | sample(1.0F);
     };
-    const uint blocked = march(march, 0U, 0U);
+    const uint blocked = fold(0U, steps, 1U, 0U, march);
     return float(metal::popcount(blocked & hemisphere)) / float(metal::max(1U, metal::popcount(hemisphere)));
 }
 
@@ -102,12 +102,12 @@ static inline auto ambient_occlusion(const metal::texture2d<float, metal::access
         const float2 pixel = sample_position(position);
         const float3 middle = unproject(pixel, 0.5F);
         const float3 facing = unit(unproject(pixel, 0.0F) - middle);
-        const auto sum = [&](const auto& self, const uint slice, const float held) -> float {
+        const auto sum = [&](const uint slice, const float held) {
             const float angle = (float(slice) + jitter.x) / float(slices);
             const float2 axis = float2(metal::fast::cospi(angle), metal::fast::sinpi(angle));
-            return slice < slices ? self(self, slice + 1U, held + occluded_slice(positions, unproject, project, pixel, center.xyz, normal, middle, facing, axis, style, jitter.y, steps)) : held;
+            return held + occluded_slice(positions, unproject, project, pixel, center.xyz, normal, middle, facing, axis, style, jitter.y, steps);
         };
-        return metal::saturate(sum(sum, 0U, 0.0F) * style.z / float(slices));
+        return metal::saturate(fold(0U, slices, 1U, 0.0F, sum) * style.z / float(slices));
     };
     return center.w > 0.0F ? shade() : 0.0F;
 }
@@ -154,21 +154,18 @@ static inline auto contact_occlusion(const metal::texture2d<float, metal::access
     const Project project,
     const Depth depth) -> float {
     const uint2 size = texture_extent(positions);
-    const auto march = [&](const auto& self, const uint index, const float held) -> float {
-        const auto tap = [&]() {
-            const float fraction = (float(index) + jitter) / float(steps);
-            const float4 projected = project(start + travel * fraction);
-            const auto sample = [&]() {
-                const float4 neighbor = positions.read(uint2(projected.xy));
-                const float delta = projected.z - depth(neighbor.xyz);
-                const float within = metal::smoothstep(0.0F, 0.15F * thickness, delta) * (1.0F - metal::smoothstep(0.6F * thickness, thickness, delta));
-                return neighbor.w > 0.0F ? metal::max(held, within * (1.0F - metal::smoothstep(fade, 1.0F, fraction))) : held;
-            };
-            return projected.w > 0.0F && inside_extent(projected.xy, size) ? sample() : held;
+    const auto march = [&](const uint index, const float held) {
+        const float fraction = (float(index + 1U) + jitter) / float(steps);
+        const float4 projected = project(start + travel * fraction);
+        const auto sample = [&]() {
+            const float4 neighbor = positions.read(uint2(projected.xy));
+            const float delta = projected.z - depth(neighbor.xyz);
+            const float within = metal::smoothstep(0.0F, 0.15F * thickness, delta) * (1.0F - metal::smoothstep(0.6F * thickness, thickness, delta));
+            return neighbor.w > 0.0F ? metal::max(held, within * (1.0F - metal::smoothstep(fade, 1.0F, fraction))) : held;
         };
-        return index <= steps && held < 0.999F ? self(self, index + 1U, tap()) : held;
+        return projected.w > 0.0F && inside_extent(projected.xy, size) ? sample() : held;
     };
-    return march(march, 1U, 0.0F);
+    return fold(0U, steps, 1U, 0.0F, march, [](const float held) { return held < 0.999F; });
 }
 
 }

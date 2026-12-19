@@ -26,7 +26,7 @@ public static class DocumentAudit {
     public static IO<DocumentFileMetrics> FileMetrics(RhinoDoc doc)
         => from metadata in IO.lift(() => (
                RawPath: Conversions.Present(doc.Path),
-               Modified: doc.Modified)).OnMainThread
+               doc.Modified)).OnMainThread
            from length in metadata.RawPath.Traverse(static path => IO.liftAsync(env => Task.Run(() => FileSize(path), env.Token))).As().Map(static size => size.Flatten())
            select new DocumentFileMetrics(
                metadata.RawPath.Bind(static path => FilePath.From(path).ToOption()),

@@ -17,6 +17,32 @@ public enum ImageField: Sendable {
     case solid(SIMD4<Float>)
     case scatterCoverage(ScatterCoverageParameters, densityCoverage: (any MTLTexture)? = nil, sizeCoverage: (any MTLTexture)? = nil, gainCoverage: (any MTLTexture)? = nil)
 
+    public static func normals(
+        from heights: any MTLTexture, texelSizeInMeters: SIMD2<Float>, into target: any MTLTexture, across: TextureWrapMode = .clamp, down: TextureWrapMode = .clamp
+    ) throws(RenderingError) -> Pass {
+        try ImageGPU.match([heights], target)
+        try RenderingError.require(
+            [texelSizeInMeters.x, texelSizeInMeters.y].allSatisfy { $0.isNormal && $0 > 0 } && (target.pixelFormat == .rgba16Float || target.pixelFormat == .rgba32Float), .parameters)
+        let settings = HeightNormalParameters(texelSize: texelSizeInMeters, across: across, down: down)
+        return ImageGPU.kernel("height_normals", into: target, reading: [heights], buffers: [.value(settings)])
+    }
+
+    public static func normals(
+        from heights: any MTLTexture, projection: (positions: any MTLTexture, charts: any MTLTexture, normals: any MTLTexture, tangents: any MTLTexture), into target: any MTLTexture
+    ) throws(RenderingError) -> Pass {
+        let inputs = [heights, projection.positions, projection.charts, projection.normals, projection.tangents]
+        let rgba: [MTLPixelFormat] = [.rgba16Float, .rgba32Float]
+        try ImageGPU.match(inputs, target)
+        try RenderingError.require(([.r16Float, .r32Float] + rgba).contains(heights.pixelFormat), .pixelFormat(heights.pixelFormat))
+        try RenderingError.require(projection.positions.pixelFormat == .rgba32Float, .pixelFormat(projection.positions.pixelFormat))
+        try RenderingError.require(projection.charts.pixelFormat == .r32Uint, .pixelFormat(projection.charts.pixelFormat))
+        switch [projection.normals, projection.tangents, target].first(where: { !rgba.contains($0.pixelFormat) }) {
+        case let unsupported?: throw .init(.unmet(.pixelFormat(unsupported.pixelFormat)))
+        case nil: ()
+        }
+        return ImageGPU.kernel("height_normals_projected", into: target, reading: inputs)
+    }
+
     public func pass(into target: any MTLTexture) throws(RenderingError) -> Pass {
         switch self {
         case .noise(let settings):

@@ -216,6 +216,7 @@ typedef struct shader_radiance {
     float threshold;
     float falloff;
     uint32_t rays;
+    uint32_t steps;
 } shader_radiance;
 
 typedef struct shader_indirect_light {
@@ -251,7 +252,7 @@ static_assert(sizeof(shader_layer_styles) == 80U && alignof(shader_layer_styles)
 static_assert(sizeof(shader_edt) == 16U && alignof(shader_edt) == 4U);
 static_assert(sizeof(shader_backlit_tile) == 32U && alignof(shader_backlit_tile) == 8U);
 static_assert(sizeof(shader_ambient_wash) == 24U && alignof(shader_ambient_wash) == 8U);
-static_assert(sizeof(shader_radiance) == 20U && alignof(shader_radiance) == 4U);
+static_assert(sizeof(shader_radiance) == 24U && alignof(shader_radiance) == 4U);
 static_assert(sizeof(shader_indirect_light) == 16U && alignof(shader_indirect_light) == 4U);
 static_assert(sizeof(shader_light_join) == 24U && alignof(shader_light_join) == 4U);
 static_assert(sizeof(shader_stroke_position) == 4U && alignof(shader_stroke_position) == 4U);

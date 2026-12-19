@@ -17,7 +17,7 @@ internal static class DisplayBenchHarness {
         => Prepared(RhinoProcess.Floating(doc, title, projection, size),
             view => Configured(view, title, mode, bounds) >> prepare(view)).OnMainThread;
 
-    private static IO<T> Prepared<A, T>(IO<A> opened, Func<A, IO<T>> prepare)
+    private static IO<T> Prepared<TResource, T>(IO<TResource> opened, Func<TResource, IO<T>> prepare)
         => from parent in IO.env
            from scopes in Scopes.Acquired(IO.lift(() => (Resource: parent.LocalResources, Payload: parent.LocalResources)),
                static scopes => IO.lift(scopes.Payload.DisposeResources)
@@ -28,11 +28,11 @@ internal static class DisplayBenchHarness {
 
     private static IO<Unit> Configured(RhinoView view, string title, Guid? mode, Option<BoundingBox> bounds)
         => (from viewport in IO.lift(() => view.MainViewport)
-            from changed in (mode is Guid id
+            from changed in mode is Guid id
                 ? use(IO.lift(() => DisplayModeDescription.GetDisplayMode(id)
                     ?? throw new InvalidOperationException($"Rhino display mode '{id}' could not be resolved.")))
                     .Bind(description => IO.lift(() => ignore(viewport.DisplayMode = description))).Bracket()
-                : unitIO)
+                : unitIO
             from zoomed in bounds.Traverse(box => IO.lift(() => box.IsValid && viewport.ZoomBoundingBox(box)
                 ? unit
                 : throw new InvalidOperationException($"Viewport '{title}' could not zoom to bounds {box}."))).As()
@@ -70,15 +70,15 @@ internal static class DisplayBenchHarness {
             => (from viewport in IO.lift(() => _view.MainViewport).OnMainThread
                 from request in Scopes.Acquired(IO.lift(() => {
                     Request next = new(new TaskCompletionSource<Unit>(TaskCreationOptions.RunContinuationsAsynchronously), locate(viewport.CameraLocation));
-                    return Interlocked.CompareExchange(ref _pending, next, null) is null
+                    return Interlocked.CompareExchange(ref _pending, next, comparand: null) is null
                         ? next
                         : throw new InvalidOperationException($"Viewport '{_viewport}' already has a pending overlay redraw.");
-                }).OnMainThread, held => IO.lift(() => ignore(Interlocked.CompareExchange(ref _pending, null, held))).OnMainThread)
+                }).OnMainThread, held => IO.lift(() => ignore(Interlocked.CompareExchange(ref _pending, value: null, comparand: held))).OnMainThread)
                 from redraw in IO.lift(() => {
                     viewport.SetCameraLocations(target, request.Camera);
                     _view.Redraw();
                 }).OnMainThread
-                from painted in Session.Waited(cancellation => request.Completed.Task.WaitAsync(timeout, cancellation), nameof(DisplayPipeline.DrawOverlay))
+                from painted in Session.Waited(cancellation => request.Completed.Task.WaitAsync(timeout, TimeProvider.System, cancellation), nameof(DisplayPipeline.DrawOverlay))
                 select painted).Bracket();
 
         private void Painted(object? sender, DrawEventArgs args)

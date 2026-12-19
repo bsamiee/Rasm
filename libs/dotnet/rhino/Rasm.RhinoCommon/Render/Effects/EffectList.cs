@@ -68,18 +68,17 @@ public static class EffectList {
         => source switch {
             EffectListSource.Settings { Source: var settings } => RenderSettingsSource.Read(settings, static rendering => Collected(rendering, static effects =>
                 from held in Scopes.Acquired(Calls.Many(() => effects, minimum: 0))
-                from selected in IO.lift(() => ToneMapper(Conversions.Present(effects.GetSelectedPostEffect(ToneMappingStage, out Guid id), id)))
+                let selected = Selected(effects)
                 select held.Map(data => new EffectEntry(data.Id, data.LocalName, data.Type, data.On, data.Shown, data.Id == selected)).Strict())),
             EffectListSource.Section { Host: var host } => IO.lift(() => Listed(host)
-                .Map(static effect => new EffectEntry(effect.Id, effect.LocalName, effect.PostEffectType, effect.On, effect.Shown, effect.IsSelected)).Strict()),
+                .Map(static effect => new EffectEntry(effect.Id, effect.LocalName, effect.PostEffectType, effect.On, effect.Shown, effect.IsSelected)).Strict()).OnMainThread,
             EffectListSource.File { Value: var file } => IO.pure(file.Effects),
         };
 
     public static IO<Option<object>> Parameter(EffectListSource source, Guid effect, string name)
         => source switch {
-            EffectListSource.Settings { Source: var settings } => RenderSettingsSource.Read(settings, rendering => Collected(rendering, effects =>
-                Found(effects, effect).Bind(data => data.Traverse(held => new ParameterOwner.Effect(held).Read<object>(name)).As()).Map(static found => found.Flatten()))),
-            EffectListSource.Section { Host: var host } => Running(host, effect).Map(listed => Param(listed, name)),
+            EffectListSource.Settings { Source: var settings } => RenderSettingsSource.Read(settings, rendering => Collected(rendering, effects => Parameter<object>(effects, effect, name))),
+            EffectListSource.Section { Host: var host } => Running(host, effect).Map(listed => Param(listed, name)).OnMainThread,
             EffectListSource.File { Value: var file } => IO.pure(file.Parameters.Find(effect).Bind(fields => fields.Find(name)).Map(static object (text) => text)),
         };
 
@@ -106,7 +105,7 @@ public static class EffectList {
             EffectListSource.Settings { Source: var settings } =>
                 RenderSettingsSource.Edit(settings, Staged(edits)),
             EffectListSource.Section { Host: var host } =>
-                SectionModels.Write(host, Provider.PostEffects, _ => edits.MapM(edit => Written(source, host, edit))).Map(static _ => unit),
+                SectionModels.Write(host, Provider.PostEffects, _ => edits.IterM(edit => Written(source, host, edit))).OnMainThread,
             EffectListSource.File => edits.MapM(edit => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, (source, edit)))).Map(static _ => unit),
         };
 
@@ -134,10 +133,7 @@ public static class EffectList {
     internal static IO<Unit> OrderedLike(RenderSettings target, RenderSettings source) => Collected(source, prior => Collected(target, effects => OrderedLike(effects, prior)));
 
     private static IO<Unit> OrderedLike(PostEffectCollection target, PostEffectCollection source)
-        => from expected in Order(source)
-           from actual in Order(target)
-           from applied in expected == actual ? IO.pure(unit) : Ordered(target, expected)
-           select unit;
+        => Order(source).Bind(expected => Order(target).Bind(actual => expected == actual ? unitIO : Ordered(target, expected)));
 
     private static IO<Seq<Guid>> Order(PostEffectCollection effects) => Scopes.Acquired(Calls.Many(() => effects, minimum: 0)).Map(static rows => rows.Map(static row => row.Id).Strict()).Bracket();
 
@@ -174,12 +170,14 @@ public static class EffectList {
 
     internal static Guid ToneMapper(Option<Guid> chosen) => chosen.Bind(Conversions.Present).IfNone(static () => PostEffectUuids.ToneMapper_Clamp);
 
+    private static Guid Selected(PostEffectCollection effects)
+        => ToneMapper(Conversions.Present(effects.GetSelectedPostEffect(ToneMappingStage, out Guid id), id));
+
     internal static IO<(Option<float> Gamma, Guid ToneMapper)> Workflow(RhinoDoc doc)
         => RenderSettingsSource.Read(doc, static settings =>
             (from workflow in use(() => settings.LinearWorkflow)
              from effects in use(Calls.Of(() => settings.PostEffects))
-             from mapper in IO.lift(() => ToneMapper(Conversions.Present(effects.GetSelectedPostEffect(ToneMappingStage, out Guid id), id)))
-             select (Gamma: Conversions.Present(workflow.PostProcessGammaOn, workflow.PostProcessGamma), ToneMapper: mapper)).Bracket());
+             select (Gamma: Conversions.Present(workflow.PostProcessGammaOn, workflow.PostProcessGamma), ToneMapper: Selected(effects))).Bracket());
 
     // --- [INSTANCES]
 
@@ -192,11 +190,11 @@ public static class EffectList {
                 from running in IO.lift(static () => toSeq(s_running.Values).Choose(static instance =>
                     instance.Rendering().Map(id => (Rendering: id, instance.Effect, instance.Refresh))).Strict())
                 from sessions in Calls.Each(running.Map(static row => row.Rendering).Distinct().Map(RenderSession.Find))
+                let owners = toHashMap(sessions.Somes().Choose(static session => session.Document.Map(doc => (session.Id, doc.RuntimeSerialNumber))))
+                let grouped = running.Choose(row => owners.Find(row.Rendering).Map(serial => (Serial: serial, Row: row)))
+                    .ToLookup(static row => row.Serial, static row => row.Row)
                 from synced in serials.Distinct().Choose(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).MapM(changed => {
-                    HashSet<Guid> owned = toHashSet(sessions.Somes()
-                        .Filter(session => session.Document.Exists(doc => doc.RuntimeSerialNumber == changed.RuntimeSerialNumber))
-                        .Map(static session => session.Id));
-                    Seq<(Guid Rendering, Guid Effect, Func<Guid, Option<string>, IO<Unit>> Refresh)> matching = running.Filter(row => owned.Contains(row.Rendering));
+                    Seq<(Guid Rendering, Guid Effect, Func<Guid, Option<string>, IO<Unit>> Refresh)> matching = toSeq(grouped[changed.RuntimeSerialNumber]);
                     return matching.IsEmpty ? unitIO : Stored(changed, matching.Map(static row => row.Effect).Distinct())
                         .Bind(states => Calls.Each(matching.Map(row => row.Refresh(row.Rendering, states.Find(row.Effect))))).Map(unit);
                 })
@@ -209,9 +207,7 @@ public static class EffectList {
 
     private static IO<HashMap<Guid, string>> Stored(RhinoDoc doc, Seq<Guid> effects)
         => RenderSettingsSource.Read(doc, settings => Collected(settings, collection =>
-            from rows in effects.MapM(id => Found(collection, id)
-                .Bind(entry => entry.Traverse(held => new ParameterOwner.Effect(held).Read<string>(StateParameter)).As())
-                .Map(text => text.Flatten().Map(value => (id, value))))
+            from rows in effects.MapM(id => Parameter<string>(collection, id, StateParameter).Map(text => text.Map(value => (id, value))))
             select toHashMap(rows.Somes())));
 
     // --- [SCOPES]
@@ -231,4 +227,7 @@ public static class EffectList {
 
     private static IO<Option<PostEffectData>> Found(PostEffectCollection effects, Guid id) => Scopes.Acquired(Calls.Maybe(() => effects.PostEffectDataFromId(id)));
     private static IO<PostEffectData> Data(PostEffectCollection effects, Guid id) => Found(effects, id).Bind(found => IO.lift(Conversions.Required(found, subject: id)));
+
+    private static IO<Option<T>> Parameter<T>(PostEffectCollection effects, Guid id, string name) where T : notnull
+        => Found(effects, id).Bind(data => data.Traverse(held => new ParameterOwner.Effect(held).Read<T>(name)).As()).Map(static found => found.Flatten());
 }

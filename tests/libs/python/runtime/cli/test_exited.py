@@ -1,4 +1,4 @@
-"""Results a command returns, written by `rasm.cli.exited` as JSON lines or fault messages with an exit status."""
+"""Results a command returns, written by `rasm.cli.results.exited` as JSON lines or fault messages with an exit status."""
 
 from datetime import timedelta
 
@@ -7,8 +7,8 @@ import msgspec
 import pytest
 import sysexits
 
-from rasm.cli import exited
-from rasm.records import Fault, Outcome, Reason
+from rasm.cli.results import exited
+from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -28,11 +28,11 @@ class _Report(msgspec.Struct, frozen=True, kw_only=True):
         (Ok(0), 0, (), ()),
         (Ok(42), 42, (), ()),
         (Ok(()), 0, (), ()),
-        (Ok(_Report(face="Solo", duration=timedelta(milliseconds=17))), 0, (_Report(face="Solo", duration=timedelta(milliseconds=17)),), ()),
+        (Ok(_Report(face="Solo", duration=timedelta(milliseconds=17))), 0, ({"face": "Solo", "duration": "PT0.017S"},), ()),
         (
             Ok((_Report(face="First", duration=timedelta(microseconds=1)), _Report(face="Second", duration=timedelta(milliseconds=2)))),
             0,
-            (_Report(face="First", duration=timedelta(microseconds=1)), _Report(face="Second", duration=timedelta(milliseconds=2))),
+            ({"face": "First", "duration": "PT0.000001S"}, {"face": "Second", "duration": "PT0.002S"}),
             (),
         ),
         *(
@@ -60,10 +60,11 @@ class _Report(msgspec.Struct, frozen=True, kw_only=True):
         ),
     ],
 )
-def test_exited_routes_results_faults_and_exit_status(capsys: pytest.CaptureFixture[str], result: Outcome[object] | None, status: int, reports: tuple[_Report, ...], faults: tuple[str, ...]) -> None:
+def test_exited_routes_results_faults_and_exit_status(
+    capsys: pytest.CaptureFixture[str], result: Outcome[object] | None, status: int, reports: tuple[dict[str, str], ...], faults: tuple[str, ...]
+) -> None:
     """Success prints one JSON line per result; refusal prints distinct faults in first-seen order and exits with the first reason's status."""
     assert exited(result) == status
     captured = capsys.readouterr()
-    assert len(captured.out.splitlines()) == len(reports)
-    assert msgspec.json.Decoder(_Report).decode_lines(captured.out) == list(reports)
+    assert tuple(map(msgspec.json.Decoder(dict[str, str]).decode, captured.out.splitlines())) == reports
     assert tuple(captured.err.splitlines()) == faults

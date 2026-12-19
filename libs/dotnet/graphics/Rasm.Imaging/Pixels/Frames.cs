@@ -161,7 +161,22 @@ public sealed class PixelFrame {
 
     public PixelFrame As(PixelContent content) => new(Origin, Size, Extent, content, _pixels);
 
-    public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha) => _ = Parallel.For(0, Extent.Height, y => Scanline(y, canvas.Slice(y * Extent.Width, Extent.Width).Span, alpha));
+    public PixelFrame Map(PixelContent content, Func<Vector4, Vector4> transform)
+        => new(Origin, Size, Extent, content,
+            block => ((ReadOnlySpan<Vector4>)_pixels).Into(MemoryMarshal.Cast<float, Vector4>(block), new Transforming(transform)));
+
+    public void CopyTo(Memory<Vector4> canvas, AlphaConvention alpha) => CopyCanvas(canvas, alpha);
+
+    public Fin<Unit> CopyStraightTo(Memory<Vector4> canvas, ColorEncoding encoding)
+        => Content.Encoding.ToFin(Fault.Of(ImagingReason.Missing, Content)).Bind(Fin<Unit> (stated) => stated == encoding
+            ? CopyCanvas(canvas, AlphaConvention.Straight)
+            : stated.Transform(encoding).Map(convert => CopyCanvas(canvas, AlphaConvention.Straight, colors => colors.Into(colors, new Transforming(convert)))));
+
+    private Unit CopyCanvas(Memory<Vector4> canvas, AlphaConvention alpha, Action<Span<Vector4>>? convert = null)
+        => ignore(Parallel.For(0, Extent.Height, y => {
+            Span<Vector4> colors = Scanline(y, canvas.Slice(y * Extent.Width, Extent.Width).Span, alpha);
+            convert?.Invoke(colors);
+        }));
 
     internal PixelFrame Straight
         => Content is PixelContent.Colors colors && colors.Alpha == AlphaConvention.Associated
@@ -184,13 +199,19 @@ public sealed class PixelFrame {
         MemoryMarshal.Cast<Vector4, float>(storage.Span).AsSpan2D(Extent.Width, 4)[.., ..3].CopyTo(samples.AsSpan2D(Extent.Width, 3));
     }
 
-    private void Scanline(int y, Span<Vector4> line, AlphaConvention alpha) {
+    private Span<Vector4> Scanline(int y, Span<Vector4> line, AlphaConvention alpha) {
         long row = (long)y - Origin.Y;
         int left = int.Clamp(Origin.X, 0, Extent.Width);
         int right = row >= 0 && row < Size.Height ? (int)long.Clamp((long)Origin.X + Size.Width, left, Extent.Width) : left;
         line[..left].Clear();
         line[right..].Clear();
-        Content.To(alpha)(right == left ? [] : View.Span.GetRowSpan((int)row).Slice(left - Origin.X, right - left), line[left..right]);
+        Span<Vector4> visible = line[left..right];
+        Content.To(alpha)(visible.IsEmpty ? [] : View.Span.GetRowSpan((int)row).Slice(left - Origin.X, visible.Length), visible);
+        return visible;
+    }
+
+    private readonly struct Transforming(Func<Vector4, Vector4> convert) : IKernel<Vector4, Vector4> {
+        public Vector4 Invoke(Vector4 color) => convert(color);
     }
 
     private readonly struct Flattening((Func<float, float> Light, Func<float, float> Signal) curve) : IKernel<Vector4, Vector4> {

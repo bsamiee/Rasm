@@ -10,10 +10,11 @@ lazy from expression.collections import Block
 lazy from expression.extra.result import catch, traverse
 lazy from fontTools.misc.transform import Offset, Transform
 
-lazy from rasm.records import combined, Fault, Outcome, Reason
+lazy from rasm.records.faults import combined, Fault, Outcome, Reason
 
 from ..faces.names import Form, GlyphName
-lazy from ..faces.glyphs import Anchor, Component, Glyph, Joinings, Letter, Point, role, Side, Source
+lazy from ..faces.glyphs import Anchor, Component, Glyph, Letter, Point, role, Side, Source
+lazy from ..faces.joining import Joinings
 lazy from ..outlines import paths
 lazy from ..shaping.runs import Binary
 
@@ -27,11 +28,6 @@ class Rule(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=str.
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [GLYPHS]
-
-
-def _key(code: int, form: Form = Form.ISOL, /) -> str:
-    """Returns the glyph key of a code point in a form."""
-    return GlyphName(stem=(code,), form=form).text
 
 
 def made(joinings: Joinings, name: GlyphName, advance: float, /, *, contours: tuple[tuple[Point, ...], ...] = (), components: tuple[Component, ...] = ()) -> Glyph:
@@ -48,12 +44,10 @@ def made(joinings: Joinings, name: GlyphName, advance: float, /, *, contours: tu
 
 def bounded_glyph(source: Source, code: int, /) -> Outcome[tuple[Glyph, paths.Box]]:
     """Returns the isolated glyph of a code point with its outline extent, `ABSENT` naming the key the face lacks or draws blank."""
-    return (
-        source
-        .glyph(source.key(code))
-        .map(lambda glyph: source.drawn(glyph.name.text))
-        .bind(lambda glyph: option.of_optional(paths.bounds(glyph.contours)).map(lambda box: (glyph, box)))
-        .to_result_with(lambda: Fault.of(Reason.ABSENT, source.face.postscript, member=f"outline of {_key(code)}"))
+    key = source.key(code)
+    drawn = source.drawn(key) if key in source.named else None
+    return option.of_optional((drawn, box) if drawn is not None and (box := paths.bounds(drawn.contours)) else None).to_result_with(
+        lambda: Fault.of(Reason.ABSENT, source.face.postscript, member=f"outline of {key}")
     )
 
 
@@ -90,7 +84,7 @@ def placement(source: Source, original: Binary, stem: int, /) -> Outcome[tuple[G
         option
         .of_optional(original.encoded.get(stem))
         .bind(lambda name: option.of_optional(original.extent(name)))
-        .to_result_with(lambda: Fault.of(Reason.ABSENT, "original", member=f"outline of {_key(stem)}")),
+        .to_result_with(lambda: Fault.of(Reason.ABSENT, "original", member=f"outline of {GlyphName(stem=(stem,)).text}")),
     )
 
 
@@ -108,7 +102,7 @@ def band(source: Source, /) -> tuple[float, float] | None:
     edges = tuple(
         box
         for own in source.glyphs
-        if isinstance(own.role, Letter) and own.role.form is Form.MEDI
+        if isinstance(own.role, Letter) and own.name.form is Form.MEDI
         for glyph in (source.drawn(own.name.text),)
         for low, high in ((glyph.advance - source.upm / 100, glyph.advance), (0.0, source.upm / 100))
         if (box := paths.bounds(paths.strip(glyph.contours, low, high)))
@@ -120,8 +114,8 @@ def dotted(glyph: Glyph, nuqta: float, /) -> tuple[tuple[tuple[Point, ...], ...]
     """Splits a letter into its body and its dots and hamzas, any piece, with the pieces inside it, of up to two and a half nuqtas that does not cross the baseline at a joining edge, none for a zero nuqta."""
     match sorted(paths.groups(glyph.contours), key=paths.area, reverse=True) if nuqta else ():
         case [body, *rest]:
-            loose = tuple(piece for piece in rest if paths.area(piece) <= 2.5 * nuqta and not joining(glyph.name.form, glyph.advance, paths.bounds(piece)))
-            return (tuple(contour for piece in (body, *rest) if piece not in loose for contour in piece), loose)
+            loose, joined = Block(rest).partition(lambda piece: paths.area(piece) <= 2.5 * nuqta and not joining(glyph.name.form, glyph.advance, paths.bounds(piece)))
+            return (*body, *(*piece for piece in joined)), tuple(loose)
         case _:
             return (glyph.contours, ())
 
@@ -166,8 +160,3 @@ def seated(glyph: Glyph, vowels: tuple[tuple[str, tuple[tuple[Point, ...], ...]]
 def middle(values: tuple[float, ...], /, default: float = 0.0) -> float:
     """Returns the median of measured values, the default where nothing was measured."""
     return median(values) if values else default
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Rule", "band", "bounded_glyph", "dotted", "joining", "made", "mapped", "middle", "nuqta", "placement", "seated", "text_outline", "vowels"]

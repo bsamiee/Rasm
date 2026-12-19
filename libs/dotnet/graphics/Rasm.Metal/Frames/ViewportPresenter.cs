@@ -55,24 +55,16 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
         Option<IMTLTexture> depth, ProjectedFrame projection, float opacity = 1f, Option<HalfPlane> halfPlane = default, Option<UnitRect> clip = default,
         Option<(ColorEncoding Source, ColorEncoding Destination)> color = default) {
         (int columns, int rows) = depth.IsSome ? (projection.Columns, projection.Rows) : (1, 1);
-        return (from valid in Fault.Unless(columns > 0 && rows > 0 && (long)columns * rows <= uint.MaxValue / 6
+        return from valid in Fault.Unless(columns > 0 && rows > 0 && (long)columns * rows <= uint.MaxValue / 6
                     && (depth.IsSome ? projection.SilhouetteThreshold >= 0f : projection.SheetDepth is > 0f and < float.PositiveInfinity), ImagingReason.Range, projection)
-                from readable in Fault.Unless(depth.ForAll(texture => texture.Supports(device, MTLTextureUsage.ShaderRead)), ImagingReason.Unsupported, projection)
-                from held in PipelineCache.Cached(_depth, target.DepthCompare, comparison => {
-                    using MTLDepthStencilDescriptor descriptor = new() { DepthCompareFunction = comparison, DepthWriteEnabled = false };
-                    return Optional(device.CreateDepthStencilState(descriptor)).ToFin(Fault.Of(MetalReason.Refused, comparison));
-                })
-                select held).Bind(held => {
-                    using Lifetime<IMTLDepthStencilState> state = held;
-                    encoder.SetDepthStencilState(state.Value);
-                    encoder.SetVertexTexture(depth.IfNone(source), 0);
-                    return Submit(encoder, target, source, new Present_projected_uniforms {
-                        world_to_clip = projection.WorldToClip, camera = projection.Camera.Parameters,
-                        sheet_depth = projection.SheetDepth, silhouette_threshold = projection.SilhouetteThreshold,
-                        columns = (uint)columns, rows = (uint)rows, worn = depth.IsSome.Flag,
-                        presentation = Presentation(source, opacity, projection.FlipY, halfPlane, clip),
-                    }, 6 * (nuint)columns * (nuint)rows, color);
-                });
+               from readable in Fault.Unless(depth.ForAll(texture => texture.Supports(device, MTLTextureUsage.ShaderRead)), ImagingReason.Unsupported, projection)
+               from drawn in Submit(encoder, target, source, new Present_projected_uniforms {
+                   world_to_clip = projection.WorldToClip, camera = projection.Camera.Parameters(),
+                   sheet_depth = projection.SheetDepth, silhouette_threshold = projection.SilhouetteThreshold,
+                   columns = (uint)columns, rows = (uint)rows, worn = depth.IsSome.Flag,
+                   presentation = Presentation(source, opacity, projection.FlipY, halfPlane, clip),
+               }, 6 * (nuint)columns * (nuint)rows, color, Some(depth.IfNone(source)))
+               select drawn;
     }
 
     private Present_uniforms Presentation(IMTLTexture source, float opacity, bool flipY, Option<HalfPlane> halfPlane, Option<UnitRect> clip)
@@ -108,25 +100,37 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
             None: static () => Option<Present_color>.None);
 
     private Fin<Unit> Submit<T>(IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source, T parameters, nuint vertices,
-        Option<(ColorEncoding Source, ColorEncoding Destination)> color) where T : unmanaged
-        => (from valid in Fault.Unless(source.Supports(device, MTLTextureUsage.ShaderRead), ImagingReason.Unsupported, (source.PixelFormat, source.Usage))
+        Option<(ColorEncoding Source, ColorEncoding Destination)> color, Option<IMTLTexture> projectedDepth = default) where T : unmanaged
+        => (from valid in Fault.Unless(encoder.Device.Handle == device.Handle && source.Supports(device, MTLTextureUsage.ShaderRead),
+                ImagingReason.Unsupported, (source.PixelFormat, source.Usage))
             from converted in Converted(color, source.PixelFormat, target.Color0)
             from pipeline in PipelineCache.Cached(_pipelines, (Target: target with { DepthCompare = default }, Uniforms: typeof(T), Convert: converted.IsSome), CreatePipeline)
-            select (Pipeline: pipeline, Color: converted)).Map(held => {
+            select (Pipeline: pipeline, Color: converted)).Bind(held => {
                 using Lifetime<IMTLRenderPipelineState> pipeline = held.Pipeline;
-                encoder.SetRenderPipelineState(pipeline.Value);
-                encoder.SetCullMode(MTLCullMode.None);
-                encoder.SetFragmentTexture(source, 0);
-                unsafe {
-                    T uniforms = parameters;
-                    encoder.SetVertexBytes((nint)(&uniforms), (nuint)sizeof(T), 0);
-                    encoder.SetFragmentBytes((nint)(&uniforms), (nuint)sizeof(T), 0);
-                    held.Color.Iter(color => encoder.SetFragmentBytes((nint)(&color), (nuint)sizeof(Present_color), 1));
-                }
+                MTLCompareFunction comparison = projectedDepth.IsSome && target.Depth is not MTLPixelFormat.Invalid ? target.DepthCompare : MTLCompareFunction.Always;
+                return PipelineCache.Cached(_depth, comparison, CreateDepthState).Map(depth => {
+                    using Lifetime<IMTLDepthStencilState> state = depth;
+                    encoder.SetDepthStencilState(state.Value);
+                    projectedDepth.Iter(texture => encoder.SetVertexTexture(texture, 0));
+                    encoder.SetRenderPipelineState(pipeline.Value);
+                    encoder.SetCullMode(MTLCullMode.None);
+                    encoder.SetFragmentTexture(source, 0);
+                    unsafe {
+                        T uniforms = parameters;
+                        encoder.SetVertexBytes((nint)(&uniforms), (nuint)sizeof(T), 0);
+                        encoder.SetFragmentBytes((nint)(&uniforms), (nuint)sizeof(T), 0);
+                        held.Color.Iter(payload => encoder.SetFragmentBytes((nint)(&payload), (nuint)sizeof(Present_color), 1));
+                    }
 
-                encoder.DrawPrimitives(MTLPrimitiveType.Triangle, 0, vertices);
-                return unit;
+                    encoder.DrawPrimitives(MTLPrimitiveType.Triangle, 0, vertices);
+                    return unit;
+                });
             });
+
+    private Fin<IMTLDepthStencilState> CreateDepthState(MTLCompareFunction comparison) {
+        using MTLDepthStencilDescriptor descriptor = new() { DepthCompareFunction = comparison, DepthWriteEnabled = false };
+        return Optional(device.CreateDepthStencilState(descriptor)).ToFin(Fault.Of(MetalReason.Refused, comparison));
+    }
 
     private Fin<IMTLRenderPipelineState> CreatePipeline((PresentTarget Target, Type Uniforms, bool Convert) key) {
         PresentTarget target = key.Target;

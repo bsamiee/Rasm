@@ -1,5 +1,6 @@
 """Code points a Persian and Arabic text face maps, the ones it leaves out by reason, and the gaps between a font and both."""
 
+lazy import collections.abc
 lazy import unicodedata
 
 import msgspec
@@ -66,15 +67,10 @@ class Coverage(msgspec.Struct, frozen=True, kw_only=True):
         named = {code, *(int(part, 16) for part in unicodedata.decomposition(chr(code)).split() if not part.startswith("<"))}
         return option.of_optional(next((excluded for excluded in self.excluded if named & excluded.codes), None))
 
-    def uncovered(self, encoded: frozendict[int, str], /) -> tuple[int, ...]:
+    def uncovered(self, encoded: collections.abc.Set[int], /) -> tuple[int, ...]:
         """Returns the required code points a font leaves unmapped, ascending."""
-        return tuple(sorted(self.required - encoded.keys()))
+        return tuple(sorted(self.required - encoded))
 
-    def unrecorded(self, encoded: frozendict[int, str], /) -> tuple[int, ...]:
+    def unrecorded(self, encoded: collections.abc.Set[int], /) -> tuple[int, ...]:
         """Returns the mapped code points neither required, excluded, nor inside a kept block, ascending."""
-        return tuple(sorted(code for code in encoded.keys() - self.required if self.exclusion(code).is_none() and block(chr(code)) not in self.blocks))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Coverage", "Excluded"]
+        return tuple(sorted(code for code in encoded - self.required if self.exclusion(code).is_none() and block(chr(code)) not in self.blocks))

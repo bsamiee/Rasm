@@ -153,7 +153,13 @@ public struct FinishingMotionBlur: ComputeEffect {
     public func encode(
         source: any MTLTexture, destination: any MTLTexture, context _: EffectContext, budget _: EffectBudget, session: ComputeEffectSession, into graph: inout PassGraph
     ) throws(RenderingError) {
-        try destination.validateWrite(inputs: [source, depth.texture], device: graph.commandQueue.device)
+        let active = shutter > 0 && maximumRadius > 0 && taps > 1
+        try destination.validateWrite(inputs: active ? [source, depth.texture] : [source], device: graph.commandQueue.device)
+        let passes = try active ? motionPasses(source: source, destination: destination, session: session, graph: graph) : [EffectLibrary.pass("field_copy", textures: [destination, source])]
+        try EffectLibrary.encode(passes, into: &graph)
+    }
+
+    private func motionPasses(source: any MTLTexture, destination: any MTLTexture, session: ComputeEffectSession, graph: borrowing PassGraph) throws(RenderingError) -> [Pass] {
         let (width, height) = (destination.width, destination.height)
         let side = min(tile, max(width, height))
         let tiles = MTLSize(width: tilesCovering(width, side: side), height: tilesCovering(height, side: side), depth: 1)
@@ -167,12 +173,11 @@ public struct FinishingMotionBlur: ComputeEffect {
             previous: previous.clipFromWorld, depth: depth.range, shutter: shutter, reach: min(maximumRadius, Float(max(width, height))) * 2, taps: UInt32(taps), tile: UInt32(side))
         let maximum = try EffectLibrary.computePipeline(depth.kernel("camera_motion_maximum"), device: graph.commandQueue.device)
         let group = MTLSize(width: maximum.threadExecutionWidth, height: 1, depth: 1)
-        try EffectLibrary.encode(
-            [
-                EffectLibrary.pass(depth.kernel("camera_velocity"), textures: [motion.velocity, depth.texture], buffers: [.value(current.uniforms), .value(record)]),
-                Pass(pipeline: maximum, bindings: Pass.bindings([motion.maxima, motion.velocity, depth.texture], buffers: [.value(record)]), grid: .threadgroups(tiles, threadsPerThreadgroup: group)),
-                EffectLibrary.pass(depth.kernel("camera_motion_blur"), textures: [destination, source, motion.velocity, motion.maxima, depth.texture], buffers: [.value(record)])
-            ], into: &graph)
+        return [
+            EffectLibrary.pass(depth.kernel("camera_velocity"), textures: [motion.velocity, depth.texture], buffers: [.value(current.uniforms), .value(record)]),
+            Pass(pipeline: maximum, bindings: Pass.bindings([motion.maxima, motion.velocity, depth.texture], buffers: [.value(record)]), grid: .threadgroups(tiles, threadsPerThreadgroup: group)),
+            EffectLibrary.pass(depth.kernel("camera_motion_blur"), textures: [destination, source, motion.velocity, motion.maxima, depth.texture], buffers: [.value(record)])
+        ]
     }
 }
 
@@ -223,7 +228,8 @@ public struct FinishingGuidedFilter: ComputeEffect {
             let reach = UInt32(tilesCovering(min(max(source.width, source.height), Int(radius)), side: downsample))
             let record = Pass.Argument.value(GuidedFilterRecord(reach: reach, channels: channels.rawValue, tolerance: edgeTolerance * edgeTolerance))
             return [
-                EffectLibrary.pass("guided_moments", textures: [fields.first, source, guide], buffers: [record], grid: .threads(MTLSize(width: width, height: rows, depth: 1))),
+                EffectLibrary.pass(
+                    "guided_moments", textures: [fields.first, source, guide === source ? nil : guide], buffers: [record], grid: .threads(MTLSize(width: width, height: rows, depth: 1))),
                 EffectLibrary.pass("guided_box_rows", textures: [fields.second, fields.first], buffers: [record]),
                 EffectLibrary.pass("guided_fit_columns", textures: [fields.first, fields.second], buffers: [record]),
                 EffectLibrary.pass("guided_box_rows", textures: [fields.second, fields.first], buffers: [record]),

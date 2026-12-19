@@ -7,11 +7,9 @@
 ```python
 def accumulated[T](results: Iterable[Result[T, Faults]], /) -> Result[tuple[T, ...], Faults]:
     held = tuple(results)
-    match tuple(*result.swap().default_value(()) for result in held):
-        case (first, *rest):
-            return Error(Faults(first, tuple(rest)))
-        case _:
-            return Ok(tuple(*result.to_option().to_list() for result in held))
+    faults = chain.from_iterable(result.error for result in held if isinstance(result, Error))
+    first = next(faults, None)
+    return Ok(tuple(result.ok for result in held if isinstance(result, Ok))) if first is None else Error(Faults(first, tuple(faults)))
 
 
 @overload
@@ -22,7 +20,9 @@ def paired(*results: Result[object, Faults]) -> Result[tuple[object, ...], Fault
     return accumulated(results)
 ```
 
-`accumulated` builds `Faults` from the parts its `(first, *rest)` arm proves, and an empty batch returns `Ok(())`.
+`accumulated` consumes each input once and keeps faults in input order. It collects the tail only after finding a first fault. An empty batch returns `Ok(())`.
+
+Overloads preserve the type of each position when combining heterogeneous outcomes. `TypeVarTuple` preserves an existing positional pack and has no operation to wrap each member in `Result` (PEP 646).
 
 `priced` reads each line against a catalog and reports every unknown SKU at once. `Line` is a decoded record of `sku` and a `Meta`-bounded `count`:
 
@@ -44,7 +44,7 @@ Each unknown SKU adds one `catalog holds no <sku>` fault, and a fully priced bat
 ```python
 def recovered[T](kind: type[Exception], fallback: T, faults: Faults, /) -> Result[T, Faults]:
     match faults:
-        case Faults(Fault(cause=kind()), ()):
+        case Faults(Fault(cause=cause), ()) if isinstance(cause, kind):
             return Ok(fallback)
         case _:
             return Error(faults)

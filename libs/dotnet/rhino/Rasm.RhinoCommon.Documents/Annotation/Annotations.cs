@@ -1,4 +1,3 @@
-using System.Drawing;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Annotation.Styles;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -14,31 +13,31 @@ namespace Rasm.RhinoCommon.Documents.Annotation;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-public enum RichTextRunKind : uint {
-    None = 0u,
-    Text = 1u,
-    Newline = 2u,
-    SoftReturn = 3u,
-    Paragraph = 4u,
-    Column = 5u,
-    Field = 6u,
-    FieldValue = 7u,
-    FontDef = 8u,
-    Header = 9u,
-    FontTable = 10u,
-    ColorTable = 11u,
-    Tab = 12u,
-    ListBegin = 13u,
-    ListEnd = 14u,
-    ListItemBegin = 15u,
-    ListItemEnd = 16u,
+public enum RichTextRunKind {
+    None = 0,
+    Text = 1,
+    Newline = 2,
+    SoftReturn = 3,
+    Paragraph = 4,
+    Column = 5,
+    Field = 6,
+    FieldValue = 7,
+    FontDef = 8,
+    Header = 9,
+    FontTable = 10,
+    ColorTable = 11,
+    Tab = 12,
+    ListBegin = 13,
+    ListEnd = 14,
+    ListItemBegin = 15,
+    ListItemEnd = 16,
 }
 
-public enum StackedRunKind : uint {
-    None = 0u,
-    Stacked = 1u,
-    Top = 2u,
-    Bottom = 3u,
+public enum StackedRunKind {
+    None = 0,
+    Stacked = 1,
+    Top = 2,
+    Bottom = 3,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -60,7 +59,7 @@ public sealed record RichTextRun(
     string Text,
     string Display = "",
     Option<RichTextFont> Font = default,
-    Option<Color> Color = default,
+    Option<System.Drawing.Color> Color = default,
     double TextHeight = 0d,
     double LineSpaceScale = 0d,
     double HeightScaleFactor = 0d,
@@ -142,11 +141,11 @@ public static class Annotations {
 
     public static IO<Unit> WrapText(AnnotationBase annotation, Option<double> width = default)
         => width.Match(
-            Some: value => IO.lift(() => Fault.Unless(value is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, value).Map(valid => {
-                annotation.WrapText(valid);
+            Some: value => IO.lift(() => Fault.Unless(value is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, value).Map(_ => {
+                annotation.WrapText(value);
                 return unit;
             })),
-            None: () => IO.lift(annotation.WrapText)).OnMainThread;
+            None: () => IO.lift(() => annotation.WrapText())).OnMainThread;
 
     // --- [LAYERS]
 
@@ -275,7 +274,7 @@ public static class Annotations {
                 annotation)).OnMainThread
             : IO.fail<Seq<RichTextRun>>(Native.Unavailable);
 
-    public static unsafe IO<Unit> WriteRichTextRuns(AnnotationBase annotation, Seq<RichTextRun> runs)
+    public static IO<Unit> WriteRichTextRuns(AnnotationBase annotation, Seq<RichTextRun> runs)
         => Native.Available
             ? IO.lift(() => WriteRuns(annotation, runs.Strict())).OnMainThread
             : IO.fail<Unit>(Native.Unavailable);
@@ -285,7 +284,7 @@ public static class Annotations {
             return Native.Value<byte>(
                 annotation.AnnotationType,
                 _ => DocumentNative.rhino_annotation_runs_write((void*)Interop.NativeGeometryNonConstPointer(annotation), runs: null, 0u),
-                annotation).Map(unit);
+                annotation).Map(static _ => unit);
 
         string[] strings = [.. runs.Bind(static run => Seq(
             run.Text,
@@ -333,9 +332,9 @@ public static class Annotations {
             return Native.Pinned<rhino_text_run, Fin<byte>>(lowered, pinned => Native.Value<byte>(
                 runs.Count,
                 _ => DocumentNative.rhino_annotation_runs_write((void*)Interop.NativeGeometryNonConstPointer(annotation), pinned, (nuint)lowered.Length),
-                annotation)).Map(unit);
+                annotation)).Map(static _ => unit);
         } finally {
-            foreach (System.Runtime.InteropServices.GCHandle pin in pins)
+            foreach (ref System.Runtime.InteropServices.GCHandle pin in pins.AsSpan())
                 if (pin.IsAllocated) pin.Free();
         }
     }
@@ -355,7 +354,7 @@ public static class Annotations {
     public static IO<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> Display(Dimension dimension, DimensionStyle style, double scale)
         => Display((AnnotationBase)dimension, style, scale);
 
-    public static unsafe IO<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> Display(AnnotationBase annotation, DimensionStyle style, double scale)
+    public static IO<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> Display(AnnotationBase annotation, DimensionStyle style, double scale)
         => IO.lift(Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> () => {
             static (Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text) Drawing(
                 System.Collections.Generic.IEnumerable<Line> lines, Point3d[] corners, System.Collections.Generic.IEnumerable<Arc> arcs)
@@ -392,7 +391,7 @@ public static class Annotations {
                 : Fault.Of(RhinoReason.Declined, angular.AnnotationType);
     }
 
-    private static unsafe Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> LeaderDisplay(Leader leader, DimensionStyle style, double scale) {
+    private static Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> LeaderDisplay(Leader leader, DimensionStyle style, double scale) {
         Point3d[] points = leader.Points3D ?? [];
         Seq<Line> lines = points.Length < 2
             ? []
@@ -404,7 +403,7 @@ public static class Annotations {
         return (lines, Seq<Arc>(), text);
     }
 
-    private static unsafe Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> TextDisplay(TextEntity note)
+    private static Fin<(Seq<Line> Lines, Seq<Arc> Arcs, Seq<Point3d> Text)> TextDisplay(TextEntity note)
         => TextCorners(note)
             .Map(static corners => (Seq<Line>(), Seq<Arc>(), corners))
             .ToFin(Fault.Of(RhinoReason.Declined, note.AnnotationType))

@@ -5,14 +5,13 @@ import math
 import sys
 
 from expression import identity, NOTHING, Option, Some
-from expression.extra.result import catch
 from hypothesis import given, strategies
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.records import amended, AtLeastOne, Bearing, Case, Count, Dated, Finite, focused, Frozen, History, Inclination, Lens, Name, NonNegative, Percent, Positive, Retention, Rgb, Unit, words
+from rasm.records.fields import amended, AtLeastOne, Bearing, Case, Count, Dated, Finite, focused, Frozen, History, Inclination, Lens, Name, NonNegative, Percent, Positive, Retention, Unit, words
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -70,7 +69,6 @@ class _Scene(msgspec.Struct, frozen=True, kw_only=True):
         (AtLeastOne, (1.0, 2.5, sys.float_info.max), (math.nextafter(1.0, 0.0), math.inf, math.nan)),
         (Bearing, (-math.pi, 0.0, math.pi), (math.nextafter(-math.pi, -4.0), math.nextafter(math.pi, 4.0), math.inf, math.nan)),
         (Inclination, (-math.pi / 2.0, 0.0, math.pi / 2.0), (math.nextafter(-math.pi / 2.0, -2.0), math.nextafter(math.pi / 2.0, 2.0), math.inf, math.nan)),
-        (Rgb, ((0.0, 0.5, 1.0), (-sys.float_info.max, -0.0, sys.float_info.max)), ((0.0, 0.5), (0.0, 0.5, 1.0, 1.0), (math.nan, 0.0, 0.0), (0.0, math.inf, 0.0), (0.0, 0.0, -math.inf))),
         (Count, (1, 2, 10**9), (0, -1, 1.5)),
         (Name, ("a", " ", "scene_01"), ("",)),
     ],
@@ -78,10 +76,9 @@ class _Scene(msgspec.Struct, frozen=True, kw_only=True):
 def test_domain_meta_bounds_accept_inclusive_limits_and_reject_outside_values(domain: object, accepted: tuple[object, ...], rejected: tuple[object, ...]) -> None:
     """Every domain alias accepts values up to and including its documented limits and refuses out-of-range, subnormal, non-finite, or wrong-arity values."""
     assert tuple(msgspec.convert(value, domain) for value in accepted) == accepted
-    convert = catch(msgspec.convert, exception=msgspec.ValidationError)
-    failures = [error for value in rejected for error in convert(value, domain).swap().to_option().to_list()]
-    assert len(failures) == len(rejected)
-    assert all(str(error).strip() for error in failures)
+    for value in rejected:
+        with pytest.raises(msgspec.ValidationError, match=r"^Expected "):
+            msgspec.convert(value, domain)
 
 
 def test_dated_requires_timezone_aware_moment() -> None:
@@ -105,7 +102,6 @@ def test_frozen_locks_direct_and_optional_arrays_while_preserving_other_fields()
     holder = _ArrayHolder(direct=direct, optional=Some(optional), label="keep")
     absent = _ArrayHolder(direct=numpy.array([5.0], dtype=numpy.float64))
 
-    assert isinstance(holder.optional, Some)
     assert (holder.label, absent.optional) == ("keep", NOTHING)
     assert holder != _ArrayHolder(direct=numpy.array([1.0, 2.0], dtype=numpy.float64), optional=Some(numpy.array([3, 4], dtype=numpy.int32)), label="keep")
 
@@ -198,13 +194,10 @@ def test_history_step_undo_then_redo_roundtrips_value_and_stacks(past_values: li
     stepped = history.step(offset, current, retention)
     assert isinstance(stepped, Some)
     target, arrived, kept = stepped.value
-    assert target == past[offset - 1].value
-    assert kept == History(past=past, future=(current, *future))
+    assert (target, kept) == (past[offset - 1].value, History(past=past, future=(current, *future)))
 
     returned = arrived.step(-offset, past[offset - 1], retention)
-    assert isinstance(returned, Some)
-    back_value, restored, _ = returned.value
-    assert (back_value, restored) == (current.value, history)
+    assert returned.map(lambda step: step[:2]) == Some((current.value, history))
 
 
 def test_history_step_rejects_out_of_bounds_and_caps_far_stack() -> None:
@@ -213,16 +206,10 @@ def test_history_step_rejects_out_of_bounds_and_caps_far_stack() -> None:
     history = History(past=entries[:3], future=(entries[3],))
     current = Dated(moment=_T0 + datetime.timedelta(seconds=1), value="now")
 
-    assert history.step(0, current, Retention(capacity=5)) == NOTHING
-    assert history.step(4, current, Retention(capacity=5)) == NOTHING
-    assert history.step(-2, current, Retention(capacity=5)) == NOTHING
+    retention = Retention(capacity=5)
+    assert tuple(history.step(offset, current, retention) for offset in (0, 4, -2)) == (NOTHING, NOTHING, NOTHING)
 
-    stepped = history.step(3, current, Retention(capacity=2))
-    assert isinstance(stepped, Some)
-    value, arrived, kept = stepped.value
-    assert value == "v2"
-    assert arrived == History(past=(), future=(entries[1], entries[0]))
-    assert kept == History(past=entries[:3], future=(current, entries[3]))
+    assert history.step(3, current, Retention(capacity=2)) == Some(("v2", History(future=(entries[1], entries[0])), History(past=entries[:3], future=(current, entries[3]))))
 
 
 # --- [NAMES]

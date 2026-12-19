@@ -19,15 +19,25 @@ static inline auto glass_frost(const Site at, const float2 texel, const float ra
     return wide_gamut(at.encoding) ? float4(display_p3_to_srgb * color.rgb, color.a) : color;
 }
 
-static inline auto rib_height(const float phase, const shader_rib_profile profile, const float shoulder) -> float {
-    const float rib = 2.0F * metal::fract(phase) - 1.0F;
+static inline auto rib_section(const float phase, const shader_rib_profile profile, const float shoulder) -> float3 {
+    const float cycle = metal::floor(phase);
+    const float along = phase - cycle;
     switch (profile) {
-    case shader_rib_profile_round:
-        return 0.5F + 0.5F * metal::fast::cospi(rib);
+    case shader_rib_profile_round: {
+        const float turn = 2.0F * along;
+        const float area = 0.5F * phase - metal::fast::sinpi(turn) / (4.0F * M_PI_F);
+        return float3(0.5F - 0.5F * metal::fast::cospi(turn), area, 0.5F);
+    }
     case shader_rib_profile_parabolic:
-        return 1.0F - rib * rib;
-    case shader_rib_profile_flat:
-        return shoulder > 0.0F ? metal::smoothstep(0.0F, shoulder, 1.0F - metal::abs(rib)) : 1.0F;
+        return float3(4.0F * along * (1.0F - along), (2.0F / 3.0F) * cycle + along * along * (2.0F - (4.0F / 3.0F) * along), 2.0F / 3.0F);
+    case shader_rib_profile_flat: {
+        const float width = shoulder * 0.5F;
+        const float2 sides = metal::saturate(float2(along, 1.0F - along) / metal::max(width, FLT_MIN));
+        const float2 deficit = sides - sides * sides * sides * (1.0F - 0.5F * sides);
+        const float height = width > 0.0F ? metal::smoothstep(0.0F, 1.0F, metal::min(sides.x, sides.y)) : 1.0F;
+        const float mean = 1.0F - width;
+        return float3(height, cycle * mean + along - width * (deficit.x + 0.5F - deficit.y), mean);
+    }
     }
 }
 
@@ -51,7 +61,7 @@ struct Clear_glass {
             const float depth = metal::max(half_size.x, half_size.y) * record.bend * metal::mix(-0.8F, 1.0F, rim) + metal::abs(dispersion);
             const float index = optical_reference_ior(record.material, record.index);
             const Optical_refraction optics{packed_float3(normal), depth, index, dispersion, record.material};
-            const auto tap = glass_sampler(at);
+            const auto tap = at.clamped_linear();
             const float2 source = optical_refraction_position(site.position, optics, index);
             const float4 refracted = dispersion != 0.0F && depth != 0.0F ? spectral_refraction(tap, site.position, optics) : tap(source);
             const auto frosted = [&] {
@@ -90,7 +100,7 @@ struct Liquid_lens {
             const Optical_surface surface{safe_normalize(float3(shoulder.normal.xy / shoulder.normal.z + dome.normal.xy / dome.normal.z, 1.0F)), shoulder.height + dome.height};
             const float index = optical_reference_ior(record.material, record.index);
             const float4 original = site.linear(base);
-            const auto tap = glass_sampler(at);
+            const auto tap = at.clamped_linear();
             const float4 refracted = float4(planar_lens_refraction(tap, site.position, half4(original), surface, {record.material, index, record.dispersion}));
             const float edge = sdf_aa_stroke(contour.distance, 1.5F * site.pixel, site.pixel);
             const float glow = optical_diagonal_band(local, lens.half_size, float3(record.band, record.radius));
@@ -145,7 +155,7 @@ struct Glass_relief {
         const float2 slope = relief_slope(height, position, record.smoothness) * (record.depth * 0.65F);
         const float3 normal = safe_normalize(float3(-slope, 1.0F));
         const Optical_refraction optics{packed_float3(normal), record.depth, record.index, record.dispersion, metal_optical_material_crown};
-        const float4 refracted = spectral_refraction(glass_sampler(at), position, optics);
+        const float4 refracted = spectral_refraction(at.clamped_linear(), position, optics);
         const float3 light_dir = safe_normalize(float3(bearing(record.bearing), 0.72F));
         const float3 half_vec = safe_normalize(light_dir + float3(0.0F, 0.0F, 1.0F));
         const float specular = metal::fast::powr(metal::saturate(metal::dot(normal, half_vec)), 18.0F);
@@ -166,14 +176,13 @@ struct Fluted_glass {
         const float pixel = at.site.pixel;
         const float2 across = record.across;
         const float2 along = float2(-across.y, across.x);
-        const float phase = metal::dot(position - at.site.bounds.xy, across) / record.pitch + record.phase;
+        const float phase = metal::fract(metal::dot(position - at.site.bounds.xy, across) / record.pitch + record.phase);
         const float footprint = metal::max(pixel * metal::dot(metal::abs(across), float2(1.0F)) / record.pitch, 1e-4F);
         const float resolved = 1.0F - metal::smoothstep(1.0F / 3.0F, 1.0F / 2.0F, footprint);
-        const auto tap = glass_sampler(at);
+        const auto tap = at.clamped_linear();
         const auto refracted = [&] {
-            const auto profile = [&](const float point) { return rib_height(point, record.profile, record.shoulder); };
-            const float rib_h = profile(phase);
-            const float slope = (profile(phase + footprint * 0.5F) - profile(phase - footprint * 0.5F)) / footprint;
+            const auto profile = [&](const float point) { return rib_section(point, record.profile, record.shoulder).xy; };
+            const auto [slope, height] = (profile(phase + footprint * 0.5F) - profile(phase - footprint * 0.5F)) / footprint;
             const float3 normal = safe_normalize(float3(-across * slope * resolved * (record.depth / record.pitch), 1.0F));
             const auto lettered = [&] {
                 const float4 first = tap(position + across * pixel);
@@ -188,7 +197,7 @@ struct Fluted_glass {
             const float2 cross = across * (record.diffusion * record.cross_blur * legibility);
             const float4 blurred =
                 record.diffusion > 0.0F ? (2.0F * tap(displaced) + tap(displaced + smear) + tap(displaced - smear) + 0.5F * (tap(displaced + cross) + tap(displaced - cross))) * 0.2F : tap(displaced);
-            const float valley = metal::mix(record.valley, 1.0F, rib_h);
+            const float valley = metal::mix(record.valley, 1.0F, metal::saturate(height));
             const float4 shaded = float4(blurred.rgb * valley, blurred.a);
             const float reflectance = record.rim * metal::fma(record.reflectance.y, dielectric_fresnel(normal.z, record.index), record.reflectance.x);
             return glass_reflected(at.site, shaded, normal, record.lighting, reflectance);
@@ -202,7 +211,9 @@ struct Fluted_glass {
                 const float blur = record.diffusion * record.cross_blur;
                 const float2 bend = across * metal::fast::length(float2(ray, blur));
                 const auto pair = [&](const float2 offset) { return tap(position + offset) + tap(position - offset); };
-                return (4.0F * original + pair(smear) + pair(bend)) * 0.125F;
+                const float4 blurred = (4.0F * original + pair(smear) + pair(bend)) * 0.125F;
+                const float mean = rib_section(0.0F, record.profile, record.shoulder).z;
+                return float4(blurred.rgb * metal::mix(record.valley, 1.0F, mean), blurred.a);
             };
             const float4 result = resolved >= 1.0F ? refracted() : resolved > 0.0F ? metal::mix(flat(), refracted(), resolved) : flat();
             return at.site.shown(metal::mix(original, result, record.opacity));
@@ -213,13 +224,8 @@ struct Fluted_glass {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_EFFECT("clear_glass", layer_effect, Clear_glass);
-INSTANTIATE_KERNEL("image_clear_glass", image_effect, Clear_glass);
-INSTANTIATE_EFFECT("liquid_lens", layer_effect, Liquid_lens);
-INSTANTIATE_KERNEL("image_liquid_lens", image_effect, Liquid_lens);
-INSTANTIATE_EFFECT("glass_bevel", layer_effect, Glass_bevel);
-INSTANTIATE_KERNEL("image_glass_bevel", image_effect, Glass_bevel);
-INSTANTIATE_EFFECT("glass_relief", layer_effect, Glass_relief);
-INSTANTIATE_KERNEL("image_glass_relief", image_effect, Glass_relief);
-INSTANTIATE_EFFECT("fluted_glass", layer_effect, Fluted_glass);
-INSTANTIATE_KERNEL("image_fluted_glass", image_effect, Fluted_glass);
+INSTANTIATE_IMAGE_EFFECT("clear_glass", SwiftUI::Layer, Clear_glass);
+INSTANTIATE_IMAGE_EFFECT("liquid_lens", SwiftUI::Layer, Liquid_lens);
+INSTANTIATE_IMAGE_EFFECT("glass_bevel", SwiftUI::Layer, Glass_bevel);
+INSTANTIATE_IMAGE_EFFECT("glass_relief", SwiftUI::Layer, Glass_relief);
+INSTANTIATE_IMAGE_EFFECT("fluted_glass", SwiftUI::Layer, Fluted_glass);

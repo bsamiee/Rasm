@@ -4,9 +4,9 @@ lazy import unicodedata
 
 import msgspec
 lazy from expression import Ok
-lazy from fontTools.misc.transform import Transform
+lazy from fontTools.misc.transform import Identity, Offset
 
-lazy from rasm.records import Outcome
+lazy from rasm.records.faults import Outcome
 
 from ..faces.declaration import Advance, Em, Ratio, Script
 from . import measures
@@ -36,50 +36,47 @@ class Digits(measures.Rule, frozen=True, kw_only=True):
             for drawn in (source.drawn(glyph.name.text),)
             if drawn.contours
         }
-        primary = {unicodedata.decimal(chr(glyph.name.codes[0])): name for name, glyph in own.items() if glyph.role == Digit(zero=lead)}
-        models = {
-            name: primary[value] if glyph.role == Digit(zero=second) and (value := unicodedata.decimal(chr(glyph.name.codes[0]))) in shared and value in primary else name
-            for name, glyph in own.items()
-        }
-        drawn = {model: own[model].contours for model in dict.fromkeys(models.values())}
-        strokes = {code: measure.stroke(contours) for code, contours in drawn.items()}
+        values = {name: unicodedata.decimal(chr(glyph.name.codes[0])) for name, glyph in own.items()}
+        primary = {values[name]: name for name, glyph in own.items() if glyph.role == Digit(zero=lead)}
+        models = {name: primary.get(value, name) if glyph.role == Digit(zero=second) and value in shared else name for name, glyph in own.items() for value in (values[name],)}
+        strokes = {name: measure.stroke(own[name].contours) for name in dict.fromkeys(models.values())}
         pen = measures.middle(tuple(strokes.values()))
-        penned = {code: measure.restroked(contours, pen) if pen and abs(strokes[code] / pen - 1) > self.tolerance else contours for code, contours in drawn.items()}
-        stem = paths.Box(*rect) if (rect := source.bounds(source.key(self.script.stem))) is not None else None
-        zero = paths.bounds(penned[primary[0]]) if 0 in primary else None
-        scaled = (
-            {primary[0]: Transform().translate(*zero.middle).scale(self.zero * stem.height / zero.width).translate(-zero.middle[0], -zero.middle[1])} if zero and stem and self.zero is not None else {}
+        penned = {name: measure.restroked(contours, pen) if pen and abs(stroke / pen - 1) > self.tolerance else contours for name, stroke in strokes.items() for contours in (own[name].contours,)}
+        zero, stem = primary.get(0), source.bounds(source.key(self.script.stem))
+        matrices = (
+            {zero: Offset(*box.middle).scale(self.zero * (stem[3] - stem[1]) / box.width).translate(-box.middle[0], -box.middle[1])}
+            if self.zero is not None and stem is not None and zero is not None and (box := paths.bounds(penned[zero]))
+            else {}
         )
-        penned |= {name: paths.transformed(penned[name], matrix) for name, matrix in scaled.items()}
+        penned |= {name: paths.transformed(penned[name], matrix) for name, matrix in matrices.items()}
         boxes = {model: box for model, contours in penned.items() if (box := paths.bounds(contours))}
-        match min(boxes, key=lambda name: (-boxes[name].width, own[name].name.codes), default=None):
-            case None:
-                return Ok(source)
-            case broadest:
-                pass
-        names = tuple(name for name in own if models[name] in boxes)
-        sides = tuple(side for name in names for box in (boxes[models[name]],) for side in (box.xmin, own[name].advance - box.xmax) if side >= 0)
-        even = (own[broadest].advance - boxes[broadest].width) / 2
+        if not boxes:
+            return Ok(source)
+        widest = min(boxes, key=lambda name: (-boxes[name].width, own[name].name.codes))
+        models = {name: model for name, model in models.items() if model in boxes}
+        sides = tuple(side for name, model in models.items() for box in (boxes[model],) for side in (box.xmin, own[name].advance - box.xmax) if side >= 0)
+        even = (own[widest].advance - boxes[widest].width) / 2
         bearing = measures.middle(sides)
         margin = self.bearing * source.upm if self.bearing is not None else max(bearing, even)
-        widths = {name: {Advance.TABULAR: boxes[broadest].width + 2 * (even if even >= 0 else bearing), Advance.PROPORTIONAL: boxes[models[name]].width + 2 * margin} for name in names}
+        tabular = boxes[widest].width + 2 * (even if even >= 0 else bearing)
         other = self.advance.other
-        aliases = {name: msgspec.structs.replace(own[name].name, suffixes=(*own[name].name.suffixes, other.feature)) for name in names}
+        aliases = {name: msgspec.structs.replace(own[name].name, suffixes=(*own[name].name.suffixes, other.feature)) for name in models}
         glyphs = tuple(
             msgspec.structs.replace(
                 glyph,
                 name=alias,
                 codes=codes,
-                advance=widths[name][kind],
+                advance=width,
                 contours=paths.transformed(penned[model], shift),
                 components=(),
                 anchors=tuple(msgspec.structs.replace(anchor, x=x, y=y) for anchor in own[model].anchors for x, y in (matrix.transformPoint((anchor.x, anchor.y)),)),
             )
-            for name in names
-            for glyph, model in ((own[name], models[name]),)
+            for name, model in models.items()
+            for glyph in (own[name],)
             for alias, kind, codes in ((glyph.name, self.advance, glyph.codes), (aliases[name], other, frozenset()))
-            for shift in (boxes[model].centered(widths[name][kind]),)
-            for matrix in (shift.transform(scaled[model]) if model in scaled else shift,)
+            for width in (tabular if kind is Advance.TABULAR else boxes[model].width + 2 * margin,)
+            for shift in (boxes[model].centered(width),)
+            for matrix in (shift.transform(matrices.get(model, Identity)),)
         )
         order = max((lookup.order for lookup in source.lookups), default=0) + 1
         mapping = {name: alias.text for name, alias in aliases.items()}
@@ -104,8 +101,3 @@ class Digits(measures.Rule, frozen=True, kw_only=True):
                     return (lookup,)
 
         return Ok(msgspec.structs.replace(source.replaced(*glyphs), lookups=(*(*retained(lookup) for lookup in source.lookups), *lookups)))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Digits"]

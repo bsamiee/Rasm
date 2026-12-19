@@ -226,7 +226,7 @@ public static class AttachedData {
         => Hosted(source, destination, IO.lift(() => UserData.Copy(source, destination))).Uninterrupted;
 
     public static IO<Unit> Purge(CommonObject target)
-        => Hosted(target, IO.lift(() => target.UserData.Purge())).Uninterrupted;
+        => Hosted(target, IO.lift(target.UserData.Purge)).Uninterrupted;
 
     public static IO<Unit> Move(CommonObject source, CommonObject destination, bool append)
         => Hosted(source, destination, IO.lift(() => UserData.MoveUserDataFrom(source)).Bind(id =>

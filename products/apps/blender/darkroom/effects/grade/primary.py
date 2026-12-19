@@ -1,38 +1,38 @@
-"""Primary grades in OCIO's linear style and Blender 5.4 Color Balance modes, saturation with vibrance about working luminance, tonal zones with s-contrast, and the fixed Primary Tone Deck."""
+"""Scene-linear primary grades, saturation, and tonal zones with quick controls for light, warmth, and contrast."""
 
 from typing import Final, override
 
 import bpy
 from expression import Ok, Option, option, Some
-from expression.collections import seq
 import msgspec
 import PyOpenColorIO
 
 from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.rna.paths import Struct
-from rasm.blender.nodes.graph import Expr, math, switched, vector, xyz
-from rasm.blender.nodes.interface import Interface, InterfacePanel, MenuItem, Socket, StockInput
-from rasm.blender.render.compositor import color_ops
-from rasm.blender.render.compositor.color_ops import AXES, color_balance, Zone
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, entry_input, GraphInputs, Mix
+from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.items import MenuItem
+from rasm.blender.nodes.stock import StockInput
+from rasm.blender.nodes.terms import Expr, math, switched, vector, xyz
+from rasm.blender.render.compositor import color_ops, grading
+from rasm.blender.render.compositor.color_ops import AXES, color_balance
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix
+from rasm.blender.render.compositor.grading import Zone
+from rasm.blender.render.compositor.inputs import entry_input, GraphInputs
+from rasm.blender.render.compositor.masks import luminance
 from rasm.blender.ui.layout.rows import RowDraw
-from rasm.imaging.color.processors import luma
-from rasm.records import Outcome
+from rasm.records.faults import Outcome
 
-from .colorimetry import TEMPERATURE, white_balance
+from .colorimetry import TEMPERATURE, white_balance, WHITE_POINT_INPUTS, WHITE_POINT_TYPE
 from .exposure import exposure, STOPS
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 LINEAR_MODE: Final = MenuItem(name="Linear", description="OCIO linear primary grade: offset, exposure in stops, and contrast about gray pivot")
-ASC_CDL_MODE: Final = MenuItem(name="Offset/Power/Slope (ASC-CDL)", description="Blender 5.4 Color Balance ASC-CDL grade through Offset, Power, and Slope")
-WHITE_POINT_MODE: Final = MenuItem(name="White Point", description="Blender 5.4 Color Balance Bradford chromatic adaptation between white points")
+ASC_CDL_TYPE: Final = "Offset/Power/Slope (ASC-CDL)"
+ASC_CDL_MODE: Final = MenuItem(name=ASC_CDL_TYPE, description="Blender Color Balance in ASC-CDL mode")
+WHITE_POINT_MODE: Final = MenuItem(name=WHITE_POINT_TYPE, description="Bradford chromatic adaptation between white points")
 BALANCE_TYPE: Final = Socket(
-    key="type",
-    kind=bpy.types.NodeSocketMenu,
-    description="OCIO linear primary grade or Blender 5.4 Color Balance mode",
-    default_value=LINEAR_MODE.name,
-    items=(LINEAR_MODE, ASC_CDL_MODE, WHITE_POINT_MODE),
+    key="type", kind=bpy.types.NodeSocketMenu, description="OCIO linear grade or Blender Color Balance", default_value=LINEAR_MODE.name, items=(LINEAR_MODE, ASC_CDL_MODE, WHITE_POINT_MODE)
 )
 GAIN: Final = InterfacePanel.of(
     "gain",
@@ -70,19 +70,13 @@ ASC_CDL: Final = InterfacePanel.of(
             for prefix in ("Base", "Color")
         )
     ),
-    description="Blender 5.4 Color Balance Offset/Power/Slope (ASC-CDL) inputs",
+    description="ASC-CDL offset, power, and slope",
     closed=True,
 )
 WHITE_POINT: Final = InterfacePanel.of(
     "white_point",
-    Interface(
-        inputs=tuple(
-            Socket(key=f"{side.lower()}_{field.lower()}", kind=StockInput(node=bpy.types.CompositorNodeColorBalance, input=f"{side} {field}"))
-            for side in ("Input", "Output")
-            for field in ("Temperature", "Tint")
-        )
-    ),
-    description="Blender 5.4 Color Balance White Point temperature and tint inputs",
+    Interface(inputs=tuple(Socket(key=stock.input.lower().replace(" ", "_"), kind=stock) for stocks in WHITE_POINT_INPUTS for stock in stocks)),
+    description="Source and target temperature and tint",
     closed=True,
 )
 SCALE: Final = Socket(key="scale", kind=bpy.types.NodeSocketFloat, description="Chroma scale about luminance", min_value=0.0, default_value=1.0)
@@ -124,11 +118,10 @@ ZONE_PANELS: Final = tuple(
 
 
 class Primary(CompositorRecord, frozen=True, kw_only=True):
-    """Applies scene-linear OCIO primary grading or Blender 5.4 Color Balance ASC-CDL and White Point modes."""
+    """Applies a linear primary grade, ASC-CDL, or white-point adaptation."""
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Switches between OCIO linear primary grading and Blender 5.4 Color Balance menu-driven ASC-CDL and White Point modes."""
         tint, stops = map(shell.input, GAIN.inputs)
         offset, added = map(shell.input, OFFSET.inputs)
         slope, pivot = map(shell.input, CONTRAST.inputs)
@@ -139,8 +132,8 @@ class Primary(CompositorRecord, frozen=True, kw_only=True):
             contrast=xyz(slope, slope, slope),
             pivot=Some(pivot),
         )
-        asc_cdl = color_balance(shell.color, "Offset/Power/Slope (ASC-CDL)", inputs={stock.input: shell.input(socket) for socket in ASC_CDL.inputs for stock in socket.stock.to_list()})
-        white_point = color_balance(shell.color, "White Point", inputs={stock.input: shell.input(socket) for socket in WHITE_POINT.inputs for stock in socket.stock.to_list()})
+        asc_cdl = color_balance(shell.color, ASC_CDL_TYPE, inputs=shell.stock(ASC_CDL))
+        white_point = color_balance(shell.color, WHITE_POINT_TYPE, inputs=shell.stock(WHITE_POINT))
         return Ok(shell.menu(BALANCE_TYPE, cases={LINEAR_MODE: linear, ASC_CDL_MODE: asc_cdl, WHITE_POINT_MODE: white_point}))
 
 
@@ -149,19 +142,15 @@ class Saturation(CompositorRecord, frozen=True, kw_only=True):
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        """Scales chroma about configured luminance by the saturation, raised for muted pixels and lowered for vivid ones by the vibrance."""
+        """Positive vibrance favors muted pixels and negative vibrance favors vivid pixels."""
         scale, vibrance = shell.input(SCALE), shell.input(VIBRANCE)
         color = shell.color
         red, green, blue = (color[axis] for axis in AXES)
-        sigma = 1.0 - math("MAXIMUM", math("MINIMUM", math("MINIMUM", red, green), blue), 0.0) / math("MAXIMUM", math("MAXIMUM", red, green), blue)
-        inverse = 1.0 - sigma
-        factor = scale * math("MULTIPLY_ADD", vibrance, switched(vibrance > 0.0, sigma * sigma * 0.5, inverse * inverse), 1.0)
-
-        def built(weights: tuple[float, ...]) -> Expr:
-            luminance = vector("DOT_PRODUCT", color, weights)
-            return vector("MULTIPLY_ADD", vector("SUBTRACT", color, luminance), factor, luminance)
-
-        return luma(shell.config).map(lambda values: built(tuple(map(float, values))))
+        muted = math("MAXIMUM", math("MINIMUM", math("MINIMUM", red, green), blue), 0.0) / math("MAXIMUM", math("MAXIMUM", red, green), blue)
+        saturation = 1.0 - muted
+        weight = switched(vibrance > 0.0, saturation * saturation * 0.5, muted * muted)
+        factor = scale * math("MULTIPLY_ADD", vibrance, weight, 1.0)
+        return luminance(shell.config, color).map(lambda level: vector("MULTIPLY_ADD", vector("SUBTRACT", color, level), factor, level))
 
 
 class Zones(CompositorRecord, frozen=True, kw_only=True):
@@ -178,7 +167,7 @@ class Zones(CompositorRecord, frozen=True, kw_only=True):
             return Zone(rgb=(red, green, blue), master=master, start=start, width=width)
 
         blacks, shadows, midtones, highlights, whites = (zone(panel, reach) for panel, (_, reach, _, _) in zip(ZONE_PANELS, ZONES))
-        return color_ops.tone(shell.color, blacks=blacks, shadows=shadows, midtones=midtones, highlights=highlights, whites=whites, contrast=shell.input(S_CONTRAST))
+        return grading.tone(shell.color, blacks=blacks, shadows=shadows, midtones=midtones, highlights=highlights, whites=whites, contrast=shell.input(S_CONTRAST))
 
 
 class ToneControl(msgspec.Struct, frozen=True, kw_only=True):
@@ -207,30 +196,23 @@ class ToneDeck(msgspec.Struct, frozen=True, kw_only=True):
         """Realizes the tone deck draw over the scene's earliest matching entries."""
 
         def draw(layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
-            match context.scene:
-                case bpy.types.Scene() as scene:
-                    bound = tuple((control, control.target(identity, scene)) for control in self.controls)
-                    match any(target.is_some() for _, target in bound):
-                        case False:
-                            return
-                        case True:
-                            column = layout.column(align=True)
-                            column.use_property_split = True
-                            column.use_property_decorate = False
-
-                            def draw_control(pair: tuple[ToneControl, Option[Struct]]) -> None:
-                                control, target = pair
-                                match target:
-                                    case Some(held):
-                                        column.prop(held, "value", text=control.label, slider=True)
-                                    case _:
-                                        row = column.row()
-                                        row.enabled = False
-                                        row.label(text=control.label)
-
-                            seq.iter(draw_control)(bound)
-                case _:
-                    return
+            scene = context.scene
+            if scene is None:
+                return
+            bound = tuple((control.label, control.target(identity, scene).to_optional()) for control in self.controls)
+            if not any(target is not None for _, target in bound):
+                return
+            column = layout.column(align=True)
+            column.use_property_split = True
+            column.use_property_decorate = False
+            for label, target in bound:
+                match target:
+                    case None:
+                        row = column.row()
+                        row.enabled = False
+                        row.label(text=label)
+                    case _:
+                        column.prop(target, "value", text=label, slider=True)
 
         return Ok(draw)
 
@@ -238,31 +220,28 @@ class ToneDeck(msgspec.Struct, frozen=True, kw_only=True):
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 primary: Final = CompositorEffect(
-    record=Primary,
+    Primary,
     mix=Mix.STRAIGHT,
     interface=Interface(inputs=(BALANCE_TYPE,), panels=(GAIN, OFFSET, CONTRAST, ASC_CDL, WHITE_POINT)),
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("primary", "grade", "gain", "offset", "contrast", "pivot", "color balance", "asc cdl", "white point", "wheels", "lift"),
     main=SLOPE.key,
     usual=(0.5, 1.5),
 )
 saturation: Final = CompositorEffect(
-    record=Saturation,
+    Saturation,
     mix=Mix.STRAIGHT,
     interface=Interface(inputs=(SCALE, VIBRANCE)),
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("saturation", "vibrance", "chroma", "desaturate", "monochrome", "black and white", "vivid", "muted"),
     main=SCALE.key,
     usual=(0.0, 2.0),
 )
 zones: Final = CompositorEffect(
-    record=Zones,
+    Zones,
     mix=Mix.STRAIGHT,
     interface=Interface(inputs=(S_CONTRAST,), panels=ZONE_PANELS),
     pointwise=True,
-    scale=EffectScale.BROAD,
     synonyms=("zones", "blacks", "shadows", "midtones", "highlights", "whites", "s-contrast", "tonal", "grading tone"),
     main=S_CONTRAST.key,
     usual=(0.5, 1.5),
@@ -274,8 +253,6 @@ tone_deck: Final = ToneDeck(
         ToneControl(label="Contrast", effect=primary, key=SLOPE.key),
     )
 )
-TONE_DECK_BINDINGS: Final[tuple[tuple[CompositorEffect, Key], ...]] = tone_deck.bindings
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SLOPE", "TONE_DECK_BINDINGS", "Primary", "Saturation", "ToneControl", "ToneDeck", "Zones", "primary", "saturation", "tone_deck", "zones"]
+__all__ = ["GAIN", "OFFSET", "SCALE", "SLOPE", "S_CONTRAST", "VIBRANCE", "primary", "saturation", "tone_deck", "zones"]

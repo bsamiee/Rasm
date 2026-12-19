@@ -90,7 +90,7 @@ inline constexpr auto tile_pass = [](const Compute_harness& harness, const vecto
 inline constexpr auto resolve = [](const Pipeline pipeline,
                                     const vector_tile_uniforms uniforms,
                                     std::span<const vector_primitive> primitives,
-                                    std::span<const std::uint32_t> molecules,
+                                    std::span<const std::uint32_t> points,
                                     std::span<const vector_clip_span> clip_spans = {},
                                     std::span<const vector_clip> clips = {}) -> std::vector<std::array<float, 4>> {
     @autoreleasepool {
@@ -101,7 +101,7 @@ inline constexpr auto resolve = [](const Pipeline pipeline,
         const std::array scene{
             bound(0U, std::array{uniforms}),
             bound(1U, primitives),
-            bound(2U, molecules),
+            bound(2U, points),
             bound(5U, clip_spans.empty() ? std::span<const vector_clip_span>{unclipped} : clip_spans),
             bound(6U, clips.empty() ? std::span<const vector_clip>{unread} : clips)
         };
@@ -152,11 +152,13 @@ inline constexpr auto filled = [](simd_float4 bounds, std::size_t quads, vector_
         .bounds = bounds,
         .fill_color = {1, 0, 0, 0.5F},
         .stroke_color = {0, 1, 0, 0.5F},
-        .molecule_offset = 0,
+        .point_offset = 0,
         .quad_count = static_cast<std::uint32_t>(quads),
         .stroke_width = stroke,
         .fill_rule = rule,
-        .blend_mode = blending_mode_code_normal
+        .blend_mode = blending_mode_code_normal,
+        .fill_image = {},
+        .stroke_image = {}
     };
 };
 
@@ -223,7 +225,8 @@ TEST_CASE("A stroke covers its intersection with a pixel and lies above the tran
         const auto left = static_cast<float>(col);
         const auto right = left + 1;
         const float green = 0.5F * std::max(0.0F, std::min(right, edge + width / 2) - std::max(left, edge - width / 2));
-        const float red = 0.5F * std::clamp(right - edge, 0.0F, 1.0F) * (1 - green);
+        const float shared = std::max(0.0F, std::min(right, edge + width / 2) - std::max(left, edge));
+        const float red = 0.5F * std::clamp(right - edge, 0.0F, 1.0F) - 0.25F * shared;
         const float blue = (1 - green - red) / 4;
         CHECK_THAT(pixels[(3UZ * uniforms.viewport_width) + col], Catch::Matchers::RangeEquals(std::array{red, green, blue, red + green + blue}, test::Tolerance{half_tolerance}));
     });
@@ -239,11 +242,13 @@ TEST_CASE("Painter order decides which color covers the overlap while multiply a
             .bounds = bounds,
             .fill_color = green ? simd_float4{0, 1, 0, 0.25F} : simd_float4{1, 0, 0, 0.5F},
             .stroke_color = {},
-            .molecule_offset = 0,
+            .point_offset = 0,
             .quad_count = 4,
             .stroke_width = 0,
             .fill_rule = vector_fill_rule_non_zero,
-            .blend_mode = static_cast<std::uint16_t>(mode)
+            .blend_mode = static_cast<std::uint16_t>(mode),
+            .fill_image = {},
+            .stroke_image = {}
         };
     };
     const vector_tile_uniforms uniforms{.background_color = {}, .viewport_width = 8, .viewport_height = 8, .tile_size = 4, .primitive_count = 2};
@@ -281,9 +286,9 @@ TEST_CASE("A doubled loop cancels only under even-odd fill and leaves a disconne
     const std::array<simd_float2, 11> second{{{7, 0}, {9, 0}, {11, 0}, {11, 1.5F}, {11, 3}, {9, 3}, {7, 3}, {7, 1.5F}, {7, 0}, {7.00001F, 0.00001F}, {7, 0}}};
     const simd_float4 bounds{1, 0, 10, 4};
     const auto loop = pack_chain(first, bounds);
-    const auto molecules = std::views::concat(loop, loop, pack_chain(second, bounds)) | std::ranges::to<std::vector>();
+    const auto points = std::views::concat(loop, loop, pack_chain(second, bounds)) | std::ranges::to<std::vector>();
     const vector_tile_uniforms uniforms{.background_color = {0, 0, 1, 0.25F}, .viewport_width = width, .viewport_height = height, .tile_size = 4, .primitive_count = 1};
-    const auto pixels = resolve(pipeline, uniforms, std::array{filled(bounds, molecules.size() / 3U, rule)}, molecules);
+    const auto pixels = resolve(pipeline, uniforms, std::array{filled(bounds, points.size() / 3U, rule)}, points);
     const auto expected = std::views::indices(width * height) | std::views::transform([=](std::uint32_t index) {
         const auto col = index % width;
         const auto row = index / width;
@@ -321,32 +326,52 @@ TEST_CASE("Two quadratic arcs fill the lens between their parabolas", "[gpu][vec
     });
 }
 
-TEST_CASE("Nested clips multiply both opacities by the visible area of each pixel", "[gpu][vector]") {
+TEST_CASE("Nested clips mask the composed fill and stroke over their shared pixel area", "[gpu][vector]") {
     const auto pipeline = GENERATE(Pipeline::compute, Pipeline::render);
     constexpr std::uint32_t width = 12;
     constexpr std::uint32_t height = 8;
     const simd_float4 shape{0, 0, width, height};
     const simd_float4 clip_x{2.25F, 0, 6, height};
     const simd_float4 clip_y{0, 1.25F, width, 4};
-    const auto molecules = std::array{rectangle(shape), rectangle(clip_x), rectangle(clip_y)} | std::views::join | std::ranges::to<std::vector>();
+    const auto points = std::array{rectangle(shape), rectangle(clip_x), rectangle(clip_y)} | std::views::join | std::ranges::to<std::vector>();
     const auto opacity = GENERATE(0.0F, 0.375F, 1.0F);
+    const auto stroke = GENERATE(0.0F, 4.0F);
     const std::array clips{
-        vector_clip{.bounds = clip_x, .molecule_offset = 12, .quad_count = 4, .opacity = opacity, .fill_rule = vector_fill_rule_non_zero},
-        vector_clip{.bounds = clip_y, .molecule_offset = 24, .quad_count = 4, .opacity = 0.5F, .fill_rule = vector_fill_rule_even_odd}
+        vector_clip{.bounds = clip_x, .point_offset = 12, .quad_count = 4, .opacity = opacity, .fill_rule = vector_fill_rule_non_zero},
+        vector_clip{.bounds = clip_y, .point_offset = 24, .quad_count = 4, .opacity = 0.5F, .fill_rule = vector_fill_rule_even_odd}
     };
     const std::array clip_spans{vector_clip_span{.offset = 0, .count = 2}};
     const vector_tile_uniforms uniforms{.background_color = {0, 0, 1, 0.25F}, .viewport_width = width, .viewport_height = height, .tile_size = 4, .primitive_count = 1};
-    const auto pixels = resolve(pipeline, uniforms, std::array{filled(shape, 4, vector_fill_rule_non_zero)}, molecules, clip_spans, clips);
+    const auto pixels = resolve(pipeline, uniforms, std::array{filled(shape, 4, vector_fill_rule_non_zero, stroke)}, points, clip_spans, clips);
     const auto expected = std::views::indices(std::size_t(width) * height) | std::views::transform([=](std::size_t index) {
         const auto area = [](float start, float length, float pixel) { return std::max(0.0F, std::min(pixel + 1, start + length) - std::max(pixel, start)); };
         const float coverage_x = area(clip_x.x, clip_x.z, static_cast<float>(index % width));
         const auto row = index / width;
         const float coverage_y = area(clip_y.y, clip_y.w, static_cast<float>(row));
-        const float alpha = 0.25F * opacity * coverage_x * coverage_y;
-        return std::array{alpha, 0.0F, 0.25F * (1.0F - alpha), alpha + (0.25F * (1.0F - alpha))};
+        const float clip = 0.5F * opacity * coverage_x * coverage_y;
+        const float stroke_alpha = static_cast<float>(row) < 0.5F * stroke ? 0.5F : 0.0F;
+        const float red = clip * 0.5F * (1.0F - stroke_alpha);
+        const float green = clip * stroke_alpha;
+        const float blue = 0.25F * (1.0F - red - green);
+        return std::array{red, green, blue, red + green + blue};
     }) | std::ranges::to<std::vector>();
-    CAPTURE(pipeline, opacity);
+    CAPTURE(pipeline, opacity, stroke);
     CHECK_THAT(pixels | std::views::join, Catch::Matchers::RangeEquals(expected | std::views::join, test::Tolerance{half_tolerance}));
+}
+
+TEST_CASE("Coincident path and clip edges preserve shared area and exclude opposite interiors", "[gpu][vector]") {
+    const auto pipeline = GENERATE(Pipeline::compute, Pipeline::render);
+    const bool same = GENERATE(false, true);
+    constexpr simd_float4 bounds{2.375F, 0, 6, 8};
+    const simd_float4 mask = same ? bounds : simd_float4{0, 0, bounds.x, 8};
+    const auto points = std::array{rectangle(bounds), rectangle(mask)} | std::views::join | std::ranges::to<std::vector>();
+    const std::array clips{vector_clip{.bounds = mask, .point_offset = 12, .quad_count = 4, .opacity = 1, .fill_rule = vector_fill_rule_non_zero}};
+    const std::array spans{vector_clip_span{.offset = 0, .count = 1}};
+    const vector_tile_uniforms uniforms{.background_color = {}, .viewport_width = 10, .viewport_height = 8, .tile_size = 4, .primitive_count = 1};
+    const auto pixels = resolve(pipeline, uniforms, std::array{filled(bounds, 4, vector_fill_rule_non_zero, 0.125F)}, points, spans, clips);
+    const float green = 0.5F * 0.0625F;
+    const float red = same ? 0.5F * (0.625F - green) : 0.0F;
+    CHECK_THAT(pixels[3UZ * uniforms.viewport_width + 2], Catch::Matchers::RangeEquals(std::array{red, green, 0.0F, red + green}, test::Tolerance{half_tolerance}));
 }
 
 TEST_CASE("Dissolve paints each pixel wholly with its ink or leaves the backdrop, marking pixels at the ink's opacity", "[gpu][vector]") {
@@ -358,11 +383,13 @@ TEST_CASE("Dissolve paints each pixel wholly with its ink or leaves the backdrop
         .bounds = bounds,
         .fill_color = {1, 0, 0, 0.25F},
         .stroke_color = {},
-        .molecule_offset = 0,
+        .point_offset = 0,
         .quad_count = 4,
         .stroke_width = 0,
         .fill_rule = vector_fill_rule_non_zero,
-        .blend_mode = blending_mode_code_dissolve
+        .blend_mode = blending_mode_code_dissolve,
+        .fill_image = {},
+        .stroke_image = {}
     };
     const vector_tile_uniforms uniforms{.background_color = {0, 0, 1, 1}, .viewport_width = side, .viewport_height = side, .tile_size = 16, .primitive_count = 1};
     const auto pixels = resolve(pipeline, uniforms, std::array{primitive}, rectangle(bounds));

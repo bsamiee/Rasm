@@ -119,14 +119,16 @@ public closed record ScalarField {
     public virtual Option<Bounds> BoundsAt(double level) => None;
 
     public virtual Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) {
+        double extent = point.Extent;
+        double stride = extent is > 0d and < double.PositiveInfinity && step is not 0d
+            ? double.CopySign(double.Max(double.Abs(step), double.ScaleB(1d, double.ILogB(extent) - 52)), step)
+            : step;
         Vector3D<double> k0 = new(1d, -1d, -1d);
         Vector3D<double> k1 = new(-1d, -1d, 1d);
         Vector3D<double> k2 = new(-1d, 1d, -1d);
         Vector3D<double> k3 = new(1d, 1d, 1d);
-        return (k0 * Distance(point + step * k0)
-            + k1 * Distance(point + step * k1)
-            + k2 * Distance(point + step * k2)
-            + k3 * Distance(point + step * k3)) / (4d * step);
+        return (k0 * Distance(point + stride * k0) + k1 * Distance(point + stride * k1)
+            + k2 * Distance(point + stride * k2) + k3 * Distance(point + stride * k3)) / (4d * stride);
     }
 
     public Option<Vector3D<double>> Normal(Vector3D<double> point, double step = 1e-6d)
@@ -548,16 +550,12 @@ public closed record ScalarField {
         public override double Distance(Vector3D<double> point) {
             (double a, double b) = (A.Distance(point), B.Distance(point));
             double overlap = a == b ? Radius : double.Max(Radius - double.Abs(a - b), 0d);
-            return Combination == Combination.Union
-                ? double.FusedMultiplyAdd(overlap, -0.25d * (overlap / Radius), double.Min(a, b))
-                : double.FusedMultiplyAdd(overlap, 0.25d * (overlap / Radius), double.Max(a, b));
+            return double.FusedMultiplyAdd(overlap, (Combination == Combination.Union ? -0.25d : 0.25d) * (overlap / Radius), Combination.Meet(a, b));
         }
 
         public override Vector3D<double> Gradient(Vector3D<double> point, double step = 1e-6d) {
             (double a, double b) = (A.Distance(point), B.Distance(point));
-            double weight = Combination == Combination.Union
-                ? double.Clamp(0.5d + 0.5d * (b - a) / Radius, 0d, 1d)
-                : double.Clamp(0.5d + 0.5d * (a - b) / Radius, 0d, 1d);
+            double weight = a == b ? 0.5d : double.Clamp(0.5d + (Combination == Combination.Union ? 0.5d : -0.5d) * (b - a) / Radius, 0d, 1d);
             return weight switch {
                 1d => A.Gradient(point, step),
                 0d => B.Gradient(point, step),

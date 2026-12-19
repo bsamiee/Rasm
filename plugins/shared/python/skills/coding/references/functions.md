@@ -39,6 +39,8 @@ def graded(errors: Iterable[float], /, *, breaks: tuple[float, float]) -> Grade:
 
 `Grade` values count the breaks below each grade, `breaks` types one caller break per member past the first (a stated tolerance, a quantile of a measured baseline), and empty input grades `PASS`. Tables keyed by a tuple of members hold every combination, `TABLE[kind, tier]` reads one, and a missing pair raises `KeyError` as a defect.
 
+Table values are callables when selection must precede computation. A tuple of call results evaluates every member before the lookup.
+
 ## [03]-[ITERATION]
 
 Select the member by the operation:
@@ -60,6 +62,11 @@ def filled[V](readings: Sequence[tuple[int, V]], /, *, step: int) -> tuple[tuple
 ```
 
 `filled(((0, 1.0), (3, 2.0)), step=1)` returns `((0, 1.0), (1, 1.0), (2, 1.0), (3, 2.0))`. `readings[-1:]` closes with the last reading, or nothing for empty input.
+
+- Use `next`, `any`, or `all` over a generator when a decisive item ends the read
+- Use `chain.from_iterable` or successive comprehension clauses on hosts whose parser lacks comprehension unpacking
+- Use `yield from` when a generator delegates `send`, `throw`, and `close`. Starred generator expressions forward values alone (PEP 798)
+- Mapping comprehensions keep the last value of a repeated key. Preserve key positions and choose collision behavior before merging changes
 
 ## [04]-[TOPOLOGICAL_ORDER]
 

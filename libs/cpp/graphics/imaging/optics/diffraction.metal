@@ -62,12 +62,11 @@ inline auto diffracted(const metal::texture2d<float, metal::access::read> spectr
     const float scale = parameters.matching.read(uint2(position.x, 0)).w;
     const auto axis = axes(spectrum);
     const auto diffract = diffracted(spectrum);
-    const auto swept = [&](const thread auto& self, const int2 at, const float3 down, const float sum) -> float {
-        const bool wrapping = at.x == size.x - 1;
-        const int2 next = metal::select(at + int2(1, 0), int2(0, at.y + int(output.get_height())), bool2(wrapping));
-        return metal::all(at < size) ? self(self, next, wrapping ? axis(scale, next.y - center.y) : down, sum + diffract(axis(scale, at.x - center.x), down)) : sum;
-    };
-    output.write(float4(swept(swept, int2(0, int(position.y)), axis(scale, int(position.y) - center.y), 0.0F)), position);
+    const float total = fold(position.y, uint(size.y), output.get_height(), 0.0F, [&](const uint row, const float sum) {
+        const float3 down = axis(scale, int(row) - center.y);
+        return fold(0U, uint(size.x), 1U, sum, [&](const uint column, const float held) { return held + diffract(axis(scale, int(column) - center.x), down); });
+    });
+    output.write(float4(total), position);
 }
 
 [[kernel]] void diffraction(metal::texture2d<float, metal::access::write> output [[texture(0)]],

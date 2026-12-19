@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/effects/surface.h"
 #include "graphics/imaging/grid.h"
 #include "graphics/imaging/procedural/relief.h"
 #include "graphics/shading/hash.h"
@@ -10,15 +11,101 @@
 
 namespace {
 
-inline auto glass_cell(const Surface_parameters surface, const uint2 position, const metal::texture2d<float, metal::access::write> output) -> float2 {
-    const float2 extent = float2(texture_extent(output));
-    const float pitch = metal::min(extent.x, extent.y) * surface.scale;
-    return pixel_offset(position, extent) / pitch;
+inline auto relief_normal(const float3 homogeneous) -> float3 {
+    const float3 magnitude = metal::abs(homogeneous);
+    const float scale = metal::max3(magnitude.x, magnitude.y, magnitude.z);
+    return scale > 0.0F && present(homogeneous) ? safe_normalize(homogeneous / scale) : float3(0.0F, 0.0F, 1.0F);
+}
+
+inline auto glass_pixel(const Surface_parameters surface, const uint2 position, const float2 extent) -> float3 {
+    const float span = 1.0F / (metal::min(extent.x, extent.y) * surface.scale);
+    return float3(pixel_offset(position, extent) * span, span);
+}
+
+inline auto block_profile(const float2 at, const float span) -> float2 {
+    const auto local = [](const float2 point) { return 2.0F * metal::fract(point) - 1.0F; };
+    const auto quartic = [](const float2 x) { return (x * x) * (x * x); };
+    const auto primitive = [&](const float2 point) {
+        const float2 x = local(point);
+        return 0.1F * x * (1.0F - quartic(x));
+    };
+    return span >= metal::sqrt(FLT_EPSILON) ? 0.8F + (primitive(at + 0.5F * span) - primitive(at - 0.5F * span)) / span : 1.0F - quartic(local(at));
 }
 
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+[[kernel]] void height_normals(
+    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> heights [[texture(1)]], constant Height_normals& parameters [[buffer(0)]]) {
+    const uint2 position = grid_position();
+    const int2 at = int2(position);
+    const int2 last = int2(texture_extent(heights)) - 1;
+    const auto across = parameters.across;
+    const auto down = parameters.down;
+    const auto height = [&](const int2 offset) { return texel(heights, at + offset, across, down).r; };
+    const float2 rise(height(int2(-1, 0)) - height(int2(1, 0)), height(int2(0, 1)) - height(int2(0, -1)));
+    const bool2 one_sided = bool2(across == metal_wrap_mode_code_clamp, down == metal_wrap_mode_code_clamp) & ((at == 0) | (at == last));
+    const float2 slope = rise / (float2(parameters.texel_size) * metal::select(float2(2.0F), float2(1.0F), one_sided));
+    output.write(float4(relief_normal(float3(slope, 1.0F)), 1.0F), position);
+}
+
+[[kernel]] void height_normals_projected(metal::texture2d<float, metal::access::write> output [[texture(0)]],
+    metal::texture2d<float, metal::access::read> heights [[texture(1)]],
+    metal::texture2d<float, metal::access::read> positions [[texture(2)]],
+    metal::texture2d<uint, metal::access::read> charts [[texture(3)]],
+    metal::texture2d<float, metal::access::read> normals [[texture(4)]],
+    metal::texture2d<float, metal::access::read> tangents [[texture(5)]]) {
+    const uint2 pixel = grid_position();
+    const float4 point = positions.read(pixel);
+    const float4 flat(0.0F, 0.0F, 1.0F, 0.0F);
+    const auto resolved = [&] {
+        const float4 frame = tangents.read(pixel);
+        const float3 normal = safe_normalize(normals.read(pixel).xyz);
+        const float3 along = safe_normalize(frame.xyz);
+        const float3 tangent_component = along - normal * metal::dot(along, normal);
+        const float center_height = heights.read(pixel).r;
+        const bool valid = present(normal) && present(frame) && present(center_height) && metal::any(normal != 0.0F) && metal::length_squared(tangent_component) > FLT_EPSILON && frame.w != 0.0F;
+        const auto shaded = [&] {
+            const float3 tangent = safe_normalize(tangent_component);
+            const float3 bitangent = metal::cross(normal, tangent) * (frame.w < 0.0F ? -1.0F : 1.0F);
+            const auto connected = same_chart(charts, pixel);
+            const int2 extent = int2(texture_extent(positions));
+            const auto sample = [&](const int2 at) {
+                const auto joined = [&] {
+                    const uint2 neighbor = uint2(at);
+                    const float4 location = positions.read(neighbor);
+                    const float height = heights.read(neighbor).r;
+                    return location.w > 0.0F && present(location) && present(height) ? float4(location.xyz - point.xyz, height - center_height) : float4(0.0F);
+                };
+                const bool inside = metal::all(at >= 0) && metal::all(at < extent);
+                return inside && connected(uint2(at)) ? joined() : float4(0.0F);
+            };
+            const auto step = [&](const int2 direction) {
+                const float4 delta = sample(int2(pixel) + direction) - sample(int2(pixel) - direction);
+                return float3(metal::dot(delta.xyz, tangent), metal::dot(delta.xyz, bitangent), delta.w);
+            };
+            const float3 across = step(int2(1, 0));
+            const float3 down = step(int2(0, 1));
+            const float2 spans = metal::max(metal::abs(float2(across.x, down.x)), metal::abs(float2(across.y, down.y)));
+            const auto row = [](const float3 delta, const float span) { return span > FLT_MIN && present(delta) ? delta / span : float3(0.0F); };
+            const float3 u = row(across, spans.x);
+            const float3 v = row(down, spans.y);
+            const float determinant = u.x * v.y - u.y * v.x;
+            const auto solve = [&] {
+                const float scale = metal::max3(1.0F, metal::abs(u.z), metal::abs(v.z));
+                const float2 rises = float2(u.z, v.z) / scale;
+                const float2 rotated = u.xy * rises.y - v.xy * rises.x;
+                return float3(rotated.y, -rotated.x, determinant / scale) * (determinant < 0.0F ? -1.0F : 1.0F);
+            };
+            const float3 a = metal::any(u.xy != 0.0F) && (spans.x >= spans.y || metal::all(v.xy == 0.0F)) ? u : v;
+            const float3 slope = metal::abs(determinant) > metal::sqrt(FLT_EPSILON) ? solve() : float3(-a.xy * a.z, metal::length_squared(a.xy));
+            return float4(relief_normal(slope), metal::saturate(point.w));
+        };
+        return valid ? shaded() : flat;
+    };
+    output.write(point.w > 0.0F && present(point) ? resolved() : flat, pixel);
+}
 
 [[kernel]] void surface_raindrops(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_raindrops_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
@@ -82,26 +169,38 @@ inline auto glass_cell(const Surface_parameters surface, const uint2 position, c
 
 [[kernel]] void surface_blocks(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 edge = 2.0F * metal::fract(glass_cell(parameters, position, output)) - 1.0F;
-    const float2 bevel = 1.0F - edge * edge * (edge * edge);
+    const float3 cell = glass_pixel(parameters, position, float2(texture_extent(output)));
+    const float2 bevel = block_profile(cell.xy, cell.z);
     output.write(float4(0.0F, 0.0F, bevel.x * bevel.y, 1.0F), position);
 }
 
 [[kernel]] void surface_canvas(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 cell = glass_cell(parameters, position, output);
-    const auto [across, down] = metal::fast::sinpi(2.0F * (cell - metal::rint(cell)));
-    output.write(float4(0.0F, 0.0F, 0.5F + 0.5F * across * down, 1.0F), position);
+    const float3 cell = glass_pixel(parameters, position, float2(texture_extent(output)));
+    const auto [across, down] = metal::fast::sinpi(2.0F * (cell.xy - metal::rint(cell.xy)));
+    const float visible = safe_div(metal::sinpi(cell.z), M_PI_F * cell.z, 1.0F);
+    output.write(float4(0.0F, 0.0F, 0.5F + 0.5F * across * down * visible * visible, 1.0F), position);
 }
 
 [[kernel]] void surface_frosted(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_frosted_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 cell = glass_cell(parameters.surface, position, output);
-    output.write(float4(0.0F, 0.0F, 0.5F + 0.5F * fbm(cell, parameters.octaves, branch(seeded(parameters.surface.seed), 2U)), 1.0F), position);
+    const float3 cell = glass_pixel(parameters.surface, position, float2(texture_extent(output)));
+    const float level = fbm(cell.xy, parameters.octaves, branch(seeded(parameters.surface.seed), 2U), cell.z);
+    output.write(float4(0.0F, 0.0F, 0.5F + 0.5F * level, 1.0F), position);
 }
 
 [[kernel]] void surface_tiny_lens(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Surface_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const float2 centered = metal::fract(glass_cell(parameters, position, output)) - 0.5F;
-    output.write(float4(0.0F, 0.0F, metal::fast::sqrt(metal::max(0.0F, 1.0F - 4.0F * metal::length_squared(centered))), 1.0F), position);
+    const float3 cell = glass_pixel(parameters, position, float2(texture_extent(output)));
+    const auto lens = [&](const float2 offset) {
+        const float2 centered = 2.0F * metal::fract(cell.xy + offset) - 1.0F;
+        return metal::fast::sqrt(metal::max(0.0F, 1.0F - metal::length_squared(centered)));
+    };
+    const auto filtered = [&] {
+        const float tap = 0.5F * cell.z / metal::sqrt(3.0F);
+        return 0.25F * (lens(float2(tap)) + lens(float2(tap, -tap)) + lens(float2(-tap, tap)) + lens(float2(-tap)));
+    };
+    const float mean = M_PI_F / 6.0F;
+    const float height = cell.z >= 1.0F ? mean : metal::mix(filtered(), mean, metal::smoothstep(0.5F, 1.0F, cell.z));
+    output.write(float4(0.0F, 0.0F, height, 1.0F), position);
 }

@@ -14,9 +14,9 @@ using RhinoInside;
 namespace Rasm.RhinoCommon.Host;
 
 internal static partial class RhinoPlatform {
-    private static string? s_alertLog;
+    private static readonly Atom<Option<string>> s_alertLog = Atom(Option<string>.None);
 
-    internal static partial string? AlertLog => Volatile.Read(ref s_alertLog);
+    internal static partial Option<string> AlertLog => s_alertLog.Value;
 
     internal static partial void Prepare(string application) {
         string bundle = Path.TrimEndingDirectorySeparator(Path.GetFullPath(application));
@@ -39,11 +39,11 @@ internal static partial class RhinoPlatform {
         => _ = when(!work.IsCompleted, IO.lift(() => RunUntil(work, hostKind))).As().Run();
 
     private static void RunUntil(Task work, string hostKind) {
-        using CFRunLoop loop = CFRunLoop.Main;
-        NSString mode = CFRunLoop.ModeDefault;
-        using CompletionSource completion = new(loop, mode);
-        work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(completion.Post);
-        IO<Next<Unit, Unit>> events = IO.lift(() => loop.RunInMode(mode, double.PositiveInfinity, returnAfterSourceHandled: false) switch {
+        using NSMachPort port = new();
+        port.ScheduleInRunLoop(NSRunLoop.Main, NSRunLoopMode.Default);
+        CFRunLoop loop = CFRunLoop.Main;
+        work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => DispatchQueue.MainQueue.DispatchAsync(loop.Stop));
+        IO<Next<Unit, Unit>> events = IO.lift(() => loop.RunInMode(CFRunLoop.ModeDefault, double.PositiveInfinity, returnAfterSourceHandled: false) switch {
             CFRunLoopExitReason.Finished when !work.IsCompleted =>
                 throw new InvalidOperationException($"The Rhino Core Foundation run loop lost its event sources before the {hostKind} run completed."),
             _ => Next.Loop<Unit, Unit>(unit),
@@ -62,8 +62,8 @@ internal static partial class RhinoPlatform {
                 static (window, outcome) => when(outcome.IsFail, IO.lift(window.Close)))
             .Run();
 
-    internal static partial void Close(RhinoDoc doc, string hostKind)
-        => _ = Optional(RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber))
+    internal static partial void Close(uint serial, string hostKind)
+        => _ = Optional(RhinoDoc.FromRuntimeSerialNumber(serial))
             .Filter(static live => !live.IsClosing)
             .Iter(live => CloseViewed(live, hostKind));
 
@@ -107,38 +107,6 @@ internal static partial class RhinoPlatform {
     [DefaultDllImportSearchPaths(DllImportSearchPath.SafeDirectories)]
     private static partial void SetLicenseProgress(int active);
 
-    private sealed class CompletionSource(CFRunLoop loop, NSString mode) : CFRunLoopSourceCustom {
-        private readonly Lock _lifetime = new();
-
-        internal void Post() {
-            lock (_lifetime)
-                _ = when(Handle != NativeHandle.Zero, IO.lift(() => {
-                    loop.AddSource(this, mode);
-                    Signal();
-                    loop.WakeUp();
-                })).As().Run();
-        }
-
-        protected override void OnSchedule(CFRunLoop runLoop, NSString runMode) { }
-
-        protected override void OnCancel(CFRunLoop runLoop, NSString runMode) { }
-
-        protected override void OnPerform() {
-            Signal();
-            loop.Stop();
-        }
-
-        protected override void Dispose(bool disposing) {
-            lock (_lifetime) {
-                try {
-                    _ = when(Handle != NativeHandle.Zero, IO.lift(Invalidate)).As().Run();
-                } finally {
-                    base.Dispose(disposing);
-                }
-            }
-        }
-    }
-
     private sealed partial class ScratchProfile(DirectoryInfo home, Seq<(string Name, string? Managed, string? Native)> homes) : IDisposable {
         private readonly string _alerts = Path.Combine(home.FullName, "alerts.log");
 
@@ -163,14 +131,14 @@ internal static partial class RhinoPlatform {
                from redirected in Calls.Each(homes.Bind(prior => UpdateHome(prior.Name, home.FullName, home.FullName)))
                from moved in IO.lift(() => { Environment.CurrentDirectory = home.FullName; })
                from installed in IO.lift(() => Install(preferences, _alerts) ? unit : throw new InvalidOperationException($"Could not install the Rhino {hostKind} host hooks."))
-               from published in IO.lift(() => Volatile.Write(ref s_alertLog, _alerts))
+               from published in IO.lift(() => ignore(s_alertLog.Swap(_ => Some(_alerts))))
                select unit;
 
         private IO<Unit> Restore
-            => Calls.Each<Unit>([
+            => Calls.Each([
                 .. homes.Bind(static prior => UpdateHome(prior.Name, prior.Managed, prior.Native)),
                 IO.lift(Delete),
-                IO.lift(static () => Volatile.Write(ref s_alertLog, null)),
+                IO.lift(static () => ignore(s_alertLog.Swap(static _ => None))),
             ]).Map(unit);
 
         private static Seq<IO<Unit>> UpdateHome(string name, string? managed, string? native)
@@ -184,7 +152,7 @@ internal static partial class RhinoPlatform {
         }
 
         private static void SetNative(string name, string? value)
-            => _ = (value is null ? Unset(name) : Set(name, value, overwrite: 1)) == 0
+            => _ = (value is null ? Unset(name) : Set(name, value, overwrite: 1)) is 0
                 ? unit
                 : throw new Win32Exception(Marshal.GetLastPInvokeError(), $"Could not restore or set {name} for the Rhino host profile.");
 

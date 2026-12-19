@@ -71,16 +71,16 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
 
     public static IO<Seq<PageViewGroup>> Sorted(RhinoDoc doc) => IO.lift(() => Table.Live(doc)).OnMainThread;
 
-    public static unsafe IO<Unit> Sort(RhinoDoc doc, Seq<ComponentRef<PageViewGroup>> order)
+    public static unsafe IO<Unit> Reorder(RhinoDoc doc, Seq<ComponentRef<PageViewGroup>> order)
         => Native.Available
-            ? Commits.Commit(doc, nameof(Sort),
+            ? Commits.Commit(doc, nameof(Reorder),
                 from groups in order.MapM(address => Table.Find(doc, address))
-                from unique in IO.lift(() => Conversions.Unique(groups, static group => group.Id))
-                let indices = unique.Map(static group => group.Index).Strict()
+                from unique in IO.lift(() => Conversions.Unique(groups, static row => row.Id))
+                let indices = unique.Map(static row => row.Index).Strict()
                 from sorted in IO.lift(() => Grips.Pin<int, Fin<byte>>(indices, ptr => Native.Value<byte>(
-                    nameof(Sort), _ => DocumentNative.rhino_page_view_groups_sort(doc.RuntimeSerialNumber, ptr, (nuint)indices.Count))))
+                    nameof(Reorder), _ => DocumentNative.rhino_page_view_groups_sort(doc.RuntimeSerialNumber, ptr, (nuint)indices.Count))))
                 select unit, new Redraw.Silent()).Map(static _ => unit).OnMainThread
-            : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(Sort))).OnMainThread;
+            : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(Reorder))).OnMainThread;
 
     // --- [HISTORY]
 

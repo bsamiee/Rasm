@@ -155,7 +155,6 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
             (false, RigBasis.World or RigBasis.Frame) => Some(Touched(doc, followed)),
         };
         return trigger.Match(
-            None: static () => IO.pure(unit),
             Some: watch =>
                 from initial in Located(doc)
                 from held in atomIO(initial)
@@ -165,7 +164,8 @@ public sealed record LightRig(KeyName Name, RigTarget Target, RigBasis Basis, do
                     from committed in unless(prior == located, Commits.Commit(doc, name, Reconciled(doc, located), redraw)
                         .Bind(_ => held.SwapIO(_ => located)).Map(unit)).As()
                     select unit)
-                select unit);
+                select unit,
+            None: static () => IO.pure(unit));
     }
 
     private static HostEvent<Unit> Touched(RhinoDoc doc, HashSet<Guid> ids)

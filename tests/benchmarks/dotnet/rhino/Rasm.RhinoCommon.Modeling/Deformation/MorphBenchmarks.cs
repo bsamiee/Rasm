@@ -29,9 +29,9 @@ public class MorphBenchmarks : IDisposable {
             _guide = new LineCurve(Point3d.Origin, new Point3d(Length, 0d, 0d));
             _rail = DeterministicFixtures.CreateNurbsCurve(span: Length);
             _points = toSeq(new DeterministicLcg(325u).Generate(Points, (rng, index) => {
-                (Vector3d offset, DeterministicLcg next) = rng.NextVector(0.5d);
+                (Vector3d offset, DeterministicLcg next) = rng.NextTriple(-1d, 1d, static (_, y, z) => new Vector3d(0d, y * 0.5d, z * 0.5d));
                 Point3d center = new(Length * (index + 0.5d) / Points, 0d, 0d);
-                return (index % 16 is 0 ? center : center + new Vector3d(0d, offset.Y, offset.Z), next);
+                return (index % 16 is 0 ? center : center + offset, next);
             }).Items);
             _flow = new Morph.Along(new Rail(_guide), new Rail(_rail), new Spacing.Count(Stations)).Points(ModelGrid.Model, _points);
             _expected = Digest();
@@ -42,7 +42,7 @@ public class MorphBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public Seq<Point3d> Along() => RhinoBenchHost.Run(DigestValidator.Required(_flow));
+    public Seq<Point3d> Along() => RhinoBenchHost.Run(DigestValidator.Required(_flow), CancellationToken.None);
 
     [GlobalCleanup]
     public void Verify() {

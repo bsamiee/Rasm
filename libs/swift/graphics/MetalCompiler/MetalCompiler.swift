@@ -102,7 +102,8 @@ private struct Library: Codable, Equatable, Sendable {
                 (setting: "MTL_MATH_MODE", flag: "-fmetal-math-mode", values: ["RELAXED", "SAFE", "FAST"]),
                 (setting: "MTL_MATH_FP32_FUNCTIONS", flag: "-fmetal-math-fp32-functions", values: ["PRECISE", "FAST"])
             ].compactMap { option in environment[option.setting].flatMap { option.values.contains($0) ? "\(option.flag)=\($0.lowercased())" : nil } }
-            let compile = options + math + debug
+            let optimization = environment["MTL_OPTIMIZATION_LEVEL"] == "s" ? ["-Os"] : []
+            let compile = options + math + optimization + debug
             return try await assemble(
                 from: previous, driver: driver, invocation: toolchain + ["--"] + compile + ["--"] + configuration, resources: URL(filePath: resources).standardizedFileURL.path(percentEncoded: false),
                 compiling: compile, linking: options + recordSources, environment: toolEnvironment, manifest: manifest)

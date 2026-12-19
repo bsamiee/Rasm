@@ -13,7 +13,7 @@ from .ornaments import Ornaments
 from .scale import Scale
 from .spacing import Spacing
 from .tails import Tails
-lazy from ..faces.declaration import Advance, DotMatrix, Face, Faces, OrnamentFace, Sheared
+lazy from ..faces.declaration import Advance, Face, Faces, OrnamentFace, Sheared
 lazy from ..requirements import Seam
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -28,7 +28,7 @@ def planned(face: Faces, /) -> tuple[Rules | Metrics, ...]:
     match face:
         case Face(genre=genre, values=values, treatments=treatments):
             script, stack = genre.script, values.stack_gap if values.stack_gap is not None else genre.stack_gap
-            dot = None if isinstance(genre, DotMatrix) or any(treatment.pieced for treatment in treatments) else script.dotted
+            dot = face.dotted
             return (
                 Locale(script=script, coverage=genre.coverage, dot=dot),
                 Digits(script=script, zero=values.zero, advance=values.digit_advance or Advance.TABULAR, bearing=values.digit_bearing),
@@ -56,8 +56,3 @@ def planned(face: Faces, /) -> tuple[Rules | Metrics, ...]:
             )
         case OrnamentFace(first=first):
             return (Ornaments(first=first), Outlines(sliver=0.001, snap=0.006), Metrics(pitch=None), Records())
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Rules", "planned"]

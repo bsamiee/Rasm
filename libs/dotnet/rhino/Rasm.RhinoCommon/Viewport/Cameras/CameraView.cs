@@ -142,7 +142,6 @@ public sealed record CameraView(CameraPose Pose, FrustumWindow Window, Size Pixe
             parallel: static (a, b) => Near(a.Extent, b.Extent),
             perspective: static (a, b) => Near(a.Radians, b.Radians),
             twoPoint: static (a, b) => Near(a.Radians, b.Radians) && a.Up.EpsilonEquals(b.Up, RhinoMath.ZeroTolerance)).IfNone(noneValue: false)
-        && Near(Window.Near, other.Window.Near) && Near(Window.Far, other.Window.Far)
         && SameWindow(WindowAt(1d), other.WindowAt(1d));
 
     public bool Matches(CameraView other, Tolerances tolerances)

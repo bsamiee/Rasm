@@ -11,10 +11,10 @@ import pytest
 from rasm.imaging.geometry.frames import Raster, Region
 from rasm.imaging.geometry.lenses import Aperture
 from rasm.imaging.sampling.tiles import gaussian_tile, Pupil, rng, Specks
-from rasm.records import content_hash
-from rasm.testing import settled
+from rasm.records.stores import content_hash
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

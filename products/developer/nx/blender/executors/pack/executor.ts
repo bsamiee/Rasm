@@ -7,7 +7,7 @@ import { NxError } from '@rasm/nx/errors';
 import { executor } from '@rasm/nx/executor';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Glob, Iterable, Option, Path, Predicate, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
+import { Array, Effect, FileSystem, Glob, Option, Path, Predicate, Result, Schema, Stream, Struct, UndefinedOr } from 'effect';
 import { Toml } from 'effect/encoding';
 import { FetchHttpClient, HttpClient, HttpClientResponse } from 'effect/http';
 import { Manifest } from '#/manifest';
@@ -22,9 +22,7 @@ const VENDORED = fileURLToPath(import.meta.resolve('#/executors/pack/vendored.py
 const decodeLocked = Schema.decodeUnknownEffect(
     Schema.Struct({
         'requires-python': Schema.String.check(Schema.isPattern(/^==\d+\.\d+\.\*$/v, { expected: 'single Python minor as ==<major>.<minor>.*, the one interpreter the bundled wheels load in' })),
-        packages: Schema.Array(
-            Schema.Struct({ name: Schema.String, version: Schema.optionalKey(Schema.String), directory: Schema.optionalKey(Schema.Struct({ path: Schema.String })), wheels: Schema.Struct({ url: Schema.String, hashes: Schema.Struct({ sha256: Schema.String }) }).pipe(Schema.Array, Schema.optionalKey) }),
-        ),
+        packages: Schema.Array(Schema.Struct({ name: Schema.String, directory: Schema.optionalKey(Schema.Struct({ path: Schema.String })) })),
     }),
 );
 const VendoredProject = Schema.decodeUnknownEffect(
@@ -32,27 +30,12 @@ const VendoredProject = Schema.decodeUnknownEffect(
         Schema.encodeKeys({ imports: 'import-names', namespaces: 'import-namespaces' }),
     ),
 );
-const WheelTag = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['Tag: ', Schema.String]));
+const registryWheels = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ url: Schema.String, sha256: Schema.String, file: Schema.String }))));
 const VendoredWheels = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.Struct({ name: Schema.String, version: Schema.String, imports: Schema.Array(Schema.String), namespaces: Schema.Array(Schema.String), wheel: Schema.String }))));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const distributionName = (name: string) => name.toLowerCase().replaceAll(/[\-._]+/gv, '-');
-
-const identifyWheel = (stem: string, tags: readonly string[]) => {
-    const [name = '', version = ''] = stem.split('-', 2);
-    const expanded = tags.flatMap((tag) => {
-        const [python, abi, platform] = tag.split('-');
-        return python === undefined || abi === undefined || platform === undefined
-            ? []
-            : Array.cartesianWith(
-                  Array.cartesianWith(python.split('.'), abi.split('.'), (left, right) => `${left}-${right}`),
-                  platform.split('.'),
-                  (pair, target) => `${pair}-${target}`,
-              );
-    });
-    return [distributionName(name), version, ...Array.dedupe(expanded).toSorted()].join(' ');
-};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -60,7 +43,7 @@ const pack = executor(
     Schema.Struct({
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative folder where completed archives replace earlier versions of the extension' }),
         workspace: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Workspace-relative path to the owning uv.lock workspace root' })),
-        hostDistributions: Schema.optionalKey(Schema.NonEmptyString.pipe(Schema.Array).annotate({ description: 'Python distributions supplied by the supported Blender hosts and omitted from the archive' })),
+        hostDistributions: Schema.optionalKey(Schema.Union([Schema.Literal('constraints'), Schema.Array(Schema.NonEmptyString)]).annotate({ description: 'Python distributions Blender supplies, given by name or by unconditional exact version constraints in the owning uv.lock' })),
         wheelStore: Schema.NonEmptyString.annotate({ description: 'Workspace-relative or absolute directory of this extension caching downloaded third-party wheels by SHA-256, a pack of every platform removing wheels it no longer selects' }),
         platform: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Pack only this platform, one the owning uv.lock requires or the manifest declares, into its own subdirectory' })),
         builderIdentity: Schema.optionalKey(Schema.NonEmptyString.annotate({ description: 'Graph-stamped SHA-256 digest of blender_ext.py for cache keying' })),
@@ -95,7 +78,7 @@ const pack = executor(
                 const pylock = ['export', '--locked', '--format', 'pylock.toml', '--project', '.', '--no-emit-project'];
                 const selection = ['--no-default-groups', ...Array.fromNullishOr(table.project?.name).flatMap((name) => ['--package', name])];
                 const whole = yield* uv([...pylock, ...selection]).pipe(Effect.map(Toml.parse), Effect.flatMap(Effect.fromResult), Effect.flatMap(decodeLocked));
-                const supplied = new Set(hostDistributions.map(distributionName));
+                const supplied = new Set(hostDistributions === 'constraints' ? lock?.manifest?.constraints?.filter(({ specifier, marker }) => marker === undefined && specifier !== undefined && /^==[^*,=]+$/v.test(specifier)).map(Struct.get('name')) : hostDistributions.map(distributionName));
                 const [provided, registryPackages] = Array.partition(
                     whole.packages.filter(({ directory }) => directory === undefined),
                     (entry) => (supplied.has(entry.name) ? Result.succeed(entry.name) : Result.fail(entry)),
@@ -103,13 +86,6 @@ const pack = executor(
                 const [work, vendor] = yield* Effect.all([fs.makeTempDirectoryScoped(), fs.makeTempDirectoryScoped()]);
                 const registry = path.join(work, 'pylock.toml');
                 yield* registryPackages.length > 0 ? uv([...pylock, ...selection, '--no-emit-local', '--output-file', registry, ...Array.dedupe(provided).flatMap((name) => ['--no-emit-package', name])]) : Effect.void;
-                const index = Map.groupBy(
-                    registryPackages.flatMap(({ wheels = [] }) => wheels.map(({ url, hashes: { sha256 } }) => ({ url, sha256, file: decodeURIComponent(path.basename(new URL(url).pathname)) }))),
-                    ({ file }) => {
-                        const stem = path.basename(file, '.whl');
-                        return identifyWheel(stem, [stem.split('-').slice(-3).join('-')]);
-                    },
-                );
                 const upstream = Option.getOrElse(yield* Effect.catchNoSuchElement(files), Array.empty<string>)
                     .filter((file) => file.endsWith('.whl'))
                     .map((file) => path.resolve(root, file));
@@ -145,35 +121,18 @@ const pack = executor(
                     { concurrency: 'unbounded' },
                 );
                 const repositoryLicense = path.join(root, 'LICENSE');
-                yield* Array.isReadonlyArrayNonEmpty(vendored)
-                    ? Effect.all(
-                          [
-                              Effect.when(fs.copy(repositoryLicense, path.join(stage, 'licenses', 'LICENSE')), fs.exists(repositoryLicense)),
-                              Effect.flatMap(VendoredWheels(vendored), (payload) => run(['uv', '--color', 'never', 'run', '--locked', '--script', VENDORED, stage], { cwd: owner, stdin: Stream.make(payload).pipe(Stream.encodeText) })),
-                          ],
-                          { discard: true },
-                      )
-                    : Effect.void;
+                yield* vendored.length > 0 ? Effect.when(fs.copy(repositoryLicense, path.join(stage, 'licenses', 'LICENSE')), fs.exists(repositoryLicense)) : Effect.void;
                 const glibc = lock?.options?.['minimum-libc-version']?.glibc;
-                const records = yield* Effect.forEach(
+                yield* Effect.forEach(
                     registryPackages.length === 0 ? [] : Manifest.targets.filter((each) => platforms?.includes(each.platform) ?? true),
                     Effect.fnUntraced(function* ({ platform: each, triple }) {
                         const folder = path.join(work, each);
                         yield* uv(['pip', 'sync', registry, '--require-hashes', '--only-binary', ':all:', '--python', whole['requires-python'], '--python-platform', glibc === undefined ? triple : triple.replace('-unknown-linux-gnu', `-manylinux_${glibc.replace('.', '_')}`), '--target', folder]);
-                        return (yield* fs.glob('*.dist-info/WHEEL', { root: folder })).map((record) => ({ platform: each, record: path.join(folder, record) }));
                     }),
-                    { concurrency: 'unbounded' },
+                    { concurrency: 'unbounded', discard: true },
                 );
-                const selections = yield* Effect.validate(
-                    records.flat(),
-                    Effect.fnUntraced(function* ({ platform: each, record }) {
-                        const dist = path.basename(path.dirname(record), '.dist-info');
-                        const tags = Array.getSomes(Iterable.map(String.linesIterator(yield* fs.readFileString(record)), (line) => WheelTag(line))).map(([, tag]) => tag);
-                        const matches = Array.dedupeWith(index.get(identifyWheel(dist, tags)) ?? [], (left, right) => left.file === right.file && left.sha256 === right.sha256);
-                        return yield* Predicate.isTupleOf(matches, 1) ? Effect.succeed(matches[0]) : NxError.of(Array.isReadonlyArrayNonEmpty(matches) ? { _tag: 'Ambiguous', candidates: Array.map(matches, ({ url }) => url) } : { _tag: 'Missing', expected: `locked wheel for ${each}` }, dist);
-                    }),
-                );
-                const chosen = Array.dedupeWith(selections, (left, right) => left.sha256 === right.sha256);
+                const payload = yield* VendoredWheels(vendored);
+                const chosen = yield* run(['uv', '--color', 'never', 'run', '--locked', '--script', VENDORED, stage, registry], { cwd: owner, stdin: Stream.make(payload).pipe(Stream.encodeText) }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(registryWheels));
                 yield* Effect.all([fs.makeDirectory(store, { recursive: true }), fs.makeDirectory(path.join(stage, 'wheels'), { recursive: true })], { discard: true });
                 yield* Effect.forEach(
                     chosen,

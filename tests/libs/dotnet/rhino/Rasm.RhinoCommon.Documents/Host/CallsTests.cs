@@ -11,25 +11,28 @@ public sealed class CallsTests(Fixtures fixtures) {
     [Fact]
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public async Task AHeadlessScriptCannotWriteToAnotherDocument() {
+        IO<(uint? Active, Seq<(uint Serial, int Objects)> Open)> snapshot = IO.lift(static () => (
+            RhinoDoc.ActiveDoc?.RuntimeSerialNumber,
+            toSeq(RhinoDoc.OpenDocuments(includeHeadless: true).OrderBy(static open => open.RuntimeSerialNumber)
+                .Select(static open => (open.RuntimeSerialNumber, open.Objects.Count))).Strict())).OnMainThread;
         RhinoDoc viewed = await fixtures.TakeAsync(RhinoHost.Document);
-        var (before, result, after) = await RhinoHost.RunAsync(RhinoHost.Headless(doc => {
-            var snapshot = IO.lift<(int Headless, int Viewed, (uint Serial, int Objects)? Active)>(
-                () => (doc.Objects.Count, viewed.Objects.Count,
-                    RhinoDoc.ActiveDoc is { } current ? (current.RuntimeSerialNumber, current.Objects.Count) : null)).OnMainThread;
-            return from initial in snapshot
-                   from refused in Calls.Script(doc, "_Line 0,0,0 10,0,0").Try().Run().As()
-                   from idle in MainLoop.Turn
-                   from final in snapshot
-                   select (initial, refused, final);
-        }));
-
-        Expect.FailedReason(result, RhinoReason.Unsupported);
-        Assert.Equal(before, after);
+        await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            from before in snapshot
+            from result in Calls.Script(doc, "_Line 0,0,0 10,0,0").Try().Run().As()
+            from idle in MainLoop.Turn
+            from after in snapshot
+            from verified in IO.lift(() => {
+                Expect.FailedReason(result, RhinoReason.Unsupported);
+                Assert.Contains(before.Open, row => row.Serial == viewed.RuntimeSerialNumber);
+                Assert.Contains(before.Open, row => row.Serial == doc.RuntimeSerialNumber);
+                Assert.Equal(before, after);
+            })
+            select unit));
     }
 
     [Fact]
     public async Task AClosedDocumentReturnsItsSerialAsTheMissingScriptTarget() {
-        var (closed, serial) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc => IO.lift(() => (doc, doc.RuntimeSerialNumber))));
+        (RhinoDoc closed, uint serial) = await RhinoHost.RunAsync(RhinoHost.Headless(static doc => IO.lift(() => (doc, doc.RuntimeSerialNumber))));
         Fin<RhinoDoc> result = await RhinoHost.RunSafeAsync(IO.lift(() => Calls.Scripted(closed)).OnMainThread);
 
         Assert.Equal(serial, Assert.IsType<uint>(Expect.FailedReason(result, RhinoReason.Missing).Subject));

@@ -3,6 +3,7 @@ using System.Runtime.Versioning;
 using BenchmarkDotNet.Attributes;
 using CommunityToolkit.HighPerformance;
 using Rasm.Benchmarking;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Depth;
 using Rhino;
@@ -30,12 +31,12 @@ public class DepthReadingBenchmarks {
 
     [GlobalSetup]
     public void Prepare()
-        => ((_read, _verify), _scope) = RhinoBenchHost.OpenSession(Cancellation,
-            DisplayBenchHarness.InDocument(document =>
-                from scene in IO.lift(() => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: 512, MeshResolution: 96)))
-                from ready in DisplayBenchHarness.InViewport(document, nameof(DepthReadingBenchmarks), new Size(1_920, 1_080), view => Prepared(document, view),
-                    DisplayModeDescription.ShadedId, Some(scene.Bounds))
-                select ready));
+        => ((_read, _verify), _scope) = RhinoBenchHost.OpenSession(
+            DisplayBenchHarness.InDocument(document => IO.lift(environment =>
+                    DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: 512, MeshResolution: 96), environment.Token))
+                .Bind(scene => DisplayBenchHarness.InViewport(document, nameof(DepthReadingBenchmarks), new Size(1_920, 1_080), view => Prepared(document, view),
+                    DisplayModeDescription.ShadedId, Some(scene.Bounds)))),
+            cancellationToken: Cancellation);
 
     [Benchmark]
     public ReadOnlyMemory2D<double> Read() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_read));

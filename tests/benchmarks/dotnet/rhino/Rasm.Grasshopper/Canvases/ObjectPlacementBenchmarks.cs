@@ -60,7 +60,7 @@ public class ObjectPlacementBenchmarks {
             PlacementRegime.Tidy => [new ObjectPlacement.Tidy()],
             PlacementRegime.Layered => [new ObjectPlacement.Layered()],
         };
-        (_case, _scope) = RhinoBenchHost.OpenSession(Cancellation,
+        (_case, _scope) = RhinoBenchHost.OpenSession(
             from document in GrasshopperHost.Loaded >> GrasshopperHost.Inert
             let head = new ModularHost<AffineStage>()
             let tail = new ModularHost<SumStage>()
@@ -89,7 +89,8 @@ public class ObjectPlacementBenchmarks {
             let edges = links.Map(static link => (link.Source.InstanceId, link.Target.InstanceId)).Strict()
             let arrange = IO.lift(() => ObjectPlacement.Arranged(document, objects, placements, SnappingSettings.Default)).OnMainThread
             from baseline in arrange
-            select new PlacementCase(arrange, Validated(initial, edges, baseline)));
+            select new PlacementCase(arrange, Validated(initial, edges, baseline)),
+            cancellationToken: Cancellation);
     }
 
     [Benchmark]

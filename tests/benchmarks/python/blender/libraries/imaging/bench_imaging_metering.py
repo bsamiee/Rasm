@@ -11,9 +11,9 @@ import pytest
 
 from rasm.imaging.analysis.metering import Chromaticity, Histogram, Meter, Samples
 from rasm.imaging.color.processors import DisplayView
-from rasm.testing import settled
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -62,12 +62,11 @@ def test_histogram_of(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Co
 
 
 @pytest.mark.parametrize("cells", _CELLS)
-def test_chromaticity_of(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, cells: tuple[int, int]) -> None:
+def test_chromaticity_of(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, cells: tuple[int, int], display_view: DisplayView) -> None:
     """Measures the CIE xy scope of a 3840x2160 plate through the config's default display view at two scope resolutions, every trace count a covered pixel."""
     frame = synthetic_hdr_grid(2160, 3840, channels=4, edge_alpha=0.0, seed=42)
-    display = ocio_config.getDefaultDisplay()
-    view = DisplayView(display=display, view=ocio_config.getDefaultView(display))
-    run: Callable[[], Chromaticity] = lambda: settled(Chromaticity.of(ocio_config, frame, view, cells, numpy.array((0.8, 0.9))))
+    weights = numpy.array((0.8, 0.9))
+    run: Callable[[], Chromaticity] = lambda: settled(Chromaticity.of(ocio_config, frame, display_view, cells, weights))
     scope = benchmark(run)
     assert scope.trace.shape == cells
     assert 0 < scope.trace.sum() <= numpy.count_nonzero(frame[..., 3] > 0.0)

@@ -11,6 +11,7 @@
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constant uint window_proxy_mode [[function_constant(0)]];
+constant bool window_proxy_uses_texture [[function_constant(1)]];
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -42,7 +43,7 @@ static inline auto proxy_phase(const float progress, const float2 interval) -> f
 }
 
 [[fragment]] auto window_control_window_proxy_fragment(const Overlay_vertex_out in [[stage_in]],
-    metal::texture2d<half, metal::access::sample> proxy_texture [[texture(0)]],
+    metal::texture2d<half, metal::access::sample> proxy_texture [[texture(0), function_constant(window_proxy_uses_texture)]],
     constant overlay_window_proxy_uniforms& uniforms [[buffer(0)]],
     const device overlay_window_proxy_instance* const instances [[buffer(1)]]) -> half4 {
     const overlay_window_proxy_instance inst = instances[in.instance_index];
@@ -85,7 +86,8 @@ static inline auto proxy_phase(const float progress, const float2 interval) -> f
     const bool is_genie = active_mode == overlay_window_proxy_mode_genie;
     const bool warped = is_genie && p > 0.0F;
     const float2 sample_uv = warped ? funneled(uv) : active_mode == overlay_window_proxy_mode_pixelate && p > 0.0F ? blocked() : uv;
-    const bool textured = !is_function_constant_defined(window_proxy_mode) || window_proxy_mode != overlay_window_proxy_mode_edge_peek;
+    const float2 sample_dx = warped ? metal::dfdx(sample_uv) : float2(0.0F);
+    const float2 sample_dy = warped ? metal::dfdy(sample_uv) : float2(0.0F);
     const float2 proxy_local = metal::select(local, (sample_uv - 0.5F) * bounds_size, is_genie);
     const auto distance = [&](const float2 at) __attribute__((always_inline)) { return sdf_shape_distance(at, half_size, inst.corner_radii, continuous); };
     const float d = distance(proxy_local);
@@ -144,18 +146,28 @@ static inline auto proxy_phase(const float progress, const float2 interval) -> f
     const bool visible = mode_mask > 0.0H && opacity > 0.0H;
     const auto proxy_fill = [&] {
         constexpr metal::sampler linear(metal::filter::linear, metal::address::clamp_to_edge);
-        const float2 inset = metal::min(0.5F / float2(texture_extent(proxy_texture)), 0.5F * inst.uv_bounds.zw);
+        const float2 extent = float2(texture_extent(proxy_texture));
+        const float2 inset = metal::min(0.5F / extent, 0.5F * inst.uv_bounds.zw);
         const auto captured = [&](const float2 at) {
             const float2 atlas_uv = inst.uv_bounds.xy + metal::clamp(at * inst.uv_bounds.zw, inset, inst.uv_bounds.zw - inset);
             return proxy_texture.sample(linear, atlas_uv, metal::level(0.0F));
         };
         const half blend = half(p * (2.0F - p));
         const auto pixelated = [&] { return blend == 0.0H ? captured(uv) : blend == 1.0H ? captured(sample_uv) : metal::mix(captured(uv), captured(sample_uv), blend); };
-        return active_mode == overlay_window_proxy_mode_pixelate ? pixelated() : captured(sample_uv);
+        const auto antialiased = [&] {
+            const float2 texels = inst.uv_bounds.zw * extent;
+            const float2 width(metal::fast::length(sample_dx * texels), metal::fast::length(sample_dy * texels));
+            const float2 share = 0.25F * (1.0F - 1.0F / metal::max(width, 1.0F));
+            const float2 dx = sample_dx * share.x;
+            const float2 dy = sample_dy * share.y;
+            const auto row = [&](const float2 at) { return width.x > 1.0F ? metal::mix(captured(at - dx), captured(at + dx), 0.5H) : captured(at); };
+            return width.y > 1.0F ? metal::mix(row(sample_uv - dy), row(sample_uv + dy), 0.5H) : row(sample_uv);
+        };
+        return active_mode == overlay_window_proxy_mode_pixelate ? pixelated() : warped ? antialiased() : captured(sample_uv);
     };
     const half hdr = metal::select(1.0H, half(1.0F + uniforms.hdr_boost), active_mode == overlay_window_proxy_mode_burn);
     const half4 accent = premultiply(half4(uniforms.burn_color) * half4(half3(hdr), 1.0H), accent_mask);
-    const half4 proxy_premul = clip_mask * blend_normal_premul(textured && clip_mask > 0.0H && visible ? proxy_fill() * mode_mask : half4(0.0H), accent);
+    const half4 proxy_premul = clip_mask * blend_normal_premul(window_proxy_uses_texture && clip_mask > 0.0H && visible ? proxy_fill() * mode_mask : half4(0.0H), accent);
 
     const half4 rim_premul = premultiply(half4(uniforms.rim_color), rim_mask * mode_mask);
     const bool shadowed = uniforms.shadow_color.a > 0.0F && clip_mask < 1.0H && visible;

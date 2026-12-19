@@ -25,12 +25,28 @@ static inline auto heat_value(const metal::texture2d<float, metal::access::read>
     return (1.0F - smoothing) * raw + metal::dot(metal::select(float4(0.0F), values, present), weights * (smoothing / metal::dot(weights, float4(1.0F))));
 }
 
-static inline auto lic_heading(const metal::texture2d<float> field, const float2 at, const float2 previous, const float sense, const bool axis) -> float2 {
+static inline auto lic_sample(const metal::texture2d<float> field, const float2 at, const bool axis) -> float3 {
 #pragma METAL fp math_mode(safe)
-    const float2 v = particle_flow_sample(field, at).xy;
-    const float magnitude = metal::length_squared(v);
-    const float orientation = axis && metal::any(previous != 0.0F) ? (metal::dot(v, previous) < 0.0F ? -1.0F : 1.0F) : sense;
-    return metal::select(float2(0.0F), v * (metal::fast::rsqrt(magnitude + FLT_MIN) * orientation), bool2(metal::isfinite(magnitude) && magnitude > 1e-12F));
+    const auto directionless = [&] {
+        constexpr auto edge = metal_wrap_mode_code_clamp;
+        const auto moment = [](const float4 tap) {
+            const float length = metal::length(tap.xy);
+            const float2 unit = length > 0.0F && metal::isfinite(length) ? tap.xy / length : float2(0.0F);
+            return metal::isfinite(length) ? float4(tap.x * unit.x - tap.y * unit.y, tap.x * unit.y + tap.y * unit.x, length, 1.0F) : float4(0.0F);
+        };
+        const float4 field_moment = bilinear(field, at * float2(texture_extent(field)), edge, edge, float2(0.0F), moment);
+        const float2 orientation = field_moment.xy;
+        const float weight = metal::length(orientation);
+        const float turn = weight > 0.0F ? metal::clamp(orientation.x / weight, -1.0F, 1.0F) : 0.0F;
+        const float2 root = metal::sqrt(0.5F + 0.5F * float2(turn, -turn));
+        return float3(weight > 0.0F ? float2(root.x, metal::copysign(root.y, orientation.y)) : float2(0.0F), field_moment.w > 0.0F ? field_moment.z / field_moment.w : NAN);
+    };
+    const auto vector = [&] {
+        const float2 value = particle_flow_sample(field, at).xy;
+        const float length = metal::length(value);
+        return float3(metal::isfinite(length) && length > 0.0F ? value / length : float2(0.0F), length);
+    };
+    return axis ? directionless() : vector();
 }
 
 static inline auto viz_noise(const float2 sample, const uint seed) -> float {
@@ -146,17 +162,13 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     const float height = 1.0F / scale;
     const float2 downhill = rise > 1e-19F ? scaled / rise : float2(0.0F);
     const float3 normal = metal::fast::normalize(float3(-scaled, height));
-    const auto illuminate = [&](const auto& self, const uint index, const float2 sum) -> float2 {
-        const auto lit = [&]() {
-            const float4 ray = lights[index];
-            const float plane = metal::fast::length(ray.xy);
-            const float aspect = rise > 1e-19F && plane > 0.0F ? 0.25F + 0.75F * metal::abs(metal::dot(downhill, ray.xy / plane)) : 1.0F;
-            const float weight = ray.w * aspect;
-            return sum + float2(metal::saturate(metal::dot(normal, ray.xyz)) * weight, weight);
-        };
-        return index < counts.y ? self(self, index + 1U, lit()) : sum;
-    };
-    const float2 lit = options.z > 0.0F ? illuminate(illuminate, 0U, float2(0.0F)) : float2(0.0F);
+    const float2 lit = fold(0U, options.z > 0.0F ? counts.y : 0U, 1U, float2(0.0F), [&](const uint index, const float2 sum) {
+        const float4 ray = lights[index];
+        const float plane = metal::fast::length(ray.xy);
+        const float aspect = rise > 1e-19F && plane > 0.0F ? 0.25F + 0.75F * metal::abs(metal::dot(downhill, ray.xy / plane)) : 1.0F;
+        const float weight = ray.w * aspect;
+        return sum + float2(metal::saturate(metal::dot(normal, ray.xyz)) * weight, weight);
+    });
     const float intensity = 1.0F - options.z * (1.0F - options.w) * (1.0F - (lit.y > 0.0F ? lit.x / lit.y : 0.0F));
     const float steepness = metal::precise::atan2(rise, height) * (2.0F * M_1_PI_F);
     const float4 tone = visualization_ramp(ramp, counts.x, steepness);
@@ -174,38 +186,46 @@ static inline auto viz_noise(const float2 sample, const uint seed) -> float {
     const float4 range = options.range;
     const float2 extent = float2(texture_extent(output));
     const float2 at = (float2(gid) + 0.5F) / extent;
-    const float magnitude = metal::fast::length(particle_flow_sample(vectors, at).xy);
+    const bool axis = counts.z != 0U;
+    const float3 center = lic_sample(vectors, at, axis);
     const auto colored = [&] {
-        const bool axis = counts.z != 0U;
         const float2 noise_extent = extent / config.x;
         const float steps = float(counts.y);
         const float2 stride = config.y / (extent * steps);
         const auto integrate = [&](const float sense) {
-            const auto samples = [&](const auto& self, const uint index, const float4 state, const float2 sum) -> float2 {
-                const auto step = [&]() __attribute__((always_inline)) {
-                    const float2 initial = lic_heading(vectors, state.xy, state.zw, sense, axis);
-                    const float2 midpoint = state.xy + initial * stride * 0.5F;
-                    const float2 heading = lic_heading(vectors, midpoint, initial, sense, axis);
-                    const float2 next = state.xy + heading * stride;
+            const auto heading = [&](const float2 position, const float2 previous) {
+                const float2 sample = lic_sample(vectors, position, axis).xy;
+                const float orientation = axis && metal::any(previous != 0.0F) ? metal::copysign(1.0F, metal::dot(sample, previous)) : sense;
+                return sample * orientation;
+            };
+            const auto samples = fold(
+                1U,
+                counts.y + 1U,
+                1U,
+                metal::float3x2(at, center.xy * sense, float2(0.0F)),
+                [&](const uint index, const metal::float3x2 held) {
+                    const float2 initial = index == 1U ? held[1] : heading(held[0], held[1]);
+                    const float2 along = heading(held[0] + initial * stride * 0.5F, initial);
+                    const float2 next = held[0] + along * stride;
                     const auto contribution = [&] {
                         const float phase = float(index) / (steps + 1.0F);
                         const float weight = (0.5F + 0.5F * metal::fast::cospi(phase)) * (0.7F + 0.3F * metal::fast::cospi(2.0F * (phase - config.z) * sense));
                         const float draw = viz_noise(next * noise_extent + float2(config.z, -config.z), counts.w);
                         return float2(draw * weight, weight);
                     };
-                    const bool valid = metal::all(next > 0.0F) && metal::all(next < 1.0F) && metal::any(heading != 0.0F);
-                    return valid ? self(self, index + 1U, float4(next, heading), sum + contribution()) : sum;
-                };
-                return index <= counts.y ? step() : sum;
-            };
-            return samples(samples, 1U, float4(at, float2(0.0F)), float2(0.0F));
+                    const bool valid = metal::all(next > 0.0F) && metal::all(next < 1.0F) && metal::any(along != 0.0F);
+                    return valid ? metal::float3x2(next, along, held[2] + contribution()) : metal::float3x2(held[0], float2(0.0F), held[2]);
+                },
+                [](const metal::float3x2 held) { return metal::any(held[1] != 0.0F); });
+            return samples[2];
         };
-        const float2 integrated = integrate(-1.0F) + integrate(1.0F) + float2(viz_noise(at * noise_extent, counts.w), 1.0F);
+        const float2 integral = config.y > 0.0F ? integrate(-1.0F) + integrate(1.0F) : float2(0.0F);
+        const float2 integrated = integral + float2(viz_noise(at * noise_extent, counts.w), 1.0F);
         const float streak = metal::saturate(0.5F + (integrated.x / integrated.y - 0.5F) * config.w * metal::fast::sqrt(integrated.y));
-        const float4 color = visualization_ramp(ramp, counts.x, metal::saturate((magnitude - range.x) / range.y));
+        const float4 color = visualization_ramp(ramp, counts.x, metal::saturate((center.z - range.x) / range.y));
         return premultiply(float4(color.rgb * metal::mix(1.0F - range.z, 1.0F + range.z, streak), color.a));
     };
-    output.write(metal::isfinite(magnitude) ? colored() : float4(0.0F), gid);
+    output.write(metal::isfinite(center.z) ? colored() : float4(0.0F), gid);
 }
 
 [[kernel]] auto spectrogram_append(const device float* const levels [[buffer(0)]],

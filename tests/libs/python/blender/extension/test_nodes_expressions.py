@@ -8,12 +8,16 @@ import msgspec
 import numpy
 
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.nodes.expressions import column, EXPRESSIONS, grouped, sampled
-from rasm.blender.nodes.graph import cell, composed, equal, Expr, inverted, math, matrix, menus, mixed, rgba, switched, transformed, vector, where, xyz
-from rasm.blender.nodes.interface import decoded, fielded, MenuItem
+from rasm.blender.nodes.expressions import EXPRESSIONS
+from rasm.blender.nodes.groups import grouped
+from rasm.blender.nodes.interface import decoded, fielded
+from rasm.blender.nodes.items import MenuItem
+from rasm.blender.nodes.matrices import cell, composed, inverted, matrix, transformed
+from rasm.blender.nodes.sampling import column, sampled
+from rasm.blender.nodes.terms import equal, Expr, math, menus, mixed, rgba, switched, vector, where, xyz
 from rasm.blender.nodes.textures import MapRange
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -118,11 +122,9 @@ def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(identity: 
     )
     m_a, m_b = MenuItem(name="First"), MenuItem(name="Second")
     selected = menus(m_b, {m_a: (10.0, 20.0), m_b: (30.0, 40.0)})
-    assert len(selected) == 2
-    sel_first, sel_second = selected[0], selected[1]
-    grp_out = _quadratic(a, a=2.0, b=-3.0, c=1.5)
+    grp_out = _quadratic(a)
 
-    out_xf, out_rt, out_dir, out_diag, out_api, out_m1, out_m2, out_grp = settled(sampled(identity, {"p": pts, "a": angles}, xf_p, rt_p, dir_p, diag, api_expr, sel_first, sel_second, grp_out))
+    out_xf, out_rt, out_dir, out_diag, out_api, out_m1, out_m2, out_grp = settled(sampled(identity, {"p": pts, "a": angles}, xf_p, rt_p, dir_p, diag, api_expr, *selected, grp_out))
 
     expected_xf = (pts @ m_vals[:3, :3].T) + m_vals[:3, 3]
     numpy.testing.assert_allclose(out_xf, expected_xf, rtol=1e-4, atol=1e-5)

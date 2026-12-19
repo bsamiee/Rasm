@@ -1,9 +1,9 @@
 """Restoration: native value captures, operation before and after values stored by ID, decoded against current IDs, and restored where live values still match."""
 
 from collections import defaultdict
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import ExitStack
 from functools import partial
-from itertools import groupby
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, snd, Some
@@ -11,12 +11,13 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, Owner, paired, Reason, revert, transfer, Tree
+from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
+from rasm.records.trees import Owner, revert, transfer, Tree
 
 from ...errors import HostReason
-from .descriptors import converted_value, Descriptor, sequenced, Value, written
+from .descriptors import converted_value, Descriptor, sequenced, Value
 from .paths import Native, NativeOwner, rna, RnaPath, Struct, struct_at
-from .snapshots import Applied, applied_tree, Capture, is_compound, referenced
+from .snapshots import Applied, applied_tree, Capture, is_compound, referenced, updated_curve
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -39,54 +40,55 @@ class BeforeAfter(msgspec.Struct, frozen=True, kw_only=True, array_like=True):
 
     def restored(self) -> Outcome[None]:
         """Restores members still at their after values, every before value of an operation that never finished."""
+        match decoded_tree(self.before):
+            case Error(faults):
+                return Error(faults)
+            case Ok(before):
+                pass
+        if self.after is None:
+            return accumulated(_captured(before)).map(Tree[NativeValue, RnaPath, RnaPath].joined).bind(lambda current: _reverted(before, current, current))
+        match decoded_tree(self.after):
+            case Error(faults):
+                return Error(faults)
+            case Ok(after):
+                answers = tuple(_captured(after))
+                current = Tree[NativeValue, RnaPath, RnaPath].joined(tuple(value for answer in answers for value in answer.to_option().to_list()))
+                return paired(_reverted(before, after, current), accumulated(answers)).map(lambda _: None)
 
-        def live(before: NativeTree) -> Outcome[NativeTree]:
-            return accumulated(
-                native(root, Some(tuple(descriptor for name, _ in held.rows for descriptor in Descriptor.resolve(root, (*path, *name), bpy.types.Property).to_option().to_list())))
-                for _, held in before.rows
-                for _, ((root, path), _) in held.rows[:1]
-            ).map(Tree[NativeValue, RnaPath, RnaPath].joined)
 
-        def reverted(before: NativeTree, after: NativeTree) -> Outcome[None]:
-            kept = frozenset((key, name) for key, held in after.rows for name, _ in held.rows)
-            missing = tuple(
-                Error(Fault.of(Reason.ABSENT, struct, member=rna(name)))
-                for key, held in before.rows
-                for name, ((root, path), _) in held.rows
-                if (key, name) not in kept
-                for struct, _ in Descriptor.located(root, (*path, *name)).to_option().to_list()
-            )
-            captures = tuple(
-                (key, name, native(root, Some((descriptor,))))
-                for key, held in after.rows
-                for name, ((root, path), _) in held.rows
-                for descriptor in Descriptor.resolve(root, (*path, *name), bpy.types.Property).to_option().to_list()
-            )
-            current = Tree(
-                roots=after.roots,
-                rows=tuple(
-                    (
-                        key,
-                        Owner[NativeValue, RnaPath, RnaPath](
-                            rows=tuple((name, value) for _, name, capture in captured for tree in capture.to_option().to_list() for _, held in tree.rows for _, value in held.rows)
-                        ),
-                    )
-                    for key, captured in groupby(captures, key=lambda row: row[0])
-                ),
-            )
-            writes = tuple(
-                (struct, (applied_tree(struct, value, snd) if is_compound(value) else Applied.reported((*key, *name), written(struct, name, value))).outcome)
-                for key, struct, _, (name, value) in sequenced(
-                    (edit.key, struct, descriptor, (name, value))
-                    for edit in revert(current, transfer(before, after))
-                    for name, ((root, path), value) in edit.after.items()
-                    for struct, descriptor in Descriptor.located(root, (*path, *name)).to_option().to_list()
-                )
-            )
-            seq.iter(lambda curve: curve.update())(dict.fromkeys(struct for struct, _ in writes if isinstance(struct, bpy.types.CurveMapping | bpy.types.CurveProfile)))
-            return accumulated((*missing, *(capture.map(lambda _: None) for _, _, capture in captures), *(outcome for _, outcome in writes))).map(lambda _: None)
+def temporary(scope: ExitStack, owner: object, /, **members: object) -> None:
+    """Applies native properties and restores their prior values in reverse order."""
 
-        return decoded_tree(self.before).bind(lambda before: option.of_optional(self.after).map(decoded_tree).default_with(lambda: live(before)).bind(partial(reverted, before)))
+    def write(member: tuple[str, object]) -> None:
+        name, value = member
+        if (prior := getattr(owner, name)) != value:
+            scope.callback(setattr, owner, name, prior)
+            setattr(owner, name, value)
+
+    seq.iter(write)(members.items())
+
+
+def _reverted(before: NativeTree, after: NativeTree, current: NativeTree, /) -> Outcome[None]:
+    kept = after.owners
+    missing = tuple(
+        Error(Fault.of(Reason.ABSENT, struct, member=rna(name)))
+        for key, held in before.rows
+        for name, ((root, path), _) in held.rows
+        if key not in kept or name not in kept[key].values
+        for struct, _ in Descriptor.located(root, (*path, *name)).to_option().to_list()
+    )
+    writes = sequenced(
+        (edit.key, struct, descriptor, (name, value))
+        for edit in revert(current, transfer(before, after))
+        for name, ((root, path), value) in edit.after.items()
+        for struct, descriptor in Descriptor.located(root, (*path, *name)).to_option().to_list()
+    )
+    outcomes = tuple(
+        applied_tree(struct, value, snd).outcome if is_compound(value) else Applied.reported((*key, *name), descriptor.write(struct, value)).outcome
+        for key, struct, descriptor, (name, value) in writes
+    )
+    seq.iter(updated_curve)(dict.fromkeys(struct for _, struct, _, _ in writes if isinstance(struct, bpy.types.CurveMapping | bpy.types.CurveProfile)))
+    return accumulated((*missing, *outcomes)).map(lambda _: None)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -108,6 +110,14 @@ def native_read(owner: Native, descriptor: Descriptor, struct: Native, compound:
             return NOTHING
         case _, value:
             return Some((referenced(owner, struct, descriptor.owner), value))
+
+
+def _captured(template: NativeTree, /) -> Iterator[Outcome[NativeTree]]:
+    return (
+        native(root, Some(tuple(descriptor for name, _ in held.rows for descriptor in Descriptor.resolve(root, (*path, *name), bpy.types.Property).to_option().to_list())))
+        for _, held in template.rows
+        for _, ((root, path), _) in held.rows[:1]
+    )
 
 
 # --- [STORAGE]
@@ -183,4 +193,4 @@ def decoded_tree(tree: StoredTree) -> Outcome[NativeTree]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["BeforeAfter", "NativeTree", "NativeValue", "native", "persisted"]
+__all__ = ["BeforeAfter", "NativeTree", "NativeValue", "StoredTree", "native", "persisted", "temporary"]

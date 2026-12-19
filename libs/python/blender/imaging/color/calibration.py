@@ -17,14 +17,14 @@ import OpenImageIO
 import PyOpenColorIO
 import scipy.linalg
 
-from rasm.records import Case, Fault, Outcome, paired, Reason
+from rasm.records.faults import Fault, Outcome, paired, Reason
+from rasm.records.fields import Case, Frozen
 
 from ..errors import ImagingReason
-from ..files.buffers import Frozen
 from ..geometry.frames import Homography, Quad, StMap
 from ..geometry.panoramas import PanoramaView
 from .colorimetry import bradford_matrix, COLORCHECKER_CLASSIC_ILLUMINANT, COLORCHECKER_CLASSIC_NAMES, COLORCHECKER_CLASSIC_XYY, D50_ILLUMINANT_XY, Rgb, xy_to_xyz, xyy_to_xyz, xyz_to_oklab, xyz_to_xyy
-from .processors import basis, called, color_space, converted, matrix, Stops, WorkingSpace, xyz
+from .processors import basis, called, converted, matrix, space_processor, Stops, WorkingSpace
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -109,11 +109,14 @@ class PublishedChart(IntEnum):
         patches = xyy_to_xyz(checker.xyy)
         white = xy_to_xyz(checker.illuminant)
         return (
-            paired(basis(config, working), xyz(config, working))
+            basis(config, working)
             .bind(
-                lambda parts: converted(
+                lambda space_basis: converted(
                     config,
-                    PyOpenColorIO.GroupTransform([matrix(bradford_matrix(white, parts[0].sum(axis=1))), PyOpenColorIO.GroupTransform([parts[1]], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE)]),
+                    PyOpenColorIO.GroupTransform([
+                        matrix(bradford_matrix(white, space_basis.sum(axis=1))),
+                        PyOpenColorIO.GroupTransform([matrix(space_basis)], direction=PyOpenColorIO.TRANSFORM_DIR_INVERSE),
+                    ]),
                     patches.astype(numpy.float32),
                 )
             )
@@ -160,9 +163,8 @@ class ChartPlacement(msgspec.Struct, frozen=True, kw_only=True):
     @property
     def footprints(self) -> NDArray[numpy.float64]:
         """Clockwise footprint corners in chart coordinates, top-left patch first."""
-        checker = self.chart.checker
-        shape = numpy.array((checker.columns, checker.rows), dtype=numpy.int64)
-        rows, columns = numpy.divmod(numpy.arange(len(checker.patches)), shape[0])
+        shape = self.chart.shape
+        rows, columns = numpy.indices((shape[1], shape[0])).reshape(2, -1)
         centers = (numpy.stack((columns, rows), axis=-1) + 0.5) / shape * (1.0, -1.0) + (0.0, 1.0)
         planar = centers[:, numpy.newaxis] + (Quad().samples[:, :2] - 0.5) * self.footprint / shape
         return numpy.concatenate((planar, numpy.ones_like(planar[..., :1])), axis=-1)
@@ -283,8 +285,8 @@ class CalibrationReport(Frozen, frozen=True, kw_only=True, eq=False):
                 condition=condition,
                 oklab_residuals=residuals,
                 delta_e=delta,
-                mean_delta_e=float(delta.mean(dtype=numpy.float64)) if delta.size else 0.0,
-                max_delta_e=float(delta.max()) if delta.size else 0.0,
+                mean_delta_e=float(delta.sum(dtype=numpy.float64)) / max(delta.size, 1),
+                max_delta_e=float(delta.max(initial=0.0)),
             )
 
         return basis(config, working).map(measured)
@@ -304,23 +306,21 @@ class PolynomialCalibration(Frozen, frozen=True, kw_only=True, eq=False):
         design = cheung_features(source, terms)
         if design.shape[0] < terms:
             return Error(Fault.of(ImagingReason.RANK_DEFICIENT, cls, f"requires at least {terms} patches, got {design.shape[0]}"))
-        design_cond = float(numpy.linalg.cond(design))
-        if not math.isfinite(design_cond) or design_cond >= CEILING:
-            return Error(Fault.of(ImagingReason.RANK_DEFICIENT, cls, f"design condition {design_cond:.3g} exceeds ceiling {CEILING:.3g}"))
         try:
-            solution, _, rank, _ = scipy.linalg.lstsq(design, target)
+            solution, _, rank, singular = scipy.linalg.lstsq(design, target, lapack_driver="gelsd")
         except (scipy.linalg.LinAlgError, ValueError) as error:
             return Error(Fault.of(Reason.FAILED, cls, error))
-        if int(rank) < terms:
-            return Error(Fault.of(ImagingReason.RANK_DEFICIENT, cls, f"rank {rank} < {terms}"))
-        weights = numpy.asarray(solution.T, dtype=numpy.float64)
-        return Ok(cls(terms=terms, coefficients=weights, condition=design_cond))
+        largest, smallest = float(singular[0]), float(singular[-1])
+        condition = largest / smallest if smallest > 0.0 else math.inf
+        return (
+            Ok(cls(terms=terms, coefficients=solution.T, condition=condition))
+            if rank >= terms and condition < CEILING
+            else Error(Fault.of(ImagingReason.RANK_DEFICIENT, cls, (rank, condition), member=f"{terms} independent patches with condition below {CEILING:.3g}"))
+        )
 
     def predict(self, values: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
         """Evaluates the fitted Cheung polynomial on `(..., 3)` RGB rows."""
-        shape = values.shape
-        features = cheung_features(values.reshape(-1, 3), self.terms)
-        return numpy.asarray((features @ self.coefficients.T).reshape(shape), dtype=numpy.float64)
+        return numpy.asarray(cheung_features(values, self.terms) @ self.coefficients.T, dtype=numpy.float64)
 
     def evaluate(self, samples: tuple[tuple[Rgb, Rgb], ...], config: PyOpenColorIO.Config, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[CalibrationReport]:
         """Evaluates per-patch Oklab residuals of this fit against `(measured, reference)` pairs in `working`."""
@@ -414,43 +414,28 @@ PUBLISHED_CHARTS: Final[Mapping[PublishedChart, ChartData]] = MappingProxyType({
 
 
 def cheung_features(rgb: NDArray[numpy.float64], terms: CheungTerms = 3) -> NDArray[numpy.float64]:
-    """Expands `(N, 3)` RGB rows into Cheung 2004 3-term linear or 14-term cubic polynomial feature columns."""
+    """Expands `(..., 3)` RGB rows into Cheung 2004 3-term linear or 14-term cubic polynomial features."""
     match terms:
         case 3:
             return numpy.asarray(rgb, dtype=numpy.float64)
         case 14:
-            red, green, blue = rgb[:, 0], rgb[:, 1], rgb[:, 2]
-            ones = numpy.ones_like(red)
-            return numpy.column_stack((
-                red,
-                green,
-                blue,
-                red * green,
-                red * blue,
-                green * blue,
-                red * red,
-                green * green,
-                blue * blue,
-                red * green * blue,
-                red * red * red,
-                green * green * green,
-                blue * blue * blue,
-                ones,
-            ))
+            squares = numpy.square(rgb)
+            pairs = rgb[..., (0, 0, 1)] * rgb[..., (1, 2, 2)]
+            return numpy.concatenate((rgb, pairs, squares, numpy.prod(rgb, axis=-1, keepdims=True), squares * rgb, numpy.ones_like(rgb[..., :1])), axis=-1)
 
 
 @numpy.errstate(over="raise")
 def converted_colors(config: PyOpenColorIO.Config, source: WorkingSpace | str, target: WorkingSpace | str, values: Colors) -> Outcome[Colors]:
     """Returns finite RGB rows converted from explicit `source` to explicit `target`, or `INVALID_SPACE`, `FAILED`, and `INVALID` faults."""
 
-    def converted_pair(names: tuple[str, str]) -> Outcome[Colors]:
+    def applied(cpu: PyOpenColorIO.CPUProcessor) -> Outcome[Colors]:
         return (
             catch(lambda: numpy.array(values, dtype=numpy.float32).reshape(-1, 3), exception=FloatingPointError)()
             .map_error(functools.partial(Fault.of, Reason.FAILED, target))
-            .bind(lambda rows: called(lambda: config.getProcessor(names[0], names[1]).getDefaultCPUProcessor().applyRGB(rows), target).bind(lambda _: validated_colors(rows)))
+            .bind(lambda rows: called(cpu.applyRGB, target, rows).bind(lambda _: validated_colors(rows)))
         )
 
-    return paired(color_space(config, source).map(PyOpenColorIO.ColorSpace.getName), color_space(config, target).map(PyOpenColorIO.ColorSpace.getName)).bind(converted_pair)
+    return space_processor(config, source, target).bind(applied)
 
 
 def validated_colors(values: NDArray[numpy.float32 | numpy.float64]) -> Outcome[Colors]:

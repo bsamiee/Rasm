@@ -1,10 +1,9 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/coverage.h"
-#include "graphics/shading/instantiation.h"
+#include "effect.h"
+#include "graphics/effects/surface.h"
 #include "graphics/shading/sampling.h"
-#include "materials/material_field.h"
-#include "surface.h"
+#include "materials/finish_lighting.h"
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -15,166 +14,127 @@ enum class Placement : uint { planar, projected, layered };
 constant uint material_channels [[function_constant(0)]];
 constexpr constant uint tile_width = 16U;
 
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Traced_location {
-    Surface_location at;
-    float4 source;
-    float coverage;
-    bool2 joined;
-};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename Pattern>
-static inline auto material_channels_at(
-    const Pattern pattern, const Material_field field, const metal_display_encoding encoding, const Traced_location place, const Surface_material surface, const float2 ahead) -> float4 {
-    const float opacity = surface.color.a * field.finish.opacity * place.coverage;
-    const float2 slope = field.finish.relief_strength * (ahead - surface.height);
-    const float2 span = float2(metal::fast::length(place.at.dx), metal::fast::length(place.at.dy));
-    const float4 relief = height_differential(slope, span);
-    switch (shader_material_channels(material_channels)) {
-    case shader_material_channels_lit:
-        return float4(pattern_color(pattern, surface, relief.xyz, relief.w, field, place.source), opacity);
-    case shader_material_channels_properties:
-        return float4(surface.height, surface.roughness, surface.metalness, opacity);
-    case shader_material_channels_normal:
-        return float4(surface_frame(place.at) * relief.xyz, opacity);
-    case shader_material_channels_base:
-        return float4(display_encoded(surface.color.rgb, encoding), opacity);
-    }
-}
-
-static inline auto traced(const metal::texture2d<float, metal::access::read> positions, const uint2 pixel, const shader_surface_finish finish) -> Traced_location {
-    const uint2 last = texture_extent(positions) - 1U;
-    const float4 p = positions.read(pixel);
-    const auto step = [&](const uint2 axis) {
-        const float4 next = metal::all(pixel + axis <= last) ? positions.read(pixel + axis) : float4(0.0F);
-        const auto retraced = [&] {
-            const float4 back = positions.read(pixel - metal::min(pixel, axis));
-            return back.w > 0.0F && present(back.xyz) ? p.xyz - back.xyz : float3(0.0F);
-        };
-        const bool joined = next.w > 0.0F && present(next.xyz);
-        return float4(joined ? next.xyz - p.xyz : retraced(), float(joined));
-    };
-    const float4 right = step(uint2(1U, 0U));
-    const float4 below = step(uint2(0U, 1U));
-    const float coverage = present(p) ? p.w : 0.0F;
-    return {
-        {p.xyz * finish.projected_scale + finish.origin.xyz, right.xyz * finish.projected_scale, below.xyz * finish.projected_scale},
-        float4(0.0F, 0.0F, 0.0F, 1.0F),
-        coverage,
-        float2(right.w, below.w) > 0.0F
-    };
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 template <typename Pattern, Placement Mode>
 [[kernel]] [[max_total_threads_per_threadgroup(tile_width * tile_width)]] void material(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> source [[texture(1)]],
     metal::texture2d<float, metal::access::read> positions [[texture(2)]],
+    metal::texture2d<uint, metal::access::read> charts [[texture(3)]],
     constant shader_effect_frame& frame [[buffer(0)]],
     const device Pattern& pattern [[buffer(1)]],
     const uint2 pixel [[thread_position_in_grid]],
     const uint2 local [[thread_position_in_threadgroup]],
     const uint2 extent [[threads_per_threadgroup]],
     const uint slot [[thread_index_in_threadgroup]]) {
-    threadgroup metal::packed_float3 heights[tile_width * tile_width];
-    const Material_field field{pattern.record.finish, reinterpret_cast<const device uchar*>(&pattern) + (sizeof(Pattern) + 15UL) / 16UL * 16UL};
+    threadgroup float2 heights[tile_width * tile_width];
+    const Illuminated_field field{pattern.record.finish, material_payload(pattern)};
+    const Material_field material_field = field.material(material_channels == shader_material_channels_lit);
     const metal_display_encoding encoding = frame.encoding;
-    const auto planar = [&](const uint2 at) -> Traced_location {
-        const float scale = field.finish.scale * frame.pixel;
+    const bool sourced = !metal::is_null_texture(source);
+    constexpr bool projected = Mode == Placement::projected;
+    const auto located = [&](const uint2 at) -> Traced_location {
+        const auto place = projected ? traced(positions, charts, at, field.finish) : material_plane(field.finish.origin.xyz, field.finish.scale * frame.pixel, at, float4(0.0F, 0.0F, 0.0F, 1.0F));
         const auto read = [&] {
-            const float4 stored = unpremultiply(source.read(metal::min(at, texture_extent(output) - 1U)));
-            return float4(display_decoded(stored.rgb, encoding), stored.a);
+            const float4 stored = clamped(source, int2(at));
+            const float4 straight = unpremultiply(stored);
+            return Mode == Placement::layered ? float4(display_decoded(straight.rgb, encoding), straight.a) : stored;
         };
-        const float4 under = Mode == Placement::layered ? read() : float4(0.0F, 0.0F, 0.0F, 1.0F);
-        return {{field.finish.origin.xyz + float3((float2(at) + 0.5F) * scale, 0.0F), float3(scale, 0.0F, 0.0F), float3(0.0F, scale, 0.0F)}, under, 1.0F, bool2(true)};
+        return {place.at, place.geometry, sourced && place.coverage > 0.0F ? read() : place.source, place.coverage, place.neighbor};
     };
-    const auto located = [&](const uint2 at) -> Traced_location { return Mode == Placement::projected ? traced(positions, metal::min(at, texture_extent(positions) - 1U), field.finish) : planar(at); };
     const auto surfaced = [&](const Traced_location place) {
-        return place.coverage > 0.0F ? pattern(field, place.at, place.source) : field.built(float4(0.0F), 0.0F, float2(1.0F, 0.0F), field.finish.roughness);
+        const auto sample = [&] { return sampled_material(pattern, material_field, place.at, place.source); };
+        return place.coverage > 0.0F ? sample() : decltype(sample()){};
     };
-    const auto edge = [&](const uint2 cell) { return surfaced(located(pixel - local + cell)).height; };
     const Traced_location place = located(pixel);
-    const Surface_material here = surfaced(place);
-    const auto sloped = [&] {
-        heights[slot] = metal::packed_float3(here.height, slot < extent.y ? edge(uint2(extent.x, slot)) : 0.0F, slot < extent.x ? edge(uint2(slot, extent.y)) : 0.0F);
+    const auto sample = surfaced(place);
+    const auto here = surface_of(sample);
+    const bool shaded = material_channels == shader_material_channels_lit;
+    const bool normal = material_channels == shader_material_channels_normal;
+    const bool bumps = (shaded || normal) && !metal::is_same_v<Pattern, Thin_film> && field.finish.relief_strength > 0.0F;
+    const auto axes = projected ? surface_axes(place.geometry) : metal::float3x3(1.0F);
+    const bool metric = metal::any(axes[2] != 0.0F);
+    const auto heights_of = [](const Surface_material surface) { return float2(surface.height, surface.coat_height); };
+    const auto sampled = [&]() -> metal::float2x2 {
+        const float2 center = heights_of(here);
+        heights[slot] = center;
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-        const float right = local.x + 1U < extent.x ? heights[slot + 1U].x : heights[local.y].y;
-        const float below = local.y + 1U < extent.y ? heights[slot + extent.x].x : heights[local.x].z;
-        const auto raised = [&](const float3 step) { return pattern(field, {place.at.point + step, place.at.dx, place.at.dy}, place.source).height; };
-        return float2(place.joined.x ? right : raised(place.at.dx), place.joined.y ? below : raised(place.at.dy));
+        const auto difference = [&](const uint axis) {
+            const int direction = place.neighbor[axis];
+            const auto joined = [&] {
+                const uint cell = uint(int(local[axis]) + direction);
+                const uint2 adjacent = uint2(int2(pixel) + direction * int2(axis == 0U, axis == 1U));
+                const int stride = axis == 0U ? 1 : int(extent.x);
+                const float2 height = cell < extent[axis] ? heights[uint(int(slot) + direction * stride)] : heights_of(surface_of(surfaced(located(adjacent))));
+                return float(direction) * (height - center);
+            };
+            return direction != 0 ? joined() : float2(0.0F);
+        };
+        return metal::transpose(metal::float2x2(difference(0U), difference(1U)));
     };
-    const bool needs_slope = material_channels == shader_material_channels_lit || material_channels == shader_material_channels_normal;
-    const float2 ahead = needs_slope ? sloped() : float2(here.height);
-    const auto rendered = [&] {
-        const float4 channels = material_channels_at(pattern, field, encoding, place, here, ahead);
-        return material_channels == shader_material_channels_lit ? premultiply(float4(display_encoded(channels.rgb, encoding), channels.a)) : channels;
+    const auto frame_axes = surface_frame(axes, shaded ? field.studio().view.xyz : float3(0.0F));
+    const auto changes = bumps ? material_differentials(pattern, place.at, here, sampled) : metal::float2x2(0.0F);
+    const auto relief = surface_relief(place.geometry, frame_axes, metric ? field.finish.relief_strength * changes : metal::float2x2(0.0F));
+    const auto rendered = [&]() -> float4 {
+        const float opacity = here.color.a * field.finish.opacity * place.coverage * material_source_coverage(pattern, place.source);
+        switch (shader_material_channels(material_channels)) {
+        case shader_material_channels_lit: {
+            const float3 lit = pattern_color(pattern, sample, relief, field, place.at, place.geometry);
+            return Mode == Placement::layered ? display_encoded_premultiplied(layered_material(place.source, lit, here.color.a, field.finish.opacity), encoding)
+                                              : premultiply(float4(display_encoded(lit, encoding), opacity));
+        }
+        case shader_material_channels_properties:
+            return float4(here.height, here.roughness, here.metalness, opacity);
+        case shader_material_channels_normal: {
+            const auto fallback = [&] {
+                const float4 inverse = safe_normalize(field.finish.projection) * float4(-1.0F, -1.0F, -1.0F, 1.0F);
+                return rotated(metal_packed_quaternion(inverse), relief.frame[2]);
+            };
+            const float3 exterior = metal::is_same_v<Pattern, Metal_flake> ? relief.coat : relief.substrate;
+            return float4(projected && !metric ? fallback() : exterior, opacity);
+        }
+        case shader_material_channels_base:
+            return float4(display_encoded(here.color.rgb, encoding), opacity);
+        }
     };
-    const auto layered = [&] {
-        const float4 channels = material_channels_at(pattern, field, encoding, place, here, ahead);
-        const float4 mixed = metal::mix(premultiply(place.source), premultiply(float4(channels.rgb, place.source.a * here.color.a)), field.finish.opacity);
-        return display_encoded_premultiplied(mixed, encoding);
-    };
-    output.write(Mode == Placement::layered ? layered() : place.coverage > 0.0F ? rendered() : float4(0.0F), pixel);
+    output.write(place.coverage > 0.0F ? rendered() : float4(0.0F), pixel);
 }
 
-INSTANTIATE_KERNEL("planar_paper", material, Paper, Placement::planar);
-INSTANTIATE_KERNEL("planar_timber", material, Timber, Placement::planar);
-INSTANTIATE_KERNEL("planar_stone", material, Stone, Placement::planar);
-INSTANTIATE_KERNEL("planar_concrete", material, Concrete, Placement::planar);
-INSTANTIATE_KERNEL("planar_masonry_running", material, Masonry<Bond::running>, Placement::planar);
-INSTANTIATE_KERNEL("planar_masonry_flemish", material, Masonry<Bond::flemish>, Placement::planar);
-INSTANTIATE_KERNEL("planar_masonry_herringbone", material, Masonry<Bond::herringbone>, Placement::planar);
-INSTANTIATE_KERNEL("planar_masonry_patterned", material, Masonry<Bond::patterned>, Placement::planar);
-INSTANTIATE_KERNEL("planar_fabric", material, Fabric, Placement::planar);
-INSTANTIATE_KERNEL("planar_liquid_metal", material, Liquid_metal, Placement::planar);
-INSTANTIATE_KERNEL("planar_metal_flake", material, Metal_flake, Placement::planar);
-INSTANTIATE_KERNEL("planar_ceramic", material, Ceramic, Placement::planar);
-INSTANTIATE_KERNEL("planar_terrazzo", material, Terrazzo, Placement::planar);
-INSTANTIATE_KERNEL("planar_machined_linear", material, Machined<Machining::linear>, Placement::planar);
-INSTANTIATE_KERNEL("planar_machined_circular", material, Machined<Machining::circular>, Placement::planar);
-INSTANTIATE_KERNEL("planar_machined_crossed", material, Machined<Machining::crossed>, Placement::planar);
-INSTANTIATE_KERNEL("planar_lit", material, Lit, Placement::planar);
-INSTANTIATE_KERNEL("planar_thin_film", material, Thin_film, Placement::planar);
-INSTANTIATE_KERNEL("projected_paper", material, Paper, Placement::projected);
-INSTANTIATE_KERNEL("projected_timber", material, Timber, Placement::projected);
-INSTANTIATE_KERNEL("projected_stone", material, Stone, Placement::projected);
-INSTANTIATE_KERNEL("projected_concrete", material, Concrete, Placement::projected);
-INSTANTIATE_KERNEL("projected_masonry_running", material, Masonry<Bond::running>, Placement::projected);
-INSTANTIATE_KERNEL("projected_masonry_flemish", material, Masonry<Bond::flemish>, Placement::projected);
-INSTANTIATE_KERNEL("projected_masonry_herringbone", material, Masonry<Bond::herringbone>, Placement::projected);
-INSTANTIATE_KERNEL("projected_masonry_patterned", material, Masonry<Bond::patterned>, Placement::projected);
-INSTANTIATE_KERNEL("projected_fabric", material, Fabric, Placement::projected);
-INSTANTIATE_KERNEL("projected_liquid_metal", material, Liquid_metal, Placement::projected);
-INSTANTIATE_KERNEL("projected_metal_flake", material, Metal_flake, Placement::projected);
-INSTANTIATE_KERNEL("projected_ceramic", material, Ceramic, Placement::projected);
-INSTANTIATE_KERNEL("projected_terrazzo", material, Terrazzo, Placement::projected);
-INSTANTIATE_KERNEL("projected_machined_linear", material, Machined<Machining::linear>, Placement::projected);
-INSTANTIATE_KERNEL("projected_machined_circular", material, Machined<Machining::circular>, Placement::projected);
-INSTANTIATE_KERNEL("projected_machined_crossed", material, Machined<Machining::crossed>, Placement::projected);
-INSTANTIATE_KERNEL("projected_lit", material, Lit, Placement::projected);
-INSTANTIATE_KERNEL("projected_thin_film", material, Thin_film, Placement::projected);
-INSTANTIATE_KERNEL("layered_paper", material, Paper, Placement::layered);
-INSTANTIATE_KERNEL("layered_timber", material, Timber, Placement::layered);
-INSTANTIATE_KERNEL("layered_stone", material, Stone, Placement::layered);
-INSTANTIATE_KERNEL("layered_concrete", material, Concrete, Placement::layered);
-INSTANTIATE_KERNEL("layered_masonry_running", material, Masonry<Bond::running>, Placement::layered);
-INSTANTIATE_KERNEL("layered_masonry_flemish", material, Masonry<Bond::flemish>, Placement::layered);
-INSTANTIATE_KERNEL("layered_masonry_herringbone", material, Masonry<Bond::herringbone>, Placement::layered);
-INSTANTIATE_KERNEL("layered_masonry_patterned", material, Masonry<Bond::patterned>, Placement::layered);
-INSTANTIATE_KERNEL("layered_fabric", material, Fabric, Placement::layered);
-INSTANTIATE_KERNEL("layered_liquid_metal", material, Liquid_metal, Placement::layered);
-INSTANTIATE_KERNEL("layered_metal_flake", material, Metal_flake, Placement::layered);
-INSTANTIATE_KERNEL("layered_ceramic", material, Ceramic, Placement::layered);
-INSTANTIATE_KERNEL("layered_terrazzo", material, Terrazzo, Placement::layered);
-INSTANTIATE_KERNEL("layered_machined_linear", material, Machined<Machining::linear>, Placement::layered);
-INSTANTIATE_KERNEL("layered_machined_circular", material, Machined<Machining::circular>, Placement::layered);
-INSTANTIATE_KERNEL("layered_machined_crossed", material, Machined<Machining::crossed>, Placement::layered);
-INSTANTIATE_KERNEL("layered_lit", material, Lit, Placement::layered);
-INSTANTIATE_KERNEL("layered_thin_film", material, Thin_film, Placement::layered);
+// --- [MODELS] --------------------------------------------------------------------------
+
+template <typename Pattern>
+struct Material_view {
+    Pattern pattern;
+
+    auto operator()(const Site at) const -> half4 {
+        const float4 straight = unpremultiply(at.linear(at.color));
+        const auto finished = [&] {
+            const Illuminated_field field{pattern.record.finish, at.payload};
+            const float scale = field.finish.scale;
+            const Surface_location place{
+                float3((at.position - at.bounds.xy) * scale, 0.0F) + field.finish.origin.xyz, float3(metal::dfdx(at.position) * scale, 0.0F), float3(metal::dfdy(at.position) * scale, 0.0F)
+            };
+            const auto sample = sampled_material(pattern, field.material(), place, straight);
+            const auto surface = surface_of(sample);
+            const auto derivative = [](const float height) { return float2(metal::dfdx(height), metal::dfdy(height)); };
+            const auto sampled = [&] { return metal::float2x2(derivative(surface.height), derivative(surface.coat_height)); };
+            const auto axes = surface_axes(place);
+            const auto frame = surface_frame(axes, field.studio().view.xyz);
+            const auto relief = surface_relief(place, frame, field.finish.relief_strength * material_differentials(pattern, place, surface, sampled));
+            const float3 lit = pattern_color(pattern, sample, relief, field, place, place);
+            return straight.a > 0.0F ? at.shown(layered_material(straight, lit, surface.color.a, field.finish.opacity)) : at.color;
+        };
+        return metal::quad_any(straight.a > 0.0F) ? finished() : at.color;
+    }
+};
+
+#define INSTANTIATE_MATERIAL(name, pattern) \
+    INSTANTIATE_EFFECT(name, half4, Material_view<pattern>); \
+    INSTANTIATE_KERNEL("planar_" name, material, pattern, Placement::planar); \
+    INSTANTIATE_KERNEL("projected_" name, material, pattern, Placement::projected); \
+    INSTANTIATE_KERNEL("layered_" name, material, pattern, Placement::layered)
+
+INSTANTIATE_PATTERNS(INSTANTIATE_MATERIAL);
 
 // --- [MAPS]
 
@@ -184,16 +144,59 @@ INSTANTIATE_KERNEL("layered_thin_film", material, Thin_film, Placement::layered)
     const device shader_relief_map& record [[buffer(0)]],
     const device uchar* const payload [[buffer(1)]],
     const uint2 pixel [[thread_position_in_grid]]) {
-    const Material_field field{record.finish, payload};
-    const float4 height = geometry.read(pixel);
-    const float4 ahead = clamped(geometry, int2(pixel) + int2(1, 0));
-    const float4 top = clamped(geometry, int2(pixel) + int2(0, 1));
-    const float4 relief = record.normals != 0U ? float4(safe_normalize(height.xyz), 0.5F * (metal::length_squared(ahead.xyz - height.xyz) + metal::length_squared(top.xyz - height.xyz)))
-                                               : height_differential(float2(ahead.x - height.x, top.x - height.x) * record.height * field.finish.relief_strength, float2(field.finish.scale));
+    const Illuminated_field field{record.finish, payload};
+    const float4 stored = geometry.read(pixel);
+    const int2 origin = int2(pixel);
+    const int2 before = -metal::min(origin, 1);
+    const int2 after = metal::min(int2(texture_extent(geometry)) - 1 - origin, 1);
+    const int2 left = metal::select(after, before, before != 0);
+    const int2 right = metal::select(before, after, after != 0);
+    const auto fit = [&](const auto sample, const auto quadrant) {
+        const float3 west = sample(int2(left.x, 0));
+        const float3 east = sample(int2(right.x, 0));
+        const float3 north = sample(int2(0, left.y));
+        const float3 south = sample(int2(0, right.y));
+        const auto quarter = [&](const int2 step, const float3 x, const float3 y) { return quadrant(step, x, y, sample(step) - x - y); };
+        const float4 a = quarter(left, west, north);
+        const float4 b = quarter(int2(right.x, left.y), east, north);
+        const float4 c = quarter(int2(left.x, right.y), west, south);
+        const float4 d = quarter(right, east, south);
+        const float3 mean = 0.25F * (a.xyz + b.xyz + c.xyz + d.xyz);
+        const auto spread = [&](const float4 moment) { return moment.w + metal::length_squared(moment.xyz - mean); };
+        return float4(mean, 0.25F * (spread(a) + spread(b) + spread(c) + spread(d)));
+    };
+    const auto height_filter = [&] {
+        const float scale = record.height * field.finish.relief_strength / field.finish.scale;
+        const auto sample = [&](const int2 step) { return float3(scale * (clamped(geometry, origin + step).x - stored.x), 0.0F, 0.0F); };
+        const auto moments = fit(sample, [](const int2 step, const float3 x, const float3 y, const float3 xy) {
+            const float2 slope = -float2(step) * (float2(x.x, y.x) + 0.25F * xy.x);
+            return float4(slope, 0.0F, xy.x * xy.x / 24.0F);
+        });
+        return float4(safe_normalize(float3(moments.xy, 1.0F)), moments.w);
+    };
+    const auto normal_filter = [&] {
+        const float3 normal = metal::any(stored.xyz != 0.0F) ? safe_normalize(stored.xyz) : float3(0.0F, 0.0F, 1.0F);
+        const auto sample = [&](const int2 step) {
+            const float3 value = clamped(geometry, origin + step).xyz;
+            const float3 offset = metal::any(value != 0.0F) ? safe_normalize(value) - normal : float3(0.0F);
+            return offset - normal * metal::dot(normal, offset);
+        };
+        const auto moments = fit(sample, [](const int2, const float3 x, const float3 y, const float3 xy) {
+            const float3 across = x + 0.25F * xy;
+            const float3 down = y + 0.25F * xy;
+            const float spread = (metal::length_squared(across) + metal::length_squared(down) + metal::length_squared(xy) / 48.0F) / 48.0F;
+            return float4(0.25F * (x + down), spread);
+        });
+        return float4(safe_normalize(normal + moments.xyz), moments.w);
+    };
+    const float4 filtered = record.normals != 0U ? normal_filter() : height_filter();
+    const Surface_relief relief{metal::float3x3(1.0F), filtered.xyz, filtered.xyz};
     const float4 source = unpremultiply(base.read(pixel));
     const float4 color = float4(display_decoded(source.rgb, record.source), source.a);
-    const Surface_material surface = field.built(color, height.x, float2(1.0F, 0.0F), field.finish.roughness);
-    const float3 lit = metal::mix(color.rgb, finish_color(surface, relief.xyz, relief.w, field), field.finish.opacity);
+    const float variance = 0.5F * field.studio().roughness_from_slope * filtered.w;
+    auto surface = field.material().built(color, stored.x, variance_roughness(field.finish.roughness, variance));
+    surface.coat_roughness = metal::saturate(variance_roughness(surface.coat_roughness, variance));
+    const float3 lit = metal::mix(color.rgb, finish_color(surface, relief, field, surface.orientation), field.finish.opacity);
     output.write(premultiply(float4(display_encoded(lit, record.destination), color.a)), pixel);
 }
 

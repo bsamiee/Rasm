@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from contextlib import closing
+from functools import partial
 import hashlib
 from pathlib import Path
 from shlex import quote
@@ -19,9 +20,9 @@ import pytest
 from rasm.blender_host.archive import ArchiveManifest, InstalledOrigins, read_manifest, verify_archive_members, verify_installed_archive
 from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
 from rasm.blender_host.pixels import assert_non_black, assert_pixels_close, pixel_at, read_exr, write_exr
-from rasm.blender_host.runner import collect_profile_faults, run_blender_pytest, SessionOptions
-from rasm.records import Outcome, Reason
-from rasm.testing import refused, settled
+from rasm.blender_host.runner import collect_profile_faults, run_blender_pytest
+from rasm.records.faults import Outcome, Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -121,9 +122,9 @@ def test_wrapper_error(close):
         "-c",
         """
 import sys
-from rasm.blender_host.bootstrap import _ui_pytest
+from rasm.blender_host.bootstrap import ui_pytest
 
-steps = _ui_pytest(sys.argv[2:], measured=False)
+steps = ui_pytest(sys.argv[2:], measured=False)
 try:
     if sys.argv[1] == "True":
         next(steps)
@@ -239,7 +240,7 @@ def test_verify_archive_members_detects_match_corruption_absence_and_zip_slip(tm
     archive = _write_probe_zip(tmp_path / "probe.zip")
     members = {"vendor/one/__init__.py": b"one\n", "vendor/two/__init__.py": b'PAYLOAD = "two"\n'}
     with ZipFile(archive, "a") as packed:
-        seq.iter(lambda member: packed.writestr(*member))(members.items())
+        seq.iter(lambda member: packed.writestr(member, members[member]))(members)
         packed.mkdir("empty")
     installed = tmp_path / "installed"
     installed.mkdir()
@@ -332,7 +333,7 @@ def test_read_exr_selects_a_subimage_and_returns_its_data_window(tmp_path: Path)
     depth.x, depth.y = 1, 1
     samples = numpy.array([[[-0.5], [0.125]], [[2.0], [16.0]]], dtype=numpy.float32)
     output = OpenImageIO.ImageOutput.create(str(path))
-    assert output is not None
+    assert isinstance(output, OpenImageIO.ImageOutput)
     with closing(output):
         assert output.open(str(path), (beauty, depth)), output.geterror()
         assert output.write_image(numpy.zeros((3, 4, 4), dtype=numpy.float32)), output.geterror()
@@ -609,15 +610,16 @@ def child_program(tmp_path: Path) -> Callable[[str], str]:
 def test_runner_preserves_process_status_and_diagnoses_invalid_verdict(tmp_path: Path, child_program: Callable[[str], str]) -> None:
     """Retains a torn verdict and the crashing host's exit status."""
     binary = child_program("""
+from ast import literal_eval
 import sys
 from pathlib import Path
 
-verdict = Path(sys.argv[sys.argv.index('--verdict') + 1])
+verdict = Path(literal_eval(sys.argv[sys.argv.index('--') + 1])['artifacts']) / 'session-exit.json'
 verdict.write_text('{"exit_code":', encoding='utf-8')
 print('host aborted during verdict write', flush=True)
 sys.exit(23)
 """)
-    result = run_blender_pytest(SessionOptions(pytest_args=(), artifacts=tmp_path / "evidence", blender_bin=binary), echo=False)
+    result = run_blender_pytest(artifacts=tmp_path / "evidence", blender_bin=binary, echo=False)
 
     assert result.exit_code == 23
     assert result.verdict is None
@@ -631,17 +633,18 @@ sys.exit(23)
 def test_runner_requests_both_native_log_categories_for_cycles_metrics(tmp_path: Path, child_program: Callable[[str], str]) -> None:
     """Blender gets the render boundary and timing categories before bootstrap arguments."""
     binary = child_program("""
+from ast import literal_eval
 import sys
 from pathlib import Path
 
 native_args = sys.argv[1:sys.argv.index('--')]
 categories = native_args[native_args.index('--log') + 1]
 print(categories)
-verdict = Path(sys.argv[sys.argv.index('--verdict') + 1])
+verdict = Path(literal_eval(sys.argv[sys.argv.index('--') + 1])['artifacts']) / 'session-exit.json'
 verdict.write_text('{"exit_code":0,"duration_seconds":0.0,"ru_maxrss_bytes":0,"blender_version":"child","blender_build_hash":"child"}', encoding='utf-8')
 """)
     artifacts = tmp_path / "evidence"
-    result = run_blender_pytest(SessionOptions(pytest_args=(), artifacts=artifacts, blender_bin=binary, debug_cycles=True), echo=False)
+    result = run_blender_pytest(artifacts=artifacts, blender_bin=binary, debug_cycles=True, echo=False)
 
     log = (artifacts / "blender.log").read_text(encoding="utf-8")
     assert result.exit_code == 0, log
@@ -659,10 +662,9 @@ print('installation ended')
     artifacts = tmp_path / "evidence"
     archive = tmp_path / "extension.zip"
     archive.touch()
-    options = SessionOptions(pytest_args=(), artifacts=artifacts, archive=archive, blender_bin=binary)
 
     with pytest.raises(RuntimeError, match=r"Blender extension install failed \(exit 0\)") as raised:
-        run_blender_pytest(options, echo=False)
+        run_blender_pytest(artifacts=artifacts, archive=archive, blender_bin=binary, echo=False)
 
     message = str(raised.value)
     assert "ERROR: extension rejected" in message
@@ -678,6 +680,7 @@ def test_runner_releases_orphans_and_preserves_host_evidence(tmp_path: Path, chi
     """Releases an orphaned child's handle after timeout or host exit and preserves diagnostics."""
     binary = child_program(
         """
+from ast import literal_eval
 from fcntl import flock, LOCK_EX
 import os
 from pathlib import Path
@@ -686,7 +689,7 @@ from time import sleep
 
 profile = Path(os.environ['BLENDER_USER_RESOURCES'])
 (profile / 'host.log').write_text('{"severity_number": 17, "body": "stuck"}\\n', encoding='utf-8')
-lease = Path(sys.argv[sys.argv.index('--artifacts') + 1]) / 'worker.lease'
+lease = Path(literal_eval(sys.argv[sys.argv.index('--') + 1])['artifacts']) / 'worker.lease'
 ready_read, ready_write = os.pipe()
 intermediate = os.fork()
 if intermediate == 0:
@@ -707,12 +710,12 @@ os.waitpid(intermediate, 0)
         + ("sys.exit(23)\n" if leader_exits else "sleep(30)\n")
     )
     artifacts = tmp_path / "evidence"
-    options = SessionOptions(pytest_args=(), artifacts=artifacts, blender_bin=binary, timeout=3)
+    run_session = partial(run_blender_pytest, artifacts=artifacts, blender_bin=binary, timeout=3)
     if leader_exits:
-        assert run_blender_pytest(options).exit_code == 23
+        assert run_session().exit_code == 23
     else:
         with pytest.raises(TimeoutExpired, match="timed out"):
-            run_blender_pytest(options)
+            run_session()
 
     assert "orphan started" in capsys.readouterr().out
     assert "orphan started" in (artifacts / "blender.log").read_text(encoding="utf-8")
@@ -750,10 +753,10 @@ import bpy
 import pytest
 from pytest_socket import SocketBlockedError
 
-from rasm.blender.data import Identity
-from rasm.blender_host.plugin import no_datablock_leaks
-from rasm.blender.settings import Attachment
-from rasm.testing import settled
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender_host.telemetry import no_datablock_leaks
+from rasm.blender.settings.attachments import Attachment
+from rasm.testing.outcomes import settled
 
 
 pytestmark = pytest.mark.usefixtures("restored_test_state")
@@ -782,7 +785,7 @@ def test_addon_and_identity_loaded(addon, identity):
     assert not {"BLENDER_USER_SCRIPTS", "PYTHONPATH", "VIRTUAL_ENV", "XDG_CACHE_HOME"} & os.environ.keys()
     assert bpy.app.background
     assert not bpy.app.online_access
-    with pytest.raises(SocketBlockedError):
+    with pytest.warns(UserWarning, match="A test tried to use socket.socket"), pytest.raises(SocketBlockedError):
         socket.socket().close()
 
 
@@ -836,19 +839,19 @@ def test_duplicate_handler_fails_teardown(blender_artifacts):
 """,
         encoding="utf-8",
     )
-    result = run_blender_pytest(SessionOptions(archive=archive, test_dependencies=True, pytest_args=("-c", str(pytestconfig.inipath), "test_probe.py", "--junitxml", "junit.xml")), echo=False)
+    result = run_blender_pytest(("-c", str(pytestconfig.inipath), "test_probe.py", "--junitxml", "junit.xml"), archive=archive, test_dependencies=True, echo=False)
 
     assert result.artifacts is not None
     log = (result.artifacts / "blender.log").read_text(encoding="utf-8", errors="replace")
     assert result.exit_code == 1, log
     assert not result.profile_faults
-    assert result.verdict is not None
+    assert result.verdict is not None, log
     assert result.verdict.exit_code == 1
     assert result.verdict.origins is not None
     assert result.verdict.origins.verified_members == 2
     assert result.verdict.origins.archive_sha256 == hashlib.sha256(archive.read_bytes()).hexdigest()
     assert not (tmp_path / "unused-profile").exists()
-    assert "handlers.load_post: +2 leaked" in log
+    assert "handlers.load_post: +2 leaked" in log, log
     assert "handlers.render_pre: +0 leaked, -1 removed" in log
     assert "runtime scenes leaked: ('LeakedRuntime',)" in log
     assert "session handler lost" not in log

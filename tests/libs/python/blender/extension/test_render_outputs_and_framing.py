@@ -1,30 +1,36 @@
 """Render framing (`Framing`, `Overscan`, `Framed`, `capacity`), output paths (`OutputPath`, `Pathed`, `ScenePaths`), formats (`OutputFormat`, `code_step`, `rounds_straight`), and proxy downscaling."""
 
+from copy import replace
 import datetime
 from fractions import Fraction
 from pathlib import Path
 from typing import Literal
 
 import bpy
-from expression import NOTHING, Some
+from expression import Error, NOTHING, Ok, Some
+import gpu
+import msgspec
 import PyOpenColorIO
 import pytest
 
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.errors import HostReason
 from rasm.blender.render.outputs.formats import code_step, OutputFormat, rounds_straight, validate_hdr_video, VideoFormat
-from rasm.blender.render.outputs.framing import capacity, FrameSize, Framing, gpu_texture_limit, RenderRegion, Whole
-from rasm.blender.render.outputs.paths import frame_file, OutputPath, ScenePaths
-from rasm.blender.render.outputs.results import LongestSide, proxied, restored, Scaled
-from rasm.blender_host.plugin import Registered
+from rasm.blender.render.outputs.framing import capacity, FrameSize, Framing, RenderRegion, Whole
+from rasm.blender.render.outputs.paths import OutputPath, ScenePaths
+from rasm.blender.render.outputs.proxies import LongestSide, proxied, restored, Scaled
+from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
+from rasm.blender_host.pixels import read_exr
+from rasm.blender_host.plugin import BlendFile, Registered
 from rasm.imaging.files.buffers import Depth
-from rasm.imaging.files.images import ImageFile, Storage
+from rasm.imaging.files.formats import Storage
+from rasm.imaging.files.images import ImageFile
 from rasm.imaging.geometry.frames import Region
-from rasm.records import Reason
+from rasm.records.faults import Reason
 from rasm.rendering.errors import RenderReason
 from rasm.rendering.outputs import Output
-from rasm.testing import refused, settled
 from rasm.testing.arrays import uniform_rgba
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -102,21 +108,44 @@ def test_framing_bounds_overscan_grown_and_recovery(registered: Registered, came
 
 
 @pytest.mark.parametrize("device", ["GPU", "CPU"])
-def test_compositor_capacity_enforces_device_limit(scene: bpy.types.Scene, device: Literal["GPU", "CPU"]) -> None:
-    """CPU and GPU capacity reject the first pixel beyond their runtime-derived device limit."""
-    limit = gpu_texture_limit() if device == "GPU" else 32768
-    scene.render.compositor_device = device
-    settled(capacity(scene, (limit, limit)))
-    refused(capacity(scene, (limit + 1, 100)), Reason.OUTSIDE)
+def test_compositor_capacity_enforces_device_limit(camera_scene: bpy.types.Scene, device: Literal["GPU", "CPU"], tmp_path: Path) -> None:
+    """Headless GPU output can crop a full canvas that interactive invocation refuses."""
+    camera_scene.render.compositor_device = device
+    region = Region(right=0.5)
+
+    def compare_limits(device_limit: int, final_limit: int) -> None:
+        settled(capacity(camera_scene, (device_limit, 32)))
+        refused(capacity(camera_scene, (device_limit + 1, 32)), Reason.OUTSIDE)
+        settled(capacity(camera_scene, (final_limit, 32), interactive=True))
+        cropped = Framing(resolution_x=final_limit + 1, resolution_y=32, resolution_percentage=100, pixel_aspect_x=1.0, pixel_aspect_y=1.0, density=1.0, extent=RenderRegion(region=region, crop=True))
+        settled(capacity(camera_scene, cropped.pixels()))
+        refused(capacity(camera_scene, cropped.bounds[0], interactive=True), Reason.OUTSIDE)
+
+    match device:
+        case "GPU":
+            gpu.init()
+            device_limit = gpu.capabilities.max_texture_size_get()
+            native_gpu_final_limit = 8192
+            compare_limits(device_limit, min(device_limit, native_gpu_final_limit))
+            attach_exr_compositor_sink(camera_scene, directory=tmp_path)
+            camera_scene.render.resolution_x, camera_scene.render.resolution_y = native_gpu_final_limit + 1, 32
+            camera_scene.render.resolution_percentage = 100
+            camera_scene.render.use_border = camera_scene.render.use_crop_to_border = True
+            camera_scene.render.border_max_x = region.right
+            assert bpy.ops.render.render() == {"FINISHED"}
+            (image,) = tmp_path.glob("*.exr")
+            assert read_exr(image).shape == (32, native_gpu_final_limit // 2, 4)
+        case "CPU":
+            compare_limits(32768, 32768)
 
 
-def test_output_path_composition_versioning_and_node_paths(registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, tmp_path: Path) -> None:
+def test_output_path_composition_versioning_and_node_paths(registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, blend_file: BlendFile) -> None:
     """`OutputPath` resolves blend-file stem tokens, escapes templates, increments `next_version`, and builds layered vs per-pass `NodePaths`."""
     paths_ext = ScenePaths()
     active = registered((paths_ext,))
     pathed = settled(paths_ext.bound(active))
-    blend = tmp_path / "ACME_sh010.blend"
-    assert bpy.ops.wm.save_as_mainfile(filepath=str(blend)) == {"FINISHED"}
+    source = replace(blend_file, path=blend_file.path.with_name("ACME_sh010.blend"))
+    source.save()
     outputs = pathed.attached.struct(scene)
     outputs.stem = "{project}_{shot}"
     outputs.template = "{project}/{shot}/v{version:3}/{layer}/{pass}/{frame:4}"
@@ -124,7 +153,7 @@ def test_output_path_composition_versioning_and_node_paths(registered: Registere
 
     day = datetime.date(2026, 5, 1)
 
-    path = settled(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), Some(blend), day))
+    path = settled(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), Some(source.path), day))
     literal_path = settled(path.literal("ViewLayer", Output.BEAUTY, Some("Image"), 12, suffix=Some(".exr")))
     assert literal_path == render_output_dir / "ACME" / "sh010" / "v002" / "ViewLayer" / "Image" / "0012.exr"
 
@@ -143,7 +172,6 @@ def test_output_path_composition_versioning_and_node_paths(registered: Registere
     assert "Depth" in depth
     assert "Normal" in normal
 
-    assert settled(frame_file(scene.render, 12)).name
     refused(OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), NOTHING, day), HostReason.REQUIRED)
 
 
@@ -155,8 +183,7 @@ def test_output_format_exr_policy(output: Output, file_format: str, depth: str, 
     """Output type fixes layered format, depth, codec, and Blender 5.4 multi-part EXR (`use_exr_interleave=False`)."""
     fmt = settled(OutputFormat.exr(output, layered=layered))
     assert (fmt.file_format, fmt.color_depth, fmt.exr_codec, fmt.layered) == (file_format, depth, codec, layered)
-    if layered:
-        assert fmt.use_exr_interleave is False
+    assert fmt.use_exr_interleave is (False if layered else msgspec.UNSET)
 
 
 def test_output_format_refuses_preview_and_validates_hdr_video(scene: bpy.types.Scene) -> None:
@@ -165,8 +192,8 @@ def test_output_format_refuses_preview_and_validates_hdr_video(scene: bpy.types.
     scene.render.image_settings.media_type = "VIDEO"
     scene.render.image_settings.color_depth = "8"
     scene.render.ffmpeg.codec = "H264"
-    if scene.view_settings.is_hdr:
-        refused(validate_hdr_video(scene), RenderReason.UNSUPPORTED_FORMAT)
+    expected = Error(RenderReason.UNSUPPORTED_FORMAT) if scene.view_settings.is_hdr else Ok(None)
+    assert validate_hdr_video(scene).map_error(lambda faults: faults[0].reason) == expected
     assert isinstance(VideoFormat.stored(scene.render.ffmpeg), VideoFormat)
 
 

@@ -18,13 +18,13 @@ public sealed class StandingTests {
         RingSection section = arch.Section.ToFin().ThrowIfFail();
         Standing solution = Standing.Solve(arch).ThrowIfFail();
         Guid owner = Guid.NewGuid();
-        const int bay = 2;
+        const int Bay = 2;
         int ordinal = section.Ring.Count / 2;
-        Key marker = ThrustDrawing.BedKey(owner, bay, ordinal);
+        Key marker = ThrustDrawing.BedKey(owner, Bay, ordinal);
         (int pickedBay, int pickedBed) = ThrustDrawing.SelectedBed(Some(marker), owner).ToFin().ThrowIfFail();
         Standing.Bed bed = solution.AtBed(pickedBed).ToFin().ThrowIfFail();
 
-        Assert.Equal(bay, pickedBay);
+        Assert.Equal(Bay, pickedBay);
         Assert.Same(solution.Line.Joints[ordinal], bed.Result);
         Assert.Equal(section.Across(section.Beds[ordinal]), bed.Result.Joint);
         Assert.NotEqual(section.Sections[ordinal], bed.Result.Joint);
@@ -39,8 +39,9 @@ public sealed class StandingTests {
         ArchShape shape = ArchShape.First(ArchType.Flat);
         ArchSpan span = Springings.Span.Reaching(4d / metres).ThrowIfFail();
         Arch arch = new(shape, span) { Ring = ArchRing.Shares(shape).Sized(span.Length, metres) };
-        MasonryRing ring = arch.Section.ToFin().Bind(section => section.Masonry(arch.Above)).ThrowIfFail();
-        (Option<ThrustLine> least, Option<ThrustLine> greatest) = ring.Range(TestContext.Current.CancellationToken, ThrustBand.MiddleThird).ThrowIfFail();
+        CancellationToken token = TestContext.Current.CancellationToken;
+        MasonryRing ring = arch.Section.ToFin().Bind(section => section.Masonry(arch.Above, token)).ThrowIfFail();
+        (Option<ThrustLine> least, Option<ThrustLine> greatest) = ring.Range(token, ThrustBand.MiddleThird).ThrowIfFail();
         Standing standing = Standing.Solve(arch).ThrowIfFail();
 
         Assert.True(greatest.IsNone);

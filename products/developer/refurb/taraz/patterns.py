@@ -15,15 +15,21 @@ from mypy.parse import parse
 from .symbols import resolved
 from .traversal import fields, same
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+MATERIALIZED = ("list(source)", "tuple(source)", "[*source]", "(*source,)")
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
 @cache
-def pattern(form: str, /) -> Expression:
-    """Parses a form with mypy's own parser."""
+def pattern(form: str, /, version: tuple[int, int] = (3, 15)) -> Expression:
+    """Parses a form with mypy at its target grammar version."""
     options = Options()
-    match parse(form, "<form>", None, Errors(options), options, eager=True).defs:
-        case [ExpressionStmt(expr=expression)]:
+    options.python_version = version
+    errors = Errors(options)
+    match parse(form, "<form>", None, errors, options, eager=True).defs:
+        case [ExpressionStmt(expr=expression)] if not errors.is_errors():
             return expression
         case _:
             raise ValueError(form)
@@ -43,7 +49,7 @@ def symbol(reference: Expression, /) -> str:
 
 
 def _aligned(form: object, found: object, /) -> Iterator[tuple[str, Expression] | None]:
-    """Each capture and declaration with the expression it meets, and `None` where the trees differ."""
+    """Each capture or declaration with the expression it meets, and `None` where the trees differ."""
     match form, found:
         case RefExpr(), RefExpr() if name := symbol(form):
             return iter(((name, found) if resolved(found) == name else None,))
@@ -60,10 +66,10 @@ def _aligned(form: object, found: object, /) -> Iterator[tuple[str, Expression] 
 
 
 def matched(form: Expression, found: Expression, /) -> Mapping[str, Expression] | None:
-    """Captures and declarations of a pattern over an expression, a name it repeats meeting one operation over the same bindings."""
-    *pairs, end = ("", form), *iter(chain(_aligned(form, found), (("", form),)).__next__, None)
-    captures = dict(pairs[1:])
-    return captures if pairs and end == pairs[0] and all(same(part, captures[name]) for name, part in pairs[1:]) else None
+    """Captures of a pattern over an expression, with repeated names meeting the same bindings."""
+    pairs = tuple(_aligned(form, found))
+    captures = dict(pair for pair in pairs if pair is not None)
+    return captures if all(pair is not None and (pair[1] is captures[pair[0]] or same(pair[1], captures[pair[0]])) for pair in pairs) else None
 
 
 def captured(expression: Expression, /, *forms: str) -> Expression | None:
@@ -73,4 +79,4 @@ def captured(expression: Expression, /, *forms: str) -> Expression | None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("captured", "matched", "pattern", "symbol")
+__all__ = ("MATERIALIZED", "captured", "matched", "pattern", "symbol")

@@ -60,18 +60,20 @@ static inline auto paired(const shader_bokeh_dissolve bokeh, const Pair_location
     const float sector = math_tau / float(iris.blades);
     const auto boundary = iris_boundary(iris);
     const float2 reach = float2(1.0F / iris.squeeze, 1.0F) * bokeh.radius / location.extent;
-    const auto gather = [&](const auto& self, const uint index, const float4 sum, const float weight) __attribute__((always_inline)) -> float4 {
+    const auto gather = [&](const uint index, const metal::float2x4 sum) {
         const float angle = math_golden_angle * float(index) + bokeh.phase;
         const float turned = -angle - iris.rotation - 0.5F * sector;
         const float edge = boundary(turned - sector * metal::rint(turned / sector))(float2(1.0F, 0.0F));
         const float radial = metal::sqrt(metal::mix(iris.obstruction * iris.obstruction, 1.0F, (float(index) + 0.5F) / float(bokeh.taps)));
         const float4 color = sources.blend(location.uv + bearing(angle) * reach * (radial * edge), bokeh.level, progress);
-        const float gain = 1.0F + bokeh.highlight_gain * metal::max(straight_luma(color), 0.0F);
-        const float4 next = sum + color * gain;
-        const float total = weight + gain;
-        return index + 1U < bokeh.taps ? self(self, index + 1U, next, total) : next / total;
+        const float4 weights(float3(1.0F + bokeh.highlight_gain * metal::max(straight_luma(color), 0.0F)), 1.0F);
+        return sum + metal::float2x4(color * weights, weights);
     };
-    return bokeh.radius > 0.0F ? gather(gather, 0U, float4(0.0F), 0.0F) : pair_mix(sources, location.uv, location.uv, progress);
+    const auto blurred = [&] {
+        const auto sum = fold(0U, bokeh.taps, 1U, metal::float2x4(0.0F), gather);
+        return sum[0] / sum[1];
+    };
+    return bokeh.radius > 0.0F && bokeh.taps > 0U ? blurred() : pair_mix(sources, location.uv, location.uv, progress);
 }
 
 static inline auto paired(const shader_flow_morph flow, const Pair_location location, const float progress, const Pair_textures sources) -> float4 {
@@ -103,17 +105,17 @@ static inline auto paired(const shader_depth_push push, const Pair_location loca
     const float step = 1.0F / float(push.steps);
     const auto visible = [&](const float shift, const bool incoming) {
         const auto at_depth = [&](const float depth) { return location.uv + movement * shift * (1.0F - depth); };
-        const auto march = [&](const auto& self, const uint i, const float previous) __attribute__((always_inline)) -> float3 {
+        const auto march = [&](const uint i, const float4 held) {
             const float depth = metal::min(1.0F, float(i) * step);
             const float2 at = at_depth(depth);
             const float sampled = metal::all(at == metal::saturate(at)) ? sources.depth(at, incoming) : -1.0F;
             const bool valid = sampled >= 0.0F && sampled <= 1.0F;
             const float delta = valid ? sampled - depth : 0.0F;
             const bool hit = valid && delta <= 0.0F && delta >= -2.0F * step;
-            const float offset = previous > 0.0F && hit ? step * delta / (previous - delta) : 0.0F;
-            return hit ? float3(at_depth(depth + offset), 1.0F) : i < push.steps ? self(self, i + 1U, delta) : float3(location.uv, 0.0F);
+            const float offset = held.w > 0.0F && hit ? step * delta / (held.w - delta) : 0.0F;
+            return hit ? float4(at_depth(depth + offset), 1.0F, delta) : float4(location.uv, 0.0F, delta);
         };
-        return march(march, 0U, 0.0F);
+        return fold(0U, push.steps + 1U, 1U, float4(location.uv, 0.0F, 0.0F), march, [](const float4 held) { return held.z == 0.0F; }).xyz;
     };
     const float3 from = visible(progress, false);
     const float3 to = visible(progress - 1.0F, true);

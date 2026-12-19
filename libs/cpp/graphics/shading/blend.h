@@ -122,16 +122,15 @@ static inline auto blend_normal_premul(const metal::vec<T, 4> backdrop, const me
     return metal::fma(backdrop, metal::vec<T, 4>(T(1) - source.a), source);
 }
 
+static inline auto blend_source(const float4 backdrop, const float4 source, const Blending_mode_code mode) -> float3 {
+    const float3 overlap = source.a * blend(mode, unpremultiply_translucent(backdrop).rgb, unpremultiply_translucent(source).rgb);
+    return backdrop.a == 1.0F ? overlap : metal::mix(source.rgb, overlap, backdrop.a);
+}
+
 template <typename T>
 static inline auto blend_premultiplied(const metal::vec<T, 4> backdrop, const metal::vec<T, 4> source, const Blending_mode_code mode) -> metal::vec<T, 4> {
-    const auto mixed = [&] {
-        const float4 under = float4(backdrop);
-        const float4 over = float4(source);
-        const float3 overlap = blend(mode, under.rgb / under.a, over.rgb / over.a);
-        const float3 light = metal::fma(over.rgb, float3(1.0F - under.a), overlap * (under.a * over.a));
-        return metal::vec<T, 4>(blend_normal_premul(under, float4(light, over.a)));
-    };
     const bool normal = mode == blending_mode_code_normal || mode == blending_mode_code_dissolve || backdrop.a == T(0) || source.a == T(0);
+    const auto mixed = [&] { return metal::vec<T, 4>(blend_normal_premul(float4(backdrop), float4(blend_source(float4(backdrop), float4(source), mode), float(source.a)))); };
     return normal ? blend_normal_premul(backdrop, source) : mode == blending_mode_code_screen ? premul_screen(backdrop, source) : mixed();
 }
 

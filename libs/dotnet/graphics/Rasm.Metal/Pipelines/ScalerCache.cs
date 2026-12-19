@@ -1,7 +1,6 @@
 using System.Numerics;
 using System.Runtime.InteropServices;
 using BitFaster.Caching;
-using BitFaster.Caching.Lru;
 using CoreGraphics;
 using Foundation;
 using Metal;
@@ -38,11 +37,11 @@ internal sealed class LockedScaler<T>(T scaler) : IDisposable where T : IDisposa
 
 internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
     private readonly IScopedCache<SpatialKey, LockedScaler<IMTLFXSpatialScaler>> _spatial =
-        new ConcurrentLruBuilder<SpatialKey, LockedScaler<IMTLFXSpatialScaler>>().WithCapacity(16).AsScopedCache().WithAtomicGetOrAdd().Build();
+        PipelineCache.Scoped<SpatialKey, LockedScaler<IMTLFXSpatialScaler>>(16);
     private readonly IScopedCache<TemporalKey, LockedScaler<IMTLFXTemporalScaler>> _temporal =
-        new ConcurrentLruBuilder<TemporalKey, LockedScaler<IMTLFXTemporalScaler>>().WithCapacity(8).AsScopedCache().WithAtomicGetOrAdd().Build();
+        PipelineCache.Scoped<TemporalKey, LockedScaler<IMTLFXTemporalScaler>>(8);
     private readonly IScopedCache<TemporalDenoisedKey, LockedScaler<IMTLFXTemporalDenoisedScaler>> _temporalDenoised =
-        new ConcurrentLruBuilder<TemporalDenoisedKey, LockedScaler<IMTLFXTemporalDenoisedScaler>>().WithCapacity(8).AsScopedCache().WithAtomicGetOrAdd().Build();
+        PipelineCache.Scoped<TemporalDenoisedKey, LockedScaler<IMTLFXTemporalDenoisedScaler>>(8);
 
     static ScalerCache() => _ = NativeLibrary.TryLoad(Constants.MetalFXLibrary, out _);
 
@@ -181,7 +180,7 @@ internal static class Upscaling {
                 (scaler.JitterOffsetX, scaler.JitterOffsetY) = (inputs.Jitter.X, inputs.Jitter.Y);
                 (scaler.MotionVectorScaleX, scaler.MotionVectorScaleY) = (inputs.MotionScale.X, inputs.MotionScale.Y);
                 (scaler.DepthReversed, scaler.Reset) = (inputs.DepthReversed, inputs.Reset);
-            }, scaler.Encode)
+            }, scaler.Encode, temporal: true)
             select encoded).Bracket();
 
     private static IO<Unit> TemporalDenoised(
@@ -217,7 +216,7 @@ internal static class Upscaling {
                 (scaler.MotionVectorScaleX, scaler.MotionVectorScaleY) = (inputs.MotionScale.X, inputs.MotionScale.Y);
                 (scaler.DepthReversed, scaler.ShouldResetHistory) = (inputs.DepthReversed, inputs.Reset);
                 (scaler.WorldToViewMatrix, scaler.ViewToClipMatrix) = ((NMatrix4)Matrix4x4.Transpose(guides.WorldToView), (NMatrix4)Matrix4x4.Transpose(guides.ViewToClip));
-            }, scaler.Encode)
+            }, scaler.Encode, temporal: true)
             select encoded).Bracket();
 
     private static IO<(TemporalKey Key, IMTLTexture Depth, IMTLTexture Motion, Option<IMTLTexture> Reactive, Option<IMTLTexture> Exposure)> Tracked(
@@ -241,7 +240,8 @@ internal static class Upscaling {
 
     private static IO<Unit> Scaled<T>(
         CommandScope scope, LockedScaler<T> held, MPSImage destination, PixelExtent extent, (MTLTextureUsage Usage, Action<IMTLTexture?> Bind) output,
-        (Option<IMTLTexture> Texture, MTLTextureUsage Usage, Action<IMTLTexture?> Bind)[] inputs, Action configure, Action<IMTLCommandBuffer> encode) where T : IDisposable {
+        (Option<IMTLTexture> Texture, MTLTextureUsage Usage, Action<IMTLTexture?> Bind)[] inputs, Action configure, Action<IMTLCommandBuffer> encode, bool temporal = false)
+        where T : IDisposable {
         IMTLTexture target = destination.Texture;
         Seq<IMTLTexture> read = toSeq(inputs).Bind(static input => input.Texture.ToSeq()).Strict();
         return from supported in IO.lift(() => toSeq(inputs).Traverse(input => input.Texture.Map(texture => Fault.Unless(texture.Supports(scope.Encoder.Device, input.Usage),
@@ -267,12 +267,17 @@ internal static class Upscaling {
                     System.Array.ForEach(inputs, static input => input.Bind(input.Texture.ValueUnsafe()));
                     output.Bind(written);
                     encode(scope.Stream.RootCommandBuffer);
-                    return unit;
+                    return temporal ? Submitted() : unit;
                 } finally {
                     System.Array.ForEach(inputs, static input => input.Bind(null));
                     output.Bind(null);
                 }
             }
+        }
+
+        Unit Submitted() {
+            scope.Stream.CommitAndContinue();
+            return unit;
         }
     }
 

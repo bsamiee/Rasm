@@ -92,7 +92,7 @@ public static class SqlTables {
                        DataReason.Unsupported,
                        (Row: typeof(TRow), Column: entry.Sort.Column.MemberName)))
                    .As()
-               from predicate in where.Traverse(term => term.Predicate(mapping)).As()
+               from predicate in @where.Traverse(term => term.Predicate(mapping)).As()
                from seek in after.Traverse(cursor => SeekPredicate(entity, mapping, order, descriptors, cursor)).As()
                let sorts = order.Zip(descriptors, static (sort, descriptor) => (Sort: sort, Nullable: sort.Column.IsNullable(descriptor))).Strict()
                select (Func<DataConnection, IO<Seq<TRow>>>)(db => Statement(
@@ -107,21 +107,21 @@ public static class SqlTables {
                            static (rows, count) => rows.Take(count))
                        .ToArrayAsync(token))
                    .Map(static rows => toSeq(rows)));
-
-        static IQueryable<TRow> Ordered(IQueryable<TRow> source, Seq<(RowSort<TRow> Sort, bool Nullable)> keys)
-            => keys.Head.Match(
-                Some: first => {
-                    IOrderedQueryable<TRow> initial = first.Sort.Order switch {
-                        SortOrder.Ascending => source.OrderBy(first.Sort.Column.Selector, Nulls(first.Sort.Nulls, first.Nullable)),
-                        SortOrder.Descending => source.OrderByDescending(first.Sort.Column.Selector, Nulls(first.Sort.Nulls, first.Nullable)),
-                    };
-                    return keys.Tail.Fold(initial, static (ordered, next) => next.Sort.Order switch {
-                        SortOrder.Ascending => ordered.ThenBy(next.Sort.Column.Selector, Nulls(next.Sort.Nulls, next.Nullable)),
-                        SortOrder.Descending => ordered.ThenByDescending(next.Sort.Column.Selector, Nulls(next.Sort.Nulls, next.Nullable)),
-                    });
-                },
-                None: () => source);
     }
+
+    public static IQueryable<TRow> Ordered<TRow>(IQueryable<TRow> source, Seq<(RowSort<TRow> Sort, bool Nullable)> keys) where TRow : class
+        => keys.Head.Match(
+            Some: first => {
+                IOrderedQueryable<TRow> initial = first.Sort.Order switch {
+                    SortOrder.Ascending => source.OrderBy(first.Sort.Column.Selector, Nulls(first.Sort.Nulls, first.Nullable)),
+                    SortOrder.Descending => source.OrderByDescending(first.Sort.Column.Selector, Nulls(first.Sort.Nulls, first.Nullable)),
+                };
+                return keys.Tail.Fold(initial, static (ordered, next) => next.Sort.Order switch {
+                    SortOrder.Ascending => ordered.ThenBy(next.Sort.Column.Selector, Nulls(next.Sort.Nulls, next.Nullable)),
+                    SortOrder.Descending => ordered.ThenByDescending(next.Sort.Column.Selector, Nulls(next.Sort.Nulls, next.Nullable)),
+                });
+            },
+            None: () => source);
 
     public static Fin<Func<DataConnection, IO<long>>> Count<TRow>(MappingSchema mapping, Option<Filter<TRow>> where) where TRow : class
         => where
@@ -241,7 +241,7 @@ public static class SqlTables {
         Seq<string> assignments = (plan.UpdateColumns.IsEmpty ? Seq(plan.KeyColumns[0]) : plan.UpdateColumns)
             .Map(static column => $"{column.Quoted} = _v.{column.Quoted}");
         Fin<string> joinFin = plan.KeyColumns
-            .Traverse(Fin<string> (key) => key.Column.CanBeNull
+            .Traverse<Fin, string>(key => key.Column.CanBeNull
                 ? dialect.NullSafeEquals($"_t.{key.Quoted}", $"_v.{key.Quoted}")
                 : $"_t.{key.Quoted} = _v.{key.Quoted}")
             .As()
@@ -265,10 +265,10 @@ public static class SqlTables {
         TablePlan plan = TablePlan.For<TRow>(db, names, keys);
         int width = plan.KeyColumns.Count;
         int batch = plan.BatchSize(width);
-        Seq<(TRow Row, object?[] Values, bool HasNull)> keyed = Keyed(keys, rows)
+        Seq<(object?[] Values, bool HasNull)> keyed = Keyed(keys, rows)
             .Map(row => {
                 object?[] values = [.. plan.KeyColumns.Map(column => column.Column.GetProviderValue(row))];
-                return (Row: row, Values: values, HasNull: Array.Exists(values, static value => value is null));
+                return (Values: values, HasNull: System.Array.Exists(values, static value => value is null));
             })
             .Strict();
         Seq<object?[]> nonNull = keyed.Filter(static item => !item.HasNull).Map(static item => item.Values).Strict();
@@ -302,7 +302,7 @@ public static class SqlTables {
                         (Cells: Seq<DataParameter>(), Disjuncts: Seq<string>()),
                         (rowState, values) => {
                             (Seq<DataParameter> nextCells, Seq<string> parts) = plan.KeyColumns.Zip(toSeq(values)).Fold(
-                                (Cells: rowState.Cells, Parts: Seq<string>()),
+                                (rowState.Cells, Parts: Seq<string>()),
                                 (cellState, entry) => entry.Second is { } held
                                     ? (
                                         Cells: cellState.Cells.Add(new DataParameter(Parameter(cellState.Cells.Count), held, entry.First.Type)),
@@ -359,22 +359,24 @@ public static class SqlTables {
                 None: () => StoreMapping.IsNull(sort.Column.Access(row)));
             Fin<Option<Expression>> strictlyAfter = value.Match<Fin<Option<Expression>>>(
                 Some: held => sort.Column
-                    .SeekCompared(row, sort.Order is SortOrder.Ascending ? CompareOp.Gt : CompareOp.Lt, held, mapping)
+                    .SeekCompared(row, sort.Order switch { SortOrder.Ascending => CompareOp.Gt, SortOrder.Descending => CompareOp.Lt }, held, mapping)
                     .Map(compared => Some<Expression>(sort.Nulls is NullOrder.Last && sort.Column.IsNullable(descriptor)
                         ? Expression.OrElse(compared, StoreMapping.IsNull(sort.Column.Access(row)))
                         : compared)),
-                None: () => sort.Nulls is NullOrder.First ? Some(StoreMapping.IsNotNull(sort.Column.Access(row))) : Option<Expression>.None);
+                None: () => sort.Nulls switch {
+                    NullOrder.First => Some(StoreMapping.IsNotNull(sort.Column.Access(row))),
+                    NullOrder.Last => None,
+                });
             return (equal, strictlyAfter).Apply(static (eq, after) => (Equal: eq, After: after)).As();
         }
     }
 
-    private static Sql.NullsPosition Nulls(NullOrder nulls, bool nullable)
-        => !nullable
-            ? Sql.NullsPosition.None
-            : nulls switch {
-                NullOrder.First => Sql.NullsPosition.First,
-                NullOrder.Last => Sql.NullsPosition.Last,
-            };
+    private static Sql.NullsPosition Nulls(NullOrder policy, bool nullable)
+        => (nullable, policy) switch {
+            (false, _) => Sql.NullsPosition.None,
+            (true, NullOrder.First) => Sql.NullsPosition.First,
+            (true, NullOrder.Last) => Sql.NullsPosition.Last,
+        };
 
     internal static string Parameter(int index) => string.Create(CultureInfo.InvariantCulture, $"p{index}");
 
@@ -411,17 +413,7 @@ public static class SqlTables {
     private static bool HasDbException(Exception thrown) => thrown is DbException || (thrown.InnerException is { } inner && HasDbException(inner));
 }
 
-file sealed record TablePlanKey(
-    int MappingConfigurationId,
-    Type ProviderType,
-    string ProviderName,
-    Type RowType,
-    SqlObjectName TableName,
-    Seq<string> KeyMembers,
-    int? MaxParametersForBatch,
-    int? MaxBatchSize);
-
-file sealed record TablePlan(
+internal sealed record TablePlan(
     string TableName,
     Seq<ColumnDescriptor> Keys,
     Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> InsertColumns,
@@ -432,6 +424,16 @@ file sealed record TablePlan(
     Option<string> OverwritingClause,
     int ParameterBudget,
     int MaxBatchSize) {
+    private sealed record TablePlanKey(
+        int MappingConfigurationId,
+        Type ProviderType,
+        string ProviderName,
+        Type RowType,
+        SqlObjectName TableName,
+        Seq<string> KeyMembers,
+        int? MaxParametersForBatch,
+        int? MaxBatchSize);
+
     private static readonly ConditionalWeakTable<MappingSchema, ConcurrentDictionary<TablePlanKey, TablePlan>> s_cache = [];
 
     internal int BatchSize(int width) {
@@ -453,7 +455,7 @@ file sealed record TablePlan(
             options.MaxParametersForBatch,
             options.MaxBatchSize);
         ConcurrentDictionary<TablePlanKey, TablePlan> plans = s_cache.GetOrCreateValue(db.MappingSchema);
-        return plans.GetOrAdd(key, _ => Build(entity, names, resolvedKeys, options));
+        return plans.GetOrAdd(key, static (_, source) => Build(source.entity, source.names, source.resolvedKeys, source.options), (entity, names, resolvedKeys, options));
     }
 
     private static TablePlan Build(EntityDescriptor entity, ISqlBuilder names, Seq<ColumnDescriptor> keys, BulkCopyOptions options) {

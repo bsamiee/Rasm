@@ -7,6 +7,7 @@ description       = "Render queues, background-render supervision, light rigs, s
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.rendering"]
 import-namespaces = ["rasm"]
+requires-python   = "==3.13.*"
 
 dependencies = [
     # --- [CORE]
@@ -53,3 +54,8 @@ dev-mode-dirs              = ["../../../../.config/python/rasm-rendering"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/rendering" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../pyproject.toml"

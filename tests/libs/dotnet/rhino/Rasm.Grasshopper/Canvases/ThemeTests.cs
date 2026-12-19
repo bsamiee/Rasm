@@ -153,16 +153,18 @@ public sealed class ThemeTests {
     [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
     public Task IconTreatmentComposesWithSkinIconFilterWithoutDiscardingIt()
         => RhinoHost.RunAsync((
-            let skin = Skin.DefaultLit.WithIcons(new IconsSkin(IconPalette.GrasshopperDefault, [new Modifier.Saturation(-100)]))
+            from skin in IO.lift(static () => Skin.DefaultLit.WithIcons(new IconsSkin(IconPalette.GrasshopperDefault, [new Modifier.Saturation(-100)])))
             let treatment = IconTreatment.Empty + new IconTreatment.Filtered(static color => color.WithA(0.5f))
             let icon = ComponentIcons.Vector(new Size(24, 24), static builder => builder.Box(2, 2, 22, 22))
-            from rejected in ComponentIcons.Raster(icon, skin, new Size(24, 24), Colors.White, treatment, padding: -1).Try().Run().As()
-            from bitmap in use(ComponentIcons.Raster(icon, skin, new Size(24, 24), Colors.White, treatment))
+            let size = new Size(32, 28)
+            from rejected in ComponentIcons.Raster(icon, skin, size, Colors.White, treatment, padding: -1).Try().Run().As()
+            from bitmap in use(ComponentIcons.Raster(icon, skin, size, Colors.White, treatment))
             from observed in IO.lift(() => {
                 _ = Expect.FailedReason(rejected, RhinoReason.OutOfRange);
-                Assert.Equal(new Size(24, 24), bitmap.Size);
+                Assert.Equal(size, bitmap.Size);
                 using Graphics graphics = new(bitmap);
-                IconContext drawing = ComponentIcons.Drawing(Context.CreateFromBitmap(bitmap, graphics), new RectangleF(0, 0, 24, 24), skin, Colors.White, treatment);
+                IconContext drawing = ComponentIcons.Drawing(Context.CreateFromBitmap(bitmap, graphics),
+                    new RectangleF(0, 0, size.Width, size.Height), skin, Colors.White, treatment);
                 Color resolved = drawing.ResolveSpecialColour(Colors.Red);
                 Assert.InRange(float.Abs(resolved.R - resolved.G), 0f, 0.02f);
                 Assert.InRange(float.Abs(resolved.G - resolved.B), 0f, 0.02f);

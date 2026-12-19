@@ -20,7 +20,7 @@ public enum WriteState {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public closed record SaveDestination {
+public closed partial record SaveDestination {
     private const int DarwinCaseSensitive = 11;
 
     public sealed record Document(FilePath Path) : SaveDestination;
@@ -49,7 +49,7 @@ public closed record SaveDestination {
         StringComparison comparison = OperatingSystem.IsWindows()
             ? StringComparison.OrdinalIgnoreCase
             : OperatingSystem.IsMacOS()
-                ? Posix.PathConf(ExistingAncestor(left), DarwinCaseSensitive) > 0 ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase
+                ? PathConf(ExistingAncestor(left), DarwinCaseSensitive) > 0 ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase
                 : StringComparison.Ordinal;
         return string.Equals(left, right, comparison);
     }
@@ -78,6 +78,9 @@ public closed record SaveDestination {
             : Path.GetDirectoryName(path) is { Length: > 0 } parent && !string.Equals(parent, path, StringComparison.Ordinal)
                 ? ExistingAncestor(parent)
                 : "/";
+
+    [LibraryImport("libc", EntryPoint = "pathconf", StringMarshalling = StringMarshalling.Utf8)]
+    private static partial nint PathConf(string path, int name);
 }
 
 public sealed record DocumentSave(
@@ -111,8 +114,10 @@ public sealed record DocumentSave(
     internal static IO<FileWritten> Observed(
         RhinoDoc doc, FilePath path, IO<bool> write, Option<ObjectTarget> scope = default, Option<FileWriteOptions> options = default, bool template = false)
         => atomIO(Option<DocumentSave>.None).Bind(captured =>
-            DocumentEvents.Saved.In(doc).Subscribe(save =>
-                    captured.Swap(held => held || Conversions.Present(!save.Automatic && save.Destination.Matches(path), save)))
+            DocumentEvents.Saved.In(doc).Subscribe(save => {
+                Option<DocumentSave> matching = Conversions.Present(!save.Automatic && save.Destination.Matches(path), save);
+                captured.Swap(held => held || matching);
+            })
                 >> write.Bind(accepted => captured.ValueIO.Bind(held => {
                     bool isTemplate = template || options.Exists(static heldOptions => heldOptions.WriteAsTemplate);
                     bool isBatch = options.Exists(static heldOptions => heldOptions.SuppressDialogBoxes);
@@ -174,9 +179,4 @@ public sealed record DocumentSave(
                Batch: row.batch,
                Some(state),
                Conversions.Present(row.failure is not 0, (Code: row.failure, Reason: Native.Text(row.reason))));
-}
-
-file static partial class Posix {
-    [LibraryImport("libc", EntryPoint = "pathconf", StringMarshalling = StringMarshalling.Utf8)]
-    internal static partial nint PathConf(string path, int name);
 }

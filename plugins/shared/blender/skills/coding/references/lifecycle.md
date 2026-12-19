@@ -4,14 +4,13 @@
 
 ## [01]-[FILE_LOADS]
 
-File loads drop non-`persistent` handlers and timers, msgbus subscriptions, and `driver_namespace` entries, and `register()` skips the new file. One persistent `load_post` handler replaces per-file state:
-- Startup runs `load_post` once after extensions register, every callback `register()` acquired live
-- Extensions enabled within a session see no `load_post`, and a one-shot persistent timer beside the handler seeds their state
+Keep registration resources for the extension lifetime and rebuild file-owned state after a load. File loads clear nonpersistent handlers and timers, message bus subscriptions, and `driver_namespace`.
+
+- Share idempotent file initialization between extension enablement and persistent `load_post`, which can both run at startup
 - `load_post` runs after versioning and before drivers and the depsgraph evaluate, evaluated reads and heavy work running from later timer steps
 - Subscriptions renew in the handler through `msgbus.clear_by_owner(<owner>)`, then every key subscribed again
 - `load_post_fail` and `save_post_fail` close the state `load_pre` and `save_pre` opened, and `save_pre` writes reach the save that fired it
-- GUI `wm.open_mainfile` or `wm.read_homefile` loads leave `context.window` `None` for the calling step
-- Later context reads in a GUI load's step run under `temp_override(window=window_manager.windows[0])`
+- After replacing a file, resolve live windows and editors again before scheduling UI work
 
 ## [02]-[UPDATES]
 
@@ -29,29 +28,13 @@ File loads drop non-`persistent` handlers and timers, msgbus subscriptions, and 
 
 ## [03]-[SCHEDULED_WRITES]
 
-Handler, msgbus, update, and render-thread bodies hand ID writes to a main-thread timer step polling every `interval` seconds for an unlocked interface and a ready predicate. Steps push an undo step named for a write that changed data, unpushed timer writes leaving `is_dirty` false and dropping at the next undo. Background runs hold no event loop and write at the call with no undo step:
+Callbacks pass detached values and ID keys to a queue drained by a main-thread timer when Blender is ready.
 
-```python
-class Write[**P](Protocol):
-    __name__: str
-
-    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> bool: ...
-
-
-def scheduled[**P](live: threading.Event, ready: Callable[[], bool], interval: float, write: Write[P], /, *args: P.args, **kwargs: P.kwargs) -> None:
-    def pending() -> bool:
-        return any(manager.is_interface_locked for manager in option.of_optional(bpy.context.window_manager).to_list()) or not ready()
-
-    def committed() -> None:
-        seq.iter(compress((bpy.path.display_name(write.__name__),), (write(*args, **kwargs),)), lambda message: bpy.ops.ed.undo_push(message=message))
-
-    def step() -> float | None:
-        return (interval if pending() else committed()) if live.is_set() else None
-
-    (partial(write, *args, **kwargs) if bpy.app.background else partial(bpy.app.timers.register, step))()
-```
-
-`depsgraph_update_post` handlers copy each transformed original's `session_uid` and call `scheduled(live, lambda: True, interval, grounded, uids)`. The step pushes a `Grounded` undo step when `grounded` lifts a sunk object to `z = 0` and returns `True`. `register()` sets `live` and `unregister()` clears it, and steps queued before `unregister()` return without writing through unloaded code.
+- Own the timer in registration. Discard and release pending work on file load, undo, redo, or disablement
+- Drain a queue snapshot outside its lock because a native call can invoke callbacks that enqueue more work
+- Resolve the originating window, scene, view layer, area, and region before an editor-dependent write
+- Run an undoable write and its `ed.undo_push` under the same override when the write changes data
+- Run background work synchronously at a main-thread entry point
 
 Writes end their own update cycle:
 - Update callbacks fire on every assignment, equal values included, and writes assign only differing values
@@ -60,23 +43,14 @@ Writes end their own update cycle:
 - Timers run through GUI renders, `is_interface_locked` true for the whole job under `use_lock_interface`
 - Timer writes during a locked render reach `depsgraph_update_post` after `render_complete`
 
-Work outlasting one callback runs as a `sys.executable` process (bundled Python without `bpy`), its result applied as a write once the process exits:
-
-```python
-def spawned(live: threading.Event, argv: tuple[str, ...], interval: float, applied: Write[[subprocess.Popen[bytes]]], /) -> None:
-    worker = subprocess.Popen((sys.executable, *argv))
-    scheduled(live, lambda: worker.poll() is not None, interval, applied, worker)
-```
-
-`applied` reads its result file and calls `worker.wait()`, returning at once in a timer step and blocking a background run until exit. Process pools (`multiprocessing`, `concurrent.futures`) fail before work starts, each child re-running `__main__` from `__file__` (`<blender string>`, a `--python` script).
+Run long work in a process and pass detached results to the main-thread entry. Use an importable worker module because spawned workers re-enter `__main__` and Blender script entry points can lack a runnable module path.
 
 ## [04]-[FRAMES]
 
 Frame and `render_*` handlers run on the render job thread beside viewport drawing in a GUI render, on the calling thread under `EXEC_DEFAULT` `render.render`:
 - Handlers changing data the viewport reads run under `RenderSettings.use_lock_interface`
 - `render_init` holds job-wide writes and per-job state, and both `render_complete` and `render_cancel` restore them
-- Timers registered from the job thread run on the main thread at the next event-loop pass while the render continues
-- `scheduled` writes leave the job thread through a timer registered from the job thread
+- Render callbacks enqueue work for an already registered main-thread timer
 
 ## [05]-[DRIVERS]
 

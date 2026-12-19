@@ -63,6 +63,7 @@ internal sealed record ArchIncrements(bool Enabled = true, bool PartsOfSpan = fa
     internal static CommandItem<Macro>.Run Item => Definition.Item with {
         Action = Macro.Of(Definition, new MacroStep.Enter()),
         Marked = new Condition<Option<RhinoDoc>>(static _ => IO.lift(static () => Current.Enabled)) {
+            Menus = true,
             Changed = static _ => ArchIncrements.Changed,
         },
         Alternate = new CommandItem<Macro>.Run(Definition.Presentation with { Caption = "Change increment units" },

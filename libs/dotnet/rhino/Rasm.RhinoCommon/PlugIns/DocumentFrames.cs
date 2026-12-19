@@ -46,6 +46,9 @@ public abstract record ChunkFrame(uint TypeCode) {
 
     public FrameWritePolicy WritePolicy { get; init; } = FrameWritePolicy.Default;
 
+    public static ChunkFrame<T> From<T>(ArchiveFrame<T> frame) where T : notnull, IEquatable<T>
+        => new(frame.TypeCode, frame.Codec, frame.Default, frame.Held, frame.Restore);
+
     internal bool MatchesRead(FileReadOptions options)
         => (options.OpenMode && ReadPolicy.HasFlag(FrameReadPolicy.Open))
             || (options.NewMode && ReadPolicy.HasFlag(FrameReadPolicy.New))
@@ -84,8 +87,6 @@ public sealed record ChunkFrame<T>(
 
     public Seq<Func<JsonNode, Fin<JsonNode>>> Migrations { get; init; }
 
-    public static ChunkFrame<T> From(ArchiveFrame<T> frame) => new(frame.TypeCode, frame.Codec, frame.Default, frame.Held, frame.Restore);
-
     public IO<Unit> Writable(RhinoDoc doc) => Writable(Session.Product.IfFail(Guid.Empty), doc);
 
     public IO<Unit> Writable(Guid plugInId, RhinoDoc doc)
@@ -100,7 +101,7 @@ public sealed record ChunkFrame<T>(
         => DocumentArchive.Preserved(doc, plugInId, TypeCode).Bind(newer => newer.Match(
             Some: held => DocumentArchive.WriteChunk(writer, TypeCode, held.Major, held.Minor, held.Payload),
             None: () => Held(doc, options)
-                .Bind(held => IO.lift(() => Codec.ToDictionary(held)))
+                .Bind(held => IO.lift<ArchivableDictionary>(() => Codec.ToDictionary(held)))
                 .Bind(dictionary => DocumentArchive.WriteChunk(writer, TypeCode, major: 1, minor: 0, dictionary))));
 
     internal override Fin<(bool Skipped, IO<Unit> Apply)> ReadPayload(Guid plugInId, RhinoDoc doc, BinaryArchiveReader reader, int major, int minor)
@@ -115,30 +116,25 @@ public sealed record ChunkFrame<T>(
 
     internal override Fin<object> DecodeOffline(BinaryArchiveReader reader, int major, int minor)
         => DocumentArchive.ReadDictionary(reader, TypeCode).Bind(Decode).Bind<object>(envelope => envelope switch {
-            Envelope<T, ArchivableDictionary>.Decoded { Value: var value } => Fin.Succ<object>(value),
+            Envelope<T, ArchivableDictionary>.Decoded { Value: var value } => value,
             Envelope<T, ArchivableDictionary>.Absent => Fault.Of(RhinoReason.Missing, (Codec.Name, TypeCode)),
             Envelope<T, ArchivableDictionary>.Newer { Raw: var raw } => Codec.Refusal(raw),
         });
 
-    private Fin<Envelope<T, ArchivableDictionary>> Decode(ArchivableDictionary stored) {
-        if (MinimumVersion <= 0 || stored.Version < MinimumVersion || stored.Version >= Codec.Version)
-            return Codec.FromDictionary(stored);
-
-        int needed = Codec.Version - MinimumVersion;
-        int start = stored.Version - MinimumVersion;
-        int steps = Codec.Version - stored.Version;
-        return from valid in Fault.Unless(needed > 0 && Migrations.Count >= needed, RhinoReason.Invalid, (Codec.Name, MinimumVersion, Codec.Version, Migrations.Count))
-               from bytes in (stored.TryGetBytes(nameof(CodecKind.Json), out byte[] raw) ? Optional(raw) : None)
-                   .ToFin(Fault.Of(RhinoReason.Unreadable, (Codec.Name, stored.Version)))
-               from parsed in DictionaryCodec.Decoded(Codec.Name, () => JsonNode.Parse(bytes))
-               from upgraded in Migrations.Skip(start).Take(steps).FoldM(parsed, static (current, step) => step(current)).As()
-               from encoded in Try.lift(() => JsonSerializer.SerializeToUtf8Bytes(upgraded, DictionaryCodec.Options)).Run()
-                   .MapFail(error => Fault.Of(RhinoReason.Unreadable, Codec.Name, inner: error))
-               let target = new ArchivableDictionary(Codec.Version, Codec.Name)
-               from decoded in Fault.Unless(target.Set(nameof(CodecKind.Json), encoded), RhinoReason.Declined, Codec.Name)
-                   .Bind(_ => Codec.FromDictionary(target))
-               select decoded;
-    }
+    private Fin<Envelope<T, ArchivableDictionary>> Decode(ArchivableDictionary stored)
+        => MinimumVersion <= 0 || stored.Version < MinimumVersion || stored.Version >= Codec.Version
+            ? Codec.FromDictionary(stored)
+            : from valid in Fault.Unless(Migrations.Count >= Codec.Version - MinimumVersion, RhinoReason.Invalid, (Codec.Name, MinimumVersion, Codec.Version, Migrations.Count))
+              from bytes in (stored.TryGetBytes(nameof(CodecKind.Json), out byte[] raw) ? Optional(raw) : None)
+                  .ToFin(Fault.Of(RhinoReason.Unreadable, (Codec.Name, stored.Version)))
+              from parsed in DictionaryCodec.Decoded(Codec.Name, () => JsonNode.Parse(bytes))
+              from upgraded in Migrations.Skip(stored.Version - MinimumVersion).Take(Codec.Version - stored.Version).FoldM(parsed, static (current, step) => step(current)).As()
+              from encoded in Try.lift(() => JsonSerializer.SerializeToUtf8Bytes(upgraded, DictionaryCodec.Options)).Run()
+                  .MapFail(error => Fault.Of(RhinoReason.Unreadable, Codec.Name, inner: error))
+              let target = new ArchivableDictionary(Codec.Version, Codec.Name)
+              from decoded in Fault.Unless(target.Set(nameof(CodecKind.Json), encoded), RhinoReason.Declined, Codec.Name)
+                  .Bind(_ => Codec.FromDictionary(target))
+              select decoded;
 }
 
 public sealed record ArchiveCompatibility {
@@ -181,18 +177,18 @@ public sealed record ArchiveCompatibility {
 
 internal sealed record PreservedChunk(int Major, int Minor, ArchivableDictionary Payload);
 
-file sealed record ChunkResult<T>(uint TypeCode, int Major, int Minor, long Position, string Dump, Fin<Option<T>> Outcome);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DocumentArchive {
+    private sealed record ChunkResult<T>(uint TypeCode, int Major, int Minor, long Position, string Dump, Fin<Option<T>> Outcome);
+
     private const uint ShortChunkMask = 0x8000_0000u;
     private const uint UserChunkMask = 0x4000_0000u;
     private const int DumpDepth = 2;
 
     // --- [VALIDATION]
 
-    public static bool IsValidUserTypeCode(uint typeCode) => (typeCode & ShortChunkMask) == 0u && (typeCode & UserChunkMask) != 0u;
+    public static bool IsValidUserTypeCode(uint typeCode) => (typeCode & ShortChunkMask) is 0u && (typeCode & UserChunkMask) is not 0u;
 
     // --- [WRITES]
 
@@ -219,15 +215,14 @@ public static class DocumentArchive {
     }
 
     internal static IO<Unit> WriteChunk(BinaryArchiveWriter archive, uint typeCode, int major, int minor, ArchivableDictionary payload)
-        => IO.lift(() => Fault.Unless(IsValidUserTypeCode(typeCode), RhinoReason.Invalid, typeCode))
-            .Bind(_ => use(
-                    IO.lift(() => Fault.Unless(archive.BeginWrite3dmChunk(typeCode, 0L), RhinoReason.Declined, typeCode)),
-                    _ => Calls.Accepted(archive.EndWrite3dmChunk))
-                .Bind(_ => from versioned in IO.lift(() => Fault.Unless(archive.Write3dmChunkVersion(major, minor), RhinoReason.Declined, (typeCode, major, minor)))
-                           from written in IO.lift(() => archive.WriteDictionary(payload))
-                           from clean in IO.lift(() => Fault.Unless(!archive.WriteErrorOccured, RhinoReason.Unwritable, typeCode))
-                           select unit)
-                .Bracket());
+        => (from valid in IO.lift(() => Fault.Unless(IsValidUserTypeCode(typeCode), RhinoReason.Invalid, typeCode))
+            from chunk in use(IO.lift(() => Fault.Unless(archive.BeginWrite3dmChunk(typeCode, 0L), RhinoReason.Declined, typeCode).Map(static _ => new object())),
+                _ => Calls.Accepted(archive.EndWrite3dmChunk))
+            from written in IO.lift(() => {
+                archive.Write3dmChunkVersion(major, minor);
+                archive.WriteDictionary(payload);
+            }).MapFail(error => Fault.Of(RhinoReason.Unwritable, typeCode, inner: error))
+            select written).Bracket();
 
     // --- [READS]
 
@@ -241,13 +236,13 @@ public static class DocumentArchive {
                 None: () => ReadDictionary(archive, typeCode).Map(payload => (
                     Skipped: true,
                     Action: Some(StorePreserved(doc, plugInId, typeCode, new PreservedChunk(major, minor, payload.Clone()))))))))
-            .Bind(entries => entries.FoldM(Seq<ArchiveDiagnostic>(), (diagnostics, entry) => entry.Outcome.Match(
-                Succ: action => action.Match(
-                    Some: apply => apply.Map(_ => diagnostics)
-                        | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => ignore(archive.ReadErrorOccured = true))
-                            .Map(_ => diagnostics.Add(new ArchiveDiagnostic(entry.TypeCode, entry.Major, entry.Minor, entry.Position, entry.Dump, error)))),
-                    None: () => IO.pure(diagnostics)),
-                Fail: error => IO.pure(diagnostics.Add(new ArchiveDiagnostic(entry.TypeCode, entry.Major, entry.Minor, entry.Position, entry.Dump, error))))));
+            .Bind(entries => entries.FoldM(Seq<ArchiveDiagnostic>(), (diagnostics, entry) => {
+                Seq<ArchiveDiagnostic> Reported(Error error) => diagnostics.Add(new ArchiveDiagnostic(entry.TypeCode, entry.Major, entry.Minor, entry.Position, entry.Dump, error));
+                return entry.Outcome.Match(
+                    Succ: action => action.IfNone(unitIO).Map(_ => diagnostics)
+                        | @catch(static error => !error.Is(Errors.Cancelled), error => IO.lift(() => ignore(archive.ReadErrorOccured = true).Return(Reported(error)))),
+                    Fail: error => IO.pure(Reported(error)));
+            }));
     }
 
     public static IO<HashMap<uint, Fin<object>>> ReadOffline(Guid plugInId, File3dm file, File3dmPlugInData entry, Seq<ChunkFrame> frames) {
@@ -258,7 +253,7 @@ public static class DocumentArchive {
                     Some: frame => frame.DecodeOffline(archive, major, minor).Map(static value => (Skipped: false, Value: Some(value))),
                     None: static () => (Skipped: true, Value: Option<object>.None)));
                 HashMap<uint, Fin<object>> decoded = entries.Fold(HashMap<uint, Fin<object>>(), static (map, row) => row.Outcome.Match(
-                    Succ: found => found.Match(Some: value => map.AddOrUpdate(row.TypeCode, Fin.Succ(value)), None: () => map),
+                    Succ: found => found.Match(Some: value => map.AddOrUpdate(row.TypeCode, value), None: () => map),
                     Fail: error => map.AddOrUpdate(row.TypeCode, error)));
                 answer(decoded);
                 return true;
@@ -269,63 +264,45 @@ public static class DocumentArchive {
 
     internal static Fin<ArchivableDictionary> ReadDictionary(BinaryArchiveReader archive, uint typeCode)
         => Try.lift(archive.ReadDictionary).Run()
-            .MapFail(error => Fault.Of(RhinoReason.Unreadable, typeCode, inner: error))
-            .Bind(dictionary => Optional(dictionary).ToFin(Fault.Of(RhinoReason.Unreadable, typeCode)))
-            .Bind(dictionary => Fault.Unless(!archive.ReadErrorOccured, RhinoReason.Unreadable, typeCode).Map(_ => dictionary));
+            .MapFail(error => Fault.Of(RhinoReason.Unreadable, typeCode, inner: error));
 
     private static Seq<ChunkResult<T>> ReadChunks<T>(BinaryArchiveReader archive, Func<uint, int, int, Fin<(bool Skipped, Option<T> Value)>> handle)
-        => toSeq(LanguageExt.List.unfold(true, active => {
-            if (!active || archive.AtEnd())
-                return Option<(ChunkResult<T>, bool)>.None;
+        => toSeq(LanguageExt.List.unfold(!archive.AtEnd(), active => active ? NextChunk(archive, handle) : None)).Strict();
 
-            ulong startOffset = archive.CurrentPosition;
-            long position = long.CreateSaturating(startOffset);
-            if (!archive.BeginRead3dmChunk(out uint typeCode, out _)) {
-                if (archive.AtEnd())
-                    return Option<(ChunkResult<T>, bool)>.None;
+    private static Option<(ChunkResult<T>, bool)> NextChunk<T>(BinaryArchiveReader archive, Func<uint, int, int, Fin<(bool Skipped, Option<T> Value)>> handle) {
+        ulong start = archive.CurrentPosition;
+        long position = long.CreateSaturating(start);
+        bool prior = archive.ReadErrorOccured;
+        archive.ReadErrorOccured = false;
+        bool opened = archive.BeginRead3dmChunk(out uint code, out _);
+        (bool skipped, int major, int minor, Fin<Option<T>> outcome) = (true, 0, 0, Option<T>.None);
+        try {
+            (skipped, outcome) = opened
+                ? Try.lift(() => archive.Read3dmChunkVersion(out major, out minor)).Run()
+                    .MapFail(error => Fault.Of(RhinoReason.Unreadable, (code, position), inner: error))
+                    .Bind(_ => Try.lift<(bool Skipped, Option<T> Value)>(() => handle(code, major, minor)).Run())
+                    .Match<(bool, Fin<Option<T>>)>(Succ: static result => (result.Skipped, result.Value), Fail: static error => (true, error))
+                : (true, Fault.Of(RhinoReason.Unreadable, position));
+        } finally {
+            bool ended = !opened || archive.EndRead3dmChunk(suppressPartiallyReadChunkWarning: skipped);
+            outcome = (!ended || archive.ReadErrorOccured) && outcome.IsSucc ? Fault.Of(RhinoReason.Unreadable, (code, major, minor, position)) : outcome;
+            archive.ReadErrorOccured |= prior;
+        }
 
-                string dump = DumpChunk(archive, startOffset);
-                archive.ReadErrorOccured = true;
-                return Some((new ChunkResult<T>(0u, 0, 0, position, dump, Fault.Of(RhinoReason.Unreadable, position)), false));
-            }
+        bool more = !archive.AtEnd();
+        return opened || more ? Some((new ChunkResult<T>(code, major, minor, position, outcome.IsFail ? DumpChunk(archive, start) : "", outcome), opened && more)) : None;
+    }
 
-            (bool skipped, int major, int minor, Fin<Option<T>> outcome) = (true, 0, 0, Option<T>.None);
-            try {
-                if (archive.Read3dmChunkVersion(out int readMajor, out int readMinor)) {
-                    (major, minor) = (readMajor, readMinor);
-                    Fin<(bool Skipped, Option<T> Value)> handled = Try.lift(() => handle(typeCode, readMajor, readMinor)).Run().Bind(identity);
-                    (skipped, outcome) = handled.Match(
-                        Succ: static result => (result.Skipped, Fin.Succ(result.Value)),
-                        Fail: static error => (true, Fin.Fail<Option<T>>(error)));
-                } else {
-                    outcome = Fault.Of(RhinoReason.Unreadable, (typeCode, position));
-                }
-            } finally {
-                bool ended = archive.EndRead3dmChunk(suppressPartiallyReadChunkWarning: skipped);
-                if (!ended && outcome.IsSucc)
-                    outcome = Fault.Of(RhinoReason.Unreadable, (typeCode, major, minor, position));
-            }
-
-            if (outcome.IsFail) {
-                ulong afterOffset = archive.CurrentPosition;
-                string dump = DumpChunk(archive, startOffset);
-                _ = archive.SeekFromStart(afterOffset);
-                archive.ReadErrorOccured = true;
-                return Some((new ChunkResult<T>(typeCode, major, minor, position, dump, outcome), !archive.AtEnd()));
-            }
-
-            return Some((new ChunkResult<T>(typeCode, major, minor, position, "", outcome), !archive.AtEnd()));
-        })).Strict();
-
-    private static string DumpChunk(BinaryArchiveReader archive, ulong startOffset)
-        => Try.lift(() => {
-            if (!archive.SeekFromStart(startOffset))
-                return "";
-
+    private static string DumpChunk(BinaryArchiveReader archive, ulong start) {
+        ulong resume = archive.CurrentPosition;
+        try {
             using TextLog log = new();
-            _ = archive.Dump3dmChunk(log, DumpDepth);
-            return log.ToString();
-        }).Run().IfFail("");
+            return Try.lift(() => archive.SeekFromStart(start) ? ignore(archive.Dump3dmChunk(log, DumpDepth)).Return(log.ToString()) : "").Run().IfFail("");
+        } finally {
+            _ = archive.SeekFromStart(resume);
+            archive.ReadErrorOccured = true;
+        }
+    }
 
     // --- [PRESERVATION]
 

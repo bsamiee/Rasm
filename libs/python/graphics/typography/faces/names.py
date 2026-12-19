@@ -75,8 +75,3 @@ class GlyphName(msgspec.Struct, frozen=True, kw_only=True, dict=True):
             form=next((Form(suffix) for suffix in suffixes if suffix in Form), Form.ISOL),
             suffixes=tuple(suffix for suffix in suffixes if suffix not in Form),
         )
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Form", "GlyphName"]

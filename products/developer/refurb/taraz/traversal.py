@@ -7,12 +7,13 @@ from types import NoneType
 from typing import override
 
 from expression import NOTHING, Some
-from expression.collections import Seq
+from expression.collections import Seq, seq
 from mypy.nodes import (
     AssignmentExpr,
     AwaitExpr,
     CallExpr,
     ConditionalExpr,
+    DictionaryComprehension,
     Expression,
     ExpressionStmt,
     FuncItem,
@@ -113,6 +114,12 @@ def evaluated[N: Node](root: Node, /, *kinds: type[N]) -> tuple[N, ...]:
     return tuple(found for found in dict.fromkeys(descended((root,), _framed)) if isinstance(found, kinds))
 
 
+def iteration(comprehension: GeneratorExpr | DictionaryComprehension, /) -> tuple[Expression, ...]:
+    """Result expressions, inner iterables, and filters evaluated per iteration."""
+    output = (comprehension.left_expr,) if isinstance(comprehension, GeneratorExpr) else tuple(filter(None, (comprehension.key, comprehension.value)))
+    return (*output, *comprehension.sequences[1:], *chain.from_iterable(comprehension.condlists))
+
+
 def bound(values: Iterable[Expression], /) -> Iterator[Expression]:
     """Values an assignment can bind: each value, a walrus's own, both branches of a conditional, the result side of `and`, and both sides of `or`."""
 
@@ -168,8 +175,9 @@ def same(left: object, right: object, /) -> bool:
 
 def inert(expression: Expression, /) -> bool:
     """Whether an expression awaits, yields, and binds nothing and calls builtins without effects alone, so it can run once, never, or later with one result."""
-    return not walked(expression, AwaitExpr, YieldExpr, YieldFromExpr, AssignmentExpr) and all(
-        (name := resolved(call.callee)) in _EFFECTLESS or name.rpartition(".")[0] in _IMMUTABLE for call in walked(expression, CallExpr)
+    return all(
+        isinstance(part, CallExpr) and ((name := resolved(part.callee)) in _EFFECTLESS or name.rpartition(".")[0] in _IMMUTABLE)
+        for part in walked(expression, AwaitExpr, YieldExpr, YieldFromExpr, AssignmentExpr, CallExpr)
     )
 
 
@@ -178,9 +186,7 @@ def inert(expression: Expression, /) -> bool:
 
 @accept.register
 def _template(node: TemplateStrExpr, visitor: TraverserVisitor) -> None:
-    for part in node.items:
-        for value in filter(None, (part[0], part[3]) if isinstance(part, tuple) else (part,)):
-            visitor.accept(value)
+    seq.iter(visitor.accept)(chain.from_iterable(filter(None, (part[0], part[3])) if isinstance(part, tuple) else (part,) for part in node.items))
 
 
 @accept.register(TypeFormExpr)
@@ -191,4 +197,4 @@ def _childless(_node: TypeFormExpr | None, _visitor: TraverserVisitor) -> None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("bound", "descended", "evaluated", "fields", "inert", "paired", "same", "steps", "walked")
+__all__ = ("bound", "descended", "evaluated", "fields", "inert", "iteration", "paired", "same", "steps", "walked")

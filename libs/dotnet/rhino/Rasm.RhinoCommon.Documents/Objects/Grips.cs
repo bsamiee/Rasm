@@ -99,13 +99,13 @@ public abstract class DefinedObjectGrips<TSelf, T> : CustomObjectGrips
     protected DefinedObjectGrips(T state, Seq<Point3d> locations) : base(TSelf.Definition.GripsType) {
         _state = state;
         foreach (Point3d point in locations) {
-            CustomGripObject grip = new();
+            CustomGripObject? grip = new();
             try {
                 grip.OriginalLocation = point;
                 AddGrip(grip);
-            } catch {
-                grip.Dispose();
-                throw;
+                grip = null;
+            } finally {
+                grip?.Dispose();
             }
         }
     }
@@ -240,11 +240,10 @@ public static unsafe class Grips {
             : (from resolved in IO.lift(() => Resolved(doc, grips))
                from valid in IO.lift(Calls.Each(resolved, (grip, index) =>
                    Fault.Unless(morph.MorphPoint(grip.OriginalLocation).IsValid, RhinoReason.Invalid, (grip.OwnerId, grip.Index), index)))
-               from moved in toSeq(resolved.GroupBy(static grip => grip.OwnerId)).MapM(group =>
-                   Native.Available
-                       ? IO.lift(() => MorphNative(doc, group.Key, toSeq(group).Map(static grip => grip.Index).Strict(), morph))
-                       : IO.lift(() => toSeq(group).Iter(grip => grip.Move(morph.MorphPoint(grip.OriginalLocation)))))
-               select unit).OnMainThread;
+               select toSeq(resolved.GroupBy(static grip => grip.OwnerId)))
+                .Bind(owners => owners.IterM(owned => Native.Available
+                    ? IO.lift(() => MorphNative(doc, owned.Key, toSeq(owned).Map(static grip => grip.Index).Strict(), morph))
+                    : IO.lift(() => toSeq(owned).Iter(grip => grip.Move(morph.MorphPoint(grip.OriginalLocation)))))).OnMainThread;
 
     public static IO<Unit> UndoMove(RhinoDoc doc, Seq<GripReference> grips)
         => IO.lift(() => Resolved(doc, grips).Map(static found => found.Iter(static grip => grip.UndoMove()))).OnMainThread;
@@ -308,7 +307,7 @@ public static unsafe class Grips {
                 };
                 return DocumentNative.rhino_grips_morph_callback(
                     new rhino_object { document = doc.RuntimeSerialNumber, id = owner }, indices, (nuint)grips.Count, &nativeMorph);
-            })).Map(unit);
+            })).Map(static _ => unit);
         } finally {
             handle.Free();
         }

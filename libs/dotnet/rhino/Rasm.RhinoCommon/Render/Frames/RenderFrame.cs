@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Runtime.Versioning;
 using CommunityToolkit.HighPerformance;
 using Rasm.Data.Files;
+using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
@@ -189,14 +190,21 @@ public sealed class RenderFrame : IRenderedFrame {
     // --- [PIXELS]
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
-        => Use((window, _) =>
-            from area in Fin.Succ(region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size())))
-            from exact in Samples(window, channel, area)
-            from rgba in RenderChannel.Interleaved(area.Width, [exact])
-            select rgba);
+        => Use((window, _) => Interleaved(window, channel, region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));
 
     public IO<Memory2D<float>> ReadSamples(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
         => Use((window, _) => Samples(window, channel, region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));
+
+    internal IO<PixelFrame> ReadColor(PixelExtent extent, PixelContent content)
+        => Use((window, _) =>
+            from area in Fault.Unless(window.Size() == new Size(extent.Width, extent.Height), RhinoReason.Unavailable, extent)
+                .Map(_ => new Rectangle(0, 0, extent.Width, extent.Height))
+            let channel = new RenderChannel.Standard(RenderWindow.StandardChannels.RGBA)
+            from frame in Native.Available && window.SessionId != Guid.Empty
+                ? Try.lift(() => new PixelFrame(default, extent, extent, content, block =>
+                    ignore(RenderChannel.Read(channel, Source(window, channel.Id), area, block).ThrowIfFail()))).Run()
+                : Interleaved(window, channel.Channel, area).Map(read => FrameLayers.Framed(read, content, extent, extent))
+            select frame);
 
     public IO<bool> Has(RenderChannel channel) => Use((window, _) => Fin.Succ(window.IsChannelAvailable(channel.Id)));
 
@@ -301,6 +309,9 @@ public sealed class RenderFrame : IRenderedFrame {
         => Native.Available && window.SessionId != Guid.Empty
             ? RenderChannel.Exact(new RenderChannel.Standard(channel), Source(window, RenderWindow.ChannelId(channel)), region)
             : Opened(window, channel, opened => RenderChannel.Exact(opened, region));
+
+    private static Fin<Memory2D<float>> Interleaved(RenderWindow window, RenderWindow.StandardChannels channel, Rectangle region)
+        => Samples(window, channel, region).Bind(exact => RenderChannel.Interleaved(region.Width, [exact]));
 
     private static rhino_channel_source Source(RenderWindow window, Guid channel)
         => new() { session = window.SessionId, channel = channel, kind = rhino_channel_source_kind.window };

@@ -11,12 +11,14 @@ from numpy.typing import NDArray
 import pytest
 
 from rasm.blender.ui.drawing.canvas import Canvas, captured, FontStyle, Rect
-from rasm.blender.ui.drawing.handlers import draw_handler, Drawing, DrawingPart, Overlay
+from rasm.blender.ui.drawing.handlers import draw_handler, Overlay
 from rasm.blender.ui.screens.areas import AreaQuery
-from rasm.blender_host.plugin import datablock_counts, Registered, UiPump
-from rasm.testing import settled
+from rasm.blender_host.events import UiPump
+from rasm.blender_host.plugin import Registered
+from rasm.blender_host.telemetry import datablock_counts
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -42,51 +44,40 @@ def _painted(labels: int, canvas: Canvas, /) -> None:
     seq.iter(paint)(range(labels))
 
 
-def _drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump, labels: int, /) -> abc.Generator[float]:
+# --- [BENCHMARKS] -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("labels", [pytest.param(16, id="labels=16"), pytest.param(256, id="labels=256")])
+def test_overlay_drawn(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump, monkeypatch: pytest.MonkeyPatch, labels: int) -> abc.Generator[float]:
     """Times one window redraw per round with the overlay registered, reading the region back before registration and after the rounds."""
     area, region = ui_pump.area()
     space = area.spaces.active
     assert isinstance(space, bpy.types.SpaceView3D)
-    space.overlay.show_overlays = False
-    planes: list[NDArray[numpy.float32]] = []
-
-    def capture() -> None:
-        match bpy.context.region:
-            case current if current == region:
-                planes.append(settled(captured(Canvas.of(area, region).extent)))
-            case _:
-                pass
+    monkeypatch.setattr(space.overlay, "show_overlays", False)
 
     def redrawn() -> abc.Set[str]:
         with bpy.context.temp_override(window=ui_pump.window, area=area, region=region):
             return bpy.ops.wm.redraw_timer(type="DRAW_WIN_SWAP", iterations=1)
 
-    def sampled() -> None:
+    def sampled() -> NDArray[numpy.float32]:
+        planes: list[NDArray[numpy.float32]] = []
+
+        def capture() -> None:
+            if bpy.context.region == region and not planes:
+                planes.append(settled(captured(Canvas.of(area, region).extent)))
+
         with draw_handler(bpy.types.SpaceView3D, capture, "WINDOW", "POST_PIXEL") as held:
             settled(held)
             redrawn()
+        return planes[0]
 
-    sampled()
-    registered((Overlay(drawing=Drawing(area=AreaQuery(space=bpy.types.SpaceView3D), part=DrawingPart(read=lambda _: Ok(Some(labels)), drawn=_painted)), respect_overlays=False),))
+    blank = sampled()
+    registered((Overlay(area=AreaQuery(space=bpy.types.SpaceView3D), read=lambda _: Ok(Some(labels)), drawn=_painted, respect_overlays=False),))
     yield from ui_pump.step(2)
     before = datablock_counts()
     assert benchmark.pedantic(redrawn, rounds=30, warmup_rounds=3) == {"FINISHED"}
-    sampled()
-    blank, drawn = planes
+    drawn = sampled()
     assert drawn.shape == blank.shape
     assert not numpy.array_equal(drawn, blank)
     assert datablock_counts() == before
     benchmark.extra_info["digest"] = digest_array(drawn)
-
-
-# --- [BENCHMARKS] -----------------------------------------------------------------------
-
-
-def test_overlay_drawn_16_labels(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump) -> abc.Generator[float]:
-    """Measures a redraw of a 3D View under an overlay of 16 framed labels."""
-    yield from _drawn(benchmark, registered, ui_pump, 16)
-
-
-def test_overlay_drawn_256_labels(benchmark: BenchmarkFixture, registered: Registered, ui_pump: UiPump) -> abc.Generator[float]:
-    """Measures a redraw of a 3D View under an overlay of 256 framed labels."""
-    yield from _drawn(benchmark, registered, ui_pump, 256)

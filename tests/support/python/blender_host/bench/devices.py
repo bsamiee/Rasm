@@ -8,11 +8,12 @@ import sys
 from typing import get_protocol_members, Protocol, runtime_checkable, TypeIs
 
 import bpy
-from expression.collections import seq
 
-from rasm.blender.data import assigned, RnaPath, Value
+from rasm.blender.data.rna.descriptors import Value
+from rasm.blender.data.rna.paths import RnaPath
+from rasm.blender.data.rna.snapshots import assigned
 from rasm.blender_host.runner import GpuBackend
-from rasm.testing import settled
+from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -66,7 +67,6 @@ class _CyclesPreferences(Protocol):
     @property
     def devices(self) -> "bpy.types.bpy_prop_collection_idprop[_DeviceSetting]": ...
     def get_device_types(self, context: bpy.types.Context, /) -> Iterable[tuple[str, str, str, int]]: ...
-    def get_num_gpu_devices(self) -> int: ...
     def update_device_entries(self, device_list: Sequence[_DeviceInfo], /) -> None: ...
 
 
@@ -89,28 +89,32 @@ def _is_cycles_preferences(value: object, /) -> TypeIs[_CyclesPreferences]:
     return isinstance(value, bpy.types.AddonPreferences) and all(hasattr(value, member) for member in get_protocol_members(_CyclesPreferences))
 
 
-def _cycles_devices() -> tuple[_CyclesPreferences, _CyclesDevices] | None:
+def _cycles_devices(kinds: Iterable[str], /) -> tuple[_CyclesPreferences, dict[str, Sequence[_DeviceInfo]]] | None:
     preferences = bpy.context.preferences
     addon = None if preferences is None else preferences.addons.get("cycles")
-    cprefs = None if addon is None else addon.preferences
-    native = sys.modules.get("_cycles")
-    return (cprefs, native) if _is_cycles_preferences(cprefs) and isinstance(native, _CyclesDevices) else None
+    preferences_value: object = None if addon is None else addon.preferences
+    native: object = sys.modules.get("_cycles")
+    match preferences_value, native:
+        case candidate, _CyclesDevices() as module if _is_cycles_preferences(candidate):
+            requested = frozenset(kinds)
+            supported = (ComputeBackend.CPU.value, *(kind for kind, *_ in candidate.get_device_types(bpy.context)))
+            return candidate, {kind: module.available_devices(kind) for kind in supported if kind in requested}
+        case _:
+            return None
 
 
-def _eligible_devices(backend: ComputeBackend, devices: Iterable[_DeviceInfo], /) -> tuple[_DeviceInfo, ...]:
-    return tuple(device for device in devices if device.type == backend.device_type and device.meets_driver_requirement and (backend is not ComputeBackend.METAL_RT or device.use_hardware_raytracing))
+def _eligible_ids(backend: ComputeBackend, devices: Iterable[_DeviceInfo], /) -> frozenset[str]:
+    kind = backend.device_type
+    return frozenset(device.id for device in devices if device.type == kind and device.meets_driver_requirement and (backend is not ComputeBackend.METAL_RT or device.use_hardware_raytracing))
 
 
 def available_backends() -> tuple[ComputeBackend, ...]:
     """Return compatible Cycles backends without writing device preferences."""
-    match _cycles_devices():
+    match _cycles_devices(backend.device_type for backend in ComputeBackend):
         case None:
             return ()
-        case cprefs, native:
-            gpu_types = frozenset(backend.device_type for backend in _GPU_BACKENDS)
-            supported = (ComputeBackend.CPU.value, *(kind for kind, *_ in cprefs.get_device_types(bpy.context) if kind in gpu_types))
-            devices = {kind: native.available_devices(kind) for kind in supported}
-            return tuple(backend for backend in ComputeBackend if _eligible_devices(backend, devices.get(backend.device_type, ())))
+        case _, devices:
+            return tuple(backend for backend in ComputeBackend if _eligible_ids(backend, devices.get(backend.device_type, ())))
 
 
 def resolve_backend(gpu_flag: GpuBackend | None, available: Sequence[ComputeBackend], /) -> ComputeBackend | None:
@@ -127,87 +131,78 @@ def resolve_backend(gpu_flag: GpuBackend | None, available: Sequence[ComputeBack
 
 def _configure_gpu(restore: ExitStack, backend: ComputeBackend, /) -> bool:
     kind = backend.device_type
-    match _cycles_devices():
-        case cprefs, native if any(supported == kind for supported, *_ in cprefs.get_device_types(bpy.context)):
-            discovered = native.available_devices(kind)
-            match frozenset(device.id for device in _eligible_devices(backend, discovered)):
-                case selected if selected:
-                    _apply_gpu(restore, cprefs, backend, discovered, selected)
-                    return True
-                case _:
-                    return False
-        case _:
+    match _cycles_devices((kind,)):
+        case None:
             return False
+        case cprefs, devices:
+            discovered = devices.get(kind, ())
+    selected = _eligible_ids(backend, discovered)
+    if not selected:
+        return False
 
-
-def _apply_gpu(restore: ExitStack, cprefs: _CyclesPreferences, backend: ComputeBackend, discovered: Sequence[_DeviceInfo], selected: frozenset[str], /) -> None:
-    kind = backend.device_type
     related = (kind, ComputeBackend.CPU.value)
-    devices = cprefs.devices
-    entry_count = len(devices)
-    before = {(device.type, device.id): (device.name, device.use) for device in devices if device.type in related}
+    touched = tuple(device for device in discovered if device.type in related)
 
-    def restore_entry(device: _DeviceSetting, /) -> None:
-        match before.get((device.type, device.id)):
-            case name, use if (device.name, device.use) != (name, use):
-                device.name, device.use = name, use
-            case _:
-                pass
+    def key(device: _DeviceInfo | _DeviceSetting, /) -> tuple[str, str]:
+        return device.type, device.id
+
+    previous = {key(device): (device.name, device.use) for device in cprefs.devices if device.type in related}
+    created = set(map(key, touched)) - previous.keys()
+    enabled = {(kind, identifier) for identifier in selected}
+    owned = previous.keys() | created
 
     def restore_devices() -> None:
-        seq.iter(devices.remove)(range(len(devices) - 1, entry_count - 1, -1))
-        seq.iter(restore_entry)(device for device in devices if device.type in related)
-
-    def select(device: _DeviceSetting, /) -> None:
-        device.use = device.type == kind and device.id in selected
+        devices = cprefs.devices
+        for index in range(len(devices) - 1, -1, -1):
+            device = devices[index]
+            identifier = key(device)
+            match previous.get(identifier):
+                case name, use if (device.name, device.use) != (name, use):
+                    device.name, device.use = name, use
+                case None if identifier in created:
+                    devices.remove(index)
+                case _:
+                    pass
 
     restore.callback(setattr, cprefs, "compute_device_type", cprefs.compute_device_type)
     restore.callback(restore_devices)
-    cprefs.update_device_entries(tuple(device for device in discovered if device.type in related))
-    seq.iter(select)(device for device in cprefs.devices if device.type in related)
-    match backend:
-        case ComputeBackend.METAL | ComputeBackend.METAL_RT:
-            ray_tracing = backend is ComputeBackend.METAL_RT
-            match environ.get(_METALRT_OVERRIDE):
-                case str(override):
-                    restore.callback(environ.__setitem__, _METALRT_OVERRIDE, override)
-                    environ[_METALRT_OVERRIDE] = "1" if ray_tracing else "0"
-                case None:
-                    pass
-            restore.callback(setattr, cprefs, "metalrt", cprefs.metalrt)
-            cprefs.metalrt = "ON" if ray_tracing else "OFF"
-        case _:
-            pass
+    cprefs.update_device_entries(touched)
+    for device in cprefs.devices:
+        if (identifier := key(device)) in owned:
+            device.use = identifier in enabled
+    if kind == ComputeBackend.METAL:
+        ray_tracing = backend is ComputeBackend.METAL_RT
+        if (override := environ.get(_METALRT_OVERRIDE)) is not None:
+            restore.callback(environ.__setitem__, _METALRT_OVERRIDE, override)
+            environ[_METALRT_OVERRIDE] = str(int(ray_tracing))
+        restore.callback(setattr, cprefs, "metalrt", cprefs.metalrt)
+        cprefs.metalrt = "ON" if ray_tracing else "OFF"
     cprefs.compute_device_type = kind
-    match cprefs.get_num_gpu_devices():
-        case active if active != len(selected):
-            raise RuntimeError(f"Cycles selected {active} of {len(selected)} expected {backend} devices")
-        case _:
-            pass
+    return True
 
 
 @contextmanager
 def configure_cycles_device(scene: bpy.types.Scene, backend: ComputeBackend, /, *, threads: int = 4) -> Generator[bool]:
     """Use a Cycles device for a render scope. Yield false when the device is unavailable."""
     with ExitStack() as restore:
-        match "cycles" in scene.bl_rna.properties and (backend is ComputeBackend.CPU or _configure_gpu(restore, backend)):
-            case False:
-                yield False
-            case True:
-                render = scene.render
-                device = "CPU" if backend is ComputeBackend.CPU else "GPU"
-                previous: dict[RnaPath, Value] = {
-                    ("render", "engine"): render.engine,
-                    ("render", "compositor_device"): render.compositor_device,
-                    ("cycles", "device"): str(scene.path_resolve("cycles.device")),
-                }
-                restore.callback(lambda: settled(assigned(scene, previous)))
-                restore.callback(setattr, render, "threads_mode", render.threads_mode)
-                render.threads_mode = "FIXED"
-                restore.callback(setattr, render, "threads", render.threads)
-                render.threads = threads
-                settled(assigned(scene, {("render", "engine"): "CYCLES", ("render", "compositor_device"): device, ("cycles", "device"): device}))
-                yield True
+        cpu = backend is ComputeBackend.CPU
+        if "cycles" not in scene.bl_rna.properties or not (cpu or _configure_gpu(restore, backend)):
+            yield False
+            return
+        render = scene.render
+        device = "CPU" if cpu else "GPU"
+        previous: dict[RnaPath, Value] = {
+            ("render", "engine"): render.engine,
+            ("render", "compositor_device"): render.compositor_device,
+            ("cycles", "device"): str(scene.path_resolve("cycles.device")),
+        }
+        restore.callback(lambda: settled(assigned(scene, previous)))
+        restore.callback(setattr, render, "threads_mode", render.threads_mode)
+        render.threads_mode = "FIXED"
+        restore.callback(setattr, render, "threads", render.threads)
+        render.threads = threads
+        settled(assigned(scene, {("render", "engine"): "CYCLES", ("render", "compositor_device"): device, ("cycles", "device"): device}))
+        yield True
 
 
 def configure_cycles_cpu(scene: bpy.types.Scene, /, *, samples: int = 1, threads: int | None = None, resolution: tuple[int, int] = (64, 64), film_transparent: bool = True) -> None:
@@ -216,11 +211,8 @@ def configure_cycles_cpu(scene: bpy.types.Scene, /, *, samples: int = 1, threads
     scene.render.resolution_x, scene.render.resolution_y = resolution
     scene.render.resolution_percentage = 100
     scene.render.film_transparent = film_transparent
-    match threads:
-        case None:
-            pass
-        case count:
-            scene.render.threads_mode, scene.render.threads = "FIXED", count
+    if threads is not None:
+        scene.render.threads_mode, scene.render.threads = "FIXED", threads
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

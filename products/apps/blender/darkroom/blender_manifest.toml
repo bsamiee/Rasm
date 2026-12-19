@@ -6,6 +6,7 @@ version             = "0.1.0"
 name                = "Darkroom"
 tagline             = "Post-production from raw render to finished image"
 maintainer          = "Bardia Samiee"
+website             = "https://github.com/bsamiee/Rasm/tree/main/products/apps/blender/darkroom"
 type                = "add-on"
 tags                = ["Compositing", "Render", "Sequencer"]
 blender_version_min = "5.4.0"

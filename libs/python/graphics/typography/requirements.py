@@ -2,11 +2,13 @@
 
 import sys
 from typing import Annotated
+lazy from collections.abc import Iterable, Iterator
 lazy from functools import cache, partial, reduce
 lazy from heapq import nlargest
-lazy from itertools import combinations, pairwise, zip_longest
+lazy from itertools import combinations, groupby, pairwise, zip_longest
 lazy import math
 lazy from operator import gt, lt
+lazy from unicodedata import decimal
 
 import msgspec
 lazy from expression import Option
@@ -15,17 +17,17 @@ lazy from fontTools.misc.transform import Offset
 lazy from fontTools.ttLib.tables.otTables import LigatureSubst
 lazy from pathops import PathOp, PathOpsError
 
-lazy from rasm.records import Fault, Outcome, reached, Reason
+lazy from rasm.records.faults import Fault, Outcome, Reason
+lazy from rasm.records.trees import reached
 
 from .faces.declaration import Band, Em, Face, Faces, OrnamentFace, Ratio, Sheared
 lazy from .faces import coverage
-lazy from .faces.glyphs import Joining, Joinings, Point, Side
-lazy from .faces.importing import subtables
+lazy from .faces.glyphs import Point, Side
+lazy from .faces.joining import Joining, Joinings
+lazy from .faces.layout import native_layout, subtables
 lazy from .faces.names import GlyphName
 lazy from .outlines import measure, paths
 lazy from .rules import measures
-lazy from .rules.fits import Outlines
-lazy from .rules.plans import planned
 lazy from .shaping.corpus import Corpus
 lazy from .shaping.expectations import Expected
 lazy from .shaping.runs import Binary
@@ -78,9 +80,10 @@ class Covered(_Requirement, frozen=True, kw_only=True, tag="coverage"):
     @staticmethod
     def measured(binary: Binary, /, *, coverage: coverage.Coverage, **_: object) -> tuple[tuple[str, str, str], ...]:
         """Every required code point the build leaves unmapped and every mapped one the coverage holds no record of."""
+        codes = binary.encoded.keys()
         return (
-            *((f"U+{code:04X}", "unmapped", "required") for code in coverage.uncovered(binary.encoded)),
-            *((f"U+{code:04X}", "mapped", "required, excluded, or kept") for code in coverage.unrecorded(binary.encoded)),
+            *((f"U+{code:04X}", "unmapped", "required") for code in coverage.uncovered(codes)),
+            *((f"U+{code:04X}", "mapped", "required, excluded, or kept") for code in coverage.unrecorded(codes)),
         )
 
 
@@ -117,7 +120,7 @@ class MarkClearance(_Requirement, frozen=True, kw_only=True):
             and box.shifted(placed.x, placed.y).grown(reach := reaches[other.cluster == placed.cluster]) & extent
             and (apart := gap(piece, other.glyph, Offset(placed.x - other.x, placed.y - other.y))) < reach
         )
-        return tuple((f"{' '.join(pair)} in {text}", measured, bound) for pair, (measured, bound, text) in reversed(dict(sorted(rows, reverse=True)).items()))
+        return tuple((f"{' '.join(pair)} in {text}", measured, bound) for pair, (measured, bound, text) in _least_by_subject(rows))
 
 
 class PartClearance(_Requirement, frozen=True, kw_only=True):
@@ -141,7 +144,7 @@ class PartClearance(_Requirement, frozen=True, kw_only=True):
             for a, b in pairwise(placed for placed, _ in binary.placed_extents(text, language) if placed.glyph not in held)
             if not _joined(joinings, a.glyph, b.glyph) and (distance := apart(a.glyph, b.glyph, b.x - a.x, b.y - a.y)) < self.gap * binary.upem
         )
-        return tuple((f"{' '.join(pair)} in {text}", distance, self.gap) for pair, (distance, text) in reversed(dict(sorted(rows, reverse=True)).items()))
+        return tuple((f"{' '.join(pair)} in {text}", distance, self.gap) for pair, (distance, text) in _least_by_subject(rows))
 
 
 class MarkSide(_Requirement, frozen=True, kw_only=True):
@@ -158,7 +161,7 @@ class MarkSide(_Requirement, frozen=True, kw_only=True):
             for placed, box in binary.placed_extents(text, language)
             if placed.glyph in below and box.ymax > 0
         )
-        return tuple((f"{glyph} in {text}", top, 0.0) for glyph, (top, text) in reversed(dict(sorted(rows, reverse=True)).items()))
+        return tuple((f"{glyph} in {text}", top, 0.0) for glyph, (top, text) in _least_by_subject(rows))
 
 
 class MarkLine(_Requirement, frozen=True, kw_only=True):
@@ -186,12 +189,13 @@ class LigatureArea(_Requirement, frozen=True, kw_only=True):
 
     ratio: Ratio = 0.5
 
-    def measured(self, binary: Binary, /, **_: object) -> tuple[tuple[str, float, float], ...]:
+    def measured(self, binary: Binary, /, **_context: object) -> tuple[tuple[str, float, float], ...]:
         """Filled area of each GSUB ligature against its components' summed area and its span against its advance, zero references meeting either bound."""
         font = binary.tables
+        _, _, lookups = native_layout(font.get("GSUB"))
         ligatures = dict.fromkeys(
             (font["hmtx"][rule.LigGlyph][0], tuple(binary.order[font.getGlyphID(glyph)] for glyph in (rule.LigGlyph, first, *rule.Component)))
-            for lookup in (font["GSUB"].table.LookupList.Lookup if "GSUB" in font else ())
+            for lookup in lookups
             for sub in subtables(lookup)
             if isinstance(sub, LigatureSubst)
             for first, rules in sub.ligatures.items()
@@ -253,10 +257,10 @@ class Seam(_Requirement, frozen=True, kw_only=True):
             The lowest and highest column ratio of each line and size outside the band.
         """
 
-        def ratios(outlines: tuple[tuple[tuple[tuple[Point, ...], ...], paths.Box], ...], size: int, /) -> tuple[float, ...]:
+        def ratios(outlines: tuple[tuple[tuple[tuple[Point, ...], ...], paths.Box], ...], size: int, /) -> Iterator[float]:
             unit, box = binary.upem / size, reduce(paths.Box.__or__, (extent for _, extent in outlines))
             left, bottom, right, top = math.floor(box.xmin / unit), math.floor(box.ymin / unit), math.ceil(box.xmax / unit), math.ceil(box.ymax / unit)
-            return tuple(
+            return (
                 math.fsum(1 - math.prod(1 - cell for cell in row) for row in zip(*(measure.column_coverage(part, strip, top - bottom, axis=1) for part in parts), strict=True)) / whole
                 for strip in paths.Box(xmin=left * unit, ymin=bottom * unit, xmax=right * unit, ymax=top * unit).strips(right - left)
                 if len(parts := tuple(part for outline, extent in outlines if extent & strip and (part := paths.combined(outline, (strip.contour,), PathOp.INTERSECTION)))) > 1
@@ -287,9 +291,12 @@ class Distinct(_Requirement, frozen=True, kw_only=True):
 
     def measured(self, binary: Binary, /, **_: object) -> tuple[tuple[str, float, float], ...]:
         """Intersection over union of every two digits of one script, held under a bound."""
-        digits = sorted((code - int(chr(code)), glyph) for code, glyph in binary.encoded.items() if chr(code).isdecimal())
+        digits = sorted((code - digit, glyph) for code, glyph in binary.encoded.items() if (digit := decimal(chr(code), None)) is not None)
         return tuple(
-            (f"{a} {b}", overlap, self.bound) for (zero, a), (other, b) in combinations(digits, 2) if zero == other and (overlap := paths.iou(binary.outline(a), binary.outline(b))) >= self.bound
+            (f"{a} {b}", overlap, self.bound)
+            for _, family in groupby(digits, key=lambda entry: entry[0])
+            for a, b in combinations((glyph for _, glyph in family), 2)
+            if (overlap := paths.iou(binary.outline(a), binary.outline(b))) >= self.bound
         )
 
 
@@ -309,21 +316,16 @@ class LineMetrics(_Requirement, frozen=True, kw_only=True, tag="metrics"):
         Returns:
             The line pitch outside its band and each win metric short of the outline extent.
         """
-        upm, line, os2 = binary.upem, _pitch(binary), binary.header.os2
+        upm, line, header = binary.upem, _pitch(binary), binary.header
         low, high = self.pitch or (_pitch(original),) * 2
         extents = (
             *((glyph, box) for glyph in binary.order if (box := binary.extent(glyph))),
-            *(
-                (text, reduce(paths.Box.__or__, (box for _, box in run)))
-                for text in (*corpus.lines, *corpus.matrix)
-                for language in corpus.languages
-                if (run := binary.placed_extents(text, language)) and all(placed.glyph != binary.order[0] for placed, _ in run)
-            ),
+            *((text, extent) for text in (*corpus.lines, *corpus.matrix) for language in corpus.languages if (extent := binary.run_extent(text, language)) is not None),
         )
         return (
             *(("line pitch", line, bound) for bound in (min(max(line, low), high),) if bound != line),
-            *nlargest(1, ((f"win ascent at {subject}", box.ymax / upm, os2.us_win_ascent / upm) for subject, box in extents if box.ymax > os2.us_win_ascent), key=lambda breach: breach[1]),
-            *nlargest(1, ((f"win descent at {subject}", -box.ymin / upm, os2.us_win_descent / upm) for subject, box in extents if -box.ymin > os2.us_win_descent), key=lambda breach: breach[1]),
+            *nlargest(1, ((f"win ascent at {subject}", box.ymax / upm, header.us_win_ascent / upm) for subject, box in extents if box.ymax > header.us_win_ascent), key=lambda breach: breach[1]),
+            *nlargest(1, ((f"win descent at {subject}", -box.ymin / upm, header.us_win_descent / upm) for subject, box in extents if -box.ymin > header.us_win_descent), key=lambda breach: breach[1]),
         )
 
 
@@ -390,6 +392,10 @@ class Finding(msgspec.Struct, frozen=True, kw_only=True):
 # --- [MEASURES]
 
 
+def _least_by_subject[K, V](rows: Iterable[tuple[K, V]], /) -> Iterator[tuple[K, V]]:
+    return (next(group) for _, group in groupby(sorted(rows), key=lambda row: row[0]))
+
+
 def _nuqta(binary: Binary, /) -> float:
     """Median area of the pieces apart from the largest across the mapped letters, the dot most of them draw."""
     return measures.middle(tuple(size for code, glyph in binary.encoded.items() if chr(code).isalpha() for size, _ in binary.pieces(glyph)[1:]))
@@ -417,8 +423,8 @@ def _letter(binary: Binary, form: str, language: str | None, /) -> str:
 
 def _pitch(binary: Binary, /) -> float:
     """Line pitch in em the `hhea` ascender, descender, and line gap state."""
-    hhea = binary.header.hhea
-    return (hhea.ascent - hhea.descent + hhea.line_gap) / binary.upem
+    header = binary.header
+    return (header.ascent - header.descent + header.line_gap) / binary.upem
 
 
 # --- [VERIFICATION]
@@ -435,7 +441,7 @@ def requirements(face: Faces, /) -> tuple[Requirements, ...]:
     """
     match face:
         case Face(genre=genre, treatments=treatments):
-            filled, dotted = all(treatment.filled for treatment in treatments), any(isinstance(rule, Outlines) and rule.dot is not None for rule in planned(face))
+            filled, dotted = all(treatment.filled for treatment in treatments), face.dotted is not None
             return (
                 Expectations(),
                 Reachable(),
@@ -475,26 +481,3 @@ def verified(binary: Binary, face: Faces, /, *, coverage: coverage.Coverage, ori
         for requirement in requirements(face)
         for subject, measured, bound in requirement.measured(binary, coverage=coverage, original=original, corpus=corpus, approved=approved, joinings=joinings)
     ).map_error(partial(Fault.of, Reason.FAILED, face.postscript))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = [
-    "Covered",
-    "Distinct",
-    "Expectations",
-    "Finding",
-    "Identity",
-    "JoinParity",
-    "LigatureArea",
-    "LineMetrics",
-    "MarkClearance",
-    "MarkLine",
-    "MarkSide",
-    "PartClearance",
-    "Reachable",
-    "Requirements",
-    "Seam",
-    "requirements",
-    "verified",
-]

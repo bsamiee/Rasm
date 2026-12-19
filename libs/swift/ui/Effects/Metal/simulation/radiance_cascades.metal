@@ -20,35 +20,58 @@ static inline auto trace_segment(const metal::texture2d<float, metal::access::re
     const float falloff,
     const float start) -> float4 {
     const uint2 size(scene.get_width(), scene.get_height());
-    const float2 inverse = 1.0F / metal::max(metal::abs(direction), 0x1p-24F);
+    const float2 speed = metal::max(metal::abs(direction), 0x1p-24F);
+    const float2 inverse = 1.0F / speed;
     const bool2 positive = direction > 0.0F;
+    const bool2 moving = direction != 0.0F;
     const int2 step = metal::select(int2(-1), int2(1), positive);
     const float2 fraction = metal::fract(origin);
-    const float2 crossings = metal::select(metal::select(fraction, 1.0F - fraction, positive) * inverse, float2(FLT_MAX), direction == 0.0F);
-    const auto trace = [&](const auto& self, const int2 cell, const float2 next, const float t, const float4 ray) -> float4 {
-        const bool active = t < extent && ray.a > 0.0001F && metal::all(uint2(cell) < size);
-        const float4 material = active ? scene.read(uint2(cell)) : float4(0.0F);
+    const float2 crossings = metal::select(float2(FLT_MAX), metal::select(fraction, 1.0F - fraction, positive) * inverse, moving);
+
+    struct Crossing {
+        int2 cell;
+        float2 next;
+        float t;
+        float4 ray;
+    };
+
+    const auto trace = [&](const uint, const Crossing held) {
+        const int2 cell = held.cell;
+        const float2 next = held.next;
+        const float t = held.t;
+        const float4 ray = held.ray;
+        const float4 material = scene.read(uint2(cell));
         const float alpha = metal::saturate(material.a);
         const auto vacant = [&](const uint shift) { return occupied.read(uint2(cell) >> shift, shift - 2U).r == 0.0F; };
-        const int mask = active && alpha == 0.0F && !metal::is_null_texture(occupied) ? (vacant(8U) ? 255 : vacant(6U) ? 63 : vacant(4U) ? 15 : vacant(2U) ? 3 : 0) : 0;
+        const int mask = alpha == 0.0F && !metal::is_null_texture(occupied) ? (vacant(8U) ? 255 : vacant(6U) ? 63 : vacant(4U) ? 15 : vacant(2U) ? 3 : 0) : 0;
         const int2 remaining = metal::select(cell, ~cell, positive) & mask;
         const float2 boundary = metal::fma(float2(remaining), inverse, next);
         const float end = metal::min3(boundary.x, boundary.y, extent);
         const float distance = end - t;
         const auto absorbed = [&] {
-            const float opacity = alpha == 1.0F ? 1.0F : alpha < 0x1p-10F ? alpha * distance * (1.0F + 0.5F * (1.0F - distance) * alpha) : optical_coverage(-metal::log(1.0F - alpha) * distance);
-            const float attenuation = falloff == 0.0F ? 1.0F : metal::fast::exp(-falloff * (start + t + 0.5F * distance));
-            return merge_segments(ray, float4(material.rgb * (attenuation * opacity / alpha), 1.0F - opacity));
+            const float extinction = alpha < 0x1p-10F ? alpha * (1.0F + alpha * (0.5F + alpha / 3.0F)) : -metal::log(1.0F - alpha);
+            const float opacity = alpha == 1.0F ? 1.0F : optical_coverage(extinction * distance);
+            const auto emitted = [&] {
+                const float total = extinction + falloff;
+                const float integral = alpha == 1.0F ? 1.0F : optical_coverage(total * distance) * (extinction / total);
+                return integral * metal::fast::exp(-falloff * (start + t));
+            };
+            return merge_segments(ray, float4(material.rgb * ((falloff > 0.0F ? emitted() : opacity) / alpha), 1.0F - opacity));
         };
         const float4 merged = distance > 0.0F && alpha > 0.0F ? absorbed() : ray;
         const bool2 crossed = boundary <= metal::min(boundary.x, boundary.y);
-        const int2 traversed = mask == 0 ? int2(0) : metal::clamp(int2(metal::floor((end - next) * metal::abs(direction))) + 1, int2(0), remaining);
-        const int2 advance = metal::select(traversed, remaining + 1, crossed);
-        return active ? self(self, cell + step * advance, next + float2(advance) * inverse, end, merged) : ray;
+        const auto inside_tile = [&] {
+            const float2 cells = (end - next) * speed;
+            return int2(metal::clamp(metal::floor(cells) + 1.0F, 0.0F, float2(remaining)));
+        };
+        const int2 traversed = mask == 0 ? int2(0) : inside_tile();
+        const int2 advance = metal::select(int2(0), metal::select(traversed, remaining + 1, crossed), moving);
+        return Crossing{cell + step * advance, next + float2(advance) * inverse, end, merged};
     };
+    const auto active = [&](const Crossing held) { return held.t < extent && held.ray.a > 0.0001F && metal::all(uint2(held.cell) < size); };
     const float4 empty(0.0F, 0.0F, 0.0F, 1.0F);
     const bool inside = metal::all(origin >= 0.0F) && metal::all(origin < float2(size));
-    return inside ? trace(trace, int2(metal::floor(origin)), crossings, 0.0F, empty) : empty;
+    return inside ? fold(0U, size.x + size.y, 1U, Crossing{int2(metal::floor(origin)), crossings, 0.0F, empty}, trace, active).ray : empty;
 }
 
 static inline auto cone_average(const metal::texture2d<float, metal::access::sample> atlas, const uint side, const uint first, const float2 uv) -> float4 {

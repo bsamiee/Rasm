@@ -26,6 +26,15 @@ internal static class Provider {
 
 public static class RenderHosts {
 
+    extension(EngineScope scope) {
+        internal bool AlwaysShow => scope is EngineScope.Every;
+
+        internal unsafe IO<Guid> EngineId => scope switch {
+            EngineScope.Own => IO.lift(static () => Session.Product),
+            EngineScope.Every => IO.lift(static () => Native.Value<Guid>(EngineScope.Every, HostNative.rhino_universal_render_engine_read)),
+        };
+    }
+
     // --- [FINDS]
 
     public static IO<Option<T>> Find<T>(Guid session) where T : class
@@ -52,19 +61,14 @@ internal static class SectionModels {
     // --- [DATA]
 
     public static IO<TResult> Read<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> read) where T : class
-        => Model(section).Bind(model => Data(model, provider, forWrite: false)).Bind(read);
+        => Model(section).Bind(model => Data(model, provider, forWrite: false)).Bind(read).OnMainThread;
 
-    public static IO<TResult> Write<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> edit) where T : class {
-        return Model(section).Bind(Commit);
-
-        IO<TResult> Commit(IRdkViewModel model)
-            => (from data in Data(model, provider, forWrite: true)
-                from edited in edit(data)
-                from committed in IO.lift(() => model.Commit(provider.Id))
-                select edited)
-                .Catch(error => IO.lift(() => model.Discard(provider.Id)) >> IO.fail<TResult>(error))
-                .As();
-    }
+    public static IO<TResult> Write<T, TResult>(ICollapsibleSection section, ProviderId<T> provider, Func<T, IO<TResult>> edit) where T : class
+        => (from model in use(Model(section), held => IO.lift(() => held.Discard(provider.Id)))
+            from data in Data(model, provider, forWrite: true)
+            from edited in edit(data)
+            from committed in IO.lift(() => model.Commit(provider.Id))
+            select edited).BracketFail().OnMainThread;
 
     public static HostEvent<Guid> DataChanged(EtoCollapsibleSection section)
         => HostEvent.Of<Rhino.UI.Controls.DataSource.EventArgs>(h => section.DataChanged += h, h => section.DataChanged -= h).Choose(static args => Some(args.DataType));
@@ -146,7 +150,7 @@ internal sealed class DefinedContentSection : EtoContentUISection3, ICollapsible
 
     private IO<Seq<RenderContent>> Selected => use(GetSelection).Map(static selection => Conversions.Rows(selection)).Bracket();
 
-    private bool Excluded => base.Hidden || !Session.Run(Selected).Exists(selected => selected.ForAll(_view.Scope.Covers));
+    private bool Excluded => base.Hidden || !Session.Run(Selected).Exists(_view.Scope.Covers);
 
     // --- [RELEASE]
 

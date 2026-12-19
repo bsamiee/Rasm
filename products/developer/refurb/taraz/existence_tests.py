@@ -28,10 +28,11 @@ from mypy.nodes import (
 from refurb.checks.common import is_true_literal
 
 from .edits import Edit
+from .modules import Module
 from .patterns import captured
-from .rules import File, Rule
+from .rules import Rule
 from .symbols import based, fullname, resolved
-from .traversal import inert, walked
+from .traversal import inert, iteration, walked
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -42,34 +43,21 @@ _BINDERS = (AssignmentStmt, AssignmentExpr, OperatorAssignmentStmt, ForStmt, Del
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _built(expression: Expression, /) -> bool:
-    """Whether an expression builds a collection in full: a comprehension, or a collection or sorted list of a generator or a lazy `filter` or `map`."""
-    match captured(expression, *_COLLECTIONS):
-        case GeneratorExpr():
-            return True
-        case CallExpr(callee=RefExpr(fullname=name)):
-            return name in _LAZY
-        case _:
-            return isinstance(expression, ListComprehension | SetComprehension | DictionaryComprehension)
-
-
-def _generator(expression: Expression | None, /) -> GeneratorExpr | None:
+def _materialized(expression: Expression, /) -> GeneratorExpr | DictionaryComprehension | CallExpr | None:
+    """The comprehension or lazy operation from which the expression builds a whole collection."""
     match expression:
-        case GeneratorExpr():
-            return expression
         case ListComprehension(generator=generator) | SetComprehension(generator=generator):
             return generator
+        case DictionaryComprehension():
+            return expression
         case _:
-            return None
+            source = captured(expression, *_COLLECTIONS)
+            return source if isinstance(source, GeneratorExpr) or (isinstance(source, CallExpr) and isinstance(source.callee, RefExpr) and source.callee.fullname in _LAZY) else None
 
 
 def _unobserved(generator: GeneratorExpr, /) -> bool:
     """Whether stopping early shows: each source is a collection, whose iteration leaves nothing consumed, and each element and condition is inert."""
-    return (
-        not any(generator.is_async)
-        and all(based(sequence, "typing.Collection") for sequence in generator.sequences)
-        and all(map(inert, (generator.left_expr, *generator.sequences[1:], *chain.from_iterable(generator.condlists))))
-    )
+    return not any(generator.is_async) and all(based(sequence, "typing.Collection") for sequence in generator.sequences) and all(map(inert, iteration(generator)))
 
 
 # --- [ERRORS] ---------------------------------------------------------------------------
@@ -98,7 +86,7 @@ class ErrorMaterializedTest(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each collection built for a truth test, a count compared with zero or one, or a membership test, one a loop rebuilds from a name aside, as an index hoisted out of the loop answers it."""
 
         def source(items: Expression) -> RefExpr | None:
@@ -128,13 +116,7 @@ class ErrorMaterializedTest(Rule):
             return chain(
                 (((found.body,), (found.index,)) for found in file.nodes(ForStmt)),
                 (((found.expr, found.body), ()) for found in file.nodes(WhileStmt)),
-                (
-                    (
-                        tuple(filter(None, (*chain.from_iterable(found.condlists), *found.sequences[1:], *((found.left_expr,) if isinstance(found, GeneratorExpr) else (found.key, found.value))))),
-                        tuple(found.indices),
-                    )
-                    for found in file.nodes(GeneratorExpr, DictionaryComprehension)
-                ),
+                ((iteration(found), tuple(found.indices)) for found in file.nodes(GeneratorExpr, DictionaryComprehension)),
             )
 
         def hoisted(items: Expression, named: RefExpr, parts: tuple[Node, ...], indices: tuple[Expression, ...]) -> bool:
@@ -155,18 +137,20 @@ class ErrorMaterializedTest(Rule):
                 case GeneratorExpr(left_expr=left) as generator if (isinstance(left, IntExpr) and left.value == 1) or is_true_literal(left):
                     return generator
                 case _:
-                    return held if (held := captured(count, "len(items)")) is not None and _built(held) else None
+                    return _materialized(held) if (held := captured(count, "len(items)")) is not None else None
 
-        def member(part: Expression) -> tuple[Edit, ...]:
-            match part, captured(part, "list(items)", "tuple(items)"):
-                case (ListComprehension(generator=generator), _) | (_, GeneratorExpr() as generator) if _unobserved(generator):
-                    return (Edit.of(part, f"({file.text(part)[1:-1]})" if isinstance(part, ListComprehension) else file.text(generator)),)
+        def member(part: Expression, built: Expression) -> tuple[Edit, ...]:
+            match part, built:
+                case ListComprehension(), GeneratorExpr() as generator if _unobserved(generator):
+                    return (Edit.of(part, f"({file.text(part)[1:-1]})"),)
+                case CallExpr(callee=callee), GeneratorExpr() as generator if resolved(callee) in {fullname(list), fullname(tuple)} and _unobserved(generator):
+                    return (Edit.of(part, file.text(generator)),)
                 case _:
                     return ()
 
         def existing(site: Expression, built: Expression, negation: str) -> tuple[Edit, ...]:
             """`any` over the last condition, which alone decides whether the collection holds an item."""
-            match _generator(built) or _generator(captured(built, *_COLLECTIONS)):
+            match built:
                 case GeneratorExpr(indices=[target, *_], condlists=[*_, [condition]]) as generator if _unobserved(generator):
                     test = Edit.of(condition)
                     clause = file.source.text[file.source.text.rindex("for", 0, file.source.offset(target.line, target.column)) : file.source.offset(*test.start)]
@@ -183,9 +167,9 @@ class ErrorMaterializedTest(Rule):
             for comparisons, parts, indices in repeated
             if found in comparisons and hoisted(held["items"], named, parts, indices)
         )
-        members = tuple((found, member(held["items"])) for found, held in tests if found not in rebuilt and _built(held["items"]))
+        members = ((found, member(held["items"], built)) for found, held in tests if found not in rebuilt and (built := _materialized(held["items"])) is not None)
         counts = ((found, existing(found, held, "" if populated else "not ")) for found, count, populated in file.populations if (held := counted(count)) is not None)
-        truths = ((found, existing(coerced.get(found, found), found, "")) for found in file.truths if _built(found))
+        truths = ((found, existing(coerced.get(found, found), built, "")) for found in file.truths if (built := _materialized(found)) is not None)
         return chain(
             (
                 cls.at(

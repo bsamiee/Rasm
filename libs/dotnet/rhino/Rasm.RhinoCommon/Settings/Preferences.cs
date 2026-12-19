@@ -111,14 +111,14 @@ public static class Preference {
 
     // --- [SOURCES]
 
-    private static readonly AtomHashMap<(SettingsNode Node, string Key, Type ValueType), object> s_current = AtomHashMap<(SettingsNode, string, Type), object>();
+    private static class CurrentValues<T> where T : notnull {
+        internal static readonly AtomHashMap<(SettingsNode Node, string Key), Lazy<Preference<T>>> s_entries = AtomHashMap<(SettingsNode, string), Lazy<Preference<T>>>();
+    }
 
     public static Fin<Preference<T>> Current<T>(
         Key key, T fallback, Option<Func<T, bool>> rule = default, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
-        => SettingsNode.Current.Bind(node => {
-            object held = s_current.FindOrAdd((node, key.Identifier, typeof(T)), () => Of(node, key, fallback, rule, migrations));
-            return Conversions.Cast<Preference<T>>(held, key);
-        });
+        => SettingsNode.Current.Map(node => CurrentValues<T>.s_entries.FindOrAdd((node, key.Identifier),
+            () => new Lazy<Preference<T>>(() => Of(node, key, fallback, rule, migrations))).Value);
 
     public static Preference<T> Of<T>(
         PreferenceSource source, Key key, T fallback, Option<Func<T, bool>> rule = default, Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull {

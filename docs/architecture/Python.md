@@ -8,7 +8,7 @@ Use [File organization](../FileOrganization.md) for rules every language shares,
 
 Library paths read `libs/python/<category>/<package>/[<domain>/]<module>.py`, and host categories hold packages calling the host application's own API (`bpy`, `gpu`):
 - Host categories hold the uv root and lock of the host's embedded interpreter, as one lock resolves every member against one `requires-python`
-- Stub distributions sit in the category of the field their target library serves
+- A generated stub distribution can own related native bindings and select build inputs by interpreter
 
 | [INDEX] | [SMELL]                                                  | [REBUILD]                                       |
 | :-----: | :------------------------------------------------------- | :---------------------------------------------- |
@@ -18,7 +18,8 @@ Library paths read `libs/python/<category>/<package>/[<domain>/]<module>.py`, an
 
 ## [02]-[PACKAGES]
 
-Each package is one uv workspace member: one distribution, one `pyproject.toml`, and one import package at its folder's path:
+A library member owns its distribution, manifest, and import package. The manifest records the installed import path.
+
 - Optional dependencies take an extra that only the modules reading them import
 - Packages split at the host boundary: a field's model sits in its field package, and calls of the host API on it sit in a host package importing it
 - Programs (`[project.scripts]`) sit in products and tools, and a library declares none
@@ -37,27 +38,26 @@ Failures take one shape across packages:
 
 ## [03]-[NAMESPACES]
 
-Distributions share one implicit namespace package, `<namespace>`, the one segment naming the repository, as PyPI and `site-packages` share one flat top-level space where field words (`typography`, `telemetry`) collide:
-- Library import paths repeat the folder path below `libs/python/` (`<namespace>.<category>.<package>`), and moving category moves imports
-- `<namespace>` and its category levels hold no `__init__.py`, as one regular package there ends the path scan and hides other leaves
-- Every folder at and below a leaf holds `__init__.py`, as a namespace subpackage lets a second distribution add modules to the first's package
-- Distribution folder is the import package, its modules beside `pyproject.toml` with no `src/` or `<namespace>/<category>/<package>/` below it
+First-party libraries use an implicit namespace package to share a top-level import name across distributions.
+
+- Library imports begin at the installed leaf (`<namespace>.<leaf>`). Source categories group projects and can change independently of imports
+- Keep `<namespace>` implicit so Python can find leaves from multiple distributions. Each distribution owns its leaf as a regular package
+- Keep modules beside `pyproject.toml`. The wheel mapping and editable projection both place the distribution folder at `<namespace>/<leaf>/`
 - Internal products, tools, and test support use `<namespace>.<project>`. Published products can use the distribution name at top level
 - Extensions a host loads take the import path the host assigns from their id (`bl_ext.<repository>.<id>`), their folder named by that id
 
-| [INDEX] | [SMELL]                                                                            | [REBUILD]                             |
-| :-----: | :--------------------------------------------------------------------------------- | :------------------------------------ |
-|  [01]   | Folder path and import path disagree (`<host>/extension/` as `<namespace>.<host>`) | Import path repeating the folder path |
-|  [02]   | `src/`, or `<namespace>/<category>/<package>/` inside the member folder            | Modules at the member root            |
-|  [03]   | `__init__.py` at the namespace or a category level                                 | Deleted, level left implicit          |
-|  [04]   | Distributions adding modules to one leaf                                           | One distribution owning the leaf      |
+| [INDEX] | [SMELL]                                                   | [REBUILD]                              |
+| :-----: | :-------------------------------------------------------- | :------------------------------------- |
+|  [01]   | `src/` or `<namespace>/<leaf>/` inside the member folder   | Modules at the member root             |
+|  [02]   | `__init__.py` at the shared namespace level                | Implicit namespace                     |
+|  [03]   | Distributions adding modules to one leaf                  | One distribution owning the leaf       |
 
 ## [04]-[ENTRY_FILES]
 
 Package roots hold `pyproject.toml`, `py.typed`, `__init__.py`, `errors.py` where operations fail, and the module of the package's own concept:
 - `__init__.py` marks a regular package and holds its docstring alone, beside hooks a host calls on a package it imports whole (`register`)
 - Python runs every ancestor `__init__.py` before a submodule loads, so imports there load with each module and close cycles with modules reading them
-- Consumers import each module at its path (`<namespace>.<category>.<package>.<domain>.<module>`), loading that module and its imports alone
+- Consumers import each module at its defining path (`<namespace>.<leaf>.<domain>.<module>`)
 - Programs start at a `[project.scripts]` callable in the module composing their command app
 - `__main__.py` exists where `python -m` runs a program, holding one call of that callable
 
@@ -138,15 +138,15 @@ Underscores mark a name where no export list reaches it:
 
 ## [09]-[NAMES]
 
-Names derive from path and concept, each fact sitting in one place, with identifier casing from `docs/Naming.md`:
+Names follow the concept's role and the identifier casing in `docs/Naming.md`.
 
 | [INDEX] | [NAME]            | [FORM]                                                                      |
 | :-----: | :---------------- | :-------------------------------------------------------------------------- |
 |  [01]   | Category          | Field term or host name in snake_case, one term across languages            |
 |  [02]   | Package folder    | Concept word in snake_case, no category word                                |
-|  [03]   | Import path       | `<namespace>.<category>.<package>`, `<namespace>.<project>` outside `libs/` |
-|  [04]   | Distribution      | Import path in kebab case (`<namespace>-<category>-<package>`)              |
-|  [05]   | Stub distribution | `<target>-stubs` folder and distribution, outside `<namespace>`             |
+|  [03]   | Import path       | `<namespace>.<leaf>` as declared by `import-names`                           |
+|  [04]   | Distribution      | `<namespace>-<project>` in kebab case                                       |
+|  [05]   | Stub distribution | `<binding>-stubs` or `<field>-stubs` for related bindings                    |
 |  [06]   | Domain folder     | Field term in snake_case, plural for kinds of one concept                   |
 |  [07]   | Module            | Concept noun in snake_case, plural for a concept's kinds                    |
 |  [08]   | Errors            | `errors.py` declaring `<Concept>Reason`                                     |

@@ -7,11 +7,12 @@ from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 import msgspec
 import pytest
 
-from rasm.testing import settled
 from rasm.testing.fonts import draw_ttf, probe_font
+from rasm.testing.outcomes import settled
 from rasm.typography.faces.declaration import Face, TextNaskh
-from rasm.typography.faces.glyphs import Component, Joining, Source
+from rasm.typography.faces.glyphs import Component, Source
 from rasm.typography.faces.importing import imported
+from rasm.typography.faces.joining import Joining
 from rasm.typography.faces.layout import Contextual, Lifts, Single
 from rasm.typography.rules.anchors import Anchors
 from rasm.typography.rules.plans import planned

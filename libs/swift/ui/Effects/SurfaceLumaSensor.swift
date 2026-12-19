@@ -1,5 +1,4 @@
 public import CoreGraphics
-@unsafe @preconcurrency internal import CoreImage
 internal import EffectsLayout
 @unsafe @preconcurrency public import Metal
 public import Rendering
@@ -77,13 +76,31 @@ public struct SurfaceLumaSensor: Sendable {
     }
 
     @concurrent public func measureLuminance(of image: CGImage, sampling: Sampling = .bounded) async throws(RenderingError) -> Double? {
+        let device = renderer.device
         let limit = sampling == .exact ? max(image.width, image.height) : maxAnalysisDimension
-        let (source, width, height) = try CIImage(cgImage: image).fitted(longestSide: limit)
-        let contract = PixelContract(drawablePixelFormat: .rgba32Float, colorSpace: .extendedLinearSRGB, dynamicRange: .edr(headroom: Float(image.contentHeadroom)))
-        let queue = try renderer.imageContext(color: contract)
-        let texture = try queue.makeTexture(width: width, height: height, role: .drawable)
-        try await queue.render(source, to: texture, role: .drawable, dithered: false)
-        return try await reduce(texture, pixels: .init(space: contract.drawableColorSpace), sampling: .exact)
+        let (width, height) = try CGSize(width: image.width, height: image.height).fittedPixels(longestSide: limit)
+        let extent = max(width, height)
+        try RenderingError.require(extent <= device.maximumTexture2DExtent, .capacity(extent, limit: device.maximumTexture2DExtent))
+        let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba32Float, width: width, height: height, mipmapped: false)
+        descriptor.storageMode = .shared
+        descriptor.usage = .shaderRead
+        let alignment = device.minimumLinearTextureAlignment(for: descriptor.pixelFormat)
+        let pitch = (width * MemoryLayout<SIMD4<Float>>.stride + alignment - 1) / alignment * alignment
+        let storage = try device.buffer(of: UInt8.self, count: pitch * height, options: .storageModeShared)
+        let space = PixelColorSpace.extendedLinearSRGB
+        let bitmap = CGBitmapInfo(alpha: .premultipliedLast, component: .float, byteOrder: .order32Little)
+        let context = space.cgColorSpace.flatMap { color in
+            unsafe CGContext(data: storage.contents(), width: width, height: height, bitsPerComponent: MemoryLayout<Float>.size * UInt8.bitWidth, bytesPerRow: pitch, space: color, bitmapInfo: bitmap)
+        }
+        switch (context, storage.makeTexture(descriptor: descriptor, offset: 0, bytesPerRow: pitch)) {
+        case (let canvas?, let texture?):
+            canvas.setBlendMode(.copy)
+            canvas.interpolationQuality = .high
+            canvas.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return try await reduce(texture, pixels: .init(space: space), sampling: .exact)
+        case (nil, _): throw .init(.unreadableImage(nil))
+        case (_, nil): throw .init(.unavailable(.texture(width: width, height: height)))
+        }
     }
 
     private func reduce(_ texture: any MTLTexture, pixels: PixelEncoding, sampling: Sampling) async throws(RenderingError) -> Double? {

@@ -22,9 +22,10 @@ lazy from ufo2ft import compileTTF
 lazy from ufo2ft.constants import OPENTYPE_CATEGORIES_KEY, OPENTYPE_META_KEY, TRUETYPE_INSTRUCTIONS_KEY
 lazy from ufoLib2.objects.info import GaspBehavior, GaspRangeRecord
 
-lazy from rasm.records import Fault, Faults, Outcome, Reason
+lazy from rasm.records.faults import Fault, Faults, Outcome, Reason
 
-from .faces.glyphs import Glyph, Joinings, Ligature, Mark, Source, VerticalMetrics
+from .faces.glyphs import Glyph, Ligature, Mark, Source, VerticalMetrics
+from .faces.joining import Joinings
 lazy from .faces.declaration import Face, Faces
 lazy from .faces.importing import imported
 lazy from .rules.emission import FeatureWriter
@@ -52,15 +53,14 @@ class Construction:
         """
         face, buffer = self.source.face, BytesIO()
         self.font.save(buffer)
-        hinting = partial(
-            ttfautohint,
-            no_info=True,
-            epoch=round(self.source.info.created.timestamp()),
-            **({"default_script": unicodedata.script(chr(face.genre.script.stem)).lower()} if isinstance(face, Face) else {}),
-        )
-        return Ok(buffer.getvalue()).bind(
-            lambda data: catch(exception=TAError)(hinting)(in_buffer=data).map_error(partial(Fault.of, Reason.FAILED, face.postscript)) if isinstance(face, Face) and face.genre.hinting else Ok(data)
-        )
+        data = buffer.getvalue()
+        match face:
+            case Face(genre=genre) if genre.hinting:
+                return catch(ttfautohint, exception=TAError)(
+                    in_buffer=data, no_info=True, epoch=round(self.source.info.created.timestamp()), default_script=unicodedata.script(chr(genre.script.stem)).lower()
+                ).map_error(partial(Fault.of, Reason.FAILED, face.postscript))
+            case _:
+                return Ok(data)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -77,9 +77,8 @@ def _built(rule: Metrics, corpus: Corpus, source: Source, /) -> Construction:
     face = source.face
     writer = FeatureWriter(source=source)
     info, metrics, languages = source.info, source.metrics, list(source.scripts)
-    categories = {glyph.name.text: glyph.role.category for glyph in source.glyphs}
     regular, bold, italic = 400, 700, metrics.italic_angle != 0
-    weight = face.weight if isinstance(face, Face) else regular
+    weight, width, design = (face.weight, face.width, {"dlng": sorted(face.genre.script.scripts)}) if isinstance(face, Face) else (regular, None, {})
     slope = "Italic" if italic else "Roman"
     upright = face.style.removesuffix(slope).strip() or "Regular"
 
@@ -114,19 +113,19 @@ def _built(rule: Metrics, corpus: Corpus, source: Source, /) -> Construction:
             openTypeOS2WinAscent=metrics.win_ascent,
             openTypeOS2WinDescent=metrics.win_descent,
             openTypeOS2WeightClass=weight,
+            openTypeOS2WidthClass=width,
             openTypeOS2Selection=[7, 8],
             openTypeOS2Type=[2],
             openTypeHeadCreated=f"{info.created.astimezone(UTC):%Y/%m/%d %H:%M:%S}",
             openTypeHeadFlags=[0, 1],
             openTypeHeadLowestRecPPEM=metrics.lowest_ppem,
+            openTypeGaspRangeRecords=[GaspRangeRecord(rangeMaxPPEM=0xFFFF, rangeGaspBehavior=list(GaspBehavior))],
         ),
     )
-    ufo.info.openTypeOS2WidthClass = face.width if isinstance(face, Face) else None
-    ufo.info.openTypeGaspRangeRecords = [GaspRangeRecord(rangeMaxPPEM=0xFFFF, rangeGaspBehavior=list(GaspBehavior))]
     ufo.lib.update({
-        **({OPENTYPE_CATEGORIES_KEY: categories} if any(isinstance(glyph.role, Mark | Ligature) for glyph in source.glyphs) else {}),
+        **({OPENTYPE_CATEGORIES_KEY: {glyph.name.text: glyph.role.category for glyph in source.glyphs}} if any(isinstance(glyph.role, Mark | Ligature) for glyph in source.glyphs) else {}),
         TRUETYPE_INSTRUCTIONS_KEY: {"formatVersion": "1", "controlValueProgram": "PUSHW[ ] 511 SCANCTRL[ ] PUSHB[ ] 4 SCANTYPE[ ]"},
-        **({OPENTYPE_META_KEY: {"slng": languages, **({"dlng": sorted(face.genre.script.scripts)} if isinstance(face, Face) else {})}} if languages else {}),
+        **({OPENTYPE_META_KEY: {"slng": languages, **design}} if languages else {}),
     })
     ufo.glyphOrder = list(ufo.keys())
     font = compileTTF(ufo, featureWriters=[writer], removeOverlaps=True, overlapsBackend="pathops", reverseDirection=True, useProductionNames=False, ftConfig={COMPRESSION_LEVEL: 9})
@@ -147,9 +146,12 @@ def _built(rule: Metrics, corpus: Corpus, source: Source, /) -> Construction:
 
 def metered(font: TTFont, info: ufoLib2.objects.Info, metrics: VerticalMetrics, /) -> None:
     """Writes the line and win metrics of a record into a compiled font's `hhea` and `OS/2` tables and the UFO info it compiles from, so source and binary agree."""
-    info.ascender, info.descender, info.openTypeOS2WinAscent, info.openTypeOS2WinDescent = metrics.ascender, metrics.descender, metrics.win_ascent, metrics.win_descent
-    font["hhea"].ascent, font["hhea"].descent = metrics.ascender, metrics.descender
-    vars(font["OS/2"]).update(sTypoAscender=metrics.ascender, sTypoDescender=metrics.descender, usWinAscent=metrics.win_ascent, usWinDescent=metrics.win_descent)
+    hhea, os2 = font["hhea"], font["OS/2"]
+    info.ascender = hhea.ascent = metrics.ascender
+    info.descender = hhea.descent = metrics.descender
+    info.openTypeOS2WinAscent = metrics.win_ascent
+    info.openTypeOS2WinDescent = metrics.win_descent
+    vars(os2).update(sTypoAscender=metrics.ascender, sTypoDescender=metrics.descender, usWinAscent=metrics.win_ascent, usWinDescent=metrics.win_descent)
 
 
 def constructed(original: Binary, face: Faces, corpus: Corpus, /, *, joinings: Joinings) -> Outcome[Construction]:
@@ -169,7 +171,7 @@ def constructed(original: Binary, face: Faces, corpus: Corpus, /, *, joinings: J
         executed: Outcome[Source] = reduce(
             lambda held, rule: held.bind(lambda source: rule.applied(source, original=original, corpus=corpus, joinings=joinings).map_error(partial(_named, type(rule).__name__.lower()))),
             (rule for rule in plan if not isinstance(rule, Metrics)),
-            imported(original.data, face, joinings),
+            imported(original, face, joinings),
         )
         return executed.map(partial(_built, next(rule for rule in plan if isinstance(rule, Metrics)), corpus))
     except (PathOpsError, FeatureLibError) as error:
@@ -181,8 +183,3 @@ def compressed(data: bytes, /) -> bytes:
     buffer = BytesIO()
     compress(BytesIO(data), buffer)
     return buffer.getvalue()
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["Construction", "compressed", "constructed", "metered"]

@@ -7,17 +7,18 @@ description       = "Process entry of a command-line tool over cyclopts: setting
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.cli"]
 import-namespaces = ["rasm"]
+requires-python   = ">=3.15"
 
 dependencies = [
     # --- [CORE]
 
     "expression>=6.0.1",                                                 # Results every command answers in
-    "msgspec>=0.22.0",                                                   # JSON lines of command results, `frozendict` fields from 0.22.0
+    "msgspec>=0.22.0",                                                   # JSON-line encoding of command results
     "rasm-records",                                                      # Fault results and the reasons exit statuses key on
 
     # --- [COMMANDS]
 
-    "cyclopts>=5.5.1",                                                   # Settings class bound to flags and variables, its validator refusing log bounds as usage errors, and meta app parsing
+    "cyclopts>=5.5.1",                                                   # Meta app settings, command selection, and argument binding
     "platformdirs>=4.14.5",                                              # Per-user cache, log, runtime, and state folders on each platform
     "sysexits>=0.5.0",                                                   # Portable process exit codes
 
@@ -41,3 +42,8 @@ dev-mode-dirs              = ["../../../../.config/python/rasm-cli"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/cli" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../pyproject.toml"

@@ -22,12 +22,12 @@ public sealed class SourceTests(Fixtures fixtures) {
     [Fact]
     public Task StartupReportsUnloadedPluginsAndEveryManagedFailureWithItsCause()
         => RhinoHost.RunAsync(IO.lift(static () => {
-            const string native = "Geometry.gh2";
-            const string pending = "ModelChecks.gh2";
+            const string FailedLocation = "Geometry.gh2";
+            const string PendingLocation = "ModelChecks.gh2";
             ReflectionTypeLoadException dependency = new([null, null], [new FileNotFoundException("GeometryData.dll"), new MissingMethodException("ReadShape")]);
             FormatException declaration = new("Invalid section definition");
-            Plugins plugins = Plugins.Empty.AddScopedLocation(native).AddScopedLocation(pending)
-                .AddFailedLocation(native, new FailureInfo(native, "Geometry could not load its types", FailureKind.VersioningMismatch, dependency));
+            Plugins plugins = Plugins.Empty.AddScopedLocation(FailedLocation).AddScopedLocation(PendingLocation)
+                .AddFailedLocation(FailedLocation, new FailureInfo(FailedLocation, "Geometry could not load its types", FailureKind.VersioningMismatch, dependency));
             Seq<Fin<Type>> registrations = PluginShell.Registered([
                 new Hosted.Data(typeof(PlaneSurface), IO.fail<(Type Host, Guid Id)>(Error.New(declaration))),
                 new Hosted.Data(typeof(NurbsSurface), IO.fail<(Type Host, Guid Id)>(Error.New("The definition has no serialization identity"))),
@@ -38,10 +38,10 @@ public sealed class SourceTests(Fixtures fixtures) {
             Assert.Same(startupFailure, startup.RequireFailure().ToException());
             AggregateException failure = Assert.IsType<AggregateException>(startupFailure.InnerException);
             Assert.Equal(4, failure.InnerExceptions.Count);
-            Exception failedPlugin = Assert.Single(failure.InnerExceptions, item => item.Message.Contains(native, StringComparison.Ordinal));
+            Exception failedPlugin = Assert.Single(failure.InnerExceptions, static item => item.Message.Contains(FailedLocation, StringComparison.Ordinal));
             Assert.Contains(nameof(FailureKind.VersioningMismatch), failedPlugin.Message, StringComparison.Ordinal);
             Assert.Same(dependency, failedPlugin.InnerException?.InnerException);
-            Assert.Single(failure.InnerExceptions, item => item.Message.Contains(pending, StringComparison.Ordinal));
+            Assert.Single(failure.InnerExceptions, static item => item.Message.Contains(PendingLocation, StringComparison.Ordinal));
             Exception malformed = Assert.Single(failure.InnerExceptions, static item => item.Message.Contains(nameof(PlaneSurface), StringComparison.Ordinal));
             Assert.Same(declaration, malformed.InnerException);
             Exception unidentified = Assert.Single(failure.InnerExceptions, static item => item.Message.Contains(nameof(NurbsSurface), StringComparison.Ordinal));

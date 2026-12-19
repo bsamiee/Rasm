@@ -39,12 +39,11 @@ public struct GlyphOutline: Sendable {
     internal let renderCurves: [RenderCurve]
     internal let bounds: SIMD4<Float>
     private let spans: [Range<Int>]
-    private let maximumResidualSquared: Float
+    private let cubicTolerance: Float
     private let cornerCosine: Float
 
     public init(contours: [[VectorSegment]], cubicTolerance: Float = 0.001, cornerCosine: Float = 0.85) {
-        let tolerance = cubicTolerance.isFinite && cubicTolerance > 0 ? cubicTolerance : 0.001
-        maximumResidualSquared = 108 * tolerance * tolerance
+        self.cubicTolerance = cubicTolerance.isFinite && cubicTolerance > 0 ? cubicTolerance : 0.001
         self.cornerCosine = cornerCosine.isFinite ? min(max(cornerCosine, -1), 1) : 0.85
         let exact = contours.map { contour in
             contour.map { segment -> RenderCurve in
@@ -67,7 +66,7 @@ public struct GlyphOutline: Sendable {
     internal var curves: [Curve] {
         spans.flatMap { span -> [Curve] in
             let edges = renderCurves[span].flatMap { curve -> [(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)] in
-                curve.cubic.map { second in Self.quadratics(curve.start, curve.control, second, curve.end, maximumResidualSquared: maximumResidualSquared, attempts: 12) } ?? [
+                curve.cubic.map { second in VectorGeometry.quadratics(curve.start, curve.control, second, curve.end, tolerance: cubicTolerance, depth: 12) } ?? [
                     (curve.start, curve.control, curve.end)
                 ]
             }.filter { start, control, end in (start != end || start != control) && [start, control, end].allSatisfy { point in point.x.isFinite && point.y.isFinite } }
@@ -96,68 +95,7 @@ public struct GlyphOutline: Sendable {
     }
 
     fileprivate init(path: CGPath?, cubicTolerance: Float = 0.001, cornerCosine: Float = 0.85) {
-        var contours: [[VectorSegment]] = []
-        var contour: [VectorSegment] = []
-        var previous = SIMD2<Float>.zero
-        var start = SIMD2<Float>.zero
-        unsafe path?.applyWithBlock { pointer in
-            let element = unsafe pointer.pointee
-            let point: (Int) -> SIMD2<Float> = { index in
-                let p = unsafe element.points[index]
-                return SIMD2(Float(p.x), Float(p.y))
-            }
-            switch unsafe element.type {
-            case .moveToPoint:
-                contours.append(contour)
-                contour = []
-                previous = point(0)
-                start = previous
-            case .addLineToPoint:
-                let end = point(0)
-                contour.append(.line(previous, end))
-                previous = end
-            case .addQuadCurveToPoint:
-                let end = point(1)
-                contour.append(.quadratic(previous, point(0), end))
-                previous = end
-            case .addCurveToPoint:
-                let end = point(2)
-                contour.append(.cubic(previous, point(0), point(1), end))
-                previous = end
-            case .closeSubpath:
-                contour.append(.line(previous, start))
-                contours.append(contour)
-                contour = []
-                previous = start
-            @unknown default: ()
-            }
-        }
-        self.init(contours: contours + [contour], cubicTolerance: cubicTolerance, cornerCosine: cornerCosine)
-    }
-
-    // --- [CURVES]
-
-    private static func quadratics(
-        _ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, _ d: SIMD2<Float>, maximumResidualSquared: Float, attempts: Int
-    ) -> [(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)] {
-        let difference = d - 3 * c + 3 * b - a
-        return switch (attempts, simd_length_squared(difference)) {
-        case (0, _), (_, ...maximumResidualSquared): [(a, (3 * (b + c) - a - d) * 0.25, d)]
-        default: subdivided(a, b, c, d, maximumResidualSquared: maximumResidualSquared, attempts: attempts - 1)
-        }
-    }
-
-    private static func subdivided(
-        _ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, _ d: SIMD2<Float>, maximumResidualSquared: Float, attempts: Int
-    ) -> [(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)] {
-        let ab = (a + b) * 0.5
-        let bc = (b + c) * 0.5
-        let cd = (c + d) * 0.5
-        let p = (ab + bc) * 0.5
-        let q = (bc + cd) * 0.5
-        let middle = (p + q) * 0.5
-        return quadratics(a, ab, p, middle, maximumResidualSquared: maximumResidualSquared, attempts: attempts)
-            + quadratics(middle, q, cd, d, maximumResidualSquared: maximumResidualSquared, attempts: attempts)
+        self.init(contours: path.map { VectorSegment.contours(of: $0) } ?? [], cubicTolerance: cubicTolerance, cornerCosine: cornerCosine)
     }
 }
 

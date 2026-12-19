@@ -26,12 +26,12 @@ public class ImplicitMeshBenchmarks {
             + DScalar3<double>.Sin(point.Z) * DScalar3<double>.Cos(point.X));
         Point3d corner = new(Span / 2d, Span / 2d, Span / 2d);
         _extract = new ImplicitMesh(Resolution) { Within = Some(new BoundingBox(-corner, corner)) }.Run(ModelGrid.Model, field);
-        using Shapes<Mesh> probe = RhinoBenchHost.Run(_extract);
+        using Shapes<Mesh> probe = RhinoBenchHost.Run(_extract, CancellationToken.None);
         _expectedCounts = Validate(probe);
     }
 
     [Benchmark]
-    public Shapes<Mesh> Isosurface() => _surface = RhinoBenchHost.Run(DigestValidator.Required(_extract));
+    public Shapes<Mesh> Isosurface() => _surface = RhinoBenchHost.Run(DigestValidator.Required(_extract), CancellationToken.None);
 
     [IterationCleanup]
     public void Verify() {

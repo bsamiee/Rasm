@@ -42,13 +42,23 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
         before = frozenset(feaFile.statements)
         CursFeatureWriter(mode=self.mode).write(font, feaFile, compiler=compiler)
         MarkFeatureWriter(mode=self.mode).write(font, feaFile, compiler=compiler)
-        systems = [(held.script, held.language) for held in feaFile.statements if isinstance(held, ast.LanguageSystemStatement)]
+        systems = [(held.script, held.language) for held in feaFile.statements if isinstance(held, ast.LanguageSystemStatement)] or [(OTTags.DEFAULT_SCRIPT, "dflt")]
         inherited = {
             block.name: [held if isinstance(held, ast.LookupReferenceStatement) else ast.LookupReferenceStatement(held) for held in block.statements]
             for block in feaFile.statements
             if isinstance(block, ast.FeatureBlock) and block not in before
         }
-        feaFile.statements.extend(_statements(self.source, (Positions, Pairs, Lifts), systems, inherited))
+        positioning = tuple(_statements(self.source, (Positions, Pairs, Lifts), systems, inherited))
+        combined = {block.name for block in positioning if isinstance(block, ast.FeatureBlock)}
+        feaFile.statements = [
+            *(
+                tuple(lookup for lookup in block.statements if isinstance(lookup, ast.LookupBlock))
+                if isinstance(block, ast.FeatureBlock) and block not in before and block.name in combined
+                else (block,)
+            )
+            for block in feaFile.statements
+        ]
+        feaFile.statements.extend(positioning)
         classified = GdefFeatureWriter().write(font, feaFile, compiler=compiler)
         font.features.text = feaFile.asFea()
         return classified or len(feaFile.statements) > len(before)
@@ -58,7 +68,7 @@ class FeatureWriter(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def _value(adjustment: Adjustment, /) -> ast.ValueRecord:
-    return ast.ValueRecord(xPlacement=adjustment.dx, yPlacement=adjustment.dy, xAdvance=adjustment.advance)
+    return ast.ValueRecord(xPlacement=adjustment.dx, yPlacement=adjustment.dy, xAdvance=adjustment.advance, yAdvance=adjustment.vertical_advance or None)
 
 
 def _blocks(name: str, lookup: Lookups, /) -> tuple[ast.LookupBlock, ...]:
@@ -120,11 +130,18 @@ def _chained[L: Single | Ligatures | Positions](
                 case _:
                     return None
 
-        found = next(((index, combined) for index, held in slots.to_seq() if (combined := merge(held)) is not None), None)
-        slot, merged = (len(slots), applied) if found is None else found
+        slot, merged = next(((index, combined) for index, held in slots.to_seq() if applied not in isolated and held not in isolated and (combined := merge(held)) is not None), (len(slots), applied))
         return slots.add(slot, merged), placed.add(at, slot)
 
-    lookups = tuple(dict.fromkeys(applied for rule in rules for _, held in rule.input for applied in held))
+    uses = tuple((glyphs, held, applied) for rule in rules for glyphs, held in rule.input for applied in held)
+    lookups = tuple(dict.fromkeys(applied for _, _, applied in uses))
+    isolated = frozenset(
+        applied
+        for glyphs, held, applied in uses
+        if len(held) > 1
+        or (isinstance(applied, Single) and not all(glyph in applied.mapping for glyph in glyphs))
+        or (isinstance(applied, Positions) and not all(glyph in applied.values for glyph in glyphs))
+    )
     slots, indexes = reduce(pack, enumerate(lookups), (Map[int, Single | Ligatures | Positions].empty(), Map[int, int].empty()))
     placed = {lookup: indexes[index] for index, lookup in enumerate(lookups)}
     nested = tuple(*_blocks(f"{name}_{index}", lookup) for index, lookup in slots.to_seq())
@@ -156,22 +173,18 @@ def _statements(source: Source, kinds: tuple[type[Lookups], ...], systems: Colle
     def declared(feature: str, /) -> ast.FeatureBlock:
         block = ast.FeatureBlock(feature)
         members = [(features[feature], held[-1]) for features, held in blocks if feature in features]
+        attachments = tuple(inherited.get(feature, ()))
         block.statements = [
             *(
                 ast.ScriptStatement(script),
                 ast.LanguageStatement(language, include_default=False, required=any(registered.get((script, language), False) for registered, _ in active)),
-                *inherited.get(feature, ()),
+                *attachments,
                 *(ast.LookupReferenceStatement(held) for _, held in active),
             )
             for script, language in systems
-            if (active := [(registered, held) for registered, held in members if not registered or (script, language) in registered])
+            if (active := [(registered, held) for registered, held in members if not registered or (script, language) in registered]) or attachments
         ]
         return block
 
     yield from (*held for _, held in blocks)
     yield from map(declared, dict.fromkeys(*features for features, _ in blocks))
-
-
-# --- [EXPORTS] --------------------------------------------------------------------------
-
-__all__ = ["FeatureWriter"]

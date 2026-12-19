@@ -11,32 +11,33 @@ namespace Rasm.Metal.Passes;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record TensorImage(PixelExtent Extent, int Channels) {
+internal sealed record TensorImage(PixelExtent Extent, int Channels = 4) {
     internal int[] Shape => [1, Extent.Height, Extent.Width, Channels];
 
     internal bool Holds(MPSImage image)
         => ((int)image.Width, (int)image.Height, (int)image.FeatureChannels, image.PixelFormat) == (Extent.Width, Extent.Height, Channels, Channels is 1 ? MTLPixelFormat.R32Float : MTLPixelFormat.RGBA32Float);
 }
 
-internal abstract record GraphPass {
-    private const long OperationsPerTexel = 1L << 4;
-
-    internal abstract Seq<TensorImage> Feeds { get; }
-    internal abstract Seq<TensorImage> Targets { get; }
-
-    internal long WorkUnits => OperationsPerTexel * (Feeds + Targets).Sum(static image => (long)image.Extent.Width * image.Extent.Height);
+internal abstract record GraphPass(Seq<TensorImage> Feeds, Seq<TensorImage> Targets) {
+    protected GraphPass(PixelExtent extent) : this([new(extent)], [new(extent)]) { }
 
     internal abstract Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds);
 }
 
-internal sealed record Executable(MPSGraphExecutable Compiled, Seq<TensorImage> Feeds, Seq<int> FeedOrder, Seq<TensorImage> Targets, Seq<int> TargetOrder, long WorkUnits) : IDisposable {
-    internal Fin<(Seq<MPSImage> Feeds, Seq<MPSImage> Targets)> Bound(Seq<MPSImage> feeds, Seq<MPSImage> targets)
-        => (Ordered(Feeds, FeedOrder, feeds), Ordered(Targets, TargetOrder, targets)).Apply(static (read, written) => (read, written)).As();
+internal sealed record Executable(
+    MPSGraphExecutable Compiled, (Seq<TensorImage> Shapes, Seq<int> Order) Feeds, (Seq<TensorImage> Shapes, Seq<int> Order) Targets) : IDisposable {
+    private const long OperationsPerTexel = 1L << 4;
 
-    private static Fin<Seq<MPSImage>> Ordered(Seq<TensorImage> stated, Seq<int> order, Seq<MPSImage> images)
-        => from counted in Fault.Unless(stated.Count == images.Count, MetalReason.Mismatch, (stated.Count, images.Count))
-           from held in stated.Zip(images).Traverse(static entry => Fault.Unless(entry.First.Holds(entry.Second), MetalReason.Mismatch, (entry.First, entry.Second.PixelFormat, entry.Second.Width, entry.Second.Height))).As()
-           select order.Map(at => images[at]).Strict();
+    internal long WorkUnits { get; } = OperationsPerTexel * (Feeds.Shapes + Targets.Shapes).Sum(static image => (long)image.Extent.Width * image.Extent.Height);
+
+    internal Fin<(Seq<MPSImage> Feeds, Seq<MPSImage> Targets)> Bound(Seq<MPSImage> feeds, Seq<MPSImage> targets)
+        => (Ordered(Feeds, feeds), Ordered(Targets, targets)).Apply(static (read, written) => (read, written)).As();
+
+    private static Fin<Seq<MPSImage>> Ordered((Seq<TensorImage> Shapes, Seq<int> Order) bindings, Seq<MPSImage> images)
+        => from counted in Fault.Unless(bindings.Shapes.Count == images.Count, MetalReason.Mismatch, (bindings.Shapes.Count, images.Count))
+           from held in bindings.Shapes.Zip(images).Traverse(static entry => Fault.Unless(entry.First.Holds(entry.Second), MetalReason.Mismatch,
+               (entry.First, entry.Second.PixelFormat, entry.Second.Width, entry.Second.Height, entry.Second.FeatureChannels))).As()
+           select bindings.Order.Map(at => images[at]).Strict();
 
     public void Dispose() => Compiled.Dispose();
 }
@@ -66,7 +67,7 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
         Seq<MPSGraphTensor> targets = pass.Build(graph, feeds).Strict();
         MPSGraphExecutable compiled = Compiled(graph, inputs, feeds, targets);
         return Try.lift(() => (Ordered(compiled.FeedTensors, feeds), Ordered(compiled.TargetTensors, targets))
-            .Apply((feedOrder, targetOrder) => new Executable(compiled, inputs, feedOrder, outputs, targetOrder, pass.WorkUnits)).As()
+            .Apply((feedOrder, targetOrder) => new Executable(compiled, (inputs, feedOrder), (outputs, targetOrder))).As()
             .ToFin(Fault.Of(MetalReason.Refused, pass))).Run().MapFail(error => {
                 compiled.Dispose();
                 return error;
@@ -84,7 +85,7 @@ internal sealed class GraphCache(IMTLDevice device) : IDisposable {
         }
     }
 
-    internal static Option<Seq<int>> Ordered(MPSGraphTensor[]? compiled, Seq<MPSGraphTensor> stated)
+    private static Option<Seq<int>> Ordered(MPSGraphTensor[]? compiled, Seq<MPSGraphTensor> stated)
         => compiled is { Length: var count } && count == stated.Count
             && stated.Map(static (tensor, index) => (tensor.Handle, index)).ToHashMap() is var indices && indices.Count == count
                 ? toSeq(compiled).TraverseM(tensor => indices.Find(tensor.Handle)).As()

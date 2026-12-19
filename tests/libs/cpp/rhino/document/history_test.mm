@@ -12,6 +12,7 @@
 #include <ranges>
 #include <span>
 
+#include "rhino/document/editing.h"
 #include "rhino/document/history.h"
 #include "rhino/headless_document.hpp"
 #include "rhino/library_session.hpp"

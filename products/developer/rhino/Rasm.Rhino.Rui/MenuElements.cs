@@ -46,19 +46,17 @@ internal static class MenuElements {
 
     private static Fin<Seq<MenuRow>> Rows(RuiDocument document, Seq<MenuEntry<Macro>> entries, Option<string> path, HostPlatforms scope)
         => from groups in toSeq(entries.Segment(static row => row is MenuEntry<Macro>.Separator))
-               .Traverse(group => toSeq(group)
+               .Traverse(section => toSeq(section)
                    .Traverse(entry => Entry(document, entry, path, scope)).As()
-                   .Map(rows => (Gap: group.FirstOrDefault() is MenuEntry<Macro>.Separator separator ? Some(separator.Id) : None, Rows: rows.Somes().Strict())))
+                   .Map(rows => (Gap: section.FirstOrDefault() is MenuEntry<Macro>.Separator separator ? Some(separator.Id) : None, Rows: rows.Somes().Strict())))
                .As()
-           let visible = groups.Filter(static group => !group.Rows.IsEmpty).Strict()
+           let visible = groups.Filter(static section => !section.Rows.IsEmpty).Strict()
            let gaps = toHashMap(toSeq(
                from platform in ToolbarElements.Hosted(scope).AsEnumerable()
-               from gap in visible.Filter(group => On(group.Rows, platform)).Skip(1).Choose(static group => group.Gap)
+               from gap in visible.Filter(section => On(section.Rows, platform)).Skip(1).Choose(static section => section.Gap)
                group platform by gap into placement
-               select(placement.Key, Coverage(placement).IfNone(scope))))
-           select visible.Bind(group => (from id in group.Gap
-                                        from platform in gaps.Find(id)
-                                        select Separator(id, path, platform)).ToSeq() + group.Rows);
+               select (placement.Key, Coverage(placement).IfNone(scope))))
+           select visible.Bind(section => section.Gap.Bind(id => gaps.Find(id).Map(platform => Separator(id, path, platform))).ToSeq() + section.Rows);
 
     private static MenuRow Separator(Guid id, Option<string> path, HostPlatforms scope)
         => new(scope, new RuiElement(new XElement("menu_item", new XAttribute("guid", id), Placed(path), ToolbarElements.Platforms(scope),

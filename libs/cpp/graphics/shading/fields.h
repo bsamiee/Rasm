@@ -299,13 +299,13 @@ template <ushort... Slot>
     const auto shifted = [](const auto stack, const Field_sample top, const ushort drop) {
         return metal::array<Field_sample, sizeof...(Slot)>{{(Slot == 0U ? top : stack[(Slot + drop - 1U) % sizeof...(Slot)])...}};
     };
-    const auto stepped = [&](const auto stack, const metal_field_instruction_parameters instruction)
-                             __attribute__((always_inline)) { return shifted(stack, field_composed(instruction, pixel, stack[0], stack[1]), field_arity(instruction.code)); };
-    const auto run = [&](const auto& self, const device uchar* const record, const uint left, const metal::array<Field_sample, sizeof...(Slot)> stack) __attribute__((always_inline)) -> float2 {
-        return left == 0U ? float2(stack[0].distance, stack[0].width) : self(self, next_record(record), left - 1U, stepped(stack, parameters_of<metal_field_instruction_parameters>(record)));
+    const device uchar* record = instructions;
+    const auto stepped = [&](const uint, const auto stack) {
+        const auto instruction = parameters_of<metal_field_instruction_parameters>(record);
+        record = next_record(record);
+        return shifted(stack, field_composed(instruction, pixel, stack[0], stack[1]), field_arity(instruction.code));
     };
-    const float2 sampled = run(run, instructions, count, metal::array<Field_sample, sizeof...(Slot)>{{(void(Slot), field_empty())...}});
-    return Field_sample{sampled.x, sampled.y};
+    return fold(0U, count, 1U, metal::array<Field_sample, sizeof...(Slot)>{{(void(Slot), field_empty())...}}, stepped)[0];
 }
 
 [[gnu::always_inline]] static inline auto field_sample(const device uchar* const instructions, const metal_field_program_parameters program, const float2 pixel) -> Field_sample {
@@ -363,12 +363,18 @@ static inline auto spot_threshold(const metal_spot_function_code spot, const flo
     }
 }
 
-static inline auto spot_coverage(const metal_spot_function_code spot, const float2 point, const float level, const metal_packed_float3x2 screen, const float onset) -> float {
-    const float2 at = transform(screen) * float3(point, 1.0F);
-    const float t = spot_threshold(spot, at);
-    const float k = onset < 1.0F ? metal::saturate((level - onset) / (1.0F - onset)) : float(level >= onset);
-    const float w = metal::abs(spot_threshold(spot, at + float2(screen.rows[0])) - t) + metal::abs(spot_threshold(spot, at + float2(screen.rows[1])) - t);
-    return w > 0.0F ? metal::saturate((k * (1.0F + w) - t) / w) : t < k ? 1.0F : 0.0F;
+static inline auto spot_coverage(const metal_spot_function_code spot, const float2 point, const float level, const metal_packed_float3x2 screen, const float onset = 0.0F) -> float {
+    const float tone = onset < 1.0F ? metal::saturate((level - onset) / (1.0F - onset)) : float(level >= onset);
+    const float2 dx = float2(screen.rows[0]);
+    const float2 dy = float2(screen.rows[1]);
+    const float frequency = metal::max(metal::length(dx), metal::length(dy));
+    const float resolved = 1.0F - metal::smoothstep(0.25F, 0.5F, frequency);
+    const auto screened = [&] {
+        const float2 at = transform(screen) * float3(point, 1.0F);
+        const auto contrast = [&](const float2 step) { return metal::abs(spot_threshold(spot, at + 0.5F * step) - spot_threshold(spot, at - 0.5F * step)); };
+        return metal::mix(tone, field_coverage(spot_threshold(spot, at) - tone, contrast(dx) + contrast(dy)), resolved);
+    };
+    return tone > 0.0F && tone < 1.0F && resolved > 0.0F ? screened() : tone;
 }
 
 // --- [MEDIA]
@@ -393,15 +399,18 @@ static inline auto jump_flood_step(const metal::texture2d<Label, metal::access::
     const uint2 extent = texture_extent(labels);
     const int2 own = int2(point);
     const metal::vec<Label, 4> center = labels.read(point);
-    const auto flooded = [&](const auto& self, const int tap, const metal::vec<Label, 4> best, const int2 distances) -> metal::vec<Label, 4> {
-        const int cell = tap + tap / 4;
+    const auto flooded = [&](const uint tap, const metal::array<int4, 2> held) {
+        const int cell = int(tap + tap / 4U);
         const uint2 at = uint2(own + stride * int2(cell % 3 - 1, cell / 3 - 1));
+        const auto best = metal::vec<Label, 4>(held[0]);
         const metal::vec<Label, 4> candidate = metal::all(at < extent) ? labels.read(at) : best;
         const int2 separations = seed_distances_squared(own, candidate);
-        const metal::vec<Label, 4> nearest = metal::select(best, candidate, (separations < distances).xxyy);
-        return tap < 7 ? self(self, tap + 1, nearest, metal::min(separations, distances)) : nearest;
+        const int2 distances = held[1].xy;
+        const auto nearest = metal::select(best, candidate, (separations < distances).xxyy);
+        return metal::array<int4, 2>{{int4(nearest), metal::min(separations, distances).xyxy}};
     };
-    return flooded(flooded, 0, center, seed_distances_squared(own, center));
+    const auto initial = metal::array<int4, 2>{{int4(center), seed_distances_squared(own, center).xyxy}};
+    return metal::vec<Label, 4>(fold(0U, 8U, 1U, initial, flooded)[0]);
 }
 
 // --- [SIGNED_DISTANCE_AND_ANTIALIASING]

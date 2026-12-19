@@ -124,7 +124,7 @@ public closed record FieldExpression {
     private static string UnitName(UnitSystem units) => Enum.GetName(units) ?? units.ToString();
 
     private static Seq<Option<string>> Trimmed(params Seq<Option<string>> arguments)
-        => arguments.Rev().SkipWhile(static arg => arg.IsNone).Rev().Strict();
+        => toSeq(arguments.Rev().SkipWhile(static arg => arg.IsNone).Reverse()).Strict();
 }
 
 public closed record TitleSource {
@@ -206,7 +206,7 @@ public static class FieldFormulas {
             '\r' => @"\r",
             '\n' => @"\n",
             '\t' => @"\t",
-            < ' ' => string.Create(CultureInfo.InvariantCulture, $"\\x{(int)unit:x2}"),
+            < ' ' => $"\\x{(int)unit:x2}",
             _ => unit.ToString(CultureInfo.InvariantCulture),
         }))}\"";
 

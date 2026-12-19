@@ -68,7 +68,7 @@ def loaded(kind: type[bpy.types.ID], path: Path, chosen: Callable[[str], bool], 
 - `reuse_local_id=True` appends return an earlier append's local copy, links return the present linked ID, and both flags together raise `ValueError`
 - Unreadable paths raise `OSError` at `__enter__`, and a name the source lacks loads as `None` with a `UserWarning`
 - Loads bring every ID a requested ID references
-- `bpy.data.temp_data()` holds another file's loads in a store freed at its exit, session data untouched
+- Enter `temp_data()` and call `libraries.load` on its `BlendData`. Copy values for inspection or transfer before scope exit frees its IDs
 - `bpy.data.libraries.write(path, blocks, path_remap=, fake_user=, compress=)` writes a subset with its references
 - Non-`NONE` `path_remap` on `libraries.write` keeps `//` paths valid elsewhere
 - Edits to linked data take an override from `ID.override_create` or `ID.override_hierarchy_create`
@@ -90,6 +90,8 @@ def rebased(old: Path, new: Path, /, *, subset: set[bpy.types.ID] | None = None)
 Path properties hold blend-relative paths:
 - Default `flags` skip packed and weak-reference paths
 - `EXPAND_TOKENS` and `EXPAND_SEQUENCES` visit UDIM tiles and frames as fixed `is_expanded` paths
+- Use `file_path_map` for grouped inventory and `file_path_foreach` when path ownership, cache status, or writability affects the operation
+- Keep occurrences distinct during a reversible path rewrite because several paths on one ID can resolve to the same destination
 - `//` paths resolve through `bpy.path.abspath(path, library=block.library)`, linked data relative to its library
 - Unsaved files resolve `//` against the process working directory in `bpy.path.abspath` (`tex.png` for `//tex.png`) and in render writes
 - Script writes, path rewrites included, leave `bpy.data.is_dirty` false in GUI and background runs
@@ -101,6 +103,7 @@ Path properties hold blend-relative paths:
 - Script saves write modified images under `save_modified_images` `ALWAYS_SAVE` alone, ignoring dialog setting, code calling `image.save()` otherwise
 - `bpy.app.tempdir` names a session folder Blender deletes at quit
 - `bpy.utils.system_resource(kind, path=)` resolves folders and returns `""` for a file, and the file name joins onto its resolved folder
+- Keep project configuration with staged files when their paths, asset libraries, or OCIO depend on `bpy.data.project`
 
 ## [05]-[CUSTOM_PROPERTIES]
 

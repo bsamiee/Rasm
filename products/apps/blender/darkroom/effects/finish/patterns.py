@@ -1,6 +1,7 @@
 """Display structures: mosaic blocks and Voronoi cells resampling the frame, palette posterization with HSY hue retention under an ordered Bayer threshold and a luminance gradient map, then halftone screens, tone-ranked glyphs, and pixel sort streaks replacing it."""
 
 from collections.abc import Mapping
+from math import prod
 from types import MappingProxyType
 from typing import Annotated, Final, override
 
@@ -12,17 +13,22 @@ import PyOpenColorIO
 
 from rasm.blender.data.lifecycle.identity import Key
 from rasm.blender.data.rna.descriptors import Descriptor
-from rasm.blender.nodes.expressions import grouped
-from rasm.blender.nodes.graph import Expr, math, mixed, Ramp, rgba, Scalar, switched, vector, where, xyz
-from rasm.blender.nodes.interface import Interface, InterfacePanel, MenuItem, Socket, StockInput
+from rasm.blender.nodes.content import Ramp
+from rasm.blender.nodes.groups import grouped
+from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.items import MenuItem
+from rasm.blender.nodes.stock import StockInput
+from rasm.blender.nodes.terms import Expr, math, mixed, rgba, Scalar, switched, vector, where, xyz
 from rasm.blender.nodes.textures import MapRange, Noise, Voronoi, WhiteNoise
 from rasm.blender.render.compositor.color_ops import hsy, with_alpha
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, GraphInputs, Mix, path_key, precise
+from rasm.blender.render.compositor.coordinates import dimensions, PixelGrid, shorter, uv_mapped
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
 from rasm.blender.render.compositor.filters import block_mean, blurred
-from rasm.blender.render.compositor.geometry import dimensions, PixelGrid, shorter, uv_mapped
-from rasm.blender.render.compositor.optics import CLOCK, Clock, clocked, origin, SEED, timing
+from rasm.blender.render.compositor.inputs import GraphInputs, path_key
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED
+from rasm.blender.render.compositor.shapes import rotated
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import joined, Outcome
+from rasm.records.faults import joined, Outcome
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -150,18 +156,12 @@ class Palette(CompositorRecord, frozen=True, kw_only=True):
         periods = tuple(2.0 * span for span in spans)
         rank = vector("MULTIPLY_ADD", vector("MODULO", x_bits + y_bits, periods), (2.0,) * 3, vector("MODULO", y_bits, periods))
         weights = tuple(4.0 ** (len(spans) - 1 - bit) / (span * ranks) for bit, span in enumerate(spans))
-        offset = (vector("DOT_PRODUCT", rank, weights) + (0.5 / ranks - 0.5)) * (shell.input(POSTERIZE, DITHER) * shell.input(POSTERIZE, DITHER, STRENGTH))
+        offset = switched(shell.input(POSTERIZE, DITHER), 0.0, (vector("DOT_PRODUCT", rank, weights) + (0.5 / ranks - 0.5)) * shell.input(POSTERIZE, DITHER, STRENGTH))
         steps = shell.input(POSTERIZE, LEVELS) - 1.0
         rounded = Expr(
             kind=bpy.types.ShaderNodeMapRange,
-            inputs=(
-                ("Vector", vector("FLOOR", vector("MULTIPLY_ADD", chosen, steps, offset) + (0.5,) * 3)),
-                ("From_Min_FLOAT3", (0.0, 0.0, 0.0)),
-                ("From_Max_FLOAT3", steps),
-                ("To_Min_FLOAT3", (0.0, 0.0, 0.0)),
-                ("To_Max_FLOAT3", (1.0, 1.0, 1.0)),
-            ),
-            members={"data_type": "FLOAT_VECTOR", "clamp": True},
+            inputs=(("Vector", vector("FLOOR", vector("MULTIPLY_ADD", chosen, steps, offset) + (0.5,) * 3)), ("From_Max_FLOAT3", steps)),
+            members={"data_type": "FLOAT_VECTOR"},
             socket="Vector",
             socket_type=bpy.types.NodeSocketVector,
         )
@@ -217,15 +217,13 @@ class Pattern(CompositorRecord, frozen=True, kw_only=True):
             SCREENS,
             cases={
                 MONO.item: with_alpha(mixed(mono, paper, mixed(lift, shell.input(HALFTONE, MONO, DOT_COLOR), paper)), mono),
-                PROCESS.item: with_alpha(mixed(lift, vector("MULTIPLY", paper, vector("SCALE", xyz(*clear[:3]), clear[3])), paper), 1.0 - clear[0] * clear[1] * clear[2] * clear[3]),
+                PROCESS.item: with_alpha(mixed(lift, vector("MULTIPLY", paper, vector("SCALE", xyz(*clear[:3]), clear[3])), paper), 1.0 - prod(clear[1:], start=clear[0])),
             },
         )
         glyphs = self.glyphs
         levels = len(glyphs)
         height = shorter(frame.extent) / shell.input(GLYPHS, ROWS)
-        strip = Expr(
-            kind=bpy.types.CompositorNodeStringToImage, inputs=(("String", "\n".join(glyphs)), ("Size", height * frame.greater), ("Wrap", False)), socket="Image", socket_type=bpy.types.NodeSocketColor
-        )
+        strip = Expr(kind=bpy.types.CompositorNodeStringToImage, inputs=(("String", "\n".join(glyphs)), ("Size", height * frame.greater), ("Wrap", False)), socket="Image")
         sides = dimensions(strip)
         cell = xyz(height * (sides["X"] / sides["Y"] * levels), height, 1.0)
         indices, within = vector("FLOOR", frame.point / cell), vector("FRACTION", frame.point / cell)
@@ -233,7 +231,7 @@ class Pattern(CompositorRecord, frozen=True, kw_only=True):
         draw = WhiteNoise().node(indices + drawn(type(self), shell, GLYPHS))
         tone = math("MULTIPLY_ADD", draw - 0.5, shell.input(GLYPHS, TONE_JITTER), toned(center), clamp=True)
         rank = (levels - 1) - math("MINIMUM", math("FLOOR", tone * levels), levels - 1)
-        mask = uv_mapped(strip, xyz(within["X"], (rank + within["Y"]) / levels, 1.0), extension=("Extend", "Extend"))
+        mask = uv_mapped(strip, xyz(within["X"], (rank + within["Y"]) / levels, 1.0), extension=("Extend", "Extend"))["Red"]
         random = Expr(
             kind=bpy.types.CompositorNodeCombineColor,
             inputs=(("Red", draw.at("Color", bpy.types.NodeSocketColor)["Red"]), ("Green", shell.input(GLYPHS, RANDOM_COLOR, SATURATION)), ("Blue", 1.0), ("Alpha", 1.0)),
@@ -318,14 +316,12 @@ def halftone_screen(
     Returns:
         Coverage output.
     """
-    cosine, sine = math("COSINE", angle), math("SINE", angle)
-    x, y = coordinate["X"], coordinate["Y"]
-    lattice = vector("DIVIDE", xyz(math("MULTIPLY_ADD", x, cosine, y * sine), math("MULTIPLY_ADD", y, cosine, -(x * sine))), pitch) + offset
+    lattice = rotated(coordinate, angle, inverted=True) / pitch + offset
     sites = Voronoi(voronoi_dimensions="2D", scale=1.0).node(lattice, socket="Distance", linked={Voronoi.randomness: jitter}.get)
     disc = sites * sites * numpy.pi
     radius = math("MAXIMUM", sites, 0.5)
     segment = math("MULTIPLY_ADD", radius * radius, math("ARCCOSINE", 0.5 / radius), math("SQRT", radius * radius - 0.25) * -0.5)
-    area = where(sites < float(numpy.sqrt(0.5)), where(math("GREATER_THAN", sites, 0.5), disc - segment * 4.0, disc), 1.0)
+    area = where(sites < float(numpy.sqrt(0.5)), disc - segment * 4.0, 1.0)
     grid = PixelGrid.of(area)
 
     def slope(step: tuple[float, float, float]) -> Expr:
@@ -347,17 +343,16 @@ def drawn(kind: type[CompositorRecord], shell: GraphInputs, structure: Interface
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 pixelation: Final = CompositorEffect(
-    record=Pixelation,
+    Pixelation,
     interface=Interface(inputs=(SAMPLING, SEED), panels=(MOSAIC, CELLS, REDRAW)),
     mix=Mix.RESULT,
     scale=EffectScale.FINE,
     synonyms=("pixelate", "pixelation", "mosaic", "blocks", "8-bit", "retro", "censor", "crystallize", "voronoi", "cells", "stained glass"),
     main=path_key(MOSAIC, BLOCK),
     usual=(0.002, 0.03),
-    derives=(timing,),
 )
 palette: Final = CompositorEffect(
-    record=Palette,
+    Palette,
     interface=Interface(panels=(POSTERIZE, GRADIENT)),
     mix=Mix.STRAIGHT,
     scale=EffectScale.FINE,
@@ -366,16 +361,15 @@ palette: Final = CompositorEffect(
     usual=(3.0, 15.0),
 )
 pattern: Final = CompositorEffect(
-    record=Pattern,
+    Pattern,
     interface=Interface(inputs=(REPLACING, SEED), panels=(HALFTONE, GLYPHS, PIXEL_SORT, REDRAW)),
     mix=Mix.STRAIGHT,
     scale=EffectScale.FINE,
     synonyms=("halftone", "dots", "screen", "newsprint", "comic", "cmyk", "print", "ascii", "glyphs", "text art", "pixel sort", "sorting", "glitch", "streaks"),
     main=path_key(HALFTONE, PITCH),
     usual=(0.005, 0.08),
-    derives=(timing,),
 )
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Palette", "Pattern", "Pixelation", "palette", "pattern", "pixelation"]
+__all__ = ["palette", "pattern", "pixelation"]

@@ -9,12 +9,14 @@ dependencies = [
     "expression",                      # Options and results the imaging operations answer in
     "flip-evaluator",                  # FLIP perceptual difference the comparison metrics answer against
     "hypothesis",                      # Generated lens, frame, coding, and colorimetry inputs
+    "matplotlib",                      # Loaded by colour-science on import
     "numpy",                           # Plates, lattices, and coordinate grids
     "opencolorio",                     # Configs, views, and transforms the operations read
+    "openexr",
     "openimageio",                     # Independent readback of written images and multilayer files
     "psdtags",                         # Independent layer records of written layered documents
     "pytest",                          # Fixtures, parameters, and raised refusals
-    "rasm-imaging",                    # Library under test
+    "rasm-imaging[metal]",
     "rasm-records",                    # Faults and reasons of refused operations
     "rasm-testing[arrays,bench,ocio]", # Session OCIO config, seeded plates, memray memory budgets, and outcome settlement
     "scipy",                           # Rotation and rigid transform oracles of panorama projections

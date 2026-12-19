@@ -1,16 +1,21 @@
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, type ExecException } from 'node:child_process';
 import { hash } from 'node:crypto';
 import { readFileSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
+import { layer } from '@effect/platform-node/NodeFileSystem';
 import { layerTest } from '@effect/platform-node/NodeHttpServer';
-import { assert, describe, expect, makeMethods, vi } from '@effect/vitest';
+import { assert, describe, expect, makeMethods } from '@effect/vitest';
 import blender from '@rasm/nx-blender';
+import { install } from '@rasm/nx-blender/executors/install/executor';
 import { pack } from '@rasm/nx-blender/executors/pack/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
 import { Context, Effect, FileSystem, Formatter, Layer, Record, Stream } from 'effect';
 import { Zip } from 'effect/encoding';
 import { HttpRouter, HttpServer, HttpStaticServer } from 'effect/http';
+import { vi } from 'vitest';
+
+vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const, arch: 'arm64' as const }));
 
 const it = makeMethods(Workspace.it);
 
@@ -28,18 +33,20 @@ const BUNDLED = 'numpy_core-2.0.0-py3-none-any.whl';
 const pyproject = (name: string, dependencies: readonly string[] = [], python = '==3.13.*') => `[project]\nname = "${name}"\nversion = "1.2.3"\nrequires-python = "${python}"\ndependencies = ${Formatter.formatJson(dependencies)}\n`;
 const extension = (root: string, project?: string) => ({ ...Record.mapEntries(SOURCES, (content, path) => [join(root, path), content]), ...(project !== undefined && { [join(root, 'pyproject.toml')]: project }) });
 
-const lock = (workspace: Workspace, cwd: string) =>
-    Effect.callback<void, Error>((resume) => {
-        const child = execFile(...workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, cwd) }), (error) => resume(error === null ? Effect.void : Effect.fail(error)));
-        return Effect.asVoid(Effect.sync(() => child.kill()));
+const lock = (workspace: Workspace, folder: string) =>
+    Effect.callback<void, ExecException>((resume, signal) => {
+        const [command, args, options] = workspace.spawned('uv', ['lock', '--quiet'], { cwd: join(workspace.root, folder) });
+        execFile(command, args, { ...options, signal }, (error) => resume(error === null ? Effect.void : Effect.fail(error)));
     });
 
 const entries = (archive: string) =>
-    Stream.sync(() => readFileSync(archive)).pipe(
-        Stream.pipeThroughChannel(Zip.decode()),
-        Stream.mapEffect(({ header, body }) => Stream.mkUint8Array(body).pipe(Effect.map((bytes) => [header.path, bytes] as const))),
-        Stream.runCollect,
-    );
+    FileSystem.FileSystem.use((fs) =>
+        fs.stream(archive).pipe(
+            Stream.pipeThroughChannel(Zip.decode()),
+            Stream.mapEffect(({ header, body }) => Stream.mkUint8Array(body).pipe(Effect.map((bytes) => [header.path, bytes] as const))),
+            Stream.runCollect,
+        ),
+    ).pipe(Effect.provide(layer));
 
 const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record.ReadonlyRecord<string, string> = {}) {
     vi.stubEnv('UV_CACHE_DIR', join(workspace.root, 'cache/uv'));
@@ -64,7 +71,7 @@ const indexed = Effect.fnUntraced(function* (workspace: Workspace, files: Record
         .install(PLUGIN)
         .write({
             '.gitignore': IGNORED,
-            'environment/pyproject.toml': `[tool.uv]\nconstraint-dependencies = ["numpy-core==2.0.0", "shapes>=1,<2"]\nminimum-libc-version = { glibc = "2.28" }\nrequired-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'", "sys_platform == 'darwin' and platform_machine == 'arm64'"]\n\n[[tool.uv.index]]\nurl = "${url}"\ndefault = true\n\n[tool.uv.workspace]\nmembers = ["../apps/*"]\n`,
+            'environment/pyproject.toml': `[tool.uv]\nconstraint-dependencies = ["numpy-core==2.0.0", "shapes>=1,<2", "shapes==1.0.0 ; sys_platform == 'linux'"]\nminimum-libc-version = { glibc = "2.28" }\nrequired-environments = ["sys_platform == 'linux' and platform_machine == 'x86_64'", "sys_platform == 'darwin' and platform_machine == 'arm64'"]\n\n[[tool.uv.index]]\nurl = "${url}"\ndefault = true\n\n[tool.uv.workspace]\nmembers = ["../apps/*"]\n`,
             ...extension('apps/marker', pyproject('marker-tools', ['shapes', 'numpy-core'])),
             ...files,
         });
@@ -123,14 +130,15 @@ describe('archive', () => {
 });
 
 describe('registry wheels', () => {
-    it.live('go into the archive of the platform they are locked for, without packages Blender already provides', ({ workspace }) =>
+    it.live('go into installable archives for their locked platform, without packages Blender already provides', ({ workspace }) =>
         Effect.gen(function* () {
-            const { locked, run, stored } = yield* indexed(workspace);
+            const { locked, run, stored, task } = yield* indexed(workspace);
 
-            yield* Effect.promise(() => run());
+            yield* Effect.promise(() => run(undefined, { hostDistributions: 'constraints' }));
 
             const sources = ['__init__.py', 'blender_manifest.toml'];
-            const packed = yield* Effect.all({ linux: entries(join(workspace.root, 'packed/marker_tools-1.2.3-linux_x64.zip')), macos: entries(join(workspace.root, 'packed/marker_tools-1.2.3-macos_arm64.zip')) });
+            const archives = { linux: join(workspace.root, 'packed/marker_tools-1.2.3-linux_x64.zip'), macos: join(workspace.root, 'packed/marker_tools-1.2.3-macos_arm64.zip') };
+            const packed = yield* Effect.all(Record.map(archives, entries));
             assert.deepStrictEqual(
                 Record.map(packed, (files) => files.map(([path]) => path).toSorted()),
                 { linux: [...sources, `wheels/${LINUX}`], macos: [...sources, `wheels/${MACOS}`] },
@@ -140,6 +148,11 @@ describe('registry wheels', () => {
                 { linux: [hash('sha256', readFileSync(join(workspace.root, 'index/files', LINUX)), 'hex')], macos: [hash('sha256', readFileSync(join(workspace.root, 'index/files', MACOS)), 'hex')] },
             );
             assert.deepStrictEqual(yield* stored, locked);
+
+            workspace.commands({ blender: `printf '%s\\n' "$@" > installed\nprintf '%s\\n' 'STATUS Installed "marker_tools"'` });
+            yield* Effect.promise(() => workspace.execute(install, { ...task, target: 'install' }, { blenderBin: 'blender' }));
+
+            assert.strictEqual(readFileSync(join(workspace.root, 'installed'), 'utf-8').trimEnd().split('\n').at(-1), archives.macos);
         }),
     );
 

@@ -1,6 +1,7 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/enhancement.h"
+#include "graphics/effects/finishing.h"
 #include "graphics/shading/instantiation.h"
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -13,15 +14,7 @@
     constant shader_guided_filter& record [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
     const uint rows = output.get_height() / record.channels;
-    const float2 extent(output.get_width(), rows);
-    const float2 at = (float2(id) + 0.5F) / extent;
-    const float2 footprint = 0.25F / extent;
-    const float4 source = enhancement::subpixel_mean(at, footprint, [&](const float2 uv) { return input.sample(enhancement::mip_sampler, uv); });
-    const float4 guided = enhancement::subpixel_mean(at, footprint, [&](const float2 uv) { return guide.sample(enhancement::mip_sampler, uv); });
-    const float level = straight_luma(guided);
-    const auto strip = [&](const uint channel) { output.write(enhancement::moments(source[channel], level), uint2(id.x, id.y + channel * rows)); };
-    const auto strips = [&](const auto... channel) { (strip(channel), ...); };
-    record.channels == 1U ? strip(0U) : strips(0U, 1U, 2U, 3U);
+    enhancement::guided_moments(output, input, guide, id, rows, record.channels, !metal::is_null_texture(guide), [](const float4 color) { return straight_luma(color); });
 }
 
 template <uint Column, bool Fitted = false>
@@ -30,13 +23,8 @@ template <uint Column, bool Fitted = false>
     constant shader_guided_filter& record [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
     const uint rows = output.get_height() / record.channels;
-    const float first_row = float(id.y / rows * rows);
-    const float2 first = float2(0.5F, first_row + 0.5F);
-    const float2 last = float2(float(output.get_width()) - 0.5F, first_row + float(rows) - 0.5F);
     constexpr float2 step(1U - Column, Column);
-    const auto tap = [&](const float offset) { return input.sample(enhancement::pixel_sampler, metal::clamp(float2(id) + 0.5F + step * offset, first, last)); };
-    const float4 mean = enhancement::box_mean(record.reach, tap);
-    output.write(Fitted ? enhancement::regression(mean, record.tolerance) : mean, id);
+    output.write(enhancement::guided_average(input, id, rows, record.reach, step, Fitted ? record.tolerance : 0.0F), id);
 }
 
 INSTANTIATE_KERNEL("guided_box_rows", guided_box, 0U);
@@ -48,15 +36,8 @@ INSTANTIATE_KERNEL("guided_fit_columns", guided_box, 1U, true);
     metal::texture2d<float> fitted [[texture(2)]],
     constant shader_guided_filter& record [[buffer(0)]],
     const uint2 id [[thread_position_in_grid]]) {
-    const float rows = float(fitted.get_height() / record.channels);
-    const float2 low = (float2(id) + 0.5F) / float2(texture_extent(output)) * float2(fitted.get_width(), rows);
-    const float row = metal::clamp(low.y, 0.5F, rows - 0.5F);
-    const float level = straight_luma(guide.read(id));
-    const auto channel = [&](const uint band) {
-        const float2 model = fitted.sample(enhancement::pixel_sampler, float2(low.x, row + float(band) * rows)).xy;
-        return enhancement::guided_value(model, level);
-    };
-    output.write(record.channels == 1U ? float4(channel(0U), 0.0F, 0.0F, 1.0F) : enhancement::guided_color(channel), id);
+    const uint rows = fitted.get_height() / record.channels;
+    output.write(enhancement::guided_reconstruction(fitted, id, texture_extent(output), rows, record.channels, straight_luma(guide.read(id))), id);
 }
 
 // --- [DEHAZE]
@@ -102,12 +83,9 @@ INSTANTIATE_KERNEL("guided_fit_columns", guided_box, 1U, true);
     const uint2 id [[thread_position_in_grid]]) {
     const float4 original = input.read(id);
     const float2 uv = (float2(id) + 0.5F) / float2(texture_extent(output));
-    const auto changed = [&](const auto& self, const float sum, const float finer, const uint index) -> float {
-        const auto next = [&] {
-            const float coarser = straight_luma(pyramid.sample(enhancement::mip_sampler, uv, metal::level(float(index + 1U))));
-            return self(self, sum + enhancement::detail_band(finer - coarser, coarser, gains[index], record), coarser, index + 1U);
-        };
-        return index < record.levels ? next() : sum;
-    };
-    output.write(enhancement::detailed(original, changed(changed, 0.0F, straight_luma(original), 0U)), id);
+    const float change = fold(0U, record.levels, 1U, float2(0.0F, straight_luma(original)), [&](const uint index, const float2 held) {
+        const float coarser = straight_luma(pyramid.sample(enhancement::mip_sampler, uv, metal::level(float(index + 1U))));
+        return float2(held.x + enhancement::detail_band(held.y - coarser, coarser, gains[index], record), coarser);
+    }).x;
+    output.write(enhancement::detailed(original, change), id);
 }

@@ -35,7 +35,7 @@ public class TopologyGraphBenchmarks : IDisposable {
     }
 
     [Benchmark]
-    public TopologyGraph Build() => RhinoBenchHost.Run(DigestValidator.Required(_build));
+    public TopologyGraph Build() => RhinoBenchHost.Run(DigestValidator.Required(_build), CancellationToken.None);
 
     [GlobalCleanup]
     public void Verify() {
