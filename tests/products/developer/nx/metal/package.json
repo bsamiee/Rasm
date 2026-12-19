@@ -25,7 +25,7 @@
                 "inputs": [
                     "...",
                     {
-                        "runtime": "xcrun metal --version"
+                        "runtime": "xcrun --sdk macosx --show-sdk-build-version && xcrun --sdk macosx metal --version | head -n 1"
                     }
                 ]
             }

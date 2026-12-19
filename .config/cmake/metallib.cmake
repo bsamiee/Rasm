@@ -26,25 +26,17 @@ function(target_metallib target)
     list(TRANSFORM include_directories PREPEND "-I" OUTPUT_VARIABLE include_flags)
 
     find_program(xcrun xcrun REQUIRED)
-    get_property(metal_compiler GLOBAL PROPERTY metal_compiler)
     get_property(metal_version GLOBAL PROPERTY metal_version)
-    if(NOT metal_compiler OR NOT metal_version)
-        execute_process(
-            COMMAND "${xcrun}" -sdk macosx --find metal
-            OUTPUT_VARIABLE metal_compiler
-            OUTPUT_STRIP_TRAILING_WHITESPACE
-            COMMAND_ERROR_IS_FATAL ANY
-        )
+    if(NOT metal_version)
         execute_process(
             COMMAND "${xcrun}" -sdk macosx metal --version
             OUTPUT_VARIABLE metal_version
             OUTPUT_STRIP_TRAILING_WHITESPACE
             COMMAND_ERROR_IS_FATAL ANY
         )
-        set_property(GLOBAL PROPERTY metal_compiler "${metal_compiler}")
+        string(REGEX MATCH "^[^\n]*" metal_version "${metal_version}")
         set_property(GLOBAL PROPERTY metal_version "${metal_version}")
     endif()
-    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${metal_compiler}")
     set(deployment "-mmacosx-version-min=${CMAKE_OSX_DEPLOYMENT_TARGET}")
     set(metal_compile
         "${xcrun}"
@@ -65,7 +57,7 @@ function(target_metallib target)
     endif()
     set(output "${runtime}/${target}.metallib")
     set(compile_inputs "${CMAKE_CURRENT_BINARY_DIR}/${metallib}.compiler")
-    file(GENERATE OUTPUT "${compile_inputs}" CONTENT "${metal_compiler}\n${metal_version}\n${metal_compile}\n${include_flags}\n")
+    file(GENERATE OUTPUT "${compile_inputs}" CONTENT "${metal_version}\n${metal_compile}\n${include_flags}\n")
 
     set(units "")
     set(air_files "")
@@ -79,7 +71,7 @@ function(target_metallib target)
             OUTPUT "${air}"
             COMMAND "${CMAKE_COMMAND}" -E make_directory "${air_dir}"
             COMMAND ${metal_compile} ${include_flags} -MMD -MF "${depfile}" -MQ "${air}" -c "${unit}" -o "${air}"
-            DEPENDS "${unit}" "${metal_config}" "${compile_inputs}" "${metal_compiler}"
+            DEPENDS "${unit}" "${metal_config}" "${compile_inputs}"
             DEPFILE "${depfile}"
             COMMAND_EXPAND_LISTS
             VERBATIM

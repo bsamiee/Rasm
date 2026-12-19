@@ -143,7 +143,9 @@ const plugin = Plugin({
                                         .filter((at) => at !== '' && NxWorkspace.isContained(at))
                                         .map((at) => `!${posix.join('{projectRoot}', escapeGlob(at), '**')}`),
                                     { runtime: 'dotnet --version' },
-                                    ...Array.dedupe(['DOTNET_ROOT', ...closure.flatMap(Struct.get('environment'))]).map((name) => ({ env: name })),
+                                    ...Array.dedupe(['DOTNET_ROOT', ...closure.flatMap(Struct.get('environment'))])
+                                        .filter((name) => !NxWorkspace.isMachineVariable(name))
+                                        .map((name) => ({ env: name })),
                                     ...Array.dedupe(node.runtime)
                                         .values()
                                         .filter((runtime) => runtime !== 'dotnet --version')
