@@ -160,7 +160,7 @@ public sealed record SeriesViewer<T>(Part.Navigate Navigation, Seq<Series<T>> Se
             Seq<(Vector2 At, View Card)> cards = toSeq(nearest.Data.Map((key, datum) => entities.Find(key)
                 .Map(entity => (At: view.Constrained(datum.Value), Card: (View)new Flex(PhysicalAxis.Vertical, tip(entity)) { Style = new(StyleRole.Tooltip) }))).Values).Somes().Strict();
             return view is PlotPlane.Polar or PlotPlane.Track
-                ? cards.Head.Map<View>(first => new Flex(PhysicalAxis.Vertical, cards.Map(static card => card.Card)) { Align = view.ReadoutAlign(first.At) }.Grown()).IfNone(static () => new Layers())
+                ? cards.Head.Map(first => new Flex(PhysicalAxis.Vertical, cards.Map(static card => card.Card)) { Align = view.ReadoutAlign(first.At) }.Grown()).IfNone(static () => new Layers())
                 : new Plotted(view, cards.Map(static card => new Pinned(card.At, card.Card) { Align = UnitPoint.Center })).Grown();
         };
     }

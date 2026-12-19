@@ -193,7 +193,7 @@ public closed partial record StateShape {
 
         public override object? VisitObject<T>(IObjectTypeShape<T> objectShape, object? state = null) {
             Facts<T> facts = Looked(objectShape);
-            return Attached(Recognized<T>(objectShape)
+            return Attached(Recognized(objectShape)
                 .IfNone(() => typeof(T) switch {
                     { IsConstructedGenericType: true } optional when optional.GetGenericTypeDefinition() == typeof(Option<>)
                         => Of(optional.GenericTypeArguments[0]).Read(new Optioning<T>(objectShape)),

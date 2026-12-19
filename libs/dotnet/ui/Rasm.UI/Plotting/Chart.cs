@@ -268,7 +268,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
                     range.Range,
                     horizontal: static span => new Figure.Region { First = span },
                     vertical: static span => new Figure.Region { Second = span });
-                return LinkedRange.Filter(static bound => bound.Settable).Match<View>(
+                return LinkedRange.Filter(static bound => bound.Settable).Match(
                     Some: bound => {
                         PlotPlane track = new PlotPlane.Track(range.Channel.Along, plane.Ruler(range.Channel.Along).WithDomain(range.Range).IfNone(() => new Axis.Linear(range.Range)));
                         Bound<PlotPlane> adapted = new(bound.Key, bound.Name, track, edit => edit.From(track)
@@ -361,7 +361,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
 
     private static View Crossed(PlotPlane plane, Seq<Series> arranged, Nearest nearest, QuantityFormat format) {
         Seq<(Series Series, (int Index, Vector2 Value) Datum)> read = arranged.Choose(held => nearest.Data.Find(held.Key).Map(datum => (Series: held, Datum: datum))).Strict();
-        return read.Head.Map<View>(first => CrosshairView(
+        return read.Head.Map(first => CrosshairView(
             plane,
             first.Datum.Value,
             read.Map(held => (held.Series.Label, held.Series.Figure.Spoken(held.Series.Plane.IfNone(plane), held.Datum, format))).Strict()))
@@ -412,7 +412,7 @@ public sealed record Chart(params Seq<Series> Series) : View.Component {
         Seq<string> seriesNotes = arranged.Map(held => {
             string summary = held.Figure.Summarize(held.Label, held.Plane.IfNone(plane), format).Description;
             return held.HistogramInfo.Map(info => info.State.Switch(
-                (Summary: summary, Info: info, Culture: format.Culture),
+                (Summary: summary, Info: info, format.Culture),
                 missing: static state => $"{state.Summary} (missing data)",
                 empty: static state => string.Create(
                     state.Culture,

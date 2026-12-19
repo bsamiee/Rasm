@@ -191,7 +191,7 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
     private Fin<double> EvaluateSeparated(Notation notation, Option<UnitInfo> unit, string text, string original, bool forwardScalarToHost)
         => unit.Bind(info => ParsedQuantity(info, text)
             || SplitTrailingUnit(info, text).Bind(pair => EvaluateNumeric(pair.Expression, original).ToOption().Map(number => Fin.Succ(ConvertToBase(number, pair.Matched))))
-            || EvaluatedUnits(info, text, original)).IfNone(() => EvaluateNumeric(text, original).Bind<double>(number => {
+            || EvaluatedUnits(info, text, original)).IfNone(() => EvaluateNumeric(text, original).Bind(number => {
                 double converted = unit.Map(info => ConvertToBase(number, info)).IfNone(number);
                 return forwardScalarToHost && notation is not Notation.Number
                     ? Parsed(notation, number.ToString("R", Culture)).IfNone(() => converted)
@@ -256,7 +256,7 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
                     => Fault.Of(UIReason.Range, original, inner: error),
                 _ => Fault.Of(UIReason.Unreadable, original, inner: error),
             })
-            .Bind<double>(evaluated => evaluated switch {
+            .Bind(evaluated => evaluated switch {
                 double number => Finite(number, original),
                 float number => Finite(number, original),
                 decimal number => Finite((double)number, original),

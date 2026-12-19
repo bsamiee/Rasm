@@ -446,7 +446,7 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
     private TextField Editor(Bound<T> bound, Scale scale, QuantityFormat format) {
         Bound<string> entry = bound.Focused(value => Some(format.Write(scale.Notation, Read(value))), Parsed);
         return new TextField(entry with { Edited = Edited }) {
-            Confirm = Some<Func<string, Option<string>, Fin<string>>>(ValidateConfirm),
+            Confirm = Some(ValidateConfirm),
         };
 
         Fin<T> Parsed(T value, string text)
@@ -463,7 +463,7 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
         Fin<string> ValidateConfirm(string text, Option<string> pending)
             => from value in (bound.Value || bound.Reference).ToFin(Fault.Of(UIReason.Missing, bound.Key))
                from parsed in format.Read(scale, Read(value), text)
-               from result in LimitError(parsed).Match<Fin<string>>(
+               from result in LimitError(parsed).Match(
                    Some: error => pending == Some(text)
                        ? FinSucc(format.Write(scale.Notation, parsed.Map(number => scale.Nearest(number).At)))
                        : error,

@@ -167,7 +167,7 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
                        UIReason.Range, (log.Base, log.Reference)),
                }
                let transformed = mode.Transform(samples)
-               from cuts in edges.Match<Fin<Seq<float>>>(
+               from cuts in edges.Match(
                    Some: static stated => stated.Map(Samples.Canonical).Strict(),
                    None: () => Fault.Unless(transformed.Ordered.Length > 0, UIReason.Missing, samples.Values.Length)
                        .Map(_ => transformed.Reach.Cuts(1f / (float)(Math.Log2(transformed.Ordered.Length) + 1d))))

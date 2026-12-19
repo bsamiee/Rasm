@@ -61,7 +61,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
             Domain = first.Map(Domain).IfNone(() => new Domain<T>.Any()),
             Default = sharedDefault || first.Bind(DefaultAt),
             Restored = Write.Map(_ => state.Edited(this, new Edit<TState>(EditPhase.Commit,
-                target => DefaultAt(target).Match<Fin<TState>>(Some: rest => Written(target, rest), None: () => target)))),
+                target => DefaultAt(target).Match(Some: rest => Written(target, rest), None: () => target)))),
         };
     }
 

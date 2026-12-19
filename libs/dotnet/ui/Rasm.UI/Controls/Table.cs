@@ -111,7 +111,7 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
             .Bind(static width => Metric.Points.Validated(width).ToOption())
             .Map(width => (Sizing)new Sizing.Fixed(width) { Limits = held.Column.Width.Limits })
             .IfNone(held.Column.Width)).Strict();
-        return new Tracks((Numbered ? Seq<Sizing>(Sizing.Content) : []) + columnSizes) { Shared = Some(shared) };
+        return new Tracks((Numbered ? Seq(Sizing.Content) : []) + columnSizes) { Shared = Some(shared) };
     }
 
     // --- [DRAWING]
@@ -190,8 +190,8 @@ public sealed record Table<T>(Content<Seq<T>> Rows, Func<T, Key> Identity, Seq<C
                  select context.Format.Culture.CompareInfo.Compare(written, other, CompareOptions.NumericOrdering))
                 .IfNone(() => right.IsSome.CompareTo(left.IsSome)))))).Strict() switch {
             { IsEmpty: true } => static rows => rows,
-            var orders => rows => toSeq(orders.Fold(rows.OrderBy(static _ => 0), static (held, order) => order(held))),
-        };
+                    var orders => rows => toSeq(orders.Fold(rows.OrderBy(static _ => 0), static (held, order) => order(held))),
+                };
 
     private static Func<IOrderedEnumerable<T>, IOrderedEnumerable<T>> Ordered<TOrder>(ListSortDirection direction, Func<T, TOrder> key, Comparison<TOrder> compare)
         => rows => rows.CreateOrderedEnumerable(key, System.Collections.Generic.Comparer<TOrder>.Create(compare), direction is ListSortDirection.Descending);

@@ -63,26 +63,26 @@ public sealed record ToolPanel<TState>(Interface<TState> Declared, Snapshot<TSta
                 from session in Session
                 from search in field
                 let arranged = arrange(session, tool, tabs, search, form)
-                select footer.Match<View>(
+                select footer.Match(
                     Some: bar => new Flex(PhysicalAxis.Vertical, arranged.Grown(), Divider(PhysicalAxis.Vertical), bar).Grown(),
                     None: () => arranged)).IfNone(() => {
-                    Option<View> search = field.Map<View>(static entry => entry);
-                    Option<View> rail = side == Side.Top
-                        ? search.Map(entry => tabs.Map<View>(pages => new SwitcherRow(pages, entry, hasQuery)).IfNone(entry)) || tabs
-                        : tabs;
-                    View body = new Flex(PhysicalAxis.Vertical, [
-                        Title(tool),
+                        Option<View> search = field.Map<View>(static entry => entry);
+                        Option<View> rail = side == Side.Top
+                            ? search.Map(entry => tabs.Map<View>(pages => new SwitcherRow(pages, entry, hasQuery)).IfNone(entry)) || tabs
+                            : tabs;
+                        View body = new Flex(PhysicalAxis.Vertical, [
+                            Title(tool),
                         .. search.Filter(_ => side != Side.Top).ToSeq(),
                         new Scroll(PhysicalAxis.Vertical, form).Grown(),
                         .. footer.Map(bar => Seq(Divider(PhysicalAxis.Vertical), bar)).IfNone([]),
                     ]) { Key = tool.Key }.Grown();
-                    View panel = new Flex(axis, side == Side.Near || side == Side.Top ? rail.ToSeq().Add(body) : body.Cons(rail.ToSeq())) {
-                        Style = new(StyleRole.Panel),
-                        Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = tool.Name, Help = tool.Help },
-                    }.Grown();
-                    return rail.Filter(_ => tabs.IsSome && side.Axis == PhysicalAxis.Horizontal)
-                        .Map(view => (View)new Fitted(panel, view) { Along = PhysicalAxis.Horizontal }).IfNone(panel);
-                });
+                        View panel = new Flex(axis, side == Side.Near || side == Side.Top ? rail.ToSeq().Add(body) : body.Cons(rail.ToSeq())) {
+                            Style = new(StyleRole.Panel),
+                            Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = tool.Name, Help = tool.Help },
+                        }.Grown();
+                        return rail.Filter(_ => tabs.IsSome && side.Axis == PhysicalAxis.Horizontal)
+                            .Map(view => (View)new Fitted(panel, view) { Along = PhysicalAxis.Horizontal }).IfNone(panel);
+                    });
     }
 
     private Option<View> PersistentFooter() {

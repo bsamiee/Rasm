@@ -160,7 +160,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             ? new Scroll(PhysicalAxis.Vertical, choose.Listed(PhysicalAxis.Vertical, key =>
                 projection.ByKey.Find(key).Map(row => (View)Element(context, row, Held([row.Item.Item]), list)).IfNone(static () => new Layers())) with {
                 VariableExtent = true,
-                Estimate = Some<Func<Key, float>>(EstimateRow),
+                Estimate = Some(EstimateRow),
                 Anchor = anchor,
                 BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
                 Behavior = Transfers(choose) with { Part = Disabled ? None : Some<Part>(choose) },
@@ -734,7 +734,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         float hi = float.Clamp(norm.End, lo, 1f);
         if (hi - lo <= 1e-5f) return new Layers { Style = new(StyleRole.Well) }.Grown();
         Option<SKRect> explicitBounds = RegisteredBounds.Map(read => read(item));
-        return face.Picture.Match<View>(
+        return face.Picture.Match(
             Some: picture => picture switch {
                 ItemPicture.Still still => new Image(still.Source) {
                     Rules = new ImageRules {
@@ -751,7 +751,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
     }
 
     private static View SlicePlot(View fullFramePicture, float lo, float hi, PhysicalAxis along)
-        => AxisRange.Validated(lo, hi).ToOption().Match<View>(
+        => AxisRange.Validated(lo, hi).ToOption().Match(
             Some: slice => new Plotted(
                 along == PhysicalAxis.Horizontal
                     ? new PlotPlane.Cartesian(new Axis.Linear(slice), new Axis.Linear(new AxisRange(1f, 0f)))
@@ -785,7 +785,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             BoxSizing = new BoxSizing(Sizing.Fill, track.IsSome ? Sizing.Content : height),
             Behavior = transfers,
         };
-        return Cancelled.Filter(_ => !Disabled).Match<View>(
+        return Cancelled.Filter(_ => !Disabled).Match(
             Some: cancel => new Flex(PhysicalAxis.Horizontal,
                 scrolled with { BoxSizing = scrolled.BoxSizing with { Width = Sizing.Fill } },
                 Form.Dismiss(cancel) with {
@@ -868,7 +868,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 + face.Note.Map(static note => (View)new Text(note) { Role = TypeRole.Note, MaxLines = 2 }).ToSeq()) {
                 Gap = Gap.Inner,
             }.Stretched(PhysicalAxis.Horizontal)) { Align = UnitPoint.Center, Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
-            View header = callout.Map<View>(side => new Flex(side.Axis, side.Map(
+            View header = callout.Map(side => new Flex(side.Axis, side.Map(
                 near: Seq(caption, rail, projectedTile), far: Seq(projectedTile, rail, caption),
                 top: Seq(caption, projectedTile), bottom: Seq(projectedTile, caption))) { Align = UnitPoint.Center, Gap = Gap.Inner }
                 .Stretched(PhysicalAxis.Horizontal)).IfNone(projectedTile);

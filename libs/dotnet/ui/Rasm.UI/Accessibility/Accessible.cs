@@ -179,7 +179,7 @@ public sealed record Accessible : Monoid<Accessible> {
 
     private static Option<T> CombineOption<T>(Option<T> left, Option<T> right, Func<T, T, T> combine)
         => (left, right) switch {
-            ({ IsSome: true }, { IsSome: true }) => left.Bind(first => right.Map(second => combine(first, second))),
+            ( { IsSome: true }, { IsSome: true }) => left.Bind(first => right.Map(second => combine(first, second))),
             _ => left | right,
         };
 

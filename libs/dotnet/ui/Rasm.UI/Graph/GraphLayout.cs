@@ -150,7 +150,7 @@ public static class GraphBounds {
         return Enclosing(items.Map(static item => item.Box)).Match(
             Some: common => toHashMap(items.Map(item => {
                 float position = edge.Switch(
-                    (Common: common, Box: item.Box, Axis: axis),
+                    (Common: common, item.Box, Axis: axis),
                     leading: static held => held.Axis.Of(held.Common.Location),
                     center: static held => held.Axis.Of(held.Common.Location) + (held.Axis.Of(held.Common.Size) - held.Axis.Of(held.Box.Size)) * 0.5f,
                     trailing: static held => held.Axis.End(held.Common) - held.Axis.Of(held.Box.Size));
@@ -261,7 +261,7 @@ public static class GraphLayoutSolver {
                                        let count = int.Max(1, side.Ports.Count)
                                        let portSide = held.Port.Side
                                        let unit = portSide.Switch(
-                                           (Flow: flow, Output: side.Output, Index: held.Index, Count: count, Rows: rows, Collapsed: node.Collapsed),
+                                           (Flow: flow, side.Output, held.Index, Count: count, Rows: rows, node.Collapsed),
                                            auto: static s => s.Flow.Cross.With(
                                                s.Flow.With(Vector2.Zero, s.Output ? 1f : 0f),
                                                s.Collapsed ? (s.Index + 0.5f) / s.Count
@@ -344,7 +344,7 @@ public static class GraphLayoutSolver {
             .Map(static node => node.Key)
             .ToBidirectionalGraph(key => edges[key], allowParallelEdges: false);
 
-        System.Collections.Generic.IDictionary<Key, Point> raw = options.Kind.Switch<System.Collections.Generic.IDictionary<Key, Point>>(
+        System.Collections.Generic.IDictionary<Key, Point> raw = options.Kind.Switch(
             layered: () => {
                 SugiyamaLayoutAlgorithm<Key, SEquatableEdge<Key>, BidirectionalGraph<Key, SEquatableEdge<Key>>> algo = new(
                     graph,
@@ -394,7 +394,7 @@ public static class GraphLayoutSolver {
             },
             compound: () => {
                 CompoundGraph<Key, SEquatableEdge<Key>> compound = new(graph);
-                System.Collections.Generic.Dictionary<Key, Size> compoundSizes = new(gsSizes);
+                System.Collections.Generic.Dictionary<Key, Size> compoundSizes = [with(gsSizes)];
                 System.Collections.Generic.Dictionary<Key, Thickness> borders = snapshot.Nodes.ToDictionary(static node => node.Key, static _ => new Thickness(0d, 0d, 0d, 0d));
                 System.Collections.Generic.Dictionary<Key, CompoundVertexInnerLayoutType> inner = snapshot.Nodes
                     .ToDictionary(static node => node.Key, static _ => CompoundVertexInnerLayoutType.Automatic);

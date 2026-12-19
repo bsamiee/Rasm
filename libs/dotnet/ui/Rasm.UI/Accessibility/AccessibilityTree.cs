@@ -126,7 +126,7 @@ public sealed partial class ElementChange {
 
     private static bool TextContentDiffers(Option<AccessText> prior, Option<AccessText> next)
         => (prior, next) switch {
-            ({ IsNone: true }, { IsNone: true }) => false,
+            ( { IsNone: true }, { IsNone: true }) => false,
             _ => prior.Map(static held => (held.Editable, held.ReadOnly, held.MultiLine, held.Secret, held.Placeholder, held.MaxLength, held.LineCount, held.Invalid))
                 != next.Map(static held => (held.Editable, held.ReadOnly, held.MultiLine, held.Secret, held.Placeholder, held.MaxLength, held.LineCount, held.Invalid)),
         };
