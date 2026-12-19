@@ -659,10 +659,7 @@ const Plugin = Object.assign(
                         const inputs = joinInputs(['...', { externalDependencies: [] }, ...members.flatMap(({ target: { inputs: i = ['default', '^default'] } }) => i).map((i) => (Predicate.hasProperty(i, 'dependentTasksOutputFiles') ? { ...i, transitive: true } : i))]);
                         return [resolveTargetName(raw, verb), { executor: 'nx:noop', dependsOn: [{ target: `${verb}${TOOL_SEPARATOR}*`, ...(!NON_FORWARDING_VERBS.has(verb) && { params: 'forward' as const }) }], inputs } satisfies TargetConfiguration] as const;
                     });
-                    const targets = Record.map(
-                        Record.union(Record.fromEntries(aggregates), finalized, (aggregate, ownTarget) => mergeTargetConfigurations(ownTarget, aggregate)),
-                        (target: TargetConfiguration): TargetConfiguration => (target.weight === undefined ? { weight: 1, '...': true, ...target } : target),
-                    );
+                    const targets = Record.union(Record.fromEntries(aggregates), finalized, (aggregate, ownTarget) => mergeTargetConfigurations(ownTarget, aggregate));
                     const platforms = decodePlatforms(metadata?.['platforms']).pipe(
                         Option.map((h) => Array.sort(Array.dedupe(h.filter(isPlatform)), Order.String)),
                         Option.filter((h) => h.length < NxWorkspace.Platform.literals.length),
