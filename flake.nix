@@ -215,7 +215,8 @@
                 ];
                 variables = {
                   DYLINT_HOME = "@root@/.cache/.build/dylint";
-                  LIBCLANG_PATH = "${llvm.libclang.lib}/lib";
+                  CLANG_PATH = lib.getExe' sysroot "clang";
+                  LIBCLANG_PATH = "${sysroot}/lib";
                   PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
                     [ pkgs.proj ] ++ lib.optional isLinux pkgs.openblasCompat
                   );
