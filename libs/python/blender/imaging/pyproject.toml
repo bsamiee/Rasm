@@ -26,10 +26,14 @@ dependencies = [
 
     "imagecodecs",     # In-memory JPEG encoding and decoding for compressed image generations
     "opencolorio",     # Color processing, config authoring, and LUT baking
+    "openexr",
     "openimageio",     # Image IO and analysis
     "psdtags",         # Photoshop layer records for layered documents
     "tifffile",        # Linear Raw DNG and TIFF containers for layered documents
 ]
+
+[project.optional-dependencies]
+denoise = ["mitsuba-oidn"]
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 

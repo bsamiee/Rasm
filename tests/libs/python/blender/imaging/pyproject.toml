@@ -12,6 +12,7 @@ dependencies = [
     "matplotlib",                      # Loaded by colour-science on import
     "numpy",                           # Plates, lattices, and coordinate grids
     "opencolorio",                     # Configs, views, and transforms the operations read
+    "openexr",
     "openimageio",                     # Independent readback of written images and multilayer files
     "psdtags",                         # Independent layer records of written layered documents
     "pytest",                          # Fixtures, parameters, and raised refusals

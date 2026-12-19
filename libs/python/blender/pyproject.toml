@@ -21,7 +21,7 @@ dev   = [
     # --- [STUBS]
 
     "fake-bpy-module-latest",                               # Stubs for bpy, bmesh, mathutils, and gpu
-    "pyopencolorio-stubs",
+    "imaging-stubs",
     "scipy-stubs",
     "types-networkx",
     "types-psutil",
@@ -50,6 +50,7 @@ constraint-dependencies = [
     "idna==3.10",
     "numpy==2.3.4",
     "opencolorio==2.5.0",
+    "openexr==3.4.10",
     "openimageio==3.1.16.0",
     "packaging==25.0",
     "pip==26.2.2",
@@ -78,17 +79,16 @@ required-environments   = [
 [tool.uv.workspace]
 members = [
     "*",
-    "../stubs/pyopencolorio-stubs",
     "../../../products/apps/blender/*",
     "../../../tests/benchmarks/python/blender/*",
     "../../../tests/libs/python/blender/*",
-    "../../../tests/libs/python/stubs/pyopencolorio-stubs",
+    "../../../tests/libs/python/stubs/imaging-stubs",
     "../../../tests/products/apps/blender/*",
     "../../../tests/support/python/blender_host",
 ]
 
 [tool.uv.sources]
-pyopencolorio-stubs = { workspace = true }
+imaging-stubs       = { path = "../stubs/imaging-stubs", editable = false }
 rasm-blender-host   = { workspace = true }
 rasm-extension      = { workspace = true }
 rasm-imaging        = { workspace = true }

@@ -1,18 +1,22 @@
-"""Generate stubs from the OpenColorIO bindings installed for the build."""
+"""Generate stubs for the native imaging libraries installed for this interpreter."""
 
 from abc import ABCMeta
+from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import replace
 from importlib import import_module
+from importlib.resources import files
 from itertools import accumulate, takewhile
 from pathlib import Path
 import re
+import sys
 from tempfile import TemporaryDirectory
 from types import ModuleType
 from typing import override
 
 from hatchling.builders.config import BuilderConfig
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
+from packaging.tags import interpreter_name, interpreter_version, Tag
 from pybind11_stubgen import arg_parser, CLIArgs, run, stub_parser_from_args
 from pybind11_stubgen.parser.mixins.fix import FixMissingImports, RewritePybind11EnumValueRepr
 from pybind11_stubgen.parser.mixins.parse import ExtractSignaturesFromPybind11Docstrings
@@ -23,48 +27,44 @@ from pybind11_stubgen.writer import Writer
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+_SIGNATURE_TOKENS = re.compile(
+    r"""
+    (?P<quote>['"])(?:\\.?|(?!(?P=quote)).)*+(?:(?P=quote)|\Z)
+    | (?P<opening>[(\[{])
+    | (?P<closing>[)\]}])
+    | (?P<default>(?<![!<>=])=\s*+)(?=<)
+    """,
+    re.DOTALL | re.VERBOSE,
+)
+_ANGLE_BRACKETS = re.compile(r"[<>]")
+
+
 def scrub_opaque_defaults(enum: re.Pattern[str], args: str, /) -> str:
     """Replace opaque pybind11 default values with ellipses before splitting arguments."""
 
-    def advance(state: tuple[str | None, bool, int], ch: str) -> tuple[str | None, bool, int]:
-        match state, ch:
-            case (quote, True, depth), _:
-                return quote, False, depth
-            case (quote, False, depth), "\\" if quote is not None:
-                return quote, True, depth
-            case (quote, False, depth), _ if quote is not None:
-                return (None if ch == quote else quote), False, depth
-            case (None, _, depth), "'" | '"':
-                return ch, False, depth
-            case (None, _, depth), "(" | "[" | "{":
-                return None, False, depth + 1
-            case (None, _, depth), ")" | "]" | "}":
-                return None, False, max(0, depth - 1)
-            case _:
-                return state
+    def chunks() -> Iterator[str]:
+        cursor = copied = depth = 0
+        while token := _SIGNATURE_TOKENS.search(args, cursor):
+            cursor = token.end()
+            match token.lastgroup:
+                case "opening":
+                    depth += 1
+                case "closing":
+                    depth = max(0, depth - 1)
+                case "default" if depth == 0:
+                    brackets = _ANGLE_BRACKETS.finditer(args, cursor + 1)
+                    balances = accumulate(brackets, lambda state, bracket: (state[0] + (1 if bracket[0] == "<" else -1), bracket.end()), initial=(1, cursor))
+                    end = next((offset for balance, offset in balances if balance == 0), None)
+                    if end is None:
+                        break
+                    if not enum.fullmatch(args[cursor:end]):
+                        yield args[copied:cursor]
+                        yield "..."
+                        copied = end
+                    cursor = end
+        yield args[copied:]
 
-    states = accumulate(args, advance, initial=(None, False, 0))
-    start = next(
-        (
-            index + 1 + len(tail) - len(stripped)
-            for index, (char, (quote, _, depth)) in enumerate(zip(args, states, strict=False))
-            if char == "=" and quote is None and depth == 0 and (index == 0 or args[index - 1] not in "!<>=") and (tail := args[index + 1 :]) and (stripped := tail.lstrip()).startswith("<")
-        ),
-        None,
-    )
-    match start:
-        case None:
-            return args
-        case int():
-            depths = accumulate(1 if char == "<" else -1 if char == ">" else 0 for char in args[start:])
-            end = next((index for index, depth in enumerate(depths, start + 1) if depth == 0), None)
-            match end:
-                case None:
-                    return args
-                case int():
-                    token = args[start:end]
-                    printed = token if enum.fullmatch(token) else "..."
-                    return f"{args[:start]}{printed}{scrub_opaque_defaults(enum, args[end:])}"
+    return "".join(chunks())
 
 
 # --- [PARSERS] --------------------------------------------------------------------------
@@ -102,8 +102,8 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
                 match next(candidates, None):
                     case type() as bound:
                         return ResolvedType(name=self.handle_type(bound))
-                    case None:
-                        pass
+                    case None if module.__name__ == "OpenEXR":
+                        return self.parse_annotation_str("typing.Never")
         return super().parse_type_str(annotation_str)
 
     @override
@@ -117,8 +117,8 @@ class StubPrinter(Printer):
     @override
     def print_function(self, func: Function) -> list[str]:
         positional = takewhile(lambda arg: not (arg.kw_only or arg.variadic or arg.kw_variadic), func.args)
-        required = max((index for index, arg in enumerate(positional) if arg.default is None), default=-1)
-        args = [replace(arg, default=None) if index < required and arg.default is not None else arg for index, arg in enumerate(func.args)]
+        required = max((index for index, arg in enumerate(positional) if arg.default is None), default=0)
+        args = [*(replace(arg, default=None) for arg in func.args[:required]), *func.args[required:]]
         return super().print_function(replace(func, args=args))
 
 
@@ -133,16 +133,36 @@ def bound_parser(args: CLIArgs) -> BindingSignatures:
     return bound
 
 
+def denoising(destination: Path) -> None:
+    """Split the native buffer view's optional dtype before required shape into both legal call forms."""
+    package = "mitsuba_oidn"
+    target = destination / f"{package}-stubs"
+    target.mkdir()
+    (target / "py.typed").write_text("partial\n", encoding="utf-8")
+    source = next(path for path in files(package).iterdir() if path.name.endswith(".pyi"))
+    signature = re.compile(r"^( +)(def view\(self, dtype: str)( = [^,]+), (shape: .+?:)$", re.MULTILINE)
+    body = signature.sub(r"\1@overload\n\1\2, \4 ...\n\n\1@overload\n\1\2\3, *, \4", source.read_text(encoding="utf-8"))
+    (target / source.name).write_text("from typing import overload\n" + body, encoding="utf-8")
+
+
 class StubsHook(BuildHookInterface[BuilderConfig]):
     """Include the generated stub package in standard and editable wheels."""
 
     @override
     def initialize(self, version: str, build_data: dict[str, object]) -> None:
-        module = import_module("PyOpenColorIO")
-        args = arg_parser().parse_args((module.__name__, "--root-suffix=-stubs", f"--enum-class-locations=.*:{module.GradingStyle.__module__}"), namespace=CLIArgs())
         with ExitStack() as scope:
             generated = Path(scope.enter_context(TemporaryDirectory()))
-            run(bound_parser(args), StubPrinter(invalid_expr_as_ellipses=True), args.module_names, str(generated), args.root_suffix, args.dry_run, Writer(stub_ext=args.stub_extension))
+
+            def generate(module: str, *options: str) -> None:
+                args = arg_parser().parse_args((module, "--root-suffix=-stubs", *options), namespace=CLIArgs())
+                run(bound_parser(args), StubPrinter(invalid_expr_as_ellipses=True), args.module_names, str(generated), args.root_suffix, args.dry_run, Writer(stub_ext=args.stub_extension))
+
+            generate("OpenEXR")
+            if sys.version_info[:2] == (3, 13):
+                module = import_module("PyOpenColorIO")
+                generate(module.__name__, f"--enum-class-locations=.*:{module.GradingStyle.__module__}")
+                denoising(generated)
+            build_data["tag"] = str(Tag(f"{interpreter_name()}{interpreter_version()}", "none", "any"))
             placed = {str(root): root.name for root in generated.iterdir()}
             build_data.update(force_include=placed, force_include_editable=placed)
             self.generated = scope.pop_all()

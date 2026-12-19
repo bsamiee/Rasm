@@ -23,7 +23,7 @@ prerelease-mode = "allow"
 
 [manifest]
 members = [
-    "openexr-stubs",
+    "imaging-stubs",
     "rasm",
     "rasm-bench-data",
     "rasm-bench-graphics",
@@ -2873,6 +2873,18 @@ wheels = [
 ]
 
 [[package]]
+name = "imaging-stubs"
+version = "0.1.0"
+source = { editable = "libs/python/stubs/imaging-stubs" }
+
+[package.dev-dependencies]
+dev = [
+    { name = "hatchling" },
+    { name = "packaging" },
+    { name = "pybind11-stubgen" },
+]
+
+[[package]]
 name = "img2pdf"
 version = "0.6.3"
 source = { registry = "https://pypi.org/simple" }
@@ -4469,17 +4481,6 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/8f/89/216cdc84ae04ca1543de90e9f80f7fea27ec132f2a419ebc05ae0ed7653b/openexr-3.5.5-cp315-cp315-manylinux_2_28_x86_64.whl", hash = "sha256:92d11b062f79bad6fa458e8e2d7fa9ba697795881cce505442b0516ff5824ceb", size = 1787098, upload-time = "2026-11-23T01:15:56.174Z" },
     { url = "https://files.pythonhosted.org/packages/22/3b/0976700e0fd7f6f1db69ddf95d9907b97713fe17b28875dedcc3e7ab61c9/openexr-3.5.5-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:04e9ded9321775ce67c07142ce98e3678a8082c83bf8616808f33b4fc840da7a", size = 2826315, upload-time = "2026-11-23T01:15:58.792Z" },
     { url = "https://files.pythonhosted.org/packages/b3/a3/989e445b11743b0ce1be770569437c6da40f948ab8cf868db4fbf13beffe/openexr-3.5.5-cp315-cp315-win_amd64.whl", hash = "sha256:5360134f8cda13ba00361efc1a5f7e76c006384ca05522e01695a425a5c6f920", size = 1306598, upload-time = "2026-11-23T01:16:00.338Z" },
-]
-
-[[package]]
-name = "openexr-stubs"
-version = "0.1.0"
-source = { editable = "libs/python/stubs/openexr-stubs" }
-
-[package.dev-dependencies]
-dev = [
-    { name = "hatchling" },
-    { name = "pybind11-stubgen" },
 ]
 
 [[package]]
@@ -7244,10 +7245,10 @@ data-storage = [
 dev = [
     { name = "brotli-stubs" },
     { name = "debugpy" },
+    { name = "imaging-stubs" },
     { name = "mypy" },
     { name = "numpy" },
     { name = "openexr" },
-    { name = "openexr-stubs" },
     { name = "pillow" },
     { name = "pydantic" },
     { name = "refurb" },
@@ -7375,9 +7376,9 @@ identification = [
     { name = "zxing-cpp" },
 ]
 imaging = [
+    { name = "imaging-stubs" },
     { name = "numpy" },
     { name = "openexr" },
-    { name = "openexr-stubs" },
     { name = "pillow" },
 ]
 life-cycle-assessment = [
@@ -7419,9 +7420,9 @@ mathematics = [
 media = [
     { name = "av" },
     { name = "colour-cxf" },
+    { name = "imaging-stubs" },
     { name = "numpy" },
     { name = "openexr" },
-    { name = "openexr-stubs" },
     { name = "pillow" },
     { name = "pillow-heif" },
     { name = "psd-tools" },

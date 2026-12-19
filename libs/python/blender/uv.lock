@@ -24,8 +24,7 @@ minimum-libc-version = { glibc = "2.28" }
 
 [manifest]
 members = [
-    "pyopencolorio-stubs",
-    "pyopencolorio-stubs-tests",
+    "imaging-stubs-tests",
     "rasm-bench-blender-libraries",
     "rasm-bench-darkroom",
     "rasm-bench-extension",
@@ -51,6 +50,7 @@ constraints = [
     { name = "idna", specifier = "==3.10" },
     { name = "numpy", specifier = "==2.3.4" },
     { name = "opencolorio", specifier = "==2.5" },
+    { name = "openexr", specifier = "==3.4.10" },
     { name = "openimageio", specifier = "==3.1.16" },
     { name = "packaging", specifier = "==25" },
     { name = "pip", specifier = "==26.2.2" },
@@ -234,6 +234,19 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/a9/95/a3dbbb5028f35eafb79008e7522a75244477d2838f38cbb722248dabc2a8/cycler-0.12.1.tar.gz", hash = "sha256:88bb128f02ba341da8ef447245a9e138fae777f6a23943da4540077d3601eb1c", size = 7615, upload-time = "2023-10-07T05:32:18.335Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e7/05/c19819d5e3d95294a6f5947fb9b9629efb316b96de511b418c53d245aae6/cycler-0.12.1-py3-none-any.whl", hash = "sha256:85cef7cff222d8644161529808465972e51340599459b8ac3ccbac5a854e0d30", size = 8321, upload-time = "2023-10-07T05:32:16.783Z" },
+]
+
+[[package]]
+name = "drjit"
+version = "1.5.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4d/44/1b2c3b5a665379b8e7e6ed0dcfe23df079cffc647c5b5bd9a6799dfe7363/drjit-1.5.0-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:2143b365c4ee8d20efc69e92af22617b750719b9f12331067effaf66854c0e59", size = 4208795, upload-time = "2026-08-07T07:15:45.521Z" },
+    { url = "https://files.pythonhosted.org/packages/c4/db/fd29fab81172ac464eb8123012835e01a5653b0009996f541d6a602150a5/drjit-1.5.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4e09b4ca25917a05a59c6e857d2a1cb93ff523afa40556eef2cbabd4f40d05c5", size = 4952960, upload-time = "2026-08-07T07:15:48.349Z" },
+    { url = "https://files.pythonhosted.org/packages/32/0c/71430c6cee74e04ee15cd9f434d70da00766a340735629f2387cefeddf12/drjit-1.5.0-cp312-abi3-win_amd64.whl", hash = "sha256:3b26bdc2aa2ff2aad9a3d8ea11f6516f3d49d9269f8daab37ba9ca1eefb39d0f", size = 4260090, upload-time = "2026-08-07T07:15:49.765Z" },
+    { url = "https://files.pythonhosted.org/packages/af/62/af65164239a8fc0f5a473c63438aa6d29d23bfdedcda931fbc33985c8453/drjit-1.5.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:05a2f4736aad8aebf74a2813b8293f71e0550401fb33abd4f284e822314549a5", size = 4193205, upload-time = "2026-08-07T07:15:56.557Z" },
+    { url = "https://files.pythonhosted.org/packages/0b/c2/01664e2107b500a5468f1f214baabe25c872ef095f6cd591ec2ad8892ccc/drjit-1.5.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:33a4b146cc56a02ea0dd9c43034277c59ae3c5dd3490678c2cbc8ef69a1e8c93", size = 4954284, upload-time = "2026-08-07T07:15:59.208Z" },
+    { url = "https://files.pythonhosted.org/packages/ff/4b/00984b0b7ca3aeed16f48e38dfc853c6e0dda962323fbd45f28a63b3d5a6/drjit-1.5.0-cp313-cp313-win_amd64.whl", hash = "sha256:05d0d13c69e5278d32848b3df75ee76f370db5f267393812f21de848ee84d451", size = 4260966, upload-time = "2026-08-07T07:16:00.567Z" },
 ]
 
 [[package]]
@@ -456,6 +469,25 @@ wheels = [
 ]
 
 [[package]]
+name = "imaging-stubs"
+version = "0.1.0"
+source = { directory = "../stubs/imaging-stubs" }
+
+[[package]]
+name = "imaging-stubs-tests"
+version = "0.1.0"
+source = { virtual = "../../../tests/libs/python/stubs/imaging-stubs" }
+dependencies = [
+    { name = "hatchling" },
+    { name = "mitsuba-oidn" },
+    { name = "opencolorio" },
+    { name = "openexr" },
+    { name = "packaging" },
+    { name = "pybind11-stubgen" },
+    { name = "pytest" },
+]
+
+[[package]]
 name = "iniconfig"
 version = "2.3.1"
 source = { registry = "https://pypi.org/simple" }
@@ -619,6 +651,21 @@ wheels = [
 ]
 
 [[package]]
+name = "mitsuba-oidn"
+version = "0.1.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "drjit" },
+    { name = "nanobind-backend" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/8a/97/fb5b464915b5fbc657dc8f692c4f5c825712631a706a2c4f761b19d20c4f/mitsuba_oidn-0.1.2.tar.gz", hash = "sha256:baa03e305e92709aa62fb27347ce28f00ce683df0f93d58b6056cea18909e506", size = 47296948, upload-time = "2026-09-18T23:02:24.869Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/61/d7/18e367e4e06ccb8a4f2a08d8a5ed18a87852631fa68e070e6df0904b7b7e/mitsuba_oidn-0.1.2-cp310-abi3-macosx_11_0_arm64.whl", hash = "sha256:ea2fa256dec6927ce57eb9bafbe01fd5a740005cc505bc63614719437b5d9cb6", size = 47590159, upload-time = "2026-09-18T23:02:03.947Z" },
+    { url = "https://files.pythonhosted.org/packages/40/7f/ce7ffa7c11f5345bbc23608be7f370b8d09c45d2bf2876839041f21cb885/mitsuba_oidn-0.1.2-cp310-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:bb80c2ee180a6e9c6246011b7997d727a452b8c5a4c0121356be5a3145bc64ab", size = 47784301, upload-time = "2026-09-18T23:02:13.018Z" },
+    { url = "https://files.pythonhosted.org/packages/85/2e/b1c7c9b7e62375389d76cd3f5806fae05142684df3df05865953e3750f3d/mitsuba_oidn-0.1.2-cp310-abi3-win_amd64.whl", hash = "sha256:6cb95999111c746b7e24dc855bf9941de101023116491dd734bb59c9cb8722cb", size = 48078765, upload-time = "2026-09-18T23:02:20.001Z" },
+]
+
+[[package]]
 name = "msgspec"
 version = "0.23.0"
 source = { registry = "https://pypi.org/simple" }
@@ -662,6 +709,16 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d0/6f/43edf3be2748d0e40974a5ee046a8bb4c9961a4bdd3e7d5c6dcbf32d1af6/mypy_extensions-1.2.0.tar.gz", hash = "sha256:c6e275a07f1c2fc096b62940452d0eaa3f3af7de45d704787866240a7c6d5a51", size = 6566, upload-time = "2026-11-03T16:26:33.692Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b5/99/7b1adac7e97ce7bbda34792dc6e9b2f5cc5cffd1875883f78a818b2a2687/mypy_extensions-1.2.0-py3-none-any.whl", hash = "sha256:993e7a20aa5671eb41a7132cf555af30062da99729601601b9a8382b11cae768", size = 5114, upload-time = "2026-11-03T16:26:32.731Z" },
+]
+
+[[package]]
+name = "nanobind-backend"
+version = "1.0.0"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/18/c2/d59e5b6af43e45088c18895035e053c4585bce7d1bde9679368ef5b960e0/nanobind_backend-1.0.0-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:28a4c397d6d36dfb712acbab817c02ad2f8658a85fb1dbbae7385689d28d20e9", size = 75630, upload-time = "2026-08-22T04:23:01.674Z" },
+    { url = "https://files.pythonhosted.org/packages/c0/3e/0a2143308fd413ae10da3fb8732e9d2fc87de4605a1126d304ffe9f63414/nanobind_backend-1.0.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:de2c78ed4b88ef6c59a835eebe7f5e91ab6869f17f915a61c7d4eec24a1e2b85", size = 106253, upload-time = "2026-08-22T04:23:03.583Z" },
+    { url = "https://files.pythonhosted.org/packages/90/49/8038eedfd35433968e638081ca4eb6881869e517f766beff0f095387dc9a/nanobind_backend-1.0.0-cp313-cp313-win_amd64.whl", hash = "sha256:915c6ff4ce92584cdde18a24cc5d730f04a70c2f26bc0bc4db903ca54043eb86", size = 264501, upload-time = "2026-08-22T04:23:05.606Z" },
 ]
 
 [[package]]
@@ -713,6 +770,22 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/fa/ed/0b2b17225a3a60b202ab76b54a9951d71ef290004738e797e6e950ef02ac/opencolorio-2.5.0-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:669a08e2e352646a737f3e334d6e589ee8050ef68e7ca9d769ec73f291862280", size = 6863514, upload-time = "2025-10-01T07:00:52.267Z" },
     { url = "https://files.pythonhosted.org/packages/54/9c/b09c1c07e5f8fa83afc6d81cd98b99cba789b26d97181b17236a34decfdb/opencolorio-2.5.0-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:42d86e6a737004ddaf7a9e995245643d87396ea13f2c41d4c65c30f7b29eb9d1", size = 6973325, upload-time = "2025-10-01T07:00:53.91Z" },
     { url = "https://files.pythonhosted.org/packages/a0/e5/e3e9accef887ab1c9f042fa7becb523a7d76a6b85c482aaf417ec9956020/opencolorio-2.5.0-cp313-cp313-win_amd64.whl", hash = "sha256:33a49de0860e113d675d115a5b0f4ac3d7f048ecd3492143fd290188a74f215e", size = 3903216, upload-time = "2025-10-01T07:00:55.119Z" },
+]
+
+[[package]]
+name = "openexr"
+version = "3.4.10"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/94/94/4b5aefb25947ca88b3f685018ee45cbf482ca9310776b0f89990c6fa51a7/openexr-3.4.10.tar.gz", hash = "sha256:f8469fb8f39be198c29c51985d77c9088c7798644c64d1eb2258b4fe80f9003c", size = 25598648, upload-time = "2026-04-17T20:32:27.986Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/70/1d/f9e4c19099572d7d52344b66921f5dc0524c5f5433a2b4611190623692c6/openexr-3.4.10-cp313-cp313-macosx_10_15_universal2.whl", hash = "sha256:70c5165849fe8cdf51e954c3436294ae624f8ed60e6cce5ba94ad0a41d6e78ed", size = 2152465, upload-time = "2026-04-17T20:31:48.506Z" },
+    { url = "https://files.pythonhosted.org/packages/65/a4/8e0470766e2b5c4e578ab348ecee63171274370ec45bd28fde5eb5d459c3/openexr-3.4.10-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:408525ab0a0bc9f4ffd6ac15ed99b5fdbc1764645999de16905bcb3c03924c90", size = 1017642, upload-time = "2026-04-17T20:31:51.906Z" },
+    { url = "https://files.pythonhosted.org/packages/b2/49/f6c8e742100d7cf9fe7fef49deac0de585cdb0fe7565cf718fc34f35aded/openexr-3.4.10-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:5d28c526dd1f3881976b86fdf831725b2ea8e46bab6535343757a94ed58a8ca9", size = 1292779, upload-time = "2026-04-17T20:31:54.959Z" },
+    { url = "https://files.pythonhosted.org/packages/c9/02/3f4ccca9a12bd27abe6a291acd6cc5eb744a6092b14a965b7b470929c2c8/openexr-3.4.10-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:243a1523f65bc613acebdfd4bdd3d2cc6d46eb3f4fe139d06600d44b611aa2bc", size = 2333567, upload-time = "2026-04-17T20:31:58.163Z" },
+    { url = "https://files.pythonhosted.org/packages/13/25/d44be6511d9e6aa0f4c08697d94d07acf7abf2101c1746587bc7fa24cc8d/openexr-3.4.10-cp313-cp313-win_amd64.whl", hash = "sha256:d9908d21f25a464b8cb07b3424c02a765b96796e9227d51c6b2b5da7dc7ce9ab", size = 735224, upload-time = "2026-04-17T20:31:59.575Z" },
 ]
 
 [[package]]
@@ -1111,28 +1184,6 @@ wheels = [
 ]
 
 [[package]]
-name = "pyopencolorio-stubs"
-version = "0.1.0"
-source = { editable = "../stubs/pyopencolorio-stubs" }
-
-[package.dev-dependencies]
-dev = [
-    { name = "hatchling" },
-    { name = "pybind11-stubgen" },
-]
-
-[[package]]
-name = "pyopencolorio-stubs-tests"
-version = "0.1.0"
-source = { virtual = "../../../tests/libs/python/stubs/pyopencolorio-stubs" }
-dependencies = [
-    { name = "hatchling" },
-    { name = "opencolorio" },
-    { name = "pybind11-stubgen" },
-    { name = "pytest" },
-]
-
-[[package]]
 name = "pyparsing"
 version = "3.3.4"
 source = { registry = "https://pypi.org/simple" }
@@ -1248,13 +1299,14 @@ dependencies = [
     { name = "colour-science" },
     { name = "expression" },
     { name = "matplotlib" },
+    { name = "mitsuba-oidn" },
     { name = "msgspec" },
     { name = "numpy" },
     { name = "opencolorio" },
     { name = "openimageio" },
     { name = "psdtags" },
     { name = "pytest" },
-    { name = "rasm-imaging" },
+    { name = "rasm-imaging", extra = ["denoise"] },
     { name = "rasm-records" },
     { name = "rasm-rendering" },
     { name = "rasm-testing", extra = ["arrays", "ocio"] },
@@ -1319,9 +1371,9 @@ bench = [
 ]
 dev = [
     { name = "fake-bpy-module-latest" },
+    { name = "imaging-stubs" },
     { name = "mypy" },
     { name = "pydantic" },
-    { name = "pyopencolorio-stubs" },
     { name = "refurb" },
     { name = "refurb-taraz" },
     { name = "scipy-stubs" },
@@ -1438,12 +1490,18 @@ dependencies = [
     { name = "msgspec" },
     { name = "numpy" },
     { name = "opencolorio" },
+    { name = "openexr" },
     { name = "openimageio" },
     { name = "optype" },
     { name = "psdtags" },
     { name = "rasm-records" },
     { name = "scipy" },
     { name = "tifffile" },
+]
+
+[package.optional-dependencies]
+denoise = [
+    { name = "mitsuba-oidn" },
 ]
 
 [[package]]
@@ -1458,6 +1516,7 @@ dependencies = [
     { name = "matplotlib" },
     { name = "numpy" },
     { name = "opencolorio" },
+    { name = "openexr" },
     { name = "openimageio" },
     { name = "psdtags" },
     { name = "pytest" },
