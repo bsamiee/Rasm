@@ -3,7 +3,7 @@
         "airtable": { "type": "http", "url": "https://mcp.airtable.com/mcp", "default_tools_approval_mode": "approve" },
         "aws-mcp": { "type": "http", "url": "http://127.0.0.1:7492/mcp-proxy-for-aws-cli/https%3A%2F%2Faws-mcp.us-east-1.api.aws%2Fmcp", "default_tools_approval_mode": "approve", "tool_timeout_sec": 600 },
         "derang": { "type": "stdio", "command": "derang", "env": { "MallocSpaceEfficient": "1" }, "timeout": 600000, "default_tools_approval_mode": "approve", "tool_timeout_sec": 600 },
-        "drive": { "type": "stdio", "command": "google", "args": ["mcp", "drive"], "default_tools_approval_mode": "approve", "startup_timeout_sec": 30 },
+        "drive": { "type": "http", "url": "http://127.0.0.1:7493/mcp/drive", "default_tools_approval_mode": "approve" },
         "parallels": { "type": "http", "url": "http://127.0.0.1:7492/pdfm-mcp", "default_tools_approval_mode": "approve", "tool_timeout_sec": 600 },
         "rasad": { "type": "http", "url": "http://localhost:7491/", "default_tools_approval_mode": "approve" },
         "raycast": {
