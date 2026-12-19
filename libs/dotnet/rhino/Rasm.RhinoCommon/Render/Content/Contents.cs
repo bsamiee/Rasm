@@ -273,10 +273,11 @@ public static class Contents {
             Some: held => content.RenderHashExclude(flags, string.Join(';', excluded), held),
             None: () => content.RenderHashExclude(flags, string.Join(';', excluded)));
 
-    public static Step<RenderContent> Child(ContentSource source, string slot)
+    public static Step<RenderContent> Child(ContentSource source, string slot, params Seq<Step<RenderContent>> edits)
         => new(target => (from doc in IO.lift(() => Conversions.Required(target.DocumentAssoc, subject: (target.Id, slot)))
                           from child in Scopes.Acquired(Create(doc, source), content => Discard(source, content))
-                          from set in Calls.Accepted(() => target.SetChild(child, slot))
+                          from ready in edits.IsEmpty ? IO.pure(child) : Changed(child, RenderContent.ChangeContexts.Program, edits)
+                          from set in Calls.Accepted(() => target.SetChild(ready, slot))
                           select target).BracketFail(), (Source: source, Slot: slot));
 
     public static Step<RenderContent> Ungrouped(UngroupReach reach = UngroupReach.Content)

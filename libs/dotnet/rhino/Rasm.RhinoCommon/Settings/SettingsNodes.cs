@@ -187,9 +187,8 @@ internal sealed class SettingsConfigurationProvider(SettingsNode node) : Configu
     internal IO<Unit> Refresh => node.Existing.Map(Snapshot).Bind(rows => _snapshot.SwapIO(_ => Some(rows))).Map(unit).OnMainThread;
 
     public override void Load() {
-        HashMap<EqStringOrdinalIgnoreCase, string, string?> rows = _snapshot.Value.Match(
-            Some: static held => held,
-            None: () => HostUtils.RunningInRhino && RhinoApp.IsOnMainThread
+        HashMap<EqStringOrdinalIgnoreCase, string, string?> rows = _snapshot.Value.IfNone(
+            () => HostUtils.RunningInRhino && RhinoApp.IsOnMainThread
                 ? node.Root.Settings.Match(
                     Succ: root => {
                         HashMap<EqStringOrdinalIgnoreCase, string, string?> current = Snapshot(SettingsNode.Find(root, node.Path));
@@ -197,7 +196,7 @@ internal sealed class SettingsConfigurationProvider(SettingsNode node) : Configu
                     },
                     Fail: static _ => HashMap<EqStringOrdinalIgnoreCase, string, string?>())
                 : HashMap<EqStringOrdinalIgnoreCase, string, string?>());
-        Data = new Dictionary<string, string?>(rows.AsIterable().Select(static row => KeyValuePair.Create(row.Key, row.Value)), StringComparer.OrdinalIgnoreCase);
+        Data = new Dictionary<string, string?>(rows, StringComparer.OrdinalIgnoreCase);
     }
 
     private static HashMap<EqStringOrdinalIgnoreCase, string, string?> Snapshot(Option<PersistentSettings> found)
@@ -207,7 +206,7 @@ internal sealed class SettingsConfigurationProvider(SettingsNode node) : Configu
 
     private static Seq<(string Key, string? Value)> Rows(PersistentSettings settings, Seq<string> path)
         => toSeq(settings.Keys)
-            .Choose(key => settings.TryGetString(key, out string value) ? Some((ConfigurationPath.Combine(path.Add(key)), (string?)value)) : None)
+            .Choose(key => settings.TryGetString(key, out string value) ? Some((Key: ConfigurationPath.Combine(path.Add(key)), Value: (string?)value)) : None)
             + toSeq(settings.ChildKeys).Choose(key => Conversions.Present(settings.TryGetChild(key, out PersistentSettings child), (Key: key, Child: child)))
                 .Bind(row => Rows(row.Child, path.Add(row.Key)));
 }

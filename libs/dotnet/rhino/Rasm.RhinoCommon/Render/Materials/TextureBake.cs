@@ -6,7 +6,7 @@ using Rhino.DocObjects;
 using Rhino.Render;
 using Rhino.Render.ChangeQueue;
 
-namespace Rasm.RhinoCommon.Render.Content;
+namespace Rasm.RhinoCommon.Render.Materials;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

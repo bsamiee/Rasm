@@ -194,9 +194,7 @@ public record AnalysisMode(Guid Id) {
                 (Changed: Seq<AnalysisObjectId>(), Unchanged: Seq<AnalysisObjectId>(), Unsupported: Seq<AnalysisObjectId>(), Missing: missingIds),
                 (state, obj) => obj.IsDeleted || obj.Document?.RuntimeSerialNumber != serial
                     ? state with { Missing = state.Missing.Add(obj.Id) }
-                    : (
-                        Identity: AnalysisObjectId.Of(doc, obj),
-                        Supported: supportedKinds.ForAll(kinds => (obj.ObjectType & kinds) is not ObjectType.None) && mode.ObjectSupportsAnalysisMode(obj)) switch {
+                    : (AnalysisObjectId.Of(doc, obj), supportedKinds.ForAll(kinds => (obj.ObjectType & kinds) is not ObjectType.None) && mode.ObjectSupportsAnalysisMode(obj)) switch {
                         (var identity, false) => state with { Unsupported = state.Unsupported.Add(identity) },
                         (var identity, true) => enabled(obj) switch {
                             var wanted when obj.InVisualAnalysisMode(mode) == wanted => state with { Unchanged = state.Unchanged.Add(identity) },
@@ -257,20 +255,8 @@ public sealed record AnalysisMode<TSettings> : AnalysisMode where TSettings : cl
                        from restored in restore.Traverse(target => _same(live, target) ? unitIO : Settings.Store(target)).As()
                        select unit).OnMainThread.Uninterrupted)
             .Map(handle => new AnalysisSettingsLease<TSettings>(
-                IO.lift(() => handle.Alive.Value).Bind(alive => alive
-                    ? Settings.Read.Map(live => _leases.Value.Last.Exists(top => ReferenceEquals(top.Owner, handle) && _same(live, top.Applied)))
-                    : IO.pure(value: false)).OnMainThread,
-                next => IO.lift(() => handle.Alive.Value).Bind(alive => alive
-                    ? Settings.Read.Bind(live =>
-                        _leases.ValueIO.Map(held => held.Last.Exists(top => ReferenceEquals(top.Owner, handle) && _same(live, top.Applied)))
-                            .Bind(owns => !owns
-                                ? IO.pure(value: false)
-                                : WriteAndRead(live, next).Bind(applied =>
-                                    _leases.Exchange(held => held.Last.Exists(top => ReferenceEquals(top.Owner, handle) && _same(live, top.Applied))
-                                        ? held.Map(entry => ReferenceEquals(entry.Owner, handle) ? entry with { Applied = applied } : entry).Strict()
-                                        : held)
-                                        .Map(prior => prior.Last.Exists(top => ReferenceEquals(top.Owner, handle) && _same(live, top.Applied))))))
-                    : IO.pure(value: false)).OnMainThread,
+                Owned(handle, None),
+                next => Owned(handle, Some(next)),
                 next => IO.lift(() => Fault.Unless(handle.Alive.Value, RhinoReason.Unavailable, Id)).Bind(_ =>
                     from live in Settings.Read
                     from applied in WriteAndRead(live, next)
@@ -283,6 +269,17 @@ public sealed record AnalysisMode<TSettings> : AnalysisMode where TSettings : cl
                             None: () => active.Add(new LeaseEntry(handle, applied, live)));
                     })
                     select unit).OnMainThread));
+
+    private IO<bool> Owned(LeaseHandle handle, Option<TSettings> replacement)
+        => IO.lift(() => handle.Alive.Value).Bind(alive => alive
+            ? Settings.Read.Bind(live => {
+                bool Owns(Seq<LeaseEntry> entries) => entries.Last.Exists(top => ReferenceEquals(top.Owner, handle) && _same(live, top.Applied));
+                return !Owns(_leases.Value) ? IO.pure(value: false) : replacement.Match(
+                    Some: next => WriteAndRead(live, next).Bind(applied =>
+                        _leases.Exchange(held => Owns(held) ? held.Init.Add(held[^1] with { Applied = applied }) : held).Map(Owns)),
+                    None: static () => IO.pure(value: true));
+            })
+            : IO.pure(value: false)).OnMainThread;
 
     private IO<TSettings> WriteAndRead(TSettings live, TSettings target)
         => _same(live, target) ? IO.pure(live) : Settings.Store(target) >> Settings.Read;

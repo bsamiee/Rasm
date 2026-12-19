@@ -2,6 +2,7 @@ using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.Render.Materials;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -39,13 +40,13 @@ public sealed class ContentTests(Fixtures fixtures) {
 
     [Fact]
     public async Task EvaluatingAPlacedTextureUndoesTheObjectTransformBeforeNormalizingTheMappingBox() {
-        MappingFrame frame = new(Plane.WorldXY, new Interval(-2, 6), new Interval(1, 5), new Interval(-3, 3), Capped: false);
         Transform local = Transform.Translation(12, -7, 0) * Transform.Rotation(Math.PI / 2d, Vector3d.ZAxis, Point3d.Origin);
-        TexturePlacement placement = new(1, new TextureShape.Planar(frame)) { Local = Some(local) };
-        Seq<(Point3d Texture, int Side)> samples = await RhinoHost.RunAsync(placement.Evaluate([
-            (new Point3d(9, -7, 0), Vector3d.ZAxis),
-            (new Point3d(8, -3, 0), Vector3d.ZAxis),
-        ]).OnMainThread);
+        Seq<(Point3d Texture, int Side)> samples = await RhinoHost.RunAsync(
+            use(static () => TextureMapping.CreatePlaneMapping(Plane.WorldXY, new Interval(-2, 6), new Interval(1, 5), new Interval(-3, 3)))
+                .Bind(mapping => new TexturePlacement(1, mapping) { Local = Some(local) }.Evaluate([
+                    (new Point3d(9, -7, 0), Vector3d.ZAxis),
+                    (new Point3d(8, -3, 0), Vector3d.ZAxis),
+                ])).Bracket().OnMainThread);
 
         Assert.Collection(samples,
             static first => {
