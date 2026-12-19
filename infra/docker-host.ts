@@ -1,6 +1,7 @@
 import { Container, type ContainerArgs, getRegistryImageOutput, Network, Provider, RemoteImage, Volume } from '@pulumi/docker';
 import dockerBuild from '@pulumi/docker-build';
 import { type CustomResourceOptions, getOrganization, getProject, type Input, interpolate, jsonStringify, output, secret, StackReference } from '@pulumi/pulumi';
+import { run } from '@rasm/process/child/run';
 import { Session } from '@rasm/web-hosting/auth/session';
 import type { planContainer } from '@rasm/web-hosting/deploy/container.node';
 import { Config, Data, Effect, Option, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
@@ -25,17 +26,21 @@ const decodeNetwork = Schema.decodeUnknownPromise(Schema.NonEmptyString);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class DockerHost extends Data.Class<{ readonly site: Effect.Success<typeof Inventory.docker> & Readonly<Record<'domain' | 'stackName', string>> & { readonly origin: (hostname: string) => string }; readonly provider: Provider; readonly buildProvider: dockerBuild.Provider; readonly network: Input<string> }> {
+class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<typeof DockerHost.site>>; readonly provider: Provider; readonly buildProvider: dockerBuild.Provider; readonly network: Input<string> }> {
     // --- [SITE]
 
-    static readonly site = (domain: string) => Effect.map(Inventory.docker, (docker): DockerHost['site'] => ({ ...docker, domain, stackName: ['local', ...(docker.engine === null ? [] : [docker.engine]), domain].join('.'), origin: (hostname) => new URL(`https://${hostname}:${docker.preview.ports.websecure}`).origin }));
+    static readonly site = Effect.fnUntraced(function* (domain: string) {
+        const { engines, preview } = yield* Inventory.docker;
+        const host = yield* Config.NonEmptyString('DOCKER_HOST').pipe(Config.withDefault(`unix://${preview.socket}`));
+        const { stdout } = yield* run(['docker', '--host', host, 'info', '--format', '{{.Name}}']);
+        const engine = engines.find((name) => name === stdout.trim()) ?? null;
+        return { preview, host, domain, engine, stackName: ['local', ...(engine === null ? [] : [engine]), domain].join('.'), origin: (hostname: string) => new URL(`https://${hostname}:${preview.ports.websecure}`).origin };
+    });
 
     // --- [CONSTRUCTION]
 
     static readonly #connect = Effect.fnUntraced(function* (site: DockerHost['site'], network: (stackName: string, provider: Provider) => Input<string>) {
-        const { stackName } = site;
-        const socket = `unix://${site.preview.socket}`;
-        const host = site.engine === null ? yield* Config.NonEmptyString('DOCKER_HOST').pipe(Config.withDefault(socket)) : socket;
+        const { stackName, host } = site;
         const provider = new Provider(stackName, { host, registryAuth: yield* registryAuth });
         return new DockerHost({ site, provider, buildProvider: new dockerBuild.Provider(stackName, { host }), network: network(stackName, provider) });
     });

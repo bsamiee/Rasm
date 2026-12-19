@@ -19,7 +19,7 @@ runs:
     using: composite
     steps:
         - name: Set up Nix and development shell
-          uses: bsamiee/Parametric_Forge/.github/actions/nix-env@62532a1a1e17da44ec5c56573c253aae8bdddbab # main
+          uses: bsamiee/Parametric_Forge/.github/actions/nix-env@a4c4c751bd90bdfb9b2b1bc4d08f75c6d21de0a8 # main
           with:
               dev-shell: ${{ inputs.dev-shell }}
               install: ${{ inputs.install }}

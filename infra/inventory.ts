@@ -7,7 +7,7 @@ import { Effect, Schema, Struct } from 'effect';
 const read = <A, E>(schema: Schema.Codec<A, E>, field = '') =>
     run(['nix', 'eval', '--no-update-lock-file', '--inputs-from', '.', '--json', `platform#lib.infrastructure${field}`], { cwd: workspaceRoot }).pipe(Effect.map(Struct.get('stdout')), Effect.flatMap(Schema.decodeEffect(Schema.fromJsonString(schema))), Effect.cached, Effect.runSync);
 const tags = Schema.Array(Schema.NonEmptyString);
-const docker = Schema.Struct({ engine: Schema.NullOr(Schema.NonEmptyString), preview: Schema.Struct({ address: Schema.NonEmptyString, socket: Schema.NonEmptyString, ports: Schema.Struct(Struct.Record(['web', 'websecure'], Schema.Port)) }) });
+const docker = Schema.Struct({ engines: Schema.Array(Schema.NonEmptyString), preview: Schema.Struct({ address: Schema.NonEmptyString, socket: Schema.NonEmptyString, ports: Schema.Struct(Struct.Record(['web', 'websecure'], Schema.Port)) }) });
 
 class Inventory extends Schema.Opaque<Inventory>()(
     Schema.Struct({

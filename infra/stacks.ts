@@ -22,7 +22,7 @@ const withoutUpdate = { update: Option.none<number>(), outputs: Record.empty<str
 const operations = {
     up: (stack: automation.Stack, options: automation.UpOptions) => stack.up({ ...options, runProgram: true }).then(({ summary, outputs }) => ({ update: Option.some(summary.version), outputs: Record.filter(outputs, ({ secret }) => !secret) })),
     preview: (stack: automation.Stack, options: automation.PreviewOptions) => stack.preview({ ...options, runProgram: true, diff: true }).then(() => withoutUpdate),
-    destroy: (stack: automation.Stack, options: automation.DestroyOptions) => stack.destroy({ ...options, remove: true }).then(() => withoutUpdate),
+    destroy: (stack: automation.Stack, options: automation.DestroyOptions) => stack.destroy({ ...options, remove: (options.exclude?.length ?? 0) === 0 }).then(() => withoutUpdate),
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -79,10 +79,11 @@ const stacks = Command.make(
     {
         action: Argument.Literals('action', ['install', 'deploy']),
         operation: Flag.Literals('operation', Struct.keys(operations)).pipe(Flag.withDefault('up')),
+        exclude: Flag.String('exclude').pipe(Flag.atLeast(0)),
         hosting: Flag.Path('hosting', { pathType: 'file', mustExist: true }).pipe(Flag.atLeast(0)),
         appConfig: Flag.Path('app-config', { pathType: 'file', mustExist: true }).pipe(Flag.optional),
     },
-    Effect.fnUntraced(function* ({ action, operation, appConfig, hosting }) {
+    Effect.fnUntraced(function* ({ action, operation, appConfig, hosting, exclude }) {
         const isDeploy = action === 'deploy';
         const [{ name, description, repository }, secrets, project, artifacts, revision, locked] = yield* Effect.all(
             [readPackageManifest, Effect.flatMap(run(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', isDeploy ? 'deploy' : 'dev']), ({ stdout }) => decodeSecrets(stdout)), Config.NonEmptyString('NX_TASK_TARGET_PROJECT'), Config.NonEmptyString('ARTIFACTS_DIR'), checkout, platform],
@@ -121,6 +122,7 @@ const stacks = Command.make(
         yield* Effect.tryPromise({
             try: (signal: AbortSignal) =>
                 operations[operation](stack, {
+                    exclude: [...exclude],
                     onOutput: (out: string) => {
                         process.stdout.write(out);
                     },
