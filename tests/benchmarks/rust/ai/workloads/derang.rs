@@ -1,139 +1,197 @@
 use core::future::ready;
 use core::iter;
 use core::net::Ipv4Addr;
-use core::pin::pin;
 use core::time::Duration;
-use std::io;
-use std::process::Stdio;
+use std::io::{self, Write as _};
 
-use bytes::{Bytes, BytesMut};
+use bytes::{Buf as _, BufMut as _, BytesMut};
 use criterion::Throughput;
 use dap_types::messages::{Events, Message, Request, Response};
-use dap_types::requests::{Attach, Initialize, Request as _, SetBreakpoints, Threads};
-use dap_types::{Breakpoint, Capabilities, SetBreakpointsArguments, SetBreakpointsResponse, SourceBreakpoint, Thread, ThreadsResponse};
-use futures::future::{self, Either};
-use futures::{StreamExt as _, TryStreamExt as _};
+use dap_types::requests::{Attach, ConfigurationDone, Disconnect, Initialize, Request as _, SetBreakpoints, Threads};
+use dap_types::{Breakpoint, Capabilities, SetBreakpointsArguments, SetBreakpointsResponse, Thread, ThreadsResponse};
+use futures::{Stream, StreamExt as _, TryStreamExt as _, stream};
 use itertools::Itertools as _;
 use rasm_bench::{Case, Id, Refuse as _, Refused, Size, decoded, digest};
-use rmcp::model::{CallToolResult, object};
+use rmcp::RoleClient;
+use rmcp::model::{CallToolRequestParams, CallToolResult};
+use rmcp::service::{ClientServiceExt as _, RunningService};
+use rmcp::transport::TokioChildProcess;
 use serde_json::{Value, json};
-use strum::VariantArray;
 use tempfile::TempDir;
-use tokio::io::Join;
 use tokio::net::TcpListener;
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
 use tokio::sync::{Mutex, mpsc};
-use tokio::task::JoinSet;
-use tokio_util::codec::{BytesCodec, Decoder, Framed, FramedRead, FramedWrite, LinesCodec};
+use tokio::time::timeout;
+use tokio_util::codec::{Decoder, Encoder, Framed};
+use tokio_util::task::AbortOnDropHandle;
+use validated::Validated;
 
-use super::{answer, ask, converse, runtime, spoken, tool_call};
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-#[derive(Clone, Copy, VariantArray)]
-enum Reply {
-    Initialize,
-    Breakpoints,
-    Threads,
-    Attach,
-}
-
-impl Reply {
-    fn framed(message: Message, notices: &mpsc::UnboundedSender<Vec<SourceBreakpoint>>) -> Result<Bytes, Refused> {
-        match message {
-            Message::Request(Request { seq, command, arguments }) => {
-                let kind = Self::VARIANTS.iter().copied().find(|kind| {
-                    command
-                        == match kind {
-                            Self::Initialize => Initialize::COMMAND,
-                            Self::Breakpoints => SetBreakpoints::COMMAND,
-                            Self::Threads => Threads::COMMAND,
-                            Self::Attach => Attach::COMMAND,
-                        }
-                });
-                let body = match kind {
-                    Some(Self::Initialize) => serde_json::to_value(Capabilities { supports_configuration_done_request: Some(true), ..Capabilities::default() }).map(Some),
-                    Some(Self::Breakpoints) => {
-                        let placed = serde_path_to_error::deserialize::<_, SetBreakpointsArguments>(arguments.unwrap_or(Value::Null))
-                            .or_refuse("DAP breakpoint arguments decode")?
-                            .breakpoints
-                            .unwrap_or_default();
-                        let breakpoints = placed.iter().map(|point| Breakpoint {
-                            id: Some(point.line),
-                            verified: true,
-                            message: None,
-                            source: None,
-                            line: Some(point.line),
-                            column: None,
-                            end_line: None,
-                            end_column: None,
-                            instruction_reference: None,
-                            offset: None,
-                            reason: None,
-                        });
-                        let response = serde_json::to_value(SetBreakpointsResponse { breakpoints: breakpoints.collect() }).or_refuse("DAP breakpoint reply encodes")?;
-                        notices.send(placed).or_refuse("benchmark receives breakpoint changes")?;
-                        Ok(Some(response))
-                    }
-                    Some(Self::Threads) => serde_json::to_value(ThreadsResponse { threads: vec![Thread { id: 1, name: "main".to_owned() }] }).map(Some),
-                    Some(Self::Attach) | None => Ok(None),
-                }
-                .or_refuse("DAP reply body encodes")?;
-                let initialized = matches!(kind, Some(Self::Attach)).then(|| Message::Event(Box::new(Events::Initialized(None))));
-                iter::once(Message::Response(Response { seq, request_seq: seq, success: true, command, body, message: None }))
-                    .chain(initialized)
-                    .map(|sent| serde_json::to_string(&sent).map(|encoded| format!("{LENGTH} {}\r\n\r\n{encoded}", encoded.len())))
-                    .collect::<Result<String, _>>()
-                    .map(Bytes::from)
-                    .or_refuse("DAP responses encode")
-            }
-            Message::Event(_) | Message::Response(_) => Ok(Bytes::new()),
-        }
-    }
-}
+use super::{discovery, fixture, runtime, spoken, tool};
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const EDITS: usize = 8;
+const EDITS: u64 = 8;
 const SOURCE: &str = "<bench-asset>";
-const FIRST_EDIT: i64 = 3;
 const LENGTH: &str = "Content-Length:";
+const SEPARATOR: &str = "\r\n\r\n";
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-struct Dap;
+#[derive(Default)]
+struct Dap {
+    scanned: usize,
+    body: Option<usize>,
+    encoded: Vec<u8>,
+}
 
 impl Decoder for Dap {
     type Item = Message;
     type Error = io::Error;
 
     fn decode(&mut self, src: &mut BytesMut) -> io::Result<Option<Message>> {
-        match src.windows(4).position(|window| window == b"\r\n\r\n") {
-            None => Ok(None),
-            Some(header) => {
-                let stated = str::from_utf8(&src[..header]).map_err(io::Error::other)?.trim().strip_prefix(LENGTH).or_refuse("DAP frame states its length").map_err(io::Error::other)?;
-                let end = header + 4 + stated.trim().parse::<usize>().map_err(io::Error::other)?;
-                (src.len() >= end).then(|| decoded(&src.split_to(end)[header + 4..], "DAP message decodes")).transpose().map_err(io::Error::other)
-            }
+        self.body = match self.body {
+            Some(length) => Some(length),
+            None => match memchr::memmem::find(&src[self.scanned..], SEPARATOR.as_bytes()) {
+                Some(offset) => {
+                    let end = self.scanned + offset;
+                    let header = str::from_utf8(&src[..end]).map_err(io::Error::other)?;
+                    let length = header.lines().find_map(|line| line.strip_prefix(LENGTH)).ok_or(io::ErrorKind::InvalidData)?.trim().parse::<usize>().map_err(io::Error::other)?;
+                    src.advance(end + SEPARATOR.len());
+                    self.scanned = 0;
+                    Some(length)
+                }
+                None => {
+                    self.scanned = src.len().saturating_sub(SEPARATOR.len() - 1);
+                    None
+                }
+            },
+        };
+        self.body.take_if(|length| *length <= src.len()).map(|length| decoded(&src.split_to(length), "DAP message decodes").map_err(io::Error::other)).transpose()
+    }
+
+    fn decode_eof(&mut self, buf: &mut BytesMut) -> io::Result<Option<Message>> {
+        match self.decode(buf)? {
+            None if self.body.is_some() || !buf.is_empty() => Err(io::ErrorKind::UnexpectedEof.into()),
+            frame => Ok(frame),
         }
     }
 }
 
+impl Encoder<Message> for Dap {
+    type Error = io::Error;
+
+    fn encode(&mut self, item: Message, dst: &mut BytesMut) -> io::Result<()> {
+        self.encoded.clear();
+        serde_json::to_writer(&mut self.encoded, &item)?;
+        let mut frame = dst.writer();
+        write!(frame, "{LENGTH} {}{SEPARATOR}", self.encoded.len())?;
+        frame.write_all(&self.encoded)
+    }
+}
+
+fn respond(request: Request, notices: &mpsc::UnboundedSender<Vec<u64>>) -> io::Result<impl Stream<Item = io::Result<Message>> + use<>> {
+    let (body, initialized) = match request.command.as_str() {
+        Initialize::COMMAND => Ok((Some(serde_json::to_value(Capabilities { supports_configuration_done_request: Some(true), ..Capabilities::default() })?), None)),
+        SetBreakpoints::COMMAND => {
+            let arguments = request.arguments.unwrap_or(Value::Null);
+            let placed = serde_path_to_error::deserialize::<_, SetBreakpointsArguments>(arguments).map_err(io::Error::other)?.breakpoints.unwrap_or_default();
+            let lines = placed.iter().map(|point| point.line).collect::<Vec<_>>();
+            let breakpoints = lines.iter().map(|&line| Breakpoint {
+                id: Some(line),
+                verified: true,
+                message: None,
+                source: None,
+                line: Some(line),
+                column: None,
+                end_line: None,
+                end_column: None,
+                instruction_reference: None,
+                offset: None,
+                reason: None,
+            });
+            let body = serde_json::to_value(SetBreakpointsResponse { breakpoints: breakpoints.collect() })?;
+            notices.send(lines).map_err(io::Error::other)?;
+            Ok((Some(body), None))
+        }
+        Threads::COMMAND => Ok((Some(serde_json::to_value(ThreadsResponse { threads: vec![Thread { id: 1, name: "main".to_owned() }] })?), None)),
+        Attach::COMMAND => Ok((None, Some(Message::Event(Box::new(Events::Initialized(None)))))),
+        ConfigurationDone::COMMAND | Disconnect::COMMAND => Ok((None, None)),
+        other => Err(io::Error::new(io::ErrorKind::Unsupported, other.to_owned())),
+    }?;
+    let response = Message::Response(Response { seq: request.seq, request_seq: request.seq, success: true, command: request.command, body, message: None });
+    Ok(stream::iter(iter::once(response).chain(initialized).map(Ok)))
+}
+
+#[derive(Clone, Copy)]
+enum Edit {
+    Add,
+    Remove,
+}
+
 struct Debugging {
-    wire: Mutex<Framed<Join<ChildStdout, ChildStdin>, LinesCodec>>,
-    held: usize,
-    edits: Vec<(String, usize, bool)>,
-    observed: Mutex<mpsc::UnboundedReceiver<Vec<SourceBreakpoint>>>,
-    _agent: Child,
-    _adapter: JoinSet<io::Result<()>>,
+    client: RunningService<RoleClient, ()>,
+    held: u64,
+    edits: Vec<(Edit, u64, CallToolRequestParams)>,
+    observed: Mutex<mpsc::UnboundedReceiver<Vec<u64>>>,
+    _adapter: AbortOnDropHandle<io::Result<()>>,
     _folder: TempDir,
+}
+
+impl Debugging {
+    async fn new(held: u64) -> Result<Self, Refused> {
+        let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).or_refuse("create debugger fixture directory")?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.or_refuse("bind adapter socket")?;
+        let address = listener.local_addr().or_refuse("read adapter socket address")?;
+        let mut command = fixture(env!("CARGO_BIN_FILE_DERANG"), &folder).or_refuse("configure derang fixture")?;
+        command.arg("--folder").arg(folder.path());
+        let agent = TokioChildProcess::new(command).or_refuse("start derang fixture")?;
+        let client = Box::pin(().serve_with_lifecycle(agent, discovery())).await.or_refuse("connect to derang")?;
+        let attaching = tool("session", rmcp::object!({"action": "attach", "language": "python", "address": address}));
+        let (notices, mut observed) = mpsc::unbounded_channel();
+        let spawn_adapter = async {
+            let (socket, _) = timeout(Duration::from_secs(15), listener.accept()).await.or_refuse("adapter connects within deadline")?.or_refuse("accept adapter connection")?;
+            let (write, read) = Framed::new(socket, Dap::default()).split();
+            let serving = read
+                .try_filter_map(move |message| {
+                    ready(match message {
+                        Message::Request(request) => respond(request, &notices).map(Some),
+                        Message::Event(_) | Message::Response(_) => Ok(None),
+                    })
+                })
+                .try_flatten()
+                .forward(write);
+            Ok::<_, Refused>(AbortOnDropHandle::new(tokio::spawn(serving)))
+        };
+        let attach = async {
+            let attached = client.peer().call_tool(attaching).await.or_refuse("derang attaches")?;
+            Refused::unless(attached.is_error != Some(true), "attach succeeds")?;
+            Ok::<_, Refused>(attached)
+        };
+        let (reply, serving) = tokio::join!(attach, spawn_adapter);
+        let (attached, adapter) = Validated::from(reply).map2(Validated::from(serving), |result, handle| (result, handle)).ok().map_err(Refused::joining("attach debugger"))?;
+        let session = spoken(&attached)?.lines().find_map(|row| row.strip_prefix("session: ")).and_then(|row| row.split([',', ' ']).next()).or_refuse("attach answers a session id")?;
+        let edit = |change, points: Vec<Value>| {
+            let arguments = match change {
+                Edit::Add => rmcp::object!({"session": session, "add": points}),
+                Edit::Remove => rmcp::object!({"session": session, "remove": points}),
+            };
+            tool("breakpoints", arguments)
+        };
+        let location = |line| json!({"file": SOURCE, "line": line});
+        let seeding = edit(Edit::Add, (1..=held).map(location).collect());
+        let seeded = client.peer().call_tool(seeding).await.or_refuse("initial breakpoints answered")?;
+        bound(spoken(&seeded)?, &observed.try_recv().or_refuse("adapter receives initial breakpoints")?, held, held + 1, Edit::Remove)?;
+        let edits = (held + 1..=held + EDITS / 2).flat_map(|line| [Edit::Add, Edit::Remove].map(|change| (change, line, edit(change, vec![location(line)])))).collect();
+        Ok(Self { client, held, edits, observed: Mutex::new(observed), _adapter: adapter, _folder: folder })
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn bound(text: &str, delivered: &[SourceBreakpoint], held: usize, line: usize, added: bool) -> Result<(), Refused> {
-    let expected = (1..=held).chain(added.then_some(line)).map(usize::strict_cast::<u64>);
-    Refused::unless(delivered.iter().map(|point| point.line).sorted_unstable().eq(expected), "adapter receives the held breakpoints and the active edit")?;
+fn bound(text: &str, delivered: &[u64], held: u64, line: u64, edit: Edit) -> Result<(), Refused> {
+    let added = matches!(edit, Edit::Add);
+    let expected = (1..=held).chain(added.then_some(line));
+    let lines = delivered.iter().copied();
+    Refused::unless(lines.clone().eq(expected.clone()) || lines.sorted_unstable().eq(expected), "adapter receives the held breakpoints and the active edit")?;
     let omitted = text.lines().next_back().and_then(|row| row.strip_prefix("more: ")).and_then(|tail| tail.split_whitespace().next());
     let hidden = omitted.map(str::parse::<usize>).transpose().or_refuse("answer budget reports the hidden row count")?.unwrap_or_default();
     let visible = text.lines().filter(|row| row.starts_with("breakpoint ") && row.ends_with(": bound")).count();
@@ -141,82 +199,40 @@ fn bound(text: &str, delivered: &[SourceBreakpoint], held: usize, line: usize, a
     let shown = text
         .lines()
         .filter_map(|row| row.strip_prefix("breakpoint ")?.strip_prefix(SOURCE)?.strip_prefix(':')?.split_once(':'))
-        .map(|(position, _)| position.parse::<usize>().or_refuse("answer reports a breakpoint line"))
+        .map(|(position, _)| position.parse::<u64>().or_refuse("answer reports a breakpoint line"))
         .process_results(|mut positions| positions.any(|position| position == line))?;
     Refused::unless(shown == added || (added && hidden > 0), "answer displays the edit while in budget")
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-pub(crate) fn cases() -> impl Iterator<Item = Case> {
-    Case::awaited(
+pub(super) fn cases() -> impl Iterator<Item = Case> {
+    Case::awaited_per_call(
         runtime,
-        [10_usize, 1_000],
-        |held| (Id::new("breakpoint-edit", "default", Size::new(held.strict_cast(), "breakpoints")), Throughput::Elements(EDITS.strict_cast())),
-        async |held| {
-            let folder = TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).or_refuse("fixture directory created")?;
-            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.or_refuse("adapter socket bound")?;
-            let address = listener.local_addr().or_refuse("adapter socket reports its address")?;
-            let (notices, mut observed) = mpsc::unbounded_channel();
-            let mut agent = Command::new(env!("CARGO_BIN_FILE_DERANG"))
-                .arg("--folder")
-                .arg(folder.path())
-                .arg("--output-dir")
-                .arg(folder.path())
-                .env("HOME", folder.path())
-                .env("TMPDIR", folder.path())
-                .current_dir(&folder)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .kill_on_drop(true)
-                .spawn()
-                .or_refuse("derang starts")?;
-            let streams = tokio::io::join(agent.stdout.take().or_refuse("derang stdout piped")?, agent.stdin.take().or_refuse("derang stdin piped")?);
-            let mut wire = Framed::new(streams, LinesCodec::new());
-            let attaching = tool_call(1, "session", object(json!({"action": "attach", "language": "python", "address": address})));
-            let (accepting, asking) = (pin!(listener.accept()), Box::pin(ask(&mut wire, &attaching)));
-            let (accepted, asking) = match future::select(accepting, asking).await {
-                Either::Left((accepted, asking)) => Ok((accepted, asking)),
-                Either::Right(_) => Err(Refused::from("adapter accepts the fixture client before attach answers")),
-            }?;
-            let (read, write) = accepted.or_refuse("adapter accepts the fixture client")?.0.into_split();
-            let mut serving = JoinSet::new();
-            drop(
-                serving
-                    .spawn(FramedRead::new(read, Dap).and_then(move |message| ready(Reply::framed(message, &notices).map_err(io::Error::other))).forward(FramedWrite::new(write, BytesCodec::new()))),
-            );
-            let attached = answer::<CallToolResult>(asking.await.or_refuse("attach answers")?.as_bytes(), 1)?;
-            let session = spoken(&attached)?.lines().find_map(|row| row.strip_prefix("session: ")).and_then(|row| row.split([',', ' ']).next()).or_refuse("attach answers a session id")?.to_owned();
-            let placed = (1..=held).map(|line| json!({"file": SOURCE, "line": line})).collect::<Vec<_>>();
-            let seeding = tool_call(2, "breakpoints", object(json!({"session": session, "add": placed})));
-            let seeded = answer::<CallToolResult>(ask(&mut wire, &seeding).await.or_refuse("initial breakpoints answered")?.as_bytes(), 2)?;
-            bound(spoken(&seeded)?, &observed.try_recv().or_refuse("adapter receives initial breakpoints")?, held, held + 1, false)?;
-            let changes = (0..EDITS / 2).flat_map(|step| {
-                let line = held + 1 + step;
-                [(json!({"session": session, "add": [{"file": SOURCE, "line": line}]}), line, true), (json!({"session": session, "remove": [format!("{SOURCE}:{line}")]}), line, false)]
-            });
-            let edits = changes.zip(FIRST_EDIT..).map(|((change, line, added), id)| (tool_call(id, "breakpoints", object(change)), line, added));
-            Ok(Debugging { wire: Mutex::new(wire), held, edits: edits.collect(), observed: Mutex::new(observed), _agent: agent, _adapter: serving, _folder: folder })
-        },
-        async |debugging: &Debugging| {
-            let answers = converse(&debugging.wire, debugging.edits.iter().map(|(request, ..)| request)).await.or_refuse("breakpoint edits answered")?;
-            let mut observed = debugging.observed.lock().await;
-            let paired = answers.into_iter().map(|answered| Ok((answered, observed.try_recv().or_refuse("one adapter request per edit")?))).collect::<Result<Vec<_>, Refused>>()?;
+        [10, 1_000],
+        |held| (Id::new("breakpoint-edit", "default", Size::new(held, "breakpoints")), Throughput::Elements(EDITS)),
+        Debugging::new,
+        |session| session.edits.iter().map(|(_, _, request)| request.clone()).collect::<Vec<_>>(),
+        async |session: &Debugging, edits| {
+            let mut observed = session.observed.lock().await;
+            let observed = &mut *observed;
+            let answers = stream::iter(edits)
+                .then(|edit| session.client.peer().call_tool(edit))
+                .map_err(|source| Refused::from(format!("breakpoint edit response: {source}")))
+                .and_then(|answered| ready(observed.try_recv().or_refuse("one adapter request per edit").map(|placed| (answered, placed))))
+                .try_collect::<Vec<_>>()
+                .await?;
             Refused::unless(observed.is_empty(), "adapter sends no additional breakpoint edits")?;
-            Ok(paired)
+            Ok(answers)
         },
-        |debugging, outcome: &Result<Vec<(String, Vec<SourceBreakpoint>)>, Refused>| {
+        |session, outcome: &Result<Vec<(CallToolResult, Vec<u64>)>, Refused>| {
             let answers = outcome.as_ref().or_refuse("breakpoint edits answered")?;
-            Refused::equal(answers.len(), debugging.edits.len(), "one answer per edit")?;
-            iter::zip(&debugging.edits, answers).zip(FIRST_EDIT..).try_for_each(|((&(_, line, added), (answered, delivered)), id)| {
-                let result = answer::<CallToolResult>(answered.as_bytes(), id)?;
+            Refused::equal(answers.len(), session.edits.len(), "one answer per edit")?;
+            let confirmed = iter::zip(&session.edits, answers).map(|(&(edit, line, _), (result, delivered))| {
                 Refused::unless(result.is_error != Some(true), "edit answered without error")?;
-                bound(spoken(&result)?, delivered, debugging.held, line, added)
-            })?;
-            Ok(digest(debugging.edits.iter().map(|&(_, line, added)| [line.strict_cast::<u64>(), u64::from(added)].map(u64::to_le_bytes).concat())))
+                bound(spoken(result)?, delivered, session.held, line, edit).map(|()| [line, u64::from(matches!(edit, Edit::Add))].map(u64::to_le_bytes))
+            });
+            confirmed.process_results(|edits| digest(edits.flatten()))
         },
     )
-    .map(Case::pooled)
-    .map(|case| case.measured_for(Duration::from_secs(20)))
 }

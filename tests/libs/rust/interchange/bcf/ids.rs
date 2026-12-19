@@ -1,13 +1,16 @@
-use std::assert_matches;
+use core::assert_matches;
 
 use proptest::{prop_assert_eq, property_test};
-use rasm_bcf::{Alphabet, AspectRatio, BcfError, Constraint, FieldOfView, IfcGuid, Image, ImageFormat, Text, Uuid};
-use rasm_testing::PNG_1X1;
+use rasm_bcf::visualization::{FieldOfView, Image, ImageFormat};
+use rasm_bcf::{Alphabet, BcfError, Constraint, IfcGuid, Text};
+use rasm_testing::fixtures::PNG_1X1;
 use rstest::rstest;
 use uom::si::angle::degree;
 use uom::si::f64::Angle;
+use uuid::Uuid;
 
-use crate::{Failure, JPEG_1X1};
+use crate::errors::Failure;
+use crate::fixtures::JPEG_1X1;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -62,12 +65,12 @@ fn ifc_guid_is_bijection_over_arbitrary_uuids(bytes: [u8; 16]) {
     let uuid = Uuid::from_bytes(bytes);
     let guid = IfcGuid::from(uuid);
     let number = u128::from_be_bytes(bytes);
-    let expected = (0..22).rev().map(|position| char::from(IFC_ALPHABET.as_bytes()[usize::from((number >> (6 * position)).to_le_bytes()[0] & 63)])).collect::<String>();
+    let expected = (0..u128::BITS.div_ceil(6)).rev().map(|position| char::from(IFC_ALPHABET.as_bytes()[usize::from((number >> (6 * position)).to_le_bytes()[0] & 63)])).collect::<String>();
     let encoded = guid.to_string();
-    prop_assert_eq!(encoded.len(), IfcGuid::LENGTH, "buildingSMART radix-64 length for {}", uuid);
-    prop_assert_eq!(encoded.parse::<IfcGuid>().ok(), Some(guid), "Display -> FromStr round-trip for {}", uuid);
-    prop_assert_eq!(expected.parse::<IfcGuid>().ok(), Some(guid), "buildingSMART radix-64 encoding for {}", uuid);
-    prop_assert_eq!(expected.parse::<IfcGuid>().map(Uuid::from).ok(), Some(uuid), "bijection for `{}`", expected);
+    let decoded = encoded.parse::<IfcGuid>()?;
+    assert_eq!(encoded, expected, "buildingSMART radix-64 encoding for {uuid}");
+    prop_assert_eq!(decoded, guid, "Display -> FromStr round-trip for {}", uuid);
+    prop_assert_eq!(Uuid::from(decoded), uuid, "bijection for `{}`", expected);
 }
 
 #[rstest]
@@ -88,15 +91,6 @@ fn text_refuses_empty_or_blank_strings(#[case] input: &str) {
 
 #[rstest]
 #[case::zero(0.0)]
-#[case::negative(-1.5)]
-#[case::nan(f64::NAN)]
-#[case::inf(f64::INFINITY)]
-fn aspect_ratio_refuses_non_positive_or_non_finite(#[case] value: f64) {
-    assert_matches!(AspectRatio::try_new(value), Err(BcfError::Constrained(Constraint::AspectRatio(_))), "ratio {value}");
-}
-
-#[rstest]
-#[case::zero(0.0)]
 #[case::negative(-45.0)]
 #[case::half_turn(180.0)]
 #[case::past_half_turn(210.0)]
@@ -109,7 +103,7 @@ fn field_of_view_refuses_values_outside_open_half_turn(#[case] degrees: f64) {
 #[case::png(PNG_1X1, ImageFormat::Png)]
 #[case::jpeg(JPEG_1X1, ImageFormat::Jpg)]
 fn image_classifies_png_and_jpeg_signatures(#[case] bytes: &[u8], #[case] want: ImageFormat) -> Result<(), Failure> {
-    let image = Image::try_from(bytes.to_vec().into_boxed_slice()).map_err(|_| Failure::Image)?;
+    let image = Image::try_from(Box::<[u8]>::from(bytes))?;
     assert_eq!(image.format, want);
     assert_eq!(&*image.content, bytes);
     Ok(())
@@ -120,5 +114,5 @@ fn image_classifies_png_and_jpeg_signatures(#[case] bytes: &[u8], #[case] want: 
 #[case::plain_text(b"not an image")]
 #[case::gif(b"GIF89a\x01\x00\x01\x00\x00\x00\x00;")]
 fn image_refuses_unsupported_or_corrupt_bytes(#[case] bytes: &[u8]) {
-    assert_eq!(Image::try_from(bytes.to_vec().into_boxed_slice()), Err(bytes.to_vec().into_boxed_slice()));
+    assert_eq!(Image::try_from(Box::<[u8]>::from(bytes)), Err(bytes.into()));
 }

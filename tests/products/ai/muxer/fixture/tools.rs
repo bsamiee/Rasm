@@ -1,37 +1,50 @@
 use core::future::ready;
+use core::pin::pin;
 use core::time::Duration;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::error::Report;
+use std::io;
 use std::process::ExitCode;
 
-use clap::ValueEnum;
+use clap::{Parser, ValueEnum};
 use futures::future::OptionFuture;
 use futures::stream::BoxStream;
-use futures::{FutureExt as _, StreamExt as _, TryStreamExt as _, stream};
+use futures::{StreamExt as _, TryStreamExt as _, stream};
+use jiff::fmt::friendly::SpanParser;
 use opentelemetry_semantic_conventions::attribute::EXCEPTION_MESSAGE;
-use rmcp::handler::server::tool::{InputResponses, ToolCallContext, ToolRouter};
+use rasm_mcp::errors::{fail, refuse};
+use rmcp::handler::server::tool::{InputResponses, IntoCallToolResult as _, ToolRouter};
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ElicitRequest, ElicitRequestParams, ElicitResult, ElicitationAction, ElicitationSchema, InputRequest, InputRequiredResult,
-    ListToolsResult, PaginatedRequestParams, ProgressNotificationParam, ProtocolVersion, ServerCapabilities, ServerConfig,
+    CallToolResponse, ElicitRequest, ElicitRequestParams, ElicitResult, ElicitationAction, ElicitationSchema, InputRequest, InputRequiredResult, ListToolsResult, PaginatedRequestParams,
+    ProgressNotificationParam, ProtocolVersion, ServerCapabilities, ServerConfig,
 };
 use rmcp::service::RequestContext;
-use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceError, ServiceExt as _, tool, tool_router};
+use rmcp::{ErrorData, RoleServer, ServerHandler, ServiceExt as _, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use tokio::time;
 
-// --- [TYPES] ---------------------------------------------------------------------------
+// --- [MODELS] --------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, Default, ValueEnum)]
-pub(crate) enum Speaks {
+enum Speaks {
     #[default]
     Both,
     Legacy,
 }
 
-// --- [MODELS] --------------------------------------------------------------------------
+#[derive(Debug, Parser)]
+#[command(about = "Stdio MCP server with settable protocol versions, start failure, progress, input requests, and time past end of input")]
+pub(super) struct Arguments {
+    #[arg(long, value_name = "STATUS", num_args = 0..=1, default_missing_value = "7", help = "Exit with STATUS, 7 when omitted, before serving, after one event on standard error")]
+    fail_start: Option<u8>,
+    #[arg(long, value_enum, default_value_t, help = "Protocol versions the server answers")]
+    speaks: Speaks,
+    #[arg(long, value_name = "DURATION", default_value = "0s", value_parser = |text: &str| SpanParser::new().parse_unsigned_duration(text), help = "Time to run after stdin closes")]
+    linger: Duration,
+}
 
 #[derive(Debug, Deserialize, JsonSchema)]
 struct Echo {
@@ -49,7 +62,7 @@ struct Ask {
     question: String,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Deserialize, JsonSchema)]
 struct Answer {
     answer: String,
 }
@@ -57,26 +70,56 @@ struct Answer {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 #[derive(Debug, Clone)]
-pub(crate) struct Fixture {
+struct Fixture {
     tools: ToolRouter<Self>,
     speaks: Speaks,
 }
 
+impl Arguments {
+    pub(super) async fn serve(self, signals: BoxStream<'static, ()>) -> ExitCode {
+        match self.fail_start {
+            Some(status) => {
+                tracing::error!(status, "fixture refuses to start");
+                ExitCode::from(status)
+            }
+            None => {
+                let fixture = Fixture { tools: Fixture::tool_router(), speaks: self.speaks };
+                fixture.run(signals, self.linger).await.map_or_else(
+                    |error| {
+                        tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "fixture service failed");
+                        ExitCode::from(4)
+                    },
+                    |()| ExitCode::SUCCESS,
+                )
+            }
+        }
+    }
+}
+
 #[tool_router]
 impl Fixture {
-    pub(crate) fn new(speaks: Speaks) -> Self { Self { tools: Self::tool_router(), speaks } }
-
-    pub(crate) async fn run(self, linger: Duration, mut signals: BoxStream<'static, ()>) -> ExitCode {
-        match self.serve(rmcp::transport::stdio()).await {
-            Err(error) => {
-                tracing::error!({ EXCEPTION_MESSAGE } = %Report::new(&error), "fixture handshake failed");
-                ExitCode::from(4)
+    async fn run(self, mut signals: BoxStream<'static, ()>, linger: Duration) -> io::Result<()> {
+        let transport = cfg_select! {
+            unix => rasm_cli::stdio::streams()?,
+            windows => rmcp::transport::stdio(),
+        };
+        let running = self.serve(transport).await.map_err(io::Error::other)?;
+        let stop = running.cancellation_token();
+        let mut waiting = pin!(running.waiting());
+        tokio::select! {
+            _ = signals.next() => {
+                stop.cancel();
+                waiting.await.map_err(io::Error::other)?;
             }
-            Ok(running) => tokio::select! {
-                _ = signals.next() => ExitCode::SUCCESS,
-                () = running.waiting().then(|_| time::sleep(linger)) => ExitCode::SUCCESS,
-            },
+            ended = &mut waiting => {
+                ended.map_err(io::Error::other)?;
+                tokio::select! {
+                    _ = signals.next() => (),
+                    () = time::sleep(linger) => (),
+                }
+            }
         }
+        Ok(())
     }
 
     #[tool(description = "Return the text")]
@@ -84,15 +127,14 @@ impl Fixture {
 
     #[tool(description = "Sleep in steps, reporting progress after each")]
     async fn slow(Parameters(Slow { millis, steps }): Parameters<Slow>, context: RequestContext<RoleServer>) -> Result<String, ErrorData> {
-        let failed = |error: &dyn core::error::Error| ErrorData::internal_error(error.to_string(), None);
-        let token = context.meta.get_progress_token();
+        let (delay, total, token) = (Duration::from_millis(millis).checked_div(steps).unwrap_or_default(), f64::from(steps), context.meta.get_progress_token());
         stream::iter(1..=steps)
-            .map(Ok)
-            .try_for_each(async |step| {
-                context.ct.run_until_cancelled(time::sleep(Duration::from_millis(millis).checked_div(steps).unwrap_or_default())).await.ok_or_else(|| ErrorData::internal_error("cancelled", None))?;
-                let notified = token.clone().map(|token| context.peer.notify_progress(ProgressNotificationParam::new(token, f64::from(step)).with_total(f64::from(steps))));
-                OptionFuture::from(notified).await.transpose().map(drop).map_err(|error| failed(&error))
+            .then(async |step| {
+                context.ct.run_until_cancelled(time::sleep(delay)).await.ok_or_else(|| ErrorData::internal_error("cancelled", None))?;
+                let progress = token.clone().map(|token| context.peer.notify_progress(ProgressNotificationParam::new(token, f64::from(step)).with_total(total)));
+                OptionFuture::from(progress).await.transpose().map(|_| ()).map_err(refuse)
             })
+            .try_collect::<()>()
             .await?;
         Ok("done".to_owned())
     }
@@ -100,29 +142,23 @@ impl Fixture {
     #[tool(description = "Ask the client a question and return its answer: an input-required result on 2026-07-28, an elicitation request before it")]
     async fn ask(Parameters(Ask { question }): Parameters<Ask>, InputResponses(responses): InputResponses, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
         const KEY: &str = "answer";
-        let failed = |error: &dyn core::error::Error| ErrorData::internal_error(error.to_string(), None);
-        let requested_schema = ElicitationSchema::builder().required_string(KEY).build().map_err(|error| ErrorData::internal_error(error, None))?;
-        let asked = ElicitRequestParams::FormElicitationParams { meta: None, message: question, requested_schema };
-        let modern = context.protocol_version().is_some_and(|version| !version.has_initialize());
-        let replied = |answered: ElicitResult| -> Result<CallToolResponse, ErrorData> {
-            let text = match (answered.action, answered.content) {
-                (ElicitationAction::Accept, Some(content)) => serde_path_to_error::deserialize::<_, Answer>(content).map(|Answer { answer }| answer).map_err(|error| failed(&error))?,
-                (..) => "unanswered".to_owned(),
-            };
-            Ok(CallToolResult::success(vec![ContentBlock::text(text)]).into())
+        let replied = |answered: ElicitResult| {
+            match (answered.action, answered.content) {
+                (ElicitationAction::Accept, Some(content)) => serde_path_to_error::deserialize::<_, Answer>(content).map(|Answer { answer }| answer).map_err(fail)?,
+                _ => "unanswered".to_owned(),
+            }
+            .into_call_tool_result()
         };
-        match (responses.and_then(|mut responses| responses.remove(KEY)), modern) {
-            (Some(response), _) => serde_path_to_error::deserialize::<_, ElicitResult>(response).map_err(|error| failed(&error)).and_then(replied),
-            (None, true) => Ok(InputRequiredResult::from_input_requests(BTreeMap::from([(KEY.to_owned(), InputRequest::Elicitation(ElicitRequest::new(asked)))])).into()),
-            (None, false) => context
-                .peer
-                .create_elicitation(asked)
-                .await
-                .map_err(|error| match error {
-                    ServiceError::McpError(refused) => refused,
-                    other => failed(&other),
-                })
-                .and_then(replied),
+        match responses.and_then(|mut responses| responses.remove(KEY)) {
+            Some(response) => serde_path_to_error::deserialize(response).map_err(fail).and_then(replied),
+            None => {
+                let asked = ElicitRequestParams::FormElicitationParams { meta: None, message: question, requested_schema: ElicitationSchema::from_type::<Answer>().map_err(fail)? };
+                match context.protocol_version() {
+                    Some(version) if !version.has_initialize() =>
+                        InputRequiredResult::from_input_requests(BTreeMap::from([(KEY.to_owned(), InputRequest::Elicitation(ElicitRequest::new(asked)))])).into_call_tool_result(),
+                    _ => context.peer.create_elicitation(asked).await.map_err(refuse).and_then(replied),
+                }
+            }
         }
     }
 
@@ -130,6 +166,7 @@ impl Fixture {
     fn whoami() -> String { std::process::id().to_string() }
 }
 
+#[tool_handler(router = self.tools)]
 impl ServerHandler for Fixture {
     fn get_info(&self) -> ServerConfig { ServerConfig::new(ServerCapabilities::builder().enable_tools().enable_tool_list_changed().build()) }
 
@@ -138,10 +175,6 @@ impl ServerHandler for Fixture {
             Speaks::Both => ProtocolVersion::KNOWN_VERSIONS,
             Speaks::Legacy => ProtocolVersion::known_up_to(&ProtocolVersion::LATEST_WITH_INITIALIZE),
         })
-    }
-
-    async fn call_tool(&self, request: CallToolRequestParams, context: RequestContext<RoleServer>) -> Result<CallToolResponse, ErrorData> {
-        self.tools.call(ToolCallContext::new(self, request, context)).await
     }
 
     fn list_tools(&self, _: Option<PaginatedRequestParams>, _: RequestContext<RoleServer>) -> impl Future<Output = Result<ListToolsResult, ErrorData>> + Send {

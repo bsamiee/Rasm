@@ -12,7 +12,10 @@ use rustc_middle::ty::print::with_forced_trimmed_paths;
 use rustc_middle::ty::{self, Ty};
 use rustc_span::STDLIB_STABLE_CRATES;
 
-use crate::{emit, expanded_externally, impl_owner, is_text, paths, pointee, resolve};
+use crate::definitions::{impl_owner, paths, resolve};
+use crate::origins::expanded_externally;
+use crate::report::emit;
+use crate::types::{is_text, pointee};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 

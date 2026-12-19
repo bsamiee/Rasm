@@ -1,11 +1,13 @@
 use core::assert_matches;
 use core::range::{Range, RangeInclusive};
 
+use itertools::Itertools as _;
 use jiff::{SignedDuration, Timestamp, civil};
 use proptest::{prop_assert_eq, property_test};
 use rasm_site::Place;
+use rasm_weather::design::{Annual, Edition};
 use rasm_weather::epw::{self, Day, Epw, Keyword, Kind, Period, Station, Term};
-use rasm_weather::{Annual, Ceiling, Edition, Hour, Hours, Malformed, Record, WeatherError};
+use rasm_weather::{Ceiling, Hour, Hours, Malformed, Record, WeatherError};
 use rstest::rstest;
 use uom::si::angle::degree;
 use uom::si::f64::{
@@ -57,22 +59,22 @@ const GULKANA_ASHRAE_2025: &str = concat!(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 fn document(design: &str, per_hour: u8, rows: &[&str]) -> String {
-    const LOCATION: &str = "LOCATION,Test City,Region,USA,Test Station,012345,40,-105,-7,1600";
-    const PERIODS: &str = "TYPICAL/EXTREME PERIODS,2,Summer,Extreme,7/1,7/7,Winter,Typical,Jan 1,7 January";
-    const GROUND: &str = "GROUND TEMPERATURES,2,0.5,1.25,1800,900,0,1,2,3,4,5,6,7,8,9,10,11,2,,,,11,10,9,8,7,6,5,4,3,2,1,0";
-    const HOLIDAYS: &str = "HOLIDAYS/DAYLIGHT SAVINGS,No,2nd Sunday in March,Last Sunday in October,2,New Year,1/1,Thanksgiving,4th Thursday in November";
-    [
-        LOCATION.to_owned(),
-        format!("DESIGN CONDITIONS,{design}"),
-        PERIODS.to_owned(),
-        GROUND.to_owned(),
-        HOLIDAYS.to_owned(),
-        "COMMENTS 1,First, second".to_owned(),
-        "COMMENTS 2,Soil model".to_owned(),
-        format!("DATA PERIODS,1,{per_hour},Data,Tuesday,1/1,12/31"),
-        rows.join("\n"),
-    ]
-    .join("\n")
+    format!(
+        concat!(
+            "LOCATION,Test City,Region,USA,Test Station,012345,40,-105,-7,1600\n",
+            "DESIGN CONDITIONS,{}\n",
+            "TYPICAL/EXTREME PERIODS,2,Summer,Extreme,7/1,7/7,Winter,Typical,Jan 1,7 January\n",
+            "GROUND TEMPERATURES,2,0.5,1.25,1800,900,0,1,2,3,4,5,6,7,8,9,10,11,2,,,,11,10,9,8,7,6,5,4,3,2,1,0\n",
+            "HOLIDAYS/DAYLIGHT SAVINGS,No,2nd Sunday in March,Last Sunday in October,2,New Year,1/1,Thanksgiving,4th Thursday in November\n",
+            "COMMENTS 1,First, second\n",
+            "COMMENTS 2,Soil model\n",
+            "DATA PERIODS,1,{},Data,Tuesday,1/1,12/31\n",
+            "{}",
+        ),
+        design,
+        per_hour,
+        rows.iter().format("\n"),
+    )
 }
 
 fn encoded(epw: &Epw) -> Result<Vec<u8>, WeatherError> {
@@ -125,7 +127,7 @@ fn impossible_calendar_date_is_rejected(#[case] text: &str) {
 #[case::data_periods("DATA PERIODS", Keyword::DataPeriods)]
 fn every_required_header_reports_its_own_absence(#[case] prefix: &str, #[case] missing: Keyword) {
     let source = document("0", 1, &[PRESENT]);
-    let without = source.lines().filter(|line| !line.starts_with(prefix)).collect::<Vec<_>>().join("\n");
+    let without = source.lines().filter(|line| !line.starts_with(prefix)).join("\n");
     assert_matches!(
         epw::read(without.as_bytes()),
         Err(WeatherError::Records { records }) if records.len().get() == 1 && matches!(records.first(), (Record::Header(keyword), Malformed::Absent) if *keyword == missing)

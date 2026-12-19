@@ -8,7 +8,7 @@ edition.workspace = true
 
 [[test]]
 name = "mesh"
-path = "main.rs"
+path = "mesh.rs"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -24,7 +24,7 @@ proptest        = { workspace = true }
 rasm-mesh       = { workspace = true }
 rstest          = { workspace = true }
 strict-num      = { workspace = true }
-thiserror       = { workspace = true }
+derive_more     = { workspace = true }
 typed_floats    = { workspace = true }
 uom             = { workspace = true }
 

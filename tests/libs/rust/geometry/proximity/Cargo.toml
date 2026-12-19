@@ -8,7 +8,7 @@ edition.workspace = true
 
 [[test]]
 name = "proximity"
-path = "main.rs"
+path = "proximity.rs"
 
 [[test]]
 name = "allocation"
@@ -29,7 +29,7 @@ rasm-stats             = { workspace = true }
 rasm-testing           = { workspace = true }
 rayon                  = { workspace = true }
 rstest                 = { workspace = true }
-thiserror              = { workspace = true }
+derive_more            = { workspace = true }
 typed_floats           = { workspace = true }
 
 # --- [LINTS] ----------------------------------------------------------------------------

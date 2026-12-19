@@ -15,7 +15,8 @@ use reqwest::blocking::Client;
 use reqwest::header::CONTENT_TYPE;
 use url::Url;
 
-use crate::{Document, PdfError, entry, resolved};
+use crate::objects::{entry, resolved};
+use crate::{Document, PdfError};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -38,8 +39,8 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
     fn fielded(document: &Document) -> Result<Vec<u8>, PdfError> {
         const SIGNATURES_EXIST_APPEND_ONLY: i64 = 3;
         const PRINT_LOCKED: i64 = 132;
-        fn appended(update: &mut IncrementalDocument, holder: ObjectId, key: &[u8], items: Vec<Object>) -> Result<(), lopdf::Error> {
-            let extend = |target: &mut Object| target.as_array_mut().map(|array| array.extend(items));
+        fn appended(update: &mut IncrementalDocument, holder: ObjectId, key: &[u8], widget: ObjectId) -> Result<(), lopdf::Error> {
+            let extend = |target: &mut Object| target.as_array_mut().map(|array| array.push(Object::Reference(widget)));
             update.opt_clone_object_to_new_document(holder)?;
             let listed = update.new_document.get_dictionary_mut(holder)?.as_hashmap_mut().entry(key.to_vec()).or_insert_with(|| Object::Array(Vec::new()));
             match listed {
@@ -50,9 +51,9 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
                 held => extend(held),
             }
         }
-        (!lopdf::Document::load_metadata_mem(document.data().as_ref())?.encrypted).ok_or(PdfError::Encrypted)?;
-        let bytes = document.data().as_ref().to_vec();
-        let mut prior = lopdf::Document::load_mem(&bytes)?;
+        (!document.is_encrypted()?).ok_or(PdfError::Encrypted)?;
+        let bytes = document.bytes().to_vec();
+        let mut prior = document.structure()?.clone();
         prior.reference_table.cross_reference_type = XrefType::CrossReferenceTable;
         let root = prior.trailer.get(ROOT)?.as_reference()?;
         let page = prior.page_iter().next().ok_or(PdfError::Page { index: 0, count: 0 })?;
@@ -86,8 +87,8 @@ pub fn sign(document: &Document, credentials: &SigningCredentials, options: Sign
             update.new_document.get_dictionary_mut(root)?.set(ACRO_FORM, holder);
             Ok(holder)
         })?;
-        appended(&mut update, holder, FIELDS, vec![Object::Reference(widget)])?;
-        appended(&mut update, page, ANNOTS, vec![Object::Reference(widget)])?;
+        appended(&mut update, holder, FIELDS, widget)?;
+        appended(&mut update, page, ANNOTS, widget)?;
         update.opt_clone_object_to_new_document(holder)?;
         update.new_document.get_dictionary_mut(holder)?.set(SIG_FLAGS, SIGNATURES_EXIST_APPEND_ONLY);
         let size = update.new_document.max_id.checked_add(1).ok_or(lopdf::Error::ObjectIdOverflow)?;

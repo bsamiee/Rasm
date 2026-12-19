@@ -8,15 +8,15 @@ use rustc_hir::{Expr, ExprField, ExprKind, StructTailExpr};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 
-use crate::{Gate, emit, expanded_externally, suggest};
+use crate::gate::Gate;
+use crate::origins::expanded_externally;
+use crate::report::{emit, suggest};
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| Pass {
     gate: Gate = Gate::language(tcx, shared.msrv, sym::type_changing_struct_update),
 }; MANUAL_TYPE_CHANGING_STRUCT_UPDATE: "struct literals copying each unchanged field from the same struct with other type arguments");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
@@ -26,24 +26,21 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             && let ty::Adt(owner, arguments) = typeck.expr_ty(expr).kind()
             && owner.is_struct()
             && !arguments.is_empty()
-            && let copied = (|field: &ExprField<'tcx>| {
-                if let ExprKind::Field(copied, _) = field.expr.kind
-                    && let ty::Adt(source, source_arguments) = typeck.expr_ty(copied).kind()
-                    && owner == source
-                    && arguments != source_arguments
-                    && copied.res_local_id().is_some()
-                    && typeck.expr_adjustments(copied).is_empty()
-                    && typeck.expr_adjustments(field.expr).is_empty()
-                    && typeck.field_index(field.hir_id) == typeck.field_index(field.expr.hir_id)
-                {
-                    Some(copied)
-                } else {
-                    None
-                }
+            && let copied = (|field: &ExprField<'tcx>| match field.expr.kind {
+                ExprKind::Field(copied, _)
+                    if let ty::Adt(source, source_arguments) = typeck.expr_ty(copied).kind()
+                        && owner == source
+                        && arguments != source_arguments
+                        && let Some(binding) = copied.res_local_id()
+                        && typeck.expr_adjustments(copied).is_empty()
+                        && typeck.expr_adjustments(field.expr).is_empty()
+                        && typeck.field_index(field.hir_id) == typeck.field_index(field.expr.hir_id) =>
+                    Some((binding, copied)),
+                _ => None,
             })
             && let mut remaining = fields.iter().enumerate()
-            && let Some((written, base)) = remaining.by_ref().find_map(|(index, field)| copied(field).map(|base| (index, base)))
-            && remaining.all(|(_, field)| copied(field).is_some_and(|other| other.res_local_id() == base.res_local_id()))
+            && let Some((written, (binding, base))) = remaining.by_ref().find_map(|(index, field)| copied(field).map(|base| (index, base)))
+            && remaining.all(|(_, field)| copied(field).is_some_and(|(other, _)| other == binding))
             && !expanded_externally(cx, expr.span)
         {
             let ctxt = expr.span.ctxt();

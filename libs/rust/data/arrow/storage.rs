@@ -1,34 +1,37 @@
 use core::borrow::Borrow;
 use core::iter;
-use core::ops::Bound;
-use std::collections::{BTreeSet, HashSet};
-use std::sync::Arc;
+use core::num::TryFromIntError;
 
-use arrow::array::{AsArray, BooleanArray, UInt64Array};
-use arrow::compute::cast_with_options;
-use arrow::datatypes::Schema;
-use arrow_array::RecordBatch;
+use arrow::array::{AsArray as _, BooleanArray};
+use arrow::datatypes::{DataType, Fields, Schema};
+use arrow::error::ArrowError;
+use arrow_array::{RecordBatch, RecordBatchOptions};
 use arrow_schema::extension::Uuid;
 use futures::future::OptionFuture;
 use futures::{StreamExt as _, TryStreamExt as _, stream};
 use futures_core::{Stream, TryStream};
-use itertools::{Itertools as _, izip};
+use itertools::{Itertools as _, process_results};
 use newtype_uuid::{TypedUuid, TypedUuidKind};
-use parquet::arrow::arrow_reader::statistics::StatisticsConverter;
-use parquet::arrow::arrow_reader::{ArrowPredicate, ArrowPredicateFn, RowFilter, RowSelection, RowSelector};
+use parquet::arrow::arrow_reader::{ArrowPredicateFn, RowFilter, RowSelection, RowSelector};
+use parquet::arrow::arrow_writer::ArrowWriterOptions;
 use parquet::arrow::async_reader::AsyncFileReader;
 use parquet::arrow::async_writer::AsyncFileWriter;
-use parquet::arrow::{ArrowSchemaConverter, AsyncArrowWriter, ParquetRecordBatchStreamBuilder, ProjectionMask, parquet_column};
-use parquet::basic::{LogicalType, SortOrder};
+use parquet::arrow::{ArrowSchemaConverter, AsyncArrowWriter, ParquetRecordBatchStreamBuilder, ProjectionMask, is_virtual_column, parquet_column};
+use parquet::basic::{LogicalType, SortOrder, Type};
 use parquet::bloom_filter::Sbbf;
 use parquet::errors::ParquetError;
 use parquet::file::metadata::ParquetMetaData;
+use parquet::file::page_index::column_index::ColumnIndexMetaData;
+use parquet::file::page_index::offset_index::OffsetIndexMetaData;
 use parquet::file::properties::{DEFAULT_COERCE_TYPES, WriterProperties};
-use serde_arrow::ArrayBuilder;
+use parquet::file::statistics::Statistics;
+use parquet::schema::types::SchemaDescriptor;
+use serde_arrow::{ArrayBuilder, Deserializer};
 use serde_core::Serialize;
 use serde_core::de::DeserializeOwned;
 
-use crate::{Record, STRICT, TablesError, rows};
+use crate::records::{Projection, cast};
+use crate::{Record, RecordError};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -43,20 +46,22 @@ pub struct Scan {
 
 // --- [WRITES]
 
-pub fn properties(schema: &Schema, settings: Option<&WriterProperties>) -> Result<WriterProperties, TablesError> {
-    settings.cloned().map_or_else(
-        || {
-            Ok(ArrowSchemaConverter::new()
-                .with_coerce_types(DEFAULT_COERCE_TYPES)
-                .convert(schema)?
-                .columns()
-                .iter()
-                .filter(|column| column.logical_type_ref() == Some(&LogicalType::Uuid))
-                .fold(WriterProperties::builder(), |builder, column| builder.set_column_bloom_filter_enabled(column.path().clone(), true))
-                .build())
-        },
-        Ok,
-    )
+pub fn properties(schema: &Schema, settings: Option<&WriterProperties>) -> Result<WriterProperties, RecordError> {
+    match settings {
+        Some(settings) => Ok(settings.clone()),
+        None => defaults(schema).map(|(_, properties)| properties).map_err(RecordError::from),
+    }
+}
+
+fn defaults(schema: &Schema) -> Result<(SchemaDescriptor, WriterProperties), ParquetError> {
+    let parquet = ArrowSchemaConverter::new().with_coerce_types(DEFAULT_COERCE_TYPES).convert(schema)?;
+    let properties = parquet
+        .columns()
+        .iter()
+        .filter(|column| column.logical_type_ref() == Some(&LogicalType::Uuid))
+        .fold(WriterProperties::builder(), |builder, column| builder.set_column_bloom_filter_enabled(column.path().clone(), true))
+        .build();
+    Ok((parquet, properties))
 }
 
 pub async fn write<T, W, S, E>(async_writer: W, rows: S, settings: Option<&WriterProperties>) -> Result<ParquetMetaData, E>
@@ -64,37 +69,62 @@ where
     T: Record + Serialize,
     W: AsyncFileWriter,
     S: TryStream<Ok: Borrow<[T]>, Error = E>,
-    E: From<TablesError>,
+    E: From<RecordError>,
 {
     let schema = T::schema();
-    let seed = (
-        AsyncArrowWriter::try_new(async_writer, schema.clone(), Some(properties(&schema, settings)?)).map_err(TablesError::from)?,
-        ArrayBuilder::from_arrow(schema.fields()).map_err(TablesError::from)?,
-    );
-    let (writer, _) = rows
-        .try_fold(seed, async |(mut writer, mut arrays), chunk| {
-            arrays.extend(<S::Ok as Borrow<[T]>>::borrow(&chunk)).map_err(TablesError::from)?;
-            writer.write(&arrays.to_record_batch().map_err(TablesError::from)?).await.map_err(TablesError::from)?;
-            Ok((writer, arrays))
-        })
-        .await?;
-    writer.close().await.map_err(|source| E::from(TablesError::from(source)))
+    let writer_options = match settings {
+        Some(settings) => ArrowWriterOptions::new().with_properties(settings.clone()),
+        None => {
+            let (parquet, properties) = defaults(&schema).map_err(RecordError::from)?;
+            ArrowWriterOptions::new().with_properties(properties).with_parquet_schema(parquet)
+        }
+    };
+    let mut output = AsyncArrowWriter::try_new_with_options(async_writer, schema.clone(), writer_options).map_err(RecordError::from)?;
+    let mut builder = ArrayBuilder::from_arrow(schema.fields()).map_err(RecordError::from)?;
+    rows.try_fold((&mut output, &mut builder), async |(writer, arrays), chunk| {
+        let chunk: &[T] = chunk.borrow();
+        arrays.reserve(chunk.len());
+        arrays.extend(chunk).map_err(RecordError::from)?;
+        let options = RecordBatchOptions::new().with_row_count(Some(chunk.len()));
+        let batch = RecordBatch::try_new_with_options(schema.clone(), arrays.to_arrow().map_err(RecordError::from)?, &options).map_err(RecordError::from)?;
+        writer.write(&batch).await.map_err(RecordError::from)?;
+        Ok((writer, arrays))
+    })
+    .await?;
+    output.close().await.map_err(|source| E::from(RecordError::from(source)))
 }
 
 // --- [READS]
 
-pub fn read<T, R>(builder: ParquetRecordBatchStreamBuilder<R>) -> Result<impl Stream<Item = Result<Vec<T>, TablesError>>, TablesError>
+pub fn read<T, R>(builder: ParquetRecordBatchStreamBuilder<R>) -> Result<impl Stream<Item = Result<Vec<T>, RecordError>>, RecordError>
 where
     T: Record + DeserializeOwned,
     R: AsyncFileReader + Unpin + 'static,
 {
-    let schema = T::schema();
-    rows::<T>(&schema, &RecordBatch::new_empty(builder.schema().clone()))?;
-    let mask = ProjectionMask::roots(builder.parquet_schema(), schema.fields().iter().filter_map(|field| builder.schema().column_with_name(field.name()).map(|(position, _)| position)));
-    Ok(builder.with_projection(mask).build()?.map(move |batch| rows(&schema, &batch?)))
+    read_schema(builder, T::schema().fields())
 }
 
-pub async fn lookup<T, R, K, I>(builder: ParquetRecordBatchStreamBuilder<R>, scan: Scan, column: &str, keys: I) -> Result<impl Stream<Item = Result<Vec<T>, TablesError>>, TablesError>
+fn read_schema<T, R>(builder: ParquetRecordBatchStreamBuilder<R>, fields: &Fields) -> Result<impl Stream<Item = Result<Vec<T>, RecordError>> + use<T, R>, RecordError>
+where
+    T: DeserializeOwned,
+    R: AsyncFileReader + Unpin + 'static,
+{
+    let source = builder.schema();
+    let projection = Projection::new(fields, source);
+    let empty = projection.columns(None)?;
+    Deserializer::from_arrow(fields, &empty)?;
+    let descriptor = builder.parquet_schema();
+    let roots = projection.positions();
+    let mask = match roots.clone().find(|&index| is_virtual_column(source.field(index))) {
+        Some(_) => ProjectionMask::all(),
+        None => ProjectionMask::roots(descriptor, roots),
+    };
+    let stream = builder.with_projection(mask).build()?;
+    let projected = Projection::new(fields, stream.schema());
+    Ok(stream.map(move |batch| projected.decode(&batch?)))
+}
+
+pub async fn lookup<T, R, K, I>(builder: ParquetRecordBatchStreamBuilder<R>, scan: Scan, name: &str, keys: I) -> Result<impl Stream<Item = Result<Vec<T>, RecordError>>, RecordError>
 where
     T: Record + DeserializeOwned,
     R: AsyncFileReader + Unpin + 'static,
@@ -102,64 +132,110 @@ where
     I: IntoIterator<Item: Borrow<TypedUuid<K>>>,
 {
     let schema = T::schema();
-    let field = schema.fields().find(column).map(|(_, field)| field).filter(|field| field.try_extension_type::<Uuid>().is_ok()).ok_or_else(|| TablesError::KeyColumn { column: column.to_owned() })?;
-    let metadata = builder.metadata().clone();
-    let descriptor = metadata.file_metadata().schema_descr();
-    let located = parquet_column(builder.parquet_schema(), builder.schema(), column)
-        .map(|(leaf, _)| {
-            StatisticsConverter::from_column_index(leaf, field, descriptor).map(|statistics| (leaf, statistics, metadata.file_metadata().column_order(leaf).sort_order() == SortOrder::UNSIGNED))
-        })
-        .transpose()?;
-    let groups = if located.is_none() { Vec::new() } else { scan.row_groups.unwrap_or_else(|| (0..metadata.num_row_groups()).collect()) };
-    let row_groups = groups.iter().map(|&group| metadata.row_groups().get(group).ok_or(ParquetError::IndexOutOfBound(group, metadata.num_row_groups()))).collect::<Result<Vec<_>, _>>()?;
-    let extremes = located
-        .as_ref()
-        .map(|(_, statistics, _)| [StatisticsConverter::row_group_mins, StatisticsConverter::row_group_maxes].try_map(|extreme| extreme(statistics, row_groups.iter().copied())))
-        .transpose()?;
-    let candidates = iter::zip(&located, &extremes)
-        .flat_map(|((leaf, statistics, ordered), [mins, maxes])| izip!(iter::repeat((*leaf, statistics, *ordered)), &groups, &row_groups, mins.as_fixed_size_binary(), maxes.as_fixed_size_binary()))
-        .collect::<Vec<_>>();
-    let keys = keys.into_iter().map(|key| *key.borrow().as_bytes()).collect::<BTreeSet<_>>();
-    let held = |ordered: bool, bounds: [Option<&[u8]>; 2], bloom: Option<&Sbbf>| {
-        let [min, max] = bounds.map(|bound| bound.filter(|_| ordered));
-        keys.range::<[u8], _>((min.map_or(Bound::Unbounded, Bound::Included), Bound::Unbounded))
-            .take_while(|key| max.is_none_or(|max| key.as_slice() <= max))
-            .any(|key| bloom.is_none_or(|bloom| bloom.check(key.as_slice())))
+    let field = schema.fields().find(name).map(|(_, field)| field).filter(|field| field.try_extension_type::<Uuid>().is_ok()).ok_or_else(|| RecordError::KeyColumn { column: name.to_owned() })?;
+    let target = field.data_type().clone();
+    let configured = match parquet_column(builder.parquet_schema(), builder.schema(), name) {
+        Some((leaf, _)) => {
+            let groups = scan.row_groups.unwrap_or_else(|| (0..builder.metadata().num_row_groups()).collect());
+            let mut keys = keys.into_iter().map(|key| *key.borrow().as_bytes()).collect::<Vec<_>>();
+            keys.sort_unstable();
+            keys.dedup();
+            let (reader, selection) = prune(builder, leaf, &target, &groups, &keys).await?;
+            let selection = match scan.selection {
+                Some(caller) => caller.intersection(&selection),
+                None => selection,
+            };
+            let predicate = ArrowPredicateFn::new(ProjectionMask::leaves(reader.parquet_schema(), [leaf]), move |batch: RecordBatch| matching_keys(&batch, &target, &keys));
+            let mut predicates = scan.filter.map_or_default(RowFilter::into_predicates);
+            predicates.insert(0, Box::new(predicate));
+            reader.with_row_groups(groups).with_row_selection(selection).with_row_filter(RowFilter::new(predicates))
+        }
+        None => builder.with_row_groups(Vec::new()).with_row_selection(RowSelection::from(Vec::new())),
     };
-    let (builder, blooms) = stream::iter(&candidates)
-        .map(Ok::<_, TablesError>)
-        .try_fold((builder, Vec::new()), async |(mut reader, mut blooms), &((leaf, _, ordered), &group, _, min, max)| {
-            blooms.push(OptionFuture::from(held(ordered, [min, max], None).then_some(reader.get_row_group_column_bloom_filter(group, leaf))).await.transpose()?);
-            Ok((reader, blooms))
+    read_schema(configured, schema.fields())
+}
+
+fn matching_keys(batch: &RecordBatch, target: &DataType, keys: &[uuid::Bytes]) -> Result<BooleanArray, ArrowError> {
+    let column = cast(batch.column(0), target)?;
+    Ok(BooleanArray::from_unary(column.as_fixed_size_binary(), |key| keys.binary_search_by(|wanted| wanted.as_slice().cmp(key)).is_ok()))
+}
+
+async fn prune<R>(
+    builder: ParquetRecordBatchStreamBuilder<R>,
+    leaf: usize,
+    target: &DataType,
+    groups: &[usize],
+    keys: &[uuid::Bytes],
+) -> Result<(ParquetRecordBatchStreamBuilder<R>, RowSelection), ParquetError>
+where
+    R: AsyncFileReader + 'static,
+{
+    let metadata = builder.metadata().clone();
+    let column = builder.parquet_schema().column(leaf);
+    let prunable = column.physical_type() == Type::FIXED_LEN_BYTE_ARRAY && *target == DataType::FixedSizeBinary(column.type_length());
+    let ordered = prunable && metadata.file_metadata().column_order(leaf).sort_order() == SortOrder::UNSIGNED;
+    let (reader, selected) = stream::iter(groups.iter().copied().map(Ok::<_, ParquetError>))
+        .try_fold((builder, Vec::new()), async |(mut reader, mut selected), group| {
+            let row_group = metadata.row_groups().get(group).ok_or(ParquetError::IndexOutOfBound(group, metadata.num_row_groups()))?;
+            let rows = row_group.num_rows();
+            let bounds = match row_group.column(leaf).statistics() {
+                Some(stats @ Statistics::FixedLenByteArray(_)) if ordered && !stats.is_min_max_deprecated() => [stats.min_bytes_opt(), stats.max_bytes_opt()],
+                _ => [None, None],
+            };
+            let candidates = bounded(keys, bounds);
+            let bloom = OptionFuture::from((prunable && !candidates.is_empty()).then(|| reader.get_row_group_column_bloom_filter(group, leaf))).await.transpose()?.flatten();
+            let kept = may_contain(candidates, bloom.as_ref());
+            let pages = metadata.page_index().filter(|_| kept && ordered).and_then(|pages| pages.column_index(group, leaf).zip(pages.offset_index(group, leaf)));
+            match pages.and_then(|(stats, offsets)| page_selectors(rows, stats, offsets, candidates, bloom.as_ref())) {
+                Some(selectors) => process_results(selectors, |available| selected.extend(available))?,
+                None => selected.push(RowSelector { row_count: usize::try_from(rows)?, skip: !kept }),
+            }
+            Ok((reader, selected))
         })
         .await?;
-    let index = metadata.page_index().map(Arc::as_ref);
-    let selection = iter::zip(&candidates, blooms)
-        .map(|(&((leaf, statistics, ordered), &group, row_group, min, max), fetched)| -> Result<Vec<RowSelector>, TablesError> {
-            let bloom = fetched.as_ref().and_then(Option::as_ref);
-            let kept = fetched.is_some() && held(ordered, [min, max], bloom);
-            let paged = index.filter(|pages| kept && pages.offset_index(group, leaf).is_some());
-            let counts = paged.map(|pages| statistics.data_page_row_counts(pages, metadata.row_groups(), iter::once(&group))).transpose()?.flatten();
-            let page_mins = paged.map(|pages| statistics.data_page_mins(pages, iter::once(&group))).transpose()?;
-            let page_maxes = paged.map(|pages| statistics.data_page_maxes(pages, iter::once(&group))).transpose()?;
-            let rows = usize::try_from(row_group.num_rows()).map_err(ParquetError::from)?;
-            Ok(izip!(page_mins.iter().flat_map(AsArray::as_fixed_size_binary), page_maxes.iter().flat_map(AsArray::as_fixed_size_binary), counts.iter().flat_map(UInt64Array::values))
-                .map(|(page_min, page_max, &count)| usize::try_from(count).map(|row_count| RowSelector { row_count, skip: !held(ordered, [page_min, page_max], bloom) }))
-                .chain(counts.is_none().then_some(Ok(RowSelector { row_count: rows, skip: !kept })))
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(ParquetError::from)?)
-        })
-        .flatten_ok()
-        .collect::<Result<RowSelection, _>>()?;
-    let keys = keys.into_iter().collect::<HashSet<_>>();
-    let target = field.data_type().clone();
-    let predicate = ArrowPredicateFn::new(ProjectionMask::leaves(descriptor, located.as_ref().map(|&(leaf, ..)| leaf)), move |batch: RecordBatch| {
-        Ok(cast_with_options(batch.column(0), &target, &STRICT)?.as_fixed_size_binary().iter().map(|key| key.map(|key| keys.contains(key))).collect::<BooleanArray>())
-    });
-    read(
-        builder
-            .with_row_groups(groups)
-            .with_row_selection(scan.selection.map(|caller| caller.intersection(&selection)).unwrap_or(selection))
-            .with_row_filter(RowFilter::new(iter::once::<Box<dyn ArrowPredicate>>(Box::new(predicate)).chain(scan.filter.into_iter().flat_map(RowFilter::into_predicates)).collect())),
-    )
+    Ok((reader, RowSelection::from(selected)))
+}
+
+fn page_selectors<'scan>(
+    rows: i64,
+    stats: &'scan ColumnIndexMetaData,
+    offsets: &'scan OffsetIndexMetaData,
+    keys: &'scan [uuid::Bytes],
+    bloom: Option<&'scan Sbbf>,
+) -> Option<impl Iterator<Item = Result<RowSelector, TryFromIntError>>> {
+    let locations = offsets.page_locations();
+    let page_rows = locations.iter().map(|page| page.first_row_index);
+    match stats {
+        ColumnIndexMetaData::FIXED_LEN_BYTE_ARRAY(stats) => match usize::try_from(stats.num_pages()) {
+            Ok(count) if count == locations.len() && page_rows.clone().next() == Some(0) && page_rows.clone().next_back().is_some_and(|end| end < rows) && page_rows.clone().is_sorted() => {
+                let ends = page_rows.chain(iter::once(rows));
+                Some(ends.tuple_windows().enumerate().map(move |(page, (start, end))| {
+                    let matches = bounded(keys, [stats.min_value(page), stats.max_value(page)]);
+                    let skip = stats.is_null_page(page) || !may_contain(matches, bloom);
+                    Ok(RowSelector { row_count: usize::try_from(end - start)?, skip })
+                }))
+            }
+            Ok(_) | Err(TryFromIntError { .. }) => None,
+        },
+        _ => None,
+    }
+}
+
+fn may_contain(keys: &[uuid::Bytes], bloom: Option<&Sbbf>) -> bool {
+    match bloom {
+        Some(bloom) => keys.iter().any(|key| bloom.check(key.as_slice())),
+        None => !keys.is_empty(),
+    }
+}
+
+fn bounded<'keys>(keys: &'keys [uuid::Bytes], bounds: [Option<&[u8]>; 2]) -> &'keys [uuid::Bytes] {
+    let [min, max] = bounds.map(|bound| bound.filter(|bytes| bytes.len() == size_of::<uuid::Bytes>()));
+    match (min, max) {
+        (Some(min), Some(max)) if min > max => keys,
+        _ => {
+            let start = min.map_or(0, |min| keys.partition_point(|key| key.as_slice() < min));
+            let tail = &keys[start..];
+            &tail[..max.map_or(tail.len(), |max| tail.partition_point(|key| key.as_slice() <= max))]
+        }
+    }
 }

@@ -1,23 +1,28 @@
 use core::{convert, iter};
 use std::borrow::Cow;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use color::{AlphaColor, Rgba8, Srgb};
-use data_encoding::{HEXUPPER, HEXUPPER_PERMISSIVE};
-use itertools::{Either, EitherOrBoth};
+use data_encoding::{HEXLOWER, HEXUPPER, HEXUPPER_PERMISSIVE};
+use imagesize::{ImageError, ImageType};
+use itertools::{Either, EitherOrBoth, Itertools as _};
 use nalgebra::{Isometry3, Point3, Translation3, Unit, UnitQuaternion, Vector3};
 use nonempty_collections::NEVec;
 use rasm_drawing::{PositiveLength, PositiveLengthError};
+use sha2::{Digest as _, Sha256};
 use strum::VariantArray as _;
+use typed_floats::tf64::StrictlyPositiveFinite;
 use uom::ConstZero as _;
 use uom::si::angle::degree;
 use uom::si::f64::{Angle, Length};
 use uom::si::length::meter;
 use validated::Validated;
 use xot::Node;
+use zip::CompressionMethod;
 
-use crate::xml::{Codec, Reader, Simple, Writer, codec, named, sides};
-use crate::{ASPECT_RATIO, Alphabet, BcfError, Constraint, IfcGuid, Image, ORTHOGONAL_CAMERA, PERSPECTIVE_CAMERA, REFERENCE, Text};
+use crate::markup::REFERENCE;
+use crate::xml::{AndThen as _, Codec, Reader, Simple, Writer, codec, holds_text, named, sides};
+use crate::{Alphabet, BcfError, Constraint, IfcGuid, Text};
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -33,6 +38,9 @@ pub enum ViewSetupHint {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
+const ORTHOGONAL_CAMERA: &str = "OrthogonalCamera";
+const PERSPECTIVE_CAMERA: &str = "PerspectiveCamera";
+const ASPECT_RATIO: &str = "AspectRatio";
 const AXES: [&str; 3] = ["X", "Y", "Z"];
 const CAMERA: [&str; 3] = ["CameraViewPoint", "CameraDirection", "CameraUpVector"];
 const BITMAP: [&str; 3] = ["Location", "Normal", "Up"];
@@ -59,7 +67,7 @@ pub struct Visualization {
 pub struct Camera {
     pub placement: Isometry3<f64>,
     pub projection: Projection,
-    pub aspect_ratio: AspectRatio,
+    pub aspect_ratio: StrictlyPositiveFinite,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -67,17 +75,6 @@ pub enum Projection {
     Orthogonal(PositiveLength),
     Perspective(FieldOfView),
 }
-
-#[nutype::nutype(
-    validate(
-        with = |&ratio: &f64| -> Result<(), BcfError> {
-            (ratio.is_finite() && ratio > 0.0).ok_or(BcfError::Constrained(Constraint::AspectRatio(ratio)))
-        },
-        error = BcfError
-    ),
-    derive(Debug, Clone, Copy, PartialEq, PartialOrd, Display, AsRef, Deref, TryFrom, Into)
-)]
-pub struct AspectRatio(f64);
 
 #[nutype::nutype(
     validate(
@@ -141,6 +138,52 @@ pub struct Presentation {
     pub color: Option<AlphaColor<Srgb>>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, strum::IntoStaticStr)]
+#[strum(serialize_all = "lowercase")]
+pub enum ImageFormat {
+    Png,
+    Jpg,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    pub mut(self) format: ImageFormat,
+    pub mut(self) content: Box<[u8]>,
+}
+
+impl TryFrom<Box<[u8]>> for Image {
+    type Error = Box<[u8]>;
+
+    fn try_from(value: Box<[u8]>) -> Result<Self, Self::Error> {
+        match imagesize::image_type(&value) {
+            Ok(ImageType::Png) => Ok(Self { format: ImageFormat::Png, content: value }),
+            Ok(ImageType::Jpeg) => Ok(Self { format: ImageFormat::Jpg, content: value }),
+            Ok(_) | Err(ImageError::NotSupported | ImageError::CorruptedImage | ImageError::IoError(_)) => Err(value),
+        }
+    }
+}
+
+impl Codec for Image {
+    fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
+        let text = reader.text(node);
+        Validated::from(
+            reader
+                .file(text.trim())
+                .and_then(|content| Self::try_from(content).map_err(|_: Box<[u8]>| reader.local_name(node).map_or_else(convert::identity, |element| reader.refused(element, Some(text.trim()))))),
+        )
+    }
+
+    fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
+        let Self { format, content } = self;
+        let held = Sha256::digest(content);
+        let name = format!("{}.{}", HEXLOWER.encode_display(held.as_ref()), <&str>::from(format));
+        writer.xot.append_text(node, &name).map_err(writer.xml())?;
+        writer.file(&name, content, Some(held), CompressionMethod::Stored)
+    }
+
+    fn occurrence(reader: &Reader<'_>, node: Node) -> Option<Validated<Self, BcfError>> { holds_text(reader.xot, node).then(|| Self::read(reader, node)) }
+}
+
 codec! {
     Visualization {
         element components(&[], COMPONENTS) = default,
@@ -177,10 +220,13 @@ codec! {
     }
 }
 
-impl Simple for AspectRatio {
-    fn decode(text: &str) -> Result<Self, BcfError> { f64::decode(text).and_then(Self::try_new) }
+impl Simple for StrictlyPositiveFinite {
+    fn decode(text: &str) -> Result<Self, BcfError> {
+        let ratio = f64::decode(text)?;
+        Self::new(ratio).map_err(|source| BcfError::AspectRatio { ratio, source })
+    }
 
-    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.into_inner().to_string()) }
+    fn encode(&self) -> Cow<'_, str> { Cow::Owned(self.get().to_string()) }
 }
 
 impl Simple for FieldOfView {
@@ -199,10 +245,21 @@ impl Simple for PositiveLength {
 
 impl Simple for AlphaColor<Srgb> {
     fn decode(text: &str) -> Result<Self, BcfError> {
-        match HEXUPPER_PERMISSIVE.decode(text.as_bytes()).map_err(|source| BcfError::Encoded { text: text.into(), alphabet: Alphabet::Hexadecimal, source })? {
+        let encoding = &HEXUPPER_PERMISSIVE;
+        let error = |source| BcfError::Encoded { alphabet: Alphabet::Hex, text: text.into(), source };
+        let length = encoding.decode_len(text.len()).map_err(error)?;
+        let mut channels = [0; 4];
+        let bytes = match channels.get_mut(..length) {
+            Some(output) => {
+                let written = encoding.decode_mut(text.as_bytes(), output).map_err(|partial| error(partial.error))?;
+                Cow::Borrowed(&output[..written])
+            }
+            None => Cow::Owned(encoding.decode(text.as_bytes()).map_err(error)?),
+        };
+        match bytes[..] {
             [r, g, b] => Ok(Self::from_rgb8(r, g, b)),
             [alpha, r, g, b] => Ok(Self::from_rgba8(r, g, b, alpha)),
-            bytes => Err(BcfError::Constrained(Constraint::Color(bytes.len()))),
+            _ => Err(BcfError::Constrained(Constraint::Color(bytes.len()))),
         }
     }
 
@@ -218,26 +275,28 @@ impl Simple for AlphaColor<Srgb> {
 impl Codec for Camera {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
         let projected = |camera: Node, projection: Validated<Projection, BcfError>| {
-            placement(reader, camera, CAMERA).map3(projection, reader.element(camera, &[], ASPECT_RATIO), |placement, projection, aspect_ratio| Self { placement, projection, aspect_ratio })
+            let ratio = match reader.upgrade {
+                Some(_) => reader.element::<Option<StrictlyPositiveFinite>>(camera, &[], ASPECT_RATIO).map(|ratio| ratio.unwrap_or(typed_floats::as_const!(StrictlyPositiveFinite, 1.0))),
+                None => reader.element(camera, &[], ASPECT_RATIO),
+            };
+            placement(reader, camera, CAMERA).map3(projection, ratio, |placement, projection, aspect_ratio| Self { placement, projection, aspect_ratio })
         };
-        match (named(reader.xot, node, ORTHOGONAL_CAMERA).next(), named(reader.xot, node, PERSPECTIVE_CAMERA).next()) {
-            (Some(camera), _) => projected(camera, reader.element(camera, &[], VIEW_TO_WORLD_SCALE).map(Projection::Orthogonal)),
-            (None, Some(camera)) => projected(camera, reader.element(camera, &[], FIELD_OF_VIEW).map(Projection::Perspective)),
-            (None, None) => Validated::fail(reader.refused(ORTHOGONAL_CAMERA, None)),
+        match named(reader.xot, node, ORTHOGONAL_CAMERA).map(Either::Left).chain(named(reader.xot, node, PERSPECTIVE_CAMERA).map(Either::Right)).exactly_one() {
+            Ok(Either::Left(camera)) => projected(camera, reader.element(camera, &[], VIEW_TO_WORLD_SCALE).map(Projection::Orthogonal)),
+            Ok(Either::Right(camera)) => projected(camera, reader.element(camera, &[], FIELD_OF_VIEW).map(Projection::Perspective)),
+            Err(_) => Validated::fail(reader.refused(ORTHOGONAL_CAMERA, None)),
         }
     }
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> {
         let Self { placement, projection, aspect_ratio } = self;
-        let camera = writer.append(node, match projection {
-            Projection::Orthogonal(_) => ORTHOGONAL_CAMERA,
-            Projection::Perspective(_) => PERSPECTIVE_CAMERA,
-        })?;
+        let (camera, field, value) = match projection {
+            Projection::Orthogonal(scale) => (ORTHOGONAL_CAMERA, VIEW_TO_WORLD_SCALE, scale.encode()),
+            Projection::Perspective(angle) => (PERSPECTIVE_CAMERA, FIELD_OF_VIEW, angle.encode()),
+        };
+        let camera = writer.append(node, camera)?;
         place(writer, camera, CAMERA, placement)?;
-        match projection {
-            Projection::Orthogonal(scale) => writer.element(camera, &[], VIEW_TO_WORLD_SCALE, scale),
-            Projection::Perspective(angle) => writer.element(camera, &[], FIELD_OF_VIEW, angle),
-        }?;
+        writer.text(camera, field, &value)?;
         writer.element(camera, &[], ASPECT_RATIO, aspect_ratio)
     }
 }
@@ -288,9 +347,8 @@ impl Codec for Vector3<f64> {
 
 impl Codec for Unit<Vector3<f64>> {
     fn read(reader: &Reader<'_>, node: Node) -> Validated<Self, BcfError> {
-        Vector3::read(reader, node).ok().map_or_else(Validated::Fail, |vector| {
-            Self::try_new(vector, 0.0).map_or_else(|| Validated::fail(reader.local_name(node).map_or_else(convert::identity, |element| reader.refused(element, None))), Validated::Good)
-        })
+        Vector3::read(reader, node)
+            .and_then(|vector| unit(vector).map_or_else(|| Validated::fail(reader.local_name(node).map_or_else(convert::identity, |element| reader.refused(element, None))), Validated::Good))
     }
 
     fn write(&self, writer: &mut Writer<'_>, node: Node) -> Result<(), BcfError> { self.as_ref().write(writer, node) }
@@ -306,59 +364,82 @@ impl Codec for Point3<f64> {
 
 // --- [VISIBILITY]
 
-fn shown(visibility: &Visibility, hint: Option<ViewSetupHint>) -> bool { hint.map_or(visibility.default, |category| visibility.view_setup_hints.contains(&category)) }
+impl Components {
+    pub fn presentation(&self) -> impl Fn(Option<&EitherOrBoth<IfcGuid, Text>>, Option<ViewSetupHint>) -> Option<Presentation> {
+        fn identities(reference: &EitherOrBoth<IfcGuid, Text>) -> impl Iterator<Item = Either<IfcGuid, &Text>> {
+            let (identity, tool) = reference.as_ref().left_and_right();
+            iter::chain(identity.copied().map(Either::Left), tool.map(Either::Right))
+        }
 
-fn identities(reference: &EitherOrBoth<IfcGuid, Text>) -> impl Iterator<Item = Either<IfcGuid, &Text>> {
-    let (identity, tool) = reference.as_ref().left_and_right();
-    iter::chain(identity.map(|&identity| Either::Left(identity)), tool.map(Either::Right))
-}
+        #[derive(Default)]
+        struct Style {
+            selected: bool,
+            exception: bool,
+            color: Option<(usize, AlphaColor<Srgb>)>,
+        }
 
-pub fn presentation(components: &Components) -> impl Fn(Option<&EitherOrBoth<IfcGuid, Text>>, Option<ViewSetupHint>) -> Option<Presentation> {
-    fn keyed(listed: &[Component]) -> HashSet<Either<IfcGuid, &Text>> { listed.iter().flat_map(|component| identities(&component.reference)).collect() }
-    let Components { selection, visibility, coloring } = components;
-    let selected = keyed(selection);
-    let exceptions = visibility.as_ref().map(|stated| (stated, keyed(&stated.exceptions)));
-    let colors = coloring
-        .iter()
-        .rev()
-        .flat_map(|colored| colored.components.iter().flat_map(|component| identities(&component.reference)).map(move |identity| (identity, colored.color)))
-        .collect::<HashMap<_, _>>();
-    move |reference, hint| {
-        let found = || reference.into_iter().flat_map(identities);
-        let matched = |set: &HashSet<_>| found().any(|identity| set.contains(&identity));
-        exceptions
-            .as_ref()
-            .is_none_or(|(stated, listed)| shown(stated, hint) != matched(listed))
-            .then(|| Presentation { selected: matched(&selected), color: found().find_map(|identity| colors.get(&identity).copied()) })
+        let Self { selection, visibility, coloring } = self;
+        let mut indexed = HashMap::<_, Style>::new();
+        selection.iter().flat_map(|component| identities(&component.reference)).for_each(|identity| indexed.entry(identity).or_default().selected = true);
+        visibility
+            .iter()
+            .flat_map(|visibility| &visibility.exceptions)
+            .flat_map(|component| identities(&component.reference))
+            .for_each(|identity| indexed.entry(identity).or_default().exception = true);
+        coloring
+            .iter()
+            .enumerate()
+            .flat_map(|(order, colored)| colored.components.iter().flat_map(|component| identities(&component.reference)).map(move |identity| (identity, (order, colored.color))))
+            .for_each(|(identity, color)| {
+                indexed.entry(identity).or_default().color.get_or_insert(color);
+            });
+        move |reference, hint| {
+            let matched = reference.into_iter().flat_map(identities).filter_map(|identity| indexed.get(&identity));
+            let Style { selected, exception, color } = matched.fold(Style::default(), |held, found| Style {
+                selected: held.selected || found.selected,
+                exception: held.exception || found.exception,
+                color: iter::chain(held.color, found.color).min_by_key(|(order, _)| *order),
+            });
+            visibility.as_ref().is_none_or(|stated| stated.shows(hint) != exception).then_some(Presentation { selected, color: color.map(|(_, color)| color) })
+        }
     }
 }
 
-#[must_use]
-pub fn visibility<V, H>(default: bool, visible: V, hidden: H) -> Visibility
-where
-    V: IntoIterator<Item = (Component, Option<ViewSetupHint>)>,
-    H: IntoIterator<Item = (Component, Option<ViewSetupHint>)>,
-{
-    let visible = visible.into_iter().collect::<Vec<_>>();
-    let view_setup_hints = if default { visible.iter().filter_map(|&(_, hint)| hint).collect() } else { BTreeSet::new() };
-    let stated = Visibility { default, view_setup_hints, exceptions: Vec::new() };
-    let exceptions = visible.into_iter().filter(|&(_, hint)| !shown(&stated, hint)).chain(hidden.into_iter().filter(|&(_, hint)| shown(&stated, hint))).map(|(component, _)| component).collect();
-    Visibility { exceptions, ..stated }
+impl Visibility {
+    #[must_use]
+    pub fn from_components(default: bool, visible: impl IntoIterator<Item = (Component, Option<ViewSetupHint>)>, hidden: impl IntoIterator<Item = (Component, Option<ViewSetupHint>)>) -> Self {
+        let (view_setup_hints, mut exceptions): (BTreeSet<_>, Vec<_>) = visible
+            .into_iter()
+            .filter_map(|(component, hint)| match hint {
+                _ if !default => Some(Either::Right(component)),
+                hint => hint.map(Either::Left),
+            })
+            .partition_map(convert::identity);
+        let stated = Self { default, view_setup_hints, exceptions: Vec::new() };
+        exceptions.extend(hidden.into_iter().filter_map(|(component, hint)| stated.shows(hint).then_some(component)));
+        Self { exceptions, ..stated }
+    }
+
+    fn shows(&self, hint: Option<ViewSetupHint>) -> bool { hint.map_or(self.default, |category| self.view_setup_hints.contains(&category)) }
 }
 
 // --- [PLACEMENT]
+
+fn unit(vector: Vector3<f64>) -> Option<Unit<Vector3<f64>>> { Unit::try_new(vector / vector.amax().max(f64::MIN_POSITIVE), 0.0) }
 
 fn placement(reader: &Reader<'_>, node: Node, [location, direction, up]: [&'static str; 3]) -> Validated<Isometry3<f64>, BcfError> {
     reader
         .element::<Point3<f64>>(node, &[], location)
         .map3(reader.element::<Vector3<f64>>(node, &[], direction), reader.element::<Vector3<f64>>(node, &[], up), |origin, toward, upward| (origin, toward, upward))
-        .ok()
-        .map_or_else(Validated::Fail, |(origin, toward, upward)| {
-            Unit::try_new(toward, 0.0)
-                .and_then(|dir| Unit::try_new(upward, 0.0).map(|up_unit| (dir, up_unit)))
-                .filter(|(dir, up_unit)| Unit::try_new(up_unit.cross(dir), 0.0).is_some())
-                .map(|(dir, up_unit)| Isometry3::from_parts(Translation3::from(origin.coords), UnitQuaternion::face_towards(dir.as_ref(), up_unit.as_ref())))
-                .filter(|iso| iso.rotation.coords.iter().all(|component| component.is_finite()))
+        .and_then(|(origin, toward, upward)| {
+            unit(toward)
+                .zip(unit(upward))
+                .and_then(|(forward, upward)| {
+                    Unit::try_new(upward.cross(&forward), 0.0).map(|right| {
+                        let rotation = UnitQuaternion::from_basis_unchecked(&[*right, forward.cross(&right), *forward]);
+                        Isometry3::from_parts(Translation3::from(origin.coords), rotation)
+                    })
+                })
                 .map_or_else(|| Validated::fail(reader.refused(up, None)), Validated::Good)
         })
 }

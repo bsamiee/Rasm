@@ -4,13 +4,14 @@ Reports function bodies nesting closures, branch and arm bodies, and loops past 
 
 ## [01]-[REASON]
 
-Deep bodies hide their flow, where one flat chain reads in one pass.
+Nested decisions can obscure which items an operation visits and when it stops. Combine predicates over the same inputs. Keep distinct algorithms and resource lifetimes explicit.
 
 Levels are constructs an author writes: each closure or `async` block, `if` branch, `match` arm, `let`-`else` branch, and loop body. Forms adding no branch, loop, or closure count none:
-- Scopes a desugaring writes (`_ = value`, `?`, `.await`), and `for` and `while` count once
-- Async closures count once, as one closure
+- Compiler-generated scopes for `_ = value`, `?` and `.await`. Each `for` or `while` loop counts once
 - Closures and `async` blocks a macro writes around authored code (`#[tokio::main]`, `#[stacksafe]`)
-- Bare and `unsafe` blocks, and `else if` chains
+- Bare and `unsafe` blocks, and the extra level a nested `else if` would imply
+
+Each async closure counts once.
 
 ## [02]-[REWRITE]
 

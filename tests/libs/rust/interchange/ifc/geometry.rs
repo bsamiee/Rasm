@@ -1,36 +1,49 @@
+use core::panic::Location;
 use std::assert_matches;
+use std::sync::Arc;
 
 use approx::assert_abs_diff_eq;
 use data_encoding::BASE64;
-use indexmap::IndexMap;
 use nalgebra::Point3;
 use parry3d_f64::math::Vector;
 use parry3d_f64::shape::TriMeshFlags;
-use rasm_ifc::geometry::{Points, Shape, instances, placement_attribute, shape_attribute};
-use rasm_ifc::{DataType, Fault, IfcError, Node};
+use rasm_ifc::geometry::{Instance, Points, Shape, instances, placement_attribute, shape_attribute};
+use rasm_ifc::schemas::{ArrayRestrictions, DataType, ValueDescription};
+use rasm_ifc::{Fault, IfcError, Model, Node, Path};
 use rstest::rstest;
 use serde_json::json;
 
-use crate::{Failure, Missing, composed, layer, name, obj_schema, path, schema, vd};
+use crate::{Failure, composed, described, layer, links, node, object, objects, path, schemas};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-fn geom_schemas() -> IndexMap<Box<str>, rasm_ifc::Schema> {
-    IndexMap::from([
-        ("usd::xformop".into(), schema(DataType::Object { restrictions: None })),
-        ("usd::usdgeom::mesh".into(), schema(DataType::Object { restrictions: None })),
-        ("usd::usdgeom::basiscurves".into(), schema(DataType::Object { restrictions: None })),
-        ("usd::usdgeom::visibility".into(), schema(DataType::Object { restrictions: None })),
-        ("points::array".into(), schema(DataType::Object { restrictions: None })),
-        ("points::base64".into(), obj_schema(vec![("positions", vd(false, DataType::Blob)), ("colors", vd(true, DataType::Blob))])),
-        ("pcd::base64".into(), schema(DataType::Blob)),
-        (
-            "bsi::ifc::presentation::diffuseColor".into(),
-            schema(DataType::Array { restrictions: Box::new(rasm_ifc::ArrayRestrictions { min: Some(3), max: Some(3), value: vd(false, DataType::Real { quantity_kind: None }) }) }),
-        ),
-        ("bsi::ifc::presentation::opacity".into(), schema(DataType::Real { quantity_kind: None })),
-        ("gltf::material".into(), schema(DataType::Object { restrictions: None })),
-    ])
+fn geometry_model(id: &str, base64: DataType, pcd: DataType, nodes: Vec<Node>) -> Result<Model, Failure> {
+    let object_types = objects(["usd::xformop", "usd::usdgeom::mesh", "usd::usdgeom::basiscurves", "usd::usdgeom::visibility", "points::array", "gltf::material"]);
+    let positions = described(base64);
+    let colors = ValueDescription { optional: true, ..positions.clone() };
+    let real = DataType::Real { quantity_kind: None };
+    let definitions = schemas(object_types.chain([
+        ("points::base64", object([("positions", positions), ("colors", colors)])),
+        ("pcd::base64", pcd),
+        ("bsi::ifc::presentation::diffuseColor", DataType::Array { restrictions: Box::new(ArrayRestrictions { min: Some(3), max: Some(3), value: described(real.clone()) }) }),
+        ("bsi::ifc::presentation::opacity", real),
+    ]));
+    composed(layer(id, definitions, nodes))
+}
+
+#[track_caller]
+fn single_instance(model: &Model, scope: Option<&[Path]>) -> Result<Instance, Failure> {
+    let caller = Location::caller();
+    let [instance]: [Instance; 1] = instances(model, scope, TriMeshFlags::empty())?.try_into().map_err(|_| Failure::Missing(caller))?;
+    Ok(instance)
+}
+
+#[track_caller]
+fn point_cloud(model: &Model) -> Result<Arc<Points>, Failure> {
+    match single_instance(model, None)?.shape {
+        Shape::Points(points) => Ok(points),
+        Shape::Mesh(_) | Shape::Curve(_) => Err(Location::caller().into()),
+    }
 }
 
 #[test]
@@ -38,34 +51,25 @@ fn usd_row_vector_transform_mesh_and_curve_are_encoded_in_wire_coordinates() -> 
     let wire_transform = [[0.0, 1.0, 0.0, 0.0], [-1.0, 0.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0], [10.0, 20.0, 30.0, 1.0]];
     let wire_mesh = json!({ "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], "faceVertexIndices": [0, 1, 2] });
     let wire_curve = json!({ "points": [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [2.0, 2.0, 0.0]], "curveVertexCounts": [3] });
-    let mut node = Node::new(path("Box")?);
-    node.attributes.extend([
-        ("usd::xformop".into(), Some(json!({ "transform": wire_transform }))),
-        ("usd::usdgeom::mesh".into(), Some(wire_mesh.clone())),
-        ("usd::usdgeom::basiscurves".into(), Some(wire_curve)),
-    ]);
-    let model = composed(layer("g", geom_schemas(), vec![node]))?;
-    let insts = instances(&model, None, TriMeshFlags::empty())?;
-    let mesh = insts.iter().find(|instance| matches!(instance.shape, Shape::Mesh(_))).ok_or(Failure::Missing(Missing::TriangleMesh))?;
-    let curve = insts.iter().find(|instance| matches!(instance.shape, Shape::Curve(_))).ok_or(Failure::Missing(Missing::Curve))?;
-    assert_eq!(insts.len(), 2);
+    let subject = path("Box")?;
+    let geometry = node(subject.clone(), [("usd::xformop", json!({ "transform": wire_transform })), ("usd::usdgeom::mesh", wire_mesh.clone()), ("usd::usdgeom::basiscurves", wire_curve)]);
+    let model = geometry_model("g", DataType::Blob, DataType::Blob, vec![geometry])?;
+    let [first, second]: [Instance; 2] = instances(&model, None, TriMeshFlags::empty())?.try_into().map_err(|_| Location::caller())?;
+    let (mesh, triangles, polyline) = match (&first.shape, &second.shape) {
+        (Shape::Mesh(triangles), Shape::Curve(polyline)) => Ok((&first, triangles, polyline)),
+        (Shape::Curve(polyline), Shape::Mesh(triangles)) => Ok((&second, triangles, polyline)),
+        (Shape::Mesh(_), Shape::Mesh(_) | Shape::Points(_)) | (Shape::Curve(_), Shape::Curve(_) | Shape::Points(_)) | (Shape::Points(_), Shape::Mesh(_) | Shape::Curve(_) | Shape::Points(_)) =>
+            Err(Location::caller()),
+    }?;
     let moved = mesh.placement.world.transform_point(&Point3::new(2.0, 3.0, 4.0));
     assert_abs_diff_eq!((moved - Point3::new(7.0, 22.0, 34.0)).norm(), 0.0, epsilon = 1.0e-12);
-    let triangles = match &mesh.shape {
-        Shape::Mesh(value) => Ok(value),
-        Shape::Curve(_) | Shape::Points(_) => Err(Failure::Missing(Missing::Mesh)),
-    }?;
     assert_eq!(triangles.vertices(), &[Vector::ZERO, Vector::new(1.0, 0.0, 0.0), Vector::new(0.0, 1.0, 0.0)]);
     assert_eq!(triangles.indices(), &[[0, 1, 2]]);
-    let polyline = match &curve.shape {
-        Shape::Curve(value) => Ok(value),
-        Shape::Mesh(_) | Shape::Points(_) => Err(Failure::Missing(Missing::Curve)),
-    }?;
     assert_eq!(polyline.vertices(), &[Vector::ZERO, Vector::new(2.0, 0.0, 0.0), Vector::new(2.0, 2.0, 0.0)]);
     assert_eq!(polyline.indices(), &[[0, 1], [1, 2]]);
-    let (m_id, m_val) = shape_attribute(&path("Box")?, &mesh.shape)?;
+    let (m_id, m_val) = shape_attribute(&subject, &mesh.shape)?;
     assert_eq!((&*m_id, serde_json::to_value(m_val)?), ("usd::usdgeom::mesh", wire_mesh));
-    let (p_id, p_val) = placement_attribute(&path("Box")?, &mesh.placement.world)?;
+    let (p_id, p_val) = placement_attribute(&subject, &mesh.placement.world)?;
     assert_eq!((&*p_id, serde_json::to_value(p_val)?), ("usd::xformop", json!({ "transform": wire_transform })));
     Ok(())
 }
@@ -76,18 +80,10 @@ fn usd_row_vector_transform_mesh_and_curve_are_encoded_in_wire_coordinates() -> 
 fn base64_points_decode_little_endian_float32_positions_and_colors(#[case] data_type: DataType) -> Result<(), Failure> {
     let positions = [1.0_f32, 2.0, 3.0, 4.0, 5.0, 6.0].into_iter().flat_map(f32::to_le_bytes).collect::<Vec<_>>();
     let colors = [1.0_f32, 0.5, 0.0, 0.0, 1.0, 0.25].into_iter().flat_map(f32::to_le_bytes).collect::<Vec<_>>();
-    let mut schemas = geom_schemas();
-    schemas.insert("points::base64".into(), obj_schema(vec![("positions", vd(false, data_type.clone())), ("colors", vd(true, data_type))]));
-    let mut node = Node::new(path("Cloud")?);
-    node.attributes.insert("points::base64".into(), Some(json!({ "positions": BASE64.encode(&positions), "colors": BASE64.encode(&colors) })));
-    let model = composed(layer("b64", schemas, vec![node]))?;
-    let insts = instances(&model, None, TriMeshFlags::empty())?;
-    let [instance] = insts.as_array().ok_or(Failure::Missing(Missing::SinglePointsInstance))?;
-    let pts = match &instance.shape {
-        Shape::Points(value) => Ok(value),
-        Shape::Mesh(_) | Shape::Curve(_) => Err(Failure::Missing(Missing::ShapePoints)),
-    }?;
-    assert_eq!(**pts, Points::Colored(vec![(Point3::new(1.0, 2.0, 3.0), color::OpaqueColor::new([1.0, 0.5, 0.0])), (Point3::new(4.0, 5.0, 6.0), color::OpaqueColor::new([0.0, 1.0, 0.25])),]));
+    let cloud = node(path("Cloud")?, [("points::base64", json!({ "positions": BASE64.encode(&positions), "colors": BASE64.encode(&colors) }))]);
+    let pts = point_cloud(&geometry_model("b64", data_type, DataType::Blob, vec![cloud])?)?;
+    assert_eq!(pts.positions, [Point3::new(1.0, 2.0, 3.0), Point3::new(4.0, 5.0, 6.0)]);
+    assert_eq!(pts.colors, Some(vec![color::OpaqueColor::new([1.0, 0.5, 0.0]), color::OpaqueColor::new([0.0, 1.0, 0.25])]));
     Ok(())
 }
 
@@ -106,22 +102,10 @@ fn pcd_decodes_pcl_packed_float_rgb_and_coordinates(#[case] encoding: pcd_rs::Da
         pcd_rs::DataKind::Binary => [HEADER.as_bytes(), b"binary\n", &raw].concat(),
         pcd_rs::DataKind::BinaryCompressed => [HEADER.as_bytes(), b"binary_compressed\n", &17_u32.to_le_bytes(), &16_u32.to_le_bytes(), &[15], &raw].concat(),
     };
-    let mut node = Node::new(path("Cloud")?);
-    node.attributes.insert("pcd::base64".into(), Some(json!(BASE64.encode(&bytes))));
-    let mut schemas = geom_schemas();
-    schemas.insert("pcd::base64".into(), schema(data_type));
-    let model = composed(layer("pcd", schemas, vec![node]))?;
-    let insts = instances(&model, None, TriMeshFlags::empty())?;
-    let [instance] = insts.as_array().ok_or(Failure::Missing(Missing::SinglePcdInstance))?;
-    let pts = match &instance.shape {
-        Shape::Points(value) => Ok(value),
-        Shape::Mesh(_) | Shape::Curve(_) => Err(Failure::Missing(Missing::PcdPoints)),
-    }?;
-    let colored = match pts.as_ref() {
-        Points::Colored(value) => Ok(value),
-        Points::Plain(_) => Err(Failure::Missing(Missing::ColoredPcdPoints)),
-    }?;
-    let [(point, tint)] = colored.as_array().ok_or(Failure::Missing(Missing::SinglePcdRecord))?;
+    let cloud = node(path("Cloud")?, [("pcd::base64", json!(BASE64.encode(&bytes)))]);
+    let pts = point_cloud(&geometry_model("pcd", DataType::Blob, data_type, vec![cloud])?)?;
+    let colored = pts.colors.as_deref().ok_or(Location::caller())?;
+    let ([point], [tint]) = pts.positions.as_array().zip(colored.as_array()).ok_or(Location::caller())?;
     let rgba = tint.to_rgba8();
     assert_eq!((*point, (rgba.r, rgba.g, rgba.b)), (Point3::new(1.0, 2.0, 3.0), (255, 128, 64)));
     Ok(())
@@ -137,9 +121,8 @@ fn pcd_decodes_pcl_packed_float_rgb_and_coordinates(#[case] encoding: pcd_rs::Da
 #[case::partial_blob("points::base64", json!({"positions": "AQ=="}), Fault::Partial { count: 1 })]
 fn invalid_geometry_reports_the_exact_node_attribute_and_fault(#[case] id: &str, #[case] value: serde_json::Value, #[case] want: Fault) -> Result<(), Failure> {
     let subject = path("Bad")?;
-    let mut node = Node::new(subject.clone());
-    node.attributes.insert(id.into(), Some(value));
-    let model = composed(layer("invalid", geom_schemas(), vec![node]))?;
+    let invalid = node(subject.clone(), [(id, value)]);
+    let model = geometry_model("invalid", DataType::Blob, DataType::Blob, vec![invalid])?;
     let got = instances(&model, None, TriMeshFlags::empty());
     assert_matches!(got, Err(errors) if matches!(errors.first(), IfcError::Attribute { node: location, attribute, reason } if *location == subject && &**attribute == id && *reason == want));
     Ok(())
@@ -154,17 +137,13 @@ fn opacity_and_diffuse_color_inherit_independently(
     #[case] child_id: &str,
     #[case] child_value: serde_json::Value,
 ) -> Result<(), Failure> {
-    let mut parent = Node::new(path("Parent")?);
-    parent.attributes.insert(parent_id.into(), Some(parent_value));
-    parent.children.insert(name("child")?, Some(path("Child")?));
-    let mut child = Node::new(path("Child")?);
-    child.attributes.insert(child_id.into(), Some(child_value));
-    child.attributes.insert("usd::usdgeom::mesh".into(), Some(json!({ "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], "faceVertexIndices": [0, 1, 2] })));
-    let model = composed(layer("op", geom_schemas(), vec![parent, child]))?;
-    let insts = instances(&model, None, TriMeshFlags::empty())?;
-    let [instance] = insts.as_array().ok_or(Failure::Missing(Missing::SingleChildInstance))?;
+    let parent = Node { children: links([("child", "Child")])?, ..node(path("Parent")?, [(parent_id, parent_value)]) };
+    let mesh = json!({ "points": [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], "faceVertexIndices": [0, 1, 2] });
+    let child = node(path("Child")?, [(child_id, child_value), ("usd::usdgeom::mesh", mesh)]);
+    let model = geometry_model("op", DataType::Blob, DataType::Blob, vec![parent, child])?;
+    let instance = single_instance(&model, None)?;
     assert_eq!(instance.path, path("Parent/child")?);
-    let col = instance.placement.color.ok_or(Failure::Missing(Missing::InheritedColorWithChildOpacity))?;
+    let col = instance.placement.color.ok_or(Location::caller())?;
     assert_abs_diff_eq!(col.components[0], 1.0, epsilon = 1.0e-6);
     assert_abs_diff_eq!(col.components[3], 0.4, epsilon = 1.0e-6);
     Ok(())
@@ -172,31 +151,27 @@ fn opacity_and_diffuse_color_inherit_independently(
 
 #[test]
 fn geometry_instances_inherit_parent_placement_visibility_and_gltf_material_under_scope() -> Result<(), Failure> {
-    let mut root = Node::new(path("Assembly")?);
-    root.children.insert(name("part")?, Some(path("Part")?));
-    root.attributes.extend([
-        ("usd::xformop".into(), Some(json!({"transform": [[0,1,0,0],[-1,0,0,0],[0,0,1,0],[10,20,30,1]]}))),
-        ("usd::usdgeom::visibility".into(), Some(json!({"visibility": "invisible"}))),
-        (
-            "gltf::material".into(),
-            Some(json!({"pbrMetallicRoughness": {"baseColorFactor": [0.2,0.4,0.6,1.0], "metallicFactor": 0.75, "roughnessFactor": 0.25}, "alphaMode": "BLEND", "doubleSided": true})),
-        ),
+    let root = Node {
+        children: links([("part", "Part")])?,
+        ..node(path("Assembly")?, [
+            ("usd::xformop", json!({"transform": [[0,1,0,0],[-1,0,0,0],[0,0,1,0],[10,20,30,1]]})),
+            ("usd::usdgeom::visibility", json!({"visibility": "invisible"})),
+            ("gltf::material", json!({"pbrMetallicRoughness": {"baseColorFactor": [0.2,0.4,0.6,1.0], "metallicFactor": 0.75, "roughnessFactor": 0.25}, "alphaMode": "BLEND", "doubleSided": true})),
+        ])
+    };
+    let part = node(path("Part")?, [
+        ("usd::xformop", json!({"transform": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[2,3,4,1]]})),
+        ("usd::usdgeom::visibility", json!({"visibility": "inherited"})),
+        ("points::array", json!({"positions": [[0,0,0]]})),
     ]);
-    let mut part = Node::new(path("Part")?);
-    part.attributes.extend([
-        ("usd::xformop".into(), Some(json!({"transform": [[1,0,0,0],[0,1,0,0],[0,0,1,0],[2,3,4,1]]}))),
-        ("usd::usdgeom::visibility".into(), Some(json!({"visibility": "inherited"}))),
-        ("points::array".into(), Some(json!({"positions": [[0,0,0]]}))),
-    ]);
-    let model = composed(layer("assembly", geom_schemas(), vec![root, part]))?;
+    let model = geometry_model("assembly", DataType::Blob, DataType::Blob, vec![root, part])?;
     let scope = [path("Assembly/part")?];
-    let instances = instances(&model, Some(&scope), TriMeshFlags::empty())?;
-    let [instance] = instances.as_array().ok_or(Failure::Missing(Missing::ScopedChildInstance))?;
+    let instance = single_instance(&model, Some(&scope))?;
     assert_eq!((&instance.path, &instance.node, instance.placement.visible), (&scope[0], &path("Part")?, false));
     assert_abs_diff_eq!((instance.placement.world.transform_point(&Point3::origin()) - Point3::new(7.0, 22.0, 34.0)).norm(), 0.0, epsilon = 1.0e-12);
-    let material = instance.placement.material.as_deref().ok_or(Failure::Missing(Missing::InheritedMaterial))?;
+    let material = instance.placement.material.as_deref().ok_or(Location::caller())?;
     assert_eq!((material.alpha_mode, material.double_sided), (Some(rasm_ifc::geometry::AlphaMode::Blend), Some(true)));
-    let pbr = material.pbr_metallic_roughness.as_ref().ok_or(Failure::Missing(Missing::PbrMaterial))?;
+    let pbr = material.pbr_metallic_roughness.as_ref().ok_or(Location::caller())?;
     assert_eq!((pbr.base_color_factor, pbr.metallic_factor, pbr.roughness_factor), (Some([0.2, 0.4, 0.6, 1.0]), Some(0.75), Some(0.25)));
     Ok(())
 }

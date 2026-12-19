@@ -5,7 +5,7 @@ name              = "rasm-site"
 version           = "0.1.0"
 edition.workspace = true
 publish           = false
-description       = "Located site: coordinates, time zones, parcels, CRS transformations, and grid frames"
+description       = "Located sites: CRS transformations, surveys, solar geometry, and exposure"
 
 [package.metadata.cargo-shear]
 ignored = ["typenum"] # uom quantities expose type-level dimension exponents in the public API
@@ -27,9 +27,6 @@ validated            = { workspace = true }
 derive_more          = { workspace = true }
 itertools            = { workspace = true }
 serde                = { workspace = true, public = true }
-serde_core           = { workspace = true, public = true }
-serde_json           = { workspace = true, public = true }
-serde_path_to_error  = { workspace = true, public = true }
 nutype               = { workspace = true }
 jiff                 = { workspace = true, public = true }
 nalgebra             = { workspace = true, public = true }
@@ -40,7 +37,20 @@ geo-types            = { workspace = true, public = true }
 geographiclib-rs     = { workspace = true }
 proj                 = { workspace = true, public = true }
 proj-sys             = { workspace = true }
-projjson             = { workspace = true }
+fs-err               = { workspace = true }
+
+gauss-quad        = { workspace = true, public = true, optional = true }
+ndarray           = { workspace = true, public = true, optional = true }
+parry3d-f64       = { workspace = true, optional = true }
+solar-positioning = { workspace = true, public = true, optional = true }
+rasm-proximity    = { workspace = true, public = true, optional = true }
+rayon             = { workspace = true, optional = true }
+strict-num        = { workspace = true, public = true, optional = true }
+typed_floats      = { workspace = true, public = true, optional = true }
+
+[features]
+solar          = ["dep:gauss-quad", "dep:ndarray", "dep:parry3d-f64", "dep:solar-positioning"]
+solar-exposure = ["solar", "dep:rasm-proximity", "dep:rayon", "dep:strict-num", "dep:typed_floats"]
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

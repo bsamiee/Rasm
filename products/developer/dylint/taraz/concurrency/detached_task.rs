@@ -9,7 +9,11 @@ use rustc_hir::{Expr, ExprKind, HirId, LetStmt, PatKind, Stmt, StmtKind};
 use rustc_lint::{LateContext, LateLintPass};
 use rustc_span::{Span, sym};
 
-use crate::{Access, access, emit, expanded_externally, impl_owner, path, paths, resolve, signature};
+use crate::definitions::{impl_owner, paths, resolve};
+use crate::origins::expanded_externally;
+use crate::places::{Access, access};
+use crate::report::emit;
+use crate::types::signature;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -18,7 +22,7 @@ lint!(|tcx, _| {
 } Pass {
     handles: FxHashMap<DefId, &'static str> = resolve(tcx, PathNS::Type, &[("tokio::task::JoinHandle", "task"), ("std::thread::JoinHandle", "thread")]),
     trackers: FxHashSet<DefId> = tracking.iter().filter_map(|&method| impl_owner(tcx, method).opt_def_id()).collect(),
-    fresh_tracker: Option<DefId> = path(tcx, PathNS::Value, "tokio_util::task::TaskTracker::new"),
+    fresh_trackers: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["tokio_util::task::TaskTracker::new"]),
     tracked: FxHashSet<DefId> = tracking.iter().filter_map(|&method| signature(tcx, method).output().opt_def_id()).collect(),
     tracking: FxHashSet<DefId> = tracking,
     spawns: FxHashSet<DefId> = paths(
@@ -39,7 +43,7 @@ impl Pass {
         let producer = fn_def_id(cx, origin);
         let lacks_owner = |call: &Expr<'_>| {
             matches!(call.kind, ExprKind::MethodCall(_, tracker, ..) | ExprKind::Call(_, [tracker, ..])
-                if fn_def_id(cx, tracker.peel_borrows()).is_some_and(|method| self.fresh_tracker == Some(method)))
+                if fn_def_id(cx, tracker.peel_borrows()).is_some_and(|method| self.fresh_trackers.contains(&method)))
         };
         let owned = producer.and_then(|method| impl_owner(cx.tcx, method).opt_def_id()).is_some_and(|owner| self.trackers.contains(&owner)) && !lacks_owner(origin)
             || producer.is_some_and(|producer| self.spawns.contains(&producer))

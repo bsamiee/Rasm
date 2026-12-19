@@ -1,41 +1,28 @@
-use core::cell::LazyCell;
-
-use criterion::{Bencher, Criterion};
+use criterion::Criterion;
 use itertools::Itertools as _;
 use validated::Validated;
 
-use crate::{BenchError, Case, Held, qos};
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
+use crate::{BenchError, Case, qos};
 
 pub fn timing(cases: impl IntoIterator<Item = Case>) -> Result<(), BenchError> {
-    qos::raise()?;
-    let mut criterion = Criterion::default().configure_from_args();
-    let time = |bencher: &mut Bencher<'_>, prepared: &mut Result<Held, BenchError>| match prepared {
-        Ok(held) => held.workload.time(bencher),
-        Err(_) => bencher.iter(|| ()),
-    };
-    Case::distinct(cases)?
-        .into_iter()
-        .chunk_by(|case| case.id.operation)
-        .into_iter()
-        .flat_map(|(operation, family)| {
-            let family = family.collect::<Vec<_>>();
-            let mut group = criterion.benchmark_group(operation);
-            family.iter().filter_map(|case| case.measurement_time).max().into_iter().for_each(|duration| {
-                group.measurement_time(duration);
-            });
-            family
-                .into_iter()
-                .map(|case| {
-                    let mut prepared = LazyCell::new(|| case.prepared());
-                    group.throughput(case.throughput.clone()).bench_function(case.id.parameter(), |bencher| time(bencher, LazyCell::force_mut(&mut prepared)));
-                    LazyCell::into_inner(prepared).ok().transpose().and_then(|mut held| held.as_mut().map_or(Ok(()), Held::recheck))
-                })
-                .collect::<Vec<_>>()
-        })
-        .collect::<Validated<(), _>>()
-        .ok()
-        .map(|()| criterion.final_summary())
-        .map_err(BenchError::from)
+    qos::raised(|| {
+        let mut criterion = Criterion::default().configure_from_args();
+        Case::catalog(cases)?
+            .into_iter()
+            .map(|(_, case)| case)
+            .chunk_by(|case| case.id.operation)
+            .into_iter()
+            .map(|(operation, family)| {
+                let family = family.collect::<Vec<_>>();
+                let mut group = criterion.benchmark_group(operation);
+                family.iter().filter_map(|case| case.measurement_time).max().into_iter().for_each(|duration| {
+                    group.measurement_time(duration);
+                });
+                family.into_iter().map(|case| case.time(&mut group)).collect::<Validated<(), _>>()
+            })
+            .collect::<Validated<(), _>>()
+            .ok()
+            .map(|()| criterion.final_summary())
+            .map_err(BenchError::from)
+    })
 }

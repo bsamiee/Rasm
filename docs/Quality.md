@@ -71,19 +71,19 @@ Suppression comments are findings outside the scoped forms each language accepts
 
 Rules failing a condition, each found by asking what an author does to silence it:
 
-| [INDEX] | [RULE]                                                | [SILENCED_BY]                     | [REBUILD]                              |
-| :-----: | :---------------------------------------------------- | :-------------------------------- | :------------------------------------- |
-|  [01]   | Limit on depth, parameters, or a complexity score     | Functions with one caller         | Rule reporting one-reader declarations |
-|  [02]   | Ban on a construct with a wrapper form (`if`, `null`) | Same decision inside a combinator | Rule naming wrapped form as defect     |
-|  [03]   | Ban whose shortest escape is a sibling form           | `switch` replacing a refused `if` | Rule covering every sibling form       |
-|  [04]   | Pattern over names another scope can define           | Renamed binding                   | Rule reading scopes and import source  |
-|  [05]   | Rule for one past mistake at one site                 | Nothing, its site is gone         | Deletion                               |
-|  [06]   | Copy of a native rule                                 | Native rule's fix                 | Native row                             |
-|  [07]   | Rule requiring a declaration, annotation, or comment  | Text no reader needs              | Type failing without the fact          |
-|  [08]   | Rule below error severity, or with suppressions       | Nothing, its report stays         | Error, or row off with its reason      |
-|  [09]   | Rule whose fix adds names                             | Names no reader needs             | Fix adding none, or no fix             |
+| [INDEX] | [RULE]                                                | [SILENCED_BY]                     | [REBUILD]                             |
+| :-----: | :---------------------------------------------------- | :-------------------------------- | :------------------------------------ |
+|  [01]   | Limit on depth, parameters, or a complexity score     | Moving a step behind a new name   | Report redundant forwarding           |
+|  [02]   | Ban on a construct with a wrapper form (`if`, `null`) | Same decision inside a combinator | Rule naming wrapped form as defect    |
+|  [03]   | Ban whose shortest escape is a sibling form           | `switch` replacing a refused `if` | Rule covering every sibling form      |
+|  [04]   | Pattern over names another scope can define           | Renamed binding                   | Rule reading scopes and import source |
+|  [05]   | Rule for one past mistake at one site                 | Nothing, its site is gone         | Deletion                              |
+|  [06]   | Copy of a native rule                                 | Native rule's fix                 | Native row                            |
+|  [07]   | Rule requiring a declaration, annotation, or comment  | Text no reader needs              | Type failing without the fact         |
+|  [08]   | Rule below error severity, or with suppressions       | Nothing, its report stays         | Error, or row off with its reason     |
+|  [09]   | Rule whose fix adds names                             | Names no reader needs             | Fix adding none, or no fix            |
 
-Rust's Dylint `NESTED_LOGIC` counts branches, loops, conditional expressions, and closures. Dylint `SINGLE_READER` checks the function extraction a depth limit would otherwise encourage.
+Rust's `NESTED_LOGIC` counts nested closures, branches, match arms and loops. `SINGLE_READER` targets a private expression its only caller can absorb. Keep a named algorithm, resource scope or recovery decision even with one caller.
 
 ## [03]-[AST_GREP]
 
@@ -222,9 +222,9 @@ Remaining file kinds hold one checker each:
 - CI runs no check, as both runners give the same result locally
 
 `hk` steps share one form:
-- `cache_inputs` replaces the selected files in an hk cache key. Include the step's source globs, configuration and tool version pins
+- `cache_inputs` replaces the selected files in an `hk` cache key. Keep file batches distinct when their inputs differ
 - Use `hk check --all` to include unchanged files after configuration changes
-- hk hashes CMake definition contents. Keep gersemi's own cache off because a definition can change at the same path
+- `hk` hashes CMake definitions. Keep gersemi's cache off because a definition can change at the same path
 - PMD reads the class files from `javac`, so `pmd` depends on `javac` in both hooks
 - Formatters depend on each step whose fix writes their files (`ruff-format` on `ruff` and `ast-grep`), so `hk fix` formats last
 - Leave result caching off when file contents cannot capture the inputs, including file modes, Git index entries and online lookups
@@ -275,7 +275,7 @@ Each product holds one shared layer its rules read:
 - Package type catalogs resolve once per compilation through one generic cache
 - Caches revalidate against the current node text, so a fix leaves no later rule on a stale parse
 - Stylelint reference caches key on the `referenceRoots` array the host keeps stable
-- Helpers with one caller fold into it, and a rule checking more than one form is one record of handlers per node type
+- Inline redundant forwarding. Group handlers by node type when a rule covers more than one form
 
 ### [06.4]-[DEPENDENCIES]
 

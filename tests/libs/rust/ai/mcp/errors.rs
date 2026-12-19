@@ -1,14 +1,50 @@
+use core::panic::Location;
 use std::io;
 
-use rasm_mcp::{Attachment, McpError, Remedy as _, RouterError, StdioError, ToolError, fail, refuse};
-use rmcp::handler::server::tool::IntoCallToolResult as _;
-use rmcp::model::{CallToolResponse, ElicitationAction, ErrorCode};
+use http::uri::InvalidUri;
+use rasm_mcp::McpError;
+use rasm_mcp::errors::{Attachment, Remedy as _, StdioError, ToolError, fail, refuse};
+use rasm_mcp::handles::HandleError;
+use rasm_mcp::http::ServeError;
+use rasm_mcp::routing::RouterError;
+use rmcp::model::{ElicitationAction, ErrorCode};
+use rmcp::service::{QuitReason, ServerInitializeError};
+use rmcp::transport::async_rw::JsonRpcMessageCodecError;
 use rmcp::{ErrorData, ServiceError};
 use rstest::rstest;
 use serde_json::{Value, json};
 use sysexits::ExitCode;
+use tokio::task::JoinError;
+use tokio::time::error::Elapsed;
+use uuid::Uuid;
 
-use crate::{Failure, Missing};
+use crate::protocol::completed_text;
+
+// --- [ERRORS] --------------------------------------------------------------------------
+
+#[derive(Debug, derive_more::Display, derive_more::Error, derive_more::From)]
+pub(super) enum Failure {
+    Io(io::Error),
+    Http(reqwest::Error),
+    Json(serde_json::Error),
+    Framing(JsonRpcMessageCodecError),
+    Protocol(serde_path_to_error::Error<serde_json::Error>),
+    Mcp(McpError),
+    Handle(HandleError<Uuid>),
+    Router(RouterError),
+    ErrorData(ErrorData),
+    Elapsed(Elapsed),
+    Authority(InvalidUri),
+    Serve(ServeError),
+    Receive(tokio::sync::oneshot::error::RecvError),
+    Signal(tokio::sync::mpsc::error::SendError<()>),
+    Initialize(Box<ServerInitializeError>),
+    Join(JoinError),
+    #[display("server quit: {_0:?}")]
+    Peer(#[error(not(source))] QuitReason),
+    #[display("missing expected value at {_0}")]
+    Missing(#[error(not(source))] &'static Location<'static>),
+}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -31,16 +67,9 @@ fn mcp_error_maps_code_remedy_and_serialized_error_data(#[case] error: McpError,
 fn router_error_maps_remedy_and_tool_error_result(#[case] error: RouterError, #[case] code: ErrorCode, #[case] expected_next: Option<&str>) -> Result<(), Failure> {
     assert_eq!(error.code(), code, "router error code");
     assert_eq!(error.next().map(|next| next.to_string()), expected_next.map(str::to_owned), "router next remedy");
-    let result = match ToolError(error).into_call_tool_result()? {
-        CallToolResponse::Complete(result) => Ok(result),
-        _ => Err(Failure::Missing(Missing::CompleteToolErrorResult)),
-    }?;
-    assert_eq!(result.is_error, Some(true), "ToolError sets is_error = true");
-    let text: String = result.content.iter().filter_map(|block| block.as_text()).map(|block| block.text.as_str()).collect();
-    match expected_next {
-        Some(next) => assert!(text.contains(&format!("\nnext: {next}")), "tool error includes next guidance: {text}"),
-        None => assert!(!text.contains("\nnext:"), "tool error omits next guidance when None: {text}"),
-    }
+    let (is_error, text) = completed_text(ToolError(error))?;
+    assert_eq!(is_error, Some(true), "ToolError sets is_error = true");
+    assert_eq!(text.rsplit_once("\nnext:").map(|(_, next)| next.trim_start()), expected_next, "tool error guidance: {text}");
     Ok(())
 }
 

@@ -12,7 +12,9 @@ Cargo workspaces on a dated nightly toolchain, every member reading one catalog,
 
 ## [01]-[LAYOUT]
 
-Members sit flat under categories, each tier one glob in root `members`:
+Group targets that ship and version together in one package. Group complete packages by field. Keep optional backends, algorithms and transports of the same API in its module tree.
+
+Root `members` globs name the package directories.
 
 | [INDEX] | [MEMBER]   | [PATH]                                                                |
 | :-----: | :--------- | :-------------------------------------------------------------------- |
@@ -29,7 +31,14 @@ Members sit flat under categories, each tier one glob in root `members`:
 
 ## [02]-[MANIFESTS]
 
-Member manifests hold only what differs from the workspace:
+Each target is a separate crate. Name its root in the manifest and give it only the responsibilities that require that target.
+
+- `[lib]` points to the API or host registration. `[[bin]]` points to program startup. A command needs a library only when there is a library contract
+- Declare a shared module in its owning crate. A second `mod` in another target creates distinct types and separate statics
+- Use additive Cargo features for capabilities with distinct dependencies. Gate their imports and nightly features with the implementation
+- Inspect workspace feature unification before attributing a successful build to a member's own feature set
+
+Member manifests hold only what differs from the workspace.
 
 ```toml
 [package]
@@ -58,26 +67,20 @@ tokio        = { workspace = true, features = ["rt", "time"] }
 workspace = true
 ```
 
-`<dependency>` is a crate whose types reach `<crate>`'s public API, and `<core>` the crate defining types `<facade>` re-exports into it. Suite packages hold their tests, fixture binaries, and the types both share:
+`<dependency>` is a crate whose types reach `<crate>`'s public API, and `<core>` the crate defining types `<facade>` re-exports into it. Suite packages declare an integration target and any peers the cases launch. Add a library only for code that multiple targets share.
 
 ```toml
 [package]
 name              = "<package>"
 edition.workspace = true
 
-[lib]
-path    = "lib.rs"
-test    = false
-doctest = false
-bench   = false
-
 [[test]]
 name = "<target>"
-path = "<target>/main.rs"
+path = "<target>.rs"
 
 [[bin]]
 name  = "<fixture>"
-path  = "<fixture>/main.rs"
+path  = "<fixture>.rs"
 test  = false
 bench = false
 

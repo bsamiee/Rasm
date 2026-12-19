@@ -40,34 +40,47 @@ harness = false
 
 [dependencies]
 clap      = { workspace = true }
-rasm-mcp  = { workspace = true, features = ["app", "http"] }
+rasm-mcp  = { workspace = true, features = ["routing"] }
 rmcp      = { workspace = true, features = ["macros", "server", "transport-io"] }
 schemars  = { workspace = true }
 serde     = { workspace = true }
 thiserror = { workspace = true }
-tokio     = { workspace = true, features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
+tokio     = { workspace = true, features = ["macros", "rt"] }
 
 [dev-dependencies]
-axum                = { workspace = true }
-backon              = { workspace = true }
-bytes               = { workspace = true }
-criterion           = { workspace = true }
-dap-types           = { workspace = true }
-derang              = { workspace = true }
-futures             = { workspace = true }
-gungraun            = { workspace = true }
-itertools           = { workspace = true }
-mcp-muxer           = { workspace = true }
-rand                = { workspace = true }
-rasm-bench          = { workspace = true }
-reqwest             = { workspace = true }
-serde_json          = { workspace = true }
-serde_path_to_error = { workspace = true }
-strum               = { workspace = true }
-tempfile            = { workspace = true }
-tokio-util          = { workspace = true, features = ["codec"] }
-url                 = { workspace = true }
-validated           = { workspace = true }
+axum                               = { workspace = true }
+bytes                              = { workspace = true }
+criterion                          = { workspace = true }
+dap-types                          = { workspace = true }
+derang                             = { workspace = true }
+futures                            = { workspace = true }
+gungraun                           = { workspace = true }
+http-body-util                     = { workspace = true }
+hyper                              = { workspace = true }
+hyper-util                         = { workspace = true }
+itertools                          = { workspace = true }
+mcp-muxer                          = { workspace = true }
+memchr                             = { workspace = true }
+opentelemetry-semantic-conventions = { workspace = true }
+rand                               = { workspace = true }
+rasm-bench                         = { workspace = true }
+rasm-mcp                           = { workspace = true, features = ["http"] }
+rasm-testing                       = { workspace = true }
+reqwest                            = { workspace = true }
+rmcp                               = { workspace = true, features = ["client", "transport-child-process", "transport-streamable-http-server"] }
+serde_json                         = { workspace = true }
+serde_path_to_error                = { workspace = true }
+sse-stream                         = { workspace = true }
+strum                              = { workspace = true }
+tempfile                           = { workspace = true }
+tokio                              = { workspace = true, features = ["io-util", "net", "process", "rt-multi-thread", "sync", "time"] }
+tokio-stream                       = { workspace = true, features = ["io-util"] }
+tokio-util                         = { workspace = true, features = ["codec", "rt"] }
+url                                = { workspace = true }
+validated                          = { workspace = true }
+
+[target."cfg(unix)".dev-dependencies]
+nix = { workspace = true, features = ["signal"] }
 
 # --- [LINTS] ----------------------------------------------------------------------------
 

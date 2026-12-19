@@ -1,51 +1,14 @@
-use clippy_utils::res::MaybeDef as _;
-use clippy_utils::{fn_def_id, sym};
-use rustc_hir::{Expr, ExprKind, UnOp};
-use rustc_lint::LateContext;
-use rustc_middle::ty::{AdtDef, Ty};
-
-use crate::{associated_trait, is_text};
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-fn fieldless_local_enum(held: Ty<'_>) -> Option<AdtDef<'_>> {
-    held.peel_refs().ty_adt_def().filter(|adt| adt.is_enum() && adt.did().is_local() && adt.variants().len() > 1 && adt.all_fields().next().is_none())
-}
-
-fn text_view<'tcx>(cx: &LateContext<'tcx>, inner: &'tcx Expr<'tcx>) -> Option<&'tcx Expr<'tcx>> {
-    let typeck = cx.typeck_results();
-    match inner.kind {
-        ExprKind::AddrOf(_, _, operand) => Some(operand),
-        ExprKind::Unary(UnOp::Deref, operand) if is_text(cx, typeck.expr_ty(operand)) => Some(operand),
-        ExprKind::MethodCall(_, receiver, [], _)
-            if is_text(cx, typeck.expr_ty(receiver))
-                && is_text(cx, typeck.expr_ty(inner))
-                && let Some(method) = fn_def_id(cx, inner)
-                && (cx.tcx.is_diagnostic_item(sym::string_as_str, method)
-                    || matches!(associated_trait(cx.tcx, method).opt_diag_name(cx), Some(sym::AsRef | sym::Borrow | sym::Deref | sym::ToOwned | sym::ToString | sym::From | sym::Into))) =>
-            Some(receiver),
-        ExprKind::Call(_, [argument])
-            if is_text(cx, typeck.expr_ty(argument)) && matches!(fn_def_id(cx, inner).and_then(|method| associated_trait(cx.tcx, method)).opt_diag_name(cx), Some(sym::From | sym::Into)) =>
-            Some(argument),
-        _ => None,
-    }
-}
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
-
-rules! {
-    mod fallback;
-    mod formatted_tracing_value;
-    mod manual_reference_impl;
-    mod manual_variant_array;
-    mod needless_reference_field;
-    mod needless_struct;
-    mod option_field_pairs;
-    mod restated_constant;
-    mod single_impl_trait;
-    mod stringified_uuid;
-    mod stringly_typed_value;
-    mod type_alias;
-    mod untyped_json_access;
-    mod variant_constant_functions;
-}
+pub(super) mod fallback;
+pub(super) mod formatted_tracing_value;
+pub(super) mod manual_reference_impl;
+pub(super) mod manual_variant_array;
+pub(super) mod needless_reference_field;
+pub(super) mod needless_struct;
+pub(super) mod option_field_pairs;
+pub(super) mod restated_constant;
+pub(super) mod single_impl_trait;
+pub(super) mod stringified_uuid;
+pub(super) mod stringly_typed_value;
+pub(super) mod type_alias;
+pub(super) mod untyped_json_access;
+pub(super) mod variant_constant_functions;

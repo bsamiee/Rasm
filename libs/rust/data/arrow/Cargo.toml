@@ -18,13 +18,12 @@ bench   = false
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
 [dependencies]
-futures              = { workspace = true, public = true }
+futures              = { workspace = true }
 futures-core         = { workspace = true, public = true }
 nonempty-collections = { workspace = true, public = true }
 thiserror            = { workspace = true }
 validated            = { workspace = true }
 itertools            = { workspace = true }
-serde                = { workspace = true, public = true }
 serde_core           = { workspace = true, public = true }
 serde_with           = { workspace = true, public = true }
 jiff                 = { workspace = true, public = true }

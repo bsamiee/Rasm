@@ -8,10 +8,6 @@ rust-version      = "1.85"
 # --- [TARGETS] --------------------------------------------------------------------------
 
 [[example]]
-name = "library_availability_stable"
-path = "examples/library_availability.rs"
-
-[[example]]
 name = "manual_default_field_values_stable"
 path = "examples/manual_default_field_values.rs"
 

@@ -8,7 +8,7 @@ edition.workspace = true
 
 [[test]]
 name = "typst"
-path = "main.rs"
+path = "typst.rs"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -30,8 +30,9 @@ reqwest              = { workspace = true }
 rstest               = { workspace = true }
 serde                = { workspace = true }
 tempfile             = { workspace = true }
-thiserror            = { workspace = true }
+derive_more          = { workspace = true }
 tokio                = { workspace = true, features = ["macros", "rt"] }
+toml                 = { workspace = true }
 typst                = { workspace = true }
 typst-bundle         = { workspace = true }
 typst-kit            = { workspace = true, features = ["embedded-fonts"] }

@@ -10,7 +10,9 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 use rustc_span::Span;
 
-use crate::{Access, access, accessed_field, derived_impl, emit, expanded_externally, exported, pattern_fields};
+use crate::origins::{derived_impl, expanded_externally, exported};
+use crate::places::{Access, access, accessed_field, pattern_fields};
+use crate::report::emit;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 

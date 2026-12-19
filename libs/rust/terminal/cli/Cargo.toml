@@ -1,0 +1,187 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-cli"
+version           = "0.1.0"
+edition.workspace = true
+publish           = false
+description       = "Command-line programs with layered settings, streaming output, interactive sessions and owned child processes"
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[lib]
+path    = "lib.rs"
+test    = false
+doctest = false
+bench   = false
+
+# --- [FEATURES] -------------------------------------------------------------------------
+
+[features]
+default  = ["command"]
+command  = [
+    "dep:camino",
+    "dep:clap",
+    "dep:clap_complete",
+    "dep:clap_mangen",
+    "dep:colorchoice-clap",
+    "dep:derive_more",
+    "dep:dirs",
+    "dep:enum-map",
+    "dep:fs-err",
+    "dep:futures",
+    "dep:futures-core",
+    "dep:heck",
+    "dep:itertools",
+    "dep:nonempty-collections",
+    "dep:opentelemetry",
+    "dep:rasm-telemetry",
+    "dep:strum",
+    "dep:sysexits",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tokio-stream",
+    "tokio/rt",
+    "tokio/signal",
+    "tokio-stream/signal",
+]
+console  = [
+    "command",
+    "dep:validated",
+    "dep:anstream",
+    "dep:anstyle",
+    "dep:comfy-table",
+    "dep:crossterm",
+    "dep:csv",
+    "dep:indexmap",
+    "dep:inquire",
+    "dep:minus",
+    "dep:serde",
+    "dep:serde-content",
+    "dep:serde_json",
+    "dep:tracing-indicatif",
+    "dep:tracing-subscriber",
+]
+process  = [
+    "dep:bstr",
+    "dep:futures",
+    "dep:nix",
+    "dep:opentelemetry-semantic-conventions",
+    "dep:process-wrap",
+    "dep:rustix",
+    "dep:socket2",
+    "dep:thiserror",
+    "dep:tokio",
+    "dep:tracing",
+    "dep:windows",
+    "nix/event",
+    "nix/poll",
+    "nix/signal",
+    "tokio/io-util",
+    "tokio/macros",
+    "tokio/net",
+    "tokio/process",
+    "tokio/rt",
+    "tokio/sync",
+    "tokio/time",
+]
+settings = [
+    "dep:annotate-snippets",
+    "dep:camino",
+    "dep:clap",
+    "dep:fs-err",
+    "dep:futures",
+    "dep:nonempty-collections",
+    "dep:serde_core",
+    "dep:serde_path_to_error",
+    "dep:sysexits",
+    "dep:thiserror",
+    "dep:toml",
+    "dep:validated",
+    "dep:yoke",
+]
+stdio    = ["dep:nix", "dep:rustix", "dep:tokio", "dep:tokio-util", "nix/fs", "nix/ioctl", "tokio/io-std", "tokio/net"]
+tui      = [
+    "command",
+    "dep:anstream",
+    "dep:anstyle",
+    "dep:crossterm",
+    "dep:futures-channel",
+    "dep:opentelemetry-semantic-conventions",
+    "dep:ratatui",
+    "dep:ratatui-core",
+    "dep:rustix",
+    "dep:serde",
+    "dep:tracing",
+    "dep:tracing-log",
+    "dep:tui-logger",
+    "dep:validated",
+    "tokio/time",
+]
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dependencies]
+anstream                           = { workspace = true, optional = true }
+anstyle                            = { workspace = true, optional = true }
+annotate-snippets                  = { workspace = true, optional = true }
+bstr                               = { workspace = true, optional = true, features = ["alloc"] }
+camino                             = { workspace = true, optional = true, public = true }
+clap                               = { workspace = true, optional = true, public = true, features = ["string"] }
+clap_complete                      = { workspace = true, optional = true }
+clap_mangen                        = { workspace = true, optional = true }
+colorchoice-clap                   = { workspace = true, optional = true }
+comfy-table                        = { workspace = true, optional = true }
+crossterm                          = { workspace = true, optional = true, public = true }
+csv                                = { workspace = true, optional = true }
+derive_more                        = { workspace = true, optional = true }
+dirs                               = { workspace = true, optional = true }
+enum-map                           = { workspace = true, optional = true, public = true }
+fs-err                             = { workspace = true, optional = true, features = ["tokio"] }
+futures                            = { workspace = true, optional = true, public = true }
+futures-channel                    = { workspace = true, optional = true, public = true }
+futures-core                       = { workspace = true, optional = true, public = true }
+heck                               = { workspace = true, optional = true }
+indexmap                           = { workspace = true, optional = true }
+inquire                            = { workspace = true, optional = true, public = true }
+itertools                          = { workspace = true, optional = true }
+minus                              = { workspace = true, optional = true, public = true }
+nonempty-collections               = { workspace = true, optional = true, public = true }
+opentelemetry                      = { workspace = true, optional = true, public = true }
+opentelemetry-semantic-conventions = { workspace = true, optional = true }
+process-wrap                       = { workspace = true, optional = true, public = true }
+rasm-telemetry                     = { workspace = true, optional = true, public = true, features = ["process"] }
+ratatui                            = { workspace = true, optional = true, public = true }
+ratatui-core                       = { workspace = true, optional = true, public = true }
+serde                              = { workspace = true, optional = true, public = true }
+serde-content                      = { workspace = true, optional = true, public = true }
+serde_core                         = { workspace = true, optional = true, public = true }
+serde_json                         = { workspace = true, optional = true, public = true }
+serde_path_to_error                = { workspace = true, optional = true, public = true }
+strum                              = { workspace = true, optional = true, public = true }
+sysexits                           = { workspace = true, optional = true, public = true }
+thiserror                          = { workspace = true, optional = true }
+tokio                              = { workspace = true, optional = true, public = true }
+tokio-stream                       = { workspace = true, optional = true, public = true }
+tokio-util                         = { workspace = true, optional = true }
+toml                               = { workspace = true, optional = true, public = true }
+tracing                            = { workspace = true, optional = true }
+tracing-indicatif                  = { workspace = true, optional = true }
+tracing-log                        = { workspace = true, optional = true }
+tracing-subscriber                 = { workspace = true, optional = true }
+tui-logger                         = { workspace = true, optional = true }
+validated                          = { workspace = true, optional = true }
+yoke                               = { workspace = true, optional = true }
+
+[target."cfg(unix)".dependencies]
+nix     = { workspace = true, optional = true }
+rustix  = { workspace = true, optional = true }
+socket2 = { workspace = true, optional = true }
+
+[target."cfg(windows)".dependencies]
+windows = { workspace = true, optional = true, features = ["Win32_Foundation", "Win32_Security", "Win32_System_Environment", "Win32_System_Threading"] }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

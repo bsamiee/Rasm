@@ -30,8 +30,8 @@ derive_more          = { workspace = true }
 strum                = { workspace = true, public = true }
 enum-map             = { workspace = true }
 indexmap             = { workspace = true }
-imbl                 = { workspace = true }
 itertools            = { workspace = true }
+smallvec             = { workspace = true }
 rasn                 = { workspace = true, public = true }
 rasn-cms             = { workspace = true, public = true }
 strict-num           = { workspace = true }
@@ -57,6 +57,7 @@ linesweeper          = { workspace = true }
 usvg                 = { workspace = true, public = true }
 vello_common         = { workspace = true }
 hayro                = { workspace = true, public = true }
+hayro-interpret      = { workspace = true, public = true }
 hayro-svg            = { workspace = true }
 hayro-syntax         = { workspace = true, public = true }
 krilla               = { workspace = true, public = true }

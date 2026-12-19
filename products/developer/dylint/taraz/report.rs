@@ -1,11 +1,11 @@
 use clippy_utils::diagnostics::span_lint_hir_and_then;
 use clippy_utils::is_from_proc_macro;
-use clippy_utils::source::snippet_opt;
+use clippy_utils::macros::macro_backtrace;
 use itertools::Itertools as _;
 use rustc_errors::{Applicability, Diag, DiagMessage, MultiSpan};
 use rustc_hir::{HirId, Node};
 use rustc_lint::{LateContext, Lint};
-use rustc_span::Span;
+use rustc_span::{MacroKind, Span};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -31,7 +31,7 @@ where
 {
     if span.from_expansion()
         || match cx.tcx.hir_node(node) {
-            Node::Expr(expr) if expr.span.from_expansion() => !snippet_opt(cx, span).is_some_and(|call| call.contains('!') && call.ends_with([')', ']', '}'])),
+            Node::Expr(expr) if expr.span.from_expansion() => !macro_backtrace(expr.span).any(|call| call.kind == MacroKind::Bang && call.span.with_parent(None) == span.with_parent(None)),
             Node::Expr(expr) => is_from_proc_macro(cx, expr),
             Node::Pat(pat) => is_from_proc_macro(cx, pat),
             _ => false,

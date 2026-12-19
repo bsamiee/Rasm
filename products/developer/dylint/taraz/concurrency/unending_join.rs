@@ -14,9 +14,13 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::middle::region::{Scope, ScopeData};
 use rustc_middle::ty::{self, UpvarCapture};
 
-use crate::{Access, access, emit, expanded_externally, impl_owner, item_path, paths, receiver_and_arguments};
+use crate::bodies::receiver_and_arguments;
+use crate::definitions::{impl_owner, item_path, paths};
+use crate::origins::expanded_externally;
+use crate::places::{Access, access};
+use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, _| {
     let subscriptions = paths(tcx, PathNS::Value, &["tokio::sync::watch::Sender::subscribe", "tokio::sync::broadcast::Sender::subscribe"]);
@@ -62,8 +66,6 @@ lint!(|tcx, _| {
     subscriptions: FxHashSet<DefId> = subscriptions,
     channels: FxHashSet<DefId> = paths(tcx, PathNS::Value, &["tokio::sync::watch::channel", "tokio::sync::broadcast::channel"]),
 }; UNENDING_JOIN: "joined futures draining a `watch` or `broadcast` stream with a sender that outlives the join");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
@@ -184,8 +186,7 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             })
             .for_each(|(join, drain, method, stream, held)| {
                 emit(cx, UNENDING_JOIN, drain.hir_id, drain.span, format!("`{method}` over `{}` can keep `{join}` pending while a sender remains alive", cx.tcx.item_name(stream)), |diag| {
-                    diag.span_note(held, "sender held here")
-                        .help(format!("pin the futures, combine any remaining futures, and race `{method}` against them through `futures::future::select` in place of `{join}`"));
+                    diag.span_note(held, "sender held here").help("move the last sender into the producer so the consumer can drain retained values, or race them when a partial drain is enough");
                 });
             });
     }

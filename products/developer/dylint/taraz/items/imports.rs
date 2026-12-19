@@ -10,16 +10,15 @@ use rustc_middle::ty::{AdtDef, TyCtxt};
 use rustc_span::def_id::LOCAL_CRATE;
 use rustc_span::{Ident, kw};
 
-use crate::{emit, expanded_externally, exported};
+use crate::origins::{expanded_externally, exported};
+use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(
     NEEDLESS_IMPORT_RENAME: "named aliases in imports, re-exports, and explicit crate imports",
     REEXPORTED_DEPENDENCY: "exported `use` items naming a dependency's module, glob, value, or macro, or a dependency type or trait no exported signature names"
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_crate(&mut self, cx: &LateContext<'tcx>) {

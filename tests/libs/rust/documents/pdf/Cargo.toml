@@ -8,7 +8,7 @@ edition.workspace = true
 
 [[test]]
 name = "pdf"
-path = "main.rs"
+path = "pdf.rs"
 
 # --- [DEPENDENCIES] ---------------------------------------------------------------------
 
@@ -26,6 +26,7 @@ linesweeper                = { workspace = true }
 lopdf                      = { workspace = true }
 moxcms                     = { workspace = true }
 nonempty-collections       = { workspace = true }
+pdf-writer                 = { workspace = true }
 pdf_oxide                  = { workspace = true }
 proptest                   = { workspace = true }
 rand                       = { workspace = true }
@@ -40,7 +41,7 @@ rstest                     = { workspace = true }
 secrecy                    = { workspace = true }
 skrifa                     = { workspace = true }
 strict-num                 = { workspace = true }
-thiserror                  = { workspace = true }
+derive_more                = { workspace = true }
 tiff                       = { workspace = true }
 tokio                      = { workspace = true, features = ["macros", "rt"] }
 typed_floats               = { workspace = true }

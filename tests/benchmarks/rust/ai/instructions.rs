@@ -1,4 +1,4 @@
-#![feature(default_field_values, integer_casts)]
+#![feature(default_field_values, deref_patterns, integer_casts)]
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 

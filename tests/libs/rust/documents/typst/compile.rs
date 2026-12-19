@@ -1,20 +1,25 @@
 use core::assert_matches;
 use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
-use rasm_typst::{Files, HttpDownloader, Project, TypesetError, compile, compile_records, diagnostics, package_closure, query, selector, set_inputs, template};
+use rasm_typst::TypstError;
+use rasm_typst::compilation::{compile, query, query_iter, selector};
+use rasm_typst::diagnostics::{Diagnostic, Location, locations};
+use rasm_typst::files::{package_closure, template};
 use serde::{Deserialize, Serialize};
-use typst::diag::{FileError, PackageError, SourceDiagnostic};
-use typst::syntax::package::{PackageSpec, PackageVersion};
-use typst::syntax::{DiagSpan, VirtualPath};
-use typst::{Features, World as _};
-use typst_kit::packages::{FsPackages, SystemPackages, UniversePackages};
+use typst::World as _;
+use typst::diag::{FileError, PackageError, Severity, SourceDiagnostic};
+use typst::foundations::Bytes;
+use typst::syntax::DiagSpan;
+use typst::syntax::package::{PackageInfo, PackageManifest, PackageSpec, TemplateInfo};
 use typst_layout::PagedDocument;
 
-use crate::fixture::{Failure, file_id, fixed_now, fonts_store, memory_project};
+use crate::errors::Failure;
+use crate::fixture::{file_id, local_package, local_packages, project, tempdir};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Eq, PartialEq, Serialize, Deserialize)]
 struct BatchInput {
     title: String,
     revision: i64,
@@ -24,27 +29,25 @@ struct BatchInput {
 
 #[test]
 fn compile_reports_source_error_at_exact_one_based_location() -> Result<(), Failure> {
-    let project = memory_project("main.typ", &[("main.typ", "= Heading\n#let x = unknown_ident\n")], Features::default())?;
+    let project = project("= Heading\n#let x = unknown_ident\n")?;
     let outcome = compile::<PagedDocument>(&project);
     assert_matches!(
-        outcome,
-        Err(TypesetError::Typst { diagnostics, report: rendered })
-            if diagnostics.len() == 1
-                && diagnostics[0].severity == typst::diag::Severity::Error
-                && diagnostics[0].location.as_ref().is_some_and(|loc| loc.file == std::path::Path::new("main.typ") && (loc.line, loc.column, loc.end_line, loc.end_column) == (2, 10, 2, 23))
-                && rendered.contains("unknown_ident")
+        &outcome,
+        Err(TypstError::Typst {
+            diagnostics: deref!([Diagnostic { severity: Severity::Error, location: Some(Location { file, line: 2, column: 10, end_line: 2, end_column: 23 }), .. }]),
+            report,
+        }) if file == Path::new("main.typ") && report.contains("unknown_ident")
     );
     Ok(())
 }
 
 #[test]
 fn diagnostic_json_retains_locations_and_detached_hints() -> Result<(), Failure> {
-    let project = memory_project("main.typ", &[("main.typ", "= Heading\nSecond line")], Features::default())?;
-    let source = project.source(file_id("main.typ")?)?;
+    let project = project("= Heading\nSecond line")?;
+    let source = project.source(project.main())?;
     let mut warning = SourceDiagnostic::warning(source.root().span(), "Document warning");
     warning.hint("Revise heading");
-    let messages = [warning, SourceDiagnostic::error(DiagSpan::detached(), "Missing data")];
-    insta::assert_json_snapshot!(diagnostics(&project, &messages), @r###"
+    insta::assert_json_snapshot!(locations(&project, &[warning, SourceDiagnostic::error(DiagSpan::detached(), "Missing data")]), @r###"
     [
       {
         "severity": "warning",
@@ -76,92 +79,81 @@ fn diagnostic_json_retains_locations_and_detached_hints() -> Result<(), Failure>
 #[test]
 fn compile_records_inject_distinct_inputs_without_modifying_base_project() -> Result<(), Failure> {
     let source = "#metadata(sys.inputs) <inputs>\n= #sys.inputs.title\n";
-    let mut project = memory_project("main.typ", &[("main.typ", source)], Features::default())?;
+    let mut project = project(source)?;
     let initial = BatchInput { title: "alpha".to_owned(), revision: 1 };
-    set_inputs(&mut project, &initial)?;
+    project.set_inputs(&initial)?;
     let sel = selector(&project, "<inputs>")?;
+    let queried_inputs = |document: &PagedDocument| query_iter::<_, BatchInput>(document, &sel).map(|item| item.map(|(_, value)| value)).collect::<Result<Vec<_>, _>>();
 
-    let records = vec![BatchInput { title: "one".to_owned(), revision: 10 }, BatchInput { title: "two".to_owned(), revision: 20 }];
-    let results = compile_records::<PagedDocument, _, _, _>(&project, records.clone());
-    let values = results
-        .into_iter()
-        .map(|result| {
-            let warned = result?;
-            let items = query::<PagedDocument, BatchInput>(&warned.output, &sel).ok().map_err(Failure::Errors)?;
-            Ok::<_, Failure>(items.into_iter().map(|(_, value)| value).collect::<Vec<_>>())
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(values, records.into_iter().map(|record| vec![record]).collect::<Vec<_>>());
-    let compiled = compile::<PagedDocument>(&project)?;
-    let queried = query::<PagedDocument, BatchInput>(&compiled.output, &sel).ok().map_err(Failure::Errors)?;
-    assert_eq!(queried.into_iter().map(|(_, value)| value).collect::<Vec<_>>(), vec![initial]);
+    let records = [BatchInput { title: "one".to_owned(), revision: 10 }, BatchInput { title: "two".to_owned(), revision: 20 }];
+    let values = project.compile_records::<PagedDocument, _>(&records).into_iter().map(|result| queried_inputs(&result?.output)).collect::<Result<Vec<_>, _>>()?;
+    assert_eq!(values, records.map(|record| [record]));
+    assert_eq!(queried_inputs(&compile::<PagedDocument>(&project)?.output)?, [initial]);
     Ok(())
 }
 
 #[test]
 fn invalid_input_encoding_is_refused_without_replacing_previous_inputs() -> Result<(), Failure> {
-    let mut project = memory_project("main.typ", &[("main.typ", "#metadata(sys.inputs) <inputs>")], Features::default())?;
-    set_inputs(&mut project, &HashMap::from([("revision", 42)]))?;
-    assert_matches!(set_inputs(&mut project, &23), Err(TypesetError::Deserialize { element: None, .. }));
+    let mut project = project("#metadata(sys.inputs) <inputs>")?;
+    project.set_inputs(&HashMap::from([("revision", 42)]))?;
+    assert_matches!(project.set_inputs(&23), Err(TypstError::Deserialize { element: None, .. }));
     let compiled = compile::<PagedDocument>(&project)?;
-    let queried = query::<PagedDocument, HashMap<String, i64>>(&compiled.output, &selector(&project, "<inputs>")?).ok().map_err(Failure::Errors)?;
-    assert_eq!(queried.into_iter().map(|(_, value)| value).collect::<Vec<_>>(), vec![HashMap::from([("revision".into(), 42)])]);
+    let queried = query::<PagedDocument, HashMap<String, i64>>(&compiled.output, &selector(&project, "<inputs>")?).ok()?;
+    assert_eq!(queried.into_iter().map(|(_, value)| value).collect::<Vec<_>>(), [HashMap::from([("revision".into(), 42)])]);
     Ok(())
 }
 
 #[test]
 fn imported_local_package_is_reported_in_package_closure() -> Result<(), Failure> {
-    let folder = crate::fixture::tempdir()?;
-    let path = folder.path().join("local/widget/1.2.3");
-    fs_err::create_dir_all(&path)?;
-    fs_err::write(path.join("typst.toml"), "[package]\nname = \"widget\"\nversion = \"1.2.3\"\nentrypoint = \"lib.typ\"\n")?;
-    fs_err::write(path.join("lib.typ"), "#let answer = 29")?;
-    let spec = PackageSpec { namespace: "local".into(), name: "widget".into(), version: PackageVersion { major: 1, minor: 2, patch: 3 } };
-    let packages = SystemPackages::from_parts(Some(FsPackages::new(folder.path())), None, UniversePackages::with_url(HttpDownloader(reqwest::blocking::Client::new()), "http://127.0.0.1:1"));
-    let mut project = Project::new(
-        &HashMap::<String, String>::new(),
-        Features::default(),
-        fonts_store(),
-        Files {
-            overlay: HashMap::from([(file_id("main.typ")?, typst::foundations::Bytes::from_string("#import \"@local/widget:1.2.3\": answer\n#metadata(answer) <answer>"))]),
-            packages: Some(packages),
-            locked: Some(HashSet::from([spec.clone()])),
-            ..Files::default()
-        },
-        VirtualPath::new("main.typ")?,
-        fixed_now()?,
-    )?;
+    let folder = tempdir()?;
+    let spec: PackageSpec = "@local/widget:1.2.3".parse()?;
+    let entrypoint = "lib.typ";
+    let manifest = manifest(&spec, entrypoint, None)?;
+    let packages = local_package(folder.path(), &spec, &[("typst.toml", manifest.as_bytes()), (entrypoint, b"#let answer = 29")])?;
+    let mut project = project(format!("#import \"{spec}\": answer\n#metadata(answer) <answer>"))?;
+    project.revise_files(|files| {
+        files.packages = Some(packages);
+        files.locked = Some(HashSet::from([spec.clone()]));
+    });
     assert_eq!(package_closure(&mut project.files), HashSet::new());
     let compiled = compile::<PagedDocument>(&project)?;
-    let queried = query::<PagedDocument, i64>(&compiled.output, &selector(&project, "<answer>")?).ok().map_err(Failure::Errors)?;
-    assert_eq!(queried.into_iter().map(|(_, value)| value).collect::<Vec<_>>(), vec![29]);
+    let queried = query::<PagedDocument, i64>(&compiled.output, &selector(&project, "<answer>")?).ok()?;
+    assert_eq!(queried.into_iter().map(|(_, value)| value).collect::<Vec<_>>(), [29]);
     assert_eq!(package_closure(&mut project.files), HashSet::from([spec]));
     Ok(())
 }
 
 #[test]
 fn template_instantiation_preserves_relative_paths_and_bytes() -> Result<(), Failure> {
-    let folder = crate::fixture::tempdir()?;
-    let path = folder.path().join("local/widget/1.2.3");
-    fs_err::create_dir_all(path.join("starter/nested"))?;
-    fs_err::write(path.join("typst.toml"), "[package]\nname = \"widget\"\nversion = \"1.2.3\"\nentrypoint = \"lib.typ\"\n[template]\npath = \"starter\"\nentrypoint = \"nested/main.typ\"\n")?;
-    fs_err::write(path.join("starter/nested/main.typ"), "Main")?;
-    fs_err::write(path.join("starter/data.bin"), [1_u8, 12, 255])?;
-    fs_err::write(path.join("lib.typ"), "#let outside = true")?;
-    let spec = PackageSpec { namespace: "local".into(), name: "widget".into(), version: PackageVersion { major: 1, minor: 2, patch: 3 } };
-    let packages = SystemPackages::from_parts(Some(FsPackages::new(folder.path())), None, UniversePackages::with_url(HttpDownloader(reqwest::blocking::Client::new()), "http://127.0.0.1:1"));
+    let folder = tempdir()?;
+    let spec: PackageSpec = "@local/widget:1.2.3".parse()?;
+    let entrypoint = "lib.typ";
+    let template_path = "starter";
+    let template_main = "nested/main.typ";
+    let template_data = "data.bin";
+    let manifest = manifest(&spec, entrypoint, Some(TemplateInfo::new(template_path, template_main)))?;
+    let packages = local_package(folder.path(), &spec, &[
+        ("typst.toml", manifest.as_bytes()),
+        (&format!("{template_path}/{template_main}"), b"Main"),
+        (&format!("{template_path}/{template_data}"), &[1_u8, 12, 255]),
+        (entrypoint, b"#let outside = true"),
+    ])?;
     let (files, main) = template(&packages, &spec)?;
-    assert_eq!(main, file_id("nested/main.typ")?);
-    assert_eq!(
-        files.into_iter().map(|(id, bytes)| (id, bytes.as_slice().to_vec())).collect::<HashMap<_, _>>(),
-        HashMap::from([(file_id("nested/main.typ")?, b"Main".to_vec()), (file_id("data.bin")?, vec![1, 12, 255])])
-    );
+    assert_eq!(main, file_id(template_main)?);
+    assert_eq!(files, HashMap::from([(main, Bytes::new(b"Main")), (file_id(template_data)?, Bytes::new([1_u8, 12, 255]))]));
     Ok(())
 }
 
 #[test]
-fn template_refuses_unavailable_package_with_spec() {
-    let spec = PackageSpec { namespace: "local".into(), name: "does-not-exist".into(), version: PackageVersion { major: 0, minor: 0, patch: 1 } };
-    let packages = SystemPackages::from_parts(None, None, UniversePackages::with_url(HttpDownloader(reqwest::blocking::Client::new()), "http://127.0.0.1:1"));
-    assert_matches!(template(&packages, &spec), Err(TypesetError::Template { spec: refused, source: FileError::Package(PackageError::NotFound(missing)) }) if refused == spec && missing == spec);
+fn template_refuses_unavailable_package_with_spec() -> Result<(), Failure> {
+    let spec = "@local/does-not-exist:0.0.1".parse()?;
+    let resolved = template(&local_packages(None), &spec);
+    assert_matches!(resolved, Err(TypstError::Template { spec: refused, source: FileError::Package(PackageError::NotFound(missing)) }) if refused == spec && missing == spec);
+    Ok(())
+}
+
+fn manifest(spec: &PackageSpec, entrypoint: &str, template: Option<TemplateInfo>) -> Result<String, Failure> {
+    let mut manifest = PackageManifest::new(PackageInfo::new(spec.name.clone(), spec.version, entrypoint));
+    manifest.template = template;
+    Ok(toml::to_string(&manifest)?)
 }

@@ -232,7 +232,7 @@ Values and messages lose the type or case they come from:
 
 ## [06]-[LOGIC]
 
-Near-identical arms, rows, or steps, depth that rises after it fell, wrappers, and helpers are one defect: a decision written more than once, or a step written where its owner performs it.
+Trace repeated decisions to the code that owns the inputs. Preserve distinct algorithms, recovery decisions and resource lifetimes.
 
 Rewrites keep every behavior of the base and change its shape:
 - Behavior list -> each row of `[02]` takes a site in the rebuilt form, never base code
@@ -242,15 +242,15 @@ Rewrites keep every behavior of the base and change its shape:
 Nesting counts levels of logic, each a scope a reader holds open through the next:
 - Levels: each nested callback, branch, arm body, and loop scope, read from syntax at any print width
 - Data: value literals, schema and table declarations, markup, test group bodies, and API builder chains count none, their callbacks counted
-- Limit: a level a checker or the project instructions report goes into one flat chain, never into a one-caller function
-- Ragged: depth rising, falling, and rising again in one member is a chain written as a tree, a defect under the limit
+- Scope: keep a named algorithm or resource lifetime with one caller. Remove a helper that merely forwards its inputs
+- Order: combine steps that share a traversal, keeping each decision where its inputs become available
 - Binds: bind operators (`?`, `yield*`, `try`) chain and stay
 
 Members rebuild deepest first, each step taking the earliest form that holds:
 1. Name each level by its step's verb (decode, look up, choose), a level taking more verbs holding more steps
 2. Remove each step changing nothing a later step reads: a conversion the next step undoes, a wrapper built to unwrap, a check its type guarantees
 3. Replace code performing a step with a host or package member performing it
-4. Restate the remaining steps in order as one flat chain (binding chain, pipeline), one step per line
+4. Chain dependent steps with the same stopping rule. Keep separate scopes for work with different lifetimes
 5. Rebuild an operation's signature where callers handle its result alike (same match arms, a value it knows passed in), with every consumer
 
 Fixes that keep shape and add a name, or change what a member returns or raises, are no rebuild:
@@ -259,7 +259,7 @@ Fixes that keep shape and add a name, or change what a member returns or raises,
 | :-----: | :-------------------------------------------------------------------- | :------------------------------------------------------ |
 |  [01]   | Lines joined, packed body or chain, tuple binding, print width raised | Level removed from logic, one step and binding per line |
 |  [02]   | Value lifted into a wrapper to skip a map                             | Plain value read in the map                             |
-|  [03]   | Closure bound to a name for an inline callback                        | Callback inline in one flat chain                       |
+|  [03]   | Closure forwarding its arguments unchanged                            | Pass the operation directly                             |
 |  [04]   | Type born of the pass naming an inner value                           | Value inferred at its reader                            |
 |  [05]   | Caller locals routing around a callee's signature                     | Callee's signature rebuilt with every consumer          |
 |  [06]   | Traversal swapped for one stopping sooner, presented as flattening    | Same items run, same failures raised                    |

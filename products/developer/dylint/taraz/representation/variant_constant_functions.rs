@@ -2,7 +2,6 @@ use core::{iter, mem};
 
 use clippy_utils::res::{MaybeQPath as _, MaybeResPath as _};
 use clippy_utils::{fn_def_id, get_parent_expr, peel_blocks};
-use itertools::Itertools as _;
 use rustc_ast::LitKind;
 use rustc_data_structures::fx::{FxIndexMap, FxIndexSet};
 use rustc_errors::listify;
@@ -11,17 +10,19 @@ use rustc_hir::def_id::{DefId, LocalDefId, LocalDefIdMap};
 use rustc_hir::{BinOpKind, Expr, ExprKind, HirId};
 use rustc_lint::{LateContext, LateLintPass};
 
-use super::fieldless_local_enum;
-use crate::{alternatives, associated_trait, emit, expanded_externally, exported, fn_item_value, generated, literal_or_const};
+use crate::bodies::{fn_item_value, literal_or_const};
+use crate::definitions::associated_trait;
+use crate::origins::{expanded_externally, exported, generated};
+use crate::places::alternatives;
+use crate::report::emit;
+use crate::types::fieldless_local_enum;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|_, _| Pass {
     functions: FxIndexMap<DefId, Vec<LocalDefId>>,
     readers: LocalDefIdMap<Option<FxIndexSet<(HirId, HirId)>>>,
 }; VARIANT_CONSTANT_FUNCTIONS: "functions that match a fieldless local enum to constants whenever their callers read the results together from the same enum value");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
@@ -65,10 +66,10 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
         called.into_iter().for_each(|(called, site)| {
             let subject = site.res_local_id().filter(|_| fieldless_local_enum(typeck.expr_ty(site)).is_some());
             let read = self.readers.entry(called).or_insert_with(|| Some(FxIndexSet::default()));
-            *read = read.take().zip(subject).zip(group).map(|((mut sites, subject), group)| {
-                sites.insert((subject, group.hir_id));
-                sites
-            });
+            match (read.as_mut(), subject, group) {
+                (Some(sites), Some(subject), Some(group)) => _ = sites.insert((subject, group.hir_id)),
+                _ => *read = None,
+            }
         });
         fn_item_value(cx, expr).and_then(DefId::as_local).into_iter().for_each(|named| {
             self.readers.insert(named, None);
@@ -81,13 +82,11 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
             .filter(|(keyed, functions)| functions.len() > 1 && !expanded_externally(cx, cx.tcx.def_span(*keyed)))
             .filter_map(|(keyed, functions)| Some((keyed.as_local()?, functions)))
             .flat_map(|(keyed, functions)| {
-                functions
-                    .into_iter()
-                    .filter_map(|function| Some((self.readers.remove(&function)??.into_iter().collect_vec(), function)))
-                    .into_group_map()
-                    .into_values()
-                    .filter(|functions| functions.len() > 1)
-                    .map(move |functions| (keyed, functions))
+                let mut by_site = FxIndexMap::<_, Vec<_>>::default();
+                functions.into_iter().filter_map(|function| Some((self.readers.remove(&function)??.into_iter().collect::<Vec<_>>(), function))).for_each(|(sites, function)| {
+                    by_site.entry(sites).or_default().push(function);
+                });
+                by_site.into_values().filter(|group| group.len() > 1).map(move |group| (keyed, group))
             });
         tables
             .filter_map(|(local, functions)| {

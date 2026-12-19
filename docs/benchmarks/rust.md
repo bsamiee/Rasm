@@ -30,11 +30,13 @@ tests/
 ├── benchmarks/rust/<category>/
 │   ├── Cargo.toml            # rasm-bench-<category>, one [[bench]] per profile, harness = false
 │   ├── <profile>.rs          # mod workloads, one driver call
-│   ├── workloads.rs          # cases() chaining every crate module
-│   ├── workloads/<crate>.rs  # Cases of one library crate
+│   ├── workloads.rs          # cases() chaining the workloads
+│   ├── workloads/<area>.rs   # Cases for one capability
 │   └── fixtures/             # Public files a format reads
 └── support/rust/bench/       # rasm-bench: cases, drivers, counters, smoke, reports
 ```
+
+Suites group workloads by domain. Graph dependencies, layout and network analysis share the mathematics suite, with separate inputs and case names. A workload can target a module in a library, such as drawing views or the CLI's process operations.
 
 - `[[bench]]` names select their profile, and any other name runs as `timing`
 - Products (`derang`, `muxer`) join the category of the library they drive through artifact dependencies, with `metadata.nx.host` set
@@ -106,11 +108,11 @@ Each case group names the production change that turns it red and the metric tha
 - `drawing` `region-offset`: `regions::offset` strokes and unions one contour at a time (`instructions`)
 - `drawing` `stroke-dash`: `strokes::phases` clones every subpath before dashing (`instructions`)
 - `drawing` `drawing-transform`: `Region::transform` rebuilds the topology per contour in place of mapping its path (`instructions`)
-- `drawing_views` `hidden-line`: `visibility::lines` checks each segment against every contour in place of the contour `Bvh` (`instructions`)
-- `drawing_views` `view-strokes`: `cleanup::coincident` loses `unique_by` on candidate pairs and reruns `overlap` per hit (`instructions`)
-- `drawing_views` `visible-faces`: `faces::visible` locates CDT points with `LastUsedVertexHintGenerator` (`instructions`)
-- `drawing_views` `shadows`: `shadows` outlines the viewer frame again when the view is not seamed (`instructions`)
-- `drawing_views` `sections`: `sections` runs `regions::boolean` per cap triangle in place of once per body (`instructions`)
+- `views` `hidden-line`: `visibility::lines` checks each segment against every contour in place of the contour `Bvh` (`instructions`)
+- `views` `view-strokes`: `cleanup::coincident` loses `unique_by` on candidate pairs and reruns `overlap` per hit (`instructions`)
+- `views` `visible-faces`: `faces::visible` locates CDT points with `LastUsedVertexHintGenerator` (`instructions`)
+- `views` `shadows`: `shadows` outlines the viewer frame again when the view is not seamed (`instructions`)
+- `views` `sections`: `sections` runs `regions::boolean` per cap triangle in place of once per body (`instructions`)
 - `form_finding` `relaxation`: `relaxation::equilibrium` drops the kinetic damping reset (`instructions`)
 - `form_finding` `force-density`: `densities::solved` rebuilds the symbolic LU per call (`instructions`)
 - `form_finding` `inverse-form`: `goals::optima` takes finite differences in place of the adjoint gradient (`instructions`)
@@ -142,29 +144,29 @@ Each case group names the production change that turns it red and the metric tha
 - `proximity` `icp`: plane `register` reruns neighbor search and normals per pair each iteration, skipping its cache (`instructions`)
 - `site` `scale-factors`: `Crs::factors` builds its projections and `Distortion` per grid point (`instructions`)
 - `site` `survey`: `measure` builds `Geodesic::wgs84()` per course (`instructions`)
-- `solar_geometry` `incidence`: `Occlusion::incidence` allocates its array row-major, striding each column write (`cycles`)
-- `solar_geometry` `sky-view`: `Occlusion::exposed` casting `rays::crossings` in place of any-hit `rays::occluded` (`instructions`)
-- `solar_geometry` `solar-envelope`: `envelope` bulk-loads the edge `RTree` per cell in place of once per heading (`instructions`)
-- `solar_geometry` `sunlit-sampling`: `events::sampled` scans lit windows from the start in place of `partition_point` (`instructions`)
+- `solar` `incidence`: `Occlusion::incidence` allocates its array row-major, striding each column write (`cycles`)
+- `solar` `sky-view`: `Occlusion::exposed` casting `rays::crossings` in place of any-hit `rays::occluded` (`instructions`)
+- `solar` `solar-envelope`: `envelope` bulk-loads the edge `RTree` per cell in place of once per heading (`instructions`)
+- `solar` `sunlit-sampling`: `events::sampled` scans lit windows from the start in place of `partition_point` (`instructions`)
 - `weather` `sky-matrix`: `sky::matrix` allocates radiance row-major, striding each hour column (`cycles`)
 - `weather` `irradiance`: `Occlusion::exposed` casts back-facing rays with a full reach (`instructions`)
 - `weather` `epw-read`: `epw::read` dates each row through a time zone lookup in place of the fixed offset (`instructions`)
 - `weather` `epw-write`: `epw::write` checks steps and dates rows through the time zone (`instructions`)
 - `weather` `typical-year`: `Hours::typical` ranks daily means by linear count in place of `partition_point` (`instructions`)
 - `weather` `grib-sample`: `gridded::read` rebuilds the `SamplingGrid` per message, skipping its cache (`instructions`)
-- `dependency_graph` `connect`: `connect` copies the acyclic trial graph per inserted edge in place of once per batch (`instructions`)
-- `dependency_graph` `invalidation`: `propagate` walks downstream again per node in place of reading its visit map (`instructions`)
-- `dependency_graph` `transitive-reduction`: `redundant` scans every reduction edge in place of `contains_edge` (`instructions`)
-- `dependency_graph` `critical-path`: `schedule` scans all relationships per node for free float (`instructions`)
-- `dependency_graph` `condensation`: `cycles::condensed` adds edges one `try_add_edge` at a time in place of `Acyclic::try_from` (`instructions`)
-- `dependency_graph` `tear`: `cycles::tear` runs a fresh reachability search per edge in place of incremental `try_add_edge` (`instructions`)
-- `graph_layout` `layered-layout`: `layered::layout` scans nodes per routed edge in place of the frames map (`instructions`)
-- `graph_layout` `force-layout`: `force::layout` searches leaves linearly in place of the position map (`instructions`)
-- `graph_layout` `layout-export`: `export::dot` runs `inv_arclen` on every segment, dropping the end shortcuts (`instructions`)
-- `network_analysis` `centrality`: `geodesic` allocates totals per origin in place of reusing fold accumulators (`instructions`)
-- `network_analysis` `catchment`: `paths::search` scans all settled labels for domination in place of the per-node arrivals (`instructions`)
-- `network_analysis` `route`: `route` scans every edge per hop in place of `graph.edges(from)` (`instructions`)
-- `network_analysis` `max-flow`: `flows::Capacity` arithmetic validates each residual update (`instructions`)
+- `dependencies` `connect`: `connect` copies the acyclic trial graph per inserted edge in place of once per batch (`instructions`)
+- `dependencies` `invalidation`: `propagate` walks downstream again per node in place of reading its visit map (`instructions`)
+- `dependencies` `transitive-reduction`: `redundant` scans every reduction edge in place of `contains_edge` (`instructions`)
+- `dependencies` `critical-path`: `schedule` scans all relationships per node for free float (`instructions`)
+- `dependencies` `condensation`: `cycles::condensed` adds edges one `try_add_edge` at a time in place of `Acyclic::try_from` (`instructions`)
+- `dependencies` `tear`: `cycles::tear` runs a fresh reachability search per edge in place of incremental `try_add_edge` (`instructions`)
+- `layout` `layered-layout`: `layered::layout` scans nodes per routed edge in place of the frames map (`instructions`)
+- `layout` `force-layout`: `force::layout` searches leaves linearly in place of the position map (`instructions`)
+- `layout` `layout-export`: `export::dot` runs `inv_arclen` on every segment, dropping the end shortcuts (`instructions`)
+- `networks` `centrality`: `geodesic` allocates totals per origin in place of reusing fold accumulators (`instructions`)
+- `networks` `catchment`: `paths::search` scans all settled labels for domination in place of the per-node arrivals (`instructions`)
+- `networks` `route`: `route` scans every edge per hop in place of `graph.edges(from)` (`instructions`)
+- `networks` `max-flow`: `flows::Capacity` arithmetic validates each residual update (`instructions`)
 - `bcf` `bcf-read`: `read` scans archive names linearly in place of the keyed map (`instructions`)
 - `bcf` `bcf-write`: `write` checks duplicate entries by scanning written pairs (`instructions`)
 - `bcf` `bcf-merge`: `merge` replaces held topics with `shift_remove_full` (`instructions`)
@@ -212,8 +214,8 @@ Each case group names the production change that turns it red and the metric tha
 - `stats` `morris`: `Morris::effects` rebuilds the effect matrix per dimension (`instructions`)
 - `stats` `bootstrap`: `inference::bootstrap` maps resamples sequentially (`wall_ns`)
 - `stats` `calibration`: `calibration::calibrate` samples chains sequentially (`wall_ns`)
-- `process` `line-split`: `lines` checks each byte in place of `memchr_iter` (`instructions`)
-- `process` `spawn-reap`: `reap` polls `try_wait` with a sleep in place of awaiting `wait` (`wall_ns`)
+- `process` `line-split`: `lines` copies each complete line before calling the reader, bypassing `ByteSlice::lines_with_terminator` (`instructions`)
+- `process` `spawn-reap`: `Group::reap` polls `try_wait` with a sleep in place of awaiting `wait` (`wall_ns`)
 - `telemetry` `json-event`: `Located::format_event` clones the resource value per record (`instructions`)
 - `telemetry` `otlp-batch`: `Providers::new` uses the simple exporter in place of the batch exporter (`instructions`)
 - `telemetry` `request-span`: `Call::finish` builds its histogram per call (`instructions`)

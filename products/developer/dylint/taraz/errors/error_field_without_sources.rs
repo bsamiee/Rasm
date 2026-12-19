@@ -7,16 +7,18 @@ use rustc_hir::Expr;
 use rustc_lint::{LateContext, LateLintPass, std_or_core};
 use rustc_middle::ty::{self, Ty};
 
-use crate::{Gate, Recorded, emit, is_error, path, suggest};
+use crate::definitions::path;
+use crate::gate::Gate;
+use crate::renderings::Recorded;
+use crate::report::{emit, suggest};
+use crate::types::is_error;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| Pass {
     recorded: Recorded = Recorded::new(tcx),
     report: Gate = Gate::item(tcx, shared.msrv, path(tcx, PathNS::Type, "std::error::Report")),
 }; ERROR_FIELD_WITHOUT_SOURCES: "tracing fields formatting an error without preserving its sources");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

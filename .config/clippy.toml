@@ -67,7 +67,6 @@ disallowed-methods          = [
     # --- [PROCESS_STATE]
 
     { path = "std::env::var", reason = "Parse variables through `#[arg(env)]`" },
-    { path = "std::env::var_os", reason = "Parse variables through `#[arg(env)]`" },
     { path = "std::env::vars", replacement = "std::env::vars_os", reason = "Panics on a non-Unicode variable" },
     { path = "tracing_subscriber::filter::EnvFilter::from_default_env", reason = "Drops unparsable directives, parse `RUST_LOG` through `#[arg(env = EnvFilter::DEFAULT_ENV)]`" },
     { path = "tracing_subscriber::filter::EnvFilter::try_from_default_env", reason = "Parse `RUST_LOG` through `#[arg(env = EnvFilter::DEFAULT_ENV)]`" },
@@ -252,17 +251,6 @@ disallowed-methods          = [
     { path = "opentelemetry_sdk::trace::TracerProviderBuilder::with_max_links_per_span", reason = "Overrides `OTEL_SPAN_LINK_COUNT_LIMIT`, set it in the process environment" },
     { path = "opentelemetry_sdk::logs::BatchConfigBuilder::with_max_queue_size", reason = "Overrides `OTEL_BLRP_MAX_QUEUE_SIZE`, set it in the process environment" },
     { path = "opentelemetry_sdk::logs::BatchConfigBuilder::with_max_export_batch_size", reason = "Overrides `OTEL_BLRP_MAX_EXPORT_BATCH_SIZE`, set it in the process environment" },
-    { path = "tracing_appender::rolling::RollingFileAppender::new", replacement = "tracing_appender::rolling::RollingFileAppender::builder", reason = "Panics on a non-UTF-8 prefix or inaccessible log path, `Builder::build` returns `InitError`" },
-    { path = "tracing_appender::rolling::minutely", replacement = "tracing_appender::rolling::RollingFileAppender::builder", reason = "Panics on a non-UTF-8 prefix or inaccessible log path, `Builder::build` returns `InitError`" },
-    { path = "tracing_appender::rolling::hourly", replacement = "tracing_appender::rolling::RollingFileAppender::builder", reason = "Panics on a non-UTF-8 prefix or inaccessible log path, `Builder::build` returns `InitError`" },
-    { path = "tracing_appender::rolling::daily", replacement = "tracing_appender::rolling::RollingFileAppender::builder", reason = "Panics on a non-UTF-8 prefix or inaccessible log path, `Builder::build` returns `InitError`" },
-    { path = "tracing_appender::rolling::weekly", replacement = "tracing_appender::rolling::RollingFileAppender::builder", reason = "Panics on a non-UTF-8 prefix or inaccessible log path, `Builder::build` returns `InitError`" },
-    { path = "tracing_appender::rolling::never", replacement = "tracing_appender::rolling::RollingFileAppender::builder", reason = "Panics on a non-UTF-8 prefix or inaccessible log path, `Builder::build` returns `InitError`" },
-
-    # --- [SUBPROCESSES]
-
-    { path = "tokio::process::Command::process_group", replacement = "process_wrap::tokio::ProcessGroup", reason = "Process groups can outlive their owner, call `start_kill` on the group in `Drop`", allow-invalid = true },
-    { path = "std::os::unix::process::CommandExt::process_group", replacement = "process_wrap::std::ProcessGroup", reason = "Process groups can outlive their owner, call `start_kill` on the group in `Drop`", allow-invalid = true },
 
     # --- [ASYNC_TASKS]
 

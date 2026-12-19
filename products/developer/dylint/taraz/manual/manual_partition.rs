@@ -6,7 +6,10 @@ use itertools::Itertools as _;
 use rustc_hir::{Block, BodyId, Expr, ExprKind, LetStmt, Pat, PatKind, Stmt, StmtKind, UnOp};
 use rustc_lint::{LateContext, LateLintPass};
 
-use crate::{collects_vec, emit, expanded_externally, parameters_match, receiver_and_arguments, repeatable};
+use crate::bodies::{parameters_match, receiver_and_arguments, repeatable};
+use crate::origins::expanded_externally;
+use crate::report::emit;
+use crate::types::collects_vec;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -19,11 +22,9 @@ struct Split<'tcx> {
     negated: bool,
 }
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(MANUAL_PARTITION: "adjacent `filter` collections splitting one unchanged slice on a pure predicate and its negation");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_block(&mut self, cx: &LateContext<'tcx>, block: &'tcx Block<'tcx>) {
@@ -32,14 +33,16 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                 StmtKind::Let(&LetStmt { pat: Pat { kind: PatKind::Binding(_, _, _, None), .. }, init: Some(collected), els: None, .. }) => Some(collected),
                 StmtKind::Let(_) | StmtKind::Semi(_) | StmtKind::Expr(_) | StmtKind::Item(_) => None,
             }?;
-            let iterator = match collected.kind {
-                ExprKind::MethodCall(segment, filtered, [], _) if segment.ident.name == sym::collect => Some(filtered),
-                ExprKind::Call(_, [filtered]) => Some(filtered),
+            let iterator = match receiver_and_arguments(collected)? {
+                (_, iterator, []) => Some(iterator),
                 _ => None,
             }?;
             let collected_ty = cx.typeck_results().expr_ty(collected);
             (fn_def_id(cx, collected).is_diag_item(cx, sym::iterator_collect_fn) && collected_ty.is_diag_item(cx, sym::Vec)).then_some(())?;
-            let filtered = if fn_def_id(cx, iterator).is_diag_item(cx, sym::iter_copied) { receiver_and_arguments(iterator)?.1 } else { iterator };
+            let filtered = match fn_def_id(cx, iterator).opt_diag_name(cx) {
+                Some(sym::iter_copied) => receiver_and_arguments(iterator)?.1,
+                _ => iterator,
+            };
             let (iterated, closure) = match receiver_and_arguments(filtered)? {
                 (_, iterated, [Expr { kind: ExprKind::Closure(closure), .. }]) => Some((iterated, closure)),
                 _ => None,
@@ -52,14 +55,22 @@ impl<'tcx> LateLintPass<'tcx> for Pass {
                     ExprKind::Field(base, _) => repeatable(cx, base),
                     _ => false,
                 }
-                && peel_hir_expr_while(source, |place| if let ExprKind::Field(base, _) = place.kind { Some(base) } else { None }).res_local_id().is_some()
+                && peel_hir_expr_while(source, |place| match place.kind {
+                    ExprKind::Field(base, _) => Some(base),
+                    _ => None,
+                })
+                .res_local_id()
+                .is_some()
                 && get_iterator_item_ty(cx, cx.typeck_results().expr_ty(iterator)).is_some_and(|item| collects_vec(cx, item, collected_ty)))
             .then_some(())?;
             let held = cx.typeck_results().expr_ty(source).peel_refs();
             ((held.is_slice() || held.is_array() || held.is_diag_item(cx, sym::Vec)) && held.is_freeze(cx.tcx, cx.typing_env())).then_some(())?;
             let body = cx.tcx.hir_body(closure.body);
             let value = peel_blocks(body.value);
-            let (negated, value) = if let ExprKind::Unary(UnOp::Not, value) = value.kind { (true, value) } else { (false, value) };
+            let (negated, value) = match value.kind {
+                ExprKind::Unary(UnOp::Not, inner) => (true, inner),
+                _ => (false, value),
+            };
             let context = LateContext { enclosing_body: Some(body.id()), typeck_results: Some(cx.tcx.typeck_body(body.id())), param_env: cx.tcx.param_env(closure.def_id), ..*cx };
             (context.typeck_results().expr_ty(value).is_bool() && repeatable(&context, value) && !expanded_externally(cx, filtered.span)).then_some(Split {
                 site: collected,

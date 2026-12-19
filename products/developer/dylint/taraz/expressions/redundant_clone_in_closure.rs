@@ -1,4 +1,4 @@
-use core::cell::LazyCell;
+use std::collections::hash_map::Entry;
 
 use clippy_utils::mir::{LocalUsage, PossibleBorrowerMap, local_assignments, visit_local_usage};
 use clippy_utils::res::MaybeDef as _;
@@ -6,24 +6,86 @@ use clippy_utils::source::snippet;
 use clippy_utils::visitors::local_used_once;
 use clippy_utils::{fn_def_id, fn_has_unsatisfiable_clauses, get_parent_expr, sym};
 use itertools::Itertools as _;
+use rustc_abi::FieldIdx;
 use rustc_attr_ir::LangItem;
-use rustc_data_structures::fx::FxHashMap;
+use rustc_data_structures::fx::{FxBuildHasher, FxHashMap};
 use rustc_errors::Applicability;
 use rustc_hir::def_id::LocalDefId;
 use rustc_hir::{Body, CaptureBy, ClosureKind, CoroutineDesugaring, CoroutineKind, CoroutineSource, Expr, ExprKind, Node};
+use rustc_index::IndexSlice;
 use rustc_lint::{LateContext, LateLintPass};
-use rustc_middle::mir::{self, AggregateKind, Location, Operand, Rvalue};
+use rustc_middle::mir::{self, AggregateKind, Local, Location, Operand, Rvalue};
 use rustc_middle::ty::{self, BorrowKind, InstanceKind, UpvarCapture};
 
-use crate::{called_once, emit, expanded_externally, parameter_of, suggest};
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(|_, _| Pass<'tcx> {
-    borrowers: FxHashMap<LocalDefId, PossibleBorrowerMap<'tcx, 'tcx>>,
-}; REDUNDANT_CLONE_IN_CLOSURE: "clones of a captured variable inside an `FnOnce` closure or async block with no later read");
+use crate::bodies::parameter_of;
+use crate::origins::expanded_externally;
+use crate::report::{emit, suggest};
+use crate::types::called_once;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(|_, _| Pass<'tcx> {
+    bodies: FxHashMap<LocalDefId, Captures<'tcx>>,
+}; REDUNDANT_CLONE_IN_CLOSURE: "clones of a captured variable inside an `FnOnce` closure or async block with no later read");
+
+struct Construction<'tcx> {
+    location: Location,
+    target: Local,
+    operands: &'tcx IndexSlice<FieldIdx, Operand<'tcx>>,
+}
+
+impl Construction<'_> {
+    fn captured_local(&self, mir: &mir::Body<'_>, index: FieldIdx) -> Option<(Local, Local)> {
+        let reference = match self.operands.get(index) {
+            Some(Operand::Move(reference)) => reference.as_local(),
+            _ => None,
+        }?;
+        let source = local_assignments(mir, reference)
+            .into_iter()
+            .map(|assigned| match mir.stmt_at(assigned).left().and_then(|statement| statement.kind.as_assign()) {
+                Some((_, Rvalue::Ref(_, mir::BorrowKind::Shared, source))) => source.as_local(),
+                _ => None,
+            })
+            .all_equal_value()
+            .ok()??;
+        Some((reference, source))
+    }
+}
+
+struct Captures<'tcx> {
+    mir: &'tcx mir::Body<'tcx>,
+    borrowers: PossibleBorrowerMap<'tcx, 'tcx>,
+    constructions: FxHashMap<LocalDefId, Vec<Construction<'tcx>>>,
+}
+
+impl<'tcx> Captures<'tcx> {
+    fn new(cx: &LateContext<'tcx>, parent: LocalDefId) -> Self {
+        let mir = cx.tcx.instance_mir(InstanceKind::Item(parent.to_def_id()));
+        let constructions = mir
+            .basic_blocks
+            .iter_enumerated()
+            .flat_map(|(block, data)| {
+                data.statements.iter().enumerate().filter_map(move |(statement_index, statement)| match statement.kind.as_assign()? {
+                    (target, Rvalue::Aggregate(AggregateKind::Closure(built, _) | AggregateKind::Coroutine(built, _), operands)) =>
+                        Some((built.as_local()?, Construction { location: Location { block, statement_index }, target: target.as_local()?, operands })),
+                    _ => None,
+                })
+            })
+            .into_group_map_with_hasher(FxBuildHasher);
+        Self { mir, borrowers: PossibleBorrowerMap::new(cx, mir), constructions }
+    }
+
+    fn can_move(&mut self, closure: LocalDefId, index: FieldIdx) -> bool {
+        self.constructions.get(&closure).is_some_and(|sites| {
+            sites.iter().all(|site| {
+                site.captured_local(self.mir, index).is_some_and(|(reference, source)| {
+                    self.borrowers.bounded_borrowers(&[], &[reference, site.target], source, site.location)
+                        && matches!(visit_local_usage([source], self.mir, site.location), Some([LocalUsage { local_use_locs: [], .. }]))
+                })
+            })
+        })
+    }
+}
 
 impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {
@@ -39,37 +101,17 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                                 && let Some((callee, parameter)) = parameter_of(cx, call, expr)
                                 && let ty::Param(_) = parameter.kind() =>
                             called_once(tcx, callee, parameter),
-                        ClosureKind::Closure | ClosureKind::Coroutine(_) | ClosureKind::CoroutineClosure(_) => false,
+                        _ => false,
                     } =>
-                Some((closure, tcx.hir_enclosing_body_owner(expr.hir_id))),
+                Some(closure),
             _ => None,
-        }
-        .filter(|&(_, parent)| tcx.coroutine_kind(parent).is_none());
-        let mir = LazyCell::new(|| closure.filter(|&(_, parent)| !fn_has_unsatisfiable_clauses(cx, parent.to_def_id())).map(|(_, parent)| tcx.instance_mir(InstanceKind::Item(parent.to_def_id()))));
-        let aggregates = LazyCell::new(|| {
-            let built_closure = closure.map(|(closure, _)| closure.def_id);
-            (*mir)
-                .into_iter()
-                .flat_map(|mir| mir.basic_blocks.iter_enumerated())
-                .flat_map(|(block, data)| data.statements.iter().enumerate().map(move |(statement_index, statement)| (Location { block, statement_index }, statement)))
-                .filter_map(|(location, statement)| match statement.kind.as_assign()? {
-                    (target, Rvalue::Aggregate(AggregateKind::Closure(built, _) | AggregateKind::Coroutine(built, _), operands)) if built.as_local() == built_closure =>
-                        Some((location, target.as_local()?, operands)),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-        });
-        let shared = |body: &mir::Body<'tcx>, reference: mir::Local| {
-            local_assignments(body, reference)
-                .into_iter()
-                .map(|assigned| match body.stmt_at(assigned).left().and_then(|statement| statement.kind.as_assign()) {
-                    Some((_, Rvalue::Ref(_, mir::BorrowKind::Shared, source))) => source.as_local(),
-                    _ => None,
-                })
-                .all_equal_value()
         };
         closure
             .into_iter()
+            .filter_map(|closure| {
+                let parent = tcx.hir_enclosing_body_owner(expr.hir_id);
+                tcx.coroutine_kind(parent).is_none().then_some((closure, parent))
+            })
             .flat_map(|(closure, parent)| tcx.closure_captures(closure.def_id).iter().enumerate().map(move |(index, captured)| (closure, parent, index, captured)))
             .filter_map(|(closure, parent, index, captured)| {
                 let variable = captured.get_root_variable();
@@ -85,22 +127,12 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
                     _ => None,
                 }?;
                 let method = tcx.opt_associated_item(fn_def_id(cx, call)?)?.trait_item_or_self().ok()?;
-                let copies = method.is_lang_item(cx, LangItem::CloneFn) || matches!(method.opt_diag_name(cx), Some(sym::to_owned_method | sym::to_string_method));
-                let mir = copies.then(|| *mir).flatten()?;
-                let borrowers = self.borrowers.entry(parent).or_insert_with(|| PossibleBorrowerMap::new(cx, mir));
-                aggregates
-                    .iter()
-                    .map(|&(location, target, operands)| match operands.raw.get(index) {
-                        Some(Operand::Move(reference))
-                            if let Some(reference) = reference.as_local()
-                                && let Ok(Some(source)) = shared(mir, reference) =>
-                            borrowers.bounded_borrowers(&[], &[reference, target], source, location)
-                                && matches!(visit_local_usage([source], mir, location), Some([LocalUsage { local_use_locs: [], .. }])),
-                        _ => false,
-                    })
-                    .all_equal_value()
-                    .ok()?
-                    .then(|| (closure, tcx.hir_name(variable), used, call))
+                (method.is_lang_item(cx, LangItem::CloneFn) || matches!(method.opt_diag_name(cx), Some(sym::to_owned_method | sym::to_string_method))).then_some(())?;
+                let bodies = match self.bodies.entry(parent) {
+                    Entry::Occupied(body) => Some(body.into_mut()),
+                    Entry::Vacant(body) => (!fn_has_unsatisfiable_clauses(cx, parent.to_def_id())).then(|| body.insert(Captures::new(cx, parent))),
+                }?;
+                bodies.can_move(closure.def_id, FieldIdx::from_usize(index)).then(|| (closure, tcx.hir_name(variable), used, call))
             })
             .for_each(|(closure, name, used, call)| {
                 let capturing = tcx.def_descr(closure.def_id.to_def_id());
@@ -114,5 +146,5 @@ impl<'tcx> LateLintPass<'tcx> for Pass<'tcx> {
             });
     }
 
-    fn check_body_post(&mut self, cx: &LateContext<'tcx>, body: &Body<'tcx>) { self.borrowers.remove(&cx.tcx.hir_body_owner_def_id(body.id())); }
+    fn check_body_post(&mut self, cx: &LateContext<'tcx>, body: &Body<'tcx>) { self.bodies.remove(&cx.tcx.hir_body_owner_def_id(body.id())); }
 }

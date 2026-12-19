@@ -1,19 +1,19 @@
+use core::cell::RefCell;
 use core::mem;
-use std::sync::Arc;
+use std::rc::Rc;
 
 use clippy_utils::macros::{FormatArgsStorage, MacroCall, find_format_arg_expr, macro_backtrace};
 use clippy_utils::paths::PathNS;
 use clippy_utils::{fn_def_id, peel_hir_expr_refs};
 use rustc_ast::{Crate, FormatArgs, FormatArgsPiece, FormatOptions, FormatTrait};
 use rustc_data_structures::fx::{FxHashMap, FxHashSet};
-use rustc_data_structures::sync::Lock;
 use rustc_hir::def_id::{DefId, LocalDefId, LocalDefIdMap};
 use rustc_hir::{Expr, ExprKind, HirId, HirIdSet};
-use rustc_lint::{EarlyContext, EarlyLintPass, LateContext, LintPass, LintVec};
+use rustc_lint::{EarlyContext, EarlyLintPass, LateContext};
 use rustc_middle::ty::{self, TyCtxt};
 use rustc_span::{MacroKind, Span};
 
-use crate::paths;
+use crate::definitions::paths;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -60,12 +60,14 @@ impl Recorded {
 }
 
 #[derive(Clone, Default)]
-pub(crate) struct Renderings(Arc<Lock<LocalDefIdMap<HirIdSet>>>);
+pub(crate) struct Renderings(Rc<RefCell<LocalDefIdMap<HirIdSet>>>);
 
 impl Renderings {
-    pub(crate) fn record(&self, cx: &LateContext<'_>, source: HirId) { _ = self.0.lock().entry(cx.tcx.typeck_root_def_id_local(cx.tcx.hir_enclosing_body_owner(source))).or_default().insert(source); }
+    pub(crate) fn record(&self, cx: &LateContext<'_>, source: HirId) {
+        _ = self.0.borrow_mut().entry(cx.tcx.typeck_root_def_id_local(cx.tcx.hir_enclosing_body_owner(source))).or_default().insert(source);
+    }
 
-    pub(crate) fn take(&self, owner: LocalDefId) -> HirIdSet { self.0.lock().remove(&owner).unwrap_or_default() }
+    pub(crate) fn take(&self, owner: LocalDefId) -> HirIdSet { self.0.borrow_mut().remove(&owner).unwrap_or_default() }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -81,16 +83,14 @@ pub(crate) fn displayed<'tcx>(cx: &LateContext<'tcx>, format_args: &FormatArgsSt
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-impl LintPass for FormatArgsCollector {
-    fn name(&self) -> &'static str { "FormatArgsCollector" }
-    fn get_lints(&self) -> LintVec { LintVec::new() }
-}
+rustc_lint::impl_lint_pass!(FormatArgsCollector => []);
 
 impl EarlyLintPass for FormatArgsCollector {
     fn check_expr(&mut self, _: &EarlyContext<'_>, expr: &rustc_ast::Expr) {
-        if let rustc_ast::ExprKind::FormatArgs(args) = &expr.kind {
-            self.format_args.insert(expr.span.with_parent(None), (**args).clone());
-        }
+        self.format_args.extend(match &expr.kind {
+            rustc_ast::ExprKind::FormatArgs(args) => Some((expr.span.with_parent(None), (**args).clone())),
+            _ => None,
+        });
     }
 
     fn check_crate_post(&mut self, _: &EarlyContext<'_>, _: &Crate) { self.storage.set(mem::take(&mut self.format_args)); }

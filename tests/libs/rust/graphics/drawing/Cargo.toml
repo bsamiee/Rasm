@@ -1,0 +1,40 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-drawing-tests"
+edition.workspace = true
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[test]]
+name = "drawing"
+path = "drawing.rs"
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+approx                     = { workspace = true }
+color                      = { workspace = true }
+enum-map                   = { workspace = true }
+itertools                  = { workspace = true }
+kurbo                      = { workspace = true }
+linebender_resource_handle = { workspace = true }
+linesweeper                = { workspace = true }
+manifold-rust              = { workspace = true }
+nalgebra                   = { workspace = true }
+nonempty-collections       = { workspace = true }
+parlance                   = { workspace = true }
+parry3d-f64                = { workspace = true }
+proptest                   = { workspace = true }
+rasm-drawing               = { workspace = true, features = ["views"] }
+rasm-mesh                  = { workspace = true }
+rstest                     = { workspace = true }
+stacksafe                  = { workspace = true }
+derive_more                = { workspace = true }
+typed_floats               = { workspace = true }
+uom                        = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

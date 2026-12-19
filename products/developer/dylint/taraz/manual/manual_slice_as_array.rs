@@ -16,9 +16,13 @@ use rustc_lint::{LateContext, LateLintPass};
 use rustc_middle::ty;
 use rustc_span::Spanned;
 
-use crate::{associated_trait, emit, expanded_externally, path, repeatable, result_parts, suggest};
+use crate::bodies::repeatable;
+use crate::definitions::{associated_trait, path};
+use crate::origins::expanded_externally;
+use crate::report::{emit, suggest};
+use crate::types::result_parts;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| {
     let methods = |names: [&str; 2]| names.map(|name| path(tcx, PathNS::Value, name));
@@ -29,8 +33,6 @@ lint!(|tcx, shared| {
     last: [Option<DefId>; 2] = methods(["slice::last_chunk", "slice::last_chunk_mut"]),
     copied: Option<DefId> = path(tcx, PathNS::Value, "core::option::Option::copied"),
 }; MANUAL_SLICE_AS_ARRAY: "`try_into` and `try_from` conversions checking a slice's length to view it as an array");
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_expr(&mut self, cx: &LateContext<'tcx>, expr: &'tcx Expr<'tcx>) {

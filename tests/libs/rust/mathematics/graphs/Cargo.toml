@@ -1,0 +1,44 @@
+# --- [PACKAGE] --------------------------------------------------------------------------
+
+[package]
+name              = "rasm-graphs-tests"
+edition.workspace = true
+
+# --- [TARGETS] --------------------------------------------------------------------------
+
+[[test]]
+name = "graphs"
+path = "graphs.rs"
+
+[[test]]
+name = "allocation"
+path = "dependencies/allocation.rs"
+
+# --- [DEPENDENCIES] ---------------------------------------------------------------------
+
+[dev-dependencies]
+approx                 = { workspace = true }
+dugong                 = { workspace = true }
+enum-map               = { workspace = true }
+itertools              = { workspace = true }
+kurbo                  = { workspace = true }
+leiden-rs              = { workspace = true }
+manatee                = { workspace = true }
+nalgebra               = { workspace = true }
+nonempty-collections   = { workspace = true }
+petgraph               = { workspace = true }
+proptest               = { workspace = true }
+proptest-state-machine = { workspace = true }
+rasm-graphs            = { workspace = true, features = ["layout", "networks"] }
+rasm-testing           = { workspace = true }
+roxmltree              = { workspace = true }
+rstest                 = { workspace = true }
+strict-num             = { workspace = true }
+derive_more            = { workspace = true }
+typed_floats           = { workspace = true }
+uom                    = { workspace = true }
+
+# --- [LINTS] ----------------------------------------------------------------------------
+
+[lints]
+workspace = true

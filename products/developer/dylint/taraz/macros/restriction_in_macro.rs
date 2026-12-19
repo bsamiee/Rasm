@@ -12,9 +12,14 @@ use rustc_hir::{Body, Expr, ExprKind, LetStmt, Node, StmtKind};
 use rustc_lint::{LateContext, LateLintPass, Lint};
 use rustc_span::{ExpnId, MacroKind, Span};
 
-use crate::{Gate, emit, expanded_externally, item_path, literal_or_const, parameter, path, paths, pattern_variant, receiver_and_arguments, resolve};
+use crate::bodies::{literal_or_const, parameter, receiver_and_arguments};
+use crate::definitions::{item_path, path, paths, resolve};
+use crate::gate::Gate;
+use crate::origins::expanded_externally;
+use crate::places::pattern_variant;
+use crate::report::emit;
 
-// --- [SERVICES] ------------------------------------------------------------------------
+// --- [COMPOSITION] ---------------------------------------------------------------------
 
 lint!(|tcx, shared| {
     const ON_NONE: (&str, &str) = ("`None`", "convert `None` into an error with `ok_or_else` and return it with `?`");
@@ -49,8 +54,6 @@ lint!(|tcx, shared| {
     USE_DEBUG_IN_MACRO: "`{:?}` in `print!`, `println!`, `eprint!`, `eprintln!`, `write!`, and `writeln!` inside a local `macro_rules!` expansion",
     TOKIO_PIN: "Tokio pinning macros with the standard `core::pin::pin!` replacement outside external macro output",
 );
-
-// --- [COMPOSITION] ---------------------------------------------------------------------
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx LetStmt<'tcx>) {

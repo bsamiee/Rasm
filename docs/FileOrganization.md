@@ -9,7 +9,7 @@ Guides name each level by their language's word, mapped to one shared term:
 | [INDEX] | [LANGUAGE] | [PACKAGE]                  | [MODULE]              | [ENTRY_FILE]                    | [EXPORT]                        |
 | :-----: | :--------- | :------------------------- | :-------------------- | :------------------------------ | :------------------------------ |
 |  [01]   | TypeScript | `pnpm` workspace member    | `.ts` file            | None, `exports` map             | Subpath's named exports         |
-|  [02]   | Rust       | Cargo package of one crate | `.rs` file            | `lib.rs` or `main.rs`           | Root `pub use` item             |
+|  [02]   | Rust       | Cargo package with targets | Module in a crate     | Target root in `Cargo.toml`     | Public module or item           |
 |  [03]   | Python     | `uv` workspace member      | `.py` file            | `__init__.py`                   | `__all__` name                  |
 |  [04]   | Swift      | Library target, one module | `.swift` file         | None                            | `public` declaration            |
 |  [05]   | C#         | Assembly                   | `.cs` file            | Project file                    | `public` type                   |
@@ -65,7 +65,7 @@ Storage packages in `libs/dotnet/data/` separate operations from dependencies ea
 | :-----: | :------------------------------------------------------------------- | :------------------------------------------------------------ |
 |  [01]   | Siblings always depended on together, or reaching into each other    | One package                                                   |
 |  [02]   | Package per technical role (`core`, `common`, `types`, `models`)     | Merged into the package of its concept                        |
-|  [03]   | Package of errors or helpers other packages call                     | Each package's error at its root, helpers folded into readers |
+|  [03]   | Package of errors or helpers other packages call                     | Failures with their owners, helpers folded into readers       |
 |  [04]   | Package split for one consumer                                       | Merged package, domain folders dividing it                    |
 |  [05]   | Package holding one concept, or one part of a concern (a key layout) | Package of the field's whole concern, or folded into a reader |
 |  [06]   | Fixed size, style, label, or path inside a library                   | Parameter with a default                                      |
@@ -75,27 +75,27 @@ Storage packages in `libs/dotnet/data/` separate operations from dependencies ea
 
 ## [04]-[ENTRY_FILES]
 
-Packages hold at most one entry file, the file their language's module system or build reads first, and a language reading none gets none:
-- Entry files hold module lines, a surface list, or host hooks their reader requires, one line per public module, and no implementation
-- Give each public item one import path. A package entry can expose items from private modules directly
-- Packages take one entry role, library or program, decided once
+Module systems, hosts and builds read the entry file first. Give each independently compiled target the entry its language requires.
+- Declare the public modules, primary contract or host hooks at the entry. Keep each capability in the module that implements it
+- Choose public paths by how callers construct and use the API. A re-export can hide a private implementation or simplify a common import
+- Each entry serves one target. A program using a library in the same package imports the library through its public API
 - Program entries parse arguments, run the composed program once, and convert its failure to an exit status
 - Host entries (plug-in, extension, build tool plugin) register what the host loads and compose library workflows
 - Files a host's manifest names take the role name the host documents
 
-| [INDEX] | [SMELL]                                                     | [REBUILD]                                                  |
-| :-----: | :---------------------------------------------------------- | :--------------------------------------------------------- |
-|  [01]   | Entry file declaring types, functions, or constants         | Items move to their concept modules, entry keeps its lines |
-|  [02]   | Barrel offering a second path to the same declarations      | Readers use the package's chosen public path               |
-|  [03]   | Program or host entry holding arguments, commands, or steps | Concept modules of the package, the entry composing them   |
-|  [04]   | Library and program entries in one package                  | Program in a product or `tests/` project of its own        |
+| [INDEX] | [SMELL]                                                     | [REBUILD]                                                |
+| :-----: | :---------------------------------------------------------- | :------------------------------------------------------- |
+|  [01]   | Entry mixing unrelated models and operations                | Move each capability to its owning module                |
+|  [02]   | Barrel forwarding every declaration indiscriminately        | Expose the capabilities callers select                   |
+|  [03]   | Program or host entry holding arguments, commands, or steps | Concept modules of the package, the entry composing them |
+|  [04]   | Targets compiling the same module tree                      | One owner, other targets importing its contract          |
 
 ## [05]-[MODULES]
 
 Modules hold one concept whole: its primary type with every member, extension, and implementation, types only it names, and steps only it reads:
 - Concepts are things a consumer names: a record with its operations, a union with its cases, a service with its composition
 - Members of a module share its subject, and a member whose subject is another concept belongs to that concept's module
-- Steps one module reads stay in it, and a module one reader reads folds into that reader
+- Keep a step near its caller. A private submodule can still own a distinct algorithm, codec or resource lifetime
 - Types serving 2 or more concepts join the module of the concept they describe, and take a module of their own once they hold operations
 - Modules differing by one value (singular and plural, single and batch) merge into one concept taking that value
 - Narrow modules (one algorithm, one shape case) mark a missing higher concept, which replaces their cluster with one deeper module
@@ -110,8 +110,8 @@ Modules hold one concept whole: its primary type with every member, extension, a
 
 ## [06]-[EXPORTS]
 
-Surface counts internal and external names, and each item has one name at one public path:
-- Implementation modules export their own declarations. Only the package entry publishes items from private modules
+Count the declarations callers have to understand. Language-specific visibility and re-export rules govern how those declarations are reached.
+- Public modules can expose a contract while their implementations stay private
 - Each export holds one concept, and members of other subjects belong to their own concept's export
 - Surface shrinks as logic rebuilds into fewer, deeper members, never as names nest under a wrapper
 - Variants of one concept are values one entry takes, in place of an export per variant
@@ -120,7 +120,7 @@ Names can share a module when they serve one concept:
 
 | [INDEX] | [SMELL]                                                           | [REBUILD]                                         |
 | :-----: | :---------------------------------------------------------------- | :------------------------------------------------ |
-|  [01]   | Second public path to a member, alias or forwarding module        | Readers import from the original public path      |
+|  [01]   | Forwarding module mirroring another module in full                | Readers use the module that owns the concept      |
 |  [02]   | Object, namespace, or static class collecting unrelated functions | Members of the concept they serve, or module each |
 |  [03]   | Names nested under a wrapper to shorten an export list            | Logic rebuilt into fewer, deeper members          |
 |  [04]   | Export serving disjoint callers                                   | Module per concept                                |
@@ -128,7 +128,7 @@ Names can share a module when they serve one concept:
 
 ## [07]-[FOLDERS]
 
-Package roots hold the manifest, the entry file, the error file, and the root concept, and domain folders hold every other module once one opens:
+Package roots hold the manifest, target entries and the root concept. Group related modules by domain.
 - Sparse packages stay flat, and a folder opens once 2 or more modules group under one domain term of the field
 - Modules sit in the domain folder their subject names, whatever folders read them
 - Each level divides by one axis: kinds of one concept under its plural (`providers`), or parts of one subsystem under its noun (`font`)
@@ -174,19 +174,19 @@ Each declaration takes the narrowest scope its readers need, stated once through
 
 ## [09]-[ERRORS]
 
-Packages that introduce failures declare one error type at their root. Its reasons distinguish the cases callers can act on.
-- Use the package error for new failures or recovery context. Return a dependency error directly when it describes the whole failure
+Failures belong to the operation or domain whose callers can act on them. A shared recovery contract belongs at the package root.
+- Return a dependency error directly when it describes the whole failure. Add context where the operation knows it
 - Reasons carry typed values, and a reason holds no message or subject string
 - Base errors every package's error builds on sit in the package owning the capability they add (formatting, diagnostics)
 - Packages extending a dependency's types and adding no failure of their own return that dependency's error and declare none
 
-| [INDEX] | [SMELL]                                                       | [REBUILD]                                        |
-| :-----: | :------------------------------------------------------------ | :----------------------------------------------- |
-|  [01]   | Package declaring more than one error type                    | One error, the others its reasons                |
-|  [02]   | Error package, module, or folder other packages share         | Each package's error at its root                 |
-|  [03]   | Error named for one reason (`ExitError` in a process package) | Package's error, former error one of its reasons |
-|  [04]   | Error helpers in a module of their own                        | Each helper in the module of the type it serves  |
-|  [05]   | Error whose reasons only wrap a dependency's error            | Dependency's error returned unchanged            |
+| [INDEX] | [SMELL]                                               | [REBUILD]                                       |
+| :-----: | :---------------------------------------------------- | :---------------------------------------------- |
+|  [01]   | Errors with identical recovery choices                | One type with the distinct causes               |
+|  [02]   | Error package, module, or folder other packages share | Failures in the domain that owns them           |
+|  [03]   | One error type per message or call site               | Typed context on the operation's failure        |
+|  [04]   | Error helpers in a module of their own                | Each helper in the module of the type it serves |
+|  [05]   | Error whose reasons only wrap a dependency's error    | Dependency's error returned unchanged           |
 
 ## [10]-[NON_SOURCE_FILES]
 
@@ -245,8 +245,8 @@ Source files group declarations into sections and a type's members into groups n
 - TypeScript: runtime schemas and data classes are `[MODELS]`, Effect services `[SERVICES]`, `Layer` values `[COMPOSITION]`
 - Swift: `@main` types are `[COMPOSITION]`, an `extension` sits in the section of the type it extends
 - Rust: traits and unit enums are `[TYPES]`, payload enums `[MODELS]`, error enums `[ERRORS]`
-- Rust: `impl` blocks sit in the section of their type, a lint pass `impl` in `[COMPOSITION]`
-- Rust: `mod` lines are `[COMPOSITION]`, `pub use` lists `[EXPORTS]`
+- Rust: `impl` blocks sit in the section of their type, a lint pass declaration and its `impl` together in `[COMPOSITION]`
+- Rust: `mod` and `pub mod` declare the module tree. Group selective `pub use` declarations with their subject or under `[EXPORTS]`
 - C++: concepts and unit enumerations are `[TYPES]`, classes and aggregates `[MODELS]`, refusal enumerations `[ERRORS]`
 - C++: module declarations, the global module fragment, imports, and includes join the preamble, `export import` lines are `[EXPORTS]`
 - MSL: `[[kernel]]` functions are `[COMPOSITION]`, `[[stitchable]]` and `[[visible]]` functions `[OPERATIONS]`, `constant` values `[CONSTANTS]`

@@ -4,13 +4,13 @@ use rustc_errors::Applicability;
 use rustc_hir::{LetStmt, LocalSource, Pat, PatKind};
 use rustc_lint::{LateContext, LateLintPass};
 
-use crate::{emit, expanded_externally, result_parts, suggest};
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-lint!(LET_DISCARD: "`let _` statements discarding a value that is not `()`, a future, a `Result`, or a value with a destructor, which `_ =` discards with no binding");
+use crate::origins::expanded_externally;
+use crate::report::{emit, suggest};
+use crate::types::result_parts;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
+
+lint!(LET_DISCARD: "`let _` statements discarding a value that is not `()`, a future, a `Result`, or a value with a destructor, which `_ =` discards with no binding");
 
 impl<'tcx> LateLintPass<'tcx> for Pass {
     fn check_local(&mut self, cx: &LateContext<'tcx>, local: &'tcx LetStmt<'tcx>) {

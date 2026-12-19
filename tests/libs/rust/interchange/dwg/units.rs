@@ -1,12 +1,11 @@
 use std::assert_matches;
 
 use approx::assert_relative_eq;
-use rasm_dwg::linework::{Projection, layers};
-use rasm_dwg::{CadError, Unit};
+use rasm_dwg::{CadError, Projection, Unit};
 use rstest::rstest;
 use uom::si::length::meter;
 
-use crate::{Failure, TOLERANCE, mm_doc};
+use crate::{Failure, PROJECTION, mm_doc};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -29,41 +28,17 @@ use crate::{Failure, TOLERANCE, mm_doc};
 #[case::hectometers(16, Unit::Hectometers, 100.0)]
 #[case::gigameters(17, Unit::Gigameters, 1.0e9)]
 #[case::astronomical_units(18, Unit::AstronomicalUnits, 149_597_870_700.0)]
-#[case::light_years(19, Unit::LightYears, 9.460_730_472_580_8e15)]
-#[case::parsecs(20, Unit::Parsecs, 648_000.0 * 149_597_870_700.0 / core::f64::consts::PI)]
+#[case::light_years(19, Unit::LightYears, 9.460_730_472_580_8e15, 2.0e-7)]
+#[case::parsecs(20, Unit::Parsecs, 648_000.0 * 149_597_870_700.0 / core::f64::consts::PI, 2.0e-7)]
 #[case::us_survey_feet(21, Unit::UsSurveyFeet, 1200.0 / 3937.0)]
 #[case::us_survey_inches(22, Unit::UsSurveyInches, 100.0 / 3937.0)]
 #[case::us_survey_yards(23, Unit::UsSurveyYards, 3600.0 / 3937.0)]
 #[case::us_survey_miles(24, Unit::UsSurveyMiles, 5280.0 * 1200.0 / 3937.0)]
-fn all_24_insunits_codes_convert_to_si_meters(#[case] code: i16, #[case] want_unit: Unit, #[case] meters: f64) -> Result<(), Failure> {
-    let tolerance = match want_unit {
-        Unit::LightYears | Unit::Parsecs => 2.0e-7,
-        Unit::Inches
-        | Unit::Feet
-        | Unit::Miles
-        | Unit::Millimeters
-        | Unit::Centimeters
-        | Unit::Meters
-        | Unit::Kilometers
-        | Unit::Microinches
-        | Unit::Mils
-        | Unit::Yards
-        | Unit::Angstroms
-        | Unit::Nanometers
-        | Unit::Microns
-        | Unit::Decimeters
-        | Unit::Dekameters
-        | Unit::Hectometers
-        | Unit::Gigameters
-        | Unit::AstronomicalUnits
-        | Unit::UsSurveyFeet
-        | Unit::UsSurveyInches
-        | Unit::UsSurveyYards
-        | Unit::UsSurveyMiles => 1.0e-12,
-    };
+fn all_24_insunits_codes_convert_to_si_meters(#[case] code: i16, #[case] want_unit: Unit, #[case] meters: f64, #[case(default(1.0e-12))] tolerance: f64) -> Result<(), Failure> {
+    assert_eq!(Unit::from_repr(code), Some(want_unit));
     let mut doc = mm_doc();
     doc.header.insertion_units = code;
-    let (resolved, _) = layers(&mut doc, &Projection { tolerance: TOLERANCE, .. })?;
+    let (resolved, _) = PROJECTION.layers(&mut doc)?;
     assert_relative_eq!(resolved.get::<meter>(), meters, max_relative = tolerance);
     Ok(())
 }
@@ -75,9 +50,9 @@ fn all_24_insunits_codes_convert_to_si_meters(#[case] code: i16, #[case] want_un
 fn invalid_insunits_codes_are_refused_unless_overridden(#[case] code: i16) -> Result<(), Failure> {
     let mut doc = mm_doc();
     doc.header.insertion_units = code;
-    let got = layers(&mut doc, &Projection { tolerance: TOLERANCE, .. });
+    let got = PROJECTION.layers(&mut doc);
     assert_matches!(got, Err(errors) if matches!(errors.first(), CadError::Unit { code: found } if *found == code), "code {code}");
-    let (overridden, _) = layers(&mut doc, &Projection { tolerance: TOLERANCE, unit: Some(Unit::Meters), .. })?;
+    let (overridden, _) = Projection { unit: Some(Unit::Meters), ..PROJECTION }.layers(&mut doc)?;
     assert_relative_eq!(overridden.get::<meter>(), 1.0, max_relative = 1.0e-12);
     Ok(())
 }
