@@ -7,6 +7,7 @@ import { type DiagLogger, DiagLogLevel, diag, ROOT_CONTEXT, trace } from '@opent
 import { diagLogLevelFromString, getBooleanFromEnv, getStringFromEnv, getStringListFromEnv, W3CTraceContextPropagator } from '@opentelemetry/core';
 import { EnvironmentGetter } from '@opentelemetry/propagator-env-carrier';
 import type { ConfigurationModel } from '@opentelemetry/sdk-config';
+import { LoggerProvider } from '@opentelemetry/sdk-logs';
 import type { StartSdkFromEnvOptions } from '@opentelemetry/sdk-node';
 import { ATTR_PROCESS_PID, METRIC_V8JS_GC_DURATION } from '@opentelemetry/semantic-conventions/incubating';
 import { Operation } from '@rasm/metrics/operation';
@@ -100,9 +101,7 @@ const startSdk = (launch: { readonly start: () => { readonly shutdown: () => Pro
     ).pipe(Effect.asVoid);
 
 const activeSignalsLayer = Effect.fnUntraced(function* (instrumentations: StartSdkFromEnvOptions['instrumentations']) {
-    const [traceSdk, logsSdk] = yield* Effect.all([importModule(() => import('@opentelemetry/sdk-trace'), '@opentelemetry/sdk-trace').pipe(Effect.tapError(warnFailure), Effect.option), importModule(() => import('@opentelemetry/sdk-logs'), '@opentelemetry/sdk-logs').pipe(Effect.tapError(warnFailure), Effect.option)], {
-        concurrency: 'unbounded',
-    });
+    const traceSdk = yield* importModule(() => import('@opentelemetry/sdk-trace'), '@opentelemetry/sdk-trace').pipe(Effect.tapError(warnFailure), Effect.option);
     yield* Option.liftPredicate(instrumentations?.flat() ?? [], Array.isReadonlyArrayNonEmpty).pipe(
         Option.map(
             Effect.fnUntraced(function* (flat) {
@@ -118,7 +117,7 @@ const activeSignalsLayer = Effect.fnUntraced(function* (instrumentations: StartS
     return Layer.mergeAll(
         Layer.empty,
         ...Array.liftPredicate(() => Option.exists(traceSdk, ({ TracerProvider }) => OtelRuntime.slots.trace.read() instanceof TracerProvider))(OtelTracer.layerGlobal),
-        ...Option.flatMap(logsSdk, ({ LoggerProvider }) => Option.liftPredicate(OtelRuntime.slots.logs.read(), (provider) => provider instanceof LoggerProvider)).pipe(
+        ...Option.liftPredicate(OtelRuntime.slots.logs.read(), (provider) => provider instanceof LoggerProvider).pipe(
             Option.map((provider) => Layer.provide(OtelLogger.layer({}), Layer.succeed(OtelLogger.OtelLoggerProvider, provider))),
             Option.toArray,
         ),
