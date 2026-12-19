@@ -21,7 +21,7 @@ internal static class AppKitAppearance {
 
     private sealed record MeasuredMetrics(NFloat FontSize, string Culture, long Version, TextFace Face, TextFace Code, float ControlHeight);
 
-    private sealed record CachedAppearance(string AppearanceName, NFloat FontSize, float Headroom, string Culture, long Version, HashSet<DisplayChoice> Choices, HostAppearance Value);
+    private sealed record CachedAppearance(Option<string> Name, MeasuredMetrics Metrics, HostAppearance Value);
 
     private static readonly Configuration s_displayP3 = new(RgbConfiguration.DisplayP3);
     private static readonly Atom<long> s_version = Atom(0L);
@@ -71,38 +71,31 @@ internal static class AppKitAppearance {
     internal static IO<HostAppearance> Read(NSView view, Shaping shaping)
         => IO.lift(() => PaneHost.OnMain(() => {
             NSAppearance appearance = view.EffectiveAppearance;
-            string name = appearance.Name ?? "";
-            NFloat size = NSFont.SystemFontSize;
+            Option<string> name = Optional(appearance.Name);
             float headroom = Optional(view.Window).Bind(static window => Optional(window.Screen))
                 .Map(static screen => (float)screen.MaximumExtendedDynamicRangeColorComponentValue).IfNone(1f);
             CultureInfo culture = CultureInfo.CurrentUICulture;
-            long version = s_version.Value;
+            MeasuredMetrics metrics = Metrics(NSFont.SystemFontSize, culture.Name, s_version.Value);
             HashSet<DisplayChoice> choices = Choices;
             Atom<Option<CachedAppearance>> slot = s_views.GetValue(view, static _ => Atom(Option<CachedAppearance>.None));
             return slot.Value
-                .Filter(cached => string.Equals(cached.AppearanceName, name, StringComparison.Ordinal)
-                    && cached.FontSize == size
-                    && cached.Headroom == headroom
-                    && string.Equals(cached.Culture, culture.Name, StringComparison.Ordinal)
-                    && cached.Version == version
-                    && cached.Choices == choices)
-                .Map(cached => FinSucc(cached.Value with { Shaping = shaping }))
-                .IfNone(() => Measured(appearance, name, size, headroom, culture, version, choices, shaping).Map(read => {
-                    _ = slot.Swap(_ => Some(new CachedAppearance(name, size, headroom, culture.Name, version, choices, read)));
+                .Filter(cached => cached.Name == name && cached.Metrics == metrics && cached.Value.Headroom == headroom && cached.Value.Choices == choices)
+                .Map(cached => Fin.Succ(cached.Value with { Shaping = shaping }))
+                .IfNone(() => Measured(appearance, metrics, headroom, culture, choices, shaping).Map(read => {
+                    _ = slot.Swap(_ => Some(new CachedAppearance(name, metrics, read)));
                     return read;
                 }));
         }));
 
     private static Fin<HostAppearance> Measured(
-        NSAppearance appearance, string name, NFloat size, float headroom, CultureInfo culture, long version, HashSet<DisplayChoice> choices, Shaping shaping) {
+        NSAppearance appearance, MeasuredMetrics metrics, float headroom, CultureInfo culture, HashSet<DisplayChoice> choices, Shaping shaping) {
         StrongBox<Option<Palette>> palette = new();
         appearance.PerformAsCurrentDrawingAppearance(() => palette.Value = (Tone(NSColor.WindowBackground), Tone(NSColor.Label), Tone(NSColor.ControlAccent))
             .Apply(static (ground, ink, accent) => new Palette(ground, ink, accent)).As());
-        MeasuredMetrics metrics = Metrics(size, culture.Name, version);
-        return palette.Value.ToFin(Fault.Of(UIReason.Refused, name)).Map(colors => new HostAppearance(
+        return palette.Value.ToFin(Fault.Of(UIReason.Refused, appearance)).Map(colors => new HostAppearance(
             colors,
             metrics.Face,
-            (float)size,
+            (float)metrics.FontSize,
             metrics.ControlHeight,
             Rounding.Standard.Share,
             Repeat,
@@ -144,7 +137,7 @@ internal static class AppKitAppearance {
                 (Center: NSNotificationCenter.DefaultCenter, Name: NSLocale.CurrentLocaleDidChangeNotification),
                 (Center: NSNotificationCenter.DefaultCenter, Name: NSApplication.DidChangeScreenParametersNotification),
                 (Center: NSWorkspace.SharedWorkspace.NotificationCenter, Name: NSWorkspace.DisplayOptionsDidChangeNotification))
-            .Traverse(row => Observing(row.Center, row.Name, _ => {
+            .Traverse(row => Observing(row.Center, row.Name, notification => {
                 _ = Invalidate();
                 _ = PaneHost.Observed(changed.RunSafe(), nameof(AppKitAppearance), faulted);
             })).As());

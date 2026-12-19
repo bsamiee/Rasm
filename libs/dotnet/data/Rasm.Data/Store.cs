@@ -144,7 +144,7 @@ public sealed class Store : IAsyncDisposable {
             .Bind(policy => policy.Retry.Map(schedule => (policy, schedule)));
         return retry.Match(
             Some: held => IO.lift(() => held.Schedule.Run().GetEnumerator()).Using(delays =>
-                Monad.recur<IO, int, T>(1, attempt => Started(effect, activity, attempt)
+                Monad.recur(1, attempt => Started(effect, activity, attempt)
                     .Map(value => {
                         Recorded(activity, attempt, None, None);
                         return Next.Done<int, T>(value);

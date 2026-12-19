@@ -59,16 +59,13 @@ public closed partial record Part {
 
         // --- [GESTURES]
 
-        internal Option<CursorShape> HoverCursor(HitTarget aim, SKPoint at, KeyModifiers modifiers)
-            => aim.Frame.Map(_ => Boxed ? CursorShape.Crosshair : CursorShape.Grab);
-
         internal Option<Reply> Grasped(Gesture gesture, HitTarget aim)
-            => (gesture switch {
-                Gesture.Press { Clicks: >= 2 } => aim.Frame.Map(frame => Tracking(frame, (start, next) => next is Gesture.Press ? Cycled(frame, start) : None)),
-                Gesture.Press when Boxed => aim.Frame.Map(Boxing),
+            => aim.Frame.Bind(frame => (gesture switch {
+                Gesture.Press { Clicks: >= 2 } => Tracking(frame, (start, next) => next is Gesture.Press ? Cycled(frame, start) : None),
+                Gesture.Press when Boxed => Boxing(frame),
                 Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Perform
-                    or Gesture.Typed or Gesture.Composing or Gesture.EditText => aim.Frame.Map(frame => Panning(frame, Extent(aim))),
-            }).Bind(tracking => tracking.Began(gesture));
+                    or Gesture.Typed or Gesture.Composing or Gesture.EditText => Panning(frame, Extent(aim)),
+            }).Began(gesture));
 
         internal Option<Reply> Acted(Gesture gesture, HitTarget aim)
             => aim.Frame.Bind(frame => Tracking(frame, (start, next) => next switch {

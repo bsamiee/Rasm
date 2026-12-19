@@ -32,7 +32,7 @@ public static class EtoAppearance {
         float ControlHeight,
         NodaTime.Duration Repeat);
 
-    private sealed record CachedAppearance(string Culture, long Version, Palette Palette, HashSet<DisplayChoice> Choices, MeasuredMetrics Metrics, HostAppearance Value);
+    private sealed record CachedAppearance(MeasuredMetrics Metrics, HostAppearance Value);
 
     private static readonly Atom<long> s_version = Atom(0L);
     private static readonly Atom<Option<MeasuredMetrics>> s_metrics = Atom(Option<MeasuredMetrics>.None);
@@ -55,16 +55,12 @@ public static class EtoAppearance {
         => IO.lift(() => PaneHost.OnUi(() => {
             CultureInfo culture = CultureInfo.CurrentUICulture;
             long version = s_version.Value;
-            Palette palette = new(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight));
+            Rasm.UI.Styling.Palette palette = new(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight));
             HashSet<DisplayChoice> choices = Wpf(control) ? Chosen() : OperatingSystem.IsMacOS() ? AppKitAppearance.Choices : [];
             MeasuredMetrics metrics = Metrics(culture.Name, version);
             Atom<Option<CachedAppearance>> slot = s_controls.GetValue(control, static _ => Atom(Option<CachedAppearance>.None));
             return slot.Value
-                .Filter(cached => string.Equals(cached.Culture, culture.Name, StringComparison.Ordinal)
-                    && cached.Version == version
-                    && cached.Palette == palette
-                    && cached.Choices == choices
-                    && cached.Metrics == metrics)
+                .Filter(cached => cached.Metrics == metrics && cached.Value.Palette == palette && cached.Value.Choices == choices)
                 .Map(cached => cached.Value with { Shaping = shaping })
                 .IfNone(() => {
                     HostAppearance built = new(
@@ -79,7 +75,7 @@ public static class EtoAppearance {
                         CodeFace = metrics.Code,
                         Choices = choices,
                     };
-                    _ = slot.Swap(_ => Some(new CachedAppearance(culture.Name, version, palette, choices, metrics, built)));
+                    _ = slot.Swap(_ => Some(new CachedAppearance(metrics, built)));
                     return built;
                 });
         }));

@@ -1,4 +1,3 @@
-using System.Diagnostics.CodeAnalysis;
 using System.Numerics;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Quantities;
@@ -13,25 +12,25 @@ namespace Rasm.UI.Accessibility;
 // --- [TYPES] ---------------------------------------------------------------------------
 
 [Flags]
-public enum AccessChangeKind : uint {
-    None = 0u,
-    Role = 1u << 0,
-    Label = 1u << 1,
-    Help = 1u << 2,
-    Validation = 1u << 3,
-    Value = 1u << 4,
-    Text = 1u << 5,
-    Selection = 1u << 6,
-    Range = 1u << 7,
-    Expanded = 1u << 8,
-    Enabled = 1u << 9,
-    Actions = 1u << 10,
-    Structure = 1u << 11,
-    Geometry = 1u << 12,
-    Relations = 1u << 13,
-    Live = 1u << 14,
-    Collection = 1u << 15,
-    Grid = 1u << 16,
+public enum AccessChangeKind {
+    None = 0,
+    Role = 1 << 0,
+    Label = 1 << 1,
+    Help = 1 << 2,
+    Validation = 1 << 3,
+    Value = 1 << 4,
+    Text = 1 << 5,
+    Selection = 1 << 6,
+    Range = 1 << 7,
+    Expanded = 1 << 8,
+    Enabled = 1 << 9,
+    Actions = 1 << 10,
+    Structure = 1 << 11,
+    Geometry = 1 << 12,
+    Relations = 1 << 13,
+    Live = 1 << 14,
+    Collection = 1 << 15,
+    Grid = 1 << 16,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -56,9 +55,14 @@ public sealed record AccessRange(double Value, double Min, double Max) {
     public Option<double> LargeStep { get; init; }
     public bool Settable { get; init; }
     public Option<string> Description { get; init; }
+
+    internal static Option<AccessRange> From(Option<AccessValue> value)
+        => value.Bind(static held => held is AccessValue.Ranged range
+            ? Some(new AccessRange(range.Value, range.Min, range.Max) { Settable = range.Settable, Description = range.Description })
+            : None);
 }
 
-public sealed record AccessGrid {
+public sealed record AccessGrid : Semigroup<AccessGrid> {
     public Option<int> RowCount { get; init; }
     public Option<int> ColumnCount { get; init; }
     public Option<int> RowIndex { get; init; }
@@ -79,7 +83,7 @@ public sealed record AccessGrid {
         };
 }
 
-public sealed record AccessCollection {
+public sealed record AccessSet : Semigroup<AccessSet> {
     public Option<int> PositionInSet { get; init; }
     public Option<int> SetSize { get; init; }
     public Option<int> Level { get; init; }
@@ -88,7 +92,7 @@ public sealed record AccessCollection {
     public bool MultiSelectable { get; init; }
     public bool Selected { get; init; }
 
-    public AccessCollection Combine(AccessCollection rhs)
+    public AccessSet Combine(AccessSet rhs)
         => new() {
             PositionInSet = PositionInSet | rhs.PositionInSet,
             SetSize = SetSize | rhs.SetSize,
@@ -100,7 +104,7 @@ public sealed record AccessCollection {
         };
 }
 
-public sealed record AccessRelations {
+public sealed record AccessRelations : Semigroup<AccessRelations> {
     public Option<Key> Controls { get; init; }
     public Option<Key> DescribedBy { get; init; }
     public Option<Key> ErrorMessage { get; init; }
@@ -113,11 +117,11 @@ public sealed record AccessRelations {
             DescribedBy = DescribedBy | rhs.DescribedBy,
             ErrorMessage = ErrorMessage | rhs.ErrorMessage,
             ActiveDescendant = ActiveDescendant | rhs.ActiveDescendant,
-            Owns = Owns.IsEmpty ? rhs.Owns : rhs.Owns.IsEmpty ? Owns : (Owns + rhs.Owns).Distinct().Strict(),
+            Owns = (Owns + rhs.Owns).Distinct().Strict(),
         };
 }
 
-public sealed record AccessValidation(bool Invalid) {
+public sealed record AccessValidation(bool Invalid) : Semigroup<AccessValidation> {
     public Option<string> Message { get; init; }
     public bool Required { get; init; }
 
@@ -133,31 +137,26 @@ public sealed record Accessible : Monoid<Accessible> {
 
     static Accessible Monoid<Accessible>.Empty => Derived;
 
-    [SetsRequiredMembers]
-    public Accessible() { }
-
-    private Accessible(Unit _) { }
-
-    public required Option<AccessRole> Role { get; init; }
-    public required Option<string> Label { get; init; }
-    public required Option<string> Help { get; init; }
-    public required Option<Shortcut> Shortcut { get; init; }
-    public required Option<AccessValue> Value { get; init; }
-    public required Option<bool> Expanded { get; init; }
-    public required Option<PhysicalAxis> Orientation { get; init; }
-    public required AccessLive Live { get; init; } = AccessLive.Inherited;
-    public required Option<ChartDescription> Chart { get; init; }
-    public required Option<Key> LabelledBy { get; init; }
+    public Option<AccessRole> Role { get; init; }
+    public Option<string> Label { get; init; }
+    public Option<string> Help { get; init; }
+    public Option<Shortcut> Shortcut { get; init; }
+    public Option<AccessValue> Value { get; init; }
+    public Option<bool> Expanded { get; init; }
+    public Option<PhysicalAxis> Orientation { get; init; }
+    public AccessLive Live { get; init; } = AccessLive.Inherited;
+    public Option<ChartDescription> Chart { get; init; }
+    public Option<Key> LabelledBy { get; init; }
     public Option<AccessText> Text { get; init; }
     public Option<AccessRange> Range { get; init; }
     public Option<AccessGrid> Grid { get; init; }
-    public Option<AccessCollection> Collection { get; init; }
+    public Option<AccessSet> Collection { get; init; }
     public Option<AccessRelations> Relations { get; init; }
     public Option<AccessValidation> Validation { get; init; }
     public Option<string> StatusText { get; init; }
 
     public Accessible Combine(Accessible rhs)
-        => new(unit) {
+        => new() {
             Role = Role | rhs.Role,
             Label = Label | rhs.Label,
             Help = Help | rhs.Help,
@@ -170,18 +169,15 @@ public sealed record Accessible : Monoid<Accessible> {
             LabelledBy = LabelledBy | rhs.LabelledBy,
             Text = Text | rhs.Text,
             Range = Range | rhs.Range,
-            Grid = CombineOption(Grid, rhs.Grid, static (left, right) => left.Combine(right)),
-            Collection = CombineOption(Collection, rhs.Collection, static (left, right) => left.Combine(right)),
-            Relations = CombineOption(Relations, rhs.Relations, static (left, right) => left.Combine(right)),
-            Validation = CombineOption(Validation, rhs.Validation, static (left, right) => left.Combine(right)),
+            Grid = Merge(Grid, rhs.Grid),
+            Collection = Merge(Collection, rhs.Collection),
+            Relations = Merge(Relations, rhs.Relations),
+            Validation = Merge(Validation, rhs.Validation),
             StatusText = StatusText | rhs.StatusText,
         };
 
-    private static Option<T> CombineOption<T>(Option<T> left, Option<T> right, Func<T, T, T> combine)
-        => (left, right) switch {
-            ({ IsSome: true }, { IsSome: true }) => left.Bind(first => right.Map(second => combine(first, second))),
-            _ => left | right,
-        };
+    internal static Option<T> Merge<T>(Option<T> left, Option<T> right) where T : Semigroup<T>
+        => left.Bind(first => right.Map(first.Combine)) || left || right;
 
     internal Option<string> Spoken(QuantityFormat format)
         => Joined(Seq(Label, Value.Map(value => value.Spoken(format)), StatusText, Validation.Filter(static held => held.Invalid).Bind(static held => held.Message)).Somes());

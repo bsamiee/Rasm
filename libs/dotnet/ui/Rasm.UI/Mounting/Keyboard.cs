@@ -28,7 +28,7 @@ internal sealed record Keyboard {
 
     internal Option<Seq<Key>> Focused => Focus.Map(static focus => focus.Node);
 
-    internal Option<Key> Pane => Entering.Map(static session => session.Pane) | Focus.Filter(static focus => focus.Traversed).Bind(static focus => focus.Node.Head);
+    internal Option<Key> Pane => Entering.Map(static session => session.Pane) || Focus.Filter(static focus => focus.Traversed).Bind(static focus => focus.Node.Head);
 
     // --- [TRANSITIONS]
 
@@ -40,19 +40,20 @@ internal sealed record Keyboard {
 
     internal Part Editing(PartOwner owner)
         => owner.Part is Part.Enter entry
-            ? Entering.Filter(session => session.Field == new Key.Path(owner.Path)).Map(session => (Part)(entry with {
+            ? Entering.Filter(session => session.Field == new Key.Path(owner.Path)).Map<Part>(session => entry with {
                 Text = entry.Text with { Value = Some(session.Selection.Text) },
                 Selection = Some(new Bound<TextSelection>(entry.Text.Key, entry.Text.Name, Some(session.Selection),
                     edit => entry.Selection.Map(selection => selection.Edited(edit)).IfNone(unitIO))),
                 Editor = session.Editor,
-            })).IfNone(owner.Part)
+            }).IfNone(owner.Part)
             : owner.Part;
 
     internal Keyboard Entered(Option<Track> track)
         => this with {
             Entering = track.Bind(static held => held.Entering).Map(next => Entering
-                .Filter(prior => prior.Field == next.Field && next.Revision is 0 && prior.Editor.IsSome)
-                .Bind(prior => prior.Editor.Map(was => {
+                .Filter(prior => prior.Field == next.Field && next.Revision is 0)
+                .Bind(static prior => prior.Editor)
+                .Map(was => {
                     TextEditorState merged = was.Settle(commit: true, next.Rules) with {
                         Selection = next.Selection,
                         Revision = was.Revision + 1,
@@ -65,8 +66,8 @@ internal sealed record Keyboard {
                         CanRedo = merged.CanRedo,
                         Editor = Some(merged),
                     };
-                }))
-                .IfNone(next)) | Entering,
+                })
+                .IfNone(next)) || Entering,
         };
 
     internal (Keyboard Next, Seq<IO<Unit>> Effects) Committed
@@ -85,6 +86,7 @@ internal sealed record Keyboard {
                 || map.Node(held.Node).Exists(static layout => layout.View is View.Plotted { Crosshair.IsSome: true })));
         return this with {
             Focus = focus,
+            Pending = Pending.Filter(pending => map.Speaks(pending.Node)),
             Entering = Entering.Filter(session => focus.Bind(held => map.Owner(held.Node)).Exists(owner => session.Field == new Key.Path(owner.Path))),
         };
     }
@@ -112,7 +114,7 @@ internal sealed record Keyboard {
 
     internal Option<(Shortcut Shortcut, Seq<Key> Target)> Chorded(HitMap map, Key pane, InputEvent.Pressed pressed) {
         Key first = Focused.Bind(static focus => focus.Head).IfNone(pane);
-        return toSeq(map.Panes.Map(static held => held.Tree).OrderBy(tree => tree.Pane != first))
+        return toSeq(map.Panes.Map(static held => held.Tree).Filter(tree => !map.Inert(tree.Pane)).OrderBy(tree => tree.Pane != first))
             .Bind(static tree => tree.Shortcuts)
             .Choose(layout => from shortcut in layout.View.Spoken.Shortcut
                               where shortcut.Struck(pressed.Key, pressed.Modifiers) && (Entering.IsNone || !shortcut.Rests)
@@ -160,82 +162,57 @@ public sealed partial record Mount {
 
     private Mount Keyed(Key pane, InputEvent.Pressed pressed, NodaTime.Duration now) {
         HitMap map = Laid.Map;
+        KeyModifiers modifiers = pressed.Modifiers;
         KeyName key = Shortcut.Canonical(pressed.Key);
-        Mount held = Remodified(pressed.Modifiers);
+        Mount held = Remodified(modifiers);
         Mount resting = held with { Keys = held.Keys with { Pending = None } };
-        return (held.Keys.Recorded(map, pressed, key).Map(recorded => (held with { Keys = recorded.Next }).WithEffects(recorded.Effects).Handled)
-            || resting.TextKeyed(map, pane, key, pressed.Modifiers)
+        Option<Act> action = Act.Of(key, modifiers);
+        return (resting.Keys.Recorded(map, pressed, key).Map(recorded => (resting with { Keys = recorded.Next }).WithEffects(recorded.Effects).Handled)
+            || resting.Keys.Focused.Bind(focus => map.Owner(focus).Bind(owner => TextKeyed(focus, owner)))
             || (key is ConsoleKey.Escape
                 ? resting.Pointers.Capture.IsSome && resting.Keys.Entering.IsNone ? Some(resting.Cancel().Handled) : Acted()
-                : Followed() || Chorded() || Acted())
-            || Keyboard.Numeric(key, Theme.Host.Format.Culture.NumberFormat).Bind(text => resting.Numbered(text, pressed.Modifiers, now))).IfNone(resting);
+                : held.Keys.Pending.Filter(pending => now < pending.Due && pending.Next.Struck(key, modifiers) && map.Speaks(pending.Node))
+                    .Bind(pending => Struck(pending.Next, pending.Node))
+                    || resting.Keys.Chorded(map, pane, pressed).Bind(bound => Struck(bound.Shortcut, bound.Target))
+                    || Acted())
+            || Keyboard.Numeric(key, Theme.Host.Format.Culture.NumberFormat).Bind(text => resting.Numbered(text, modifiers, now))).IfNone(resting);
 
-        Option<Mount> Acted() => Act.Of(key, pressed.Modifiers).Bind(act => resting.Targeted(pane, new InputEvent.Perform(act, new Target.Focused()) { Modifiers = pressed.Modifiers }));
+        Option<Mount> Acted() => action.Bind(act => resting.Targeted(pane, new InputEvent.Perform(act, new Target.Focused()) { Modifiers = modifiers }));
 
-        Option<Mount> Followed()
-            => from pending in held.Keys.Pending
-               where now < pending.Due && pending.Next.Struck(key, pressed.Modifiers) && map.Speaks(pending.Node)
-               from performed in resting.Addressed(map, new Gesture.Perform(Act.Press), pending.Node)
-               select performed;
-
-        Option<Mount> Chorded()
-            => resting.Keys.Chorded(map, pane, pressed).Bind(bound => bound.Shortcut switch {
+        Option<Mount> Struck(Shortcut shortcut, Seq<Key> target)
+            => shortcut switch {
                 Shortcut.Pressed { Then: { IsSome: true } then } =>
-                    then.Map(next => (resting with { Keys = resting.Keys with { Pending = Some((next, bound.Target, now + Waits.Chord)) } }).Handled),
-                Shortcut.Pressed => resting.Addressed(map, new Gesture.Perform(Act.Press), bound.Target),
+                    then.Map(next => (resting with { Keys = resting.Keys with { Pending = Some((next, target, now + Waits.Chord)) } }).Handled),
+                Shortcut.Pressed => resting.Addressed(map, new Gesture.Perform(Act.Press), target),
                 Shortcut.Held when resting.Keys.Held.ContainsKey(key) || pressed.Repeated => Some(resting.Handled),
-                Shortcut.Held => (resting with { Keys = resting.Keys with { Held = resting.Keys.Held.AddOrUpdate(key, bound.Target) } })
-                    .Addressed(map, new Gesture.Perform(Act.Press), bound.Target),
-            });
+                Shortcut.Held => (resting with { Keys = resting.Keys with { Held = resting.Keys.Held.AddOrUpdate(key, target) } })
+                    .Addressed(map, new Gesture.Perform(Act.Press), target),
+            };
+
+        Option<Mount> TextKeyed(Seq<Key> focus, PartOwner owner) {
+            bool editing = owner.Part is Part.Enter && resting.Keys.Entering.Exists(session => session.Field == new Key.Path(owner.Path));
+            bool shift = modifiers.HasFlag(KeyModifiers.Shift);
+            bool primary = modifiers.HasFlag(KeyModifiers.Primary);
+            bool mac = OperatingSystem.IsMacOS();
+            bool word = mac ? modifiers.HasFlag(KeyModifiers.Option) : primary || modifiers.HasFlag(KeyModifiers.Control);
+            return (key, modifiers, editing) switch {
+                (char or ConsoleKey, _, false) when owner.Part is not Part.Select => None,
+                (ConsoleKey.Backspace, _, true) => Edit(new TextEditCommand.Delete(Forward: false, ByWord: word, ToLineEnd: mac && primary)),
+                (ConsoleKey.Delete, _, true) => Edit(new TextEditCommand.Delete(Forward: true, ByWord: word, ToLineEnd: false)),
+                ('z', KeyModifiers.Primary, true) => Edit(new TextEditCommand.Undo()),
+                ('z', KeyModifiers.Primary | KeyModifiers.Shift, true) or ('y', KeyModifiers.Primary, true) => Edit(new TextEditCommand.Redo()),
+                ('v', KeyModifiers.Primary, true) or (ConsoleKey.Enter, KeyModifiers.None or KeyModifiers.Shift, true) or (ConsoleKey.Escape, _, true) => Acted(),
+                ('a' or 'c' or 'x', KeyModifiers.Primary, true) or ('a' or 'c', KeyModifiers.Primary, false) => action.Bind(Perform),
+                (char glyph, _, true) when !primary && !char.IsControl(glyph) && (mac || !modifiers.HasFlag(KeyModifiers.Control))
+                    => resting.NumericEntry(map).IsSome ? None : Some(resting),
+                (ConsoleKey, _, _) when editing || shift => action.Filter(static act => act.Toward.IsSome).Bind(Perform),
+                (char or ConsoleKey, _, _) => None,
+            };
+
+            Option<Mount> Edit(TextEditCommand command) => resting.Performed(map, owner, focus, new Gesture.EditText(command) { Modifiers = modifiers });
+            Option<Mount> Perform(Act act) => resting.Performed(map, owner, focus, new Gesture.Perform(act) { Modifiers = modifiers });
+        }
     }
-
-    private Option<Mount> TextKeyed(HitMap map, Key pane, KeyName key, KeyModifiers modifiers)
-        => Keys.Focused.Bind(focus => map.Owner(focus).Bind(owner => owner.Part switch {
-            Part.Enter when Keys.Entering.Exists(session => session.Field == new Key.Path(owner.Path)) => EnteringKey(map, pane, focus, key, modifiers),
-            Part.Select => SelectingKey(map, focus, key, modifiers),
-            _ => Option<Mount>.None,
-        }));
-
-    private Option<Mount> EnteringKey(HitMap map, Key pane, Seq<Key> focus, KeyName key, KeyModifiers modifiers) {
-        bool word = OperatingSystem.IsMacOS() ? modifiers.HasFlag(KeyModifiers.Option) : modifiers.HasFlag(KeyModifiers.Control);
-        bool primary = modifiers.HasFlag(KeyModifiers.Primary);
-        bool shift = modifiers.HasFlag(KeyModifiers.Shift);
-        bool altOrCtrl = modifiers.HasFlag(KeyModifiers.Option) || modifiers.HasFlag(KeyModifiers.Control);
-
-        return (key, primary, shift, altOrCtrl) switch {
-            (ConsoleKey.Backspace, _, _, _) => Edited(map, focus, new Gesture.EditText(new TextEditCommand.Delete(Forward: false, ByWord: word, ToLineEnd: OperatingSystem.IsMacOS() && primary)) { Modifiers = modifiers }),
-            (ConsoleKey.Delete, _, _, _) => Edited(map, focus, new Gesture.EditText(new TextEditCommand.Delete(Forward: true, ByWord: word, ToLineEnd: false)) { Modifiers = modifiers }),
-            ('z', true, false, false) => Edited(map, focus, new Gesture.EditText(new TextEditCommand.Undo()) { Modifiers = modifiers }),
-            ('z', true, true, false) or ('y', true, false, false) => Edited(map, focus, new Gesture.EditText(new TextEditCommand.Redo()) { Modifiers = modifiers }),
-            ('a', true, false, false) => Edited(map, focus, new Gesture.Perform(Act.SelectAll) { Modifiers = modifiers }),
-            ('c', true, false, false) => Edited(map, focus, new Gesture.Perform(Act.Copy) { Modifiers = modifiers }),
-            ('x', true, false, false) => Edited(map, focus, new Gesture.Perform(Act.Cut) { Modifiers = modifiers }),
-            ('v', true, false, false) => Targeted(pane, new InputEvent.Perform(Act.Paste, new Target.Focused()) { Modifiers = modifiers }),
-            (ConsoleKey.Enter, false, _, false) => Targeted(pane, new InputEvent.Perform(Act.Confirm, new Target.Focused()) { Modifiers = modifiers }),
-            (ConsoleKey.Escape, _, _, _) => Targeted(pane, new InputEvent.Perform(Act.Cancel, new Target.Focused()) { Modifiers = modifiers }),
-            (ConsoleKey.LeftArrow or ConsoleKey.RightArrow or ConsoleKey.UpArrow or ConsoleKey.DownArrow
-                or ConsoleKey.Home or ConsoleKey.End or ConsoleKey.PageUp or ConsoleKey.PageDown, _, _, _)
-                => Act.Of(key, KeyModifiers.None).Bind(act => Part.Select.MoveFor(act, modifiers))
-                    .Bind(move => Edited(map, focus, new Gesture.EditText(new TextEditCommand.Move(move.Direction, move.Extend)) { Modifiers = modifiers })),
-            (char glyph, false, _, _) when !char.IsControl(glyph) && (!modifiers.HasFlag(KeyModifiers.Control) || OperatingSystem.IsMacOS())
-                => Keys.Entering.Exists(session => session.Selection.Marked.IsNone && Laid.Openings.Layers(map).Exists(view =>
-                    view.Opening.Trigger is Trigger.Typed && view.Pane == session.Pane))
-                    ? Option<Mount>.None
-                    : Some(this),
-            _ => None,
-        };
-    }
-
-    private Option<Mount> SelectingKey(HitMap map, Seq<Key> focus, KeyName key, KeyModifiers modifiers)
-        => (key, modifiers.HasFlag(KeyModifiers.Primary), modifiers.HasFlag(KeyModifiers.Shift)) switch {
-            ('c', true, false) => Edited(map, focus, new Gesture.Perform(Act.Copy) { Modifiers = modifiers }),
-            ('a', true, false) => Edited(map, focus, new Gesture.Perform(Act.SelectAll) { Modifiers = modifiers }),
-            (ConsoleKey.LeftArrow or ConsoleKey.RightArrow or ConsoleKey.UpArrow or ConsoleKey.DownArrow
-                or ConsoleKey.Home or ConsoleKey.End or ConsoleKey.PageUp or ConsoleKey.PageDown, _, true)
-                => Act.Of(key, KeyModifiers.None).Bind(act => Part.Select.MoveFor(act, modifiers))
-                    .Bind(move => Edited(map, focus, new Gesture.EditText(new TextEditCommand.Move(move.Direction, move.Extend)) { Modifiers = modifiers })),
-            _ => None,
-        };
 
     private Mount Unpressed(InputEvent.Released released) {
         Mount held = Remodified(released.Modifiers);
@@ -251,14 +228,15 @@ public sealed partial record Mount {
         => Keys.Held.IsEmpty ? this : toSeq(Keys.Held.Values).Fold(this with { Keys = Keys with { Held = [] } },
             (held, node) => held.Addressed(map, new Gesture.Perform(Act.Press), node).IfNone(held));
 
+    private Option<TextSession> NumericEntry(HitMap map)
+        => Keys.Entering.Filter(session => session.Selection.Marked.IsNone && Laid.Openings.Layers(map).Exists(view =>
+            view.Opening.Trigger is Trigger.Typed && view.Pane == session.Pane));
+
     private Option<Mount> Numbered(string text, KeyModifiers modifiers, NodaTime.Duration now) {
         HitMap map = Laid.Map;
         return (modifiers is KeyModifiers.None or KeyModifiers.Shift && Keyboard.StartsNumber(text, Theme.Host.Format.Culture.NumberFormat)) switch {
             false => None,
-            true when Keys.Entering.IsSome => Keys.Entering
-                .Filter(session => session.Selection.Marked.IsNone && Laid.Openings.Layers(map).Exists(view =>
-                    view.Opening.Trigger is Trigger.Typed && view.Pane == session.Pane))
-                .Map(_ => Typed(new Gesture.Typed(text, None) { Modifiers = modifiers })),
+            true when Keys.Entering.IsSome => NumericEntry(map).Map(_ => Typed(new Gesture.Typed(text, None) { Modifiers = modifiers })),
             true => from opening in Openings.Numbered(map, Keys.Focused, Pointers.Hover.Head)
                     from next in (Laid.Openings.Open.ContainsKey(opening.Anchor) ? this : Toggled(map, opening, None)).Arranged(now).ToOption()
                     let opened = next.Laid.Map

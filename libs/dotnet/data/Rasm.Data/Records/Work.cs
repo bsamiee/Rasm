@@ -490,7 +490,7 @@ public static class Work {
 
         WorkOutcome outcome = jobResult.IfFail(error => DataReason.IsCancelled(error) ? new WorkOutcome.Cancel() : options.OnFailure(error));
         Fin<LeaseTransition> finalized = await FinalizeAsync(outcome).ConfigureAwait(false);
-        return finalized.Match<LeaseRunOutcome>(
+        return finalized.Match(
             Succ: transition => transition.Outcome switch {
                 LeaseOutcome.Applied => new LeaseRunOutcome.Finished(lease.Id, lease.Token, outcome, LeaseOutcome.Applied),
                 LeaseOutcome.Cancelled => outcome is WorkOutcome.Cancel

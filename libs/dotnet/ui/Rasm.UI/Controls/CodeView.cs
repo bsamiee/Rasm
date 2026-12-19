@@ -18,6 +18,7 @@ using Rasm.UI.Layout;
 using Rasm.UI.Parts;
 using Rasm.UI.Styling;
 using Rasm.UI.Typography;
+using SkiaSharp;
 using SuperLinq;
 
 namespace Rasm.UI.Controls;
@@ -65,19 +66,12 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
         Seq<Key> keys = rows.Map(static row => row.Key).Strict();
         HashSet<int> starts = toHashSet(Clamped.Map(static fold => fold.Start.Value));
         bool glyphs = Marks.Exists(static mark => mark.Glyph.IsSome);
-        float lineHeight = float.Max(14f, context.Theme.Control * 0.75f);
-        int charsPerLine = int.Max(24, (int)(float.Max(200f, context.Width) / float.Max(6f, lineHeight * 0.45f)));
-        Option<Key> anchor = Chosen.Bind(static chosen => chosen.Value).Bind(static value => value.Lead);
         List list = new Part.Choose(keys, Chosen).Listed(PhysicalAxis.Vertical, key =>
             keyed.Find(key).Map(row => (View)Lined(context, row, starts, glyphs)).IfNone(static () => new Layers()));
+        Option<Func<int, float>> height = Wrap ? Some(EstimatedHeight(context, TypeRole.Code)) : None;
         View vertical = new Scroll(PhysicalAxis.Vertical, list with {
-            VariableExtent = Wrap,
-            Estimate = Wrap
-                ? Some<Func<Key, float>>(key => keyed.Find(key).Bind(static row => row.Line)
-                    .Map(at => float.Max(1, (Lines[at].Length + charsPerLine - 1) / charsPerLine) * lineHeight)
-                    .IfNone(lineHeight))
-                : None,
-            Anchor = anchor,
+            Estimate = height.Map<Func<Key, float>>(measure => key => measure(keyed.Find(key).Bind(static row => row.Line).Map(at => Lines[at].Length).IfNone(0))),
+            Anchor = Selection.Of(Chosen).Lead,
             Behavior = list.Behavior with { Lift = Lift.Text(key => keyed.Find(key).Bind(static row => row.Line).Map(at => Lines[at])) },
         }) {
             Follows = follows,
@@ -114,6 +108,13 @@ public sealed record CodeView(Seq<string> Lines) : View.Component {
         };
 
     // --- [LINES]
+
+    internal static Func<int, float> EstimatedHeight(Context context, TypeRole role) {
+        SolvedType type = context.Theme.Typed(role);
+        SKSize cell = context.Theme.Host.Shaping.Measure("0", type.Face, type.Size, context.Format.Culture).Advance;
+        float columns = cell.Width > 0f ? float.Max(1f, float.Floor(context.Width / cell.Width)) : 1f;
+        return length => float.Max(1f, float.Ceiling(length / columns)) * cell.Height;
+    }
 
     internal static System.Range Bounded(System.Range range, int length) {
         int start = int.Clamp(range.Start.GetOffset(length), 0, length);
@@ -180,22 +181,31 @@ public sealed record DocumentView(string Markdown) : View.Component {
     public override View Drawn(Context context) {
         MarkdownDocument document = MarkdownParser.Parse(Markdown, s_pipeline);
         CultureInfo culture = context.Format.Culture;
-        Seq<(Key Key, Block Block)> blocks = toSeq(document.AsEnumerable())
-            .Filter(static block => block is not (LinkReferenceDefinition or Abbreviation or LinkReferenceDefinitionGroup))
-            .Fold((Seen: HashSet<Key>(), Items: Seq<(Key Key, Block Block)>()), static (acc, block) => {
-                Key raw = BlockKey(block, acc.Items.Count);
-                Key unique = acc.Seen.Contains(raw) ? new Key.Ordinal((uint)acc.Items.Count).Under(raw) : raw;
-                return (acc.Seen.TryAdd(unique), acc.Items.Add((unique, block)));
-            }).Items.Strict();
-        if (blocks.IsEmpty) return new Layers();
+        Seq<(Key Key, Block Block)> blocks = toSeq(document.AsEnumerable()
+                .Where(static block => block is not (LinkReferenceDefinition or Abbreviation or LinkReferenceDefinitionGroup))
+                .Select(static (block, index) => {
+                    Key key = block switch {
+                        HeadingBlock heading when heading.TryGetAttributes()?.Id is { Length: > 0 } id => new Key.Named(id),
+                        Footnote footnote when footnote.Label is { Length: > 0 } label => new Key.Named(label),
+                        _ => new Key.Ordinal((uint)index),
+                    };
+                    return (Key: key, Block: block);
+                })
+                .IndexBy(static row => row.Key))
+            .Map(static (row, index) => (row.index is 0 ? row.item.Key : new Key.Ordinal((uint)index).Under(row.item.Key), row.item.Block)).Strict();
         HashMap<Key, Block> byKey = toHashMap(blocks);
-        Seq<Key> keys = blocks.Map(static item => item.Key).Strict();
-        float lineHeight = float.Max(18f, context.Theme.Control * 0.85f);
-        int charsPerLine = int.Max(28, (int)(float.Max(240f, context.Width) / float.Max(7f, lineHeight * 0.42f)));
-        return new Scroll(PhysicalAxis.Vertical, new List(PhysicalAxis.Vertical, keys, key =>
+        Func<int, float> height = CodeView.EstimatedHeight(context, TypeRole.Body);
+        float lineHeight = height(1);
+        return blocks.IsEmpty ? new Layers() : new Scroll(PhysicalAxis.Vertical, new List(PhysicalAxis.Vertical, blocks.Map(static item => item.Key), key =>
             byKey.Find(key).Bind(block => RenderBlock(block, culture)).IfNone(static () => new Layers()) with { Key = key }) {
-            VariableExtent = true,
-            Estimate = Some<Func<Key, float>>(key => byKey.Find(key).Map(block => EstimateBlock(block, lineHeight, charsPerLine)).IfNone(lineHeight)),
+            Estimate = Some<Func<Key, float>>(key => byKey.Find(key).Map(block => block switch {
+                HeadingBlock heading => float.Max(lineHeight, context.Theme.Typed(heading.Level > 1 ? TypeRole.Heading : TypeRole.Title).Size),
+                CodeBlock code => int.Max(1, code.Lines.Count) * lineHeight,
+                ThematicBreakBlock => context.Theme.Stem,
+                LeafBlock leaf => height(leaf.Span.Length),
+                ContainerBlock container => int.Max(1, container.Count) * lineHeight,
+                _ => lineHeight,
+            }).IfNone(lineHeight)),
             Anchor = Anchor,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
         }) {
@@ -203,45 +213,25 @@ public sealed record DocumentView(string Markdown) : View.Component {
         };
     }
 
-    private static Key BlockKey(Block block, int index)
-        => block switch {
-            HeadingBlock heading when heading.GetAttributes().Id is { Length: > 0 } id => new Key.Named(id),
-            Footnote footnote when footnote.Label is { Length: > 0 } label => new Key.Named(label),
-            _ => new Key.Ordinal((uint)index),
-        };
-
-    private static float EstimateBlock(Block block, float lineHeight, int charsPerLine)
-        => block switch {
-            HeadingBlock heading => lineHeight * (heading.Level <= 1 ? 2.2f : 1.6f),
-            CodeBlock code => float.Max(1, code.Lines.Count) * lineHeight * 1.05f + lineHeight,
-            Table table => float.Max(1, table.Count) * lineHeight * 1.4f,
-            ListBlock list => float.Max(1, list.Count) * lineHeight * 1.3f,
-            ThematicBreakBlock => lineHeight * 0.6f,
-            LeafBlock leaf => float.Max(1, (leaf.Span.Length + charsPerLine - 1) / charsPerLine) * lineHeight,
-            ContainerBlock container => float.Max(1, container.Count) * lineHeight * 1.5f,
-            _ => lineHeight,
-        };
-
     private View Stacked(ContainerBlock container, CultureInfo culture)
         => new Flex(PhysicalAxis.Vertical, toSeq(container.AsEnumerable()).Choose(block => RenderBlock(block, culture))).Stretched(PhysicalAxis.Horizontal);
 
     private Option<View> RenderBlock(Block block, CultureInfo culture)
         => block switch {
             HeadingBlock heading => Some<View>(SelectableText(Inlines(heading.Inline, culture), new Key.Ordinal((uint)heading.Line)) with {
-                Key = Optional(heading.GetAttributes().Id).Map(static id => (Key)new Key.Named(id)),
+                Key = Optional(heading.TryGetAttributes()?.Id).Map(static id => (Key)new Key.Named(id)),
                 Role = heading.Level > 1 ? TypeRole.Heading : TypeRole.Title,
                 Spoken = Accessible.Derived with {
                     Role = AccessRole.Heading,
-                    Collection = new AccessCollection { Level = heading.Level },
+                    Collection = new AccessSet { Level = heading.Level },
                 },
             }),
-            ParagraphBlock paragraph => Some(SelectableText(Inlines(paragraph.Inline, culture), new Key.Ordinal((uint)paragraph.Line)).Stretched(PhysicalAxis.Horizontal)),
             CodeBlock code => Some(Fenced(code)),
-            HtmlBlock html => Some(SelectableText([html.Lines.ToString()], new Key.Ordinal((uint)html.Line)) with { Role = TypeRole.Code }.Stretched(PhysicalAxis.Horizontal)),
+            HtmlBlock html => Some((SelectableText([html.Lines.ToString()], new Key.Ordinal((uint)html.Line)) with { Role = TypeRole.Code }).Stretched(PhysicalAxis.Horizontal)),
             ThematicBreakBlock => Some(Divider(PhysicalAxis.Vertical)),
             LinkReferenceDefinition or Abbreviation => None,
             LeafBlock leaf => Some(SelectableText(Inlines(leaf.Inline, culture), new Key.Ordinal((uint)leaf.Line)).Stretched(PhysicalAxis.Horizontal)),
-            AlertBlock alert => Some(Quoted(alert, alert.Kind.ToString() switch {
+            AlertBlock alert => Some(Quoted(alert, alert.Kind.AsSpan() switch {
                 "TIP" => Some(StyleState.Good),
                 "IMPORTANT" => Some(StyleState.Highlighted),
                 "WARNING" => Some(StyleState.Warning),
@@ -249,7 +239,13 @@ public sealed record DocumentView(string Markdown) : View.Component {
                 _ => Option<StyleState>.None,
             }, culture)),
             QuoteBlock quote => Some(Quoted(quote, None, culture)),
-            ListBlock list => Some(Listed(list, culture)),
+            ListBlock list => Some(new Flex(PhysicalAxis.Vertical, toSeq(list.OfType<ListItemBlock>()).Map(item => new Flex(PhysicalAxis.Horizontal,
+                new Text(list.IsOrdered ? string.Create(culture, $"{item.Order}{list.OrderedDelimiter}") : "\u2022"),
+                Stacked(item, culture)) {
+                Spoken = Accessible.Derived with { Role = AccessRole.ListItem },
+            }.Stretched(PhysicalAxis.Horizontal))) {
+                Spoken = Accessible.Derived with { Role = AccessRole.List },
+            }.Stretched(PhysicalAxis.Horizontal)),
             Table table => Some<View>(Tabled(table, culture)),
             LinkReferenceDefinitionGroup => None,
             FootnoteGroup footnotes => Some(new Flex(PhysicalAxis.Vertical, Divider(PhysicalAxis.Vertical), Stacked(footnotes, culture)).Stretched(PhysicalAxis.Horizontal)),
@@ -263,17 +259,19 @@ public sealed record DocumentView(string Markdown) : View.Component {
         };
 
     private Text SelectableText(Seq<Span> spans, Key key) {
-        string content = string.Concat(spans.Map(static span => span.Text));
-        bool hasInlinePart = spans.Exists(static span => span.Part.IsSome);
-        Option<Part> part = !hasInlinePart && content.Length > 0
-            ? Some<Part>(new Part.Select(Selection.IfNone(() => new Bound<TextSelection>(key, "", Some(new TextSelection(content, 0, 0)), static _ => unitIO))))
-            : None;
-        return new Text(spans) { Behavior = Behavior.None with { Part = part } };
+        Text text = new(spans);
+        return spans.Exists(static span => span.Part.IsSome) || !spans.Exists(static span => span.Text.Length > 0)
+            ? text : text with {
+                Behavior = Behavior.None with {
+                    Part = new Part.Select(Selection.IfNone(() => new Bound<TextSelection>(key, text.Content, None, static _ => unitIO))),
+                },
+            };
     }
 
     private View Fenced(CodeBlock code) {
+        Option<string> language = code is FencedCodeBlock { Info: { Length: > 0 } info } ? Some(info) : None;
         Seq<Span> spans = toSeq(code.Lines.Lines.Take(code.Lines.Count))
-            .Map(line => Tokens(code is FencedCodeBlock { Info: { Length: > 0 } info } ? Some(info) : None, line.Slice.ToString()))
+            .Map(line => Tokens(language, line.Slice.ToString()))
             .Intersperse([new Span("\n")])
             .Flatten().Strict();
         return new Flex(PhysicalAxis.Vertical, SelectableText(spans, new Key.Ordinal((uint)code.Line)) with {
@@ -288,44 +286,32 @@ public sealed record DocumentView(string Markdown) : View.Component {
             state.Map(static held => Divider(PhysicalAxis.Horizontal).WithState(held)).IfNone(static () => Divider(PhysicalAxis.Horizontal)),
             Stacked(quote, culture)).Stretched(PhysicalAxis.Horizontal);
 
-    private View Listed(ListBlock list, CultureInfo culture)
-        => new Flex(PhysicalAxis.Vertical, toSeq(list.OfType<ListItemBlock>()).Map(item => new Flex(PhysicalAxis.Horizontal,
-            new Text(list.IsOrdered ? string.Create(culture, $"{item.Order}{list.OrderedDelimiter}") : "\u2022"),
-            Stacked(item, culture)) {
-            Spoken = Accessible.Derived with { Role = AccessRole.ListItem },
-        }.Stretched(PhysicalAxis.Horizontal))) {
-            Spoken = Accessible.Derived with { Role = AccessRole.List },
-        }.Stretched(PhysicalAxis.Horizontal);
-
     private Grid Tabled(Table table, CultureInfo culture) {
         Seq<TableRow> rows = toSeq(table.OfType<TableRow>()).Strict();
-        int rowCount = rows.Count;
-        int colCount = table.ColumnDefinitions.Count;
         return new(new Tracks(toSeq(table.ColumnDefinitions).Map(static column => column.Width switch {
             > 0f and var width => new Sizing.Share(Fraction.Clamped(width / 100f)),
             _ => Sizing.Content,
-        })), rows.Map((row, rowIndex) => toSeq(row.OfType<TableCell>()).Map((cell, colIndex) => (View)new Flex(PhysicalAxis.Vertical, Stacked(cell, culture)) {
-            Style = new(row.IsHeader ? StyleRole.Header : StyleRole.Cell),
-            BoxSizing = BoxSizing.Content with { Span = new CellSpan(int.Max(1, cell.ColumnSpan), int.Max(1, cell.RowSpan)) },
-            Align = new UnitPoint(Optional(table.ColumnDefinitions.ElementAtOrDefault(cell.ColumnIndex)).Map(static column => column.Alignment switch {
-                TableColumnAlign.Center => Fraction.Half,
-                TableColumnAlign.Right => Fraction.MaxValue,
-                TableColumnAlign.Left or null => Fraction.MinValue,
-            }).IfNone(Fraction.MinValue), Fraction.MinValue),
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.GridCell,
-                Grid = new AccessGrid {
-                    RowIndex = rowIndex,
-                    ColumnIndex = cell.ColumnIndex >= 0 ? cell.ColumnIndex : colIndex,
-                    RowSpan = int.Max(1, cell.RowSpan),
-                    ColumnSpan = int.Max(1, cell.ColumnSpan),
-                    IsHeader = row.IsHeader,
+        })), rows.Map((row, rowIndex) => toSeq(row.OfType<TableCell>()).Map((cell, colIndex) => {
+            int column = cell.ColumnIndex >= 0 ? cell.ColumnIndex : colIndex;
+            int width = int.Max(1, cell.ColumnSpan);
+            int height = int.Max(1, cell.RowSpan);
+            return (View)new Flex(PhysicalAxis.Vertical, Stacked(cell, culture)) {
+                Style = new(row.IsHeader ? StyleRole.Header : StyleRole.Cell),
+                BoxSizing = BoxSizing.Content with { Span = new CellSpan(width, height) },
+                Align = new UnitPoint(table.ColumnDefinitions.ElementAtOrDefault(column)?.Alignment switch {
+                    TableColumnAlign.Center => Fraction.Half,
+                    TableColumnAlign.Right => Fraction.MaxValue,
+                    TableColumnAlign.Left or null => Fraction.MinValue,
+                }, Fraction.MinValue),
+                Spoken = Accessible.Derived with {
+                    Role = AccessRole.GridCell,
+                    Grid = new AccessGrid { RowIndex = rowIndex, ColumnIndex = column, RowSpan = height, ColumnSpan = width, IsHeader = row.IsHeader },
                 },
-            },
+            };
         }))) {
             Spoken = Accessible.Derived with {
                 Role = AccessRole.Grid,
-                Grid = new AccessGrid { RowCount = rowCount, ColumnCount = colCount },
+                Grid = new AccessGrid { RowCount = rows.Count, ColumnCount = table.ColumnDefinitions.Count },
             },
         };
     }
@@ -348,7 +334,7 @@ public sealed record DocumentView(string Markdown) : View.Component {
             EmphasisInline { DelimiterChar: '=' } emphasis => Inlined(emphasis, text => styled(text) with { Role = StyleRole.Mark }, culture),
             EmphasisInline { DelimiterChar: '*' or '_', DelimiterCount: > 1 } emphasis => Inlined(emphasis, text => styled(text) with { Role = StyleRole.Strong }, culture),
             EmphasisInline emphasis => Inlined(emphasis, text => styled(text) with { Role = StyleRole.Emphasis }, culture),
-            LinkInline link => Inlined(link, text => Linked(styled(text), link.Url), culture),
+            LinkInline link => Inlined(link, text => Linked(styled(text), link.GetDynamicUrl?.Invoke() ?? link.Url), culture),
             AutolinkInline { IsEmail: true } email => Seq(Linked(styled(email.Url), $"{Uri.UriSchemeMailto}:{email.Url}")),
             AutolinkInline automatic => Seq(Linked(styled(automatic.Url), automatic.Url)),
             LineBreakInline line => Seq(styled(line.IsHard ? "\n" : " ")),

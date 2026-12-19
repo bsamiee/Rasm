@@ -385,7 +385,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
 
     private IO<Seq<TItem>> Listed<TPart, TItem>(FolderPath folder, SearchOption depth, Func<string, Option<(string Key, TPart Part)>> keyed, Page page,
         Func<string, TPart, FilePath, FileStream, SidecarEntry, IO<TItem>> item) {
-        return IO.lift(() => _address.Confined(folder)).Bind(_ => page.Limit.Match<IO<Seq<TItem>>>(
+        return IO.lift(() => _address.Confined(folder)).Bind(_ => page.Limit.Match(
             Some: limit => limit <= 0 ? IO.pure(Seq<TItem>()) : ListedBounded(folder, depth, Keyed, page.Prefix, page.After, limit, item),
             None: () => FilePublication.OffUi(IO.lift(() => toSeq(EnumerateFiles(folder, depth, page.Prefix, page.After)).Strict())
                     | @catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<string>())))

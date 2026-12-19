@@ -559,7 +559,7 @@ file sealed class SeqConverter<T>(ITypeShape<T?> elementShape) : MessagePackConv
 
         context.DepthStep();
         int count = reader.ReadArrayHeader();
-        return count is 0 ? [] : CollectionIo.ReadArray<T, Seq<T?>>(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.Seq.createRange);
+        return count is 0 ? [] : CollectionIo.ReadArray(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.Seq.createRange);
     }
 
     public override void Write(ref MessagePackWriter writer, in Seq<T?> value, SerializationContext context) {
@@ -582,7 +582,7 @@ file sealed class LstConverter<T>(ITypeShape<T?> elementShape) : MessagePackConv
 
         context.DepthStep();
         int count = reader.ReadArrayHeader();
-        return count is 0 ? [] : CollectionIo.ReadArray<T, Lst<T?>>(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.List.createRange);
+        return count is 0 ? [] : CollectionIo.ReadArray(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.List.createRange);
     }
 
     public override void Write(ref MessagePackWriter writer, in Lst<T?> value, SerializationContext context) {
@@ -604,7 +604,7 @@ file sealed class ArrConverter<T>(ITypeShape<T?> elementShape) : MessagePackConv
 
         context.DepthStep();
         int count = reader.ReadArrayHeader();
-        return count is 0 ? [] : CollectionIo.ReadArray<T, Arr<T?>>(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.Arr.create);
+        return count is 0 ? [] : CollectionIo.ReadArray(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.Arr.create);
     }
 
     public override void Write(ref MessagePackWriter writer, in Arr<T?> value, SerializationContext context) {
@@ -627,7 +627,7 @@ file sealed class SetConverter<T>(ITypeShape<T?> elementShape) : MessagePackConv
 
         context.DepthStep();
         int count = reader.ReadArrayHeader();
-        return count is 0 ? [] : CollectionIo.ReadArray<T, Set<T?>>(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.Set.createRange);
+        return count is 0 ? [] : CollectionIo.ReadArray(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.Set.createRange);
     }
 
     public override void Write(ref MessagePackWriter writer, in Set<T?> value, SerializationContext context) {
@@ -649,7 +649,7 @@ file sealed class HashSetConverter<T>(ITypeShape<T?> elementShape) : MessagePack
 
         context.DepthStep();
         int count = reader.ReadArrayHeader();
-        return count is 0 ? [] : CollectionIo.ReadArray<T, LanguageExt.HashSet<T?>>(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.HashSet.createRange);
+        return count is 0 ? [] : CollectionIo.ReadArray(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.HashSet.createRange);
     }
 
     public override void Write(ref MessagePackWriter writer, in LanguageExt.HashSet<T?> value, SerializationContext context) {
@@ -675,7 +675,7 @@ file sealed class MapConverter<TKey, TValue>(
         int count = reader.ReadMapHeader();
         return count is 0
             ? []
-            : CollectionIo.ReadMap<TKey, TValue, Map<TKey, TValue?>>(ref reader, context, count, context.GetConverter(keyShape), context.GetConverter(valueShape), LanguageExt.Map.createRange);
+            : CollectionIo.ReadMap(ref reader, context, count, context.GetConverter(keyShape), context.GetConverter(valueShape), LanguageExt.Map.createRange);
     }
 
     public override void Write(ref MessagePackWriter writer, in Map<TKey, TValue?> value, SerializationContext context) {
@@ -705,7 +705,7 @@ file sealed class HashMapConverter<TKey, TValue>(
         int count = reader.ReadMapHeader();
         return count is 0
             ? []
-            : CollectionIo.ReadMap<TKey, TValue, HashMap<TKey, TValue?>>(
+            : CollectionIo.ReadMap(
                 ref reader, context, count, context.GetConverter(keyShape), context.GetConverter(valueShape), LanguageExt.HashMap.createRange);
     }
 

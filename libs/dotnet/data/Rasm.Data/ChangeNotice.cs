@@ -385,7 +385,7 @@ public sealed class LiveSnapshot<T> : IAsyncDisposable {
         });
 
     private async Task RunAsync(WatchSubscription initial, EnvIO env) {
-        IO<Unit> watch = Monad.recur<IO, bool, Unit>(
+        IO<Unit> watch = Monad.recur(
                 value: true,
                 first => first
                     ? IO.pure(initial).Using(Drain)

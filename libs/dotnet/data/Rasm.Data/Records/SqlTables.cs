@@ -241,7 +241,7 @@ public static class SqlTables {
         Seq<string> assignments = (plan.UpdateColumns.IsEmpty ? Seq(plan.KeyColumns[0]) : plan.UpdateColumns)
             .Map(static column => $"{column.Quoted} = _v.{column.Quoted}");
         Fin<string> joinFin = plan.KeyColumns
-            .Traverse<Fin, string>(key => key.Column.CanBeNull
+            .Traverse(key => key.Column.CanBeNull
                 ? dialect.NullSafeEquals($"_t.{key.Quoted}", $"_v.{key.Quoted}")
                 : $"_t.{key.Quoted} = _v.{key.Quoted}")
             .As()
@@ -354,13 +354,13 @@ public static class SqlTables {
             if (value.Match(Some: held => !sort.Column.MatchesKind(held), None: () => !sort.Column.IsNullable(descriptor)))
                 return Fault.Of(DataReason.Invalid, (Row: typeof(TRow), Column: sort.Column.MemberName, Value: value));
 
-            Fin<Expression> equal = value.Match<Fin<Expression>>(
+            Fin<Expression> equal = value.Match(
                 Some: held => sort.Column.Compared(row, CompareOp.Eq, held, mapping),
                 None: () => StoreMapping.IsNull(sort.Column.Access(row)));
-            Fin<Option<Expression>> strictlyAfter = value.Match<Fin<Option<Expression>>>(
+            Fin<Option<Expression>> strictlyAfter = value.Match(
                 Some: held => sort.Column
                     .SeekCompared(row, sort.Order switch { SortOrder.Ascending => CompareOp.Gt, SortOrder.Descending => CompareOp.Lt }, held, mapping)
-                    .Map(compared => Some<Expression>(sort.Nulls is NullOrder.Last && sort.Column.IsNullable(descriptor)
+                    .Map(compared => Some(sort.Nulls is NullOrder.Last && sort.Column.IsNullable(descriptor)
                         ? Expression.OrElse(compared, StoreMapping.IsNull(sort.Column.Access(row)))
                         : compared)),
                 None: () => sort.Nulls switch {

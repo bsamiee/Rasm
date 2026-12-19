@@ -26,34 +26,31 @@ public sealed record Strip<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State
 
     public override View Drawn(Context context) {
         Seq<(Row<TState> Row, Key Key)> entries = Shown(Rows, State)
-            .Map(static (row, index) => (Row: row, Key: (row.Key || row.Name.Map(static name => (Key)new Key.Named(name))).IfNone(() => new Key.Position((uint)index))))
-            .Strict();
-        View Item((Row<TState> Row, Key Key) entry, Option<bool> iconOnly)
-            => Badged(entry.Row, entry.Key, Form.Button(entry.Row, State, iconOnly)) with { Key = entry.Key };
-        View OverflowingRow(Option<bool> iconOnly)
-            => new Overflowing(Axis, entries.Map(entry => Item(entry, iconOnly)),
-                hidden => new Opening(Form.Glyphed(new Layers { Style = new(StyleRole.Overflow) }) with {
-                    Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton },
-                }, new Lazy<View>(() => new Menu<TState>(entries.Filter(entry => hidden.Exists(key => key == entry.Key)).Map(static entry => entry.Row), State))) {
-                    Key = Editing.Key.Slot.Overflow,
-                }) {
-                Style = new(StyleRole.Strip),
-                Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = Axis },
-            };
-        if (!SynchronizedCollapse) {
-            return OverflowingRow(None);
-        }
+            .Map(static (row, index) => (Row: row, Key: row.Key.IfNone(() => new Key.Position((uint)index)))).Strict();
+        return SynchronizedCollapse
+            ? new Fitted(Labeled(), Overflow(entries.Exists(static entry => entry.Row.Icon.IsSome))) { Along = Axis }
+            : Overflow(None);
 
-        Seq<View> labeledViews = entries.Map(entry => Item(entry, Some(false))).Strict();
-        View labeled = (UniformWidth && !entries.IsEmpty
-            ? (View)new Grid(new Tracks(entries.Map(static _ => Sizing.Fill)), labeledViews)
-            : new Flex(Axis, labeledViews) { Gap = Gap.Row }) with {
+        View Toolbar(View row) => row with {
             Style = new(StyleRole.Strip),
             Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = Axis },
         };
-        return entries.Exists(static entry => entry.Row.Icon.IsSome)
-            ? new Fitted(labeled, OverflowingRow(Some(true))) { Along = Axis }
-            : new Fitted(labeled, OverflowingRow(Some(false))) { Along = Axis };
+
+        View Item((Row<TState> Row, Key Key) entry, Option<bool> iconOnly)
+            => Badged(entry.Row, entry.Key, Form.Button(entry.Row, State, iconOnly)) with { Key = entry.Key };
+
+        View Labeled() {
+            Seq<View> views = entries.Map(entry => Item(entry, iconOnly: false));
+            return Toolbar(UniformWidth && !entries.IsEmpty
+                ? new Grid(new Tracks(entries.Map(static _ => Sizing.Fill)), views)
+                : new Flex(Axis, views) { Gap = Gap.Row });
+        }
+
+        View Overflow(Option<bool> iconOnly)
+            => Toolbar(new Overflowing(Axis, entries.Map(entry => Item(entry, iconOnly)), hidden => Tabs.Overflow(() => {
+                HashSet<Key> keys = toHashSet(hidden);
+                return new Menu<TState>(entries.Filter(entry => keys.Contains(entry.Key)).Map(static entry => entry.Row), State);
+            })));
     }
 
     private View Badged(Row<TState> row, Key key, View control)
@@ -152,12 +149,14 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
     public override View Drawn(Context context) {
         CultureInfo culture = context.Format.Culture;
         Search found = Query.Bind(static query => query.Value).Map(Search.Of).IfNone(Search.Everything);
-        Seq<(Option<Key> Stated, Option<string> Section, Row<TState> Row)> listed = toSeq(Found(found, culture, Listed(Rows, None, found))
-            .DistinctBy(static entry => entry.Stated.Map(static key => (object)key).IfNone(entry.Row))).Strict();
-        Seq<Entry> headed = listed.Zip(Seq(Option<string>.None) + listed.Map(static entry => entry.Section),
-            static (entry, prior) => (entry.Stated, Section: entry.Section.Filter(section => prior != Some(section)), entry.Row))
-            .Map(static (entry, index) => new Entry(entry.Stated.IfNone(() => new Key.Position((uint)index)), entry.Section, entry.Row)).Strict();
-        HashMap<Key, Entry> keyed = toHashMap(headed.Map(static entry => (entry.Key, entry)));
+        Seq<(Option<string> Section, Row<TState> Row)> listed = toSeq(Listed(Rows, None, found)
+            .Filter(entry => found.Terms.IsEmpty || (entry.Row.Name.ToSeq() + entry.Section.ToSeq() + entry.Row.Help.ToSeq() + entry.Row.Terms).Exists(term => found.Matches(term, culture)))
+            .DistinctBy(static entry => (entry.Row.Key, entry.Row.Key.IsNone ? Some(entry.Row) : None))).Strict();
+        Seq<(Option<string> Section, Row<TState> Row)> ordered = found.Terms.IsEmpty && !Recent.IsEmpty ? Prioritized() : listed;
+        Seq<(Key Key, Option<string> Section, Row<TState> Row)> headed = ordered.Zip(Seq(Option<string>.None) + ordered.Map(static entry => entry.Section),
+            static (entry, prior) => (Section: entry.Section == prior ? None : entry.Section, entry.Row))
+            .Map(static (entry, index) => (entry.Row.Key.IfNone(() => new Key.Position((uint)index)), entry.Section, entry.Row)).Strict();
+        HashMap<Key, Row<TState>> keyed = toHashMap(headed.Map(static entry => (entry.Key, entry.Row)));
         Part.Choose choice = new(headed.Map(static entry => entry.Key)) {
             Hovered = Some<Func<Option<Key>, IO<Unit>>>(hovered => Hovering(keyed, hovered)),
         };
@@ -171,25 +170,24 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             Style = new(StyleRole.Menu),
             Spoken = Accessible.Derived with { Role = AccessRole.Menu },
         };
+
+        Seq<(Option<string> Section, Row<TState> Row)> Prioritized() {
+            HashMap<Key, Row<TState>> rows = toHashMap(listed.Choose(static entry => entry.Row.Key.Map(key => (key, entry.Row))));
+            HashSet<Key> recent = toHashSet(Recent);
+            Option<string> section = Messages.Of(typeof(View).Assembly).Write(culture, nameof(Recent));
+            return Recent.Distinct().Choose(rows.Find).Map(row => (Section: section, Row: row)) + listed.Filter(entry => !entry.Row.Key.Exists(recent.Contains));
+        }
     }
 
     // --- [ENTRIES]
 
-    private Seq<(Option<Key> Stated, Option<string> Section, Row<TState> Row)> Listed(Seq<Row<TState>> rows, Option<string> section, Search found)
+    private Seq<(Option<string> Section, Row<TState> Row)> Listed(Seq<Row<TState>> rows, Option<string> section, Search found)
         => Strip<TState>.Shown(rows, State).Bind(row => row switch {
             Group<TState> group when !group.Folded || !found.Terms.IsEmpty => Listed(Interface<TState>.Members(group), group.Name || section, found),
-            Group<TState> or Field<TState> or Command<TState> or Display<TState> => Seq((Stated: row.Key, Section: section, Row: row)),
+            Group<TState> or Field<TState> or Command<TState> or Display<TState> => Seq((Section: section, Row: row)),
         });
 
-    private Seq<(Option<Key> Stated, Option<string> Section, Row<TState> Row)> Found(Search found, CultureInfo culture,
-        Seq<(Option<Key> Stated, Option<string> Section, Row<TState> Row)> entries)
-        => found.Terms.IsEmpty
-            ? Recent.Choose(key => entries.Find(entry => entry.Stated == Some(key)))
-                .Map(entry => entry with { Section = Messages.Of(typeof(View).Assembly).Write(culture, nameof(Recent)) })
-                + entries.Filter(entry => !Recent.Exists(key => entry.Stated == Some(key)))
-            : entries.Filter(entry => (entry.Row.Name.ToSeq() + entry.Section.ToSeq() + entry.Row.Help.ToSeq() + entry.Row.Terms).Exists(term => found.Matches(term, culture)));
-
-    private Flex Entered(Entry entry, Search found, CultureInfo culture)
+    private Flex Entered((Key Key, Option<string> Section, Row<TState> Row) entry, Search found, CultureInfo culture)
         => new(PhysicalAxis.Vertical,
             entry.Section
                 .Map(static section => (View)new Text(section) { Role = TypeRole.Note, Spoken = Accessible.Derived with { Role = AccessRole.Heading } }).ToSeq()
@@ -212,46 +210,38 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
     private Flex Commanded(Command<TState> command, Search found, CultureInfo culture) {
         Fin<Option<IO<Unit>>> ran = Strip<TState>.Ran(command, State);
         Option<Error> refusal = ran.Match(Succ: static _ => Option<Error>.None, Fail: static error => error);
-        return new(PhysicalAxis.Horizontal, Labeled(command, found, culture), new Layers().Stretched(PhysicalAxis.Horizontal), Keyed(command)) {
-            Align = UnitPoint.Leading,
-            Style = new(StyleRole.ListRow) { States = Strip<TState>.Emphasized(command) + (refusal.IsSome ? [StyleState.Disabled] : []) },
-            Behavior = Behavior.None with {
-                Part = ran.ToOption().Bind(identity).Map(static run => (Part)new Part.Press(_ => run)),
-                Help = refusal.Map(static reason => (View)new Text(reason.Message) { Role = TypeRole.Note }),
-            },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.MenuItem,
-                Label = command.Name,
-                Help = refusal.Map(static reason => reason.Message),
-                Shortcut = command.Keys,
-                Validation = refusal.Map(static reason => new AccessValidation(true) { Message = reason.Message }),
-            },
-        };
+        return Action(command, AccessRole.MenuItem, Strip<TState>.Emphasized(command), refusal, ran.ToOption().Bind(identity).Map<Part>(static run => new Part.Press(_ => run)),
+            Labeled(command, found, culture), new Layers().Stretched(PhysicalAxis.Horizontal),
+            command.Keys.Map<View>(static keys => new Text(keys.Spelled) { Style = new(StyleRole.Keycap) }).IfNone(static () => new Layers()));
     }
 
     private static Flex Checked(Field<TState, bool> flag, Bound<bool> bound, Search found, CultureInfo culture) {
         HashSet<StyleState> states = toHashSet(Check.Of(bound.Value).State.ToSeq()).Union(bound.Marks);
         Bound<bool> guarded = bound with { Settable = bound.Settable && bound.Refused.IsNone };
-        return new(PhysicalAxis.Horizontal, new Layers { Style = new(StyleRole.Checkmark) { States = states } }, Labeled(flag, found, culture)) {
+        return Action(flag, AccessRole.CheckBox, states, bound.Refused, Toggle.Flipped(guarded, flag.Form.IfNone(ControlForm.Check)),
+            new Layers { Style = new(StyleRole.Checkmark) { States = states } }, Labeled(flag, found, culture));
+    }
+
+    private static Flex Action(Row<TState> row, AccessRole role, HashSet<StyleState> states, Option<Error> refusal, Option<Part> part, params Seq<View> content)
+        => new(PhysicalAxis.Horizontal, content) {
             Align = UnitPoint.Leading,
-            Style = new(StyleRole.ListRow) { States = states.Union(guarded.Settable ? [] : [StyleState.Disabled]) },
+            Style = new(StyleRole.ListRow) { States = part.IsSome ? states : states.TryAdd(StyleState.Disabled) },
             Behavior = Behavior.None with {
-                Part = Toggle.Flipped(guarded, flag.Form.IfNone(ControlForm.Check)),
-                Help = bound.Refused.Map(static reason => (View)new Text(reason.Message) { Role = TypeRole.Note }),
+                Part = part,
+                Help = refusal.Map<View>(static reason => new Text(reason.Message) { Role = TypeRole.Note }),
             },
             Spoken = Accessible.Derived with {
-                Role = AccessRole.CheckBox,
-                Label = flag.Name,
-                Shortcut = flag.Keys,
-                Help = bound.Refused.Map(static reason => reason.Message),
-                Validation = bound.Refused.Map(static reason => new AccessValidation(true) { Message = reason.Message }),
+                Role = role,
+                Label = row.Name,
+                Shortcut = row.Keys,
+                Help = refusal.Map(static reason => reason.Message),
+                Validation = refusal.Map(static reason => new AccessValidation(Invalid: true) { Message = reason.Message }),
             },
         };
-    }
 
     private static Opening Opened(Key entryKey, View face, Menu<TState> submenu)
         => new(new Flex(PhysicalAxis.Horizontal, face, new Layers().Stretched(PhysicalAxis.Horizontal), new Layers { Style = new(StyleRole.Chevron) }) {
-            Key = new Key.Named("Trigger").Under(entryKey),
+            Key = new Key.Named(nameof(Trigger)).Under(entryKey),
             Align = UnitPoint.Leading,
             Style = new(StyleRole.ListRow),
             Spoken = Accessible.Derived with { Role = AccessRole.MenuItem },
@@ -267,25 +257,12 @@ public sealed record Menu<TState>(Seq<Row<TState>> Rows, Snapshot<TState> State)
             Align = UnitPoint.Leading,
         };
 
-    private static View Keyed(Row<TState> row) => row.Keys.Map(static keys => (View)new Text(keys.Spelled) { Style = new(StyleRole.Keycap) }).IfNone(static () => new Layers());
-
     // --- [PREVIEW]
 
-    private IO<Unit> Hovering(HashMap<Key, Entry> keyed, Option<Key> hovered)
-        => hovered.Bind(keyed.Find)
-            .Bind(Option<IO<Unit>> (entry) => entry.Row switch {
-                Command<TState> command => command.Read(new Previewing(State)).Filter(_ => Strip<TState>.Ran(command, State).IsSucc),
-                Field<TState> or Display<TState> or Group<TState> => None,
-            })
-            .IfNone(() => State.Edited(s_previewed, new Edit<TState>(EditPhase.Cancel, static state => state)));
-
-    private sealed record Previewing(Snapshot<TState> State) : CommandReader<TState, Option<IO<Unit>>> {
-        public override Option<IO<Unit>> Read(Update<TState> change) => Some(State.Edited(s_previewed, new Edit<TState>(EditPhase.Preview, change.Apply)));
-
-        public override Option<IO<Unit>> Read(Operation<TState> effect) => None;
-
-        public override Option<IO<Unit>> Read<T>(Offer<TState, T> offer) => None;
-    }
-
-    private sealed record Entry(Key Key, Option<string> Section, Row<TState> Row);
+    private IO<Unit> Hovering(HashMap<Key, Row<TState>> keyed, Option<Key> hovered)
+        => State.Edited(s_previewed, hovered.Bind(keyed.Find)
+            .Bind(static row => row is Update<TState> change ? Some(change) : None)
+            .Filter(change => !State.Targets.IsEmpty && State.Targets.ForAll(target => change.Ready(target).IsSucc))
+            .Map(static change => new Edit<TState>(EditPhase.Preview, change.Apply))
+            .IfNone(static () => new Edit<TState>(EditPhase.Cancel, static state => state)));
 }

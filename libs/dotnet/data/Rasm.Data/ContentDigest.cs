@@ -255,7 +255,7 @@ public sealed class DigestStream(
 
     private void Opened() {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) is not 0, this);
-        _ = _phase is Phase.Faulted ? Incomplete.Throw<LanguageExt.Unit>() : unit;
+        _ = _phase is Phase.Faulted ? Incomplete.Throw<Unit>() : unit;
     }
 
     private int Window(int requested)
@@ -265,7 +265,7 @@ public sealed class DigestStream(
         Opened();
         _ = (_phase is Phase.Verified, limit.Exists(held => held < _passed || held - _passed < count)) switch {
             (true, _) => throw new InvalidOperationException("Digest has already been verified"),
-            (false, true) => Fault.Of(DataReason.Invalid, (Limit: limit, Passed: _passed, Count: count)).Throw<LanguageExt.Unit>(),
+            (false, true) => Fault.Of(DataReason.Invalid, (Limit: limit, Passed: _passed, Count: count)).Throw<Unit>(),
             (false, false) => unit,
         };
     }

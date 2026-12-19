@@ -1,5 +1,6 @@
 using System.Runtime.Versioning;
 using System.Windows;
+using Eto.Forms;
 using Rasm.UI.Editing;
 using Rasm.UI.Input;
 
@@ -34,7 +35,7 @@ internal sealed class WpfTextInput : IDisposable {
         System.Windows.Input.TextCompositionManager.AddPreviewTextInputHandler(_element, _committed);
     }
 
-    internal static Option<WpfTextInput> Attached(Eto.Forms.Drawable surface, Func<Option<TextSession>> current, Func<Key, InputEvent, bool> send)
+    internal static Option<WpfTextInput> Attached(Drawable surface, Func<Option<TextSession>> current, Func<Key, InputEvent, bool> send)
         => Optional(surface.ControlObject as UIElement).Map(element => new WpfTextInput(element, current, send));
 
     internal bool SupportsSelectedRangeQuery => false;

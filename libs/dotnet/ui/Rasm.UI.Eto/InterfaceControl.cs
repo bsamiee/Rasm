@@ -85,30 +85,21 @@ public closed record PaneHost {
     internal static T OnUi<T>(Func<T> action)
         => Application.Instance is { IsUIThread: false } app ? app.Invoke(action) : action();
 
-    internal static Unit OnUi(Action action)
-        => Application.Instance is { IsUIThread: false } app ? fun(() => app.Invoke(action))() : fun(action)();
+    internal static Unit OnUi(Action action) => OnUi(fun(action));
 
     internal static Unit PostUi(Action action)
         => Application.Instance is { } app ? fun(() => app.AsyncInvoke(action))() : fun(action)();
 
     [SupportedOSPlatform("macos")]
     internal static T OnMain<T>(Func<T> action) {
-        if (NSThread.IsMainThread) return action();
-        StrongBox<T?> result = new();
-        DispatchQueue.MainQueue.DispatchSync(() => result.Value = action());
-        return result.Value!;
+        if (NSThread.IsMain) return action();
+        StrongBox<Fin<T>> result = new();
+        DispatchQueue.MainQueue.DispatchSync(() => result.Value = Try.lift(action).Run());
+        return result.Value!.ThrowIfFail();
     }
 
     [SupportedOSPlatform("macos")]
-    internal static Unit OnMain(Action action) {
-        if (NSThread.IsMainThread) {
-            action();
-            return unit;
-        }
-
-        DispatchQueue.MainQueue.DispatchSync(action);
-        return unit;
-    }
+    internal static Unit OnMain(Action action) => OnMain(fun(action));
 
     [SupportedOSPlatform("macos")]
     internal static Unit PostMain(Action action) {
@@ -140,7 +131,7 @@ public sealed class InterfaceControl : Panel {
         };
     }
 
-    public Func<Key, Accessible, IO<Control>> Native { get; init; } = static (_, _) => IO.pure<Control>(new Panel());
+    public Func<Key, Accessible, IO<Control>> Native { get; init; } = static (_, _) => IO.lift<Control>(static () => new Panel());
 
     public PaneHost Host { get; }
 

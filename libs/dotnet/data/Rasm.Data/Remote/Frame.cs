@@ -338,7 +338,7 @@ internal closed record FilterExpression {
         };
 
         Fin<int> VisitTerms(Seq<FilterExpression> terms)
-            => Foldable.foldM<Seq, FilterExpression, Fin, int>((left, term) => Visit(limits, left, depth + 1, term), remaining - 1, terms).As();
+            => Foldable.foldM((left, term) => Visit(limits, left, depth + 1, term), remaining - 1, terms).As();
     }
 
     internal Fin<Filter<T>> Bind<T>() where T : class

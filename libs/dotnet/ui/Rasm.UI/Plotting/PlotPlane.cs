@@ -26,6 +26,11 @@ public sealed record PlotChannel(Key Id, PhysicalAxis Along) {
             && Unit.Match(
                 Some: left => other.Unit.Exists(right => string.Equals(left, right, StringComparison.OrdinalIgnoreCase)),
                 None: () => other.Unit.IsNone);
+
+    internal bool Compatible(PlotPlane plane, Option<PlotChannel> target)
+        => target.Match(
+            Some: Compatible,
+            None: () => plane.Dimension(Along).Exists(axis => Unit.ForAll(unit => axis.Unit.Exists(value => string.Equals(unit, value, StringComparison.OrdinalIgnoreCase)))));
 }
 
 public closed record PlotPlane : IInterpolated<PlotPlane> {
@@ -78,12 +83,10 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
     public Option<PlotPlane> Toward(PlotPlane to, float progress)
         => to.Over((along, _) => Dimension(along)).Filter(same => same == this).Bind(_ => Over((along, axis) => to.Dimension(along).Bind(other => axis.Toward(other, progress))));
 
-    public float Distance(PlotPlane to) => toSeq(PhysicalAxis.Items).Choose(along => from axis in Dimension(along) from other in to.Dimension(along) select axis.Distance(other)).Fold(0f, float.Hypot);
-
-    public Option<string> Unit(PhysicalAxis along) => Dimension(along).Bind(static axis => axis.Unit);
+    public float Distance(PlotPlane to) => Dimensions.Choose(held => to.Dimension(held.Along).Map(held.Axis.Distance)).Fold(0f, float.Hypot);
 
     public bool Compatible(PlotPlane other, PhysicalAxis along)
-        => (from left in Dimension(along) from right in other.Dimension(along) select left.Compatible(right)).IfNone(false);
+        => Dimension(along).Exists(left => other.Dimension(along).Exists(left.Compatible));
 
     public Vector2 Constrained(Vector2 value) => Dimensions.Fold(value, static (at, held) => held.Along.With(at, held.Axis.Constrained(held.Along.Of(at))));
 
@@ -93,8 +96,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
                 track.Axis.Fraction(track.Along.Of(data)),
                 horizontal: static fraction => fraction < 0.5f ? UnitPoint.Trailing : UnitPoint.Leading,
                 vertical: static fraction => fraction < 0.5f ? UnitPoint.Top : UnitPoint.Bottom),
-            Polar => ProjectedUnit(data).X < 0.5f ? UnitPoint.TopTrailing : UnitPoint.Start,
-            Cartesian or Mapped => Ruler(PhysicalAxis.Horizontal).Fraction(data.X) < 0.5f ? UnitPoint.TopTrailing : UnitPoint.Start,
+            Cartesian or Polar or Mapped => ProjectedUnit(data).X < 0.5f ? UnitPoint.TopTrailing : UnitPoint.Start,
         };
 
     public Vector2 ProjectedUnit(Vector2 data) {
@@ -120,13 +122,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
 
     internal virtual void Unprojected(Span<Vector2> square) => Valued(square);
 
-    internal void Wrapped(Span<Vector2> values)
-        => Laned(values, static (plane, across, up, _) => {
-            Axis horizontal = plane.Ruler(PhysicalAxis.Horizontal);
-            Axis vertical = plane.Ruler(PhysicalAxis.Vertical);
-            horizontal.Wrapped(horizontal.Fractions(across));
-            vertical.Wrapped(vertical.Fractions(up));
-        });
+    internal void Wrapped(Span<Vector2> values) => OnAxes(values, static (axis, lane) => axis.Wrapped(axis.Fractions(lane)));
 
     internal Vector2[] Wrapped(Seq<Vector2> values) {
         Vector2[] fractions = [.. values];
@@ -135,10 +131,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
     }
 
     internal Vector2[] Fractions(Vector2[] values) {
-        Laned(values, static (plane, across, up, _) => {
-            plane.Ruler(PhysicalAxis.Horizontal).Fractions(across);
-            plane.Ruler(PhysicalAxis.Vertical).Fractions(up);
-        });
+        OnAxes(values, static (axis, lane) => axis.Fractions(lane));
         return values;
     }
 
@@ -193,13 +186,15 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
                              select (PlotPlane)rebounded,
         };
 
-    private protected void Valued(Span<Vector2> fractions)
-        => Laned(fractions, static (plane, across, up, _) => {
-            plane.Ruler(PhysicalAxis.Horizontal).Values(across);
-            plane.Ruler(PhysicalAxis.Vertical).Values(up);
+    private protected void Valued(Span<Vector2> fractions) => OnAxes(fractions, static (axis, lane) => axis.Values(lane));
+
+    private void OnAxes(Span<Vector2> points, Action<Axis, Span<float>> map)
+        => Laned(points, (Plane: this, Map: map), static (state, across, up, _) => {
+            state.Map(state.Plane.Ruler(PhysicalAxis.Horizontal), across);
+            state.Map(state.Plane.Ruler(PhysicalAxis.Vertical), up);
         });
 
-    private protected void Laned(Span<Vector2> points, Action<PlotPlane, Span<float>, Span<float>, Span<float>> map) {
+    private protected static void Laned<T>(Span<Vector2> points, T state, Action<T, Span<float>, Span<float>, Span<float>> map) {
         if (points.IsEmpty) return;
         int count = points.Length;
         using SpanOwner<float> rented = SpanOwner<float>.Allocate(count > Axis.Pocket ? 3 * count : 0);
@@ -210,7 +205,7 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         Span<float> up = room.Slice(count, count);
         x.CopyTo(across);
         y.CopyTo(up);
-        map(this, across, up, room.Slice(2 * count, count));
+        map(state, across, up, room.Slice(2 * count, count));
         x.TryCopyFrom(across);
         y.TryCopyFrom(up);
     }
@@ -232,21 +227,21 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         public static Polar Unit { get; } = new(new Axis.Periodic(AxisRange.Unit, 0, 0), Some(Cartesian.Unit.Y));
 
         internal override void Projected(Span<Vector2> fractions)
-            => Laned(fractions, static (_, turn, radius, sine) => {
+            => Laned(fractions, Length(PhysicalAxis.Vertical), static (half, turn, radius, sine) => {
                 TensorPrimitives.Multiply(turn, 2f, turn);
                 TensorPrimitives.SinCosPi(turn, sine, turn);
-                TensorPrimitives.Multiply(radius, 0.5f, radius);
-                TensorPrimitives.MultiplyAdd(turn, radius, 0.5f, turn);
-                TensorPrimitives.MultiplyAdd(sine, radius, 0.5f, radius);
+                TensorPrimitives.Multiply(radius, half, radius);
+                TensorPrimitives.MultiplyAdd(turn, radius, half, turn);
+                TensorPrimitives.MultiplyAdd(sine, radius, half, radius);
             });
 
         internal override void Unprojected(Span<Vector2> square) {
-            Laned(square, static (_, across, up, radius) => {
-                TensorPrimitives.Subtract(across, 0.5f, across);
-                TensorPrimitives.Subtract(up, 0.5f, up);
+            Laned(square, Length(PhysicalAxis.Vertical), static (half, across, up, radius) => {
+                TensorPrimitives.Subtract(across, half, across);
+                TensorPrimitives.Subtract(up, half, up);
                 TensorPrimitives.Hypot(across, up, radius);
                 TensorPrimitives.Atan2Pi(up, across, across);
-                TensorPrimitives.Multiply(across, 0.5f, across);
+                TensorPrimitives.Multiply(across, half, across);
                 TensorPrimitives.Floor(across, up);
                 TensorPrimitives.Subtract(across, up, across);
                 TensorPrimitives.Multiply(radius, 2f, up);
@@ -268,13 +263,14 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
             float half = Half(frame);
             float turn = MathF.CopySign(360f, frame.Matrix.ScaleX * frame.Matrix.ScaleY);
             float extent = across.Sum(static span => span.High - span.Low);
-            (float start, float sweep) = (across is [var first, ..] ? first.Low * turn : 0f, extent * turn);
+            float start = across is [var first, ..] ? first.Low * turn : 0f;
+            float sweep = extent * turn;
             bool rings = extent >= 1f;
             path.FillType = rings && up.Length > 0 ? SKPathFillType.EvenOdd : path.FillType;
             System.Array.ForEach(up, rings ? Ring : Wedge);
 
             void Ring((float Low, float High) ring)
-                => System.Array.ForEach(System.Array.FindAll([ring.High, ring.Low], static radius => radius > 0f), radius => path.AddCircle(center.X, center.Y, half * radius));
+                => Seq(ring.High, ring.Low).Filter(static radius => radius > 0f).Iter(radius => path.AddCircle(center.X, center.Y, half * radius));
 
             void Wedge((float Low, float High) ring) {
                 path.ArcTo(Oval(center, half * float.Max(0f, ring.High)), start, sweep, forceMoveTo: true);
@@ -314,21 +310,17 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         internal override void Projected(Span<Vector2> fractions) {
             Valued(fractions);
             _forward(fractions);
-            Laned(fractions, (_, across, up, _) => {
-                TensorPrimitives.Subtract(across, World.Left, across);
-                TensorPrimitives.Divide(across, World.Width, across);
-                TensorPrimitives.Subtract(up, World.Top, up);
-                TensorPrimitives.Divide(up, World.Height, up);
+            Laned(fractions, World, static (world, across, up, _) => {
+                TensorPrimitives.Subtract(across, world.Left, across);
+                TensorPrimitives.Divide(across, world.Width, across);
+                TensorPrimitives.Subtract(up, world.Top, up);
+                TensorPrimitives.Divide(up, world.Height, up);
             });
         }
 
         internal override void Unprojected(Span<Vector2> square) {
-            Laned(square, (_, across, up, _) => {
-                TensorPrimitives.Multiply(across, World.Width, across);
-                TensorPrimitives.Add(across, World.Left, across);
-                TensorPrimitives.Multiply(up, World.Height, up);
-                TensorPrimitives.Add(up, World.Top, up);
-            });
+            Span<SKPoint> points = MemoryMarshal.Cast<Vector2, SKPoint>(square);
+            SKMatrix.CreateScaleTranslation(World.Width, World.Height, World.Left, World.Top).MapPoints(points, points);
             _inverse(square);
         }
 

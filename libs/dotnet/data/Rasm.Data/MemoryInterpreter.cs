@@ -34,7 +34,7 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
 
     protected internal override Fin<IO<IO<CacheLookup<TValue>>>> LookupCache<TKey, TValue>(string region, TKey key, bool allowStale)
         => IO.lift(() => FindRegion(region))
-            .Bind(found => found.Match<IO<CacheLookup<TValue>>>(
+            .Bind(found => found.Match(
                 Some: held => held is Region<TKey, TValue> typed
                     ? typed.Lookup(key, Now)
                     : IO.fail<CacheLookup<TValue>>(Fault.Of(DataReason.Invalid, (Region: region, Key: typeof(TKey), Value: typeof(TValue)))),

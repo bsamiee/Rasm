@@ -207,7 +207,7 @@ public sealed record SegmentTrack(Seq<TrackSegment> Segments) : View.Component {
                     Label = segment.Label,
                     Help = segment.Help,
                     Value = new AccessValue.Ranged(share, 0d, 1d) { Description = Some(spokenValue) },
-                    Collection = new AccessCollection { PositionInSet = index + 1, SetSize = count },
+                    Collection = new AccessSet { PositionInSet = index + 1, SetSize = count },
                 },
             }));
         }).Somes()) {

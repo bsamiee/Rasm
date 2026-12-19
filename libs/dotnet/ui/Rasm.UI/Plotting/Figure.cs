@@ -2,11 +2,11 @@ using System.Numerics;
 using System.Numerics.Tensors;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using MathNet.Numerics.Interpolation;
 using NetTopologySuite.Geometries;
-using NetTopologySuite.Index.KdTree;
 using NetTopologySuite.Operation.Buffer;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Quantities;
@@ -125,7 +125,9 @@ public closed record Floor : IInterpolated<Floor> {
 }
 
 public closed record Figure : IInterpolated<Figure> {
-    private static readonly FastConcurrentLru<(Figure Figure, PlotFrame Frame), HitGeometry> s_hitGeometry = new(capacity: 256);
+    private static readonly IScopedCache<(Figure Figure, PlotFrame Frame, float Radius), SKPath> s_hits =
+        new ConcurrentLruBuilder<(Figure Figure, PlotFrame Frame, float Radius), SKPath>().WithCapacity(256).AsScopedCache().WithAtomicGetOrAdd().Build();
+    private static readonly FastConcurrentLru<(Seq<Vector2> Values, PlotFrame Frame), PointIndex> s_display = new(capacity: 256);
 
     public bool Continuous
         => this switch {
@@ -139,34 +141,34 @@ public closed record Figure : IInterpolated<Figure> {
 
     internal virtual Reach Reached(PhysicalAxis along) => Reach.Empty;
 
+    internal virtual string Spoken(PlotPlane plane, (int Index, Vector2 Value) datum, QuantityFormat format) => plane.Spoken(datum.Value, format);
+
     public virtual Seq<TabularDatum> Tabular(PlotPlane plane, QuantityFormat format)
         => Data.Map(datum => new TabularDatum(datum.Index, datum.Value, None, Spoken(plane, datum, format))).Strict();
 
     public SeriesSummary Summarize(string label, PlotPlane plane, QuantityFormat format) {
         Option<AxisRange> xRange = Reached(PhysicalAxis.Horizontal).Range;
         Option<AxisRange> yRange = Reached(PhysicalAxis.Vertical).Range;
-        Option<Summary> distribution = Sampled.Bind(static held => Summary.Of(held.Values).ToOption())
-            || (this switch {
-                Box box => box.Summary,
-                Field field => Summary.Of(field.Values).ToOption(),
-                Points or Path => Summary.Of(new Samples([.. Data.Map(static datum => datum.Value.Y)])).ToOption(),
-                Graph graph => Summary.Of(graph.Probed).ToOption(),
-                Region or Curve or Grid or Bars or Label => None,
-            });
-        int count = this switch {
-            Field field => Enumerable.Range(0, field.Values.Values.Length).Count(index => field.Cell(index).IsSome),
-            Graph graph => graph.Probed.Ordered.Length,
-            Region => 1,
-            Grid => 0,
-            Path or Curve or Points or Bars or Box or Label => Data.Count,
+        (int count, Option<Summary> distribution) = this switch {
+            Curve curve => Describe(curve.Samples),
+            Bars bars => Describe(bars.Values),
+            Field field => Describe(field.Values),
+            Graph graph => Describe(graph.Probed),
+            Points points => DescribePoints(points.At),
+            Path path => DescribePoints(path.Vertices),
+            Box box => (1, Some(box.Summary)),
+            Region => (1, None),
+            Grid or Label => (0, None),
         };
-        string countText = string.Create(format.Culture, $"{count} points");
-        string xText = xRange.Map(range => plane.Dimension(PhysicalAxis.Horizontal)
-            .Map(axis => $"{axis.Spoken(range.From, format)} to {axis.Spoken(range.To, format)}").IfNone(string.Empty)).IfNone(string.Empty);
-        string yText = yRange.Map(range => plane.Dimension(PhysicalAxis.Vertical)
-            .Map(axis => $"{axis.Spoken(range.From, format)} to {axis.Spoken(range.To, format)}").IfNone(string.Empty)).IfNone(string.Empty);
-        Seq<string> parts = Seq(label, countText, xText, yText).Filter(static part => !string.IsNullOrWhiteSpace(part)).Strict();
-        return new SeriesSummary(label, count, xRange, yRange, distribution, string.Join(", ", parts));
+        Seq<string> ranges = plane.Dimensions.Choose(held => held.Along.Map(horizontal: xRange, vertical: yRange)
+            .Map(range => $"{held.Axis.Spoken(range.From, format)} to {held.Axis.Spoken(range.To, format)}"));
+        Seq<string> parts = Seq(label, string.Create(format.Culture, $"{count} points")).Filter(static part => !string.IsNullOrWhiteSpace(part)) + ranges;
+        return new SeriesSummary(label, count, xRange, yRange, distribution, format.Culture.TextInfo.Listed(parts));
+
+        static (int Count, Option<Summary> Distribution) Describe(Samples values) => (values.Ordered.Length, Summary.Of(values).ToOption());
+
+        static (int Count, Option<Summary> Distribution) DescribePoints(Seq<Vector2> points)
+            => (points.Count, Summary.Of(Samples.Immutable([.. points.Map(static point => point.Y)])).ToOption());
     }
 
     public Option<Figure> Toward(Figure to, float progress)
@@ -175,7 +177,7 @@ public closed record Figure : IInterpolated<Figure> {
             (Path source, Path other) when source.Vertices.Count == other.Vertices.Count
                 && source.Holes.Map(static hole => hole.Count) == other.Holes.Map(static hole => hole.Count) => other with {
                     Vertices = Lerped(source.Vertices, other.Vertices, progress),
-                    Holes = toSeq(source.Holes.Zip(other.Holes, (one, two) => Lerped(one, two, progress))),
+                    Holes = source.Holes.Zip(other.Holes, (one, two) => Lerped(one, two, progress)),
                     Widths = Blended(source.Widths, other.Widths, progress),
                 },
             (Region source, Region other) => other with { First = Blended(source.First, other.First, progress), Second = Blended(source.Second, other.Second, progress) },
@@ -204,14 +206,14 @@ public closed record Figure : IInterpolated<Figure> {
             (Box source, Box other) => source.Summary.Toward(other.Summary, progress)
                 .Map(Figure (summary) => other with { At = float.Lerp(source.At, other.At, progress), Summary = summary }),
             (Field source, Field other) when source.Columns == other.Columns && source.Rows == other.Rows
-                => source.Values.Toward(other.Values, progress).Map(Figure (values) => new Field(other.Columns, other.Rows, values)),
+                => source.Values.Toward(other.Values, progress).Map(Figure (values) => new Field(other.Columns, other.Rows, values) { Intensity = other.Intensity }),
             (Label source, Label other) => source.Along.Toward(other.Along, progress).Map(Figure (along) => other with { Along = along }),
             _ => None,
         };
 
     public float Distance(Figure to)
         => (this, to) switch {
-            (Path source, Path other) => toSeq(source.Vertices.Cons(source.Holes).Zip(other.Vertices.Cons(other.Holes), Apart))
+            (Path source, Path other) => source.Vertices.Cons(source.Holes).Zip(other.Vertices.Cons(other.Holes), Apart)
                 .Fold(Apart(source.Widths, other.Widths), float.Hypot),
             (Region source, Region other) => float.Hypot(Apart(source.First, other.First), Apart(source.Second, other.Second)),
             (Curve source, Curve other) => float.Hypot(float.Hypot(source.Domain.Distance(other.Domain), source.Samples.Distance(other.Samples)), Apart(source.Fill, other.Fill)),
@@ -230,8 +232,20 @@ public closed record Figure : IInterpolated<Figure> {
     internal virtual void Interior(SKPathBuilder path, PlotFrame frame, Pen pen) { }
 
     internal virtual bool Hits(PlotFrame frame, SKPoint local, float reach)
-        => float.IsFinite(local.X) && float.IsFinite(local.Y) && float.IsFinite(reach) && reach >= 0f
-            && s_hitGeometry.GetOrAdd((this, frame), static key => new HitGeometry(key.Figure, key.Frame)).Hits(local, reach);
+        => Placeable(local) && reach is >= 0f and < float.PositiveInfinity
+            && (Contains(frame, local, 0f) || (reach > 0f && Contains(frame, local, reach)));
+
+    private bool Contains(PlotFrame frame, SKPoint local, float radius) {
+        using Lifetime<SKPath> geometry = s_hits.ScopedGetOrAdd((this, frame, radius), static key => new Scoped<SKPath>(key.Radius switch {
+            0f => Outline.Built(path => key.Figure.Interior(path, key.Frame, Pen.Hit)),
+            _ => Outline.Built(path => {
+                using SKPath edges = Outline.Built(builder => key.Figure.Edges(builder, key.Frame, Pen.Hit));
+                using SKPaint stroke = new() { Style = SKPaintStyle.Stroke, StrokeWidth = key.Radius * 2f, StrokeCap = SKStrokeCap.Round, StrokeJoin = SKStrokeJoin.Round };
+                _ = stroke.GetFillPath(edges, path);
+            }),
+        }));
+        return geometry.Value.Contains(local.X, local.Y);
+    }
 
     internal virtual Option<(int Index, Vector2 Value)> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along)
         => Sampled.Match(
@@ -244,27 +258,23 @@ public closed record Figure : IInterpolated<Figure> {
     internal virtual bool Walks(PhysicalAxis along) => along == PhysicalAxis.Horizontal;
 
     internal virtual Option<(int Index, Vector2 Value)> Walked(PlotPlane plane, Bearing toward, Option<(int Index, Vector2 Value)> from) {
-        int shown = toward.Along == PhysicalAxis.Horizontal
-            ? Sampled.Match(Some: held => held.Values.Shown(plane, held.Domain),
-                None: () => Data.Count(datum => plane.Contains(PhysicalAxis.Horizontal, None, datum.Value.X))) : 0;
-        return shown > 0 ? Stepped(from, toward.Granularity.Distance(1f, shown).Map(static stride => (int)stride),
-            toward.Sign, plane.Dimension(PhysicalAxis.Horizontal).Map(static axis => axis.Domain)) : None;
+        Option<AxisRange> visible = plane.Dimension(PhysicalAxis.Horizontal).Map(static axis => axis.Domain);
+        return toward.Along != PhysicalAxis.Horizontal ? None : Sampled.Match(
+            Some: sampled => {
+                (int low, int high) = sampled.Values.Covered(sampled.Domain, visible);
+                int sign = visible.Exists(window => MathF.Sign(window.Span) != MathF.Sign(sampled.Domain.Span)) ? -toward.Sign : toward.Sign;
+                int start = Target(from.Map(static datum => datum.Index), Stride(int.Max(1, high - low)), sign, low, high);
+                return sampled.Values.Settled(sampled.Domain, start, sign, low, high);
+            },
+            None: () => {
+                Seq<(int Index, Vector2 Value)> data = visible.Map(window => toSeq(Data.Filter(datum => window.Contains(datum.Value.X))
+                    .OrderBy(datum => MathF.Sign(window.Span) * datum.Value.X))).IfNone(() => Data).Strict();
+                Option<int> current = from.Bind(held => data.FindIndex(datum => datum.Index == held.Index) switch { >= 0 and var index => Some(index), _ => None });
+                return data.IsEmpty ? None : data.At(Target(current, Stride(data.Count), toward.Sign, 0, data.Count - 1));
+            });
+
+        Option<int> Stride(int count) => toward.Granularity.Distance(1f, count).Map(static distance => (int)distance);
     }
-
-    internal virtual string Spoken(PlotPlane plane, (int Index, Vector2 Value) datum, QuantityFormat format) => plane.Spoken(datum.Value, format);
-
-    private Option<(int Index, Vector2 Value)> Stepped(Option<(int Index, Vector2 Value)> from, Option<int> by, int sign,
-        Option<AxisRange> visible = default)
-        => Sampled.Match(Some: sampled => {
-            (int low, int high) = sampled.Values.Covered(sampled.Domain, visible);
-            int direction = visible.Exists(window => MathF.Sign(window.Span) != MathF.Sign(sampled.Domain.Span)) ? -sign : sign;
-            return sampled.Values.Settled(sampled.Domain, Target(from.Map(static datum => datum.Index), by, direction, low, high), direction, low, high);
-        }, None: () => {
-            Seq<(int Index, Vector2 Value)> data = visible.Map(window => toSeq(Data.Filter(datum => window.Contains(datum.Value.X))
-                .OrderBy(datum => MathF.Sign(window.Span) * datum.Value.X))).IfNone(() => Data).Strict();
-            Option<int> current = from.Bind(held => data.FindIndex(datum => datum.Index == held.Index) switch { >= 0 and var index => Some(index), _ => None });
-            return data.At(Target(current, by, sign, 0, data.Count - 1));
-        });
 
     private static int Target(Option<int> from, Option<int> by, int sign, int low, int high)
         => from.Bind(index => by.Map(stride => index + (long)sign * stride))
@@ -299,8 +309,6 @@ public closed record Figure : IInterpolated<Figure> {
     private static float Turned(SKPoint from, SKPoint to) => float.RadiansToDegrees(MathF.Atan2(to.Y - from.Y, to.X - from.X));
 
     public sealed record Path(Seq<Vector2> Vertices) : Figure {
-        private static readonly FastConcurrentLru<(Path Path, PlotFrame Frame), DisplayPointIndex> s_displayVertices = new(capacity: 128);
-
         public bool Closed { get; init; }
         public Interpolation Interpolation { get; init; } = Interpolation.Linear;
         public Option<Marker> Start { get; init; }
@@ -315,8 +323,7 @@ public closed record Figure : IInterpolated<Figure> {
         internal override Reach Reached(PhysicalAxis along) => Reach.Of([.. Vertices.Map(along.Of)]);
 
         internal override Option<(int Index, Vector2 Value)> Nearest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along)
-            => s_displayVertices.GetOrAdd((this, frame), static key => new DisplayPointIndex(key.Path.Vertices, key.Frame))
-                .Closest(local, along).Map(held => (held.Index, Value: Vertices[held.Index]));
+            => ClosestDisplayed(Vertices, frame, local, along).Map(held => (held.Index, Value: Vertices[held.Index]));
 
         internal override void Edges(SKPathBuilder path, PlotFrame frame, Pen pen) {
             path.FillType = Holes.IsEmpty ? path.FillType : SKPathFillType.EvenOdd;
@@ -447,12 +454,13 @@ public closed record Figure : IInterpolated<Figure> {
     }
 
     public sealed record Graph(AxisRange Domain, Func<float, float> Function) : Figure {
-        internal Samples Probed => new(Generate.LinearSpacedMap(256, 0d, 1d, Probe));
+        private static readonly ConditionalWeakTable<Graph, Samples> s_probes = [];
+
+        internal Samples Probed => s_probes.GetValue(this, static graph => new Samples(Generate.LinearSpacedMap(256, 0d, 1d, graph.Probe)));
 
         internal float Probe(double fraction) => Function((float)double.Lerp(Domain.From, Domain.To, fraction));
 
-        public override Seq<TabularDatum> Tabular(PlotPlane plane, QuantityFormat format)
-            => Probed.Data(Domain).Map(datum => new TabularDatum(datum.Index, datum.Value, None, Spoken(plane, datum, format))).Strict();
+        public override Seq<(int Index, Vector2 Value)> Data => Probed.Data(Domain);
 
         internal override Reach Reached(PhysicalAxis along)
             => along.Switch(this, horizontal: static graph => Reach.Of(graph.Domain.From, graph.Domain.To), vertical: static graph => graph.Probed.Reach);
@@ -502,8 +510,7 @@ public closed record Figure : IInterpolated<Figure> {
     }
 
     public sealed record Points(Seq<Vector2> At) : Figure {
-        private static readonly ConditionalWeakTable<Points, DataPointIndex> s_dataPoints = [];
-        private static readonly FastConcurrentLru<(Points Points, PlotFrame Frame), DisplayPointIndex> s_displayPoints = new(capacity: 128);
+        private static readonly ConditionalWeakTable<Points, PointIndex> s_dataPoints = [];
 
         public Option<Samples> Values { get; init; }
         public Option<Samples> Sizes { get; init; }
@@ -534,9 +541,9 @@ public closed record Figure : IInterpolated<Figure> {
         private Option<(int Index, float Apart)> Closest(PlotFrame frame, SKPoint local, Option<PhysicalAxis> along)
             => along.IsNone && frame.IsIsotropicLinear
                 ? frame.Valued(local).Filter(Placeable)
-                    .Bind(at => s_dataPoints.GetValue(this, static points => new DataPointIndex(points.At)).Nearest(at))
-                    .Map(index => (index, SKPoint.Distance(frame.Point(At[index]), local)))
-                : s_displayPoints.GetOrAdd((this, frame), static key => new DisplayPointIndex(key.Points.At, key.Frame)).Closest(local, along);
+                    .Bind(at => s_dataPoints.GetValue(this, static points => new PointIndex(points.At.Map<SKPoint>(static point => point))).Closest(at, None))
+                    .Map(held => (held.Index, SKPoint.Distance(frame.Point(At[held.Index]), local)))
+                : ClosestDisplayed(At, frame, local, along);
 
         private Seq<(SKPoint At, Option<float> Size)> Dots(PlotFrame frame)
             => Marker.IsSome ? [] : frame.Points(At).Map((at, index) => (At: at, Size: Sizes.Bind(sizes => sizes.At(index)))).Filter(static held => Placeable(held.At));
@@ -695,327 +702,42 @@ public closed record Figure : IInterpolated<Figure> {
 
         internal override Reach Reached(PhysicalAxis along) => Along.Reached(along);
     }
-}
 
-// --- [INDEXES] -------------------------------------------------------------------------
+    // --- [INDEXES]
 
-file readonly record struct HitSegment(SKPoint Start, SKPoint End);
+    private static Option<(int Index, float Apart)> ClosestDisplayed(Seq<Vector2> values, PlotFrame frame, SKPoint local, Option<PhysicalAxis> along)
+        => s_display.GetOrAdd((values, frame), static key => new PointIndex(key.Frame.Points(key.Values))).Closest(local, along);
 
-file sealed class HitRing(ImmutableArray<SKPoint> vertices) {
-    internal ImmutableArray<SKPoint> Vertices { get; } = vertices;
-}
+    private sealed class PointIndex {
+        private readonly Lazy<SpatialIndex<(SKPoint At, int Index)>> _plane;
+        private readonly Lazy<ImmutableArray<(float Value, int Index)>> _horizontal;
+        private readonly Lazy<ImmutableArray<(float Value, int Index)>> _vertical;
 
-file sealed class HitGeometry {
-    private const float Flatness = 0.5f;
-    private const int MaxDepth = 8;
+        internal PointIndex(Seq<SKPoint> points) {
+            Seq<(SKPoint At, int Index)> finite = points.Map(static (at, index) => (At: at, Index: index)).Filter(static point => Placeable(point.At)).Strict();
+            _plane = new(() => SpatialIndex.Of(toSeq(finite.DistinctBy(static point => point.At))
+                .Map(static point => (SKRect.Create(point.At, SKSize.Empty), point))));
+            _horizontal = Ordered(PhysicalAxis.Horizontal);
+            _vertical = Ordered(PhysicalAxis.Vertical);
 
-    private readonly SKRect _bounds;
-    private readonly SKRect _fillBounds;
-    private readonly SKPathFillType _fillType;
-    private readonly SpatialIndex<HitSegment> _edges;
-    private readonly SpatialIndex<HitRing> _rings;
+            Lazy<ImmutableArray<(float Value, int Index)>> Ordered(PhysicalAxis axis)
+                => new(() => [.. finite.Map(point => (Value: axis.Of(point.At), point.Index)).DistinctBy(static point => point.Value).Order()]);
+        }
 
-    internal HitGeometry(Figure figure, PlotFrame frame) {
-        using Outline.Traced interior = Outline.Of(path => figure.Interior(path, frame, Pen.Hit));
-        using Outline.Traced edges = Outline.Of(path => figure.Edges(path, frame, Pen.Hit));
-        _fillType = interior.Path.FillType;
-        _fillBounds = interior.Path.Bounds;
-        _bounds = SKRect.Union(_fillBounds, edges.Path.Bounds);
-        (_, Seq<(SKRect Bounds, HitRing Ring)> rings) = Flatten(interior.Path, forceClose: true);
-        (Seq<(SKRect Bounds, HitSegment Segment)> segments, _) = Flatten(edges.Path, forceClose: false);
-        _rings = SpatialIndex.Of(rings);
-        _edges = SpatialIndex.Of(segments);
-    }
+        internal Option<(int Index, float Apart)> Closest(SKPoint local, Option<PhysicalAxis> along)
+            => !Placeable(local) ? None : along.Match(
+                Some: axis => Nearest(axis.Map(horizontal: _horizontal, vertical: _vertical).Value, axis.Of(local)),
+                None: () => _plane.Value.Nearest(local).Map(point => (point.Index, Apart: (float)double.Hypot((double)point.At.X - local.X, (double)point.At.Y - local.Y))));
 
-    internal bool Hits(SKPoint local, float reach) {
-        if (!SKRect.Inflate(_bounds, reach, reach).Contains(local))
-            return false;
-
-        if (_rings.Count > 0 && _fillBounds.Contains(local)) {
-            SKRect ray = new(local.X, local.Y, _fillBounds.Right, local.Y);
-            (int crossings, int winding) = _rings.Query(ray).Fold((Crossings: 0, Winding: 0), (acc, ring) => {
-                ReadOnlySpan<SKPoint> pts = ring.Vertices.AsSpan();
-                int count = pts.Length;
-                int localCross = 0;
-                int localWind = 0;
-                for (int i = 0, j = count - 1; i < count; j = i++) {
-                    SKPoint a = pts[j];
-                    SKPoint b = pts[i];
-                    bool aBelow = a.Y <= local.Y;
-                    bool bBelow = b.Y <= local.Y;
-                    if (aBelow == bBelow)
-                        continue;
-
-                    float crossX = a.X + (local.Y - a.Y) * (b.X - a.X) / (b.Y - a.Y);
-                    if (crossX < local.X)
-                        continue;
-
-                    localCross++;
-                    localWind += aBelow ? 1 : -1;
-                }
-
-                return (acc.Crossings + localCross, acc.Winding + localWind);
-            });
-            bool filled = _fillType switch {
-                SKPathFillType.EvenOdd => (crossings & 1) is 1,
-                SKPathFillType.Winding => winding is not 0,
-                SKPathFillType.InverseEvenOdd => (crossings & 1) is 0,
-                SKPathFillType.InverseWinding => winding is 0,
+        private static Option<(int Index, float Apart)> Nearest(ImmutableArray<(float Value, int Index)> points, float target) {
+            if (points.IsEmpty) return None;
+            int rank = points.BinarySearch((target, 0)) switch { < 0 and var next => ~next, var exact => exact };
+            (float value, int index) = rank switch {
+                0 => points[0],
+                _ when rank == points.Length => points[^1],
+                _ => (double)target - points[rank - 1].Value <= (double)points[rank].Value - target ? points[rank - 1] : points[rank],
             };
-            if (filled)
-                return true;
+            return (index, float.Abs(value - target));
         }
-
-        if (reach <= 0f || _edges.Count is 0)
-            return false;
-
-        float reachSquared = reach * reach;
-        SKRect probe = SKRect.Inflate(SKRect.Create(local, SKSize.Empty), reach, reach);
-        return _edges.Query(probe).Exists(segment => {
-            float dx = segment.End.X - segment.Start.X;
-            float dy = segment.End.Y - segment.Start.Y;
-            float lenSq = dx * dx + dy * dy;
-            float t = lenSq > 0f ? float.Clamp(((local.X - segment.Start.X) * dx + (local.Y - segment.Start.Y) * dy) / lenSq, 0f, 1f) : 0f;
-            float px = segment.Start.X + t * dx - local.X;
-            float py = segment.Start.Y + t * dy - local.Y;
-            return px * px + py * py <= reachSquared;
-        });
-    }
-
-    private static (Seq<(SKRect Bounds, HitSegment Segment)> Segments, Seq<(SKRect Bounds, HitRing Ring)> Rings) Flatten(SKPath path, bool forceClose) {
-        Seq<(SKRect Bounds, HitSegment Segment)> segments = [];
-        Seq<(SKRect Bounds, HitRing Ring)> rings = [];
-        ImmutableArray<SKPoint>.Builder current = ImmutableArray.CreateBuilder<SKPoint>();
-        SKPoint start = SKPoint.Empty;
-        SKPoint cursor = SKPoint.Empty;
-        bool open = false;
-        Span<SKPoint> pts = stackalloc SKPoint[4];
-        using SKPath.Iterator iterator = path.CreateIterator(forceClose);
-
-        void EmitSegment(SKPoint from, SKPoint to) {
-            if (!Figure.Placeable(from) || !Figure.Placeable(to))
-                return;
-            SKRect rect = new SKRect(from.X, from.Y, to.X, to.Y).Standardized;
-            segments = segments.Add((rect, new HitSegment(from, to)));
-            current.Add(to);
-        }
-
-        void FlushRing(bool closed) {
-            if (closed && current.Count >= 3) {
-                ImmutableArray<SKPoint> ring = current.ToImmutable();
-                ReadOnlySpan<SKPoint> span = ring.AsSpan();
-                SKRect box = SKRect.Create(span[0], SKSize.Empty);
-                for (int i = 1; i < span.Length; i++)
-                    box = new SKRect(float.Min(box.Left, span[i].X), float.Min(box.Top, span[i].Y), float.Max(box.Right, span[i].X), float.Max(box.Bottom, span[i].Y));
-                rings = rings.Add((box, new HitRing(ring)));
-            }
-
-            current.Clear();
-            open = false;
-        }
-
-        while (true) {
-            SKPathVerb verb = iterator.Next(pts);
-            switch (verb) {
-                case SKPathVerb.Move:
-                    FlushRing(closed: false);
-                    start = pts[0];
-                    cursor = pts[0];
-                    if (Figure.Placeable(start))
-                        current.Add(start);
-                    open = true;
-                    break;
-                case SKPathVerb.Line:
-                    EmitSegment(pts[0], pts[1]);
-                    cursor = pts[1];
-                    break;
-                case SKPathVerb.Quad:
-                    FlattenQuad(pts[0], pts[1], pts[2], 0, EmitSegment);
-                    cursor = pts[2];
-                    break;
-                case SKPathVerb.Conic:
-                    FlattenConic(pts[0], pts[1], pts[2], iterator.ConicWeight(), 0, EmitSegment);
-                    cursor = pts[2];
-                    break;
-                case SKPathVerb.Cubic:
-                    FlattenCubic(pts[0], pts[1], pts[2], pts[3], 0, EmitSegment);
-                    cursor = pts[3];
-                    break;
-                case SKPathVerb.Close:
-                    if (open && cursor != start)
-                        EmitSegment(cursor, start);
-                    FlushRing(closed: true);
-                    break;
-                case SKPathVerb.Done:
-                    FlushRing(closed: false);
-                    return (segments, rings);
-            }
-        }
-    }
-
-    private static void FlattenQuad(SKPoint p0, SKPoint p1, SKPoint p2, int depth, Action<SKPoint, SKPoint> emit) {
-        SKPoint mid = new((p0.X + 2f * p1.X + p2.X) * 0.25f, (p0.Y + 2f * p1.Y + p2.Y) * 0.25f);
-        SKPoint chord = new((p0.X + p2.X) * 0.5f, (p0.Y + p2.Y) * 0.5f);
-        if (depth >= MaxDepth || SKPoint.DistanceSquared(mid, chord) <= Flatness * Flatness) {
-            emit(p0, p2);
-            return;
-        }
-
-        SKPoint q0 = new((p0.X + p1.X) * 0.5f, (p0.Y + p1.Y) * 0.5f);
-        SKPoint q1 = new((p1.X + p2.X) * 0.5f, (p1.Y + p2.Y) * 0.5f);
-        FlattenQuad(p0, q0, mid, depth + 1, emit);
-        FlattenQuad(mid, q1, p2, depth + 1, emit);
-    }
-
-    private static void FlattenConic(SKPoint p0, SKPoint p1, SKPoint p2, float weight, int depth, Action<SKPoint, SKPoint> emit) {
-        float denom = 1f + weight;
-        if (!float.IsFinite(denom) || denom <= 0f) {
-            emit(p0, p2);
-            return;
-        }
-
-        SKPoint mid = new((p0.X + 2f * weight * p1.X + p2.X) / (2f * denom), (p0.Y + 2f * weight * p1.Y + p2.Y) / (2f * denom));
-        SKPoint chord = new((p0.X + p2.X) * 0.5f, (p0.Y + p2.Y) * 0.5f);
-        if (depth >= MaxDepth || SKPoint.DistanceSquared(mid, chord) <= Flatness * Flatness) {
-            emit(p0, p2);
-            return;
-        }
-
-        float subWeight = MathF.Sqrt((1f + weight) * 0.5f);
-        SKPoint q0 = new((p0.X + weight * p1.X) / denom, (p0.Y + weight * p1.Y) / denom);
-        SKPoint q1 = new((weight * p1.X + p2.X) / denom, (weight * p1.Y + p2.Y) / denom);
-        FlattenConic(p0, q0, mid, subWeight, depth + 1, emit);
-        FlattenConic(mid, q1, p2, subWeight, depth + 1, emit);
-    }
-
-    private static void FlattenCubic(SKPoint p0, SKPoint p1, SKPoint p2, SKPoint p3, int depth, Action<SKPoint, SKPoint> emit) {
-        float dx = p3.X - p0.X;
-        float dy = p3.Y - p0.Y;
-        float d1 = MathF.Abs((p1.X - p3.X) * dy - (p1.Y - p3.Y) * dx);
-        float d2 = MathF.Abs((p2.X - p3.X) * dy - (p2.Y - p3.Y) * dx);
-        float limit = Flatness * (dx * dx + dy * dy);
-        if (depth >= MaxDepth || (d1 + d2) * (d1 + d2) <= limit) {
-            emit(p0, p3);
-            return;
-        }
-
-        SKPoint p01 = new((p0.X + p1.X) * 0.5f, (p0.Y + p1.Y) * 0.5f);
-        SKPoint p12 = new((p1.X + p2.X) * 0.5f, (p1.Y + p2.Y) * 0.5f);
-        SKPoint p23 = new((p2.X + p3.X) * 0.5f, (p2.Y + p3.Y) * 0.5f);
-        SKPoint p012 = new((p01.X + p12.X) * 0.5f, (p01.Y + p12.Y) * 0.5f);
-        SKPoint p123 = new((p12.X + p23.X) * 0.5f, (p12.Y + p23.Y) * 0.5f);
-        SKPoint mid = new((p012.X + p123.X) * 0.5f, (p012.Y + p123.Y) * 0.5f);
-        FlattenCubic(p0, p01, p012, mid, depth + 1, emit);
-        FlattenCubic(mid, p123, p23, p3, depth + 1, emit);
-    }
-}
-
-file sealed class PointBucket(int index) {
-    internal int Index { get; } = index;
-}
-
-file static class BalancedKd {
-    internal static Option<KdTree<PointBucket>> Build(ImmutableArray<(double X, double Y, int Index)> points) {
-        if (points.Length <= SpatialIndex.TreeThreshold)
-            return None;
-
-        (double X, double Y, int Index)[] distinct = [.. points
-            .GroupBy(static p => (p.X, p.Y))
-            .Select(static group => (group.Key.X, group.Key.Y, Index: group.Min(static p => p.Index)))];
-        KdTree<PointBucket> tree = new();
-        Insert(tree, distinct.AsSpan(), depth: 0);
-        return tree;
-    }
-
-    private static void Insert(KdTree<PointBucket> tree, Span<(double X, double Y, int Index)> slice, int depth) {
-        if (slice.IsEmpty)
-            return;
-
-        if ((depth & 1) is 0)
-            slice.Sort(static (a, b) => a.X.CompareTo(b.X) is not 0 and var dx ? dx : a.Y.CompareTo(b.Y));
-        else
-            slice.Sort(static (a, b) => a.Y.CompareTo(b.Y) is not 0 and var dy ? dy : a.X.CompareTo(b.X));
-
-        int mid = slice.Length / 2;
-        (double x, double y, int index) = slice[mid];
-        _ = tree.Insert(new Coordinate(x, y), new PointBucket(index));
-        Insert(tree, slice[..mid], depth + 1);
-        Insert(tree, slice[(mid + 1)..], depth + 1);
-    }
-}
-
-file sealed class DataPointIndex {
-    private readonly ImmutableArray<(double X, double Y, int Index)> _points;
-    private readonly Option<KdTree<PointBucket>> _tree;
-
-    internal DataPointIndex(Seq<Vector2> points) {
-        _points = [.. Enumerable.Range(0, points.Count)
-            .Where(index => Figure.Placeable(points[index]))
-            .Select(index => ((double)Samples.Canonical(points[index].X), (double)Samples.Canonical(points[index].Y), index))];
-        _tree = BalancedKd.Build(_points);
-    }
-
-    internal Option<int> Nearest(Vector2 data)
-        => _points.Length is 0
-            ? None
-            : _tree.Match(
-                Some: tree => Optional(tree.NearestNeighbor(new Coordinate(data.X, data.Y))).Map(static node => node.Data.Index),
-                None: () => _points.AsEnumerable().MinBy(point => {
-                    double dx = point.X - data.X;
-                    double dy = point.Y - data.Y;
-                    return dx * dx + dy * dy;
-                }).Index);
-}
-
-file sealed class DisplayPointIndex {
-    private readonly ImmutableArray<(double X, double Y, int Index)> _points;
-    private readonly Option<KdTree<PointBucket>> _tree;
-    private readonly int[] _orderX;
-    private readonly float[] _sortedX;
-    private readonly int[] _orderY;
-    private readonly float[] _sortedY;
-
-    internal DisplayPointIndex(Seq<Vector2> values, PlotFrame frame) {
-        SKPoint[] placed = frame.Placed(values);
-        _points = [.. Enumerable.Range(0, placed.Length)
-            .Where(index => Figure.Placeable(placed[index]))
-            .Select(index => ((double)Samples.Canonical(placed[index].X), (double)Samples.Canonical(placed[index].Y), index))];
-        _tree = BalancedKd.Build(_points);
-        _orderX = [.. _points.OrderBy(static p => p.X).ThenBy(static p => p.Index).Select(static p => p.Index)];
-        _sortedX = System.Array.ConvertAll(_orderX, index => placed[index].X);
-        _orderY = [.. _points.OrderBy(static p => p.Y).ThenBy(static p => p.Index).Select(static p => p.Index)];
-        _sortedY = System.Array.ConvertAll(_orderY, index => placed[index].Y);
-    }
-
-    internal Option<(int Index, float Apart)> Closest(SKPoint local, Option<PhysicalAxis> along)
-        => _points.Length is 0 || !Figure.Placeable(local)
-            ? None
-            : along.Match(
-                Some: axis => axis.Switch(
-                    (Self: this, Local: local),
-                    horizontal: static held => SearchAxis(held.Self._sortedX, held.Self._orderX, held.Local.X),
-                    vertical: static held => SearchAxis(held.Self._sortedY, held.Self._orderY, held.Local.Y)),
-                None: () => _tree.Match(
-                    Some: tree => Optional(tree.NearestNeighbor(new Coordinate(local.X, local.Y)))
-                        .Map(node => (node.Data.Index, (float)Math.Hypot(node.X - local.X, node.Y - local.Y))),
-                    None: () => {
-                        (double x, double y, int index) best = _points.AsEnumerable().MinBy(point => {
-                            double dx = point.X - local.X;
-                            double dy = point.Y - local.Y;
-                            return dx * dx + dy * dy;
-                        });
-                        return (best.index, (float)Math.Hypot(best.x - local.X, best.y - local.Y));
-                    }));
-
-    private static Option<(int Index, float Apart)> SearchAxis(float[] values, int[] order, float target) {
-        if (values.Length is 0)
-            return None;
-        int rank = System.Array.BinarySearch(values, target) switch { < 0 and var past => ~past, var exact => exact };
-        int chosen = rank switch {
-            0 => 0,
-            var at when at >= values.Length => values.Length - 1,
-            var at => MathF.Abs(values[at - 1] - target) <= MathF.Abs(values[at] - target) ? at - 1 : at,
-        };
-        return (order[chosen], MathF.Abs(values[chosen] - target));
     }
 }

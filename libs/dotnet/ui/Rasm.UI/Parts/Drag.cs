@@ -27,7 +27,7 @@ public closed partial record Part {
 
         internal abstract Option<Reply> Acted(Gesture gesture, HitTarget aim);
 
-        internal abstract bool CanPerform(Act act, HitTarget aim);
+        internal abstract bool Performs(Act act, HitTarget aim);
 
         internal abstract bool CanAssign(HitTarget aim);
 
@@ -104,7 +104,7 @@ public closed partial record Part {
                from frame in aim.Frame
                from reply in gesture switch {
                    Gesture.Scroll scroll => Moving(current, aim, frame).Bind(tracking => tracking.Stepped(scroll)),
-                   Gesture.Perform perform when CanPerform(perform.Act, aim) => Commanded(current, perform, aim, frame),
+                   Gesture.Perform perform when Performs(perform.Act, aim) => Commanded(current, perform, aim, frame),
                    Gesture.Perform => None,
                    Gesture.Press or Gesture.Magnify or Gesture.Rotate or Gesture.Typed or Gesture.Composing or Gesture.EditText => None,
                }
@@ -119,7 +119,7 @@ public closed partial record Part {
                         ? Some(CursorShape.Crosshair)
                         : Ground | (Grips.Placeable && frame.At(at).IsSome ? Some(DragCursor(frame)) : Option<CursorShape>.None));
 
-        internal override bool CanPerform(Act act, HitTarget aim)
+        internal override bool Performs(Act act, HitTarget aim)
             => Value.Settable && Value.Value.IsSome && aim.Frame.IsSome && act.SwitchPartially(
                 (Drag: this, Aim: aim),
                 @default: static (held, action) => action.Toward.IsSome && held.Drag.Nominates(held.Aim),

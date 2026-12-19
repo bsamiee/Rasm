@@ -81,7 +81,7 @@ public closed record Precondition {
         };
 
     public static Fin<Unit> Validate(Option<Precondition> when, PreconditionSubset subset)
-        => when.Match<Fin<Unit>>(Some: stated => stated.Validate(subset), None: static () => unit);
+        => when.Match(Some: stated => stated.Validate(subset), None: static () => unit);
 
     internal static Fin<Unit> Revisioned(Option<Precondition> when) => Validate(when, PreconditionSubset.RevisionWrite);
 

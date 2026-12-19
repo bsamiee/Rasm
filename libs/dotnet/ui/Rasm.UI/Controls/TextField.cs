@@ -35,19 +35,19 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             Domain<string>.Text { Rules: var held } => held,
             Domain<string>.Any or Domain<string>.Measured or Domain<string>.Offered or Domain<string>.File => new TextRules(),
         };
-        ControlForm form = Form == ControlForm.Entry
-            ? Seq((Holds: stated.Secret, Form: ControlForm.Secret), (Holds: stated.Language.IsSome, Form: ControlForm.Code), (Holds: stated.Lines > 1, Form: ControlForm.Paragraph))
-                .Find(static row => row.Holds).Map(static row => row.Form).IfNone(ControlForm.Entry)
-            : Form;
+        ControlForm form = Form != ControlForm.Entry ? Form : stated switch {
+            { Secret: true } => ControlForm.Secret,
+            { Language.IsSome: true } => ControlForm.Code,
+            { Lines: > 1 } => ControlForm.Paragraph,
+            _ => ControlForm.Entry,
+        };
         bool secret = Masked(Value.Domain, Some(form));
         bool search = form == ControlForm.Search;
         bool multiLine = form == ControlForm.Paragraph || form == ControlForm.Code;
         TextRules rules = stated with { Secret = secret, Lines = multiLine ? int.Max(2, stated.Lines) : 1 };
-        string currentText = Value.Value.IfNone("");
-        Seq<string> matchingSuggestions = !secret && Value.Settable && !rules.Suggestions.IsEmpty
-            ? rules.Suggestions.Filter(suggestion => currentText.Length is 0
-                || context.Format.Culture.CompareInfo.IndexOf(suggestion, currentText, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0)
-                .Filter(suggestion => !string.Equals(suggestion, currentText, StringComparison.Ordinal))
+        Seq<string> matchingSuggestions = !secret && Value.Settable
+            ? rules.Suggestions.Filter(suggestion => Value.Value.ForAll(text => !string.Equals(suggestion, text, StringComparison.Ordinal)
+                    && context.Format.Culture.CompareInfo.IndexOf(suggestion, text, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0))
                 .Take(8).Strict()
             : [];
         Option<Part> part = Value.Settable
@@ -57,19 +57,13 @@ public sealed record TextField(Bound<string> Value) : View.Component {
                 Confirm = Confirm,
                 PreserveOnBlur = PreserveOnBlur || search,
             })
-            : !secret
-                ? Some<Part>(new Part.Select(Selection.IfNone(() => new Bound<TextSelection>(
-                    new Key.Named("Selection").Under(Value.Key),
-                    Value.Name,
-                    Some(new TextSelection(currentText, 0, 0)),
-                    static _ => unitIO))) { Secret = false })
-                : None;
-        Key clearKey = new Key.Named("Clear").Under(Value.Key);
-        Key suggestKey = new Key.Named("Suggestions").Under(Value.Key);
+            : secret ? None : Some<Part>(new Part.Select(Selection.IfNone(() => new Bound<TextSelection>(
+                new Key.Named(nameof(Selection)).Under(Value.Key), Value.Name, None, static _ => unitIO))));
+        Key suggestKey = new Key.Named(nameof(TextRules.Suggestions)).Under(Value.Key);
         View textNode = new Text(Value.Value.Map(static text => new Span(text)).ToSeq()) {
             Key = Value.Key,
             Role = form == ControlForm.Code ? TypeRole.Code : TypeRole.Body,
-            MaxLines = multiLine ? Some(rules.Lines) : Some(1),
+            MaxLines = rules.Lines,
             Placeholder = Value.Mixed ? rules.Placeholder | Some("—") : rules.Placeholder,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with { Part = part },
@@ -117,7 +111,7 @@ public sealed record TextField(Bound<string> Value) : View.Component {
             + Seq(textNode)
             + suggestionPicker.ToSeq()
             + ((Clears || search) && Value.Value.Exists(static held => held.Length > 0) && Value.Settable
-                ? Seq(Controls.Form.Dismiss(Value.Write(EditPhase.Commit, "")) with { Key = clearKey })
+                ? Seq(Controls.Form.Dismiss(Value.Write(EditPhase.Commit, "")) with { Key = new Key.Named("Clear").Under(Value.Key) })
                 : [])) {
             Align = UnitPoint.Center,
             Style = new(StyleRole.Field) {
@@ -304,13 +298,11 @@ public sealed record Search(Seq<string> Terms) {
     internal Seq<Span> Marked(string text, Seq<Span> runs, Seq<(System.Range At, Option<StyleRole> Role, HashSet<StyleState> States)> under, CultureInfo culture)
         => (under + Hits(text, culture).IfNone([]).Map(static hit => (At: hit, Role: Some(StyleRole.Mark), States: HashSet<StyleState>()))).Strict() switch {
             { IsEmpty: true } => runs.Filter(static run => run.Text.Length > 0),
-            var marks => Overlaid(Span.Cut(runs, marks.Bind(static mark => Seq(mark.At.Start.Value, mark.At.End.Value))).Strict(), marks),
+            var marks => Span.Cut(runs, marks.Bind(static mark => Seq(mark.At.Start.Value, mark.At.End.Value)))
+                .Offsets(0, static (at, piece) => at + piece.Text.Length, (piece, at) => marks
+                    .Filter(mark => mark.At.Start.Value <= at && mark.At.End.Value >= at + piece.Text.Length)
+                    .Fold(piece, static (held, mark) => held with { Role = mark.Role | held.Role, States = held.States.Union(mark.States) })),
         };
-
-    private static Seq<Span> Overlaid(Seq<Span> pieces, Seq<(System.Range At, Option<StyleRole> Role, HashSet<StyleState> States)> marks)
-        => pieces.Zip(pieces.Scan(0, static (at, piece) => at + piece.Text.Length), (piece, at) => marks
-            .Filter(mark => mark.At.Start.Value <= at && mark.At.End.Value >= at + piece.Text.Length)
-            .Fold(piece, static (held, mark) => held with { Role = mark.Role | held.Role, States = held.States.Union(mark.States) }));
 
     private Option<Seq<System.Range>> Hits(string text, CultureInfo culture)
         => Terms.FoldM(Seq<System.Range>(), (hits, term) => Located(hits.Last.Map(static hit => hit.End.Value).IfNone(0), text, culture, term).Map(hit => hits.Add(hit))).As();

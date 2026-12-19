@@ -154,7 +154,7 @@ public static class Document {
     public static Operation<DocumentEntry<T>> Read<T>(string collection, string key, StoreCodec<T> codec,
         Option<int> maxSchemaVersion = default, Option<int> minSchemaVersion = default)
         => ValidRange(minSchemaVersion, maxSchemaVersion)
-            .Reading((target, _) => target.GetDocument(collection, key).Then(found => IO.pure(found.Match<DocumentEntry<T>>(
+            .Reading((target, _) => target.GetDocument(collection, key).Then(found => IO.pure(found.Match(
                 Some: stored => InterpretValid(stored, codec, maxSchemaVersion, minSchemaVersion),
                 None: () => new DocumentEntry<T>.Missing(key)))));
 
@@ -181,26 +181,24 @@ public static class Document {
                 .Then(rows => IO.pure(rows.Map(stored => InterpretValid(stored, codec, maxSchemaVersion, minSchemaVersion)).Strict())));
 
     public static IO<UpdateOutcome<T>> Update<T>(Store store, string collection, string key, StoreCodec<T> codec, Func<Option<T>, Fin<T>> edit,
-        Option<int> schemaVersion = default, Option<int> maxSchemaVersion = default, Option<int> minSchemaVersion = default, int maxAttempts = 8)
-        => IO.lift((Fault.Unless(maxAttempts >= 1, DataReason.Invalid, (Collection: collection, Key: key, MaxAttempts: maxAttempts)),
+        Option<int> schemaVersion = default, Option<int> maxSchemaVersion = default, Option<int> minSchemaVersion = default, int maxAttempts = 8) {
+        IO<Next<int, UpdateOutcome<T>>> Change(int attempt, Option<T> current, Precondition condition, Option<int> version)
+            => IO.lift(edit(current)).Bind(value => store.Run(Put(collection, key, value, codec, Some(condition), version))
+                .Map(revision => Next.Done<int, UpdateOutcome<T>>(new UpdateOutcome<T>.Updated(value, revision)))
+                .IfFail(error => attempt < maxAttempts && IsCasContention(error)
+                    ? IO.pure(Next.Loop<int, UpdateOutcome<T>>(attempt + 1))
+                    : IO.fail<Next<int, UpdateOutcome<T>>>(error)));
+
+        return IO.lift((Fault.Unless(maxAttempts >= 1, DataReason.Invalid, (Collection: collection, Key: key, MaxAttempts: maxAttempts)),
                 ValidRange(minSchemaVersion, maxSchemaVersion)).Apply(static (_, _) => unit).As())
-            .Bind(_ => Monad.recur<IO, int, UpdateOutcome<T>>(1, attempt => store.Run(Read(collection, key, codec, maxSchemaVersion, minSchemaVersion)).Bind(entry => entry switch {
+            .Bind(_ => Monad.recur(1, attempt => store.Run(Read(collection, key, codec, maxSchemaVersion, minSchemaVersion)).Bind(entry => entry switch {
                 DocumentEntry<T>.Newer { Raw: var raw } => IO.pure(Next.Done<int, UpdateOutcome<T>>(new UpdateOutcome<T>.Incompatible(raw))),
                 DocumentEntry<T>.Older { Raw: var raw } => IO.pure(Next.Done<int, UpdateOutcome<T>>(new UpdateOutcome<T>.Incompatible(raw))),
                 DocumentEntry<T>.Corrupt { Error: var error } => IO.fail<Next<int, UpdateOutcome<T>>>(error),
-                DocumentEntry<T>.Missing => IO.lift(edit(None))
-                    .Bind(value => store.Run(Put(collection, key, value, codec, Some<Precondition>(new Precondition.Absent()), schemaVersion))
-                        .Map(revision => Next.Done<int, UpdateOutcome<T>>(new UpdateOutcome<T>.Updated(value, revision)))
-                        .IfFail(error => attempt < maxAttempts && IsCasContention(error)
-                            ? IO.pure(Next.Loop<int, UpdateOutcome<T>>(attempt + 1))
-                            : IO.fail<Next<int, UpdateOutcome<T>>>(error))),
-                DocumentEntry<T>.Decoded { Stored: var current } => IO.lift(edit(Some(current.Value)))
-                    .Bind(value => store.Run(Put(collection, key, value, codec, Some<Precondition>(new Precondition.Matching(current.Revision)), schemaVersion || current.SchemaVersion))
-                        .Map(revision => Next.Done<int, UpdateOutcome<T>>(new UpdateOutcome<T>.Updated(value, revision)))
-                        .IfFail(error => attempt < maxAttempts && IsCasContention(error)
-                            ? IO.pure(Next.Loop<int, UpdateOutcome<T>>(attempt + 1))
-                            : IO.fail<Next<int, UpdateOutcome<T>>>(error))),
+                DocumentEntry<T>.Missing => Change(attempt, None, new Precondition.Absent(), schemaVersion),
+                DocumentEntry<T>.Decoded { Stored: var current } => Change(attempt, Some(current.Value), new Precondition.Matching(current.Revision), schemaVersion || current.SchemaVersion),
             })).As());
+    }
 
     public static IO<UpdateOutcome<T>> Update<T>(Store store, string collection, Stored<T> ancestor, T local, StoreCodec<T> codec, JsonTypeInfo<T> info,
         Seq<KeyRule<T>> keyRules = default, Option<int> schemaVersion = default, Option<int> maxSchemaVersion = default, Option<int> minSchemaVersion = default, int maxAttempts = 8)

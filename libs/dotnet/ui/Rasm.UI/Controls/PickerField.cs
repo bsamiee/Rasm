@@ -2,6 +2,7 @@ using Rasm.UI.Accessibility;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Editing.Values;
+using Rasm.UI.Interfaces;
 using Rasm.UI.Layout;
 using Rasm.UI.Media;
 using Rasm.UI.Parts;
@@ -23,43 +24,28 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
     public Option<Func<Option<T>, IO<Unit>>> Changed { get; init; }
 
     public override View Drawn(Context context) {
-        Option<T> selected = Value.Value.Bind(identity);
-        bool empty = selected.IsNone && !Value.Mixed;
-        string formatted = selected.Map(Format).IfNone(() => EmptyText.IfNone(""));
-        Key pickKey = new Key.Named("Pick").Under(Value.Key);
-        Key clearKey = new Key.Named("Clear").Under(Value.Key);
-
-        IO<Unit> Apply(Option<T> next)
-            => Value.Write(EditPhase.Commit, next) >> Changed.Map(run => run(next)).IfNone(unitIO);
-
-        View display = Value.Mixed
-            ? Bound.Blank
-            : selected.Match(
-                Some: held => Preview.Map(draw => draw(held)).IfNone(() => new Text(Format(held)) {
-                    Role = TypeRole.Body,
-                    MaxLines = 1,
-                    Truncation = Fraction.Half,
-                }),
-                None: () => new Text(EmptyText.IfNone("")) {
-                    Role = TypeRole.Note,
-                    MaxLines = 1,
-                    Style = new(StyleRole.Placeholder),
-                });
-
-        View pickTrigger = new Flex(PhysicalAxis.Horizontal,
-            Icon.Map(static icon => (View)new Glyph(icon)).ToSeq()
-            + Seq(display with { BoxSizing = display.BoxSizing with { Width = Sizing.Fill } })
-            + Seq<View>(new Layers { Style = new(StyleRole.Overflow) })) {
-            Key = pickKey,
+        Option<T> selected = Value.Value.Flatten();
+        Option<string> formatted = Value.Mixed ? None : selected.Map(Format) || EmptyText;
+        Option<AccessValue> spoken = formatted.Filter(static text => text.Length > 0).Map<AccessValue>(static text => new AccessValue.Text(text));
+        Option<IO<Unit>> clear = Clearable && Value.Settable && selected.IsSome ? Some(Apply(None)) : None;
+        View display = Value.Mixed ? Bound.Blank : selected.Bind(held => Preview.Map(draw => draw(held)))
+            .IfNone(() => formatted.Map<View>(text => selected.IsSome
+                ? new Text(text) { Role = TypeRole.Body, MaxLines = 1, Truncation = Fraction.Half }
+                : new Text(text) { Role = TypeRole.Note, MaxLines = 1, Style = new(StyleRole.Placeholder) })
+                .IfNone(static () => new Layers()));
+        View trigger = new Flex(PhysicalAxis.Horizontal, [
+            .. Icon.Map<View>(static icon => new Glyph(icon)).ToSeq(),
+            display with { BoxSizing = display.BoxSizing with { Width = Sizing.Fill } },
+            new Layers { Style = new(StyleRole.Overflow) },
+        ]) {
+            Key = new Key.Named(nameof(Pick)).Under(Value.Key),
             Align = UnitPoint.Center,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
             Behavior = Behavior.None with {
                 Part = Value.Settable
-                    ? Some<Part>(new Part.Press(frame => Pick(frame).Bind(picked => picked.Match(
-                        Some: chosen => Apply(Some(chosen)),
-                        None: static () => unitIO))) {
+                    ? Some<Part>(new Part.Press(frame => Pick(frame).Bind(picked => picked.IsSome ? Apply(picked) : unitIO)) {
                         Reset = Value.Default.IsSome ? Some(Value.Reset) : None,
-                        Delete = Clearable && selected.IsSome ? Some(Apply(None)) : None,
+                        Delete = clear,
                     })
                     : None,
             },
@@ -67,24 +53,22 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
                 Role = AccessRole.Button,
                 Label = PickLabel.IfNone(Value.Name),
                 Help = Value.Refused.Map(static error => error.Message) || Value.Help,
-                Value = empty ? EmptyText.Map<AccessValue>(static text => new AccessValue.Text(text))
-                    : selected.Map(held => (AccessValue)new AccessValue.Text(Format(held))),
+                Value = spoken,
                 Validation = Value.Refused.Map(static error => new AccessValidation(Invalid: true) { Message = error.Message }),
             },
         };
 
-        View clearButton = Form.Dismiss(Apply(None)) with {
-            Key = clearKey,
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Button,
-                Label = Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, "Cancel"),
-            },
-        };
-
-        return new Flex(PhysicalAxis.Horizontal,
-            Seq(pickTrigger)
-            + (Clearable && selected.IsSome && Value.Settable ? Seq(clearButton) : [])
-            + Actions) {
+        return new Flex(PhysicalAxis.Horizontal, [
+            trigger,
+            .. clear.Map(remove => Form.Dismiss(remove) with {
+                Key = new Key.Named("Clear").Under(Value.Key),
+                Spoken = Accessible.Derived with {
+                    Role = AccessRole.Button,
+                    Label = Messages.Of(typeof(View).Assembly).Write(context.Format.Culture, "Cancel"),
+                },
+            }).ToSeq(),
+            .. Actions,
+        ]) {
             Key = Value.Key,
             Align = UnitPoint.Center,
             Style = new(StyleRole.Field) { States = Value.Marks.Union(Value.Settable ? [] : [StyleState.Disabled]) },
@@ -92,31 +76,25 @@ public sealed record PickerField<T>(Bound<Option<T>> Value, Func<SKRect, IO<Opti
             Behavior = Behavior.None with {
                 Help = Value.Refused.Map<View>(static error => new Text(error.Message)),
             },
-            Spoken = Accessible.Derived with {
-                Role = AccessRole.Group,
-                Label = Value.Name,
-                Help = Value.Help,
-                Value = formatted.Length > 0 ? Some<AccessValue>(new AccessValue.Text(formatted)) : None,
-            },
+            Spoken = Accessible.Derived with { Role = AccessRole.Group, Label = Value.Name, Help = Value.Help, Value = spoken },
         };
+
+        IO<Unit> Apply(Option<T> next) => Value.Write(EditPhase.Commit, next).Bind(_ => Changed.Map(run => run(next)).IfNone(unitIO));
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class PickerField {
-    public static PickerField<T> Of<T>(Bound<T> value, Func<SKRect, IO<Option<T>>> pick) where T : notnull {
-        Bound<Option<T>> lifted = new(value.Key, value.Name, Some(value.Value), edit =>
-            edit.From(Some(value.Value)).ToOption().Bind(identity)
-                .Map(chosen => value.Write(edit.Phase, chosen)).IfNone(unitIO)) {
+    public static PickerField<T> Of<T>(Bound<T> value, Func<SKRect, IO<Option<T>>> pick) where T : notnull
+        => new(new Bound<Option<T>>(value.Key, value.Name, Some(value.Value), edit => edit.From(Some(value.Value)).ToOption().Flatten()
+            .Map(next => value.Write(edit.Phase, next)).IfNone(unitIO)) {
             Help = value.Help,
             Settable = value.Settable,
             Mixed = value.Mixed,
             Refused = value.Refused,
-            DisplayFormat = value.DisplayFormat,
             Default = value.Default.Map(static held => Some(held)),
+            DisplayFormat = value.DisplayFormat,
             Restored = value.Restored,
-        };
-        return new(lifted, pick) { Clearable = false };
-    }
+        }, pick) { Clearable = false };
 }

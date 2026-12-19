@@ -36,9 +36,9 @@ public closed partial record Part {
     internal Option<CursorShape> Cursor(HitTarget aim, SKPoint at, KeyModifiers modifiers)
         => this switch {
             Press => Some(aim.Owner.Layout.Style.Role == StyleRole.Link ? CursorShape.Pointer : CursorShape.Default),
-            Choose choose => choose.HoverCursor(aim, at, modifiers),
+            Choose choose => choose.HoverCursor(aim),
             Drag drag => drag.HoverCursor(aim, at, modifiers),
-            Navigate navigate => navigate.HoverCursor(aim, at, modifiers),
+            Navigate navigate => aim.Frame.Map(_ => navigate.Boxed ? CursorShape.Crosshair : CursorShape.Grab),
             Trace => aim.Frame.Map(static _ => CursorShape.Crosshair),
             Select => Some(CursorShape.Text),
             Enter enter => enter.Text.Settable ? Some(CursorShape.Text) : None,
@@ -47,7 +47,7 @@ public closed partial record Part {
 
     internal bool CanPerform(Act act, HitTarget aim)
         => this switch {
-            Drag drag => drag.CanPerform(act, aim),
+            Drag drag => drag.Performs(act, aim),
             Enter enter => enter.CanPerform(act),
             Select select => select.CanPerform(act),
             Press press => press.CanPerform(act),

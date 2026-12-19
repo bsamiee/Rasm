@@ -205,19 +205,23 @@ public closed partial record Part {
 
         // --- [GESTURES]
 
-        internal Option<CursorShape> HoverCursor(HitTarget aim, SKPoint at, KeyModifiers modifiers)
+        private bool CanPick => Binding.IsSome || Reordering.IsSome || Lifted.IsSome;
+
+        private bool CanEnclose => !Toggles && Binding.IsSome && Current is Selection.Many;
+
+        private CursorShape PickCursor(Key key) => Reordering.IsSome && !Pinned.Contains(key) ? CursorShape.Grab : CursorShape.Default;
+
+        internal Option<CursorShape> HoverCursor(HitTarget aim)
             => Under(aim.Owner.Layout, aim.Hit).Match(
-                Some: hit => Binding.IsSome || Reordering.IsSome || Lifted.IsSome
-                    ? Some(Reordering.IsSome && !Pinned.Contains(hit.Key) ? CursorShape.Grab : CursorShape.Default)
-                    : Activated.IsSome ? Some(CursorShape.Default) : Option<CursorShape>.None,
-                None: () => !Toggles && Binding.IsSome && Current is Selection.Many ? Some(CursorShape.Default) : None);
+                Some: hit => CanPick || Activated.IsSome ? Some(PickCursor(hit.Key)) : None,
+                None: () => CanEnclose ? Some(CursorShape.Default) : None);
 
         internal Option<Reply> Grasped(Gesture.Press press, HitTarget aim)
             => Under(aim.Owner.Layout, aim.Hit).Match(
-                Some: hit => Binding.IsSome || Reordering.IsSome || Lifted.IsSome
+                Some: hit => CanPick
                     ? Picking(hit.Key, aim, Framed(aim)).Began(press)
                     : Activated.Map(run => new Press(_ => run(hit.Key)).Holding(aim.Tree.Bounds(hit.Layout.Path).IfNone(aim.Owner.Bounds))),
-                None: () => !Toggles && Binding.IsSome && Current is Selection.Many ? Enclosing(aim, Framed(aim)).Began(press) : None);
+                None: () => CanEnclose ? Enclosing(aim, Framed(aim)).Began(press) : None);
 
         internal Option<Reply> Acted(Gesture.Perform perform, HitTarget aim)
             => perform.Act.SwitchPartially(
@@ -283,7 +287,7 @@ public closed partial record Part {
             };
 
         private Tracking<(Selection Value, Seq<Key> Order, Option<Figure> Outline)> Picking(Key hit, HitTarget aim, Seq<(Key Key, SKRect Frame)> tiles)
-            => Tracking(Reordering.IsSome && !Pinned.Contains(hit) ? CursorShape.Grab : CursorShape.Default) with {
+            => Tracking(PickCursor(hit)) with {
                 Step = (start, next) => next is Gesture.Press moved
                     ? Some(Reordered(start with { Value = Selected(start.Value, hit, moved.Modifiers, moved.Clicked) }, moved, hit, aim, tiles))
                     : None,

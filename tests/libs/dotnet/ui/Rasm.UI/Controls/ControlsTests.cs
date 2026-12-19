@@ -281,7 +281,7 @@ public sealed class ControlsTests(RasterFixture ui) {
             Some<Func<TreeItem, bool>>(static node => node.Name is "b" or "c"));
 
         Assert.Equal(
-            Seq(("root", 0, Disclosure.Open), ("branch-1", 1, Disclosure.Open), ("b", 2, Disclosure.Leaf), ("branch-2", 1, Disclosure.Closed)),
+            Seq(("root", 0, DisclosureState.Open), ("branch-1", 1, DisclosureState.Open), ("b", 2, DisclosureState.Leaf), ("branch-2", 1, DisclosureState.Closed)),
             rows.Map(static row => (row.Item.Name, row.Depth, row.Disclosure)));
         Assert.Equal<Option<bool>>([true, true, None, false], rows.Map(static row => row.Disclosure.Expanded));
     }
