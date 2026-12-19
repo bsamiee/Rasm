@@ -2,19 +2,6 @@
 #include "graphics/imaging/grid.h"
 #include "graphics/shading/instantiation.h"
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-template <typename Pattern>
-static inline auto source_mask(const device Pattern&) -> bool {
-    return false;
-}
-
-static inline auto source_mask(const device Lit& pattern) -> bool { return pattern.record.sourced != 0U; }
-
-static inline auto source_mask(const device Thin_film& pattern) -> bool { return pattern.record.sourced != 0U; }
-
-static inline auto source_mask(const device Liquid_metal& pattern) -> bool { return pattern.record.masked != 0U; }
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 template <typename Pattern>
@@ -33,7 +20,7 @@ template <typename Pattern>
     const bool covered = place.coverage > 0.0F;
     const float4 under = metal::is_null_texture(source) ? place.source : source.read(pixel);
     const auto surface = covered ? pattern(field, place.at, under) : Surface_material{};
-    base.write(float4(surface.color.rgb, surface.color.a * field.finish.opacity * (source_mask(pattern) ? under.a : 1.0F)), pixel);
+    base.write(float4(surface.color.rgb, surface.color.a * field.finish.opacity * material_source_coverage(pattern, under)), pixel);
     properties.write(float4(surface.height, surface.roughness, surface.metalness, metal::max(place.coverage, 0.0F)), pixel);
     const float2 orientation = projected ? chart_moment(surface.orientation, surface_axes(place.at)) : surface.orientation;
     direction.write(float4(orientation * float2(1.0F, -1.0F), surface.anisotropy_weight * field.finish.anisotropy, surface.sheen), pixel);

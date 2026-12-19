@@ -145,10 +145,11 @@ public struct MaterialEffect: DrawnEffect {
         case lit(base: Color? = nil, colorReliefMeters: Float = 0)
         case thinFilm(MaterialLighting.Film, base: Color? = nil, angleRadians: Float = 0, thicknessVariationMicrometers: Float = 0)
 
-        public var requiresBakeSource: Bool {
+        public var requiresBakeSource: Bool { requiresSource(allowsDefaultBase: false) }
+
+        fileprivate func requiresSource(allowsDefaultBase: Bool) -> Bool {
             switch self {
-            case .lit(let base, let relief): base == nil || relief != 0
-            case .thinFilm(_, let base, _, let variation): base == nil || variation != 0
+            case .lit(let base, let influence), .thinFilm(_, let base, _, let influence): influence != 0 || (!allowsDefaultBase && base == nil)
             case .liquidMetal(_, _, _, _, .alphaMask, _): true
             case .paper, .timber, .stone, .concrete, .masonry, .fabric, .liquidMetal, .metalFlake, .ceramic, .terrazzo, .machined: false
             }
@@ -190,8 +191,7 @@ public struct MaterialEffect: DrawnEffect {
     public var authoredColors: Set<Color> { pattern.authoredColors.union(lighting.lights.prefix(MaterialLighting.lightCapacity).map(\.color)).union([lighting.sky, lighting.horizon, lighting.strip]) }
 
     public func draw(in _: CGSize, context: EffectContext, budget _: EffectBudget) -> EffectDraw {
-        let finish = finish(scale: metersPerPoint, context: context)
-        return pattern.draw(finish: finish.record, lights: finish.lights, hasSource: true, context: context)
+        pattern.draw(finish: finish(scale: metersPerPoint, context: context), hasSource: true, context: context)
     }
 
     public func encode(
@@ -199,14 +199,18 @@ public struct MaterialEffect: DrawnEffect {
     ) throws(RenderingError) { try encode(.layered(source), to: destination, context: context, into: &graph) }
 
     public func encode(
-        to output: any MTLTexture, into graph: inout PassGraph, positions: (any MTLTexture)? = nil, charts: (any MTLTexture)? = nil, channels: MaterialChannels = .lit, context: EffectContext = .idle
+        to output: any MTLTexture, into graph: inout PassGraph, positions: (any MTLTexture)? = nil, charts: (any MTLTexture)? = nil, source: (any MTLTexture)? = nil, channels: MaterialChannels = .lit,
+        context: EffectContext = .idle
     ) throws(RenderingError) {
-        try RenderingError.require(channels.isColor || !output.pixelFormat.appliesSRGBTransfer, .pixelFormat(output.pixelFormat))
-        try charts?.validateField(inputs: [], device: graph.commandQueue.device, formats: [.r32Uint])
+        try RenderingError.require(source != nil || !pattern.requiresSource(allowsDefaultBase: true), .requiredInput)
+        try RenderingError.require(channels.supports(output.pixelFormat), .pixelFormat(output.pixelFormat))
+        let device = graph.commandQueue.device
+        try charts?.validateField(inputs: [], device: device, formats: [.r32Uint])
+        try source?.validateField(inputs: [], device: device, formats: MTLPixelFormat.floatRGBA)
         let placement: Placement =
             switch (positions, charts) {
-            case (let positions?, let charts): .projected(positions, charts: charts)
-            case (nil, nil): .planar
+            case (let positions?, let charts): .projected(positions, charts: charts, source: source)
+            case (nil, nil): .planar(source)
             case (nil, .some): throw .init(.unmet(.requiredInput))
             }
         try encode(placement, to: output, context: context, into: &graph, channels: channels)
@@ -219,11 +223,10 @@ public struct MaterialEffect: DrawnEffect {
         try RenderingError.require(source != nil || !pattern.requiresBakeSource, .requiredInput)
         try RenderingError.require(projection != nil || metersPerTexel.isFinite && metersPerTexel > 0, .parameters)
         let outputs = [targets.base, targets.properties, targets.direction, targets.features]
-        let rgba: [MTLPixelFormat] = [.rgba16Float, .rgba32Float]
-        let inputs: [(texture: (any MTLTexture)?, formats: [MTLPixelFormat])] = [(projection?.positions, [.rgba32Float]), (projection?.charts, [.r32Uint]), (source, rgba)]
+        let inputs: [(texture: (any MTLTexture)?, formats: [MTLPixelFormat])] = [(projection?.positions, [.rgba32Float]), (projection?.charts, [.r32Uint]), (source, MTLPixelFormat.floatRGBA)]
         let textures = inputs.map(\.texture)
         let reads = textures.compactMap(\.self)
-        let bindings = outputs.map { (texture: Optional.some($0), formats: rgba) } + inputs
+        let bindings = outputs.map { (texture: Optional.some($0), formats: MTLPixelFormat.floatRGBA) } + inputs
         try RenderingError.require(outputs.allSatisfy { ($0.width, $0.height) == (targets.base.width, targets.base.height) }, .matchingExtent)
         try PassResourceUsage.validateTextureBindings(outputs.map { .init(resource: $0, access: .write(stages: .dispatch)) })
         switch bindings.first(where: { entry in entry.texture.map { !entry.formats.contains($0.pixelFormat) } ?? false })?.texture {
@@ -231,8 +234,7 @@ public struct MaterialEffect: DrawnEffect {
         case nil: ()
         }
         _ = try outputs.map { texture throws(RenderingError) in try texture.validateWrite(inputs: reads, device: targets.base.device) }
-        let finish = finish(scale: metersPerTexel, context: context, illuminated: false)
-        let material = pattern.draw(finish: finish.record, lights: finish.lights, hasSource: source != nil, context: context)
+        let material = pattern.draw(finish: finish(scale: metersPerTexel, context: context, illuminated: false), hasSource: source != nil, context: context)
         return Pass("bake_\(material.function.name)", bindings: Pass.bindings(outputs.map(Optional.some) + textures, buffers: [.bytes(Array(material.record), accesses: [])]), library: .rendering)
     }
 
@@ -257,8 +259,8 @@ public struct MaterialEffect: DrawnEffect {
     // --- [RECORDS]
 
     private enum Placement {
-        case planar
-        case projected(any MTLTexture, charts: (any MTLTexture)?)
+        case planar((any MTLTexture)?)
+        case projected(any MTLTexture, charts: (any MTLTexture)?, source: (any MTLTexture)?)
         case layered(any MTLTexture)
     }
 
@@ -266,14 +268,13 @@ public struct MaterialEffect: DrawnEffect {
         let device = graph.commandQueue.device
         let (prefix, source, geometry): (String, (any MTLTexture)?, [(any MTLTexture)?]) =
             switch placement {
-            case .planar: ("planar", nil, [nil])
-            case .projected(let positions, let charts): ("projected", nil, [positions, charts])
-            case .layered(let source): ("layered", source, [nil])
+            case .planar(let source): ("planar", source, [])
+            case .projected(let positions, let charts, let source): ("projected", source, [positions, charts])
+            case .layered(let source): ("layered", source, [])
             }
         let textures = [source] + geometry
         try output.validateWrite(inputs: textures.compactMap(\.self), device: device)
-        let finish = finish(scale: metersPerPoint, context: context, illuminated: channels == .lit)
-        let material = pattern.draw(finish: finish.record, lights: finish.lights, hasSource: source != nil, context: context)
+        let material = pattern.draw(finish: finish(scale: metersPerPoint, context: context, illuminated: channels == .lit), hasSource: source != nil, context: context)
         let buffers: [Pass.Argument] = [.value(EffectFrameRecord(context, in: output.pixelFormat, size: material.record.count)), .bytes(Array(material.record), accesses: [])]
         let tiles = Pass.Grid.threads(MTLSize(width: output.width, height: output.height, depth: 1), threadsPerThreadgroup: MTLSize(width: 16, height: 16, depth: 1))
         let pass = EffectLibrary.pass("\(prefix)_\(material.function.name)", textures: [output] + textures, buffers: buffers, constants: [0: .uint32(channels.rawValue)], grid: tiles)
@@ -298,7 +299,7 @@ extension MaterialEffect.Pattern {
             .metalFlake(_, _, _, _, let first, let second, let third), .ceramic(_, _, _, _, _, _, _, let first, let second, let third):
             [first, second, third]
         case .fabric(_, _, _, _, let warp, let weft): [warp, weft]
-        case .terrazzo(_, _, _, let binder, let chips): Set(chips.prefix(32)).union([binder])
+        case .terrazzo(_, _, _, let binder, let chips): Set(chips).union([binder])
         case .lit(let base, _), .thinFilm(_, let base, _, _): base.map { [$0] } ?? []
         }
     }
@@ -310,7 +311,8 @@ extension MaterialEffect.Pattern {
         }
     }
 
-    fileprivate func draw(finish: SurfaceFinishRecord, lights: Data, hasSource: Bool, context: EffectContext) -> EffectDraw {
+    fileprivate func draw(finish parameters: (record: SurfaceFinishRecord, lights: Data), hasSource: Bool, context: EffectContext) -> EffectDraw {
+        let (finish, lights) = parameters
         let least: Float = 0.000001
         let color = context.resolveLinearSRGB
         let unit: (Float) -> Float = { value in min(max(value, 0), 1) }
@@ -319,7 +321,7 @@ extension MaterialEffect.Pattern {
         func pack(_ function: MaterialFunction, _ record: some BitwiseCopyable, extra: Data? = nil) -> EffectDraw { EffectDraw(function, record, payload: extra.map { lights + $0 } ?? lights) }
         switch self {
         case .paper(let scale, let tooth, let fiber, let laid, let folds, let tint):
-            let creases = folds.prefix(8).map { fold in PaperFoldRecord(center: fold.center, angle: Float(fold.angle.radians), relief: fold.relief) }
+            let creases = folds.map { fold in PaperFoldRecord(center: fold.center, angle: Float(fold.angle.radians), relief: fold.relief) }
             let record = PaperRecord(finish: finish, tint: color(tint), scale: max(scale, least), tooth: max(tooth, 0), fiber: max(fiber, 0), laid: max(laid, least), folds: UInt32(creases.count))
             return pack(.paper, record, extra: Data(elements: creases))
         case .timber(let size, let joint, let species, let angle, let contrast, let age, let early, let late, let patina):
@@ -341,8 +343,7 @@ extension MaterialEffect.Pattern {
         case .masonry(let bond, let size, let origin, let stagger, let mortar, let depth, let light, let dark, let joints):
             let (function, courses): (MaterialFunction, [MasonryCourseRecord]) =
                 switch bond {
-                case .patterned(let courses) where !courses.isEmpty:
-                    (.patternedBond, courses.prefix(32).map { course in MasonryCourseRecord(offset: course.offset, brickWidth: max(course.brickWidth, 0.1)) })
+                case .patterned(let courses) where !courses.isEmpty: (.patternedBond, courses.map { course in MasonryCourseRecord(offset: course.offset, brickWidth: max(course.brickWidth, 0.1)) })
                 case .running, .patterned: (.runningBond, [])
                 case .flemish: (.flemishBond, [])
                 case .herringbone: (.herringbone, [])
@@ -372,7 +373,7 @@ extension MaterialEffect.Pattern {
             return pack(.liquidMetal, record)
         case .metalFlake(let pitch, let density, let radius, let roughness, let base, let light, let dark):
             let record = MetalFlakeRecord(
-                finish: finish, binder: color(base), light: color(light), dark: color(dark), pitch: max(pitch, least), density: unit(density), flakeRadius: min(max(radius, 0), 0.45),
+                finish: finish, binder: color(base), light: color(light), dark: color(dark), pitch: max(pitch, least), density: unit(density), flakeRadius: max(radius, 0),
                 flakeRoughness: min(max(roughness, 0.05), 1))
             return pack(.metalFlake, record)
         case .ceramic(let tile, let edge, let depth, let scale, let width, let pool, let crackle, let glaze, let absorption, let mortar):
@@ -381,7 +382,7 @@ extension MaterialEffect.Pattern {
                 crackleScale: max(scale, least), crackleWidth: max(width, 0), pooling: max(pool, 0), crackle: unit(crackle))
             return pack(.ceramic, record)
         case .terrazzo(let size, let density, let relief, let binder, let chips):
-            let palette = chips.isEmpty ? [binder] : Array(chips.prefix(32))
+            let palette = chips.isEmpty ? [binder] : chips
             let record = TerrazzoRecord(
                 finish: finish, binder: color(binder), smallestChip: max(size.lowerBound, least), largestChip: max(size.upperBound, least), density: unit(density), chipRelief: relief,
                 chips: UInt32(palette.count))
@@ -404,10 +405,17 @@ extension MaterialEffect.Pattern {
 }
 
 extension MaterialChannels {
-    fileprivate var isColor: Bool {
+    fileprivate func supports(_ format: MTLPixelFormat) -> Bool {
         switch self {
         case .lit, .base: true
-        case .properties, .normal: false
+        case .properties: MTLPixelFormat.floatRGBA.contains(format)
+        case .normal: format.storesSignedNormal
         }
     }
+}
+
+extension MTLPixelFormat {
+    internal static let floatRGBA: [Self] = [.rgba16Float, .rgba32Float]
+
+    internal var storesSignedNormal: Bool { self == .rgba8Snorm || self == .rgba16Snorm || Self.floatRGBA.contains(self) }
 }

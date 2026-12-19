@@ -32,16 +32,16 @@ template <typename Pattern, Placement Mode>
     const Illuminated_field field{pattern.record.finish, material_payload(pattern)};
     const Material_field material_field = field.material();
     const metal_display_encoding encoding = frame.encoding;
+    const bool sourced = !metal::is_null_texture(source);
     const auto located = [&](const uint2 at) -> Traced_location {
-        const auto planar = [&] {
-            const auto read = [&] {
-                const float4 stored = unpremultiply(source.read(metal::min(at, texture_extent(output) - 1U)));
-                return float4(display_decoded(stored.rgb, encoding), stored.a);
-            };
-            const float4 under = Mode == Placement::layered ? read() : float4(0.0F, 0.0F, 0.0F, 1.0F);
-            return material_plane(field.finish.origin.xyz, field.finish.scale * frame.pixel, at, under);
+        const auto place =
+            Mode == Placement::projected ? traced(positions, charts, at, field.finish) : material_plane(field.finish.origin.xyz, field.finish.scale * frame.pixel, at, float4(0.0F, 0.0F, 0.0F, 1.0F));
+        const auto read = [&] {
+            const float4 stored = clamped(source, int2(at));
+            const float4 straight = unpremultiply(stored);
+            return Mode == Placement::layered ? float4(display_decoded(straight.rgb, encoding), straight.a) : stored;
         };
-        return Mode == Placement::projected ? traced(positions, charts, at, field.finish) : planar();
+        return {place.at, sourced && place.coverage > 0.0F ? read() : place.source, place.coverage, place.joined};
     };
     const auto surfaced = [&](const Traced_location place) { return place.coverage > 0.0F ? pattern(material_field, place.at, place.source) : Surface_material{}; };
     const Traced_location place = located(pixel);
@@ -66,81 +66,49 @@ template <typename Pattern, Placement Mode>
     };
     const float scale = Mode == Placement::projected ? field.finish.projected_scale : 1.0F;
     const float4 relief = height_relief(bumps ? (field.finish.relief_strength * scale) * gradient() : float2(0.0F));
-    const auto rendered = [&] {
-        const auto channels_at = [&]() -> float4 {
-            const float opacity = here.color.a * field.finish.opacity * place.coverage;
-            switch (shader_material_channels(material_channels)) {
-            case shader_material_channels_lit:
-                return float4(pattern_color(pattern, here, relief, field, Mode == Placement::projected ? chart_moment(here.orientation, axes) : here.orientation), opacity);
-            case shader_material_channels_properties:
-                return float4(here.height, here.roughness, here.metalness, opacity);
-            case shader_material_channels_normal:
-                return float4(metric ? axes * relief.xyz : relief.xyz, opacity);
-            case shader_material_channels_base:
-                return float4(display_encoded(here.color.rgb, encoding), opacity);
-            }
-        };
-        const float4 channels = channels_at();
-        const auto layered = [&] { return display_encoded_premultiplied(layered_material(place.source, channels.rgb, here.color.a, field.finish.opacity), encoding); };
-        return Mode == Placement::layered ? layered() : shaded ? premultiply(float4(display_encoded(channels.rgb, encoding), channels.a)) : channels;
+    const auto rendered = [&]() -> float4 {
+        const float opacity = here.color.a * field.finish.opacity * place.coverage * material_source_coverage(pattern, place.source);
+        switch (shader_material_channels(material_channels)) {
+        case shader_material_channels_lit: {
+            const float2 orientation = Mode == Placement::projected ? chart_moment(here.orientation, axes) : here.orientation;
+            const float3 lit = pattern_color(pattern, here, relief, field, orientation);
+            return Mode == Placement::layered ? display_encoded_premultiplied(layered_material(place.source, lit, here.color.a, field.finish.opacity), encoding)
+                                              : premultiply(float4(display_encoded(lit, encoding), opacity));
+        }
+        case shader_material_channels_properties:
+            return float4(here.height, here.roughness, here.metalness, opacity);
+        case shader_material_channels_normal:
+            return float4(metric ? axes * relief.xyz : relief.xyz, opacity);
+        case shader_material_channels_base:
+            return float4(display_encoded(here.color.rgb, encoding), opacity);
+        }
     };
     output.write(place.coverage > 0.0F ? rendered() : float4(0.0F), pixel);
 }
 
-INSTANTIATE_KERNEL("planar_paper", material, Paper, Placement::planar);
-INSTANTIATE_KERNEL("planar_timber", material, Timber, Placement::planar);
-INSTANTIATE_KERNEL("planar_stone", material, Stone, Placement::planar);
-INSTANTIATE_KERNEL("planar_concrete", material, Concrete, Placement::planar);
-INSTANTIATE_KERNEL("planar_masonry_running", material, Masonry<Bond::running>, Placement::planar);
-INSTANTIATE_KERNEL("planar_masonry_flemish", material, Masonry<Bond::flemish>, Placement::planar);
-INSTANTIATE_KERNEL("planar_masonry_herringbone", material, Masonry<Bond::herringbone>, Placement::planar);
-INSTANTIATE_KERNEL("planar_masonry_patterned", material, Masonry<Bond::patterned>, Placement::planar);
-INSTANTIATE_KERNEL("planar_fabric", material, Fabric, Placement::planar);
-INSTANTIATE_KERNEL("planar_liquid_metal", material, Liquid_metal, Placement::planar);
-INSTANTIATE_KERNEL("planar_metal_flake", material, Metal_flake, Placement::planar);
-INSTANTIATE_KERNEL("planar_ceramic", material, Ceramic, Placement::planar);
-INSTANTIATE_KERNEL("planar_terrazzo", material, Terrazzo, Placement::planar);
-INSTANTIATE_KERNEL("planar_machined_linear", material, Machined<Machining::linear>, Placement::planar);
-INSTANTIATE_KERNEL("planar_machined_circular", material, Machined<Machining::circular>, Placement::planar);
-INSTANTIATE_KERNEL("planar_machined_crossed", material, Machined<Machining::crossed>, Placement::planar);
-INSTANTIATE_KERNEL("planar_lit", material, Lit, Placement::planar);
-INSTANTIATE_KERNEL("planar_thin_film", material, Thin_film, Placement::planar);
-INSTANTIATE_KERNEL("projected_paper", material, Paper, Placement::projected);
-INSTANTIATE_KERNEL("projected_timber", material, Timber, Placement::projected);
-INSTANTIATE_KERNEL("projected_stone", material, Stone, Placement::projected);
-INSTANTIATE_KERNEL("projected_concrete", material, Concrete, Placement::projected);
-INSTANTIATE_KERNEL("projected_masonry_running", material, Masonry<Bond::running>, Placement::projected);
-INSTANTIATE_KERNEL("projected_masonry_flemish", material, Masonry<Bond::flemish>, Placement::projected);
-INSTANTIATE_KERNEL("projected_masonry_herringbone", material, Masonry<Bond::herringbone>, Placement::projected);
-INSTANTIATE_KERNEL("projected_masonry_patterned", material, Masonry<Bond::patterned>, Placement::projected);
-INSTANTIATE_KERNEL("projected_fabric", material, Fabric, Placement::projected);
-INSTANTIATE_KERNEL("projected_liquid_metal", material, Liquid_metal, Placement::projected);
-INSTANTIATE_KERNEL("projected_metal_flake", material, Metal_flake, Placement::projected);
-INSTANTIATE_KERNEL("projected_ceramic", material, Ceramic, Placement::projected);
-INSTANTIATE_KERNEL("projected_terrazzo", material, Terrazzo, Placement::projected);
-INSTANTIATE_KERNEL("projected_machined_linear", material, Machined<Machining::linear>, Placement::projected);
-INSTANTIATE_KERNEL("projected_machined_circular", material, Machined<Machining::circular>, Placement::projected);
-INSTANTIATE_KERNEL("projected_machined_crossed", material, Machined<Machining::crossed>, Placement::projected);
-INSTANTIATE_KERNEL("projected_lit", material, Lit, Placement::projected);
-INSTANTIATE_KERNEL("projected_thin_film", material, Thin_film, Placement::projected);
-INSTANTIATE_KERNEL("layered_paper", material, Paper, Placement::layered);
-INSTANTIATE_KERNEL("layered_timber", material, Timber, Placement::layered);
-INSTANTIATE_KERNEL("layered_stone", material, Stone, Placement::layered);
-INSTANTIATE_KERNEL("layered_concrete", material, Concrete, Placement::layered);
-INSTANTIATE_KERNEL("layered_masonry_running", material, Masonry<Bond::running>, Placement::layered);
-INSTANTIATE_KERNEL("layered_masonry_flemish", material, Masonry<Bond::flemish>, Placement::layered);
-INSTANTIATE_KERNEL("layered_masonry_herringbone", material, Masonry<Bond::herringbone>, Placement::layered);
-INSTANTIATE_KERNEL("layered_masonry_patterned", material, Masonry<Bond::patterned>, Placement::layered);
-INSTANTIATE_KERNEL("layered_fabric", material, Fabric, Placement::layered);
-INSTANTIATE_KERNEL("layered_liquid_metal", material, Liquid_metal, Placement::layered);
-INSTANTIATE_KERNEL("layered_metal_flake", material, Metal_flake, Placement::layered);
-INSTANTIATE_KERNEL("layered_ceramic", material, Ceramic, Placement::layered);
-INSTANTIATE_KERNEL("layered_terrazzo", material, Terrazzo, Placement::layered);
-INSTANTIATE_KERNEL("layered_machined_linear", material, Machined<Machining::linear>, Placement::layered);
-INSTANTIATE_KERNEL("layered_machined_circular", material, Machined<Machining::circular>, Placement::layered);
-INSTANTIATE_KERNEL("layered_machined_crossed", material, Machined<Machining::crossed>, Placement::layered);
-INSTANTIATE_KERNEL("layered_lit", material, Lit, Placement::layered);
-INSTANTIATE_KERNEL("layered_thin_film", material, Thin_film, Placement::layered);
+#define INSTANTIATE_MATERIAL(name, pattern) \
+    INSTANTIATE_KERNEL("planar_" name, material, pattern, Placement::planar); \
+    INSTANTIATE_KERNEL("projected_" name, material, pattern, Placement::projected); \
+    INSTANTIATE_KERNEL("layered_" name, material, pattern, Placement::layered)
+
+INSTANTIATE_MATERIAL("paper", Paper);
+INSTANTIATE_MATERIAL("timber", Timber);
+INSTANTIATE_MATERIAL("stone", Stone);
+INSTANTIATE_MATERIAL("concrete", Concrete);
+INSTANTIATE_MATERIAL("masonry_running", Masonry<Bond::running>);
+INSTANTIATE_MATERIAL("masonry_flemish", Masonry<Bond::flemish>);
+INSTANTIATE_MATERIAL("masonry_herringbone", Masonry<Bond::herringbone>);
+INSTANTIATE_MATERIAL("masonry_patterned", Masonry<Bond::patterned>);
+INSTANTIATE_MATERIAL("fabric", Fabric);
+INSTANTIATE_MATERIAL("liquid_metal", Liquid_metal);
+INSTANTIATE_MATERIAL("metal_flake", Metal_flake);
+INSTANTIATE_MATERIAL("ceramic", Ceramic);
+INSTANTIATE_MATERIAL("terrazzo", Terrazzo);
+INSTANTIATE_MATERIAL("machined_linear", Machined<Machining::linear>);
+INSTANTIATE_MATERIAL("machined_circular", Machined<Machining::circular>);
+INSTANTIATE_MATERIAL("machined_crossed", Machined<Machining::crossed>);
+INSTANTIATE_MATERIAL("lit", Lit);
+INSTANTIATE_MATERIAL("thin_film", Thin_film);
 
 // --- [MAPS]
 
