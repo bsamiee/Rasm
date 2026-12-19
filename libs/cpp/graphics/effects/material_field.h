@@ -446,8 +446,8 @@ struct Fabric {
         };
         const float2 cylinders = periodic_average(p, span, float2(round_mean), roundness(2.0F * local), section);
         const float resolved = detail_weight(metal::max(span.x, span.y));
+        const float over = resolved > 0.0F ? crossing(cell) : record.warp_share;
         const auto height_at_crossing = [&] {
-            const float over = crossing(cell);
             const float2 adjacent(crossing(cell + float2(0.0F, metal::sign(local.y))), crossing(cell + float2(metal::sign(local.x), 0.0F)));
             const float2 crimp = metal::mix(float2(over), adjacent, 0.5F * metal::smoothstep(float2(0.0F), float2(0.5F), metal::abs(local.yx)));
             return cylinders * (1.0F + 0.28F * (2.0F * float2(crimp.x, 1.0F - crimp.y) - 1.0F));
@@ -465,7 +465,7 @@ struct Fabric {
         return field.built(metal::mix(record.weft, record.warp, warp),
             record.thread_height * height * (1.0F + 0.09F * yarn),
             field.finish.roughness + 0.24F * (1.0F - metal::mix(detail_weight(span.y), detail_weight(span.x), warp)),
-            float4(warp, cylinders, yarn),
+            float4(metal::mix(record.warp_share, over, resolved), cylinders, yarn),
             orientation);
     }
 };
