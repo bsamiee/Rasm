@@ -122,15 +122,15 @@
                 variables = {
                   ARTIFACTS_DIR = "@root@/.artifacts";
                   CLOUDFLARE_DEV_REGISTRY_PATH = "@root@/.cache/.build/cloudflare/registry";
-                  DPRINT_CACHE_DIR = "@root@/.cache/.build/dprint";
+                  DPRINT_CACHE_DIR = "@cache@/dprint";
                   DPRINT_NODE_MODULES_CACHE = "0";
                   FOUNDRY_OUTPUT_DIR = "@root@/.artifacts/foundry";
                   FOUNDRY_CACHE_DIR = "@root@/.cache/.build/foundry";
                   HK_CACHE_DIR = "@root@/.cache/.build/hk";
                   HYPOTHESIS_STORAGE_DIRECTORY = "@root@/.cache/.build/hypothesis";
                   RYL_SCHEMA_ALLOWED_ORIGINS = "https://www.schemastore.org";
-                  RYL_SCHEMA_CACHE_DIR = "@root@/.cache/.build/ryl/schemas";
-                  TOMBI_CACHE_HOME = "@root@/.cache/.build/tombi";
+                  RYL_SCHEMA_CACHE_DIR = "@cache@/ryl/schemas";
+                  TOMBI_CACHE_HOME = "@cache@/tombi";
                   UV_CACHE_DIR = "@cache@/uv-abi";
                   BUILDX_EXPERIMENTAL = "1";
                   CF_QUIET = "1";
@@ -216,7 +216,7 @@
                   gungraunRunner
                 ];
                 variables = {
-                  DYLINT_HOME = "@root@/.cache/.build/dylint";
+                  DYLINT_HOME = "@cache@/dylint";
                   CLANG_PATH = lib.getExe' sysroot "clang";
                   LIBCLANG_PATH = "${sysroot}/lib";
                   PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (

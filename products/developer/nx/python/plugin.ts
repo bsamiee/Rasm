@@ -265,7 +265,7 @@ const plugin = Plugin({
             const interpreterInputs = [
                 ...['.python-version', '.python-versions', 'uv.toml'].map((f) => NxWorkspace.fileset(root, f)),
                 NxWorkspace.fileset(lock),
-                { runtime: `uv --color never --project . self version --short && ${interpreter} --resolve-links && ${interpreter} --show-version` },
+                { runtime: `uv --color never --project . self version --short && ${interpreter} --show-version` },
                 context.platformInput,
                 ...RESOLUTION_ENV.map((name) => ({ env: name })),
             ];
