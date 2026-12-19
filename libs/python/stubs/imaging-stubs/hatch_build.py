@@ -4,8 +4,10 @@ from abc import ABCMeta
 from collections.abc import Iterator
 from contextlib import ExitStack
 from dataclasses import replace
-from importlib import import_module
+from functools import reduce
+from importlib import import_module, metadata
 from importlib.resources import files
+from importlib.util import find_spec
 from itertools import accumulate, takewhile
 from pathlib import Path
 import re
@@ -18,6 +20,7 @@ from hatchling.builders.config import BuilderConfig
 from hatchling.builders.hooks.plugin.interface import BuildHookInterface
 from packaging.tags import interpreter_name, interpreter_version, Tag
 from pybind11_stubgen import arg_parser, CLIArgs, run, stub_parser_from_args
+from pybind11_stubgen.parser.interface import IParser
 from pybind11_stubgen.parser.mixins.fix import FixMissingImports, RewritePybind11EnumValueRepr
 from pybind11_stubgen.parser.mixins.parse import ExtractSignaturesFromPybind11Docstrings
 from pybind11_stubgen.printer import Printer
@@ -74,6 +77,8 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
     """Recover annotations and defaults omitted from pybind11's Python signatures."""
 
     _module: ModuleType | None = None
+    _bindings: tuple[ModuleType, ...] = ()
+    _namespace: str | None = None
 
     @override
     def handle_module(self, path: QualifiedName, module: ModuleType) -> Module | None:
@@ -95,15 +100,21 @@ class BindingSignatures(FixMissingImports, RewritePybind11EnumValueRepr, Extract
 
     @override
     def parse_type_str(self, annotation_str: str) -> ResolvedType | InvalidExpression | Value:
+        def member_at(owner: object, parts: tuple[str, ...], /) -> object:
+            return reduce(lambda parent, part: getattr(parent, part, None), parts, owner)
+
         parts = annotation_str.strip().split("::")
         match self._module, parts:
-            case module, [_, *_, name] if module is not None and all(part.isidentifier() for part in parts):
-                candidates = (member for candidate in (name, f"Py{name}") if isinstance(member := getattr(module, candidate, None), type) and member.__module__ == module.__name__)
+            case ModuleType() as module, [namespace, head, *tail] if all(part.isidentifier() for part in parts):
+                modules = (module, *self._bindings) if namespace == self._namespace else (module,)
+                candidates = (member for binding in modules for name in (head, f"Py{head}") if isinstance(member := member_at(binding, (name, *tail)), type) and member.__module__ == binding.__name__)
                 match next(candidates, None):
                     case type() as bound:
                         return ResolvedType(name=self.handle_type(bound))
-                    case None if module.__name__ == "OpenEXR":
+                    case None if namespace == self._namespace or module.__name__ == "OpenEXR":
                         return self.parse_annotation_str("typing.Never")
+            case _, [opaque] if self._namespace is not None and opaque.startswith("objc_object<") and opaque.endswith(">"):
+                return self.parse_annotation_str("typing.Never")
         return super().parse_type_str(annotation_str)
 
     @override
@@ -125,12 +136,11 @@ class StubPrinter(Printer):
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-def bound_parser(args: CLIArgs) -> BindingSignatures:
+def bound_parser(args: CLIArgs, bindings: tuple[ModuleType, ...] = (), namespace: str | None = None) -> IParser:
     """Compose native signature handling with the generator's standard parser."""
-    parser = ABCMeta(BindingSignatures.__name__, (BindingSignatures, type(stub_parser_from_args(args))), {})
-    bound: BindingSignatures = parser()
-    bound.set_pybind11_enum_locations(dict(args.enum_class_locations))
-    return bound
+    parser = stub_parser_from_args(args)
+    parser.__class__ = ABCMeta(BindingSignatures.__name__, (BindingSignatures, type(parser)), {"_bindings": bindings, "_namespace": namespace})
+    return parser
 
 
 def denoising(destination: Path) -> None:
@@ -153,14 +163,36 @@ class StubsHook(BuildHookInterface[BuilderConfig]):
         with ExitStack() as scope:
             generated = Path(scope.enter_context(TemporaryDirectory()))
 
-            def generate(module: str, *options: str) -> None:
-                args = arg_parser().parse_args((module, "--root-suffix=-stubs", *options), namespace=CLIArgs())
-                run(bound_parser(args), StubPrinter(invalid_expr_as_ellipses=True), args.module_names, str(generated), args.root_suffix, args.dry_run, Writer(stub_ext=args.stub_extension))
+            def generate(*bindings: ModuleType, options: tuple[str, ...] = (), namespace: str | None = None) -> None:
+                args = arg_parser().parse_args(("--root-suffix=-stubs", *options, *(module.__name__ for module in bindings)), namespace=CLIArgs())
+                run(
+                    bound_parser(args, bindings, namespace),
+                    StubPrinter(invalid_expr_as_ellipses=True),
+                    args.module_names,
+                    str(generated),
+                    args.root_suffix,
+                    args.dry_run,
+                    Writer(stub_ext=args.stub_extension),
+                )
 
-            generate("OpenEXR")
+            generate(import_module("OpenEXR"))
             if sys.version_info[:2] == (3, 13):
                 module = import_module("PyOpenColorIO")
-                generate(module.__name__, f"--enum-class-locations=.*:{module.GradingStyle.__module__}")
+                generate(module, options=(f"--enum-class-locations=.*:{module.GradingStyle.__module__}",))
+                package = import_module("MaterialX")
+                renderer = f"{package.__name__}.PyMaterialXRenderMsl"
+                bindings = (
+                    *(import_module(f".{member}", package.__name__) for member in ("PyMaterialXCore", "PyMaterialXFormat", "PyMaterialXGenShader", "PyMaterialXGenMsl", "PyMaterialXRender")),
+                    *((import_module(renderer),) if find_spec(renderer) is not None else ()),
+                )
+                enums = tuple(
+                    f"--enum-class-locations=^{re.escape(member.__qualname__)}$:{module.__name__}"
+                    for module in bindings
+                    for member in vars(module).values()
+                    if isinstance(member, type) and member.__module__ == module.__name__ and hasattr(member, "__members__")
+                )
+                generate(*bindings, options=enums, namespace=f"{package.__name__}_v{metadata.version(package.__name__).replace('.', '_')}")
+                (generated / f"{package.__name__}-stubs" / "py.typed").write_text("partial\n", encoding="utf-8")
                 denoising(generated)
             build_data["tag"] = str(Tag(f"{interpreter_name()}{interpreter_version()}", "none", "any"))
             placed = {str(root): root.name for root in generated.iterdir()}

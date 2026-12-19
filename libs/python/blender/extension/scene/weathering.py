@@ -15,7 +15,7 @@ from .surfaces import SurfaceFields
 
 
 class WeatheredFields(msgspec.Struct, frozen=True, kw_only=True):
-    """Local substrate, signed relief in meters, and separate moisture responses."""
+    """Local substrate, signed relief in meters, and independent moisture responses."""
 
     bedding: Expr
     pores: Expr
@@ -31,19 +31,23 @@ class WeatheredFields(msgspec.Struct, frozen=True, kw_only=True):
         """Total relief for a bump-only material or a signed height map."""
         return self.erosion_m + self.grain_m
 
-    def surface(self, matrix_color: Term, grain_color: Term, /, *, roughness: tuple[Scalar, Scalar], cement_bias: Scalar = 0.0, wet_darkening: Scalar = 0.0, uv_map: str = "") -> SurfaceFields:
-        """Mixes caller-supplied linear reflectances and dense-to-porous roughness.
-
-        Cement bias reduces the local grain fraction in weak beds. Moisture
-        absorption darkens diffuse reflectance. Wet coverage can drive
-        an independent coat with its own roughness and relief.
-
-        Returns:
-            Editable unlit fields with signed height in meters.
-        """
+    def surface(
+        self,
+        matrix_color: Term,
+        grain_color: Term,
+        /,
+        *,
+        roughness: tuple[Scalar, Scalar],
+        cement_bias: Scalar = 0.0,
+        deposit: tuple[Scalar, Term] | None = None,
+        wet_darkening: Scalar = 0.0,
+        uv_map: str = "",
+    ) -> SurfaceFields:
+        """Mixes linear reflectance and roughness, applying preserved deposits before absorption."""
         grain_fraction = self.grain * (1.0 - self.bedding * cement_bias)
         dry = typed_mix(bpy.types.NodeSocketColor, grain_fraction, matrix_color, grain_color, blend="MIX")
-        reflectance = typed_mix(bpy.types.NodeSocketColor, self.uptake, dry, math("SUBTRACT", 1.0, wet_darkening), blend="MULTIPLY")
+        deposited = dry if deposit is None else typed_mix(bpy.types.NodeSocketColor, deposit[0], dry, deposit[1], blend="MIX")
+        reflectance = deposited * (1.0 - self.uptake * wet_darkening)
         return SurfaceFields(uv_map=uv_map, base_color=reflectance, roughness=mixed(self.porosity, *roughness), height_m=self.height_m)
 
 
@@ -65,6 +69,11 @@ def profile(value: Scalar, transition: tuple[Scalar, Scalar], /) -> Expr:
     lower, upper = transition
     limits: dict[object, Scalar] = {MapRange.from_min: lower, MapRange.from_max: upper}
     return MapRange(interpolation_type="SMOOTHERSTEP").node(value, socket="Result", linked=limits.get)
+
+
+def geometry_mask(name: str, /) -> Expr:
+    """Reads a named geometry attribute as a float mask, with zero for an absent attribute."""
+    return Expr(kind=bpy.types.ShaderNodeAttribute, members={"attribute_type": "GEOMETRY", "attribute_name": name}, socket="Fac")
 
 
 def bedding(distance: Scalar, period: Scalar, transition: tuple[Scalar, Scalar], /) -> Expr:
@@ -97,6 +106,7 @@ def weathered(
     matrix_porosity: Scalar = 0.0,
     pore_bed_bias: Scalar = 0.0,
     grain_loss: Scalar = 0.0,
+    micro_height_m: Scalar = 0.0,
     moisture: Scalar = 0.0,
     matrix_uptake: Scalar = 0.0,
     matrix_retention: Scalar = 1.0,
@@ -104,24 +114,24 @@ def weathered(
 ) -> WeatheredFields:
     """Composes normalized substrate fields and spatial exposure and moisture masks.
 
-    Nonnegative depths remove material where the surface is exposed. Pore bed
-    bias concentrates erosion in soft beds. Grain height gives peak-to-trough
-    relief before pore erosion attenuates it. Matrix uptake and retention set
-    the two moisture responses at zero porosity, with both reaching full local
-    moisture at unit porosity. Wet coverage forms across the retention range.
+    Pore bed bias concentrates pores in soft beds. Exposure erodes both beds and
+    pores, with pore wear attenuating procedural grain and signed captured detail.
+    Uptake and retention start at matrix values and reach local moisture at full porosity.
 
     Returns:
-        Shared expressions for signed relief, porosity, absorption and coating.
+        Signed relief, porosity, absorption and coating fields.
     """
-    eroded_pores = pores * exposure * (1.0 - (1.0 - bedding) * pore_bed_bias)
-    porosity = math("MULTIPLY_ADD", pores, pore_porosity, matrix_porosity + bedding * bedding_porosity, clamp=True)
+    pore_mask = pores * math("MULTIPLY_ADD", bedding - 1.0, pore_bed_bias, 1.0)
+    porosity = math("MULTIPLY_ADD", pore_mask, pore_porosity, math("MULTIPLY_ADD", bedding, bedding_porosity, matrix_porosity), clamp=True)
+    material_loss = math("MULTIPLY_ADD", bedding, bed_depth_m, pore_mask * pore_depth_m) * exposure
+    microrelief = math("MULTIPLY_ADD", grain - 0.5, grain_height_m, micro_height_m) * (1.0 - pore_mask * exposure * grain_loss)
     return WeatheredFields(
         bedding=bedding,
-        pores=pores,
+        pores=pore_mask,
         grain=grain,
         porosity=porosity,
-        erosion_m=-(bedding * exposure * bed_depth_m + eroded_pores * pore_depth_m),
-        grain_m=(grain - 0.5) * grain_height_m * (1.0 - eroded_pores * grain_loss),
+        erosion_m=-material_loss,
+        grain_m=microrelief,
         uptake=mixed(porosity, matrix_uptake, 1.0) * moisture,
         wet_coverage=profile(mixed(porosity, matrix_retention, 1.0) * moisture, wet_transition),
     )
@@ -135,9 +145,10 @@ type Factor = Annotated[Scalar, bpy.types.NodeSocketFloatFactor]
     kind=bpy.types.ShaderNodeTree,
     panels={
         "texture_scale": ("pore_pitch", "pore_radius", "grain_pitch"),
-        "substrate": ("matrix_color", "grain_color", "bedding_porosity", "pore_porosity", "dense_roughness", "porous_roughness"),
-        "relief": ("bed_depth", "pore_depth", "grain_height", "coarse_bump", "meters_per_unit"),
-        "wet_coating": ("wet_darkening", "wet_coat", "coat_roughness", "matrix_retention"),
+        "substrate": ("matrix_color", "grain_color", "dense_roughness", "porous_roughness", "substrate_ior", "matrix_porosity", "bedding_porosity", "pore_porosity"),
+        "wear": ("exposure", "protection", "pore_bed_bias", "grain_loss", "deposit", "deposit_color"),
+        "relief": ("bed_depth", "pore_depth", "grain_height", "micro_height_m", "coarse_bump", "meters_per_unit"),
+        "wet_coating": ("moisture", "matrix_uptake", "wet_darkening", "matrix_retention", "coat_start", "coat_full", "wet_coat", "coat_roughness", "coat_ior"),
     },
 )
 def porous(
@@ -164,39 +175,63 @@ def porous(
     matrix_retention: Factor = 1.0,
     coarse_bump: Factor = 0.0,
     meters_per_unit: Scalar = 1.0,
+    protection: Annotated[Factor, msgspec.Meta(description="Amount of shielding from live exposure and moisture")] = 0.0,
+    deposit: Annotated[Factor, msgspec.Meta(description="Coverage of a preserved dry deposit")] = 0.0,
+    deposit_color: Annotated[Term, bpy.types.NodeSocketColor] = (1.0, 1.0, 1.0, 1.0),
+    micro_height_m: Annotated[Scalar, msgspec.Meta(description="Captured signed microrelief in meters, added to the grain")] = 0.0,
+    substrate_ior: Annotated[Scalar, msgspec.Meta(ge=1.0, le=3.0)] = 1.5,
+    matrix_porosity: Factor = 0.0,
+    pore_bed_bias: Annotated[Factor, msgspec.Meta(description="Concentrates pores in weak bedding")] = 0.0,
+    grain_loss: Annotated[Factor, msgspec.Meta(description="Removes fine relief inside eroded pores")] = 0.0,
+    matrix_uptake: Factor = 0.0,
+    coat_start: Annotated[Factor, msgspec.Meta(description="Retained moisture at which the coat begins to form")] = 0.0,
+    coat_full: Annotated[Factor, msgspec.Meta(description="Retained moisture at which the coat reaches full coverage")] = 1.0,
+    coat_ior: Annotated[Scalar, msgspec.Meta(ge=1.0, le=3.0)] = 1.333,
 ) -> dict[str, Expr]:
-    """Authors a native porous shader with linkable bedding, exposure and moisture.
+    """Authors a porous OpenPBR shader with linkable position, albedo, relief and masks.
 
-    Position and distance sliders use scene units. Bake outputs use meters.
-    Link Displacement and select Displacement Only for split relief. Set Coarse
-    Bump to one when using Surface without Displacement.
+    Author procedural distances in scene units and set Meters Per Unit from the
+    scene scale. Captured microrelief and bake outputs use signed meters. Link
+    Displacement and select Displacement Only for split relief. Set Coarse Bump
+    to one for bump-only materials.
 
     Returns:
-        Shaded surface, signed displacement and the unlit fields driving them.
+        The surface, displacement and independently bakeable unlit channels.
     """
     pore_scale = math("DIVIDE", 1.0, pore_pitch)
     scales: Mapping[object, Term] = {Voronoi.scale: pore_scale, Noise.scale: math("DIVIDE", 1.0, grain_pitch)}
     distance = Voronoi().node(position, socket="Distance", linked=scales.get)
     pores = 1.0 - profile(distance, (0.0, math("MULTIPLY", pore_radius, pore_scale)))
     grain = Noise().node(position, linked=scales.get)
+    unprotected = math("SUBTRACT", 1.0, protection, clamp=True)
     fields = weathered(
         bed_mask,
         pores,
         grain,
-        exposure=exposure,
+        exposure=unprotected * exposure,
         bed_depth_m=math("MULTIPLY", bed_depth, meters_per_unit),
         pore_depth_m=math("MULTIPLY", pore_depth, meters_per_unit),
         grain_height_m=math("MULTIPLY", grain_height, meters_per_unit),
+        micro_height_m=micro_height_m,
         bedding_porosity=bedding_porosity,
         pore_porosity=pore_porosity,
-        moisture=moisture,
+        matrix_porosity=matrix_porosity,
+        pore_bed_bias=pore_bed_bias,
+        grain_loss=grain_loss,
+        moisture=unprotected * moisture,
+        matrix_uptake=matrix_uptake,
         matrix_retention=matrix_retention,
+        wet_transition=(coat_start, coat_full),
     )
-    substrate = fields.surface(matrix_color, grain_color, roughness=(dense_roughness, porous_roughness), wet_darkening=wet_darkening)
+    substrate = fields.surface(matrix_color, grain_color, roughness=(dense_roughness, porous_roughness), deposit=(deposit, deposit_color), wet_darkening=wet_darkening)
     units = math("DIVIDE", 1.0, meters_per_unit)
-    normal = bump(fields.grain_m + fields.erosion_m * coarse_bump, distance=units)
-    shader = substrate.shader(normal=normal, inputs={"Coat Weight": fields.wet_coverage * wet_coat, "Coat Roughness": coat_roughness})
-    return {"surface": shader, "displacement": displacement(fields.erosion_m, scale=units, space="WORLD"), "height_m": fields.height_m, **msgspec.structs.asdict(fields)}
+    coarse_height = fields.erosion_m * coarse_bump
+    coat_weight = fields.wet_coverage * wet_coat
+    shader = substrate.shader(
+        normal=bump(fields.grain_m + coarse_height, distance=units),
+        inputs={"Specular IOR": substrate_ior, "Coat Weight": coat_weight, "Coat Roughness": coat_roughness, "Coat IOR": coat_ior, "Geometry Coat Normal": bump(coarse_height, distance=units)},
+    )
+    return {"surface": shader, "displacement": displacement(fields.erosion_m, scale=units, space="WORLD"), "height_m": fields.height_m, **msgspec.structs.asdict(fields), "coat_weight": coat_weight}
 
 
-__all__ = ["WeatheredFields", "bedding", "periodic_coordinates", "porous", "profile", "weathered"]
+__all__ = ["WeatheredFields", "bedding", "geometry_mask", "periodic_coordinates", "porous", "profile", "weathered"]

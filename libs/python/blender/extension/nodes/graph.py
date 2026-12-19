@@ -73,7 +73,7 @@ class Node(Membered, frozen=True, kw_only=True):
 
 
 class Graph(Membered, frozen=True, kw_only=True):
-    """Desired contents of one node tree, including nodes, links, and Blender 5.4 zone pairs."""
+    """Desired contents of one node tree, including nodes, links, and zone pairs."""
 
     kind: type[GraphTree]
     nodes: Mapping[Key, Node] = MappingProxyType({})

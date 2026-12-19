@@ -1,6 +1,6 @@
 """Declarative node-tree sockets, panels, and conversion between records and interfaces."""
 
-from collections.abc import Callable, Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from enum import Enum
 from functools import partial
 import inspect
@@ -107,7 +107,7 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
 
     @property
     def members(self) -> dict[RnaPath, Value]:
-        """Interface members by path in write order: subtype, dimensions, finite bounds, default, and Blender 5.4 socket attributes."""
+        """Interface members by path in write order: subtype, dimensions, finite bounds, default, and socket attributes."""
         kind = self.refined
         base = base_socket(kind)
         properties = kind.bl_rna.properties
@@ -134,7 +134,7 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         }
 
     @classmethod
-    def of(cls, key: Key, annotation: object, default: Value | Enum = None, /) -> Option[Self]:
+    def of(cls, key: Key, annotation: object, default: Value | Enum = None, /, *, metadata: Iterable[object] = ()) -> Option[Self]:
         """Builds the socket a typed value declares, bounds and description from its `msgspec.Meta`, its class from a socket class or `StockInput` its `Annotated` metadata holds."""
 
         def bound(inclusive: float | None, exclusive: float | None) -> float | None:
@@ -142,21 +142,20 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
             return held if held is None or abs(held) < SINGLE_MAX else None
 
         value: Value = MenuItem.of(default).name if isinstance(default, Enum) else default
-        match msgspec.inspect.type_info(annotation):
-            case msgspec.inspect.Metadata(type=info, extra_json_schema={"description": str(description)}):
-                described = description
-            case msgspec.inspect.Metadata(type=info) | info:
-                described = ""
-        metadata = inspect_annotation(annotation, annotation_source=AnnotationSource.ANY, unpack_type_aliases="eager").metadata
-        stated = next((held for held in metadata if isinstance(held, StockInput) or (isinstance(held, type) and issubclass(held, bpy.types.NodeSocket))), None)
+        declared = inspect_annotation(annotation, annotation_source=AnnotationSource.ANY, unpack_type_aliases="eager")
+        settings = (*declared.metadata, *metadata)
+        metas = tuple(held for held in reversed(settings) if isinstance(held, msgspec.Meta))
+        description = next((text for meta in metas if (text := (meta.extra_json_schema or {}).get("description", meta.description)) is not None), "")
+        ge, gt, le, lt = (next((value for value in values if value is not None), None) for values in zip(*((meta.ge, meta.gt, meta.le, meta.lt) for meta in metas), (None, None, None, None)))
+        stated = next((held for held in settings if isinstance(held, StockInput) or (isinstance(held, type) and issubclass(held, bpy.types.NodeSocket))), None)
 
         def socket(kind: type[bpy.types.NodeSocket] | StockInput, /, *, bounds: tuple[float | None, float | None] = (None, None), items: tuple[MenuItem, ...] = ()) -> Option[Self]:
-            return Some(cls(key=key, kind=kind, description=described, default_value=value, min_value=bounds[0], max_value=bounds[1], items=items))
+            return Some(cls(key=key, kind=kind, description=description if isinstance(description, str) else "", default_value=value, min_value=bounds[0], max_value=bounds[1], items=items))
 
-        match info:
-            case msgspec.inspect.FloatType(ge=0.0, le=1.0) if stated is None:
+        match msgspec.inspect.type_info(declared.type):
+            case msgspec.inspect.FloatType() if stated is None and ge == 0.0 and le == 1.0:
                 return socket(bpy.types.NodeSocketFloatFactor)
-            case msgspec.inspect.FloatType(ge=ge, gt=gt, le=le, lt=lt) | msgspec.inspect.IntType(ge=ge, gt=gt, le=le, lt=lt):
+            case (msgspec.inspect.FloatType() | msgspec.inspect.IntType()) as info:
                 inferred = bpy.types.NodeSocketInt if isinstance(info, msgspec.inspect.IntType) else bpy.types.NodeSocketFloat
                 return socket(stated or inferred, bounds=(bound(ge, gt), bound(le, lt)))
             case _ if stated is not None:

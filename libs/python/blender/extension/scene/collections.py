@@ -1,4 +1,4 @@
-"""Collection membership, Blender 5.4 Outliner sort order (`sort_index` and `parented_sort_index`), placement, instancing, and lifetimes."""
+"""Collection membership, Outliner order, placement and instancing."""
 
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack

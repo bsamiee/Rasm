@@ -28,7 +28,7 @@ from .groups import built
 from .interface import Interface, Socket
 from .reconcile import made
 from .sockets import base_socket
-from .terms import Expr, group_input
+from .terms import Expr, group_input, Term
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -58,10 +58,27 @@ GEOMETRY_SOCKET: Final = Socket(key="geometry", kind=bpy.types.NodeSocketGeometr
 # --- [OPERATIONS] ---------------------------------------------------------------------------
 
 
-def column(name: str, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat) -> Expr:
-    """Reads one named per-point column `sampled` writes, as `socket_type`."""
+def column(name: Term, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeSocketFloat) -> Expr:
+    """Reads a named attribute as a native field in the receiving geometry context."""
     return Expr(
-        kind=bpy.types.GeometryNodeInputNamedAttribute, inputs=(("Name", name),), members={"data_type": STORED_ATTRIBUTES[base_socket(socket_type)][0]}, socket="Attribute", socket_type=socket_type
+        kind=bpy.types.GeometryNodeInputNamedAttribute,
+        inputs=(("Name", name),),
+        members={"data_type": STORED_ATTRIBUTES[base_socket(socket_type)][0]},
+        socket="Attribute",
+        socket_type=socket_type,
+        structure_type="FIELD",
+    )
+
+
+def stored(geometry: Term, name: Term, value: Expr, /, *, domain: "rna_enums.AttributeDomainItems" = "POINT", selection: Term = True) -> Expr:
+    """Stores a field as a named attribute on the selected elements of a geometry domain."""
+    selected = () if selection is True else (("Selection", selection),)
+    return Expr(
+        kind=bpy.types.GeometryNodeStoreNamedAttribute,
+        inputs=(("Geometry", geometry), *selected, ("Name", name), ("Value", value)),
+        members={"data_type": STORED_ATTRIBUTES[value.socket_type][0], "domain": domain},
+        socket="Geometry",
+        socket_type=bpy.types.NodeSocketGeometry,
     )
 
 
@@ -86,17 +103,7 @@ def sampled(
     size = next((len(values) for values in held.values()), 0)
     names = (f"{label}_{index}" for index in count())
     outputs = tuple(zip(islice((name for name in names if name not in held), len(roots)), roots, strict=True))
-    stored = reduce(
-        lambda geometry, pair: Expr(
-            kind=bpy.types.GeometryNodeStoreNamedAttribute,
-            inputs=(("Geometry", geometry), ("Name", pair[0]), ("Value", pair[1])),
-            members={"data_type": STORED_ATTRIBUTES[pair[1].socket_type][0], "domain": "POINT"},
-            socket="Geometry",
-            socket_type=bpy.types.NodeSocketGeometry,
-        ),
-        outputs,
-        group_input(GEOMETRY_SOCKET.key, bpy.types.NodeSocketGeometry),
-    )
+    geometry = reduce(lambda geometry, pair: stored(geometry, *pair), outputs, group_input(GEOMETRY_SOCKET))
 
     def elements(attribute: bpy.types.Attribute, /) -> Outcome["bpy.types.bpy_prop_collection[Struct]"]:
         return struct_at(attribute, ("data",), bpy.types.bpy_prop_collection).to_result_with(partial(Fault.of, Reason.ABSENT, attribute, member="data"))
@@ -155,7 +162,7 @@ def sampled(
         interface = Interface(inputs=(GEOMETRY_SOCKET,), outputs=(msgspec.structs.replace(GEOMETRY_SOCKET, key=RESULT),))
         return (
             accumulated(starmap(attributed, held.items()))
-            .bind(lambda _: built(label, interface, {RESULT: stored}, bpy.types.GeometryNodeTree, name=Some(label)))
+            .bind(lambda _: built(label, interface, {RESULT: geometry}, bpy.types.GeometryNodeTree, name=Some(label)))
             .bind(lambda group: made(msgspec.structs.replace(group, saved=Saved.NEVER, single=False), identity, scope=Some(scratch)))
             .bind(geometry_read)
         )
@@ -175,4 +182,4 @@ W: Final = column("w")
 
 # --- [EXPORTS] ------------------------------------------------------------------------------
 
-__all__ = ["POSITION", "W", "column", "sampled"]
+__all__ = ["POSITION", "W", "column", "sampled", "stored"]

@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from enum import IntEnum, StrEnum
-from functools import cache, partial
+from functools import cache, partial, reduce
 from itertools import batched, groupby, starmap
 from pathlib import Path
 import re
@@ -27,14 +27,15 @@ from rasm.records.fields import Case, Finite, label, NonNegative, Unit, words
 from rasm.records.stores import content_hash
 
 from ..commands.invocations import Open
-from ..commands.operators import Answer, Call, Done, Empty, Operator, ReportEntry, Unchanged
+from ..commands.operators import Answer, Call, Done, Operator, ReportEntry, Unchanged
 from ..data.ids.images import Tag
 from ..data.ids.ownership import kept_block, Ownership, retained, Saved
 from ..data.ids.references import IdName
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import Acquisitions
 from ..data.rna.conditions import Present, Scenes
-from ..data.rna.descriptors import Descriptor, Value
+from ..data.rna.descriptors import Descriptor, Value, written
+from ..data.rna.enums import choices
 from ..data.rna.snapshots import Applied, Snapshot
 from ..errors import HostReason
 from ..nodes.content import Content
@@ -44,7 +45,7 @@ from ..nodes.images import Generated, Loaded
 from ..nodes.interface import Interface, Socket
 from ..nodes.reconcile import NodeGroup, reconciled
 from ..nodes.stock import StockInput
-from ..nodes.terms import Expr, group_input, math, Scalar, Term, vector, xyz
+from ..nodes.terms import End, Expr, group_input, math, mixed, Scalar, Term, vector, xyz
 from ..nodes.trees import emptied, tree_of
 from ..settings.storage import Stored
 from .objects import ObjectState, targets
@@ -120,7 +121,6 @@ class DataPass(IntEnum):
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 ACTIVE: Final = Descriptor.of(bpy.types.ViewLayer, ("objects", "active"), bpy.types.PointerProperty)
-ACTIVE_MATERIAL: Final = Descriptor(root=bpy.types.Object, prop=bpy.types.Object.bl_rna.properties["active_material"])
 DISPLACEMENT_METHOD: Final = Descriptor.of(bpy.types.Material, ("displacement_method",), bpy.types.EnumProperty)
 IMAGE_EXTENSIONS: Final[tuple[str, ...]] = tuple(sorted(bpy.path.__dict__["extensions_image"]))
 FIELDS: Final = Ownership(kind=bpy.types.Image, key="material_fields", saved=Saved.USED)
@@ -141,9 +141,14 @@ class ThinFilm(msgspec.Struct, frozen=True):
 
     def inputs(self, kind: Bsdf, /) -> dict[str, Term]:
         """Maps optical quantities into shader units and carries film coverage."""
-        openpbr = kind is bpy.types.ShaderNodeBsdfOpenPBR
-        thickness = self.thickness_um if openpbr else math("MULTIPLY", self.thickness_um, 1000.0)
-        terms = ((FILM_THICKNESS, thickness), ("Thin Film IOR", self.ior), ("Specular IOR" if openpbr else "IOR", self.substrate_ior), (FILM_WEIGHT, self.weight))
+        match kind, self.thickness_um:
+            case value, depth if value is bpy.types.ShaderNodeBsdfOpenPBR:
+                thickness = depth
+            case _, int() | float() as depth:
+                thickness = 1000.0 * depth
+            case _, depth:
+                thickness = math("MULTIPLY", depth, 1000.0)
+        terms = ((FILM_THICKNESS, thickness), ("Thin Film IOR", self.ior), (ior_input(kind), self.substrate_ior), (FILM_WEIGHT, self.weight))
         return {name: term for name, term in terms if term is not None}
 
 
@@ -178,6 +183,21 @@ class Textured(Case, frozen=True, kw_only=True):
                 return Error((head, *rest))
             case _:
                 return Ok((cls(maps={kind: str(path) for kind, path in first.items()}), tuple(path for path, kind in classified if kind.is_none())))
+
+
+class TextureImport(bpy.types.PropertyGroup):
+    """Texture placement and relief controls in the file browser."""
+
+    projection: Annotated[
+        str, bpy.props.EnumProperty(name="Projection", items=choices((mode.name, label(mode.name.lower()), mode.value) for mode in TextureProjection), default=TextureProjection.FLAT.name)
+    ]
+    projection_blend: Annotated[float, bpy.props.FloatProperty(name="Box Blend", min=0.0, max=1.0, subtype="FACTOR")]
+    uv_map: Annotated[str, bpy.props.StringProperty(name="UV Map", description="UV layer used by image sampling and tangent normals")]
+    repeat: Annotated[tuple[float, float], bpy.props.FloatVectorProperty(name="Repeat", size=2, default=(1.0, 1.0))]
+    opacity_channel: Annotated[str, bpy.props.EnumProperty(name="Opacity Channel", items=choices((channel, channel, None) for channel in ("Color", "Alpha")), default="Color")]
+    deform: Annotated[bool, bpy.props.BoolProperty(name="Displacement", description="Use the selected height map for material displacement")]
+    displacement_scale: Annotated[float, bpy.props.FloatProperty(name="Scale", subtype="DISTANCE", default=1.0)]
+    displacement_midlevel: Annotated[float, bpy.props.FloatProperty(name="Midlevel", description="Texture value at rest", default=0.5)]
 
 
 class Clay(Case, frozen=True, kw_only=True):
@@ -216,22 +236,38 @@ class Materials(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _closure(inputs: Mapping[str, Term], kind: Bsdf, film: ThinFilm | None, /, *, coverage: Term | None) -> Expr:
+def ior_input(kind: Bsdf, /) -> str:
+    """Returns the native substrate index input for the closure."""
+    return "Specular IOR" if kind is bpy.types.ShaderNodeBsdfOpenPBR else "IOR"
+
+
+def _closure(inputs: Mapping[str, Term], kind: Bsdf, /, *, coverage: Term | None, physical_film: bool) -> Expr:
     openpbr = kind is bpy.types.ShaderNodeBsdfOpenPBR
     alpha = "Geometry Opacity" if openpbr else "Alpha"
     opacity = inputs.get(alpha)
-    cutout = {} if coverage is None else {alpha: coverage if opacity is None else math("MULTIPLY", opacity, coverage)}
-    supplied = {name: term for name, term in inputs.items() if openpbr or name != FILM_WEIGHT} | cutout
+    thickness, weight = inputs.get(FILM_THICKNESS), inputs.get(FILM_WEIGHT)
+    match opacity, coverage:
+        case _, None:
+            composed = opacity
+        case None, _:
+            composed = coverage
+        case int() | float() as base, int() | float() as mask:
+            composed = base * mask
+        case _:
+            composed = math("MULTIPLY", opacity, coverage)
+    supplied = {name: term for name, term in inputs.items() if openpbr or name != FILM_WEIGHT} | ({} if composed is None else {alpha: composed})
 
     def shader(terms: Mapping[str, Term], /) -> Expr:
         return Expr(kind=kind, inputs=tuple(terms.items()), socket="BSDF", socket_type=bpy.types.NodeSocketShader)
 
-    match film, inputs.get(FILM_WEIGHT):
-        case ThinFilm(), None if openpbr:
-            return shader(supplied | {FILM_WEIGHT: math("GREATER_THAN", supplied[FILM_THICKNESS], 0.0)})
-        case ThinFilm(), weight if not openpbr and weight is not None and weight != 1.0:
+    match openpbr, thickness, weight:
+        case True, int() | float() as depth, None if physical_film:
+            return shader(supplied | {FILM_WEIGHT: float(depth > 0.0)})
+        case True, depth, None if physical_film and depth is not None:
+            return shader(supplied | {FILM_WEIGHT: math("GREATER_THAN", depth, 0.0)})
+        case False, depth, factor if depth is not None and factor is not None and factor != 1.0:
             bare = shader({**supplied, FILM_THICKNESS: 0.0})
-            return bare if weight == 0.0 else Expr.of(bpy.types.ShaderNodeMixShader, weight, bare, shader(supplied), socket_type=bpy.types.NodeSocketShader)
+            return bare if factor == 0.0 or depth == 0.0 else Expr.of(bpy.types.ShaderNodeMixShader, factor, bare, shader(supplied), socket_type=bpy.types.NodeSocketShader)
         case _:
             return shader(supplied)
 
@@ -246,7 +282,7 @@ def bsdf(inputs: Mapping[str, Term], /, *, kind: Bsdf = bpy.types.ShaderNodeBsdf
     Returns:
         Native BSDF output expression.
     """
-    return _closure({**(film.inputs(kind) if film is not None else {}), **inputs}, kind, film, coverage=coverage)
+    return _closure({**(film.inputs(kind) if film is not None else {}), **inputs}, kind, coverage=coverage, physical_film=film is not None)
 
 
 def bsdf_group(
@@ -262,23 +298,32 @@ def bsdf_group(
 ) -> Outcome[NodeGroup]:
     """Exposes selected native inputs with their Blender socket type, bounds and defaults.
 
-    Editable input keys are native BSDF socket identifiers. A None default
-    inherits the stock value. Editable inputs override generated values.
-    A composition combines their terms in the native socket's units.
-    Principled film coverage uses OpenPBR's Thin Film Weight socket control.
+    Editable inputs inherit authored scalar or color defaults and use stock
+    defaults for linked values. Composition receives the generated term and
+    its editable control in native socket units. Each placement owns its group.
 
     Returns:
         Editable shader group or a fault naming its refused input.
     """
     generated = {**(film.inputs(kind) if film is not None else {}), **inputs}
+
+    def control_default(name: str, default: Value, /) -> Value:
+        match default, generated.get(name):
+            case None, None if name == FILM_WEIGHT and film is not None:
+                return float(film.thickness_um > 0.0) if isinstance(film.thickness_um, int | float) else 1.0
+            case None, value if not isinstance(value, Expr | End) and name not in compose:
+                return value
+            case _:
+                return default
+
     output = Socket(key="surface", kind=bpy.types.NodeSocketShader)
     interface = Interface(
         inputs=tuple(
             Socket(
                 key="_".join(map(str.lower, words(name))),
-                kind=StockInput(node=bpy.types.ShaderNodeBsdfOpenPBR if name == FILM_WEIGHT and film is not None else kind, input=name),
+                kind=StockInput(node=bpy.types.ShaderNodeBsdfOpenPBR if name == FILM_WEIGHT else kind, input=name),
                 name=name,
-                default_value=default,
+                default_value=control_default(name, default),
             )
             for name, default in editable.items()
         ),
@@ -291,8 +336,8 @@ def bsdf_group(
             for name, socket in zip(editable, native.inputs, strict=True)
             for control in (group_input(socket.key, socket.refined),)
         }
-        shader = _closure(generated | controls, kind, film, coverage=coverage)
-        return built(key, native, {output.key: shader}, bpy.types.ShaderNodeTree)
+        shader = _closure(generated | controls, kind, coverage=coverage, physical_film=film is not None)
+        return built(key, native, {output.key: shader}, bpy.types.ShaderNodeTree).map(lambda group: msgspec.structs.replace(group, single=False))
 
     return interface.resolved().bind(authored)
 
@@ -315,6 +360,16 @@ def tangent_normal(
     encoded = vector("MULTIPLY_ADD", color, (0.5, 0.5, 0.5), (0.5, 0.5, 0.5)) if signed else color
     return Expr.of(
         bpy.types.ShaderNodeNormalMap, strength, encoded, socket_type=bpy.types.NodeSocketVector, members={"uv_map": uv_map, "convention": convention, **({"base": base} if base is not None else {})}
+    )
+
+
+def shading_vector(value: Term, /, *, vector_type: Literal["VECTOR", "NORMAL"], to: Literal["OBJECT", "WORLD"]) -> Expr:
+    """Transforms a shading direction or normal between world and object space."""
+    return Expr.of(
+        bpy.types.ShaderNodeVectorTransform,
+        value,
+        socket_type=bpy.types.NodeSocketVector,
+        members={"vector_type": vector_type, "convert_from": "WORLD" if to == "OBJECT" else "OBJECT", "convert_to": to},
     )
 
 
@@ -448,6 +503,92 @@ def surface(
         )
 
 
+def _textured(setup: Textured, /) -> tuple[Expr, Expr | None]:
+    mirror_u, mirror_v = (-1.0 if scale < 0.0 else 1.0 for scale in setup.repeat)
+
+    def sampled(member: MapKind, path: str, coordinates: Expr, /) -> Expr:
+        image = image_texture(Path(path), coordinates, tag=DATA_TAG if member.color_space.is_some() else None)
+        return image.at("Alpha") if member is MapKind.ALPHA and setup.opacity_channel == "Alpha" else image
+
+    def sampled_uv() -> dict[MapKind, Expr]:
+        coordinates = Expr(kind=bpy.types.ShaderNodeMapping, inputs=(("Vector", uv_frame(setup.uv_map)[0]), ("Scale", (*setup.repeat, 1.0))), socket="Vector", socket_type=bpy.types.NodeSocketVector)
+
+        def bound(member: MapKind, path: str, /) -> Expr:
+            color = sampled(member, path, coordinates)
+            match member:
+                case MapKind.NORMAL | MapKind.NORMAL_DX:
+                    mirrored = vector("MULTIPLY_ADD", color, (mirror_u, mirror_v, 1.0), ((1.0 - mirror_u) * 0.5, (1.0 - mirror_v) * 0.5, 0.0))
+                    return tangent_normal(color if mirror_u == mirror_v == 1.0 else mirrored, uv_map=setup.uv_map, convention="DIRECTX" if member is MapKind.NORMAL_DX else "OPENGL")
+                case _:
+                    return color
+
+        return {member: bound(member, path) for member, path in setup.maps.items()}
+
+    def sampled_box() -> dict[MapKind, Expr]:
+        position = Expr.of(bpy.types.ShaderNodeTexCoord, socket=TextureProjection.BOX.value, socket_type=bpy.types.NodeSocketVector)
+        geometry = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Normal", socket_type=bpy.types.NodeSocketVector)
+        normal = vector("NORMALIZE", shading_vector(geometry, vector_type="NORMAL", to="OBJECT"))
+        x, y, z = map(abs, (normal["X"], normal["Y"], normal["Z"]))
+        peak = math("MAXIMUM", math("MAXIMUM", x, y), z)
+        margin = peak * (1.0 - setup.projection_blend)
+        first = 1.0 - math("LESS_THAN", x, peak)
+        second = (1.0 - first) * (1.0 - math("LESS_THAN", y, peak))
+
+        def score(component: Expr) -> Expr:
+            return math("MAXIMUM", component - margin, 0.0)
+
+        a, b, c = (first, second, 1.0 - first - second) if setup.projection_blend == 0.0 else (score(x), score(y), score(z))
+        total = a + b + c
+
+        def frame(facing: Expr, u: Expr, v: Expr, along_u: tuple[float, float, float], along_v: tuple[float, float, float], handedness: float, /) -> tuple[Expr, Expr, Expr]:
+            flip = math("LESS_THAN", facing * handedness, 0.0)
+            direction = 1.0 - 2.0 * flip
+            coordinates = xyz(math("MULTIPLY_ADD", direction * u, setup.repeat[0], flip), v * setup.repeat[1])
+            return coordinates, vector("SCALE", along_u, direction * mirror_u), vector("SCALE", along_v, mirror_v)
+
+        frames = tuple(
+            starmap(
+                frame,
+                (
+                    (normal["X"], position["Y"], position["Z"], (0.0, 1.0, 0.0), (0.0, 0.0, 1.0), 1.0),
+                    (normal["Y"], position["X"], position["Z"], (1.0, 0.0, 0.0), (0.0, 0.0, 1.0), -1.0),
+                    (normal["Z"], position["Y"], position["X"], (0.0, 1.0, 0.0), (1.0, 0.0, 0.0), -1.0),
+                ),
+            )
+        )
+
+        def projected(member: MapKind, path: str, /) -> Expr:
+            colors = tuple(sampled(member, path, coordinates) for coordinates, _, _ in frames)
+            if member not in {MapKind.NORMAL, MapKind.NORMAL_DX}:
+                return mixed(c / total, mixed(b / (a + b), colors[0], colors[1]), colors[2])
+
+            green = -1.0 if member is MapKind.NORMAL_DX else 1.0
+
+            def tilted(color: Expr, u: Expr, v: Expr, weight: Expr, /) -> Expr:
+                slope = vector("MULTIPLY_ADD", color, (2.0, 2.0 * green, 2.0), (-1.0, -green, -1.0))
+                axis = vector("SCALE", u, slope["X"]) + vector("SCALE", v, slope["Y"])
+                tangent = vector("CROSS_PRODUCT", normal, vector("CROSS_PRODUCT", axis, normal))
+                return vector("SCALE", tangent + vector("SCALE", normal, slope["Z"]), weight)
+
+            value = reduce(Expr.__add__, (tilted(color, u, v, score) for color, (_, u, v), score in zip(colors, frames, (a, b, c), strict=True)))
+            return vector("NORMALIZE", shading_vector(value, vector_type="NORMAL", to="WORLD"))
+
+        return {member: projected(member, path) for member, path in setup.maps.items()}
+
+    textures = sampled_uv() if setup.projection is TextureProjection.FLAT else sampled_box()
+    normal = textures.get(MapKind.NORMAL, textures.get(MapKind.NORMAL_DX))
+    height, gloss = textures.get(MapKind.BUMP), textures.get(MapKind.GLOSS)
+    bindings = {member.socket: value for member, value in textures.items() if member.socket is not None}
+    shader = bsdf({
+        **({"Roughness": math("SUBTRACT", 1.0, gloss)} if gloss is not None else {}),
+        **bindings,
+        **({"Emission Strength": 1.0} if MapKind.EMISSION in textures else {}),
+        **({"Normal": bump(height, normal=normal)} if height is not None else {} if normal is None else {"Normal": normal}),
+    })
+    displaced = textures.get(MapKind.DISPLACEMENT)
+    return shader, displacement(displaced, scale=setup.displacement.scale, midlevel=setup.displacement.midlevel) if displaced is not None and setup.displacement is not None else None
+
+
 def shaded(held: bpy.types.Material, setup: ShadingSetup, identity: Identity) -> Outcome[bpy.types.Material]:
     """Reconciles owned material tree to the setup graph, its output and every AOV output lowered as roots, map colorspaces resolved by `Tag` on load, `BOTH` displacement method when enabled."""
 
@@ -457,39 +598,8 @@ def shaded(held: bpy.types.Material, setup: ShadingSetup, identity: Identity) ->
     displaced: Expr | None = None
     aovs: tuple[Expr, ...] = ()
     match setup:
-        case Textured(maps=maps, displacement=settings):
-            flat = setup.projection is TextureProjection.FLAT
-            coordinates = uv_frame(setup.uv_map)[0] if flat else Expr.of(bpy.types.ShaderNodeTexCoord, socket=setup.projection.value, socket_type=bpy.types.NodeSocketVector)
-            mapping = Expr(kind=bpy.types.ShaderNodeMapping, inputs=(("Vector", coordinates), ("Scale", (*setup.repeat, 1.0))), socket="Vector", socket_type=bpy.types.NodeSocketVector)
-            textures = {
-                member: image_texture(
-                    Path(path), mapping, tag=member.color_space.map(lambda _: DATA_TAG).to_optional(), members={"projection": setup.projection.name, "projection_blend": setup.projection_blend}
-                )
-                for member, path in maps.items()
-            }
-
-            def mapped_normal(color: Expr, convention: Literal["OPENGL", "DIRECTX"], /) -> Expr:
-                u, v = (float(scale < 0.0) for scale in setup.repeat)
-                encoded = vector("MULTIPLY_ADD", color, (1.0 - 2.0 * u, 1.0 - 2.0 * v, 1.0), (u, v, 0.0)) if flat and (u or v) else color
-                return tangent_normal(encoded, convention=convention, uv_map=setup.uv_map)
-
-            gl, dx = textures.get(MapKind.NORMAL), textures.get(MapKind.NORMAL_DX)
-            normal = Some(mapped_normal(gl, "OPENGL")) if gl is not None else option.of_optional(dx).map(lambda color: mapped_normal(color, "DIRECTX"))
-            relief = option.of_optional(textures.get(MapKind.BUMP)).map(partial(bump, normal=normal.to_optional())).or_else(normal)
-            glossed = option.of_optional(textures.get(MapKind.GLOSS)).filter(lambda _: MapKind.ROUGHNESS not in maps)
-            shader = bsdf({
-                **{
-                    member.socket: texture.at("Alpha") if member is MapKind.ALPHA and setup.opacity_channel == "Alpha" else texture for member, texture in textures.items() if member.socket is not None
-                },
-                **({"Emission Strength": 1.0} if MapKind.EMISSION in maps else {}),
-                **{name: term for name, value in (("Roughness", glossed.map(lambda gloss: 1.0 - gloss)), ("Normal", relief)) for term in value.to_list()},
-            })
-            displaced = (
-                option
-                .of_optional(textures.get(MapKind.DISPLACEMENT))
-                .map2(lambda height, settings: displacement(height, scale=settings.scale, midlevel=settings.midlevel), option.of_optional(settings))
-                .to_optional()
-            )
+        case Textured():
+            shader, displaced = _textured(setup)
         case Clay(color=color, roughness=roughness):
             shader = bsdf({"Base Color": (*color, 1.0), "Roughness": roughness})
         case Emissive(color=color, strength=strength, image=path):
@@ -549,25 +659,76 @@ def map_kind(path: Path, /, *, aliases: Mapping[MapKind, tuple[str, ...]] = Mapp
             return NOTHING
 
 
-@Operator.of(Empty, condition=Some(Present(descriptor=ACTIVE)), invoke=Some(Open[Empty](extensions=lambda _: IMAGE_EXTENSIONS)))
-def texture_setup(call: Call[Empty]) -> Outcome[Answer]:
+def _texture_controls(layout: bpy.types.UILayout, context: bpy.types.Context, setup: TextureImport, _identity: Identity, /) -> None:
+    layout.prop(setup, "projection")
+    match setup.projection, context.active_object:
+        case "BOX", _:
+            layout.prop(setup, "projection_blend")
+        case _, bpy.types.Object(data=bpy.types.Mesh() as mesh):
+            layout.prop_search(setup, "uv_map", mesh, "uv_layers")
+        case _:
+            layout.prop(setup, "uv_map")
+    layout.prop(setup, "repeat")
+    layout.prop(setup, "opacity_channel")
+    layout.prop(setup, "deform")
+    if setup.deform:
+        layout.prop(setup, "displacement_scale")
+        layout.prop(setup, "displacement_midlevel")
+
+
+@Operator.of(TextureImport, condition=Some(Present(descriptor=ACTIVE)), invoke=Some(Open[TextureImport](extensions=lambda _: IMAGE_EXTENSIONS)), draw=Some(_texture_controls))
+def texture_setup(call: Call[TextureImport]) -> Outcome[Answer]:
     """Builds texture set material from chosen files into active object's active slot, noting unmatched files."""
 
     def assigned(setup: Textured, unmatched: tuple[Path, ...]) -> Outcome[Answer]:
-        match setup.maps:
-            case {} if not setup.maps:
-                return Ok(Unchanged(reason="No chosen file matches a map kind"))
-            case _:
-                notes: tuple[ReportEntry, ...] = tuple(("INFO", f"{path.name} matches no map kind") for path in unmatched)
-                with ExitStack() as rollback:
-                    return retained(
-                        option
-                        .of_optional(call.context.active_object)
-                        .to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active_object"))
-                        .bind(lambda item: material(setup, call.identity, Some(rollback)).bind(partial(ACTIVE_MATERIAL.write, item)))
-                        .map(lambda _: Done(notes=notes)),
-                        rollback,
+        if not setup.maps:
+            return Ok(Unchanged(reason="No chosen file matches a map kind"))
+
+        form = call.properties
+        setup = msgspec.structs.replace(
+            setup,
+            projection=TextureProjection[form.projection],
+            projection_blend=form.projection_blend,
+            uv_map=form.uv_map,
+            repeat=(form.repeat[0], form.repeat[1]),
+            opacity_channel="Alpha" if form.opacity_channel == "Alpha" else "Color",
+            displacement=DisplacementMap(scale=form.displacement_scale, midlevel=form.displacement_midlevel) if form.deform else None,
+        )
+        notes: tuple[ReportEntry, ...] = tuple(("INFO", f"{path.name} matches no map kind") for path in unmatched)
+        with ExitStack() as rollback:
+
+            def install(item: bpy.types.Object, held: bpy.types.Material, /) -> Outcome[None]:
+                def active(_: None) -> Outcome[None]:
+                    slot = item.material_slots[item.active_material_index or 0]
+                    link = written(slot, ("link",), "OBJECT") if item.data is not None and item.data.users > 1 else Ok(NOTHING)
+                    return link.map(lambda prior: prior.map(lambda value: rollback.callback(written, slot, ("link",), value))).bind(
+                        lambda _: written(slot, ("material",), IdName.of(held)).map(lambda _: None)
                     )
+
+                def first(slots: bpy.types.IDMaterials, /) -> Outcome[None]:
+                    return (
+                        catch(slots.append, exception=RuntimeError)(None)
+                        .map_error(partial(Fault.of, HostReason.REFUSED, item, member="material_slots"))
+                        .map(lambda _: rollback.callback(slots.pop))
+                        .bind(lambda _: active(None))
+                    )
+
+                match len(item.material_slots), item.data:
+                    case count, _ if count:
+                        return active(None)
+                    case _, bpy.types.ID() as data:
+                        return Descriptor.resolve(data, ("materials",), bpy.types.CollectionProperty).bind(lambda prop: first(getattr(data, prop.prop.identifier)))
+                    case _:
+                        return Error(Fault.of(Reason.ABSENT, item, member="material_slots"))
+
+            return retained(
+                option
+                .of_optional(call.context.active_object)
+                .to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active_object"))
+                .bind(lambda item: material(setup, call.identity, Some(rollback)).bind(partial(install, item)))
+                .map(lambda _: Done(notes=notes)),
+                rollback,
+            )
 
     return Textured.from_paths(call.paths).bind(lambda found: assigned(*found))
 
@@ -583,6 +744,7 @@ __all__ = [
     "ImageSource",
     "MapKind",
     "Materials",
+    "TextureImport",
     "TextureProjection",
     "Textured",
     "ThinFilm",
@@ -595,10 +757,12 @@ __all__ = [
     "exr_fields",
     "image_fields",
     "image_texture",
+    "ior_input",
     "map_kind",
     "material",
     "referenced",
     "shaded",
+    "shading_vector",
     "stored",
     "surface",
     "tangent_normal",

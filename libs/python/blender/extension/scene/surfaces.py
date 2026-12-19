@@ -2,7 +2,7 @@
 
 from collections.abc import Iterable, Mapping
 from functools import partial
-from math import pi, tau
+from math import atan2, cos, hypot, pi, sin, tau
 from types import MappingProxyType
 from typing import Literal, Self
 
@@ -15,7 +15,7 @@ from rasm.imaging.color.processors import REC709_SCENE
 from ..data.ids.images import Tag
 from ..data.rna.descriptors import Value
 from ..nodes.terms import Expr, math, Scalar, Term, vector, xyz
-from .materials import Bsdf, bsdf, bump, displacement, image_fields, image_texture, ImageSource, tangent_normal, ThinFilm, uv_frame
+from .materials import Bsdf, bsdf, bump, displacement, image_fields, image_texture, ImageSource, ior_input, shading_vector, tangent_normal, ThinFilm, uv_frame
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -42,25 +42,45 @@ class Orientation(msgspec.Struct, frozen=True):
         if coat and not openpbr:
             return {}
 
-        coherence = vector("LENGTH", xyz(self.cosine, self.sine))
-        amount = math("MULTIPLY", math("ABSOLUTE", self.stretch), coherence, clamp=True)
-        angle = math("MULTIPLY_ADD", self.rotation_turns, tau, math("MULTIPLY_ADD", pi / 2.0, math("LESS_THAN", self.stretch, 0.0), 0.5 * math("ARCTAN2", self.sine, self.cosine)))
-        chart_normal = tangent_normal(xyz(math("COSINE", angle), math("SINE", angle)), uv_map=uv_map, signed=True)
-        local_axis = Expr.of(
-            bpy.types.ShaderNodeVectorTransform, chart_normal, socket_type=bpy.types.NodeSocketVector, members={"vector_type": "NORMAL", "convert_from": "WORLD", "convert_to": "OBJECT"}
-        )
-        tangent = Expr.of(bpy.types.ShaderNodeVectorTransform, local_axis, socket_type=bpy.types.NodeSocketVector, members={"vector_type": "VECTOR", "convert_from": "OBJECT", "convert_to": "WORLD"})
-        tangent = vector("CROSS_PRODUCT", normal, vector("CROSS_PRODUCT", tangent, normal)) if normal is not None else tangent
+        amount: float | Expr
+        angle: float | Expr
+        axis: Term
+        match self.cosine, self.sine, self.stretch, self.rotation_turns:
+            case (int() | float() as x, int() | float() as y, int() | float() as stretch, int() | float() as turns):
+                amount = min(abs(stretch) * hypot(x, y), 1.0)
+                angle = turns * tau + float(stretch < 0.0) * pi / 2.0 + 0.5 * atan2(y, x)
+                axis = (0.5 + 0.5 * cos(angle), 0.5 + 0.5 * sin(angle), 0.5, 1.0)
+            case _:
+                amount = math("MULTIPLY", math("ABSOLUTE", self.stretch), vector("LENGTH", xyz(self.cosine, self.sine)), clamp=True)
+                rotation = self.rotation_turns
+                angle = math("MULTIPLY_ADD", rotation, tau, pi / 2.0 * math("LESS_THAN", self.stretch, 0.0) + 0.5 * math("ARCTAN2", self.sine, self.cosine))
+                axis = vector("MULTIPLY_ADD", xyz(math("COSINE", angle), math("SINE", angle)), (0.5, 0.5, 0.5), (0.5, 0.5, 0.5))
 
+        names = (
+            ("Coat Roughness", "Coat Roughness Anisotropy", "Geometry Coat Tangent")
+            if coat
+            else (("Specular Roughness", "Specular Roughness Anisotropy", "Geometry Tangent") if openpbr else ("Roughness", "Anisotropic", "Tangent"))
+        )
+        if amount == 0.0:
+            return {name: value for name, value in zip(names[:2], (roughness, amount), strict=True) if value is not None}
+
+        geometry = Expr.of(bpy.types.ShaderNodeNewGeometry, socket="Normal", socket_type=bpy.types.NodeSocketVector)
+        local_normal = shading_vector(geometry, vector_type="NORMAL", to="OBJECT")
+        local_axis = shading_vector(tangent_normal(axis, uv_map=uv_map), vector_type="NORMAL", to="OBJECT")
+        planar_axis = vector("CROSS_PRODUCT", local_normal, vector("CROSS_PRODUCT", local_axis, local_normal))
+        tangent = shading_vector(planar_axis, vector_type="VECTOR", to="WORLD")
+        tangent = vector("CROSS_PRODUCT", normal, vector("CROSS_PRODUCT", tangent, normal)) if normal is not None else tangent
         if openpbr:
-            lobe = "Coat" if coat else "Specular"
-            names = (f"{lobe} Roughness", f"{lobe} Roughness Anisotropy", "Geometry Coat Tangent" if coat else "Geometry Tangent")
-            amount = 0.9 * amount
+            amount *= 0.9
             ratio = 1.0 - amount
             width = ((1.0 + ratio**2.0) / (2.0 * ratio)) ** 0.25
-            roughness = math("MULTIPLY", roughness, width, clamp=True) if roughness is not None else None
-        else:
-            names = ("Roughness", "Anisotropic", "Tangent")
+            match roughness, width:
+                case None, _:
+                    pass
+                case int() | float() as value, float(scale):
+                    roughness = min(max(value * scale, 0.0), 1.0)
+                case value, _:
+                    roughness = math("MULTIPLY", value, width, clamp=True)
         return {name: value for name, value in zip(names, (roughness, amount, tangent), strict=True) if value is not None}
 
 
@@ -78,6 +98,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
     fuzz: Scalar | None = None
     film: ThinFilm | None = None
     controls: Mapping[str, Scalar] = msgspec.field(default_factory=dict)
+    substrate_ior: Scalar | None = None
 
     @classmethod
     def sampled(
@@ -91,6 +112,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         film: ImageSource | None = None,
         controls: Iterable[tuple[ImageSource, Mapping[str, Literal[0, 1, 2, 3]]]] = (),
         base_tag: Tag | None = None,
+        substrate_ior: Scalar | None = None,
         members: Mapping[str, Value] = MappingProxyType({}),
     ) -> Self:
         """Reads straight working RGB and opacity, metric height and chart coverage.
@@ -106,7 +128,9 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
             Material expressions sampled in one named Blender UV chart.
         """
         coordinates, _ = uv_frame(uv_map)
-        color = image_texture(base, coordinates, tag=base_tag or Tag(space=Some(REC709_SCENE), alpha=Some("CHANNEL_PACKED"), view_as_render=Some(False)), members=members)
+        tag = base_tag or Tag()
+        packed = msgspec.structs.replace(tag, space=tag.space.or_else(Some(REC709_SCENE)), alpha=tag.alpha.or_else(Some("CHANNEL_PACKED")), view_as_render=tag.view_as_render.or_else(Some(False)))
+        color = image_texture(base, coordinates, tag=packed, members=members)
         sampled = partial(image_fields, coordinates=coordinates, members=members)
         height, roughness, metalness, coverage = sampled(properties)
         match direction:
@@ -127,6 +151,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
             fuzz=fuzz,
             film=ThinFilm(*sampled(film)) if film is not None else None,
             controls={name: values[index] for source, channels in controls for values in (sampled(source, members={**members, "label": " / ".join(channels)}),) for name, index in channels.items()},
+            substrate_ior=substrate_ior,
         )
 
     def inputs(self, *, kind: Bsdf = bpy.types.ShaderNodeBsdfOpenPBR, normal: Term | None = None) -> dict[str, Term]:
@@ -146,7 +171,7 @@ class SurfaceFields(msgspec.Struct, frozen=True, kw_only=True):
         )
         fields = zip(names, (self.base_color, self.opacity, self.roughness, self.metalness, self.fuzz, normal), strict=True)
         orientation = self.orientation.inputs(self.uv_map, roughness=self.roughness, normal=normal, kind=kind) if self.orientation is not None else {}
-        return {name: value for name, value in fields if value is not None} | orientation
+        return {name: value for name, value in (*fields, (ior_input(kind), self.substrate_ior)) if value is not None} | orientation
 
     def shader(self, *, kind: Bsdf = bpy.types.ShaderNodeBsdfOpenPBR, normal: Term | None = None, inputs: Mapping[str, Term] = MappingProxyType({}), coverage: Term | None = None) -> Expr:
         """Builds the editable BSDF with an optional cutout factor.

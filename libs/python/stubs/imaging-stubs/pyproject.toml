@@ -17,6 +17,7 @@ dev = ["hatchling", "packaging", "pybind11-stubgen"]
 [build-system]
 requires      = [
     "hatchling",
+    "materialx==1.39.6; python_version == '3.13'",
     "mitsuba-oidn==0.1.2; python_version == '3.13'",
     "numpy==2.3.4; python_version < '3.15'",
     "numpy==2.5.5; python_version >= '3.15'",

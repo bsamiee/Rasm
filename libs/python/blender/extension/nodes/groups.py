@@ -4,10 +4,10 @@ from collections.abc import Callable, Mapping
 from functools import cached_property, partial
 import inspect
 from types import MappingProxyType
-from typing import Annotated, get_type_hints, Protocol, TYPE_CHECKING
+from typing import get_args, get_origin, get_type_hints, Protocol, TYPE_CHECKING, TypeIs
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.extra.result import catch
 import msgspec
 from typing_inspection.introspection import AnnotationSource, inspect_annotation
@@ -23,7 +23,7 @@ from .graph import End, Graph, GraphTree, INPUTS, Node, OUTPUTS, RESULT
 from .interface import Interface, InterfacePanel, item_key, Socket
 from .reconcile import NodeGroup
 from .stock import StockInput, StockSpec
-from .terms import Expr, group_input, menu, Scalar, Term, widest
+from .terms import Expr, group_input, menu, Term, widest
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -37,7 +37,7 @@ class Body[**P](Protocol):
     __name__: str
     __module__: str
 
-    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Scalar | Mapping[Key, Expr]:
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Term | Mapping[Key, Term]:
         """Builds the group outputs over its input expressions."""
 
 
@@ -57,9 +57,7 @@ class Group[**P](msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True)
 
     def output(self, key: Key, /, *args: P.args, **kwargs: P.kwargs) -> Expr:
         """Places the group node over arguments bound like the body, read at the output of `key`."""
-        bound = self._signature.bind(*args, **kwargs)
-        bound.apply_defaults()
-        return placed(self.group, bound.arguments, key)
+        return placed(self.group, self._signature.bind(*args, **kwargs).arguments, key)
 
 
 # --- [OPERATIONS] ---------------------------------------------------------------------------
@@ -126,39 +124,38 @@ def grouped[**P](*, kind: type[GraphTree], key: Option[Key] = NOTHING, panels: M
     def declared(body: Body[P]) -> Group[P]:
         name = body.__name__.lstrip("_")
         owned_key = key.default_with(lambda: item_key(body.__module__.rpartition(".")[2].lstrip("_"), name))
-        hints = get_type_hints(body, include_extras=True)
-        metadata = {param: inspect_annotation(annotation, annotation_source=AnnotationSource.ANY, unpack_type_aliases="eager").metadata for param, annotation in hints.items()}
         signature = inspect.signature(body)
-
-        def annotated(param: str) -> Option[type[bpy.types.NodeSocket]]:
-            return option.of_optional(next((held for held in metadata.get(param, ()) if isinstance(held, type) and issubclass(held, bpy.types.NodeSocket)), None))
+        hints = {param: inspect_annotation(annotation, annotation_source=AnnotationSource.ANY, unpack_type_aliases="eager") for param, annotation in get_type_hints(body, include_extras=True).items()}
 
         def parameter(held: inspect.Parameter) -> Socket:
-            settings = metadata.get(held.name, ())
+            hinted = hints.get(held.name)
+            annotation, settings = (float, ()) if hinted is None else (hinted.type, hinted.metadata)
+            scalars = (bool, int, float, str)
+            native = tuple(kind for kind in get_args(annotation) if kind in scalars)
+            shape = annotation if annotation in scalars or get_origin(annotation) is tuple else native[0] if len(native) == 1 else float
             value = None if held.default is inspect.Parameter.empty else held.default
-            return Socket.of(held.name, Annotated[float, *settings] if settings else float, value).value
+            return Socket.of(held.name, shape, value, metadata=settings).value
 
-        def assembled(inputs: tuple[Socket, ...]) -> Outcome[NodeGroup]:
-            bound = inspect.BoundArguments(signature, {entry.key: group_input(entry.key, entry.refined, structure_type=entry.structure_type or "AUTO") for entry in inputs})
-            match body(*bound.args, **bound.kwargs):
-                case Expr() | End() | int() | float() as value:
-                    outputs: Mapping[Key, Term] = {RESULT: value}
-                    result = annotated("return")
-                case values:
-                    outputs = values
-                    result = NOTHING
-            sockets = {socket.key: socket for socket in inputs}
-            interface = Interface(
-                inputs=tuple(socket for socket in inputs if socket.key not in grouped_inputs),
-                outputs=tuple(
-                    Socket(key=item, kind=result.default_with(partial(widest, term)), structure_type=term.structure_type if isinstance(term, Expr) and term.structure_type != "AUTO" else None)
-                    for item, term in outputs.items()
-                ),
-                panels=tuple(InterfacePanel(key=panel, inputs=tuple(sockets[member] for member in members)) for panel, members in panels.items()),
-            )
-            return built(owned_key, interface, outputs, kind, name=Some(bpy.path.display_name(key.default_value(name))))
+        def mapped(result: Term | Mapping[Key, Term], /) -> TypeIs[Mapping[Key, Term]]:
+            return isinstance(result, Mapping)
 
-        match assembled(tuple(map(parameter, signature.parameters.values()))):
+        declared_inputs = {held.name: parameter(held) for held in signature.parameters.values()}
+        bound = inspect.BoundArguments(signature, {name: group_input(socket) for name, socket in declared_inputs.items()})
+        result = body(*bound.args, **bound.kwargs)
+        annotation = hints.get("return")
+        metadata = () if annotation is None else annotation.metadata
+        outputs, metadata = (result, ()) if mapped(result) else ({RESULT: result}, metadata)
+        refined = next((kind for kind in metadata if isinstance(kind, type) and issubclass(kind, bpy.types.NodeSocket)), None)
+
+        interface = Interface(
+            inputs=tuple(socket for socket in declared_inputs.values() if socket.key not in grouped_inputs),
+            outputs=tuple(
+                Socket(key=item, kind=refined or widest(term), structure_type=term.structure_type if isinstance(term, Expr) and term.structure_type != "AUTO" else None)
+                for item, term in outputs.items()
+            ),
+            panels=tuple(InterfacePanel(key=panel, inputs=tuple(map(declared_inputs.__getitem__, members))) for panel, members in panels.items()),
+        )
+        match built(owned_key, interface, outputs, kind, name=Some(bpy.path.display_name(key.default_value(name)))):
             case Ok(group):
                 return Group(body=body, group=group)
             case Error(faults):

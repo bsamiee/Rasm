@@ -37,7 +37,7 @@ class Bulk(bpy.types.PropertyGroup):
     scope: Annotated[str, scope_choice(Scenes)]
     collection: Annotated[str, SCOPE_COLLECTION]
     factor: Annotated[float, bpy.props.FloatProperty(name="Factor", description="Power and emission strength multiplier", min=0.0, soft_min=0.1, soft_max=10.0, precision=3, default=1.0)]
-    exposure_delta: Annotated[float, bpy.props.FloatProperty(name="Exposure Delta", description="Stops added to each light's Blender 5.4 exposure", soft_min=-8.0, soft_max=8.0, default=0.0)]
+    exposure_delta: Annotated[float, bpy.props.FloatProperty(name="Exposure Delta", description="Stops added to each light's exposure", soft_min=-8.0, soft_max=8.0, default=0.0)]
     use_temperature: Annotated[bool, bpy.props.BoolProperty(name="Write Temperature", description="Write a blackbody color to every light")]
     temperature: Annotated[float, TEMPERATURE]
 

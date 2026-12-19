@@ -479,6 +479,7 @@ version = "0.1.0"
 source = { virtual = "../../../tests/libs/python/stubs/imaging-stubs" }
 dependencies = [
     { name = "hatchling" },
+    { name = "materialx" },
     { name = "mitsuba-oidn" },
     { name = "opencolorio" },
     { name = "openexr" },
@@ -596,6 +597,8 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/89/19/78bde4405123bbb2ba90e20e98c5297969f1174e74acba0c488d02f0c91d/materialx-1.39.6.tar.gz", hash = "sha256:7bdae8b0fc7221b208c4eed40b87b73fdc0090fd6f6ba52636ec1fe7f5b8b7ba", size = 9531395, upload-time = "2026-12-03T00:37:35.278Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/74/eb/f34a28c30f04d93447bb866917a78c2412ac44c97757586807b23f26fffc/materialx-1.39.6-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:c6d8021180a0160d55dc370535dcba9dc7e5a993ad065f142541aa1e0983f6de", size = 5663241, upload-time = "2026-12-03T00:37:16.687Z" },
+    { url = "https://files.pythonhosted.org/packages/a3/ef/b9e1555bddb1d3128c114fce8e52fb84c8899fdd4fc4c1bcfe360507a90b/materialx-1.39.6-cp313-cp313-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:c39b6f19c6cda0997d04f6307d764a5088e7b352f1f8c91f385d39e0361402c6", size = 10726288, upload-time = "2026-12-03T00:37:18.475Z" },
+    { url = "https://files.pythonhosted.org/packages/c2/d3/7a6b08354f7074d3b91250fa29930cd7579c01141175f7b64439574862d7/materialx-1.39.6-cp313-cp313-win_amd64.whl", hash = "sha256:2daebe3e9e4cb90c2baec6b6d22ca52947126ce4ad62909fad339ca554bc16d4", size = 5772051, upload-time = "2026-12-03T00:37:20.523Z" },
 ]
 
 [[package]]

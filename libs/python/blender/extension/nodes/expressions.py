@@ -132,29 +132,30 @@ def lowered(tree: type[GraphTree], *roots: Expr) -> Outcome[Graph]:
                     parts = (*declaration(expr), *(() if expr.region is None else (ordinal[expr.region],)))
                     return f"n{content_hash(Expr, msgspec.msgpack.encode(parts, order='deterministic', enc_hook=encode_term)).hex()}"
 
-        keys = {expr: keyed(expr) for expr in order}
-        first = {keys[expr]: expr for expr in reversed(order)}
-        emitted = tuple(expr for expr in order if expr.key.is_some() or first[keys[expr]] is expr)
+        by_key = {keyed(expr): expr for expr in order}
         collisions = tuple(
             dict.fromkeys(
-                keys[expr] for expr in emitted if expr.key.is_some() and (prior := first[keys[expr]]) is not expr and (prior.region != expr.region or declaration(prior) != declaration(expr))
+                keyed(expr)
+                for expr in order
+                if (held := by_key[keyed(expr)]) is not expr and (expr.key.is_some() or held.key.is_some()) and (held.region != expr.region or declaration(held) != declaration(expr))
             )
         )
         if collisions:
             return Error(Fault.of(Reason.OUTSIDE, tree, collisions, member="distinct expression declarations"))
+        emitted = by_key.values()
         resolve_kind = cache(partial(native, tree))
 
         def claimed(expr: Expr) -> Outcome[tuple[Key, Node]]:
             literals = {address: term for address, term in expr.inputs if not isinstance(term, Expr | End)}
-            return resolve_kind(expr.kind).map(lambda kind: (keys[expr], Node(kind=kind, members=expr.paths, inputs=literals, content=expr.content)))
+            return resolve_kind(expr.kind).map(lambda kind: (keyed(expr), Node(kind=kind, members=expr.paths, inputs=literals, content=expr.content)))
 
         links = (
-            Link(source=End(node=keys[term], socket=term.socket) if isinstance(term, Expr) else term, target=End(node=keys[expr], socket=address))
+            Link(source=End(node=keyed(term), socket=term.socket) if isinstance(term, Expr) else term, target=End(node=keyed(expr), socket=address))
             for expr in emitted
             for address, term in expr.inputs
             if isinstance(term, Expr | End)
         )
-        zones = (ZonePair(input_key=keys[partner], output_key=keys[expr]) for expr in emitted for partner in expr.paired.to_list())
+        zones = (ZonePair(input_key=keyed(partner), output_key=keyed(expr)) for expr in emitted for partner in expr.paired.to_list())
         return accumulated(map(claimed, emitted)).bind(lambda nodes: Graph.merged(tree, nodes=nodes, links=links, zones=zones))
 
     @catch(exception=CycleError)

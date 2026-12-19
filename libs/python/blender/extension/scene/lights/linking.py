@@ -1,4 +1,4 @@
-"""Light and shadow linking sets over native Blender 5.4 `UILayout.template_light_linking_collection`."""
+"""Choose light receivers and shadow blockers with Blender's native collection editor."""
 
 from collections.abc import Mapping
 from contextlib import ExitStack
@@ -48,7 +48,7 @@ class Unlinking(bpy.types.PropertyGroup):
 
 
 class LightLinks(msgspec.Struct, frozen=True, kw_only=True):
-    """Receiver and blocker sets using native Blender 5.4 `LightLinking` rows, stock link operators, and one unlink operator."""
+    """Receiver and blocker sets using native `LightLinking` rows, stock link operators, and one unlink operator."""
 
     sets: ClassVar[Mapping[Descriptor, Ownership[bpy.types.Collection]]] = MappingProxyType({
         link: Ownership(kind=bpy.types.Collection, key=link.prop.identifier, saved=Saved.USED) for link in LINKERS

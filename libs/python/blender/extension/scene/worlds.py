@@ -1,4 +1,4 @@
-"""World environments, Blender 5.4 Multiple Scattering sky graphs, swaps, sun-following nodes, and studio worlds."""
+"""World environments, Multiple Scattering sky graphs, swaps, sun-following nodes, and studio worlds."""
 
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
@@ -85,7 +85,7 @@ MODES: Final = choices((*SKY_TYPE.enum_items, *((source.name, *source.value) for
 
 
 class Sky(bpy.types.PropertyGroup):
-    """Scalar members of Blender 5.4 `ShaderNodeTexSky`, including `aerosol_density` and `ground_albedo`, each declared from the node's RNA property."""
+    """Scalar members of `ShaderNodeTexSky`, including `aerosol_density` and `ground_albedo`, each declared from the node's RNA property."""
 
     __annotations__ = {prop.identifier: redeclared(prop) for prop in SKY}
 

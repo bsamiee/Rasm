@@ -1,4 +1,4 @@
-"""Library loads exposing full Blender 5.4 `BlendDataLibraries.load` flags, import records, linked packing, and template escaping."""
+"""Link and append data from blend libraries, including overrides and packed links."""
 
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager, contextmanager
@@ -41,7 +41,7 @@ class LibrarySource(Protocol):
 
 
 class LoadOptions(TypedDict, total=False):
-    """All Blender 5.4 `BlendDataLibraries.load` boolean keywords."""
+    """Options for linking, appending and overriding library data."""
 
     link: bool
     pack: bool
@@ -186,7 +186,7 @@ def inventory(path: Path, /, *, kinds: Iterable[type[bpy.types.ID]] | None = Non
 
 
 def blocks_loaded[T: bpy.types.ID](path: Path, kind: type[T], names: tuple[str, ...], *, data: bpy.types.BlendData | None = None, **load: Unpack[LoadOptions]) -> Outcome[tuple[T, ...]]:
-    """Links, packs, appends, or creates library overrides for named blocks using full Blender 5.4 `BlendDataLibraries.load` flags."""
+    """Load the named data blocks with the requested linking and packing options."""
     store = collection_name(kind)
     absent = partial(Fault.of, Reason.ABSENT, path)
 

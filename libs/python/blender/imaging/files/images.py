@@ -191,7 +191,7 @@ def read_file(
     *,
     colorspace: Option[str] = NOTHING,
     options: Option[OpenImageIO.ImageSpec] = NOTHING,
-    subimage: int = 0,
+    subimage: int | None = 0,
     channels: Option[tuple[int, ...]] = NOTHING,
 ) -> Outcome[ImageFile]:
     """Reads selected channels of a subimage as float32 with its colorspace.
@@ -203,7 +203,7 @@ def read_file(
         config: Configuration resolving the colorspace.
         colorspace: Colorspace bypassing tags and file rules.
         options: Reader configuration.
-        subimage: Native part index.
+        subimage: Native part index, or None to require a single image.
         channels: Ordered channel indices, every channel when absent.
 
     Returns:
@@ -212,7 +212,10 @@ def read_file(
     name = str(path)
 
     def decoded(image: OpenImageIO.ImageInput) -> Outcome[ImageFile]:
-        spec = image.spec(subimage, 0)
+        if subimage is None and image.seek_subimage(1, 0):
+            return Error(Fault.of(Reason.OUTSIDE, path, member="single image"))
+        index = subimage or 0
+        spec = image.spec(index, 0)
 
         def by_name(requested: str) -> Outcome[str]:
             return named_space(config, requested).map(PyOpenColorIO.ColorSpace.getName).to_result_with(lambda: Fault.of(Reason.ABSENT, config.getName(), member=requested))
@@ -226,7 +229,7 @@ def read_file(
                 .default_with(lambda: by_name(role if config.hasRole(role) and config.filepathOnlyMatchesDefaultRule(name) else config.getColorSpaceFromFilepath(name)[0]))
             )
 
-        return read_pixels(path, image, spec, subimage=subimage, channels=channels).bind(
+        return read_pixels(path, image, spec, subimage=index, channels=channels).bind(
             lambda values: (
                 colorspace
                 .map(by_name)

@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from enum import auto, Enum
 from functools import partial
 from importlib import import_module
+from itertools import starmap
 from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, Self, TYPE_CHECKING
@@ -16,11 +17,11 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
 from rasm.records.fields import label
 from rasm.records.stores import files_copied
 
-from ..commands.native import called, Operation, Setting
+from ..commands.native import called, dotted, Operation, Setting
 from ..commands.operators import Operator
 from ..data.ids.ownership import retained
 from ..data.lifecycle.identity import Identity, Key
@@ -34,11 +35,15 @@ from .sessions import edited, restored
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+_USD_PREVIEW = MappingProxyType({"export_materials": True, "generate_preview_surface": True, "generate_materialx_network": False})
+
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
 class Interchange[I: bpy.types.PropertyGroup, E: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
-    """Combined Blender 5.4 `FileHandler` registered with import and/or export operators."""
+    """Combined `FileHandler` registered with import and/or export operators."""
 
     key: Key
     extensions: tuple[str, ...]
@@ -215,21 +220,30 @@ def importer_configured(
             return configure(collection)
 
 
+def _with_preview[T](subject: object, run: Callable[[], Outcome[T]], /, *, enabled: bool, renamed_uv: bool | None = None) -> Outcome[T]:
+    if not enabled:
+        return run()
+    projections: list[Outcome[bool]] = []
+    with ExitStack() as scope:
+        return (
+            attempt(subject, lambda: import_module(".materialx", __package__).export_hook(renamed_uv=renamed_uv, report=projections.append))
+            .bind(partial(registered_class, scope))
+            .bind(lambda _: paired(run(), accumulated(projections)).map(lambda results: results[0]))
+        )
+
+
 def exported(operator: Operation, collection: bpy.types.Collection, path: Path, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, **params: Setting) -> Outcome[Path]:
-    """Exports collection through an exporter operator and its keywords under the scene and view layer context."""
-    return called(operator, {"filepath": str(path), "collection": collection.name, **params}, override=Some(bpy.context.temp_override(scene=scene, view_layer=view_layer))).map(lambda _: path)
+    """Exports a collection using the native operator and completes the requested OpenPBR preview."""
+    run = partial(called, operator, {"filepath": str(path), "collection": collection.name, **params}, override=Some(bpy.context.temp_override(scene=scene, view_layer=view_layer)))
+    preview = dotted(operator) == dotted(bpy.ops.wm.usd_export) and all(starmap(params.get, _USD_PREVIEW.items()))
+    return _with_preview(path, run, enabled=preview, renamed_uv=bool(params.get("rename_uvmaps", True))).map(lambda _: path)
 
 
 def usd_exported(
     collection: bpy.types.Collection, path: Path, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, shading: UsdShading = UsdShading.MATERIALX, **params: Setting
 ) -> Outcome[Path]:
     """Exports native USD and fills a missing universal surface alongside exported OpenPBR."""
-    settings = {**shading.settings, **params}
-    run = partial(exported, bpy.ops.wm.usd_export, collection, path, scene=scene, view_layer=view_layer, **settings)
-    if not (settings["export_materials"] and settings["generate_preview_surface"] and settings["generate_materialx_network"]):
-        return run()
-    with ExitStack() as scope:
-        return attempt(path, lambda: import_module(".materialx", __package__).export_hook(renamed_uv=bool(settings["rename_uvmaps"]))).bind(partial(registered_class, scope)).bind(lambda _: run())
+    return exported(bpy.ops.wm.usd_export, collection, path, scene=scene, view_layer=view_layer, **{**shading.settings, **params})
 
 
 def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, materialx: bool = True, **params: Setting) -> Outcome[Path]:
@@ -247,18 +261,22 @@ def usd_imported(path: Path, identity: Identity, /, *, scene: bpy.types.Scene, v
 def exporters_run(collection: bpy.types.Collection, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer, exporter: Option[str] = NOTHING) -> Outcome[None]:
     """Runs the collection's configured exporters through `collection.export_all`, or one named exporter."""
     override = Some(bpy.context.temp_override(collection=collection, scene=scene, view_layer=view_layer))
-    return (
-        exporter
-        .map(
-            lambda name: (
-                Ok(collection.exporters.find(name))
-                .filter_with(lambda index: index >= 0, lambda _: Fault.of(Reason.ABSENT, f"{collection!r}.exporters", member=name))
-                .bind(lambda index: called(bpy.ops.collection.exporter_export, {"index": index}, override=override))
-            )
+
+    def includes_preview(items: tuple[bpy.types.CollectionExport, ...], /) -> bool:
+        return any(
+            operator_id(settings) == dotted(bpy.ops.wm.usd_export) and all(getattr(settings, member) for member in _USD_PREVIEW) for item in items if (settings := item.export_properties) is not None
         )
-        .default_with(lambda: called(bpy.ops.collection.export_all, {}, override=override))
-        .map(lambda _: None)
-    )
+
+    def run(operator: Operation, items: tuple[bpy.types.CollectionExport, ...], /, **params: Setting) -> Outcome[None]:
+        return _with_preview(collection, partial(called, operator, params, override=override), enabled=includes_preview(items)).map(lambda _: None)
+
+    return exporter.map(
+        lambda name: (
+            Ok(collection.exporters.find(name))
+            .filter_with(lambda index: index >= 0, lambda _: Fault.of(Reason.ABSENT, f"{collection!r}.exporters", member=name))
+            .bind(lambda index: run(bpy.ops.collection.exporter_export, (collection.exporters[index],), index=index))
+        )
+    ).default_with(lambda: run(bpy.ops.collection.export_all, tuple(collection.exporters)))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

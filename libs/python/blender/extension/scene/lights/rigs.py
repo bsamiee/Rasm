@@ -1,4 +1,4 @@
-"""Light rig feature: native Blender 5.4 physical light controls, IES shader nodes, target placement, reference images, and operators."""
+"""Place lights around a target with physical units, IES profiles and reference images."""
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack

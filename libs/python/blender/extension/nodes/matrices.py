@@ -44,7 +44,7 @@ def transformed(
 
 
 def transform(*, translation: Term | None = None, rotation: Term | None = None, scale: Term | None = None) -> Expr:
-    """Builds a 4x4 transform matrix via Blender 5.4 `FunctionNodeCombineTransform`."""
+    """Builds a 4x4 transform matrix via `FunctionNodeCombineTransform`."""
     entries = tuple((name, value) for name, value in (("Translation", translation), ("Rotation", rotation), ("Scale", scale)) if value is not None)
     return Expr(kind=bpy.types.FunctionNodeCombineTransform, inputs=entries, socket="Transform", socket_type=bpy.types.NodeSocketMatrix)
 

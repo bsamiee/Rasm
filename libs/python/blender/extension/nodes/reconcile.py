@@ -13,7 +13,7 @@ import msgspec
 
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
 
-from ..data.ids.ownership import copied_block, Mark, Ownership, retained, Saved
+from ..data.ids.ownership import copied_block, Mark, Ownership, released, retained, Saved
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import Acquisitions
 from ..data.rna.descriptors import differing, Value, written
@@ -200,6 +200,16 @@ def _changes(graph: Graph, interface: Interface, tree: bpy.types.NodeTree, ident
     keys = items.keys
     retained_nodes = frozenset(key for key, node in keyed.nodes.items() if key in graph.nodes and isinstance(node, graph.nodes[key].kind))
 
+    detached = tuple(
+        dict.fromkeys(
+            group
+            for key, live in keyed.nodes.items()
+            if key not in retained_nodes or isinstance(contents.get(key), NodeGroup)
+            for group in group_tree(live).to_list()
+            if group.library is None and Mark.read(identity, group).bind(lambda mark: mark.slot).is_some()
+        )
+    )
+
     def add(key: Key, node: Node, /) -> Outcome[None]:
         return created(tree, node.kind).bind(lambda live: Mark(key=key).write(identity, live))
 
@@ -300,6 +310,10 @@ def _changes(graph: Graph, interface: Interface, tree: bpy.types.NodeTree, ident
 
     yield Ok(tuple(write for key, entry, _, _ in walked for write in interface_writes(key, entry)))
 
+    unused = tuple(group for group in detached if group.users == 0)
+    if unused:
+        yield Ok((lambda: released(unused).map(lambda _: None),))
+
 
 def _pair(pair: ZonePair, keyed: OwnedNodes, /) -> Outcome[None]:
     def is_zone(node: bpy.types.Node) -> TypeIs[ZoneInput]:
@@ -332,19 +346,16 @@ def _link_writes(links: tuple[Link, ...], keyed: OwnedNodes, /) -> Outcome[tuple
     def compare(rows: tuple[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None], ...]) -> tuple[Write, ...]:
         candidates = matched_items((((link.from_socket, link.to_socket), link) for link in existing), ((source, target) for source, target, _ in rows))
         active = tuple((row, link) for row, link in zip(rows, candidates, strict=True) if link is not None or (row[0].enabled and row[1].enabled))
-        wanted = tuple(row for row, _ in active)
-        matched = tuple(link for _, link in active)
-        kept = frozenset(matched)
+        kept = frozenset(link for _, link in active)
         obsolete = tuple(link for link in existing if link not in kept)
         positions = {link: index for index, link in enumerate(existing)}
-        targets = tuple(target for _, target, _ in wanted)
 
         def by_input[T](rows: Iterable[tuple[bpy.types.NodeSocket, T]]) -> Iterator[tuple[bpy.types.NodeSocket, tuple[T, ...]]]:
             return ((target, tuple(link for _, link in parts)) for target, parts in groupby(sorted(rows, key=lambda row: row[0].as_pointer()), key=lambda row: row[0]))
 
         reordered = frozenset(
             target
-            for target, entries in by_input((target, link) for target, link in zip(targets, matched, strict=True) if target.is_multi_input)
+            for target, entries in by_input((target, link) for (_, target, _), link in active if target.is_multi_input)
             if any(left is None or right is None or positions[left] > positions[right] for left, right in pairwise(entries))
         )
 
@@ -355,16 +366,16 @@ def _link_writes(links: tuple[Link, ...], keyed: OwnedNodes, /) -> Outcome[tuple
 
         def edit() -> Outcome[None]:
             def order_links(native: tuple[bpy.types.NodeLink, ...]) -> Outcome[None]:
-                entries = by_input((target, link) for target, link in zip(targets, reversed(native), strict=True) if target in reordered)
+                entries = by_input((target, link) for ((_, target, _), _), link in zip(active, reversed(native), strict=True) if target in reordered)
                 return accumulated(ordered(links) for _, links in entries).map(lambda _: None)
 
             return (
                 accumulated(removed(tree, link) for link in obsolete)
-                .bind(lambda _: accumulated(connect(source, target, link, muted=muted) for (source, target, muted), link in zip(reversed(wanted), reversed(matched), strict=True)))
+                .bind(lambda _: accumulated(connect(source, target, link, muted=muted) for (source, target, muted), link in reversed(active)))
                 .bind(order_links)
             )
 
-        return (edit,) if obsolete or reordered or any(link is None or (muted is not None and link.is_muted != muted) for (_, _, muted), link in zip(wanted, matched, strict=True)) else ()
+        return (edit,) if obsolete or reordered or any(link is None or (muted is not None and link.is_muted != muted) for (_, _, muted), link in active) else ()
 
     return accumulated(map(resolve, links)).map(compare)
 

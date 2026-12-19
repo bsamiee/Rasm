@@ -6,22 +6,26 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.blender.data.ids.evaluation import meshed
+from rasm.blender.data.ids.evaluation import attribute_values, meshed
 from rasm.blender.data.ids.images import pixels
 from rasm.blender.data.ids.ownership import Ownership, Saved
+from rasm.blender.data.ids.references import IdName
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.rna.snapshots import assigned
 from rasm.blender.nodes.addressing import InterfaceKeys, owned
 from rasm.blender.nodes.content import CurvePoints, Ramp, Stop
 from rasm.blender.nodes.graph import End, Graph, INPUTS, Link, Node
+from rasm.blender.nodes.groups import executed
 from rasm.blender.nodes.images import Generated
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
 from rasm.blender.nodes.items import MenuItem, MenuItems
 from rasm.blender.nodes.reconcile import made, NodeGroup
 from rasm.blender.nodes.trees import tree_of
 from rasm.blender.scene.baking import baked, Field
+from rasm.blender.scene.deposition import deposition
 from rasm.blender.scene.materials import surface, uv_frame
 from rasm.blender.scene.surfaces import relief, SurfaceFields
+from rasm.blender.scene.weathering import porous
 from rasm.blender_host.bench.scenes import digest_node_tree, emission_plane
 from rasm.records.stores import content_hash
 from rasm.testing.outcomes import settled
@@ -311,3 +315,48 @@ def test_bake_reads_named_uv_and_restores_shared_material(identity: Identity, sc
     assert receiver.active_material == material
     assert mesh.uv_layers.active == original
     assert (digest_node_tree(settled(tree_of(material))), scene.render.engine) == before
+
+
+def test_deposited_mask_stays_on_receiver(identity: Identity, scene: bpy.types.Scene) -> None:
+    """Moving a blocker changes live coverage, while committed coverage follows its receiver."""
+
+    def panel(label: str, left: float, right: float, height: float) -> bpy.types.Object:
+        mesh = bpy.data.meshes.new(label)
+        mesh.from_pydata([(left, -1, height), (right, -1, height), (right, 1, height), (left, 1, height)], [], [(0, 1, 2, 3)])
+        obj = bpy.data.objects.new(label, mesh)
+        scene.collection.objects.link(obj)
+        return obj
+
+    wall = panel("Receiver", -1.0, 1.0, 0.0)
+    wall.scale.z = 2.0
+    source = panel("Source", -2.0, 2.0, 1.0)
+    shield = panel("Shield", -2.0, 0.0, 0.5)
+    settled(made(porous.group, identity))
+    tree = settled(made(deposition.group, identity))
+    assert isinstance(tree, bpy.types.GeometryNodeTree)
+    modifier = wall.modifiers.new("Live", "NODES")
+    assert isinstance(modifier, bpy.types.NodesModifier)
+    modifier.node_group = tree
+    inputs = InterfaceKeys.of(tree, identity).sockets
+    setup: dict[str, bpy.types.Object | tuple[float, ...] | float | str] = {"source": source, "blocker": shield, "reach": (0.0, 0.0, -2.0), "falloff": 1.0}
+    settled(
+        assigned(
+            modifier, {("properties", "inputs", inputs[key], "value"): IdName.of(value) if isinstance(value, bpy.types.Object) else value for key, value in (setup | {"attribute": "exposure"}).items()}
+        )
+    )
+
+    def samples() -> tuple[float, ...]:
+        with meshed(wall, bpy.context.evaluated_depsgraph_get(), preserve_all_data_layers=True) as held:
+            return tuple(attribute_values(settled(held).attributes["exposure"]))
+
+    assert samples() == pytest.approx((0.0, 0.5, 0.5, 0.0))
+    tree.is_tool = tree.is_type_mesh = tree.is_mode_object = True
+    tree.node_tool_idname = "geometry.deposit"
+    with bpy.context.temp_override(active_object=wall, object=wall, selected_objects=[wall], selected_editable_objects=[wall]):
+        settled(executed(tree, identity, setup | {"attribute": "deposit"}))
+    shield.location.z = 1.0
+    assert samples() == pytest.approx((0.5,) * 4)
+    wall.location.x = 8.0
+    assert samples() == pytest.approx((0.0,) * 4)
+    assert isinstance(wall.data, bpy.types.Mesh)
+    assert tuple(attribute_values(wall.data.attributes["deposit"])) == pytest.approx((0.0, 0.5, 0.5, 0.0))
