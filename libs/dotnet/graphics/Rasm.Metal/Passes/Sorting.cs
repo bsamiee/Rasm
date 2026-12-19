@@ -12,74 +12,54 @@ namespace Rasm.Metal.Passes;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record SpanSort(PixelExtent Extent) : GraphPass {
-    internal override Seq<TensorImage> Feeds => [new TensorImage(Extent, 4), new TensorImage(Extent, 4)];
-    internal override Seq<TensorImage> Targets => [new TensorImage(Extent, 4)];
+file sealed record RowSort(PixelExtent Extent, Option<(int Index, bool Descending)> Channel)
+    : GraphPass(Channel.IsSome ? [new(Extent)] : [new(Extent), new(Extent)], [new(Extent)]) {
+    internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds)
+        => Channel.Match(
+            Some: key => Seq(graph.Reordered(feeds[0], Extent, graph.FloatOrder(graph.Channel(feeds[0], key.Index)), key.Descending)),
+            None: () => Seq(graph.Reordered(feeds[0], Extent, SpanKeys(graph, feeds[1]), descending: false)));
 
-    internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
-        MPSGraphTensor member = graph.Channel(feeds[1], 1);
-        MPSGraphTensor previous = graph.Cut(graph.Pad(member, MPSGraphPaddingMode.Constant, [0, 0, 1, 0], [0, 0, 0, 0], 0d, name: null), 2, 0, Extent.Width);
-        MPSGraphTensor starts = graph.Sub(graph.Scalar(1d), graph.Mul(member, previous));
-        MPSGraphTensor span = graph.As(graph.CumulativeSum(starts, 2, exclusive: false, reverse: false, name: null), MPSDataType.Int64);
-        MPSGraphTensor phase = graph.As(graph.Channel(feeds[1], 2), MPSDataType.Int64);
-        MPSGraphTensor group = graph.Add(graph.Add(span, span), phase);
-        MPSGraphTensor key = graph.Add(graph.Mul(group, graph.Constant(1L << 32, MPSDataType.Int64)), graph.FloatOrder(graph.Channel(feeds[1], 0)));
-        return [graph.Reordered(feeds[0], Extent, graph.ArgSort(graph.Shape(key, [Extent.Height, Extent.Width]), 1, descending: false, name: null))];
+    private MPSGraphTensor SpanKeys(MPSGraph graph, MPSGraphTensor keys) {
+        MPSGraphTensor member = graph.Channel(keys, 1);
+        MPSGraphTensor previous = graph.Slice(graph.Pad(member, MPSGraphPaddingMode.Constant, [0, 0, 1, 0], [0, 0, 0, 0], 0d, name: null), 2, 0, Extent.Width, name: null);
+        MPSGraphTensor starts = graph.Scalar(1d) - member * previous;
+        MPSGraphTensor span = graph.Cast(graph.CumulativeSum(starts, 2, exclusive: false, reverse: false, name: null), MPSDataType.Int64, name: null);
+        MPSGraphTensor phase = graph.Cast(graph.Channel(keys, 2), MPSDataType.Int64, name: null);
+        MPSGraphTensor group = span + span + phase;
+        return group * graph.Constant(1L << 32, MPSDataType.Int64) + graph.FloatOrder(graph.Channel(keys, 0));
     }
 }
 
-internal sealed record ChannelSort(PixelExtent Extent, int Channel, bool Descending) : GraphPass {
-    internal override Seq<TensorImage> Feeds => [new TensorImage(Extent, 4)];
-    internal override Seq<TensorImage> Targets => [new TensorImage(Extent, 4)];
-
-    internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
-        MPSGraphTensor values = graph.Shape(graph.Channel(feeds[0], Channel), [Extent.Height, Extent.Width]);
-        MPSGraphTensor columns = graph.As(graph.CoordinateAlongAxis(1, [1, Extent.Width], name: null), MPSDataType.Int64);
-        MPSGraphTensor primary = graph.Mul(graph.FloatOrder(values), graph.Constant(Extent.Width, MPSDataType.Int64));
-        MPSGraphTensor key = Descending ? graph.Sub(primary, columns) : graph.Add(primary, columns);
-        return [graph.Reordered(feeds[0], Extent, graph.ArgSort(key, 1, Descending, name: null))];
-    }
-}
-
-internal sealed record AverageRanks(PixelExtent Extent) : GraphPass {
-    internal override Seq<TensorImage> Feeds => [new TensorImage(Extent, 4)];
-    internal override Seq<TensorImage> Targets => [new TensorImage(Extent, 4)];
-
+internal sealed record AverageRanks(PixelExtent Extent) : GraphPass(Extent) {
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         int count = Extent.Width * Extent.Height;
-        MPSGraphTensor colors = graph.Shape(graph.Colors(feeds[0]), [count, 3]);
-        MPSGraphTensor lanes = graph.Swap(graph.Join([colors, graph.Div(graph.Sum(colors, 1), graph.Scalar(3d))], 1), 0, 1);
+        MPSGraphTensor colors = graph.Reshape(graph.Colors(feeds[0]), [count, 3], name: null);
+        MPSGraphTensor lanes = graph.Transpose(graph.ConcatTensors([colors, graph.ReductionSum(colors, 1, name: null) / graph.Scalar(3d)], 1, name: null), 0, 1, name: null);
         MPSGraphTensor order = graph.ArgSort(lanes, 1, descending: false, name: null);
         MPSGraphTensor sorted = graph.GatherAlongAxis(1, lanes, order, name: null);
-        MPSGraphTensor position = graph.As(graph.CoordinateAlongAxis(1, [4, count], name: null), MPSDataType.Int32);
-        MPSGraphTensor before = graph.Cut(graph.Pad(sorted, MPSGraphPaddingMode.Constant, [0, 1], [0, 0], double.NegativeInfinity, name: null), 1, 0, count);
-        MPSGraphTensor after = graph.Cut(graph.Pad(sorted, MPSGraphPaddingMode.Constant, [0, 0], [0, 1], double.PositiveInfinity, name: null), 1, 1, count);
-        MPSGraphTensor first = graph.CumulativeMaximum(graph.If(graph.NotEqualTo(sorted, before, name: null), position, graph.Int(0)),
+        MPSGraphTensor position = graph.Cast(graph.CoordinateAlongAxis(1, [4, count], name: null), MPSDataType.Int32, name: null);
+        MPSGraphTensor before = graph.Slice(graph.Pad(sorted, MPSGraphPaddingMode.Constant, [0, 1], [0, 0], double.NegativeInfinity, name: null), 1, 0, count, name: null);
+        MPSGraphTensor after = graph.Slice(graph.Pad(sorted, MPSGraphPaddingMode.Constant, [0, 0], [0, 1], double.PositiveInfinity, name: null), 1, 1, count, name: null);
+        MPSGraphTensor first = graph.CumulativeMaximum(graph.Select(graph.NotEqualTo(sorted, before, name: null), position, graph.Int(0), name: null),
             1, exclusive: false, reverse: false, name: null);
-        MPSGraphTensor last = graph.CumulativeMinimum(graph.If(graph.NotEqualTo(sorted, after, name: null), position, graph.Int(count - 1)),
+        MPSGraphTensor last = graph.CumulativeMinimum(graph.Select(graph.NotEqualTo(sorted, after, name: null), position, graph.Int(count - 1), name: null),
             1, exclusive: false, reverse: true, name: null);
-        MPSGraphTensor rank = graph.Add(graph.Add(first, last), graph.Int(1));
-        MPSGraphTensor tail = graph.If(
+        MPSGraphTensor rank = first + last + graph.Int(1);
+        MPSGraphTensor tail = graph.Select(
             graph.LessThan(rank, graph.Int(count), name: null),
             graph.Negative(rank, name: null),
-            graph.Sub(graph.Int(2L * count), rank));
-        MPSGraphTensor probabilities = graph.Div(graph.As(tail, MPSDataType.Float32), graph.Scalar(2d * count));
+            graph.Int(2L * count) - rank, name: null);
+        MPSGraphTensor probabilities = graph.Cast(tail, MPSDataType.Float32, name: null) / graph.Scalar(2d * count);
         MPSGraphTensor placed = graph.ScatterAlongAxis(1, probabilities, order, [4, count], MPSGraphScatterMode.Set, name: null);
-        return [graph.Shape(graph.Swap(placed, 0, 1), Targets[0].Shape)];
+        return [graph.Reshape(graph.Transpose(placed, 0, 1, name: null), Targets[0].Shape, name: null)];
     }
 }
 
-internal sealed record PrefixSum(PixelExtent Extent, int Axis, bool Exclusive) : GraphPass {
-    internal override Seq<TensorImage> Feeds => [new TensorImage(Extent, 4)];
-    internal override Seq<TensorImage> Targets => [new TensorImage(Extent, 4)];
-
+internal sealed record PrefixSum(PixelExtent Extent, int Axis, bool Exclusive) : GraphPass(Extent) {
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) => [graph.CumulativeSum(feeds[0], Axis + 1, Exclusive, reverse: false, name: null)];
 }
 
-internal sealed record Quantiles(PixelExtent Extent, PixelExtent Strip, int Lower, int Upper) : GraphPass {
-    internal override Seq<TensorImage> Feeds => [new TensorImage(Extent, 4), new TensorImage(Strip, 4)];
-    internal override Seq<TensorImage> Targets => [new TensorImage(Strip, 4)];
-
+internal sealed record Quantiles(PixelExtent Extent, PixelExtent Strip, int Lower, int Upper) : GraphPass([new(Extent), new(Strip)], [new(Strip)]) {
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         int count = Extent.Width * Extent.Height;
         MPSGraphTensor level = graph.Plane(feeds[0], 0, count);
@@ -88,58 +68,50 @@ internal sealed record Quantiles(PixelExtent Extent, PixelExtent Strip, int Lowe
         MPSGraphTensor ranks = graph.Plane(feeds[1], 0, Strip.Width);
         MPSGraphTensor ascending = graph.RankIndex(total, ranks, nearestRank: true);
         MPSGraphTensor picked = (Lower, Upper) switch {
-            (0, 0) => graph.Pick(graph.Sort(graph.If(valid, level, graph.Scalar(double.PositiveInfinity)), 0, descending: false, name: null), ascending),
-            (_, 0) => Lowest(graph, level, valid, ascending),
-            (0, _) => Highest(graph, level, valid, total, ascending),
-            _ => graph.If(graph.GreaterThanOrEqualTo(ranks, graph.Scalar(0.5d), name: null),
-                Highest(graph, level, valid, total, ascending), Lowest(graph, level, valid, ascending)),
+            (_, 0) => Pick(Lower, descending: false),
+            (0, _) => Pick(Upper, descending: true),
+            _ => graph.Select(graph.GreaterThanOrEqualTo(ranks, graph.Scalar(0.5d), name: null), Pick(Upper, descending: true), Pick(Lower, descending: false), name: null),
         };
-        MPSGraphTensor held = graph.If(graph.GreaterThan(total, graph.Int(0), name: null), picked, graph.Scalar(0d));
-        MPSGraphTensor values = graph.Shape(held, [Strip.Width, 1]);
-        MPSGraphTensor coverage = graph.Expand(graph.Shape(graph.As(total, MPSDataType.Float32), [1, 1]), [Strip.Width, 1]);
-        return [graph.Shape(graph.Join([values, values, values, coverage], 1), Targets[0].Shape)];
+        MPSGraphTensor held = graph.Select(graph.GreaterThan(total, graph.Int(0), name: null), picked, graph.Scalar(0d), name: null);
+        MPSGraphTensor values = graph.Reshape(held, [Strip.Width, 1], name: null);
+        MPSGraphTensor coverage = graph.Broadcast(graph.Reshape(graph.Cast(total, MPSDataType.Float32, name: null), [1, 1], name: null), [Strip.Width, 1], name: null);
+        return [graph.Reshape(graph.ConcatTensors([values, values, values, coverage], 1, name: null), Targets[0].Shape, name: null)];
+
+        MPSGraphTensor Pick(int size, bool descending) {
+            MPSGraphTensor covered = graph.Select(valid, level, graph.Scalar(descending ? double.NegativeInfinity : double.PositiveInfinity), name: null);
+            MPSGraphTensor candidates = (size, descending) switch {
+                (0, _) => covered,
+                (_, true) => graph.TopK(covered, 0, (nuint)size, name: null)[0],
+                _ => graph.BottomK(covered, 0, (nuint)size, name: null)[0],
+            };
+            MPSGraphTensor index = descending ? graph.Maximum(total - graph.Int(1) - ascending, graph.Int(0), name: null) : ascending;
+            return graph.Pick(graph.Sort(candidates, 0, descending, name: null), size is 0 ? index : graph.Minimum(index, graph.Int(size - 1), name: null));
+        }
     }
-
-    private MPSGraphTensor Lowest(MPSGraph graph, MPSGraphTensor level, MPSGraphTensor valid, MPSGraphTensor ascending)
-        => graph.Pick(
-            graph.Sort(graph.BottomK(graph.If(valid, level, graph.Scalar(double.PositiveInfinity)), 0, (nuint)Lower, name: null)[0], 0, descending: false, name: null),
-            graph.Min(ascending, graph.Int(Lower - 1)));
-
-    private MPSGraphTensor Highest(MPSGraph graph, MPSGraphTensor level, MPSGraphTensor valid, MPSGraphTensor total, MPSGraphTensor ascending)
-        => graph.Pick(
-            graph.Sort(graph.TopK(graph.If(valid, level, graph.Scalar(double.NegativeInfinity)), 0, (nuint)Upper, name: null)[0], 0, descending: true, name: null),
-            graph.Max(graph.Min(graph.Sub(graph.Sub(total, graph.Int(1)), ascending), graph.Int(Upper - 1)), graph.Int(0)));
 }
 
-internal sealed record LevelPicks(PixelExtent Extent, int Count) : GraphPass {
-    internal override Seq<TensorImage> Feeds => [new TensorImage(Extent, 4)];
-    internal override Seq<TensorImage> Targets => [new TensorImage(PixelExtent.Validated(Count, 1).ThrowIfFail(), 4)];
-
+internal sealed record LevelPicks(PixelExtent Extent, int Count)
+    : GraphPass([new(Extent)], [new(PixelExtent.Validated(Count, 1).ThrowIfFail())]) {
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
         int count = Extent.Width * Extent.Height;
-        MPSGraphTensor lights = graph.Shape(graph.Colors(feeds[0]), [count, 3]);
+        MPSGraphTensor lights = graph.Reshape(graph.Colors(feeds[0]), [count, 3], name: null);
         MPSGraphTensor valid = graph.GreaterThan(graph.Plane(feeds[0], 3, count), graph.Scalar(0d), name: null);
-        MPSGraphTensor level = graph.If(valid, graph.Shape(graph.ReductionMaximum(lights, [1], name: null), [count]), graph.Scalar(double.PositiveInfinity));
+        MPSGraphTensor level = graph.Select(valid, graph.Reshape(graph.ReductionMaximum(lights, [1], name: null), [count], name: null), graph.Scalar(double.PositiveInfinity), name: null);
         MPSGraphTensor shares = graph.Values([.. Enumerable.Range(0, Count).Select(pick => (pick + 0.5f) / Count)], MPSDataType.Float32);
         MPSGraphTensor index = graph.RankIndex(graph.Covered(valid), shares, nearestRank: false);
         MPSGraphTensor place = graph.Pick(graph.ArgSort(level, 0, descending: false, name: null), index);
         MPSGraphTensor colors = graph.Pick(lights, place);
-        return [graph.Shape(graph.Join([colors, graph.Constant(1d, [Count, 1], MPSDataType.Float32)], 1), Targets[0].Shape)];
+        return [graph.Reshape(graph.ConcatTensors([colors, graph.Constant(1d, [Count, 1], MPSDataType.Float32)], 1, name: null), Targets[0].Shape, name: null)];
     }
 }
 
-internal sealed record OccupiedMeans(int Count) : GraphPass {
-    private readonly PixelExtent _strip = PixelExtent.Validated(Count, 1).ThrowIfFail();
-
-    internal override Seq<TensorImage> Feeds => [new TensorImage(_strip, 4)];
-    internal override Seq<TensorImage> Targets => [new TensorImage(_strip, 4)];
-
+internal sealed record OccupiedMeans(int Count) : GraphPass(PixelExtent.Validated(Count, 1).ThrowIfFail()) {
     internal override Seq<MPSGraphTensor> Build(MPSGraph graph, Seq<MPSGraphTensor> feeds) {
-        MPSGraphTensor means = graph.Shape(graph.Colors(feeds[0]), [Count, 3]);
-        MPSGraphTensor share = graph.Shape(graph.Channel(feeds[0], 3), [Count, 1]);
-        MPSGraphTensor largest = graph.Pick(means, graph.Shape(graph.ReductionArgMaximum(share, 0, name: null), [1]));
-        MPSGraphTensor entries = graph.If(graph.Expand(graph.GreaterThan(share, graph.Scalar(0d), name: null), [Count, 3]), means, graph.Expand(largest, [Count, 3]));
-        return [graph.Shape(graph.Join([entries, graph.Constant(1d, [Count, 1], MPSDataType.Float32)], 1), Targets[0].Shape)];
+        MPSGraphTensor means = graph.Reshape(graph.Colors(feeds[0]), [Count, 3], name: null);
+        MPSGraphTensor share = graph.Reshape(graph.Channel(feeds[0], 3), [Count, 1], name: null);
+        MPSGraphTensor largest = graph.Pick(means, graph.Reshape(graph.ReductionArgMaximum(share, 0, name: null), [1], name: null));
+        MPSGraphTensor entries = graph.Select(graph.Broadcast(graph.GreaterThan(share, graph.Scalar(0d), name: null), [Count, 3], name: null), means, graph.Broadcast(largest, [Count, 3], name: null), name: null);
+        return [graph.Reshape(graph.ConcatTensors([entries, graph.Constant(1d, [Count, 1], MPSDataType.Float32)], 1, name: null), Targets[0].Shape, name: null)];
     }
 }
 
@@ -151,29 +123,28 @@ internal static class Sorting {
             int count = int.Max(2, (int)BitOperations.RoundUpToPowerOf2((uint)extent.Width));
             nuint storage = (nuint)(count * Unsafe.SizeOf<ulong>());
             IMTLDevice device = scope.Encoder.Device;
-            IO<Unit> Rows(int channel, MPSImage keys, GraphPass graph, Seq<MPSImage> feeds)
+            IO<Unit> Rows(MPSImage keys, Option<(int Index, bool Descending)> channel = default)
                 => storage <= device.MaxThreadgroupMemoryLength
-                    ? scope.Dispatch(Parameters.Of(channel).Called("sort_rows") with {
+                    ? scope.Dispatch(Parameters.Of(channel.Map(static key => key.Descending ? -1 - key.Index : 1 + key.Index).IfNone(0)).Called("sort_rows") with {
                         Tile = Some(new MTLSize(nint.Min(device.MaxThreadsPerThreadgroup.Width, count / 2), 1, 1)),
                         Block = (extent.Width, 1),
                         ThreadgroupMemory = Some(storage),
                     }, destination, [input, keys])
-                    : scope.Execute(graph, feeds, [destination]);
+                    : scope.Execute(new RowSort(extent, channel), channel.IsSome ? [input] : [input, keys], [destination]);
 
             return order switch {
                 SortOrder.Spans spans => (
                     from keys in scope.Scratch(extent)
                     from _ in scope.Dispatch(
                         Parameters.Of(new Spans_parameters {
-                            axis = spans.Metric.Axis, style = spans.Style.Parameters, luminance = spans.Working.Luminance,
+                            axis = spans.Metric.Axis, style = spans.Style.Parameters(), luminance = spans.Working.Luminance,
                             low = spans.Low, high = spans.High, @descending = spans.Direction.Descending.Flag,
                             jitter = spans.Jitter, seed = new metal_seed_parameters { seed = spans.Seed },
                         }).Called(ShaderCalls.Named(spans)),
                         keys, [input])
-                    from sorted in Rows(0, keys, new SpanSort(extent), [input, keys])
+                    from sorted in Rows(keys)
                     select sorted).Bracket(),
-                SortOrder.Keyed keyed => Rows(keyed.Descending ? -1 - keyed.Channel : 1 + keyed.Channel,
-                    input, new ChannelSort(extent, keyed.Channel, keyed.Descending), [input]),
+                SortOrder.Keyed keyed => Rows(input, Some((keyed.Channel, keyed.Descending))),
             };
         });
 
@@ -205,19 +176,24 @@ internal static class Sorting {
 
     extension(MPSGraph graph) {
         internal MPSGraphTensor FloatOrder(MPSGraphTensor values) {
-            MPSGraphTensor bits = graph.As(graph.ReinterpretCast(values, MPSDataType.Int32, name: null), MPSDataType.Int64);
+            MPSGraphTensor bits = graph.Cast(graph.ReinterpretCast(values, MPSDataType.Int32, name: null), MPSDataType.Int64, name: null);
             MPSGraphTensor lowest = graph.Constant(int.MinValue, MPSDataType.Int64);
-            MPSGraphTensor ordered = graph.If(graph.LessThan(bits, graph.Constant(0d, MPSDataType.Int64), name: null), graph.Sub(lowest, bits), bits);
-            return graph.Sub(ordered, lowest);
+            MPSGraphTensor ordered = graph.Select(graph.LessThan(bits, graph.Constant(0d, MPSDataType.Int64), name: null), lowest - bits, bits, name: null);
+            return ordered - lowest;
         }
 
-        internal MPSGraphTensor Reordered(MPSGraphTensor image, PixelExtent extent, MPSGraphTensor order)
-            => graph.Shape(
-                graph.GatherAlongAxis(1, graph.Shape(image, [extent.Height, extent.Width, 4]),
-                    graph.Expand(graph.Shape(order, [extent.Height, extent.Width, 1]), [extent.Height, extent.Width, 4]), name: null),
-                [1, extent.Height, extent.Width, 4]);
+        internal MPSGraphTensor Reordered(MPSGraphTensor image, PixelExtent extent, MPSGraphTensor key, bool descending) {
+            MPSGraphTensor columns = graph.Cast(graph.CoordinateAlongAxis(1, [1, extent.Width], name: null), MPSDataType.Int64, name: null);
+            MPSGraphTensor primary = graph.Reshape(key, [extent.Height, extent.Width], name: null) * graph.Constant(extent.Width, MPSDataType.Int64);
+            MPSGraphTensor stable = descending ? primary - columns : primary + columns;
+            MPSGraphTensor order = graph.ArgSort(stable, 1, descending, name: null);
+            return graph.Reshape(
+                graph.GatherAlongAxis(1, graph.Reshape(image, [extent.Height, extent.Width, 4], name: null),
+                    graph.Broadcast(graph.Reshape(order, [extent.Height, extent.Width, 1], name: null), [extent.Height, extent.Width, 4], name: null), name: null),
+                [1, extent.Height, extent.Width, 4], name: null);
+        }
 
-        internal MPSGraphTensor Covered(MPSGraphTensor valid) => graph.Sum(graph.As(valid, MPSDataType.Int32), 0);
+        internal MPSGraphTensor Covered(MPSGraphTensor valid) => graph.ReductionSum(graph.Cast(valid, MPSDataType.Int32, name: null), 0, name: null);
 
         internal MPSGraphTensor RankIndex(MPSGraphTensor total, MPSGraphTensor ranks, bool nearestRank) {
             const int FractionBits = 23;
@@ -227,11 +203,11 @@ internal static class Sorting {
             MPSGraphTensor bits = graph.ReinterpretCast(ranks, MPSDataType.Int32, name: null);
             MPSGraphTensor exponent = graph.BitwiseAnd(graph.BitwiseRightShift(bits, graph.Int(FractionBits), name: null), graph.Int((1 << ExponentBits) - 1), name: null);
             MPSGraphTensor significand = graph.BitwiseOr(graph.BitwiseAnd(bits, graph.Int(LeadingBit - 1), name: null), graph.Int(LeadingBit), name: null);
-            MPSGraphTensor shift = graph.Min(graph.Sub(graph.Int(Bias + FractionBits), exponent), graph.Int(sizeof(long) * 8 - 1));
-            MPSGraphTensor product = graph.Mul(graph.As(total, MPSDataType.Int64), graph.As(significand, MPSDataType.Int64));
-            MPSGraphTensor numerator = nearestRank ? graph.Max(graph.Sub(product, graph.Constant(1d, MPSDataType.Int64)), graph.Constant(0d, MPSDataType.Int64)) : product;
-            MPSGraphTensor raw = graph.As(graph.BitwiseRightShift(numerator, graph.As(shift, MPSDataType.Int64), name: null), MPSDataType.Int32);
-            return graph.Min(raw, graph.Max(graph.Sub(total, graph.Int(1)), graph.Int(0)));
+            MPSGraphTensor shift = graph.Minimum(graph.Int(Bias + FractionBits) - exponent, graph.Int(sizeof(long) * 8 - 1), name: null);
+            MPSGraphTensor product = graph.Cast(total, MPSDataType.Int64, name: null) * graph.Cast(significand, MPSDataType.Int64, name: null);
+            MPSGraphTensor numerator = nearestRank ? graph.Maximum(product - graph.Constant(1d, MPSDataType.Int64), graph.Constant(0d, MPSDataType.Int64), name: null) : product;
+            MPSGraphTensor raw = graph.Cast(graph.BitwiseRightShift(numerator, graph.Cast(shift, MPSDataType.Int64, name: null), name: null), MPSDataType.Int32, name: null);
+            return graph.Minimum(raw, graph.Maximum(total - graph.Int(1), graph.Int(0), name: null), name: null);
         }
     }
 }

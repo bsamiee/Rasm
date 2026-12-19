@@ -85,9 +85,19 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static unsafe class Denoiser {
-    private readonly record struct Transfer(IMTLTexture Texture, IMTLBuffer Buffer, nuint Offset) {
-        internal metal_denoise_plane Plane(nuint row)
-            => new() { buffer = (void*)(nint)Buffer.Handle, byte_offset = Offset, row_bytes = row, format = metal_pixel_format.float4 };
+    private readonly record struct Transfer(IMTLTexture Texture, IMTLBuffer Buffer, nuint Offset, nuint RowBytes) {
+        internal metal_denoise_plane Plane
+            => new() { buffer = (void*)(nint)Buffer.Handle, byte_offset = Offset, row_bytes = RowBytes, format = metal_pixel_format.float4 };
+
+        internal bool RequiresCopy => Texture.Buffer?.Handle != Buffer.Handle;
+
+        internal static Option<Transfer> Borrowed(IMTLTexture texture)
+            => texture is {
+                ParentTexture: null,
+                TextureType: MTLTextureType.k2D,
+                Buffer: { HazardTrackingMode: MTLHazardTrackingMode.Tracked, StorageMode: MTLStorageMode.Private or MTLStorageMode.Shared } buffer,
+                BufferBytesPerRow: > 0 and var row,
+            } ? Some(new Transfer(texture, buffer, texture.BufferOffset, row)) : None;
     }
 
     // --- [STATUS]
@@ -118,20 +128,6 @@ internal static unsafe class Denoiser {
 
     // --- [EXECUTION]
 
-    internal static IO<Unit> Denoised(CommandScope scope, PixelPass.Denoised pass, MPSImage color, MPSImage destination)
-        => pass.Filter switch {
-            DenoiseFilter.Beauty beauty => from albedo in beauty.Guides.TraverseM(guides => scope.Image(guides.Albedo)).As()
-                                           from normal in beauty.Guides.Bind(static guides => guides.Normal).TraverseM(scope.Image).As()
-                                           let flags = (beauty.Guides.Exists(static guides => guides.Clean) ? metal_denoise_flags.clean_aux : metal_denoise_flags.none) | Encoding(beauty.Encoding)
-                                           from filtered in Filtered(scope, pass, metal_denoise_kind.beauty, flags, color, albedo, normal, destination, beauty.InputScale)
-                                           select filtered,
-            DenoiseFilter.Lightmap lightmap => Filtered(
-                scope, pass, metal_denoise_kind.lightmap, lightmap.Directional ? metal_denoise_flags.directional : metal_denoise_flags.none,
-                color, None, None, destination, lightmap.InputScale),
-            DenoiseFilter.Albedo => Filtered(scope, pass, metal_denoise_kind.albedo, metal_denoise_flags.none, color, None, None, destination),
-            DenoiseFilter.Normal => Filtered(scope, pass, metal_denoise_kind.normal, metal_denoise_flags.none, color, None, None, destination),
-        };
-
     private static metal_denoise_flags Encoding(DenoiseColorEncoding encoding)
         => encoding switch {
             DenoiseColorEncoding.HdrLinear => metal_denoise_flags.none,
@@ -139,58 +135,74 @@ internal static unsafe class Denoiser {
             DenoiseColorEncoding.LdrSrgb => metal_denoise_flags.ldr_srgb,
         };
 
-    private static IO<Unit> Filtered(
-        CommandScope scope, PixelPass.Denoised pass, metal_denoise_kind kind, metal_denoise_flags flags, MPSImage source,
-        Option<MPSImage> albedo, Option<MPSImage> normal, MPSImage destination, float inputScale = 0f)
-        => (from extent in Plane(source)
-            from written in Plane(destination)
-            from matched in IO.lift(Fault.Unless(written == extent, MetalReason.Mismatch, (written, extent)))
-            let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
-            let bytes = row * (nuint)extent.Height
-            let size = new MTLSize(extent.Width, extent.Height, 1)
-            from albedoGuide in Guide(albedo, extent)
-            from normalGuide in Guide(normal, extent)
-            from buffers in Transfers(scope, source.Texture, albedoGuide, normalGuide, bytes)
-            from copied in scope.Stream.Blit(blit => buffers.Main.Cons(buffers.Albedo.ToSeq() + buffers.Normal.ToSeq())
-                .Iter(copy => blit.CopyFromTexture(copy.Texture, 0, 0, default, size, copy.Buffer, copy.Offset, row, 0)))
-            from committed in IO.lift(scope.Stream.CommitAndContinue)
-            from submitted in IO.lift(() => scope.Encoder.Oidn.Executed(new metal_denoise_request {
-                image = buffers.Main.Plane(row),
-                albedo = buffers.Albedo.Map(copy => copy.Plane(row)).IfNone(default(metal_denoise_plane)),
-                normal = buffers.Normal.Map(copy => copy.Plane(row)).IfNone(default(metal_denoise_plane)),
-                width = (uint)extent.Width,
-                height = (uint)extent.Height,
-                input_scale = inputScale,
-                kind = kind,
-                quality = pass.Quality.Code(),
-                flags = flags,
-                memory_budget_mib = pass.MemoryBudgetMiB,
-            }).Map(scope.Stream.Awaiting))
-            from loaded in scope.Stream.Blit(blit => blit.CopyFromBuffer(buffers.Main.Buffer, buffers.Main.Offset, row, 0, size, destination.Texture, 0, 0, default))
-            select loaded).Bracket();
+    internal static IO<Unit> Denoised(CommandScope scope, PixelPass.Denoised pass, MPSImage color, MPSImage destination) {
+        (metal_denoise_kind kind, metal_denoise_flags flags, float inputScale, Option<DenoiseGuides> guides) = pass.Filter switch {
+            DenoiseFilter.Beauty beauty => (metal_denoise_kind.beauty, Encoding(beauty.Encoding)
+                | (beauty.Guides.Exists(static guide => guide.Clean) ? metal_denoise_flags.clean_aux : metal_denoise_flags.none), beauty.InputScale, beauty.Guides),
+            DenoiseFilter.Lightmap lightmap => (metal_denoise_kind.lightmap,
+                lightmap.Directional ? metal_denoise_flags.directional : metal_denoise_flags.none, lightmap.InputScale, None),
+            DenoiseFilter.Albedo => (metal_denoise_kind.albedo, metal_denoise_flags.none, 0f, None),
+            DenoiseFilter.Normal => (metal_denoise_kind.normal, metal_denoise_flags.none, 0f, None),
+        };
+        return (from extent in Plane(color)
+                from written in Plane(destination)
+                from matched in IO.lift(Fault.Unless(written == extent, MetalReason.Mismatch, (written, extent)))
+                let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
+                let size = new MTLSize(extent.Width, extent.Height, 1)
+                from albedo in Guide(scope, guides.Map(static guide => guide.Albedo), extent)
+                from normal in Guide(scope, guides.Bind(static guide => guide.Normal), extent)
+                from buffers in Transfers(scope, color.Texture, albedo, normal, row, (nuint)extent.Height)
+                from copied in scope.Stream.Blit(blit => buffers.Main.Cons(buffers.Albedo.ToSeq() + buffers.Normal.ToSeq())
+                    .Filter(static transfer => transfer.RequiresCopy)
+                    .Iter(copy => blit.CopyFromTexture(copy.Texture, 0, 0, default, size, copy.Buffer, copy.Offset, copy.RowBytes, 0)))
+                from committed in IO.lift(scope.Stream.CommitAndContinue)
+                from submitted in IO.lift(() => scope.Encoder.Oidn.Executed(new metal_denoise_request {
+                    image = buffers.Main.Plane,
+                    albedo = buffers.Albedo.Map(static transfer => transfer.Plane).IfNone(default(metal_denoise_plane)),
+                    normal = buffers.Normal.Map(static transfer => transfer.Plane).IfNone(default(metal_denoise_plane)),
+                    width = (uint)extent.Width,
+                    height = (uint)extent.Height,
+                    input_scale = inputScale,
+                    kind = kind,
+                    quality = pass.Quality.Code(),
+                    flags = flags,
+                    memory_budget_mib = pass.MemoryBudgetMiB,
+                }).Map(scope.Stream.Awaiting))
+                from loaded in scope.Stream.Blit(blit => blit.CopyFromBuffer(buffers.Main.Buffer, buffers.Main.Offset, row, 0, size, destination.Texture, 0, 0, default))
+                select loaded).Bracket();
+    }
 
     private static IO<PixelExtent> Plane(MPSImage image)
         => from extent in image.Colored
            from planar in IO.lift(Fault.Unless(image.Texture.ArrayLength == 1, ImagingReason.Unsupported, image.Texture.ArrayLength))
            select extent;
 
-    private static IO<Option<IMTLTexture>> Guide(Option<MPSImage> guide, PixelExtent extent)
-        => guide.TraverseM(image =>
+    private static IO<Option<IMTLTexture>> Guide(CommandScope scope, Option<PixelPass> guide, PixelExtent extent)
+        => guide.TraverseM(pass =>
+            from image in scope.Image(pass)
             from size in Plane(image)
             from matched in IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent)))
             select image.Texture).As();
 
     private static IO<(Transfer Main, Option<Transfer> Albedo, Option<Transfer> Normal)> Transfers(
-        CommandScope scope, IMTLTexture image, Option<IMTLTexture> albedo, Option<IMTLTexture> normal, nuint bytes) {
-        nuint normalStart = albedo.IsSome ? bytes * 2U : bytes;
-        nuint required = normalStart + (normal.IsSome ? bytes : 0U);
-        IO<Transfer> Separate(IMTLTexture texture) => scope.Rented(bytes).Map(buffer => new Transfer(texture, buffer, 0U));
-        return required <= scope.Encoder.Device.MaxBufferLength
-            ? scope.Rented(required).Map(buffer => (Main: new Transfer(image, buffer, 0U),
-                Albedo: albedo.Map(texture => new Transfer(texture, buffer, bytes)), Normal: normal.Map(texture => new Transfer(texture, buffer, normalStart))))
-            : from main in Separate(image)
-              from albedoPlane in albedo.TraverseM(Separate).As()
-              from normalPlane in normal.TraverseM(Separate).As()
-              select (Main: main, Albedo: albedoPlane, Normal: normalPlane);
+        CommandScope scope, IMTLTexture image, Option<IMTLTexture> albedo, Option<IMTLTexture> normal, nuint row, nuint height) {
+        nuint bytes = row * height;
+        Option<Transfer> albedoPlane = albedo.Bind(Transfer.Borrowed);
+        Option<Transfer> normalPlane = normal.Bind(Transfer.Borrowed);
+        nuint normalStart = albedo.IsSome && albedoPlane.IsNone ? bytes * 2U : bytes;
+        nuint required = normalStart + (normal.IsSome && normalPlane.IsNone ? bytes : 0U);
+        return from packed in required <= scope.Encoder.Device.MaxBufferLength ? scope.Rented(required).Map(Some) : IO.pure<Option<IMTLBuffer>>(None)
+               from main in Bound(packed, image, 0)
+               from transferredAlbedo in BoundGuide(packed, albedo, albedoPlane, bytes)
+               from transferredNormal in BoundGuide(packed, normal, normalPlane, normalStart)
+               select (Main: main, Albedo: transferredAlbedo, Normal: transferredNormal);
+
+        IO<Transfer> Bound(Option<IMTLBuffer> buffer, IMTLTexture texture, nuint offset)
+            => buffer.Match(
+                Some: shared => IO.pure(new Transfer(texture, shared, offset, row)),
+                None: () => scope.Rented(bytes).Map(separate => new Transfer(texture, separate, 0, row)));
+
+        IO<Option<Transfer>> BoundGuide(Option<IMTLBuffer> buffer, Option<IMTLTexture> texture, Option<Transfer> plane, nuint offset)
+            => plane.IsSome ? IO.pure(plane) : texture.TraverseM(guide => Bound(buffer, guide, offset)).As();
     }
 }

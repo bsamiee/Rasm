@@ -16,8 +16,8 @@ internal static class Tensors {
         internal IO<Unit> Execute(GraphPass pass, Seq<MPSImage> feeds, Seq<MPSImage> targets)
             => (from executable in use(IO.lift(() => scope.Encoder.Graphs.Cached(pass)))
                 from bound in IO.lift(() => executable.Value.Bound(feeds, targets))
-                from inputs in scope.Data(bound.Feeds)
-                from outputs in scope.Data(bound.Targets)
+                from inputs in Data(bound.Feeds)
+                from outputs in Data(bound.Targets)
                 from encoded in IO.lift(() => {
                     using NSAutoreleasePool pool = new();
                     CommandStream stream = scope.Stream.Settled();
@@ -25,11 +25,20 @@ internal static class Tensors {
                     MPSGraphTensorData[] results = executable.Value.Compiled.Encode(stream, [.. inputs], [.. outputs], executionDescriptor: null);
                     stream.CommitAndContinue();
                     toSeq(results)
-                        .Filter(result => !outputs.Exists(output => ReferenceEquals(output, result))).Iter(static result => result.Dispose());
+                        .Filter(result => !outputs.Exists(output => output.Handle == result.Handle)).Iter(static result => result.Dispose());
                 })
                 select unit).Bracket();
+    }
 
-        private IO<Seq<MPSGraphTensorData>> Data(Seq<MPSImage> images) => images.MapM(image => scope.Wrap(image.Texture).Bind(static view => use(() => MPSGraphTensorData.Create(view))));
+    private static IO<Seq<MPSGraphTensorData>> Data(Seq<MPSImage> images)
+        => images.MapM(static image => use(() => new MPSImage(image.Texture, image.FeatureChannels))
+            .Bind(static view => use(() => MPSGraphTensorData.Create(view))));
+
+    extension(MPSGraphTensor) {
+        public static MPSGraphTensor operator +(MPSGraphTensor x, MPSGraphTensor y) => x.Operation.Graph.Addition(x, y, name: null);
+        public static MPSGraphTensor operator -(MPSGraphTensor x, MPSGraphTensor y) => x.Operation.Graph.Subtraction(x, y, name: null);
+        public static MPSGraphTensor operator *(MPSGraphTensor x, MPSGraphTensor y) => x.Operation.Graph.Multiplication(x, y, name: null);
+        public static MPSGraphTensor operator /(MPSGraphTensor x, MPSGraphTensor y) => x.Operation.Graph.Division(x, y, name: null);
     }
 
     extension(MPSGraph graph) {
@@ -47,51 +56,15 @@ internal static class Tensors {
             }
         }
 
-        // --- [ARITHMETIC]
-
-        internal MPSGraphTensor Add(MPSGraphTensor a, MPSGraphTensor b) => graph.Addition(a, b, name: null);
-
-        internal MPSGraphTensor Sub(MPSGraphTensor a, MPSGraphTensor b) => graph.Subtraction(a, b, name: null);
-
-        internal MPSGraphTensor Mul(MPSGraphTensor a, MPSGraphTensor b) => graph.Multiplication(a, b, name: null);
-
-        internal MPSGraphTensor Div(MPSGraphTensor a, MPSGraphTensor b) => graph.Division(a, b, name: null);
-
-        internal MPSGraphTensor DivNoNaN(MPSGraphTensor a, MPSGraphTensor b) => graph.DivisionNoNaN(a, b, name: null);
-
-        internal MPSGraphTensor Min(MPSGraphTensor a, MPSGraphTensor b) => graph.Minimum(a, b, name: null);
-
-        internal MPSGraphTensor Max(MPSGraphTensor a, MPSGraphTensor b) => graph.Maximum(a, b, name: null);
-
-        // --- [SHAPES]
-
-        internal MPSGraphTensor Cut(MPSGraphTensor tensor, nuint axis, nint start, nint length) => graph.Slice(tensor, axis, start, length, name: null);
-
-        internal MPSGraphTensor Shape(MPSGraphTensor tensor, int[] shape) => graph.Reshape(tensor, shape, name: null);
-
-        internal MPSGraphTensor As(MPSGraphTensor tensor, MPSDataType type) => graph.Cast(tensor, type, name: null);
-
-        internal MPSGraphTensor Join(MPSGraphTensor[] tensors, nint axis) => graph.ConcatTensors(tensors, axis, name: null);
-
-        internal MPSGraphTensor Expand(MPSGraphTensor tensor, int[] shape) => graph.Broadcast(tensor, shape, name: null);
-
-        internal MPSGraphTensor Swap(MPSGraphTensor tensor, nuint first, nuint second) => graph.Transpose(tensor, first, second, name: null);
-
         internal MPSGraphTensor Pick(MPSGraphTensor tensor, MPSGraphTensor indices, nuint axis = 0) => graph.Gather(tensor, indices, axis, 0, name: null);
-
-        internal MPSGraphTensor If(MPSGraphTensor predicate, MPSGraphTensor yes, MPSGraphTensor no) => graph.Select(predicate, yes, no, name: null);
-
-        internal MPSGraphTensor Sum(MPSGraphTensor tensor, nint axis) => graph.ReductionSum(tensor, axis, name: null);
-
-        internal MPSGraphTensor Sum(MPSGraphTensor tensor, int[] axes) => graph.ReductionSum(tensor, axes, name: null);
 
         // --- [CHANNELS]
 
-        internal MPSGraphTensor Channel(MPSGraphTensor image, int channel) => graph.Cut(image, 3, channel, 1);
+        internal MPSGraphTensor Channel(MPSGraphTensor image, int channel) => graph.Slice(image, 3, channel, 1, name: null);
 
-        internal MPSGraphTensor Colors(MPSGraphTensor image) => graph.Cut(image, 3, 0, 3);
+        internal MPSGraphTensor Colors(MPSGraphTensor image) => graph.Slice(image, 3, 0, 3, name: null);
 
-        internal MPSGraphTensor Plane(MPSGraphTensor image, int channel, int count) => graph.Shape(graph.Channel(image, channel), [count]);
+        internal MPSGraphTensor Plane(MPSGraphTensor image, int channel, int count) => graph.Reshape(graph.Channel(image, channel), [count], name: null);
 
         // --- [BORDERS]
 
@@ -100,7 +73,10 @@ internal static class Tensors {
                 black: static state => state.Graph.Pad(state.Image, MPSGraphPaddingMode.Constant, state.Margins.Before, state.Margins.After, 0d, name: null),
                 clamp: static state => state.Graph.Pad(state.Image, MPSGraphPaddingMode.ClampToEdge, state.Margins.Before, state.Margins.After, 0d, name: null),
                 periodic: static state => state.Graph.Gather(state.Image, state.Extent, state.Margins, Cycled),
-                mirror: static state => state.Graph.Gather(state.Image, state.Extent, state.Margins, Mirrored));
+                mirror: static state => state.Margins.Left <= state.Extent.Width && state.Margins.Right <= state.Extent.Width
+                    && state.Margins.Top <= state.Extent.Height && state.Margins.Bottom <= state.Extent.Height
+                        ? state.Graph.Pad(state.Image, MPSGraphPaddingMode.Symmetric, state.Margins.Before, state.Margins.After, 0d, name: null)
+                        : state.Graph.Gather(state.Image, state.Extent, state.Margins, Mirrored));
 
         private MPSGraphTensor Gather(MPSGraphTensor image, PixelExtent extent, Margins margins, Func<int, int, int> wrap)
             => graph.Pick(graph.Pick(image, graph.Positions(margins.Left, extent.Width, margins.Right, wrap), 2),
@@ -110,7 +86,7 @@ internal static class Tensors {
             => graph.Values([.. Enumerable.Range(-before, before + size + after).Select(at => wrap(at, size))], MPSDataType.Int32);
     }
 
-    private static int Cycled(int at, int period) => (at % period + period) % period;
+    private static int Cycled(int at, int period) => (at % period) switch { < 0 and var offset => offset + period, var offset => offset };
 
     private static int Mirrored(int at, int size) {
         int turn = Cycled(at, 2 * size);

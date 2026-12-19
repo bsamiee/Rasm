@@ -106,11 +106,13 @@ public sealed class PassEncoder : IDisposable {
             select (MPSCommandBuffer)buffer).Bracket();
 
     public static IO<Unit> Completed(IMTLCommandBuffer command)
-        => IO.liftAsync(environment => {
-            Task<Fin<Unit>> completion = CommandStream.CompletionAsync(command);
-            command.Commit();
-            return completion.WaitAsync(environment.Token);
-        }).Bind(static outcome => IO.lift(outcome));
+        => IO.liftAsync(environment => CommitAsync(command).WaitAsync(environment.Token)).Bind(static outcome => IO.lift(outcome));
+
+    private static Task<Fin<Unit>> CommitAsync(IMTLCommandBuffer command) {
+        Task<Fin<Unit>> completion = CommandStream.CompletionAsync(command);
+        command.Commit();
+        return completion;
+    }
 
     public static Fin<HashMap<PixelPass.Measured, MeasuredValue>> Measured(MPSCommandBuffer encoded)
         => encoded switch {
@@ -265,6 +267,14 @@ public sealed class PassEncoder : IDisposable {
             from copy in buffer.Copied(root)
             from done in Completed(buffer)
             select CommandStream.Framed(copy.Shared, copy.Extent, pass.Content)).Bracket();
+
+    internal IO<Unit> Dispatch(KernelDispatch dispatch, Seq<IMTLTexture> destinations, Seq<Option<IMTLTexture>> inputs)
+        => (from stream in use(Opened())
+            from pipeline in use(IO.lift(() => Pipelines.Kernel(dispatch.Library, dispatch.Function)))
+            from issued in dispatch.Encode(stream, pipeline.Value, destinations, optionalTextures: inputs)
+            from joined in stream.Joined()
+            from completed in Completed(stream).Uninterrupted
+            select completed).Bracket();
 
     private static PixelPass Ramp(PixelExtent extent, Vector4 low, Vector4 high) {
         int count = extent.Width * extent.Height;

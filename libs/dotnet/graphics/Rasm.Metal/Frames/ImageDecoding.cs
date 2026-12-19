@@ -15,16 +15,6 @@ namespace Rasm.Metal.Frames;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class ImageDecoding {
-    internal static readonly HeldResource<CGColorSpace> s_space = new(static () => (
-        from profile in IO.lift(static () => ColorEncoding.Srgb.Icc().ToFin(Fault.Of(ImagingReason.Unsupported, ColorEncoding.Srgb.Transfer)))
-        from data in use(() => NSData.FromArray(profile.ToByteArray()))
-        from read in use(IO.lift(() => Optional(CGColorSpace.CreateIccData(data)).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpace.CreateIccData)))))
-        from space in IO.lift(() => Optional(read.CreateExtended()).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpace.CreateExtended))))
-        select space).Bracket().RunSafe());
-
-    internal static readonly HeldResource<CGColorSpace> s_light = new(static () =>
-        Optional(CGColorSpace.CreateWithName(CGColorSpaceNames.ExtendedLinearSrgb)).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CGColorSpaceNames.ExtendedLinearSrgb))));
-
     private static readonly HeldResource<CIContext> s_context = new(static () => Optional(CIContext.Create()).ToFin(Fault.Of(ImagingReason.Unsupported, nameof(CIContext))));
 
     internal static HeldResource<NSString> ExpandToHdr { get; } = new(static () => CoreImageKey("kCIImageExpandToHDR"));
@@ -40,9 +30,9 @@ public static class ImageDecoding {
     }
 
     public static IO<PixelFrame> Read(string path, Option<string> layer = default)
-        => Expanded(path).Bind(expanded => expanded.Match(
+        => layer.IsSome ? ImageFile.Read(path, layer) : Expanded(path).Bind(expanded => expanded.Match(
             Some: static frame => IO.pure(frame),
-            None: () => ImageFile.Read(path, layer) | @catch(Unknown, _ => FromSource(path, source => Decoded(source, path)))));
+            None: () => ImageFile.Read(path) | @catch(Unknown, _ => FromSource(path, source => Decoded(source, path)))));
 
     public static IO<FileMetadata> Metadata(string path)
         => ImageFile.Metadata(path) | @catch(Unknown, _ => FromSource(path, source =>
@@ -50,31 +40,33 @@ public static class ImageDecoding {
                 .ToFin(Fault.Of(ImagingReason.Unreadable, path))))
             let tiff = properties[ImageIO.CGImageProperties.TIFFDictionary] as NSDictionary
             let exif = properties[ImageIO.CGImageProperties.ExifDictionary] as NSDictionary
-            let stamp = Optional(exif?[ImageIO.CGImageProperties.ExifDateTimeOriginal]?.ToString() ?? tiff?[ImageIO.CGImageProperties.TIFFDateTime]?.ToString())
-            let zone = Optional(exif?[ImageIO.CGImageProperties.ExifOffsetTimeOriginal]?.ToString() ?? exif?[ImageIO.CGImageProperties.ExifOffsetTime]?.ToString())
+            let captured = Stamped(exif?[ImageIO.CGImageProperties.ExifDateTimeOriginal], exif?[ImageIO.CGImageProperties.ExifOffsetTimeOriginal])
+            let modified = Stamped(tiff?[ImageIO.CGImageProperties.TIFFDateTime], exif?[ImageIO.CGImageProperties.ExifOffsetTime])
             select new FileMetadata(
                 Optional(tiff?[ImageIO.CGImageProperties.TIFFSoftware]?.ToString()),
-                from local in stamp from offset in zone.Bind(FileMetadata.Zoned) from created in FileMetadata.Stamped(local, offset) select created,
+                captured || modified,
                 Optional(properties[ImageIO.CGImageProperties.DPIWidth] as NSNumber).Map(static width => width.DoubleValue),
                 Map<string, string>().AddOrUpdateRange(Optional(tiff?[ImageIO.CGImageProperties.TIFFImageDescription]?.ToString()).ToSeq().Bind(FileMetadata.Fielded)))));
 
-    private static bool Unknown(Error error) => !error.FoldM(static leaf => guard<Seq>(leaf is Fault<ImagingReason> fault && fault.Reason == ImagingReason.UnknownFormat)).As().IsEmpty;
+    private static Option<DateTimeOffset> Stamped(NSObject? stamp, NSObject? zone)
+        => from local in Optional(stamp?.ToString())
+           from offset in Optional(zone?.ToString()).Bind(FileMetadata.Zoned)
+           from created in FileMetadata.Stamped(local, offset)
+           select created;
+
+    private static bool Unknown(Error error) => error.FindFault(ImagingReason.UnknownFormat).IsSome;
 
     private static IO<T> FromSource<T>(string path, Func<CGImageSource, IO<T>> read)
-        => (from address in use(() => NSUrl.FromFilename(path))
-            from source in use(IO.lift(() => Optional(CGImageSource.FromUrl(address)).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
-            from held in IO.lift(Fault.Unless(source.ImageCount > 0, ImagingReason.UnknownFormat, path))
-            from value in read(source)
-            select value).Bracket()
-            | @catch(static error => error.IsExceptional, error => IO.fail<T>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
+        => FromUrl(path, address => use(IO.lift(() => Optional(CGImageSource.FromUrl(address)).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
+            .Bind(source => IO.lift(Fault.Unless(source.ImageCount > 0, ImagingReason.UnknownFormat, path)).Bind(_ => read(source))));
 
     private static IO<Option<PixelFrame>> Expanded(string path)
-        => (from address in use(() => NSUrl.FromFilename(path))
-            from gain in IO.lift(() => Optional(CIImage.FromUrl(address, new CIImageInitializationOptions { AuxiliaryHdrGainMap = true })))
-            from frame in gain.Traverse(map => use(() => map).Bind(_ => Formed(address, path))).As()
-            select frame)
-            .Bracket()
-            | @catch(static error => error.IsExceptional, error => IO.fail<Option<PixelFrame>>(Fault.Of(ImagingReason.Unreadable, path, inner: error)));
+        => FromUrl(path, address => IO.lift(() => Optional(CIImage.FromUrl(address, new CIImageInitializationOptions { AuxiliaryHdrGainMap = true })))
+            .Bind(gain => gain.Traverse(map => use(() => map).Bind(_ => Formed(address, path))).As()));
+
+    private static IO<T> FromUrl<T>(string path, Func<NSUrl, IO<T>> read)
+        => use(() => NSUrl.FromFilename(path)).Bind(read).Bracket()
+            | @catch(static error => error.IsExceptional, error => IO.fail<T>(Fault.Contextualize(error, ImagingReason.Unreadable, path)));
 
     private static IO<PixelFrame> Formed(NSUrl address, string path)
         => from key in IO.lift(ExpandToHdr.Value)
@@ -82,10 +74,10 @@ public static class ImageDecoding {
            from image in use(IO.lift(() => Optional(CIImage.FromUrl(address, new CIImageInitializationOptions(settings) { ApplyOrientationProperty = true }))
                .ToFin(Fault.Of(ImagingReason.Unreadable, path))))
            from context in IO.lift(s_context.Value)
-           from light in IO.lift(s_light.Value)
+           from light in IO.lift(AppleColorSpaces.LinearSrgb.Value)
            from extent in IO.lift(PixelExtent.Validated((int)image.Extent.Width, (int)image.Extent.Height))
            from format in IO.lift(Optional(CIFormat.Rgbaf.GetConstant()).ToFin(Fault.Of(ImagingReason.Unsupported, CIFormat.Rgbaf)))
-           select new PixelFrame(default, extent, extent, new PixelContent.Colors(AlphaConvention.Associated, new ColorEncoding(Gamut.StandardRgb, new Transfer.Linear())),
+           select new PixelFrame(default, extent, extent, new PixelContent.Colors(AlphaConvention.Associated, ColorMetadata.LinearSrgb.Encoding),
                block => {
                    fixed (float* data = block)
                        context.RenderToBitmap(image, (nint)data, extent.Width * sizeof(Vector4), image.Extent, format, light);
@@ -95,7 +87,7 @@ public static class ImageDecoding {
         => from image in use(IO.lift(() => Optional(source.CreateThumbnail((int)source.GetPrimaryImageIndex(), new CGImageThumbnailOptions {
             CreateThumbnailFromImageAlways = true, CreateThumbnailWithTransform = true, ShouldAllowFloat = true,
         })).ToFin(Fault.Of(ImagingReason.Unreadable, path))))
-           from space in IO.lift(s_space.Value)
+           from space in IO.lift(AppleColorSpaces.Srgb.Value)
            from extent in IO.lift(PixelExtent.Validated((int)image.Width, (int)image.Height))
            select new PixelFrame(default, extent, extent, new PixelContent.Colors(AlphaConvention.Associated, ColorEncoding.Srgb), block => Drawn(image, space, extent, block));
 

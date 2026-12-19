@@ -38,17 +38,6 @@ public sealed record GainMapImage(PixelFrame Frame, GainMapContainer Container, 
 public static class ImageDestination {
     private static readonly HeldResource<NSString> s_hdrImage = new(static () => ImageDecoding.CoreImageKey("kCIImageRepresentationHDRImage"));
 
-    private static readonly Seq<(ColorEncoding Encoding, NSString Space)> s_spaces = [
-        (ColorEncoding.Srgb, CGColorSpaceNames.Srgb),
-        (new(Gamut.StandardRgb, new Transfer.Linear()), CGColorSpaceNames.ExtendedLinearSrgb),
-        (new(Gamut.DisplayP3, new Transfer.Linear()), CGColorSpaceNames.ExtendedLinearDisplayP3),
-        (new(Gamut.Rec2020, new Transfer.Linear()), CGColorSpaceNames.ExtendedLinearItur_2020),
-        (new(Gamut.Rec2020, Transfer.Pq.High), CGColorSpaceNames.Itur_2100_PQ),
-        (new(Gamut.Rec2020, Transfer.Hlg.High), CGColorSpaceNames.Itur_2100_Hlg),
-        (new(Gamut.DisplayP3, Transfer.Pq.High), CGColorSpaceNames.DisplayP3_PQ),
-        (new(Gamut.DisplayP3, Transfer.Hlg.High), CGColorSpaceNames.DisplayP3_Hlg),
-    ];
-
     public static IO<Unit> Write(PixelFrame frame, UTType type, NSString encodeRequest, int quality, FileMetadata metadata, Stream stream)
         => Write(frame, type, quality, metadata, stream, (image, properties, _, share) =>
             from data in use(static () => new NSMutableData())
@@ -69,7 +58,7 @@ public static class ImageDestination {
             from tagged in use(() => baseImage.CreateBySettingProperties(properties))
             let baseName = encoding.Gamut == Gamut.Rec2020 ? CGColorSpaceNames.ItuR_2020
                 : encoding.Gamut == Gamut.DisplayP3 ? CGColorSpaceNames.DisplayP3 : CGColorSpaceNames.Srgb
-            from display in use(IO.lift(() => Optional(CGColorSpace.CreateWithName(baseName)).ToFin(Fault.Of(ImagingReason.Unsupported, baseName))))
+            from display in use(IO.lift(AppleColorSpaces.Named(baseName)))
             from context in use(static () => CIContext.Create())
             from key in IO.lift(s_hdrImage.Value)
             from settings in use(() => new NSMutableDictionary { [key] = hdr })
@@ -85,8 +74,7 @@ public static class ImageDestination {
         PixelFrame frame, UTType type, int quality, FileMetadata metadata, Stream stream, Func<CGImage, NSMutableDictionary, ColorEncoding, float, IO<NSData>> encode)
         => (from _ in IO.lift(Fault.Unless(quality >= RasterCodec.Jpeg.Qualities.Low && quality <= RasterCodec.Jpeg.Qualities.High, ImagingReason.Range, quality))
             from encoding in IO.lift(frame.Content.Encoding.ToFin(Fault.Of(ImagingReason.Unsupported, frame.Content)))
-            from named in IO.lift(s_spaces.Find(row => row.Encoding == encoding).ToFin(Fault.Of(ImagingReason.Unsupported, encoding)))
-            from space in use(IO.lift(() => Optional(CGColorSpace.CreateWithName(named.Space)).ToFin(Fault.Of(ImagingReason.Unsupported, encoding))))
+            from space in use(IO.lift(AppleColorSpaces.Opened(encoding)))
             let bytes = GC.AllocateUninitializedArray<byte>(checked(frame.Extent.Width * frame.Extent.Height * Unsafe.SizeOf<Vector4>()))
             from copied in IO.lift(() => frame.CopyTo(bytes.AsMemory().Cast<byte, Vector4>(), AlphaConvention.Associated))
             from provider in use(() => new CGDataProvider(bytes))

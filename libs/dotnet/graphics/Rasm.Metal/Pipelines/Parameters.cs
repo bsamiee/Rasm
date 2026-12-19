@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
-using Metal;
 using MetalPerformanceShaders;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
@@ -20,7 +19,7 @@ internal sealed record Parameters(Arr<byte> Bytes, Seq<(int Offset, TextureBindi
     internal static Parameters NoArguments { get; } = new([], []);
 
     internal static Parameters Of<T>(T value, Seq<(int Offset, TextureBinding Source)> bindings = default) where T : unmanaged
-        => new(toArray(MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))), bindings);
+        => new([.. MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))], bindings);
 
     internal static Parameters Of<T>(Func<Func<TextureBinding, metal_table_texture>, T> written) where T : unmanaged => Bound(written, static (value, bindings) => Of(value, bindings));
 
@@ -47,6 +46,9 @@ internal sealed record Parameters(Arr<byte> Bytes, Seq<(int Offset, TextureBindi
             head.Bindings + steps.Zip(starts, static (step, at) => step.Body.Bindings.Map(binding => (Offset: at + binding.Offset, binding.Source))).Flatten().Strict());
     }
 
+    internal Parameters Appending(ReadOnlySpan<byte> payload)
+        => payload.IsEmpty ? this : this with { Bytes = [.. Aligned.Bytes.AsSpan(), .. payload] };
+
     internal KernelDispatch Called(string function) => new(typeof(KernelDispatch).Assembly, function, Aligned);
 
     private Parameters Aligned => Bytes.Length % s_span is 0 ? this : this with { Bytes = Bytes.AddRange(new byte[s_span - Bytes.Length % s_span]) };
@@ -71,13 +73,4 @@ internal sealed record Parameters(Arr<byte> Bytes, Seq<(int Offset, TextureBindi
             _ => toSeq(type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)).Bind(static field => Within(field.FieldType)
                 .Map(slot => (field.Cons(slot.Path), slot.Shift))),
         };
-}
-
-internal sealed record KernelDispatch(Assembly Library, string Function, Parameters Parameters) {
-    internal long WorkUnits { get; init => field = long.Max(1, value); } = 1L;
-    internal bool SupportsRegions { get; init; } = true;
-    internal Option<MTLSize> Tile { get; init; }
-    internal Option<nuint> ThreadgroupMemory { get; init; }
-    internal (int Width, int Height) Block { get; init; } = (1, 1);
-    internal bool Vertical { get; init; }
 }
