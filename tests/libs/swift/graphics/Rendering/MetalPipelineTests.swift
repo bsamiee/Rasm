@@ -1,3 +1,4 @@
+internal import CoreGraphics
 internal import CustomDump
 internal import Encoding
 internal import Foundation
@@ -96,7 +97,7 @@ struct MetalPipelineUnitTests {
         #expect(degenerateScene.primitives[0].quadCount >= 2)
     }
 
-    @Test func deduplicatesIdenticalVectorGeometryAndNormalizesZeroSignedBoundsInXXH64() {
+    @Test func sharesTranslatedVectorPointsAndSeparatesDistinctShapesAndScales() {
         let triangle = VectorPath(
             segments: [.line(SIMD2<Float>(8, 8), SIMD2<Float>(56, 8)), .line(SIMD2<Float>(56, 8), SIMD2<Float>(32, 56)), .line(SIMD2<Float>(32, 56), SIMD2<Float>(8, 8))],
             fillColor: SIMD4<Float>(1, 0, 0, 1))
@@ -106,13 +107,13 @@ struct MetalPipelineUnitTests {
         let scene = VectorGeometry.buildScene(paths: [triangle, shiftedTint], viewportWidth: 64, viewportHeight: 64)
         expectNoDifference(scene.primitives.count, 2)
         expectNoDifference(scene.deduplicatedGeometryCount, 1)
-        expectNoDifference(scene.primitives[0].moleculeOffset, scene.primitives[1].moleculeOffset)
+        expectNoDifference(scene.primitives[0].pointOffset, scene.primitives[1].pointOffset)
         expectNoDifference(scene.primitives[0].quadCount, 3)
 
-        let a = [Point16(x: 10, y: 20, isCurve: false), Point16(x: 30, y: 40, isCurve: false)]
-        let b = [Point16(x: 10, y: 20, isCurve: true), Point16(x: 30, y: 40, isCurve: false)]
-        #expect(VectorGeometry.contentDigest(a, bounds: SIMD4<Float>(0, 0, 64, 64)) != VectorGeometry.contentDigest(b, bounds: SIMD4<Float>(0, 0, 64, 64)))
-        expectNoDifference(VectorGeometry.contentDigest(a, bounds: SIMD4<Float>(-0.0, 0.0, 64, 64)), VectorGeometry.contentDigest(a, bounds: SIMD4<Float>(0.0, -0.0, 64, 64)))
+        let alternate = VectorPath(segments: rectangleSegments(x: 8, y: 8, width: 48, height: 48), fillColor: triangle.fillColor)
+        let variants = VectorGeometry.buildScene(paths: [triangle, alternate], viewportWidth: 64, viewportHeight: 64)
+        expectNoDifference(variants.deduplicatedGeometryCount, 2)
+        #expect(variants.primitives[0].pointOffset != variants.primitives[1].pointOffset)
 
         let parallelPaths: [VectorPath] = (0..<24).map { index in
             let dx = Float((index % 6) * 10)
@@ -128,8 +129,8 @@ struct MetalPipelineUnitTests {
         let parallelScene = VectorGeometry.buildScene(paths: parallelPaths, viewportWidth: 256, viewportHeight: 256)
         expectNoDifference(parallelScene.primitives.count, 24)
         expectNoDifference(parallelScene.deduplicatedGeometryCount, 2)
-        expectNoDifference(parallelScene.primitives[0].moleculeOffset, parallelScene.primitives[2].moleculeOffset)
-        expectNoDifference(parallelScene.primitives[1].moleculeOffset, parallelScene.primitives[3].moleculeOffset)
+        expectNoDifference(parallelScene.primitives[0].pointOffset, parallelScene.primitives[2].pointOffset)
+        expectNoDifference(parallelScene.primitives[1].pointOffset, parallelScene.primitives[3].pointOffset)
     }
 
     @Test func deduplicatesAdjacentAndZeroTimestampsAndComputesDuration() {
@@ -152,12 +153,13 @@ struct MetalPipelineUnitTests {
 
         let vectorResolve = try await pipelineLibrary.reflectComputeBindings(functionName: "vector_resolve_compute")
         try vectorResolve.expectBuffer(VectorTileUniforms.self, at: 0, fields: [\.backgroundColor, \.viewportWidth, \.viewportHeight, \.tileSize, \.primitiveCount])
-        try vectorResolve.expectBuffer(VectorPrimitive.self, at: 1, fields: [\.bounds, \.fillColor, \.strokeColor, \.moleculeOffset, \.quadCount, \.strokeWidth, \.fillRule, \.blendMode])
+        try vectorResolve.expectBuffer(
+            VectorPrimitive.self, at: 1, fields: [\.bounds, \.fillColor, \.strokeColor, \.pointOffset, \.quadCount, \.strokeWidth, \.fillRule, \.blendMode, \.fillImage, \.strokeImage])
         try vectorResolve.expectBuffer(UInt32.self, at: 2)
         try vectorResolve.expectBuffer(VectorTileBin.self, at: 3, fields: [\.offset, \.count])
         try vectorResolve.expectBuffer(UInt32.self, at: 4)
         try vectorResolve.expectBuffer(VectorClipSpan.self, at: 5, fields: [\.offset, \.count])
-        try vectorResolve.expectBuffer(VectorClipRecord.self, at: 6, fields: [\.bounds, \.moleculeOffset, \.quadCount, \.opacity, \.fillRule])
+        try vectorResolve.expectBuffer(VectorClipRecord.self, at: 6, fields: [\.bounds, \.pointOffset, \.quadCount, \.opacity, \.fillRule])
     }
 
     @Test func readsCroppedTexelsFromSelectedMipLevel() throws {
@@ -451,6 +453,18 @@ struct MetalPipelineUnitTests {
             ], fillColor: SIMD4<Float>(1, 0, 0, 1))
         let scene = VectorGeometry.buildScene(paths: [rectPath], viewportWidth: 64, viewportHeight: 64)
         let sceneBuffers = try await scene.makeBuffers(frameRing: ring, pipelineLibrary: pipelineLibrary)
+        let green = scene.painted { _, path in (.init(SIMD4(0, 1, 0, 1)), .init(path.strokeColor), .normal) }
+        let tinted = try await green.makeBuffers(frameRing: ring, pipelineLibrary: pipelineLibrary)
+        #expect(sceneBuffers.geometry.points === tinted.geometry.points)
+        #expect(sceneBuffers.geometry.clipSpans === tinted.geometry.clipSpans)
+        #expect(sceneBuffers.geometry.clips === tinted.geometry.clips)
+        let unrelated = try FrameRing(device: device)
+        await #expect(throws: RenderingError(.unmet(.sameQueue))) {
+            _ = try await unrelated.submit { graph throws(RenderingError) in _ = try sceneBuffers.bindResolve(output: targetTexture, into: &graph) }
+        }
+        #expect(sceneBuffers.resolveBuffers[3] === tinted.resolveBuffers[3])
+        #expect(sceneBuffers.resolveBuffers[4] === tinted.resolveBuffers[4])
+        #expect(sceneBuffers.geometry.primitives !== tinted.geometry.primitives)
 
         let submission = try await ring.submit(label: "VectorComputeTest") { graph throws(RenderingError) in
             let table = try sceneBuffers.bindResolve(output: targetTexture, into: &graph)
@@ -458,7 +472,7 @@ struct MetalPipelineUnitTests {
                 primer.prime(pass.encoder)
                 pass.writeTimestamp(counterHeap: counterHeap, index: 0)
             }
-            try graph.computePass(label: "VectorPass", usages: [PassResourceUsage(resource: targetTexture, access: .write(stages: .dispatch))]) { pass in
+            try graph.computePass(label: "VectorPass", usages: sceneBuffers.reads + [PassResourceUsage(resource: targetTexture, access: .write(stages: .dispatch))]) { pass in
                 pass.setComputePipelineState(vectorPipeline)
                 pass.setArgumentTable(table)
                 pass.encoder.dispatchThreads(threadsPerGrid: MTLSize(width: 64, height: 64, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))
@@ -494,6 +508,41 @@ struct MetalPipelineUnitTests {
         expectNoDifference(ring.inFlightCount, 0)
     }
 
+    @Test func authoredStrokeRetainsDashPhaseAndImageCoverageOnBothRoutes() async throws {
+        let device = try MetalDevice.current
+        let renderer = try Renderer.shared(for: device)
+        let path = CGMutablePath()
+        let origin = CGFloat(1 << 25)
+        path.move(to: CGPoint(x: origin, y: origin))
+        path.addLine(to: CGPoint(x: origin + 24, y: origin))
+        let stroke = VectorPath(stroking: path, color: .one, width: 4, dash: [4, 4], phase: 2, transform: .init(translationX: -origin, y: 4 - origin))
+        let scene = VectorGeometry.buildScene(paths: [stroke], viewportWidth: 24, viewportHeight: 8)
+        let field = try device.makeTexture(width: 24, height: 8, pixelFormat: .rgba32Float, usage: [.shaderRead, .shaderWrite]) { x, _ in SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) }
+        let painted = scene.painted { _, _ in (.init(image: field), .init(.zero), .normal) }
+        let compute = try device.makeTexture(width: 24, height: 8, pixelFormat: .rgba16Float, usage: .shaderWrite)
+        let raster = try device.makeTexture(width: 24, height: 8, pixelFormat: .rgba16Float, usage: .renderTarget)
+        await #expect(throws: RenderingError(.unmet(.disjointStorage))) { _ = try await renderer.run([.vector(painted, into: field)]) }
+        _ = try await renderer.run([.vector(painted, into: compute), .vector(painted, into: raster)])
+        let bounds = try #require(scene.primitives.first).bounds
+        let spacing = bounds.z / Float(0x7FFF)
+        func stored(_ x: Int) -> Float { (Float(x) / spacing).rounded() * spacing }
+        try [compute, raster].forEach { target in
+            let pixels = try target.texels(as: SIMD4<Float16>.self)
+            pixels.enumerated().forEach { index, pixel in
+                let (y, x) = index.quotientAndRemainder(dividingBy: target.width)
+                let left = 8 * ((x + 4) / 8) - 2
+                let width = max(0, min(Float(x + 1), stored(left + 4)) - max(Float(x), stored(left)))
+                let area: Float = (2..<6).contains(y) ? width : 0
+                let ideal: Float = (2..<6).contains(y) && (x + 2) % 8 < 4 ? 1 : 0
+                #expect(abs(area - ideal) <= spacing / 2)
+                let expected = SIMD4<Float>(Float(x) / 8, 0, 0, 0.5) * area
+                let error = simd_abs(SIMD4<Float>(pixel) - expected)
+                let rounding = max(Float(Float16(expected.max()).ulp), 4 * Float.ulpOfOne * bounds.z)
+                #expect(error.max() <= rounding, "Pixel \(x),\(y) produced \(pixel) for packed coverage \(area)")
+            }
+        }
+    }
+
     @Test func vectorResolveMatchesEvenOddHoleAndNestedClipWithMultiplyAcrossPartialTiles() async throws {
         let device = try MetalDevice.current
         let library = try PipelineLibrary(device: device)
@@ -516,7 +565,7 @@ struct MetalPipelineUnitTests {
         let texture = try device.makeTexture(width: width, height: height, usage: [.shaderRead, .shaderWrite])
         let ticket = try await ring.submit { graph throws(RenderingError) in
             let table = try buffers.bindResolve(output: texture, into: &graph)
-            try graph.computePass { pass in
+            try graph.computePass(usages: buffers.reads + [PassResourceUsage(resource: texture, access: .write(stages: .dispatch))]) { pass in
                 pass.setComputePipelineState(pipeline)
                 pass.setArgumentTable(table)
                 pass.encoder.dispatchThreads(threadsPerGrid: MTLSize(width: width, height: height, depth: 1), threadsPerThreadgroup: MTLSize(width: 8, height: 8, depth: 1))

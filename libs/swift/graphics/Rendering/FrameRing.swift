@@ -291,6 +291,7 @@ public final class FrameRing: Sendable {
     private let trimIdleFrames: Int
     private let feedbackError: @Sendable (NSError?) -> NSError?
     let history = FrameHistory()
+    let vectors: VectorPreparation
     private let listener = MTLSharedEventListener()
     private let nextWaiterID = Atomic<UInt64>(0)
     private let submissions = Mutex(BarrierTracker())
@@ -324,6 +325,7 @@ public final class FrameRing: Sendable {
             }
         }
         self.device = device
+        vectors = VectorPreparation(device: device, depth: configuration.depth)
         self.commandQueue = commandQueue
         self.completionEvent = completionEvent
         self.residency = residency

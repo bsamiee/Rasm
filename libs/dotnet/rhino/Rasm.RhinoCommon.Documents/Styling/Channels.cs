@@ -34,14 +34,13 @@ public closed record DisplayColor {
             Own own => row.ColorSource is ObjectColorSource.ColorFromObject && Conversions.Same(row.ObjectColor, own.Color),
         };
 
-    internal void Apply(ObjectAttributes staged) {
-        (staged.ColorSource, staged.ObjectColor) = this switch {
+    internal void Apply(ObjectAttributes staged)
+        => (staged.ColorSource, staged.ObjectColor) = this switch {
             ByLayer => (ObjectColorSource.ColorFromLayer, staged.ObjectColor),
             ByParent => (ObjectColorSource.ColorFromParent, staged.ObjectColor),
             ByMaterial => (ObjectColorSource.ColorFromMaterial, staged.ObjectColor),
             Own own => (ObjectColorSource.ColorFromObject, own.Color),
         };
-    }
 }
 
 public closed record PlotColor {
@@ -69,14 +68,13 @@ public closed record PlotColor {
             Own own => row.PlotColorSource is ObjectPlotColorSource.PlotColorFromObject && Conversions.Same(row.PlotColor, own.Color),
         };
 
-    internal void Apply(ObjectAttributes staged) {
-        (staged.PlotColorSource, staged.PlotColor) = this switch {
+    internal void Apply(ObjectAttributes staged)
+        => (staged.PlotColorSource, staged.PlotColor) = this switch {
             ByLayer => (ObjectPlotColorSource.PlotColorFromLayer, staged.PlotColor),
             ByParent => (ObjectPlotColorSource.PlotColorFromParent, staged.PlotColor),
             ByDisplay => (ObjectPlotColorSource.PlotColorFromDisplay, staged.PlotColor),
             Own own => (ObjectPlotColorSource.PlotColorFromObject, own.Color),
         };
-    }
 }
 
 public closed record PlotWeightChannel {
@@ -93,13 +91,12 @@ public closed record PlotWeightChannel {
             ObjectPlotWeightSource.PlotWeightFromObject => new Own(PlotWeight.FromHost(attributes.PlotWeight)),
         };
 
-    internal void Apply(ObjectAttributes staged) {
-        (staged.PlotWeightSource, staged.PlotWeight) = this switch {
+    internal void Apply(ObjectAttributes staged)
+        => (staged.PlotWeightSource, staged.PlotWeight) = this switch {
             ByLayer => (ObjectPlotWeightSource.PlotWeightFromLayer, staged.PlotWeight),
             ByParent => (ObjectPlotWeightSource.PlotWeightFromParent, staged.PlotWeight),
             Own own => (ObjectPlotWeightSource.PlotWeightFromObject, own.Weight.ToHost()),
         };
-    }
 }
 
 public closed record LinetypeChannel {

@@ -137,11 +137,14 @@ public struct ViewportVisibility: Sendable {
 
     public func groundReflection(
         _ surface: ViewportSurfaces, camera: ViewportCamera, ground: ViewportPlane, depthPyramid: any MTLTexture, colorPyramid: any MTLTexture, maximumDistance: Float, thickness: Float, steps: Int,
-        reflectance: Float, planeTolerance: Float, normalBias: Float, roughness: Float, screenEdgeFade: Float, environment: SIMD4<Float>, to target: any MTLTexture, into graph: inout PassGraph
+        reflectance: Float, planeTolerance: Float, normalBias: Float, roughness: Float, screenEdgeFade: Float, environment: SIMD4<Float>, to target: any MTLTexture, into graph: inout PassGraph,
+        minimumNormalAlignment: Float = 0.75, distanceFadeStart: Float = 0.75
     ) throws(RenderingError) {
         let tracing = SIMD4(max(1e-5, maximumDistance), max(1e-6, thickness), Float(min(max(8, steps), 128)), min(max(0, reflectance), 1))
-        let controls = SIMD4(max(1e-5, planeTolerance), max(0, normalBias), min(max(0, roughness), 1), min(max(1e-6, screenEdgeFade), 0.5))
-        let settings = GroundReflectionRecord(camera: camera.uniforms, plane: ground.uniforms, trace: tracing, appearance: controls, environment: environment)
+        let controls = SIMD4(max(1e-5, planeTolerance), max(0, normalBias), min(max(0, roughness), 1), min(max(0, screenEdgeFade), 0.5))
+        let settings = GroundReflectionRecord(
+            camera: camera.uniforms, plane: ground.uniforms, trace: tracing, appearance: controls, environment: environment, normal_alignment: min(max(0, minimumNormalAlignment), 1),
+            distance_fade_start: min(max(0, distanceFadeStart), 1))
         try graph.encode(
             viewportComputePass(reflection, to: target, from: surface.textures + [depthPyramid], uniforms: .value(settings), device: graph.commandQueue.device, tables: [colorPyramid]),
             label: "viewport_ground_reflection")

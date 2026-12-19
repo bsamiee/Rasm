@@ -6,7 +6,6 @@
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
-constexpr constant uint tone_max_slices = 128U;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -19,7 +18,8 @@ constexpr constant uint tone_max_slices = 128U;
     const float raw_level = levels.read(position).r;
     const float level = metal::isfinite(raw_level) ? raw_level : 0.0F;
     const float stop = parameters.density > 0.0F ? metal::clamp((level - range.read(uint2(0, 0)).r) * parameters.density, 0.0F, float(parameters.slices - 2)) : 0.0F;
-    output.write(float4(level, metal::max(source.read(position).a, 0.0F), stop, 0.0F), position);
+    const float weight = metal::isfinite(raw_level) ? metal::max(source.read(position).a, 0.0F) : 0.0F;
+    output.write(float4(level, weight, stop, 0.0F), position);
 }
 
 [[kernel, max_total_threads_per_threadgroup(256)]] void tone_splat(metal::texture2d_array<float, metal::access::write> slabs [[texture(0)]],
@@ -86,16 +86,14 @@ constexpr constant uint tone_max_slices = 128U;
     const uint pairs = output.get_array_size();
     each(0U, uint(slice < pairs), 1U, [&](const uint) {
         const int2 extent(int(input.get_width()), int(input.get_height()));
-        const int taps = int(parameters.taps);
-        const int origin = -(taps / 2);
+        const int origin = -int(parameters.taps / 2U);
         const int2 axis = parameters.vertical != 0U ? int2(0, 1) : int2(1, 0);
-        const auto fold = [&](const auto& self, const int index, const float4 sum) -> float4 {
-            const int2 at = int2(cell) + (origin + index) * axis;
+        const auto tap = [&](const uint index, const float4 sum) {
+            const int2 at = int2(cell) + (origin + int(index)) * axis;
             const float4 sample = metal::all(at >= 0 && at < extent) ? input.read(uint2(at), slice) : float4(0.0F);
-            const float4 next = metal::fma(sample, float4(weights[index]), sum);
-            return index + 1 < taps ? self(self, index + 1, next) : next;
+            return metal::fma(sample, float4(weights[index]), sum);
         };
-        output.write(taps > 0 ? fold(fold, 0, float4(0.0F)) : input.read(cell, slice), cell, slice);
+        output.write(parameters.taps != 0U ? fold(0U, parameters.taps, 1U, float4(0.0F), tap) : input.read(cell, slice), cell, slice);
     });
 }
 

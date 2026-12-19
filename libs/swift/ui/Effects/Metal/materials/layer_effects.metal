@@ -3,75 +3,12 @@
 #include "graphics/effects/light.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/color.h"
+#include "graphics/shading/distance_transform.h"
 #include "graphics/shading/fields.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr constant ushort edt_absent = 0x7FFFU;
-constexpr constant ushort edt_inside = 0x8000U;
 constexpr constant float edt_unbounded = float(HALF_MAX);
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-struct Edt_line {
-    const device packed_ushort2* offsets;
-    device packed_ushort2* sites;
-    shader_edt uniforms;
-    uint column;
-    bool polarity;
-
-    auto site(const uint slot) const -> device packed_ushort2& { return sites[2U * (slot * uniforms.width + column) + uint(polarity)]; }
-
-    auto offset(const uint row) const -> int {
-        const ushort2 held = offsets[row * uniforms.width + column];
-        const ushort2 steps = held & edt_absent;
-        const bool own = ((held.x & edt_inside) != 0U) == polarity;
-        return own ? 0 : metal::min(steps.x, steps.y) == edt_absent ? INT_MAX : steps.x <= steps.y ? int(steps.x) : -int(steps.y);
-    }
-
-    auto cost(const uint row) const -> int {
-        const int dx = offset(row);
-        return dx == INT_MAX ? INT_MAX : dx * dx;
-    }
-
-    auto pushed(const uint count, const ushort2 entry) const -> uint {
-        site(count) = entry;
-        return count + 1U;
-    }
-
-    auto envelope() const -> uint {
-        const auto scan = [&](const auto& self, const uint row, const uint count) __attribute__((always_inline)) -> uint {
-            const int height = row < uniforms.height ? cost(row) : INT_MAX;
-            const bool present = height != INT_MAX;
-            const ushort2 top = present && count != 0U ? ushort2(site(count - 1U)) : ushort2(0U);
-            const auto crossing = [&]() {
-                const int delta = int(row) - int(top.x);
-                const int numerator = height - cost(uint(top.x)) + delta * (int(row) + int(top.x));
-                return numerator < 0 ? 0U : uint(numerator / (2 * delta)) + 1U;
-            };
-            const uint start = present && count != 0U ? crossing() : 0U;
-            const bool covered = present && count != 0U && start <= uint(top.y);
-            const uint kept = present && !covered && start < uniforms.height ? pushed(count, ushort2(uint2(row, start))) : covered ? count - 1U : count;
-            return row == uniforms.height ? count : self(self, covered ? row : row + 1U, kept);
-        };
-        return scan(scan, 0U, 0U);
-    }
-
-    template <typename Write>
-    auto nearest(const Write write) const -> uint {
-        const uint count = envelope();
-        const auto emit = [&](const auto& self, const uint row, const uint slot) __attribute__((always_inline)) -> uint {
-            const uint held = row < uniforms.height && slot + 1U < count && uint(site(slot + 1U).y) <= row ? slot + 1U : slot;
-            const auto placed = [&]() {
-                const uint from = uint(site(held).x);
-                return int2(offset(from), int(row) - int(from));
-            };
-            const uint written = row < uniforms.height && offset(row) != 0 ? write(row, count == 0U ? int2(INT_MAX) : placed()) : row;
-            return row < uniforms.height ? self(self, written + 1U, held) : row;
-        };
-        return emit(emit, 0U, 0U);
-    }
-};
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -96,18 +33,7 @@ static inline auto stroke_coverage(const float distance, const float width, cons
     constant shader_edt& uniforms [[buffer(0)]],
     device ushort* offsets [[buffer(1)]],
     const uint2 line [[thread_position_in_grid]]) {
-    const auto column = [&](const uint step) { return line.y == 0U ? step : uniforms.width - 1U - step; };
-    const auto inside = [&](const uint step) { return (float(source.read(uint2(column(step), line.x)).a) >= uniforms.alpha_threshold) != (uniforms.invert_mask != 0U); };
-    const auto written = [&](const uint step, const ushort entry) {
-        offsets[2U * (line.x * uniforms.width + column(step)) + line.y] = entry;
-        return entry;
-    };
-    const auto walk = [&](const auto& self, const uint step, const ushort previous) -> ushort {
-        const ushort polarity = step < uniforms.width && inside(step) ? edt_inside : ushort(0U);
-        const ushort distance = (previous & edt_inside) == polarity ? metal::min(ushort((previous & edt_absent) + 1U), edt_absent) : ushort(1U);
-        return step < uniforms.width ? self(self, step + 1U, written(step, polarity | distance)) : previous;
-    };
-    walk(walk, 0U, (inside(0U) ? edt_inside : ushort(0U)) | edt_absent);
+    edt_row(uniforms.width, line.x, line.y, offsets, [&](const uint2 pixel) { return (float(source.read(pixel).a) >= uniforms.alpha_threshold) != (uniforms.invert_mask != 0U); });
 }
 
 [[kernel]] void edt_col_pass(metal::texture2d<float, metal::access::write> field [[texture(0)]],
@@ -115,13 +41,13 @@ static inline auto stroke_coverage(const float distance, const float width, cons
     const device packed_ushort2* offsets [[buffer(1)]],
     device packed_ushort2* sites [[buffer(2)]],
     const uint2 line [[thread_position_in_grid]]) {
-    const Edt_line held{offsets, sites, uniforms, line.x, line.y != 0U};
-    held.nearest([&](const uint row, const int2 displacement) {
+    const Edt_line<2U> held{offsets, sites, uint2(uniforms.width, uniforms.height), line.x, line.y != 0U};
+    held.nearest([&](const uint row, const int2 displacement, const uint slot) {
         const float2 reach = float2(displacement);
         const float side = held.polarity ? 1.0F : -1.0F;
         const float distance = metal::length(reach);
         field.write(displacement.y == INT_MAX ? float4(side * edt_unbounded, float3(0.0F)) : float4(side * (distance - 0.5F), side * reach / distance, 0.0F), uint2(line.x, row));
-        return row;
+        return slot;
     });
 }
 

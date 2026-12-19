@@ -614,7 +614,7 @@ internal static partial class QueueRun {
     private static LeaseRunnerOptions RunnerOptions(QueueSettings settings) {
         NodaTime.Duration lease = settings.Heartbeat.Silence;
         NodaTime.Duration interval = settings.Heartbeat.Interval < lease ? settings.Heartbeat.Interval : lease / 2;
-        return new(lease, interval) {
+        return new(lease, interval, DarkroomPlugIn.Clock) {
             BusyRetryDelay = NodaTime.Duration.Min(NodaTime.Duration.FromMilliseconds(50), interval),
             OnFailure = error => new WorkOutcome.Retry(settings.Delay, Some(error.Message)),
             OnShutdown = static () => new WorkOutcome.Retry(NodaTime.Duration.Zero, Some("worker stopping")),

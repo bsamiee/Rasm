@@ -20,14 +20,18 @@ namespace Rasm.Imaging.Files;
 
 [SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.None, MapMethods = SwitchMapMethodsGeneration.None)]
 public sealed partial class ExrChannels {
-    public static readonly ExrChannels Rgb = new(["R", "G", "B"], primary: true);
-    public static readonly ExrChannels Rgba = new(["R", "G", "B", "A"], primary: true);
-    public static readonly ExrChannels Z = new(["Z"], primary: false);
-    public static readonly ExrChannels Xyz = new(["X", "Y", "Z"], primary: false);
-    public static readonly ExrChannels V = new(["V"], primary: false);
+    internal const string Opacity = "opacity";
+
+    public static readonly ExrChannels Rgb = new(["R", "G", "B"], Some(AlphaConvention.Associated));
+    public static readonly ExrChannels Rgba = new(["R", "G", "B", "A"], Some(AlphaConvention.Associated));
+    public static readonly ExrChannels RgbOpacity = new(["R", "G", "B", Opacity], Some(AlphaConvention.Straight));
+    public static readonly ExrChannels Z = new(["Z"], None);
+    public static readonly ExrChannels Xyz = new(["X", "Y", "Z"], None);
+    public static readonly ExrChannels Xyzw = new(["X", "Y", "Z", "W"], None);
+    public static readonly ExrChannels V = new(["V"], None);
 
     internal Seq<string> Names { get; }
-    internal bool Primary { get; }
+    internal Option<AlphaConvention> Alpha { get; }
 }
 
 public sealed record ExrLayer<TPixels>(Option<string> Name, TPixels Pixels, ExrChannels Channels) where TPixels : notnull;
@@ -65,17 +69,17 @@ public sealed partial class ExrCompression {
     internal Compression Method { get; }
 }
 
-internal sealed record ExrLayout(Seq<(Channel Kept, Func<PartLevel, ReadOnlySpan<byte>> Samples)> Channels, bool Color) {
+internal sealed record ExrLayout(Seq<(Channel Kept, Func<PartLevel, ReadOnlySpan<byte>> Samples)> Channels, Option<AlphaConvention> Alpha) {
     private static readonly FrozenDictionary<string, (int Family, int Component)> s_roles = new (string Name, int Family, int Component)[] {
         ("R", 0, 0), ("Red", 0, 0), ("G", 0, 1), ("Green", 0, 1), ("B", 0, 2), ("Blue", 0, 2), ("A", 0, 3), ("Alpha", 0, 3),
         ("X", 1, 0), ("Y", 1, 1), ("Z", 1, 2), ("Depth", 1, 2), ("W", 1, 3),
-        ("U", 2, 0), ("V", 2, 1),
+        ("U", 2, 0), ("V", 2, 1), (ExrChannels.Opacity, 3, 3),
     }.ToFrozenDictionary(static row => row.Name, static row => (row.Family, row.Component), StringComparer.OrdinalIgnoreCase);
 
     public static Option<ExrLayout> Of(Seq<(string Name, Channel Channel)> channels)
         => channels.Map(static held => held.Name).ToFrozenSet(StringComparer.Ordinal) switch {
             var names when names.IsSupersetOf(["Y", "RY", "BY"]) && !names.Overlaps(["R", "G", "B"])
-                => new ExrLayout(channels.Map(static held => Renamed(held.Name, held.Channel)), Color: true),
+                => new ExrLayout(channels.Map(static held => Renamed(held.Name, held.Channel)), Some(AlphaConvention.Associated)),
             _ => toSeq(channels.Choose(static held => s_roles.TryGetValue(held.Name, out (int Family, int Component) role)
                     ? Some((role.Family, role.Component, held.Channel))
                     : None)
@@ -90,13 +94,15 @@ internal sealed record ExrLayout(Seq<(Channel Kept, Func<PartLevel, ReadOnlySpan
             Seq(0, 1, 2, 3).Map(component => (filled.Find(row => row.Component == component).Map(static row => row.Channel) | lone.Filter(_ => component < 3)).Match(
                 Some: channel => Renamed(component.ToString(CultureInfo.InvariantCulture), channel),
                 None: () => Constant(component.ToString(CultureInfo.InvariantCulture), component is 3 ? Half.One : Half.Zero))).Strict(),
-            filled.Exists(static row => row is { Family: 0, Component: < 3 }) || lone.Exists(static channel => channel.Name.EndsWith('Y')));
+            filled.Exists(static row => row is { Family: 0, Component: < 3 }) || (filled.Count is 1 && lone.Exists(static channel => channel.Name.EndsWith('Y')))
+                ? Some(filled.Exists(static row => row.Family is 3) ? AlphaConvention.Straight : AlphaConvention.Associated)
+                : None);
 
     private static (Channel Kept, Func<PartLevel, ReadOnlySpan<byte>> Samples) Renamed(string name, Channel channel)
         => (new Channel(name, channel.PixelType, channel.XSampling, channel.YSampling, channel.PerceptuallyLinear), level => level.GetChannel(channel.Name).Data);
 
     internal static ExrLayout Scalar(Channel channel)
-        => new(Seq(Renamed("0", channel), Renamed("1", channel), Renamed("2", channel), Constant("3", Half.One)), Color: false);
+        => new(Seq(Renamed("0", channel), Renamed("1", channel), Renamed("2", channel), Constant("3", Half.One)), None);
 
     private static (Channel Kept, Func<PartLevel, ReadOnlySpan<byte>> Samples) Constant(string name, Half value)
         => (new Channel(name, PixelType.Half), level => {
@@ -210,7 +216,7 @@ internal static class OpenExr {
            from prefixed in IO.lift(() => lane.Encode(static writer => writer.Begin()))
            select lane;
 
-    private static bool Colored(ExrLayer<PixelFrame> layer) => layer is { Channels.Primary: true, Pixels.Content: PixelContent.Colors };
+    private static bool Colored(ExrLayer<PixelFrame> layer) => layer is { Channels.Alpha.IsSome: true, Pixels.Content: PixelContent.Colors };
 
     private static Fin<Header> Described(ImageFile.Exr file, Seq<ExrLayer<PixelFrame>> layers, (PixelFrame Frame, Option<ColorEncoding> Encoding) canvas, FileMetadata metadata) {
         Rectangle window = layers[0].Pixels.Window;
@@ -221,7 +227,7 @@ internal static class OpenExr {
             .. (colored ? canvas.Encoding.Bind(static encoding => encoding.Gamut.InteropId) : InteropData).Map(static id => (InteropId, id)).ToSeq(),
             .. metadata.Fields.ToSeq().Map(static field => (field.Key, field.Value)),
         ];
-        return from matched in Fault.Unless(!colored || layers.ForAll(static layer => !layer.Channels.Primary || Colored(layer)), ImagingReason.Mismatch,
+        return from matched in Fault.Unless(!colored || layers.ForAll(static layer => layer.Channels.Alpha.IsNone || Colored(layer)), ImagingReason.Mismatch,
                    layers.Map(static layer => (layer.Name, layer.Pixels.Content)))
                from header in Try.lift(() => new Header(
                     PartType.Scanline,
@@ -243,23 +249,26 @@ internal static class OpenExr {
                    .Fold(header, static (held, attribute) => held.WithFloatAttribute(attribute.Name, attribute.Value));
     }
 
-    private static (Seq<string> Names, OutputDepth Depth, PixelType Type) Stored(ImageFile.Exr file, ExrLayer<PixelFrame> layer)
-        => (layer.Channels.Names.Map(channel => layer.Name.Match(Some: name => $"{name}.{channel}", None: () => channel)),
-            Colored(layer) ? file.Depth : OutputDepth.Float32,
-            Colored(layer) && file.Depth == OutputDepth.Float16 ? PixelType.Half : PixelType.Float);
+    private static (Seq<string> Names, OutputDepth Depth, PixelType Type) Stored(ImageFile.Exr file, ExrLayer<PixelFrame> layer) {
+        OutputDepth depth = Colored(layer) ? file.Depth : OutputDepth.Float32;
+        return (layer.Name.Fold(layer.Channels.Names, static (channels, name) => channels.Map(channel => $"{name}.{channel}")), depth,
+            depth == OutputDepth.Float16 ? PixelType.Half : PixelType.Float);
+    }
 
     private static ChannelBuffer[] Buffers(ImageFile.Exr file, Seq<ExrLayer<PixelFrame>> layers, Box2i region) => [.. layers.AsEnumerable().SelectMany(layer => Buffers(file, layer, region))];
 
     private static ChannelBuffer[] Buffers(ImageFile.Exr file, ExrLayer<PixelFrame> layer, Box2i region) {
         (Seq<string> names, OutputDepth depth, PixelType type) = Stored(file, layer);
         int count = layer.Pixels.Size.Width * (int)region.Height;
-        using MemoryOwner<Vector4> pixels = MemoryOwner<Vector4>.Allocate(count);
+        int offset = layer.Pixels.Size.Width * (region.MinY - layer.Pixels.Origin.Y);
+        Option<AlphaConvention> converted = layer.Channels.Alpha.Filter(alpha => layer.Pixels.Content is PixelContent.Colors colors && colors.Alpha != alpha);
+        using MemoryOwner<Vector4> pixels = MemoryOwner<Vector4>.Allocate(converted.IsSome ? count : 0);
         using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(count);
         using MemoryOwner<byte> encoded = MemoryOwner<byte>.Allocate(count * depth.SampleBytes);
-        (layer.Channels.Primary ? layer.Pixels.Content : new PixelContent.Values()).To(AlphaConvention.Associated)(
-            MemoryMarshal.Cast<float, Vector4>(layer.Pixels.Block).Slice(layer.Pixels.Size.Width * (region.MinY - layer.Pixels.Origin.Y), count), pixels.Span);
+        converted.Iter(alpha => alpha.Convert(MemoryMarshal.Cast<float, Vector4>(layer.Pixels.Block).Slice(offset, count), pixels.Span));
         return [.. names.Map((name, component) => {
-            MemoryMarshal.Cast<Vector4, float>(pixels.Span).AsSpan2D(count, 4).GetColumn(component).CopyTo(samples.Span);
+            ReadOnlySpan<float> block = converted.IsSome ? MemoryMarshal.Cast<Vector4, float>(pixels.Span) : layer.Pixels.Block.Slice(4 * offset, 4 * count);
+            block.AsSpan2D(count, 4).GetColumn(component).CopyTo(samples.Span);
             depth.Encode(samples.Span, encoded.Span);
             depth.ToLittleEndian(encoded.Span);
             return new ChannelBuffer(name, type, encoded.Span);
@@ -294,16 +303,16 @@ internal static class OpenExr {
     internal static IO<Seq<ExrPlane>> Planes(Stream stream)
         => Parsed(stream, static reader => IO.pure(toSeq(Range(0, reader.NumParts)).Bind(index => {
             Header header = reader.GetHeader(index);
-            return Groups(header).Map(group => new ExrPlane(index, PartName(header),
-                group.Key, toSeq(group.Select(static channel => channel.Channel.Name)).Strict(), header.IsDeep,
-                ExrLayout.Of(toSeq(group.Select(static channel => (channel.Name, channel.Channel))).Strict())
-                    .Map(layout => ContentOf(header, layout)).IfNone(static () => new PixelContent.Values())) { DisplayExtent = Extent(header.DisplayWindow).ToOption() });
+            Option<PixelExtent> extent = Extent(header.DisplayWindow).ToOption();
+            return Groups(header).Map(group => new ExrPlane(index, PartName(header), group.Layer, group.Channels.Map(static channel => channel.Channel.Name).Strict(),
+                header.IsDeep, ExrLayout.Of(group.Channels).Map(layout => ContentOf(header, layout)).IfNone(static () => new PixelContent.Values())) { DisplayExtent = extent });
         }).Strict()));
 
     private static Option<string> PartName(Header header) => Optional(header.Name).Filter(static name => name.Length > 0);
 
-    private static Seq<IGrouping<Option<string>, (Option<string> Prefix, string Name, Channel Channel)>> Groups(Header header)
-        => toSeq(header.Channels.Select(Named).GroupBy(static channel => channel.Prefix).OrderBy(static group => group.Key.IsSome));
+    private static Seq<(Option<string> Layer, Seq<(string Name, Channel Channel)> Channels)> Groups(Header header)
+        => toSeq(header.Channels.Select(Named).GroupBy(static channel => channel.Prefix).OrderBy(static group => group.Key.IsSome)
+            .Select(static group => (group.Key, toSeq(group.Select(static channel => (channel.Name, channel.Channel))).Strict())));
 
     internal static IO<PixelFrame> Loaded(Stream stream, string path, Option<string> layer)
         => Parsed(stream, reader => IO.lift(Chosen(toSeq(Range(0, reader.NumParts)).Map(reader.GetHeader), layer))
@@ -314,8 +323,8 @@ internal static class OpenExr {
             from present in IO.lift(Fault.Unless(plane.Part >= 0 && plane.Part < reader.NumParts, ImagingReason.NoSamples, plane))
             let header = reader.GetHeader(plane.Part)
             from flat in IO.lift(Fault.Unless(!header.IsDeep, ImagingReason.Unsupported, header.Name))
-            from channels in IO.lift(Groups(header).Find(candidate => candidate.Key == plane.Layer)
-                .Map(static candidate => toSeq(candidate.Select(static named => (named.Name, named.Channel))).Strict())
+            from channels in IO.lift(Groups(header).Find(candidate => candidate.Layer == plane.Layer)
+                .Map(static candidate => candidate.Channels)
                 .ToFin(Fault.Of(ImagingReason.NoSamples, plane)))
             from current in IO.lift(Fault.Unless(PartName(header) == plane.PartName
                 && channels.Map(static held => held.Channel.Name).Strict() == plane.Channels, ImagingReason.Mismatch, plane))
@@ -387,8 +396,7 @@ internal static class OpenExr {
     private static Fin<(int Index, Header Header, ExrLayout Layout)> Chosen(Seq<Header> headers, Option<string> layer)
         => toSeq(headers.Map(static (header, index) => (Index: index, Header: header))
                 .Bind(static part => Groups(part.Header)
-                    .Choose(group => ExrLayout.Of(toSeq(group.Select(static channel => (channel.Name, channel.Channel))).Strict())
-                        .Map(layout => (Prefix: group.Key, part.Index, part.Header, Layout: layout))))
+                    .Choose(group => ExrLayout.Of(group.Channels).Map(layout => (Prefix: group.Layer, part.Index, part.Header, Layout: layout))))
                 .Filter(row => layer.ForAll(name => row.Prefix == Some(name) || string.Equals(row.Header.Name, name, StringComparison.Ordinal)))
                 .OrderBy(static row => row.Header.IsDeep)
                 .ThenBy(row => layer.Exists(name => row.Prefix != Some(name))))
@@ -399,9 +407,9 @@ internal static class OpenExr {
                 : (row.Index, row.Header, row.Layout));
 
     private static PixelContent ContentOf(Header header, ExrLayout layout)
-        => layout.Color && InteropOf(header) != InteropData
-            ? new PixelContent.Colors(AlphaConvention.Associated, GamutOf(header).Map(static gamut => new ColorEncoding(gamut, new Transfer.Linear())))
-            : new PixelContent.Values();
+        => layout.Alpha.Filter(_ => InteropOf(header) != InteropData)
+            .Match<PixelContent>(alpha => new PixelContent.Colors(alpha, GamutOf(header).Map(static gamut => new ColorEncoding(gamut, new Transfer.Linear()))),
+                static () => new PixelContent.Values());
 
     private static Option<Gamut> GamutOf(Header header)
         => (header.TryGetIntAttribute("acesImageContainerFlag", out int aces) && aces is 1 ? Gamut.OfInterop("lin_ap0_scene") : Option<Gamut>.None)

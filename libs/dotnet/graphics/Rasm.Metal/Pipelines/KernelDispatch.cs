@@ -31,12 +31,13 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
 
     private Fin<Seq<(metal_grid_origin Origin, MTLSize Grid, MTLSize Group, long WorkUnits)>> Pieces(
         IMTLComputePipelineState pipeline, IMTLTexture destination, Option<PixelExtent> codedExtent) {
-        (nuint width, nuint height) = (destination.Width, destination.Height);
+        nuint width = (destination.Width - 1) / (nuint)Block.Width + 1;
+        nuint height = (destination.Height - 1) / (nuint)Block.Height + 1;
         (nint lanes, nint rows) = ((nint)pipeline.ThreadExecutionWidth, (nint)(pipeline.MaxTotalThreadsPerThreadgroup / pipeline.ThreadExecutionWidth));
         MTLSize threads = Vertical ? new MTLSize(rows, lanes, 1) : new MTLSize(lanes, rows, 1);
         return Tile.Match(
             Some: tile => {
-                MTLSize grid = new(((nint)width - 1) / Block.Width + 1, ((nint)height - 1) / Block.Height + 1, 1);
+                MTLSize grid = new((nint)width, (nint)height, 1);
                 long threadsLaunched = (long)grid.Width * grid.Height * tile.Width * tile.Height;
                 return Seq((default(metal_grid_origin), grid, tile, long.Max(threadsLaunched, WorkUnits)));
             },
@@ -102,7 +103,7 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
             return Optional(device.CreateBuffer((nint)start, length, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, length));
     }
 
-    private static void Inlined<T>(IMTLComputeCommandEncoder pass, ReadOnlySpan<T> values, nuint slot) where T : unmanaged {
+    internal static void Inlined<T>(IMTLComputeCommandEncoder pass, ReadOnlySpan<T> values, nuint slot) where T : unmanaged {
         fixed (T* start = values)
             pass.SetBytes((nint)start, (nuint)values.Length * (nuint)Unsafe.SizeOf<T>(), slot);
     }
@@ -111,18 +112,15 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
         CommandStream stream, IMTLComputePipelineState pipeline, Seq<(metal_grid_origin Origin, MTLSize Grid, MTLSize Group, long WorkUnits)> pieces,
         Seq<IMTLTexture> textures, Seq<Option<IMTLTexture>> optionalTextures, Seq<IMTLTexture> handles, Action<IMTLComputeCommandEncoder> bindBuffers) {
         using NSAutoreleasePool pool = new();
-        IMTLTexture[] slots = [.. textures];
-        IMTLResource[] resident = [.. handles];
-        Seq<(nuint Index, IMTLTexture Texture)> optional = optionalTextures.Map((texture, index) =>
-            texture.Map(image => ((nuint)(slots.Length + index), image))).Choose(identity).Strict();
+        Seq<(IMTLTexture Texture, nuint Index)> slots = textures.Map(static (image, index) => (image, (nuint)index))
+            .Concat(optionalTextures.Map((texture, index) => texture.Map(image => (image, (nuint)(textures.Count + index)))).Choose(identity)).Strict();
         return pieces.TraverseM(piece => stream.Dispatching(Function, piece.WorkUnits).Map(pass => {
             pass.InsertDebugSignpost(Function);
             pass.SetComputePipelineState(pipeline);
             bindBuffers(pass);
             ThreadgroupMemory.IfSome(length => pass.SetThreadgroupMemoryLength(length, 0));
-            pass.SetTextures(slots, new NSRange(0, slots.Length));
-            optional.Iter(entry => pass.SetTexture(entry.Texture, entry.Index));
-            pass.UseResources(resident, (nuint)resident.Length, MTLResourceUsage.Read);
+            slots.Iter(slot => pass.SetTexture(slot.Texture, slot.Index));
+            handles.Iter(resource => pass.UseResource(resource, MTLResourceUsage.Read));
             _ = Tile.IsSome
                 ? DispatchGroups(pass, piece.Grid, piece.Group)
                 : DispatchThreads(pass, piece.Origin, piece.Grid, piece.Group);

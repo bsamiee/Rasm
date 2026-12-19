@@ -150,9 +150,9 @@ internal static class ToneScope {
         const float HalfBin = 0.5f / ScopeKind.BinsPerStop;
         AxisRange centers = AxisRange.Validated(stops.From + HalfBin, stops.To - HalfBin).ThrowIfFail();
         (Samples picture, Samples reference) = levels.Luma(compact);
-        Seq<(Key Key, string Name, Samples Counts, Option<ColorValue> Color)> channels = rgb
+        Seq<(int Index, string Name, Samples Counts, Option<ColorValue> Color)> channels = rgb
             ? s_channels.Choose(signal => levels.PictureHistogram.At(signal.Key).Map(counts => (
-                (Key)new Key.Ordinal((uint)signal.Key), DarkroomWords.Write(culture, SignalName(signal)), counts, Some(SignalInk(signal))))).Strict()
+                signal.Key, DarkroomWords.Write(culture, SignalName(signal)), counts, Some(SignalInk(signal))))).Strict()
             : [];
         float peak = rgb ? channels.Map(static channel => Peak(channel.Counts.Reach)).DefaultIfEmpty(1f).Max()
             : Peak(picture.Reach.Joined(reference.Reach));
@@ -163,7 +163,7 @@ internal static class ToneScope {
         Figure density = compact
             ? new Figure.Bars(centers, picture) { MinimumPixels = Factor.Clamped(1.4f) }
             : new Figure.Curve(centers, picture) { Fill = new Floor.Baseline(0f), Interpolation = Interpolation.Monotone };
-        Seq<Series> series = rgb ? channels.Map(channel => new Series(channel.Key, channel.Name, new Figure.Curve(centers, channel.Counts) {
+        Seq<Series> series = rgb ? channels.Map(channel => new Series(new Key.Ordinal((uint)channel.Index), channel.Name, new Figure.Curve(centers, channel.Counts) {
             Interpolation = Interpolation.Monotone,
         }) { Role = s_channel, Color = channel.Color }) : [
             new Series(s_picture, DarkroomWords.Write(culture, "Levels.Current"), density) { Role = s_density },
@@ -211,9 +211,9 @@ internal static class ToneScope {
 
         View Reading(int bin) => new View.Flex(PhysicalAxis.Vertical, [
             Note(BinName(bin)),
-            .. (rgb ? channels.Choose(channel => Label(channel.Name, channel.Counts, bin)) :
-                Seq(Label(DarkroomWords.Write(culture, "Levels.Look"), picture, bin),
-                    Label(DarkroomWords.Write(culture, "Levels.Source"), reference, bin)).Somes()).Map(Note),
+            .. (rgb ? channels.Choose(channel => Label(channel.Name, bin, Some(channel.Index))) :
+                Seq(Label(DarkroomWords.Write(culture, "Levels.Look"), bin),
+                    Label(DarkroomWords.Write(culture, "Levels.Source"), bin, formed: true)).Somes()).Map(Note),
         ]) { Style = new(StyleRole.Readout), Gap = Gap.Inner };
 
         string BinName(int bin) => (bin, compact) switch {
@@ -224,9 +224,9 @@ internal static class ToneScope {
 
         string Describe(string key, float stop) => DarkroomWords.Write(culture, key, ("stop", exposure.Format.Write(s_probeStops, stop)));
 
-        Option<string> Label(string signal, Samples samples, int bin)
-            => Conversions.Present(bin >= 0 && bin < samples.Values.Length, bin)
-                .Map(index => DarkroomWords.Write(culture, "Levels.Count", ("signal", signal), ("count", exposure.Format.Write(s_count, samples.Values.Span[index]))));
+        Option<string> Label(string signal, int bin, Option<int> channel = default, bool formed = false)
+            => levels.Count(bin, channel, formed)
+                .Map(count => DarkroomWords.Write(culture, "Levels.Count", ("signal", signal), ("count", exposure.Format.Write(s_count, count))));
 
         static View Note(string text) => new View.Text(text) { Role = TypeRole.Note, MaxLines = 1 };
     }

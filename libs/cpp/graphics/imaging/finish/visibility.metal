@@ -19,13 +19,6 @@ inline auto view_facing(const metal_camera_parameters camera, const float2 pixel
     return -safe_normalize((transform(camera.view_to_world) * float4(local, 0.0F)).xyz);
 }
 
-inline auto derived_normal(const metal::texture2d<float, metal::access::read> positions, const uint2 p, const float3 center, const float3 facing) -> float3 {
-    const float3 dx = shading::surface_delta(positions, p, center, int2(1, 0));
-    const float3 dy = shading::surface_delta(positions, p, center, int2(0, 1));
-    const float3 normal = safe_normalize(metal::cross(dy, dx));
-    return metal::length_squared(normal) > 0.0F ? (metal::dot(normal, facing) < 0.0F ? -normal : normal) : facing;
-}
-
 inline auto surface_normal(const metal::texture2d<float, metal::access::read> positions,
     const metal::texture2d<float, metal::access::read> normals,
     const uint has_normals,
@@ -34,7 +27,14 @@ inline auto surface_normal(const metal::texture2d<float, metal::access::read> po
     const float3 facing) -> float3 {
     const float3 unit = sampled_normal(normals, p, has_normals != 0U);
     const bool usable = metal::length_squared(unit) > 0.0F && metal::abs(metal::dot(unit, facing)) > 0.02F;
-    return usable ? (metal::dot(unit, facing) < 0.0F ? -unit : unit) : derived_normal(positions, p, center, facing);
+    const auto derived = [&] {
+        const float3 dx = shading::surface_delta(positions, p, center, int2(1, 0));
+        const float3 dy = shading::surface_delta(positions, p, center, int2(0, 1));
+        return safe_normalize(metal::cross(dy, dx));
+    };
+    const float3 normal = usable ? unit : derived();
+    const float3 oriented = metal::select(normal, -normal, bool3(metal::dot(normal, facing) < 0.0F));
+    return metal::length_squared(normal) > 0.0F ? oriented : facing;
 }
 
 inline auto horizon(const metal::texture2d<float, metal::access::read> positions,
@@ -56,7 +56,7 @@ inline auto horizon(const metal::texture2d<float, metal::access::read> positions
             const float span = metal::fast::length(offset);
             const float toward = metal::dot(facing, offset);
             const float weight = metal::saturate(2.5F * (1.0F - span / reach.x)) * (1.0F - metal::smoothstep(0.5F * reach.y, reach.y, toward));
-            return hit.w > 0.0F && metal::dot(normal, offset) > 0.01F * span ? metal::mix(-1.0F, toward / span, weight) : -1.0F;
+            return hit.w > 0.0F && metal::dot(normal, offset) > 0.01F * span ? metal::mix(-1.0F, metal::clamp(toward / span, -1.0F, 1.0F), weight) : -1.0F;
         };
         return shading::inside_extent(point, extent) ? metal::max(highest, cosine()) : highest;
     });
@@ -77,26 +77,30 @@ inline auto trace_shadow(const metal::texture2d<float, metal::access::read> posi
     const uint2 extent = texture_extent(positions);
     const bool planar_depth = lens.kind == metal_projection_code_rectilinear || lens.kind == metal_projection_code_fitted || lens.kind == metal_projection_code_orthographic;
     const float3 view_z = rotation_view[2];
-    const auto march = [&](const auto& self, const uint index, const float held) -> float {
-        const float fraction = (float(index) + jitter) / float(steps);
-        const Projected projected_at = projected(lens, window, metal::fma(view_travel, float3(fraction), view_start));
-        const auto tested = [&]() -> float {
-            const float4 neighbor = positions.read(uint2(projected_at.point));
-            const auto hit = [&]() -> float {
+    return fold(
+        0U,
+        steps,
+        1U,
+        float2(0.0F, 1.0F),
+        [&](const uint index, const float2 state) {
+            const float held = state.x;
+            const float fraction = (float(index) + jitter) / float(steps);
+            const Projected projected_at = projected(lens, window, metal::fma(view_travel, float3(fraction), view_start));
+            const bool visible = projected_at.depth > 0.0F && present(projected_at.point) && shading::inside_extent(projected_at.point, extent);
+            const bool valid = visible && metal::length_squared(projected_at.point - origin_pixel) > 1.5625F;
+            const float4 neighbor = valid ? positions.read(uint2(projected_at.point)) : float4(0.0F);
+            const auto tested = [&]() -> float {
                 const float3 offset = neighbor.xyz - camera_origin;
                 const float neighbor_depth = planar_depth ? -metal::dot(offset, view_z) : view_depth(lens, offset * rotation_view);
                 const float delta = projected_at.depth - neighbor_depth;
                 const float within = metal::smoothstep(self_bias, self_bias + 0.2F * thickness, delta) * (1.0F - metal::smoothstep(0.65F * thickness, thickness, delta));
                 return metal::max(held, within * (1.0F - metal::smoothstep(0.75F, 1.0F, fraction)));
             };
-            return neighbor.w > 0.0F ? hit() : held;
-        };
-        const bool visible = projected_at.depth > 0.0F && present(projected_at.point) && shading::inside_extent(projected_at.point, extent);
-        const bool valid = visible && metal::length_squared(projected_at.point - origin_pixel) > 1.5625F;
-        const float next = valid ? tested() : held;
-        return index + 1U < steps && (!planar_depth || visible) && next < 0.999F ? self(self, index + 1U, next) : next;
-    };
-    return march(march, 0U, 0.0F);
+            const float next = neighbor.w > 0.0F ? tested() : held;
+            return float2(next, float(!planar_depth || visible));
+        },
+        [](const float2 state) { return state.x < 0.999F && state.y != 0.0F; })
+        .x;
 }
 
 }
@@ -162,14 +166,16 @@ inline auto trace_shadow(const metal::texture2d<float, metal::access::read> posi
             const bool at_center = metal::all(delta == 0);
             const int2 point = int2(p) + delta * stride;
             const float4 neighbor = at_center ? center : clamped(positions, point);
-            const float spatial = gaussian_weight(float(delta.x * delta.x + delta.y * delta.y), 1.35F);
-            const float spread = filter.smoothing > 0.0F ? gaussian_weight(metal::length_squared(neighbor.xyz - center.xyz), filter.smoothing) : 1.0F;
-            const float4 coverage = at_center ? origin_coverage : clamped(occlusion, point);
-            const float3 neighbor_normal = coverage.gba;
-            const float agreement = metal::length_squared(neighbor_normal) > 0.0F ? metal::saturate(metal::dot(neighbor_normal, normal)) : 1.0F;
-            const float similar = filter.normal_power > 0.0F ? metal::fast::powr(agreement, filter.normal_power) : 1.0F;
-            const float weight = spatial * spread * similar * metal::step(1e-6F, neighbor.w);
-            return held + float2(coverage.r, 1.0F) * weight;
+            const auto accumulated = [&] {
+                const float spatial = gaussian_weight(float(delta.x * delta.x + delta.y * delta.y), 1.35F);
+                const float spread = filter.smoothing > 0.0F ? gaussian_weight(metal::length_squared(neighbor.xyz - center.xyz), filter.smoothing) : 1.0F;
+                const float4 coverage = at_center ? origin_coverage : clamped(occlusion, point);
+                const float3 neighbor_normal = coverage.gba;
+                const float agreement = metal::length_squared(neighbor_normal) > 0.0F ? metal::saturate(metal::dot(neighbor_normal, normal)) : 1.0F;
+                const float similar = filter.normal_power > 0.0F ? metal::fast::powr(agreement, filter.normal_power) : 1.0F;
+                return held + float2(coverage.r, 1.0F) * (spatial * spread * similar);
+            };
+            return neighbor.w >= 1e-6F ? accumulated() : held;
         });
         return safe_div(total.x, total.y);
     };

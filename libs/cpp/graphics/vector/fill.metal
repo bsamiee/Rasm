@@ -7,26 +7,67 @@
 
 template <bool TestBounds>
 [[gnu::always_inline]] static inline auto vector_layering(
-    const device vector_primitive* const primitives, const device uint32_t* const molecules, const device vector_clip_span* const clip_spans, const device vector_clip* const clips) {
-    return [=](const half4 backdrop, const uint index, const uint2 position, const float2 point, const float pixel_width) __attribute__((always_inline)) {
+    const device vector_primitive* const primitives, const device uint32_t* const points, const device vector_clip_span* const clip_spans, const device vector_clip* const clips) {
+    return [=](const float4 backdrop, const uint index, const uint2 position, const float2 point, const float pixel_width) __attribute__((always_inline)) {
         const device vector_primitive& primitive = primitives[index];
         const float width = metal::max(primitive.stroke_width, 0.0F);
         const bool2 painted = float2(primitive.fill_color.a, primitive.stroke_color.a) > 0.0F && bool2(true, width > 0.0F);
-        const float clip = metal::any(painted) && (!TestBounds || vector_reaches(primitive, point)) ? vector_clip_mask(clip_spans[index], clips, molecules, point, pixel_width) : 0.0F;
-        const auto shaded = [&]() __attribute__((always_inline)) {
+        const vector_clip_span span = clip_spans[index];
+        const float2 clip = metal::any(painted) && (!TestBounds || vector_reaches(primitive, point)) ? vector_clip_coverage(span, clips, points, point, pixel_width) : float2(pixel_width, 0.0F);
+        const auto shade = [&]() __attribute__((always_inline)) {
             const auto mode = static_cast<Blending_mode_code>(primitive.blend_mode);
             const bool dissolve = mode == blending_mode_code_dissolve;
-            const float2 draws = dissolve ? unit_draws(pcg(uint3(position, index))).xy : float2(0.0F);
-            const float2 field = vector_field(primitive, molecules, point, (painted.y ? 0.5F * width : 0.0F) + pixel_width);
-            const auto paint = [&](const half4 under, const float4 ink, const float area, const float draw) __attribute__((always_inline)) {
-                const float opacity = ink.a * area * clip;
-                const float alpha = dissolve ? float(draw < opacity) : opacity;
-                return alpha > 0.0F ? blend_premultiplied(under, half4(premultiply(float4(ink.rgb, alpha))), mode) : under;
+            const float4 under = dissolve ? float4(0.0F) : backdrop;
+            const auto ink = [&](const float4 tint, const metal_table_texture image) {
+                const float4 solid = premultiply(tint);
+                return metal::is_null_texture(image) ? solid : solid * image.read(position);
             };
-            const half4 filled = painted.x ? paint(backdrop, primitive.fill_color, sdf_aa_fill(vector_signed_distance(field, primitive.fill_rule), pixel_width), draws.x) : backdrop;
-            return painted.y ? paint(filled, primitive.stroke_color, field_stroke(field.y, width, pixel_width), draws.y) : filled;
+            const float4 fill = ink(primitive.fill_color, primitive.fill_image);
+            const float4 stroke = ink(primitive.stroke_color, primitive.stroke_image);
+            const float radius = painted.y ? 0.5F * width : 0.0F;
+            const auto distance = [&](const float2 at, const float band)
+                                      __attribute__((always_inline)) { return vector_signed_distance(vector_field(primitive, points, at, radius + band, painted.x), primitive.fill_rule); };
+            const auto boundary = [&](const float2 at, const float band) __attribute__((always_inline)) { return vector_clip_coverage(span, clips, points, at, band).x; };
+            const auto measures = [&](const float2 at, const float band, const float edge) __attribute__((always_inline)) {
+                const float d = distance(at, band);
+                const float3 area = metal::saturate(0.5F - (d + float3(-radius, 0.0F, radius)) / band);
+                const float mask = field_coverage(edge, band);
+                const auto joint = [&]() __attribute__((always_inline)) {
+                    const auto delta = [&](const float2 step) __attribute__((always_inline)) { return float2(distance(at + step, band) - d, boundary(at + step, band) - edge); };
+                    const float2 dx = delta(float2(0.25F * band, 0.0F));
+                    const float2 dy = delta(float2(0.0F, 0.25F * band));
+                    const float2 norm = dx * dx + dy * dy;
+                    const float alignment = metal::clamp((dx.x * dx.y + dy.x * dy.y) * metal::rsqrt(metal::max(norm.x * norm.y, FLT_MIN)), -1.0F, 1.0F);
+                    const float3 limit = alignment > 0.0F ? metal::min(area, mask) : metal::max(area + mask - 1.0F, 0.0F);
+                    return metal::mix(area * mask, limit, metal::abs(alignment));
+                };
+                const float3 clipped = mask < 1.0F && metal::any((area > 0.0F) & (area < 1.0F)) ? joint() : area * mask;
+                return float3(painted.x ? clipped.y : 0.0F, clipped.x - clipped.z, painted.x ? clipped.y - clipped.z : 0.0F);
+            };
+            const auto compose = [&](const float3 area) __attribute__((always_inline)) {
+                const float4 body = area.x > 0.0F ? blend_premultiplied(under, fill, mode) : under;
+                const float4 line = area.y > area.z ? blend_premultiplied(under, stroke, mode) : under;
+                const float4 both = area.z > 0.0F ? blend_premultiplied(body, stroke, mode) : body;
+                return metal::mix(under, body, area.x) + (line - under) * (area.y - area.z) + (both - body) * area.z;
+            };
+            const auto joint = [&]() __attribute__((always_inline)) {
+                constexpr uint side = 4U;
+                constexpr uint count = side * side;
+                const float band = pixel_width / float(side);
+                return fold(0U, count, 1U, float3(0.0F), [&](const uint tap, const float3 held) __attribute__((always_inline)) {
+                    const float2 at = point + band * (float2(uint2(tap % side, tap / side)) - 0.5F * float(side - 1U));
+                    const float edge = boundary(at, band);
+                    return held + (edge < 0.5F * band ? measures(at, band, edge) : float3(0.0F));
+                }) / float(count);
+            };
+            const float4 painted_color = compose(clip.x > -M_SQRT1_2_F * pixel_width ? joint() : measures(point, pixel_width, -pixel_width));
+            const auto stochastic = [&] {
+                const float draw = unit_draws(pcg(uint3(position, index))).x;
+                return draw < painted_color.a * clip.y ? float4(unpremultiply(painted_color).rgb, 1.0F) : backdrop;
+            };
+            return dissolve ? stochastic() : metal::mix(backdrop, painted_color, clip.y);
         };
-        return clip > 0.0F ? shaded() : backdrop;
+        return clip.y > 0.0F ? shade() : backdrop;
     };
 }
 
@@ -42,19 +83,19 @@ template <bool TestBounds>
 }
 
 [[fragment]] auto vector_resolve_fragment(const Vector_quad_vertex_out in [[stage_in]],
-    const half4 backdrop [[color(0)]],
+    const float4 backdrop [[color(0)]],
     const device vector_primitive* const primitives [[buffer(1)]],
-    const device uint32_t* const molecules [[buffer(2)]],
+    const device uint32_t* const points [[buffer(2)]],
     const device vector_clip_span* const clip_spans [[buffer(5)]],
-    const device vector_clip* const clips [[buffer(6)]]) -> half4 {
+    const device vector_clip* const clips [[buffer(6)]]) -> float4 {
     const float pixel_width = metal::max(metal::length(metal::dfdx(in.sample_point)), metal::length(metal::dfdy(in.sample_point)));
-    return vector_layering<false>(primitives, molecules, clip_spans, clips)(backdrop, in.primitive_index, uint2(in.position.xy), in.sample_point, pixel_width);
+    return vector_layering<false>(primitives, points, clip_spans, clips)(backdrop, in.primitive_index, uint2(in.position.xy), in.sample_point, pixel_width);
 }
 
-[[kernel]] void vector_resolve_compute(metal::texture2d<half, metal::access::write> output [[texture(0)]],
+[[kernel]] void vector_resolve_compute(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     constant vector_tile_uniforms& uniforms [[buffer(0)]],
     const device vector_primitive* const primitives [[buffer(1)]],
-    const device uint32_t* const molecules [[buffer(2)]],
+    const device uint32_t* const points [[buffer(2)]],
     const device vector_tile_bin* const bins [[buffer(3)]],
     const device uint* const indices [[buffer(4)]],
     const device vector_clip_span* const clip_spans [[buffer(5)]],
@@ -63,8 +104,11 @@ template <bool TestBounds>
     const float2 point = float2(gid) + 0.5F;
     const uint2 tile = gid / uniforms.tile_size;
     const vector_tile_bin bin = bins[tile.y * vector_tile_grid(uniforms).x + tile.x];
-    const auto layered = vector_layering<true>(primitives, molecules, clip_spans, clips);
-    const auto resolve = [&, end = bin.offset + bin.count](const auto& self, const half4 backdrop, const uint slot)
-                             __attribute__((always_inline)) -> half4 { return slot < end ? self(self, layered(backdrop, indices[slot], gid, point, 1.0F), slot + 1U) : backdrop; };
-    output.write(resolve(resolve, premultiply(half4(uniforms.background_color)), bin.offset), gid);
+    const auto layered = vector_layering<true>(primitives, points, clip_spans, clips);
+    output.write(fold(bin.offset,
+                     bin.offset + bin.count,
+                     1U,
+                     premultiply(uniforms.background_color),
+                     [&](const uint slot, const float4 backdrop) __attribute__((always_inline)) { return layered(backdrop, indices[slot], gid, point, 1.0F); }),
+        gid);
 }

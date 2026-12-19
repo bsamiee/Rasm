@@ -41,8 +41,6 @@ public closed record UndoPurge {
 
 public static class UndoRecords {
 
-    private static readonly UndoPayloadRegistry s_payloads = new();
-
     // --- [READS]
 
     public static IO<(Seq<UndoRecordEntry> Undoable, Seq<UndoRecordEntry> Redoable, Option<string> Current)> Read(RhinoDoc doc)
@@ -155,9 +153,7 @@ public static class UndoRecords {
                 uint recordSerial = doc.CurrentUndoRecordSerialNumber is not 0u
                     ? doc.CurrentUndoRecordSerialNumber
                     : previousSerial.IfNone(() => doc.GetUndoRecords() is [var top, ..] ? top.SerialNumber : 0u);
-                payload.Iter(held => previousSerial.Match(
-                    Some: prior => s_payloads.Move(docSerial, prior, recordSerial, held),
-                    None: () => s_payloads.Track(docSerial, recordSerial, held)));
+                payload.Iter(held => UndoPayloadRegistry.s_shared.Hold(docSerial, previousSerial, recordSerial, held));
             }
 
             return added;
@@ -173,39 +169,23 @@ public static class UndoRecords {
 }
 
 file sealed class UndoPayloadRegistry {
+    internal static readonly UndoPayloadRegistry s_shared = new();
+
     private readonly Lock _gate = new();
     private (HashMap<uint, HashMap<uint, Seq<IDisposable>>> Entries, EnvIO? Watcher) _state = (HashMap<uint, HashMap<uint, Seq<IDisposable>>>(), null);
 
-    internal void Track(uint docSerial, uint recordSerial, IDisposable payload) {
+    internal void Hold(uint docSerial, Option<uint> priorSerial, uint recordSerial, IDisposable payload) {
         EnvIO? created;
         lock (_gate) {
             HashMap<uint, Seq<IDisposable>> forDoc = _state.Entries.Find(docSerial).IfNone(HashMap<uint, Seq<IDisposable>>());
-            Seq<IDisposable> forRecord = forDoc.Find(recordSerial).IfNone(Seq<IDisposable>());
-            HashMap<uint, HashMap<uint, Seq<IDisposable>>> entries = _state.Entries.AddOrUpdate(docSerial, forDoc.AddOrUpdate(recordSerial, forRecord.Add(payload)));
+            HashMap<uint, Seq<IDisposable>> records = priorSerial.Filter(prior => prior != recordSerial)
+                .Bind(prior => forDoc.Find(prior).Map(held => held.Filter(item => !ReferenceEquals(item, payload)).Strict() is { IsEmpty: false } remaining
+                    ? forDoc.AddOrUpdate(prior, remaining)
+                    : forDoc.Remove(prior))).IfNone(forDoc);
+            Seq<IDisposable> current = records.Find(recordSerial).IfNone(Seq<IDisposable>());
             created = _state.Watcher is null ? EnvIO.New(token: CancellationToken.None) : null;
-            _state = (entries, _state.Watcher ?? created);
-        }
-
-        if (created is not null) StartWatcher(created);
-    }
-
-    internal void Move(uint docSerial, uint priorSerial, uint nextSerial, IDisposable payload) {
-        EnvIO? created;
-        lock (_gate) {
-            HashMap<uint, Seq<IDisposable>> forDoc = _state.Entries.Find(docSerial).IfNone(HashMap<uint, Seq<IDisposable>>());
-            bool unchanged = priorSerial == nextSerial && forDoc.Find(nextSerial).Exists(held => held.Exists(item => ReferenceEquals(item, payload)));
-            HashMap<uint, Seq<IDisposable>> cleaned = unchanged || priorSerial == nextSerial
-                ? forDoc
-                : forDoc.Find(priorSerial).Match(
-                    Some: held => held.Filter(item => !ReferenceEquals(item, payload)).Strict() is { IsEmpty: false } remaining
-                        ? forDoc.AddOrUpdate(priorSerial, remaining)
-                        : forDoc.Remove(priorSerial),
-                    None: () => forDoc);
-            HashMap<uint, HashMap<uint, Seq<IDisposable>>> entries = unchanged
-                ? _state.Entries
-                : _state.Entries.AddOrUpdate(docSerial, cleaned.AddOrUpdate(nextSerial, cleaned.Find(nextSerial).IfNone(Seq<IDisposable>()).Add(payload)));
-            created = _state.Watcher is null && !entries.IsEmpty ? EnvIO.New(token: CancellationToken.None) : null;
-            _state = (entries, _state.Watcher ?? created);
+            _state = (_state.Entries.AddOrUpdate(docSerial, records.AddOrUpdate(recordSerial,
+                current.Exists(item => ReferenceEquals(item, payload)) ? current : current.Add(payload))), _state.Watcher ?? created);
         }
 
         if (created is not null) StartWatcher(created);
@@ -223,8 +203,8 @@ file sealed class UndoPayloadRegistry {
     private void StartWatcher(EnvIO created) {
         Fin<Unit> subscribed = Session.Run(
             (DocumentEvents.UndoRedone.Subscribe(args => {
-                    if (args.IsPurgeRecord) PurgeRecord(args.DocumentSerialNumber, args.UndoSerialNumber);
-                })
+                if (args.IsPurgeRecord) PurgeRecord(args.DocumentSerialNumber, args.UndoSerialNumber);
+            })
                 >> DocumentEvents.Closing.WithHeadless(HeadlessSources.All).Subscribe(args => PurgeDocument(args.DocumentSerialNumber)))
             .Scoped(Some(created)),
             nameof(UndoRecords.Register));

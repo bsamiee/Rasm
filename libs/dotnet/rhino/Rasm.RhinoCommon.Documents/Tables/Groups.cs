@@ -68,7 +68,7 @@ public static class Groups {
 
     public static IO<Unit> WriteText(RhinoDoc doc, ComponentRef<Group> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
         => Commits.Commit(doc, nameof(WriteText),
-            Find(doc, address).Bind(group => IO.lift(() => Calls.Each(toSeq(edits), (entry, index) => entry.Value.Match(
+            Find(doc, address).Bind(group => IO.lift(() => Calls.Each(edits.ToSeq(), (entry, index) => entry.Value.Match(
                 Some: value => Fault.Unless(group.SetUserString(entry.Key, value), RhinoReason.Unwritable, entry.Key, index),
                 None: () => Fault.Unless(group.GetUserString(entry.Key) is null || group.DeleteUserString(entry.Key), RhinoReason.Unwritable, entry.Key, index))))).Map(unit),
             new Redraw.Silent()).Map(static _ => unit).OnMainThread;
@@ -99,7 +99,7 @@ public static class Groups {
         => Commits.Commit(doc, nameof(RemapObjects),
             targets.In(doc).Bind(found => IO.lift(Fin<HashMap<int, int>> () =>
                 doc.Groups.RemapObjects(found, out System.Collections.Generic.Dictionary<int, int> map) >= 0
-                    ? toHashMap(map)
+                    ? toHashMap(map.Select(static entry => (entry.Key, entry.Value)))
                     : Fault.Of(RhinoReason.Declined, targets))),
             new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 

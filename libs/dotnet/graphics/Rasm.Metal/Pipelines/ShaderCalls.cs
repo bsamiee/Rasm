@@ -150,19 +150,15 @@ internal static partial class ShaderCalls {
             PositionalOperation.EdgeSource edge => (edge.Source is EdgeSource.Luma luma
                     ? Parameters.Of(new Edge_source_luma_parameters { luminance = luma.Working.Luminance }) : Parameters.NoArguments)
                 .Called(Named(edge, edge.Source)),
-            PositionalOperation.BokehDepth depth => Defocused(depth),
+            PositionalOperation.BokehDepth depth => Parameters.Of(bind => {
+                float focus = (float)depth.FocusDistance;
+                return new Bokeh_depth_parameters {
+                    focus_distance = focus, focus_distance_residual = (float)(depth.FocusDistance - focus),
+                    radius_scale = depth.Scale.Parameters(plane => bind(plane)), cap = (float)depth.Cap,
+                };
+            }).Called(Named(depth)),
             PositionalOperation.Reciprocal reciprocal => Parameters.NoArguments.Called(Named(reciprocal)),
         };
-
-    private static KernelDispatch Defocused(PositionalOperation.BokehDepth depth) {
-        float rounded = (float)depth.FocusDistance;
-        return Parameters.Of(bind => new Bokeh_depth_parameters {
-            focus_distance = rounded,
-            focus_distance_residual = (float)(depth.FocusDistance - rounded),
-            radius_scale = depth.Scale.Parameters(plane => bind(plane)),
-            cap = (float)depth.Cap,
-        }).Called(Named(depth));
-    }
 
     // --- [KERNELS]
 
@@ -170,17 +166,23 @@ internal static partial class ShaderCalls {
         => new(kernel.Library, kernel.Entry, new Parameters([.. kernel.Parameters.Span], kernel.Planes
             .Map(static held => (held.Offset, (TextureBinding)held.Plane)))) {
             WorkUnits = kernel.Taps,
+            Block = kernel.Block.Map(static size => (size.Width, size.Height)).IfNone((1, 1)),
             SupportsRegions = kernel.Library == typeof(ShaderCalls).Assembly || kernel.SupportsRegions,
         };
 
     internal static Work.Kernel Kernel(PixelKernel kernel, Seq<PixelPass> arguments) => new(Kernel(kernel), arguments, kernel.Tables);
 
+    internal static KernelDispatch Kernel<T>(T record, long taps) where T : unmanaged
+        => Parameters.Of(record).Called<T>(s_names(typeof(T)), taps);
+
     private static Work.Kernel Dispatch<T>(T record, Seq<PixelPass> arguments, long taps = 1L, Seq<PixelTable> tables = default) where T : unmanaged
-        => new(Parameters.Of(record).Called(s_names(typeof(T))) with { WorkUnits = taps }, arguments, tables);
+        => new(Kernel(record, taps), arguments, tables);
 
     private static Work.Kernel Dispatch<T>(Func<Func<PixelPass, metal_table_texture>, T> record, Seq<PixelPass> arguments, long taps = 1L, Seq<PixelTable> tables = default) where T : unmanaged
-        => new(Parameters.Bound(record, static (value, planes) => Parameters.Of(value, planes.Map(static plane => (plane.Offset, (TextureBinding)plane.Source))))
-            .Called(s_names(typeof(T))) with { WorkUnits = taps }, arguments, tables);
+        => Dispatch<T>(Parameters.Of(bind => record(plane => bind(plane))), arguments, taps, tables);
+
+    private static Work.Kernel Dispatch<T>(Parameters parameters, Seq<PixelPass> arguments, long taps, Seq<PixelTable> tables) where T : unmanaged
+        => new(parameters.Called<T>(s_names(typeof(T)), taps), arguments, tables);
 
     // --- [QUANTIZATION]
 
@@ -303,13 +305,8 @@ internal static partial class ShaderCalls {
                     spike_width = Nonnegative(sky.SpikeWidth),
                 }, [Table([.. starfield.StarColors.Samples, .. starfield.NebulaColors.Samples], starfield.Encoding.Transfer)], taps: 4L * starfield.Stars.Levels),
             ProceduralField.SkyProfile profile => Fault.Unless(profile.Band is > 0f and <= 1f, ImagingReason.Range, profile.Band)
-                .Map<Work>(_ => new Work.Kernel(
-                    Parameters.Of(new Sky_profile { band = profile.Band }).Called("sky_profile") with {
-                        Tile = Some(new MTLSize(256, 1, 1)),
-                        Block = (generated.Extent.Width, generated.Extent.Height),
-                        WorkUnits = 2560L,
-                    },
-                    [profile.Input], Extent: Some(generated.Extent))),
+                .Map<Work>(_ => WholeSurface(Parameters.Of(new Sky_profile { band = profile.Band }), Named(profile),
+                    generated.Extent, [profile.Input], 2560L)),
             ProceduralField.SkyKey sky => SkyMatte(sky, generated.Extent),
             ProceduralField.LevelKey level => Fault.Unless(level.Softness is >= 0f and < float.PositiveInfinity, ImagingReason.Range, level.Softness)
                 .Map<Work>(_ => Dispatch(new Level_key {
@@ -520,21 +517,15 @@ internal static partial class ShaderCalls {
             has_lines = normals.Lines.IsSome.Flag, lines = normals.Lines.IfNone(0),
         }).Called(Named(normals));
 
-    private static Work.Kernel Marched(ProceduralField.Rays rays, PixelExtent extent)
-        => Kernel(
-            new PixelKernel<Ray_march>(new Ray_march {
-                anchor = Anchored(rays.Anchor), seed = rays.Seed.Parameters(), reach = rays.Reach, jitter = rays.Jitter,
-                gain = rays.Strength, falloff = rays.Falloff, samples = (uint)rays.Samples,
-            }) {
-                Taps = rays.Samples,
-            },
-            [
-                rays.Occluders.Match(
-                    Some: PixelPass (depth) => new PixelPass.Kernel(new PixelKernel<Ray_occlusion>(new Ray_occlusion { anchor = Anchored(rays.Anchor) }),
-                        [rays.Light, depth], extent),
-                    None: () => rays.Light),
-                Table(rays.Encoding, rays.Tint),
-            ]);
+    private static Work.Kernel Marched(ProceduralField.Rays rays, PixelExtent extent) {
+        Anchor_parameters anchor = Anchored(rays.Anchor);
+        PixelPass light = rays.Occluders.Map<PixelPass>(depth =>
+            new PixelPass.Kernel(new PixelKernel<Ray_occlusion>(new Ray_occlusion { anchor = anchor }), [rays.Light, depth], extent)).IfNone(rays.Light);
+        return Dispatch(new Ray_march {
+            anchor = anchor, seed = rays.Seed.Parameters(), reach = rays.Reach, jitter = rays.Jitter,
+            gain = rays.Strength, falloff = rays.Falloff, samples = (uint)rays.Samples,
+        }, [light, Table(rays.Encoding, rays.Tint)], taps: rays.Samples);
+    }
 
     private static Fin<Work> Sites(ProceduralField.MosaicSites mosaic, PixelExtent extent) {
         Mosaic_sites parameters = new() {
@@ -572,11 +563,12 @@ internal static partial class ShaderCalls {
                from lattice in PixelTable.Row(lattices.Bind(static held => Seq(held.Window, held.Travel, held.Slice)).AsSpan())
                from nodes in PixelTable.Row([.. particles.Nodes.Map(static node => new Vector4(node, 0f, 0f))])
                from quadrature in Quadrature
-               from planes in PixelExtent.Validated(motes.Width, 5 * motes.Height)
+               from block in PixelExtent.Validated(1, 5)
+               from planes in PixelExtent.Validated(motes.Width, block.Height * motes.Height)
                let field = new PixelPass.Kernel(Parameters.Bound(
                    (Func<PixelPass, metal_table_texture> bind) => new Dust_field { particles = Layered(bind), width = (uint)extent.Width, height = (uint)extent.Height },
-                   (value, reads) => new PixelKernel<Dust_field>(value) { Taps = lattices.Count, Tables = [lattice], Planes = reads }), [], planes)
-               let bounds = new PixelPass.Kernel(Unary("dust_order", 1L), [field], motes)
+                   (value, reads) => new PixelKernel<Dust_field>(value) { Taps = lattices.Count, Block = Some(block), Tables = [lattice], Planes = reads }), [], planes)
+               let bounds = new PixelPass.Filtered(field, new ImageFilter.Crop(new Rectangle(0, 0, motes.Width, motes.Height)))
                select (Work)Dispatch(Layered,
                    [
                        new PixelPass.Sorted(bounds, s_descending),

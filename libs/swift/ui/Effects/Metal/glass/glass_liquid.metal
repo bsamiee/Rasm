@@ -35,7 +35,7 @@ struct Organic_glass {
                 const float2 dome_slope = local / metal::max(half_size, float2(1.0F)) * 0.42F;
                 const float3 normal = safe_normalize(float3(gradient * (rim * rim * 2.2F) + dome_slope, 1.0F));
                 const float2 source = at.site.position - normal.xy * record.refraction;
-                const float4 sampled = glass_sampler(at)(source);
+                const float4 sampled = at.clamped_linear()(source);
                 const float3 optical = sampled.rgb * metal::mix(float3(1.0F), float3(0.88F, 0.93F, 0.98F), 0.14F + 0.36F * rim * rim);
                 const float4 refracted = blend_normal_premul(float4(optical, sampled.a), at.site.linear(at.site.colors[0]));
                 const float edge = sdf_aa_stroke(merge.x, 1.5F * at.site.pixel, at.site.pixel);
@@ -70,7 +70,9 @@ struct Liquid_drops {
                            ? density >= 1.0F || draw() < density
                            : draw() < following());
         };
-        const auto merged = [&](const auto& self, const float3 held, const float2 heading, const uint index) __attribute__((always_inline)) -> float3 {
+        const auto merged = [&](const uint index, const metal::float2x3 state) {
+            const float3 held = state[0];
+            const float2 heading = state[1].xy;
             const float2 center = heading * record.orbit;
             const float2 delta = local - center;
             const float distance = metal::fast::length(delta) - record.radius;
@@ -79,9 +81,9 @@ struct Liquid_drops {
                 return float3(metal::mix(held.xy, safe_normalize(delta), share), nearest);
             };
             const float3 next = distance <= record.smoothness + at.site.pixel && retain(index, center) ? beaded() : held;
-            return index + 1U < record.count ? self(self, next, turn * heading, index + 1U) : next;
+            return metal::float2x3(next, float3(turn * heading, 0.0F));
         };
-        const float3 drops = merged(merged, float3(0.0F, 0.0F, FLT_MAX), bearing(record.phase.y), 0U);
+        const float3 drops = fold(0U, record.count, 1U, metal::float2x3(float3(0.0F, 0.0F, FLT_MAX), float3(bearing(record.phase.y), 0.0F)), merged)[0];
         const float fill = sdf_aa_fill(drops.z, at.site.pixel);
         const half4 base = at.center();
         const auto lit = [&] {
@@ -89,7 +91,7 @@ struct Liquid_drops {
             const float3 normal = safe_normalize(float3(drops.xy * (2.0F * rim), 1.0F));
             const float2 source = at.site.position - normal.xy * (record.radius * record.refraction);
             const float4 original = at.site.linear(base);
-            const float4 refracted = glass_sampler(at)(source);
+            const float4 refracted = at.clamped_linear()(source);
             const float edge = sdf_aa_stroke(drops.z, at.site.pixel, at.site.pixel);
             const float4 edged = blend_normal_premul(refracted, at.site.linear(at.site.colors[0]) * edge);
             const float fresnel = dielectric_fresnel(normal.z, 1.333F);
@@ -111,6 +113,7 @@ struct Jelly {
         const float shadow = sdf_analytic_shadow(outer + 0.04F * metal::min(extent.x, extent.y), metal::max(record.edge * 1.4F, 6.0F * at.site.pixel));
         const float fill = sdf_aa_fill(outer, at.site.pixel);
         const half4 base = at.center();
+        const auto cast = [&] { return blend_normal_premul(at.site.linear(base), float4(0.0F, 0.0F, 0.0F, shadow * 0.22F * (1.0F - fill))); };
         const auto lit = [&] {
             const float span = metal::max(metal::min(extent.x, extent.y) * 0.55F + record.edge, at.site.pixel);
             const float cushion = metal::saturate(-outer / span);
@@ -120,29 +123,22 @@ struct Jelly {
             const float2 sine = metal::sin(phase);
             const float2 cosine = metal::cos(phase);
             const float swell = record.swell * record.thickness;
-            const float depth = record.thickness * (0.35F + 0.65F * dome) + swell * sine.x * cosine.y;
+            const float depth = metal::max(record.thickness * (0.35F + 0.65F * dome) + swell * sine.x * cosine.y, 0.0F);
             const float2 shoulder = edge.slope * inverse_stretch * (rim * 1.65F / metal::max(dome, 0.22F));
             const float2 ripple = swell * record.frequency * float2(cosine.x * cosine.y, -sine.x * sine.y);
             const float3 normal = safe_normalize(float3(shoulder + ripple, 1.0F));
             const float4 tint = unpremultiply(at.site.linear(at.site.colors[0]));
-            const float optical = metal::clamp(record.absorption * depth * 0.045F, 0.0F, 3.5F);
-            const float3 attenuation = metal::fast::exp(-metal::max(1.0F - tint.rgb, 0.05F) * (optical * tint.a));
-            const auto tap = glass_sampler(at);
-            const float2 shift = normal.xy * (depth * 0.72F);
-            const float4 center_ref = tap(at.site.position - shift);
-            const float3 dispersed(tap(at.site.position - shift * 0.94F).r, center_ref.g, tap(at.site.position - shift * 1.06F).b);
-            const float3 transmitted = dispersed * attenuation;
-            const float subsurface = metal::saturate(0.18F + 0.42F * rim * rim) * tint.a;
-            const float3 body = metal::mix(transmitted, tint.rgb * (0.45F + 0.55F * dome), subsurface * 0.65F);
-            const float fresnel = dielectric_fresnel(normal.z, 1.44F);
-            const float4 glossy = glass_reflected(at.site, float4(body, metal::max(center_ref.a, tint.a)), normal, record.lighting, 0.18F + 0.82F * fresnel);
-            const float3 inner_glow = tint.rgb * (0.28F * rim * rim * (1.0F - 0.5F * rim) * tint.a);
-            const float4 original = at.site.linear(base);
-            const float4 cast = blend_normal_premul(original, float4(0.0F, 0.0F, 0.0F, shadow * 0.22F * (1.0F - fill)));
-            const float4 jelly = float4(glossy.rgb + inner_glow, glossy.a);
-            return at.site.shown(fill > 0.0F ? metal::mix(cast, jelly, fill) : cast);
+            const float optical_depth = record.absorption * depth * tint.a;
+            const float3 attenuation = metal::fast::exp(-(1.0F - metal::saturate(tint.rgb)) * optical_depth);
+            const float index = optical_reference_ior(record.material, record.index);
+            const Optical_refraction optics{packed_float3(normal), depth, index, record.dispersion, record.material};
+            const float4 sample = depth > 0.0F ? spectral_refraction(at.clamped_linear(), at.site.position, optics) : at.site.linear(base);
+            const float scatter = (1.0F - metal::fast::exp(-optical_depth)) * (1.0F - dome);
+            const float4 transmitted(sample.rgb * attenuation, sample.a);
+            const float4 body = blend_normal_premul(transmitted, float4(tint.rgb, 1.0F) * scatter);
+            return glass_reflected(at.site, body, normal, record.lighting, dielectric_fresnel(normal.z, index));
         };
-        return fill > 0.0F || shadow > 0.0F ? lit() : base;
+        return fill > 0.0F ? at.site.shown(metal::mix(cast(), lit(), fill)) : shadow > 0.0F ? at.site.shown(cast()) : base;
     }
 };
 
@@ -165,11 +161,11 @@ struct Glass_drops {
         const auto bent = [&](const Drop_hit selected) __attribute__((always_inline)) -> half4 {
             const float2 radial = (point - float2(selected.site)) / metal::max(selected.size, pixel);
             const float dome = metal::fast::sqrt(metal::saturate(1.0F - metal::length_squared(radial)));
-            const float3 normal(radial, dome);
+            const float3 normal = safe_normalize(float3(radial, dome));
             const float depth = selected.size * side;
             const Optical_refraction optics{packed_float3(normal), depth * record.depth, record.index, 0.0F, metal_optical_material_water};
             const float2 source = optical_refraction_position(site.position, optics, record.index);
-            const float4 refracted = glass_sampler(at)(source);
+            const float4 refracted = at.clamped_linear()(source);
             const float distance = (metal::fast::length(radial) - 1.0F) * depth;
             const float edge = sdf_aa_stroke(distance, record.rim * site.pixel, site.pixel);
             const float4 rim = blend_normal_premul(refracted, site.linear(site.colors[0]) * edge);
@@ -186,17 +182,23 @@ struct Caustics {
 
     auto operator()(const Layer_site at) const -> half4 {
         const float2 raw = at.site.centered();
-        const float freq = metal::max(metal::fast::length(record.across), 1e-4F);
-        const float2 warp_uv = raw * (freq * 0.45F) + float2(record.phase.x * 0.25F, -record.phase.y * 0.25F);
+        const float freq = metal::max(metal::fast::sqrt(metal::length_squared(record.across) + metal::length_squared(record.down)), 1e-4F);
         const auto warped = [&] {
-            const float2 noise(gradient_noise(warp_uv, 17U), gradient_noise(warp_uv + float2(7.3F, 11.9F), 31U));
+            const float2 tide = float2(metal::fast::cospi(record.phase.x), metal::fast::sinpi(record.phase.y));
+            const float2 warp_uv = raw * (freq * 0.45F) + 0.25F * tide;
+            const float2 noise(gradient_noise(warp_uv, branch(record.seed, 0U)), gradient_noise(warp_uv, branch(record.seed, 1U)));
             return raw + noise * (record.turbulence / freq);
         };
         const auto lit = [&] {
             const float2 point = record.turbulence > 0.0F ? warped() : raw;
             const float4 phase = record.across * point.x + record.down * point.y + record.phase;
-            const float4 sine = metal::fast::sinpi(phase);
-            const float4 cosine = metal::fast::cospi(phase);
+            const auto sinc = [&](const float4 rate) {
+                const float4 span = 0.5F * at.site.pixel * metal::abs(rate);
+                return metal::select(float4(1.0F), metal::fast::sinpi(span) / (M_PI_F * metal::max(span, FLT_MIN)), span > 0.0F);
+            };
+            const float4 band = sinc(record.across) * sinc(record.down);
+            const float4 sine = band * metal::fast::sinpi(phase);
+            const float4 cosine = band * metal::fast::cospi(phase);
             const float4 slopes = record.distance * sine;
             const float2 shift(metal::dot(record.across, slopes), metal::dot(record.down, slopes));
             const float4 scale = (M_PI_F * record.focusing) * record.distance;
@@ -216,7 +218,7 @@ struct Caustics {
                 return float3(focus_of(cosine * shift_cos + sine * shift_sin), center, focus_of(cosine * shift_cos - sine * shift_sin));
             };
             const float3 focus = record.dispersion != 0.0F ? dispersed() : float3(center);
-            const float4 refracted = glass_sampler(at)(at.site.position + shift);
+            const float4 refracted = at.clamped_linear()(at.site.position + shift);
             const float3 tint = metal::saturate(at.site.linear(at.site.colors[0]).rgb);
             const float3 bright = metal::max(focus - 1.0F, 0.0F);
             const float3 shaded = refracted.rgb * metal::mix(float3(1.0F), focus, 0.55F) + bright * tint * (0.42F * refracted.a);
@@ -228,13 +230,8 @@ struct Caustics {
 
 // --- [ENTRY_POINTS] --------------------------------------------------------------------
 
-INSTANTIATE_EFFECT("organic_glass", layer_effect, Organic_glass);
-INSTANTIATE_KERNEL("image_organic_glass", image_effect, Organic_glass);
-INSTANTIATE_EFFECT("liquid_drops", layer_effect, Liquid_drops);
-INSTANTIATE_KERNEL("image_liquid_drops", image_effect, Liquid_drops);
-INSTANTIATE_EFFECT("glass_drops", layer_effect, Glass_drops);
-INSTANTIATE_KERNEL("image_glass_drops", image_effect, Glass_drops);
-INSTANTIATE_EFFECT("jelly", layer_effect, Jelly);
-INSTANTIATE_KERNEL("image_jelly", image_effect, Jelly);
-INSTANTIATE_EFFECT("caustics", layer_effect, Caustics);
-INSTANTIATE_KERNEL("image_caustics", image_effect, Caustics);
+INSTANTIATE_IMAGE_EFFECT("organic_glass", SwiftUI::Layer, Organic_glass);
+INSTANTIATE_IMAGE_EFFECT("liquid_drops", SwiftUI::Layer, Liquid_drops);
+INSTANTIATE_IMAGE_EFFECT("glass_drops", SwiftUI::Layer, Glass_drops);
+INSTANTIATE_IMAGE_EFFECT("jelly", SwiftUI::Layer, Jelly);
+INSTANTIATE_IMAGE_EFFECT("caustics", SwiftUI::Layer, Caustics);

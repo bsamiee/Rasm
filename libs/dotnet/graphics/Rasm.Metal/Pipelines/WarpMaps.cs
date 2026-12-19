@@ -69,7 +69,7 @@ internal static class WarpMaps {
                 from field in Lower(displacement.Field)
                 let record = Parameters.Of(new Displacement_map_parameters {
                     map = header with { kind = Coordinate_map_code.displacement }, center = displacement.Center, field = field.Code,
-                }).Appending(field.Value.Bytes.AsSpan())
+                }).Record(field.Value)
                 select (Seq(record), field.Work, window),
             CoordinateMap.Polar polar => (Seq(Parameters.Of(new Polar_map_parameters {
                 map = header with { kind = Coordinate_map_code.polar },

@@ -21,10 +21,10 @@ constexpr constant uint match_moments = 2U + match_zone_columns;
 
 inline auto wrap_pi(const float angle) -> float { return angle - math_tau * metal::round(angle / math_tau); }
 
-inline auto soft_sdr(const float3 rgb) -> float3 {
+inline auto exposure_separated(const float3 rgb) -> float4 {
     const float3 positive = metal::max(rgb, 0.0F);
-    const float peak = metal::max3(positive.r, positive.g, positive.b);
-    return peak > 1.0F ? positive / peak : positive;
+    const float gain = metal::max(metal::max3(positive.r, positive.g, positive.b), 1.0F);
+    return float4(positive / gain, gain);
 }
 
 inline auto zone_weight(const float lightness, const uint zone) -> float {
@@ -45,14 +45,14 @@ inline auto inv_cdf(const threadgroup float2* const cdf, const float probability
 }
 
 inline auto sym2_sqrt(const float3 m) -> float3 {
-    const float det = metal::max(m.x * m.z - m.y * m.y, 1e-12F);
+    const float det = metal::max(metal::fma(m.x, m.z, -m.y * m.y), 1e-12F);
     const float s = metal::sqrt(det);
     const float t = metal::sqrt(metal::max(m.x + m.z + 2.0F * s, 1e-12F));
     return float3((m.x + s) / t, m.y / t, (m.z + s) / t);
 }
 
 inline auto sym2_inv(const float3 m) -> float3 {
-    const float det = metal::max(m.x * m.z - m.y * m.y, 1e-12F);
+    const float det = metal::max(metal::fma(m.x, m.z, -m.y * m.y), 1e-12F);
     return float3(m.z, -m.y, m.x) / det;
 }
 
@@ -86,24 +86,18 @@ inline auto monge_kantorovich_2d(const float3 cov_src, const float3 cov_ref) -> 
     return sym2_clamp_eigenvalues(sym2_sandwich(s_inv_half, inner_sqrt), 0.58F, 1.42F);
 }
 
-inline auto soft_cap_2d(const float2 value, const float cap) -> float2 {
-    const float mag = metal::length(value);
-    const float capped = cap > 0.0F ? cap * mag / (cap + mag) : 0.0F;
-    return value * safe_div(capped, mag);
-}
+inline auto soft_cap_2d(const float2 value, const float cap) -> float2 { return cap > 0.0F ? value * (cap / (cap + metal::length(value))) : float2(0.0F); }
 
 inline auto oklab_gamut_clip(const float3 lab) -> float3 {
     const float3 raw = oklab_to_rgb(lab);
     const bool inside = metal::all(raw >= 0.0F && raw <= 1.0F);
     const auto clipped = [&] {
         const float l = metal::saturate(lab.x);
-        const auto search = [&](const auto& self, const float lo, const float hi, const uint step) -> float {
-            const float mid = 0.5F * (lo + hi);
+        const float scale = fold(0U, 8U, 1U, float2(0.0F, 1.0F), [&](const uint, const float2 range) {
+            const float mid = 0.5F * (range.x + range.y);
             const float3 rgb = oklab_to_rgb(float3(l, lab.yz * mid));
-            const bool ok = metal::all(rgb >= 0.0F && rgb <= 1.0F);
-            return step < 8U ? self(self, ok ? mid : lo, ok ? hi : mid, step + 1U) : lo;
-        };
-        const float scale = search(search, 0.0F, 1.0F, 0U);
+            return metal::all(rgb >= 0.0F && rgb <= 1.0F) ? float2(mid, range.y) : float2(range.x, mid);
+        }).x;
         return metal::saturate(oklab_to_rgb(float3(l, lab.yz * scale)));
     };
     return inside ? raw : clipped();
@@ -158,21 +152,21 @@ inline auto circular(const uint bin, const int offset) -> uint { return uint((in
             const float2 uv = metal::fract(0.5F + float(index * samples_per_thread + s) * match_r2_step);
             const float4 texel = image.read(metal::min(uint2(uv * float2(extent)), extent - 1U));
             const float4 straight = unpremultiply_translucent(texel);
-            const bool valid = straight.a > 0.0F && present(straight);
-            const float3 lab = valid ? rgb_to_oklab(soft_sdr(straight.rgb)) : float3(0.0F);
+            const uint mass = present(straight) ? uint(metal::saturate(straight.a) * match_fixed_scale + 0.5F) : 0U;
+            const float gate = float(mass) / match_fixed_scale;
+            const float3 lab = mass > 0U ? rgb_to_oklab(exposure_separated(straight.rgb).rgb) : float3(0.0F);
             const float l = metal::saturate(lab.x);
             const float2 ab = lab.yz;
             const float chroma = metal::length(ab);
             const uint l_bin = metal::min(uint(l * float(match_bins - 1U) + 0.5F), match_bins - 1U);
-            static_cast<void>(valid ? metal::atomic_fetch_add_explicit(&l_hist[base + l_bin], 1U, metal::memory_order_relaxed) : 0U);
+            static_cast<void>(mass > 0U ? metal::atomic_fetch_add_explicit(&l_hist[base + l_bin], mass, metal::memory_order_relaxed) : 0U);
             const float hue_norm = chroma > 0.0F ? metal::fract(metal::precise::atan2(ab.y, ab.x) / math_tau) : 0.0F;
             const uint h_bin = metal::min(uint(hue_norm * float(match_bins)), match_bins - 1U);
-            const float cw = valid ? smootherstep(0.015F, 0.055F, chroma) : 0.0F;
+            const float cw = gate * smootherstep(0.015F, 0.055F, chroma);
             const uint cw_u = uint(cw * match_fixed_scale + 0.5F);
             const uint cc_u = uint(cw * metal::min(chroma, 0.5F) * match_fixed_scale + 0.5F);
             static_cast<void>(cw_u > 0U ? metal::atomic_fetch_add_explicit(&h_weight[base + h_bin], cw_u, metal::memory_order_relaxed) : 0U);
             static_cast<void>(cc_u > 0U ? metal::atomic_fetch_add_explicit(&h_chroma[base + h_bin], cc_u, metal::memory_order_relaxed) : 0U);
-            const float gate = float(valid);
             const float low_gate = metal::fast::exp(-(chroma / 0.085F) * (chroma / 0.085F));
             deposit(0U, gate * float4(l, l * l, chroma, 1.0F));
             deposit(1U, gate * float4(ab, 0.0F, 0.0F));
@@ -187,16 +181,14 @@ inline auto circular(const uint bin, const int offset) -> uint { return uint((in
     measure(source, 0U);
     measure(reference, 1U);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const auto sum_of = [&](const uint side, const uint slot) __attribute__((always_inline)) {
-        const auto channel = [&](const uint at) __attribute__((always_inline)) { return metal::atomic_load_explicit(&moments[(side * match_moments + slot) * 4U + at], metal::memory_order_relaxed); };
-        return float4(channel(0U), channel(1U), channel(2U), channel(3U));
-    };
-    const auto count_of = [&](const uint side) __attribute__((always_inline)) { return metal::max(sum_of(side, 0U).w, 1.0F); };
+    const auto channel = [&](const uint side, const uint slot, const uint at) { return metal::atomic_load_explicit(&moments[(side * match_moments + slot) * 4U + at], metal::memory_order_relaxed); };
+    const auto sum_of = [&](const uint side, const uint slot) { return float4(channel(side, slot, 0U), channel(side, slot, 1U), channel(side, slot, 2U), channel(side, slot, 3U)); };
+    const auto count_of = [&](const uint side) { return metal::max(channel(side, 0U, 3U), 1.0F / match_fixed_scale); };
     const auto global_row = [&](const uint row) -> float4 {
         const auto measured = [&] {
             const float4 sums = sum_of(row, 0U);
-            const float mean = sums.x / count_of(row);
-            return float4(mean, metal::sqrt(metal::max(sums.y / count_of(row) - mean * mean, 0.0F)), sums.z / count_of(row), sums.w);
+            const float3 mean = sums.xyz / metal::max(sums.w, 1.0F / match_fixed_scale);
+            return float4(mean.x, metal::sqrt(metal::max(metal::fma(-mean.x, mean.x, mean.y), 0.0F)), mean.z, sums.w);
         };
         const auto mean_ab = [&](const uint side) __attribute__((always_inline)) { return sum_of(side, 1U).xy / count_of(side); };
         return row < 2U ? measured() : float4(mean_ab(0U), mean_ab(1U));
@@ -209,7 +201,8 @@ inline auto circular(const uint bin, const int offset) -> uint { return uint((in
         const float2 mean_ab = weighted.xy / w;
         const auto spread = [&] {
             const float4 squares = sum_of(side, 3U + 3U * zone) / w;
-            return float4(metal::max(squares.x - mean_ab.x * mean_ab.x, 0.0F), squares.y - mean_ab.x * mean_ab.y, metal::max(squares.z - mean_ab.y * mean_ab.y, 0.0F), 0.0F);
+            const float3 centered = metal::fma(-mean_ab.xxy, mean_ab.xyy, squares.xyz);
+            return float4(metal::max(centered.x, 0.0F), centered.y, metal::max(centered.z, 0.0F), 0.0F);
         };
         const auto neutral = [&] {
             const float4 gated = sum_of(side, 4U + 3U * zone);
@@ -218,10 +211,12 @@ inline auto circular(const uint bin, const int offset) -> uint { return uint((in
         return row % 3U == 0U ? float4(mean_ab, weighted.z / count_of(side), weighted.w / w) : row % 3U == 1U ? spread() : neutral();
     };
     each(index, match_bins, width, [&](const uint bin) {
-        const float2 totals(count_of(0U), count_of(1U));
+        const float2 mass(channel(0U, 0U, 3U), channel(1U, 0U, 3U));
+        const float2 totals = metal::max(mass, 1.0F / match_fixed_scale);
         const auto histogram = [&](threadgroup metal::atomic_uint* const bins, const uint side)
                                    __attribute__((always_inline)) { return float(metal::atomic_load_explicit(&bins[side * match_bins + bin], metal::memory_order_relaxed)); };
-        output.write(float4(histogram(l_hist, 0U) / totals.x, histogram(l_hist, 1U) / totals.y, sum_of(0U, 0U).w, sum_of(1U, 0U).w), uint2(bin, 0U));
+        const float2 luma = float2(histogram(l_hist, 0U), histogram(l_hist, 1U)) / (totals * match_fixed_scale);
+        output.write(float4(luma, mass), uint2(bin, 0U));
         output.write(
             float4(histogram(h_weight, 0U) / totals.x, histogram(h_chroma, 0U) / totals.x, histogram(h_weight, 1U) / totals.y, histogram(h_chroma, 1U) / totals.y) / match_fixed_scale, uint2(bin, 1U));
         output.write(bin < 2U * match_zone_columns ? zone_row(bin) : float4(0.0F), uint2(bin, 2U));
@@ -242,10 +237,9 @@ inline auto circular(const uint bin, const int offset) -> uint { return uint((in
     threadgroup float2 zone_delta[match_zones];
     threadgroup float3 zone_mat[match_zones];
     threadgroup float2 damping;
-    const bool valid = stats.read(uint2(0U, 3U)).w >= 1.0F && stats.read(uint2(1U, 3U)).w >= 1.0F;
+    const bool valid = metal::all(stats.read(uint2(0U, 0U)).zw >= 1.0F / match_fixed_scale);
     each(index, match_bins, width, [&](const uint bin) {
-        const float4 h = stats.read(uint2(bin, 1U));
-        hue_histogram[bin] = float4(h.xyz, safe_div(h.w, h.z));
+        hue_histogram[bin] = stats.read(uint2(bin, 1U));
         const float angle = wrap_pi(float(bin) * (math_tau / float(match_bins)));
         const float radius = angle / 0.38F;
         hue_kernel[bin] = metal::fast::exp(-0.5F * radius * radius) * float3(metal::sin(angle), metal::cos(angle), 1.0F);
@@ -300,34 +294,36 @@ inline auto circular(const uint bin, const int offset) -> uint { return uint((in
         zone_mat[z] = metal::mix(float3(1.0F, 0.0F, 1.0F), mk, 0.80F * color_damp * support);
     });
     each(index, match_bins, width, [&](const uint bin) {
-        const float4 rotation = summed(match_bins, [&](const uint j) {
+        const auto response = summed(match_bins, [&](const uint j) {
             const float3 basis = hue_kernel[circular(j, -int(bin))];
-            const float2 reference = hue_histogram[j].zw;
-            return reference.x * float4(basis, basis.z * reference.y);
+            const float4 hues = hue_histogram[j];
+            return metal::float4x2(hues.xz * basis.x, hues.xz * basis.y, hues.xz * basis.z, hues.yw * basis.z);
         });
-        const float support = smootherstep(0.002F, 0.025F, rotation.z);
-        const float raw_shift = rotation.z > 1e-6F ? metal::precise::atan2(rotation.x, metal::max(rotation.y, 1e-6F)) : 0.0F;
+        const float support = smootherstep(0.002F, 0.025F, metal::min(response[2].x, response[2].y));
+        const float2 across = response[1];
+        const float2 perpendicular = response[0];
+        const float raw_shift = support > 0.0F ? metal::precise::atan2(across.x * perpendicular.y - perpendicular.x * across.y, across.x * across.y + perpendicular.x * perpendicular.y) : 0.0F;
         const float max_rot = 0.20F * color_damp * support;
         const float abs_shift = metal::abs(raw_shift);
         const float hue_shift = valid ? metal::copysign(max_rot > 0.0F ? max_rot * abs_shift / (max_rot + abs_shift) : 0.0F, raw_shift) : 0.0F;
-        const float2 source = hue_histogram[bin].xy;
-        const float src_c = safe_div(source.y, source.x, 0.04F);
-        const float ref_c = safe_div(rotation.w, rotation.z, src_c);
-        const float ratio = metal::clamp(safe_div(ref_c, metal::max(src_c, 0.025F), 1.0F), 0.72F, 1.32F);
+        const float2 chroma = metal::max(safe_div(response[3], response[2], float2(0.04F)), 0.025F);
+        const float ratio = metal::clamp(chroma.y / chroma.x, 0.72F, 1.32F);
         hue_parameters[bin] = float2(hue_shift, valid ? metal::mix(1.0F, ratio, 0.55F * color_damp * support) : 1.0F);
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(index, match_bins, width, [&](const uint bin) {
         const float l = float(bin) / float(match_bins - 1U);
-        const float3 shift = summed(match_zones, [&](const uint z) { return zone_weight(l, z) * float3(zone_delta[z], 1.0F); });
-        const float3 mat = summed(match_zones, [&](const uint z) { return zone_weight(l, z) * zone_mat[z]; }) / shift.z;
+        const auto filtered = summed(match_zones, [&](const uint z) { return zone_weight(l, z) * metal::float2x3(float3(zone_delta[z], 1.0F), zone_mat[z]); });
+        const float3 shift = filtered[0];
+        const float3 mat = filtered[1] / shift.z;
         const float2 d_ab = safe_div(shift.xy, shift.zz) * metal::fast::powr(metal::max(metal::sinpi(l), 0.0F), 0.65F);
         const float3 hue = smoothed<8>(14.0F, [&](const int d) { return float3(hue_parameters[circular(bin, d)], 1.0F); });
-        const auto tone = [&] {
-            const float2 blend = smoothed<4>(3.24F, [&](const int d) { return float2(bounded_tone[metal::clamp(int(bin) + d, 0, int(match_bins) - 1)], 1.0F); });
-            return blend.x / blend.y;
-        };
-        output.write(float4(bin == 0U ? 0.0F : bin == match_bins - 1U ? 1.0F : tone(), d_ab, tone_damp), uint2(bin, 0U));
+        const float2 tone = smoothed<4>(3.24F, [&](const int d) {
+            const int neighbor = metal::clamp(int(bin) + d, 0, int(match_bins) - 1);
+            return float2(bounded_tone[neighbor] - float(neighbor) / float(match_bins - 1U), 1.0F);
+        });
+        const float mapped = bin == 0U || bin + 1U == match_bins ? l : metal::saturate(l + tone.x / tone.y);
+        output.write(float4(mapped, d_ab, tone_damp), uint2(bin, 0U));
         output.write(float4(mat, color_damp), uint2(bin, 1U));
         output.write(float4(hue.xy / hue.z, 0.0F, 0.0F), uint2(bin, 2U));
     });
@@ -343,47 +339,45 @@ inline auto circular(const uint bin, const int offset) -> uint { return uint((in
     const float4 texel = source.read(at);
     const float4 straight = unpremultiply_translucent(texel);
     const auto matched = [&] {
-        const float3 positive = metal::max(straight.rgb, 0.0F);
-        const float peak = metal::max3(positive.r, positive.g, positive.b);
-        const float hdr_gain = peak > 1.0F ? peak : 1.0F;
-        const float3 sdr = positive / hdr_gain;
-        const float3 lab = rgb_to_oklab(sdr);
+        const float4 separated = exposure_separated(straight.rgb);
+        const float3 lab = rgb_to_oklab(separated.rgb);
         const float l = metal::saturate(lab.x);
         const float2 ab = lab.yz;
-        const float chroma = metal::length(ab);
         const float lx = l * float(match_bins - 1U) + 0.5F;
         const float4 row0 = model.sample(linear, float2(lx, 0.5F));
-        const float4 row1 = model.sample(linear, float2(lx, 1.5F));
-        const float hue_angle = chroma > 0.0F ? metal::precise::atan2(ab.y, ab.x) : 0.0F;
-        const float hue_pos = metal::fract(hue_angle / math_tau) * float(match_bins) - 0.5F;
-        const int h0_raw = int(metal::floor(hue_pos));
-        const float h_frac = hue_pos - float(h0_raw);
-        const uint h0 = uint((h0_raw + int(match_bins)) % int(match_bins));
-        const uint h1 = (h0 + 1U) % match_bins;
-        const float2 h_params = metal::mix(model.read(uint2(h0, 2U)).xy, model.read(uint2(h1, 2U)).xy, h_frac);
-        const float achromatic = metal::fast::exp(-(chroma / 0.032F) * (chroma / 0.032F));
-        const float extreme_l = 1.0F - smootherstep(0.0F, 0.14F, l) * (1.0F - smootherstep(0.86F, 1.0F, l));
-        const float neutral_w = metal::max(achromatic * 0.90F, extreme_l * 0.85F);
-        const float neutral_guard = 1.0F - settings.neutral_protection * neutral_w;
-        const float dh_skin = wrap_pi(hue_angle - 0.74F);
-        const float skin_h = metal::fast::exp(-0.5F * (dh_skin / 0.38F) * (dh_skin / 0.38F));
-        const float skin_c = smootherstep(0.016F, 0.042F, chroma) * (1.0F - smootherstep(0.115F, 0.175F, chroma));
-        const float skin_l = smootherstep(0.16F, 0.30F, l) * (1.0F - smootherstep(0.84F, 0.94F, l));
-        const float skin_w = skin_h * skin_c * skin_l;
-        const float skin_guard = 1.0F - 0.82F * settings.skin_protection * skin_w;
-        const float color_weight = settings.strength * settings.color * neutral_guard * skin_guard;
-        const float2 ab_matrix = float2(row1.x * ab.x + row1.y * ab.y, row1.y * ab.x + row1.z * ab.y);
-        const float chroma_gate = smootherstep(0.012F, 0.045F, chroma);
-        const float2 ab_hued = rotation(h_params.x * chroma_gate) * (ab_matrix * metal::mix(1.0F, h_params.y, chroma_gate));
-        const float2 ab_target = ab_hued + row0.yz;
-        const float2 ab_mixed = metal::mix(ab, ab_target, color_weight);
-        const float mixed_chroma = metal::length(ab_mixed);
-        const float skin_floor = metal::mix(mixed_chroma, metal::max(mixed_chroma, 0.84F * chroma), settings.skin_protection * skin_w);
-        const float2 ab_new = mixed_chroma > 1e-6F ? ab_mixed * (skin_floor / mixed_chroma) : ab_mixed;
-        const float l_new = metal::mix(l, row0.x, settings.strength * settings.tone);
-        const float3 mapped = oklab_gamut_clip(float3(l_new, ab_new)) * hdr_gain;
-        const float3 negative_part = metal::min(straight.rgb, 0.0F);
-        return premultiply_translucent(float4(mapped + negative_part, texel.a));
+        const float4 row1 = settings.color > 0.0F ? model.sample(linear, float2(lx, 1.5F)) : float4(0.0F);
+        const auto adjusted = [&] {
+            const float chroma = metal::length(ab);
+            const float hue = chroma > 0.0F ? metal::precise::atan2(ab.y, ab.x) : 0.0F;
+            const float at_hue = metal::fract(hue / math_tau) * float(match_bins) - 0.5F;
+            const uint h0 = circular(0U, int(metal::floor(at_hue)));
+            const float2 h = metal::mix(model.read(uint2(h0, 2U)).xy, model.read(uint2(circular(h0, 1), 2U)).xy, metal::fract(at_hue));
+            const auto neutral = [&] {
+                const float gray = chroma / 0.032F;
+                const float extreme = 1.0F - smootherstep(0.0F, 0.14F, l) * (1.0F - smootherstep(0.86F, 1.0F, l));
+                return settings.neutral_protection * metal::max(0.90F * metal::fast::exp(-gray * gray), 0.85F * extreme);
+            };
+            const auto skin = [&] {
+                const float distance = wrap_pi(hue - 0.74F) / 0.38F;
+                const float saturation = smootherstep(0.016F, 0.042F, chroma) * (1.0F - smootherstep(0.115F, 0.175F, chroma));
+                const float lightness = smootherstep(0.16F, 0.30F, l) * (1.0F - smootherstep(0.84F, 0.94F, l));
+                return settings.skin_protection * metal::fast::exp(-0.5F * distance * distance) * saturation * lightness;
+            };
+            const float protected_skin = settings.skin_protection > 0.0F ? skin() : 0.0F;
+            const float protected_neutral = settings.neutral_protection > 0.0F ? neutral() : 0.0F;
+            const float weight = settings.strength * settings.color * (1.0F - protected_neutral) * (1.0F - 0.82F * protected_skin);
+            const metal::float2x2 matrix(row1.xy, row1.yz);
+            const float gate = smootherstep(0.012F, 0.045F, chroma);
+            const float2 target = rotation(h.x * gate) * (matrix * ab * metal::mix(1.0F, h.y, gate)) + row0.yz;
+            const float2 mixed = metal::mix(ab, target, weight);
+            const float amplitude = metal::length(mixed);
+            return protected_skin > 0.0F && amplitude > 1e-6F ? mixed * (metal::mix(amplitude, metal::max(amplitude, 0.84F * chroma), protected_skin) / amplitude) : mixed;
+        };
+        const float2 ab_new = row1.w > 0.0F ? adjusted() : ab;
+        const float l_new = row0.w > 0.0F ? metal::mix(l, row0.x, settings.strength * settings.tone) : l;
+        const bool changed = l_new != l || metal::any(ab_new != ab);
+        const auto mapped = [&] { return oklab_gamut_clip(float3(l_new, ab_new)) * separated.a + metal::min(straight.rgb, 0.0F); };
+        return changed ? premultiply_translucent(float4(mapped(), texel.a)) : texel;
     };
     const bool active = settings.strength > 0.0F && (settings.tone > 0.0F || settings.color > 0.0F) && straight.a > 0.0F && present(straight);
     output.write(active ? matched() : texel, at);

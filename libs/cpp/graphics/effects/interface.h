@@ -113,6 +113,7 @@ typedef struct shader_liquid_level {
     simd_float4 rim;
     simd_float2 waves;
     simd_float2 phase;
+    simd_float2 back_phase;
     float value;
     float tilt;
     float amplitude;

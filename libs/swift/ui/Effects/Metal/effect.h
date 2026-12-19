@@ -59,6 +59,13 @@ struct Layer_site {
 
     auto clamped(const float2 at) const -> half4 { return swiftui_sample_clamped(layer, at, site.bounds); }
 
+    auto clamped_linear() const {
+        const float2 inset = 0.5F * metal::min(float2(site.pixel), site.bounds.zw);
+        const float4 limits(site.bounds.xy + inset, site.bounds.xy + site.bounds.zw - inset);
+        return [limits, source = layer, encoding = site.encoding](
+                   const float2 point) { return display_decoded_premultiplied(float4(source.sample(metal::clamp(point, limits.xy, limits.zw))), encoding); };
+    }
+
     auto tap(const float2 offset) const -> half4 { return sample(site.position + offset); }
 
     auto center() const -> half4 { return sample(site.position); }
@@ -146,20 +153,21 @@ template <typename Effect, typename At>
     return {bounds, position, swiftui_pixel_width(position), swiftui_display_encoding(palette[0], palette[1]), color, palette + 2, payload, image};
 }
 
-template <typename Effect, typename At>
-[[gnu::always_inline]] static inline auto whole(const At at, const device void* const record, const int size) -> half4 {
+[[gnu::always_inline]] static inline auto view_site(
+    const float2 position, const SwiftUI::Layer layer, const float4 bounds, const device uchar* const payload, const device half4* const palette, const metal::texture2d<half> image) -> Layer_site {
+    return {view_site(position, half4(0.0H), bounds, payload, palette, image), layer};
+}
+
+template <typename Input, typename Effect>
+[[stitchable]] half4 view_effect(
+    const float2 position, const Input input, const float4 bounds, const device void* const record, const int size, const device half4* const palette, const int, const metal::texture2d<half> image) {
+    const auto at = view_site(position, input, bounds, payload_of<Effect>(record), palette, image);
     return load_record<Effect>(record, size, [&] { return at.center(); }, [&](const Effect effect) { return effect(at); });
 }
 
-template <typename Effect>
-[[stitchable]] half4 color_effect(
-    const float2 position, const half4 color, const float4 bounds, const device void* const record, const int size, const device half4* const palette, const int, const metal::texture2d<half> image) {
-    return whole<Effect>(view_site(position, color, bounds, payload_of<Effect>(record), palette, image), record, size);
-}
-
-template <typename Effect>
-[[stitchable]] half4 limited_color_effect(const float2 position,
-    const half4 color,
+template <typename Input, typename Effect>
+[[stitchable]] half4 limited_view_effect(const float2 position,
+    const Input input,
     const float4 bounds,
     const device void* const record,
     const int size,
@@ -168,41 +176,15 @@ template <typename Effect>
     const metal::texture2d<half> image,
     const device void* const limit,
     const int limit_size) {
-    return applied<Effect>(view_site(position, color, bounds, payload_of<Effect>(record), palette, image), record, size, image, limit, limit_size);
+    return applied<Effect>(view_site(position, input, bounds, payload_of<Effect>(record), palette, image), record, size, image, limit, limit_size);
 }
 
-template <typename Effect>
-[[stitchable]] half4 layer_effect(const float2 position,
-    const SwiftUI::Layer layer,
-    const float4 bounds,
-    const device void* const record,
-    const int size,
-    const device half4* const palette,
-    const int,
-    const metal::texture2d<half> image) {
-    return whole<Effect>(Layer_site{view_site(position, half4(0.0H), bounds, payload_of<Effect>(record), palette, image), layer}, record, size);
-}
+#define INSTANTIATE_EFFECT(name, input, ...) \
+    INSTANTIATE_STITCHABLE(name, view_effect, input, __VA_ARGS__); \
+    INSTANTIATE_STITCHABLE("limited_" name, limited_view_effect, input, __VA_ARGS__)
 
-template <typename Effect>
-[[stitchable]] half4 limited_layer_effect(const float2 position,
-    const SwiftUI::Layer layer,
-    const float4 bounds,
-    const device void* const record,
-    const int size,
-    const device half4* const palette,
-    const int,
-    const metal::texture2d<half> image,
-    const device void* const limit,
-    const int limit_size) {
-    return applied<Effect>(Layer_site{view_site(position, half4(0.0H), bounds, payload_of<Effect>(record), palette, image), layer}, record, size, image, limit, limit_size);
-}
-
-#define INSTANTIATE_EFFECT(name, form, ...) \
-    INSTANTIATE_STITCHABLE(name, form, __VA_ARGS__); \
-    INSTANTIATE_STITCHABLE("limited_" name, limited_##form, __VA_ARGS__)
-
-#define INSTANTIATE_IMAGE_EFFECT(name, form, ...) \
-    INSTANTIATE_EFFECT(name, form, __VA_ARGS__); \
+#define INSTANTIATE_IMAGE_EFFECT(name, input, ...) \
+    INSTANTIATE_EFFECT(name, input, __VA_ARGS__); \
     INSTANTIATE_KERNEL("image_" name, image_effect, __VA_ARGS__)
 
 // --- [TEXTURES]
@@ -211,18 +193,6 @@ static inline auto texture_layer(const uint2 extent, const metal::texture2d<half
     const float2 scale = 1.0F / (float2(extent) * frame.pixel);
     const float2 texel = 0.5F / float2(source.get_width(), source.get_height());
     return {source, {float2(scale.x, 0.0F), float2(0.0F, scale.y), float2(0.0F), texel, 1.0F - texel}};
-}
-
-static inline auto texture_color_site(const uint2 pixel,
-    const uint2 extent,
-    const metal::texture2d<half> source,
-    const metal::texture2d<half> image,
-    const shader_effect_frame frame,
-    const device half4* const colors,
-    const device uchar* const payload) -> Site {
-    const float2 position = (float2(pixel) + 0.5F) * frame.pixel;
-    const SwiftUI::Layer layer = texture_layer(extent, source, frame);
-    return {float4(float2(0.0F), float2(extent) * frame.pixel), position, frame.pixel, frame.encoding, layer.sample(position), colors, payload, image};
 }
 
 static inline auto texture_layer_site(const uint2 pixel,
@@ -238,33 +208,20 @@ static inline auto texture_layer_site(const uint2 pixel,
 }
 
 template <typename Effect, typename = decltype(metal::declval<const Effect>()(metal::declval<Site>()))>
-[[gnu::always_inline]] static inline auto image_applied(const uint2 pixel,
-    const uint2 extent,
-    const metal::texture2d<half> source,
-    const metal::texture2d<half> image,
-    const metal::texture2d<half> mask,
-    const shader_effect_frame frame,
-    const device void* const record,
-    const device half4* const colors,
-    const device shader_limit* const limit,
-    int) -> half4 {
-    const Site at = texture_color_site(pixel, extent, source, image, frame, colors, payload_of<Effect>(record));
-    return applied<Effect>(at, record, frame.size, mask, limit, int(sizeof(shader_limit)));
+static inline auto image_site(const Layer_site at, int) -> Site {
+    const auto [bounds, position, pixel, encoding, color, colors, payload, image] = at.site;
+    return {bounds, position, pixel, encoding, at.layer.sample(position), colors, payload, image};
 }
 
 template <typename Effect>
-[[gnu::always_inline]] static inline auto image_applied(const uint2 pixel,
-    const uint2 extent,
-    const metal::texture2d<half> source,
-    const metal::texture2d<half> image,
-    const metal::texture2d<half> mask,
-    const shader_effect_frame frame,
-    const device void* const record,
-    const device half4* const colors,
-    const device shader_limit* const limit,
-    long) -> half4 {
-    const Layer_site at = texture_layer_site(pixel, extent, source, image, frame, colors, payload_of<Effect>(record));
-    return applied<Effect>(at, record, frame.size, mask, limit, int(sizeof(shader_limit)));
+static inline auto image_site(const Layer_site at, long) -> Layer_site {
+    return at;
+}
+
+template <typename Effect>
+[[gnu::always_inline]] static inline auto image_applied(
+    const Layer_site layer, const metal::texture2d<half> mask, const device void* const record, const int size, const device shader_limit* const limit) -> half4 {
+    return applied<Effect>(image_site<Effect>(layer, 0), record, size, mask, limit, int(sizeof(shader_limit)));
 }
 
 template <typename Effect>
@@ -277,5 +234,6 @@ template <typename Effect>
     const device half4* const colors [[buffer(2)]],
     const device shader_limit* const limit [[buffer(3)]],
     const uint2 pixel [[thread_position_in_grid]]) {
-    output.write(image_applied<Effect>(pixel, uint2(output.get_width(), output.get_height()), source, image, mask, frame, record, colors, limit, 0), pixel);
+    const auto layer = texture_layer_site(pixel, uint2(output.get_width(), output.get_height()), source, image, frame, colors, payload_of<Effect>(record));
+    output.write(image_applied<Effect>(layer, mask, record, frame.size, limit), pixel);
 }

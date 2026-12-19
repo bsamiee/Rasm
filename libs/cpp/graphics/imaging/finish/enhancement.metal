@@ -4,8 +4,15 @@
 #include "graphics/imaging/finish/enhancement.h"
 #include "graphics/imaging/grid.h"
 #include "graphics/shading/color.h"
-#include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace {
+
+inline auto luminance(const float4 color, const float3 coefficients) -> float { return metal::dot(coefficients, color.rgb) / translucency(color.a); }
+
+}
 
 // --- [GUIDED_FILTER] -------------------------------------------------------------------
 
@@ -16,14 +23,8 @@
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
     each(position.y, parameters.rows, parameters.rows, [&](const uint) {
-        const float2 pixel = 1.0F / float2(output.get_width(), parameters.rows);
-        const float2 at = (float2(position) + 0.5F) * pixel;
-        const auto mean = [&](const auto image) { return enhancement::subpixel_mean(at, 0.25F * pixel, [&](const float2 uv) { return image.sample(enhancement::mip_sampler, uv); }); };
-        const float4 source = mean(input);
-        const float4 guided = parameters.external_guide != 0U ? mean(guide) : source;
-        const float level = metal::dot(float3(parameters.luminance), unpremultiply_translucent(guided).rgb);
-        const auto channels = [&](const auto... channel) { (output.write(enhancement::moments(source[channel], level), position + uint2(0U, channel * parameters.rows)), ...); };
-        channels(0U, 1U, 2U, 3U);
+        const auto level = [&](const float4 color) { return luminance(color, float3(parameters.luminance)); };
+        enhancement::guided_moments(output, input, guide, position, parameters.rows, 4U, parameters.external_guide != 0U, level);
     });
 }
 
@@ -32,14 +33,8 @@
     constant Guided_average& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
-    const float row = float(position.y / parameters.rows * parameters.rows);
-    const float2 first(0.5F, row + 0.5F);
-    const float2 last(float(output.get_width()) - 0.5F, row + float(parameters.rows) - 0.5F);
-    const float2 center = float2(position) + 0.5F;
     const float2 step(1U - parameters.column, parameters.column);
-    const auto tap = [&](const float offset) __attribute__((always_inline)) { return input.sample(enhancement::pixel_sampler, metal::clamp(center + step * offset, first, last)); };
-    const float4 mean = enhancement::box_mean(parameters.radius, tap);
-    output.write(parameters.tolerance > 0.0F ? enhancement::regression(mean, parameters.tolerance) : mean, position);
+    output.write(enhancement::guided_average(input, position, parameters.rows, parameters.radius, step, parameters.tolerance), position);
 }
 
 [[kernel]] void guided_reconstruction(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -48,15 +43,8 @@
     constant Guided_reconstruction& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
-    const float rows = float(parameters.rows);
-    const float2 low = (float2(position) + 0.5F) / float2(texture_extent(output)) * float2(fitted.get_width(), rows);
-    const float row = metal::clamp(low.y, 0.5F, rows - 0.5F);
-    const float level = metal::dot(float3(parameters.luminance), unpremultiply_translucent(guide.read(position)).rgb);
-    const auto channel = [&](const uint band) {
-        const float2 model = fitted.sample(enhancement::pixel_sampler, float2(low.x, row + float(band) * rows)).xy;
-        return enhancement::guided_value(model, level);
-    };
-    output.write(enhancement::guided_color(channel), position);
+    const float level = luminance(guide.read(position), float3(parameters.luminance));
+    output.write(enhancement::guided_reconstruction(fitted, position, texture_extent(output), parameters.rows, 4U, level), position);
 }
 
 // --- [DEHAZE] --------------------------------------------------------------------------
@@ -86,8 +74,8 @@
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
     const float distance = depth.read(position).r;
-    const float veil = optical_coverage(distance * parameters.density);
-    const float haze = surface_depth(distance) ? metal::min(veil, enhancement::dark_channel(picture.read(position), float3(parameters.air))) : 0.0F;
+    const float veil = enhancement::depth_haze(distance, parameters.density);
+    const float haze = veil > 0.0F ? metal::min(veil, enhancement::dark_channel(picture.read(position), float3(parameters.air))) : 0.0F;
     output.write(float4(haze, 0.0F, 0.0F, 1.0F), position);
 }
 
@@ -114,18 +102,20 @@
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
     const Detail_pyramid parameters = *reinterpret_cast<const device Detail_pyramid*>(buffer);
-    const auto level = [&](const float4 color) __attribute__((always_inline)) { return metal::dot(float3(parameters.luminance), unpremultiply_translucent(color).rgb); };
-    const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
-    const auto banded = [&](const float2 held, const device uchar* const step) {
-        const Detail_level band = parameters_of<Detail_level>(step);
-        constexpr metal_wrap_mode_code edge = metal_wrap_mode_code_clamp;
-        const float coarse = level(bilinear(band.picture, uv * float2(texture_extent(band.picture)), edge, edge));
-        return float2(held.x + enhancement::detail_band(held.y - coarse, coarse, band.gain, parameters), coarse);
-    };
-    const auto changed = [&](const auto& self, const float2 held, const uint remaining, const device uchar* const step) -> float {
-        return remaining > 0U ? self(self, banded(held, step), remaining - 1U, next_record(step)) : held.x;
-    };
     const float4 original = input.read(position);
-    const float change = changed(changed, float2(0.0F, level(original)), parameters.levels, step_after<Detail_pyramid>(buffer));
-    output.write(enhancement::detailed(original, change), position);
+    const auto applied = [&] {
+        const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
+        const struct {
+            float2 band;
+            const device uchar* record;
+        } start{float2(0.0F, luminance(original, float3(parameters.luminance))), step_after<Detail_pyramid>(buffer)};
+        const float change = fold(0U, parameters.levels, 1U, start, [&](const uint, const auto held) {
+            const Detail_level band = parameters_of<Detail_level>(held.record);
+            constexpr metal_wrap_mode_code edge = metal_wrap_mode_code_clamp;
+            const float coarse = luminance(bilinear(band.picture, uv * float2(texture_extent(band.picture)), edge, edge), float3(parameters.luminance));
+            return decltype(start){float2(held.band.x + enhancement::detail_band(held.band.y - coarse, coarse, band.gain, parameters), coarse), next_record(held.record)};
+        }).band.x;
+        return enhancement::detailed(original, change);
+    };
+    output.write(original.a == 0.0F || parameters.levels == 0U ? original : applied(), position);
 }

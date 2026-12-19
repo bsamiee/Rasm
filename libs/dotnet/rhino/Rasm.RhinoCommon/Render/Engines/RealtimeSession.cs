@@ -49,7 +49,7 @@ public sealed record RealtimeSession(RealtimeTarget Target, Instant Started, int
 
     public bool Completed => !Locked && Frame.IsSome && (Converged || Limit.Map(limit => Pass >= limit).IfNone(Target.ForCapture));
 
-    public Option<double> Progress => Converged ? Some(1d) : Limit.Map(limit => limit switch { > 0 => double.Min(1d, (double)Pass / limit), _ => 1d });
+    public Option<double> Progress => Converged ? Some(1d) : Limit.Map(limit => limit switch { > 0 => double.Clamp((double)Pass / limit, 0d, 1d), _ => 1d });
 
     public RealtimeSession With(RealtimeControl control, Instant now)
         => control switch {
@@ -57,7 +57,7 @@ public sealed record RealtimeSession(RealtimeTarget Target, Instant Started, int
             RealtimeControl.Pause => this with { PausedAt = PausedAt | Some(now) },
             RealtimeControl.Lock { Locked: var locked } => this with { Locked = locked },
             RealtimeControl.Effects { Shown: var shown } => this with { Effects = shown },
-            RealtimeControl.Limit { Passes: var passes } => this with { Limit = passes },
+            RealtimeControl.Limit { Passes: var passes } => this with { Limit = passes.Filter(static limit => limit > 0) },
         };
 
     internal RealtimeSession Restarted(Instant now) => this with { Started = now, Pass = 0, Frame = None, Converged = false };

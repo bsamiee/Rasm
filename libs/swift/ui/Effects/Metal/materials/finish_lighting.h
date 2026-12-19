@@ -74,10 +74,7 @@ static inline auto finish_color(const Surface_material sample, const float4 reli
     const float3 environment = studio_environment(metal::reflect(-view, normal), float2(roughness, finish.environment), colors);
     const float3 ambient = base * ((1.0F - sample.metalness) * finish.environment) + environment * specular;
     const device shader_finish_light* const lights = field.lights();
-    const auto lit = [&](const auto& self, const float3 sum, const uint index) -> float3 {
-        return index < finish.lights ? self(self, sum + shading::evaluate_brdf_lobe(lobes, lights[index].direction) * lights[index].color.rgb, index + 1U) : sum;
-    };
-    return lit(lit, ambient, 0U);
+    return fold(0U, finish.lights, 1U, ambient, [&](const uint index, const float3 sum) { return sum + shading::evaluate_brdf_lobe(lobes, lights[index].direction) * lights[index].color.rgb; });
 }
 
 template <typename Pattern>

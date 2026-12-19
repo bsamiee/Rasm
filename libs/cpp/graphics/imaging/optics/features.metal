@@ -67,14 +67,14 @@ inline void activated(const Operation operation, Bias bias, Output output, const
     const int layer = int(tile.z) % batches;
     const int channel = (int(tile.z) / batches) * shape.destination_dimensions.x;
     const int2 first = int2(tile.xy) * shape.destination_dimensions.yz;
-    const int2 center = first + shape.kernel_dimensions / 2;
+    mpp::tensor_ops::convolution2d<shape, metal::execution_simdgroups<feature_simdgroups>> convolution;
+    convolution.set_offsets(shape.kernel_dimensions / 2);
     const auto spatial = [&](const auto operation, auto& values) {
         each(0U, uint(input.get_extent(0)), feature_inputs, [&](const uint start) __attribute__((noinline)) {
-            auto patch = input.slice(int(start), center.x, center.y, layer);
+            auto patch = input.slice(int(start), first.x, first.y, layer);
             auto bank = weights.slice(channel, int(start), 0, 0);
             operation.run(patch, bank, values);
         });
     };
-    activated<decltype(input), decltype(weights)>(
-        mpp::tensor_ops::convolution2d<shape, metal::execution_simdgroups<feature_simdgroups>>{}, bias.slice(channel), output.slice(channel, first.x, first.y, layer), slope, spatial);
+    activated<decltype(input), decltype(weights)>(convolution, bias.slice(channel), output.slice(channel, first.x, first.y, layer), slope, spatial);
 }

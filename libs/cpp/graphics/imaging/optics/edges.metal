@@ -72,7 +72,7 @@
         return metal::min(metal::saturate(width), metal::saturate(0.5F * width + 0.5F - distance));
     };
     const float coverage = seed.x >= 0.0F ? painted() : 0.0F;
-    const float4 ink = float4(line.read(uint2(0U)).rgb, 1.0F) * coverage;
-    const float4 paper = float4(under.read(metal::min(position, texture_extent(under) - 1U)).rgb, 1.0F) * parameters.floor;
+    const float4 ink = line.read(uint2(0U)) * coverage;
+    const float4 paper = under.read(metal::min(position, texture_extent(under) - 1U)) * parameters.floor;
     output.write(blend_normal_premul(paper, ink), position);
 }

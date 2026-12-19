@@ -137,18 +137,12 @@ public sealed partial record ScaleSeries {
     public Option<DrawingScale> Fit(UnitsNet.Length paper, UnitsNet.Length model) => DrawingScale.Between(paper, model).ToOption().Bind(Fit);
 
     public Option<DrawingScale> Fit((UnitsNet.Length Width, UnitsNet.Length Height) paper, (UnitsNet.Length Width, UnitsNet.Length Height) model)
-        => (DraftingConvention.Measured(paper.Width) && DraftingConvention.Measured(paper.Height)
-                && DraftingConvention.Measured(model.Width) && DraftingConvention.Measured(model.Height), model)
-            switch {
-                (false, _) => None,
-                (true, var span) when span.Width == UnitsNet.Length.Zero && span.Height == UnitsNet.Length.Zero => Largest,
-                (true, var span) when span.Width == UnitsNet.Length.Zero => Fit(paper.Height, span.Height),
-                (true, var span) when span.Height == UnitsNet.Length.Zero => Fit(paper.Width, span.Width),
-                (true, var span) =>
-                    (DrawingScale.Between(paper.Width, span.Width).ToOption(), DrawingScale.Between(paper.Height, span.Height).ToOption())
-                    .Apply(static (horizontal, vertical) => horizontal <= vertical ? horizontal : vertical).As()
-                    .Bind(Fit),
-            };
+        => Seq((Paper: paper.Width, Model: model.Width), (Paper: paper.Height, Model: model.Height)) is var axes
+            && axes.ForAll(static axis => DraftingConvention.Measured(axis.Paper) && DraftingConvention.Measured(axis.Model))
+                ? axes.Filter(static axis => axis.Model != UnitsNet.Length.Zero)
+                    .Traverse(static axis => DrawingScale.Between(axis.Paper, axis.Model).ToOption()).As()
+                    .Bind(limits => Fit(limits.Fold(Largest, static (held, limit) => held <= limit ? held : limit)))
+                : None;
 
     public Option<DrawingScale> Ceiling(DrawingScale minimum)
         => _ordered.AsSpan().BinarySearch(minimum) switch {

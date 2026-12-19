@@ -49,17 +49,14 @@ struct Starfield {
         const float side = metal::min(site.extent().x, site.extent().y);
         const float2 point = site.centered() / side;
         const metal_star_parameters stars{record.stars.elements, packed_float2(record.streak), record.flight, record.halo, record.spikes, record.points, record.twinkle, record.rate};
-        const uint last = record.palette_count - 1U;
         const auto color = [&](const uint index) __attribute__((always_inline)) { return site.linear(site.colors[index]).rgb; };
         const auto tint = [&](const float draw) __attribute__((always_inline)) {
             const float share = draw < record.warm ? 0.5F * (1.0F + safe_div(draw, record.warm)) : 0.5F * safe_div(draw - record.warm, 1.0F - record.warm);
-            const float position = metal::saturate(share) * float(last);
-            const uint left = metal::min(uint(position), last);
-            return metal::mix(color(left), color(metal::min(left + 1U, last)), metal::fract(position));
+            return star_palette(record.palette_count, share, color);
         };
         const float4 sampled = sample_sky(at, stars, point, side, tint, metal::bool_constant<Sampled>{});
         const auto sky = [&] {
-            const auto cloud = [&](const uint lane) { return noise_sample(record.clouds, float4(point, 0.0F, 0.0F), branch(seeded(stars.elements.seed), lane)).value; };
+            const auto cloud = [&](const uint lane) { return noise_sample(record.clouds, float4(point, 0.0F, 0.0F), branch(seeded(stars.elements.seed), lane), site.pixel / side).value; };
             const float body = metal::saturate(varied(1.0F, stars.elements.density.least, sampled.w));
             const float glow = record.nebula > 0.0F && record.density > 0.0F ? smootherstep(1.0F - record.density, 1.0F, cloud(3U)) * record.nebula * body * body : 0.0F;
             const auto dust = [&](const float value) {
@@ -226,13 +223,15 @@ struct Lightning {
         const auto visited = [&] {
             const float2 interval = metal::saturate((along + float2(-support, support)) / length) * float(count);
             const int2 indices = metal::min(int2(interval), count - 1);
-            const auto sweep = [&](const auto& self, const int index, const float2 point_before, const Field_sample held) __attribute__((always_inline)) -> float2 {
+            const auto sweep = [&](const uint step, const float4 held) {
+                const int index = int(step);
                 const float2 next = node(index + 1);
-                const Field_sample joined = field_union(held, field_capsule(point, point_before, next, radius(index), radius(index + 1)), 0.0F);
-                return index < indices.y ? self(self, index + 1, next, joined) : float2(joined.distance, joined.width);
+                const Field_sample joined = field_union({held.z, held.w}, field_capsule(point, held.xy, next, radius(index), radius(index + 1)), 0.0F);
+                return float4(next, joined.distance, joined.width);
             };
-            const float2 nearest = sweep(sweep, indices.x, node(indices.x), field_empty());
-            return Field_sample{nearest.x, nearest.y};
+            const Field_sample empty = field_empty();
+            const float4 nearest = fold(uint(indices.x), uint(indices.y) + 1U, 1U, float4(node(indices.x), empty.distance, empty.width), sweep);
+            return Field_sample{nearest.z, nearest.w};
         };
         return length > 0.0F && along >= -support && along <= length + support && metal::abs(wedge(delta, direction)) <= support + sway ? visited() : field_empty();
     }
@@ -264,11 +263,8 @@ struct Lightning {
             const float sway = path.displacement * float(metal::min(int(bolt_limit_forks), path.depth));
             return branch.active && metal::abs(point.y - branch.start.y) <= branch.reach * (1.0F + sway) + support ? trace() : field_empty();
         };
-        const auto branches = [&](const auto& self, const uint index, const Field_sample held) __attribute__((always_inline)) -> float2 {
-            return index <= record.branches ? self(self, index + 1U, field_union(held, forked(int(index)), 0.0F)) : float2(held.distance, held.width);
-        };
-        const float2 result = path.taper > 0.0F && path.chance > 0.0F && length > 0.0F ? branches(branches, 1U, trunk) : float2(trunk.distance, trunk.width);
-        return {result.x, result.y};
+        const auto branches = [&](const uint index, const Field_sample held) { return field_union(held, forked(int(index)), 0.0F); };
+        return path.taper > 0.0F && path.chance > 0.0F && length > 0.0F ? fold(1U, record.branches + 1U, 1U, trunk, branches) : trunk;
     }
 
     auto paint(const float4 base, const float4 core, const float4 corona, const Field_sample found, const float pixel) const -> float4 {
@@ -344,7 +340,9 @@ struct Bokeh_field {
             return scatter_cells(elements, lattice, point, reach, record.strata > 0U ? 0.0F : pixel, read, background, emit);
         };
         const int count = int(metal::max(1U, record.strata));
-        const auto painted = [&](const auto& self, const int index, const float4 held) -> float4 {
+        const uint layers = elements.levels * uint(count);
+        const auto painted = [&](const uint step, const float4 held) {
+            const int index = int(layers - 1U - step);
             const int level = index / count;
             const float middle = (float(level) + 0.5F) / float(elements.levels);
             const float span = record.variation / float(elements.levels);
@@ -353,10 +351,9 @@ struct Bokeh_field {
             const float2 travel = float2(elements.travel) * metal::fast::powr(record.depth, -depth);
             const float2 shift = metal::floor(travel / cell);
             const Scatter_lattice lattice = record.strata == 0U ? scatter_lattice(elements, level) : Scatter_lattice{travel - shift * cell, int2(shift), cell, 0.0F, 0.0F, 1.0F, index};
-            const float4 next = layer(held, lattice, depth, count == 1 ? span : 0.0F);
-            return index > 0 ? self(self, index - 1, next) : next;
+            return layer(held, lattice, depth, count == 1 ? span : 0.0F);
         };
-        return site.shown(elements.levels > 0U ? painted(painted, int(elements.levels) * count - 1, source) : source);
+        return site.shown(fold(0U, layers, 1U, source, painted));
     }
 };
 
@@ -465,17 +462,15 @@ struct Alpha_outline {
 
 // --- [VIEWS]
 
-INSTANTIATE_EFFECT("warp_starfield_nebula", layer_effect, Starfield<false>);
-INSTANTIATE_EFFECT("multi_basis_noise_field", color_effect, Noise_field<false>);
-INSTANTIATE_EFFECT("plasma_bands", color_effect, Plasma_bands);
-INSTANTIATE_EFFECT("plasma_energy_field", color_effect, Plasma_field);
-INSTANTIATE_EFFECT("procedural_lightning_bolt", color_effect, Lightning);
-INSTANTIATE_EFFECT("bokeh_particle_field", layer_effect, Bokeh_field);
-INSTANTIATE_EFFECT("aa_pattern_grid", color_effect, Pattern_grid);
-INSTANTIATE_EFFECT("sdf_shape_composer", layer_effect, Shape_composer);
-INSTANTIATE_EFFECT("alpha_outline", layer_effect, Alpha_outline);
-
-// --- [TEXTURES]
+INSTANTIATE_EFFECT("warp_starfield_nebula", SwiftUI::Layer, Starfield<false>);
+INSTANTIATE_EFFECT("multi_basis_noise_field", half4, Noise_field<false>);
+INSTANTIATE_IMAGE_EFFECT("plasma_bands", half4, Plasma_bands);
+INSTANTIATE_IMAGE_EFFECT("plasma_energy_field", half4, Plasma_field);
+INSTANTIATE_IMAGE_EFFECT("procedural_lightning_bolt", half4, Lightning);
+INSTANTIATE_IMAGE_EFFECT("bokeh_particle_field", SwiftUI::Layer, Bokeh_field);
+INSTANTIATE_IMAGE_EFFECT("aa_pattern_grid", half4, Pattern_grid);
+INSTANTIATE_IMAGE_EFFECT("sdf_shape_composer", SwiftUI::Layer, Shape_composer);
+INSTANTIATE_IMAGE_EFFECT("alpha_outline", SwiftUI::Layer, Alpha_outline);
 
 constant bool sampled_field [[function_constant(0)]];
 
@@ -491,20 +486,12 @@ template <template <bool> class Effect>
     const uint2 pixel [[thread_position_in_grid]]) {
     const uint2 extent(output.get_width(), output.get_height());
     const bool sampled = is_function_constant_defined(sampled_field) && sampled_field;
-    output.write(sampled ? image_applied<Effect<true>>(pixel, extent, source, image, mask, frame, record, colors, limit, 0)
-                         : image_applied<Effect<false>>(pixel, extent, source, image, mask, frame, record, colors, limit, 0),
-        pixel);
+    const auto layer = texture_layer_site(pixel, extent, source, image, frame, colors, payload_of<Effect<false>>(record));
+    output.write(sampled ? image_applied<Effect<true>>(layer, mask, record, frame.size, limit) : image_applied<Effect<false>>(layer, mask, record, frame.size, limit), pixel);
 }
 
 INSTANTIATE_KERNEL("image_warp_starfield_nebula", image_sampled_effect, Starfield);
 INSTANTIATE_KERNEL("image_multi_basis_noise_field", image_sampled_effect, Noise_field);
-INSTANTIATE_KERNEL("image_plasma_bands", image_effect, Plasma_bands);
-INSTANTIATE_KERNEL("image_plasma_energy_field", image_effect, Plasma_field);
-INSTANTIATE_KERNEL("image_procedural_lightning_bolt", image_effect, Lightning);
-INSTANTIATE_KERNEL("image_bokeh_particle_field", image_effect, Bokeh_field);
-INSTANTIATE_KERNEL("image_aa_pattern_grid", image_effect, Pattern_grid);
-INSTANTIATE_KERNEL("image_sdf_shape_composer", image_effect, Shape_composer);
-INSTANTIATE_KERNEL("image_alpha_outline", image_effect, Alpha_outline);
 
 [[kernel]] void lightning_field(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
     const metal::texture2d<float, metal::access::read> source [[texture(1)]],

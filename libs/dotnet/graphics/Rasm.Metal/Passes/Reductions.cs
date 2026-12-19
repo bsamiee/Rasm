@@ -64,7 +64,8 @@ internal sealed record FrameDifference(PixelExtent Extent)
         MPSGraphTensor zero = graph.Scalar(0d);
         MPSGraphTensor visible = graph.GreaterThan(graph.Minimum(graph.Channel(feeds[0], 3), graph.Channel(feeds[1], 3), name: null), zero, name: null);
         MPSGraphTensor valid = graph.LogicalAnd(graph.IsFinite(feeds[0], name: null), graph.IsFinite(feeds[1], name: null), name: null);
-        MPSGraphTensor covered = graph.LogicalAnd(visible, graph.ReductionAnd(valid, 3, name: null), name: null);
+        MPSGraphTensor finite = graph.GreaterThan(graph.ReductionAnd(valid, 3, name: null), graph.Int(0), name: null);
+        MPSGraphTensor covered = graph.LogicalAnd(visible, finite, name: null);
         MPSGraphTensor test = graph.Select(covered, graph.Colors(feeds[0]), zero, name: null);
         MPSGraphTensor reference = graph.Select(covered, graph.Colors(feeds[1]), zero, name: null);
         MPSGraphTensor coverage = graph.Cast(covered, MPSDataType.Float32, name: null);

@@ -86,7 +86,7 @@ public sealed record ArchiveGraph {
             components.ToArrayBidirectionalGraph(),
             components.Vertices.ToFrozenSet(),
             components.Edges.ToFrozenSet(),
-            FrozenSet<ComponentIdentity>.Empty,
+            [],
             dangling.Strict(),
             sources,
             [],
@@ -219,13 +219,13 @@ public sealed record ArchiveGraph {
                         switch (geometry) {
                             case Hatch hatch:
                                 AddIndex(origin, id, RelationKind.UsesHatchPattern, hatch.PatternIndex);
-                                break;
+                                return;
                             case AnnotationBase annotation:
                                 AddGuid(origin, id, RelationKind.UsesDimensionStyle, annotation.DimensionStyleId);
-                                break;
+                                return;
                             case InstanceReferenceGeometry placed:
                                 AddGuid(origin, id, RelationKind.InstanceOf, placed.ParentIdefId);
-                                break;
+                                return;
                             case ClippingPlaneSurface clipper:
                                 AddGuid(origin, id, RelationKind.UsesDimensionStyle, clipper.DimensionStyleId);
                                 if (clipper.ParticipationListsEnabled) {
@@ -241,16 +241,16 @@ public sealed record ArchiveGraph {
                                             AddIndex(origin, id, RelationKind.ClipsLayer, clipped);
                                 }
 
-                                break;
+                                return;
+                            default:
+                                return;
                         }
-
-                        break;
                     case Layer layer:
                         AddGuid(origin, id, RelationKind.ChildOf, layer.ParentLayerId);
                         AddIndex(origin, id, RelationKind.LayerMaterial, layer.RenderMaterialIndex);
                         AddIndex(origin, id, RelationKind.LayerLinetype, layer.LinetypeIndex);
                         AddIndex(origin, id, RelationKind.LayerSection, layer.SectionStyleIndex);
-                        break;
+                        return;
                     case Material material:
                         AddGuid(origin, id, RelationKind.RenderMaterial, material.RenderMaterialInstanceId);
                         Texture[] textures = material.GetTextures();
@@ -261,22 +261,22 @@ public sealed record ArchiveGraph {
                                     AddAsset(origin, Conversions.Present(reference.FullPath) || Conversions.Present(texture.FileName), Conversions.Present(reference.RelativePath));
                                 }
                         } finally {
-                            Array.ForEach(textures, static texture => texture?.Dispose());
+                            System.Array.ForEach(textures, static texture => texture?.Dispose());
                         }
 
-                        break;
+                        return;
                     case File3dmRenderContent content:
                         if (content.Parent is { } parent)
                             AddGuid(origin, id, RelationKind.ParentContent, parent.Id);
                         if (content is File3dmRenderTexture renderTexture)
                             AddAsset(origin, Conversions.Present(renderTexture.Filename), None);
-                        break;
+                        return;
                     case BitmapEntry bitmap:
                         AddAsset(origin, Conversions.Present(bitmap.FileName), None);
-                        break;
+                        return;
                     case File3dmEmbeddedFile embedded:
                         AddAsset(origin, Conversions.Present(embedded.Filename), None);
-                        break;
+                        return;
                     case DimensionStyle style:
                         AddGuid(origin, id, RelationKind.ParentStyle, style.ParentId);
                         if (style.ArrowType1 is DimensionStyle.ArrowType.UserBlock)
@@ -285,11 +285,11 @@ public sealed record ArchiveGraph {
                             AddGuid(origin, id, RelationKind.SecondArrow, style.ArrowBlockId2);
                         if (style.LeaderArrowType is DimensionStyle.ArrowType.UserBlock)
                             AddGuid(origin, id, RelationKind.LeaderArrow, style.LeaderArrowBlockId);
-                        break;
+                        return;
                     case SectionStyle style:
                         AddIndex(origin, id, RelationKind.SectionHatch, style.HatchIndex);
                         AddIndex(origin, id, RelationKind.SectionBoundary, style.BoundaryLinetypeIndex);
-                        break;
+                        return;
                     case InstanceDefinitionGeometry definition:
                         if (definition.GetObjectIds() is { } members)
                             foreach (Guid member in members)
@@ -301,13 +301,15 @@ public sealed record ArchiveGraph {
                             AddAsset(origin, full, relative);
                         }
 
-                        break;
+                        return;
+                    default:
+                        return;
                 }
             }
 
             void Scan(System.Collections.Generic.IEnumerable<ModelComponent> table, ModelComponentType? overrideType = null) {
                 foreach (ModelComponent row in table) {
-                    if (row is null || row.IsDeleted) continue;
+                    if (row?.IsDeleted is not false) continue;
                     ComponentIdentity identity = overrideType is { } forced ? new(row.Id, forced) : ComponentIdentity.Of(row);
                     if (row.IsSystemComponent) {
                         if (row.Index >= 0 && s_targets.Contains(identity.Type)) {

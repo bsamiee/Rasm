@@ -116,7 +116,7 @@ public sealed record HistoryDefinition<T>(int Version, HistoryKey<T> Inputs, Fun
     private static unsafe Fin<Unit> NativeUpdate(ReplayHistoryData data, int index, GeometryBase geometry, Option<ObjectAttributes> attributes)
         => Native.Value<byte>((geometry.ObjectType, Index: index), _ => DocumentNative.rhino_history_result_update(
                 (void*)Native.HistoryObjectPairs(data), index, (void*)Interop.NativeGeometryConstPointer(geometry),
-                (void*)attributes.Match(Some: static held => ConstPointer(held), None: static () => (nint)0)),
+                (void*)attributes.Match(Some: static held => ConstPointer(held), None: static () => 0)),
                 geometry, attributes.ValueUnsafe(), data)
             .Map(static _ => unit);
 

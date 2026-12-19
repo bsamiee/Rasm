@@ -11,9 +11,7 @@ namespace Rasm.Data.Records;
 
 internal sealed record CellRow<TCell>(string Scope, string Key, Revision Revision, int? SchemaVersion, CodecKind Codec, string? Json, byte[]? Bytes, Instant UpdatedAt,
     Instant? ExpiresAt) {
-    internal EncodedBytes Content => Decode(Codec, Json, Bytes);
-
-    internal static EncodedBytes Decode(CodecKind codec, string? json, byte[]? bytes) => new(codec, json is { } text ? Encoding.UTF8.GetBytes(text) : bytes ?? []);
+    internal EncodedBytes Content => CellSql.Decode(Codec, Json, Bytes);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -45,7 +43,7 @@ public abstract partial class SqlInterpreter {
                 .Select(static row => new { row.Key, row.Revision, row.UpdatedAt, row.SchemaVersion, row.Codec, row.Json, row.Bytes })
                 .ToArrayAsync(env.Token))
             .Map(static rows => toSeq(rows).Map(static row => {
-                EncodedBytes content = CellRow<Stored<EncodedBytes>>.Decode(row.Codec, row.Json, row.Bytes);
+                EncodedBytes content = CellSql.Decode(row.Codec, row.Json, row.Bytes);
                 return new Stored<EncodedBytes>(row.Key, content, row.Revision, row.UpdatedAt, content.Bytes.Length, Optional(row.SchemaVersion));
             }).Strict()));
 
@@ -176,6 +174,8 @@ public abstract partial class SqlInterpreter {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 file static class CellSql {
+    internal static EncodedBytes Decode(CodecKind codec, string? json, byte[]? bytes) => new(codec, json is { } text ? Encoding.UTF8.GetBytes(text) : bytes ?? []);
+
     [Sql.Expression(ProviderName.PostgreSQL, "coalesce(octet_length({0}::text), octet_length({1}))::bigint", ServerSideOnly = true)]
     [Sql.Expression(ProviderName.SQLite, "octet_length(coalesce({0}, {1}))", ServerSideOnly = true)]
     internal static long ByteCount(string? json, byte[]? bytes) => throw new ServerSideOnlyException(nameof(ByteCount));

@@ -50,9 +50,15 @@ template <bool Upsample, typename Tap>
 template <typename Sum, typename Spoke, typename Term>
 [[gnu::always_inline]] static inline auto radial_sum(const Sum start, const Spoke spoke, const float angle, const float count, const Term term) -> Sum {
     const metal::float2x2 turn = rotation(angle);
-    const auto added = [=](const auto& self, const Sum held, const Spoke at, const float index)
-                           __attribute__((always_inline)) -> Sum { return index < count ? self(self, held + term(at, index), turn * at, index + 1.0F) : held; };
-    return added(added, start, spoke, 0.0F);
+
+    struct State {
+        Sum sum;
+        Spoke direction;
+    };
+
+    return fold(0U, uint(metal::ceil(metal::max(count, 0.0F))), 1U, State{start, spoke}, [&](const uint index, const State state) {
+        return State{state.sum + term(state.direction, float(index)), turn * state.direction};
+    }).sum;
 }
 
 #endif

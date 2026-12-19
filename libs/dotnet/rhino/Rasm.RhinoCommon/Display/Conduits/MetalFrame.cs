@@ -15,8 +15,9 @@ namespace Rasm.RhinoCommon.Display.Conduits;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public readonly ref struct PixelView {
-    internal PixelView(PixelExtent extent, int stride, DisplayPixelFormat format, ReadOnlySpan<byte> bytes, bool bottomUp = false) {
+    internal PixelView(PixelExtent extent, int stride, DisplayPixelFormat format, ReadOnlySpan<byte> bytes, bool bottomUp = false, System.Drawing.Point origin = default) {
         Extent = extent;
+        Origin = origin;
         Stride = stride;
         Format = format;
         Bytes = bytes;
@@ -25,6 +26,8 @@ public readonly ref struct PixelView {
 
     public PixelExtent Extent { get; }
     public Size Size => new(Extent.Width, Extent.Height);
+    public System.Drawing.Point Origin { get; }
+    public Rectangle Region => new(Origin, Size);
     public int Stride { get; }
     public bool BottomUp { get; }
     public DisplayPixelFormat Format { get; }
@@ -48,7 +51,8 @@ public readonly ref struct PixelView {
         => DisplayPixelFormat.TryGet((uint)pixels.format, out DisplayPixelFormat? format) && pixels.pixel_size == format.Layout.GetBytesPerPixel()
             ? format.Storage(pixels.region.Size, pixels.stride, pixels.length).Bind(storage => pixels.data is null
                 ? Fault.Of(RhinoReason.Missing, pixels.region)
-                : Try.lift(() => read(new PixelView(storage.Extent, storage.Stride, format, new ReadOnlySpan<byte>(pixels.data, (int)pixels.length), pixels.bottom_up))).Run())
+                : Try.lift(() => read(new PixelView(storage.Extent, storage.Stride, format,
+                    new ReadOnlySpan<byte>(pixels.data, (int)pixels.length), pixels.bottom_up, pixels.region.Location))).Run())
             : Fault.Of(RhinoReason.Mismatched, (pixels.format, pixels.pixel_size));
 }
 
@@ -128,20 +132,12 @@ public closed record FrameMask {
 public closed record FrameImage {
     public sealed record Depth(bool Inverted = false) : FrameImage;
     public sealed record Selection : FrameImage;
-    public sealed record WiresAlpha(Size Size, Option<Guid> Mode, Color Mask, Color Background, int Scale = 1) : FrameImage;
-    public sealed record ObjectsAlpha(Size Size, Option<Guid> Mode, Color Mask, Color Background) : FrameImage;
-    public sealed record Wires(Size Size, Option<Guid> Mode, Color Background, int Scale = 1) : FrameImage;
-    public sealed record Specular(Size Size, Option<Guid> Mode, bool IgnoresTransparency = false) : FrameImage;
     public sealed record Masked(Size Size, Option<Guid> Mode, FrameMask Content) : FrameImage;
 
     public unsafe Fin<T> Read<T>(DisplayPipeline pipeline, Func<PixelView, T> read) {
         (Option<Guid> mode, rhino_frame_image request) = this switch {
             Depth depth => (None, new rhino_frame_image { kind = rhino_frame_image_kind.depth, inverts_depth = depth.Inverted }),
             Selection => (None, new rhino_frame_image { kind = rhino_frame_image_kind.selection }),
-            WiresAlpha alpha => (alpha.Mode, Requested(alpha.Size, new FrameMask.WiresAlpha(alpha.Mask, alpha.Background, alpha.Scale))),
-            ObjectsAlpha alpha => (alpha.Mode, Requested(alpha.Size, new FrameMask.ObjectsAlpha(alpha.Mask, alpha.Background))),
-            Wires wires => (wires.Mode, Requested(wires.Size, new FrameMask.Wires(wires.Background, wires.Scale))),
-            Specular specular => (specular.Mode, Requested(specular.Size, new FrameMask.Specular(specular.IgnoresTransparency))),
             Masked mask => (mask.Mode, Requested(mask.Size, mask.Content)),
         };
         return Native.Sent(mode, id => Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows => {

@@ -64,10 +64,13 @@ constant bool print_dots [[function_constant(1)]];
         };
         const float level = metal::smoothstep(0.0F, 1.0F, metal::fract(hierarchy));
         const float width = settings.major_width;
-        const float minor = metal::mix(tier(spacing, style.z), tier(spacing * style.y, style.z), level);
-        const float major = metal::mix(tier(spacing * style.y, width), tier(spacing * style.y * style.y, width), level);
+        const float major_spacing = spacing * style.y;
+        const auto crossfade = [&](const float interval, const float line_width) {
+            const float low = tier(interval, line_width);
+            return level > 0.0F ? metal::mix(low, tier(interval * style.y, line_width), level) : low;
+        };
         const float fade = 1.0F - metal::smoothstep(0.4F * style.w, style.w, distance);
-        const float4 lines = blend_normal_premul(shading::with_coverage(settings.minor, minor), shading::with_coverage(settings.major, major));
+        const float4 lines = blend_normal_premul(shading::with_coverage(settings.minor, crossfade(spacing, style.z)), shading::with_coverage(settings.major, crossfade(major_spacing, width)));
         const float4 x_axis = shading::with_coverage(settings.horizontal, shading::line_coverage(metal::abs(center_uv.y), footprint.y, width));
         const float4 y_axis = shading::with_coverage(settings.vertical, shading::line_coverage(metal::abs(center_uv.x), footprint.x, width));
         return fade * blend_normal_premul(blend_normal_premul(lines, x_axis), y_axis);
@@ -107,7 +110,7 @@ constant bool print_dots [[function_constant(1)]];
         const float3 tangent = shading::unit(right - gaze * metal::dot(right, gaze));
         const float3 normal = shading::unit(normals.read(p).xyz);
         const float2 normal_xy = rotation(settings.style.x) * float2(metal::dot(normal, tangent), -metal::dot(normal, metal::cross(gaze, tangent)));
-        return shading::with_coverage(material.sample(smooth_sample, 0.5F * normal_xy + 0.5F) * object_tint.read(p), world.w);
+        return material.sample(smooth_sample, 0.5F * normal_xy + 0.5F) * object_tint.read(p) * metal::saturate(world.w);
     };
     output.write(world.w > 0.0F ? shade() : float4(0.0F), p);
 }
@@ -123,6 +126,7 @@ constant bool print_dots [[function_constant(1)]];
     const float4 style = settings.style;
     const float3 axis = settings.axis.xyz;
     const float3 north = settings.north.xyz;
+    const float3 east = metal::cross(axis, north);
     const float mode = settings.north.w;
     const auto measure = [&](const uint2 at, const float3 center) {
         const float3 original = shading::unit(normals.read(at).xyz);
@@ -133,12 +137,15 @@ constant bool print_dots [[function_constant(1)]];
         const float3 normal = settings.axis.w > 0.0F ? face() : original;
         const float cosine = metal::dot(normal, axis);
         const auto aspect = [&]() {
-            const float3 flat = shading::unit(normal - cosine * axis);
-            const float2 direction(metal::dot(flat, north), metal::dot(flat, metal::cross(axis, north)));
-            return metal::any(direction != 0.0F) ? math_tau * metal::fract(metal::precise::atan2(direction.y, direction.x) / math_tau) : 0.0F;
+            const float2 direction(metal::dot(normal, north), metal::dot(normal, east));
+            return metal::length_squared(direction) > FLT_EPSILON * FLT_EPSILON ? math_tau * metal::fract(metal::precise::atan2(direction.y, direction.x) / math_tau) : 0.0F;
         };
-        const float clamped_cosine = metal::clamp(cosine, -1.0F, 1.0F);
-        return mode == 1.0F ? aspect() : mode == 2.0F ? metal::precise::asin(clamped_cosine) : metal::precise::acos(clamped_cosine);
+        const auto inclination = [&]() {
+            const float sine = metal::length(metal::cross(normal, axis));
+            const float2 rise = mode == 2.0F ? float2(cosine, sine) : float2(sine, cosine);
+            return sine > 0.0F || cosine != 0.0F ? metal::precise::atan2(rise.x, rise.y) : (mode == 2.0F ? 0.0F : M_PI_2_F);
+        };
+        return mode == 1.0F ? aspect() : inclination();
     };
     const auto shade = [&]() {
         const float angle = measure(p, world.xyz);

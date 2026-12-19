@@ -76,8 +76,8 @@ public static partial class ShaderTypes {
 
     public static Fin<metal_noise_source_parameters> Parameters(this NoiseSource source, double time, float fourthCoordinate = 0f) {
         metal_noise_source_parameters basis = source.Basis.Parameters();
-        bool wave = source.Basis is NoiseBasis.Wave;
-        bool rings = source.Basis is NoiseBasis.Wave { Noise.WaveType: var waveType } && waveType == WaveType.Rings;
+        bool wave = basis.basis is metal_noise_basis_code.wave;
+        bool rings = wave && basis.wave.type is metal_wave_type_code.rings;
         bool bands = wave && !rings && basis.distortion is 0f;
         bool usesY = rings || (basis.dimensions > 1 && !bands);
         float scaleX = source.ScaleX;

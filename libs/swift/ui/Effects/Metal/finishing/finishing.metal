@@ -104,24 +104,12 @@ INSTANTIATE_KERNEL("encode_gain_luminance", encode_gain, true);
 
 // --- [VIEWS]
 
-INSTANTIATE_EFFECT("gain_map_rgb", color_effect, Gain_applied<>);
-INSTANTIATE_EFFECT("gain_map_luminance", color_effect, Gain_applied<true>);
-INSTANTIATE_EFFECT("light_leak", color_effect, Light_leak);
-INSTANTIATE_EFFECT("deband", layer_effect, Deband);
-INSTANTIATE_EFFECT("edge_antialias", layer_effect, Edge_antialias<>);
-INSTANTIATE_EFFECT("protected_edge_antialias", layer_effect, Edge_antialias<true>);
-INSTANTIATE_EFFECT("line_engraving", color_effect, Line_engraving<Relief_map::none>);
-INSTANTIATE_EFFECT("height_line_engraving", color_effect, Line_engraving<Relief_map::height>);
-INSTANTIATE_EFFECT("normal_line_engraving", color_effect, Line_engraving<Relief_map::normal>);
-
-// --- [TEXTURES]
-
-INSTANTIATE_KERNEL("image_gain_map_rgb", image_effect, Gain_applied<>);
-INSTANTIATE_KERNEL("image_gain_map_luminance", image_effect, Gain_applied<true>);
-INSTANTIATE_KERNEL("image_light_leak", image_effect, Light_leak);
-INSTANTIATE_KERNEL("image_deband", image_effect, Deband);
-INSTANTIATE_KERNEL("image_edge_antialias", image_effect, Edge_antialias<>);
-INSTANTIATE_KERNEL("image_protected_edge_antialias", image_effect, Edge_antialias<true>);
-INSTANTIATE_KERNEL("image_line_engraving", image_effect, Line_engraving<Relief_map::none>);
-INSTANTIATE_KERNEL("image_height_line_engraving", image_effect, Line_engraving<Relief_map::height>);
-INSTANTIATE_KERNEL("image_normal_line_engraving", image_effect, Line_engraving<Relief_map::normal>);
+INSTANTIATE_IMAGE_EFFECT("gain_map_rgb", half4, Gain_applied<>);
+INSTANTIATE_IMAGE_EFFECT("gain_map_luminance", half4, Gain_applied<true>);
+INSTANTIATE_IMAGE_EFFECT("light_leak", half4, Light_leak);
+INSTANTIATE_IMAGE_EFFECT("deband", SwiftUI::Layer, Deband);
+INSTANTIATE_IMAGE_EFFECT("edge_antialias", SwiftUI::Layer, Edge_antialias<>);
+INSTANTIATE_IMAGE_EFFECT("protected_edge_antialias", SwiftUI::Layer, Edge_antialias<true>);
+INSTANTIATE_IMAGE_EFFECT("line_engraving", half4, Line_engraving<Relief_map::none>);
+INSTANTIATE_IMAGE_EFFECT("height_line_engraving", half4, Line_engraving<Relief_map::height>);
+INSTANTIATE_IMAGE_EFFECT("normal_line_engraving", half4, Line_engraving<Relief_map::normal>);

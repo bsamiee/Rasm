@@ -348,6 +348,10 @@ Tags:
   - {Name: wrinkle_band, SwiftName: wrinkleBand}
   - {Name: switch_band, SwiftName: switchBand}
   - {Name: head_peak, SwiftName: headPeak}
+- Name: Height_normals
+  SwiftName: HeightNormalParameters
+  Fields:
+  - {Name: texel_size, SwiftName: texelSize}
 - {Name: Surface_parameters, SwiftName: SurfaceParameters}
 - {Name: Surface_raindrops_parameters, SwiftName: RaindropSurfaceParameters}
 - {Name: Surface_frosted_parameters, SwiftName: FrostedSurfaceParameters}

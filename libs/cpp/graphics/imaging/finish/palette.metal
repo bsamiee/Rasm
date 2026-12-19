@@ -30,9 +30,12 @@ template <auto& Offset>
     const uint colors = table_size(entries);
     const uint2 position = grid_position(origin);
     const float4 color = unpremultiply_translucent(input.read(position));
-    const float spread = palette_spread(colors);
-    const float3 lift = color.a > 0.0F && parameters.strength != 0.0F ? spread * parameters.strength * Offset(parameters, color.rgb, spread, position) : float3(0.0F);
-    output.write(premultiply_translucent(float4(nearest_color(entry, colors, color.rgb + lift), color.a)), position);
+    const auto quantized = [&] {
+        const float spread = palette_spread(colors);
+        const float3 lift = parameters.strength != 0.0F ? spread * parameters.strength * Offset(parameters, color.rgb, spread, position) : float3(0.0F);
+        return premultiply_translucent(float4(nearest_color(entry, colors, color.rgb + lift), color.a));
+    };
+    output.write(color.a == 0.0F ? color : quantized(), position);
 }
 
 INSTANTIATE_KERNEL("palette_ordered", palette_dithered, ordered_offset);

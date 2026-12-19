@@ -45,8 +45,8 @@ public static class UnitText {
     // --- [SCALES]
 
     public static IO<DrawingScale> ParseScale(string text, LengthUnit unit, Option<StringParserSettings> settings = default)
-        => IO.lift(() => SplitScale(text).ToFin(Fault.Of(RhinoReason.Unreadable, text)).Bind(parts =>
-            WithSettings(settings, parsing =>
+        => IO.lift(Fin<DrawingScale> () => SplitScale(text).ToFin(Fault.Of(RhinoReason.Unreadable, text)).Bind(parts =>
+            WithSettings<DrawingScale>(settings, parsing =>
                 from paper in Parsed(parts.Left, unit, parsing)
                 from model in Parsed(parts.Right, unit, parsing)
                 from positive in Fault.Unless(paper > 0d && model > 0d, RhinoReason.Unreadable, text)

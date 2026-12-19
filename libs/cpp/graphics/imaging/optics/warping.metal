@@ -20,8 +20,11 @@ inline auto traced(const device uchar* const record, const Map_parameters map, c
     switch (map.kind) {
     case coordinate_map_code_st_map: {
         const metal_table_texture coordinates = parameters_of<St_map_map_parameters>(record).coordinates;
-        const float4 read = bilinear(coordinates, at.xy * float2(texture_extent(coordinates)) / output, metal_wrap_mode_code_clamp, metal_wrap_mode_code_clamp);
-        return float3(float2(read.x, 1.0F - read.y) * source, at.z * read.w);
+        constexpr auto edge = metal_wrap_mode_code_clamp;
+        const auto weighted = [](const float4 point) -> float4 { return point.w > 0.0F && present(point.xyw) ? float4(point.xy * point.w, 0.0F, point.w) : float4(0.0F); };
+        const float4 read = bilinear(coordinates, at.xy * float2(texture_extent(coordinates)) / output, edge, edge, float2(0.0F), weighted);
+        const float2 uv = safe_div(read.xy, float2(read.w));
+        return float3(float2(uv.x, 1.0F - uv.y) * source, at.z * read.w);
     }
     case coordinate_map_code_offsets: {
         const Offsets_map_parameters parameters = parameters_of<Offsets_map_parameters>(record);
@@ -89,32 +92,39 @@ template <typename Finish>
         const float2 down = bounded(map.down, map.sampling, moved.y, size.y);
         return float3(across.x, down.x, moved.z * across.y * down.y);
     };
-    const auto tail = [&](const auto& self, const device uchar* const record) -> const device uchar* {
-        const device uchar* const next = next_record(record);
-        return next < end ? self(self, next) : record;
-    };
+    const uint records = uint(ulong(end - first) / sizeof(metal_step_header));
     const auto unwarped = [&]() __attribute__((always_inline)) {
-        const device uchar* const record = tail(tail, first);
+        const device uchar* const record =
+            fold(0U, records, 1U, first, [](const uint, const device uchar* const at) { return next_record(at); }, [&](const device uchar* const at) { return next_record(at) < end; });
         const Map_parameters map = parameters_of<Map_parameters>(record);
         return finish(record, map, bounded_point(still, source, map));
     };
-    const auto followed = [&](const auto& self, const device uchar* const record, const float3 at) -> float4 {
-        const Map_parameters map = parameters_of<Map_parameters>(record);
-        const device uchar* const next = next_record(record);
-        const bool last = next >= end;
-        const float2 size = last ? source : output;
-        const float3 traveled = traced(record, map, at, output, size);
-        const auto partial = [&] {
-            const float3 delta = traveled - still;
-            const float x = map.kind == coordinate_map_code_polar && map.across == metal_wrap_mode_code_periodic ? delta.x - size.x * metal::rint(delta.x / size.x) : delta.x;
-            return float3(still.xy + share * float2(x, delta.y), map.kind == coordinate_map_code_gradient ? traveled.z : metal::mix(still.z, traveled.z, share));
+    const auto followed = [&] {
+        struct Travel {
+            float3 at;
+            const device uchar* record;
+            bool active;
         };
-        const float3 moved = last && share != 1.0F ? partial() : traveled;
-        const bool valid = present(moved);
-        const float3 sample = valid ? bounded_point(moved, size, map) : float3(at.xy, 0.0F);
-        return valid && !last ? self(self, next, sample) : finish(record, map, sample);
+        const auto step = [&](const uint, const Travel held) {
+            const Map_parameters map = parameters_of<Map_parameters>(held.record);
+            const device uchar* const next = next_record(held.record);
+            const bool last = next >= end;
+            const float2 size = last ? source : output;
+            const float3 traveled = traced(held.record, map, held.at, output, size);
+            const auto partial = [&] {
+                const float3 delta = traveled - still;
+                const float x = map.kind == coordinate_map_code_polar && map.across == metal_wrap_mode_code_periodic ? delta.x - size.x * metal::rint(delta.x / size.x) : delta.x;
+                return float3(still.xy + share * float2(x, delta.y), map.kind == coordinate_map_code_gradient ? traveled.z : metal::mix(still.z, traveled.z, share));
+            };
+            const float3 moved = last && share != 1.0F ? partial() : traveled;
+            const bool valid = present(moved);
+            const bool active = valid && !last;
+            return Travel{valid ? bounded_point(moved, size, map) : float3(held.at.xy, 0.0F), active ? next : held.record, active};
+        };
+        const Travel result = fold(0U, records, 1U, Travel{float3(pixel, 1.0F), first, true}, step, [](const Travel held) { return held.active; });
+        return finish(result.record, parameters_of<Map_parameters>(result.record), result.at);
     };
-    return first < end ? (share == 0.0F ? unwarped() : followed(followed, first, float3(pixel, 1.0F))) : finish(first, Map_parameters{}, float3(pixel, 0.0F));
+    return first < end ? (share == 0.0F ? unwarped() : followed()) : finish(first, Map_parameters{}, float3(pixel, 0.0F));
 }
 
 auto warped_sample(const metal::texture2d<float, metal::access::sample> texture, const float2 extent, const Map_parameters map, const float2 point) -> float4 {
@@ -191,13 +201,21 @@ auto warped_sample(const metal::texture2d<float, metal::access::sample> texture,
         };
         return share == 1.0F && first < end && next_record(first) == end && mirrored() ? planar() : mapped(first, end, pixel, destination, source, share, covered);
     };
-    const auto gathered = [&](const auto& self, const float4 sum, const float4 weight, const device uchar* const record, const uint remaining) -> float4 {
-        const float4 gains = remaining > 0U ? float4(parameters_of<Warp_sample_parameters>(record).gains) : float4(0.0F);
-        const bool4 active = gains != 0.0F;
-        const float4 weighted = metal::any(active) ? metal::select(float4(0.0F), gains * contribution(record), active) : float4(0.0F);
-        return remaining > 0U ? self(self, sum + weighted, weight + gains, next_record(record), remaining - 1U) : safe_div(sum, weight);
+
+    struct Samples {
+        float4 sum;
+        float4 weight;
+        const device uchar* record;
     };
-    output.write(gathered(gathered, float4(0.0F), float4(0.0F), step_after<Warped_parameters>(buffer), parameters.samples), position);
+
+    const auto gathered = [&](const uint, const Samples held) {
+        const float4 gains(parameters_of<Warp_sample_parameters>(held.record).gains);
+        const bool4 active = gains != 0.0F;
+        const float4 weighted = metal::any(active) ? metal::select(float4(0.0F), gains * contribution(held.record), active) : float4(0.0F);
+        return Samples{held.sum + weighted, held.weight + gains, next_record(held.record)};
+    };
+    const Samples accumulated = fold(0U, parameters.samples, 1U, Samples{float4(0.0F), float4(0.0F), step_after<Warped_parameters>(buffer)}, gathered);
+    output.write(safe_div(accumulated.sum, accumulated.weight), position);
 }
 
 [[kernel]] void st_map(metal::texture2d<float, metal::access::write> output [[texture(0)]], const device uchar* const buffer [[buffer(0)]], constant metal_grid_origin& origin [[buffer(1)]]) {

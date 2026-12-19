@@ -149,16 +149,18 @@ internal static class ColorKernels {
 
     private static Vector3 Wheel(GradingRgbm wheel) => new Vector3(wheel.Red, wheel.Green, wheel.Blue) * wheel.Master;
 
-    private static metal_table_texture Read(ColorTransform.Photoreceptor receptor, FrameStatistic statistic, PixelPass input, Func<TextureBinding, metal_table_texture> bind)
-        => receptor.Statistics.Find(read => ReferenceEquals(read, statistic)).Map(read => bind(Statistic(input, read, receptor.Working))).IfNone(new metal_table_texture());
-
     private static Parameters Adapted(ColorTransform.Photoreceptor receptor, PixelPass input)
-        => Parameters.Of(bind => new Photoreceptor_parameters {
-            intensity = receptor.Intensity, has_contrast = receptor.Contrast.IsSome.Flag, contrast = receptor.Contrast.IfNone(0f),
-            light = receptor.Light, chromatic = receptor.Chromatic,
-            luminance = receptor.Working.Luminance, log_mean = Read(receptor, FrameStatistic.LogMean, input, bind),
-            log_maximum = Read(receptor, FrameStatistic.LogMaximum, input, bind),
-            log_minimum = Read(receptor, FrameStatistic.LogMinimum, input, bind), mean_color = Read(receptor, FrameStatistic.MeanColor, input, bind),
+        => Parameters.Of(bind => {
+            Seq<FrameStatistic> statistics = receptor.Statistics;
+            return new Photoreceptor_parameters {
+                intensity = receptor.Intensity, has_contrast = receptor.Contrast.IsSome.Flag, contrast = receptor.Contrast.IfNone(0f),
+                light = receptor.Light, chromatic = receptor.Chromatic, luminance = receptor.Working.Luminance,
+                log_mean = Read(FrameStatistic.LogMean), log_maximum = Read(FrameStatistic.LogMaximum),
+                log_minimum = Read(FrameStatistic.LogMinimum), mean_color = Read(FrameStatistic.MeanColor),
+            };
+
+            metal_table_texture Read(FrameStatistic statistic) => statistics.Exists(read => ReferenceEquals(read, statistic))
+                ? bind(Statistic(input, statistic, receptor.Working)) : default;
         });
 
     private static Film_parameters Developed(ColorTransform.Film film)

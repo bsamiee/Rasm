@@ -26,27 +26,34 @@ static inline auto texture_extent(const Texture texture) -> uint2 {
 
 static inline auto coordinate_remainder(const float point, const float period) -> float { return metal::abs(point) < period ? point : metal::fmod(point, period); }
 
-static inline auto cubic_bspline(const metal::texture2d<float, metal::access::sample> image, const float2 uv) -> float4 {
+static inline auto cubic_bspline_pixel(const metal::texture2d<float, metal::access::sample> image, const float2 pixel, const bool2 smooth = bool2(true)) -> float4 {
     constexpr metal::sampler linear(metal::coord::pixel, metal::filter::linear, metal::address::clamp_to_edge);
+    const auto axis = [](const float at) {
+        const float whole = metal::floor(at - 0.5F);
+        const float share = at - 0.5F - whole;
+        const float rest = 1.0F - share;
+        const float b = 4.0F + share * share * (3.0F * share - 6.0F);
+        const float d = share * share * share;
+        const float near = rest * rest * rest + b;
+        const float far = 4.0F + rest * rest * (3.0F * rest - 6.0F) + d;
+        return float3(whole - 0.5F + b / near, whole + 1.5F + d / far, far * (1.0F / 6.0F));
+    };
     const uint2 size = texture_extent(image);
-    const float2 extent = float2(size);
-    const float2 grid = uv * extent - 0.5F;
-    const float2 whole = metal::floor(grid);
-    const float2 share = grid - whole;
-    const float2 rest = 1.0F - share;
-    const float2 a = rest * rest * rest;
-    const float2 b = 4.0F + share * share * (3.0F * share - 6.0F);
-    const float2 c = 4.0F + rest * rest * (3.0F * rest - 6.0F);
-    const float2 d = share * share * share;
-    const float2 near = a + b;
-    const float2 far = c + d;
-    const float2 first = whole - 0.5F + b / near;
-    const float2 last = whole + 1.5F + d / far;
-    const float2 weight = far * (1.0F / 6.0F);
-    const auto row = [&](const float y) { return metal::mix(image.sample(linear, float2(first.x, y)), image.sample(linear, float2(last.x, y)), weight.x); };
-    const auto column = [&] { return metal::mix(image.sample(linear, float2(0.5F, first.y)), image.sample(linear, float2(0.5F, last.y)), weight.y); };
-    return size.x == 1U ? (size.y == 1U ? image.read(uint2(0U)) : column()) : size.y == 1U ? row(0.5F) : metal::mix(row(first.y), row(last.y), weight.y);
+    const bool2 filter = smooth && size > 1U;
+    const float2 at = metal::select(pixel, float2(0.5F), size == 1U);
+    const float3 across = filter.x ? axis(at.x) : float3(at.xx, 0.0F);
+    const auto row = [&](const float y) {
+        const float4 first = image.sample(linear, float2(across.x, y));
+        return filter.x ? metal::mix(first, image.sample(linear, float2(across.y, y)), across.z) : first;
+    };
+    const auto rows = [&] {
+        const float3 down = axis(at.y);
+        return metal::mix(row(down.x), row(down.y), down.z);
+    };
+    return filter.y ? rows() : row(at.y);
 }
+
+static inline auto cubic_bspline(const metal::texture2d<float, metal::access::sample> image, const float2 uv) -> float4 { return cubic_bspline_pixel(image, uv * float2(texture_extent(image))); }
 
 static inline auto folded(const metal_wrap_mode_code wrap, const float point, const float size, const float offset) -> float2 {
 #pragma METAL fp math_mode(safe)
@@ -187,24 +194,25 @@ static inline auto sampled(const Texture texture, const float2 point, const meta
         const auto far = metal::select(zero, ((cubic_a * span - 5.0F * cubic_a) * span + 8.0F * cubic_a) * span - 4.0F * cubic_a, span < 2.0F);
         return sampling == metal_sampling_code_lanczos ? lanczos() : metal::select(far, near, span < 1.0F);
     };
-    const auto totals = [&](const auto& self, const float2 total, const int step) -> float2 { return step <= reach ? self(self, total + weight(share - float(step)), step + 1) : total; };
-    const auto strip = [&](const float4 sum, const int first) __attribute__((always_inline)) {
+    const uint taps = uint(metal::max(reach, 0)) * 2U;
+    const auto offset = [reach](const uint tap) { return int(tap) + (1 - reach); };
+    const auto strip = [&](const uint start, const float4 sum) __attribute__((always_inline)) {
+        const int first = offset(start);
         const int4 lane = int4(first) + int4(0, 1, 2, 3);
         const float4 weights = metal::select(float4(0.0F), weight(share.x - float4(lane)), lane <= reach);
         const int4 columns = [&](const auto... index) { return int4(wrapped_index(across, int(origin.x) + index, size.x)...); }(lane.x, lane.y, lane.z, lane.w);
-        const auto added = [&](const float4 held, const int row) __attribute__((always_inline)) {
+        const auto added = [&](const uint index, const float4 held) __attribute__((always_inline)) {
+            const int row = offset(index);
             const float4 gains = weight(share.y - float(row)) * weights;
             const int line = wrapped_index(down, int(origin.y) + row, size.y);
             const auto tap = [&](const int column, const float gain) { return gain != 0.0F ? fetched(texture, int2(column, line)) * gain : float4(0.0F); };
             return held + tap(columns[0], gains.x) + tap(columns[1], gains.y) + tap(columns[2], gains.z) + tap(columns[3], gains.w);
         };
-        const auto rows = [&](const auto& self, const float4 held, const int row) __attribute__((always_inline)) -> float4 { return row <= reach ? self(self, added(held, row), row + 1) : held; };
-        return rows(rows, sum, 1 - reach);
+        return fold(0U, taps, 1U, sum, added);
     };
-    const auto swept = [&](const auto& self, const float4 sum, const int first) __attribute__((always_inline)) -> float4 { return first <= reach ? self(self, strip(sum, first), first + 4) : sum; };
     const auto filtered = [&]() __attribute__((always_inline)) {
-        const float2 total = totals(totals, float2(0.0F), 1 - reach);
-        return metal::all(share == 0.0F) ? texel(texture, int2(origin), across, down) : swept(swept, float4(0.0F), 1 - reach) / (total.x * total.y);
+        const float2 total = fold(0U, taps, 1U, float2(0.0F), [&](const uint tap, const float2 sum) { return sum + weight(share - float(offset(tap))); });
+        return metal::all(share == 0.0F) ? texel(texture, int2(origin), across, down) : fold(0U, taps, 4U, float4(0.0F), strip) / (total.x * total.y);
     };
     const auto read = [&]() __attribute__((always_inline)) -> float4 {
         switch (sampling) {

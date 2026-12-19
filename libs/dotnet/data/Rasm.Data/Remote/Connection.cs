@@ -2,6 +2,7 @@ using System.Buffers;
 using System.IO.Pipelines;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Threading.Channels;
 using NodaTime;
 using Rasm.Traversals;
 
@@ -28,10 +29,16 @@ internal sealed class Connection(RemoteAddress address, HttpClient client, Remot
                 welcome.Features & Frame.SupportedFeatures,
                 Receiving.SendingTo(peer))));
 
-    internal IO<HttpResponseMessage> Upload(Frame.Open frame, RemoteLimits sending, Func<PipeWriter, IO<bool>> write, TaskCompletionSource? completed = null)
-        => Sent(new FramesContent(
-            writer => frame.Written(writer, sending).Bind(open => iff(open, write(writer), IO.pure(value: false)).As()),
-            completed));
+    internal IO<T> Upload<T>(Frame.Open frame, RemoteLimits sending, Func<PipeWriter, IO<bool>> write, Func<IO<HttpResponseMessage>, IO<T>> receive)
+        => (from token in cancelToken
+            from completed in IO.lift(static () => Channel.CreateBounded<Unit>(1))
+            from content in use(() => new FramesContent(
+                writer => frame.Written(writer, sending).Bind(open => iff(open, write(writer), IO.pure(value: false)).As()), completed.Writer))
+            from result in receive(Sent(content))
+                .Ensuring(outcome => IO.lift(content.Dispose).Bind(_ =>
+                    unless(completed.Reader.Completion.IsCompletedSuccessfully || outcome.Match(Succ: static _ => false, Fail: DataReason.IsCancelled),
+                        IO.liftVAsync(() => completed.Reader.WaitToReadAsync(token)).Map(unit)).As()))
+            select result).Bracket();
 
     private IO<HttpResponseMessage> Sent(FramesContent content)
         => (from request in use(() => new HttpRequestMessage(HttpMethod.Post, Endpoint) {
@@ -72,7 +79,7 @@ internal sealed class Connection(RemoteAddress address, HttpClient client, Remot
         };
 
     internal IO<HttpResponseMessage> Sent(Frame frame, RemoteLimits? sending = null)
-        => Sent(new FramesContent(writer => frame.Written(writer, sending ?? Receiving)));
+        => use(() => new FramesContent(writer => frame.Written(writer, sending ?? Receiving))).Bind(Sent).Bracket();
 
     internal IO<(HttpResponseMessage Response, T Reply, PipeReader Body)> Opened<T>(IO<HttpResponseMessage> sent, Func<Frame, Fin<T>> decode)
         => Timed(Exchange(sent, decode));
@@ -118,10 +125,10 @@ internal sealed class FramesContent : HttpContent {
     private static readonly StreamPipeWriterOptions s_writer = new(leaveOpen: true);
 
     private readonly Func<PipeWriter, IO<bool>> _send;
-    private readonly TaskCompletionSource? _completed;
+    private readonly ChannelWriter<Unit>? _completed;
     private int _state;
 
-    internal FramesContent(Func<PipeWriter, IO<bool>> send, TaskCompletionSource? completed = null) {
+    internal FramesContent(Func<PipeWriter, IO<bool>> send, ChannelWriter<Unit>? completed = null) {
         (_send, _completed) = (send, completed);
         Headers.ContentType = Frame.Media;
     }
@@ -138,7 +145,7 @@ internal sealed class FramesContent : HttpContent {
                 .RunAsync(cancellationToken)
                 .ConfigureAwait(false);
         } finally {
-            _ = _completed?.TrySetResult();
+            _ = _completed?.TryComplete();
         }
     }
 
@@ -149,7 +156,7 @@ internal sealed class FramesContent : HttpContent {
 
     protected override void Dispose(bool disposing) {
         if (disposing && Interlocked.CompareExchange(ref _state, 2, 0) is 0)
-            _ = _completed?.TrySetResult();
+            _ = _completed?.TryComplete();
 
         base.Dispose(disposing);
     }

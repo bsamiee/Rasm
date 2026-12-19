@@ -4,6 +4,8 @@
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+enum : uint32_t { tone_max_slices = 128U };
+
 typedef struct Tone_stops {
     float density;
     int32_t slices;

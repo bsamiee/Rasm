@@ -63,17 +63,14 @@ static inline auto sky_scattering(const float3 origin, const float3 ray, const f
         };
         return float4((scattered + (solid ? ground_light() : float3(0.0F))) * 14.0F, solid ? 0.0F : rec709_luma(view));
     };
-    const auto scatter = [&](const auto& self, const float3 scattered, const float2 depth, const uint index) -> float4 {
-        const auto next = [&]() -> float4 {
-            const float fraction = (float(index) + 0.5F) / samples;
-            const float3 point = origin + ray * (reach * fraction * fraction);
-            const float2 density = atmosphere_density(point, air) * (2.0F * reach * fraction / samples);
-            const float3 light = transmittance(depth + 0.5F * density + optical_depth(point, sun, air), air);
-            return self(self, scattered + light * (density.x * air_scattering + density.y * aerosol_scattering), depth + density, index + 1U);
-        };
-        return index < air.samples ? next() : arrived(scattered, depth);
-    };
-    return scatter(scatter, float3(0.0F), float2(0.0F), 0U);
+    const auto sky = fold(0U, air.samples, 1U, metal::float2x3(0.0F), [&](const uint index, const metal::float2x3 state) {
+        const float fraction = (float(index) + 0.5F) / samples;
+        const float3 point = origin + ray * (reach * fraction * fraction);
+        const float2 density = atmosphere_density(point, air) * (2.0F * reach * fraction / samples);
+        const float3 light = transmittance(state[1].xy + 0.5F * density + optical_depth(point, sun, air), air);
+        return metal::float2x3(state[0] + light * (density.x * air_scattering + density.y * aerosol_scattering), float3(state[1].xy + density, 0.0F));
+    });
+    return arrived(sky[0], sky[1].xy);
 }
 
 static inline auto cloud_relief(const float3 place, const shader_clouds clouds) -> float {
@@ -162,7 +159,7 @@ static inline auto cloud_opacity(const float3 ray, const float2 pixel, const Clo
     const float step = (exit - entry) / float(clouds.steps);
     const float band = clouds.turbulence / (4.0F * 2.07F * 2.07F * metal::max3(clouds.profile.z, 0.6F, clouds.profile.w));
     const float resolved = metal::max(band, step);
-    const auto march = [&](const auto& self, const float4 result, const uint index) __attribute__((always_inline)) -> float4 {
+    const auto march = [&](const uint index, const float4 result) {
         const float distance = entry + (float(index) + jitter) * step;
         const float3 world = origin + ray * distance;
         const float altitude = metal::fast::length(world) - earth_radius;
@@ -181,11 +178,10 @@ static inline auto cloud_opacity(const float3 ray, const float2 pixel, const Clo
             return float4(result.rgb + result.a * scattered * (1.0F - transmission), result.a * transmission);
         };
         const float density = cloud_density(float4(point, step), clouds, relief);
-        const float4 next = density > 1e-4F ? incident(density) : result;
-        return index + 1U < clouds.steps && next.a > 0.008F ? self(self, next, index + 1U) : next;
+        return density > 1e-4F ? incident(density) : result;
     };
     const float4 clear(0.0F, 0.0F, 0.0F, 1.0F);
-    const float4 result = exit > entry && clouds.density > 0.0F ? march(march, clear, 0U) : clear;
+    const float4 result = exit > entry && clouds.density > 0.0F ? fold(0U, clouds.steps, 1U, clear, march, [](const float4 held) { return held.a > 0.008F; }) : clear;
     const float horizon = (1.0F - metal::smoothstep(0.55F * clouds.reach, clouds.reach, entry)) * metal::fast::exp(-entry / metal::max(clouds.reach * 0.85F, 1.0F));
     const float alpha = (1.0F - result.a) * horizon;
     return float4(result.rgb * horizon, alpha);

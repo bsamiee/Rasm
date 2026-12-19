@@ -1,5 +1,7 @@
 #pragma once
 
+#include "../shading/primitives.h"
+
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
 
@@ -29,16 +31,18 @@ typedef struct vector_primitive {
     simd_float4 bounds;
     simd_float4 fill_color;
     simd_float4 stroke_color;
-    uint32_t molecule_offset;
+    uint32_t point_offset;
     uint32_t quad_count;
     float stroke_width;
     vector_fill_rule fill_rule;
     uint16_t blend_mode;
+    metal_table_texture fill_image;
+    metal_table_texture stroke_image;
 } vector_primitive;
 
 typedef struct vector_clip {
     simd_float4 bounds;
-    uint32_t molecule_offset;
+    uint32_t point_offset;
     uint32_t quad_count;
     float opacity;
     vector_fill_rule fill_rule;
@@ -66,20 +70,22 @@ static_assert(__builtin_offsetof(vector_tile_uniforms, viewport_width) == 16U);
 static_assert(__builtin_offsetof(vector_tile_uniforms, viewport_height) == 20U);
 static_assert(__builtin_offsetof(vector_tile_uniforms, tile_size) == 24U);
 static_assert(__builtin_offsetof(vector_tile_uniforms, primitive_count) == 28U);
-static_assert(sizeof(vector_primitive) == 64U);
+static_assert(sizeof(vector_primitive) == 80U);
 static_assert(alignof(vector_primitive) == 16U);
 static_assert(__builtin_offsetof(vector_primitive, bounds) == 0U);
 static_assert(__builtin_offsetof(vector_primitive, fill_color) == 16U);
 static_assert(__builtin_offsetof(vector_primitive, stroke_color) == 32U);
-static_assert(__builtin_offsetof(vector_primitive, molecule_offset) == 48U);
+static_assert(__builtin_offsetof(vector_primitive, point_offset) == 48U);
 static_assert(__builtin_offsetof(vector_primitive, quad_count) == 52U);
 static_assert(__builtin_offsetof(vector_primitive, stroke_width) == 56U);
 static_assert(__builtin_offsetof(vector_primitive, fill_rule) == 60U);
 static_assert(__builtin_offsetof(vector_primitive, blend_mode) == 62U);
+static_assert(__builtin_offsetof(vector_primitive, fill_image) == 64U);
+static_assert(__builtin_offsetof(vector_primitive, stroke_image) == 72U);
 static_assert(sizeof(vector_clip) == 32U);
 static_assert(alignof(vector_clip) == 16U);
 static_assert(__builtin_offsetof(vector_clip, bounds) == 0U);
-static_assert(__builtin_offsetof(vector_clip, molecule_offset) == 16U);
+static_assert(__builtin_offsetof(vector_clip, point_offset) == 16U);
 static_assert(__builtin_offsetof(vector_clip, quad_count) == 20U);
 static_assert(__builtin_offsetof(vector_clip, opacity) == 24U);
 static_assert(__builtin_offsetof(vector_clip, fill_rule) == 28U);
@@ -146,39 +152,53 @@ static inline auto vector_reaches(const device vector_primitive& primitive, cons
 
 static inline auto unpack_point16(const uint32_t packed, const float4 bounds) -> float2 { return metal::fma(metal::unpack_snorm2x16_to_float(packed & 0x7FFF7FFFU), bounds.zw, bounds.xy); }
 
+struct Vector_measure {
+    float squared;
+    int winding;
+};
+
 template <typename Geometry>
-[[gnu::always_inline]] static inline auto vector_field(const Geometry geometry, const device uint32_t* const molecules, const float2 pixel, const float reach) -> float2 {
-    const auto step = [&](const float2 field, const uint first) __attribute__((always_inline)) {
-        const auto point = [&](const uint index) { return unpack_point16(molecules[first + index], geometry.bounds); };
+[[gnu::always_inline]] static inline auto vector_field(const Geometry geometry, const device uint32_t* const points, const float2 pixel, const float reach, const bool winding = true)
+    -> Vector_measure {
+#pragma METAL fp math_mode(safe)
+    const float4 local(geometry.bounds.xy - pixel, geometry.bounds.zw);
+    return fold(0U, geometry.quad_count, 1U, Vector_measure{reach * reach, 0}, [&](const uint quad, const Vector_measure held) __attribute__((always_inline)) {
+        const uint first = geometry.point_offset + quad * 3U;
+        const auto point = [&](const uint index) { return unpack_point16(points[first + index], local); };
         const metal::float3x2 curve(point(0U), point(1U), point(2U));
+        const float2 low = metal::min3(curve[0], curve[1], curve[2]);
         const float2 high = metal::max3(curve[0], curve[1], curve[2]);
-        const float2 outside = metal::max(metal::max(metal::min3(curve[0], curve[1], curve[2]) - pixel, pixel - high), 0.0F);
-        const float count = outside.y == 0.0F && high.x > pixel.x ? float(sq_bezier_winding(curve, pixel)) : 0.0F;
-        return float2(field.x + count, metal::length_squared(outside) < field.y ? metal::min(field.y, sq_bezier_distance_sq(curve, pixel)) : field.y);
-    };
-    const auto trace = [&](const auto& self, const float2 field, const uint quad)
-                           __attribute__((always_inline)) -> float2 { return quad < geometry.quad_count ? self(self, step(field, geometry.molecule_offset + quad * 3U), quad + 1U) : field; };
-    const float2 field = trace(trace, float2(0.0F, reach * reach), 0U);
-    return float2(field.x, metal::fast::sqrt(field.y));
+        const auto crossing = [&] { return low.x > 0.0F ? int(curve[0].y > 0.0F) - int(curve[2].y > 0.0F) : sq_bezier_winding(curve, float2(0.0F)); };
+        const int count = winding && high.x > 0.0F && low.y <= 0.0F && high.y > 0.0F ? crossing() : 0;
+        const float2 outside = metal::max(metal::max(low, -high), 0.0F);
+        const float closest = metal::length_squared(outside) < held.squared ? metal::min(held.squared, sq_bezier_distance_sq(curve, float2(0.0F))) : held.squared;
+        return Vector_measure{closest, held.winding + count};
+    });
 }
 
-static inline auto vector_signed_distance(const float2 field, const uint rule) -> float {
-    const bool inside = (int(metal::rint(field.x)) & metal::select(~0, 1, rule == vector_fill_rule_even_odd)) != 0;
-    return metal::select(field.y, -field.y, inside);
+static inline auto vector_inside(const int winding, const uint rule) -> bool { return (winding & metal::select(~0, 1, rule == vector_fill_rule_even_odd)) != 0; }
+
+static inline auto vector_signed_distance(const Vector_measure field, const uint rule) -> float {
+    const float distance = metal::fast::sqrt(field.squared);
+    return metal::select(distance, -distance, vector_inside(field.winding, rule));
 }
 
-[[gnu::always_inline]] static inline auto vector_clip_mask(
-    const vector_clip_span span, const device vector_clip* const clips, const device uint32_t* const molecules, const float2 pixel, const float pixel_width) -> float {
-    const auto clip_alpha = [=](const uint slot) __attribute__((always_inline)) {
-        const vector_clip clip = clips[slot];
-        const auto covered = [&]() __attribute__((always_inline)) {
-            return sdf_aa_fill(vector_signed_distance(vector_field(clip, molecules, pixel, pixel_width), clip.fill_rule), pixel_width) * clip.opacity;
-        };
-        const float2 offset = pixel - clip.bounds.xy;
-        return clip.quad_count != 0U && clip.opacity > 0.0F && metal::all(metal::max(-offset, offset - clip.bounds.zw) < pixel_width) ? covered() : 0.0F;
-    };
-    const auto mask = [=, end = span.offset + span.count](const auto& self, const float coverage, const uint slot)
-                          __attribute__((always_inline)) -> float { return slot < end && coverage > 0.0F ? self(self, coverage * clip_alpha(slot), slot + 1U) : coverage; };
-    return mask(mask, 1.0F, span.offset);
+[[gnu::always_inline]] static inline auto vector_clip_coverage(
+    const vector_clip_span span, const device vector_clip* const clips, const device uint32_t* const points, const float2 pixel, const float pixel_width) -> float2 {
+    const float edge = 0.5F * pixel_width;
+    const float support = M_SQRT2_F * edge;
+    return fold(
+        span.offset,
+        span.offset + span.count,
+        1U,
+        float2(-pixel_width, 1.0F),
+        [&](const uint slot, const float2 held) __attribute__((always_inline)) {
+            const vector_clip clip = clips[slot];
+            const float2 offset = pixel - clip.bounds.xy;
+            const bool intersects = clip.quad_count != 0U && clip.opacity > 0.0F && metal::all(metal::max(-offset, offset - clip.bounds.zw) <= edge);
+            const float distance = intersects ? vector_signed_distance(vector_field(clip, points, pixel, pixel_width), clip.fill_rule) : pixel_width;
+            return float2(metal::max(held.x, distance), distance < support ? held.y * clip.opacity : 0.0F);
+        },
+        [](const float2 held) { return held.y > 0.0F; });
 }
 #endif

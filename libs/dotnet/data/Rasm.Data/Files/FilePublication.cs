@@ -1,3 +1,4 @@
+using System.IO.Pipelines;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using Rasm.Traversals;
@@ -27,7 +28,9 @@ public static partial class FilePublication {
         Durability durability = Durability.ContentAndDirectory) => Staged(path.Folder, durability, encode, (staged, _) => PublishReady(staged, path, mode, durability));
 
     public static IO<Unit> Write<T>(FilePath path, T value, StoreCodec<T> codec, FileWriteMode mode = FileWriteMode.Overwrite,
-        Durability durability = Durability.ContentAndDirectory) => IO.lift(codec.Encode(value)).Bind(encoded => Write(path, Writing(encoded.Bytes), mode, durability));
+        Durability durability = Durability.ContentAndDirectory)
+        => Write(path, stream => IO.lift(() => PipeWriter.Create(stream, new StreamPipeWriterOptions(leaveOpen: true)))
+            .Using(writer => codec.Write(value, writer), static writer => IO.liftVAsync(() => writer.CompleteAsync().ToUnit())), mode, durability);
 
     public static IO<Unit> WritePath(FilePath path, Func<FilePath, IO<Unit>> encode, FileWriteMode mode = FileWriteMode.Overwrite,
         Durability durability = Durability.ContentAndDirectory, Option<FileExtension> suffix = default) {
@@ -38,10 +41,7 @@ public static partial class FilePublication {
                     scratchDir =>
                         from staged in IO.lift(FilePath.From(Path.Join(scratchDir.To(), Path.ChangeExtension(Path.GetRandomFileName(), extension.To()))))
                         from encoded in encode(staged)
-                        from verified in OffUi(Identity(staged, follow: false).Bind(found => found.IsSome
-                            ? IO.pure(unit)
-                            : IO.lift(() => File.Exists(staged) || Directory.Exists(staged) || new FileInfo(staged).LinkTarget is not null)
-                                .Bind(exists => IO.fail<Unit>(Fault.Of(exists ? DataReason.Invalid : DataReason.NotFound, staged)))))
+                        from verified in RegularFile(staged)
                         from synced in Flushed(staged, durability)
                         from moved in OffUi(Claimed(staged, path, mode, None))
                             .Bind(claim => OffUi(claim.Clear)
@@ -50,6 +50,12 @@ public static partial class FilePublication {
                             .Uninterrupted
                         select unit,
                     static scratchDir => RemoveScratchDir(scratchDir).Uninterrupted)));
+
+        static IO<Unit> RegularFile(FilePath staged)
+            => OffUi(Identity(staged, follow: false).Bind(found => found.IsSome
+                ? unitIO
+                : IO.lift(Fin<Unit> () => Fault.Of(
+                    File.Exists(staged) || Directory.Exists(staged) || new FileInfo(staged).LinkTarget is not null ? DataReason.Invalid : DataReason.NotFound, staged))));
     }
 
     public static IO<Unit> Publish(FilePath staged, FilePath target, FileWriteMode mode = FileWriteMode.Overwrite, Durability durability = Durability.ContentAndDirectory)
@@ -113,9 +119,15 @@ public static partial class FilePublication {
     // --- [READS]
 
     public static IO<Option<T>> Read<T>(FilePath path, StoreCodec<T> codec)
-        => Answered(path, (IO.liftAsync(env => File.ReadAllBytesAsync(path, env.Token)).Map(static bytes => Some(bytes))
-                | @catch(Missing, static _ => IO.pure(Option<byte[]>.None)))
-            .Bind(found => IO.lift(found.Traverse(bytes => codec.Decode(new EncodedBytes(codec.Kind, bytes))).As())));
+        => Answered(path, (use(() => new FileStream(path, new FileStreamOptions {
+            Mode = FileMode.Open,
+            Access = FileAccess.Read,
+            Share = FileShare.Read,
+            Options = FileOptions.Asynchronous | FileOptions.SequentialScan,
+        })).Map(Some)
+                | @catch(Missing, static _ => IO.pure(Option<FileStream>.None)))
+            .Bind(found => found.TraverseM(stream => codec.Read(stream)).As())
+            .Bracket());
 
     // --- [STAGING]
 
@@ -133,11 +145,11 @@ public static partial class FilePublication {
             from created in OffUi(IO.lift(() => Directory.CreateDirectory(folder)))
             from path in IO.lift(() => Scratch(folder))
             from result in OffUi(IO.lift(() => new FileStream(path, new FileStreamOptions {
-                    Mode = FileMode.CreateNew,
-                    Access = FileAccess.Write,
-                    Share = FileShare.None,
-                    Options = FileOptions.Asynchronous,
-                })))
+                Mode = FileMode.CreateNew,
+                Access = FileAccess.Write,
+                Share = FileShare.None,
+                Options = FileOptions.Asynchronous,
+            })))
                 .Using(
                     stream => (from encoded in encode(stream)
                                from flushed in IO.liftAsync(env => stream.FlushAsync(env.Token).ToUnit())
@@ -303,14 +315,14 @@ public static partial class FilePublication {
             : IO.lift(Fin<Option<(IO<Unit> Undo, IO<Unit> Clear)>> () => (OperatingSystem.IsMacOS()
                         ? Retried(() => Native.DarwinRenameAtX(Native.DarwinAtFdCwd, staged, Native.DarwinAtFdCwd, target, Native.DarwinRenameExcl))
                         : Retried(() => Native.LinuxRenameAt2(Native.LinuxAtFdCwd, staged, Native.LinuxAtFdCwd, target, Native.LinuxRenameNoReplace))) switch {
-                    (0, _) => Some((Undo: Answered(target, IO.lift(() => File.Move(target, staged))), Clear: IO.pure(unit))),
-                    (_, Native.Exists) => Refusal(Native.Exists, target),
-                    (_, Native.DarwinNotSupported or Native.DarwinOpNotSupported or Native.InvalidArgument) when OperatingSystem.IsMacOS()
-                        => Option<(IO<Unit> Undo, IO<Unit> Clear)>.None,
-                    (_, Native.LinuxNoSys or Native.LinuxOpNotSupported or Native.InvalidArgument) when !OperatingSystem.IsMacOS()
-                        => Option<(IO<Unit> Undo, IO<Unit> Clear)>.None,
-                    (_, var code) => Refusal(code, (Staged: staged, Target: target)),
-                })
+                            (0, _) => Some((Undo: Answered(target, IO.lift(() => File.Move(target, staged))), Clear: IO.pure(unit))),
+                            (_, Native.Exists) => Refusal(Native.Exists, target),
+                            (_, Native.DarwinNotSupported or Native.DarwinOpNotSupported or Native.InvalidArgument) when OperatingSystem.IsMacOS()
+                                => Option<(IO<Unit> Undo, IO<Unit> Clear)>.None,
+                            (_, Native.LinuxNoSys or Native.LinuxOpNotSupported or Native.InvalidArgument) when !OperatingSystem.IsMacOS()
+                                => Option<(IO<Unit> Undo, IO<Unit> Clear)>.None,
+                            (_, var code) => Refusal(code, (Staged: staged, Target: target)),
+                        })
                 .Bind(renamed => renamed.Match(
                     Some: IO.pure,
                     None: () => Linked(staged, target)
@@ -355,7 +367,7 @@ public static partial class FilePublication {
 
     private static Fin<string> CanonicalKey(FilePath path)
         => FolderPath.Canonical(path.To()).Map(canonical =>
-            (OperatingSystem.IsWindows() ? false : OperatingSystem.IsMacOS() ? Native.PathConf(Mounted(path.Folder), Native.DarwinCaseSensitive) > 0 : true)
+            !OperatingSystem.IsWindows() && (!OperatingSystem.IsMacOS() || Native.PathConf(Mounted(path.Folder), Native.DarwinCaseSensitive) > 0)
                 ? canonical
                 : canonical.ToUpperInvariant());
 
@@ -383,14 +395,11 @@ public static partial class FilePublication {
         return WindowsHandleIdentity(handle, path);
     }
 
-    private static Fin<Option<(ulong VolumeId, ulong FileId)>> WindowsHandleIdentity(SafeFileHandle handle, object subject) {
-        if (!Native.GetFileInformationByHandle(handle, out Native.WinFileInfo info))
-            return WindowsRefusal(Marshal.GetLastPInvokeError(), subject);
-
-        return ((FileAttributes)info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) is FileAttributes.None
+    private static Fin<Option<(ulong VolumeId, ulong FileId)>> WindowsHandleIdentity(SafeFileHandle handle, object subject)
+        => Native.GetFileInformationByHandle(handle, out Native.WinFileInfo info)
             ? Some((VolumeId: (ulong)info.VolumeSerialNumber, FileId: ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow))
-            : Option<(ulong VolumeId, ulong FileId)>.None;
-    }
+                .Filter(_ => ((FileAttributes)info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) is FileAttributes.None)
+            : WindowsRefusal(Marshal.GetLastPInvokeError(), subject);
 
     private static (int Result, int Error, ulong Device, ulong Inode, ushort Mode) StatUnix(string path, bool follow) {
         (int result, ulong device, ulong inode, ushort mode) = (OperatingSystem.IsMacOS(), RuntimeInformation.ProcessArchitecture, follow) switch {

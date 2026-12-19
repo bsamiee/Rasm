@@ -127,7 +127,8 @@ internal static class Filtering {
         int levelY = Decimation(sigmaY, target.Extent.Height, border);
         bool coarse = levelX > 0 || levelY > 0;
         return sigmaX == sigmaY && sigmaX is >= 0.5d and <= 4d && border == WrapMode.Clamp
-            ? target.Scope.Encode(MPSImageEdgeMode.Clamp, device => new MPSImageGaussianBlur(device, (float)sigmaX), target.Source, target.Destination)
+            ? target.Scope.Encode(MPSImageEdgeMode.Clamp, (float)sigmaX, static (device, sigma) => new MPSImageGaussianBlur(device, sigma),
+                target.Source, target.Destination)
             : (from support in IO.lift(Gaussian.Taps(4d * sigmaX).Bind(_ => Gaussian.Taps(4d * sigmaY)))
                from reduced in Reduced(target, levelX, levelY)
                let coarseX = CoarseSigma(sigmaX, target.Extent.Width, reduced.Extent.Width, levelX)
@@ -180,7 +181,8 @@ internal static class Filtering {
 
     private static IO<Unit> Box(Target target, ImageFilter.Box box)
         => IO.lift(PixelExtent.Validated(box.Width, box.Height)).Bind(window => int.IsOddInteger(window.Width) && int.IsOddInteger(window.Height)
-            ? target.Scope.Encode(MPSImageEdgeMode.Clamp, d => new MPSImageBox(d, (nuint)window.Width, (nuint)window.Height), target.Source, target.Destination, window)
+            ? target.Scope.Encode(MPSImageEdgeMode.Clamp, window, static (device, size) => new MPSImageBox(device, (nuint)size.Width, (nuint)size.Height),
+                target.Source, target.Destination, window)
             : Separate(target, new ImageFilter.Separable([.. Enumerable.Repeat(1d / window.Width, window.Width)],
                 [.. Enumerable.Repeat(1d / window.Height, window.Height)], WrapMode.Clamp)));
 

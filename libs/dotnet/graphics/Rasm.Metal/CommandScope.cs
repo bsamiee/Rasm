@@ -96,7 +96,7 @@ internal sealed class CommandScope {
     }
 
     internal IO<Unit> Dispatch<T>(T values, MPSImage destination, Seq<MPSImage> inputs, long workUnits = 1L) where T : unmanaged
-        => Dispatch(ShaderCalls.Kernel(new PixelKernel<T>(values) { Taps = workUnits }), destination, inputs);
+        => Dispatch(ShaderCalls.Kernel(values, workUnits), destination, inputs);
 
     internal IO<Unit> Dispatch(string entry, MPSImage destination, Seq<MPSImage> inputs, long workUnits = 1L)
         => Dispatch(new KernelDispatch(typeof(CommandScope).Assembly, entry, Parameters.NoArguments) { WorkUnits = workUnits }, destination, inputs);
@@ -107,10 +107,14 @@ internal sealed class CommandScope {
         => use(IO.lift(() => Encoder.Pipelines.Kernel(dispatch.Library, dispatch.Function)))
             .Bind(pipeline => Dispatched(pipeline.Value, dispatch, destination, inputs, codedExtent, inputBuffer, inlineWeights, additionalDestinations)).Bracket();
 
-    internal IO<Unit> Encode<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create, MPSImage source, MPSImage destination, PixelExtent? window = null) where T
-        : MPSUnaryImageKernel {
+    internal IO<Unit> Encode<T>(MPSImageEdgeMode edge, Func<IMTLDevice, T> create, MPSImage source, MPSImage destination) where T : MPSUnaryImageKernel
+        => Encode(edge, unit, (device, _) => create(device), source, destination);
+
+    internal IO<Unit> Encode<T, TParameters>(
+        MPSImageEdgeMode edge, TParameters parameters, Func<IMTLDevice, TParameters, T> create, MPSImage source, MPSImage destination, PixelExtent? window = null)
+        where T : MPSUnaryImageKernel where TParameters : notnull {
         long taps = window is null ? 1L : (long)window.Width * window.Height;
-        return Tiled(destination, taps).Map(regions => Encoder.MpsKernels.Encode(Stream.Settled(), edge, window, create, source, destination, regions, taps));
+        return Tiled(destination, taps).Map(regions => Encoder.MpsKernels.Encode(Stream.Settled(), edge, parameters, create, source, destination, regions, taps));
     }
 
     internal IO<Unit> Encode(MPSUnaryImageKernel kernel, MPSImage source, MPSImage destination, long taps = 1L)
@@ -134,7 +138,6 @@ internal sealed class CommandScope {
         Volatile.Write(ref _abandoned, 1);
         using (Activity? active = Interlocked.Exchange(ref _span, value: null))
             _ = active.Failed(error);
-        ignore(ReleaseImages());
         return error;
     }
 
@@ -142,6 +145,7 @@ internal sealed class CommandScope {
         Volatile.Write(ref _abandoned, 1);
         Interlocked.Exchange(ref _span, value: null)?.Dispose();
         Interlocked.Exchange(ref _signal, value: null)?.Dispose();
+        ignore(ReleaseImages());
     }
 
     internal Fin<Unit> Finished(IMTLTexture root) {
@@ -181,7 +185,7 @@ internal sealed class CommandScope {
                 Filtering.Encode(this, pass.Filter, source, destination)),
             Work.Measured measured => Transform(
                 node, measured.Input, extent => Statistics.Extent(measured.Measurement, extent), (source, destination) => Statistics.Encode(this,
-                    measured.Measurement, source, destination)),
+                    measured, source, destination)),
             Work.Convolved { Pass: var pass } => Transform(
                 node, pass.Input, (source, destination) => Image(pass.Spread).Bind(spread => Fourier.Convolved(this, source, spread, pass, destination))),
             Work.Optical optical => Transform(node, optical.Input, (source, destination) => Fourier.Optical(this, optical, source, destination)),
@@ -197,11 +201,11 @@ internal sealed class CommandScope {
         };
 
     private IO<MPSImage> Encoded(Node node, Work.Kernel kernel)
-        => (from textures in kernel.Textures.MapM(Image)
-            from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => Extent(textures[0]))
-            select (Textures: textures, Extent: extent))
-            .Bind(read => Produced(node, new TensorImage(read.Extent, 4), destination =>
-                kernel.Tables.MapM(Table).Bind(tables => EncodeKernel(kernel, read.Extent, destination, read.Textures + tables)).Bracket()));
+        => from textures in kernel.Textures.MapM(Image)
+           from extent in kernel.Extent.Match(Some: static stated => IO.pure(stated), None: () => Extent(textures[0]))
+           from image in Produced(node, new TensorImage(extent, 4), destination =>
+               kernel.Tables.MapM(Table).Bind(tables => EncodeKernel(kernel, extent, destination, textures + tables)).Bracket())
+           select image;
 
     private IO<MPSImage> Produced(Node node, TensorImage shape, Func<MPSImage, IO<Unit>> encode)
         => node.Key.Match(
@@ -214,11 +218,11 @@ internal sealed class CommandScope {
     private IO<MPSImage> Transform(Node node, PixelPass input, Func<MPSImage, MPSImage, IO<Unit>> encode) => Transform(node, input, Fin.Succ, encode);
 
     private IO<MPSImage> Transform(Node node, PixelPass input, Func<PixelExtent, Fin<PixelExtent>> sized, Func<MPSImage, MPSImage, IO<Unit>> encode)
-        => (from source in Image(input)
-            from extent in Extent(source)
-            from size in IO.lift(sized(extent))
-            select (Source: source, Size: size))
-            .Bind(read => Produced(node, new TensorImage(read.Size, 4), destination => encode(read.Source, destination)));
+        => from source in Image(input)
+           from extent in Extent(source)
+           from size in IO.lift(sized(extent))
+           from image in Produced(node, new TensorImage(size, 4), destination => encode(source, destination))
+           select image;
 
     private MPSImage Recorded(UInt128 digest, MPSImage image, int stage) {
         _encoded[digest] = image;

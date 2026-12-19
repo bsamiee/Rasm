@@ -53,10 +53,26 @@ public sealed record ColorEncoding(Gamut Gamut, Transfer Transfer) {
     // --- [TRANSFORMS]
 
     public ColorTransform To(ColorEncoding target)
-        => this == target ? ColorTransform.Of([]) : (float)(Transfer.Range.WhiteLuminance / target.Transfer.Range.WhiteLuminance) switch {
+        => this == target ? ColorTransform.Of([]) : RelativeWhite(target) switch {
             1f when Gamut == target.Gamut => ColorTransform.Of([Transfer.Decode, target.Transfer.Encode]),
-            var scale => ColorTransform.Of([Transfer.Decode, new ColorTransform.Affine(Gamut.MatrixTo(target.Gamut) * Matrix4x4.CreateScale(scale)), target.Transfer.Encode]),
+            var scale => ColorTransform.Of([Transfer.Decode, new ColorTransform.Affine(LinearTo(target, scale)), target.Transfer.Encode]),
         };
+
+    internal Fin<Func<Vector4, Vector4>> Transform(ColorEncoding target)
+        => from source in Response(Transfer)
+           from destination in Response(target.Transfer)
+           let linear = LinearTo(target, RelativeWhite(target))
+           select new Func<Vector4, Vector4>(sample => {
+               Vector3 color = Vector3.Transform(new(source.Light(sample.X), source.Light(sample.Y), source.Light(sample.Z)), linear);
+               return new(destination.Signal(color.X), destination.Signal(color.Y), destination.Signal(color.Z), sample.W);
+           });
+
+    private float RelativeWhite(ColorEncoding target) => (float)(Transfer.Range.WhiteLuminance / target.Transfer.Range.WhiteLuminance);
+
+    private Matrix4x4 LinearTo(ColorEncoding target, float scale) => Gamut.MatrixTo(target.Gamut) * Matrix4x4.CreateScale(scale);
+
+    private static Fin<(Func<float, float> Light, Func<float, float> Signal)> Response(Transfer transfer)
+        => transfer.Response.ToFin(Fault.Of(ImagingReason.Unsupported, transfer));
 
     // --- [ICC]
 

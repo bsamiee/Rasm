@@ -183,11 +183,24 @@ template <typename Read>
         const float lit = metal::saturate(sky * metal::mix(snow.sky_fill, 1.0F, diffuse));
         const float3 lighting = metal::mix(snow.sky * (1.0F - 0.55F * snow.shade), snow.sun, lit);
         const auto glints = [&] {
-            const int3 grain = int3(metal::floor(point.xyz * (snow.grain * snow.sparkle_scale)));
-            const float pick = unit_draws(int4(grain, 0), branch(snow.seed, 2U)).x;
-            return metal::smoothstep(1.0F - snow.sparkle_density, 1.0F, pick) * diffuse * sky * snow.sparkle;
+            constexpr metal::sampler edge(metal::coord::pixel, metal::address::clamp_to_zero);
+            const auto span = [&](const int2 axis) {
+                const float4 before = positions.read(edge, int2(at), -axis);
+                const float4 after = positions.read(edge, int2(at), axis);
+                return metal::min(before.w > 0.0F ? metal::distance(before.xyz, point.xyz) : INFINITY, after.w > 0.0F ? metal::distance(after.xyz, point.xyz) : INFINITY);
+            };
+            const float frequency = snow.grain * snow.sparkle_scale;
+            const float footprint = frequency * metal::max(span(int2(1, 0)), span(int2(0, 1)));
+            const float resolved = 1.0F - metal::smoothstep(0.5F, 2.0F, footprint);
+            const auto grain = [&] {
+                const int3 cell = as_type<int3>(metal::floor(point.xyz * frequency));
+                const float pick = unit_draws(int4(cell, 0), branch(snow.seed, 2U)).x;
+                return metal::smoothstep(1.0F - snow.sparkle_density, 1.0F, pick);
+            };
+            const float average = 0.5F * snow.sparkle_density;
+            return (resolved > 0.0F ? metal::mix(average, grain(), resolved) : average) * diffuse * sky * snow.sparkle;
         };
-        const float sparkle = snow.sparkle > 0.0F && snow.sparkle_density > 0.0F ? glints() : 0.0F;
+        const float sparkle = snow.sparkle > 0.0F && snow.sparkle_density > 0.0F && snow.sparkle_scale > 0.0F ? glints() : 0.0F;
         const float rim_weight = metal::smoothstep(0.0F, 0.45F, settle) * (1.0F - metal::smoothstep(0.45F, 0.92F, settle));
         const float shade = 1.0F - coverage * snow.occlusion * rim_weight;
         const float3 snow_rgb = (snow.tint.rgb * lighting + sparkle * snow.sun) * base.a;

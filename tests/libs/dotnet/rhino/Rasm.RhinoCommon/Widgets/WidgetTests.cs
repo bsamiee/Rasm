@@ -1,4 +1,5 @@
 #if !WINDOWS
+using System.Globalization;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -23,9 +24,9 @@ public sealed class WidgetTests(Fixtures fixtures) {
     public async Task DeletingTheNativeWidgetDuringItsEditReleasesItWithoutRecreatingIt() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         TaskCompletionSource released = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        Atom<Seq<Point3d>> changes = Atom(Seq<Point3d>());
+        TaskCompletionSource<Point3d> changed = new(TaskCreationOptions.RunContinuationsAsynchronously);
         StateSource<Point3d> source = new(IO.pure(Seq(Point3d.Origin)), Source.empty<Unit>(), commit => IO.lift(() => commit.Change(Point3d.Origin)).Bind(point => IO.lift(() => {
-            changes.Swap(prior => prior.Add(point));
+            changed.SetResult(point);
             Guid id = Assert.Single(doc.Objects.GetObjectList(ObjectType.AnyObject)).Id;
             Assert.True(doc.Objects.Delete(id, quiet: true));
         })));
@@ -44,9 +45,11 @@ public sealed class WidgetTests(Fixtures fixtures) {
             from retired in IO.liftAsync(environment =>
                 released.Task.WaitAsync(TimeSpan.FromSeconds(10), TimeProvider.System, environment.Token).ToUnit())
             from verified in IO.lift(() => {
-                Assert.Equal(new Point3d(3, 0, 0), Assert.Single(changes.Value));
+                Assert.True(changed.Task.IsCompletedSuccessfully);
                 Assert.Empty(doc.Objects.GetObjectList(ObjectType.AnyObject));
             }).OnMainThread
+            from applied in IO.liftAsync(environment => changed.Task.WaitAsync(environment.Token))
+            from transformed in IO.lift(() => Assert.Equal(new Point3d(3, 0, 0), applied))
             from discarded in IO.liftVAsync(async environment => (await shown.Bounds.RunSafeAsync(environment)).RequireFailure().Single<Fault<RhinoReason>>())
             from missing in IO.lift(() => Assert.Equal(RhinoReason.Missing, discarded.Reason))
             select unit));
@@ -138,7 +141,7 @@ public sealed class WidgetTests(Fixtures fixtures) {
             }.Show(new WidgetSource<Unit>.State(StateSource.Held(unit), new WidgetHost.Overlay { Document = Some(doc) }))
             select seen.Value));
         Assert.NotEmpty(times);
-        Assert.All(times, now => Assert.True(now >= step && now.ToInt128Nanoseconds() % step.ToInt128Nanoseconds() == 0, $"{now} is no whole count of {step}"));
+        Assert.All(times, now => Assert.True(now >= step && now.ToInt128Nanoseconds() % step.ToInt128Nanoseconds() == 0, string.Create(CultureInfo.InvariantCulture, $"{now} is no whole count of {step}")));
     }
 
     [Fact]

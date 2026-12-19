@@ -138,6 +138,7 @@ public closed record MeasuredValue {
     public sealed record Levels(float Low, float High) : MeasuredValue;
     public sealed record Stops(float Value) : MeasuredValue;
     public sealed record Counts(Seq<ReadOnlyMemory2D<float>> Planes) : MeasuredValue;
+    public sealed record Histogram(Seq<ReadOnlyMemory<uint>> Planes) : MeasuredValue;
     public sealed record Clipped(ImmutableArray<int> Below, ImmutableArray<int> Above) : MeasuredValue {
         public int BelowAny { get; init; }
         public int AboveAny { get; init; }

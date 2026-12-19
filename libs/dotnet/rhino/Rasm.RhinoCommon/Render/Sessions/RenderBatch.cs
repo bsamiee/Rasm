@@ -207,7 +207,7 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
                Settings = take.Job.Settings + moment.Settings,
                Time = moment.Time || take.Job.Time,
                PreviousCamera = previous || take.Job.PreviousCamera,
-           }).Run(doc, session => Saved(doc, take, folder, moment, previous, session, current))
+           }).Run(doc, session => Saved(doc, take, folder, moment, previous, session, current)).Bracket()
            let timing = new FrameTiming(Elapsed(opened, started), Elapsed(started, shot.Rendered), Elapsed(shot.Rendered, shot.Committed))
            from held in current.Read
            let next = Advanced(take, held, moment, Some(timing))

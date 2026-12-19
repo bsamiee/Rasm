@@ -194,13 +194,8 @@ struct Glare {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-INSTANTIATE_EFFECT("foil", layer_effect, Foil);
-INSTANTIATE_KERNEL("image_foil", image_effect, Foil);
-INSTANTIATE_EFFECT("glitter", layer_effect, Glitter);
-INSTANTIATE_KERNEL("image_glitter", image_effect, Glitter);
-INSTANTIATE_EFFECT("metallic_coat", color_effect, Coat);
-INSTANTIATE_KERNEL("image_metallic_coat", image_effect, Coat);
-INSTANTIATE_EFFECT("specular_sweep", color_effect, Sweep);
-INSTANTIATE_KERNEL("image_specular_sweep", image_effect, Sweep);
-INSTANTIATE_EFFECT("point_glare", color_effect, Glare);
-INSTANTIATE_KERNEL("image_point_glare", image_effect, Glare);
+INSTANTIATE_IMAGE_EFFECT("foil", SwiftUI::Layer, Foil);
+INSTANTIATE_IMAGE_EFFECT("glitter", SwiftUI::Layer, Glitter);
+INSTANTIATE_IMAGE_EFFECT("metallic_coat", half4, Coat);
+INSTANTIATE_IMAGE_EFFECT("specular_sweep", half4, Sweep);
+INSTANTIATE_IMAGE_EFFECT("point_glare", half4, Glare);

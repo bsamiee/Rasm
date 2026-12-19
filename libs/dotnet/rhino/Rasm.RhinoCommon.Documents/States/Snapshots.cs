@@ -136,33 +136,27 @@ public sealed unsafe class Snapshots : NamedTable {
 
     protected internal override IO<DocumentHold> Hold(RhinoDoc doc, HoldScope scope)
         => IO.lift(static () => Native.Available).Bind(native => native
-                ? IO.lift(() => Session.Native.Bind(session => {
-                    uint serial = doc.RuntimeSerialNumber;
-                    return session.Invoke<rhino_handle>(serial, (host, handle) => {
-                        rhino_hold hold = new() { kind = rhino_hold_kind.snapshot, data = new rhino_hold_data { document = serial } };
-                        rhino_status status = DocumentNative.rhino_hold_add(host, &hold, handle);
-                        if (handle->pool is not 0 && status is not rhino_status.done) _ = DocumentNative.rhino_release(host, *handle);
-                        return status;
-                    }).Map(handle => {
-                        Atom<int> releases = Atom(0);
-                        IO<Unit> release = IO.lift(() => releases.Swap(static count => count < 2 ? count + 1 : count) is 1
-                                ? session.Invoke<byte>(serial, (host, _) => DocumentNative.rhino_release(host, handle)).Map(static _ => unit)
-                                    .BindFail(static error => error.Only(RhinoReason.Missing) ? unit : error)
-                                : unit)
-                            .OnMainThread.Uninterrupted;
-                        IO<Unit> revert = IO.lift(() => releases.Value is 0
-                                ? session.Invoke<byte>(serial, (host, _) => DocumentNative.rhino_hold_restore(host, handle)).Map(static _ => unit)
-                                : Fault.Of(RhinoReason.Missing, serial))
-                            .OnMainThread;
-                        return new DocumentHold(revert, release);
-                    });
-                }))
-                : from layers in LayerStates.Table.Hold(doc, scope)
-                  from objects in NamedPositions.Table.Hold(doc, scope)
-                      | @catch(error => Calls.Each(Seq(layers.Revert, layers.Release)).Map(unit).Uninterrupted
-                          .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<DocumentHold>(error))
-                  select layers.Combine(objects))
+                ? IO.lift(() => Session.Native.Bind(session => HoldNative(session, doc.RuntimeSerialNumber)))
+                : NamedStates.Hold(doc, scope, [LayerStates.Table, NamedPositions.Table]))
             .OnMainThread;
+
+    private static Fin<DocumentHold> HoldNative(NativeSession session, uint serial)
+        => session.Invoke<rhino_handle>(serial, (host, handle) => {
+            rhino_hold hold = new() { kind = rhino_hold_kind.snapshot, data = new rhino_hold_data { document = serial } };
+            rhino_status status = DocumentNative.rhino_hold_add(host, &hold, handle);
+            if (handle->pool is not 0 && status is not rhino_status.done) _ = DocumentNative.rhino_release(host, *handle);
+            return status;
+        }).Map(handle => {
+            int released = 0;
+            return new DocumentHold(
+                IO.lift(() => Volatile.Read(ref released) is 0
+                    ? session.Invoke<byte>(serial, (host, _) => DocumentNative.rhino_hold_restore(host, handle)).Map(static _ => unit)
+                    : Fault.Of(RhinoReason.Missing, serial)).OnMainThread,
+                IO.lift(() => Interlocked.Exchange(ref released, 1) is 0
+                    ? session.Invoke<byte>(serial, (host, _) => DocumentNative.rhino_release(host, handle)).Map(static _ => unit)
+                        .BindFail(static error => error.Only(RhinoReason.Missing) ? unit : error)
+                    : unit).OnMainThread.Uninterrupted);
+        });
 
     protected internal override IO<NamedWrite> Hold(RhinoDoc doc, Option<Guid> viewport)
         => Hold(doc, new HoldScope(viewport.Map(static id => Seq(id)))).Map(static hold => new NamedWrite(hold.Revert, hold.Release));
@@ -330,29 +324,20 @@ public sealed unsafe class Snapshots : NamedTable {
             .Bind(_ => Native.Available
                 ? IO.lift(() => Requested<rhino_pixels, Fin<SnapshotThumbnail>>(doc, name, new() {
                     kind = rhino_snapshot_read_kind.thumbnail, width = width, height = height,
-                }, images => images is [var image, ..] ? Copied(image) : Fault.Of(RhinoReason.Missing, name)).Flatten())
+                }, images => images is [var image, ..]
+                    ? Copied(image.region.Width, image.region.Height, image.data, checked((nint)image.stride), image.bottom_up)
+                    : Fault.Of(RhinoReason.Missing, name)).Flatten())
                 : (from bitmap in use(IO.lift(() => Conversions.Required(doc.Snapshots.GetThumbnail(name, width, height), subject: name)))
                    from rows in use(
                        IO.lift(() => bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height), ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb)),
                        locked => IO.lift(() => bitmap.UnlockBits(locked)))
-                   select CopyBitmap(bitmap.Width, bitmap.Height, rows)).Bracket())
+                   select (SnapshotThumbnail)Copied(bitmap.Width, bitmap.Height, (void*)rows.Scan0, rows.Stride)).Bracket())
             .OnMainThread;
 
-    private static SnapshotThumbnail CopyBitmap(int columns, int lines, BitmapData rows) {
-        uint[] pixels = GC.AllocateUninitializedArray<uint>(checked(columns * lines));
-        byte* origin = (byte*)rows.Scan0;
-        for (int row = 0; row < lines; row++)
-            new ReadOnlySpan<uint>(origin + checked((nint)rows.Stride * row), columns)
-                .CopyTo(pixels.AsSpan(row * columns, columns));
-        return new SnapshotThumbnail.Pixels(columns, lines, pixels);
-    }
-
-    private static SnapshotThumbnail.Pixels Copied(rhino_pixels image) {
-        int columns = image.region.Width;
-        int lines = image.region.Height;
+    private static SnapshotThumbnail.Pixels Copied(int columns, int lines, void* data, nint stride, bool bottomUp = false) {
         uint[] pixels = GC.AllocateUninitializedArray<uint>(checked(columns * lines));
         for (int row = 0; row < lines; row++)
-            new ReadOnlySpan<uint>((byte*)image.data + checked((nint)image.stride * (image.bottom_up ? lines - 1 - row : row)), columns)
+            new ReadOnlySpan<uint>((byte*)data + checked(stride * (bottomUp ? lines - 1 - row : row)), columns)
                 .CopyTo(pixels.AsSpan(row * columns, columns));
         return new SnapshotThumbnail.Pixels(columns, lines, pixels);
     }

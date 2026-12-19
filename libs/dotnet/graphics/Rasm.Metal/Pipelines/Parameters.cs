@@ -51,6 +51,9 @@ internal sealed record Parameters(Arr<byte> Bytes, Seq<(int Offset, TextureBindi
 
     internal KernelDispatch Called(string function) => new(typeof(KernelDispatch).Assembly, function, Aligned);
 
+    internal KernelDispatch Called<T>(string function, long taps) where T : unmanaged
+        => new(typeof(T).Assembly, function, Aligned) { SupportsRegions = typeof(T).Assembly == typeof(KernelDispatch).Assembly, WorkUnits = taps };
+
     private Parameters Aligned => Bytes.Length % s_span is 0 ? this : this with { Bytes = Bytes.AddRange(new byte[s_span - Bytes.Length % s_span]) };
 
     private static class Slots<T> where T : unmanaged {

@@ -265,9 +265,13 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
 
     public Fin<TextureLease> Leased(TextureShape shape) => Leased(shape, MTLStorageMode.Private);
 
-    public Fin<TextureLease> Leased(PixelFrame frame)
+    public Fin<TextureLease> Leased(PixelFrame frame) => Leased(frame, None);
+
+    public Fin<TextureLease> Leased(PixelFrame frame, ColorEncoding straightEncoding) => Leased(frame, Some(straightEncoding));
+
+    private Fin<TextureLease> Leased(PixelFrame frame, Option<ColorEncoding> straightEncoding)
         => Leased(new TextureShape(frame.Extent, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead), MTLStorageMode.Shared)
-            .Bind(lease => Written(lease.Texture, frame).Map(_ => lease).MapFail(error => {
+            .Bind(lease => Written(lease.Texture, frame, straightEncoding).Map(_ => lease).MapFail(error => {
                 lease.Dispose();
                 return error;
             }));
@@ -398,19 +402,25 @@ public sealed class TexturePool(IMTLDevice device, Option<long> budget = default
             return error;
         }));
 
-    public static Fin<IMTLTexture> Written(IMTLTexture texture, PixelFrame frame)
+    public static Fin<IMTLTexture> Written(IMTLTexture texture, PixelFrame frame) => Written(texture, frame, None);
+
+    private static Fin<IMTLTexture> Written(IMTLTexture texture, PixelFrame frame, Option<ColorEncoding> straightEncoding)
         => Fault.Unless(
-                texture is { StorageMode: not MTLStorageMode.Private, PixelFormat: MTLPixelFormat.RGBA32Float }
+                texture is { StorageMode: MTLStorageMode.Shared or MTLStorageMode.Managed, PixelFormat: MTLPixelFormat.RGBA32Float, TextureType: MTLTextureType.k2D }
                     && texture.Width == (nuint)frame.Extent.Width && texture.Height == (nuint)frame.Extent.Height,
                 MetalReason.Mismatch, (texture.StorageMode, texture.PixelFormat, texture.Width, texture.Height, frame.Extent))
-            .Map(_ => frame.Origin == Point.Empty && frame.Size == frame.Extent && !Straight(frame.Content)
-                ? Replaced(texture, MemoryMarshal.Cast<float, Vector4>(frame.Block), frame.Extent)
-                : Canvassed(texture, frame));
+            .Bind(Fin<IMTLTexture> (_) => frame.Origin == Point.Empty && frame.Size == frame.Extent && straightEncoding.Match(
+                    Some: encoding => Straight(frame.Content) && frame.Content.Encoding == Some(encoding),
+                    None: () => !Straight(frame.Content))
+                ? Fin.Succ(Replaced(texture, MemoryMarshal.Cast<float, Vector4>(frame.Block), frame.Extent))
+                : Canvassed(texture, frame, straightEncoding));
 
-    private static IMTLTexture Canvassed(IMTLTexture texture, PixelFrame frame) {
+    private static Fin<IMTLTexture> Canvassed(IMTLTexture texture, PixelFrame frame, Option<ColorEncoding> straightEncoding) {
         using MemoryOwner<Vector4> canvas = MemoryOwner<Vector4>.Allocate(frame.Extent.Width * frame.Extent.Height);
-        frame.CopyTo(canvas.Memory, AlphaConvention.Associated);
-        return Replaced(texture, canvas.Span, frame.Extent);
+        return straightEncoding.Match(Some: encoding => frame.CopyStraightTo(canvas.Memory, encoding), None: () => {
+            frame.CopyTo(canvas.Memory, AlphaConvention.Associated);
+            return unit;
+        }).Map(_ => Replaced(texture, canvas.Span, frame.Extent));
     }
 
     private static bool Straight(PixelContent content) => content is PixelContent.Colors colors && colors.Alpha == AlphaConvention.Straight;

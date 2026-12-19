@@ -96,13 +96,14 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
         => HashWork(pass, work).Map(hashed => {
             UInt128 key = hashed.Digest.GetCurrentHashAsUInt128();
             Seq<UInt128> inputs = hashed.Edges.Distinct().Strict();
-            _lowered.TryAdd(key, new Node(key, work, inputs, Readers: 0, work switch {
+            Option<Seq<UInt128>> bound = work switch {
                 Work.Supplied => Some(Seq(key)),
                 Work.Upscaled { Pass.Method: not UpscaleMethod.Spatial } => None,
                 Work.Data or Work.Cached or Work.FusedChain or Work.Kernel or Work.Filtered or Work.Measured or Work.Convolved or Work.Optical or Work.Speckled
                     or Work.Veiled or Work.Diffracted or Work.Sorted or Work.Palettized or Work.Glyphs or Work.Denoised or Work.Upscaled =>
-                    inputs.Traverse(input => _lowered[input].Bound).As().Map(static bound => bound.Flatten().Distinct().Strict()),
-            }, Key: None));
+                    inputs.Traverse(input => _lowered[input].Bound).As().Map(static dependencies => dependencies.Flatten().Distinct().Strict()),
+            };
+            _lowered.TryAdd(key, new Node(key, work, inputs, Readers: 0, bound, Key: None));
             return work is Work.Denoised { Pass.Filter: DenoiseFilter.Beauty or DenoiseFilter.Lightmap } ? Retain(key) : key;
         });
 
@@ -156,15 +157,11 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
         });
 
     private static Option<TextureKey> Key(Node node, Option<Seq<(UInt128 Digest, UInt128 Value)>> stamps)
-        => node.Work switch {
-            Work.Supplied => None,
-            Work.Data { Source: ImageSource.File file } => Some(new TextureKey(typeof(ImageSource.File), TexturePool.PathDigest(file), Content: node.Digest)),
-            Work.Data or Work.Cached or Work.FusedChain or Work.Kernel or Work.Filtered or Work.Measured or Work.Convolved or Work.Optical or Work.Speckled
-                or Work.Veiled or Work.Diffracted or Work.Sorted or Work.Palettized or Work.Glyphs or Work.Denoised or Work.Upscaled =>
-                stamps.Map(held => TextureKey.Pass(node.Digest) with {
-                    Content = held.IsEmpty ? default : held.Fold(new XxHash128(), static (digest, stamp) => digest.Integer(stamp.Value)).GetCurrentHashAsUInt128(),
-                }),
-        };
+        => node.Work is Work.Supplied or Work.Measured { Measurement: Measurement.Scope { Kind: Scope.Histogram } } ? None
+            : node.Work is Work.Data { Source: ImageSource.File file } ? Some(new TextureKey(typeof(ImageSource.File), TexturePool.PathDigest(file), Content: node.Digest))
+            : stamps.Map(held => TextureKey.Pass(node.Digest) with {
+                Content = held.IsEmpty ? default : held.Fold(new XxHash128(), static (digest, stamp) => digest.Integer(stamp.Value)).GetCurrentHashAsUInt128(),
+            });
 
     private Option<Seq<(UInt128 Digest, UInt128 Value)>> Stamps(Node node, HashMap<UInt128, UInt128> contents)
         => node.Bound.Filter(bound => bound.IsEmpty || _retained.Contains(node.Digest))
@@ -283,7 +280,8 @@ internal sealed class PassGraph(Func<ImageSource, Fin<UInt128>> content, Option<
                 new PixelPass.Point(measured.Input, chromaticity.Signal.Transfer.Decode), new Measurement.Scope(chromaticity with {
                     Signal = chromaticity.Signal with { Transfer = new Transfer.Linear() },
                 }))),
-            PixelPass.Measured { Measurement: Measurement.Tones or Measurement.Clipping } measured => Lower(measured, new Work.Measured(measured.Input, measured.Measurement)),
+            PixelPass.Measured { Measurement: Measurement.Tones or Measurement.Clipping or Measurement.Scope { Kind: Scope.Histogram } } measured =>
+                Lower(measured, new Work.Measured(measured.Input, measured.Measurement)),
             PixelPass.Measured measured => Lower(measured, new Work.Measured(Unpremultiplied(measured.Input), Compared(measured.Measurement))),
             PixelPass.Quantized owner => owner.Scheme switch {
                 QuantizationScheme.Uniform uniform => Lower(owner, uniform.Method.Pattern.Match<Work>(

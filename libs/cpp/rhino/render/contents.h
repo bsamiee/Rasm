@@ -18,37 +18,7 @@ extern "C" {
 
 typedef enum rhino_bake_state : uint32_t { rhino_bake_state_written, rhino_bake_state_submitted, rhino_bake_state_canceled } rhino_bake_state;
 
-typedef enum rhino_variant_kind : uint32_t {
-    rhino_variant_kind_null,
-    rhino_variant_kind_bool,
-    rhino_variant_kind_integer,
-    rhino_variant_kind_float,
-    rhino_variant_kind_double,
-    rhino_variant_kind_color,
-    rhino_variant_kind_vector2,
-    rhino_variant_kind_vector3,
-    rhino_variant_kind_string,
-    rhino_variant_kind_uuid,
-    rhino_variant_kind_matrix,
-    rhino_variant_kind_time,
-    rhino_variant_kind_buffer,
-    rhino_variant_kind_point4
-} rhino_variant_kind;
-
-typedef enum rhino_requirement_context : uint32_t { rhino_requirement_context_interface, rhino_requirement_context_drop, rhino_requirement_context_program } rhino_requirement_context;
-
 // --- [MODELS] --------------------------------------------------------------------------
-
-typedef struct rhino_variant {
-    double values[16];
-    rhino_uuid id;
-    rhino_text text;
-    const uint8_t* _Nullable bytes;
-    size_t count;
-    int64_t time;
-    rhino_variant_kind kind;
-    uint32_t reserved;
-} rhino_variant;
 
 typedef struct rhino_content_data_key {
     rhino_uuid plugin;
@@ -90,10 +60,6 @@ typedef struct rhino_bake_need {
 [[gnu::nothrow]] rhino_status rhino_content_data_read(const void* content, rhino_content_data_key key, rhino_rows bytes);
 
 [[gnu::nothrow]] rhino_status rhino_content_data_write(const void* content, rhino_content_data_key key, const uint8_t* _Nullable data, size_t count);
-
-// --- [REQUIREMENTS]
-
-[[gnu::nothrow]] rhino_status rhino_content_requirement_write(void* content, rhino_text parameter, rhino_text requirement, const rhino_variant* value, rhino_requirement_context context);
 
 // --- [SERIALIZERS]
 

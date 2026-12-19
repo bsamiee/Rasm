@@ -1,12 +1,8 @@
 #include "rhino/render/contents.h"
 
-#include <magic_enum/magic_enum.hpp>
-
 #include <algorithm>
 #include <array>
 #include <bit>
-#include <climits>
-#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -32,14 +28,6 @@
 namespace rhino::render {
 
 namespace {
-
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-constexpr auto requirement_contexts = values::Correspondence{
-    values::Row{.encoded = rhino_requirement_context_interface, .decoded = IAutoUIExtraRequirements::SetContext::UI},
-    values::Row{.encoded = rhino_requirement_context_drop, .decoded = IAutoUIExtraRequirements::SetContext::Drop},
-    values::Row{.encoded = rhino_requirement_context_program, .decoded = IAutoUIExtraRequirements::SetContext::Program}
-};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -98,38 +86,6 @@ auto with_data(const CRhRdkContent& target, const rhino_content_data_key& key, a
         const auto prior = values::borrowed(target.CustomUserData(asked.id));
         return values::require(!prior || prior->PlugInId() == asked.plugin, values::Rhino_error::mismatched).and_then([&] { return std::invoke(use, asked, prior); });
     });
-}
-
-// --- [REQUIREMENTS]
-
-auto variant_of(const rhino_variant& given) -> std::expected<CRhRdkVariant, values::Rhino_error> {
-    const auto built = [](const auto&... arguments) static { return std::expected<CRhRdkVariant, values::Rhino_error>{std::in_place, arguments...}; };
-    const auto& components = given.values;
-    return values::visit_enumerator(given.kind,
-        values::Overloaded{
-            [&](magic_enum::enum_constant<rhino_variant_kind_null>) { return built(); },
-            [&](magic_enum::enum_constant<rhino_variant_kind_bool>) { return built(components[0] != 0.0); },
-            [&](magic_enum::enum_constant<rhino_variant_kind_integer>) {
-                return values::require(components[0] == std::trunc(components[0]) && components[0] >= double{INT_MIN} && components[0] <= double{INT_MAX}, values::Rhino_error::invalid).transform([&] {
-                    return CRhRdkVariant{static_cast<int>(components[0])};
-                });
-            },
-            [&](magic_enum::enum_constant<rhino_variant_kind_float>) { return built(static_cast<float>(components[0])); },
-            [&](magic_enum::enum_constant<rhino_variant_kind_double>) { return built(components[0]); },
-            [&](magic_enum::enum_constant<rhino_variant_kind_color>) {
-                return built(ON_4fColor{static_cast<float>(components[0]), static_cast<float>(components[1]), static_cast<float>(components[2]), static_cast<float>(components[3])});
-            },
-            [&](magic_enum::enum_constant<rhino_variant_kind_vector2>) { return built(ON_2dVector{components[0], components[1]}); },
-            [&](magic_enum::enum_constant<rhino_variant_kind_vector3>) { return built(ON_3dVector{components[0], components[1], components[2]}); },
-            [&](magic_enum::enum_constant<rhino_variant_kind_string>) { return values::terminated_text(given.text).transform([](const ON_wString& text) static { return CRhRdkVariant{text}; }); },
-            [&](magic_enum::enum_constant<rhino_variant_kind_uuid>) { return built(std::bit_cast<ON_UUID>(given.id)); },
-            [&](magic_enum::enum_constant<rhino_variant_kind_matrix>) { return built(std::bit_cast<ON_Xform>(given.values)); },
-            [&](magic_enum::enum_constant<rhino_variant_kind_time>) { return built(static_cast<time_t>(given.time)); },
-            [&](magic_enum::enum_constant<rhino_variant_kind_buffer>) {
-                return values::elements_of(given.bytes, given.count).transform([](std::span<const std::uint8_t> bytes) static { return CRhRdkVariant{bytes.data(), bytes.size()}; });
-            },
-            [&](magic_enum::enum_constant<rhino_variant_kind_point4>) { return built(ON_4dPoint{components[0], components[1], components[2], components[3]}); }
-        });
 }
 
 // --- [SELECTION]
@@ -273,28 +229,6 @@ extern "C" rhino_status rhino_content_data_write(const void* content, rhino_cont
             });
         },
         values::borrowed(static_cast<const CRhRdkContent*>(content)));
-}
-
-// --- [REQUIREMENTS]
-
-extern "C" rhino_status rhino_content_requirement_write(void* content, rhino_text parameter, rhino_text requirement, const rhino_variant* value, rhino_requirement_context context) noexcept {
-    return values::boundary(
-        [&](CRhRdkContent& target, const rhino_variant& given) {
-            return values::require_main_thread().and_then([&] {
-                return values::build_from(
-                    [&target](const ON_wString& name, const ON_wString& extra, const CRhRdkVariant& held, IAutoUIExtraRequirements::SetContext set) {
-                        return values::require(!name.IsEmpty() && !extra.IsEmpty(), values::Rhino_error::invalid).and_then([&] {
-                            return values::require(target.SetExtraRequirementParameter(name.Array(), extra.Array(), held, set), values::Rhino_error::declined);
-                        });
-                    },
-                    values::terminated_text(parameter),
-                    values::terminated_text(requirement),
-                    variant_of(given),
-                    requirement_contexts.decode(context));
-            });
-        },
-        values::borrowed(static_cast<CRhRdkContent*>(content)),
-        values::borrowed(value));
 }
 
 // --- [SERIALIZERS]

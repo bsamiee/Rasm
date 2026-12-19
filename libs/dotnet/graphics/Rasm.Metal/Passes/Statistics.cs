@@ -87,15 +87,15 @@ internal static class Statistics {
 
     // --- [ENCODING]
 
-    internal static IO<Unit> Encode(CommandScope scope, Measurement measurement, MPSImage source, MPSImage destination)
+    internal static IO<Unit> Encode(CommandScope scope, Work.Measured measured, MPSImage source, MPSImage destination)
         => from extent in source.Colored
            from written in destination.Colored
            let target = new Target(scope, source, destination, extent)
-           from encoded in measurement switch {
+           from encoded in measured.Measurement switch {
                Measurement.Luminance luminance => Summarize(target, luminance.Statistic, luminance.Working),
                Measurement.Percentiles percentiles => Rank(target, Luminance(Region(target.Extent), percentiles.Working), [percentiles.Low, percentiles.High]),
                Measurement.Metering metering => Meter(target, metering.Meter, metering.Working),
-               Measurement.Scope plot => Scoped(target, plot.Kind, written),
+               Measurement.Scope plot => Scoped(target, plot.Kind, written, measured.Input.Content),
                Measurement.Clipping clipping => Clip(target, clipping),
                Measurement.Palette palette =>
                    IO.lift(Fault.Unless(palette.Size > 0, ImagingReason.Range, palette.Size))
@@ -252,9 +252,9 @@ internal static class Statistics {
 
     // --- [SCOPES]
 
-    private static IO<Unit> Scoped(Target target, Scope kind, PixelExtent plot) {
+    private static IO<Unit> Scoped(Target target, Scope kind, PixelExtent plot, PixelContent content) {
         return kind switch {
-            Scope.Histogram histogram => Binned(target, histogram),
+            Scope.Histogram histogram => Binned(target, histogram, content),
             Scope.Waveform waveform => Tallied(Parameters.Of(new Waveform_parameters { width = plot.Width, height = plot.Height, luminance = waveform.Working.Luminance })),
             Scope.Vectorscope vectorscope => Tallied(Parameters.Of(new Vectorscope_parameters {
                 width = plot.Width, height = plot.Height, to_ypbpr = vectorscope.ToYpbpr, reach = vectorscope.Reach,
@@ -272,9 +272,7 @@ internal static class Statistics {
                 select counted).Bracket();
     }
 
-    private static IO<Unit> Binned(Target target, Scope.Histogram histogram) {
-        uint entries = (uint)histogram.Bins;
-        nuint length = entries * (nuint)histogram.Planes * sizeof(uint);
+    private static IO<Unit> Binned(Target target, Scope.Histogram histogram, PixelContent content) {
         Histogram_accumulate scale = histogram switch {
             Scope.Histogram.Highlights highlights => new() { bins_per_stop = highlights.BinsPerStop, floor = 1f, reference = 1f, linear_span = 1f },
             Scope.Histogram.Exposure exposure => new() {
@@ -283,12 +281,18 @@ internal static class Statistics {
             },
         };
         return (
-            from bounded in IO.lift(Fault.Unless(histogram.Bins is > 0 and <= 1 << 15, MetalReason.Oversize, histogram.Bins))
-            from counts in target.Scope.Rented(length)
-            from cleared in target.Scope.Stream.Blit(blit => blit.FillBuffer(counts, new NSRange(0, (nint)length), 0))
-            from accumulated in target.Scope.Dispatch(
-                ShaderCalls.Kernel(new PixelKernel<Histogram_accumulate>(scale with { luminance = histogram.Working.Luminance, bins = entries })),
-                target.Source, [], inputBuffer: Some(counts))
+            from counts in target.Scope.Stream.Histogram(target.Destination, histogram)
+            from cleared in target.Scope.Stream.Blit(blit => blit.FillBuffer(counts, new NSRange(0, (nint)counts.Length), 0))
+            let parameters = scale with {
+                luminance = histogram.Working.Luminance,
+                bins = (uint)histogram.Bins,
+                alpha = content switch {
+                    PixelContent.Colors { Alpha: var convention } when convention == AlphaConvention.Associated => metal_pixel_alpha.premultiplied,
+                    PixelContent.Colors => metal_pixel_alpha.straight,
+                    PixelContent.Values => metal_pixel_alpha.opaque,
+                },
+            }
+            from accumulated in target.Scope.Dispatch(Parameters.Of(parameters).Called(ShaderCalls.Named(parameters)), target.Source, [], inputBuffer: Some(counts))
             from written in target.Scope.Dispatch(Parameters.NoArguments.Called("histogram_counts"), target.Destination, [], inputBuffer: Some(counts))
             select written).Bracket();
     }
@@ -375,7 +379,7 @@ internal static class Statistics {
             let taps = Vector2.Max(Vector2.One, Vector2.Round(placement.Footprint * sides / new Vector2(chart.Columns, chart.Rows), MidpointRounding.ToEven))
             from sized in IO.lift(Fault.Unless((double)taps.X <= int.MaxValue && (double)taps.Y <= int.MaxValue, MetalReason.Oversize, taps))
             let parameters = new Chart_patches { homography = quad.Homography, columns = chart.Columns, taps_across = (int)taps.X, taps_down = (int)taps.Y, sides = sides }
-            let dispatch = ShaderCalls.Kernel(new PixelKernel<Chart_patches>(parameters) { Taps = (long)parameters.taps_across * parameters.taps_down })
+            let dispatch = ShaderCalls.Kernel(parameters, (long)parameters.taps_across * parameters.taps_down)
             from sampled in placement switch {
                 ChartPlacement.Flat => target.Dispatch(dispatch, [target.Source]),
                 ChartPlacement.LatLong latLong => Viewed(target, latLong, dispatch),
@@ -396,6 +400,11 @@ internal static class Statistics {
     }
 
     // --- [READ_BACK]
+
+    internal static unsafe MeasuredValue.Histogram Histogram(IMTLBuffer source, Scope.Histogram histogram) {
+        uint[] counts = new ReadOnlySpan<uint>((void*)source.Contents, histogram.Bins * histogram.Planes).ToArray();
+        return new(toSeq(Range(0, histogram.Planes)).Map(plane => (ReadOnlyMemory<uint>)counts.AsMemory(plane * histogram.Bins, histogram.Bins)).Strict());
+    }
 
     internal static Fin<MeasuredValue> Read(Measurement measurement, ReadOnlyMemory2D<Vector4> texels)
         => measurement switch {

@@ -76,9 +76,8 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                : Identified(owners, present)).OnMainThread
            from layers in IO.lift(Planes(channel, picture, meters, identities, registration.View, registration.Position))
            from samples in layers.Planes.Filter(plane => includes?.Invoke(channel, plane.Kind) ?? true)
-               .MapM(plane => Rendered(plane.Layer, area.Window.Location, area.Cropped, area.Extent)
-                   .Map(layer => new FramePlane<PixelFrame>(plane.Kind, layer)))
-           from mattes in layers.Mattes.MapM(layer => Rendered(layer, area.Window.Location, area.Cropped, area.Extent))
+               .MapM(plane => Rendered(plane.Layer, picture).Map(layer => new FramePlane<PixelFrame>(plane.Kind, layer)))
+           from mattes in layers.Mattes.MapM(layer => Rendered(layer, picture))
            select new FrameChannelLayers(channel, samples, mattes);
 
     private Fin<Seq<RenderChannel.Standard>> Requested(FrameChannels frame, Option<Seq<RenderChannel>> channels) {
@@ -134,11 +133,10 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
 
     private Seq<(ushort Id, Guid Owner, Func<(Option<string> Name, Color Color)> Shown)> Captured(GradedFrame frame, RenderWindow.StandardChannels channel)
         => frame.CapturedOwnerIds.Filter(owner => owner.Channel == channel).Bind(owner => owner.Owners
-            .Map(id => (owner.Id, id, fun(() => channel is RenderWindow.StandardChannels.ObjectIds
+            .Map(id => (owner.Id, id, fun(() => (channel is RenderWindow.StandardChannels.ObjectIds
                 ? Optional(Document.Objects.FindId(id)).Map(item => (Name(item), item.Attributes.DrawColor(Document)))
-                    .IfNone(() => (Some(id.ToString("D", CultureInfo.InvariantCulture)), Color.White))
-                : Optional(Document.RenderMaterials.Find(id)).Map(Simulated)
-                    .IfNone(() => (Some(id.ToString("D", CultureInfo.InvariantCulture)), Color.White))))));
+                : Optional(Document.RenderMaterials.Find(id)).Map(Simulated))
+                .IfNone(() => (Some(id.ToString("D", CultureInfo.InvariantCulture)), Color.White))))));
 
     private static Fin<Seq<ExrLayer<PixelPass>>> Matted(RenderWindow.StandardChannels channel, PixelPass plane, Seq<(ushort Id, Option<string> Name, Vector3 Color)> identities)
         => toSeq(identities.GroupBy(static owner => owner.Name.IfNone(() => owner.Id.ToString(CultureInfo.InvariantCulture)), StringComparer.Ordinal))
@@ -159,10 +157,11 @@ public sealed record FrameLayers(RhinoDoc Document, CameraView Camera) {
                     Color: Working.Linear(new Unicolour(ColourSpace.Rgb255, owner.Color.R, owner.Color.G, owner.Color.B)).AsVector3())))
             .Strict();
 
-    private static IO<ExrLayer<PixelFrame>> Rendered(ExrLayer<PixelPass> layer, System.Drawing.Point origin, PixelExtent size, PixelExtent extent)
+    private IO<ExrLayer<PixelFrame>> Rendered(ExrLayer<PixelPass> layer, PixelFrame registered)
         => (layer.Pixels is PixelPass.Image { Source: ImageSource.Frame held }
                 ? IO.pure(held.Data)
-                : PassEncoder.Rendered(layer.Pixels, size).Map(rendered => new PixelFrame(origin, size, extent, rendered.Content, block => rendered.Block.CopyTo(block))))
+                : PassEncoder.Rendered(layer.Pixels, registered.Size).Map(rendered => new PixelFrame(registered.Origin, registered.Size, registered.Extent,
+                    rendered.Content.Encoded(new ColorEncoding(Working, new Transfer.Linear())), block => rendered.Block.CopyTo(block))))
             .Map(frame => new ExrLayer<PixelFrame>(layer.Name, frame, layer.Channels));
 
     // --- [PIXELS]

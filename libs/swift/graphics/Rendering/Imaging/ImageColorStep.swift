@@ -180,7 +180,8 @@ public enum ImageColorStep: Sendable {
         case .edgeValue: ("edge_source_value", empty)
         case .edgeAlpha: ("edge_source_alpha", empty)
         case .affine(let layout): ("affine", ImageRecord(layout))
-        case .aces(let tables, let inverse): ("aces", ImageRecord(ACESParameters(tables: .init(), rendering: tables.rendering, inverted: inverse ? 1 : 0), attaching: [(\.tables, tables.texture)]))
+        case .aces(let tables, let inverse):
+            (inverse ? "aces_inverse" : "aces_forward", ImageRecord(ACESParameters(tables: .init(), rendering: tables.rendering, inverted: inverse ? 1 : 0), attaching: [(\.tables, tables.texture)]))
         case .cube(let lut): ("cube", ImageRecord(lut.settings, attaching: [(\.lattice, lut.lattice.texture)]))
         case .channelCurve(let layout, let table): ("channel_curve", try Self.channelCurve(layout, table: table))
         case .channels(let layout, let source): ("channels", ImageRecord(layout, attaching: [(\.source, source)]))

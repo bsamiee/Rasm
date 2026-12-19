@@ -1,4 +1,9 @@
+using System.Collections.Generic;
+using System.Numerics;
 using Rasm.Data.Files;
+using Rasm.Imaging.Files;
+using Rasm.Imaging.Pixels;
+using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
@@ -39,10 +44,49 @@ public sealed class ContentTests(Fixtures fixtures) {
     }
 
     [Fact]
+    public async Task PublishedMaterialFieldsReachTheirRhinoSlotsAtTheRequestedScale() {
+        DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
+        PixelContent.Values values = new();
+        PixelFrame baseColor = PixelFrame.Row([new(0.5f, 0.25f, 0.75f, 0.125f), new(0.25f, 0.75f, 0.5f, 0.875f)], new PixelContent.Colors(AlphaConvention.Straight)).ThrowIfFail();
+        PixelFrame properties = PixelFrame.Row([new(-0.0005f, 0.375f, 0.25f, 1f), new(0.0005f, 0.625f, 0.75f, 0.5f)], values).ThrowIfFail();
+        PixelFrame unused = PixelFrame.Row([Vector4.Zero, Vector4.Zero], values).ThrowIfFail();
+        MaterialPlanes<PixelFrame> maps = new(baseColor, properties, unused, unused);
+        Dictionary<TextureType, (RenderMaterial.StandardChildSlots Slot, float Left, float Right)> expected = new() {
+            [TextureType.PBR_Alpha] = (RenderMaterial.StandardChildSlots.PbrAlpha, 0.125f, 0.875f),
+            [TextureType.PBR_Roughness] = (RenderMaterial.StandardChildSlots.PbrRoughness, 0.375f, 0.625f),
+            [TextureType.PBR_Displacement] = (RenderMaterial.StandardChildSlots.PbrDisplacement, 0.25f, 0.75f),
+        };
+        const int Channel = 3;
+        const TextureWrapType Wrap = TextureWrapType.Clamped;
+
+        IO<FilePath> Write(TextureType role, PixelFrame frame)
+            => (from path in IO.lift(() => FilePath.From(Path.Join(folder.FullName, $"{role}.png")))
+                from stream in use(() => File.Create(path.To()))
+                from samples in IO.lift(() => {
+                    (_, float left, float right) = expected[role];
+                    Assert.IsType<PixelContent.Values>(frame.Content);
+                    Assert.Equal((new Vector4(new Vector3(left), 1f), new Vector4(new Vector3(right), 1f)), (frame.View.Span[0, 0], frame.View.Span[0, 1]));
+                })
+                from encoded in new Imaging.Files.ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true)).Write(FileMetadata.Empty, stream)
+                select path).Bracket();
+
+        Seq<MaterialTexture> textures = await MaterialTexture.Publish(maps, toSeq(expected.Keys), Write, Channel, Wrap, UnitsNet.Length.FromMillimeters(2))
+            .RunAsync(TestContext.Current.CancellationToken);
+        await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
+            use(MaterialTexture.Create(doc, new ContentSource.Type(ContentUuids.PhysicallyBasedMaterialType), textures))
+                .Bind(material => IO.lift(() => Assert.All(expected, row => {
+                    RenderTexture image = Assert.IsType<RenderTexture>(material.GetTextureFromUsage(row.Value.Slot), exactMatch: false);
+                    Assert.True(material.GetTextureOnFromUsage(row.Value.Slot));
+                    Assert.Equal((TextureProjectionMode.MappingChannel, Channel, Wrap), (image.GetProjectionMode(), image.GetMappingChannel(), image.GetWrapType()));
+                    Assert.Equal($"{row.Key}.png", Path.GetFileName(image.Filename));
+                }))).Bracket()));
+    }
+
+    [Fact]
     public async Task EvaluatingAPlacedTextureUndoesTheObjectTransformBeforeNormalizingTheMappingBox() {
         Transform local = Transform.Translation(12, -7, 0) * Transform.Rotation(Math.PI / 2d, Vector3d.ZAxis, Point3d.Origin);
         Seq<(Point3d Texture, int Side)> samples = await RhinoHost.RunAsync(
-            use(static () => TextureMapping.CreatePlaneMapping(Plane.WorldXY, new Interval(-2, 6), new Interval(1, 5), new Interval(-3, 3)))
+            use(static () => TextureMapping.CreatePlaneMapping(Rhino.Geometry.Plane.WorldXY, new Interval(-2, 6), new Interval(1, 5), new Interval(-3, 3)))
                 .Bind(mapping => new TexturePlacement(1, mapping) { Local = Some(local) }.Evaluate([
                     (new Point3d(9, -7, 0), Vector3d.ZAxis),
                     (new Point3d(8, -3, 0), Vector3d.ZAxis),

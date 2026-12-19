@@ -98,14 +98,12 @@ static inline auto zone_surface(const Zone_sample sampled, const Overlay_vertex_
 
 [[vertex]] auto window_control_zone_field_vertex(
     const uint vertex_id [[vertex_id]], constant overlay_zone_pass_uniforms& uniforms [[buffer(0)]], const device overlay_zone_instance* const instances [[buffer(1)]]) -> Overlay_vertex_out {
-    const auto united = [&](const auto& self, const uint index, const float4 box) -> float4 {
+    const float4 box = fold(0U, uniforms.zone_count, 1U, float4(float2(FLT_MAX), float2(-FLT_MAX)), [&](const uint index, const float4 held) __attribute__((always_inline)) {
         const overlay_zone_instance zone = instances[uniforms.zone_offset + index];
         const float4 bounds = zone_bounds(zone, uniforms);
         const float reach = zone_morph(zone.state_flags, uniforms);
-        const float4 grown = float4(metal::min(box.xy, bounds.xy - reach), metal::max(box.zw, bounds.zw + reach));
-        return index + 1U < uniforms.zone_count ? self(self, index + 1U, grown) : grown;
-    };
-    const float4 box = united(united, 0U, float4(float2(FLT_MAX), float2(-FLT_MAX)));
+        return float4(metal::min(held.xy, bounds.xy - reach), metal::max(held.zw, bounds.zw + reach));
+    });
     return overlay_rect_vertex(vertex_id, box.xy, box.zw, uniforms.zone_offset, uniforms.viewport);
 }
 
@@ -131,7 +129,7 @@ static inline auto zone_surface(const Zone_sample sampled, const Overlay_vertex_
             float3(morphed, sdf_smin_cubic_blend(held.field.y, own.y, k).x, metal::mix(held.field.z, own.z, w))
         };
     };
-    const auto absorbed = [&](const Zone_sample held, const uint index) {
+    const auto absorbed = [&](const uint index, const Zone_sample held) __attribute__((always_inline)) {
         const device overlay_zone_instance& zone = instances[in.instance_index + index];
         const float2 half_size = 0.5F * zone.bounds.zw;
         const float2 local = in.point - (zone.bounds.xy + half_size);
@@ -144,10 +142,7 @@ static inline auto zone_surface(const Zone_sample sampled, const Overlay_vertex_
         const float2 shadow = metal::select(local, local - zone.shadow_offset, uniforms.shadow_color.a > 0.0F);
         return metal::any(float2(nearest(local), nearest(shadow)) <= earliest) ? merged(held, zone, k) : held;
     };
-    const auto folded = [&](const auto& self, const uint index, const Zone_sample held) -> half4 {
-        return index < uniforms.zone_count ? self(self, index + 1U, absorbed(held, index)) : zone_surface(held, in, uniforms);
-    };
-    return folded(folded, 1U, zone_sample(instances[in.instance_index], in.point, uniforms));
+    return zone_surface(fold(1U, uniforms.zone_count, 1U, zone_sample(instances[in.instance_index], in.point, uniforms), absorbed), in, uniforms);
 }
 
 [[vertex]] auto window_control_tiling_guide_vertex(const uint vertex_id [[vertex_id]],

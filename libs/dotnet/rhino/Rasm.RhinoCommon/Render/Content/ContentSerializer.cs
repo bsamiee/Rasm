@@ -16,17 +16,16 @@ namespace Rasm.RhinoCommon.Render.Content;
 public sealed record ContentSerializer(FileExtension FileExtension, RenderContentKind ContentKind, string EnglishDescription) {
     public Option<Func<FilePath, RenderContent?>> Read { get; init; }
     public Option<Func<FilePath, RenderContent, Option<CreatePreviewEventArgs>, IO<Unit>>> Write { get; init; }
-    public Option<Func<FilePath, RenderContentKind, Option<RhinoDoc>, Seq<Func<RenderContent?>>>> Load { get; init; }
+    public Option<Func<FilePath, RenderContentKind, Option<RhinoDoc>, RenderContentSerializer.LoadMultipleFlags, Seq<Func<RenderContent?>>>> Load { get; init; }
 
     public unsafe IO<Unit> Register
         => (from product in IO.lift(static () => Session.Product)
-            from taken in iff(
-                IO.lift(static () => Native.Available),
-                IO.lift(() => Native.Value<bool>(FileExtension, registered =>
-                    Native.Sent(FileExtension.Name, suffix => HostNative.rhino_content_serializer_read(suffix, registered)))).OnMainThread,
-                IO.pure(value: false)).As()
-            from free in IO.lift(() => Fault.Unless(!taken, RhinoReason.Repeated, FileExtension))
-            select product).Bind(product => Calls.Accepted(() => Serializer.RegisterSerializer(product)));
+            from taken in IO.lift<bool>(() => Native.Available
+                ? Native.Value<bool>(FileExtension, registered =>
+                    Native.Sent(FileExtension.Name, suffix => HostNative.rhino_content_serializer_read(suffix, registered)))
+                : false)
+            from registered in IO.lift(() => Fault.Unless(!taken && Serializer.RegisterSerializer(product), RhinoReason.Repeated, FileExtension))
+            select unit).OnMainThread;
 
     internal RenderContentSerializer Serializer => new DefinedContentSerializer(this);
 }
@@ -56,7 +55,7 @@ public sealed record ContentData<T>(Guid Key, JsonTypeInfo<T> Format) where T : 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal sealed class DefinedContentSerializer(ContentSerializer row)
-    : RenderContentSerializer(row.FileExtension.Name, row.ContentKind, row.Read.IsSome, row.Write.IsSome) {
+    : RenderContentSerializer(row.FileExtension.Name, row.ContentKind, row.Read.IsSome || row.Load.IsSome, row.Write.IsSome) {
 
     // --- [DESCRIPTIONS]
 
@@ -79,11 +78,17 @@ internal sealed class DefinedContentSerializer(ContentSerializer row)
 
     public override bool CanLoadMultiple() => row.Load.IsSome;
 
-    public override bool LoadMultiple(RhinoDoc? doc, IEnumerable<string> fileNames, RenderContentKind contentKind, LoadMultipleFlags flags)
-        => Session.Run(row.Load.Traverse(load => Calls.Each(toSeq(fileNames).Map(path => OnFile(path, RhinoReason.Unreadable, file =>
-                Calls.Each(load(file, contentKind, Optional(doc)).Map(make => Scopes.Transfer(make, created =>
-                    Contents.Kept(created).Bind(kept => IO.lift(() => Reported(flags).Map(report => fun(report)(kept, path, 0))))))))))).As().Map(static loaded => loaded.IsSome))
-            .IfFail(alternative: false);
+    public override bool LoadMultiple(RhinoDoc? doc, IEnumerable<string> fileNames, RenderContentKind contentKind, LoadMultipleFlags flags) {
+        return Session.Run(row.Load.Match(
+            Some: load => from report in IO.lift(() => Reported(flags))
+                          from loaded in Calls.Each(toSeq(fileNames).Map(path => OnFile(path, RhinoReason.Unreadable, file =>
+                              Calls.Each(load(file, contentKind, Optional(doc), flags).Map(make => Scopes.Transfer(make, created => Handoff(created, path, report)))))))
+                          select true,
+            None: static () => IO.pure(value: false))).IfFail(alternative: false);
+
+        static IO<Unit> Handoff(RenderContent content, string path, Action<RenderContent, string, int> report)
+            => Contents.Kept(content).Bind(kept => IO.lift(() => report(kept, path, 0)));
+    }
 
     // --- [STEPS]
 

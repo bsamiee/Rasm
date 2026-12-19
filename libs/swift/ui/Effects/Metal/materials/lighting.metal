@@ -70,7 +70,7 @@ struct Halation {
             const float share = record.layers[channel];
             const float radius = record.radius * share;
             const auto tap = [&](const float2 point, const float weight) { return metal::float2x4(float4(spread_source(at, record.source, point)[channel] * weight), float4(weight)); };
-            return radius > 0.0F ? blur_spiral(tap, Blur_footprint{at.site.position, radius, record.taps, 1.0F / 3.0F, 1.0F}).x * share : 0.0F;
+            return radius > 0.0F ? blur_spiral(tap, Blur_footprint{at.site.position, radius, record.taps, 1.0F / 3.0F}).x * share : 0.0F;
         };
         const auto illuminated = [&] {
             const float3 color = at.site.linear(at.site.colors[0U]).rgb;
@@ -205,7 +205,7 @@ struct Layer_styles {
         };
         const auto coverage = [&](const float2 offset, const float radius) {
             const auto tap = [&](const float2 point, const float weight) { return metal::float2x4(float4(float(at.sample(point).a) * weight), float4(weight)); };
-            return radius > 0.0F ? half(blur_spiral(tap, Blur_footprint{at.site.position + offset, radius, 12.0F, 1.0F / 3.0F, 1.0F}).x) : alpha(offset);
+            return radius > 0.0F ? half(blur_spiral(tap, Blur_footprint{at.site.position + offset, radius, 12.0F, 1.0F / 3.0F}).x) : alpha(offset);
         };
         const auto edge = [&](const float radius) {
             const half4 samples = ring(float2(0.0F), radius);
@@ -294,16 +294,21 @@ struct Radiance {
     shader_radiance record;
 
     auto operator()(const Layer_site at) const -> half4 {
-        const auto marched = [&](const auto& self, const float2 ray, const uint step) -> float3 {
-            constexpr uint steps = 4U;
-            const float dist = float(step) / float(steps) * record.reach;
-            const half4 tap = at.tap(ray * dist);
-            const float excess = float(rec709_luma(tap.rgb)) - record.threshold;
-            const bool lit = excess > 0.0F && tap.a > 0.05H;
-            const float3 light = lit ? float3(tap.rgb) * (excess * metal::fast::exp(-record.falloff * dist)) : float3(0.0F);
-            return lit || step == steps ? light : self(self, ray, step + 1U);
+        const float interval = record.reach / float(record.steps);
+        const auto traced = [&](const float2 ray, const float) {
+            return fold(
+                1U,
+                record.steps + 1U,
+                1U,
+                float3(0.0F),
+                [&](const uint step, const float3) {
+                    const float dist = float(step) * interval;
+                    const float4 tap = float4(at.tap(ray * dist));
+                    const float excess = metal::max(rec709_luma(tap.rgb) - record.threshold * tap.a, 0.0F);
+                    return tap.rgb * (excess * metal::fast::exp(-record.falloff * dist));
+                },
+                [](const float3 light) { return metal::all(light == 0.0F); });
         };
-        const auto traced = [&](const float2 ray, const float) { return marched(marched, ray, 1U); };
         const float count = float(record.rays);
         const float3 gathered = radial_sum(float3(0.0F), dithered_bearing(at.site.position), math_tau / count, count, traced) / count;
         return screen_emission(at.center(), half3(gathered * record.intensity));
@@ -383,22 +388,13 @@ struct Indirect_light {
     output.write(display_encoded_premultiplied(emitted(base, rays * tint.rgb * tint.a), output_encoding), pixel);
 }
 
-INSTANTIATE_EFFECT("bloom", layer_effect, Bloom);
-INSTANTIATE_KERNEL("image_bloom", image_effect, Bloom);
-INSTANTIATE_EFFECT("halation", layer_effect, Halation);
-INSTANTIATE_KERNEL("image_halation", image_effect, Halation);
-INSTANTIATE_EFFECT("lens_flare", color_effect, Lens_flare);
-INSTANTIATE_KERNEL("image_lens_flare", image_effect, Lens_flare);
-INSTANTIATE_EFFECT("god_rays", layer_effect, God_rays);
-INSTANTIATE_KERNEL("image_god_rays", image_effect, God_rays);
-INSTANTIATE_EFFECT("rim_light", layer_effect, Rim_light);
-INSTANTIATE_KERNEL("image_rim_light", image_effect, Rim_light);
-INSTANTIATE_EFFECT("layer_styles", layer_effect, Layer_styles);
-INSTANTIATE_EFFECT("backlit_tile", color_effect, Backlit_tile);
-INSTANTIATE_KERNEL("image_backlit_tile", image_effect, Backlit_tile);
-INSTANTIATE_EFFECT("ambient_wash", color_effect, Ambient_wash);
-INSTANTIATE_KERNEL("image_ambient_wash", image_effect, Ambient_wash);
-INSTANTIATE_EFFECT("radiance", layer_effect, Radiance);
-INSTANTIATE_KERNEL("image_radiance", image_effect, Radiance);
-INSTANTIATE_EFFECT("indirect_light", layer_effect, Indirect_light);
-INSTANTIATE_KERNEL("image_indirect_light", image_effect, Indirect_light);
+INSTANTIATE_IMAGE_EFFECT("bloom", SwiftUI::Layer, Bloom);
+INSTANTIATE_IMAGE_EFFECT("halation", SwiftUI::Layer, Halation);
+INSTANTIATE_IMAGE_EFFECT("lens_flare", half4, Lens_flare);
+INSTANTIATE_IMAGE_EFFECT("god_rays", SwiftUI::Layer, God_rays);
+INSTANTIATE_IMAGE_EFFECT("rim_light", SwiftUI::Layer, Rim_light);
+INSTANTIATE_EFFECT("layer_styles", SwiftUI::Layer, Layer_styles);
+INSTANTIATE_IMAGE_EFFECT("backlit_tile", half4, Backlit_tile);
+INSTANTIATE_IMAGE_EFFECT("ambient_wash", half4, Ambient_wash);
+INSTANTIATE_IMAGE_EFFECT("radiance", SwiftUI::Layer, Radiance);
+INSTANTIATE_IMAGE_EFFECT("indirect_light", SwiftUI::Layer, Indirect_light);

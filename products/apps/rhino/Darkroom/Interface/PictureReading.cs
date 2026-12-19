@@ -35,21 +35,29 @@ namespace Darkroom.Interface;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal sealed class LevelsReading(
-    Seq<Samples> histograms, Samples formedHistogram, Option<(Fraction Shadows, Fraction Highlights)> clipping,
+    Seq<ReadOnlyMemory<uint>> histograms, ReadOnlyMemory<uint> formedHistogram, Option<(Fraction Shadows, Fraction Highlights)> clipping,
     Seq<(UnitPoint At, int Stops)> stopLabels, Option<(ScopeKind Kind, Scope Specification, Seq<Figure.Field> Fields)> scopePlot) {
     private static readonly Samples s_empty = new(ReadOnlyMemory<float>.Empty);
     private static readonly int s_visible = int.CreateChecked(ScopeKind.Stops.Span * ScopeKind.BinsPerStop);
-    private readonly Samples _luma = histograms.Last.IfNone(s_empty);
-    private readonly Samples _formed = formedHistogram;
-    private readonly Lazy<(Samples Picture, Samples Formed)> _dock = new(() => (Window(histograms.Last.IfNone(s_empty)), Window(formedHistogram)));
+    private readonly Samples _formed = Plot(formedHistogram);
 
     public static float DisplayWhite { get; } = -float.Log2(Metering.MiddleGray);
-    public Seq<Samples> PictureHistogram { get; } = histograms;
+    public Seq<Samples> PictureHistogram { get; } = histograms.Map(Plot).Strict();
     public Option<(Fraction Shadows, Fraction Highlights)> Clipping { get; } = clipping;
     public Seq<(UnitPoint At, int Stops)> StopLabels { get; } = stopLabels;
     public Option<(ScopeKind Kind, Scope Specification, Seq<Figure.Field> Fields)> ScopePlot { get; } = scopePlot;
 
-    public (Samples Picture, Samples Formed) Luma(bool compact) => compact ? _dock.Value : (_luma, _formed);
+    public (Samples Picture, Samples Formed) Luma(bool compact) {
+        Samples luma = PictureHistogram.Last.IfNone(s_empty);
+        return compact ? (Window(luma), Window(_formed)) : (luma, _formed);
+    }
+
+    public Option<uint> Count(int bin, Option<int> channel, bool formed)
+        => (formed ? Some(formedHistogram) : channel.Match(Some: histograms.At, None: () => histograms.Last))
+            .Bind(values => Conversions.Present((uint)bin < (uint)values.Length, bin).Map(index => values.Span[index]));
+
+    private static Samples Plot(ReadOnlyMemory<uint> counts)
+        => new(MemoryMarshal.ToEnumerable(counts).Select(static count => (float)count).ToArray());
 
     private static Samples Window(Samples counts) => counts.Values.Length > s_visible ? new Samples(counts.Values[..s_visible]) : counts;
 }
@@ -357,7 +365,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
     private static IO<PictureReading> Plain(GradedFrame proxy, PictureReading picture) {
         PixelPass.Frame frame = new();
         PixelPass.Measured levels = new(frame, new Measurement.Percentiles(0.01f, ScopeKind.HighlightQuantile, Some(picture.Working)));
-        PixelPass signal = Unassociated(frame.Converted(new ColorEncoding(picture.Working, new Transfer.Linear()), ColorEncoding.Srgb));
+        PixelPass signal = frame.Converted(new ColorEncoding(picture.Working, new Transfer.Linear()), ColorEncoding.Srgb);
         PixelPass.Measured colors = new(signal, new Measurement.ChromaticProfile(ColorEncoding.Srgb.Gamut, [
             new ChromaticBand(new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing), new ChromaticWeight.Powered(1f, 1f)),
         ]));
@@ -391,22 +399,21 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             return from baseline in graph.AtStage(EffectStage.Formation)
                    from histogram in s_histogram
                    from plot in scope.Filter(static shown => shown != ScopeKind.Histogram).Traverse(static shown => shown.Scoped(s_linearDisplay.Gamut)).As()
-                   let signal = Unassociated(linear)
-                   let bars = new PixelPass.Measured(signal, new Measurement.Scope(histogram))
+                   let bars = new PixelPass.Measured(linear, new Measurement.Scope(histogram))
                    let reference = ReferenceEquals(baseline.Root, graph.Root) && baseline.Context.Encoding == graph.Context.Encoding
                        ? bars
-                       : new PixelPass.Measured(Unassociated(baseline.Root.Converted(baseline.Context.Encoding, s_linearDisplay)), new Measurement.Scope(histogram))
+                       : new PixelPass.Measured(baseline.Root.Converted(baseline.Context.Encoding, s_linearDisplay), new Measurement.Scope(histogram))
                    let field = plot.Map(kind => new PixelPass.Measured(kind switch {
-                       Scope.Histogram or Scope.Chromaticity => signal,
-                       Scope.Waveform or Scope.Vectorscope => Unassociated(picture),
+                       Scope.Histogram or Scope.Chromaticity => linear,
+                       Scope.Waveform or Scope.Vectorscope => picture,
                    }, new Measurement.Scope(kind)))
                    let requests = display.ToSeq() + Seq(clipping, bars, reference).Distinct() + scope.Map(_ => scene).ToSeq() + field.ToSeq()
                    select (graph.Root, requests, new Func<HashMap<PixelPass.Measured, MeasuredValue>, PictureReading>(readings => {
-                       Seq<Samples> measured = Histograms(readings, bars);
-                       Samples formed = ReferenceEquals(reference, bars) ? measured.Last.IfNone(s_empty) : Histograms(readings, reference).Last.IfNone(s_empty);
+                       Seq<ReadOnlyMemory<uint>> measured = Histograms(readings, bars);
+                       ReadOnlyMemory<uint> formed = (ReferenceEquals(reference, bars) ? measured : Histograms(readings, reference)).Last.IfNone(default(ReadOnlyMemory<uint>));
                        Option<(Fraction Shadows, Fraction Highlights)> clipped =
                            from luma in measured.Last
-                           let pixels = MemoryMarshal.ToEnumerable(luma.Values).Sum(static count => (double)count)
+                           let pixels = MemoryMarshal.ToEnumerable(luma).Sum(static count => (double)count)
                            from result in readings.Find(clipping)
                            from counts in result is MeasuredValue.Clipped values && pixels > 0f
                                ? Some(values) : None
@@ -435,14 +442,8 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
             .Map(static ran => ran.Value(ran.Measured)).Bracket();
     }
 
-    private static PixelPass.Positional Unassociated(PixelPass pass) => new(pass, new PositionalOperation.Unpremultiply());
-
-    private static readonly Samples s_empty = new(ReadOnlyMemory<float>.Empty);
-
-    private static Seq<Samples> Histograms(HashMap<PixelPass.Measured, MeasuredValue> readings, PixelPass.Measured pass)
-        => readings.Find(pass).Map(static result => result is MeasuredValue.Counts counts
-            ? counts.Planes.Map(static plane => plane.TryGetMemory(out ReadOnlyMemory<float> samples) ? new Samples(samples) : s_empty).Strict()
-            : []).IfNone([]);
+    private static Seq<ReadOnlyMemory<uint>> Histograms(HashMap<PixelPass.Measured, MeasuredValue> readings, PixelPass.Measured pass)
+        => readings.Find(pass).Map(static result => result is MeasuredValue.Histogram counts ? counts.Planes : []).IfNone([]);
 
     private static Seq<(UnitPoint At, int Stops)> Labels(ToneField.Grid grid) {
         int low = int.CreateChecked(ScopeKind.Stops.Low) / ScopeKind.ContourInterval;

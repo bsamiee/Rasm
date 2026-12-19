@@ -12,6 +12,7 @@ public struct TrailAgents: Equatable, Sendable {
     public var sensorDistance: Float
     public var sensorAngle: Float
     public var turnRate: Float
+    public var angularDiffusion: Float
     public var speed: Float
     public var foodWeight: Float
     public var depositRate: Float
@@ -23,13 +24,14 @@ public struct TrailAgents: Equatable, Sendable {
     public init(
         count: Int, seed: UInt32 = 0, sensorDistance: Float = 8.0 / 1080, sensorAngle: Float = .pi / 4, turnRate: Float = 12, speed: Float = 48.0 / 1080, foodWeight: Float = 1,
         depositRate: Float = 10, decay: Float = 0.6, diffusion: Float = 7, diffusionRadius: Float = 1.0 / 1080,
-        starts: Scatter? = Scatter(spacing: 0.24, size: 0.018, density: 0.6, evenness: 0.2, levels: 2, growth: 0.65)
+        starts: Scatter? = Scatter(spacing: 0.24, size: 0.018, density: 0.6, evenness: 0.2, levels: 2, growth: 0.65), angularDiffusion: Float = 0
     ) {
         self.count = count
         self.seed = seed
         self.sensorDistance = sensorDistance
         self.sensorAngle = sensorAngle
         self.turnRate = turnRate
+        self.angularDiffusion = angularDiffusion
         self.speed = speed
         self.foodWeight = foodWeight
         self.depositRate = depositRate
@@ -58,7 +60,7 @@ public struct TrailAgents: Equatable, Sendable {
         let device = graph.commandQueue.device
         try destination.validateField(inputs: [food], device: device)
         try RenderingError.require(starts?.pictures.isEmpty != false, .requiredInput)
-        let scalar = [sensorDistance, sensorAngle, turnRate, speed, foodWeight, depositRate, decay, diffusion, diffusionRadius, deltaTime]
+        let scalar = [sensorDistance, sensorAngle, turnRate, angularDiffusion, speed, foodWeight, depositRate, decay, diffusion, diffusionRadius, deltaTime]
         try RenderingError.require(
             1...min(Int(UInt32.max), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && width * height <= Int(UInt32.max)
                 && scalar.allSatisfy { value in value.isFinite && value >= 0 }, .parameters)
@@ -66,7 +68,8 @@ public struct TrailAgents: Equatable, Sendable {
         let elapsed = Double(deltaTime)
         let sensing = SIMD4(Float(Double(sensorDistance) * side), sensorAngle, Float(Double(turnRate) * elapsed), foodWeight)
         let maximumDeposit = Float(min(Int(UInt32.max) / count, 1 << (Float.significandBitCount + 1)))
-        let motion = SIMD3(Float(Double(speed) * side * elapsed), Float(min(Double(depositRate) * elapsed, Double(maximumDeposit))), maximumDeposit)
+        let angularStep = Float((6 * Double(angularDiffusion) * elapsed).squareRoot())
+        let motion = SIMD4(Float(Double(speed) * side * elapsed), Float(min(Double(depositRate) * elapsed, Double(maximumDeposit))), maximumDeposit, angularStep)
         let relaxation = SIMD3(exp(-decay * deltaTime), -expm1(-diffusion * deltaTime), Float(Double(diffusionRadius) * side))
         try RenderingError.require(sensing.x.isFinite && sensing.z.isFinite && motion.x.isFinite && relaxation.z.isFinite, .parameters)
         let start = starts?.record(at: 0) ?? ScatterRecord()
@@ -144,8 +147,8 @@ public struct LiquidParticles: Equatable, Sendable {
             lightDirection.y, lightDirection.z, roughness
         ]
         try RenderingError.require(
-            cellSize > 0 && 1...min(Int(Int32.max) / 514, device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && restDensity > 0 && maximumSpeed > 0 && deltaTime >= 0 && pressure >= 0
-                && spawn.z > 0 && spawn.w > 0 && roughness > 0 && roughness <= 1 && substeps > 0 && scalar.allSatisfy(\.isFinite), .parameters)
+            cellSize > 0 && 1...min(Int(Int32.max) / Int(shader_liquid_mass_units), device.maxBufferLength / MemoryLayout<SIMD4<Float>>.stride) ~= count && restDensity > 0 && maximumSpeed > 0
+                && deltaTime >= 0 && pressure >= 0 && spawn.z > 0 && spawn.w > 0 && roughness > 0 && roughness <= 1 && substeps > 0 && scalar.allSatisfy(\.isFinite), .parameters)
         let side = Float(min(destination.width, destination.height))
         let cell = max(1, min(max(destination.width, destination.height), Int(min(cellSize * side, Float(max(destination.width, destination.height))).rounded())))
         let width = (destination.width - 1) / cell + 1

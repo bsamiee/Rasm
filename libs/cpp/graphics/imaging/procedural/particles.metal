@@ -39,14 +39,12 @@ inline auto mote_lattice(const metal_table_texture lattices, const uint index) -
     return metal::float3x4(lattices.read(uint2(first, 0U)), lattices.read(uint2(first + 1U, 0U)), lattices.read(uint2(first + 2U, 0U)));
 }
 
-inline auto mote_halo_scale(constant Particle_layer& particles) -> float { return particles.incandescence > 0.0F && particles.radiance > 0.0F ? 2.6F : 1.0F; }
-
 inline auto mote_core_reach(constant Particle_layer& particles) -> float2 {
     const float grown = particles.disc.circumradius + particles.softness / 2.0F;
     return float2(grown / particles.disc.squeeze, grown);
 }
 
-inline auto mote_reach(constant Particle_layer& particles) -> float2 { return mote_core_reach(particles) * mote_halo_scale(particles); }
+inline auto mote_reach(constant Particle_layer& particles) -> float2 { return mote_core_reach(particles) * (particles.incandescence > 0.0F && particles.radiance > 0.0F ? 2.6F : 1.0F); }
 
 inline auto mote_at(constant Particle_layer& particles, const float2 extent) {
     const float4 emitter = float4(particles.emitter);
@@ -94,12 +92,12 @@ inline auto mote_at(constant Particle_layer& particles, const float2 extent) {
 
 inline auto band_mote(constant Particle_layer& particles, const float2 extent, const metal_table_texture lattices, const uint2 position) -> Mote {
     const float2 rows = float2(uint2(position.y, position.y + 1U) * particles.band);
-    const auto placed = [&](const auto& self, const uint level, const uint remaining) -> uint2 {
+    const auto placed = [&](const uint level, const uint3 held) -> uint3 {
         const float4 window = lattices.read(uint2(3U * level, 0U));
         const uint count = uint(window.z) * uint(window.w);
-        return remaining >= count && level + 1U < lattices.get_width() / 3U ? self(self, level + 1U, remaining - count) : uint2(level, remaining);
+        return held.y >= count ? uint3(level + 1U, held.y - count, 1U) : uint3(level, held.y, 0U);
     };
-    const auto [index, local] = placed(placed, 0U, position.x);
+    const auto [index, local] = fold(0U, lattices.get_width() / 3U - 1U, 1U, uint3(0U, position.x, 1U), placed, [](const uint3 held) { return held.z != 0U; }).xy;
     const metal::float3x4 lattice = mote_lattice(lattices, index);
     const float4 window = lattice[0];
     const float first = particles.emitter.z > 0.0F ? particles.emitter.y - particles.emitter.z : (rows.x - extent.y / 2.0F) / metal::min(extent.x, extent.y) - lattice[2].x;
@@ -242,29 +240,30 @@ inline auto mote_composite(const float4 held, const Mote_sample sample) -> float
 }
 
 template <typename Sampled>
-inline auto mote_integrated(const Sampled sampled,
-    const metal::texture2d<float, metal::access::read> rule,
-    constant Particle_layer& particles,
-    const float4 held,
-    const float4 exposure,
-    const uint count,
-    const uint node,
-    const float4 sum) -> float4 {
-    const float2 term = count == rule.get_width() ? rule.read(uint2(node, 0U)).xy : float2(float(node) + 0.5F, 1.0F) / float(count);
-    const float delay = metal::mix(exposure.x, exposure.y, term.x);
-    const float fade = -particles.fade * delay / particles.shutter;
-    const float weight = term.y * (1.0F - fade);
-    const Mote_sample hit = sampled(delay);
+inline auto mote_integrated(
+    const Sampled sampled, const metal::texture2d<float, metal::access::read> rule, constant Particle_layer& particles, const float4 held, const float4 exposure, const uint count) -> float4 {
     const bool incandescent = exposure.w > 0.0F;
-    const float alpha = incandescent ? metal::max(sum.a, hit.alpha * (1.0F - 0.32F * fade)) : metal::fma(hit.alpha, weight, sum.a);
-    const float4 next = float4(metal::fma(hit.emit, weight, sum.rgb), alpha);
-    return node + 1U < count ? mote_integrated(sampled, rule, particles, held, exposure, count, node + 1U, next)
-                             : mote_composite(held, Mote_sample{next.rgb * exposure.z, hit.coat, incandescent ? alpha : metal::saturate(alpha * exposure.z)});
+    const auto integrated = [&](const uint node, const Mote_sample sum) {
+        const float2 term = count == rule.get_width() ? rule.read(uint2(node, 0U)).xy : float2(float(node) + 0.5F, 1.0F) / float(count);
+        const float delay = metal::mix(exposure.x, exposure.y, term.x);
+        const float fade = -particles.fade * delay / particles.shutter;
+        const float weight = term.y * (1.0F - fade);
+        const Mote_sample hit = sampled(delay);
+        const float alpha = incandescent ? metal::max(sum.alpha, hit.alpha * (1.0F - 0.32F * fade)) : metal::fma(hit.alpha, weight, sum.alpha);
+        return Mote_sample{metal::fma(hit.emit, weight, sum.emit), hit.coat, alpha};
+    };
+    const auto [emission, coat, alpha] = fold(0U, count, 1U, Mote_sample{}, integrated);
+    return mote_composite(held, Mote_sample{emission * exposure.z, coat, incandescent ? alpha : metal::saturate(alpha * exposure.z)});
 }
 
 template <typename Compose>
-inline auto mote_masked(const Compose compose, const float4 entry, const metal::simd_vote::vote_t remaining, const float4 held) -> float4 {
-    return remaining != 0U ? mote_masked(compose, entry, remaining & (remaining - 1U), compose(held, metal::simd_broadcast(entry, ushort(metal::ctz(remaining))))) : held;
+inline auto mote_masked(const Compose compose, const float4 entry, const metal::simd_vote::vote_t mask, float4 held) -> float4 {
+    const auto consume = [&](const uint, const metal::simd_vote::vote_t remaining) {
+        held = compose(held, metal::simd_broadcast(entry, ushort(metal::ctz(remaining))));
+        return remaining & (remaining - 1U);
+    };
+    fold(0U, metal::numeric_limits<metal::simd_vote::vote_t>::digits, 1U, mask, consume, [](const auto remaining) { return remaining != 0U; });
+    return held;
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -288,12 +287,6 @@ inline auto mote_masked(const Compose compose, const float4 entry, const metal::
     output.write(float4(swept.yw, mote.scale, mote.optical), position + uint2(0U, bands * 4U));
 }
 
-[[kernel]] void dust_order(
-    metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> field [[texture(1)]], constant metal_grid_origin& origin [[buffer(1)]]) {
-    const uint2 position = grid_position(origin);
-    output.write(field.read(position), position);
-}
-
 [[kernel, max_total_threads_per_threadgroup(256)]] void particle_layer(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> motes [[texture(1)]],
     metal::texture2d<float, metal::access::read> table [[texture(2)]],
@@ -315,10 +308,11 @@ inline auto mote_masked(const Compose compose, const float4 entry, const metal::
     const float scene = metal::is_null_texture(particles.scene) ? INFINITY : depth();
     const float4 behind = particles.haze > 0.0F ? float4(ramp_sample(table, particles.colors_count, particles.coating_count, 0.0F, 0.5F).rgb, 1.0F) * particles.haze : float4(0.0F);
     const auto paint = mote_folded(particles, table, quadrature, pixel, extent);
+    const uint bands = (out_extent.y - 1U) / particles.band + 1U;
     const uint band_row = position.y / particles.band;
     const uint total_motes = motes.get_width();
     const auto site = [&](const uint index) __attribute__((always_inline)) { return index < total_motes ? motes.read(uint2(index, band_row)) : float4(-INFINITY); };
-    const auto plane = [&](const float4 texel, const uint index) __attribute__((always_inline)) { return field.read(uint2(uint(texel.w), band_row + index * motes.get_height())); };
+    const auto plane = [&](const float4 texel, const uint index) __attribute__((always_inline)) { return field.read(uint2(uint(texel.w), band_row + index * bands)); };
     const auto deposit = [&](const float4 held, const Mote mote) __attribute__((always_inline)) {
         const auto sampled = paint(mote);
         const auto moving = [&]() __attribute__((always_inline)) {
@@ -330,7 +324,7 @@ inline auto mote_masked(const Compose compose, const float4 entry, const metal::
             const uint count = uint(metal::clamp(metal::ceil(travel / pitch), 1.0F, float(rule.get_width())));
             const bool incandescent = particles.covering != 0U && particles.incandescence > 0.0F;
             const float portion = duration / (particles.shutter * (1.0F - particles.fade / 2.0F));
-            return duration > 0.0F ? mote_integrated(sampled, rule, particles, held, float4(interval, portion, float(incandescent)), count, 0U, float4(0.0F)) : held;
+            return duration > 0.0F ? mote_integrated(sampled, rule, particles, held, float4(interval, portion, float(incandescent)), count) : held;
         };
         return particles.shutter > 0.0F ? moving() : mote_composite(held, sampled(0.0F));
     };
@@ -352,16 +346,19 @@ inline auto mote_masked(const Compose compose, const float4 entry, const metal::
         };
         return texel.y < pixel.z && texel.z > pixel.x ? spanned() : held;
     };
-    const auto sweep = [&](const auto& self, const uint base, const float4 held) -> float4 {
+    const auto sweep = [&](const uint base, const metal::float2x4 held) {
         const float4 entry = site(base + lane);
-        const bool hit = metal::isfinite(entry.x) && entry.y < float(right) && entry.z > float(left);
+        const bool present = metal::isfinite(entry.x);
+        const bool hit = present && entry.y < float(right) && entry.z > float(left);
         const auto mask = static_cast<metal::simd_vote::vote_t>(metal::simd_ballot(hit));
-        const float4 result = mote_masked(compose, entry, mask, held);
-        return base + lanes < total_motes && metal::simd_all(metal::isfinite(entry.x)) ? self(self, base + lanes, result) : result;
+        return metal::float2x4(mote_masked(compose, entry, mask, held[0]), float4(float(metal::simd_all(present))));
     };
-    const auto direct = [&](const auto& self, const uint index, const float4 held) -> float4 {
+    const auto direct = [&](const uint index, const metal::float2x4 held) {
         const float4 texel = site(index);
-        return metal::isfinite(texel.x) ? self(self, index + 1U, compose(held, texel)) : held;
+        return metal::isfinite(texel.x) ? metal::float2x4(compose(held[0], texel), held[1]) : metal::float2x4(held[0], float4(0.0F));
     };
-    output.write(aligned ? sweep(sweep, 0U, behind) : direct(direct, 0U, behind), position);
+    const metal::float2x4 start(behind, float4(1.0F));
+    const auto pending = [](const metal::float2x4 held) { return held[1].x != 0.0F; };
+    const auto drawn = aligned ? fold(0U, total_motes, lanes, start, sweep, pending) : fold(0U, total_motes, 1U, start, direct, pending);
+    output.write(drawn[0], position);
 }

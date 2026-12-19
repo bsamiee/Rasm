@@ -13,23 +13,6 @@ namespace Rasm.RhinoCommon.Render.Materials;
 
 public sealed record PlacementParts(Vector3d Position, Vector3d Scale, Vector3d Rotation, Vector3d Offset, Vector3d Repeat, Vector3d Turn);
 
-public closed record TextureCoordinates {
-    public sealed record Flat(Seq<Point2d> Values) : TextureCoordinates;
-
-    public sealed record Volume(Seq<Point3d> Values) : TextureCoordinates;
-
-    public sealed record None : TextureCoordinates;
-
-    internal static Fin<TextureCoordinates> Copied(CachedTextureCoordinates? cached)
-        => Optional(cached).Match(
-            Some: static held => held.Dim switch {
-                2 => Fin.Succ<TextureCoordinates>(new Flat(toSeq(held).Map(static point => new Point2d(point.X, point.Y)).Strict())),
-                3 => new Volume(toSeq(held).Strict()),
-                var dim => Fault.Of(RhinoReason.Unsupported, (nameof(held.Dim), dim)),
-            },
-            None: static () => new None());
-}
-
 public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
     public Option<Transform> Local { get; init; }
 
@@ -38,14 +21,14 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
     public static IO<Seq<TexturePlacement>> Read(RhinoObject rhinoObject)
         => IO.lift(() => toSeq(rhinoObject.GetTextureChannels())).Bind(channels => channels.MapM(channel =>
             Scopes.Acquired(Calls.Of(() => (rhinoObject.GetTextureMapping(channel, out Transform local), local)), static read => IO.lift(read.Value.Dispose))
-                .Map(read => new TexturePlacement(channel, read.Value) { Local = Some(read.Out) })));
+                .Map(read => new TexturePlacement(channel, read.Value) { Local = Some(read.Out) }))).OnMainThread;
 
     public IO<Unit> Assign(RhinoObject rhinoObject)
         => IO.lift(() => Fault.Unless((Mapping.MappingType is TextureMappingType.OcsMapping) == (Channel == ObjectAttributes.OCSMappingChannelId),
             RhinoReason.Mismatched, (Mapping.MappingType, Channel)))
             .Bind(_ => Calls.Accepted(() => Local.Match(
                 Some: local => rhinoObject.SetTextureMapping(Channel, Mapping, local),
-                None: () => rhinoObject.SetTextureMapping(Channel, Mapping)) is not 0));
+                None: () => rhinoObject.SetTextureMapping(Channel, Mapping)) is not 0)).OnMainThread;
 
     // --- [PARTS]
 
@@ -67,16 +50,22 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
 
     // --- [COORDINATES]
 
-    public IO<TextureCoordinates> Coordinates(Mesh mesh)
-        => IO.lift(() => {
+    public IO<(Mesh Mesh, int Dimension, Seq<Point3d> Coordinates)> Prepare(Mesh source)
+        => Prepared(source, mesh => {
             Transform local = Local.IfNone(Transform.Identity);
             mesh.SetCachedTextureCoordinates(Mapping, ref local);
-            return TextureCoordinates.Copied(mesh.GetCachedTextureCoordinates(Mapping.Id));
-        });
+        }, mesh => mesh.GetCachedTextureCoordinates(Mapping.Id));
 
-    public static IO<TextureCoordinates> Coordinates(Mesh mesh, RhinoObject rhinoObject, Material material, Texture texture)
-        => IO.lift(() => mesh.SetCachedTextureCoordinatesFromMaterial(rhinoObject, material))
-            .Bind(_ => IO.lift(() => TextureCoordinates.Copied(mesh.GetCachedTextureCoordinates(rhinoObject, texture))));
+    public static IO<(Mesh Mesh, int Dimension, Seq<Point3d> Coordinates)> Prepare(Mesh source, RhinoObject owner, Material material, Texture texture)
+        => Prepared(source, mesh => mesh.SetCachedTextureCoordinatesFromMaterial(owner, material), mesh => mesh.GetCachedTextureCoordinates(owner, texture))
+            .OnMainThread;
+
+    private static IO<(Mesh Mesh, int Dimension, Seq<Point3d> Coordinates)> Prepared(
+        Mesh source, Action<Mesh> prepare, Func<Mesh, CachedTextureCoordinates?> read)
+        => Scopes.Transfer(Calls.Copied(source, prepare), mesh =>
+            Scopes.Acquired(Calls.Of(() => read(mesh)))
+                .Map(cache => (mesh, cache.Dim, toSeq(cache).Strict()))
+                .Bracket());
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

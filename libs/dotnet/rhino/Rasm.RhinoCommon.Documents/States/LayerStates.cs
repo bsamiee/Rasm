@@ -72,23 +72,23 @@ public sealed record LayerStateMask(RestoreLayerProperties Properties, bool Mode
 
     public IO<Unit> Write(RhinoDoc doc)
         => Panel.Bind(panel => {
-                string section = panel.ToString();
-                return UndoRecords.Write(
-                    doc,
-                    nameof(LayerStateMask),
-                    IO.lift(() => (
-                        Properties: Conversions.Present(doc.Strings.GetValue(section, nameof(RestoreLayerProperties))),
-                        Model: Conversions.Present(doc.Strings.GetValue(section, Model)),
-                        Viewport: Conversions.Present(doc.Strings.GetValue(section, Viewport)))),
-                    values => IO.lift(() => {
-                        Assign(doc, section, nameof(RestoreLayerProperties), values.Properties);
-                        Assign(doc, section, Model, values.Model);
-                        Assign(doc, section, Viewport, values.Viewport);
-                    }),
-                    (Properties: Some(((uint)Properties).ToString(CultureInfo.InvariantCulture)),
-                        Model: Some(ModelProperties.ToString(CultureInfo.InvariantCulture)),
-                        Viewport: Some(ViewportProperties.ToString(CultureInfo.InvariantCulture))));
-            })
+            string section = panel.ToString();
+            return UndoRecords.Write(
+                doc,
+                nameof(LayerStateMask),
+                IO.lift(() => (
+                    Properties: Conversions.Present(doc.Strings.GetValue(section, nameof(RestoreLayerProperties))),
+                    Model: Conversions.Present(doc.Strings.GetValue(section, Model)),
+                    Viewport: Conversions.Present(doc.Strings.GetValue(section, Viewport)))),
+                values => IO.lift(() => {
+                    Assign(doc, section, nameof(RestoreLayerProperties), values.Properties);
+                    Assign(doc, section, Model, values.Model);
+                    Assign(doc, section, Viewport, values.Viewport);
+                }),
+                (Properties: Some(((uint)Properties).ToString(CultureInfo.InvariantCulture)),
+                    Model: Some(ModelProperties.ToString(CultureInfo.InvariantCulture)),
+                    Viewport: Some(ViewportProperties.ToString(CultureInfo.InvariantCulture))));
+        })
             .OnMainThread;
 
     private static void Assign(RhinoDoc doc, string section, string key, Option<string> value)
@@ -159,15 +159,15 @@ public sealed class LayerStates : NamedTable {
             from styleHold in StyleHolds.Acquire(doc, overrides, scope.Viewports)
             let currentHold = new DocumentHold(
                 currentLayerId.Match(
-                    None: static () => unitIO,
                     Some: id => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))
                         .Bind(open => Optional(open.Layers.FindId(id)).Filter(static layer => !layer.IsDeleted).Map(layer => (Open: open, layer.Index)))
                         .Match<Fin<Unit>>(
-                            None: static () => unit,
                             Some: found => found.Open.Layers.CurrentLayerIndex == found.Index
                                 ? unit
-                                : Fault.Unless(found.Open.Layers.SetCurrentLayerIndex(found.Index, quiet: true), RhinoReason.Declined, id)))
-                        .OnMainThread),
+                                : Fault.Unless(found.Open.Layers.SetCurrentLayerIndex(found.Index, quiet: true), RhinoReason.Declined, id),
+                            None: static () => unit))
+                        .OnMainThread,
+                    None: static () => unitIO),
                 unitIO)
             select currentHold.Combine(styleHold)).OnMainThread;
 
@@ -188,31 +188,34 @@ public sealed class LayerStates : NamedTable {
     internal static IO<Unit> Restored(RhinoDoc doc, string name, RestoreLayerProperties properties, Option<Guid> viewport)
         => Calls.Accepted(() => doc.NamedLayerStates.Restore(name, properties, Conversions.Unset(viewport)));
 
-    private static IO<NamedWrite> Imported(RhinoDoc doc, FilePath path, Option<Seq<StateName>> names)
-        => names.Match(
-            None: () => new DocumentSource.Headless().Use(headless =>
-                    from imported in IO.lift(() => headless.NamedLayerStates.Import(path.To()))
-                    from filed in IO.lift(() => Conversions.Rows(headless.NamedLayerStates.Names))
-                    from complete in IO.lift(Fault.Unless(imported == filed.Count, RhinoReason.Unreadable, path))
-                    select filed)
-                .Bind(filed => ImportFile(doc, path.To(), filed, path)),
+    private static IO<NamedWrite> Imported(RhinoDoc doc, FilePath path, Option<Seq<StateName>> names) {
+        return names.Match(
             Some: wanted => wanted.IsEmpty
                 ? IO.pure(NamedWrite.Undoable)
                 : IO.lift(static () => Path.Join(Path.GetTempPath(), $"{Guid.NewGuid():N}.3dm")).Bind(staged =>
-                    new DocumentSource.Headless().Use(headless =>
-                            from imported in IO.lift(() => headless.NamedLayerStates.Import(path.To()))
-                            from filed in IO.lift(() => Conversions.Rows(headless.NamedLayerStates.Names))
-                            from complete in IO.lift(Fault.Unless(imported == filed.Count, RhinoReason.Unreadable, path))
-                            from chosen in IO.lift(() => toSeq(wanted.Map(static name => (string)name).Distinct(Table.Comparer))
-                                .Traverse(name => filed.Find(held => Table.Comparer.Equals(held, name)).ToFin(Table.Missing(name))).As())
-                            let keep = toHashSet(chosen)
-                            from trimmed in filed.Filter(name => !keep.Contains(name)).MapM(name => Deleted(headless, name))
-                            from written in use(static () => new FileWriteOptions { SuppressDialogBoxes = true, SuppressAllInput = true, UpdateDocumentPath = false })
-                                .Bind(options => Calls.Accepted(() => headless.WriteFile(staged, options)))
-                                .Bracket()
-                            select chosen)
+                    new DocumentSource.Headless().Use(headless => Read(headless).Bind(filed => Stage(headless, filed, wanted, staged)))
                         .Bind(chosen => ImportFile(doc, staged, chosen, path))
-                        .Ensuring(IO.lift(() => File.Delete(staged)))));
+                        .Ensuring(IO.lift(() => File.Delete(staged)))),
+            None: () => new DocumentSource.Headless().Use(Read).Bind(filed => ImportFile(doc, path.To(), filed, path)));
+
+        IO<Seq<string>> Read(RhinoDoc headless)
+            => IO.lift(() => {
+                int imported = headless.NamedLayerStates.Import(path.To());
+                Seq<string> filed = Conversions.Rows(headless.NamedLayerStates.Names);
+                return Fault.Unless(imported == filed.Count, RhinoReason.Unreadable, path).Map(_ => filed);
+            });
+
+        static IO<Seq<string>> Stage(RhinoDoc headless, Seq<string> filed, Seq<StateName> wanted, string staged)
+            => IO.lift<Seq<string>>(() => toSeq(wanted.Map(static name => (string)name).Distinct(Table.Comparer))
+                    .Traverse(name => filed.Find(held => Table.Comparer.Equals(held, name)).ToFin(Table.Missing(name))).As())
+                .Bind(chosen => {
+                    HashSet<string> keep = toHashSet(chosen);
+                    return filed.Filter(name => !keep.Contains(name)).MapM(name => Deleted(headless, name)).Map(unit)
+                        >> use(static () => new FileWriteOptions { SuppressDialogBoxes = true, UpdateDocumentPath = false })
+                            .Bind(options => Calls.Accepted(() => headless.WriteFile(staged, options)))
+                            .Map(_ => chosen).Bracket();
+                });
+    }
 
     private static IO<NamedWrite> ImportFile(RhinoDoc doc, string source, Seq<string> expected, FilePath origin)
         => from live in IO.lift(() => toHashSet(Conversions.Rows(doc.NamedLayerStates.Names)))

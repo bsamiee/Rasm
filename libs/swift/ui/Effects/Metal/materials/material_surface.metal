@@ -30,21 +30,21 @@ struct Material_view {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-INSTANTIATE_EFFECT("paper", color_effect, Material_view<Paper>);
-INSTANTIATE_EFFECT("timber", color_effect, Material_view<Timber>);
-INSTANTIATE_EFFECT("stone", color_effect, Material_view<Stone>);
-INSTANTIATE_EFFECT("concrete", color_effect, Material_view<Concrete>);
-INSTANTIATE_EFFECT("masonry_running", color_effect, Material_view<Masonry<Bond::running>>);
-INSTANTIATE_EFFECT("masonry_flemish", color_effect, Material_view<Masonry<Bond::flemish>>);
-INSTANTIATE_EFFECT("masonry_herringbone", color_effect, Material_view<Masonry<Bond::herringbone>>);
-INSTANTIATE_EFFECT("masonry_patterned", color_effect, Material_view<Masonry<Bond::patterned>>);
-INSTANTIATE_EFFECT("fabric", color_effect, Material_view<Fabric>);
-INSTANTIATE_EFFECT("liquid_metal", color_effect, Material_view<Liquid_metal>);
-INSTANTIATE_EFFECT("metal_flake", color_effect, Material_view<Metal_flake>);
-INSTANTIATE_EFFECT("ceramic", color_effect, Material_view<Ceramic>);
-INSTANTIATE_EFFECT("terrazzo", color_effect, Material_view<Terrazzo>);
-INSTANTIATE_EFFECT("machined_linear", color_effect, Material_view<Machined<Machining::linear>>);
-INSTANTIATE_EFFECT("machined_circular", color_effect, Material_view<Machined<Machining::circular>>);
-INSTANTIATE_EFFECT("machined_crossed", color_effect, Material_view<Machined<Machining::crossed>>);
-INSTANTIATE_EFFECT("lit", color_effect, Material_view<Lit>);
-INSTANTIATE_EFFECT("thin_film", color_effect, Material_view<Thin_film>);
+INSTANTIATE_EFFECT("paper", half4, Material_view<Paper>);
+INSTANTIATE_EFFECT("timber", half4, Material_view<Timber>);
+INSTANTIATE_EFFECT("stone", half4, Material_view<Stone>);
+INSTANTIATE_EFFECT("concrete", half4, Material_view<Concrete>);
+INSTANTIATE_EFFECT("masonry_running", half4, Material_view<Masonry<Bond::running>>);
+INSTANTIATE_EFFECT("masonry_flemish", half4, Material_view<Masonry<Bond::flemish>>);
+INSTANTIATE_EFFECT("masonry_herringbone", half4, Material_view<Masonry<Bond::herringbone>>);
+INSTANTIATE_EFFECT("masonry_patterned", half4, Material_view<Masonry<Bond::patterned>>);
+INSTANTIATE_EFFECT("fabric", half4, Material_view<Fabric>);
+INSTANTIATE_EFFECT("liquid_metal", half4, Material_view<Liquid_metal>);
+INSTANTIATE_EFFECT("metal_flake", half4, Material_view<Metal_flake>);
+INSTANTIATE_EFFECT("ceramic", half4, Material_view<Ceramic>);
+INSTANTIATE_EFFECT("terrazzo", half4, Material_view<Terrazzo>);
+INSTANTIATE_EFFECT("machined_linear", half4, Material_view<Machined<Machining::linear>>);
+INSTANTIATE_EFFECT("machined_circular", half4, Material_view<Machined<Machining::circular>>);
+INSTANTIATE_EFFECT("machined_crossed", half4, Material_view<Machined<Machining::crossed>>);
+INSTANTIATE_EFFECT("lit", half4, Material_view<Lit>);
+INSTANTIATE_EFFECT("thin_film", half4, Material_view<Thin_film>);

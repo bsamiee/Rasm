@@ -25,7 +25,8 @@ internal static class Spelling {
 
     internal static string Listed(IEnumerable<ISymbol> symbols) => string.Join("; ", symbols.Select(Described).OrderBy(static text => text, StringComparer.Ordinal));
 
-    internal static string Identifier(string name) => SyntaxFacts.GetKeywordKind(name) is SyntaxKind.None ? name : $"@{name}";
+    internal static string Identifier(string name)
+        => SyntaxFacts.GetKeywordKind(name) is SyntaxKind.None && SyntaxFacts.GetContextualKeywordKind(name) is SyntaxKind.None ? name : $"@{name}";
 
     internal static string Unique(Func<string, bool> taken, string preferred) => taken(preferred) ? Unique(taken, $"_{preferred}") : preferred;
 

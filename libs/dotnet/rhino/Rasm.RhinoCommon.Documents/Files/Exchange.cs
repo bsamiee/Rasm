@@ -225,8 +225,7 @@ public static class Exchange {
             void CollectBlock(Guid idefId) {
                 if (idefId == Guid.Empty || !visitedBlocks.Add(idefId)) return;
                 if (source.InstanceDefinitions.FindId(idefId) is not { IsDeleted: false } definition) return;
-                RhinoObject[] members = definition.GetObjects();
-                foreach (RhinoObject member in members) {
+                foreach (RhinoObject member in definition.GetObjects()) {
                     if (member is null) continue;
                     allObjects.Add(member);
                     if (member.Geometry is InstanceReferenceGeometry nested)
@@ -268,23 +267,19 @@ public static class Exchange {
                     foreach (int group in groups)
                         if (group >= 0)
                             groupIndices.Add(group);
-                switch (item.Geometry) {
-                    case Hatch hatch when hatch.PatternIndex >= 0:
-                        hatchIndices.Add(hatch.PatternIndex);
-                        break;
-                    case AnnotationBase annotation:
-                        CollectDimStyle(annotation.DimensionStyleId);
-                        break;
-                    case ClippingPlaneSurface clipper:
-                        CollectDimStyle(clipper.DimensionStyleId);
-                        break;
-                }
+                GeometryBase shape = item.Geometry;
+                if (shape is Hatch { PatternIndex: >= 0 } hatch) hatchIndices.Add(hatch.PatternIndex);
+                CollectDimStyle(shape switch {
+                    AnnotationBase annotation => annotation.DimensionStyleId,
+                    ClippingPlaneSurface clipper => clipper.DimensionStyleId,
+                    _ => Guid.Empty,
+                });
             }
 
             System.Collections.Generic.List<Layer> orderedLayers = [];
             System.Collections.Generic.HashSet<Guid> visitedLayers = [];
             void CollectLayer(Layer? layer) {
-                if (layer is null || layer.IsDeleted || !visitedLayers.Add(layer.Id)) return;
+                if (layer?.IsDeleted is not false || !visitedLayers.Add(layer.Id)) return;
                 if (layer.ParentLayerId != Guid.Empty)
                     CollectLayer(source.Layers.FindId(layer.ParentLayerId));
                 if (layer.RenderMaterialIndex >= 0) materialIndices.Add(layer.RenderMaterialIndex);
@@ -440,25 +435,27 @@ public static class Exchange {
                 switch (cloned) {
                     case Hatch hatch when hatch.PatternIndex >= 0:
                         hatch.PatternIndex = tables.HatchMap.TryGetValue(hatch.PatternIndex, out int targetHatch) ? targetHatch : 0;
-                        break;
+                        return;
                     case AnnotationBase annotation when tables.DimStyleMap.TryGetValue(annotation.DimensionStyleId, out Guid targetStyle):
                         annotation.DimensionStyleId = targetStyle;
-                        break;
+                        return;
                     case ClippingPlaneSurface clipper when tables.DimStyleMap.TryGetValue(clipper.DimensionStyleId, out Guid targetStyle):
                         clipper.DimensionStyleId = targetStyle;
-                        break;
+                        return;
+                    default:
+                        return;
                 }
             }
 
             IO<HashMap<Guid, Guid>> stageBlocks = tables.Blocks.FoldM(
                 HashMap<Guid, Guid>(),
-                (blockMap, definition) => (
+                IO<HashMap<Guid, Guid>> (HashMap<Guid, Guid> blockMap, InstanceDefinition definition) => (
                     from members in IO.lift(() => Conversions.Rows(definition.GetObjects()))
-                    from geometries in members.MapM(member => member.Geometry is InstanceReferenceGeometry placed
+                    from geometries in members.MapM(IO<GeometryBase> (RhinoObject member) => member.Geometry is InstanceReferenceGeometry placed
                         ? use(() => (GeometryBase)new InstanceReferenceGeometry(blockMap.Find(placed.ParentIdefId).IfNone(placed.ParentIdefId), placed.Xform))
-                        : use(IO.lift(() => Conversions.Required(member.DuplicateGeometry(), subject: member.Id))))
-                    from attributes in members.MapM(member => use(IO.lift(() => Conversions.Required(member.Attributes.Duplicate(), subject: member.Id))))
-                    from added in IO.lift(() => {
+                        : use(IO.lift(Fin<GeometryBase> () => Conversions.Required(member.DuplicateGeometry(), subject: member.Id))))
+                    from attributes in members.MapM(IO<ObjectAttributes> (RhinoObject member) => use(IO.lift(Fin<ObjectAttributes> () => Conversions.Required(member.Attributes.Duplicate(), subject: member.Id))))
+                    from added in IO.lift(Fin<HashMap<Guid, Guid>> () => {
                         geometries.Iter(RemapGeometry);
                         foreach ((RhinoObject member, ObjectAttributes cloned) in members.Zip(attributes))
                             RemapAttributes(member.Attributes, cloned);
@@ -500,7 +497,7 @@ public static class Exchange {
                     if (duplicated is null) return Fault.Of(RhinoReason.Declined, item.Id, index);
                     RemapAttributes(item.Attributes, duplicated);
                     return Fault.Unless(copy.Objects.Add(geometry, duplicated) != Guid.Empty, RhinoReason.Declined, item.Id, index);
-                }).Map(unit);
+                }).Map(static _ => unit);
             }));
         });
 

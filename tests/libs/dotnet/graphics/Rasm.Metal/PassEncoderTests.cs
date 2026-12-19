@@ -6,7 +6,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
-using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Warping;
 using Rasm.Metal.Pipelines;
 using Rasm.Testing;
 using Xunit;
@@ -196,7 +196,9 @@ public sealed class PassEncoderTests(TestHost host) {
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
         using IMTLTexture output = TextureSamples.Texture(host.Device, extent, sentinel);
         PixelPass intermediate = new PixelPass.Filtered(new PixelPass.Frame(), new ImageFilter.Gaussian(1.5d, WrapMode.Clamp));
-        PixelPass broken = new PixelPass.Filtered(intermediate, new ImageFilter.KuwaharaQuadrants(new VaryingNumber(20_000f)));
+        PixelExtent oversized = PixelExtent.Validated(TexturePool.MaximumExtent + 1, extent.Height).ThrowIfFail();
+        PixelPass expanded = new PixelPass.Filtered(intermediate, new ImageFilter.Scale(oversized, Sampling.Linear));
+        PixelPass broken = new PixelPass.Filtered(expanded, new ImageFilter.Crop(new(0, 0, extent.Width, extent.Height)));
 
         PassEncoder encoder = PassEncoder.For(host.Device).Run();
         FrameTextures textures = new(input, output, []);

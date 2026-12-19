@@ -15,7 +15,7 @@ struct Coverage_shown {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-INSTANTIATE_IMAGE_EFFECT("coverage", color_effect, Coverage_shown);
+INSTANTIATE_IMAGE_EFFECT("coverage", half4, Coverage_shown);
 
 [[kernel]] void limited_image(const metal::texture2d<half, metal::access::write> output [[texture(0)]],
     const metal::texture2d<half> source [[texture(1)]],

@@ -71,9 +71,13 @@ public enum PlatformImagePass: Sendable {
 
     public static func bounceLight(
         lighting: any MTLTexture, position: any MTLTexture, normals: any MTLTexture, motion: any MTLTexture, destination: any MTLTexture, frame: UInt32, radiusPixels: Float, radiusWorld: Float,
-        positionTolerance: Float, session: ComputeEffectSession, into graph: inout PassGraph, historyWeight: Float = 0.86
+        positionTolerance: Float, session: ComputeEffectSession, into graph: inout PassGraph, historyWeight: Float = 0.86,
+        reprojection: (objectIDs: any MTLTexture, previousFromCurrent: [simd_float4x4])? = nil
     ) throws(RenderingError) {
-        try destination.validateField(inputs: [lighting, position, normals, motion], device: graph.commandQueue.device)
+        try destination.validateField(inputs: [lighting, position, normals, motion] + [reprojection?.objectIDs].compactMap(\.self), device: graph.commandQueue.device)
+        let transforms = reprojection?.previousFromCurrent ?? []
+        try RenderingError.require(reprojection.map { $0.objectIDs.pixelFormat == .r32Uint } ?? true, .parameters)
+        try RenderingError.require(UInt32(exactly: transforms.count) != nil, .capacity(transforms.count, limit: Int(UInt32.max)))
         try RenderingError.require([radiusPixels, radiusWorld, historyWeight, positionTolerance].allSatisfy(\.isFinite) && radiusPixels > 0 && radiusWorld > 0 && positionTolerance > 0, .parameters)
         let width = destination.width
         let height = destination.height
@@ -89,8 +93,9 @@ public enum PlatformImagePass: Sendable {
             EffectLibrary.seed("field_zero", arguments: cache.seeds, textures: [cache.position]),
             EffectLibrary.pass("bounce_light", textures: [cache.sample, lighting, position, normals], buffers: [.value(SIMD2(radiusPixels, radiusWorld)), .value(frame)]),
             EffectLibrary.pass(
-                "bounce_light_resolve", textures: [destination, cache.resolved, cache.sample, motion, position, cache.previous, cache.position],
-                buffers: [.value(SIMD2(min(max(0, historyWeight), 1), positionTolerance))]), EffectLibrary.pass("field_copy", textures: [cache.position, position])
+                "bounce_light_resolve", textures: [destination, cache.resolved, cache.sample, motion, position, cache.previous, cache.position, reprojection?.objectIDs],
+                buffers: [.value(SIMD2(min(max(0, historyWeight), 1), positionTolerance)), .array(transforms.isEmpty ? [matrix_identity_float4x4] : transforms), .value(UInt32(transforms.count))]),
+            EffectLibrary.pass("field_copy", textures: [cache.position, position])
         ]
         try EffectLibrary.encode(passes, into: &graph, retiring: cache.seeds, preserving: [(cache.resolved, cache.previous)])
     }
@@ -109,14 +114,15 @@ public enum PlatformImagePass: Sendable {
 
     public static func learnedTone(
         source: any MTLTexture, thumbnail: any MTLTexture, destination: any MTLTexture, weights: [Float], session: ComputeEffectSession, into graph: inout PassGraph,
-        grid: SIMD3<UInt32> = SIMD3(16, 16, 8), strength: Float = 1, gainStops: ClosedRange<Float> = -8...8, thumbnailRadius: Float = 0.5
+        grid: SIMD3<UInt32> = SIMD3(16, 16, 8), strength: Float = 1, gainStops: ClosedRange<Float> = -8...8, thumbnailRadius: Float = 0.5, luminance: ClosedRange<Float> = 0...1
     ) throws(RenderingError) {
         let device = graph.commandQueue.device
         try destination.validateField(inputs: [source], device: device)
         try destination.validateField(inputs: [thumbnail], device: device, matchingSize: false)
         try RenderingError.require(
             weights.count == learnedToneWeightCount && weights.allSatisfy(\.isFinite) && strength.isFinite && gainStops.lowerBound.isFinite && gainStops.upperBound.isFinite && thumbnailRadius.isFinite
-                && thumbnailRadius >= 0 && grid.x > 0 && grid.y > 0 && grid.z > 1, .parameters)
+                && thumbnailRadius >= 0 && grid.x > 0 && grid.y > 0 && grid.z > 1 && luminance.lowerBound.isFinite && luminance.upperBound.isFinite
+                && (luminance.upperBound - luminance.lowerBound).isNormal && luminance.lowerBound < luminance.upperBound, .parameters)
         let (gain, bias) = try session.resources(of: shader_learned_tone_model.self, for: grid, in: graph) { allocator throws(RenderingError) in
             let lattice: (String) throws(RenderingError) -> any MTLTexture = { label throws(RenderingError) in
                 try allocator.texture(width: Int(grid.x), height: Int(grid.y), pixelFormat: .rgba16Float, label: label, depth: Int(grid.z))
@@ -125,8 +131,13 @@ public enum PlatformImagePass: Sendable {
         }
         let storageLimit = Float(Float16.greatestFiniteMagnitude.exponent)
         let stops = gainStops.clamped(to: -storageLimit...storageLimit)
-        let prediction = EffectLibrary.pass("learned_tone_predict", textures: [gain, bias, thumbnail], buffers: [.array(weights), .value(thumbnailRadius)])
-        let grade = shader_learned_tone_grade(strength: min(max(0, strength), 1), gain_stops: .init(x: stops.lowerBound, y: stops.upperBound))
+        let tile = MTLSize(width: min(gain.width, 8), height: min(gain.height, 4), depth: min(gain.depth, 4))
+        let extent = MTLSize(width: gain.width, height: gain.height, depth: gain.depth)
+        let bytes = tile.width * tile.height * MemoryLayout<SIMD4<Float>>.stride
+        let bindings = Pass.bindings([gain, bias, thumbnail], buffers: [.array(weights), .value(thumbnailRadius)]).merging([.threadgroupMemory(0): .threadgroupMemory(bytes)]) { _, length in length }
+        let prediction = Pass("learned_tone_predict", bindings: bindings, library: .bundle(EffectLibrary.bundle), grid: .threads(extent, threadsPerThreadgroup: tile))
+        let grade = shader_learned_tone_grade(
+            strength: min(max(0, strength), 1), gain_stops: .init(x: stops.lowerBound, y: stops.upperBound), luminance: .init(x: luminance.lowerBound, y: luminance.upperBound))
         let apply = EffectLibrary.pass("learned_tone", textures: [destination, source, gain, bias], buffers: [.value(grade)])
         try EffectLibrary.encode([prediction, apply], into: &graph)
     }

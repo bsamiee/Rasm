@@ -160,7 +160,6 @@ Tags:
   - {Name: source_encoding, SwiftName: sourceEncoding}
   - {Name: destination_encoding, SwiftName: destinationEncoding}
 - {Name: shader_ripple_wave, SwiftName: RippleWaveRecord}
-- {Name: shader_ripple, SwiftName: RippleRecord}
 - {Name: shader_heat_haze, SwiftName: HeatHazeRecord}
 - {Name: shader_lens_warp, SwiftName: LensWarpRecord}
 - {Name: shader_panorama, SwiftName: PanoramaRecord}

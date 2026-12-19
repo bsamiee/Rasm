@@ -50,7 +50,7 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
            from sections in IO.lift(Listed<HostView.ContentSection>)
            from fallback in iff(panels.Exists(static panel => panel.Presentation.Icon.IsNone),
                IO.lift(static () => Session.Assembly.Map(IconResource.PlugIn)), IO.pure(Option<IconResource>.None)).As()
-           from registered in Register(panels, (panel, plugIn) => (panel.Presentation.Icon | fallback).Match(
+           from registered in RegisterAll(panels, (panel, plugIn) => (panel.Presentation.Icon | fallback).Match(
                Some: art => art switch {
                    IconResource.Embedded embedded => Register(panel, () => Panels.RegisterPanel(plugIn, panel.Identity, panel.Title.Local, embedded.Assembly, embedded.Id, panel.PanelKind)),
                    IconResource.Host => Icons.DrawingIcon(art, IconSlot.PanelTab)
@@ -97,17 +97,17 @@ public sealed record ViewCatalog(Seq<HostView> Rows) {
                 .Bind(document => HostedView.Opened(section, new RowScope(section.Identity, Some(document), new CommitMode.Immediate())))))));
 
     internal static IO<Unit> RenderTabs(RenderTabs tabs)
-        => Loaded<HostView.Tab>().Bind(listed => Register(listed, (tab, plugIn) =>
+        => Loaded<HostView.Tab>().Bind(listed => RegisterAll(listed, (tab, plugIn) =>
+            from engine in tab.Scope.EngineId
             from icon in tab.Presentation.Icon.Traverse(static art => Icons.DrawingIcon(art, IconSlot.RenderTab)).As()
-            from engine in IO.lift(tab.Scope.TabEngineId)
             from registered in Register(tab, () => tabs.RegisterTab(plugIn, tab.Identity, engine, tab.Title.Local, icon.ValueUnsafe()))
             select registered));
 
     internal static IO<Unit> RenderPanes(RenderPanels panes)
-        => Loaded<HostView.Pane>().Bind(listed => Register(listed, (pane, plugIn) => IO.lift(pane.Scope.TabEngineId).Bind(engine => Register(pane, () => panes.RegisterPanel(
+        => Loaded<HostView.Pane>().Bind(listed => RegisterAll(listed, (pane, plugIn) => pane.Scope.EngineId.Bind(engine => Register(pane, () => panes.RegisterPanel(
             plugIn, RenderPanelType.RenderWindow, pane.Identity, engine, pane.Title.Local, pane.Scope.AlwaysShow, pane.InitialShow, pane.Position)))));
 
-    private static IO<Unit> Register<T>(Seq<T> views, Func<T, Rhino.PlugIns.PlugIn, IO<Unit>> register) where T : HostView
+    private static IO<Unit> RegisterAll<T>(Seq<T> views, Func<T, Rhino.PlugIns.PlugIn, IO<Unit>> register) where T : HostView
         => when(!views.IsEmpty, IO.lift(static () => Session.PlugIn)
             .Bind(plugIn => Calls.Each(views.Map(view => register(view, plugIn)))).Map(static _ => unit)).As().OnMainThread;
 

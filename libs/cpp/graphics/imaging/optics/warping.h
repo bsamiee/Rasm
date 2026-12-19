@@ -231,15 +231,14 @@ static inline auto displaced(const float2 offset, const Wave_parameters wave) ->
         const uint field = seeded(wave.seed);
         const float2 spoke = safe_normalize(offset);
         const float4 ring = rings ? float4(spoke, rotation(-wave.turn) * spoke) : float4(0.0F);
-        const auto summed = [&](const auto& self, const float2 sum, const int index) __attribute__((always_inline)) -> float2 {
-            const float4 draw = unit_draws(int4(0), branch(field, uint(index)));
-            const float4 frame = rings ? ring : banded(index);
-            const float2 next = sum
-                                + frame.zw * metal::mix(wave.amplitude.x, wave.amplitude.y, draw.y)
-                                      * (2.0F * wave_level(wave.profile, metal::dot(offset, frame.xy) / metal::mix(wave.wavelength.x, wave.wavelength.y, draw.x) + draw.z + wave.shift) - 1.0F);
-            return index + 1 < wave.count ? self(self, next, index + 1) : next;
-        };
-        return offset + float2(wave.amount) * summed(summed, float2(0.0F), 0) * (rings ? 1.0F - reach / wave.radius : 1.0F) * metal::fast::exp(-reach * wave.decay) / float(wave.count);
+        const float2 sum = fold(0U, uint(wave.count), 1U, float2(0.0F), [&](const uint index, const float2 held) {
+            const float4 draw = unit_draws(int4(0), branch(field, index));
+            const float4 frame = rings ? ring : banded(int(index));
+            return held
+                   + frame.zw * metal::mix(wave.amplitude.x, wave.amplitude.y, draw.y)
+                         * (2.0F * wave_level(wave.profile, metal::dot(offset, frame.xy) / metal::mix(wave.wavelength.x, wave.wavelength.y, draw.x) + draw.z + wave.shift) - 1.0F);
+        });
+        return offset + float2(wave.amount) * sum * (rings ? 1.0F - reach / wave.radius : 1.0F) * metal::fast::exp(-reach * wave.decay) / float(wave.count);
     };
     return wave.count <= 0 || (rings && reach >= wave.radius) ? offset : rippled();
 }

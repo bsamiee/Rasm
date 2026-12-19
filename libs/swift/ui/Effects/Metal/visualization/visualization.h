@@ -13,12 +13,6 @@ struct Visualization_ramp {
     auto read(const uint2 at) const -> float4 { return colors[at.x]; }
 };
 
-struct Visualization_vertex {
-    float4 position [[position]];
-    float2 local;
-    uint item [[flat]];
-};
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 static inline auto visualization_ramp(const constant float4* const colors, const uint count, const float value) -> float4 { return ramp_sample(Visualization_ramp{colors}, 0U, count, 0.0F, value); }
@@ -26,11 +20,6 @@ static inline auto visualization_ramp(const constant float4* const colors, const
 static inline auto visualization_clip(const float2 pixel, const float2 extent) -> float4 { return float4(pixel / extent * float2(2.0F, -2.0F) + float2(-1.0F, 1.0F), 0.0F, 1.0F); }
 
 static inline auto strip_corner(const uint corner) -> float2 { return float2(corner & 1U, corner >> 1U); }
-
-static inline auto rectangle_corner(const float4 rectangle, const float2 extent, const uint corner, const uint item) -> Visualization_vertex {
-    const float2 local = rectangle.xy + strip_corner(corner) * rectangle.zw;
-    return {visualization_clip(local, extent), local, item};
-}
 
 static inline auto glyph_reveal_opacity(const float2 position, const float phase, const float2 ink) -> float {
     const auto printed = [&]() {

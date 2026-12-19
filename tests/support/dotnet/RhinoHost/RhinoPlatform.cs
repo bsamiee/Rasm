@@ -23,7 +23,7 @@ public enum RhinoMode {
     Interface = 1,
 }
 
-internal sealed class RhinoFaults(Func<string?> alertLog) {
+internal sealed class RhinoFaults(Func<Option<string>> alertLog) {
     internal static RhinoFaults Current { get; } = new(static () => RhinoPlatform.AlertLog);
 
     private readonly Lock _reader = new();
@@ -33,11 +33,11 @@ internal sealed class RhinoFaults(Func<string?> alertLog) {
     internal bool Pending {
         get {
             lock (_reader)
-                return !_faults.IsEmpty || UnreadLog is not null;
+                return !_faults.IsEmpty || UnreadLog.IsSome;
         }
     }
 
-    private FileInfo? UnreadLog => alertLog() is { } path && new FileInfo(path) is { Exists: true } log && log.Length > _seen ? log : null;
+    private Option<FileInfo> UnreadLog => alertLog().Map(static path => new FileInfo(path)).Filter(log => log.Exists && log.Length > _seen);
 
     internal void Reported(string source, Exception exception) => ImmutableInterlocked.Update(ref _faults, static (held, raised) => held.Add(raised), new InvalidOperationException(source, exception));
 
@@ -54,9 +54,7 @@ internal sealed class RhinoFaults(Func<string?> alertLog) {
 
     private Seq<Exception> Drained(bool final) {
         lock (_reader) {
-            Seq<Exception> alerts = Try.lift(() => UnreadLog is { } log ? ReadAlerts(log, final) : Seq<Exception>()).Run().Match(
-                Succ: static read => read,
-                Fail: static error => Seq<Exception>(new IOException("Could not read Rhino's alert log.", error.ToException())));
+            Seq<Exception> alerts = Try.lift(() => UnreadLog.Match(Some: log => ReadAlerts(log, final), None: static () => Seq<Exception>())).Run().IfFail(static error => Seq<Exception>(new IOException("Could not read Rhino's alert log.", error.ToException())));
             return toSeq(ImmutableInterlocked.InterlockedExchange(ref _faults, [])) + alerts;
         }
     }
@@ -121,7 +119,7 @@ internal sealed class RhinoStartup(Action revoked) {
                 Fail: identity));
             return failure.Match(Some: error => {
                 _completion.SetException(error.ToException());
-                return Fin.Fail<Unit>(error);
+                return error;
             }, None: () => outcome);
         }
     }
@@ -141,7 +139,7 @@ internal static partial class RhinoPlatform {
             ? value
             : throw new InvalidOperationException($"Runtime configuration option '{name}' is required.");
 
-    internal static partial string? AlertLog { get; }
+    internal static partial Option<string> AlertLog { get; }
 
     internal static partial void Prepare(string application);
 
@@ -155,7 +153,7 @@ internal static partial class RhinoPlatform {
 
     internal static partial RhinoDoc? Untitled();
 
-    internal static partial void Close(RhinoDoc doc, string hostKind);
+    internal static partial void Close(uint serial, string hostKind);
 }
 
 internal static partial class RhinoProcess {
@@ -189,7 +187,7 @@ internal static partial class RhinoProcess {
         }));
 
     internal static IO<Unit> Closed(RhinoDoc doc)
-        => IO.lift(() => doc.IsHeadless).Bind(headless => headless ? IO.lift(doc.Dispose) : IO.lift(() => RhinoPlatform.Close(doc, HostKind)));
+        => IO.lift(() => doc.IsHeadless).Bind(headless => headless ? IO.lift(doc.Dispose) : IO.lift(() => RhinoPlatform.Close(doc.RuntimeSerialNumber, HostKind)));
 
     internal static (bool Valid, string Log) Audit(RhinoDoc doc) {
         using TextLog log = new();
@@ -226,18 +224,14 @@ internal static partial class RhinoProcess {
     private static int Main(string[] args) {
         string launchDirectory = Environment.CurrentDirectory;
         RhinoPlatform.Prepare(RhinoPlatform.Option("RhinoApplication"));
-        (int status, bool hosted) = Run(args, launchDirectory);
-        return hosted ? Ended(status) : status;
-    }
-
-    private static (int Status, bool Hosted) Run(string[] args, string launchDirectory) {
         using JoinableTaskContext mainThread = new();
         JoinableTask<int> run = mainThread.Factory.RunAsync(() => Task.Run(() => RunAsync(args, launchDirectory), CancellationToken.None));
         using WaitHandle completed = ((IAsyncResult)run.Task).AsyncWaitHandle;
-        return WaitHandle.WaitAny([s_requested.WaitHandle, completed]) switch {
+        (int status, bool hosted) = WaitHandle.WaitAny([s_requested.WaitHandle, completed]) switch {
             0 when !run.Task.IsCompleted => RunHosted(run, launchDirectory),
             _ => (run.Join(CancellationToken.None), false),
         };
+        return hosted ? Ended(status) : status;
     }
 
     private static (int Status, bool Hosted) RunHosted(JoinableTask<int> run, string launchDirectory) {
@@ -253,12 +247,10 @@ internal static partial class RhinoProcess {
             Environment.CurrentDirectory = launchDirectory;
         }).Run();
         Fin<Unit> disposed = Try.lift(() => profile.IfFail(Option<IDisposable>.None).Iter(static held => held.Dispose())).Run();
-        int status = (runner, native, directory, disposed).Apply(static (code, _, _, _) => code).As().Match(
-            Succ: static code => code,
-            Fail: error => {
-                Console.Error.WriteLine(error.ToException());
-                return runner.IfFail(1) switch { 0 => 1, var code => code };
-            });
+        int status = (runner, native, directory, disposed).Apply(static (code, _, _, _) => code).As().IfFail(error => {
+            Console.Error.WriteLine(error.ToException());
+            return runner.IfFail(1) switch { 0 => 1, var code => code };
+        });
         return (status, profile.IsSucc);
     }
 

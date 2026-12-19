@@ -1,10 +1,8 @@
 using System.Runtime.Versioning;
-using Foundation;
 using Metal;
 using Rasm.Metal;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents;
-using Rasm.Traversals;
 using Rasm.UI.Eto.Panes;
 using Rasm.UI.Media;
 using Rasm.UI.Rendering;
@@ -17,12 +15,10 @@ namespace Rasm.RhinoCommon.UI.Panes;
 [SupportedOSPlatform("macos")]
 public static class MetalImages {
 
-    private static readonly AtomHashMap<ulong, IMTLCommandQueue> s_readers = AtomHashMap<ulong, IMTLCommandQueue>();
-
     public static Fin<ImageSource> Backed(TextureLease lease, SKColorSpace? colorSpace = null)
         => from owner in lease.Retain().ToFin(Fault.Of(RhinoReason.Missing, lease.Shape))
            from info in Try.lift(() => Described(owner, colorSpace)).Run().MapFail(error => fun(owner.Dispose)().Return(error))
-           let mapping = new Lazy<Fin<TextureLease>>(() => Mapped(owner))
+           let mapping = new Lazy<Fin<TextureLease>>(() => PassEncoder.Mapped(owner))
            select (ImageSource)new ImageSource.Backed(info, device => Opened(owner, mapping, info, device), () => Released(owner, mapping));
 
     internal static Option<SKImage> Backdrop(TextureLease lease, SKColorSpace colorSpace, GraphiteDevice device)
@@ -100,55 +96,6 @@ public static class MetalImages {
         return Optional(pixels).ToFin(Fault.Of(RhinoReason.Unsupported, reference.Shape))
             .Bind(held => Optional(SKImage.FromPixels(held, (_, _) => reference.Dispose())).ToFin(Fault.Of(RhinoReason.Declined, info)));
     }
-
-    // --- [MAPPING]
-
-    private static Fin<TextureLease> Mapped(TextureLease owner)
-        => owner.Retain().ToFin(Fault.Of(RhinoReason.Missing, owner.Shape)).Bind<TextureLease>(source => source.Texture switch {
-            { Buffer.StorageMode: MTLStorageMode.Shared } => source,
-            var texture => Try.lift(() => Staged(source, texture)).Run(),
-        });
-
-    private static Fin<TextureLease> Staged(TextureLease source, IMTLTexture texture) {
-        using (source) {
-            MTLRegion region = MTLRegion.Create2D(0, 0, source.Shape.Extent.Width, source.Shape.Extent.Height);
-            return from encoder in PassEncoder.For(texture.Device).RunSafe()
-                   from target in encoder.Textures.Mapped(source.Shape with { Usage = MTLTextureUsage.ShaderRead })
-                   from _ in (texture.StorageMode switch {
-                       MTLStorageMode.Shared => Fetched(texture, target.Texture, region),
-                       _ => Reader(texture.Device).Bind(queue => Blitted(queue, texture, target.Texture, region)),
-                   }).MapFail(error => fun(target.Dispose)().Return(error))
-                   select target;
-        }
-    }
-
-    private static Fin<Unit> Fetched(IMTLTexture texture, IMTLTexture target, MTLRegion region)
-        => Optional(target.Buffer).ToFin(Fault.Of(RhinoReason.Unsupported, target.PixelFormat))
-            .Map(buffer => fun(() => texture.GetBytes(buffer.Contents + (nint)target.BufferOffset, target.BufferBytesPerRow, region, 0))());
-
-    private static Fin<Unit> Blitted(IMTLCommandQueue queue, IMTLTexture texture, IMTLTexture target, MTLRegion region) {
-        using IMTLCommandBuffer? commands = queue.CommandBuffer();
-        using IMTLBlitCommandEncoder? blit = commands?.BlitCommandEncoder;
-        return (commands, blit) switch {
-            ( { } buffer, { } encoder) => (from copied in IO.lift(() =>
-                    encoder.CopyFromTexture(texture, 0, 0, region.Origin, region.Size, target, 0, 0, region.Origin)).Ensuring(IO.lift(encoder.EndEncoding))
-                                           from committed in IO.lift(buffer.Commit)
-                                           from waited in IO.lift(buffer.WaitUntilCompleted)
-                                           from completed in IO.lift(() => Fault.Unless(buffer.Status is MTLCommandBufferStatus.Completed, RhinoReason.Failed, buffer.Status,
-                                               inner: Optional(buffer.Error).Map(static error => Error.New(new NSErrorException(error)))))
-                                           select unit).RunSafe(),
-            _ => Fault.Of(RhinoReason.Declined, queue.Device.Name),
-        };
-    }
-
-    private static Fin<IMTLCommandQueue> Reader(IMTLDevice device)
-        => s_readers.Find(device.RegistryId).Match(
-            Some: Fin.Succ,
-            None: () => Optional(device.CreateCommandQueue()).ToFin(Fault.Of(RhinoReason.Declined, device.Name))
-                .Map(made => s_readers.FindOrAdd(device.RegistryId, () => made) switch {
-                    var kept when ReferenceEquals(kept, made) => kept,
-                    var kept => fun(made.Dispose)().Return(kept),
-                }));
 
     // --- [RELEASE]
 

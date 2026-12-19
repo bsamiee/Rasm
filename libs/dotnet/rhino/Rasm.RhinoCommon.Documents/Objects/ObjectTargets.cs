@@ -288,7 +288,7 @@ public closed record ObjectTarget {
                 static serial => serial,
                 rows => DocumentNative.rhino_object_iterator_read(doc.RuntimeSerialNumber, flags, ptr, (nuint)layers.Count, Guid.Empty, *rows)))
                 .Map(serials => serials.Choose(serial => Optional(doc.Objects.Find(serial)))
-                    .Filter(found => types == ObjectType.AnyObject || (found.ObjectType & types) != ObjectType.None)
+                    .Filter(found => types is ObjectType.AnyObject || (found.ObjectType & types) is not ObjectType.None)
                     .Strict());
         }).OnMainThread;
 

@@ -89,14 +89,36 @@ static inline auto filtered_gradient(const T point, const float span, const uint
     return resolved > 0.0F ? resolved * gradient_noise(point, seed) : 0.0F;
 }
 
+template <typename Value, typename Sample>
+static inline auto filtered_octaves(const Value zero, const float span, const metal_octaves_parameters octaves, const Sample sample) -> Value {
+    struct Moments {
+        Value value;
+        Value sum;
+        float total;
+    };
+
+    const auto layer = [&](const Moments held, const float2 scale, const float amplitude, const float weight) {
+        const float visible = detail_weight(scale.y);
+        const Value signal = visible > 0.0F ? visible * sample(scale.x) : zero;
+        const Value sum = held.sum + amplitude * signal;
+        const float total = held.total + amplitude;
+        return Moments{metal::mix(held.value, sum / total, weight), sum, total};
+    };
+    return span < 1.0F ? octave_fold(Moments{zero, zero, 0.0F}, float2(1.0F, span), octaves, layer, [](const Moments held) { return held.value; }) : zero;
+}
+
 template <typename T>
 static inline auto filtered_fbm(const T point, const float span, const metal_octaves_parameters octaves, const uint seed) -> float {
-    const auto layer = [&](const float3 held, const float2 scale, const float amplitude, const float weight) {
-        const float signal = filtered_gradient(point * scale.x, scale.y, seed);
-        const float2 sums = held.yz + float2(signal, 1.0F) * amplitude;
-        return float3(metal::mix(held.x, sums.x / sums.y, weight), sums);
-    };
-    return span < 1.0F ? octave_fold(float3(0.0F), float2(1.0F, span), octaves, layer, [](const float3 held) { return held.x; }) : 0.0F;
+    return filtered_octaves(0.0F, span, octaves, [&](const float frequency) { return gradient_noise(point * frequency, seed); });
+}
+
+static inline auto noise_steps(const Surface_location at, const float frequency, const uint seed) -> float3 {
+    const float4 sample = gradient_noise_slope(at.point * frequency, seed);
+    return float3(sample.w, at.differential(sample.xyz * frequency));
+}
+
+static inline auto filtered_fbm(const Surface_location at, const metal_octaves_parameters octaves, const uint seed) -> float3 {
+    return filtered_octaves(float3(0.0F), at.footprint(), octaves, [&](const float frequency) { return noise_steps(at, frequency, seed); });
 }
 
 static inline auto harmonic(const Surface_location at, const float phase, const float3 frequency) -> float2 {
@@ -178,25 +200,41 @@ struct Stone {
     shader_stone record;
 
     auto operator()(const Material_field field, const Surface_location at, const float4) const -> Surface_material {
-        constexpr metal_fractal_code ridged = metal_fractal_code_ridged_multifractal;
         const uint seed = field.finish.seed;
         const float2 panel = at.point.xy / record.slab;
         const float2 id = metal::floor(panel);
         const float2 local = panel - id;
         const bool matched = record.bookmatched != 0U;
-        const float mirrored = matched ? 1.0F - metal::abs(2.0F * metal::fract(panel.x * 0.5F) - 1.0F) : local.x;
+        const float folded = 2.0F * metal::fract(0.5F * panel.x) - 1.0F;
+        const float mirrored = matched ? 1.0F - metal::abs(folded) : local.x;
         const float4 variation = field.drawn(float2(matched ? metal::floor(id.x * 0.5F) : id.x, id.y), 1U);
-        const float3 stone = float3(float2(mirrored, local.y) * record.slab, at.point.z) / record.vein_scale + 13.0F * variation.xyz;
-        const float cloud = fbm(stone * 0.53F, {2.0F, 0.51F, 2.02F}, branch(seed, 1U));
-        const float bend = fbm(stone + float3(2.6F * cloud, 0.0F, 0.0F), {2.0F, 0.48F, 2.11F}, branch(seed, 2U));
-        const float3 distorted = stone + float3(1.6F * bend, 2.1F * cloud, 0.7F * bend);
-        const float wide = fractal(distorted, {1.0F, 0.38F, 2.3F}, {ridged, 1.0F, 0.6F}, branch(seed, 3U));
-        const float fine = fractal(distorted * 3.13F, {1.0F, 0.4F, 2.1F}, {ridged, 1.0F, 0.7F}, branch(seed, 4U));
-        const float resolved = metal::saturate(1.0F - 6.0F * at.footprint() / record.vein_scale);
-        const float line = metal::fast::powr(metal::saturate(0.75F * wide + 0.25F * fine), record.sharpness) * resolved;
-        const float4 marl = metal::mix(record.ground, record.cloud, metal::saturate(0.5F + 0.8F * cloud));
-        return field.built(
-            metal::mix(marl, record.vein, line), record.vein_scale * 0.003F * (cloud - line), field.finish.roughness + 0.12F * line, float4(line, cloud, wide * resolved, fine * resolved));
+        const float3 scale = float3(matched && folded >= 0.0F ? -1.0F : 1.0F, 1.0F, 1.0F) / record.vein_scale;
+        const float3 point = float3(float2(mirrored, local.y) * record.slab, at.point.z) / record.vein_scale + 13.0F * variation.xyz;
+        const Surface_location stone{point, at.dx * scale, at.dy * scale};
+        constexpr float cloud_scale = 0.53F;
+        const float3 cloud = filtered_fbm(Surface_location{cloud_scale * point, cloud_scale * stone.dx, cloud_scale * stone.dy}, {2.0F, 0.51F, 2.02F}, branch(seed, 1U));
+        const auto offset = [](const float cloud_level, const float bend_level) { return float3(1.6F * bend_level, 2.1F * cloud_level, 0.7F * bend_level); };
+        const auto cloud_shift = [](const float level) { return float3(2.6F * level, 0.0F, 0.0F); };
+        const float3 bend = filtered_fbm(Surface_location{point + cloud_shift(cloud.x), stone.dx + cloud_shift(cloud.y), stone.dy + cloud_shift(cloud.z)}, {2.0F, 0.48F, 2.11F}, branch(seed, 2U));
+        const float3 distorted = point + offset(cloud.x, bend.x);
+        const float span = Surface_location{distorted, stone.dx + offset(cloud.y, bend.y), stone.dy + offset(cloud.z, bend.z)}.footprint();
+        const auto veins = [&](const float frequency, const float roughness, const float lacunarity, const float gain, const uint stream) {
+            const float footprint = frequency * span;
+            const float visible = detail_weight(footprint);
+            const auto traced = [&] {
+                const auto ridge = [&](const float detail) {
+                    return fractal(distorted * frequency, {detail, roughness, lacunarity}, {metal_fractal_code_ridged_multifractal, 1.0F, gain}, branch(seed, stream));
+                };
+                const float fine = detail_weight(lacunarity * footprint);
+                return fine >= 1.0F ? ridge(1.0F) : fine > 0.0F ? metal::mix(ridge(0.0F), ridge(1.0F), fine) : ridge(0.0F);
+            };
+            return visible > 0.0F ? visible * traced() : 0.0F;
+        };
+        const float wide = veins(1.0F, 0.38F, 2.3F, 0.6F, 3U);
+        const float fine = veins(3.13F, 0.4F, 2.1F, 0.7F, 4U);
+        const float line = metal::fast::powr(metal::saturate(0.75F * wide + 0.25F * fine), record.sharpness);
+        const float4 marl = metal::mix(record.ground, record.cloud, metal::saturate(0.5F + 0.8F * cloud.x));
+        return field.built(metal::mix(marl, record.vein, line), record.vein_scale * 0.003F * (cloud.x - line), field.finish.roughness + 0.12F * line, float4(line, cloud.x, wide, fine));
     }
 };
 
@@ -268,17 +306,40 @@ struct Concrete {
         const float width = planar_width(at);
         const float aperture = width * metal::sqrt(M_1_PI_F);
         const float2 panel = point / record.panel;
+        const float aggregate_pitch = record.pore_pitch * 0.45F;
+        const float grain_aperture = aperture / aggregate_pitch;
+        constexpr float crown = 0.045F;
+        constexpr float2 sizes(0.19F, 0.43F);
+        const auto grain_geometry = [&](const float2 id) {
+            const float4 draw = field.drawn(id, 9U);
+            const float radius = metal::mix(sizes.x, sizes.y, draw.z);
+            return float4(0.5F + (draw.xy - 0.5F) * (1.0F - 2.0F * radius), radius, 2.0F * draw.w - 1.0F);
+        };
+        const float mean_crown = 0.5F * M_PI_F * uniform_mean_square(sizes);
+        const auto paste = [&](const float2 site) {
+            const float2 cell = metal::floor(site);
+            const float4 grain = grain_geometry(cell);
+            return mean_crown - metal::saturate(1.0F - metal::length_squared((site - cell - grain.xy) / grain.z));
+        };
         const float2 radii(0.06F, 0.19F);
         const float pore_aperture = aperture / record.pore_pitch;
+        const float density = record.pore_density;
+        const float susceptibility = density * (1.0F - density);
+        const float widest = density + susceptibility * mean_crown;
         const auto pore = [&](const float2 id, const float2 local) -> float2 {
             const float4 draw = field.drawn(id, 7U);
-            const float2 center = metal::mix(float2(0.22F), float2(0.78F), draw.xy);
             const float radius = metal::mix(radii.x, radii.y, draw.z);
-            return draw.w < record.pore_density ? disc_bowl(local - center, radius, pore_aperture).xy * float2(1.0F, radius) : float2(0.0F);
+            const float2 center = radius + (1.0F - 2.0F * radius) * draw.xy;
+            const float2 delta = local - center;
+            const float reach = radius + pore_aperture;
+            const auto opened = [&] {
+                const float chance = susceptibility > 0.0F ? metal::fma(susceptibility, paste((id + center) * (record.pore_pitch / aggregate_pitch)), density) : density;
+                return draw.w < chance ? disc_bowl(delta, radius, pore_aperture).xy * float2(1.0F, radius * (0.5F + draw.w / chance)) : float2(0.0F);
+            };
+            return draw.w < widest && metal::length_squared(delta) < reach * reach ? opened() : float2(0.0F);
         };
-        const float mean_porosity = record.pore_density * (M_PI_F * uniform_mean_square(radii));
-        const float mean_depth = record.pore_density * (M_PI_F / 8.0F) * (radii.x + radii.y) * metal::dot(radii, radii);
-        const float2 porosity = mean_porosity > 0.0F ? disc_population(point / record.pore_pitch, pore_aperture, float2(mean_porosity, mean_depth), pore) : float2(0.0F);
+        const float2 mean_pore = density * M_PI_F * float2(uniform_mean_square(radii), (radii.x + radii.y) * metal::dot(radii, radii) * 0.125F);
+        const float2 porosity = density > 0.0F ? disc_population(point / record.pore_pitch, pore_aperture, mean_pore, pore) : float2(0.0F);
         const float2 holes = metal::max(record.ties, 1.0F);
         const auto tie_holes = [&] {
             const float radius = record.tie_radius;
@@ -302,19 +363,15 @@ struct Concrete {
         const auto streak = [&](const float2 p) { return (metal::transpose(rotation(flow)) * p) * (float2(0.12F, 2.2F) / record.board_width); };
         const float stain_span = Surface_location{at.point, float3(streak(at.dx.xy), 0.0F), float3(streak(at.dy.xy), 0.0F)}.footprint();
         const float stain = metal::saturate(0.5F + 1.25F * filtered_fbm(streak(point), stain_span, {2.0F, 0.57F, 2.11F}, branch(field.finish.seed, 8U)));
-        const float aggregate_pitch = record.pore_pitch * 0.45F;
-        const float grain_aperture = aperture / aggregate_pitch;
-        constexpr float crown = 0.045F;
-        const float2 sizes(0.19F, 0.43F);
         const auto grain = [&](const float2 id, const float2 local) {
-            const float4 draw = field.drawn(id, 9U);
-            const float radius = metal::mix(sizes.x, sizes.y, draw.z);
-            const float2 delta = local - (0.5F + (draw.xy - 0.5F) * (1.0F - 2.0F * radius));
-            return disc_bowl(delta, radius, grain_aperture) * float3(2.0F * draw.w - 1.0F, crown, (crown * crown) / (radius * radius));
+            const float4 geometry = grain_geometry(id);
+            const float slope = crown / geometry.z;
+            return disc_bowl(local - geometry.xy, geometry.z, grain_aperture) * float3(geometry.w, crown, slope * slope);
         };
-        const float3 mean_grain(0.0F, 0.5F * crown * M_PI_F * uniform_mean_square(sizes), M_PI_F * crown * crown);
+        const float3 mean_grain(0.0F, crown * mean_crown, M_PI_F * crown * crown);
         const float3 aggregate = disc_population(point / aggregate_pitch, grain_aperture, mean_grain, grain);
-        const float mark = metal::max3(0.62F * tie, 0.52F * joint, 0.35F * porosity.x + 0.18F * boardline);
+        const float pore_tone = metal::mix(porosity.x, metal::saturate(porosity.y * safe_div(mean_pore.x, mean_pore.y)), 0.4F);
+        const float mark = metal::max3(0.62F * tie, 0.52F * joint, 0.35F * pore_tone + 0.18F * boardline);
         const float4 base_tone = metal::mix(record.base, record.stain, stain * record.stain_strength) * float4(float3(1.0F + 0.13F * aggregate.x + 0.04F * wood), 1.0F);
         const float4 color = metal::mix(base_tone, record.recess, mark);
         const float height = -0.35F * record.tie_radius * tie - record.joint_width * (0.7F * joint + 0.22F * boardline - 0.1F * wood * record.board_relief) - 0.72F * record.pore_pitch * porosity.y
@@ -479,17 +536,30 @@ struct Liquid_metal {
         const float shape = masked ? -record.radius : rounded_box(at.point.xy - record.center, record.half_extent, metal::min(record.radius, metal::min(record.half_extent.x, record.half_extent.y)));
         const float phase = field.finish.time * record.speed;
         const float2 p = at.point.xy / record.flow_scale;
-        const float2 warp(gradient_noise(float3(p * 1.1F, 0.11F * phase), seed), gradient_noise(float3(p * 1.1F + 4.7F, -0.09F * phase), branch(seed, 1U)));
-        const float ripple = fbm(float3(p * 1.85F + 0.65F * warp + float2(phase * 0.35F, 0.2F * phase), 0.17F * phase), {2.0F, 0.52F, 2.1F}, branch(seed, 2U));
+        const float2 dx = at.dx.xy / record.flow_scale;
+        const float2 dy = at.dy.xy / record.flow_scale;
+        constexpr float warp_scale = 1.1F;
+        const float width = planar_width(at);
+        const float resolved = detail_weight(warp_scale * width / record.flow_scale);
+        const auto warped = [&](const float3 point, const uint field_seed) {
+            return resolved > 0.0F ? resolved * noise_steps({point, float3(warp_scale * dx, 0.0F), float3(warp_scale * dy, 0.0F)}, 1.0F, field_seed) : float3(0.0F);
+        };
+        const float3 u = warped(float3(p * warp_scale, 0.11F * phase), seed);
+        const float3 v = warped(float3(p * warp_scale + 4.7F, -0.09F * phase), branch(seed, 1U));
+        const auto rippled = [](const float2 point, const float2 flow) { return 1.85F * point + 0.65F * flow; };
+        const Surface_location ripple_site{
+            float3(rippled(p, float2(u.x, v.x)) + phase * float2(0.35F, 0.2F), 0.17F * phase), float3(rippled(dx, float2(u.y, v.y)), 0.0F), float3(rippled(dy, float2(u.z, v.z)), 0.0F)
+        };
+        const float ripple = filtered_fbm(ripple_site.point, ripple_site.footprint(), {2.0F, 0.52F, 2.1F}, branch(seed, 2U));
         const float span = metal::max(metal::min(record.half_extent.x, record.half_extent.y), record.radius);
         const float cushion = metal::saturate(-shape / metal::max(span, 1e-4F));
         const float dome = metal::fast::sqrt(metal::saturate(1.0F - (1.0F - cushion) * (1.0F - cushion)));
-        const float coverage = masked ? 1.0F : field_coverage(shape, planar_width(at));
-        const float height = record.displacement * (1.8F * dome + (0.35F + 0.65F * dome) * (2.6F * ripple + 0.75F * warp.x));
+        const float coverage = masked ? 1.0F : field_coverage(shape, width);
+        const float height = record.displacement * (1.8F * dome + (0.35F + 0.65F * dome) * (2.6F * ripple + 0.75F * u.x));
         return field.built(record.tint * float4(1.0F, 1.0F, 1.0F, coverage),
             masked ? height * metal::smoothstep(0.02F, 0.92F, source.a) : height,
             field.finish.roughness + (1.0F - dome) * 0.14F,
-            float4(coverage, dome, ripple, warp.x));
+            float4(coverage, dome, ripple, u.x));
     }
 };
 
@@ -617,23 +687,35 @@ struct Terrazzo {
 
     auto operator()(const Material_field field, const Surface_location at, const float4) const -> Surface_material {
         const device float4* const palette = field.items<float4>();
-        const auto stones = [&](const float chip, const uint stream) -> float4 {
-            const float2 p = at.point.xy / chip;
-            const Noise_sample cell = edge_distance(p, 0.83F, branch(field.finish.seed, stream));
-            const float4 draw = field.drawn(cell.site.xy, stream + 3U);
-            const float circle = 0.78F - metal::fast::length(cell.site.xy - p);
-            const float edge = smooth_minimum(cell.value, circle, 0.11F);
-            const float mask = draw.y < record.density ? field_coverage((0.055F + 0.14F * draw.x - edge) * chip, metal::max(at.footprint(), 1e-6F)) : 0.0F;
-            const float4 color = palette[metal::min(uint(draw.z * float(record.chips)), record.chips - 1U)];
-            return float4(color.rgb * (0.86F + 0.23F * draw.w) * mask, mask);
+        constexpr float2 inset(0.055F, 0.195F);
+        constexpr float2 pigment(0.86F, 1.09F);
+        const float footprint = planar_width(at);
+        const float coverage = record.density * M_PI_F * uniform_mean_square(metal::sqrt(M_1_PI_F) - inset);
+        const auto palette_mean = [&] {
+            const auto sum = [&](const uint index, const float3 held) { return held + palette[index].rgb; };
+            const float factor = (coverage * (pigment.x + pigment.y) * 0.5F) / float(record.chips);
+            return float4(fold(0U, record.chips, 1U, float3(0.0F), sum) * factor, coverage);
+        };
+        const float4 mean = record.density > 0.0F && detail_weight(footprint / record.smallest_chip) < 1.0F ? palette_mean() : float4(0.0F);
+        const auto stones = [&](const float chip, const uint stream) {
+            const float resolved = detail_weight(footprint / chip);
+            const auto detailed = [&] {
+                const float2 p = at.point.xy / chip;
+                const Noise_sample cell = edge_distance(p, 0.83F, branch(field.finish.seed, stream));
+                const float4 draw = field.drawn(cell.site.xy, stream + 3U);
+                const auto occupied = [&] {
+                    const float edge = smooth_minimum(cell.value, 0.78F - metal::length(cell.site.xy - p), 0.11F);
+                    const float mask = field_coverage((metal::mix(inset.x, inset.y, draw.x) - edge) * chip, footprint);
+                    const float3 color = palette[metal::min(uint(draw.z * float(record.chips)), record.chips - 1U)].rgb;
+                    return float4(color * metal::mix(pigment.x, pigment.y, draw.w), 1.0F) * mask;
+                };
+                return draw.y < record.density ? occupied() : float4(0.0F);
+            };
+            return record.density > 0.0F && resolved > 0.0F ? metal::mix(mean, detailed(), resolved) : mean;
         };
         const float4 large = stones(record.largest_chip, 3U);
-        const auto behind = [&] {
-            const float4 middle = stones(metal::fast::sqrt(record.smallest_chip * record.largest_chip), 2U);
-            const float4 fine = middle.a < 1.0F ? stones(record.smallest_chip, 1U) : float4(0.0F);
-            return middle + fine * (1.0F - middle.a);
-        };
-        const float4 chips = large.a < 1.0F ? large + behind() * (1.0F - large.a) : large;
+        const auto through = [&](const float4 front, const float size, const uint stream) { return front.a < 1.0F ? front + stones(size, stream) * (1.0F - front.a) : front; };
+        const float4 chips = through(through(large, metal::fast::sqrt(record.smallest_chip * record.largest_chip), 2U), record.smallest_chip, 1U);
         return field.built(float4(chips.rgb + record.binder.rgb * (1.0F - chips.a), record.binder.a),
             record.chip_relief * chips.a,
             field.finish.roughness,

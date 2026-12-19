@@ -114,7 +114,7 @@ public sealed class HatchPatterns : CurrentTable<HatchPattern> {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Hatches {
-    public static IO<Hatch> Create(Plane plane, Curve outerLoop, Seq<Curve> innerLoops, int patternIndex, double rotationRadians, double scale)
+    public static IO<Hatch> Create(Rhino.Geometry.Plane plane, Curve outerLoop, Seq<Curve> innerLoops, int patternIndex, double rotationRadians, double scale)
         => IO.lift(() => Fault.Unless(plane.IsValid && scale is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, (plane, scale)))
             .Bind(_ => Scopes.Acquired(Calls.Of(() => Hatch.Create(plane, outerLoop, innerLoops, patternIndex, rotationRadians, scale))))
             .OnMainThread;

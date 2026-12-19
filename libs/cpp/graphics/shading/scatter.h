@@ -191,20 +191,21 @@ template <typename T, typename Read, typename Plan, typename Near, typename Pain
             scatter_element_when(scatter, plan.lattice, cell, finest, read, [&](const float2 site) __attribute__((always_inline)) { return near(plan, site); }, jitter, variation);
         return element.share > 0.0F ? paint(sum, element, at - element.site, plan.lattice) : sum;
     };
-    const auto walk = [&](const auto& self, const T sum, const int level, const Scatter_band plan, const int m, const int2 band) -> decltype(done(initial)) {
-        const bool open = metal::all(plan.cells.xz <= plan.cells.yw);
-        const T next = open && band.x <= band.y ? visit(plan, sum, plan.major_x ? int2(m, band.x) : int2(band.x, m)) : sum;
-        const bool row_done = band.x >= band.y;
-        const bool level_done = !open || (m == plan.cells.y && row_done);
-        const bool finished = level_done && level == end;
-        const int next_level = level + int(level_done && !finished);
-        const Scatter_band next_plan = next_level == level ? plan : planned(next_level);
-        const int next_row = level_done ? next_plan.cells.x : m + int(row_done);
-        const int2 next_band = level_done || row_done ? rows(next_plan, next_row) : int2(band.x + 1, band.y);
-        return finished ? done(next) : self(self, next, next_level, next_plan, next_row, next_band);
+    const auto count = [](const int first, const int last) { return first <= last ? uint(last) - uint(first) + 1U : 0U; };
+    const auto layer = [&](const uint level, const T sum) {
+        const Scatter_band plan = planned(start + int(level));
+        const auto row = [&](const uint index, const T held) {
+            const int m = as_type<int>(uint(plan.cells.x) + index);
+            const int2 band = rows(plan, m);
+            const auto column = [&](const uint offset, const T current) {
+                const int n = as_type<int>(uint(band.x) + offset);
+                return visit(plan, current, plan.major_x ? int2(m, n) : int2(n, m));
+            };
+            return fold(0U, count(band.x, band.y), 1U, held, column);
+        };
+        return plan.cells.z <= plan.cells.w ? fold(0U, count(plan.cells.x, plan.cells.y), 1U, sum, row) : sum;
     };
-    const Scatter_band first = planned(start);
-    return walk(walk, initial, start, first, first.cells.x, rows(first, first.cells.x));
+    return done(fold(0U, count(start, end), 1U, initial, layer));
 }
 
 template <typename Reach>

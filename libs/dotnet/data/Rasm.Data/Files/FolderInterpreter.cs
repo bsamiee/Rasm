@@ -165,13 +165,13 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
 
     private static IO<(BlobMeta Meta, Stream Content)> OpenStream(string key, BlobRead read, FileStream content, SidecarEntry held)
         => (from offset in IO.lift(Fin<long> () => read switch {
-                BlobRead.Range { Offset: var start } when start >= held.ByteCount => Fault.Of(DataReason.RangeNotSatisfiable, (Key: key, Offset: start, held.ByteCount)),
-                BlobRead.Range { Offset: var start } => start,
-                BlobRead.Full or BlobRead.Verified => 0L,
-            })
+            BlobRead.Range { Offset: var start } when start >= held.ByteCount => Fault.Of(DataReason.RangeNotSatisfiable, (Key: key, Offset: start, held.ByteCount)),
+            BlobRead.Range { Offset: var start } => start,
+            BlobRead.Full or BlobRead.Verified => 0L,
+        })
             from positioned in IO.lift(() => content.Position = offset)
             select (Meta: held.Describe(key), Content: read switch {
-                BlobRead.Verified => (Stream)new DigestStream(
+                BlobRead.Verified => new DigestStream(
                     content,
                     held.Digest.Kind,
                     limit: held.ByteCount < long.MaxValue ? Some(held.ByteCount + 1) : None,
@@ -384,21 +384,18 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
         };
 
     private IO<Seq<TItem>> Listed<TPart, TItem>(FolderPath folder, SearchOption depth, Func<string, Option<(string Key, TPart Part)>> keyed, Page page,
-        Func<string, TPart, FilePath, FileStream, SidecarEntry, IO<TItem>> item)
-        => IO.lift(() => _address.Confined(folder)).Bind(_ => page.Limit.Match(
-            Some: limit => limit <= 0
-                ? IO.pure(Seq<TItem>())
-                : ListedBounded(folder, depth, keyed, page.Prefix, page.After, limit, item),
+        Func<string, TPart, FilePath, FileStream, SidecarEntry, IO<TItem>> item) {
+        return IO.lift(() => _address.Confined(folder)).Bind(_ => page.Limit.Match<IO<Seq<TItem>>>(
+            Some: limit => limit <= 0 ? IO.pure(Seq<TItem>()) : ListedBounded(folder, depth, Keyed, page.Prefix, page.After, limit, item),
             None: () => FilePublication.OffUi(IO.lift(() => toSeq(EnumerateFiles(folder, depth, page.Prefix, page.After)).Strict())
                     | @catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<string>())))
-                .Bind(files => page
-                    .Ordered(
-                        files.Choose(file => keyed(Path.GetRelativePath(folder, file).Replace(Path.DirectorySeparatorChar, '/'))
-                            .Map(held => (held.Key, held.Part, File: file))),
-                        static row => row.Key)
-                    .ChooseM(row => ReadListedItem(row, item)))));
+                .Bind(files => toSeq(page.Ordered(files.Choose(Keyed), static row => row.Key)).ChooseM(row => ReadListedItem(row, item)))));
 
-    private IO<Seq<TItem>> ListedBounded<TPart, TItem>(FolderPath folder, SearchOption depth, Func<string, Option<(string Key, TPart Part)>> keyed,
+        Option<(string Key, TPart Part, string File)> Keyed(string file)
+            => keyed(Path.GetRelativePath(folder, file).Replace(Path.DirectorySeparatorChar, '/')).Map(held => (held.Key, held.Part, File: file));
+    }
+
+    private IO<Seq<TItem>> ListedBounded<TPart, TItem>(FolderPath folder, SearchOption depth, Func<string, Option<(string Key, TPart Part, string File)>> keyed,
         Option<string> prefix, Option<string> after, int limit, Func<string, TPart, FilePath, FileStream, SidecarEntry, IO<TItem>> item)
         => +Monad.recur((Cursor: after, Collected: Seq<TItem>()), state => {
             int remaining = limit - state.Collected.Count;
@@ -415,33 +412,26 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
         });
 
     private static (Seq<(string Key, TPart Part, string File)> Rows, bool HasMore) SelectBoundedCandidates<TPart>(FolderPath folder, SearchOption depth,
-        Func<string, Option<(string Key, TPart Part)>> keyed, Option<string> prefix, Option<string> after, int limit) {
+        Func<string, Option<(string Key, TPart Part, string File)>> keyed, Option<string> prefix, Option<string> after, int limit) {
         PriorityQueue<(string Key, TPart Part, string File), string> heap = new(limit, s_reverseOrdinal);
         bool hasMore = false;
         foreach (string file in EnumerateFiles(folder, depth, prefix, after)) {
-            Option<(string Key, TPart Part)> parsed = keyed(Path.GetRelativePath(folder, file).Replace(Path.DirectorySeparatorChar, '/'));
-            if (parsed.ToNullable() is not (var key, var part))
-                continue;
-
-            if (!prefix.ForAll(stated => key.StartsWith(stated, StringComparison.Ordinal)))
-                continue;
-            if (!after.ForAll(cursor => string.CompareOrdinal(key, cursor) > 0))
+            if (keyed(file).ToNullable() is not { } row
+                || !prefix.ForAll(stated => row.Key.StartsWith(stated, StringComparison.Ordinal))
+                || !after.ForAll(cursor => string.CompareOrdinal(row.Key, cursor) > 0))
                 continue;
 
             if (heap.Count < limit) {
-                heap.Enqueue((key, part, file), key);
-            } else if (string.CompareOrdinal(key, heap.Peek().Key) < 0) {
-                _ = heap.DequeueEnqueue((key, part, file), key);
-                hasMore = true;
+                heap.Enqueue(row, row.Key);
             } else {
+                _ = heap.EnqueueDequeue(row, row.Key);
                 hasMore = true;
             }
         }
 
-        List<(string Key, TPart Part, string File)> ordered = new(heap.Count);
-        while (heap.Count > 0)
-            ordered.Add(heap.Dequeue());
-        ordered.Reverse();
+        (string Key, TPart Part, string File)[] ordered = new (string, TPart, string)[heap.Count];
+        for (int index = ordered.Length - 1; index >= 0; index--)
+            ordered[index] = heap.Dequeue();
         return (toSeq(ordered), hasMore);
     }
 
@@ -504,12 +494,10 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             .Bind(_ => IO.liftVAsync(() => body.RunAsync(scope)).Ensuring(IO.lift(() => ignore(gate.Release()))));
 
     private static IO<Unit> Left(string key, SemaphoreSlim gate)
-        => from remaining in s_gates.SwapIO(held => held[key] switch {
-               { Users: 1 } => held.Remove(key),
-               var lease => held.SetItem(key, (lease.Gate, Users: lease.Users - 1)),
-           })
-           from disposed in when(!remaining.ContainsKey(key), IO.lift(gate.Dispose)).As()
-           select unit;
+        => s_gates.SwapIO(held => held[key] switch {
+            { Users: 1 } => held.Remove(key),
+            var lease => held.SetItem(key, (lease.Gate, Users: lease.Users - 1)),
+        }).Bind(remaining => when(!remaining.ContainsKey(key), IO.lift(gate.Dispose)).As());
 
     private static IO<Unit> Deleted(FilePath path)
         => FilePublication.OffUi(IO.lift(() => File.Delete(path))
@@ -554,9 +542,8 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
                     .Uninterrupted
                     .MapFail(cleanup => error + cleanup)
                     .Bind(_ => IO.fail<Unit>(error)))
-            let obsolete = found.Filter(held => held.Path != target)
-            from superseded in obsolete.Traverse(static held => Deleted(held.Path)).As()
-            from flushedObsolete in when(obsolete.IsSome, Settled(target.Folder)).As()
+            from superseded in found.Filter(held => held.Path != target)
+                .Traverse(held => Deleted(held.Path) >> Settled(target.Folder)).As()
             select entry);
 
     private IO<WriteOutcome<FileReceipt>> Deduplicated(FilePath path, string key, (FilePath Path, ContentDigest Digest, long ByteCount) staged, Error error)

@@ -82,18 +82,6 @@ static inline auto tiled_color(const float4 source, const float4 mean, const flo
 
 // --- [SCREENS] -------------------------------------------------------------------------
 
-static inline auto halftone_coverage(const metal_spot_function_code spot, const float2 point, const float level, const metal_packed_float3x2 screen) -> float {
-    const float2 at = transform(screen) * float3(point, 1.0F);
-    const float2 dx = float2(screen.rows[0]);
-    const float2 dy = float2(screen.rows[1]);
-    const float threshold = spot_threshold(spot, at);
-    const float band =
-        metal::abs(spot_threshold(spot, at + dx * 0.5F) - spot_threshold(spot, at - dx * 0.5F)) + metal::abs(spot_threshold(spot, at + dy * 0.5F) - spot_threshold(spot, at - dy * 0.5F));
-    const float mark = level <= 0.0F || level >= 1.0F ? level : field_coverage(threshold - level, band);
-    const float resolved = 1.0F - metal::smoothstep(0.25F, 0.5F, metal::length(dx));
-    return metal::mix(level, mark, resolved);
-}
-
 static inline auto halftone_applied(const float3 color, const float2 local, const float3 key, const float3 paper, const Halftone_plates plates) -> float3 {
     const float2 point = local + float2(plates.center_offset);
     const float3 saturated = metal::saturate(color);
@@ -106,10 +94,10 @@ static inline auto halftone_applied(const float3 color, const float2 local, cons
         const float expanded = metal::saturate(tone + 4.0F * plates.dot_gain * tone * (1.0F - tone));
         const float crossed = plates.cross_onset < 1.0F ? metal::saturate((expanded - plates.cross_onset) / (1.0F - plates.cross_onset)) : 0.0F;
         const float base = crossed < 1.0F ? (expanded - crossed) / (1.0F - crossed) : expanded;
-        const float mark = halftone_coverage(plates.spot, point, base, screen);
+        const float mark = spot_coverage(plates.spot, point, base, screen);
         const auto additional = [&] {
             const metal_packed_float3x2 rotated{{screen.rows[1], packed_float2(-float2(screen.rows[0])), screen.rows[2]}};
-            return halftone_coverage(plates.spot, point, crossed, rotated);
+            return spot_coverage(plates.spot, point, crossed, rotated);
         };
         return crossed > 0.0F && crossed < 1.0F ? mark + (1.0F - mark) * additional() : mark;
     };

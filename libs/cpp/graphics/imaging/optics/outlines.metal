@@ -4,6 +4,7 @@
 #include "graphics/imaging/optics/outlines.h"
 #include "graphics/shading/blend.h"
 #include "graphics/shading/fields.h"
+#include "graphics/shading/instantiation.h"
 #include "graphics/shading/noise.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
@@ -32,14 +33,19 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+template <typename ID>
 [[kernel]] void outlines_identity(metal::texture2d<float, metal::access::write> output [[texture(0)]],
-    metal::texture2d<float, metal::access::read> guide [[texture(1)]],
+    metal::texture2d<ID, metal::access::read> guide [[texture(1)]],
     metal::texture2d<float, metal::access::read> depth [[texture(2)]],
     metal::texture2d<float, metal::access::read> prior [[texture(3)]],
     constant Outlines_identity_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
     output.write(marked(depth, prior, parameters.first, position, [=, own = guide.read(position).r](const uint2 partner) { return guide.read(partner).r != own; }), position);
 }
+
+INSTANTIATE_KERNEL("outlines_identity", outlines_identity, float);
+INSTANTIATE_KERNEL("outlines_uint_identity", outlines_identity, uint);
+INSTANTIATE_KERNEL("outlines_int_identity", outlines_identity, int);
 
 [[kernel]] void outlines_crease(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> guide [[texture(1)]],
@@ -144,7 +150,7 @@ inline auto marked(const metal::texture2d<float, metal::access::read> depth, con
             return metal::smoothstep(parameters.breaks - feather, parameters.breaks + feather, shade);
         };
         const float mark = parameters.breaks > 0.0F ? coverage * unbroken() : coverage;
-        return blend_normal_premul(mark * float4(light.read(uint2(0U)).rgb, 1.0F), held);
+        return blend_normal_premul(mark * light.read(uint2(0U)), held);
     };
     output.write(side.x >= 0.0F ? painted() : held, position);
 }

@@ -3,6 +3,7 @@
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/instantiation.h"
+#include "graphics/shading/noise.h"
 #include "graphics/shading/optics.h"
 #include "materials/finish_lighting.h"
 
@@ -55,12 +56,8 @@ static inline auto ocean_spectral_density(const float2 wave, const float k, cons
 }
 
 static inline auto ocean_phase(const float omega, const float2 seconds) -> float2 {
-#pragma METAL fp math_mode(safe)
-#pragma METAL fp contract(off)
-    const float frequency = omega * M_1_PI_F;
-    const float turns = frequency * seconds.x;
-    const float residual = metal::fma(frequency, seconds.x, -turns) + frequency * seconds.y;
-    const float phase = 2.0F * metal::fract(0.5F * turns) + residual;
+    const float frequency = omega * (0.5F * M_1_PI_F);
+    const float phase = 2.0F * (period_product(frequency, seconds.x) + period_product(frequency, seconds.y));
     return float2(metal::fast::cospi(phase), metal::fast::sinpi(phase));
 }
 
@@ -100,8 +97,9 @@ template <uint Size>
         const float2 phase = ocean_phase(ocean_dispersion(k, motion.depth), motion.time);
         const float2 h = phase.x * (a + b) + phase.y * float2(b.y - a.y, a.x - b.x);
         const float2 h_i = float2(-h.y, h.x);
-        const float2 chop = wave * (motion.choppiness / metal::max(k, 1e-6F));
-        return element.z % shader_ocean_wave_maps_per_band == 0U ? float4(h * (1.0F - chop.x), chop.y * h_i - wave.x * h) : float4(h_i * (wave.y - motion.choppiness * k), 0.0F, 0.0F);
+        const float2 slope = metal::select(wave, float2(0.0F), pixel == Size / 2U);
+        const float2 chop = k > 0.0F ? slope * (motion.choppiness / k) : float2(0.0F);
+        return element.z % shader_ocean_wave_maps_per_band == 0U ? float4(h * (1.0F - chop.x), chop.y * h_i - slope.x * h) : float4(h_i * (slope.y - metal::dot(slope, chop)), 0.0F, 0.0F);
     };
     const auto store = [&](const uint column, const float4 value) { output.write(value, uint2(column, element.y), element.z); };
     fft_line<true, Size, 1U>(local.x, lines + local.y * Size, evolved, store, metal::bool_constant<(Size <= 16U)>{});

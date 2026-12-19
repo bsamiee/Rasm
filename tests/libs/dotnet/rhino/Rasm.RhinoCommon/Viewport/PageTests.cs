@@ -101,13 +101,13 @@ public sealed class PageTests(Fixtures fixtures) {
     public async Task AModelFocusOnAPageIsRefusedWithoutMovingTheActiveView() {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Preference<ViewportFocus> focus = Viewports.Focus(doc);
-        (ViewportFocus Before, ViewportFocus After) result = await RhinoHost.RunAsync((
+        (ViewportFocus initial, ViewportFocus final) = await RhinoHost.RunAsync((
             from page in use(IO.lift(() => doc.Views.AddPageView(nameof(PageTests), 297d, 210d, setActive: false)), static held => held.Close())
             from before in focus.Read
             from refused in IO.liftVAsync(env => focus.Write(new ViewportFocus.Model(page.MainViewport.Id)).RunSafeAsync(env))
             from refusal in IO.lift(() => Expect.FailedReason(refused, RhinoReason.Mismatched))
             from after in focus.Read
             select (before, after)).OnMainThread);
-        Assert.Equal(result.Before, result.After);
+        Assert.Equal(initial, final);
     }
 }

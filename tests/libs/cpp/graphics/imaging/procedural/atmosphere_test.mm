@@ -25,7 +25,7 @@ namespace imaging {
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
-TEST_CASE("Fog halves transmission per optical half distance only between the start and the inclusive cutoff", "[gpu][procedural]") {
+TEST_CASE("Fog integrates extinction between start and cutoff and holds transmission past the medium", "[gpu][procedural]") {
     constexpr int width = 5;
     constexpr int height = 1;
     const auto distance = GENERATE(1, 2, 3, 4, 5);
@@ -54,7 +54,7 @@ TEST_CASE("Fog halves transmission per optical half distance only between the st
             .indirect_resources = {mask}});
     std::ranges::for_each(std::views::indices(width), [&](int x) {
         CAPTURE(x, distance);
-        const int halves = distance <= 4 ? std::max(x - 2, 0) * std::max(distance - 2, 0) : 0;
+        const int halves = std::max(x - 2, 0) * std::clamp(distance - 2, 0, 2);
         const auto alpha = 1.0F - std::ldexp(1.0F, -halves);
         CHECK_THAT(actual[static_cast<std::size_t>(x)], Catch::Matchers::RangeEquals(std::array{alpha, alpha / 4, alpha / 2, alpha}, test::Tolerance{1e-6}));
     });

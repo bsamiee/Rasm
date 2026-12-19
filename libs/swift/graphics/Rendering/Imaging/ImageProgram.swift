@@ -1,3 +1,4 @@
+internal import Algorithms
 @unsafe @preconcurrency public import Metal
 internal import ShadingLayout
 
@@ -33,15 +34,10 @@ public struct ImageColorProgram: Sendable {
     private let records: any MTLBuffer
     private let reads: [any MTLTexture]
 
-    public init(_ steps: [ImageColorStep], using renderer: Renderer, alpha: Alpha = .premultiplied) async throws(RenderingError) {
+    public init(_ steps: [ImageColorStep], using renderer: Renderer, alpha: Alpha = .premultiplied, outputAlpha: Alpha? = nil) async throws(RenderingError) {
         try RenderingError.require(!steps.isEmpty, .parameters)
-        let ordered: [ImageColorStep] =
-            switch alpha {
-            case .premultiplied: [.unpremultiply] + steps + [.premultiply]
-            case .straight: steps
-            }
-        let encoded = try ordered.map { step throws(RenderingError) in try step.encode() }
-        let inputs = encoded.flatMap(\.record.reads)
+        let encoded = try Self.convertingAlpha(in: steps, from: alpha, to: outputAlpha ?? alpha).map { step throws(RenderingError) in try step.encode() }
+        let inputs = Array(encoded.flatMap(\.record.reads).uniqued(on: { ObjectIdentifier($0) }))
         try RenderingError.require(inputs.allSatisfy { texture in texture.device === renderer.device }, .sameDevice)
         let library = try renderer.pipelineLibrary()
         let functions = encoded.map(\.function)
@@ -51,6 +47,22 @@ public struct ImageColorProgram: Sendable {
     }
 
     public enum Alpha: Sendable { case premultiplied, straight }
+
+    private static func convertingAlpha(in steps: [ImageColorStep], from input: Alpha, to output: Alpha) -> [ImageColorStep] {
+        let program = steps.map { step in
+            let (input, output) = step.association
+            return (step: Optional.some(step), input: input, output: output)
+        }
+        return ([(nil, input, input)] + program + [(nil, output, output)]).adjacentPairs().flatMap { previous, next in
+            let conversion: [ImageColorStep] =
+                switch (previous.output, next.input) {
+                case (.premultiplied, .straight): [.unpremultiply]
+                case (.straight, .premultiplied): [.premultiply]
+                default: []
+                }
+            return conversion + (next.step.map { [$0] } ?? [])
+        }
+    }
 
     public func pass(from source: any MTLTexture, into target: any MTLTexture) throws(RenderingError) -> Pass {
         try ImageGPU.match([source], target)
@@ -67,17 +79,26 @@ public struct ImageColorProgram: Sendable {
         let record = MTLFunctionStitchingInputNode(argumentIndex: 3)
         let color = MTLFunctionStitchingInputNode(argumentIndex: 0)
         let first = MTLFunctionStitchingFunctionNode(name: functions[0], arguments: [color, position, extent, record], controlDependencies: [])
-        let stages = sequence(first: (nodes: [first], color: first, record: record as any MTLFunctionStitchingNode, index: 1)) { stage in
-            let index = functions.indices.contains(stage.index) ? stage.index : nil
-            return index.map { index in
-                let next = MTLFunctionStitchingFunctionNode(name: advance, arguments: [stage.record], controlDependencies: [])
-                let applied = MTLFunctionStitchingFunctionNode(name: functions[index], arguments: [stage.color, position, extent, next], controlDependencies: [])
-                return ([next, applied], applied, next, index + 1)
-            }
+        let stages = functions.dropFirst().lazy.reductions((nodes: [first], color: first, record: record as any MTLFunctionStitchingNode)) { stage, function in
+            let next = MTLFunctionStitchingFunctionNode(name: advance, arguments: [stage.record], controlDependencies: [])
+            let applied = MTLFunctionStitchingFunctionNode(name: function, arguments: [stage.color, position, extent, next], controlDependencies: [])
+            return ([next, applied], applied, next)
         }
-        let nodes = stages.flatMap(\.nodes)
+        let nodes = Array(stages.flatMap(\.nodes))
         let graph = MTLFunctionStitchingGraph(functionName: "color_run", nodes: nodes, outputNode: nodes.last, attributes: [])
         return try await library.stitchedComputePipeline(
-            graph: graph, functions: Array(Set(functions + [advance])).sorted(), linkedTo: "color_program", label: "Image color program", reflection: [.bindingInfo, .bufferTypeInfo])
+            graph: graph, functions: Array((functions + (functions.count > 1 ? [advance] : [])).uniqued()), linkedTo: "color_program", label: "Image color program",
+            reflection: [.bindingInfo, .bufferTypeInfo])
+    }
+}
+
+extension ImageColorStep {
+    fileprivate var association: (input: ImageColorProgram.Alpha, output: ImageColorProgram.Alpha) {
+        switch self {
+        case .premultiply: (.straight, .premultiplied)
+        case .unpremultiply: (.premultiplied, .straight)
+        case .difference, .contours, .isolation, .photonNoise, .grain, .damage, .snow, .brightPass, .pullIllumination, .pullCoverage: (.premultiplied, .premultiplied)
+        default: (.straight, .straight)
+        }
     }
 }

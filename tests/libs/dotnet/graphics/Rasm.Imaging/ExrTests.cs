@@ -56,6 +56,35 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
         AssertChannel(part.Channels["depth.Z"], "float32", [1.0001f, 72719f, 4.25f, 13.625f, 3.75f, 9.375f]);
     }
 
+    [Fact]
+    public async Task MaterialExrKeepsStraightColorAndAllFourNumericChannels() {
+        Vector4[] colors = [new(2f, -0.25f, 0.5f, 0f), new(0.5f, 0.75f, 1f, 0.25f)];
+        Vector4[] directions = [new(-0.5001220703125f, 0.25f, -0.125f, 0.125f), new(0.5f, -0.25f, 0.25f, 0.625f)];
+        PixelFrame beauty = PixelFrame.Row(colors, s_linear).ThrowIfFail();
+        PixelFrame direction = PixelFrame.Row(directions, new PixelContent.Values()).ThrowIfFail();
+        ImageFile file = new ImageFile.Exr([new(None, beauty, ExrChannels.RgbOpacity), new("Direction", direction, ExrChannels.Xyzw)],
+            OutputDepth.Float32, ExrCompression.Zip, Multipart: false);
+        string path = await fixtures.PathAsync("material.exr");
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+
+        await using (FileStream stream = File.Create(path))
+            await file.Write(FileMetadata.Empty, stream).RunAsync(cancellation);
+
+        ExrPartReport part = Assert.Single((await probe.ReadExrAsync(path, cancellation)).Parts);
+        Assert.Equal(["B", "Direction.W", "Direction.X", "Direction.Y", "Direction.Z", "G", "R", "opacity"], [.. part.Channels.Keys.Order(StringComparer.Ordinal)]);
+        AssertChannel(part.Channels["R"], "float32", [2d, 0.5d]);
+        AssertChannel(part.Channels["opacity"], "float32", [0d, 0.25d]);
+        AssertChannel(part.Channels["Direction.X"], "float32", [-0.5001220703125d, 0.5d]);
+        AssertChannel(part.Channels["Direction.W"], "float32", [0.125d, 0.625d]);
+
+        PixelFrame reopenedBeauty = await ImageFile.Read(path).RunAsync(cancellation);
+        Assert.Equal(AlphaConvention.Straight, Assert.IsType<PixelContent.Colors>(reopenedBeauty.Content).Alpha);
+        Assert.Equal(colors, MemoryMarshal.Cast<float, Vector4>(reopenedBeauty.Block).ToArray());
+        PixelFrame reopenedDirection = await ImageFile.Read(path, "Direction").RunAsync(cancellation);
+        Assert.IsType<PixelContent.Values>(reopenedDirection.Content);
+        Assert.Equal(directions, MemoryMarshal.Cast<float, Vector4>(reopenedDirection.Block).ToArray());
+    }
+
     public static TheoryData<ExrCompression, string> Compressions { get; } = new() {
         { ExrCompression.Uncompressed, "NO_COMPRESSION" },
         { ExrCompression.Rle, "RLE_COMPRESSION" },
@@ -287,22 +316,12 @@ public sealed class ExrTests(ImageProbeFixture probe, Fixtures fixtures) {
     [InlineData("colorInteropID")]
     [InlineData("utcOffset")]
     [InlineData("xDensity")]
-    public async Task AFieldNamedLikeAnAttributeTheWriterStatesIsRefused(string name) {
-        PixelFrame frame = PixelFrame.Row([new(2f, 0.5f, 0.25f, 1f)], s_linear).ThrowIfFail();
-        await using MemoryStream sink = new();
-
-        _ = await Expect.FailReasonAsync(new ImageFile.Exr([new(None, frame, ExrChannels.Rgba)], OutputDepth.Float16, ExrCompression.Zip, Multipart: false)
-            .Write(FileMetadata.Empty with { Fields = Map((name, "studio")) }, sink), ImagingReason.Refused);
-        Assert.Equal(0L, sink.Length);
-    }
-
-    [Theory]
     [InlineData("compression")]
     [InlineData("chunkCount")]
     [InlineData("chromaticities")]
     [InlineData("version")]
     [InlineData("")]
-    public async Task AFieldTheCodecWouldDropOrCannotNameIsRefusedBeforeWriting(string name) {
+    public async Task ExrRejectsReservedAndInvalidAttributeNamesBeforeWriting(string name) {
         PixelFrame frame = PixelFrame.Row([new(2f, 0.5f, 0.25f, 1f)], s_linear).ThrowIfFail();
         await using MemoryStream sink = new();
 

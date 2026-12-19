@@ -139,10 +139,10 @@ internal sealed class DictionaryInterpreter(
     protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
         => Fault.Unless(when.IsNone, DataReason.Unsupported, (name, collection, key, when))
             .Map(_ => Hosted(IO.lift(() => Bucket(collection).Map(bucket => bucket.Exists(held => {
-                    bool removed = held.Dictionary.Remove(key);
-                    if (removed) _ = held.Document.Iter(static document => document.MarkChanged());
-                    return removed;
-                })))
+                bool removed = held.Dictionary.Remove(key);
+                if (removed) _ = held.Document.Iter(static document => document.MarkChanged());
+                return removed;
+            })))
                 .Bind(removed => (removed ? commit.Traverse(write => write(owner)).As().Map(static _ => unit) : unitIO).Map(_ => removed)))
                 .Map(static removed => IO.pure(removed)));
 
@@ -364,7 +364,7 @@ file sealed class ColorJson : JsonConverter<Color> {
                 _ => throw new JsonException($"Invalid {nameof(Color)} hex value '{text}'"),
             };
         if (span.Contains(',')) {
-            Span<Range> parts = stackalloc Range[5];
+            Span<System.Range> parts = stackalloc System.Range[5];
             return span.Split(parts, ',', StringSplitOptions.TrimEntries) switch {
                 3 when byte.TryParse(span[parts[0]], NumberStyles.Integer, CultureInfo.InvariantCulture, out byte r)
                     && byte.TryParse(span[parts[1]], NumberStyles.Integer, CultureInfo.InvariantCulture, out byte g)
@@ -405,37 +405,25 @@ file sealed class UnicolourJson : JsonConverter<Unicolour> {
         double green = NextDouble(ref reader, options);
         double blue = NextDouble(ref reader, options);
         double alpha = NextDouble(ref reader, options);
-        if (!reader.Read() || reader.TokenType is not JsonTokenType.EndArray)
-            throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
-        return new Unicolour(ColourSpace.RgbLinear, red, green, blue, alpha);
+        return reader.Read() && reader.TokenType is JsonTokenType.EndArray
+            ? new Unicolour(ColourSpace.RgbLinear, red, green, blue, alpha)
+            : throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
     }
 
     public override void Write(Utf8JsonWriter writer, Unicolour value, JsonSerializerOptions options) {
         writer.WriteStartArray();
-        WriteDouble(writer, value.RgbLinear.R, options);
-        WriteDouble(writer, value.RgbLinear.G, options);
-        WriteDouble(writer, value.RgbLinear.B, options);
-        WriteDouble(writer, value.Alpha.A, options);
+        RgbLinear linear = value.RgbLinear;
+        JsonSerializer.Serialize(writer, linear.R, options);
+        JsonSerializer.Serialize(writer, linear.G, options);
+        JsonSerializer.Serialize(writer, linear.B, options);
+        JsonSerializer.Serialize(writer, value.Alpha.A, options);
         writer.WriteEndArray();
     }
 
-    private static double NextDouble(ref Utf8JsonReader reader, JsonSerializerOptions options) {
-        if (!reader.Read()) throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
-        if (reader.TokenType is JsonTokenType.Number) return reader.GetDouble();
-        if (reader.TokenType is JsonTokenType.String && (options.NumberHandling & JsonNumberHandling.AllowNamedFloatingPointLiterals) is not 0) {
-            if (reader.ValueTextEquals("NaN"u8)) return double.NaN;
-            if (reader.ValueTextEquals("Infinity"u8)) return double.PositiveInfinity;
-            if (reader.ValueTextEquals("-Infinity"u8)) return double.NegativeInfinity;
-        }
-
-        throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
-    }
-
-    private static void WriteDouble(Utf8JsonWriter writer, double value, JsonSerializerOptions options) {
-        if (!double.IsFinite(value) && (options.NumberHandling & JsonNumberHandling.AllowNamedFloatingPointLiterals) is not 0)
-            writer.WriteStringValue(double.IsNaN(value) ? "NaN"u8 : double.IsPositiveInfinity(value) ? "Infinity"u8 : "-Infinity"u8);
-        else writer.WriteNumberValue(value);
-    }
+    private static double NextDouble(ref Utf8JsonReader reader, JsonSerializerOptions options)
+        => reader.Read()
+            ? JsonSerializer.Deserialize<double>(ref reader, options)
+            : throw new JsonException($"{nameof(Unicolour)} holds no linear red, green, blue and alpha");
 }
 
 file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
@@ -463,18 +451,27 @@ file sealed class LengthUnitJson : JsonConverter<LengthUnit> {
                     if (reader.TokenType is not JsonTokenType.Number)
                         throw new JsonException("Invalid custom length unit scale");
                     meters = Some(reader.GetDouble());
-                } else if (options.UnmappedMemberHandling is JsonUnmappedMemberHandling.Disallow)
-                    throw new JsonException($"Unknown custom length unit property '{property}'");
-                else reader.Skip();
+                } else {
+                    switch (options.UnmappedMemberHandling) {
+                        case JsonUnmappedMemberHandling.Skip:
+                            reader.Skip();
+                            break;
+                        case JsonUnmappedMemberHandling.Disallow:
+                            throw new JsonException($"Unknown custom length unit property '{property}'");
+                        default:
+                            throw new NotSupportedException(options.UnmappedMemberHandling.ToString());
+                    }
+                }
             }
 
-            if (reader.TokenType is not JsonTokenType.EndObject) throw new JsonException("Unterminated custom length unit");
-            return count is 0
-                ? default
-                : name.Bind(heldName => meters.Map(heldMeters => (Name: heldName, Meters: heldMeters))).Match(
+            return (reader.TokenType, count) switch {
+                (JsonTokenType.EndObject, 0) => default,
+                (JsonTokenType.EndObject, _) => name.Bind(heldName => meters.Map(heldMeters => (Name: heldName, Meters: heldMeters))).Match(
                     Some: static custom => Try.lift(() => LengthUnit.FromCustomUnitSystem(custom.Name, custom.Meters)).Run()
                         .IfFail(static error => throw new JsonException("Invalid custom length unit", error.ToException())),
-                    None: static () => throw new JsonException("Missing custom length unit"));
+                    None: static () => throw new JsonException("Missing custom length unit")),
+                _ => throw new JsonException("Unterminated custom length unit"),
+            };
         }
 
         if (reader.TokenType is JsonTokenType.String)

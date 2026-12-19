@@ -14,19 +14,26 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
     private static readonly NodaTime.Duration s_horizonDuration = NodaTime.Duration.FromTimeSpan(s_horizonSpan);
     private static readonly BitFaster.Caching.Duration s_horizon = BitFaster.Caching.Duration.FromTimeSpan(s_horizonSpan);
 
-    private readonly AtomHashMap<string, Region> _regions = AtomHashMap<string, Region>();
+    private readonly Lock _regionGate = new();
+    private HashMap<string, Region> _regions;
+    private bool _closed;
 
     protected internal override StoreCapabilities Capabilities => StoreCapabilities.Cache | StoreCapabilities.LocalCache;
 
     public override ValueTask DisposeAsync() {
-        foreach (Region region in _regions.Values)
-            region.Dispose();
-        _regions.Clear();
+        Seq<Region> remaining;
+        lock (_regionGate) {
+            _closed = true;
+            remaining = toSeq(_regions.Values);
+            _regions = default;
+        }
+
+        remaining.Iter(static region => region.Dispose());
         return base.DisposeAsync();
     }
 
     protected internal override Fin<IO<IO<CacheLookup<TValue>>>> LookupCache<TKey, TValue>(string region, TKey key, bool allowStale)
-        => IO.lift(() => _regions.Find(region))
+        => IO.lift(() => FindRegion(region))
             .Bind(found => found.Match<IO<CacheLookup<TValue>>>(
                 Some: held => held is Region<TKey, TValue> typed
                     ? typed.Lookup(key, Now)
@@ -90,13 +97,29 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
             (Engine: typeof(MemoryInterpreter), Region: region, Policy: policy));
 
     private IO<Region<TKey, TValue>> ResolvedRegion<TKey, TValue>(string region) where TKey : notnull
-        => IO.lift(() => _regions.FindOrAdd(region, () => new Region<TKey, TValue>(region, capacities.Find(region).IfNone(fallback))))
+        => IO.lift(() => {
+            lock (_regionGate) {
+                ObjectDisposedException.ThrowIf(_closed, this);
+                return _regions.Find(region).IfNone(() => {
+                    Region created = new Region<TKey, TValue>(region, capacities.Find(region).IfNone(fallback));
+                    _regions = _regions.Add(region, created);
+                    return created;
+                });
+            }
+        })
             .Bind(held => held is Region<TKey, TValue> typed
                 ? IO.pure(typed)
                 : IO.fail<Region<TKey, TValue>>(Fault.Of(DataReason.Invalid, (Region: region, Key: typeof(TKey), Value: typeof(TValue)))));
 
     private Fin<IO<IO<Unit>>> Changed(string region, Func<Region, Instant, Fin<Unit>> change)
-        => Now.Bind(at => IO.lift(() => _regions.Find(region).Map(held => change(held, at)).IfNone(unit))).Map(IO.pure);
+        => Now.Bind(at => IO.lift(() => FindRegion(region).Map(held => change(held, at)).IfNone(unit))).Map(IO.pure);
+
+    private Option<Region> FindRegion(string region) {
+        lock (_regionGate) {
+            ObjectDisposedException.ThrowIf(_closed, this);
+            return _regions.Find(region);
+        }
+    }
 
     private static TimeSpan ComputeHorizonSpan() {
         BitFaster.Caching.Duration zero = BitFaster.Caching.Duration.FromMilliseconds(0);
@@ -129,10 +152,11 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
         private readonly string _name;
         private readonly ICache<TKey, Entry> _entries;
         private readonly Lock _indexGate = new();
-        private readonly Dictionary<string, Dictionary<TKey, Entry>> _tagMembers = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, Dictionary<TKey, Entry>> _tagMembers = [with(StringComparer.Ordinal)];
         private readonly ConcurrentDictionary<string, long> _tagEpochs = new(StringComparer.Ordinal);
         private long _nextId;
         private long _generation;
+        private bool _closed;
 
         internal Region(string name, ICapacityPartition capacity) {
             _name = name;
@@ -141,27 +165,32 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
                 .WithExpireAfter(new EntryExpiry())
                 .WithMetrics()
                 .Build();
-            if (_entries.Events.HasValue) {
-                _entries.Events.Value.ItemRemoved += OnItemRemoved;
-                _entries.Events.Value.ItemUpdated += OnItemUpdated;
+            if (_entries.Events.Value is { } events) {
+                events.ItemRemoved += OnItemRemoved;
+                events.ItemUpdated += OnItemUpdated;
             }
         }
 
         public override void Dispose() {
-            if (_entries.Events.HasValue) {
-                _entries.Events.Value.ItemRemoved -= OnItemRemoved;
-                _entries.Events.Value.ItemUpdated -= OnItemUpdated;
+            Seq<Entry> remaining;
+            lock (_indexGate) {
+                Volatile.Write(ref _closed, true);
+                if (_entries.Events.Value is { } events) {
+                    events.ItemRemoved -= OnItemRemoved;
+                    events.ItemUpdated -= OnItemUpdated;
+                }
+
+                remaining = toSeq(_entries).Map(static pair => pair.Value).Strict();
+                _tagMembers.Clear();
             }
 
-            Seq<Entry> remaining = toSeq(_entries).Map(static pair => pair.Value).Strict();
             _entries.Clear();
-            lock (_indexGate)
-                _tagMembers.Clear();
             remaining.Iter(static entry => entry.Invalidate(cancelRunning: true));
         }
 
         internal IO<CacheLookup<TValue>> Lookup(TKey key, IO<Instant> now)
             => now.Map(at => {
+                ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
                 if (!_entries.TryGet(key, out Entry? current))
                     return new CacheLookup<TValue>.Miss();
                 if (current.IsStale(at, _tagEpochs)) {
@@ -179,6 +208,7 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
                 Option<NodaTime.Duration> lifetime = policy.Bind(static stated => stated.Expiry) || defaultExpiry;
                 ImmutableArray<string> tags = NormalizedTags(policy);
                 lock (_indexGate) {
+                    ObjectDisposedException.ThrowIf(_closed, this);
                     long generation = Interlocked.Increment(ref _generation);
                     Entry entry = new(Interlocked.Increment(ref _nextId), generation, lifetime, tags, Some((value, at)));
                     _entries.AddOrUpdate(key, entry);
@@ -193,6 +223,7 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
                 Instant at = await now.RunAsync(env).ConfigureAwait(false);
                 while (true) {
                     env.Token.ThrowIfCancellationRequested();
+                    ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed), this);
                     if (_entries.TryGet(key, out Entry? current)) {
                         if (current.IsStale(at, _tagEpochs)) {
                             EvictExact(key, current, cancelRunning: false);
@@ -211,8 +242,8 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
                     }
 
                     Option<NodaTime.Duration> lifetime = policy.Bind(static stated => stated.Expiry) || defaultExpiry;
-                    long startGeneration = Volatile.Read(ref _generation);
-                    Entry candidate = new(Interlocked.Increment(ref _nextId), startGeneration, lifetime, NormalizedTags(policy), None);
+                    long generation = Volatile.Read(ref _generation);
+                    Entry candidate = new(Interlocked.Increment(ref _nextId), generation, lifetime, NormalizedTags(policy), None);
                     Entry winner = _entries.GetOrAdd(key, static (_, pending) => pending, candidate);
                     if (!ReferenceEquals(winner, candidate)) {
                         candidate.Invalidate(cancelRunning: true);
@@ -221,7 +252,7 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
 
                     bool registered;
                     lock (_indexGate) {
-                        registered = !candidate.IsInvalidated && !candidate.IsTagInvalidated(_tagEpochs);
+                        registered = !_closed && !candidate.IsInvalidated && !candidate.IsTagInvalidated(_tagEpochs);
                         if (registered)
                             RegisterTagsLocked(key, candidate);
                     }
@@ -289,13 +320,13 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
             return entry.Join() switch {
                 JoinOutcome.Immediate { Held: var immediate } => new Outcome.Value(immediate),
                 JoinOutcome.Retry => new Outcome.Retry(),
-                JoinOutcome.Starter { Sink: var sink, FillToken: var fillToken } => await WaitJoinedAsync(StartFill(fillToken, sink)).ConfigureAwait(false),
+                JoinOutcome.Starter { Sink: var sink, FillToken: var fillToken } => await StartFillAsync(fillToken, sink).ConfigureAwait(false),
                 JoinOutcome.Follower { Task: var running } => await WaitJoinedAsync(running).ConfigureAwait(false),
             };
 
-            Task<(TValue Value, Instant StoredAt)> StartFill(CancellationToken fillToken, TaskCompletionSource<(TValue Value, Instant StoredAt)> sink) {
+            ValueTask<Outcome> StartFillAsync(CancellationToken fillToken, TaskCompletionSource<(TValue Value, Instant StoredAt)> sink) {
                 _ = RunFillAsync(fillToken, sink);
-                return sink.Task;
+                return WaitJoinedAsync(sink.Task);
             }
 
             async ValueTask<Outcome> WaitJoinedAsync(Task<(TValue Value, Instant StoredAt)> running) {
@@ -309,36 +340,39 @@ internal sealed class MemoryInterpreter(IO<Instant> now, Option<NodaTime.Duratio
             }
 
             async Task RunFillAsync(CancellationToken fillToken, TaskCompletionSource<(TValue Value, Instant StoredAt)> sink) {
+                Fin<(TValue Value, Instant StoredAt)> result;
                 try {
-                    using EnvIO scope = EnvIO.New(token: fillToken, syncContext: env.SyncContext);
-                    TValue value = await IO.lift(factory).Flatten().RunAsync(scope).ConfigureAwait(false);
-                    Instant storedAt = await now.RunAsync(scope).ConfigureAwait(false);
-                    bool keep;
-                    lock (_indexGate) {
-                        keep = !entry.IsInvalidated && !entry.IsTagInvalidated(_tagEpochs);
-                        if (keep)
-                            entry.Complete(value, storedAt);
-                        else {
-                            entry.Invalidate(cancelRunning: false);
-                            UnregisterTagsLocked(key, entry);
+                    result = await IO.liftVAsync(async () => {
+                        using EnvIO scope = EnvIO.New(token: fillToken, syncContext: env.SyncContext);
+                        TValue value = await IO.lift(factory).Flatten().RunAsync(scope).ConfigureAwait(false);
+                        Instant storedAt = await now.RunAsync(scope).ConfigureAwait(false);
+                        fillToken.ThrowIfCancellationRequested();
+                        bool keep;
+                        lock (_indexGate) {
+                            keep = !_closed && !entry.IsInvalidated && !entry.IsTagInvalidated(_tagEpochs);
+                            if (keep)
+                                entry.Complete(value, storedAt);
+                            else {
+                                entry.Invalidate(cancelRunning: false);
+                                UnregisterTagsLocked(key, entry);
+                            }
                         }
-                    }
 
-                    if (keep)
-                        _ = _entries.TryGet(key, out _);
-                    else
-                        _ = _entries.TryRemove(KeyValuePair.Create(key, entry));
-
-                    _ = sink.TrySetResult((value, storedAt));
-                } catch (OperationCanceledException canceled) when (fillToken.IsCancellationRequested) {
-                    EvictExact(key, entry, cancelRunning: false);
-                    _ = sink.TrySetCanceled(canceled.CancellationToken);
-                } catch (Exception thrown) {
-                    EvictExact(key, entry, cancelRunning: false);
-                    _ = sink.TrySetException(thrown);
+                        _ = keep ? _entries.TryGet(key, out _) : _entries.TryRemove(KeyValuePair.Create(key, entry));
+                        return (Value: value, StoredAt: storedAt);
+                    }).Try().runFin.As().RunAsync(CancellationToken.None).ConfigureAwait(false);
                 } finally {
                     entry.ReleaseFill();
                 }
+
+                _ = result.Match(
+                    Succ: sink.TrySetResult,
+                    Fail: error => {
+                        EvictExact(key, entry, cancelRunning: false);
+                        return fillToken.IsCancellationRequested && DataReason.IsCancelled(error)
+                            ? sink.TrySetCanceled(fillToken)
+                            : sink.TrySetException(error.ToException());
+                    });
             }
         }
 

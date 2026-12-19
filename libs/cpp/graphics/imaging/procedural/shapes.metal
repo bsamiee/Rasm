@@ -74,52 +74,38 @@ static inline auto box_distance_squared(const float2 point, const float4 box) ->
     const auto build_chain = [&](const uint chain) {
         const uint start = bolt_chain_start(chain);
         const float4 first = nodes[start];
-        const auto summarized = [](const float4 box, const float widest, const bool active) { return Bolt_chain_summary{box, active ? float2(widest, 2.0F * widest) : float2(-1.0F, 0.0F)}; };
-        const auto scan = [&](const auto& next, const uint k, const float4 box, const float radius, const bool active) __attribute__((always_inline)) -> Bolt_chain_summary {
+        const auto scan = [&](const uint k, const Bolt_chain_summary held) -> Bolt_chain_summary {
             const float4 node = nodes[start + k];
-            const float4 grown = float4(metal::min(box.xy, node.xy), metal::max(box.zw, node.xy));
-            const float widest = metal::max(radius, node.z);
-            const bool any_active = active || node.w != 0.0F;
-            return k < bolt_chain_segments ? next(next, k + 1U, grown, widest, any_active) : summarized(grown, widest, any_active);
+            return {float4(metal::min(held.box.xy, node.xy), metal::max(held.box.zw, node.xy)), metal::max(held.meta, node.zw)};
         };
-        const Bolt_chain_summary summary = scan(scan, 1U, float4(first.xy, first.xy), first.z, false);
+        const Bolt_chain_summary summary = fold(1U, bolt_chain_segments + 1U, 1U, Bolt_chain_summary{first.xyxy, float2(first.z, 0.0F)}, scan);
         chain_boxes[chain] = summary.box;
-        chain_meta[chain] = summary.meta;
+        chain_meta[chain] = summary.meta.y != 0.0F ? float2(summary.meta.x, 2.0F * summary.meta.x) : float2(-1.0F, 0.0F);
     };
     each(lane, total, group_size, load_node);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     each(lane, chain_count, group_size, build_chain);
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    const auto nearest_trunk = [&]() {
-        const auto pick = [&](const auto& self, const uint c, const uint best_c, const float best_d2) __attribute__((always_inline)) -> uint {
-            const float d2 = box_distance_squared(point, chain_boxes[c]);
-            const bool closer = d2 < best_d2;
-            const uint next_c = closer ? c : best_c;
-            const float next_d2 = closer ? d2 : best_d2;
-            return c + 1U < bolt_trunk_chains ? self(self, c + 1U, next_c, next_d2) : next_c;
-        };
-        return pick(pick, 1U, 0U, box_distance_squared(point, chain_boxes[0]));
-    };
-    const uint first_chain = nearest_trunk();
     const auto joined = [&](const float2 held, const uint chain, const uint k) __attribute__((always_inline)) {
         const float4 a = nodes[bolt_chain_start(chain) + k];
         const float4 b = nodes[bolt_chain_start(chain) + k + 1U];
         const Field_sample merged = field_union(Field_sample{held.x, held.y}, field_capsule(point, a.xy, b.xy, a.z, b.z), 0.0F);
         return b.w == 0.0F ? held : float2(merged.distance, merged.width);
     };
-    const auto traced = [&](const uint k, const float2 held) __attribute__((always_inline)) { return joined(held, first_chain, k); };
-    const auto sweep_chains = [&](const auto& self, const float2 best, const uint index) -> float2 {
-        const uint chain = index / bolt_chain_segments;
+    const auto nearest = [&](const uint chain, const float2 held) {
+        const float distance = box_distance_squared(point, chain_boxes[chain]);
+        return distance < held.x ? float2(distance, float(chain)) : held;
+    };
+    const uint first_chain = uint(fold(1U, bolt_trunk_chains, 1U, float2(box_distance_squared(point, chain_boxes[0]), 0.0F), nearest).y);
+    const auto trace = [&](const uint chain, const float2 held) { return fold(0U, bolt_chain_segments, 1U, held, [&](const uint k, const float2 stroke) { return joined(stroke, chain, k); }); };
+    const auto sweep_chains = [&](const uint chain, const float2 best) {
         const float2 meta = chain_meta[chain];
         const float limit = best.x + meta.x + 1e-5F;
-        const bool pruned =
-            index % bolt_chain_segments == 0U && (chain == first_chain || meta.x < 0.0F || ((limit <= 0.0F || box_distance_squared(point, chain_boxes[chain]) >= limit * limit) && meta.y <= best.y));
-        const float2 next = pruned ? best : joined(best, chain, index % bolt_chain_segments);
-        const uint following = pruned ? index + bolt_chain_segments : index + 1U;
-        return following < chain_count * bolt_chain_segments ? self(self, next, following) : next;
+        const bool pruned = chain == first_chain || meta.x < 0.0F || ((limit <= 0.0F || box_distance_squared(point, chain_boxes[chain]) >= limit * limit) && meta.y <= best.y);
+        return pruned ? best : trace(chain, best);
     };
     const auto [distance, width] = field_empty();
-    const float2 stroke = sweep_chains(sweep_chains, fold(0U, bolt_chain_segments, 1U, float2(distance, width), traced), 0U);
+    const float2 stroke = fold(0U, chain_count, 1U, trace(first_chain, float2(distance, width)), sweep_chains);
     const bool glowing = parameters.reach > 0.0F && stroke.y > 0.0F && parameters.gain > 0.0F;
     const float halo = glowing ? bolt_halo(stroke.x, stroke.y, parameters.reach, parameters.gain) : 0.0F;
     const float sheath = glowing ? bolt_sheath(stroke.x, stroke.y, parameters.reach, parameters.gain) : 0.0F;

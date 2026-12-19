@@ -113,7 +113,8 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
     const uint2 tile [[threadgroup_position_in_grid]],
     const uint index [[thread_index_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]],
-    const uint lanes [[threads_per_simdgroup]]) {
+    const uint lane [[thread_index_in_simdgroup]],
+    const uint wave [[simdgroup_index_in_threadgroup]]) {
     constexpr uint bins = 64U;
     threadgroup metal::atomic_uint counts[bins];
     threadgroup uint cumulative[bins];
@@ -133,14 +134,10 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
     each(index, exact ? 2U : bins, stride, [&](const uint bin) { metal::atomic_store_explicit(&counts[bin], exact && bin == 0U ? as_type<uint>(INFINITY) : 0U, metal::memory_order_relaxed); });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const auto extremes = [&] {
-        const auto range = [&](const auto& self, const float2 bounds, const uint offset) -> float2 {
-            const auto next = [&] {
-                const float y = luminance(offset);
-                return float2(metal::fmin(bounds.x, y), metal::fmax(bounds.y, y));
-            };
-            return offset < pixels ? self(self, next(), offset + stride) : bounds;
-        };
-        const float2 bounds = range(range, float2(INFINITY, 0.0F), index);
+        const float2 bounds = fold(index, pixels, stride, float2(INFINITY, 0.0F), [&](const uint offset, const float2 held) {
+            const float y = luminance(offset);
+            return float2(metal::fmin(held.x, y), metal::fmax(held.y, y));
+        });
         const uint low = as_type<uint>(metal::simd_min(metal::abs(bounds.x)));
         const uint high = as_type<uint>(metal::simd_max(metal::abs(bounds.y)));
         const bool first = metal::simd_is_first();
@@ -157,22 +154,11 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
     exact ? extremes() : histogram();
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const auto count = [&](const uint bin) __attribute__((always_inline)) { return metal::atomic_load_explicit(&counts[bin], metal::memory_order_relaxed); };
-    const uint width = metal::min(stride, lanes);
-    const auto prefix = [&](const auto& self, const uint start_bin, const uint prior) -> uint {
-        const uint bin = start_bin + index;
-        const uint value = bin < bins ? count(bin) : 0U;
-        const uint through = prior + metal::simd_prefix_inclusive_sum(value);
-        const uint total = metal::simd_shuffle(through, ushort(width - 1U));
-        static_cast<void>(bin < bins ? cumulative[bin] = through : 0U);
-        return start_bin + width < bins ? self(self, start_bin + width, total) : total;
-    };
-    static_cast<void>(!exact && index < width ? prefix(prefix, 0U, 0U) : 0U);
+    histogram_prefix(!exact && wave == 0U ? bins : 0U, lane, count, [&](const uint bin, const uint through) { cumulative[bin] = through; });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const auto tones = [&] {
         const auto quantile = [&](const float share) {
-            const uint total = cumulative[bins - 1U];
-            const uint rank = metal::clamp(uint(metal::ceil(share * float(total))), 1U, total);
-            const uint bin = partition_point(0U, bins, [&](const uint at) { return cumulative[at] < rank; });
+            const uint bin = histogram_rank(bins, share, [&](const uint at) { return cumulative[at]; });
             return metal::powr(float(bin) / float(bins - 1U), 2.2F);
         };
         const auto ranked = [&] { return cumulative[bins - 1U] != 0U ? float2(quantile(parameters.low), quantile(parameters.high)) : float2(NAN); };
@@ -310,14 +296,12 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
     const uint2 position = grid_position(origin);
     const float2 point = device_point(position, float2(texture_extent(output)));
     const uint count = highlights.get_width() / 2U;
-    const auto lit = [&](const auto& self, const float3 light, const uint index) -> float3 {
+    const float3 ambient = (parameters.level + metal::max(metal::dot(point + 1.0F, float2(parameters.gradient)) / 2.0F, 0.0F)) * float3(parameters.tint);
+    const float3 light = fold(0U, count, 1U, ambient, [&](const uint index, const float3 held) {
         const float4 shape = highlights.read(uint2(2U * index, 0U));
         const float glow = metal::fast::exp(-metal::distance_squared(point, shape.xy) * shape.z) * shape.w;
-        const float3 next = metal::fma(float3(glow), highlights.read(uint2(2U * index + 1U, 0U)).rgb, light);
-        return index + 1U < count ? self(self, next, index + 1U) : next;
-    };
-    const float3 ambient = (parameters.level + metal::max(metal::dot(point + 1.0F, float2(parameters.gradient)) / 2.0F, 0.0F)) * float3(parameters.tint);
-    const float3 light = count > 0U ? lit(lit, ambient, 0U) : ambient;
+        return metal::fma(float3(glow), highlights.read(uint2(2U * index + 1U, 0U)).rgb, held);
+    });
     const float cycle = point.y * parameters.blinds;
     const float phase = metal::fract(cycle / 2.0F);
     const float banded = parameters.blinds > 0.0F && (phase >= 0.5F || phase <= 0.0F) ? 0.45F : 1.0F;
@@ -334,14 +318,15 @@ auto cell(const float2 place, const int2 plot, const bool present) -> float4 {
     const uint index [[thread_index_in_threadgroup]],
     const uint2 size [[threads_per_threadgroup]]) {
     threadgroup metal::atomic_uint local_bins[4U * 256U];
-    const float4 color = source.read(grid_position(origin));
+    const float4 stored = source.read(grid_position(origin));
+    const float4 color = parameters.alpha == metal_pixel_alpha_premultiplied ? unpremultiply_translucent(stored) : stored;
     const float4 levels = float4(color.rgb, metal::dot(color.rgb, float3(parameters.luminance)));
     const float4 positive = metal::max(levels, 0.0F);
     const float4 logarithmic = metal::log2(metal::max(positive, parameters.floor)) - metal::log2(parameters.reference);
     const float4 stops = logarithmic - parameters.origin + parameters.linear_span * (metal::min(positive, parameters.floor) / parameters.floor);
     const uint stride = parameters.bins;
     const uint lanes = size.x * size.y;
-    const bool4 counted = bool4(color.a > 0.0F) && !metal::isnan(levels);
+    const bool4 counted = bool4(parameters.alpha == metal_pixel_alpha_opaque || color.a > 0.0F) && !metal::isnan(levels);
     const uint4 slots = uint4(0U, 1U, 2U, 3U) * stride + uint4(metal::select(float4(0.0F), metal::clamp(stops * parameters.bins_per_stop, 0.0F, float(stride - 1U)), counted));
     const uint active = metal::simd_sum(1U);
     const auto accumulated = [&](const auto histogram) {
@@ -382,7 +367,9 @@ INSTANTIATE_KERNEL("histogram_integer_counts", histogram_counts, uint);
     const uint2 position = grid_position();
     const float4 color = source.read(position);
     const float4 levels = present(float4(color.rgb, metal::dot(color.rgb, float3(parameters.luminance))), color.a > 0.0F);
-    const float column = float(position.x * uint(parameters.width) / source.get_width());
+    const uint width = source.get_width();
+    const uint columns = uint(parameters.width);
+    const float column = float(columns <= metal::numeric_limits<uint>::max() / width ? position.x * columns / width : uint(ulong(position.x) * columns / width));
     const float4 rows = metal::clamp(metal::floor(levels * float(parameters.height)), 0.0F, float(parameters.height - 1));
     output.write(metal::select(rows * float(parameters.width) + column, float4(-1.0F), metal::isnan(levels)), position);
 }
@@ -423,7 +410,8 @@ INSTANTIATE_KERNEL("histogram_integer_counts", histogram_counts, uint);
         const float4 mapped = metal::fma(float4(float(tap.y)), stride[1], metal::fma(float4(float(tap.x)), stride[0], first));
         const float2 point = mapped.xy / mapped.ww;
         const bool present = metal::all(point >= 0.0F && point < extent);
-        return present ? float4(source.read(uint2(point)).rgb, 1.0F) : float4(0.0F);
+        const float4 sample = present ? source.read(uint2(point)) : float4(0.0F);
+        return sample.a > 0.0F && metal::all(metal::isfinite(sample.rgb)) ? float4(sample.rgb, 1.0F) : float4(0.0F);
     };
     const auto compensated = [](const metal::float2x4 total, const float4 tap) {
 #pragma METAL fp math_mode(safe)
@@ -433,10 +421,8 @@ INSTANTIATE_KERNEL("histogram_integer_counts", histogram_counts, uint);
         const bool4 present = bool4(tap.a > 0.0F);
         return metal::float2x4(metal::select(total[0], next, present), metal::select(total[1], (next - total[0]) - value, present));
     };
-    const auto summed = [&](const auto& self, const metal::float2x4 total, const uint2 tap) -> metal::float2x4 {
-        const uint2 next = metal::select(tap + uint2(1U, 0U), uint2(0U, tap.y + 1U), bool2(tap.x + 1U >= taps.x));
-        return tap.y < taps.y ? self(self, compensated(total, tapped(tap)), next) : total;
-    };
-    const float4 sum = summed(summed, metal::float2x4(0.0F), uint2(0U))[0];
+    const float4 sum = fold(0U, taps.y, 1U, metal::float2x4(0.0F), [&](const uint y, const metal::float2x4 total) {
+        return fold(0U, taps.x, 1U, total, [&](const uint x, const metal::float2x4 held) { return compensated(held, tapped(uint2(x, y))); });
+    })[0];
     output.write(float4(sum.rgb / metal::max(sum.a, 1.0F), sum.a), position);
 }

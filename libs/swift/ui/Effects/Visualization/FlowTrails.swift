@@ -71,7 +71,7 @@ public struct FlowTrails: Sendable {
                 grid: .threads(RasterVisualization.grid(count)))
             let retention = fadeHalfLife > 0 ? exp2(-deltaTime / fadeHalfLife) : 0
             let fade = Pass.RenderCommand.draw(
-                .functions(vertex: "flow_trails_screen", fragment: "flow_trails_fade", library: .bundle(EffectLibrary.bundle)), .primitives(.triangleStrip, vertexCount: 4),
+                .functions(vertex: "viewport_fullscreen_vertex", fragment: "flow_trails_fade", library: .bundle(EffectLibrary.bundle)), .primitives(.triangle, vertexCount: 3),
                 fragmentBindings: Pass.bindings([texture], buffers: [.value(retention), .value(tick)]))
             let trails: [Pass.RenderCommand] =
                 deposits > 0

@@ -4,10 +4,13 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using CommunityToolkit.HighPerformance;
+using CommunityToolkit.HighPerformance.Helpers;
 using Metal;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Quantization;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Pipelines;
@@ -140,22 +143,41 @@ public sealed class MaterialPattern {
         => ReadBack(encoder, extent, None, None, straightLinearSrgb);
 
     public IO<MaterialPlanes<PixelFrame>> ReadBack(
-        PassEncoder encoder, IMTLTexture positionsInMeters, Option<IMTLTexture> charts = default, Option<IMTLTexture> straightLinearSrgb = default)
+        PassEncoder encoder, IMTLTexture positionsInMeters, Option<IMTLTexture> charts = default, Option<IMTLTexture> straightLinearSrgb = default, float gutterPixels = 0f)
         => IO.lift(() => PixelExtent.Validated(int.CreateChecked(positionsInMeters.Width), int.CreateChecked(positionsInMeters.Height)))
-            .Bind(extent => ReadBack(encoder, extent, Some(positionsInMeters), charts, straightLinearSrgb));
+            .Bind(extent => ReadBack(encoder, extent, Some(positionsInMeters), charts, straightLinearSrgb, gutterPixels));
+
+    public IO<MaterialPlanes<PixelFrame>> ReadBack(
+        PassEncoder encoder, PixelFrame source, Option<IMTLTexture> positionsInMeters = default, Option<IMTLTexture> charts = default, float gutterPixels = 0f)
+        => use(IO.lift(() => encoder.Textures.Leased(source, ColorMetadata.LinearSrgb.Encoding)))
+            .Bind(lease => ReadBack(encoder, source.Extent, positionsInMeters, charts, Some(lease.Texture), gutterPixels)).Bracket();
+
+    public static ImageFile.Exr Master(MaterialPlanes<PixelFrame> planes) => new([
+        new(None, planes.BaseColor, ExrChannels.RgbOpacity),
+        new(nameof(planes.Properties), planes.Properties, ExrChannels.Xyzw),
+        new(nameof(planes.Direction), planes.Direction, ExrChannels.Xyzw),
+        new(nameof(planes.Features), planes.Features, ExrChannels.Xyzw),
+    ], OutputDepth.Float32, ExrCompression.Zip, Multipart: false);
 
     private IO<MaterialPlanes<PixelFrame>> ReadBack(
-        PassEncoder encoder, PixelExtent extent, Option<IMTLTexture> positions, Option<IMTLTexture> charts, Option<IMTLTexture> source)
+        PassEncoder encoder, PixelExtent extent, Option<IMTLTexture> positions, Option<IMTLTexture> charts, Option<IMTLTexture> source, float gutterPixels = 0f)
         => (from bounded in IO.lift(TexturePool.Bounded(extent))
+            from gutter in IO.lift(Fault.Unless(float.IsFinite(gutterPixels) && gutterPixels >= 0f, ImagingReason.Range, gutterPixels))
             from inputs in IO.lift(() => Inputs(encoder.Device, ((nuint)bounded.Width, (nuint)bounded.Height), positions, charts, source))
-            let shape = new TextureShape(bounded, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderWrite)
+            let shape = new TextureShape(bounded, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderWrite | MTLTextureUsage.ShaderRead)
             let data = new PixelContent.Values()
             let color = new PixelContent.Colors(AlphaConvention.Straight, ColorMetadata.LinearSrgb.Encoding)
             from planes in new MaterialPlanes<PixelContent>(color, data, data, data).Ordered
                 .MapM(content => use(IO.lift(() => encoder.Textures.Leased(shape, MTLStorageMode.Shared))).Map(lease => (lease.Texture, Content: content)))
             from completed in encoder.Dispatch(_dispatch, planes.Map(static plane => plane.Texture), inputs)
-            let frames = planes.Map(plane => Read(plane.Texture, bounded, plane.Content)).Strict()
-            select new MaterialPlanes<PixelFrame>(frames[0], frames[1], frames[2], frames[3])).Bracket();
+            let properties = planes[1]
+            from nearest in positions.IsSome && gutterPixels >= 1f ? encoder.AtlasDonors(properties.Texture, bounded, gutterPixels).Map(Some) : IO.pure(Option<IMTLBuffer>.None)
+            let donors = nearest.Fold(nint.Zero, static (_, buffer) => buffer.Contents)
+            select new MaterialPlanes<PixelFrame>(
+                Read(planes[0], bounded, donors),
+                Read(properties, bounded, donors, preserveCoverage: true),
+                Read(planes[2], bounded, donors),
+                Read(planes[3], bounded, donors))).Bracket();
 
     private Fin<Seq<Option<IMTLTexture>>> Inputs(
         IMTLDevice device, (nuint Width, nuint Height) extent, Option<IMTLTexture> positions, Option<IMTLTexture> charts, Option<IMTLTexture> source) {
@@ -176,11 +198,25 @@ public sealed class MaterialPattern {
 
     private static bool FloatRgba(IMTLTexture texture) => texture.PixelFormat is MTLPixelFormat.RGBA16Float or MTLPixelFormat.RGBA32Float;
 
-    private static PixelFrame Read(IMTLTexture texture, PixelExtent extent, PixelContent content)
-        => new(default, extent, extent, content, pixels => {
-            unsafe {
-                fixed (float* start = pixels)
-                    texture.GetBytes((nint)start, (nuint)(extent.Width * sizeof(Vector4)), MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0);
+    private static unsafe PixelFrame Read((IMTLTexture Texture, PixelContent Content) plane, PixelExtent extent, nint donors, bool preserveCoverage = false)
+        => new(default, extent, extent, plane.Content, pixels => {
+            fixed (float* start = pixels) {
+                plane.Texture.GetBytes((nint)start, (nuint)(extent.Width * sizeof(Vector4)), MTLRegion.Create2D(0, 0, extent.Width, extent.Height), 0);
+                ignore(donors == nint.Zero ? unit : Extended((Vector4*)start, (uint*)donors, pixels.Length / 4, preserveCoverage));
             }
         });
+
+    private static unsafe Unit Extended(Vector4* samples, uint* donors, int count, bool preserveCoverage) {
+        ParallelHelper.For(0, count, new Gutter(samples, donors, preserveCoverage));
+        return unit;
+    }
+
+    private readonly unsafe struct Gutter(Vector4* samples, uint* donors, bool preserveCoverage) : IAction {
+        public void Invoke(int i) {
+            uint donor = donors[i];
+            _ = donor != uint.MaxValue
+                ? samples[i] = preserveCoverage ? new(samples[donor].AsVector3(), samples[i].W) : samples[donor]
+                : default;
+        }
+    }
 }

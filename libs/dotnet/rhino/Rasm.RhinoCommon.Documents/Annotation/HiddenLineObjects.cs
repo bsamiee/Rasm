@@ -77,25 +77,25 @@ public static class HiddenLineObjects {
              from styles in roles.MapM(role => Styled(doc, lineGroup.Stroke(role), attributes).Map(style => (role, style)))
              let byRole = toHashMap(styles)
              from silhouetteStyle in options.SceneSilhouetteStroke.Traverse(stroke => Styled(doc, stroke, attributes)).As()
-             from sectionPairs in cutGroups.MapM(group =>
-                 use(Calls.Of(() => group.Key.Source.Attributes.ComputedSectionStyle(doc, group.Key.Clipper.Attributes, computeColors: true, viewportId)))
-                     .Map(style => (Key: group.Key, Style: style, Curves: toSeq(group).Strict())))
+             from sectionPairs in cutGroups.MapM(cut =>
+                 use(Calls.Of(() => cut.Key.Source.Attributes.ComputedSectionStyle(doc, cut.Key.Clipper.Attributes, computeColors: true, viewportId)))
+                     .Map(style => (cut.Key, Style: style, Curves: toSeq(cut).Strict())))
              let sectionStyles = toHashMap(sectionPairs.Map(static pair => (pair.Key, pair.Style)))
              from boundaryStyles in sectionPairs.MapM(pair => BoundaryAttributes(pair.Style, byRole[LineRole.Cut]).Map(dress => (pair.Key, Dress: dress)))
              let boundaryByCut = toHashMap(boundaryStyles)
              let needsSolid = sectionPairs.Exists(static pair => Conversions.Present(pair.Style.HatchIndex).IsNone && pair.Style.BackgroundFillMode is SectionBackgroundFillMode.SolidColor)
              from solidPattern in needsSolid
-                 ? use(static () => HatchPattern.Defaults.Solid).Bind(basic => HatchPatterns.FromDefaults(doc, basic.Name)).Bracket().Map(Some)
+                 ? use(static () => HatchPattern.Defaults.Solid).Bind(basic => HatchPatterns.FromDefaults(doc, basic.Name)).Bracket().Map(static index => Some(index))
                  : IO.pure(Option<int>.None)
              from curves in strokes.Choose(item => {
                  Option<(RhinoObject Source, ClippingPlaneObject Clipper)> cutKey =
                      item.Role == LineRole.Cut
-                         ? item.Line.Subject.Bind(subjects.At).Bind(source => ResolveClipper(item.Line, clippers).Map(clipper => (source, clipper)))
+                         ? item.Line.Subject.Bind(index => subjects.At(index)).Bind(source => ResolveClipper(item.Line, clippers).Map(clipper => (source, clipper)))
                          : None;
                  Option<SectionStyle> section = cutKey.Bind(sectionStyles.Find);
                  return section.Exists(static style => !style.BoundaryVisible)
                      ? Option<(Curve Curve, ObjectAttributes Dress)>.None
-                     : Some((item.Curve, cutKey.Bind(boundaryByCut.Find)
+                     : Some((item.Curve, Dress: cutKey.Bind(boundaryByCut.Find)
                          .IfNone(() => item.Line.SceneSilhouette ? silhouetteStyle.IfNone(() => byRole[item.Role]) : byRole[item.Role])));
              }).Strict().MapM(item => use(EditStage.Geometry<Curve>().Apply(item.Curve, [Step.Transformed<Curve>(placement)]))
                  .Map(curve => new GeometryPair(curve, Some(item.Dress))))
@@ -110,12 +110,12 @@ public static class HiddenLineObjects {
             new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
     private static Option<ClippingPlaneObject> ResolveClipper(HiddenLine line, Seq<ClippingPlaneObject> clippers)
-        => line.ClipSource.Match(
+        => line.ClipSource.Match<Option<ClippingPlaneObject>>(
             Some: source => source switch {
                 ClipSource.ByPlane plane => Some(plane.Clipper),
                 ClipSource.ByIndex indexed => clippers.At(indexed.Index),
             },
-            None: () => line.Clip.Bind(clippers.At));
+            None: () => line.Clip.Bind(index => clippers.At(index)));
 
     private static IO<ObjectAttributes> Styled(RhinoDoc doc, StrokeStyle style, ObjectAttributes attributes)
         => from held in use(attributes.Duplicate)

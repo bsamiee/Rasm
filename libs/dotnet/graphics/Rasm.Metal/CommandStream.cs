@@ -22,7 +22,7 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     private readonly List<Func<Fin<Unit>>> _completions = [];
     private readonly List<(IMTLCommandBuffer Buffer, IO<Fin<Unit>> Completion)> _segments = [];
-    private readonly Dictionary<NativeHandle, (Seq<PixelPass.Measured> Readings, IMTLBuffer Shared, PixelExtent Extent)> _readings = [];
+    private readonly Dictionary<NativeHandle, (Seq<PixelPass.Measured> Readings, IMTLBuffer Shared, Either<Scope.Histogram, PixelExtent> Layout)> _readings = [];
     private readonly TaskCompletionSource<Fin<Unit>> _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private IMTLComputeCommandEncoder? _dispatching;
     private Lifetime<IMTLComputePipelineState>? _conversion;
@@ -95,26 +95,44 @@ internal sealed class CommandStream : MPSCommandBuffer {
 
     // --- [READINGS]
 
-    internal IO<Unit> Reading(PixelPass.Measured reading, IMTLTexture source)
-        => IO.lift(() => source.Handle).Bind(handle => _readings.TryGetValue(handle, out (Seq<PixelPass.Measured> Readings, IMTLBuffer Shared, PixelExtent Extent) held)
-            ? IO.lift(() => ignore(_readings[handle] = (held.Readings.Add(reading), held.Shared, held.Extent)))
-            : Copied(source).Map(copy => ignore(_readings[handle] = (Seq(reading), copy.Shared, copy.Extent))).BracketFail());
+    internal IO<IMTLBuffer> Histogram(MPSImage target, Scope.Histogram histogram)
+        => Shared(target.Texture.Device, (nuint)histogram.Bins * (nuint)histogram.Planes * sizeof(uint))
+            .Map(buffer => {
+                _readings[target.Handle] = ([], buffer, histogram);
+                return buffer;
+            }).BracketFail();
+
+    internal IO<Unit> Reading(PixelPass.Measured reading, MPSImage source)
+        => IO.lift(() => source.Handle).Bind(handle => _readings.TryGetValue(handle, out (Seq<PixelPass.Measured> Readings, IMTLBuffer Shared, Either<Scope.Histogram, PixelExtent> Layout) held)
+            ? IO.lift(() => ignore(_readings[handle] = held with { Readings = held.Readings.Add(reading) }))
+            : Copied(source.Texture).Map(copy => ignore(_readings[handle] = ([reading], copy.Shared, copy.Extent))).BracketFail());
 
     internal IO<(IMTLBuffer Shared, PixelExtent Extent)> Copied(IMTLTexture source)
         => from valid in IO.lift(() => Fault.Unless(source is { PixelFormat: MTLPixelFormat.RGBA32Float, TextureType: MTLTextureType.k2D },
                ImagingReason.Unsupported, (source.PixelFormat, source.TextureType)))
            from extent in IO.lift(() => PixelExtent.Validated((int)source.Width, (int)source.Height))
            let row = (nuint)extent.Width * (nuint)Unsafe.SizeOf<Vector4>()
-           let bytes = row * (nuint)extent.Height
-           from shared in use(IO.lift(() => Optional(source.Device.CreateBuffer(bytes, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, extent))))
+           from shared in Shared(source.Device, row * (nuint)extent.Height)
            from copied in Blit(blit => blit.CopyFromTexture(source, 0, 0, default, new MTLSize(extent.Width, extent.Height, 1), shared, 0, row, 0))
            select (shared, extent);
 
     internal Fin<HashMap<PixelPass.Measured, MeasuredValue>> Measured()
-        => Outcome(this).Bind(_ => toSeq(_readings.Values).Traverse(static held => {
-            ReadOnlyMemory2D<Vector4> view = Framed(held.Shared, held.Extent, new PixelContent.Values()).View;
-            return held.Readings.Traverse(reading => Statistics.Read(reading.Measurement, view).Map(value => (reading, value))).As();
-        }).As().Map(static values => toHashMap(values.Flatten())));
+        => Outcome(this).Bind(_ => toSeq(_readings.Values).Filter(static held => !held.Readings.IsEmpty).Traverse(static held => Read(held.Readings, held.Shared, held.Layout))
+            .As().Map(static values => toHashMap(values.Flatten())));
+
+    private static Fin<Seq<(PixelPass.Measured, MeasuredValue)>> Read(Seq<PixelPass.Measured> readings, IMTLBuffer buffer, Either<Scope.Histogram, PixelExtent> layout)
+        => layout.Match(
+            Left: histogram => {
+                MeasuredValue value = Statistics.Histogram(buffer, histogram);
+                return readings.Map(reading => (reading, value)).Strict();
+            },
+            Right: extent => {
+                ReadOnlyMemory2D<Vector4> view = Framed(buffer, extent, new PixelContent.Values()).View;
+                return readings.Traverse(reading => Statistics.Read(reading.Measurement, view).Map(value => (reading, value))).As();
+            });
+
+    private static IO<IMTLBuffer> Shared(IMTLDevice device, nuint bytes)
+        => use(IO.lift(() => Optional(device.CreateBuffer(bytes, MTLResourceOptions.StorageModeShared)).ToFin(Fault.Of(MetalReason.Refused, bytes))));
 
     internal static unsafe PixelFrame Framed(IMTLBuffer shared, PixelExtent extent, PixelContent content)
         => new(default, extent, extent, content, block => new ReadOnlySpan<float>((void*)shared.Contents, block.Length).CopyTo(block));

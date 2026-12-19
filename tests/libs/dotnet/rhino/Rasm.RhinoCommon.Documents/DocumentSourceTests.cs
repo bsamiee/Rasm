@@ -32,7 +32,7 @@ public sealed class DocumentSourceTests(Fixtures fixtures) {
 
     [Fact]
     public async Task AFailedFixtureAttachesItsModelAndReleasesTheOriginalDocument() {
-        Fixture<RhinoDoc> fixture = await RhinoHost.Document(TestContext.Current.CancellationToken);
+        Fixture<RhinoDoc> fixture = await RhinoHost.Document.RunAsync(TestContext.Current.CancellationToken);
         Point3d position = new(2d, 3d, 5d);
         try {
             (uint serial, Guid point) = await RhinoHost.RunAsync(IO.lift(() =>

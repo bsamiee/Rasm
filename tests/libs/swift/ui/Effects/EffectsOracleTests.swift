@@ -50,11 +50,13 @@ struct EffectsOracleTests {
         let samples = 4
         let width = weave.columns * samples
         let height = weave.rows * samples
+        let opacity: Float = 0.25
         func plane() throws -> any MTLTexture { try device.makeTexture(width: width * 3, height: height * 3, pixelFormat: .rgba32Float) }
-        let masks = try plane()
+        let (base, properties, direction, masks) = try (plane(), plane(), plane(), plane())
         let cloth = MaterialEffect(
-            pattern: .fabric(weave: weave, threadsPerMeter: .one, twist: 0, threadHeight: 0.001, warp: .white, weft: .black), origin: SIMD3(-Float(weave.columns), -Float(weave.rows), 0))
-        let pass = try cloth.bake(metersPerTexel: 1 / Float(samples), into: (plane(), plane(), plane(), masks))
+            pattern: .fabric(weave: weave, threadsPerMeter: .one, twist: 0, threadHeight: 0.001, warp: .white, weft: .black), origin: SIMD3(-Float(weave.columns), -Float(weave.rows), 0),
+            opacity: opacity)
+        let pass = try cloth.bake(metersPerTexel: 1 / Float(samples), into: (base, properties, direction, masks))
         _ = try await renderer.run([pass])
         let fields = try masks.texels(as: SIMD4<Float>.self)
         let expected = fields.indices.map { index in
@@ -63,6 +65,11 @@ struct EffectsOracleTests {
         }
         let warp = fields.map { $0.x > 0.5 }
         expectNoDifference(warp, expected)
+        let pigment = try base.texel(samples + 1, 1, as: SIMD4<Float>.self)
+        let surface = try properties.texel(samples + 1, 1, as: SIMD4<Float>.self)
+        let straight = pigment.x > opacity
+        #expect(straight)
+        expectNoDifference(SIMD2(pigment.w, surface.w), SIMD2(opacity, 1))
     }
 
     @Test(.tags(.metal), .metal4) func drawsWithStageLocalAndSharedBufferSlots() async throws {

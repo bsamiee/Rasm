@@ -19,38 +19,46 @@ internal import Testing
         let renderer = try Renderer.shared(for: device)
         let inputs = 19
         let outputs = 35
-        let sites = spatial ? [13, 9, 2] : [37]
-        let field = spatial ? [15, 11, 2] : sites
-        let window = spatial ? [3, 3] : []
-        func tensor(_ shape: [Int], _ element: (Int) -> Float) throws -> any MTLTensor {
+        let (width, height, batches, window) = spatial ? (13, 9, 2, 3) : (37, 1, 1, 1)
+        let (sourceWidth, sourceHeight) = (width + window - 1, height + window - 1)
+        let field = spatial ? [sourceWidth, sourceHeight, batches] : [width]
+        let sites = spatial ? [width, height, batches] : [width]
+        let count = sites.reduce(outputs, *)
+        let terms = inputs * window * window
+        let slope: Float = 0.25
+        let samples = (0..<field.reduce(inputs, *)).map { Float(($0 * 17 + $0 / inputs * 7) % 31 - 15) }
+        let coefficients = (0..<(outputs * terms)).map { Float(($0 * 13 + $0 / outputs * 3) % 37 - 18) }
+        let bias = (0..<outputs).map { Float($0 - outputs / 2) }
+        func tensor(_ shape: [Int], _ values: [Float]) throws -> any MTLTensor {
             let descriptor = MTLTensorDescriptor()
             descriptor.dataType = .float32
             descriptor.usage = .compute
             descriptor.dimensions = try #require(MTLTensorExtents(shape))
             descriptor.strides = MTLTensorExtents(shape.indices.map { shape.prefix($0).reduce(1, *) })
-            let storage = try device.buffer(copying: (0..<shape.reduce(1, *)).map(element).span)
+            let storage = try device.buffer(copying: values.span)
             return try storage.makeTensor(descriptor: descriptor, offset: 0)
         }
-        let source = try tensor([inputs] + field) { Float($0) }
-        let kernel = try tensor([outputs, inputs] + window) { index in
-            let (tap, channel) = index.quotientAndRemainder(dividingBy: outputs)
-            return tap == (spatial ? inputs * 7 : 0) + channel % inputs ? 1 : 0
+        let source = try tensor([inputs] + field, samples)
+        let kernel = try tensor([outputs, inputs] + (spatial ? [window, window] : []), coefficients)
+        let target = try tensor([outputs] + sites, Array(repeating: .nan, count: count))
+        let expected = (0..<count).map { index -> Float in
+            let (site, channel) = index.quotientAndRemainder(dividingBy: outputs)
+            let (row, x) = site.quotientAndRemainder(dividingBy: width)
+            let (batch, y) = row.quotientAndRemainder(dividingBy: height)
+            let origin = (batch * sourceHeight + y) * sourceWidth + x
+            let value = (0..<terms).reduce(bias[channel]) { sum, tap in
+                let (pixel, input) = tap.quotientAndRemainder(dividingBy: inputs)
+                let (dy, dx) = pixel.quotientAndRemainder(dividingBy: window)
+                let sample = (origin + dy * sourceWidth + dx) * inputs + input
+                return sum + samples[sample] * coefficients[tap * outputs + channel]
+            }
+            return max(value, slope * value)
         }
-        let bias = try tensor([outputs]) { -Float($0) }
-        let target = try tensor([outputs] + sites) { _ in -1 }
-        let pass = try ImageConvolution.features(from: source, weights: kernel, bias: bias, negativeSlope: 0.25, into: target)
+        let pass = try ImageConvolution.features(from: source, weights: kernel, bias: tensor([outputs], bias), negativeSlope: slope, into: target)
         _ = try await renderer.run([pass])
         let storage = try #require(target.buffer)
-        let actual = unsafe Array(UnsafeBufferPointer(start: storage.contents().assumingMemoryBound(to: Float.self), count: sites.reduce(outputs, *)))
-        let expected = actual.indices.map { index in
-            let (site, channel) = index.quotientAndRemainder(dividingBy: outputs)
-            let position = spatial ? (site / (13 * 9)) * 15 * 11 + ((site / 13) % 9) * 15 + site % 13 : site
-            let value = Float((position + (spatial ? 31 : 0)) * inputs + channel % inputs - channel)
-            return max(value, 0.25 * value)
-        }
-        let mismatches = actual.indices.filter { actual[$0] != expected[$0] }
-        expectNoDifference(mismatches.count, 0)
-        expectNoDifference(mismatches.first.map { actual[$0] }, mismatches.first.map { expected[$0] })
+        let actual = unsafe Array(UnsafeBufferPointer(start: storage.contents().assumingMemoryBound(to: Float.self), count: expected.count))
+        expectNoDifference(actual, expected)
     }
 
     @Test func histogramPreservesOddCountsBeyondFloatPrecision() async throws {

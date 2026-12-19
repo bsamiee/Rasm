@@ -108,12 +108,15 @@ static inline auto focus_glow_extent(const float radius, constant overlay_focus_
             2.0F * half_size.x + half_size.y + edge.y)[2U * uint(across) + uint(metal::select(local.y, local.x, across) > 0.0F)];
         const float perimeter = metal::max(4.0F * (half_size.x + half_size.y), aa);
         const float period = metal::max(uniforms.dash.x * inst.thickness, in.points_per_pixel);
-        const float spacing = perimeter / metal::max(metal::round(perimeter / period), 1.0F);
-        const float dash = metal::abs(metal::fract(arc / spacing + 0.5F) - 0.5F) * spacing;
+        const float count = metal::max(metal::round(perimeter / period), 1.0F);
+        const float repeats = count / perimeter;
         const float duty = uniforms.dash.y;
-        const float dash_aa = overlay_aa_width(dash, in.points_per_pixel);
-        const half coverage = duty >= 1.0F ? 1.0H : half(sdf_aa_stroke(dash, spacing * duty, dash_aa));
-        return half4(primary, coverage);
+        const float2 slope(metal::dfdx(arc), metal::dfdy(arc));
+        const float2 local_slope = metal::abs(slope - perimeter * metal::rint(slope / perimeter));
+        const float footprint = repeats * metal::max(local_slope.x + local_slope.y, in.points_per_pixel);
+        const float at = metal::fract(arc * repeats + phase * count + 0.5F * duty);
+        const auto integral = [duty](const float x) { return metal::floor(x) * duty + metal::min(metal::fract(x), duty); };
+        return half4(primary, half(metal::saturate((integral(at + 0.5F * footprint) - integral(at - 0.5F * footprint)) / footprint)));
     };
     const auto throbbing = [&](const half3 peak, const half level, const half rest) {
         const half4 tint = color(float(level), metal::mix(primary, peak, level));

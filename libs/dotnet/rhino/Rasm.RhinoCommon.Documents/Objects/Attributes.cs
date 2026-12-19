@@ -72,10 +72,6 @@ public sealed record DecalState(uint Crc, Guid Texture, bool Visible, Interval H
 
     public double Height { get; init; }
 
-    public Interval Latitude { get; init; }
-
-    public Interval Longitude { get; init; }
-
     public static IO<Seq<DecalState>> Read(ObjectAttributes attributes)
         => Scopes.Acquired(IO.lift(() => toSeq(attributes.Decals).Strict())).Map(static decals => decals.Map(Of).Strict()).Bracket();
 
@@ -85,8 +81,8 @@ public sealed record DecalState(uint Crc, Guid Texture, bool Visible, Interval H
         decal.GetUVBounds(out double minU, out double minV, out double maxU, out double maxV);
         return new(unchecked((uint)decal.CRC), decal.TextureInstanceId, decal.IsVisible, new(horizontalStart, horizontalEnd), new(verticalStart, verticalEnd),
             (new(minU, maxU), new(minV, maxV))) {
-            Mapping = decal.DecalMapping,
-            Projection = decal.DecalProjection,
+            Mapping = decal.Mapping,
+            Projection = decal.Projection,
             MapToInside = decal.MapToInside,
             Transparency = decal.Transparency,
             Origin = decal.Origin,
@@ -94,8 +90,6 @@ public sealed record DecalState(uint Crc, Guid Texture, bool Visible, Interval H
             VectorAcross = decal.VectorAcross,
             Radius = decal.Radius,
             Height = decal.Height,
-            Latitude = new(decal.StartLatitude, decal.EndLatitude),
-            Longitude = new(decal.StartLongitude, decal.EndLongitude),
         };
     }
 }
@@ -306,7 +300,7 @@ public static unsafe class AttributeSteps {
                 return Conversions.Required(description, subject: wanted).Bind(value => {
                     if (Native.Available)
                         return Native.Value<byte>((wanted, id), _ => DocumentNative.rhino_attributes_display_mode_set(
-                            (void*)Attributes.NonConstPointer(staged), id, wanted, remove_default: false), staged).Map(unit);
+                            (void*)Attributes.NonConstPointer(staged), id, wanted, remove_default: false), staged).Map(static _ => unit);
                     _ = staged.SetDisplayModeOverride(value, id);
                     return Fault.Unless(Holds(staged), RhinoReason.Declined, (wanted, id));
                 });

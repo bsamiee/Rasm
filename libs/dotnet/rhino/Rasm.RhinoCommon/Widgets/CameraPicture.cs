@@ -319,12 +319,11 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                 (null, false) => unit,
                 (_, true) when stage == FrameStage.Overlay => unit,
                 (_, false) when stage == FrameStage.Foreground => unit,
-                (var view, var output) when (args.RhinoDoc ?? view?.Document)?.RuntimeSerialNumber == document.RuntimeSerialNumber =>
-                    Visible(args.Viewport, view, stage) switch {
-                        [] when !output && view is not null && view.ActiveViewportID == args.Viewport.Id => ignore(Publish(view.RuntimeSerialNumber, stage, None).RunSafe()),
-                        [] => unit,
-                        var active => ignore(Session.Run(MetalFrame.Read(args.Display, tolerances.Absolute).Bind(frame => Paint(args, frame, view, active, stage)).Bracket())),
-                    },
+                (var view, _) when (args.RhinoDoc ?? view?.Document)?.RuntimeSerialNumber == document.RuntimeSerialNumber =>
+                    ignore(Session.Run((args.Display.Technology is DisplayTechnology.Metal ? Visible(args.Viewport, view, stage) : []) switch {
+                        [] => Sampled(args, view, stage, None),
+                        var active => MetalFrame.Read(args.Display, tolerances.Absolute).Bind(frame => Paint(args, frame, view, active, stage)).Bracket(),
+                    })),
                 _ => unit,
             };
 
@@ -349,7 +348,8 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
                    from device in frame.Device
                    from queue in frame.Queue
                    let handle = (nint)device.Handle
-                   select Presenter(handle).Bind(presenter => Passed(args, view, active, stage, new Pass(frame, encoder, queue, presenter, handle)))).IfFail(unitIO);
+                   select Presenter(handle).Bind(presenter => Passed(args, view, active, stage, new Pass(frame, encoder, queue, presenter, handle))))
+                    .IfFail(_ => Sampled(args, view, stage, None));
 
         private IO<ViewportPresenter> Presenter(nint handle)
             => _presenters.Value.Find(handle).Match(Some: IO.pure, None: () => Presenting(handle));
@@ -365,10 +365,13 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
             Seq<Seq<CameraPicture>> batches = toSeq(active.GroupAdjacent(static picture => (picture.Batch, picture.Camera))).Map(static batch => toSeq(batch).Strict()).Strict();
             return batches.Map((batch, index) => (Batch: batch, Ordinal: batches.Take(index).Filter(prior => prior[0].Batch == batch[0].Batch).Count))
                 .MapM(row => Placed(args, view, row.Batch, row.Ordinal, pass, single: active.Count is 1))
-                .Bind(shown => view is null || view.ActiveViewportID != args.Viewport.Id || FrameStage.Completes(args.Display)
-                    ? unitIO
-                    : Publish(view.RuntimeSerialNumber, stage, shown.Somes().Last));
+                .Bind(shown => Sampled(args, view, stage, shown.Somes().Last));
         }
+
+        private IO<Unit> Sampled(DrawEventArgs args, RhinoView? view, FrameStage stage, Option<CameraSample> sample)
+            => view is not null && view.ActiveViewportID == args.Viewport.Id && !FrameStage.Completes(args.Display)
+                ? Publish(view.RuntimeSerialNumber, stage, sample)
+                : unitIO;
 
         private IO<Unit> Publish(uint serial, FrameStage stage, Option<CameraSample> sample)
             => from current in _sampled.SwapIO(held => sample.Match(

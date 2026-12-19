@@ -233,6 +233,6 @@ public sealed class HostTests(Fixtures fixtures) {
             })
             select unit).Bracket().OnMainThread);
 
-        static IO<Unit> Close(RhinoDoc doc) => IO.lift(() => RhinoPlatform.Close(doc, RhinoProcess.HostKind)).OnMainThread;
+        static IO<Unit> Close(RhinoDoc doc) => IO.lift(() => RhinoPlatform.Close(doc.RuntimeSerialNumber, RhinoProcess.HostKind)).OnMainThread;
     }
 }

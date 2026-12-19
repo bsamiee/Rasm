@@ -211,8 +211,8 @@ xcrun -sdk macosx metal --config "$metal_config" -frecord-sources "$air" -o "$me
 
 - Use `<CFGDIR>` in a config path relative to the config file. Compile runtime source offline with options matching its `MTLCompileOptions`
 - Record sources when compiling and linking. Use `-frecord-sources=flat` at link time to write a separate `.metallibsym` companion
-- Use `static inline` for unexported functions. Inspect optimized AIR with `-S -emit-llvm` for surviving self-calls in runtime folds
-- For a surviving call, shorten live captures and return a scalar or vector. An aggregate result can require a hidden return pointer
+- Use `static inline` for unexported functions. Inspect optimized AIR with `-S -emit-llvm` for surviving self-calls
+- Keep variable-length folds at constant stack depth. A tail call can survive in a pipeline with shader instrumentation even when the optimized library inlines it. Pass the state transition into one bounded traversal and keep collective steps uniform
 
 Inspect target GPU code with `metal-tt`. Compare the same specialization and architecture, and measure execution time separately.
 

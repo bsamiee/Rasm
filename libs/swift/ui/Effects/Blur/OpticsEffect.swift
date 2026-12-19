@@ -145,8 +145,7 @@ public enum OpticsEffect: DrawnEffect {
             let settings = BokehGatherParameters(
                 iris: aperture.record, fringe: Float(min(max(fringe, -0.5), 0.5)), cap: maximum, channelScale: SIMD4(repeating: 1), catEye: Float(min(max(0, catEye), 1)), swirl: Float(swirl.radians),
                 highlights: Float(max(0, highlights)), border: .clamp, depth: .init())
-            let minimum = record.coverage.kind == .constant ? coverage : nil
-            filtering = [radii] + (try Self.defocus(input, radius: coverage, settings: settings, into: output, minimum: minimum, session: session, graph: &graph))
+            filtering = [radii] + (try Self.defocus(input, radius: coverage, settings: settings, into: output, varying: record.coverage.kind != .constant, session: session, graph: &graph))
         case (.anisotropicKuwahara(_, let uniformity, let sharpness, let eccentricity), let radius?, let coverage?):
             let record = radius.record(at: context.time, scale: budget.sampleScale * shortSide)
             let maximum = abs(record.value) / pixel
@@ -290,8 +289,7 @@ public enum OpticsEffect: DrawnEffect {
     }
 
     private static func defocus(
-        _ source: any MTLTexture, radius: any MTLTexture, settings: BokehGatherParameters, into destination: any MTLTexture, minimum: (any MTLTexture)?, session: ComputeEffectSession,
-        graph: inout PassGraph
+        _ source: any MTLTexture, radius: any MTLTexture, settings: BokehGatherParameters, into destination: any MTLTexture, varying: Bool, session: ComputeEffectSession, graph: inout PassGraph
     ) throws(RenderingError) -> [Pass] {
         let (width, height) = (source.width, source.height)
         let reach = settings.iris.circumradius / min(1, settings.iris.squeeze)
@@ -299,9 +297,9 @@ public enum OpticsEffect: DrawnEffect {
         let levels = Int.bitWidth - min(width, height).leadingZeroBitCount - 1
         let reduction = Int(min(Float(max(0, levels - 6)), ceil(log2(max(1, extent / 5)))))
         switch reduction {
-        case ...0: return try ImageOptics.bokeh(source, radius: radius, settings: settings, into: destination, minimum: minimum)
+        case ...0: return try ImageOptics.bokeh(source, radius: radius, settings: settings, into: destination, signedRadii: false)
         default:
-            let finer = minimum == nil ? max(1, reduction - 1) : reduction
+            let finer = varying ? max(1, reduction - 1) : reduction
             let workspace = try session.resources(of: BokehGatherParameters.self, for: (width, height, reduction, finer), in: graph) { allocator throws(RenderingError) in
                 let color = try allocator.pyramid(width: width / 2, height: height / 2, pixelFormat: .rgba16Float, levels: reduction)
                 let radii = try allocator.pyramid(width: width / 2, height: height / 2, pixelFormat: .r32Float, levels: reduction)
@@ -321,7 +319,7 @@ public enum OpticsEffect: DrawnEffect {
                 var scaled = settings
                 scaled.cap *= Float(reducedColor.height) / Float(height)
                 scaled.cap = level < reduction ? min(scaled.cap, 5 / reach) : scaled.cap
-                return try ImageOptics.bokeh(reducedColor, radius: reducedRadius, settings: scaled, into: result, minimum: minimum.map { _ in reducedRadius })
+                return try ImageOptics.bokeh(reducedColor, radius: reducedRadius, settings: scaled, into: result, signedRadii: false)
             }
             let resolved = Pass(
                 "bokeh_resolve", bindings: Pass.bindings([destination, source, radius, workspace.filtered[0], workspace.filtered[reduction - finer]], buffers: [.value(settings.channelScale)]),

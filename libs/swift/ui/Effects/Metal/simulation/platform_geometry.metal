@@ -84,12 +84,8 @@ struct Cover_vertex {
     const auto elevation = [&](const float2 at) { return terrain.sample(linear, at, metal::level(0.0F)).r; };
     const float3 root(plane.x, elevation(uv), plane.y);
     const float lod = metal::smoothstep(0.25F * cover.viewer.w, cover.viewer.w, metal::distance(root, cover.viewer.xyz));
-    const auto select_species = [&](const auto& self, const uint low, const uint high) -> uint {
-        const uint middle = low + (high - low) / 2U;
-        const bool before = draw.w < species[middle].cumulative_weight;
-        return low == high ? low : self(self, before ? low : middle + 1U, before ? middle : high);
-    };
-    const shader_ground_species plant = species[select_species(select_species, 0U, cover.species - 1U)];
+    const uint selected = partition_point(0U, cover.species - 1U, [&](const uint index) { return draw.w >= species[index].cumulative_weight; });
+    const shader_ground_species plant = species[selected];
     const auto present = [&] {
         const float2 dimensions = float2(density.get_width(), density.get_height());
         const float placed = covered(cover.cover, {float4(0.0F, 0.0F, dimensions), uv * dimensions, 1.0F, metal_display_encoding_linear_srgb, {}}, [&] { return plant.tint; });

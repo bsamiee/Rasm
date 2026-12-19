@@ -134,12 +134,12 @@ public sealed record Selection(
                                 ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true)
                             : ignore(doc.Objects.UnselectAll()).Return(0);
                         Fin<Unit> firstResult = Fault.Unless(
-                            !first.Key.On || firstCount == firstIds.Length || firstIds.All(id => ObjectSelection.Of(resolved.Objects[id]) == first.Key),
+                            !first.Key.On || firstCount == firstIds.Length || firstIds.All(id => resolved.Objects.TryGetValue(id, out RhinoObject? found) && ObjectSelection.Of(found) == first.Key),
                             RhinoReason.Declined, (first.Key, Accepted: firstCount, Expected: firstIds.Length), 0);
-                        return firstResult.Bind(_ => Calls.Each(batches.Tail, (batch, index) => SelectBatch(doc, resolved.Objects, batch, index + 1)).Map(unit));
+                        return firstResult.Bind(_ => Calls.Each(batches.Tail, (batch, index) => SelectBatch(doc, resolved.Objects, batch, index + 1)).Map(static _ => unit));
                     }
 
-                    return Calls.Each(batches, (batch, index) => SelectBatch(doc, resolved.Objects, batch, index)).Map(unit);
+                    return Calls.Each(batches, (batch, index) => SelectBatch(doc, resolved.Objects, batch, index)).Map(static _ => unit);
                 })
                 from grips in resolved.Grips.IsEmpty
                     ? unitIO
@@ -187,7 +187,7 @@ public sealed record Selection(
         Guid[] ids = [.. batch.Distinct()];
         int count = doc.Objects.Select(ids, batch.Key.On, syncHighlight: true, batch.Key.PersistentSelect,
             ignoreGripsState: true, ignoreLayerLocking: true, ignoreLayerVisibility: true);
-        return Fault.Unless(count == ids.Length || ids.All(id => ObjectSelection.Of(objects[id]) == batch.Key),
+        return Fault.Unless(count == ids.Length || ids.All(id => objects.TryGetValue(id, out RhinoObject? found) && ObjectSelection.Of(found) == batch.Key),
             RhinoReason.Declined, (batch.Key, Accepted: count, Expected: ids.Length), index);
     }
 
@@ -207,13 +207,13 @@ public sealed record Selection(
 
     public static IO<Selection> Invert(RhinoDoc doc, Option<ObjectTarget> scope = default)
         => (from candidates in scope.IfNone(static () => new ObjectTarget.All(new ObjectEnumeratorSettings {
-                NormalObjects = true,
-                LockedObjects = false,
-                HiddenObjects = false,
-                ReferenceObjects = true,
-                IncludeLights = true,
-                IncludeMarkups = true,
-            })).In(doc)
+            NormalObjects = true,
+            LockedObjects = false,
+            HiddenObjects = false,
+            ReferenceObjects = true,
+            IncludeLights = true,
+            IncludeMarkups = true,
+        })).In(doc)
             let unselected = candidates.Filter(static found => found.IsSelected(checkSubObjects: false) is 0).Map(static found => found.Id).Distinct().Strict()
             let next = OfObjects(unselected, ObjectSelection.Persistent)
             from applied in next.Select(doc, SelectionChange.Replaced)

@@ -778,7 +778,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                     extended => Painting(graphite, extended),
                     frame => entry.Region.Bind(key => _underlay(key, frame, device)))
                 .Match(
-                    Some: work => device.Present([work], static action => ignore(PaneHost.PostMain(action))),
+                    Some: work => device.Present([work]),
                     None: static () => FinSucc(unit));
         });
         result.IfFail(error => {
@@ -799,9 +799,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 None,
                 extended => Painting(graphite, extended),
                 frame => entry.Region.Bind(key => _underlay(key, frame, device)))).Strict();
-            return frames.IsEmpty
-                ? FinSucc(unit)
-                : device.Present(frames, static action => ignore(PaneHost.PostMain(action)));
+            return device.Present(frames);
         });
         result.IfFail(error => gpu.Iter(entry => {
             _ = entry.View.EnterRasterFallback(error, Some<Action<Error>>(ReportFailure));
@@ -829,7 +827,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                     using SKPixmap? pixmap = held.PeekPixels();
                     using CGColorSpace? colors = CGColorSpace.CreateWithName(name);
                     return (pixmap, colors) switch {
-                        ({ } data, { } gamut) => FinSucc(Imaged(data, gamut, preview.Extended,
+                        ( { } data, { } gamut) => FinSucc(Imaged(data, gamut, preview.Extended,
                             new CGSize(Math.Max(1d, preview.Bounds.Width), Math.Max(1d, preview.Bounds.Height)))),
                         _ => Fault.Of(UIReason.Refused, pixels),
                     };

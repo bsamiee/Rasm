@@ -471,7 +471,6 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
                 id<MTLTexture> shutter,
                 id<MTLTexture> quadrature,
                 id<MTLTexture> field,
-                id<MTLTexture> motes,
                 id<MTLTexture> even,
                 id<MTLTexture> odd,
                 id<MTLTexture> output) {
@@ -482,9 +481,6 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
                         .grid = candidates.size(),
                         .buffers = {{.index = 0, .buffer = dust}, {.index = 1, .buffer = origin}},
                         .textures = {{.index = 0, .texture = field}, {.index = 1, .texture = lattice}}
-                    };
-                    const Dispatch bounds{
-                        .entry = "dust_order", .grid = candidates.size(), .buffers = {{.index = 1, .buffer = origin}}, .textures = {{.index = 0, .texture = motes}, {.index = 1, .texture = field}}
                     };
                     const Dispatch drawn{
                         .entry = "particle_layer",
@@ -499,7 +495,7 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
                             {.index = 5, .texture = quadrature}
                         }
                     };
-                    return std::views::concat(std::views::single(placed), std::views::single(bounds), row_sort_passes(sorted, network, stages.size(), motes, pair), std::views::single(drawn))
+                    return std::views::concat(std::views::single(placed), row_sort_passes(sorted, network, stages.size(), field, pair), std::views::single(drawn))
                            | std::ranges::to<std::vector<Step>>();
                 };
                 return Gpu_workload{
@@ -521,7 +517,6 @@ auto shutter_of(const Compute_harness& harness, std::uint32_t count) -> std::exp
             shutter_of(harness, samples),
             quadrature_rule_of(harness),
             plane_of(harness, field_extent, MTLPixelFormatRGBA32Float),
-            plane_of(harness, candidates, MTLPixelFormatRGBA32Float),
             plane_of(harness, sorted, MTLPixelFormatRGBA32Float),
             plane_of(harness, sorted, MTLPixelFormatRGBA32Float),
             plane_of(harness, extent, MTLPixelFormatRGBA32Float));
