@@ -9,19 +9,26 @@ internal import System
 nonisolated struct FileLocations: Sendable {
     let home: URL
     let stateDirectory: URL
+    let xdgStateDirectory: URL
 
     init(environment: [Environment.Key: String], state: URL) {
-        home = environment["HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) } ?? URL.homeDirectory
+        let resolvedHome = environment["HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) } ?? URL.homeDirectory
+        home = resolvedHome
         stateDirectory = state
+        xdgStateDirectory =
+            environment["XDG_STATE_HOME"].flatMap { value in value.isEmpty ? nil : URL(filePath: value, directoryHint: .isDirectory) }
+            ?? resolvedHome.appending(components: ".local", "state", directoryHint: .isDirectory)
     }
 
     var accountsFile: URL { stateDirectory.appending(path: "accounts.json") }
     var accountsDirectory: URL { stateDirectory.appending(path: "Accounts", directoryHint: .isDirectory) }
+    var colabActiveFile: URL { xdgStateDirectory.appending(components: "colab", "adc.json", directoryHint: .notDirectory) }
 
     func accountDirectory(_ id: UUID, under accounts: URL? = nil) -> URL { (accounts ?? accountsDirectory).appending(path: id.uuidString, directoryHint: .isDirectory) }
     func claudeDirectory(_ id: UUID, under accounts: URL? = nil) -> URL { accountDirectory(id, under: accounts).appending(path: "Claude", directoryHint: .isDirectory) }
     func codexHome(_ id: UUID) -> URL { accountDirectory(id).appending(path: "Codex", directoryHint: .isDirectory) }
     func antigravityHome(_ id: UUID) -> URL { accountDirectory(id).appending(path: "Antigravity", directoryHint: .isDirectory) }
+    func colabFile(_ id: UUID) -> URL { accountDirectory(id).appending(components: "Colab", "adc.json", directoryHint: .notDirectory) }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

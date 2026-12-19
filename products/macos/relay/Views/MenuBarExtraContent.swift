@@ -28,6 +28,7 @@ extension Provider {
         case .claude: .claude
         case .openAI: .openAI
         case .antigravity: .antigravity
+        case .colab: .colab
         }
     }
 }
@@ -152,16 +153,26 @@ private struct ProviderTabs: View {
 }
 
 private struct StatusRow: View {
+    @Environment(\.locale) private var locale
     @Environment(\.theme) private var theme
 
     let provider: Provider
     let store: AccountStore
 
+    private var balanceTotal: String? {
+        let balances = store.accounts.filter { $0.provider == provider }.compactMap(\.usage.usage?.balance)
+        return balances.first.map { first in
+            let sum = AccountUsage.CreditBalance(remaining: balances.reduce(0) { total, item in total + item.remaining }, unit: first.unit, hourlyRate: nil, activeAssignments: nil)
+            return "\(sum.formattedRemaining(in: locale)) total"
+        }
+    }
+
     var body: some View {
         HStack(spacing: theme.spacing.item) {
-            switch store.authentication {
-            case let pending?: status(of: pending)
-            case nil: EmptyView()
+            switch (store.authentication, balanceTotal) {
+            case (let pending?, _): status(of: pending)
+            case (nil, let total?): Text(total).monospacedDigit()
+            case (nil, nil): EmptyView()
             }
             Spacer(minLength: 0)
             switch store.authentication?.phase {
@@ -276,8 +287,8 @@ struct AccountCard: View {
         let unavailable = reading.windows.keys.allSatisfy { reading.retainedWindows.contains($0) }
         return [
             stale ? nil : reported, prior.map { "Last report showed \($0.lowercased())" },
-            stale ? reading.unlimitedSpend.map { "Last reported spend \($0.formattedAmount)" } : reading.unlimitedSpend?.label,
-            unavailable && reported == nil && reading.unlimitedSpend == nil ? "Usage unavailable" : nil, reading.retainedWindows.isEmpty ? nil : "Previous meters shown",
+            stale ? reading.unlimitedSpend.map { "Last reported spend \($0.formattedAmount)" } : reading.unlimitedSpend?.label, reading.balance?.activityNote(in: locale),
+            unavailable && reported == nil && reading.unlimitedSpend == nil && reading.balance == nil ? "Usage unavailable" : nil, reading.retainedWindows.isEmpty ? nil : "Previous meters shown",
             stale ? "Updated \(reading.observedAt.formatted(.relative(presentation: .named)))" : nil
         ]
     }
@@ -329,6 +340,9 @@ struct AccountCard: View {
                     case let usage? where !usage.windows.isEmpty:
                         gauges(usage).firstTextMidlineGuide(role: role)
                         status
+                    case let usage? where usage.balance != nil:
+                        usage.balance.map { balance in balanceRow(balance, isCurrent: model.usage.is(\.current), role: role).firstTextMidlineGuide(role: role) }
+                        status
                     default: status?.firstTextMidlineGuide(role: role)
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -356,6 +370,14 @@ struct AccountCard: View {
             }
             operationStatus.map { _ in ProgressView().controlSize(.mini).allowsHitTesting(false).accessibilityHidden(true) }
         }.frame(width: extent, height: extent)
+    }
+
+    private func balanceRow(_ balance: AccountUsage.CreditBalance, isCurrent: Bool, role: Typography.Role) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: theme.spacing.sm) {
+            Text(balance.label).foregroundStyle(theme.colors[isCurrent ? .primary : .secondary])
+            Spacer(minLength: 0)
+            Text(balance.formattedRemaining(in: locale)).monospacedDigit().foregroundStyle(theme.colors[isCurrent ? .secondary : .muted]).layoutPriority(1)
+        }.font(theme.typography.font(for: role)).lineLimit(1)
     }
 
     private func gauges(_ usage: AccountUsage) -> some View {

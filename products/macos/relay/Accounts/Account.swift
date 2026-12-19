@@ -18,12 +18,14 @@ nonisolated enum Provider: String, CaseIterable, Codable, ErrorFactFormattable, 
     case claude
     case openAI
     case antigravity
+    case colab
 
     private var traits: (name: String, tool: String, desktop: String?) {
         switch self {
         case .claude: ("Claude", "Claude Code", nil)
         case .openAI: ("OpenAI", "Codex", "com.openai.codex")
         case .antigravity: ("Antigravity", "Antigravity CLI", "com.google.antigravity")
+        case .colab: ("Colab", "Colab CLI", nil)
         }
     }
 

@@ -96,6 +96,7 @@ internal import os
     private let claude: ClaudeClient
     private let codex: CodexClient
     private let antigravity: AntigravityClient
+    private let colab: ColabClient
     private let logger = Logging.Logger(label: String(reflecting: AccountStore.self))
     private let signposter: OSSignposter
     private let decoder = JSONDecoder(
@@ -108,6 +109,7 @@ internal import os
         claude = ClaudeClient(locations: locations, environment: environment)
         codex = CodexClient(locations: locations, environment: environment)
         antigravity = AntigravityClient(locations: locations, environment: environment)
+        colab = ColabClient(locations: locations, environment: environment)
     }
 
     var canReorderAccounts: Bool { lifecycle == .ready && accounts.count > 1 }
@@ -129,6 +131,7 @@ internal import os
         case .claude: claude
         case .openAI: codex
         case .antigravity: antigravity
+        case .colab: colab
         }
     }
 

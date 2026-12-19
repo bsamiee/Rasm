@@ -1,13 +1,13 @@
 # [RELAY]
 
-Relay shows Claude, OpenAI, and Antigravity subscription usage and switches accounts in the menu bar.
+Relay shows Claude, OpenAI, Antigravity, and Colab subscription usage and switches accounts in the menu bar.
 
 ## [01]-[STATE]
 
 One store owns every trigger and account state change, views call it and provider clients return results to it:
 - Views hold presentation state alone, the store holds sign-in state
 - `ProviderClient` implements switch, renew, sign-out, and active store reads once, over stores, locks, and usage each provider states
-- Sign-in takes no pasted code: Claude Code, `codex app-server`, and `agy` each catch their browser callback on a loopback port
+- Sign-in takes no pasted code: Claude Code, `codex app-server`, `agy`, and `gcloud` each catch their browser callback on a loopback port
 - Sign-ins write a fresh private store outside any turn, then one turn registers a new account or renews the account with the same identity
 - Temporary stores of refused, canceled, and renewing sign-ins are deleted, and a wrong account leaves every saved login alone
 - New accounts switch in only when their provider has no active account
@@ -130,7 +130,18 @@ Relay drives `agy` through one-shot commands, each inactive account under its ow
 - Removing the active account runs `agy logout`, and an inactive account's removal deletes its home alone
 - Relay sends no request to Google and calls no Antigravity endpoint
 
-## [05]-[PROCESSES]
+## [05]-[COLAB]
+
+Relay drives `colab` through one-shot commands using standard Google ADC files:
+- Active login reads and writes `$XDG_STATE_HOME/colab/adc.json` (`~/.local/state/colab/adc.json`)
+- Every inactive account keeps its ADC file at `Accounts/<id>/Colab/adc.json`
+- Sign-in runs `gcloud auth application-default login` in a temporary `CLOUDSDK_CONFIG` directory with the `colaboratory` scope and copies the resulting ADC file into the account store
+- `colab --auth adc usage` with `GOOGLE_APPLICATION_CREDENTIALS` pointed at the account's ADC file reports remaining compute units, hourly burn rate, and active assignment count
+- `invalid_grant` or `RefreshError` on standard error marks the login as ended
+- Removing the active account deletes the active ADC file without revoking shared Google Cloud grants
+- Relay sends no request to Google and calls no Colab endpoint directly
+
+## [06]-[PROCESSES]
 
 Relay spawns one login shell at launch and drives each provider through its native tools:
 - Every child except `codex app-server` runs under a timeout, the server puts one on each request
@@ -138,7 +149,7 @@ Relay spawns one login shell at launch and drives each provider through its nati
 - Failed login shell reads stop launch and show in the menu bar extra
 - Launch registers Relay as a login item while `SMAppService` reports it unregistered, so a login item turned off stays off
 
-## [06]-[INTERFACE]
+## [07]-[INTERFACE]
 
 Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfaceDelegate`) with `WindowRoot` and a fitted native `ScrollView` (`.safeAreaBar`, `.scrollEdgeEffectStyle(.soft)`, concentric scroll indicators):
 - Clicks and accessibility presses on the status item open the menu and close it again
@@ -162,7 +173,7 @@ Menu bar extra uses a `StatusItemSession` popover (`NSStatusItemExpandedInterfac
 - Move Up, Move Down, and drags reorder a card among its provider's accounts
 - Status item context menu contains Add Account and a divider when Relay has a store, followed by Quit Relay
 
-## [07]-[TELEMETRY]
+## [08]-[TELEMETRY]
 
 Relay logs through swift-log to `~/Library/Logs/app.rasm.relay/Relay.log`, or `<output.dir>/relay/logs/Relay.log`, one logger label per owning type:
 - File records are OpenTelemetry log records as JSON lines, `info` and above for `Relay` scopes and `warn` and above for every other scope

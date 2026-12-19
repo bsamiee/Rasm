@@ -188,8 +188,43 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
         var label: String { "Spent \(formattedAmount)" }
     }
 
+    enum BalanceUnit: String, Codable, Sendable { case computeUnit }
+
+    struct CreditBalance: Codable, Equatable, Sendable {
+        let remaining: Double
+        let unit: BalanceUnit
+        let hourlyRate: Double?
+        let activeAssignments: Int?
+
+        var label: String {
+            switch unit {
+            case .computeUnit: "Compute units"
+            }
+        }
+
+        func formattedRemaining(in locale: Locale) -> String {
+            let amount = remaining.formatted(.number.precision(.fractionLength(0...1)).locale(locale))
+            return switch unit {
+            case .computeUnit: "\(amount) CU"
+            }
+        }
+
+        func activityNote(in locale: Locale) -> String? {
+            let rate = hourlyRate.flatMap { value in value.isFinite && value > 0 ? value : nil }
+            let runway = rate.flatMap { hourly in
+                let hours = remaining / hourly
+                return hours.isFinite && hours > 0 ? Duration.seconds(hours * 3_600).formatted(.units(allowed: [.days, .hours], width: .narrow).locale(locale)) : nil
+            }
+            let parts = [
+                rate.map { "\($0.formatted(.number.precision(.fractionLength(0...2)).locale(locale))) CU/hr" }, activeAssignments.flatMap { count in count > 0 ? "\(count) active" : nil },
+                runway.map { "\($0) left" }
+            ].compactMap(\.self)
+            return parts.isEmpty ? nil : parts.joined(separator: readingSeparator)
+        }
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case windows, retainedWindows, ordinaryUsageAllowed, spendControlReached, restriction, retainedRestriction, unlimitedSpend, observedAt, signInExpiresAt
+        case windows, retainedWindows, ordinaryUsageAllowed, spendControlReached, restriction, retainedRestriction, unlimitedSpend, balance, observedAt, signInExpiresAt
     }
 
     let windows: OrderedDictionary<RateLimitKind, RateLimitWindow>
@@ -199,12 +234,13 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
     let restriction: Restriction?
     let retainedRestriction: Restriction?
     let unlimitedSpend: UnlimitedSpend?
+    let balance: CreditBalance?
     let observedAt: Date
     fileprivate(set) var signInExpiresAt: Date?
 
     init(
         windows: some Sequence<RateLimitWindow>, ordinaryUsageAllowed: Bool?, observedAt: Date, signInExpiresAt: Date?, spendControlReached: Bool? = nil, restriction: Restriction? = nil,
-        unlimitedSpend: UnlimitedSpend? = nil, retainedWindows: Set<RateLimitKind> = [], retainedRestriction: Restriction? = nil
+        unlimitedSpend: UnlimitedSpend? = nil, balance: CreditBalance? = nil, retainedWindows: Set<RateLimitKind> = [], retainedRestriction: Restriction? = nil
     ) {
         self.windows = OrderedDictionary(windows.lazy.map { window in (window.kind, window) }) { lhs, rhs in RateLimitWindow.moreRestrictive(lhs, rhs, observedAt: observedAt) }
         self.retainedWindows = retainedWindows
@@ -212,18 +248,19 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
         self.retainedRestriction = retainedRestriction
         self.spendControlReached = spendControlReached
         self.unlimitedSpend = unlimitedSpend
+        self.balance = balance
         (self.ordinaryUsageAllowed, self.observedAt, self.signInExpiresAt) = (ordinaryUsageAllowed, observedAt, signInExpiresAt)
     }
 
     init<Item>(
         windows source: some Sequence<Item>, ordinaryUsageAllowed: Bool?, observedAt: Date, signInExpiresAt: Date?, spendControlReached: Bool? = nil, restriction: Restriction? = nil,
-        unlimitedSpend: UnlimitedSpend? = nil, _ window: (Item) throws(AccountError) -> RateLimitWindow
+        unlimitedSpend: UnlimitedSpend? = nil, balance: CreditBalance? = nil, _ window: (Item) throws(AccountError) -> RateLimitWindow
     ) throws(AccountError) {
         do throws(AggregateError<AccountError>) {
             let windows = try AggregateError.traverse(source) { item in AggregateError.lift(Result(catching: { () throws(AccountError) in try window(item) }), \.self) }.get()
             self.init(
                 windows: windows, ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: signInExpiresAt, spendControlReached: spendControlReached,
-                restriction: restriction, unlimitedSpend: unlimitedSpend)
+                restriction: restriction, unlimitedSpend: unlimitedSpend, balance: balance)
         } catch { throw AccountError(.invalid(error)) }
     }
 
@@ -234,7 +271,8 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
                 windows: fields.decode([RateLimitWindow].self, forKey: .windows), ordinaryUsageAllowed: fields.decodeIfPresent(Bool.self, forKey: .ordinaryUsageAllowed),
                 observedAt: fields.decode(Date.self, forKey: .observedAt), signInExpiresAt: fields.decodeIfPresent(Date.self, forKey: .signInExpiresAt),
                 spendControlReached: fields.decodeIfPresent(Bool.self, forKey: .spendControlReached), restriction: fields.decodeIfPresent(Restriction.self, forKey: .restriction),
-                unlimitedSpend: fields.decodeIfPresent(UnlimitedSpend.self, forKey: .unlimitedSpend), retainedWindows: fields.decodeIfPresent(Set<RateLimitKind>.self, forKey: .retainedWindows) ?? [],
+                unlimitedSpend: fields.decodeIfPresent(UnlimitedSpend.self, forKey: .unlimitedSpend), balance: fields.decodeIfPresent(CreditBalance.self, forKey: .balance),
+                retainedWindows: fields.decodeIfPresent(Set<RateLimitKind>.self, forKey: .retainedWindows) ?? [],
                 retainedRestriction: fields.decodeIfPresent(Restriction.self, forKey: .retainedRestriction))
         }
     }
@@ -249,6 +287,7 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
             try fields.encodeIfPresent(retainedRestriction, forKey: .retainedRestriction)
             try fields.encodeIfPresent(retainedWindows.isEmpty ? nil : Array(windows.keys.filter { retainedWindows.contains($0) }), forKey: .retainedWindows)
             try fields.encodeIfPresent(unlimitedSpend, forKey: .unlimitedSpend)
+            try fields.encodeIfPresent(balance, forKey: .balance)
             try fields.encode(observedAt, forKey: .observedAt)
             try fields.encodeIfPresent(signInExpiresAt, forKey: .signInExpiresAt)
         }
@@ -286,7 +325,7 @@ nonisolated struct AccountUsage: Codable, Equatable, Sendable {
             }
         return Self(
             windows: Array(windows.values) + retained, ordinaryUsageAllowed: ordinaryUsageAllowed, observedAt: observedAt, signInExpiresAt: signInExpiresAt, spendControlReached: spendControlReached,
-            restriction: restriction, unlimitedSpend: unlimitedSpend, retainedWindows: Set(retained.map(\.kind)), retainedRestriction: retainedRestriction)
+            restriction: restriction, unlimitedSpend: unlimitedSpend, balance: balance, retainedWindows: Set(retained.map(\.kind)), retainedRestriction: retainedRestriction)
     }
 }
 
