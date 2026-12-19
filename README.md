@@ -84,6 +84,8 @@ Folder layout fences in Markdown take this tree shape (`├──`, `│`, `└�
 - Each concern has one mechanism, the same on every machine and in CI
 - Tool behavior comes from its source and docs at the installed version, and configuration sets only what departs from it
 - Package, download, and browser stores keyed by version or content stay at each tool's per-user location, caches derived from a checkout's sources and toolchain sit under `.cache/.build/<tool>`, which Xcode skips and no checkout copies, and outputs under `.artifacts/<tool>/<project>`
+- Nx shares one task cache across every checkout and worktree in `~/.nx`
+- Agents and shells leave `cacheDirectory`, `NX_CACHE_DIRECTORY`, and `NX_WORKSPACE_DATA_DIRECTORY` unset, as each gives a checkout an empty cache
 - Installs, cleanups, and deploys keep no backup, older generation, or replaced copy
 - Checkers fail their run on every finding
 - Ecosystems pin packages in their root catalog and lock, and targets build from the committed lock
