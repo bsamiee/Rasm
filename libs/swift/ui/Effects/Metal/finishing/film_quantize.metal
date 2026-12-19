@@ -44,12 +44,13 @@ struct Film_damage {
         const float4 window = float4(record.marks.window);
         const float2 canvas = window.z > 0.0F ? window.zw : float2(extent);
         const float2 origin = window.xy - canvas * 0.5F;
-        const float4 scratched = film_damage(color, float2(pixel) + 0.5F + origin, canvas, record.marks, [&](const Spot_parameters spot, const uint index, const float2 offset) {
-            const shader_scatter placement = index == 0U ? record.specks : index == 1U ? record.dirt : record.blotches;
-            const auto read =
-                scatter_reader(placement, site.place(), [&](const float2 sample) { return at.clamped(sample); }, site.bounds.xy - origin * site.pixel, metal::min(canvas.x, canvas.y) * site.pixel);
-            return spots(spot, placement.elements, offset, canvas, read);
-        });
+        const float4 scratched =
+            film_damage(color, float2(pixel) + 0.5F + origin, canvas, record.marks, [&](const Spot_parameters spot, const uint index, const float2 offset) __attribute__((noinline)) {
+                const shader_scatter placement = index == 0U ? record.specks : index == 1U ? record.dirt : record.blotches;
+                const auto read =
+                    scatter_reader(placement, site.place(), [&](const float2 sample) { return at.clamped(sample); }, site.bounds.xy - origin * site.pixel, metal::min(canvas.x, canvas.y) * site.pixel);
+                return spots(spot, placement.elements, offset, canvas, read);
+            });
         return site.shown(record.flutter.depth > 0.0F ? flicker(scratched, record.flutter) : scratched);
     }
 };
@@ -147,12 +148,12 @@ struct Jpeg {
         const Site site = at;
         const uint4 layout = jpeg_layout(record.color);
         const uint2 pixel = media_pixel(site.uv(), media_extent(site));
-        const auto coded = [&](const uint2 point, const uint2 stride) {
+        const auto coded = [&](const uint2 point, const uint2 stride) __attribute__((noinline)) {
             const float2 offset = (float2(point * stride) + 0.5F * float2(stride)) * site.pixel;
             const float3 straight = unpremultiply(site.linear(at.clamped(site.bounds.xy + offset))).rgb;
             return jpeg_encoded(layout, srgb_encoded(metal::saturate(straight)));
         };
-        const auto plane = [&](const uint channel) {
+        const auto plane = [&](const uint channel) __attribute__((noinline)) {
             const uint2 step = uint2(1U) << jpeg_shift(layout, channel);
             const uint2 coordinate = pixel / step;
             const uint2 block = coordinate & ~(jpeg_side - 1U);
