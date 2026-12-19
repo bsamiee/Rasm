@@ -1,6 +1,6 @@
 # [RUST]
 
-Rust targets hold `.rs` files of packages root `Cargo.toml` lists as workspace members. Placeholders: `<package>` names a package as Cargo prints it (`mesh-tools`), `<crate_name>` its library name as rustdoc names its JSON file (`mesh_tools`), `<crate>` a dependency, `<paths>` files a pass touches, `<target>` folder a session reduces, `<dir>` session scratch folder, `<roots>` folders holding Rust code, `<config>` the folder holding the repository's checker configuration, and `<rustc-src>` the unpacked `rustc-nightly-src` archive of the pinned nightly.
+Rust targets hold `.rs` files of packages root `Cargo.toml` lists as workspace members. Placeholders: `<package>` names a package as Cargo prints it (`mesh-tools`), `<crate_name>` its library name as rustdoc names its JSON file (`mesh_tools`), `<crate>` a dependency, `<paths>` files a pass touches, `<target>` folder a session reduces, `<dir>` session scratch folder, `<roots>` folders holding Rust code, and `<rustc-src>` the unpacked `rustc-nightly-src` archive of the pinned nightly.
 
 ## [01]-[SKILLS]
 
@@ -83,7 +83,7 @@ Maps list what each file of the target declares at each visibility level and who
 6. Importers: `use` items of `<package>` and each dependent resolving into `<crate_name>`, by the item id rustc resolved
 7. Text: sites spelling a name in a full path, macro, string, or message, and mentions across docs, skills, and manifests
 8. Like work: compare the target with sibling implementations across `<roots>`
-9. Nesting: blocks past one level, from Clippy's block count
+9. Nesting: decisions, callbacks and traversals that share inputs, state or a stopping condition
 10. Manifest rows: dependency rows no code of their package reads, and files no module tree reaches
 
 ```bash
@@ -107,9 +107,6 @@ jq -r --arg c <crate_name> '.paths as $p | first((select(.index[.root | tostring
     | .index[] | select(.crate_id == 0 and .inner.use.id != null) | ($p[.inner.use.id | tostring] // empty) as $t | select($t.crate_id == $k)
     | "\(.span.filename):\(.span.begin[0])\t\($t.path[-1])\t\(.inner.use.name)"' <dir>/cargo/doc/<dependent_crate_name>.json | sort
 rg -nw '<name>' .
-mkdir -p <dir>/clippy && cp <config>/clippy.toml <dir>/clippy/ && printf 'excessive-nesting-threshold = 1\n' >> <dir>/clippy/clippy.toml
-CLIPPY_CONF_DIR=<dir>/clippy cargo clippy --locked -p <package> --no-deps --all-targets --all-features --message-format json -- -D clippy::excessive_nesting |
-    jq -r 'select(.message.code.code == "clippy::excessive_nesting") | .message.spans[0] | "\(.file_name):\(.line_start)"' | sort -u
 cargo shear
 ```
 
@@ -121,15 +118,13 @@ Commands read by their own rules:
 - Narrowing: `cargo check` after a narrowed item reports `pub` items the root never reaches (`unreachable_pub`) and items no code reads (`dead_code`)
 - Derive readers: derive dropped from its type makes `cargo check` over the package and its dependents name each reader (E0599, E0369, E0277)
 - Importers: full paths at call sites (`<crate>::<item>(..)`) and macro bodies hold no `use` item, and `rg -nw` reads them
-- Nesting levels: each `{}` block and each `impl`, `trait`, and inline `mod` item, and methods hold one nested block fewer than free functions
-- Nesting gaps: `match` arms and closures without braces and combinator chains count none, and the map reads them per member
-- Nesting scope: Clippy exits 101 on a site, and `--no-deps` lints `<package>` alone, as path dependencies past the threshold stop compilation
-- Shear: `shear/unused_workspace_dependency` lists catalog rows held for later members, and those rows stay
+- Nesting: distinguish the operation that visits items from the policy that chooses, skips or stops. A block can bound a borrow or release a guard
+- Shear: remove an unused workspace dependency when its last member drops it
 - Shear gaps: artifact dependencies read through `env!("CARGO_BIN_FILE_<NAME>")` and lint fixture files outside any module tree read as unused
 
 ## [04]-[MECHANISMS]
 
-Rust resolves types, values, and macros in separate namespaces and attaches members to a type through `impl` blocks. One concept under one name is a type holding its constructors, constants, conversions, and members as associated items. Most cuts delete a free item, hand-written `impl`, or constant by moving its job onto its type, a derive, or a std member. Lints `[workspace.lints]` sets to `deny` decide which forms compile: `unreachable_pub` sets each item's level, `multiple_inherent_impl` holds one inherent `impl` per type, `partial_pub_fields` makes a struct plain data or guarded whole, and `inline_modules` puts each module in its own file.
+Choose the owner from the inputs. Methods borrow or consume a receiver. Free functions can combine independent inputs. Separate `impl` blocks can express different bounds or operations available only in a particular state. Restrict writes to fields whose values depend on one another.
 
 [NAMES]:
 - Namespaces: one `use` imports a module and its same-named function, and tuple or unit struct names are both type and constructor (`Meters(1.0)`)
@@ -153,7 +148,7 @@ Rust resolves types, values, and macros in separate namespaces and attaches memb
 - Enums: variants hold their state's data, and one `match` over every variant replaces flags tested beside an `Option`
 - Iterators: `Iterator` and `itertools` adapters, `try_collect`, `partition_result`, set operators, and `gen` blocks hold each walk over a sequence
 - Errors: return a source that explains the whole failure. For new failure cases, use one `thiserror` enum with `#[from]` or typed context
-- Flat chains: let chains, `?` inside `try` blocks, and tuple `match` with match guards replace nested `match`, `if let`, and closures
+- Decisions: match values already available together. Keep fallible work in its arm. Use `?` when the first failure ends the operation
 - Platforms: `cfg_select!` chooses differing expressions inside one item, and `#[cfg]` gates items one platform holds alone
 - Traits: extension traits take public blanket implementations (`impl<T: Iterator> IterExt for T`), and repeated bounds sit once on their `impl` block
 - Macros: local `macro_rules!` states one table no derive reaches once (a field list generating a codec's read and write)
