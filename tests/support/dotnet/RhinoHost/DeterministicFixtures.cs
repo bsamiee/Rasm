@@ -1,4 +1,6 @@
+using System.Collections.Generic;
 using System.Drawing;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.Benchmarking;
@@ -86,17 +88,20 @@ public static class DeterministicFixtures {
     }
 
     public static SceneSummary PopulateScene(RhinoDoc doc, SceneSpec spec, CancellationToken cancellationToken = default) {
+        static void RequireCount(int count, int minimum = 0, [CallerArgumentExpression(nameof(count))] string member = "")
+            => ArgumentOutOfRangeException.ThrowIfLessThan(count, minimum, member[(member.LastIndexOf('.') + 1)..]);
+
         ArgumentNullException.ThrowIfNull(doc);
         ArgumentNullException.ThrowIfNull(spec);
         cancellationToken.ThrowIfCancellationRequested();
-        ArgumentOutOfRangeException.ThrowIfNegative(spec.LayerCount, nameof(spec.LayerCount));
-        ArgumentOutOfRangeException.ThrowIfNegative(spec.CurveCount, nameof(spec.CurveCount));
-        ArgumentOutOfRangeException.ThrowIfNegative(spec.SurfaceCount, nameof(spec.SurfaceCount));
-        ArgumentOutOfRangeException.ThrowIfNegative(spec.BrepCount, nameof(spec.BrepCount));
-        ArgumentOutOfRangeException.ThrowIfNegative(spec.MeshResolution, nameof(spec.MeshResolution));
-        ArgumentOutOfRangeException.ThrowIfNegative(spec.BlockDefinitionCount, nameof(spec.BlockDefinitionCount));
-        ArgumentOutOfRangeException.ThrowIfNegative(spec.InstancesPerBlock, nameof(spec.InstancesPerBlock));
-        ArgumentOutOfRangeException.ThrowIfLessThan(spec.ObjectsPerBlock, spec.BlockDefinitionCount == 0 ? 0 : 1, nameof(spec.ObjectsPerBlock));
+        RequireCount(spec.LayerCount);
+        RequireCount(spec.CurveCount);
+        RequireCount(spec.SurfaceCount);
+        RequireCount(spec.BrepCount);
+        RequireCount(spec.MeshResolution);
+        RequireCount(spec.BlockDefinitionCount);
+        RequireCount(spec.InstancesPerBlock);
+        RequireCount(spec.ObjectsPerBlock, spec.BlockDefinitionCount is 0 ? 0 : 1);
         _ = checked((spec.MeshResolution + 1) * (spec.MeshResolution + 1));
         int direct = checked(spec.CurveCount + spec.SurfaceCount + spec.BrepCount);
         int grids = spec.MeshResolution > 0 ? 1 : 0;
@@ -108,7 +113,7 @@ public static class DeterministicFixtures {
         try {
             int[] layers = AddLayers(doc, edits, spec.LayerCount, new DeterministicLcg(spec.Seed), cancellationToken);
             int current = doc.Layers.CurrentLayerIndex;
-            int LayerIndex(int item) => layers.Length == 0 ? current : layers[item % layers.Length];
+            int LayerIndex(int item) => layers.Length is 0 ? current : layers[item % layers.Length];
 
             BoundingBox AddShapes<T>(BoundingBox initial, int count, uint seed, int first, Func<DeterministicLcg, int, int, (T Shape, DeterministicLcg Next)> build)
                 where T : GeometryBase {
@@ -134,10 +139,10 @@ public static class DeterministicFixtures {
                 static (rng, index, columns) => BuildBox(rng, GridOffset(index, columns, 8d * 1.4d), 8d, 2d));
             BoundingBox bounds = AddShapes(solids, grids, unchecked(spec.Seed + 4u), direct,
                 (rng, _, _) => (CreateGridMesh(spec.MeshResolution, spec.MeshResolution, perturbation: 0.75d, seed: rng.State), rng));
-            BoundingBox placed = AddBlocks(spec, edits, bounds, cancellationToken, (definition, pose, index) => {
+            BoundingBox placed = AddBlocks(spec, edits, bounds, (definition, pose, index) => {
                 attributes.LayerIndex = LayerIndex(direct + grids + index);
                 return doc.Objects.AddInstanceObject(definition, pose, attributes);
-            });
+            }, cancellationToken);
             cancellationToken.ThrowIfCancellationRequested();
             return new SceneSummary(objects, placed);
         } catch (Exception failure) {
@@ -162,7 +167,7 @@ public static class DeterministicFixtures {
         return layers;
     }
 
-    private static BoundingBox AddBlocks(SceneSpec spec, SceneEdits edits, BoundingBox initial, CancellationToken cancellationToken, Func<int, Transform, int, Guid> place) {
+    private static BoundingBox AddBlocks(SceneSpec spec, SceneEdits edits, BoundingBox initial, Func<int, Transform, int, Guid> place, CancellationToken cancellationToken) {
         int columns = GridColumns(spec.ObjectsPerBlock);
         return Enumerable.Range(0, spec.BlockDefinitionCount).Aggregate(
             (Definitions: new DeterministicLcg(unchecked(spec.Seed + 5u)), Placements: new DeterministicLcg(unchecked(spec.Seed + 6u)), Bounds: initial),
@@ -177,7 +182,7 @@ public static class DeterministicFixtures {
                 try {
                     cancellationToken.ThrowIfCancellationRequested();
                     (int id, string name) = edits.AddDefinition(parts);
-                    Point3d[] memberCorners = spec.InstancesPerBlock == 0
+                    Point3d[] memberCorners = spec.InstancesPerBlock is 0
                         ? []
                         : [.. parts.SelectMany(static part => part.GetBoundingBox(accurate: false).GetCorners())];
                     placed = Enumerable.Range(0, spec.InstancesPerBlock)
@@ -206,18 +211,18 @@ public static class DeterministicFixtures {
 
         internal void AddObject(Guid id, string name, int index)
             => _ = Tracked(id != Guid.Empty ? id : throw new InvalidOperationException(
-                    FormattableString.Invariant($"Rhino declined fixture object {index} ({name}).")),
+                    string.Create(CultureInfo.InvariantCulture, $"Rhino declined fixture object {index} ({name}).")),
                 "object", key => doc.Objects.FindId(key) is not { } found || doc.Objects.Delete(found, quiet: true, ignoreModes: true));
 
         internal int AddLayer(Layer layer, int index)
             => Tracked(doc.Layers.Add(layer) switch {
-                < 0 => throw new InvalidOperationException(FormattableString.Invariant($"Rhino declined fixture layer {index}.")),
+                < 0 => throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Rhino declined fixture layer {index}.")),
                 var added => added,
             }, "layer", key => doc.Layers.Delete(key, quiet: true));
 
         internal (int Index, string Name) AddDefinition(IEnumerable<GeometryBase> parts) {
             string name = doc.InstanceDefinitions.GetUnusedInstanceDefinitionName();
-            return (Tracked(doc.InstanceDefinitions.Add(name, string.Empty, Point3d.Origin, parts) switch {
+            return (Tracked(doc.InstanceDefinitions.Add(name, "", Point3d.Origin, parts) switch {
                 < 0 => throw new InvalidOperationException($"Rhino declined fixture block '{name}'."),
                 var added => added,
             }, "block definition", key => doc.InstanceDefinitions.Delete(key, deleteReferences: false, quiet: true)), name);
@@ -225,7 +230,7 @@ public static class DeterministicFixtures {
 
         private T Tracked<T>(T id, string kind, Func<T, bool> remove) {
             _undo.Push(IO.lift(() => remove(id) ? unit : throw new InvalidOperationException(
-                FormattableString.Invariant($"Rhino could not remove fixture {kind} {id}."))));
+                string.Create(CultureInfo.InvariantCulture, $"Rhino could not remove fixture {kind} {id}."))));
             return id;
         }
 
@@ -271,9 +276,7 @@ public static class DeterministicFixtures {
     private static Mesh PrepareMesh(Mesh? created, DeterministicLcg rng, double amplitude, bool solid = false) {
         Mesh mesh = created ?? throw new InvalidOperationException("Rhino could not construct the fixture mesh.");
         try {
-            _ = when(amplitude > 0d,
-                when(solid, IO.lift(() => ignore(mesh.Vertices.CombineIdentical(ignoreNormals: true, ignoreAdditional: true)))).As() >>
-                IO.lift(() => PerturbMesh(mesh.Vertices, rng, amplitude))).As().Run();
+            _ = when(amplitude > 0d, IO.lift(() => PerturbMesh(mesh.Vertices, rng, amplitude, solid))).As().Run();
             return mesh.Compact() && mesh.Normals.ComputeNormals() && mesh.IsValid && (!solid || mesh.IsSolid)
                 ? mesh
                 : throw new InvalidOperationException("Rhino could not finish the fixture mesh.");
@@ -283,12 +286,13 @@ public static class DeterministicFixtures {
         }
     }
 
-    private static void PerturbMesh(MeshVertexList vertices, DeterministicLcg rng, double amplitude)
-        => _ = toSeq(LanguageExt.List.unfold(rng, static cursor => Some(SampleVector(cursor, -1d, 1d)))
-                .Take(vertices.Count).Index())
-            .Iter(row => ignore(vertices.SetVertex(row.Index, vertices.Point3dAt(row.Index) + row.Item * amplitude)
+    private static void PerturbMesh(MeshVertexList vertices, DeterministicLcg rng, double amplitude, bool solid) {
+        _ = solid && vertices.CombineIdentical(ignoreNormals: true, ignoreAdditional: true);
+        LanguageExt.List.iter(LanguageExt.List.unfold(rng, static cursor => Some(SampleVector(cursor, -1d, 1d))).Take(vertices.Count),
+            (index, offset) => _ = vertices.SetVertex(index, vertices.Point3dAt(index) + offset * amplitude)
                 ? unit
-                : throw new InvalidOperationException(FormattableString.Invariant($"Rhino declined displacement of fixture vertex {row.Index}."))));
+                : throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture, $"Rhino declined displacement of fixture vertex {index}.")));
+    }
 
     private static (ImmutableArray<T> Shapes, DeterministicLcg Next) GenerateGeometry<T>(
         DeterministicLcg seed, int count, Func<DeterministicLcg, int, (T Shape, DeterministicLcg Next)> build) where T : GeometryBase {
@@ -307,7 +311,7 @@ public static class DeterministicFixtures {
 
     private static void Recover<T>(IO<T> cleanup, Exception failure)
         => _ = cleanup.RunSafe().Match(Succ: static _ => unit,
-            Fail: errors => throw new AggregateException(errors.AsIterable().Select(static error => error.ToException()).Prepend(failure)));
+            Fail: errors => throw new AggregateException([failure, .. errors.AsIterable().Map(static error => error.ToException())]));
 
     private static T RequireGeometry<T>(T? geometry) where T : GeometryBase {
         try {

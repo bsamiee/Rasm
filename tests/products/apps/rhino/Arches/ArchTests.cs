@@ -239,8 +239,10 @@ public sealed class ArchTests {
         ArchRail rail = ArchRail.Of(line).ThrowIfFail();
         Assert.Equal(1d, ArchRail.Division.On(rail, pier, capacity).ThrowIfFail().Span().ThrowIfFail());
         Expect.FailedReason(ArchRail.Division.On(rail, pier, capacity + 1), ArchReason.CurveShort);
-        Expect.FailedReason(Springings.Semicircle.Rowed(new ArchRow(int.MaxValue) { Rail = rail, Pier = Some(pier) }), ArchReason.TooManyBays);
         ArchState state = new(Springings.Semicircle with { Row = new ArchRow { Rail = rail, Pier = Some(pier) } }, [], 1d);
-        Assert.Equal(state.Arch.RowCapacity, ArchGuides.Bays.Domain(state).Nearest(int.MaxValue).At);
+        (int stopped, Option<Error> refusal) = ArchGuides.Bays.Domain(state).Nearest(int.MaxValue);
+        Assert.Equal(state.Arch.RowCapacity, stopped);
+        Assert.Equal(ArchReason.TooManyBays, Assert.Single(refusal.ToSeq()).Single<Fault<ArchReason>>().Reason.ToFin().ThrowIfFail());
+        Expect.FailedReason(state.Arch.Rowed(state.Arch.Row with { Bays = stopped + 1 }), ArchReason.TooManyBays);
     }
 }

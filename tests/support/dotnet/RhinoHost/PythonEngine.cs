@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.PlugIns;
 using Rhino.Runtime;
@@ -9,12 +10,12 @@ namespace Rasm.RhinoCommon.Host;
 
 [CollectionDefinition]
 public sealed class PythonEngine : ICollectionFixture<PythonEngine>, IAsyncLifetime {
-    private static readonly Guid s_ironPython = new("814d908a-e25c-493d-97e9-ee3861957f49");
+    private static readonly Guid s_ironPython = new(0x814d908a, 0xe25c, 0x493d, 0x97, 0xe9, 0xee, 0x38, 0x61, 0x95, 0x7f, 0x49);
 
     public async ValueTask InitializeAsync()
         => _ = await RhinoHost.RunAsync(
-            (IO.lift<Unit>(EnsureRegistered).OnMainThread
-                >> RhinoHost.Headless(static doc => IO.lift<Unit>(() => EvaluateField(doc))))
+            (IO.lift(EnsureRegistered).OnMainThread
+                >> RhinoHost.Headless(static doc => IO.lift(() => EvaluateField(doc))))
             .Ensuring(RhinoFaults.Current.Checked("while initializing text-field evaluation", static line => TestContext.Current.SendDiagnosticMessage(line))))
             .ConfigureAwait(false);
 
@@ -41,14 +42,14 @@ public sealed class PythonEngine : ICollectionFixture<PythonEngine>, IAsyncLifet
     }
 
     private static Fin<Unit> EvaluateField(RhinoDoc doc) {
-        string key = nameof(PythonEngine);
+        const string Key = nameof(PythonEngine);
         string expected = RhinoApp.Version.ToString();
-        _ = doc.Strings.SetString(key, expected);
-        string formula = $"%<{nameof(TextFields.DocumentText)}(\"{key}\")>%";
-        bool evaluated = TextFields.TryFormat(formula, doc, out string actual);
+        _ = doc.Strings.SetString(Key, expected);
+        const string Formula = $"%<{nameof(TextFields.DocumentText)}(\"{Key}\")>%";
+        bool evaluated = TextFields.TryFormat(Formula, doc, out string actual);
         return evaluated && string.Equals(expected, actual, StringComparison.Ordinal)
             ? unit
-            : Fault.Of(evaluated ? RhinoReason.Mismatched : RhinoReason.Declined, (Field: formula, Expected: expected, Actual: actual,
-                PlugIn: PlugIn.PathFromId(s_ironPython), Mode: RhinoPlatform.Mode));
+            : Fault.Of(evaluated ? RhinoReason.Mismatched : RhinoReason.Declined, (Field: Formula, expected, actual,
+                PlugIn: PlugIn.PathFromId(s_ironPython), RhinoPlatform.Mode));
     }
 }

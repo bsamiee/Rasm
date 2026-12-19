@@ -1,6 +1,7 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.RhinoCommon.Documents.Contents;
+using Rasm.RhinoCommon.Documents.Host;
 using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Documents.Benchmarks.Contents;
@@ -25,15 +26,16 @@ public class DocumentStatisticsBenchmarks {
 
     [GlobalSetup]
     public void Prepare()
-        => _scope = RhinoBenchHost.OpenSession(Cancellation, RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
-            SceneSpec scene = _scene = new(CurveCount: Curves, InstancesPerBlock: InstancesPerBlock);
+        => _scope = RhinoBenchHost.OpenSession(RhinoBenchHost.HeadlessDocument, (document, cancellation) => {
+            SceneSpec scene = new(CurveCount: Curves, InstancesPerBlock: InstancesPerBlock);
+            _scene = scene;
             int placements = scene.BlockDefinitionCount * scene.InstancesPerBlock;
             int visible = scene.CurveCount + scene.SurfaceCount + scene.BrepCount + (scene.MeshResolution > 0 ? 1 : 0) + placements;
-            SceneSummary populated = RhinoBenchHost.OnMainThread(() => DeterministicFixtures.PopulateScene(document, scene, cancellation));
+            SceneSummary populated = RhinoBenchHost.Run(IO.lift(() => DeterministicFixtures.PopulateScene(document, scene, cancellation)).OnMainThread, cancellation);
             DigestValidator.Require(nameof(Prepare), populated.ObjectCount == visible && populated.Bounds.IsValid);
             _read = DocumentStatistics.Read(document);
             _expected = Digest(RhinoBenchHost.Run(_read, cancellation));
-        }).Scope;
+        }, Cancellation).Scope;
 
     [Benchmark]
     public DocumentStatistics Read() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_read));

@@ -86,11 +86,11 @@ public sealed class LookTests(Fixtures fixtures) {
         (Seq<EffectEntry> initialEffects, Seq<EffectEntry> seededEffects, int count, int total, string latest, string echoed, bool undone, EffectChain priorStack, Seq<Option<Guid>> priorLook, bool redone,
             EffectChain restoredStack, Seq<Option<Guid>> activeLook) = await RhinoHost.RunAsync((
             from enabled in Scopes.Changed(() => doc.UndoRecordingEnabled, value => doc.UndoRecordingEnabled = value, value: true)
-            from initialEffects in EffectList.Read(doc)
+            from beforeSeeding in EffectList.Read(doc)
             from saved in LookLibrary.Edit(doc, new LookEdit.Saved(first), first.Name)
             from added in LookLibrary.Edit(doc, new LookEdit.Saved(next), next.Name)
             from initial in LookLibrary.Apply(doc, first, first.Name)
-            from seededEffects in EffectList.Read(doc)
+            from afterSeeding in EffectList.Read(doc)
             from library in LookLibrary.Of(doc).Read
             let room = Studio.Room(doc) with { Looks = Assert.Single(library), ActiveLook = Some(first.Id) }
             let band = Assert.Single(new TestStrip(new StripSource.Looks()).Bands(room), item => string.Equals(item.Label, next.Name, StringComparison.Ordinal))
@@ -105,7 +105,7 @@ public sealed class LookTests(Fixtures fixtures) {
             from redo in IO.lift(doc.Redo)
             from restored in EffectList.State<DarkroomEffect, EffectChain>(doc)
             from active in LookLibrary.ActiveLook(doc).Read
-            select (initialEffects, seededEffects, before, records.Length, records[0].Description, echo, undo, prior, previous, redo, restored, active)).OnMainThread);
+            select (beforeSeeding, afterSeeding, before, records.Length, records[0].Description, echo, undo, prior, previous, redo, restored, active)).OnMainThread);
 
         Guid darkroom = typeof(DarkroomEffect).GUID;
         Assert.Single(seededEffects, entry => entry.Id == darkroom);

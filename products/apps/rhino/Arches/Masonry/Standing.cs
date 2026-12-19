@@ -286,7 +286,7 @@ internal sealed class Standing {
 
         private void Release(TKey key, Flight? flight) {
             lock (_gate) {
-                if (flight is not null && flight.Leave() && _running.TryGetValue(key, out Flight? current) && current == flight) {
+                if (flight?.Leave() is true && _running.TryGetValue(key, out Flight? current) && current == flight) {
                     _running.Remove(key);
                     flight.Cancel();
                 }

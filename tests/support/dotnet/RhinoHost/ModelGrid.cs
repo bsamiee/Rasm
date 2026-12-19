@@ -20,7 +20,7 @@ public static class ModelGrid {
 
     public static Gen<double> Fraction { get; } = Gen.Int[0, 1000].Select(static step => step / 1000d);
 
-    public static Gen<Vector3d> Direction { get; } = Gen.Frequency<Vector3d>(
+    public static Gen<Vector3d> Direction { get; } = Gen.Frequency(
         (1, Gen.OneOf(Vector3d.XAxis, -Vector3d.XAxis, Vector3d.YAxis, -Vector3d.YAxis, Vector3d.ZAxis, -Vector3d.ZAxis)),
         (7, Gen.Double.Unit.Select(Gen.Double.Unit, static (height, azimuth) => {
             double z = double.Lerp(-1d, 1d, height);
@@ -29,7 +29,7 @@ public static class ModelGrid {
             return new Vector3d(radius * cos, radius * sin, z);
         })));
 
-    private static readonly Gen<double> s_angle = Gen.Frequency<double>(
+    private static readonly Gen<double> s_angle = Gen.Frequency(
         (1, Gen.OneOf(0d, double.Pi / 2d, -double.Pi / 2d, double.Pi)),
         (7, Gen.Double.Unit.Select(Gen.OneOf(1d, -1d), static (share, sign) => share * sign * double.Pi)));
 

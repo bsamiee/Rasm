@@ -210,11 +210,12 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from ring in Arch.Definition.Add(doc, arch)
             from picked in Calls.Accepted(() => doc.Objects.Select(parent))
             from opened in Macro.Of(WallOpening.Definition).Run(doc)
+            let owner = Assert.IsType<RhinoObject>(doc.Objects.FindId(ring), exactMatch: false)
+            from attached in IO.lift(Arch.Definition.State(owner))
+            from fit in IO.lift(attached.Wall.ToFin())
             from cut in IO.lift(() => {
                 Assert.True(Assert.IsType<RhinoObject>(doc.Objects.FindId(parent), exactMatch: false).IsHidden);
-                RhinoObject owner = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(ring));
-                Arch attached = Arch.Definition.State(owner).ThrowIfFail();
-                Assert.Equal(2d, attached.Wall.ToFin().ThrowIfFail().Depth, doc.ModelAbsoluteTolerance);
+                Assert.Equal(2d, fit.Depth, doc.ModelAbsoluteTolerance);
                 RhinoObject child = Assert.Single(doc.Objects, obj => !obj.IsHidden && obj.Id != ring);
                 Brep pierced = Assert.IsType<Brep>(child.Geometry);
                 Assert.False(pierced.IsPointInside(new Point3d(-5.5, 1d, -1.75), doc.ModelAbsoluteTolerance, strictlyIn: true));
@@ -224,14 +225,15 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from cleared in IO.lift(doc.Objects.UnselectAll)
             from selected in Calls.Accepted(() => doc.Objects.Select(ring))
             from moved in RhinoHost.Observed(
-                DocumentEvents.ObjectReplaced.In(doc).Choose(change => change.Added.Id == cut || change.Deleted.Exists(old => old.Id == cut) ? Some(cut) : None),
+                DocumentEvents.ObjectReplaced.In(doc).Choose(change => change.Added.Id == cut || change.Deleted.Id == cut ? Some(cut) : None),
                 Calls.Script(doc, "! _Move w0,0,0 w2,0,0"))
             from recut in IO.lift(() => {
                 Brep remaining = Assert.IsType<Brep>(Assert.IsType<RhinoObject>(doc.Objects.FindId(cut), exactMatch: false).Geometry);
                 Assert.True(remaining.IsPointInside(new Point3d(-5.5, 1d, -1.75), doc.ModelAbsoluteTolerance, strictlyIn: true));
                 Assert.False(remaining.IsPointInside(new Point3d(7.5, 1d, -1.75), doc.ModelAbsoluteTolerance, strictlyIn: true));
-                RhinoObject arch = Assert.IsType<RhinoObject>(doc.Objects.FindId(ring), exactMatch: false);
-                Assert.Equal(0.5d, arch.Geometry.GetBoundingBox(accurate: true).Diagonal.Z, doc.ModelAbsoluteTolerance);
+                Assert.True(Assert.IsType<RhinoObject>(doc.Objects.FindId(parent), exactMatch: false).IsHidden);
+                RhinoObject movedRing = Assert.IsType<RhinoObject>(doc.Objects.FindId(ring), exactMatch: false);
+                Assert.Equal(0.5d, movedRing.Geometry.GetBoundingBox(accurate: true).Diagonal.Z, doc.ModelAbsoluteTolerance);
             }).OnMainThread
             select recut));
     }
@@ -251,18 +253,18 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from placed in Arch.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(wall))
             from cut in Macro.Of(WallOpening.Definition).Run(doc)
+            let owner = Assert.IsType<RhinoObject>(doc.Objects.FindId(placed), exactMatch: false)
+            from opened in IO.lift(Arch.Definition.State(owner))
+            from fit in IO.lift(opened.Wall.ToFin())
             from freed in IO.lift(() => {
-                RhinoObject owner = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(placed));
-                Arch opened = Arch.Definition.State(owner).ThrowIfFail();
-                Assert.Equal(2d, opened.Wall.ToFin().ThrowIfFail().Depth, doc.ModelAbsoluteTolerance);
-                Brep[] leaves = doc.Objects.Where(static found => !found.IsHidden).Select(static found => found.Geometry).OfType<Brep>().ToArray();
-                Assert.NotEmpty(leaves);
+                Assert.Equal(2d, fit.Depth, doc.ModelAbsoluteTolerance);
+                Brep[] leaves = [.. doc.Objects.Where(static found => !found.IsHidden).Select(static found => found.Geometry).OfType<Brep>()];
                 Assert.DoesNotContain(leaves, leaf => leaf.IsPointInside(atOpening, doc.ModelAbsoluteTolerance, strictlyIn: true));
                 Assert.Contains(leaves, leaf => leaf.IsPointInside(behindOpening, doc.ModelAbsoluteTolerance, strictlyIn: true));
             })
             from restored in WallOpening.For(doc, placed, restore: true)
             from repaired in IO.lift(() => {
-                RhinoObject source = Assert.IsAssignableFrom<RhinoObject>(doc.Objects.FindId(wall));
+                RhinoObject source = Assert.IsType<RhinoObject>(doc.Objects.FindId(wall), exactMatch: false);
                 Assert.False(source.IsHidden);
                 Brep whole = Assert.IsType<Brep>(source.Geometry);
                 Assert.True(whole.IsPointInside(atOpening, doc.ModelAbsoluteTolerance, strictlyIn: true));

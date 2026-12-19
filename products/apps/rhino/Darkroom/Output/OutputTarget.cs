@@ -26,7 +26,6 @@ using Rasm.Traversals;
 using Rasm.UI.Editing.Properties;
 using Rhino;
 using Rhino.PlugIns;
-using Rhino.Render;
 using UniformTypeIdentifiers;
 
 namespace Darkroom.Output;
@@ -381,7 +380,7 @@ internal closed record OutputTarget {
            from encoded in IO.lift(camera.Traverse(static view => s_camera.Encode(view)
                .Map(static stored => Encoding.UTF8.GetString(stored.Bytes.Span))).As())
            let fields = toMap(Seq((nameof(PlugIn.Version), plugIn.Version), (nameof(PlugIn.Id), product.ToString("D", CultureInfo.InvariantCulture)),
-               (nameof(RenderSettings.ImageUnitSystem), settings.Unit.ToString())))
+               (nameof(Rhino.Render.RenderSettings.ImageUnitSystem), settings.Unit.ToString())))
            select new FileMetadata(plugIn.Name, created, settings.Density, encoded.Fold(fields, static (held, view) => held.Add(nameof(CameraView), view)));
 
     // --- [RENDERING]

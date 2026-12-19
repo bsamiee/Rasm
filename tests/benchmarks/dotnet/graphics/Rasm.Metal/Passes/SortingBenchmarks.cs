@@ -26,7 +26,11 @@ public class SortingBenchmarks : FramePassBenchmarks {
     [ParamsAllValues]
     public SortingRegime Regime { get; init; }
 
-    private protected override PixelExtent Output => Regime is SortingRegime.TailQuantiles ? s_bounds : Extent;
+    private protected override PixelExtent Output
+        => Regime switch {
+            SortingRegime.HorizontalSpans => Extent,
+            SortingRegime.TailQuantiles => s_bounds,
+        };
 
     private protected override int ExpectedStages
         => Regime switch {

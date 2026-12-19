@@ -40,7 +40,7 @@ public class ImageFileBenchmarks : CodecBenchmarks<ImageFile, PixelFrame> {
             Option<Rectangle> guideWindow = Format switch {
                 DeliveryFormat.ExrGuidesZip => new Rectangle(0, 0, extent.Width, extent.Height),
                 DeliveryFormat.ExrMultipartZip => new Rectangle(-extent.Width / 8, extent.Height / 4, extent.Width, extent.Height / 2),
-                _ => None,
+                DeliveryFormat.Png16 or DeliveryFormat.FloatTiff or DeliveryFormat.ExrBeautyZip => None,
             };
             return Format switch {
                 DeliveryFormat.Png16 => new ImageFile.Raster(
@@ -54,32 +54,30 @@ public class ImageFileBenchmarks : CodecBenchmarks<ImageFile, PixelFrame> {
     }
 
     [Benchmark]
-    public override PixelFrame Read() => ImageFile.Read(SavedPath, Format is DeliveryFormat.Png16 or DeliveryFormat.FloatTiff ? None : Some(Plates.Beauty)).Run();
+    public override PixelFrame Read()
+        => ImageFile.Read(SavedPath, Format switch {
+            DeliveryFormat.Png16 or DeliveryFormat.FloatTiff => None,
+            DeliveryFormat.ExrBeautyZip or DeliveryFormat.ExrGuidesZip or DeliveryFormat.ExrMultipartZip => Some(Plates.Beauty),
+        }).Run();
 
     // --- [VERIFICATION]
 
     private protected override void Validate(ImageFile image, PixelFrame decoded) {
-        switch (image) {
-            case ImageFile.Raster raster:
-                DigestValidator.Require($"{Format} samples", Holds(raster.Frame, decoded, OutputDepth.UInt16));
-                break;
-            case ImageFile.Tiff tiff:
-                DigestValidator.Require($"{Format} samples", Holds(tiff.Frame, decoded, OutputDepth.Float32));
-                break;
-            case ImageFile.Exr exr:
-                ValidateLayers(exr, decoded);
-                break;
-            case ImageFile.Dng or ImageFile.Document:
-                throw new InvalidOperationException($"Unexpected codec fixture for {Format}.");
-        }
+        Action validate = image switch {
+            ImageFile.Raster raster => () => DigestValidator.Require($"{Format} samples", Holds(raster.Frame, decoded, OutputDepth.UInt16)),
+            ImageFile.Tiff tiff => () => DigestValidator.Require($"{Format} samples", Holds(tiff.Frame, decoded, OutputDepth.Float32)),
+            ImageFile.Exr exr => () => ValidateLayers(exr, decoded),
+            ImageFile.Dng or ImageFile.Document => throw new InvalidOperationException($"Unexpected codec fixture for {Format}."),
+        };
+        validate();
     }
 
     private void ValidateLayers(ImageFile.Exr image, PixelFrame beauty) {
         DigestValidator.Require($"{Format} layer names", ImageFile.Layers(SavedPath).Run().Order(StringComparer.Ordinal)
-            .SequenceEqual(image.Layers.Choose(static layer => layer.Name).Order(StringComparer.Ordinal)));
+            .SequenceEqual(image.Layers.Choose(static layer => layer.Name).Order(StringComparer.Ordinal), StringComparer.Ordinal));
         _ = image.Layers.Iter(layer => {
             PixelFrame decoded = layer.Name == Some(Plates.Beauty) ? beauty : ImageFile.Read(SavedPath, layer.Name).Run();
-            string label = $"{Format} {layer.Name.IfNone(string.Empty)}";
+            string label = $"{Format} {layer.Name.IfNone("")}";
             DigestValidator.Require($"{label} content", layer.Pixels.Content == decoded.Content);
             DigestValidator.Require($"{label} samples", Holds(layer.Pixels, decoded,
                 layer.Pixels.Content is PixelContent.Values ? OutputDepth.Float32 : image.Depth));

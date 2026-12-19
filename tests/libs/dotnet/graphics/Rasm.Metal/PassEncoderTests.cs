@@ -60,7 +60,7 @@ public sealed class PassEncoderTests(TestHost host) {
         command.WaitUntilCompleted();
 
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
-        Assert.Equal<Half>([
+        Assert.Equal([
             (Half)1.5f, (Half)(-0.25f), (Half)0.0625f, (Half)0.5f, (Half)4f, (Half)0.25f, (Half)(-1f), (Half)0.25f,
             (Half)(-4f), (Half)2f, (Half)0.75f, (Half)1f, (Half)0f, (Half)(-0.5f), (Half)8f, (Half)0.125f,
         ], TextureSamples.ReadRgba16(output));

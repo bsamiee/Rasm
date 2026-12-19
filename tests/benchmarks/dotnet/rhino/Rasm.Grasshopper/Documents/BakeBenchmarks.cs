@@ -32,7 +32,7 @@ public class BakeBenchmarks {
     [GlobalSetup]
     public void Prepare() {
         _last = null;
-        (_case, _scope) = RhinoBenchHost.OpenSession(Cancellation,
+        (_case, _scope) = RhinoBenchHost.OpenSession(
             from document in GrasshopperHost.Loaded >> RhinoBenchHost.HeadlessDocument
             from populated in IO.lift(() => DeterministicFixtures.PopulateScene(document, new SceneSpec(CurveCount: UnrelatedCurves))).OnMainThread
             let revisions = Revisions(document)
@@ -42,7 +42,8 @@ public class BakeBenchmarks {
             from checkedShift in Validated(fixture, revisions.Shifted, shifted)
             from restored in revisions.Initial.Write
             from checkedRestore in Validated(fixture, revisions.Initial, restored)
-            select fixture);
+            select fixture,
+            cancellationToken: Cancellation);
     }
 
     [Benchmark]

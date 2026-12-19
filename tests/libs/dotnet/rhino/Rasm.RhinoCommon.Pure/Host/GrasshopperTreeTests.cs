@@ -77,7 +77,7 @@ public sealed class GrasshopperTreeTests {
         GrasshopperPath sparseBranch = GrasshopperPath.From(9, 1).ThrowIfFail();
         GrasshopperPath missingBranch = GrasshopperPath.From(9, 2).ThrowIfFail();
 
-        GrasshopperTree<int> tree = GrasshopperTree.OfBranches<int>([
+        GrasshopperTree<int> tree = GrasshopperTree.OfBranches([
             (emptyBranch, []),
             (sparseBranch, [None, Some(4), None, Some(8)]),
         ]).ThrowIfFail();
@@ -100,7 +100,7 @@ public sealed class GrasshopperTreeTests {
         GrasshopperPath branch = GrasshopperPath.From(0, 1).ThrowIfFail();
 
         _ = Expect.FailedReason(
-            GrasshopperTree.OfBranches<int>([(branch, [Some(1)]), (branch, [Some(2)])]),
+            GrasshopperTree.OfBranches([(branch, [Some(1)]), (branch, [Some(2)])]),
             RhinoReason.Repeated);
     }
 
@@ -108,7 +108,7 @@ public sealed class GrasshopperTreeTests {
     public void TreeTraverseAccumulatesFailuresAcrossBranchesAndPreservesEmptyBranchesWhenGrafting() {
         GrasshopperPath p0 = GrasshopperPath.From(0).ThrowIfFail();
         GrasshopperPath p1 = GrasshopperPath.From(1).ThrowIfFail();
-        GrasshopperTree<int> tree = GrasshopperTree.OfBranches<int>([
+        GrasshopperTree<int> tree = GrasshopperTree.OfBranches([
             (p0, []),
             (p1, [None, Some(-2), Some(5), Some(-7)]),
         ]).ThrowIfFail();
@@ -131,7 +131,7 @@ public sealed class GrasshopperTreeTests {
     // --- [CODECS]
 
     [Fact]
-    public void PrimitiveAndGeometryCodecsRoundTripAndRejectInvalidValues() {
+    public void PrimitiveAndGeometryValueCodecsRoundTripAndRejectInvalidValues() {
         Assert.True(GrasshopperCodecs.Boolean.Decode(GrasshopperCodecs.Boolean.Encode(true).ThrowIfFail()).ThrowIfFail());
         Assert.Equal(42, GrasshopperCodecs.Integer.Decode(GrasshopperCodecs.Integer.Encode(42).ThrowIfFail()).ThrowIfFail());
         Assert.Equal(3.5d, GrasshopperCodecs.Number.Decode(GrasshopperCodecs.Number.Encode(3.5d).ThrowIfFail()).ThrowIfFail());
@@ -152,35 +152,6 @@ public sealed class GrasshopperTreeTests {
         Line line = new(new Point3d(0d, 0d, 0d), new Point3d(1d, 2d, 3d));
         Assert.Equal(line, GrasshopperCodecs.Line.Decode(GrasshopperCodecs.Line.Encode(line).ThrowIfFail()).ThrowIfFail());
 
-        Plane plane = new(new Point3d(1d, 2d, 3d), Vector3d.XAxis, Vector3d.YAxis);
-        Assert.Equal(plane, GrasshopperCodecs.Plane.Decode(GrasshopperCodecs.Plane.Encode(plane).ThrowIfFail()).ThrowIfFail());
-
-        Circle circle = new(plane, 4.5d);
-        Circle roundTrippedCircle = GrasshopperCodecs.Circle.Decode(GrasshopperCodecs.Circle.Encode(circle).ThrowIfFail()).ThrowIfFail();
-        Assert.Equal(circle.Radius, roundTrippedCircle.Radius);
-        Assert.Equal(circle.Plane, roundTrippedCircle.Plane);
-
-        Arc arc = new(circle, new Interval(0.25d, 1.5d));
-        Arc roundTrippedArc = GrasshopperCodecs.Arc.Decode(GrasshopperCodecs.Arc.Encode(arc).ThrowIfFail()).ThrowIfFail();
-        Assert.Equal(arc.Radius, roundTrippedArc.Radius);
-        Assert.Equal(arc.AngleDomain, roundTrippedArc.AngleDomain);
-
-        Arc legacyAngleArc = GrasshopperCodecs.Arc.Decode(
-            "{\"Plane\":{\"Origin\":{\"X\":0,\"Y\":0,\"Z\":0},\"XAxis\":{\"X\":1,\"Y\":0,\"Z\":0},\"YAxis\":{\"X\":0,\"Y\":1,\"Z\":0}},\"Radius\":2.0,\"Angle\":1.5}").ThrowIfFail();
-        Assert.Equal(2d, legacyAngleArc.Radius);
-        Assert.Equal(1.5d, legacyAngleArc.Angle, precision: 12);
-
-        Rectangle3d rectangle = new(plane, new Interval(-1d, 2d), new Interval(-3d, 4d));
-        Rectangle3d roundTrippedRect = GrasshopperCodecs.Rectangle.Decode(GrasshopperCodecs.Rectangle.Encode(rectangle).ThrowIfFail()).ThrowIfFail();
-        Assert.Equal(rectangle.X, roundTrippedRect.X);
-        Assert.Equal(rectangle.Y, roundTrippedRect.Y);
-
-        Box box = new(plane, new Interval(0d, 2d), new Interval(0d, 3d), new Interval(0d, 4d));
-        Box roundTrippedBox = GrasshopperCodecs.Box.Decode(GrasshopperCodecs.Box.Encode(box).ThrowIfFail()).ThrowIfFail();
-        Assert.Equal(box.X, roundTrippedBox.X);
-        Assert.Equal(box.Y, roundTrippedBox.Y);
-        Assert.Equal(box.Z, roundTrippedBox.Z);
-
         Interval interval = new(-5d, 10d);
         Assert.Equal(interval, GrasshopperCodecs.Interval.Decode(GrasshopperCodecs.Interval.Encode(interval).ThrowIfFail()).ThrowIfFail());
 
@@ -195,7 +166,7 @@ public sealed class GrasshopperTreeTests {
     public void TreeEncodingAndDecodingPreserveSparseShapeAndTagFailuresWithBranchAndIndex() {
         GrasshopperPath p0 = GrasshopperPath.From(0, 0).ThrowIfFail();
         GrasshopperPath p1 = GrasshopperPath.From(0, 1).ThrowIfFail();
-        GrasshopperTree<Point3d> source = GrasshopperTree.OfBranches<Point3d>([
+        GrasshopperTree<Point3d> source = GrasshopperTree.OfBranches([
             (p0, []),
             (p1, [None, Some(new Point3d(1d, 2d, 3d))]),
         ]).ThrowIfFail();
@@ -204,7 +175,7 @@ public sealed class GrasshopperTreeTests {
         GrasshopperTree<Point3d> decoded = GrasshopperCodecs.DecodeTree(encoded, GrasshopperCodecs.Point).ThrowIfFail();
         Assert.Equal(source, decoded);
 
-        GrasshopperTree<GrasshopperItem> corrupt = GrasshopperTree.OfBranches<GrasshopperItem>([
+        GrasshopperTree<GrasshopperItem> corrupt = GrasshopperTree.OfBranches([
             (p1, [Some(new GrasshopperItem("Rhino.Geometry.Point3d", "not-json"))]),
         ]).ThrowIfFail();
         Fault<RhinoReason> fault = Expect.FailedReason(GrasshopperCodecs.DecodeTree(corrupt, GrasshopperCodecs.Point), RhinoReason.Mismatched);

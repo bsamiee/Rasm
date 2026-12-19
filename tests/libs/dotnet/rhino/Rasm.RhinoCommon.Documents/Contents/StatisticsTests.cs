@@ -21,7 +21,7 @@ public sealed class StatisticsTests {
             Assert.NotEqual(Guid.Empty, existing);
             SceneSpec spec = new(LayerCount: 0, CurveCount: 0, SurfaceCount: 0, BrepCount: 0,
                 MeshResolution: 0, BlockDefinitionCount: 2, InstancesPerBlock: placements, ObjectsPerBlock: 4);
-            SceneSummary summary = DeterministicFixtures.PopulateScene(doc, spec);
+            SceneSummary summary = DeterministicFixtures.PopulateScene(doc, spec, TestContext.Current.CancellationToken);
             InstanceObject[] instances = [.. doc.Objects.GetObjectList(ObjectType.InstanceReference).OfType<InstanceObject>()];
             BoundingBox expected = new(instances.SelectMany(instance => instance.InstanceDefinition.GetObjects().SelectMany(member => {
                 Brep solid = Assert.IsType<Brep>(member.Geometry);
@@ -45,11 +45,12 @@ public sealed class StatisticsTests {
             int layers = doc.Layers.Count;
             int definitions = doc.InstanceDefinitions.Count;
             SceneSpec spec = new(LayerCount: 1, CurveCount: 1, SurfaceCount: -1);
+            CancellationToken cancellation = TestContext.Current.CancellationToken;
 
             Assert.Throws<ArgumentOutOfRangeException>(nameof(SceneSpec.SurfaceCount),
-                () => DeterministicFixtures.PopulateScene(doc, spec));
+                () => DeterministicFixtures.PopulateScene(doc, spec, cancellation));
             Assert.Throws<ArgumentOutOfRangeException>(nameof(SceneSpec.ObjectsPerBlock),
-                () => DeterministicFixtures.PopulateScene(doc, spec with { SurfaceCount = 0, ObjectsPerBlock = 0 }));
+                () => DeterministicFixtures.PopulateScene(doc, spec with { SurfaceCount = 0, ObjectsPerBlock = 0 }, cancellation));
             Assert.Throws<OverflowException>(() => DeterministicFixtures.PopulateScene(doc,
                 spec with {
                     SurfaceCount = 0,
@@ -59,7 +60,7 @@ public sealed class StatisticsTests {
                     BlockDefinitionCount = 1,
                     InstancesPerBlock = 1,
                     ObjectsPerBlock = 1
-                }));
+                }, cancellation));
 
             Assert.Equal(layers, doc.Layers.Count);
             Assert.Equal(definitions, doc.InstanceDefinitions.Count);
@@ -71,7 +72,7 @@ public sealed class StatisticsTests {
     public Task EmptyFixtureCanOmitBlockMembersWhenThereAreNoDefinitions()
         => RhinoHost.RunAsync(RhinoHost.Headless(doc => IO.lift(() => {
             SceneSummary summary = DeterministicFixtures.PopulateScene(doc, new SceneSpec(LayerCount: 0, CurveCount: 0, SurfaceCount: 0,
-                BrepCount: 0, MeshResolution: 0, BlockDefinitionCount: 0, InstancesPerBlock: 0, ObjectsPerBlock: 0));
+                BrepCount: 0, MeshResolution: 0, BlockDefinitionCount: 0, InstancesPerBlock: 0, ObjectsPerBlock: 0), TestContext.Current.CancellationToken);
 
             Assert.Equal(0, summary.ObjectCount);
             Assert.False(summary.Bounds.IsValid);
@@ -114,15 +115,16 @@ public sealed class StatisticsTests {
         => RhinoHost.RunAsync(RhinoHost.Headless(doc => IO.lift(() => {
             SceneSpec spec = new(LayerCount: 4, CurveCount: 3, SurfaceCount: 1, BrepCount: 1,
                 MeshResolution: 3, BlockDefinitionCount: 1, InstancesPerBlock: 1, ObjectsPerBlock: 2);
+            CancellationToken cancellation = TestContext.Current.CancellationToken;
             Guid[] existing = [.. doc.Layers.Select(static layer => layer.Id)];
-            SceneSummary first = DeterministicFixtures.PopulateScene(doc, spec);
+            SceneSummary first = DeterministicFixtures.PopulateScene(doc, spec, cancellation);
             int firstObjects = doc.Objects.GetObjectList(ObjectType.AnyObject).Count(static found => !found.IsInstanceDefinitionGeometry);
             InstanceObject before = Assert.Single(doc.Objects.GetObjectList(ObjectType.InstanceReference).OfType<InstanceObject>());
             Guid firstId = before.Id;
             Guid definitionId = before.InstanceDefinition.Id;
             Layer[] firstLayers = [.. doc.Layers.Where(layer => !existing.Contains(layer.Id)).OrderBy(static layer => layer.Index)];
 
-            SceneSummary second = DeterministicFixtures.PopulateScene(doc, spec);
+            SceneSummary second = DeterministicFixtures.PopulateScene(doc, spec, cancellation);
             InstanceObject[] instances = [.. doc.Objects.GetObjectList(ObjectType.InstanceReference).OfType<InstanceObject>()];
 
             Assert.Equal(first.Bounds, second.Bounds);
@@ -187,9 +189,9 @@ public sealed class StatisticsTests {
     [Fact]
     public void BoundingBoxFixtureRejectsCollapsedOrOverflowingCoordinates() {
         Assert.Throws<ArgumentOutOfRangeException>("spread",
-            () => DeterministicFixtures.CreateBoundingBoxes(1, spread: 1e100d, minSize: 1d, maxSize: 1d));
+            static () => DeterministicFixtures.CreateBoundingBoxes(1, spread: 1e100d, minSize: 1d, maxSize: 1d));
         Assert.Throws<ArgumentOutOfRangeException>("spread",
-            () => DeterministicFixtures.CreateBoundingBoxes(1, spread: double.MaxValue, minSize: double.MaxValue, maxSize: double.MaxValue));
+            static () => DeterministicFixtures.CreateBoundingBoxes(1, spread: double.MaxValue, minSize: double.MaxValue, maxSize: double.MaxValue));
     }
 
     [Theory]

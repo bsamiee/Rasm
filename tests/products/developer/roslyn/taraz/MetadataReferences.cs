@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Reflection;
-using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Thinktecture.CodeAnalysis.SmartEnums;
@@ -9,7 +8,7 @@ namespace Taraz.Tests;
 
 public static class MetadataReferences {
     private static string Metadata(string key) => typeof(MetadataReferences).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()
-        .Single(attribute => attribute.Key == key).Value ?? throw new InvalidDataException(key);
+        .Single(attribute => string.Equals(attribute.Key, key, StringComparison.Ordinal)).Value ?? throw new InvalidDataException(key);
 
     private static string TarazRoot { get; } = Path.Join(AppContext.BaseDirectory, Metadata(nameof(TarazRoot)));
 
@@ -23,7 +22,7 @@ public static class MetadataReferences {
 
     public static ImmutableArray<MetadataReference> Packages { get; } = References(nameof(Packages));
 
-    public static ImmutableArray<DiagnosticAnalyzer> Analyzers { get; } = [.. DiagnosticAnalyzers(Files(nameof(Analyzers)).Select(AssemblyLoadContext.Default.LoadFromAssemblyPath))];
+    public static ImmutableArray<DiagnosticAnalyzer> Analyzers { get; } = [.. DiagnosticAnalyzers(Files(nameof(Analyzers)).Select(Assembly.LoadFrom))];
 
     public static ImmutableArray<Type> Generators { get; } = [.. typeof(SmartEnumSourceGenerator).Assembly.GetExportedTypes()
         .Where(static type => type.IsDefined(typeof(GeneratorAttribute), inherit: false))];

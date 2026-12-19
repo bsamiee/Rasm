@@ -223,13 +223,13 @@ internal static partial class QueueRun {
            from found in QueueChecks.Find(plan, job, queue.Target, settings)
            select found;
 
-    private static Operation<Seq<WorkItem<QueueJob, QueueProgress>>> Items(WorkFilter? filter = null) => Work.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec, Optional(filter));
+    private static Rasm.Data.Operation<Seq<WorkItem<QueueJob, QueueProgress>>> Items(WorkFilter? filter = null) => Work.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec, Optional(filter));
 
-    private static Operation<Seq<WorkSummary>> Summaries(WorkFilter? filter = null) => Work.Inspect(Renders, Optional(filter));
+    private static Rasm.Data.Operation<Seq<WorkSummary>> Summaries(WorkFilter? filter = null) => Work.Inspect(Renders, Optional(filter));
 
     private static string RetryQueue(WorkId batch) => $"{Renders}/{batch.To():N}";
 
-    private static Operation<Seq<WorkItem<Guid, Guid>>> RetryRequests(WorkId batch)
+    private static Rasm.Data.Operation<Seq<WorkItem<Guid, Guid>>> RetryRequests(WorkId batch)
         => Work.Inspect(RetryQueue(batch), DictionaryCodec.Info<Guid>(), DictionaryCodec.Info<Guid>(), new WorkFilter(Status: Some(WorkStatus.Ready)));
 
     private static IO<Unit> Release(QueueSettings settings, WorkId id, ReleaseAction action) => Stored(settings, store => store.Run(Work.Release(Renders, id, action))).Map(unit);
@@ -1018,7 +1018,7 @@ internal static partial class QueueRun {
 
     private static IO<string> Location => IO.lift(static () => Session.PlugIn.Map(static plugin => Path.Join(plugin.SettingsDirectory, "queue.db")));
 
-    private static Operation<WriteOutcome<WorkId>> Enqueued(QueueJob job, string partition, QueueSettings settings, Instant now)
+    private static Rasm.Data.Operation<WriteOutcome<WorkId>> Enqueued(QueueJob job, string partition, QueueSettings settings, Instant now)
         => Work.Enqueue(Renders, partition, job, QueueJob.Codec, settings.Retries + 1, job.Priority,
             Delay(job.Starts, now),
             Some(new Dedupe(partition)));

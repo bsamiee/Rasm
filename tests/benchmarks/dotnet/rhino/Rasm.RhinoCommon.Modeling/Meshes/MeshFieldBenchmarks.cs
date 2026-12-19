@@ -31,7 +31,7 @@ public class MeshFieldBenchmarks {
             MeshField field = MeshField.Validated(site, MeshVertexSpace.Vertex, elevations).ThrowIfFail();
             _levels = toSeq(Range(0, Contours)).Map(index => Extent * (0.25d + (index + 1d / 3d) / (2 * Contours))).Strict();
             _contours = field.Levels(ModelGrid.Model, site, _levels);
-            Seq<(double Level, Seq<Curve> Curves)> probe = RhinoBenchHost.Run(_contours);
+            Seq<(double Level, Seq<Curve> Curves)> probe = RhinoBenchHost.Run(_contours, CancellationToken.None);
             ValidateAndDispose(probe);
         } catch {
             Release();
@@ -40,7 +40,7 @@ public class MeshFieldBenchmarks {
     }
 
     [Benchmark]
-    public Seq<(double Level, Seq<Curve> Curves)> Levels() => _cuts = RhinoBenchHost.Run(DigestValidator.Required(_contours));
+    public Seq<(double Level, Seq<Curve> Curves)> Levels() => _cuts = RhinoBenchHost.Run(DigestValidator.Required(_contours), CancellationToken.None);
 
     [IterationCleanup]
     public void Verify() {

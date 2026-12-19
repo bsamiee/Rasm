@@ -40,16 +40,14 @@ public sealed class DocumentSourceTests(Fixtures fixtures) {
 
             await fixture.Settle(TestResult.Failed).RunAsync(CancellationToken.None);
 
-            IReadOnlyDictionary<string, TestAttachment>? attachments = TestContext.Current.Attachments;
-            Assert.NotNull(attachments);
-            TestAttachment attachment = Assert.Single(attachments).Value;
+            TestAttachment attachment = Assert.Single(TestContext.Current.Attachments?.Values ?? []);
             using File3dm model = Assert.IsType<File3dm>(File3dm.FromByteArray(attachment.AsByteArray().ByteArray));
             File3dmObject saved = Assert.Single(model.Objects, entry => entry.Attributes.ObjectId == point);
             Assert.Equal(position, Assert.IsType<Point>(saved.Geometry).Location);
             Assert.Null(await RhinoHost.RunAsync(IO.lift(() => RhinoDoc.FromRuntimeSerialNumber(serial)).OnMainThread));
 
             await fixture.Settle(TestResult.Failed).RunAsync(CancellationToken.None);
-            Assert.Same(attachment, Assert.Single(attachments).Value);
+            Assert.Same(attachment, Assert.Single(TestContext.Current.Attachments?.Values ?? []));
         } finally {
             await fixture.Settle(TestResult.Passed).RunAsync(CancellationToken.None);
         }

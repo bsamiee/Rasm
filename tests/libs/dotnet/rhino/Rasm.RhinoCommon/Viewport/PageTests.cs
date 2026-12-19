@@ -87,12 +87,12 @@ public sealed class PageTests(Fixtures fixtures) {
             from after in focus.Read
             from observed in IO.lift(() => {
                 Assert.Equal(port, byObject.Id);
-                Assert.Equal<ViewportFocus>(wanted, byObject.Focus);
+                Assert.Equal(wanted, byObject.Focus);
                 Assert.Equal(byObject, byPort);
-                Assert.Equal<ViewportFocus>(wanted, during.Focus);
+                Assert.Equal(wanted, during.Focus);
                 Assert.Equal(Some(port), during.Active);
                 Assert.Equal(before, after);
-                Assert.NotEqual<ViewportFocus>(wanted, after);
+                Assert.NotEqual(wanted, after);
             })
             select unit).OnMainThread);
     }

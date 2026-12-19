@@ -16,4 +16,8 @@
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
     </ItemGroup>
+
+    <ItemGroup Label="Viewport Host">
+        <Compile Include="$(RepositoryRoot)tests/support/dotnet/RhinoHost/DisplayBenchHarness.cs" Link="Host/DisplayBenchHarness.cs" />
+    </ItemGroup>
 </Project>

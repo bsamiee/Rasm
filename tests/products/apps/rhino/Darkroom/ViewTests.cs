@@ -111,7 +111,7 @@ public sealed class ViewTests(Fixtures fixtures) {
                 return (low, high, near);
             })
             let room = Studio.Room(doc) with { Queue = queue }
-            from plan in KeyPlanSnapshot.Read(room)
+            from plan in KeyPlanSnapshot.Read(room, KeyPlanSnapshot.KeyOf(room))
             select (bounds, plan, KeyPlanSnapshot.Held(room))).OnMainThread);
 
         KeyPlanCamera chosen = Assert.Single(map.Cameras, camera => camera.Entry == west.Id);

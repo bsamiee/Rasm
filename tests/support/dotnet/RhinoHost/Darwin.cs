@@ -135,7 +135,7 @@ internal static partial class RhinoPlatform {
                select unit;
 
         private IO<Unit> Restore
-            => Calls.Each<Unit>([
+            => Calls.Each([
                 .. homes.Bind(static prior => UpdateHome(prior.Name, prior.Managed, prior.Native)),
                 IO.lift(Delete),
                 IO.lift(static () => ignore(s_alertLog.Swap(static _ => None))),

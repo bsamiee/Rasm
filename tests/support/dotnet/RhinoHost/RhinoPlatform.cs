@@ -236,7 +236,7 @@ internal static partial class RhinoProcess {
 
     private static (int Status, bool Hosted) RunHosted(JoinableTask<int> run, string launchDirectory) {
         Fin<Option<IDisposable>> profile = Profiled();
-        Fin<Unit> outcome = s_booted.Ended(profile.Bind(_ => Try.lift<Unit>(() => Hosted(run.Task)).Run()));
+        Fin<Unit> outcome = s_booted.Ended(profile.Bind(_ => Try.lift(() => Hosted(run.Task)).Run()));
         bool stranded = outcome.IsFail && Booted && !s_shutdownRequested.Task.IsCompleted && !run.Task.IsCompleted;
         Fin<Unit> native = stranded ? outcome.MapFail(static error => Error.New(new InvalidOperationException(
             $"The Rhino {HostKind} host faulted before its run requested shutdown.", error.ToException()))) : outcome;

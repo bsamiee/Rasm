@@ -114,15 +114,14 @@ internal static class WallOpening {
     // --- [GEOMETRY]
 
     private static IO<Seq<Brep>> Carved(Brep wall, Seq<Arch> arches, Tolerances tolerances)
-        => (from cutters in Scopes.Acquired(Scopes.Transfer(arches.Map(arch =>
+        => Scopes.Acquired(Scopes.Transfer(arches.Map(arch =>
                 IO.lift(() => WallFit.Cutters(wall, arch, tolerances))
                     .Bind(through => ArchGeometry.Voids(tolerances, arch, through)).Map(static shapes => shapes.Values)))
                 .Map(static voids => voids.Flatten().Strict()))
-            from pieces in cutters.IsEmpty
+            .Bind(cutters => cutters.IsEmpty
                 ? Calls.Of(wall.DuplicateBrep).Map(static whole => Seq(whole))
                 : new SolidBoolean(SetOperation.Difference) { Prepare = true }.Run(tolerances, new Operands<Brep>([wall], cutters))
-                    .Map(static cut => cut.Values)
-            select pieces).Bracket();
+                    .Map(static cut => cut.Values)).Bracket();
 
     private static IO<Brep> Carved(Either<Brep, Extrusion> source, Seq<Arch> arches, Tolerances tolerances)
         => (from wall in WallFit.Solid(source)
@@ -223,7 +222,7 @@ internal static class WallOpening {
                     Linked(run.Document, row.Object.Id, row.Arch).Map(cuts => row.Arch with {
                         Wall = Some(row.Fit),
                         OpeningSources = cuts.Map(static cut => cut.Source.Id).Add(source.Id).Distinct().Strict(),
-                    }), transaction)).Map(unit).As()
+                    }), transaction)).Map(unit)
                 let owners = oldOwners.Filter(id => Live(run.Document, id).IsSome) + additions.Map(static row => row.Object.Id)
                 from touched in IO.lift(() => Fault.Unless(!additions.IsEmpty || (recovering && !owners.IsEmpty), ArchReason.WallMissed, source.Id))
                 from committed in Publish(run, transaction, source, prior, owners.Strict(), Some(attach))
@@ -385,7 +384,7 @@ internal static class WallOpening {
                     .Bind(arch => arch.Wall.Bind(held => Live(run.Document, held.Source)).Filter(static held => !held.IsReference && !held.IsLocked)
                         .Bind(source => Opening.Of(source).Bind(link => Live(run.Document, link.Result)) || Some(source))
                         .Filter(held => !held.IsHidden || Opening.Of(held).Exists(link => Live(run.Document, link.Result).IsNone))
-                        .Match(picked => IO.pure(CutPicked(run, picked.Id, Some(id))), () => PickWall(run, Some(id)).Ask(run.Document)))),
+                        .Match(picked => IO.pure(CutPicked(run, picked.Id, Some(id))), () => PickWall(run, Some(id)).Ask(run.Document))))),
                 (Restore, _ => PickRestore(run, remove: false)),
                 ("Remove", _ => PickRestore(run, remove: true)),
                 ("Update", _ => Picked("Opened wall to update", Walls, found => Opened(run.Document, found),

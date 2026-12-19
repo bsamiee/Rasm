@@ -1,3 +1,4 @@
+using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
 using Rasm.UI.Benchmarks.Mounting;
@@ -46,7 +47,9 @@ public class PainterBenchmarks : IDisposable {
             SKSurfaceProperties properties = new(SKPixelGeometry.Unknown);
             _properties = properties;
             SKImageInfo format = MountedPanel.RasterFormat.WithSize(Composition.Pixels(size, 1f));
-            SKSurface surface = SKSurface.Create(format, properties);
+            SKSurface surface = SKSurface.Create(format, properties)
+                ?? throw new InvalidOperationException(string.Create(CultureInfo.InvariantCulture,
+                    $"Skia could not allocate a {format.Width} × {format.Height} raster surface."));
             _surface = surface;
             Painter painter = new(new PaintDevice.Raster(), format, properties);
             _painter = painter;

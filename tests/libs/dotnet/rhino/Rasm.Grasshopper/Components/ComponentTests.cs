@@ -80,7 +80,7 @@ public sealed class ComponentTests {
             from output in IO.lift(() => {
                 GenericParameter parameter = new() {
                     PersistentDataWeak = Garden.TreeFromTwigs(paths, [
-                        Garden.TwigFromPears<object>([Garden.Pear<object>(19d, marker), null, Garden.Pear<object>(7d)]),
+                        Garden.TwigFromPears([Garden.Pear<object>(19d, marker), null, Garden.Pear<object>(7d)]),
                         Garden.TwigEmpty<object>(),
                     ]),
                 };

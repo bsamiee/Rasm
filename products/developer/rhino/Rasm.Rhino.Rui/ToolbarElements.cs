@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Reflection;
 using System.Xml.Linq;
 using Rasm.RhinoCommon.Commands;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Styling;
 using Rhino;
@@ -32,9 +33,8 @@ internal static class ToolbarElements {
 
     internal static Seq<(int Group, int Index, string Name, int Occurrence, CommandItem<Macro> Item)> Slots(ToolbarDefinition toolbar)
         => toSeq(
-            from cluster in toolbar.Groups.Index()
-            from item in cluster.Item.Index()
-            group (Group: cluster.Index, Index: item.Index, Item: item.Item) by item.Item.Presentation.Name into named
+            from named in toolbar.Groups.Index().SelectMany(static cluster => cluster.Item.Index()
+                .Select(item => (Group: cluster.Index, item.Index, item.Item))).GroupBy(static row => row.Item.Presentation.Name, StringComparer.Ordinal)
             from row in named.Index()
             select (row.Item.Group, row.Item.Index, named.Key, row.Index, row.Item.Item));
 
@@ -107,7 +107,7 @@ internal static class ToolbarElements {
                 from cell in Cells(id, owner, Slots(toolbar), platform)
                 group (Platform: platform, Cell: cell) by (cell.Group, cell.Index, Route: cell.Activation.Map(static held => held.Route)) into placed
                 orderby placed.Key.Group, placed.Key.Index
-                select (placed.First().Cell, Platform: placed.Count() == Hosted(scope).Count ? scope : placed.First().Platform))
+                select (placed.First().Cell, Platform: placed.Take(Hosted(scope).Count + 1).Count() == Hosted(scope).Count ? scope : placed.First().Platform))
             .Traverse(row => row.Cell.Activation.Match<Fin<RuiElement>>(
                 Some: held => Button(document, row.Platform == scope ? row.Cell.Id : Uuid.NewNameBased(row.Cell.Id, row.Platform.Key),
                     held.Item, held.Route, held.Flyout, row.Platform),
