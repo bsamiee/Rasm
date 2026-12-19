@@ -207,7 +207,7 @@ internal sealed class PaintCache : IDisposable {
         return Optional(builder.Build());
     }
 
-    // --- [SCALE-INDEPENDENT SLOTS]
+    // --- [SCALE_INDEPENDENT_SLOTS]
 
     internal Slot<Typeset, SKPath> TextOutlines { get; } = new(Release, capacity: 256, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 30_000L);
     internal Slot<OutlineKey, Outline> Outlines { get; } = new(Release, capacity: 1024, maxBytes: 32L * 1024L * 1024L, maxIdleMs: 30_000L);
@@ -221,7 +221,7 @@ internal sealed class PaintCache : IDisposable {
     private Slot<DecodedKey, Decoded> Decoded { get; } = new(Release, capacity: 128, maxBytes: 128L * 1024L * 1024L, maxIdleMs: 60_000L);
     internal Slot<SubtreePictureKey, SKPicture> SubtreePictures { get; } = new(Release, capacity: 128, maxBytes: 48L * 1024L * 1024L, maxIdleMs: 30_000L);
 
-    // --- [DEVICE-SPECIFIC SLOTS]
+    // --- [DEVICE_SPECIFIC_SLOTS]
 
     private Slot<Typeset.Run, Option<SKTextBlob>> TextBlobs { get; } = new(Release, capacity: 1024, maxBytes: 16L * 1024L * 1024L, maxIdleMs: 15_000L,
         weight: static held => held.Map(static _ => 2048L).IfNone(64L));

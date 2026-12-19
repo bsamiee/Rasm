@@ -1,6 +1,6 @@
-# TypeScript
+# [TYPESCRIPT]
 
-## Correlated protocols and total interpreters
+## [01]-[CORRELATED_PROTOCOLS]
 
 A reservation protocol needs one declaration per operation. A request codec owns the transition from a wire value to a domain command. A reply codec owns the reverse transition. Register the handler while those types are still specific. Each row then exposes a narrow domain operation and a uniform ingress accepting `unknown`.
 
@@ -62,13 +62,13 @@ publish("reserve", { bin: "front", count: "3" })
 inventory.reserve.run({ bin: "B4", count: 3n })
 ```
 
-A successful reservation can return `{ remaining: 8n }` inside the process and `{ remaining: "8" }` on the wire. For the selected reserve entry, ingress returns `Effect<{ readonly remaining: string }, Schema.SchemaError | Frozen | RevisionConflict, BinDirectory | Inventory>`. The environment is `Input["DecodingServices"] | R | Output["EncodingServices"]`. It excludes the inverse directions, which ingress never executes. The outer `receive` has the union of both successful reply shapes, errors and requirements because its raw input supplies no static operation key. The shared envelope decoder is a case for **let insertion**. Constructing it inside `receive` would rebuild the same schema on each call. The transport adapters are a case for **let elimination**. Neither intermediate effect has a second consumer or an independent lifetime. [Effect 4.2.1 codec operations](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Schema.ts) · [Indexed access on mapped types](https://github.com/microsoft/TypeScript/pull/47109)
+A successful reservation can return `{ remaining: 8n }` inside the process and `{ remaining: "8" }` on the wire. For the selected reserve entry, ingress returns `Effect<{ readonly remaining: string }, Schema.SchemaError | Frozen | RevisionConflict, BinDirectory | Inventory>`. The environment is `Input["DecodingServices"] | R | Output["EncodingServices"]`. It excludes the inverse directions, which ingress never executes. The outer `receive` has the union of both successful reply shapes, errors and requirements because its raw input supplies no static operation key. The shared envelope decoder is a case for let insertion. Constructing it inside `receive` would rebuild the same schema on each call. The transport adapters are a case for let elimination. Neither intermediate effect has a second consumer or an independent lifetime. [Effect 4.2.1 codec operations](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Schema.ts) · [Indexed access on mapped types](https://github.com/microsoft/TypeScript/pull/47109)
 
-Store `Invocation<"Encoded">` in a replay log and feed each stored tuple back through ingress. `Invocation<"Type">` describes the corresponding domain tuples for an already-decoded audit stream. This **distributive object type** binds one key at a time, then indexed access joins the results. A tuple with independent union-typed slots would allow a freeze key with a reserve body. A public curried `invoke(key)(request)` has the same hole when inference first widens the key. In `publish(...command)` each rest-tuple member still carries its literal tag. A body that passes structural checking can still violate the positive-count refinement. Only decoding establishes it. The individual `run` on each entry keeps its actual argument contract, and ingress captures a single runtime key before it erases the body type. Receiver-dependent methods need a closure to preserve `this` at the registration site.
+Store `Invocation<"Encoded">` in a replay log and feed each stored tuple back through ingress. `Invocation<"Type">` describes the corresponding domain tuples for an already-decoded audit stream. This distributive object type binds one key at a time, then indexed access joins the results. A tuple with independent union-typed slots would allow a freeze key with a reserve body. A public curried `invoke(key)(request)` has the same hole when inference first widens the key. In `publish(...command)` each rest-tuple member still carries its literal tag. A body that passes structural checking can still violate the positive-count refinement. Only decoding establishes it. The individual `run` on each entry keeps its actual argument contract, and ingress captures a single runtime key before it erases the body type. Receiver-dependent methods need a closure to preserve `this` at the registration site.
 
 The representation requires a reason for freezing. It cannot encode whether a bin is currently frozen. That fact belongs to stored state at the commit revision. An interpreter can evaluate a pure decision against a revision and atomically compare that revision when writing. Re-evaluation after conflict can change the decision. Replaying a stored event and retrying an externally visible command require different contracts. Module augmentation can extend a static key family across packages, while a runtime registration owns the handler and its lifetime. [Declaration merging](https://www.typescriptlang.org/docs/handbook/declaration-merging.html#module-augmentation)
 
-## Direction of inference
+## [02]-[INFERENCE_DIRECTION]
 
 A formatter for replies needs the type of each field and a caller-selected column order. A reverse mapped parameter derives the row from the codecs and contextually types the formatter at the same key. The order selects which wire keys must exist and which decoders run. The client needs no parallel row type.
 
@@ -98,32 +98,32 @@ The binder constructs one decoder per selected position when it receives the ord
 
 In `7.2.0-dev.20261217.1` the checker looks through `NoInfer` when computing the awaited type of a promise or union and reinstates the inference barrier around the result. For `resolveOr<T>(primary: T, fallback: () => NoInfer<T>): T`, a primary of type `number | PromiseLike<number>` fixes the result before an `async () => 3` fallback is checked. The async context still needs the fulfilled type. Blocking a candidate must preserve that information. [Awaited computation](https://github.com/microsoft/TypeScript/pull/65836)
 
-| Form | Information preserved |
-| --- | --- |
-| `fn<T>` as an expression | Instantiation selects compatible call or construct signatures without allocating a wrapper |
-| `[context: C, ...args: A, signal: AbortSignal]` | Variadic tuple preserves a heterogeneous argument list through higher-order binding |
-| `fn(this: Receiver, ...args: A): R` | The erased receiver parameter checks extraction and invocation |
-| `abstract new (...args: A) => T` | Abstract constructors can provide a shape for subclassing and reflection |
-| `<T,>(value: T) => value` | Trailing comma distinguishes a generic arrow from JSX in TSX |
+| [INDEX] | [FORM]                                          | [INFORMATION_PRESERVED]                                                                    |
+| :-----: | :---------------------------------------------- | :----------------------------------------------------------------------------------------- |
+|  [01]   | `fn<T>` as an expression                        | Instantiation selects compatible call or construct signatures without allocating a wrapper |
+|  [02]   | `[context: C, ...args: A, signal: AbortSignal]` | Variadic tuple preserves a heterogeneous argument list through higher-order binding        |
+|  [03]   | `fn(this: Receiver, ...args: A): R`             | The erased receiver parameter checks extraction and invocation                             |
+|  [04]   | `abstract new (...args: A) => T`                | Abstract constructors can provide a shape for subclassing and reflection                   |
+|  [05]   | `<T,>(value: T) => value`                       | Trailing comma distinguishes a generic arrow from JSX in TSX                               |
 
 Generic defaults fill omitted type arguments after explicit ones. Currying can keep one explicit choice separate from inference over a later call. A generic rest adapter preserves the relationships already present in a tuple. `Parameters` and `ReturnType` see the last signature of an overloaded function, so an overload family loses information when transformed that way. A mapped relation keeps each member available to higher-order consumers. [Type parameter defaults](https://www.typescriptlang.org/docs/handbook/2/generics.html#generic-parameter-defaults) · [Instantiation expressions](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-7.html#instantiation-expressions) · [Variadic tuples](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-0.html#variadic-tuple-types)
 
 A function-valued property that accepts every command can substitute for one accepting reservations under `strictFunctionTypes`. Method parameter comparison retains bivariance. An implementation declared with method syntax can therefore accept a narrower input than the caller is entitled to send. A read-only producer is covariant, and a capability that both accepts and produces the same type generally needs invariance. `in`, `out` and `in out` annotate variance for relevant same-declaration instantiation comparisons. Structural comparisons with other declarations still follow member shapes. [Strict function types](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-2-6.html#strict-function-types) · [Variance annotations](https://www.typescriptlang.org/docs/handbook/2/generics.html#variance-annotations)
 
-## Evidence, refinement, and quantification
+## [03]-[EVIDENCE_AND_REFINEMENT]
 
 An envelope carries evidence across a boundary only while its fields remain related. Destructuring a discriminated union into unassigned bindings can preserve that relationship. TypeScript also propagates some aliased conditions and captured-variable narrowings after a last assignment. A mutable aliased object can change across callbacks or suspension. A captured field value can preserve the exact revision being used, while a captured object reference retains access to the same object. The writer still compares against the stored revision at commit. [Aliased conditions](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-4.html#control-flow-analysis-of-aliased-conditions-and-discriminants) · [Destructured unions](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-6.html#control-flow-analysis-for-destructured-discriminated-unions) · [Preserved narrowings](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-5-4.html#preserved-narrowing-in-closures-following-last-assignments)
 
 An inferred predicate partitions the input in both directions. `value !== undefined` distinguishes present numbers, including zero and `NaN`. `!!value` loses both and leaves the false branch with possible numbers. Inference also requires an eligible body, including one explicit return path and no parameter mutation. An explicit `x is T` or `asserts x is T` promises a narrower interpretation than the checker can establish on its own. An exhaustive eliminator binds an uncovered variant to `never` or requires every key in a mapped handler product. Excess-property diagnostics apply to particular fresh literals, while existing values can remain structurally assignable with extra fields. Decoder policy determines wire exactness. [Inferred type predicates](https://devblogs.microsoft.com/typescript/announcing-typescript-5-5/#inferred-type-predicates) · [TypeScript FAQ on type equality](https://github.com/microsoft/TypeScript/wiki/FAQ#the-operator-doesnt-give-the-result-i-expect)
 
-| Boundary | Evidence |
-| --- | --- |
-| `unknown` and `any` | `unknown` requires evidence at use, while `any` can propagate unchecked claims through inference |
-| `exactOptionalPropertyTypes` | An optional key permits absence on writes. Explicit `undefined` needs a value type that includes it |
-| `noUncheckedIndexedAccess` | An arbitrary array or index-signature access can yield `undefined` |
-| `strictBuiltinIteratorReturn` | Built-in iterator completion retains a type instead of introducing `any` through `next().value` |
-| `readonly` | Limits writes through an access path, including tuple mutation |
-| `unique symbol` brand and `#field in value` | Erased nominal evidence and a runtime check for the declaring private brand, respectively |
+| [INDEX] | [BOUNDARY]                                  | [EVIDENCE]                                                                                          |
+| :-----: | :------------------------------------------ | :-------------------------------------------------------------------------------------------------- |
+|  [01]   | `unknown` and `any`                         | `unknown` requires evidence at use, while `any` can propagate unchecked claims through inference    |
+|  [02]   | `exactOptionalPropertyTypes`                | An optional key permits absence on writes. Explicit `undefined` needs a value type that includes it |
+|  [03]   | `noUncheckedIndexedAccess`                  | An arbitrary array or index-signature access can yield `undefined`                                  |
+|  [04]   | `strictBuiltinIteratorReturn`               | Built-in iterator completion retains a type instead of introducing `any` through `next().value`     |
+|  [05]   | `readonly`                                  | Limits writes through an access path, including tuple mutation                                      |
+|  [06]   | `unique symbol` brand and `#field in value` | Erased nominal evidence and a runtime check for the declaring private brand, respectively           |
 
 A queue of decoded replies can retain differing domain types for later comparison with their originals. Each producer seals its value with a codec and an equivalence. The visitor chooses the result type and sees the value and both operations at a universally quantified type. With only encode, each row could close over the bytes operation. Round-trip comparison needs to connect the decoded value to the original under the same hidden type.
 
@@ -144,7 +144,7 @@ const unequalAfterEncoding = (items: Iterable<ReturnType<typeof pack>>) =>
 
 The codecs here are synchronous and can throw for invalid inputs. A fallible consumer can choose `Result` or `Effect` for its output, with codec environments represented in the visitor contract when those environments vary by item. Widening the encode side to accept `unknown` promises it accepts any value. Rank-two quantification preserves correspondence without that promise. A closure can still let a foreign handle escape. Disposal enforces a runtime lifetime independently of this type encoding. [Generic call signatures](https://www.typescriptlang.org/docs/handbook/2/generics.html#generic-types) · [Type compatibility](https://www.typescriptlang.org/docs/handbook/type-compatibility.html#a-note-on-soundness)
 
-## Type-level projection, distribution, and termination
+## [04]-[TYPE_PROJECTION]
 
 Compute route arguments from one route descriptor, then preserve the association between a path and its captures at the call boundary. A capture occupies a whole segment beginning with `:`. A nonempty set of captures requires one argument object. A capture-free literal consumes no argument there, avoiding the permissive `{}` object type. The conditional types below compute tuple slots and disappear during emit.
 
@@ -180,9 +180,9 @@ TypeScript 7.1 checks a distributed constituent as distinct from the original ty
 
 The accumulator gives segment extraction a tail call in the recursive branch. Tail recursion can save intermediate instantiations. Union multiplication inside template interpolation and distinct accumulator states still consume checker resources. Named contracts can reduce declaration size and give reusable relations a stable cache identity. `--extendedDiagnostics` measures aggregate cost, `--generateTrace` attributes operations, and native `--pprofDir` profiles the compiler. Compare the same sources and settings. [Conditional tail recursion](https://www.typescriptlang.org/docs/handbook/release-notes/typescript-4-5.html#tail-recursion-elimination-on-conditional-types) · [Compiler performance guidance](https://github.com/microsoft/TypeScript/wiki/Performance) · [Native profiling flags](https://github.com/microsoft/typescript-go/issues/3054)
 
-## Algebra representation, specialization, and fusion
+## [05]-[ALGEBRA_FUSION]
 
-A projection can have two simultaneous interpretations. Its **abstract interpretation** computes a set of required fields. Its concrete interpreter computes a value from those fields. Represent their product so the reader and the read set are constructed together. `K` tracks the dependencies of one expression. The two branches of `zipWith` can demand different sets and produce unrelated values.
+A projection can have two simultaneous interpretations. Its abstract interpretation computes a set of required fields. Its concrete interpreter computes a value from those fields. Represent their product so the reader and the read set are constructed together. `K` tracks the dependencies of one expression. The two branches of `zipWith` can demand different sets and produce unrelated values.
 
 ```ts
 import { Option } from "effect"
@@ -222,13 +222,13 @@ For `reserved=13n`, `released=3n` and `capacity=8n` the row gives `{ used: 10n, 
 
 The field constructors must stay authoritative. A `ReadonlySet<"reserved" | "released">` can contain only one key, and a widened `string` destroys the finite-key evidence. Here `openRevision` is used with sets built solely by literal leaves and union. For an arbitrary public set return a partial mapping. Another option is to accept a complete keyed record of column readers and derive acquisition by traversing its actual keys. `satisfies` cannot prove that a set contains every member of its element type. Every acquired column must use the same revision and row order. Strict zip detects a length mismatch only when reached, while `Option.fromIterable` closes the iterator at the first match. Indexed readers admit the equivalent `Iterator.from(indices).map(i => Record.map(readers, read => read(i)))` with Effect's `Record`. The accepted row retains the values even after the source closes. [Iterator declarations](https://github.com/microsoft/TypeScript/blob/b7dbe4cb744bcc727f304952257b598c750c3970/tsc/internal/bundled/libs/lib.esnext.iterator.d.ts) · [Effect Option](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Option.ts#L571-L576)
 
-A first-order tree permits serialization and algebraic rewrites. A **fold algebra** assigns meaning to its constructors. A **hylomorphism** consumes each layer as it is generated. In a tagless-final version a caller passes field and arithmetic operations, polymorphic in a type constructor. For Effect, `interface Row<K extends string> extends HKT.TypeLambda { readonly type: Projection<K, this["Target"]> }` gives `HKT.Kind<Row<"reserved">, never, never, never, bigint>` the concrete type `Projection<"reserved", bigint>`. Fixing `K` at the whole program would hide the dependency growth that `L | R` exposes above. [Effect HKT](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/HKT.ts)
+A first-order tree permits serialization and algebraic rewrites. A fold algebra assigns meaning to its constructors. A hylomorphism consumes each layer as it is generated. In a tagless-final version a caller passes field and arithmetic operations, polymorphic in a type constructor. For Effect, `interface Row<K extends string> extends HKT.TypeLambda { readonly type: Projection<K, this["Target"]> }` gives `HKT.Kind<Row<"reserved">, never, never, never, bigint>` the concrete type `Projection<"reserved", bigint>`. Fixing `K` at the whole program would hide the dependency growth that `L | R` exposes above. [Effect HKT](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/HKT.ts)
 
-A **transducer** changes a consumer while leaving its accumulator universally quantified. The type `<S, Z>(sink: Step<S, B, Z>) => Step<S, A, Z>` can keep a final result `Z` distinct from the internal state `S`. A framing sink may retain a partial record, stop with an owned answer, or flush on exhaustion. A terminal iterator helper suffices for `firstOverdraw` because it has no deferred flush.
+A transducer changes a consumer while leaving its accumulator universally quantified. The type `<S, Z>(sink: Step<S, B, Z>) => Step<S, A, Z>` can keep a final result `Z` distinct from the internal state `S`. A framing sink may retain a partial record, stop with an owned answer, or flush on exhaustion. A terminal iterator helper suffices for `firstOverdraw` because it has no deferred flush.
 
 A query interpretation has to preserve comparison behavior. SQL null propagation, binary64 `NaN`, infinities and integer overflow rules can differ from JavaScript arithmetic. A rewrite that moves terms across a comparison is sound under a suitable representation and arithmetic domain. Exact `bigint` comparison may lower to a fixed-width database comparison only when the codec restricts the stored range. Inspectable syntax trees can retain source spans and the numeric domain needed to justify such a rewrite.
 
-## Codecs, version boundaries, and patch algebra
+## [06]-[CODECS_AND_PATCHES]
 
 In a label patch, absence means keep, explicit `null` means clear and a string means replace. A single codec separates missingness from the selected value. The domain is `Option<string | null>`, so choosing the latest supplied field composes patches. Applying a patch uses the same distinction with the previous value in place of the earlier patch.
 
@@ -251,21 +251,21 @@ Decoding `{}`, `{"label":null}`, and `{"label":"cold"}` yields `None`, `Some(nul
 
 A brand for integer inventory quantities distinguishes units. It cannot recover precision after decoding through binary64. `Number("9007199254740993")` produces `9007199254740992`, while `BigIntFromString` can decode the original digits exactly and encode a decimal string. `decode(encode(domain))` should preserve domain meaning. `encode(decode(wire))` can canonicalize spelling, field order and other equivalent representations. The codec service parameters can make that normalization depend on a particular configured environment. [Effect schema transformations](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/SchemaTransformation.ts)
 
-| Boundary | Schema form |
-| --- | --- |
-| Missing key with a supplied value that excludes undefined | `optionalKey` |
-| Missing or undefined | `optional` |
-| Required key whose value can be undefined or null | `UndefinedOr` or `NullOr` |
-| Default at ingestion or construction | `withDecodingDefaultKey`, `withDecodingDefault` or `withConstructorDefault` |
-| Recursive codec or named opaque boundary | `suspend` or `Opaque` |
-| Capture parsing or directional conversion | `TemplateLiteralParser` or `decodeTo` with `SchemaTransformation` |
-| Class construction or an existing sum | `TaggedClass`, `TaggedError` or `toTaggedUnion` |
+| [INDEX] | [BOUNDARY]                                                | [SCHEMA_FORM]                                                               |
+| :-----: | :-------------------------------------------------------- | :-------------------------------------------------------------------------- |
+|  [01]   | Missing key with a supplied value that excludes undefined | `optionalKey`                                                               |
+|  [02]   | Missing or undefined                                      | `optional`                                                                  |
+|  [03]   | Required key whose value can be undefined or null         | `UndefinedOr` or `NullOr`                                                   |
+|  [04]   | Default at ingestion or construction                      | `withDecodingDefaultKey`, `withDecodingDefault` or `withConstructorDefault` |
+|  [05]   | Recursive codec or named opaque boundary                  | `suspend` or `Opaque`                                                       |
+|  [06]   | Capture parsing or directional conversion                 | `TemplateLiteralParser` or `decodeTo` with `SchemaTransformation`           |
+|  [07]   | Class construction or an existing sum                     | `TaggedClass`, `TaggedError` or `toTaggedUnion`                             |
 
 `Schema.Schema<A>` retains the decoded information needed by a representation-independent consumer. `Codec<A, I, RD, RE>` relates the encoded value and separate service requirements. `toCodecJson`, `toJsonSchemaDocument` and `toStandardSchemaV1` project supported parts of the schema AST. A projection can omit the executable semantics of a custom transformation. Parsing options control preservation or rejection of surplus fields. A forwarding consumer can retain uninterpreted fields for a round trip, while a patch decoder can reject unknown names that would silently leave state unchanged. `errors: "all"` can accumulate independent issues. A dependent stage still requires a successful input. Recursive codec construction via `suspend` leaves recursion and cyclic input costs to the traversal. [Effect schema and projections](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Schema.ts) · [Parsing options](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/SchemaAST.ts) · [Standard Schema](https://standardschema.dev/)
 
-## Effect, layer, and scope as separate graphs
+## [07]-[EFFECT_GRAPHS]
 
-### Data dependencies and execution sharing
+### [07.1]-[DATA_DEPENDENCIES]
 
 Read reservations and releases against one pinned revision. The ledger supplies receiver-independent operations. Its pin acquires a lease and release closes it. A sequential await chain would order both reads, and inlining the pin twice would give them independent revisions. A single dependent binding owns acquisition, then a concurrent product computes both reads from that binding.
 
@@ -283,7 +283,7 @@ const allocatedAt = (bin: string) => Effect.scoped(
 
 A pure single-use name can move directly to its consumer. The revision name establishes sharing, and the scope gives the lease one live interval per execution. A constant holding the effect still describes a fresh pin on each independent execution. Sharing a running computation or memoizing its result requires an execution owner. Applicative composition expresses the independence of the reads after acquisition. `Effect.bindTo` and `Effect.bind` can name several dependent values when the continuation needs all of them. A fresh `bind` used only by the following stage can usually collapse into `flatMap`. The concurrency option requires a lease that permits simultaneous use. Removing it makes access sequential to support a single session. Parallel execution also changes which failure is observed first and whether sibling work starts. `Effect.all` preserves tuple or record structure, `Effect.forEach` traverses an iterable, and `validate` and `partition` expose different multi-result contracts. `Effect.gen` delegates effects via `yield*`. `Effect.fn` associates a name and tracing span, while `fnUntraced` supplies the function composition without the named span. [Effect composition](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Effect.ts)
 
-### Interruption and release outcomes
+### [07.2]-[RELEASE_OUTCOMES]
 
 The unit of ownership is one page request, including any redirects, retries and body reads. Give that unit a scope. Status failure, malformed JSON and an invalid cursor share one release operation. The successful return contains decoded values. A status error can still carry a response whose open body the scope has closed.
 
@@ -312,7 +312,7 @@ Aborting a request and recording the outcome of a cooperative cancellation are d
 
 `Effect<A, E, R>` tracks success, expected failure and required services. `Cause<E>` represents expected failure, defect and interruption. `Exit<A, E>` exposes completion as data, and `catchTag` or `catchTags` selects expected failure constructors. `catchCause` observes the broader cause. `orDie` moves an expected failure into defects and removes it from the typed failure channel. A finalizer that fails can contribute its own cause. Represent a release result as data when both primary and release outcomes must fit an expected error contract. [Cause](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Cause.ts) · [Exit](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Exit.ts)
 
-### Construction and lifetime
+### [07.3]-[LAYER_CONSTRUCTION]
 
 `Context.Service` associates a service contract with a runtime key, and `Context.Reference` supplies a default for an absent override. `Layer.effect` owns effectful service construction. `Layer.merge` combines outputs. `Layer.provide` supplies construction dependencies, while `provideMerge` also exposes those dependencies. A service method can have additional invocation requirements. A `Layer.MemoMap` makes shared nodes construct once per graph owner, and `Layer.fresh` opts a node out. A shared ledger pool can outlive many reservations, while the pin belongs to one execution. `ManagedRuntime.make` gives repeated host calls an explicit graph owner with disposal. [Context](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Context.ts) · [Layer](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Layer.ts) · [ManagedRuntime](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/ManagedRuntime.ts)
 
@@ -320,7 +320,7 @@ Aborting a request and recording the outcome of a cooperative cancellation are d
 
 `forkChild` follows the parent fiber, `forkScoped` and `forkIn` follow a scope, and `forkDetach` gives work an independent lifetime. `Fiber.join` observes completion and inherits the defined fiber state. `Fiber.await` returns an `Exit`, and `Fiber.interrupt` interrupts and awaits completion. `race` selects a success, while `raceFirst` selects the first completion. A timeout can outlast its nominal deadline while finalizers run. `AbortSignal.any` passes the winning reason to a cooperating producer. Retry schedules failures, while repeat schedules successes. `Schedule.max` selects the larger delay and stops when either schedule stops. `Schedule.min` uses the earlier available delay and continues while either schedule continues. Compose `exponential` and `recurs` with `max` to cap recurrences. `jittered` changes delays. A retry after an ambiguous write also needs an operation whose repetition is defined. [Fiber](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Fiber.ts) · [Schedule](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Schedule.ts) · [Abort signals](https://dom.spec.whatwg.org/#interface-AbortSignal)
 
-## Demand, ordering, and replay
+## [08]-[DEMAND_AND_REPLAY]
 
 A cursor request can allocate a page before delivering its first event. The pipeline decodes on demand, keeps one registered refresh per bin, and stops at the first freeze. `firstPage` is a URL. `readPage` returns the events and a possible next URL. `refresh` is a best-effort cache update. The event codec yields a `_tag` and canonical `bin`, with decoded variants independent of the command replies.
 
@@ -347,7 +347,7 @@ A push source without a pause API forces a queue policy. `Stream.callback` expos
 
 `SynchronizedRef` serializes effectful state modifications. `SubscriptionRef` also exposes observations, and `TxRef` participates in a transaction across cells. `Effect.txRetry` can suspend until a read value changes. Retrying the local transaction reruns decisions, so move an external operation behind durable commit or supply idempotency for an ambiguous result. `RequestResolver` batches independent calls and can distribute per-key outcomes after a shared transport response. `ExecutionPlan` selects among ordered policies or resources after outcomes. [TxRef](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/TxRef.ts) · [RequestResolver](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/RequestResolver.ts) · [ExecutionPlan](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/ExecutionPlan.ts)
 
-## Runtime layout, copy policy, and native ownership
+## [09]-[RUNTIME_LAYOUT]
 
 A worker can receive a run of little-endian revisions inside a much larger binary batch. A `Uint8Array` view may be a pooled Node `Buffer`. Transferring its backing allocation can detach sibling views, send unrelated data or fail when the allocator marks the buffer untransferable. Copy only the selected run and transfer that dedicated allocation.
 
@@ -367,7 +367,7 @@ Generic typed-array declarations distinguish backing families such as `ArrayBuff
 
 Storage can use dictionary IDs for repeated labels, offsets for variable-width data and a validity bitmap for omission distinct from zero or `NaN`. `BigUint64Array` has fixed-width wrapping storage even when the corresponding domain `bigint` is unbounded. A `Float16Array` rounds on write and returns a `number` at read. Independent columns favor selective scans, while grouping fields favors repeated joint access. Persistent collections share nodes between revisions, and a retained root keeps its reachable allocation live. An optic separates an edit from its access path. A lens guarantees one focus, while a prism selects a variant and leaves a residual when it does not match. A partial focus can describe editing a present value. Insertion has a distinct contract. [Effect optics](https://github.com/Effect-TS/effect/blob/effect%404.2.1/packages/effect/src/Optic.ts)
 
-## Class evaluation and runtime metaprogramming
+## [10]-[CLASSES_AND_DECORATORS]
 
 A method used as a detached callback needs the instance that owns its private fields. A standard method decorator can install one bound method per instance when the instance is initialized. Its context constrains use to public instance methods with a receiver and one call signature. The operation's tuple and result stay coupled to the original function.
 
@@ -402,9 +402,9 @@ Field decorators can transform the initial value, and auto-accessor decorators c
 
 A proxy has its own identity and does not acquire the target's private brand. `Reflect.get(target, property, receiver)` passes the specified receiver to inherited accessors, so receiver choice can change whether a private field access succeeds. Binding a method to the target changes its identity and extraction behavior. Traps obey configurability and extensibility invariants. `Symbol.hasInstance` customizes `instanceof` independently of private branding. Static blocks initialize private class state. A WeakMap tracks object identity and does not conflate proxies with targets. [Proxy invariants](https://tc39.es/ecma262/#sec-proxy-object-internal-methods-and-internal-slots) · [Private-brand algorithm](https://tc39.es/ecma262/#sec-privateelementfind)
 
-## Native compiler, semantic snapshots, and declaration staging
+## [11]-[NATIVE_COMPILER]
 
-On 19 December 2026, the `typescript` npm tags identify **7.1.2** as `latest` and **7.2.0-dev.20261217.1** as `next`. TypeScript 7 uses a native Go compiler and an LSP-based editor service. The public 7.1 API uses native clients and snapshots. The classic JavaScript compiler API is distributed separately through `@typescript/typescript6`. A classic transformer or tsserver plug-in has a different contract from a native AST operation or a content mapper. [npm tags](https://registry.npmjs.org/-/package/typescript/dist-tags) · [TypeScript 7.0 release](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/) · [TypeScript 7.1 API](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#typescript-71-api)
+On 19 December 2026, the `typescript` npm tags identify 7.1.2 as `latest` and 7.2.0-dev.20261217.1 as `next`. TypeScript 7 uses a native Go compiler and an LSP-based editor service. The public 7.1 API uses native clients and snapshots. The classic JavaScript compiler API is distributed separately through `@typescript/typescript6`. A classic transformer or tsserver plug-in has a different contract from a native AST operation or a content mapper. [npm tags](https://registry.npmjs.org/-/package/typescript/dist-tags) · [TypeScript 7.0 release](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/) · [TypeScript 7.1 API](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#typescript-71-api)
 
 The [published 7.2 nightly](https://registry.npmjs.org/typescript/7.2.0-dev.20261217.1) preserves target type-parameter identity through recursive signature comparison. For a changing view type, the next selection and the previous selection are distinct generic choices. The consumer signature below expects its second result to describe the current call's selected type, while the implementation supplies the previous call's type.
 
@@ -424,22 +424,22 @@ The nightly can also skip inference from return types while relating signatures 
 
 Order-independent checking and a dynamic `--checkers` scheduler appear as 7.2 roadmap work. The determinism draft can record the relation cost behind a cache hit, so previous queries do not decide whether a later comparison overruns its budget. Cycles require a policy for provisional results. A work-stealing scheduler depends on a result that survives different checker orderings. Fixed checker counts and project-level scheduling already exist. A concrete source of order dependence was mutually recursive variance inference. [The fix](https://github.com/microsoft/TypeScript/pull/65950) merged after the named nightly’s source revision. [7.2 iteration plan](https://github.com/microsoft/TypeScript/issues/65969) · [Deterministic checker draft](https://github.com/microsoft/TypeScript/pull/65293) · [Dynamic checker experiment](https://github.com/microsoft/TypeScript/pull/65367)
 
-### Checker and emitter boundaries
+### [11.1]-[EMITTER_BOUNDARIES]
 
-| Option | Boundary |
-| --- | --- |
-| `isolatedModules` | Diagnoses constructs requiring cross-file knowledge for an isolated transform |
-| `isolatedDeclarations` | Requires exported declarations that an isolated emitter can produce |
-| `noCheck` | Skips full semantic checking. Declarations can still require type computation |
-| `emitDeclarationOnly` | Emits the declaration projection independently of JavaScript |
-| `composite`, `references`, `tsc -b` | Define and build projects with declaration and incremental state boundaries |
-| `--checkers` and `--builders` | Set within-project checker and across-project build concurrency |
-| `--singleThreaded` | Serializes wider compiler work, including parse and emit |
-| `--showConfig`, `--explainFiles`, `--traceResolution` | Show effective options, inclusion provenance and resolver decisions |
+| [INDEX] | [OPTION]                                              | [BOUNDARY]                                                                    |
+| :-----: | :---------------------------------------------------- | :---------------------------------------------------------------------------- |
+|  [01]   | `isolatedModules`                                     | Diagnoses constructs requiring cross-file knowledge for an isolated transform |
+|  [02]   | `isolatedDeclarations`                                | Requires exported declarations that an isolated emitter can produce           |
+|  [03]   | `noCheck`                                             | Skips full semantic checking. Declarations can still require type computation |
+|  [04]   | `emitDeclarationOnly`                                 | Emits the declaration projection independently of JavaScript                  |
+|  [05]   | `composite`, `references`, `tsc -b`                   | Define and build projects with declaration and incremental state boundaries   |
+|  [06]   | `--checkers` and `--builders`                         | Set within-project checker and across-project build concurrency               |
+|  [07]   | `--singleThreaded`                                    | Serializes wider compiler work, including parse and emit                      |
+|  [08]   | `--showConfig`, `--explainFiles`, `--traceResolution` | Show effective options, inclusion provenance and resolver decisions           |
 
 A public annotation can remove a downstream dependency on the implementation body. Given an independently emittable contract, declaration consumers can begin from it while semantic checking proceeds. TypeScript 7.1 schedules builds by dependency depth and compacts checker metadata and instantiation caches. The dependency graph's critical path limits gains from extra builders. Builders and checkers can multiply peak CPU and memory demand. [Isolated declarations](https://www.typescriptlang.org/tsconfig/#isolatedDeclarations) · [Project references](https://www.typescriptlang.org/docs/handbook/project-references.html) · [Native parallelism](https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/#project-reference-builder-parallelization) · [7.1 optimizations](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#optimizations)
 
-### Virtual compilation and mapped provenance
+### [11.2]-[VIRTUAL_COMPILATION]
 
 A declaration generator can compare schema-derived API source revisions without writing generated intermediates to disk. One file-system layer describes the changed source. The updated snapshot supplies an independent semantic view that shares the unchanged file-system base with its predecessor.
 
@@ -476,7 +476,7 @@ The first declaration says `export declare const capacity = 8192;`. The second s
 
 A `contentMappers` package can lower an authored expression `remaning >= 4` to `gte(read("remaning"), 4n)`. Constraining `read` to reply keys gives a diagnostic on the misspelling. Map the generated token back to authored range `[0, 8)`. The synthetic `read(` and the generated bigint suffix have no authored token. A rename requires an editable authored range and an edit legal in the source grammar. Generated punctuation cannot be mapped by a uniform offset. Keep the region records in the version that produced the virtual file. TypeScript's CLI loads registered mappers with `--runExternalCode`. In 7.1, `disableDynamicImportExtensionRewriting` suppresses rewriting for computed paths while retaining supported static relative rewrites. [Content mapper protocol](https://www.typescriptlang.org/docs/handbook/content-mappers/implementation.html) · [7.1 dynamic import rewriting](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#--disabledynamicimportextensionrewriting)
 
-## Package resolution, erasure, and module phases
+## [12]-[PACKAGE_RESOLUTION]
 
 The loader chooses the package branch before its implementation runs. Each branch of a dual-published scan can select its declaration and JavaScript together. A CommonJS consumer of `inventory-columns/scan` then receives a `.d.cts` contract for the `.cjs` entry. The ESM branch pairs `.d.mts` with `.mjs`. The nested `types` entry precedes `default` because branch selection follows property order.
 
@@ -499,24 +499,24 @@ import type { Scan } from "inventory-columns/scan" with { "resolution-mode": "re
 import { firstOverdraw } from "inventory-columns/scan"
 ```
 
-| Mechanism | Effect |
-| --- | --- |
-| `module: "nodenext"` | Models Node resolution and per-file ESM or CommonJS interpretation |
-| `module: "preserve"` with `moduleResolution: "bundler"` | Preserves supported input forms and models bundler lookup |
-| Package `exports` and `imports` | Declare public subpaths and internal `#` specifiers |
-| `customConditions` and Node `--conditions` | Supply checker and runtime condition sets independently |
-| `paths` | Changes checker lookup. Executed specifiers still need corresponding host resolution |
-| `verbatimModuleSyntax` | Preserves value imports and erases explicitly type-only imports |
-| `rewriteRelativeImportExtensions` | Rewrites supported relative TypeScript extensions on emit |
-| `erasableSyntaxOnly` | Diagnoses TypeScript syntax requiring a value transform |
-| `with { "resolution-mode": "require" }` on a type import | Uses the require branch for the type request |
-| `--experimental-package-map=<path>` | Gives the alpha runtime an explicit mapping for bare specifiers |
+| [INDEX] | [MECHANISM]                                              | [EFFECT]                                                                             |
+| :-----: | :------------------------------------------------------- | :----------------------------------------------------------------------------------- |
+|  [01]   | `module: "nodenext"`                                     | Models Node resolution and per-file ESM or CommonJS interpretation                   |
+|  [02]   | `module: "preserve"` with `moduleResolution: "bundler"`  | Preserves supported input forms and models bundler lookup                            |
+|  [03]   | Package `exports` and `imports`                          | Declare public subpaths and internal `#` specifiers                                  |
+|  [04]   | `customConditions` and Node `--conditions`               | Supply checker and runtime condition sets independently                              |
+|  [05]   | `paths`                                                  | Changes checker lookup. Executed specifiers still need corresponding host resolution |
+|  [06]   | `verbatimModuleSyntax`                                   | Preserves value imports and erases explicitly type-only imports                      |
+|  [07]   | `rewriteRelativeImportExtensions`                        | Rewrites supported relative TypeScript extensions on emit                            |
+|  [08]   | `erasableSyntaxOnly`                                     | Diagnoses TypeScript syntax requiring a value transform                              |
+|  [09]   | `with { "resolution-mode": "require" }` on a type import | Uses the require branch for the type request                                         |
+|  [10]   | `--experimental-package-map=<path>`                      | Gives the alpha runtime an explicit mapping for bare specifiers                      |
 
 A value import attribute communicates with the loader. TypeScript 7.1 can describe a matching ambient module via `declare module "*" with { type: "text" }`, with the body declaring a string default export. Node text modules are enabled by default from alpha.0.3.0 and retain release-candidate status in the pinned API. Node's TypeScript loader strips erasable syntax while preserving source positions. It follows runtime package rules for `.ts`, with `.mts` and `.cts` fixing the format. Enums, parameter properties, runtime namespaces and TSX require a transformer. A compiler path mapping, a successful semantic check and a host proposal implementation are separate dependencies. [7.1 ambient import attributes](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#support-for-import-attributes-in-ambient-modules) · [Node text modules](https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/esm.md#text-modules) · [Node type stripping](https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/typescript.md)
 
 Node removed `--experimental-transform-types` in 26. Stable `module.stripTypeScriptTypes` accepts strip mode. The default loader rejects stripping under `node_modules`. `--experimental-strip-private-modules` relaxes that rule for packages with `"private": true`. Release-candidate `module.registerHooks` supplies synchronous resolve and load hooks and a deregistration handle. The older asynchronous `module.register` is deprecated in the pinned alpha. `module.enableCompileCache()` caches compiled code across launches, `--enable-source-maps` changes stack reporting and `findPackageJSON` locates package metadata. Resolver behavior still follows the host and its registered hooks. [Node package maps](https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/packages.md#package-maps) · [Node module hooks](https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/module.md)
 
-### Source and evaluation phases
+### [12.1]-[MODULE_PHASES]
 
 A source import gives one compiled kernel to multiple independently instantiated scans. Each revision has its own memory supplied by `memoryByRevision`. The Wasm binary imports that memory as `env.memory`. One module source resolves and compiles once. The instances can differ in host imports and state.
 
@@ -534,20 +534,20 @@ An ordinary Wasm import yields an evaluated instance in the module graph. The so
 
 A static value import normally links and evaluates dependencies before importer execution. `await import(specifier)` starts a dynamically selected request and fulfills after evaluation. `import defer * as namespace from "./graph.js"` loads and links statically, with synchronous evaluation deferred where the proposal permits. Namespace use can trigger evaluation. Async dependencies have their own timing rules. TypeScript preserves supported defer syntax under appropriate module settings. The pinned Node alpha enables it with `--js-defer-import-eval`. [TypeScript defer imports](https://devblogs.microsoft.com/typescript/announcing-typescript-5-9/#support-for-import-defer) · [TC39 deferred imports](https://github.com/tc39/proposal-defer-import-eval) · [Node V8 15.6 behavior](https://nodejs.org/en/blog/release/v27.0.0-alpha.0.0.0#v8-156)
 
-## Node 27 alpha and ECMAScript contracts
+## [13]-[NODE_AND_ECMASCRIPT]
 
-Node **27.0.0-alpha.0.4.0**, published 17 December 2026, pins V8 15.6.75.60-node.15, libuv 1.52.1 and SQLite 3.55.0 in the official macOS arm64 build, with module ABI 153 and Node-API 10. `target` controls TypeScript emit and `lib` selects declarations. TypeScript 7.1 makes `es2026` a stable target and library choice and exposes further proposals under `esnext`. The engine build determines execution. A TC39 stage, a declaration's availability and a host flag each convey different evidence. [Node alpha release and binaries](https://nodejs.org/en/blog/release/v27.0.0-alpha.0.4.0) · [V8 15.6 release changes](https://nodejs.org/en/blog/release/v27.0.0-alpha.0.0.0#v8-156) · [TypeScript 7.1 libraries](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#new-library-methods)
+Node 27.0.0-alpha.0.4.0, published 17 December 2026, pins V8 15.6.75.60-node.15, libuv 1.52.1 and SQLite 3.55.0 in the official macOS arm64 build, with module ABI 153 and Node-API 10. `target` controls TypeScript emit and `lib` selects declarations. TypeScript 7.1 makes `es2026` a stable target and library choice and exposes further proposals under `esnext`. The engine build determines execution. A TC39 stage, a declaration's availability and a host flag each convey different evidence. [Node alpha release and binaries](https://nodejs.org/en/blog/release/v27.0.0-alpha.0.4.0) · [V8 15.6 release changes](https://nodejs.org/en/blog/release/v27.0.0-alpha.0.0.0#v8-156) · [TypeScript 7.1 libraries](https://devblogs.microsoft.com/typescript/announcing-typescript-7-1/#new-library-methods)
 
-| Operation | Consequence for the scan |
-| --- | --- |
-| `Iterator.zip`, `zipKeyed` | Positional alignment with `shortest`, `strict` or padded `longest` exhaustion |
-| `Iterator.concat`, `includes`, `join` | Delay opening later inputs, close early on a match, or consume the whole source, respectively |
-| `Promise.allKeyed`, `allSettledKeyed` | Stage 3 keyed products with 7.1 ESNext types. Absent from the stock alpha binary |
-| `Promise.try`, `Promise.withResolvers` | Synchronous callback initiation and an explicitly owned completion pair, respectively |
-| `Math.sumPrecise` | Accurate summation within binary64. Decimal accounting still needs its own representation |
-| `Temporal.Instant`, `ZonedDateTime` | A timeline instant and a named-zone calendar representation |
-| `JSON.parse` reviver context and `JSON.rawJSON` | Original numeric source on decode and controlled numeric spelling on encode |
-| `Uint8Array.setFromBase64` | Separate counts for encoded characters read and decoded bytes written |
+| [INDEX] | [OPERATION]                                     | [CONSEQUENCE_FOR_THE_SCAN]                                                                    |
+| :-----: | :---------------------------------------------- | :-------------------------------------------------------------------------------------------- |
+|  [01]   | `Iterator.zip`, `zipKeyed`                      | Positional alignment with `shortest`, `strict` or padded `longest` exhaustion                 |
+|  [02]   | `Iterator.concat`, `includes`, `join`           | Delay opening later inputs, close early on a match, or consume the whole source, respectively |
+|  [03]   | `Promise.allKeyed`, `allSettledKeyed`           | Stage 3 keyed products with 7.1 ESNext types. Absent from the stock alpha binary              |
+|  [04]   | `Promise.try`, `Promise.withResolvers`          | Synchronous callback initiation and an explicitly owned completion pair, respectively         |
+|  [05]   | `Math.sumPrecise`                               | Accurate summation within binary64. Decimal accounting still needs its own representation     |
+|  [06]   | `Temporal.Instant`, `ZonedDateTime`             | A timeline instant and a named-zone calendar representation                                   |
+|  [07]   | `JSON.parse` reviver context and `JSON.rawJSON` | Original numeric source on decode and controlled numeric spelling on encode                   |
+|  [08]   | `Uint8Array.setFromBase64`                      | Separate counts for encoded characters read and decoded bytes written                         |
 
 A short or strict zip can consume an item while discovering another source's exhaustion. Independent event sequences need a timestamp or revision merge and, for out-of-order producers, a watermark or bound. Stage 4 iterator `chunks` and `windows`, and the separate `AsyncIterator` helper global, are absent from the pinned stock macOS arm64 binary. Async generators remain available. Native promises accept work that may already be active. Keyed aggregation preserves input keys but supplies neither a concurrency bound nor linked cancellation. A deadline raced against a promise only decides what the waiter observes. [Joint iteration](https://github.com/tc39/proposal-joint-iteration) · [Iterator chunking and windowing](https://github.com/tc39/proposal-iterator-chunking) · [Async iterator helpers](https://github.com/tc39/proposal-async-iterator-helpers) · [Keyed promises](https://github.com/tc39/proposal-await-dictionary)
 
@@ -555,18 +555,18 @@ A reservation expires at a point on the timeline. Recurring stocktake schedules 
 
 `Map.getOrInsertComputed` and its WeakMap counterpart run the computation for an absent key. A present key mapped to undefined remains present. A cache of promise values must decide how long to retain rejection and who invalidates a computation in progress. `Error.isError` observes the Error brand across realms. `RegExp.escape` protects a literal label embedded beside other regex syntax, including an escape that would absorb the label's first character. [Map upsert](https://tc39.es/proposal-upsert/) · [Error branding](https://tc39.es/proposal-is-error/) · [RegExp.escape](https://tc39.es/ecma262/#sec-regexp.escape)
 
-| Capability | Alpha behavior |
-| --- | --- |
-| `--js-immutable-arraybuffer` | Experimental `transferToImmutable` changes backing storage semantics |
-| `--js-regexp-buffer-boundaries` | Experimental `\A` and `\z` match whole-input boundaries in supported Unicode modes |
-| `--wasm-<name>` | V8 15.6 spelling replaces `--experimental-wasm-<name>` |
-| `Intl.Locale.prototype.variants` | Reads identifier variants independently of maximized script or region |
-| `v8.cachedDataVersionTag()` | Tracks compilation compatibility across Node's patched V8 builds |
-| `--max-old-space-size` | Overrides heap sizing. ArrayBuffer and Buffer pressure also counts |
+| [INDEX] | [CAPABILITY]                     | [ALPHA_BEHAVIOR]                                                                   |
+| :-----: | :------------------------------- | :--------------------------------------------------------------------------------- |
+|  [01]   | `--js-immutable-arraybuffer`     | Experimental `transferToImmutable` changes backing storage semantics               |
+|  [02]   | `--js-regexp-buffer-boundaries`  | Experimental `\A` and `\z` match whole-input boundaries in supported Unicode modes |
+|  [03]   | `--wasm-<name>`                  | V8 15.6 spelling replaces `--experimental-wasm-<name>`                             |
+|  [04]   | `Intl.Locale.prototype.variants` | Reads identifier variants independently of maximized script or region              |
+|  [05]   | `v8.cachedDataVersionTag()`      | Tracks compilation compatibility across Node's patched V8 builds                   |
+|  [06]   | `--max-old-space-size`           | Overrides heap sizing. ArrayBuffer and Buffer pressure also counts                 |
 
 The updated `v8.serialize` format can change what earlier Node versions read. Store application revisions in an explicit format across worker or cache upgrades. V8 can also change the number of microtask turns in `await`. Actual data and ordering dependencies survive scheduling changes. PowerSort changes large-array sorting implementation and keeps the stable sort and comparator contracts. The pipeline proposal is Stage 2. Pattern matching and type annotations are Stage 1. The stock alpha lacks `Symbol.metadata`, `Math.clamp` and `ShadowRealm`. Standard decorator emit and Effect combinators supply their own semantics. [Node V8 changes](https://nodejs.org/en/blog/release/v27.0.0-alpha.0.0.0#v8-156) · [Immutable ArrayBuffer](https://github.com/tc39/proposal-immutable-arraybuffer) · [RegExp boundaries](https://github.com/tc39/proposal-regexp-buffer-boundaries) · [Pipeline](https://github.com/tc39/proposal-pipeline-operator) · [Pattern matching](https://github.com/tc39/proposal-pattern-matching) · [Type annotations](https://github.com/tc39/proposal-type-annotations)
 
-## Node isolates, native interfaces, and distribution
+## [14]-[NODE_ISOLATES]
 
 A `worker_threads.Worker` owns a V8 isolate and event loop. Libuv's thread pool runs selected native work. An Effect fiber schedules cooperative computation inside a runtime, and a microtask is a queued JavaScript execution. CPU-bound code can occupy an isolate even when called from a fiber. Request IDs correlate worker messages independently of transfer ownership. `AsyncResource` can associate pool completions with originating operations, and `AsyncLocalStorage.snapshot` preserves current async context for a later callback. [Worker pool context](https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/worker_threads.md) · [Async context](https://github.com/nodejs/node/blob/v27.0.0-alpha.0.4.0/doc/api/async_context.md)
 

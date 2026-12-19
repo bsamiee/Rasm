@@ -6,7 +6,7 @@ import { run } from '@rasm/process/child/run';
 import { Array, Config, Effect, Equal, FileSystem, Function, Option, Record, Result, Schema, Stream, String, Struct, UndefinedOr } from 'effect';
 import { Xml } from 'effect/encoding';
 
-// --- [CONSTANTS] ----------------------------------------------------------------------
+// --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CPU_SWITCH = /^(?:--?|\/)(?:m|maxcpucount)(?=[:=]|$)/iv;
 

@@ -8,6 +8,7 @@ Tags:
 - {Name: pixel_layout, SwiftName: PixelLayout}
 
 # --- [FIELDS_AND_PATTERNS] --------------------------------------------------------------
+
 - {Name: Fog_layer, SwiftName: FogLayer}
 - Name: Starfield_layer
   SwiftName: StarfieldLayer
@@ -96,6 +97,7 @@ Tags:
 - {Name: Geometry_key, SwiftName: GeometryKey}
 
 # --- [COMPOSITING_AND_COLOR] ------------------------------------------------------------
+
 - {Name: Mask_operation_code, SwiftName: MaskOperation, EnumKind: CFClosedEnum}
 - {Name: Mask_key_code, SwiftName: MaskKey, EnumKind: CFClosedEnum}
 - {Name: Mask_parameters, SwiftName: MaskParameters}
@@ -266,7 +268,8 @@ Tags:
   - {Name: nominal_length, SwiftName: nominalLength}
 - {Name: Aces_parameters, SwiftName: ACESParameters}
 
-# --- [FINISHING] -----------------------------------------------------------------------
+# --- [FINISHING] ------------------------------------------------------------------------
+
 - {Name: Mark_parameters, SwiftName: FilmMarkParameters}
 - {Name: Spot_parameters, SwiftName: FilmSpotParameters}
 - Name: Damage_marks
@@ -353,6 +356,7 @@ Tags:
 - {Name: Surface_frosted_parameters, SwiftName: FrostedSurfaceParameters}
 
 # --- [OPTICS_AND_GEOMETRY] --------------------------------------------------------------
+
 - Name: Box_moments_parameters
   SwiftName: BoxMomentsParameters
   Fields:
@@ -488,6 +492,7 @@ Tags:
 - {Name: Depth_meters, SwiftName: DepthMeters}
 
 # --- [DIAGNOSTICS_AND_PRESENTATION] -----------------------------------------------------
+
 - {Name: Spans_parameters, SwiftName: SpanParameters}
 - {Name: Row_sort_stage, SwiftName: RowSortStage}
 - {Name: Reduction, SwiftName: StatisticReduction, EnumKind: CFClosedEnum}

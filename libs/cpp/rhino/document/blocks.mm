@@ -28,15 +28,12 @@ namespace {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [LINKS]
-
 auto table_linetype(const CRhinoDoc& doc, int index) -> std::optional<const CRhinoLinetype&> {
     const auto& table = doc.m_linetype_table;
-    return index >= 0 && index < table.LinetypeCount()
-               ? std::optional<const CRhinoLinetype&>{table[index]}.and_then([index](const CRhinoLinetype& row) {
-                     return row.Index() == index && !row.IsDeleted() ? std::optional<const CRhinoLinetype&>{row} : std::nullopt;
-                 })
-               : std::nullopt;
+    return index >= 0 && index < table.LinetypeCount() ? std::optional<const CRhinoLinetype&>{table[index]}.and_then([index](const CRhinoLinetype& row) {
+        return row.Index() == index && !row.IsDeleted() ? std::optional<const CRhinoLinetype&>{row} : std::nullopt;
+    })
+                                                       : std::nullopt;
 }
 
 auto builtin_linetype(int index) -> std::optional<const ON_Linetype&> {
@@ -70,11 +67,10 @@ auto section_style_name(const CRhinoDoc& doc, int index, values::Text_rows& text
 
 auto material_id(const CRhinoDoc& doc, int index) -> rhino_uuid {
     const auto& table = doc.m_material_table;
-    const auto found = index >= 0 && index < table.MaterialCount()
-                           ? std::optional<const CRhinoMaterial&>{table[index]}.and_then([index](const CRhinoMaterial& row) {
-                                 return row.Index() == index && !row.IsDeleted() ? std::optional<const CRhinoMaterial&>{row} : std::nullopt;
-                             })
-                           : std::nullopt;
+    const auto found = index >= 0 && index < table.MaterialCount() ? std::optional<const CRhinoMaterial&>{table[index]}.and_then([index](const CRhinoMaterial& row) {
+        return row.Index() == index && !row.IsDeleted() ? std::optional<const CRhinoMaterial&>{row} : std::nullopt;
+    })
+                                                                   : std::nullopt;
     return std::bit_cast<rhino_uuid>(found ? found->RdkMaterialInstanceId() : ON_nil_uuid);
 }
 
@@ -119,9 +115,7 @@ auto linked_layers(const CRhinoDoc& doc, std::span<const rhino_uuid> path, rhino
                    | std::views::transform([&doc, &texts](const ON_ReferencedComponentSettings& held) {
                          return values::live_rows<&CRhinoLayerTable::LayerCount>(doc.m_layer_table) | std::views::transform([&doc, &held, &texts](const ON_Layer& current) {
                              return values::borrowed(held.FindReferenceFileLayer(current.Id())).transform([&doc, &current, &texts](const ON_Layer& original) {
-                                 return rhino_linked_layer{
-                                     .id = std::bit_cast<rhino_uuid>(current.Id()), .authored = look_of(doc, original, texts), .current = look_of(doc, current, texts)
-                                 };
+                                 return rhino_linked_layer{.id = std::bit_cast<rhino_uuid>(current.Id()), .authored = look_of(doc, original, texts), .current = look_of(doc, current, texts)};
                              });
                          }) | std::views::join;
                      })
@@ -139,8 +133,9 @@ extern "C" rhino_status rhino_linked_layers_read(uint32_t document, rhino_uuid d
     return values::boundary(
         [=](const rhino_rows& receiver) {
             values::Text_rows texts;
-            return values::build_from(std::bind_back(linked_layers, definition, std::ref(texts)), document_at(document), values::elements_of(nested, count))
-                .transform([&receiver](const auto& rows) { values::deliver(receiver, rows); });
+            return values::build_from(std::bind_back(linked_layers, definition, std::ref(texts)), document_at(document), values::elements_of(nested, count)).transform([&receiver](const auto& rows) {
+                values::deliver(receiver, rows);
+            });
         },
         values::receiver_of(layers));
 }
@@ -160,28 +155,25 @@ extern "C" rhino_status rhino_block_keep(uint32_t document, rhino_uuid definitio
 }
 
 extern "C" rhino_status rhino_block_copy_linked_reference(uint32_t document, rhino_uuid definition, const rhino_text* _Nullable name, bool update, rhino_uuid* copied_id) noexcept {
-    return values::boundary(
-        values::borrowed(copied_id),
-        [=] {
-            return values::build_from(
-                [definition, update](CRhinoDoc& found, const std::optional<ON_wString>& copied_name) {
-                    auto& table = found.m_instance_definition_table;
-                    return definition_index(table, definition)
-                        .and_then([&](int index) {
-                            const int created = table.CopyLinkedReferenceStyleBlockDefinition(index, copied_name ? copied_name->Array() : nullptr, update);
-                            return values::present(created >= 0 ? table[created] : nullptr, values::Rhino_error::declined);
-                        })
-                        .transform([](const CRhinoInstanceDefinition& created) static { return std::bit_cast<rhino_uuid>(created.Id()); });
-                },
-                document_at(document),
-                values::decode_optional(values::borrowed(name), values::terminated_text));
-        });
+    return values::boundary(values::borrowed(copied_id), [=] {
+        return values::build_from(
+            [definition, update](CRhinoDoc& found, const std::optional<ON_wString>& copied_name) {
+                auto& table = found.m_instance_definition_table;
+                return definition_index(table, definition)
+                    .and_then([&](int index) {
+                        const int created = table.CopyLinkedReferenceStyleBlockDefinition(index, copied_name ? copied_name->Array() : nullptr, update);
+                        return values::present(created >= 0 ? table[created] : nullptr, values::Rhino_error::declined);
+                    })
+                    .transform([](const CRhinoInstanceDefinition& created) static { return std::bit_cast<rhino_uuid>(created.Id()); });
+            },
+            document_at(document),
+            values::decode_optional(values::borrowed(name), values::terminated_text));
+    });
 }
 
 extern "C" rhino_status rhino_block_purge_cyclic(uint32_t document, int32_t* purged) noexcept {
-    return values::boundary(values::borrowed(purged), [document] {
-        return document_at(document).and_then([](CRhinoDoc& found) static { return values::bounded_count<std::int32_t>(found.PurgeCyclicInstanceReferences()); });
-    });
+    return values::boundary(values::borrowed(purged),
+        [document] { return document_at(document).and_then([](CRhinoDoc& found) static { return values::bounded_count<std::int32_t>(found.PurgeCyclicInstanceReferences()); }); });
 }
 
 }

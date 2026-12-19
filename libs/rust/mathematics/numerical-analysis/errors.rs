@@ -128,6 +128,7 @@ impl From<AnalysisError> for NEVec<AnalysisError> {
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
 pub(crate) fn finite<I>(entries: I, refusal: impl Fn(usize) -> AnalysisError) -> impl Iterator<Item = Result<(), AnalysisError>>
 where I: IntoIterator<Item: Borrow<f64>> {
     entries.into_iter().positions(|entry| !entry.borrow().is_finite()).map(move |index| Err(refusal(index)))

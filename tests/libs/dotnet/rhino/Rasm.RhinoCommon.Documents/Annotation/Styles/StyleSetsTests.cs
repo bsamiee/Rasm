@@ -10,8 +10,6 @@ namespace Rasm.RhinoCommon.Documents.Tests.Annotation.Styles;
 // --- [TESTS] ---------------------------------------------------------------------------
 
 public sealed class StyleSetsTests {
-    // --- [DEPENDENCIES]
-
     [Fact]
     public async Task AStyleCyclePreventsPendingWritesToTheOtherTables() {
         StyleSpec spec = new() {

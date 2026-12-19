@@ -71,7 +71,7 @@ const execute = Effect.fnUntraced(function* ({ root, words, maxWorkers, config, 
         .filter((project) => !named.has(parents.get(project.viteConfig) ?? (project.config.benchmark.enabled ? project.serializedConfig.benchmark.projectName : project.name)))
         .map(Struct.get('name'))
         .toSorted();
-    // Vitest resolves percentage limits, browser instances and VITEST_MAX_WORKERS before scheduling pools.
+    // Vitest resolves percentage limits, browser instances and VITEST_MAX_WORKERS before scheduling pools
     yield* Effect.forEach(
         [vitest, ...vitest.projects],
         ({ config: resolved }) =>

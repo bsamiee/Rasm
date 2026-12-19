@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.RhinoCommon.Documents.Tests.Objects;
 
-// --- [OPERATIONS] -----------------------------------------------------------------------
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 public sealed class LightRigsTests {
     [Fact]

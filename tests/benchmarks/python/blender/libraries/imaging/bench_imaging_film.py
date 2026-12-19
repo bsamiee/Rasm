@@ -37,8 +37,6 @@ def _checked(benchmark: BenchmarkFixture, run: Callable[[], NDArray[numpy.float3
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 def test_film_developed(benchmark: BenchmarkFixture, shape: tuple[int, int]) -> None:
     """Measures the characteristic-curve development of a scene-linear plate, each pixel developed as it develops alone."""

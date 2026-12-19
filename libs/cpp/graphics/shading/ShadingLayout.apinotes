@@ -1,7 +1,8 @@
 ---
 Name: ShadingLayout
 Tags:
-# --- [SHARED_LAYOUTS] ------------------------------------------------------------------
+# --- [SHARED_LAYOUTS] -------------------------------------------------------------------
+
 - {Name: packed_float3, SwiftName: PackedFloat3}
 - {Name: metal_packed_float3x2, SwiftName: PackedFloat3x2}
 - {Name: metal_packed_float3x3, SwiftName: PackedFloat3x3}
@@ -38,6 +39,7 @@ Tags:
 - {Name: metal_optical_material, SwiftName: OpticalMaterial, EnumKind: CFClosedEnum}
 
 # --- [FIELDS_AND_PATTERNS] --------------------------------------------------------------
+
 - {Name: metal_distance_field_code, SwiftName: DistanceFieldOperation, EnumKind: CFClosedEnum}
 - {Name: metal_field_limit, SwiftName: DistanceFieldLimit, EnumKind: CFClosedEnum}
 - {Name: metal_spot_function_code, SwiftName: HalftoneSpot, EnumKind: CFClosedEnum}
@@ -82,6 +84,7 @@ Tags:
   - {Name: has_seed, SwiftName: hasSeed}
 
 # --- [COMPOSITING_AND_COLOR] ------------------------------------------------------------
+
 - {Name: metal_display_encoding, SwiftName: DisplayEncoding, EnumKind: CFClosedEnum}
 - {Name: metal_pixel_alpha, SwiftName: PixelAlpha, EnumKind: CFClosedEnum}
 - {Name: metal_pixel_encoding, SwiftName: PixelEncoding}

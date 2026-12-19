@@ -58,7 +58,7 @@ const normalizeError = (error: unknown): Error =>
         Match.orElse((other) => new Cause.UnknownError(other, Formatter.format(other))),
     );
 
-// Effect aborts each pending Node subscription when the run or another signal wins.
+// Effect aborts each pending Node subscription when the run or another signal wins
 const cancellation = Effect.raceAllFirst(SIGNALS.map((name) => Effect.promise((signal) => once(process, name, { signal })).pipe(Effect.andThen(Effect.fail(NxError.of({ _tag: 'Refused', detail: 'task cancelled' }, name))))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

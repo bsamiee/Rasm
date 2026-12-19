@@ -28,6 +28,7 @@ namespace Arches;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
+
     // --- [WIDGET]
 
     private static readonly ConditionalWeakTable<RhinoDoc, Atom<HashSet<Guid>>> s_drafted = [];

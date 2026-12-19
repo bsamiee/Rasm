@@ -1,21 +1,21 @@
-# Metal
+# [METAL]
 
-## Language, device, and launch contracts
+## [01]-[LAUNCH_CONTRACTS]
 
 Xcode 27.3 build `27C47` is the public toolchain as of December 19, 2026. Use `-std=metal4.1` or `MTLCompileOptions.languageVersion = .version4_1` for MSL 4.1 on the Apple silicon OS 27 generation. That mode defines `__METAL_VERSION__` as `410`. macOS 27.4 is separately in beta. Language mode, deployment OS, command model, and hardware features govern different decisions. MSL 4.1 generic pointers and ordered atomics work on Apple7 or later through either command model. Query `supportsFamily(.metal4)` for the Metal 4 model. [Xcode 27.3](https://developer.apple.com/news/releases/release-20261214h), [macOS 27.4 beta](https://developer.apple.com/news/releases/release-20261215d), [MSL compiler options](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=21), [GPU feature tables](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf#page=2).
 
-| First Apple family | Capability that changes a shader or schedule |
-|---|---|
-| Apple6 | SIMD votes and permutations exchange lane predicates and values |
-| Apple7 | SIMD reductions, scans and cooperative matrices, mesh shading, Metal 4 argument tables and tensors |
-| Apple8 | SIMD shift-and-fill, placement-backed sparse depth/stencil across the family, and some macOS 64-bit atomic min/max operations |
-| Apple9 | Full listed 64-bit atomics, indirect acceleration-structure builds, indirect mesh dispatch and mesh ICB commands |
-| Apple10 | A19 and M5 add neural acceleration for supported TensorOps combinations, sampler LOD bias and min/max reduction, and universal texture compression |
-| Apple11 | M6 adds compute forward-progress guarantees, FP32 denormals and NaN/Inf-preserving vertex interpolation. New RGB formats serve texture buffers without shader-write usage |
+| [INDEX] | [FIRST_APPLE_FAMILY] | [CAPABILITY_THAT_CHANGES_A_SHADER_OR_SCHEDULE]                                                                                                                            |
+| :-----: | :------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+|  [01]   | Apple6               | SIMD votes and permutations exchange lane predicates and values                                                                                                           |
+|  [02]   | Apple7               | SIMD reductions, scans and cooperative matrices, mesh shading, Metal 4 argument tables and tensors                                                                        |
+|  [03]   | Apple8               | SIMD shift-and-fill, placement-backed sparse depth/stencil across the family, and some macOS 64-bit atomic min/max operations                                             |
+|  [04]   | Apple9               | Full listed 64-bit atomics, indirect acceleration-structure builds, indirect mesh dispatch and mesh ICB commands                                                          |
+|  [05]   | Apple10              | A19 and M5 add neural acceleration for supported TensorOps combinations, sampler LOD bias and min/max reduction, and universal texture compression                        |
+|  [06]   | Apple11              | M6 adds compute forward-progress guarantees, FP32 denormals and NaN/Inf-preserving vertex interpolation. New RGB formats serve texture buffers without shader-write usage |
 
 Query `supportsBCTextureCompression`, `supports32BitFloatFiltering`, and `supportsPlacementSparse` where the feature varies by device. Derive launches from the selected pipeline’s `threadExecutionWidth`, `maxTotalThreadsPerThreadgroup`, `requiredThreadsPerThreadgroup`, and `staticThreadgroupMemoryLength`. Required geometry must agree with `[[required_threads_per_threadgroup(X,Y,Z)]]` where both specify it. `[[max_total_threads_per_threadgroup(N)]]` supplies a translation bound, taking precedence over the corresponding driver flag. [Feature table footnotes](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf#page=6), [Launch geometry](https://developer.apple.com/documentation/metal/calculating-threadgroup-and-grid-sizes).
 
-## Address spaces and stage ABI
+## [02]-[ADDRESS_SPACES]
 
 A `const device T*` gives a read-only path to buffer storage. `constant T&` refers to a separate read-only address space. Entry-point pointers declare a concrete space. In MSL 4.1 a helper taking two generic `const Partial*` parameters can merge values from `thread`, `threadgroup`, or `device` in any combination. It can return the merged value and let its caller choose storage. `constant`, `threadgroup_imageblock`, `object_data`, and `ray_data` remain explicit. An unqualified member’s `this` also becomes generic in 4.1. Write `float evaluate() const thread` for a local-only member. Compile in 4.0 with `-Wmetal-addr-spaces` to locate changed declarations. Inlining can resolve space from provenance. A dynamic call may distinguish spaces at execution. [Generic pointer migration](https://developer.apple.com/documentation/metal/writing-reusable-gpu-functions-with-generic-pointers), [Address spaces](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=118).
 
@@ -25,7 +25,7 @@ Separate `device` buffer arguments to a qualified graphics or compute function d
 
 `[[buffer(N)]]`, `[[texture(N)]]`, and `[[sampler(N)]]` use independent slot namespaces. `[[id(N)]]` indexes an argument-buffer member and `[[threadgroup(N)]]` selects host-sized scratch. `[[attribute(N)]]` consumes decoded vertex-descriptor input through `[[stage_in]]`. With vertex pulling, `[[vertex_id]]` or `[[instance_id]]` derives an address and the load follows MSL layout. `[[position]]` gives clip coordinates at vertex output and raster coordinates at fragment input. `[[early_fragment_tests]]` excludes shader-produced depth or stencil. `[[depth(any)]]` places no conservative depth restriction on a returned value. [Stage attributes](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=135), [Fragment outputs](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=151).
 
-## A separable stencil and its exports
+## [03]-[SEPARABLE_STENCIL]
 
 All kernels use `<metal_stdlib>`. The coefficients of `(1+z)⁴` are `1,4,6,4,1`. For an odd sequence of length `N`, its origin is `N/2`, tap `i` reads `i−N/2`, and the normalizer is `Σwᵢ`. One sequence determines all three. The fold accumulates in FP32 and narrows once on write. Choose a math mode that preserves grouping when the numerical contract requires it. Use an odd nonempty sequence with nonzero gain and weights and sums representable in the working type.
 
@@ -65,17 +65,17 @@ MSL 2.2 qualified templates include `vertex`, `fragment`, `kernel`, and `visible
 
 A two-pass radius-`R` filter evaluates `2(2R+1)` taps per output and transfers the narrowed intermediate. A fused `W×H` tile covers a source footprint of `(W+2R)×(H+2R)` and can keep its `W×(H+2R)` horizontal results in FP32 scratch. That allocation and its barriers buy reuse across rows. A rolling tile cuts scratch but lengthens each group’s schedule. A direct two-dimensional pass does more arithmetic and can exploit the texture cache when support is short. Intermediate format, tap accumulation, and texture-store rounding each affect reproducibility.
 
-## Representation, residency, and ordering
+## [04]-[REPRESENTATION_AND_RESIDENCY]
 
 Culling can stream 16-byte `float4` spheres in a structure of arrays, then hand indices to geometry that gathers richer records. Striding through full instance records increases the working set of the bounds pass. AoSoA can place active fields in lane-dense blocks when classification and gathering both need metadata. Compute traffic from field sizes, lane stride and reuse. [Apple shader performance](https://developer.apple.com/videos/play/tech-talks/111373/).
 
-| Boundary | Representation consequence |
-|---|---|
-| Shared fields | `float3` is 16 bytes with alignment 16, `packed_float3` is 12 with alignment 4, and `float3x3` occupies 48 bytes in aligned columns. Convert packed storage to a working vector on load |
-| Host records | Agree on offsets, alignment, widths and array stride. Import a shared C declaration in Swift to preserve tail padding. Texture handle and pixel format have separate ABIs |
-| Vertex fetch | Format, offset, stride and step rate describe decoding. A decoded varying can be wider or more aligned than its source field |
-| Argument buffer | Populate an MSL resource record with `MTLArgumentEncoder` or supported Tier 2 addresses and resource IDs. Include the allocations reached through the record |
-| Metal 4 `MTL4ArgumentTable` | `setAddress(_:index:)` binds a buffer address and `setTexture(_:index:)` binds a texture ID. A slot can address an argument buffer. Dispatch or draw snapshots bindings while resource bytes remain live |
+| [INDEX] | [BOUNDARY]                  | [REPRESENTATION_CONSEQUENCE]                                                                                                                                                                             |
+| :-----: | :-------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|  [01]   | Shared fields               | `float3` is 16 bytes with alignment 16, `packed_float3` is 12 with alignment 4, and `float3x3` occupies 48 bytes in aligned columns. Convert packed storage to a working vector on load                  |
+|  [02]   | Host records                | Agree on offsets, alignment, widths and array stride. Import a shared C declaration in Swift to preserve tail padding. Texture handle and pixel format have separate ABIs                                |
+|  [03]   | Vertex fetch                | Format, offset, stride and step rate describe decoding. A decoded varying can be wider or more aligned than its source field                                                                             |
+|  [04]   | Argument buffer             | Populate an MSL resource record with `MTLArgumentEncoder` or supported Tier 2 addresses and resource IDs. Include the allocations reached through the record                                             |
+|  [05]   | Metal 4 `MTL4ArgumentTable` | `setAddress(_:index:)` binds a buffer address and `setTexture(_:index:)` binds a texture ID. A slot can address an argument buffer. Dispatch or draw snapshots bindings while resource bytes remain live |
 
 [MSL storage layout](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=24), [Argument buffers](https://developer.apple.com/documentation/metal/improving-cpu-performance-by-using-argument-buffers), [Metal 4 argument tables](https://developer.apple.com/documentation/metal/understanding-the-metal-4-core-api).
 
@@ -83,17 +83,17 @@ Retain each owner and its staging or placement slice through the final dependent
 
 Track hazards by underlying allocation, byte range or subresource, stage, and access. Overlapping readers can run together. Other overlaps require a dependency, including the last read before reclaiming backing storage for a different view. Use device visibility for dependent device accesses and resource-alias visibility for the documented virtual-address aliasing case. Private storage can use staging transfers. CPU-visible shared ranges still require ordered reuse, and managed resources have CPU modification and GPU synchronization operations. A memoryless attachment stays tile-local until a stored or resolved result creates an external resource. [Resource synchronization](https://developer.apple.com/documentation/metal/resource-synchronization), [Storage modes](https://developer.apple.com/documentation/metal/choosing-a-resource-storage-mode-for-apple-gpus).
 
-| Scope | Execution and visibility |
-|---|---|
-| SIMD group | Permutations exchange registers. `simdgroup_barrier` can also order selected memory |
-| Threadgroup | `threadgroup_barrier` orders the relevant `mem_flags`. MSL 4.1 adds memory order and thread scope while retaining the same executing participants |
-| Same Metal 4 compute pass | A dispatch-to-dispatch encoder barrier can publish a device-written range to the next dispatch |
-| Passes on one Metal 4 queue | Fence update and wait or producer/consumer queue barrier, with appropriate stages and visibility |
-| Queues | `MTLEvent` for eligible same-device work and `MTLSharedEvent` for supported CPU, cross-device, or process timelines |
+| [INDEX] | [SCOPE]                     | [EXECUTION_AND_VISIBILITY]                                                                                                                        |
+| :-----: | :-------------------------- | :------------------------------------------------------------------------------------------------------------------------------------------------ |
+|  [01]   | SIMD group                  | Permutations exchange registers. `simdgroup_barrier` can also order selected memory                                                               |
+|  [02]   | Threadgroup                 | `threadgroup_barrier` orders the relevant `mem_flags`. MSL 4.1 adds memory order and thread scope while retaining the same executing participants |
+|  [03]   | Same Metal 4 compute pass   | A dispatch-to-dispatch encoder barrier can publish a device-written range to the next dispatch                                                    |
+|  [04]   | Passes on one Metal 4 queue | Fence update and wait or producer/consumer queue barrier, with appropriate stages and visibility                                                  |
+|  [05]   | Queues                      | `MTLEvent` for eligible same-device work and `MTLSharedEvent` for supported CPU, cross-device, or process timelines                               |
 
 [Within-pass barriers](https://developer.apple.com/documentation/metal/synchronizing-stages-within-a-pass), [Producer barriers](https://developer.apple.com/documentation/metal/synchronizing-passes-with-producer-barriers), [Pass fences](https://developer.apple.com/documentation/metal/synchronizing-passes-with-a-fence), [Shader barriers](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=215).
 
-## Stable compaction by packet
+## [05]-[STABLE_COMPACTION]
 
 `dispatchThreads` supplies an exact grid on devices with nonuniform threadgroups. `dispatchThreadgroups` supplies full groups and allows identity padding. `[[threads_per_threadgroup]]` and `[[simdgroups_per_threadgroup]]` report actual geometry. Their `dispatch_` forms report nominal geometry and give fixed strides at edges. `[[threads_per_simdgroup]]` replaces `[[thread_execution_width]]` and reports width. `[[thread_index_in_simdgroup]]` is a physical lane index. A prefix of unit contributions numbers active invocations densely. `metal::simd_sum(1u)` counts active lanes. A `simd_shuffle` source must participate. That includes XOR partners in `simd_shuffle_xor`. `simd_broadcast_first` chooses the first active lane. Every contributing invocation must reach each dynamic threadgroup barrier. Host-sized dynamic scratch takes a byte length in multiples of 16. [Compute geometry](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=157), [SIMD collectives](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=217), [Dynamic threadgroup memory](https://developer.apple.com/documentation/metal/mtlcomputecommandencoder/setthreadgroupmemorylength%28_%3Aindex%3A%29).
 
@@ -140,7 +140,7 @@ With packets rooted at byte offset `b`, rank writes `[b,b+8P)`. The summary disp
 
 The schedule stores and reloads eight bytes per packet and loads an extra word per SIMD group for the summary, plus scan traffic. It trades coalescing in an AoS sphere stream and serial work within each packet for compact global ranks and zero threadgroup scratch. A position-major AoSoA stripe of `W` packets places equal bit positions at adjacent addresses while preserving logical order. A one-sphere-per-lane variant exports inclusive counts per sphere for better load balance at higher rank traffic. `simd_ballot` preserves lane positions, `simd_prefix_exclusive_sum` ranks active contributions, and `simd_is_first` elects an active lane. A SIMD reservation through a relaxed atomic can remove the global scan when output order may follow scheduling. [SIMD votes and scans](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=217).
 
-## Publication and persistent work
+## [06]-[PERSISTENT_WORK]
 
 A grid-stride loop partitions static work. A persistent grid amortizes launch work over irregular tasks and needs a schedule for exhaustion and recycling. One schedule leases a slab per generation, maps the producer’s grid bijectively to its slots, and dispatches consumers after a device-visible barrier. Consumers receive addresses into that slab and read complete records. Return the slab to the ring after the final consumer’s queue completion or shared-event signal. At reuse, the prior users have retired and the new producer overwrites every slot before any new reader runs. The slab lease identifies the generation and the ordered schedule removes per-slot flags. An indirect consumer also needs its produced dispatch arguments published before the command reads them. [Same-pass ordering](https://developer.apple.com/documentation/metal/synchronizing-stages-within-a-pass), [Metal shared events](https://developer.apple.com/documentation/metal/mtlsharedevent).
 
@@ -148,7 +148,7 @@ An overlapping queue needs finer-grained publication. A relaxed `atomic_fetch_ad
 
 An elected producer must be able to run while consumers wait. `[[forward_progress_usage(automatic)]]`, `weak`, and `simdgroup_parallel` govern these assumptions, and an explicit `MTLForwardProgressUsage` on the descriptor takes precedence. `[[kernel, persistent]]` and `optimizeForPersistentKernel` enable persistent tuning. The pipeline’s `recommendedPersistentThreadgroupsPerGrid(forThreadsPerThreadgroup:)` depends on launch shape. `.weak` is incompatible with persistent optimization. `#pragma METAL contention_relief` takes `default`, `automatic`, or `none`, and separately compiled functions retain their setting. Apple11’s device guarantees also matter. A resident grid size alone gives no proof for an arbitrary spin dependency. [Progress modes](https://developer.apple.com/documentation/metal/mtlforwardprogressusage), [Persistent tuning](https://developer.apple.com/documentation/metal/mtlcomputepipelinedescriptor/optimizeforpersistentkernel), [Contention relief](https://developer.apple.com/documentation/metal/mtl4computepipelinedescriptor/contentionrelief), [GPU guarantees](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf#page=6).
 
-## Fragment footprints and pipeline specialization
+## [07]-[FRAGMENT_FOOTPRINTS]
 
 For normalized UV mapped by `A`, screen-space steps become `A·∂UV/∂x` and `A·∂UV/∂y`. `gradient2d` carries these derivatives in normalized coordinates. The sampler converts to texel-space footprints using the texture’s dimensions. A rotation preserves lengths in normalized space yet can change texel footprints for nonsquare textures. Reusing the base texture’s texel-space footprint for a differently sized layer would misstate its mip or anisotropy. Compute derivatives with comparable quad participation before lane-varying shading.
 
@@ -188,7 +188,7 @@ Supply index 0 as `MTLDataType.uint` through `MTLFunctionConstantValues`, or pac
 
 Use two `MTLFunctionStitchingInputNode`s for RGB and exposure. In an `MTLFunctionStitchingGraph`, share one `expose` node as the input to `shoulder` and the first argument to `reconstruct`, and use the shoulder result as reconstruction’s second argument. The shared node keeps luminance and RGB in the same exposure domain. A control dependency orders nodes with effects. A stitch graph fixes calls at link time. A pipeline-linked `visible_function_table<Signature>` maps a runtime material index to a callable with the matching ABI. Grouped materials can exchange divergent calls for specialized draws. Intersection tables use a distinct traversal ABI. [Function stitching](https://developer.apple.com/documentation/metal/mtlfunctionstitchinggraph), [Visible function tables](https://developer.apple.com/documentation/metal/mtlvisiblefunctiontable), [MSL dynamic linkage](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=128).
 
-## Tile state and generated geometry
+## [08]-[TILE_STATE]
 
 `[[color(N)]]` can fetch the current attachment location. An explicit `imageblock<T, imageblock_layout::explicit>` gives a programmable per-pixel record. Implicit layout derives from attachments. `[[raster_order_group(N)]]` orders conflicting accesses at the same pixel and, for per-sample shading, sample. In bounded transparency, sorted insertion with a total depth tie rule preserves the nearest `K` fragments regardless of arrival. For increasing depth away from the camera, arrivals `0.2, 0.8, 0.4` at `K=2` retain `0.2, 0.4`. The evicted `0.8` contributes to the same far-tail estimator as a fragment rejected on arrival. For example, `ΣαC` and `Σα` can approximate its color while `Π(1−α)` estimates transmittance. These operations are commutative in real arithmetic and lose far depth order. Start with the tail, then composite retained fragments back-to-front. Budget imageblock storage per sample and tile. Resolve loses individual sample values, and a rasterization-rate map changes logical-to-physical attachment coordinates. A separate render pass gives consumers a boundary for the completed prior fragment stage. [Imageblock transparency](https://developer.apple.com/documentation/metal/implementing-order-independent-transparency-with-image-blocks), [Rate maps](https://developer.apple.com/documentation/metal/mtlrasterizationratemap).
 
@@ -196,7 +196,7 @@ Give each object threadgroup one index from the compacted stream. One invocation
 
 Put the meshlet’s material ID in per-primitive output. `[[flat]]` transports a selected value, while `[[center_perspective]]`, `[[centroid_perspective]]`, and `[[sample_no_perspective]]` choose interpolation point and perspective correction. `[[barycentric_coord]]` and `metal::vertex_value<T>` expose explicit weights and original per-vertex values on supported paths. Per-view amplification supplies viewport and layer mappings. [Explicit barycentrics](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=73), [Interpolation attributes](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=176).
 
-## Candidate visibility and ray continuations
+## [09]-[RAY_VISIBILITY]
 
 `MTLPrimitiveAccelerationStructureDescriptor` supplies geometry. `MTLInstanceAccelerationStructureDescriptor` supplies instances with transforms, masks, flags and function routing offsets. `MTL4IndirectInstanceAccelerationStructureDescriptor` consumes GPU-written build inputs. Refit preserves topology within its contract, rebuild can change it, and compaction copies into sized storage. Embedded per-primitive records trade build and residency bytes for fewer dependent metadata reads. Procedural bounds enclose primitives conservatively, and candidate distance stays in the original ray parameterization even when instance-space direction has a different length. [Acceleration structures](https://developer.apple.com/documentation/metal/ray-tracing-with-acceleration-structures), [Per-primitive data](https://developer.apple.com/documentation/metal/improving-ray-tracing-data-access-using-per-primitive-data).
 
@@ -217,7 +217,7 @@ Mark the triangle opaque when the whole interpolant clears the threshold under t
 
 Shape and instance offsets route candidate calls through an intersection function table. With a function buffer, match `intersection_function_buffer` tags. MSL 4.1 exposes the accepted function’s `function_id` and reference-form `get_function_id()` on eligible intersector results. The function identifies the acceptance program, while instance and geometry identify transform and material records. A closest-hit continuation retains ray ID, hit parameter, instance and primitive IDs, barycentrics and nonreconstructible state. Reconstruct frames for shading before generating the next ray. For any-hit visibility, discard the surface record once acceptance is known. Compact surviving continuations, then group by material where shading order is immaterial and scatter to the original ray ID. Wavefront work gains coherence at the cost of continuation traffic and dispatches, while unified traversal and shading can increase live registers. [Tagged results](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=64), [Ray traversal performance](https://developer.apple.com/videos/play/wwdc2023/10128/).
 
-## Block-scaled tensors and cooperative tiles
+## [10]-[COOPERATIVE_TILES]
 
 A native matrix belongs to one invocation. `simdgroup_float8x8` and `simdgroup_half8x8` distribute fragments across a SIMD group. `simdgroup_load`, `simdgroup_store`, and `simdgroup_multiply_accumulate` define memory and arithmetic over fragments without exposing lane-element assignment. TensorOps can keep larger fragments distributed within a specified cooperative scope. Eligible cooperative epilogues apply bias or activation before the output store. The fragment’s coordinates belong to the operation. OS 27 can also pass a compatible cooperative result directly into another operation, eliminating an intervening threadgroup store, synchronization, and load. [MSL SIMD matrices](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=212), [MPP cooperative tensors](https://developer.apple.com/download/files/Metal-Performance-Primitives-Programming-Guide.pdf#page=10), [TensorOps on OS 27](https://developer.apple.com/videos/play/wwdc2026/330/?time=735).
 
@@ -260,7 +260,7 @@ Shapes, strides, and slice origins are innermost-first. Let `K=160` and `M=77` w
 
 Launch `ceil(M/32)×ceil(M/16)` groups with four full SIMD groups each and satisfy the compiled shape. For `M=77`, tile `(2,4)` begins at column 64 and row 64. It owns a `13×13` corner of the physical `32×16` tile. Dynamic slices bound the ragged edges. Cooperative `get` returns zero for an invalid slot and `set` ignores it, so the loop can cover the layout’s full capacity. `load` and `store` map valid elements to the tensor views. The device-memory barrier completes all prior reads before the group overwrites its tile. Static slices suit interiors that fit. A blocked K uses `multiply` to initialize the product and `multiply_accumulate` for later aligned segments. Apply the blend after accumulation. Parallel split-K gives each segment a partial tile and requires an ordered merge. Tile size trades operand reuse against the live product and prior fragments. Morton walk changes the coordinates assigned to nearby group IDs, and MSL 4.1 `interleave(ushort2) → uint` and `deinterleave(uint) → ushort2` map them without imposing execution order. [MPP tiling and accumulation](https://developer.apple.com/download/files/Metal-Performance-Primitives-Programming-Guide.pdf#page=6), [MPP cooperative tensors](https://developer.apple.com/download/files/Metal-Performance-Primitives-Programming-Guide.pdf#page=10), [Integer bit interleaving](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=202).
 
-## Online softmax and SIMD split reduction
+## [11]-[SPLIT_REDUCTION]
 
 For a nonempty interval of finite logits `xᵢ` and vectors `vᵢ`, retain `m=max(xᵢ)`, `d=Σexp(xᵢ−m)`, and `n=Σexp(xᵢ−m)vᵢ`. Merging intervals takes a shared maximum `M` and multiplies each partial’s `d` and `n` by `exp(m−M)` before summing. This composition is associative in real arithmetic. Within a SIMD tile it costs a maximum collective followed by reductions of the rescaled state. Use a common finite lower bound `B` and store `(B,0,0)` for a masked or empty interval. Assume all valid logits are at least `B`, all differences from the group maximum are representable, and denominators and numerators remain finite through accumulation.
 
@@ -289,7 +289,7 @@ Use an exact `S×rows` grid and groups of shape `W×1` with `1≤S≤W`. One lan
 
 For more than `W` splits, write one unnormalized `(M,d,n)` tuple per row segment and repeat the collective in a later dispatch, with barriers between levels. Normalize in the final level. In prefill, cull fully masked causal tiles, resolve masks at the boundary, and carry a rescaled numerator into the V product. The OS 27 TensorOps path can reuse a compatible cooperative QK tile as the input to the V product. Use the descriptor’s compatibility information before choosing that layout. Decode can split K/V to reclaim parallel work when query count is small, paying partial writes and reads. Fusion eliminates the full score matrix but holds more live tile state. Specialize QK depth and V width independently and preserve logical token positions across strided cache segments. [MLX Metal attention dispatch](https://github.com/ml-explore/mlx/blob/v0.33.0/mlx/backend/metal/scaled_dot_product_attention.cpp), [TensorOps attention](https://developer.apple.com/videos/play/wwdc2026/330/?time=563).
 
-## Model execution and temporal state
+## [12]-[MODEL_EXECUTION]
 
 `MPSMatrixMultiplication` evaluates `C=α op(A) op(B)+βC` over descriptors with byte strides. MPSGraph consumes operator graphs. An in-shader TensorOps tile can keep intermediate fragments in the producer, while `MTL4MachineLearningCommandEncoder` schedules a compiled model on the GPU timeline and lets the system select the execution engine. Apple M5 and A19 GPU neural accelerators live in shader cores, independently of the Neural Engine. [MPS matrix multiplication](https://developer.apple.com/documentation/metalperformanceshaders/mpsmatrixmultiplication), [Metal model execution](https://developer.apple.com/documentation/metal/running-a-machine-learning-model-on-the-gpu-timeline), [GPU Neural Accelerators](https://developer.apple.com/videos/play/tech-talks/111432/).
 
@@ -297,7 +297,7 @@ For more than `W` splits, write one unnormalized `(M,d,n)` tuple per row segment
 
 MetalFX upscaling and denoising consume motion, jitter, depth, exposure and history with effect-specific units and formats. A camera cut or discontinuous projection resets the designated temporal state. OS 27’s redesigned temporal upscaler uses the Neural Engine and GPU Neural Accelerators on supported M5 Pro and M5 Max paths. [WWDC26 Metal guide](https://developer.apple.com/wwdc26/guides/metal/), [Real-time neural rendering](https://developer.apple.com/videos/play/wwdc2026/359/).
 
-## Lowering, archives, and arithmetic
+## [13]-[LOWERING_AND_ARCHIVES]
 
 Build the layer shader once as Metal IR, then specialize distinct pipeline descriptors for `layer_count=0` and for the supported positive counts. That specialization removes the array binding, fetches and composites from the zero-layer variant. It can also leave uniform arithmetic for a constant program. Match each shader and stage’s concrete specialization and device when comparing lowered work. `metal -c` emits AIR and `metal -S -emit-llvm` exposes IR, where a tail-looking recursive call can still allocate a stack. MSL 2.4 permits recursion in compute. `.metallib` packages the library and metadata. Pipeline creation can still link and translate for the target GPU. [Metal libraries](https://developer.apple.com/documentation/metal/metal-libraries), [MSL compiler options](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=19), [Metal 4 compilation](https://developer.apple.com/documentation/metal/using-the-metal-4-compilation-api).
 
@@ -323,16 +323,16 @@ static inline float2 two_sum(float a, float b) {
 }
 ```
 
-| Control | Lowering consequence |
-|---|---|
-| `-fmetal-math-mode=fast` | Permits reassociation, reciprocal substitution, cross-statement contraction and assumptions excluding NaN, Inf and signed zero |
-| `-fmetal-math-mode=relaxed` | Preserves specified NaN and Inf behavior while allowing transformations that can erase a compensated residual |
-| `-fmetal-math-mode=safe` | Preserves grouping against unsafe reassociation. `#pragma METAL fp contract(off)` controls contraction separately. `contract(on)` allows within-statement contraction and `contract(fast)` allows it across statements |
-| `-fmetal-math-fp32-functions=precise` | Independently selects precise FP32 library functions. `metal::fast::` and `metal::precise::` select eligible variants per call. Separately defined helpers retain their arithmetic settings |
-| `-fmetal-rtz-fp-conversion` | Changes eligible MSL 4.1 narrowing conversions from nearest-even to toward-zero. The host counterpart is `MTLCompileOptions.floatingPointConversionRoundingMode` |
-| `-ftexture-write-rounding-mode=native\|rte\|rtz` | Selects texture-store rounding for supported format and device combinations after shader arithmetic and type conversion |
-| `-fpreserve-invariance` and `[[invariant]]` | Preserve compatible vertex calculations across pipelines at the cost of restrictions on transformations |
-| `as_type<T>(value)` | Reinterprets compatible bits, while numerical conversion changes representation |
+| [INDEX] | [CONTROL]                                        | [LOWERING_CONSEQUENCE]                                                                                                                                                                                                 |
+| :-----: | :----------------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+|  [01]   | `-fmetal-math-mode=fast`                         | Permits reassociation, reciprocal substitution, cross-statement contraction and assumptions excluding NaN, Inf and signed zero                                                                                         |
+|  [02]   | `-fmetal-math-mode=relaxed`                      | Preserves specified NaN and Inf behavior while allowing transformations that can erase a compensated residual                                                                                                          |
+|  [03]   | `-fmetal-math-mode=safe`                         | Preserves grouping against unsafe reassociation. `#pragma METAL fp contract(off)` controls contraction separately. `contract(on)` allows within-statement contraction and `contract(fast)` allows it across statements |
+|  [04]   | `-fmetal-math-fp32-functions=precise`            | Independently selects precise FP32 library functions. `metal::fast::` and `metal::precise::` select eligible variants per call. Separately defined helpers retain their arithmetic settings                            |
+|  [05]   | `-fmetal-rtz-fp-conversion`                      | Changes eligible MSL 4.1 narrowing conversions from nearest-even to toward-zero. The host counterpart is `MTLCompileOptions.floatingPointConversionRoundingMode`                                                       |
+|  [06]   | `-ftexture-write-rounding-mode=native\|rte\|rtz` | Selects texture-store rounding for supported format and device combinations after shader arithmetic and type conversion                                                                                                |
+|  [07]   | `-fpreserve-invariance` and `[[invariant]]`      | Preserve compatible vertex calculations across pipelines at the cost of restrictions on transformations                                                                                                                |
+|  [08]   | `as_type<T>(value)`                              | Reinterprets compatible bits, while numerical conversion changes representation                                                                                                                                        |
 
 [MSL arithmetic and compilation](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=15), [Function accuracy](https://developer.apple.com/metal/Metal-Shading-Language-Specification.pdf#page=205), [Compile options](https://developer.apple.com/documentation/metal/mtlcompileoptions), [Device denormals](https://developer.apple.com/metal/Metal-Feature-Set-Tables.pdf#page=6).
 

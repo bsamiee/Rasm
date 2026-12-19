@@ -44,8 +44,6 @@ def _prepared(face: Face, probe: tuple[bytes, Joinings, Corpus], kind: type[Rule
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("kind", _RULES)
 def test_rules_planned(benchmark: BenchmarkFixture, face: Face, probe: tuple[bytes, Joinings, Corpus], kind: type[Rules]) -> None:
@@ -69,4 +67,3 @@ def test_metrics_measured(benchmark: BenchmarkFixture, face: Face, probe: tuple[
     assert vertical == built.source.metrics
     assert vertical.win_ascent >= vertical.ascender > 0 > vertical.descender >= -vertical.win_descent
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(vertical)), **counted(run, calls=2)}
-

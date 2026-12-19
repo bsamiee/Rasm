@@ -16,7 +16,7 @@ Files of the Python workspace and the change each owns:
 |  [06]   | `.config/python/<distribution>/<import-path>`  | Tracked relative link from a projection root to one distribution's folder              |
 |  [07]   | `.gitattributes`                               | `symlink=dir` on every projection link                                                 |
 |  [08]   | `<extension>/blender_manifest.toml`            | Extension id, version, type, minimum Blender version, permissions, license             |
-|  [09]   | `tests/support/python/testing/`                | `rasm-testing` fixture plugin, optional fixtures, Hypothesis profiles                   |
+|  [09]   | `tests/support/python/testing/`                | `rasm-testing` fixture plugin, optional fixtures, Hypothesis profiles                  |
 |  [10]   | `tests/support/python/blender_host/`           | `rasm-blender-host`: in-Blender runner, host fixtures, probe extension                 |
 |  [11]   | `<script>.py`, `<script>.py.lock`              | PEP 723 script requirements and their lock                                             |
 |  [12]   | `products/developer/nx/python/`                | `@rasm/nx-python` plugin, `bench` executor, version actions                            |

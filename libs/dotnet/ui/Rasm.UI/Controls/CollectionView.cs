@@ -390,8 +390,10 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                     BoxSizing sizing = fitted.Map(fit => new BoxSizing(Sizing.Fill, new Sizing.Fixed(new Metric.Points(fit.Height))))
                         .IfNone(() => gallery.RowHeight.Map(height => new BoxSizing(Sizing.Fill, new Sizing.Fixed(height(1))))
                             .IfNone(BoxSizing.Content with { Width = Sizing.Fill, Aspect = Factor.Clamped((float)Aspect) }));
-                    OutlineRow<(T Item, Item<T> Face)> face = fitted.Exists(static fit => fit.Caption <= 0f) ? row with { Item = (row.Item.Item,
-                        row.Item.Face with { Name = "", Note = None, Value = None, On = None, Actions = [] }) } : row;
+                    OutlineRow<(T Item, Item<T> Face)> face = fitted.Exists(static fit => fit.Caption <= 0f) ? row with {
+                        Item = (row.Item.Item,
+                        row.Item.Face with { Name = "", Note = None, Value = None, On = None, Actions = [] })
+                    } : row;
                     return Carded(face, idx, sizing, new Look(StyleRole.Card), footprint: Some(tileEnvelope), policy: Some(gallery.Footprint)) with {
                         Spoken = Accessible.Derived with { Label = row.Item.Face.Name },
                     };
@@ -488,7 +490,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         int? hovered = over.ToNullable();
         float baseWidth = float.Clamp((room - (lead.IsSome ? selected : 0f)) / int.Max(1, shown.Count - (lead.IsSome ? 1 : 0)), least, float.Max(rest, least));
 
-        // Hero keeps its width when a neighbor is hovered — zero hover CSS width transfer!
+        // Hero keeps its width when a neighbor is hovered — zero hover CSS width transfer
         Seq<Option<float>> fixedWidths = weighted.Map((item, index) => (Weight.IsSome, lead == Some(item.Row.Key), dense, hovered) switch {
             (true, _, _, _) => Some(totalWeight > 0d ? (float)(room * (item.Weight / totalWeight)) : rest),
             (false, true, _, _) => Some(selected),
@@ -576,7 +578,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         Option<int> over = Disabled ? None : Hover.Bind(key => choose.Keys.Position(key));
         Option<Key> lead = Chosen.Bind(static chosen => chosen.Value).Bind(static value => value.Lead).Filter(key => choose.Keys.Position(key).IsSome);
 
-        // Registered slices begin evenly, enlarge ONLY hovered candidate, distribute remainder evenly.
+        // Registered slices begin evenly, enlarge ONLY hovered candidate, distribute remainder evenly
         float maxHoverShare = shown.Count <= 1
             ? 1f
             : float.Clamp((float)slices.HoveredShare, 1f / shown.Count, 1f - (shown.Count - 1) * float.Min(0.08f, 0.5f / shown.Count));

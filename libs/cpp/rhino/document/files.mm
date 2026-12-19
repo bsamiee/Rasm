@@ -49,8 +49,6 @@ constexpr std::array write_setters{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-// --- [WRITES]
-
 auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts) -> std::expected<rhino_document_write, values::Rhino_error> {
     const bool selected = options.SelectedObjectFilter() || options.SelectedSubobjectFilter();
     const bool autosave = options.IsAutosave();

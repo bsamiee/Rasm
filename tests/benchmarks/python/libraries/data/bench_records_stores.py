@@ -67,8 +67,6 @@ def record_batch(records: int, /, *, shuffled: bool = False, seed: int) -> Batch
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("records", _RECORDS)
 def test_record_file_written(benchmark: BenchmarkFixture, tmp_path: Path, records: int) -> None:

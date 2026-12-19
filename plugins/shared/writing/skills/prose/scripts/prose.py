@@ -67,7 +67,7 @@ type _Pending = tuple[str, Literal["paragraph", "heading", "cell"], _Span, int, 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _COLUMNS = 150
-_LINE_COMMENT = re.compile(r"(?P<marker>[!\"#%&'()*,\-./:;?@\[\\\]_{}]+) (?P<body>--- (?P<label>\[[^\]]+\])(?P<fill> -+)?|\S.*)")
+_LINE_COMMENT = re.compile(r"(?P<marker><!--|[!\"#%&'()*,\-./:;?@\[\\\]_{}]+) (?P<body>(?:(?<=<!-- )|--- )(?P<label>\[[^\]]+\])(?P<fill> [-─]+)?|\S.*)")
 _DIRECTIVE = re.compile(
     r"@[a-z]|[a-z][a-z0-9-]*(?::|-(?:ignore|disable|enable|expect-error|nocheck)\b| (?:disable|enable)\b)|noqa\b|NOLINT(?:NEXTLINE|BEGIN|END)?\b|clang-format (?:off|on)\b|IWYU pragma:|<(?:(?:reference|amd-module)\b|auto-generated ?/>)|Copyright \S|SPDX-License-Identifier:"
 )
@@ -84,6 +84,8 @@ _BIDI_CONTROLS = "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"
 _DIRECTIVE_ARGUMENT = re.compile(r"\s(?P<comment>//.*)$")
 _ALIGNS: frozendict[str, tuple[str, str]] = frozendict({"Center": (":-:", "^"), "Right": ("-:", ">")})
 _BLOCK_STARTS = frozenset({"MetadataBlock", "CodeBlock", "HtmlBlock", "Heading", "Paragraph", "List", "BlockQuote", "Table"})
+_FENCE = re.compile(r"\s*[`~]{3,}\s*(?P<language>[\w-]+)")
+_FENCE_SUFFIXES: frozendict[str, str] = frozendict({"bash": ".sh", "csharp": ".cs", "objcpp": ".mm", "objectivec": ".m", "objectivecpp": ".mm", "python": ".py", "rust": ".rs"})
 _LEAF_KINDS: frozendict[str | None, _BlockKind] = frozendict({"Table": "table", "MetadataBlock": "front_matter", "HtmlBlock": "html_block", None: "hr"})
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -185,9 +187,10 @@ class _Markdown(msgspec.Struct, frozen=True, dict=True):
 
 
 class _Grammar(msgspec.Struct, frozen=True, gc=False):
-    language: str
+    language: str = ""
     query: str = "(comment) @comment"
     marker: str = "#"
+    rule: str = "-"
     prose: bool = False
     mask: Callable[[str], str] | None = None
     gaps: tuple[Callable[[_Source, int, int], bool], ...] = ()
@@ -202,7 +205,7 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
     def lexed(self, ts: tuple[str, ...], /) -> tuple[tuple[_Code, ...], tuple[_Span, ...]]:
         j = "".join(f"{t}\n" for t in ts)
         raw = (masked := self.mask(j) if self.mask else j).encode()
-        cap = _captures(self.language, self.query)(raw) if any(line.lstrip().startswith((self.marker, "#!")) or (self.strict and "/" in line) for line in ts) else {}
+        cap = _captures(self.language, self.query)(raw) if self.language and any(line.lstrip().startswith((self.marker, "#!")) or (self.strict and "/" in line) for line in ts) else {}
 
         def ok(node: tree_sitter.Node, /) -> bool:
             r, c = node.start_point
@@ -211,7 +214,7 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
         def span(node: tree_sitter.Node, /) -> bytes:
             return raw[node.start_byte : node.end_byte]
 
-        c_rows = {n.start_point.row for n in cap.get("comment", ()) if ok(n)}
+        c_rows = {n.start_point.row for n in cap.get("comment", ()) if ok(n)} if self.language else {n for n, t in enumerate(ts) if t.lstrip().startswith(self.marker)}
         loose = (
             *((n.start_point.row, span(n).decode()) for n in cap.get("comment", ()) if self.strict and not (ok(n) and not span(n).startswith(f"{self.marker}{self.marker[-1]}".encode()))),
             *((n.start_point.row, found["comment"]) for n in cap.get("argument", ()) if b'"' not in (body := span(n)) and (found := _DIRECTIVE_ARGUMENT.search(body.decode()))),
@@ -237,8 +240,8 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
                     return _Comment("other", t)
                 case re.Match() as found if found["label"]:
                     lbl, full = _label(found["label"]), found["fill"] is not None and (self.nested or not ind)
-                    divider = f"{ind}{found['marker']} --- {lbl}"
-                    return _Comment("divider", f"{divider} -".ljust(90 - len(tail), "-") if full else divider, lbl, full, tail)
+                    divider = f"{ind}{found['marker']} {'--- ' if self.rule == '-' else ''}{lbl}"
+                    return _Comment("divider", f"{divider} {self.rule}".ljust(90 - len(tail), self.rule) if full else divider, lbl, full, tail)
                 case found:
                     m, body = found["marker"], found["body"]
                     return (
@@ -257,7 +260,7 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
 
         nested = (
             tuple(
-                replace(ln, comment=replace(c, text=c.text.rstrip("-").rstrip(), full=False)) if s >= 0 and (c := ln.comment) and c.kind == "divider" and c.full and _indent(ln.text) > s else ln
+                replace(ln, comment=replace(c, text=c.text.rstrip(self.rule).rstrip(), full=False)) if s >= 0 and (c := ln.comment) and c.kind == "divider" and c.full and _indent(ln.text) > s else ln
                 for ln, s in zip(lines, accumulate(lines, scope, initial=-1))
             )
             if self.nested
@@ -582,9 +585,13 @@ def _enumeration_words() -> re.Pattern[str]:
     return re.compile(rf"(?i)(?<!\ba )\b(?:{'|'.join(map(re.escape, words))})\b(?!-\w)")
 
 
+def _git(directory: Path, /, *args: str | Path) -> str:
+    return subprocess.run(("git", "-C", directory, *args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+
+
 @cache
 def _section_order(root: Path, /) -> frozendict[str, int]:
-    paths = {p.resolve(): p for p in (root / "CLAUDE.md", root / "AGENTS.md") if p.is_file()}.values()
+    paths = (root / name for name in _git(root, "grep", "-lz", "--untracked", "--fixed-strings", "[SECTIONS]:", "--", "*.md").split("\0") if name)
     return next((frozendict(zip(ls, count())) for p in paths if (ls := _table_codes(p, "[LABEL]", lambda lead, _: lead.startswith("[SECTIONS]:")))), frozendict())
 
 
@@ -650,6 +657,21 @@ def _spacing(doc: _Markdown) -> Iterator[_Edit]:
     return starmap(edit, pairwise((None, *doc.parsed.blocks, None)))
 
 
+def _fences(doc: _Markdown) -> Iterator[_Edit]:
+    for block in doc.parsed.blocks:
+        start, end = block.span[0] + 1, block.span[1] - 1
+        if (
+            block.kind == "fence"
+            and (found := _FENCE.match(opening := doc.texts[block.span[0]]))
+            and (grammar := _grammars().get(_FENCE_SUFFIXES.get(found["language"], f".{found['language']}")))
+            and any("[" in text for text in doc.texts[start:end])
+        ):
+            pad = opening[: _indent(opening)]
+            source = _Source(doc.path, grammar, frozendict(), *grammar.lexed(tuple(text.removeprefix(pad) for text in doc.texts[start:end])))
+            fixed = reduce(_applied, (_divider_text, _divider_spacing), source)
+            yield from ((start, end, tuple(f"{pad}{text}" if text else text for text in fixed.texts)),) if fixed.edits else ()
+
+
 # --- [SOURCE]
 
 
@@ -698,7 +720,7 @@ def _grammars() -> frozendict[str, _Grammar]:
     ecma = partial(code, query="[(comment) (hash_bang_line)] @comment", gaps=(beside(r"[{[(]$|^\s*(?:case\b.*|default\s*):$|\btype\b.*=$"), beside(r"^\s*\|", below=False)))
     py_mask = partial(re.sub, r"(?m)^# /// [a-zA-Z0-9-]+$\s(?:^#(?:| .*)$\s)+^# ///$", lambda b: re.sub(r"[^\n]", " ", b[0]))
     py_gaps = (_block_opening, partial(_bracketed, "([{", ""), _top_level, beside(r"^\s", pred=lambda ln: ln.doc_end))
-    yml_gaps = (lambda d, a, _: any(s <= a <= e for s, e in d.chomped), beside(r":$", pred=lambda ln: ln.colon_end))
+    yml_gaps = (lambda d, a, _: any(s <= a <= e for s, e in d.chomped), beside(r":$", pred=lambda ln: ln.colon_end), beside(r"^---$"))
     c_family = partial(code, query="(comment) @comment (preproc_arg) @argument", gaps=(beside(r"[{[(]$|^\s*(?:(?:public|protected|private)\s*|case\b.*|default\s*):$"),), strict=True, sequential=True)
     cs = re.compile(
         r"(?!\[|(?:global\s+)?using\b|namespace\b|extern\b|(?:(?:public|internal|private|protected|file|static|sealed|closed|abstract|partial|readonly|unsafe|ref|new)\s+)*(?:class|record|struct|union|interface|enum|delegate)\b)\S"
@@ -711,16 +733,21 @@ def _grammars() -> frozendict[str, _Grammar]:
     return frozendict({
         ".py": _Grammar("python", '(comment) @comment ["(" ")" "[" "]" "{" "}"] @bracket (expression_statement (string) @doc)', mask=py_mask, gaps=py_gaps, foreign=f"\u200b{_BIDI_CONTROLS}"),
         ".sh": _Grammar("bash"),
+        **dict.fromkeys((".cmake", "CMakeLists.txt", ".jq"), _Grammar()),
+        **dict.fromkeys((".editorconfig", ".gitattributes", ".gitignore", ".globalconfig"), _Grammar(prose=True)),
+        ".xcconfig": code(prose=True),
+        ".pkl": code(prose=True, gaps=(beside(r"\{$"),)),
+        **dict.fromkeys((".config", ".csproj", ".entitlements", ".plist", ".props", ".slnx", ".targets", ".xml"), _Grammar(marker="<!--", rule="─", prose=True, nested=True, tail=" -->")),
         ".nix": _Grammar("nix", nested=True),
         ".toml": _Grammar("toml", prose=True, gaps=(beside(r"^\[.*\]$|\[$"),)),
-        **dict.fromkeys((".yml", ".yaml"), _Grammar("yaml", '(comment) @comment ":" @colon (block_scalar) @scalar', prose=True, gaps=yml_gaps)),
+        **dict.fromkeys((".yml", ".yaml", ".apinotes", ".clang-format", ".clang-tidy", ".clangd"), _Grammar("yaml", '(comment) @comment ":" @colon (block_scalar) @scalar', prose=True, gaps=yml_gaps)),
         ".cs": code("c_sharp", statement=cs, mask=cs_mask, strict=True),
         **dict.fromkeys((".c", ".cc", ".cpp", ".cppm", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".ixx", ".tpp", ".mm", ".metal"), c_family("cpp")),
         ".m": c_family("objc"),
         ".css": _Grammar("css", marker="/*", gaps=(beside(r"\{$"),), strict=True, tail=" */"),
         **dict.fromkeys((".ts", ".mts", ".cts"), ecma("typescript:language_typescript")),
         ".tsx": ecma("typescript:language_tsx"),
-        **dict.fromkeys((".js", ".jsx"), ecma("javascript")),
+        **dict.fromkeys((".js", ".jsx", ".mjs", ".cjs"), ecma("javascript")),
         **dict.fromkeys((".json", ".jsonc"), code("json", prose=True, gaps=(beside(r"[{[]$"),), nested=True)),
         ".java": code("java", "(line_comment) @comment"),
         ".swift": code("swift", "[(comment) (shebang_line)] @comment", gaps=(beside(r"\{$"),)),
@@ -733,6 +760,10 @@ def _grammars() -> frozendict[str, _Grammar]:
             foreign=f"\u200b\u00ad\u2060{_BIDI_CONTROLS}",
         ),
     })
+
+
+def _grammar(path: Path, /) -> _Grammar | None:
+    return _grammars().get(path.name) or _grammars().get(path.suffix)
 
 
 # --- [SOURCE_FIXES]
@@ -770,6 +801,10 @@ def _lone_subsections(doc: _Source) -> Iterator[_Edit]:
     return ((n, n + 1 + (doc.texts[n + 1 : n + 2] == ("",)), ()) for sec, ind, n in subs if counts[sec, ind] == 1 and ind not in indents[sec + 1 : n])
 
 
+def _divider_text(doc: _Source) -> Iterator[_Edit]:
+    return ((n, n + 1, (f"{c.text}{c.tail}",)) for n, c in doc.dividers)
+
+
 def _divider_spacing(doc: _Source) -> Iterator[_Edit]:
     nonblank, divs = [n for n, t in enumerate(doc.texts) if t.strip()], {n for n, _ in doc.dividers}
     first = min(divs, default=len(doc.texts))
@@ -791,6 +826,7 @@ _MD_FIXES: tuple[Callable[[_Markdown], Iterable[_Edit]], ...] = (
     _headings,
     lambda d: (_inline_edit(d, i, f"{t}:") for b in d.parsed.blocks if b.introduces and (i := b.inline) and not i.links and re.fullmatch(r"\[[A-Z_]+\]", t := d.raw[i.span[0] : i.span[1]].decode())),
     _tables,
+    _fences,
     _spacing,
 )
 _SRC_FIXES: tuple[Callable[[_Source], Iterable[_Edit]], ...] = (
@@ -832,8 +868,7 @@ def _markdown(path: Path, texts: tuple[str, ...], /) -> tuple[_Markdown, tuple[_
     )
 
 
-def _source(path: Path, order: frozendict[str, int], texts: tuple[str, ...], /) -> tuple[_Source, tuple[_Finding, ...]]:
-    grammar = _grammars()[path.suffix]
+def _source(path: Path, grammar: _Grammar, order: frozendict[str, int], texts: tuple[str, ...], /) -> tuple[_Source, tuple[_Finding, ...]]:
     doc = reduce(_applied, _SRC_FIXES, _Source(path, grammar, order, *grammar.lexed(texts)))
     sections = [(n, d) for n, d in doc.dividers if d.full]
     firsts = {d.value: n for n, d in reversed(sections)}
@@ -873,7 +908,7 @@ def _written(path: Path, doc: _Markdown | _Source, /) -> int:
 def _lint_one(path: Path, order: frozendict[str, int], *, fix: bool) -> tuple[tuple[_Finding, ...], int]:
     with path.open(encoding="utf-8") as file:
         texts = tuple(line.removesuffix("\n") for line in file)
-    doc, found = _markdown(path, texts) if path.suffix == ".md" else _source(path, order, texts)
+    doc, found = _source(path, grammar, order, texts) if (grammar := _grammar(path)) else _markdown(path, texts)
     origins = (*(ln.origin for ln in doc.lines), len(texts))
     return tuple(sorted((f if fix else replace(f, line=origins[f.line]) for f in found), key=lambda f: f.line)), _written(path, doc) if fix and doc.edits else doc.edits
 
@@ -897,16 +932,13 @@ def main(argv: Sequence[str] | None = None, /) -> int:
     parser.add_argument("--fix", action=argparse.BooleanOptionalAction, default=False, help="Write each fixable finding's fix.")
     ns = parser.parse_intermixed_args(argv)
     paths, fix = tuple(map(Path, ns.paths)), bool(ns.fix)
-    cwd, gs = Path.cwd().resolve(), _grammars()
-
-    def git(directory: Path, /, *args: str | Path) -> str:
-        return subprocess.run(("git", "-C", directory, *args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True).stdout
+    cwd = Path.cwd().resolve()
 
     roots = {
         target: next((p for p in (folder, *folder.parents) if (p / ".git").exists()), None) for target in paths or (Path(),) for folder in ((target if target.is_dir() else target.parent).resolve(),)
     }
     tops = {
-        root: root if (root / ".git").is_dir() else Path(view).resolve() if (view := git(root, "rev-parse", "--show-toplevel").strip()) else None
+        root: root if (root / ".git").is_dir() else Path(view).resolve() if (view := _git(root, "rev-parse", "--show-toplevel").strip()) else None
         for root in dict.fromkeys(root for root in roots.values() if root is not None)
     }
 
@@ -918,12 +950,11 @@ def main(argv: Sequence[str] | None = None, /) -> int:
             case None:
                 return ((p, None) for target in group_paths for p in (target.rglob("*") if target.is_dir() else (target,)))
             case top:
-                names = git(top, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate", "--", *(t.resolve() for t in group_paths), ":(exclude,attr:linguist-generated=true)")
+                names = _git(top, "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--deduplicate", "--", *(t.resolve() for t in group_paths), ":(exclude,attr:linguist-generated=true)")
                 return ((p if absolute else p.relative_to(cwd, walk_up=True), top) for name in names.split("\0") if name for p in (top / name,))
 
     fs = dict(entry for (root, absolute), selected in groupby(sorted(roots, key=group), key=group) for entry in sourced(root, selected, absolute=absolute))
-    order = cache(_section_order)
-    work = tuple((p, order(t) if t and p.suffix != ".md" else frozendict()) for p, t in sorted(fs.items()) if (p.suffix == ".md" or p.suffix in gs) and p.is_file() and not p.is_symlink())
+    work = tuple((p, _section_order(t) if t and p.suffix != ".md" else frozendict()) for p, t in sorted(fs.items()) if (p.suffix == ".md" or _grammar(p)) and p.is_file() and not p.is_symlink())
     match min(os.process_cpu_count() or 1, len(work) // 64):
         case pool if pool < 2:
             reports = tuple(_lint_one(p, o, fix=fix) for p, o in work)

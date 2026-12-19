@@ -6,10 +6,10 @@ Run a model from the project through Pi or T3. For a Python kernel, use Google's
 
 Select Colab and a model in T3, or run `pi-colab --model colab/<id>` from the project directory. The two builds are abliterated.
 
-| [INDEX] | [MODEL]                  | [ID]                               | [GPU]                       |
-| :-----: | :----------------------- | :--------------------------------- | :-------------------------- |
-|  [01]   | DeepSeek V4.1 Flash 1214 | `deepseek-v4.1-flash-1214`         | G4                          |
-|  [02]   | DeepSeek V4.1 Flash IQ2  | `deepseek-v4.1-flash-1214-iq2-xxs` | A100 high-memory            |
+| [INDEX] | [MODEL]                  | [ID]                               | [GPU]            |
+| :-----: | :----------------------- | :--------------------------------- | :--------------- |
+|  [01]   | DeepSeek V4.1 Flash 1214 | `deepseek-v4.1-flash-1214`         | G4               |
+|  [02]   | DeepSeek V4.1 Flash IQ2  | `deepseek-v4.1-flash-1214-iq2-xxs` | A100 high-memory |
 
 - `pi-colab` starts with the first model. It requests a runtime on inference. Use the Pi model picker to change models
 - `google <account> pi-colab` selects the payer. Otherwise Pi prefers an account that already holds a fitting machine, then the largest balance

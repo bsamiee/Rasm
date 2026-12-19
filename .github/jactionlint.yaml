@@ -11,6 +11,7 @@ rules:
     self-hosted-runner: { allow: [ubuntu-slim] }
     stale-action-refs: 'off' # Forge actions are pinned to the flake input revision
     timeout-too-long: { max: 120 }
+    undocumented-permissions: 'off' # Permission names state their access
 
 # --- [SELF_HOSTED_RUNNER] ---------------------------------------------------------------
 

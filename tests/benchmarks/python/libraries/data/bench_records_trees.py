@@ -90,8 +90,6 @@ def digest(value: object, /) -> str:
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 @pytest.mark.parametrize("owners", _OWNERS)
 @pytest.mark.parametrize("edited", _EDITED)

@@ -196,7 +196,7 @@ auto morph_plane(const ON_SpaceMorph& morph, const ON_Plane& source, double tole
     ON_3dVector ds;
     ON_3dVector dt;
     const bool differentiated = morph.Ev1Der(source.origin, evaluated, dr, ds, dt);
-    // The default SDK derivative can leave the evaluated point unset on success.
+    // The default SDK derivative can leave the evaluated point unset on success
     const ON_3dPoint origin = differentiated && evaluated.IsValid() ? evaluated : morph.MorphPoint(source.origin);
     const auto jacobian = [&] {
         const ON_3dVector dx = source.xaxis.x * dr + source.xaxis.y * ds + source.xaxis.z * dt;

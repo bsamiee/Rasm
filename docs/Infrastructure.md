@@ -28,7 +28,7 @@ Before the first shared apply, transfer the current engine's network, containers
 
 [Forge](https://github.com/bsamiee/Parametric_Forge) owns installation, activation, enrollment and runtime credentials. Its typed listeners describe the address, port and transport. Public routes select a DNS owner. The HTTPS record at that host advertises its actual protocols and port. Atuin and Nx Cache stay public through Traefik. Grafana, telemetry and cache uploads use tailnet Services.
 
-- `nix run .#install -- <host>` provisions a new identity. Connection errors on existing hosts stop the install. **Replacement with `--force-wipe` erases the disk, including Atuin records.** No backup is made
+- `nix run .#install -- <host>` provisions a new identity. Connection errors on existing hosts stop the install. Replacement with `--force-wipe` erases the disk, including Atuin records. No backup is made
 - To recover Derby without its builder, extract the Forge CI artifact `install-x86_64-linux-<sha>` from the exact revision containing the final SSH identities. Run `nix run .#install -- --force-wipe --from file:///absolute/path/to/store derby` there. The store supplies both disko and the system closure
 - Apply the tailnet policy before enrollment. The installer retires the previous node by ID before reboot. The new machine removes its short-lived enrollment key after login
 - `redeploy switch` activates the calling host and managed peers. `redeploy switch <host>` selects one. Compare the path each switch prints with `nix eval --json .#lib.deployment`. Host telemetry records the running revision. An error during cleanup can follow a successful switch

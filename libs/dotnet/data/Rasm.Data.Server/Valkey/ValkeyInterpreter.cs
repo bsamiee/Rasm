@@ -242,9 +242,9 @@ internal closed record Keyspace {
 
     internal Fin<Unit> Met(Precondition when, RedisValue[] held, string key)
         => (this switch {
-                Values => Decoded(held[0]).Map(static found => found.Map(static row => row.Revision)),
-                Documents => Optional((string?)held[0]).Traverse(ParsedRevision).As(),
-            })
+            Values => Decoded(held[0]).Map(static found => found.Map(static row => row.Revision)),
+            Documents => Optional((string?)held[0]).Traverse(ParsedRevision).As(),
+        })
             .Bind(revision => when.Met(revision, (Space: Name, Key: key)));
 
     internal static Fin<Revision> ParsedRevision(string text) => Revision.From(text).MapFail(error => Fault.Of(DataReason.Corrupt, (Stored: typeof(Revision), text), inner: error));
@@ -403,9 +403,9 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
         RedisKey[] keys = [space.Stored(key), space.Index];
         RedisValue[] args = space.MutationArgs(channel, publishCommand, key, content, when);
         return from resolved in IO.liftAsync(async env => {
-                   Task<RespResult> raw = await connection.MutationScript.QueueBatchAsync(connection, batch.Pending, keys, args, env.Token).ConfigureAwait(false);
-                   return ResolveAsync(raw);
-               }).MapFail(ValkeyConnection.Faulted)
+            Task<RespResult> raw = await connection.MutationScript.QueueBatchAsync(connection, batch.Pending, keys, args, env.Token).ConfigureAwait(false);
+            return ResolveAsync(raw);
+        }).MapFail(ValkeyConnection.Faulted)
                from kept in batch.Writes.SwapIO(writes => writes.Add(resolved))
                select IO.liftAsync(env => resolved.WaitAsync(env.Token))
                    .MapFail(ValkeyConnection.Faulted)
@@ -655,7 +655,7 @@ internal sealed class ValkeyInterpreter(IO<Instant> now, ValkeyConnection connec
             _ => Fault.Of(DataReason.Corrupt, (Key: key, Fields: fields.Length)),
         };
 
-    // --- [NOTICES & STREAMS]
+    // --- [NOTICES_STREAMS]
 
     protected override Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix) => connection.OpenWatch(Now, channel, prefix);
 

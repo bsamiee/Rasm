@@ -1,6 +1,6 @@
 include_guard(GLOBAL)
 
-# --- [OPERATIONS] ----------------------------------------------------------------------
+# --- [OPERATIONS] -----------------------------------------------------------------------
 
 function(target_metallib target)
     cmake_parse_arguments(PARSE_ARGV 1 library "" "DEFINITION" "SOURCES;INCLUDE_TARGETS;OPTIONS")

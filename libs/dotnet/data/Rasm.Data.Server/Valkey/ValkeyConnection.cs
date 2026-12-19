@@ -194,7 +194,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
         PruneScript.InvalidateAll();
     }
 
-    // --- [TOPOLOGY & POLICY]
+    // --- [TOPOLOGY_POLICY]
 
     internal IO<Unit> ValidateTopology()
         => PubSub switch {
@@ -271,7 +271,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
            from result in read
            select result;
 
-    // --- [PREFIX & CHANNELS]
+    // --- [PREFIX_CHANNELS]
 
     internal static string NormalizeKeyPrefix(string keyPrefix) {
         int open = keyPrefix.IndexOf('{', StringComparison.Ordinal);
@@ -377,8 +377,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
                                 None: () => sink.Invalidate(at));
                         }
                     }
-                } catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
-                catch (Exception thrown) {
+                } catch (OperationCanceledException) when (stopping.IsCancellationRequested) { } catch (Exception thrown) {
                     sink.Fail(Faulted(Error.New(thrown)));
                 } finally {
                     sink.Complete();

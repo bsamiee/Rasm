@@ -76,21 +76,21 @@ Full process tables fail spawns before memory runs out:
 
 Agent command forms that leak, spin, or spawn take their replacement:
 
-| [INDEX] | [FORM]                                | [REPLACEMENT]                                           |
-| :-----: | :------------------------------------ | :------------------------------------------------------ |
-|  [01]   | `read -t <n> < <(tail -f /dev/null)`  | Wait on the job or the process exit event               |
-|  [02]   | `read -t <n> < /dev/zero`             | Wait on the job or the process exit event               |
-|  [03]   | `until <test>; do sleep <n>; done`    | Harness wait on the producing job                       |
-|  [04]   | `caffeinate -w <pid>`                 | Harness wait on the producing job                       |
-|  [05]   | `fd … -x <cmd>` over many files       | `fd … -X <cmd>`, one batched process                    |
-|  [06]   | `<command> \| tail`, trailing `echo`  | `set -o pipefail`, the command's own exit code          |
-|  [07]   | Background CLI from a shell call      | Harness task or a service with a named owner and exit   |
-|  [08]   | Debugger launch in a tool shell       | Attach to a running process                             |
-|  [09]   | Heavy check per edit or per agent     | One check run per finished unit by one runner           |
-|  [10]   | Many heavy workflows launched at once | Scoped units run in order, each after the last ends     |
-|  [11]   | `cd <dir>; <command that writes>`     | Absolute paths in the command                           |
-|  [12]   | Chained build, filter, and heredoc    | One command per call, the tool's `--help` read first    |
-|  [13]   | Rebuild of another agent's output     | Reuse of the built output                               |
+| [INDEX] | [FORM]                                | [REPLACEMENT]                                         |
+| :-----: | :------------------------------------ | :---------------------------------------------------- |
+|  [01]   | `read -t <n> < <(tail -f /dev/null)`  | Wait on the job or the process exit event             |
+|  [02]   | `read -t <n> < /dev/zero`             | Wait on the job or the process exit event             |
+|  [03]   | `until <test>; do sleep <n>; done`    | Harness wait on the producing job                     |
+|  [04]   | `caffeinate -w <pid>`                 | Harness wait on the producing job                     |
+|  [05]   | `fd … -x <cmd>` over many files       | `fd … -X <cmd>`, one batched process                  |
+|  [06]   | `<command> \| tail`, trailing `echo`  | `set -o pipefail`, the command's own exit code        |
+|  [07]   | Background CLI from a shell call      | Harness task or a service with a named owner and exit |
+|  [08]   | Debugger launch in a tool shell       | Attach to a running process                           |
+|  [09]   | Heavy check per edit or per agent     | One check run per finished unit by one runner         |
+|  [10]   | Many heavy workflows launched at once | Scoped units run in order, each after the last ends   |
+|  [11]   | `cd <dir>; <command that writes>`     | Absolute paths in the command                         |
+|  [12]   | Chained build, filter, and heredoc    | One command per call, the tool's `--help` read first  |
+|  [13]   | Rebuild of another agent's output     | Reuse of the built output                             |
 
 Agent runs behave in these ways:
 - For each child, name the owner that waits for its exit and the event that ends its work. Cancellation needs a bounded wait for the process group even when the job has no deadline. A killed owner cannot run its finalizers

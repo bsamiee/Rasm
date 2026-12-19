@@ -127,9 +127,9 @@ Use `docker -H ssh://<host> ps` from a peer. A bind mount resolves on the engine
 
 Other macOS container runtimes have different routing and port forwarding models.
 
-| [INDEX] | [RUNTIME]             | [DATAPATH]                       | [ROUTING]                           | [IPV6_AND_DNS]                      |
-| :-----: | :-------------------- | :------------------------------- | :---------------------------------- | :---------------------------------- |
-|  [01]   | OrbStack              | Custom VZ (`virtio-net`/`vsock`) | Direct container IP, `*.orb.local`  | Native IPv6, ICMP, VPN/split DNS    |
+| [INDEX] | [RUNTIME]             | [DATAPATH]                       | [ROUTING]                          | [IPV6_AND_DNS]                     |
+| :-----: | :-------------------- | :------------------------------- | :--------------------------------- | :--------------------------------- |
+|  [01]   | OrbStack              | Custom VZ (`virtio-net`/`vsock`) | Direct container IP, `*.orb.local` | Native IPv6, ICMP, VPN/split DNS   |
 |  [02]   | Lima (`vz` + `vzNAT`) | `VZNATNetworkDeviceAttachment`   | Direct VM IP (59–130 Gbps)         | Host NAT/ULA, `user-v2` VM-to-VM   |
 |  [03]   | Docker Desktop        | `VZFileHandle` + `gvproxy`       | Localhost proxy (`192.168.5.15`)   | Rootless VPN-safe, IPv6/CPU limits |
 

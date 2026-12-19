@@ -19,6 +19,7 @@ namespace Rasm.Grasshopper.Types;
 
 internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<TextForm<T>> text, Seq<string> constructors)
     : TypeAssistant<T>(Naming.Format<T>(casing: Prose.GrammarCasing.Lower)), ITypeAssistant where T : notnull {
+
     // --- [IDENTITY]
 
     public override IIcon Icon => definition.Icon.IfNone(() => base.Icon);

@@ -46,8 +46,6 @@ def _measured(benchmark: BenchmarkFixture, run: Callable[[], Comparison], refere
 
 # --- [BENCHMARKS] -----------------------------------------------------------------------
 
-# --- [TIMING]
-
 
 def test_comparison_of(benchmark: BenchmarkFixture, ocio_config: PyOpenColorIO.Config, shape: tuple[int, int]) -> None:
     """Measures one comparison of display-referred contiguous plates, the edit's FLIP error confined to the edited half."""

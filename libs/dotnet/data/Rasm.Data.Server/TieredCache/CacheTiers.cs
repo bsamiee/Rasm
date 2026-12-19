@@ -286,7 +286,7 @@ internal sealed class CacheTiers : IAsyncDisposable {
         }
     }
 
-    // --- [CODECS & KEYS]
+    // --- [CODECS_KEYS]
 
     internal Option<RegisteredCodec<TValue>> FindCodec<TValue>(string region) {
         if (_registered.TryGetValue((region, typeof(TValue)), out RegisteredCodec? held) && held is RegisteredCodec<TValue> typed)

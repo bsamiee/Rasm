@@ -8,8 +8,6 @@ namespace Rasm.RhinoCommon.Modeling.Tests.Analysis;
 
 public sealed class WallThicknessTests {
 
-    // --- [LIMITS]
-
     [Fact]
     public async Task ThicknessAndAngleLimitsAreBothReportedWhenBothAreInvalid() {
         WallThickness measure = new(0d) { SharpAngle = Some(double.Pi + ModelGrid.Model.Angle) };

@@ -17,7 +17,7 @@ on:
                 type: boolean
                 default: true
 
-# Keep the apply slot through workflow completion. Previews and skipped refs cannot displace a pending apply.
+# Keep the apply slot through workflow completion. Previews and skipped refs cannot displace a pending apply
 concurrency: ${{ case(inputs.preview == true, 'preview-infra', github.ref == 'refs/heads/main', 'deploy-infra', github.run_id) }}
 
 cache-mode: none
@@ -31,6 +31,8 @@ defaults:
 # --- [JOBS] -----------------------------------------------------------------------------
 
 jobs:
+    # --- [RUNNERS]
+
     runners:
         name: Select the deployment runner
         runs-on: ubuntu-slim
@@ -46,6 +48,9 @@ jobs:
                   GH_TOKEN: ${{ github.token }}
               run: |-
                   gh api "repos/${GITHUB_REPOSITORY}/contents/.github/workflows/runners.json?ref=${GITHUB_SHA}" --header 'Accept: application/vnd.github.raw+json' --jq '"linux=\(.["x86_64-linux"].runner)"' >>"${GITHUB_OUTPUT}"
+
+    # --- [DEPLOY]
+
     deploy:
         needs: runners
         name: ${{ case(inputs.preview == true, 'Preview stacks', 'Apply stacks') }}
@@ -57,10 +62,8 @@ jobs:
             deployment: false
         permissions:
             contents: read
-            # --- [DOPPLER_DISPATCH_HISTORY]
-            actions: read
-            # --- [APPLIED_CHECKOUT_RECORDS]
-            deployments: write
+            actions: read # Doppler dispatch history
+            deployments: write # Applied checkout records
             id-token: write # Google workload identity federation
         env:
             DOPPLER_TOKEN: ${{ secrets.DOPPLER_TOKEN }}
@@ -145,7 +148,6 @@ jobs:
                   PROJECTS: ${{ steps.cloud.outputs.apps }}
                   RECEIVER: ${{ steps.infrastructure.outputs.receiver }}
               run: nx run-many --targets=deploy --projects="${PROJECTS}${PROJECTS:+${RECEIVER:+,}}${RECEIVER}"
-
             - name: Record the applied checkout
               if: ${{ inputs.preview != true }}
               env:

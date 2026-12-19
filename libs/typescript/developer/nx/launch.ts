@@ -14,7 +14,7 @@ const Policy = Schema.Struct({ suite: Schema.optionalKey(Schema.NonEmptyString),
 const decodePolicy = Schema.decodeUnknownEffect(Policy);
 const decodeChannels = Schema.decodeUnknownEffect(Schema.Array(Channel));
 
-// Keep the shared seed in the nonnegative signed 32-bit range supported by every runner.
+// Keep the shared seed in the nonnegative signed 32-bit range supported by every runner
 const SEED_BITS = 31;
 const decodeSeed = Schema.decodeUnknownEffect(Schema.Union([Schema.Int, Schema.FiniteFromString]).check(Schema.isInt(), Schema.isBetween({ minimum: 0, maximum: 2 ** SEED_BITS - 1 })));
 const decodeHash = Schema.decodeUnknownEffect(Schema.BigIntFromString);

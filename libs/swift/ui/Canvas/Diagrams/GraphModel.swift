@@ -345,7 +345,7 @@ public struct GraphModel<NodeID: Comparable & Hashable & Sendable, PortID: Compa
         }
     }
 
-    // --- [QUERIES & ROUTING]
+    // --- [QUERIES_ROUTING]
 
     public func visibleNodeIDs(in viewport: CanvasViewport, margin: CGFloat = 96) -> [NodeID] {
         let visibleEntries = viewport.visibleEntries(in: nodeIndex, viewportMargin: margin)

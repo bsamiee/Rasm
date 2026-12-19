@@ -572,7 +572,7 @@ internal sealed record LookLibrary {
                 .Bind(move => StoredLook.From(look).ToOption().Map(target => move with { Target = target }))))
             .Match(Some: move => moves.AddOrUpdate((serial, change.Id), move), None: () => moves.Remove((serial, change.Id)));
 
-    // --- [DOCUMENT PUBLICATION]
+    // --- [DOCUMENT_PUBLICATION]
 
     private closed record Publication(uint Serial) {
         internal sealed record Saved(uint Serial, FilePath Path, Seq<PendingMove> Moves) : Publication(Serial);
@@ -650,13 +650,13 @@ internal sealed record LookLibrary {
                 static held => IO.liftVAsync(() => held.DisposeAsync().ToUnit()))
             from active in atomIO(value: true)
             from watched in Scopes.Forked(snapshot.Changed.ReduceIO(unit, (_, next) => (next.State switch {
-                    LiveState.Live => Serialized(Reconciled(tier, Accepted(place, next.Entries), []))
-                        .Bind(notices => when(!notices.IsEmpty, MainLoop.Post(
-                            IO.lift(() => WriteNotices(LocalText.Culture, place, notices)) >> FolderChanged)).As())
-                        | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), SessionFailure),
-                    LiveState.Reconnecting { Cause: var cause } or LiveState.Failed { Cause: var cause } => SessionFailure(cause),
-                    LiveState.Disposed => unitIO,
-                }).Map(static _ => Reduced.Continue(unit)))
+                LiveState.Live => Serialized(Reconciled(tier, Accepted(place, next.Entries), []))
+                    .Bind(notices => when(!notices.IsEmpty, MainLoop.Post(
+                        IO.lift(() => WriteNotices(LocalText.Culture, place, notices)) >> FolderChanged)).As())
+                    | @catch(static error => !error.IsCancellation && !error.Is(Errors.Cancelled), SessionFailure),
+                LiveState.Reconnecting { Cause: var cause } or LiveState.Failed { Cause: var cause } => SessionFailure(cause),
+                LiveState.Disposed => unitIO,
+            }).Map(static _ => Reduced.Continue(unit)))
                 .Ensuring(active.SwapIO(static _ => false).Map(unit)))
             from started in Serialized(snapshot.Read.Bind(initial => Accepted(place, initial.Entries)).Bind(files => Retained(tier, files, [])))
             select new TierWatch(snapshot, active)).BracketFail();

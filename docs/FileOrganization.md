@@ -202,6 +202,8 @@ Source files group declarations into sections and a type's members into groups n
 - Group project file items and dependency rows by responsibility and order each group consistently
 
 ```text
+<preamble>
+
 <marker> --- [<SECTION>] -----------------------------------------------------------------
 
 <type>
@@ -229,6 +231,7 @@ Source files group declarations into sections and a type's members into groups n
 - Give a configuration or manifest row at most one trailing comment, stating what it supplies or why it departs from the tool default
 - Open a section with a full divider: comment marker, `---`, one `[UPPER_SNAKE]` label, dashes to column 90
 - Open a subsection with a divider without dashes, indented with its members, when one type or section holds more than one member group
+- Set one blank line above and below every divider, under a root element or opening brace too, except where the formatter removes it
 - Place every declaration under a divider, the preamble (imports, namespace, shebang, `set` flags, assembly attributes) precedes the first one
 - Place every member of a subdivided type or section under a `[<GROUP>]` subsection that names what its members do
 - Keep a type's fields in one group with the members that only set or compute them, and each constant in the group reading it

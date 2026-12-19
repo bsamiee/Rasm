@@ -52,10 +52,10 @@ Before writing:
 
 File kind follows what the knowledge is, and the lead line states what `description` compresses:
 
-| [INDEX] | [KIND]     | [TYPE]      | [LEAD_LINE]                 | [PARTS]                           |
-| :-----: | :--------- | :---------- | :-------------------------- | :-------------------------------- |
-|  [01]   | Mistake    | `feedback`  | `<condition>: <imperative>` | Bounds, Why, How to apply, `Not:` |
-|  [02]   | Trap       | `reference` | `<symptom>: <fix>`          | Bounds, cause, fix                |
+| [INDEX] | [KIND]  | [TYPE]      | [LEAD_LINE]                 | [PARTS]                           |
+| :-----: | :------ | :---------- | :-------------------------- | :-------------------------------- |
+|  [01]   | Mistake | `feedback`  | `<condition>: <imperative>` | Bounds, Why, How to apply, `Not:` |
+|  [02]   | Trap    | `reference` | `<symptom>: <fix>`          | Bounds, cause, fix                |
 
 Frontmatter and metadata rules:
 - Required fields: `name` equal to file stem, single-line `description` up to 150 characters, and `metadata.type`, closing by line 30

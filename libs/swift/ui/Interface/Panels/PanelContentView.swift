@@ -2,7 +2,7 @@ public import AppKit
 private import QuartzCore
 internal import SwiftUI
 
-// --- [VIEWS] ----------------------------------------------------------------------------
+// --- [VIEWS] ---------------------------------------------------------------------------
 
 @MainActor final class SurfaceGlassView: NSGlassEffectView {
     private(set) var chrome: PanelChromeConfiguration

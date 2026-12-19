@@ -90,8 +90,6 @@ vec3 targeted(vec3 srgb) {
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
-# --- [CANVAS]
-
 
 class Rect(msgspec.Struct, frozen=True, kw_only=True):
     """Axis-aligned rectangle from its lower-left corner."""

@@ -135,7 +135,7 @@ internal static class WallOpening {
             from whole in new BrepCombination.Appended().Run(tolerances, pieces).Bind(static made => made.Only)
             select whole).Bracket();
 
-    // --- [RHINO HISTORY]
+    // --- [RHINO_HISTORY]
 
     private sealed record Earlier((PickCapture Target, Either<Brep, Extrusion> Held) Wall, (PickCapture Target, Arch Held) Arch, Tolerances Tolerances) {
         public static HistoryKey<Earlier> Key { get; } = HistoryKey.Object(WallFit.Material).Zip(HistoryKey.Object(Arches.Arch.Definition.State)).Zip(HistoryKey.Doubles)

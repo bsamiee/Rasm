@@ -5,7 +5,7 @@ import "pkl:platform"
 
 // --- [SETTINGS] ------------------------------------------------------------------------
 
-// cache_inputs replaces the selected files. Only glob selectors can describe every source here.
+// cache_inputs replaces the selected files. Only glob selectors can describe every source here
 local function inputs(pattern: (String | List<String> | Regex)?): List<String> =
   List("flake.nix", "flake.lock")
     + (if (pattern is String) List(pattern) else (pattern as List<String>))
@@ -435,6 +435,7 @@ local configured: Mapping<String, Step> = new {
       effect = "write"
     }
   }
+
   // --- [RUST]
 
   ["rustfmt"] = (Builtins.rustfmt) {

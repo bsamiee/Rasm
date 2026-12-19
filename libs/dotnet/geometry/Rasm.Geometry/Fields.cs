@@ -619,7 +619,7 @@ public closed record ScalarField {
             => map.Stretch(tolerance).ToFin(new GeometryError.Distortion(map, tolerance)).Map(stretch => new Moved(field, map, stretch));
     }
 
-    // --- [FIELD TREE]
+    // --- [FIELD_TREE]
 
     private sealed class FieldTree {
         private readonly record struct BvhNode(Bounds Extent, double Steepness, int Right, ScalarField? Field);

@@ -23,10 +23,10 @@ Modes and `network.py` finding layers send your next call to Read one reference,
 - [02]-[TUNING](references/tuning.md): Bufferbloat SQM, L4S, WAN handoff, macOS and Linux stacks, MTU, QoS, and DNS
 - [03]-[LAN](references/lan.md): Dual-stack IPv4 and IPv6 addressing, 802.1Q VLANs, device identity, switching, and exposure
 - [04]-[TAILSCALE](references/tailscale.md) covers fleet SSH, Windows, phone access, private HTTPS, exit nodes, peer relays and policy rollout
-- [05]-[EDGE_AND_VPS](references/edge-and-vps.md): Linux VPS `nftables`, PBR, kernel WireGuard, edge proxies, router stacks, remote audits
-- [06]-[VIRTUAL_AND_CONTAINERS](references/virtual-and-containers.md): VM modes, virtual NICs, macOS runtimes, container firewalls, nested MTU
-- [07]-[OBSERVABILITY](references/observability.md): `hyperfine` A/B sweeps, USE triage, DuckDB telemetry SQL, drift jobs, monitoring stack
-- [08]-[CAPTURE](references/capture.md): Darwin `pktap` capture, TCP and ECN forensics, TLS and QUIC decryption, Linux eBPF tracing
+- [04]-[EDGE_AND_VPS](references/edge-and-vps.md): Linux VPS `nftables`, PBR, kernel WireGuard, edge proxies, router stacks, remote audits
+- [05]-[VIRTUAL_AND_CONTAINERS](references/virtual-and-containers.md): VM modes, virtual NICs, macOS runtimes, container firewalls, nested MTU
+- [06]-[OBSERVABILITY](references/observability.md): `hyperfine` A/B sweeps, USE triage, DuckDB telemetry SQL, drift jobs, monitoring stack
+- [07]-[CAPTURE](references/capture.md): Darwin `pktap` capture, TCP and ECN forensics, TLS and QUIC decryption, Linux eBPF tracing
 
 [SCRIPTS]:
 - [01]-[NETWORK](scripts/network.py): Layer triage, Wi-Fi merge, streaming monitor, audit, LAN inventory, tailnet, and remote Linux check

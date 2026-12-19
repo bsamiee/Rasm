@@ -1,7 +1,7 @@
 public import AppKit
 private import Keyboard
 
-// --- [SERVICES] -------------------------------------------------------------------------
+// --- [SERVICES] ------------------------------------------------------------------------
 
 open class SurfacePanelWindow: NSPanel {
     private enum CancellationDisposition { case handled, forward }
