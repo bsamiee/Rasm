@@ -1,5 +1,6 @@
 import { createRequire, findPackageJSON } from 'node:module';
-import { basename, dirname, isAbsolute, join, posix, relative, win32 } from 'node:path';
+import { basename, delimiter, dirname, isAbsolute, join, posix, relative, win32 } from 'node:path';
+import process from 'node:process';
 import { detectPackageManager, type ExecutorContext, escapeGlob, getPackageManagerCommand, normalizePath } from '@nx/devkit';
 import { createTaskId, getDaemonClientEnvGeneration, hashObject, type PackageJsonDependencySection, PluginCache } from '@nx/devkit/internal';
 import detectIndent from 'detect-indent';
@@ -13,6 +14,37 @@ import { NxError } from '#/errors';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const PLATFORMS: Record.ReadonlyRecord<string, 'darwin' | 'linux' | 'win32'> = { darwin: 'darwin', macos: 'darwin', maccatalyst: 'darwin', ios: 'darwin', tvos: 'darwin', linux: 'linux', windows: 'win32' };
+const MACHINE_COMMAND = /\b(?:hostname|sw_vers|whoami)\b|\bid\s+-un\b|\buname\s+-n\b|\/(?:Users|opt\/homebrew)\//v;
+const STORE_PATH = /^\/nix\/store\/[0-9a-df-np-sv-z]{32}-[^\/]+(?:\/|$)/v;
+const MACHINE_VARIABLES: ReadonlySet<string> = new Set([
+    'HOME',
+    'USER',
+    'USERNAME',
+    'USERPROFILE',
+    'LOGNAME',
+    'HOSTNAME',
+    'TMPDIR',
+    'TEMP',
+    'TMP',
+    'PWD',
+    'OLDPWD',
+    'SHELL',
+    'PATH',
+    'SSH_AUTH_SOCK',
+    'SSH_TTY',
+    'DISPLAY',
+    'XDG_RUNTIME_DIR',
+    'TERM_SESSION_ID',
+    'ZELLIJ_SESSION_NAME',
+    'SHLVL',
+    'UID',
+    'COMPUTERNAME',
+    'APPDATA',
+    'LOCALAPPDATA',
+    'GITHUB_RUN_ID',
+    'GITHUB_RUN_ATTEMPT',
+    'RUNNER_TEMP',
+]);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -52,6 +84,11 @@ const NxWorkspace = {
     findManifest,
     isContained,
     isWorkspacePath: (rel: string): boolean => isContained(rel) && !normalizePath(rel).split('/').includes('node_modules'),
+    isMachineVariable: (variable: string): boolean => MACHINE_VARIABLES.has(variable.toUpperCase()),
+    isMachineCommand: (command: string): boolean => MACHINE_COMMAND.test(command),
+    isStorePath: (path: string): boolean => STORE_PATH.test(path),
+    sccacheBasedirs: (...directories: readonly string[]): Record.ReadonlyRecord<string, string> =>
+        Option.fromUndefinedOr(process.env['SCCACHE_BASEDIRS']).pipe(Option.filter(String.isNonEmpty), Option.match({ onNone: () => ({}), onSome: (basedirs) => ({ SCCACHE_BASEDIRS: Array.dedupe([basedirs, ...directories]).join(delimiter) }) })),
     normalizeRoot,
     ancestors,
     relativize: (workspaceRoot: string, absolutePath: string): string => normalizePath(relative(workspaceRoot, absolutePath)) || '.',

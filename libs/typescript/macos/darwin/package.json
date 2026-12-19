@@ -41,17 +41,22 @@
     },
     "devDependencies": {
         "@effect/platform-node": "catalog:",
+        "@rasm/metrics": "workspace:*",
         "@rasm/pdf": "workspace:*",
         "@rasm/telemetry": "workspace:*",
         "@types/node": "catalog:",
         "effect": "catalog:"
     },
     "peerDependencies": {
+        "@rasm/metrics": "workspace:^",
         "@rasm/pdf": "workspace:^",
         "@rasm/telemetry": "workspace:^",
         "effect": "catalog:peers"
     },
     "peerDependenciesMeta": {
+        "@rasm/metrics": {
+            "optional": true
+        },
         "@rasm/pdf": {
             "optional": true
         },

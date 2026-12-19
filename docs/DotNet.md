@@ -87,7 +87,7 @@ Sources of each tool and variable:
 |  [09]   | Forge system environment      | `DOTNET_ROOT` and `install_location` naming one SDK to editors and apps outside a shell     |
 
 Shells and workloads:
-- Forge provisions the Windows guest from the flake's `legacyPackages.<system>.windows-toolchain` versions
+- Forge reads `legacyPackages.<system>.windows-toolchain` for its Windows guest. The exact set covers .NET SDKs, ClangSharp, CMake, Node, pnpm, resvg, svg_to_ico and uv. LLVM follows the guest architecture’s Scoop channel. A shared guest requires compatible requests from all participating repositories
 - Shell `default` composes every slice above, and shells `ci-derang` and `ci-release` compose `dotnet`
 - Shell `ci-dotnet` composes `dotnet`, `dotnet-crash`, `cpp-llvm`, and `cpp` on macOS
 - `dev-setup workloads` installs the macOS workload `.config/dotnet/workloads.json` pins, then `dotnet workload clean` removes older packs

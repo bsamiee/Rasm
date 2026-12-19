@@ -199,6 +199,7 @@ const plugin = Plugin({
             ? Effect.gen(function* () {
                   const { options, workspaceRoot, configFiles, glob, relativize, executor, targetName, resolveOutput, publish, upgrade, cacheRoot } = context;
                   const fs = yield* FileSystem.FileSystem;
+                  const compilation = { parallelism: false, weight: context.cores };
                   const runTarget = (technology: ProjectPart['technology'], verb: string, target: TargetConfiguration): TargetRow => ({ verb, technology, target: { executor: executor('run'), cache: true, ...target } });
                   const allFiles = new Set(configFiles);
                   const manifests = configFiles.filter((file) => basename(file) === 'Package.swift').toSorted();
@@ -411,7 +412,7 @@ const plugin = Plugin({
                                   ? []
                                   : [
                                         runTarget('swift', 'build', {
-                                            parallelism: false,
+                                            ...compilation,
                                             inputs: buildInputs,
                                             options: { runs: [buildCmd], outputs: listOutputs(debugProducts) },
                                             configurations: { debug: { runs: [buildCmd], outputs: listOutputs(debugProducts) }, release: { runs: [releaseCmd], outputs: listOutputs(releaseProducts) } },
@@ -421,7 +422,7 @@ const plugin = Plugin({
                                         ...(analyzedContainers.some((c) => c.root === root) ? [] : [runTarget('swift', 'check', { dependsOn: [buildTarget], inputs: buildInputs, options: { runs: [] }, metadata: { description: `Checks ${title} by building its SwiftPM targets` } })]),
                                         ...Array.fromNullishOr(targets.find(({ type, host }) => type === 'test' && host === undefined)).map(({ name: tested }) =>
                                             runTarget('swift', 'test', {
-                                                parallelism: false,
+                                                ...compilation,
                                                 inputs: testInputs,
                                                 options: { runs: [['swift', 'test', '--parallel', ...pin(scratch), ...targets.flatMap(({ name: hostedName, host }) => (host === undefined ? [] : ['--skip', `^${RegExp.escape(hostedName)}\\.`]))]] },
                                                 metadata: { help: Plugin.help('swift test --help', '--filter', tested) },
@@ -490,7 +491,7 @@ const plugin = Plugin({
                                             targets: [
                                                 runTarget('swift', 'test-host', {
                                                     cache: false,
-                                                    parallelism: false,
+                                                    ...compilation,
                                                     inputs: testInputs,
                                                     options: { runs: [['swift', 'test', ...pin(scratch), '--filter', `^${RegExp.escape(hostedName)}\\.`]] },
                                                     metadata: { description: `Runs ${host} host tests of ${hostedName} through ${title}`, help: Plugin.help('swift test --help', '--verbose') },
@@ -509,6 +510,7 @@ const plugin = Plugin({
                                       const benchRow: TargetRow = gated
                                           ? Plugin.bench(context, {
                                                 technology: 'swift',
+                                                weight: context.cores,
                                                 inputs: suiteInputs,
                                                 options: { packagePath: folder, target: target.name, buildCachePath: casPath, ...(outputDir !== undefined && { outputDir }) },
                                                 configurations: { smoke: { mode: 'smoke' }, stacks: { mode: 'stacks' } },
@@ -520,7 +522,7 @@ const plugin = Plugin({
                                                 technology: 'swift',
                                                 target: {
                                                     executor: executor('bench'),
-                                                    parallelism: false,
+                                                    ...compilation,
                                                     inputs: suiteInputs,
                                                     options: { packagePath: folder, mode: 'executable', executable: target.name, buildCachePath: casPath, ...(outputDir !== undefined && { outputDir }) },
                                                     metadata: { description: `Runs companion executable ${target.name} of ${title} in release`, help: Plugin.help('swift run --help') },
@@ -535,7 +537,7 @@ const plugin = Plugin({
                                               bench: { host: linked ?? (links.some(({ from, to }) => from === target && 'shaders' in to && to.shaders) ? METAL_HOST : undefined) },
                                               targets: [
                                                   runTarget('swift', 'build', {
-                                                      parallelism: false,
+                                                      ...compilation,
                                                       inputs: suiteInputs,
                                                       outputs: [],
                                                       options: { runs: [['swift', 'build', ...pin(traited.scratch, ...traited.flags), '--configuration', 'release', '--product', target.name]] },
@@ -559,7 +561,13 @@ const plugin = Plugin({
                                           const signed = { run: [...releaseCmd, '--product', product], sign: ['codesign', '--force', '--options', 'runtime', ...(target?.entitlements ?? []).flatMap((at) => ['--entitlements', at])] };
                                           const installRows: readonly TargetRow[] = shipped.includes(product)
                                               ? []
-                                              : [{ verb: 'install', technology: 'swift', target: { executor: executor('install'), inputs: productInputs, options: { products: [{ ...signed, product, executable: join(releaseProducts, product) }] }, metadata: { help: Plugin.help('swift build --help', '--jobs', '4') } } }];
+                                              : [
+                                                    {
+                                                        verb: 'install',
+                                                        technology: 'swift',
+                                                        target: { executor: executor('install'), weight: context.cores, inputs: productInputs, options: { products: [{ ...signed, product, executable: join(releaseProducts, product) }] }, metadata: { help: Plugin.help('swift build --help', '--jobs', '4') } },
+                                                    },
+                                                ];
                                           return UndefinedOr.match(target?.plist, {
                                               onUndefined: () => ({ ...shared, targets: [...rows, ...installRows] }),
                                               onDefined: (plist) => {
@@ -571,6 +579,7 @@ const plugin = Plugin({
                                                       technology: 'swift',
                                                       target: {
                                                           executor: executor('pack'),
+                                                          weight: context.cores,
                                                           cache: true,
                                                           inputs: [NxWorkspace.fileset(plist), ...productInputs, { env: 'ASC_API_KEY_ID' }],
                                                           options: { products: [{ ...signed, executable: join(releaseProducts, product), folder: productDir }], outputs: [packOutput] },
@@ -728,7 +737,7 @@ const plugin = Plugin({
                           const testInputs = actionInputs('test', [testScope]);
                           const packInputs = actionInputs('archive', [archiveScope]);
                           const syncGenerators = schemes.some((s) => s.containers.every(isPackagePath)) ? [executor('package-schemes')] : undefined;
-                          const xcodeRun = { cache: xcodeCacheable, parallelism: false, ...(syncGenerators !== undefined && { syncGenerators }) };
+                          const xcodeRun = { ...compilation, cache: xcodeCacheable, ...(syncGenerators !== undefined && { syncGenerators }) };
                           const maxTestResults = Record.reduce(plans, portableDefaults.length, (max, { length }) => Math.max(max, length));
                           const otherPackageNames = Array.dedupe(packages.map(Struct.get('name'))).filter((n) => n !== name);
                           const feeds = Array.dedupe(archived.flatMap(({ feed }) => Array.fromNullishOr(feed)));
@@ -855,7 +864,7 @@ const plugin = Plugin({
                                             technology: 'xcode' as const,
                                             target: {
                                                 executor: executor('install'),
-                                                parallelism: false,
+                                                ...compilation,
                                                 dependsOn: [`^${buildTarget}`, ...generating],
                                                 inputs: packInputs,
                                                 options: { runs: installable.map(Struct.get('installed')), ...(resolvedOutput !== undefined && { symbols: join(resolvedOutput, 'dSYMs') }) },
@@ -873,6 +882,7 @@ const plugin = Plugin({
                                             technology: 'xcode' as const,
                                             target: {
                                                 executor: executor('pack'),
+                                                weight: context.cores,
                                                 cache: xcodeCacheable,
                                                 dependsOn: [targetName('archive')],
                                                 inputs: [...packInputs, { dependentTasksOutputFiles: '**/*' }, ...Array.fromNullishOr(options.exportOptions).map((at) => NxWorkspace.fileset(at)), { env: 'ASC_API_KEY_ID' }],

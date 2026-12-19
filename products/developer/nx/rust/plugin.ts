@@ -291,10 +291,17 @@ const plugin = Plugin({
             const sheared = workspace?.metadata?.['cargo-shear'] !== undefined || crates.some(({ metadata }) => metadata?.['cargo-shear'] !== undefined);
             const artifacts = [targetDir].filter(NxWorkspace.isContained);
             const outputs = (products: readonly { readonly folder: readonly string[]; readonly file: string }[], profileName: string) => Array.cartesianWith(artifacts, products, (artifact, { folder, file }) => NxWorkspace.fileset(posix.join(artifact, ...folder, profileName, file)));
-            const cargoTarget = (help: string, opts: (typeof runCargo)['options']['Encoded'], extra: Partial<TargetConfiguration> = {}): TargetConfiguration => ({ executor: executor('cargo'), options: opts, inputs: SOURCES, metadata: { help: Plugin.help(`cargo ${help} --help`, '--verbose') }, ...extra });
+            const cargoTarget = (help: string, opts: (typeof runCargo)['options']['Encoded'], extra: Partial<TargetConfiguration> = {}): TargetConfiguration => ({
+                executor: executor('cargo'),
+                weight: context.cores,
+                options: opts,
+                inputs: SOURCES,
+                metadata: { help: Plugin.help(`cargo ${help} --help`, '--verbose') },
+                ...extra,
+            });
             const graphInputs = [...Array.dedupe([...crates.map(Struct.get('manifestPath')), manifest]), lockfile, ...configs].map((at) => NxWorkspace.fileset(at));
             const shearInputs = [...graphInputs, ...roots.map((root) => NxWorkspace.fileset(root, '**/*.rs')), { runtime: 'cargo shear --version' }];
-            const shear = (fix: readonly string[]) => ({ executor: nxExecutor('run'), options: { cwd, commands: [Array.make('cargo', 'shear', '--locked', '--deny-warnings', ...fix)] }, inputs: shearInputs, metadata: { help: Plugin.help('cargo shear --help', '--expand') } });
+            const shear = (fix: readonly string[]) => ({ executor: nxExecutor('run'), weight: context.cores, options: { cwd, commands: [Array.make('cargo', 'shear', '--locked', '--deny-warnings', ...fix)] }, inputs: shearInputs, metadata: { help: Plugin.help('cargo shear --help', '--expand') } });
             const lintInputs = [{ env: 'CLIPPY_CONF_DIR' }, ...(dylint ? [...localLints.flatMap(Struct.get('inputs')), { env: 'DYLINT_RUSTFLAGS' }, { runtime: 'cargo dylint --version' }] : [])];
             const targetScopes = Array.dedupe([...Option.toArray(CargoConfig.hostTriple()), ...config.targets.flatMap(Struct.get('folder'))]).map((triple) => `CARGO_TARGET_${triple.toUpperCase().replaceAll(/[\-.]/gv, '_')}`);
             const envList = Array.dedupe([...TOOLCHAIN_ENVS, ...CargoConfig.envVars.filter((v) => !v.endsWith('_DIR')), ...Array.cartesianWith(targetScopes, ['LINKER', 'RUNNER', 'RUSTFLAGS', 'RUSTDOCFLAGS'], (s, k) => `${s}_${k}`)]);
@@ -385,7 +392,7 @@ const plugin = Plugin({
                     onEmpty: () => [],
                     onNonEmpty: (targets) => [
                         durable
-                            ? Plugin.bench(context, { inputs: SOURCES, options: { cwd, package: name, targets, outputDir: benchOutputDir }, configurations: Record.fromIterableWith(benchProfiles, (mode) => [mode, { profile: mode }]) })
+                            ? Plugin.bench(context, { weight: context.cores, inputs: SOURCES, options: { cwd, package: name, targets, outputDir: benchOutputDir }, configurations: Record.fromIterableWith(benchProfiles, (mode) => [mode, { profile: mode }]) })
                             : { verb: 'bench', target: cargoTarget('bench', { ...selected, commands: [{ args: Array.make('bench', '--locked', '--benches') }] }, { cache: false, parallelism: false, configurations: { smoke: { commands: [{ args: Array.make('test', '--locked', '--benches') }] } } }) },
                     ],
                 });
@@ -436,7 +443,7 @@ const plugin = Plugin({
                     { verb: 'check', target: cargoTarget('clippy', { ...dylintSelected, commands: [...lint(selection), ...(built.length > 0 ? [{ args: Array.make('doc', '--no-deps', ...FEATURES, ...COMPILER_FLAGS) }] : [])] }, { cache: true, inputs: checkInputs, configurations: checkConfigs }) },
                     { verb: 'fix', target: cargoTarget('clippy --fix', { ...dylintSelected, commands: lint(['--allow-dirty', ...selection], ['--fix']) }, { inputs: checkInputs }) },
                     ...(installable ? [{ verb: 'install', target: cargoTarget('install', { cwd, commands: [{ args: Array.make('install', '--path', posix.relative(cwd, root) || '.', ...COMPILER_FLAGS, '--profile', releaseProfile) }] }) }] : []),
-                    ...(packed.length > 0 ? [{ verb: 'pack', release: true, target: cargoTarget('package', { cwd, packages: bundle, batchGroup: name, commands: [{ args: Array.make('package', '--no-verify', '--locked') }] }, { cache: true, inputs: packInputs, outputs: packed }) }] : []),
+                    ...(packed.length > 0 ? [{ verb: 'pack', release: true, target: cargoTarget('package', { cwd, packages: bundle, batchGroup: name, commands: [{ args: Array.make('package', '--no-verify', '--locked') }] }, { weight: 1, cache: true, inputs: packInputs, outputs: packed }) }] : []),
                     ...(root === cwd ? workspaceTargets(true) : []),
                 ];
                 const baseDefault =
@@ -455,7 +462,7 @@ const plugin = Plugin({
                     preview: [Array.make('cargo', 'publish', ...Record.keys(bundle).flatMap((held) => ['--package', held]), ...registryFlags, '--dry-run', '--locked')] as const,
                     credentials: [registry === undefined ? 'CARGO_REGISTRY_TOKEN' : `CARGO_REGISTRIES_${String.kebabToSnake(registry).toUpperCase()}_TOKEN`],
                 };
-                const publishTargets = packable && crate.publish?.length !== 0 ? [context.publish({ options: publishOpts, help: 'cargo publish --help' })] : [];
+                const publishTargets = packable && crate.publish?.length !== 0 ? [context.publish({ weight: context.cores, options: publishOpts, help: 'cargo publish --help' })] : [];
                 return [
                     root,
                     {

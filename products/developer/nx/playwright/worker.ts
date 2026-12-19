@@ -25,7 +25,13 @@ const decodeLoader = Schema.decodeUnknownEffect(
     }),
 );
 const decodeFull = Schema.decodeUnknownEffect(
-    Schema.Struct({ configDir: Schema.String, ...Struct.Record(['globalSetups', 'globalTeardowns'], Schema.Array(Schema.String)), webServers: Schema.Array(Server), config: Schema.Struct({ reporter: Schema.Array(Schema.Tuple([Schema.String, Schema.optionalKey(Schema.Unknown)])) }), projects: Schema.Array(Project) }),
+    Schema.Struct({
+        configDir: Schema.String,
+        ...Struct.Record(['globalSetups', 'globalTeardowns'], Schema.Array(Schema.String)),
+        webServers: Schema.Array(Server),
+        config: Schema.Struct({ workers: Schema.Int, reporter: Schema.Array(Schema.Tuple([Schema.String, Schema.optionalKey(Schema.Unknown)])) }),
+        projects: Schema.Array(Project),
+    }),
 );
 const decodeReporter = Schema.decodeUnknownOption(Schema.Struct(Struct.Record(['outputFile', 'outputDir', 'outputFolder'], Schema.optionalKey(Schema.String))));
 
@@ -99,6 +105,7 @@ const handle = Effect.fnUntraced(function* ({ workspaceRoot, entry, outputPath, 
         routes: Array.dedupe(reports.flatMap(({ name, routes }) => (routes ? [name] : []))),
         reported: Array.dedupe(reports.flatMap(Struct.get('written'))),
         quiet: Array.match(silent, { onEmpty: () => [defaultReporter], onNonEmpty: Function.identity }),
+        workers: config.workers,
         hasWebServer: allWebServers.length > 0,
         commands: allWebServers.flatMap(({ command, reuseExistingServer, env, wait }) => (reuseExistingServer === true && wait?.stdout === undefined && wait?.stderr === undefined && Record.isEmptyRecord(env ?? {}) ? Array.fromNullishOr(command) : [])),
         suites: Iterator.zip([projects, found])

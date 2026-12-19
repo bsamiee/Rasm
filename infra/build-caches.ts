@@ -11,14 +11,14 @@ const caches = { nixCache: { abortMultipartUpload: Duration.days(2) }, nxCache: 
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const createBuildCaches = ({ nixCacheUrl: { hostname: nixCacheHost }, cloudflare: { accountId, buckets: bucketNames }, zoneId }: Pick<Inventory, 'nixCacheUrl' | 'cloudflare'> & { readonly zoneId: Input<string> }) => {
-    const buckets = Record.map(caches, (rules, cache) => {
-        const name = bucketNames[cache];
+const createBuildCaches = ({ nixCacheUrl: { hostname }, cloudflare: { accountId, buckets }, zoneId }: Pick<Inventory, 'nixCacheUrl' | 'cloudflare'> & { readonly zoneId: Input<string> }) => {
+    const stores = Record.map(caches, (rules, cache) => {
+        const name = buckets[cache];
         const bucket = new R2Bucket(name, { accountId, name }, { protect: true });
         createR2BucketRules(`${name}-lifecycle`, bucket, rules);
         return { bucket, ...createR2Credentials(`${name}-r2`, { buckets: [bucket], access: ['Read', 'Write'], title: `${name} R2` }) };
     });
-    const nixCacheDomain = new R2CustomDomain(nixCacheHost, { accountId, bucketName: buckets.nixCache.bucket.name, domain: nixCacheHost, enabled: true, minTls: '1.2', zoneId });
+    const nixCacheDomain = new R2CustomDomain(hostname, { accountId, bucketName: stores.nixCache.bucket.name, domain: hostname, enabled: true, minTls: '1.2', zoneId });
     const nixCacheRules = new Ruleset('nix-cache-rules', {
         zoneId,
         name: 'Nix cache edge rules',
@@ -29,7 +29,7 @@ const createBuildCaches = ({ nixCacheUrl: { hostname: nixCacheHost }, cloudflare
                 ref: 'nix_cache_nar',
                 description: 'Cache immutable Nix NAR archives for 30 days without caching 404 responses',
                 enabled: true,
-                expression: `(http.host eq "${nixCacheHost}" and starts_with(http.request.uri.path, "/nar/"))`,
+                expression: `(http.host eq "${hostname}" and starts_with(http.request.uri.path, "/nar/"))`,
                 action: 'set_cache_settings',
                 actionParameters: { cache: true, edgeTtl: { mode: 'override_origin', default: Duration.toSeconds(Duration.days(30)), statusCodeTtls: [{ statusCode: 404, value: -1 }] } },
             },
@@ -37,13 +37,13 @@ const createBuildCaches = ({ nixCacheUrl: { hostname: nixCacheHost }, cloudflare
                 ref: 'nix_cache_metadata',
                 description: 'Cache 200 Nix narinfo and cache info for 300s without caching 404 responses',
                 enabled: true,
-                expression: `(http.host eq "${nixCacheHost}" and (ends_with(http.request.uri.path, ".narinfo") or http.request.uri.path eq "/nix-cache-info"))`,
+                expression: `(http.host eq "${hostname}" and (ends_with(http.request.uri.path, ".narinfo") or http.request.uri.path eq "/nix-cache-info"))`,
                 action: 'set_cache_settings',
                 actionParameters: { cache: true, edgeTtl: { mode: 'bypass_by_default', statusCodeTtls: [{ statusCode: 200, value: Duration.toSeconds(Duration.minutes(5)) }] } },
             },
         ],
     });
-    return { ...buckets, nixCacheDomain, nixCacheRules };
+    return { ...stores, nixCacheDomain, nixCacheRules };
 };
 
 // --- [EXPORTS] -------------------------------------------------------------------------

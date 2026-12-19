@@ -7,7 +7,7 @@ Names of identifiers, files, and folders in every language: words from their fie
 Names follow these rules in every language:
 - Words are the field's documented terms, one per concept: nouns for values, verbs for functions, `is` or `has` for predicates
 - Files and folders name their concept, never a catch-all (`utils`, `helpers`, `types`), `src`, or `internal`
-- Mechanism and coined words (`runtime`, `protocol`, `bridge`, `wire`, `serde`, `raw`, `paper`) name no package, folder, module, or export
+- Name the capability callers use. A mechanism belongs in a name when callers work with it directly (`Runtime` for a task executor)
 - Kind suffixes (`-server`, `Plugin`, `Support`) leave a name, which states the concept or the artifact it writes (`mcp`)
 - Broad words naming one kind among many take that kind's qualifier
 - Modules and their primary export share one name, and where they disagree one of the 2 is wrong
@@ -90,6 +90,7 @@ Rust takes these forms:
 - `PascalCase`: types, traits, and enum variants, acronyms as one word (`RenderQueue`, `Uuid`)
 - `snake_case`: functions, methods, modules, fields, and locals (`render_queue`)
 - `UPPER_CASE`: constants and statics (`MAX_SAMPLES`)
+- Use `as_` for a free borrowed view, `to_` for a conversion that does work and leaves its input usable, and `into_` for a consuming conversion
 
 ## [08]-[TYPESCRIPT]
 

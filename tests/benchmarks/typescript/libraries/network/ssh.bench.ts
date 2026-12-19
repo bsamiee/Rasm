@@ -4,7 +4,7 @@ import { layer } from '@effect/platform-node/NodeServices';
 import { Workload } from '@rasm/bench/workload';
 import { SshClient } from '@rasm/ssh/client';
 import { Destination } from '@rasm/ssh/destination';
-import { ByteSize, Effect, FileSystem, identity, Layer, Path, Schema } from 'effect';
+import { ByteSize, Effect, FileSystem, Layer, Path, Schema } from 'effect';
 import { assert, describe, it } from 'vitest';
 import { controlMaster } from '#/control-master';
 

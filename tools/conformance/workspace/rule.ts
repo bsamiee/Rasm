@@ -11,7 +11,6 @@ import { Array, Effect, Formatter, Match, Option, Predicate, pipe, Record, Resul
 import nxManifest from 'nx/package.json' with { type: 'json' };
 import nxSchema from 'nx/schemas/nx-schema.json' with { type: 'json' };
 import { createNxReleaseConfig } from 'nx/src/command-line/release/config/config';
-import { Machine } from '#/machine';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -107,7 +106,7 @@ const rule = createConformanceRule<{ readonly allowedTags: readonly string[] }>(
             );
             const collections = nodes.flatMap(({ name, data: { root } }) => COLLECTION_FIELDS.flatMap((field) => Array.fromNullishOr(manifests[name]?.[field]).map((entry) => ({ name, field, file: joinPathFragments(root, entry) }))));
             const runtimeViolations = [...collectRuntimes(nxJson.namedInputs, 'namedInputs'), ...collectRuntimes(nxJson.targetDefaults, 'targetDefaults')].flatMap(([at, runtime]) =>
-                Machine.isLocalRuntime(runtime) ? [{ file: 'nx.json', message: `${at} uses machine-specific runtime input ${Formatter.formatJson(runtime)}, drop machine-local commands or paths` }] : [],
+                NxWorkspace.isMachineCommand(runtime) ? [{ file: 'nx.json', message: `${at} uses machine-specific runtime input ${Formatter.formatJson(runtime)}, drop machine-local commands or paths` }] : [],
             );
             const violations: ConformanceViolation[] = [
                 ...schemaViolations,

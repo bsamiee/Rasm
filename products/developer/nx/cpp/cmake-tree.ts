@@ -65,6 +65,8 @@ const Preset = Schema.StructWithRest(
         name: Schema.String,
         ...Struct.Record(['hidden', 'inheritConfigureEnvironment'], optBool),
         ...Struct.Record(['generator', 'binaryDir', 'configurePreset'], optStr),
+        jobs: Schema.optionalKey(Schema.Int),
+        execution: Schema.optionalKey(Schema.StructWithRest(Schema.Struct({ jobs: Schema.optionalKey(Schema.Union([Schema.Int, Schema.Literal('')])) }), [Schema.Record(Schema.String, Schema.Unknown)])),
         inherits: Schema.Union([Schema.String, Schema.Array(Schema.String)]).pipe(Schema.optionalKey),
         environment: Schema.Record(Schema.String, Schema.NullOr(Schema.String)).pipe(Schema.optionalKey),
         condition: Condition.pipe(Schema.NullOr, Schema.optionalKey),
@@ -319,7 +321,7 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
     const read = Record.fromEntries([...project, ...(yield* follow(user).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([]))))]);
     const indexKind = (kind: Step) => new Map(Record.toEntries(read).flatMap(([file, doc]) => (doc[`${kind}Presets`] ?? []).map((preset) => [preset.name, { preset, fileDir: join(workspaceRoot, posix.dirname(file)), version: doc.version ?? 1 }] as const)));
     const kinds = { configure: indexKind('configure'), build: indexKind('build'), test: indexKind('test'), package: indexKind('package') };
-    const stated = <K extends 'binaryDir' | 'generator' | 'configurePreset' | 'inheritConfigureEnvironment'>(kind: Step, name: string, key: K) => Array.findFirst(presetLineage(kinds[kind], name), (entry) => Option.map(Option.fromUndefinedOr(entry.preset[key]), (value) => ({ entry, value })));
+    const stated = <K extends 'binaryDir' | 'generator' | 'configurePreset' | 'inheritConfigureEnvironment' | 'jobs'>(kind: Step, name: string, key: K) => Array.findFirst(presetLineage(kinds[kind], name), (entry) => Option.map(Option.fromUndefinedOr(entry.preset[key]), (value) => ({ entry, value })));
     const effectiveCondition = (kind: Step, name: string) => (kinds[kind].get(name)?.preset.condition === null ? Option.none() : Array.findFirst(presetLineage(kinds[kind], name), (entry) => Option.map(Option.fromNullishOr(entry.preset.condition), (condition) => ({ entry, condition }))));
     const mergedEnv = (kind: Step, name: string, configureOverride?: string): Record.ReadonlyRecord<string, string | null> => {
         const [self, ...inherited] = presetLineage(kinds[kind], name);
@@ -396,6 +398,8 @@ const readPresets = Effect.fnUntraced(function* (workspaceRoot: string, tree: st
             const expected = binaryDir(name);
             return NxWorkspace.decodeOptionalFile(RecordFile, record(name)).pipe(Effect.map(Option.filter(({ folder, presetDirectory }) => (presetDirectory ?? folder) === expected)), Effect.map(Option.match({ onNone: () => expected, onSome: Struct.get('folder') })));
         },
+        buildJobs: (name: string) => stated('build', name, 'jobs').pipe(Option.map(Struct.get('value')), Option.getOrUndefined),
+        testJobs: (name: string) => Array.findFirst(presetLineage(kinds.test, name), ({ preset }) => Option.fromUndefinedOr(preset.execution?.jobs)).pipe(Option.getOrUndefined),
         testEnvironment: (test: string, configure: string) => {
             const effective = mergedEnv('test', test, configure);
             return externalEnv(Record.values(effective).filter(Predicate.isString), new Set(Record.keys(Record.filter(effective, Predicate.isString))));
@@ -467,6 +471,12 @@ const loadReply = Effect.fnUntraced(function* (workspaceRoot: string, cwd: strin
         ...located,
         buildType: Option.getOrUndefined(variable('CMAKE_BUILD_TYPE')),
         ninja: Option.filter(variable('CMAKE_GENERATOR'), String.startsWith('Ninja')).pipe(Option.flatMap(() => variable('CMAKE_MAKE_PROGRAM'))),
+        compileJobs: Option.gen(function* () {
+            const pool = yield* variable('CMAKE_JOB_POOL_COMPILE');
+            const pools = yield* variable('CMAKE_JOB_POOLS');
+            const entry = yield* Array.findFirst(pools.split(';'), String.startsWith(`${pool}=`));
+            return Number(entry.slice(pool.length + 1));
+        }).pipe(Option.getOrUndefined),
         installPrefix: variable('CMAKE_INSTALL_PREFIX'),
         source,
         built,

@@ -27,12 +27,14 @@ const planContainer = Effect.fn('planContainer')(function* ({
     environment,
     port,
     bundle,
+    storage,
     runtime,
 }: {
     readonly app: App;
     readonly environment: keyof typeof App.environments;
     readonly port: number;
     readonly bundle: string;
+    readonly storage?: string;
     readonly runtime?: { readonly version?: string; readonly sourceBase?: string; readonly checksums?: Readonly<Record<(typeof ARCH_MAP)[keyof typeof ARCH_MAP], `sha256:${string}`>> };
 }) {
     yield* decodePort(port).pipe(Effect.mapError(HostingError.from({ _tag: 'Invalid' }, 'port')));
@@ -46,6 +48,7 @@ const planContainer = Effect.fn('planContainer')(function* ({
             : yield* decodeUrl(runtime.sourceBase).pipe(Effect.mapBoth({ onSuccess: (url) => (url.pathname.endsWith('/') ? url : new URL(`${url.pathname}/${url.search}${url.hash}`, url)), onFailure: HostingError.from({ _tag: 'Invalid' }, 'runtime.sourceBase') }));
     const { protect } = App.environments[environment];
     const bucketEntries = Record.filter(app.env, App.Binding.$is('Bucket'));
+    const bucketNames = Record.map(bucketEntries, (_, variable) => app.storageName(environment, variable, storage));
     const sqliteEntries = Record.filter(app.env, Predicate.or(App.Binding.$is('Sqlite'), App.Binding.$is('Queue')));
     const secretVariables = yield* Effect.all(
         Record.filterMap(app.env, (binding, variable) =>
@@ -97,9 +100,9 @@ const planContainer = Effect.fn('planContainer')(function* ({
                 `const response = await fetch('http://127.0.0.1:${port}${App.probes.readiness}', { signal: AbortSignal.timeout(${Duration.toMillis(Duration.seconds(3))}) }); if (response.status !== ${HttpStatus.fromLiteral('NoContent')}) throw new Error('HTTP ' + response.status);`,
             ] as const,
         },
-        env: { ...Record.map(sqliteEntries, (_, variable) => join(MOUNT, variable, 'database.sqlite')), ...Record.map(bucketEntries, (_, variable) => app.resourceName(environment, variable)), ...secretVariables, PORT: `${port}`, [App.environmentVariable]: environment },
+        env: { ...Record.map(sqliteEntries, (_, variable) => join(MOUNT, variable, 'database.sqlite')), ...bucketNames, ...secretVariables, PORT: `${port}`, [App.environmentVariable]: environment },
         volumes,
-        buckets: Record.mapEntries(bucketEntries, ({ abortMultipartUpload, expire = {}, cors = [] }, variable) => [app.resourceName(environment, variable), { protect, abortMultipartUpload, expire: expire[environment] ?? {}, cors }]),
+        buckets: Record.mapEntries(bucketEntries, ({ abortMultipartUpload, expire = {}, cors = [] }, variable) => [app.storageName(environment, variable, storage), { protect, abortMultipartUpload, expire: expire[environment] ?? {}, cors }]),
     };
 });
 

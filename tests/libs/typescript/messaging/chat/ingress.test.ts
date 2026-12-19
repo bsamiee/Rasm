@@ -80,4 +80,25 @@ layer(ChatTest.layer(), { buildPerTest: true })('Ingress', (it) => {
             Effect.provideService(Metric.MetricRegistry, new Map()),
         ),
     );
+
+    it.effect(
+        'caps chat.platform attributes to _OTHER once maxPlatforms is reached',
+        Effect.fnUntraced(
+            function* () {
+                const fake = yield* ChatTest.ChatTest;
+                const thread = yield* fake.makeThread();
+                const first = yield* fake.userPosts(thread, { text: 'first' });
+                const second = { ...first, thread: { ...first.thread, platform: 'other-platform' } };
+                const handle = Ingress.make(() => Effect.void, { maxPlatforms: 1 });
+                yield* handle(first);
+                yield* handle(second);
+                const [kept, overflow] = yield* Effect.all([
+                    Ingress.metrics.count.pipe(Metric.withAttributes({ 'messaging.system.name': 'chat', 'messaging.operation.name': 'process', 'chat.platform': 'test', 'chat.event': first._tag }), Metric.value),
+                    Ingress.metrics.count.pipe(Metric.withAttributes({ 'messaging.system.name': 'chat', 'messaging.operation.name': 'process', 'chat.platform': '_OTHER', 'chat.event': first._tag }), Metric.value),
+                ]);
+                assert.deepStrictEqual([kept.count, overflow.count], [1, 1]);
+            },
+            Effect.provideService(Metric.MetricRegistry, new Map()),
+        ),
+    );
 });

@@ -50,6 +50,7 @@
             llvm = sysroot.llvmPackages;
             javaJdk = pkgs.jdk25;
             inherit (config.devShells.default) versions;
+            inherit (inputs.platform.lib.inventory) applications;
             inherit (config.devShells.default.languages) node;
             blenderNative = [
               pkgs.hdf5_2
@@ -121,20 +122,19 @@
                 variables = {
                   ARTIFACTS_DIR = "@root@/.artifacts";
                   CLOUDFLARE_DEV_REGISTRY_PATH = "@root@/.cache/.build/cloudflare/registry";
-                  DPRINT_CACHE_DIR = "@root@/.cache/.build/dprint";
+                  DPRINT_CACHE_DIR = "@cache@/dprint";
                   DPRINT_NODE_MODULES_CACHE = "0";
                   FOUNDRY_OUTPUT_DIR = "@root@/.artifacts/foundry";
                   FOUNDRY_CACHE_DIR = "@root@/.cache/.build/foundry";
                   HK_CACHE_DIR = "@root@/.cache/.build/hk";
                   HYPOTHESIS_STORAGE_DIRECTORY = "@root@/.cache/.build/hypothesis";
                   RYL_SCHEMA_ALLOWED_ORIGINS = "https://www.schemastore.org";
-                  RYL_SCHEMA_CACHE_DIR = "@root@/.cache/.build/ryl/schemas";
-                  TOMBI_CACHE_HOME = "@root@/.cache/.build/tombi";
+                  RYL_SCHEMA_CACHE_DIR = "@cache@/ryl/schemas";
+                  TOMBI_CACHE_HOME = "@cache@/tombi";
                   UV_CACHE_DIR = "@cache@/uv-abi";
                   BUILDX_EXPERIMENTAL = "1";
                   CF_QUIET = "1";
                   NX_ISOLATE_PLUGINS = "false";
-                  NX_PARALLEL = "75%";
                   SHELLCHECK_OPTS = "--enable=all --exclude=SC2249 --external-sources --shell=bash";
                   SWIFT_BACKTRACE = "enable=yes,interactive=no,warnings=suppressed";
                 }
@@ -160,6 +160,7 @@
                   pkgs.editorconfig-checker
                   pkgs.jactionlint
                   pkgs.gh-actions-lock
+                  pkgs.rsync
                   pkgs.nixfmt
                   pkgs.shellcheck
                   pkgs.shfmt
@@ -214,7 +215,7 @@
                   gungraunRunner
                 ];
                 variables = {
-                  DYLINT_HOME = "@root@/.cache/.build/dylint";
+                  DYLINT_HOME = "@cache@/dylint";
                   CLANG_PATH = lib.getExe' sysroot "clang";
                   LIBCLANG_PATH = "${sysroot}/lib";
                   PKG_CONFIG_PATH = lib.makeSearchPathOutput "dev" "lib/pkgconfig" (
@@ -270,7 +271,7 @@
                   pkgs.local.dotnet-trace
                   pkgs.local.ilspycmd
                 ];
-                path = lib.optional isDarwin "/Applications/Rhino ${lib.versions.major pkgs.local.rhino-sdk-cpp.version}.app/Contents/Resources/bin";
+                path = lib.optional isDarwin "${applications.rhino.path}/Contents/Resources/bin";
                 variables = {
                   MonoGac = "${pkgs.mono}/lib/mono/gac";
                   NX_DOTNET_REQUIRE_PROJECT_GRAPH = "true";
@@ -357,7 +358,7 @@
                 variables.BLENDER_BUILD_HASH =
                   {
                     true.command = ''
-                      binary=$(type -P "''${BLENDER_BIN:-blender}") || binary=/Applications/Blender.app/Contents/MacOS/Blender
+                      binary=$(type -P "''${BLENDER_BIN:-blender}") || binary=${lib.escapeShellArg "${applications.blender.path}/Contents/MacOS/Blender"}
                       [[ -x ''${binary} && $("''${binary}" --version 2>/dev/null) =~ build[[:space:]]+hash:[[:space:]]*([[:alnum:]]+) ]] && printf '%s' "''${BASH_REMATCH[1]}"
                     '';
                   }
@@ -424,7 +425,6 @@
                   "wasm"
                 ];
                 packages = [
-                  pkgs._1password-cli
                   pkgs.doppler
                 ];
               };
@@ -512,17 +512,19 @@
             };
 
             legacyPackages.windows-toolchain = {
-              inherit (versions)
-                cmake
-                dotnet
-                llvm
-                node
-                pnpm
-                resvg
-                svg_to_ico
-                uv
-                ;
-              clangsharp = versions.ClangSharpPInvokeGenerator;
+              exact = {
+                inherit (versions)
+                  cmake
+                  dotnet
+                  node
+                  pnpm
+                  resvg
+                  svg_to_ico
+                  uv
+                  ;
+                clangsharp = versions.ClangSharpPInvokeGenerator;
+              };
+              channels = [ "llvm" ];
             };
           };
       }

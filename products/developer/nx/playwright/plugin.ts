@@ -15,6 +15,7 @@ const OUTPUT_DIR = 'PLAYWRIGHT_OUTPUT_DIR';
 const decodeTarget = Schema.decodeUnknownResult(Schema.Struct(Struct.Record(['project', 'target'], Schema.String)));
 const Reply = Schema.Struct({
     ...Struct.Record(['environment', 'routes', 'reported', 'quiet', 'commands'], Schema.Array(Schema.String)),
+    workers: Schema.Int,
     hasWebServer: Schema.Boolean,
     suites: Schema.Array(Schema.Struct({ ...Struct.Record(['name', 'outputDir', 'testDir'], Schema.String), default: Schema.Boolean, ...Struct.Record(['closure', 'files', 'patterns'], Schema.Array(Schema.String)) })),
 });
@@ -104,6 +105,7 @@ const plugin = Plugin({
                           ...(tool !== undefined && { tool }),
                           target: {
                               executor: nxExecutor('run'),
+                              weight: resolved.workers,
                               options: { commands: [[...execWords(), 'playwright', 'test', '--forbid-only', ...(packed.length > 0 ? chosen.map(({ name }) => `--project=${name}`) : []), ...flags]], cwd: home, ...(variables !== undefined && { env: variables }) },
                               dependsOn,
                               cache: true,

@@ -1,22 +1,42 @@
 import { ATTR_ERROR_TYPE, ATTR_RPC_METHOD, ATTR_RPC_STATUS_CODE, ATTR_RPC_SYSTEM_NAME, METRIC_RPC_CLIENT_CALL_DURATION, METRIC_RPC_SERVER_CALL_DURATION } from '@opentelemetry/semantic-conventions';
-import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
-import { Cause, Effect, Exit, Function, Match, Record, Result, Schema, Stream } from 'effect';
+import { Operation } from '@rasm/metrics/operation';
+import { Effect, Function, Match, Record, Schema, Stream } from 'effect';
 import { RpcMiddleware } from 'effect/rpc';
 import { RpcError } from '#/errors';
 
-// --- [MODELS] --------------------------------------------------------------------------
+// --- [TYPES] ---------------------------------------------------------------------------
 
-const ReasonError = Schema.Struct({ reason: Schema.Struct({ _tag: Schema.NonEmptyString }) });
+interface TelemetryOptions {
+    readonly maxMethods?: number | undefined;
+    readonly boundaries?: Parameters<typeof Operation.duration>[1] | undefined;
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 const isRpcError = Schema.is(RpcError);
-const hasReason = Schema.is(ReasonError);
+const makeMetrics = (name: string, { maxMethods = 256, boundaries = { min: '100 micros', max: '1 minute', precision: 0.35 } }: TelemetryOptions = {}) =>
+    Operation.make(
+        { duration: Operation.duration(name, boundaries) },
+        {
+            attributes: { [ATTR_RPC_SYSTEM_NAME]: 'effect_rpc' },
+            limits: { [ATTR_RPC_METHOD]: maxMethods },
+            onFailure: (error, cause) => (isRpcError(error) ? { [ATTR_ERROR_TYPE]: error.reason._tag, [ATTR_RPC_STATUS_CODE]: String(error.code) } : { [ATTR_ERROR_TYPE]: Operation.errorType(cause, { unwrapReason: true }) }),
+        },
+    );
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 class Telemetry extends RpcMiddleware.Service<Telemetry>()('@rasm/rpc/middleware/telemetry/Telemetry') {
-    static readonly server: Telemetry['Service'] = (effect, { rpc }) => metrics.server.measure(effect, { [ATTR_RPC_METHOD]: rpc._tag });
+    static makeServer(options?: TelemetryOptions): Telemetry['Service'] {
+        const operation = makeMetrics(METRIC_RPC_SERVER_CALL_DURATION, options);
+        return (effect, { rpc }) => operation.measure(effect, { [ATTR_RPC_METHOD]: rpc._tag });
+    }
 
-    static client<Client extends Readonly<Record<string, (...args: readonly never[]) => unknown>>>(client: Client): Client;
-    static client(client: Readonly<Record<string, (...args: readonly unknown[]) => unknown>>): object {
+    static readonly server = Telemetry.makeServer();
+
+    static client<Client extends Readonly<Record<string, (...args: readonly never[]) => unknown>>>(client: Client, options?: TelemetryOptions): Client;
+    static client(client: Readonly<Record<string, (...args: readonly unknown[]) => unknown>>, options?: TelemetryOptions): object {
+        const operation = makeMetrics(METRIC_RPC_CLIENT_CALL_DURATION, options);
         return Record.map(
             client,
             (call, method) =>
@@ -24,36 +44,17 @@ class Telemetry extends RpcMiddleware.Service<Telemetry>()('@rasm/rpc/middleware
                     Match.value(call(...args)).pipe(
                         Match.when(
                             (result: unknown): result is Effect.Effect<unknown> => Effect.isEffect(result),
-                            (effect) => metrics.client.measure(effect, { [ATTR_RPC_METHOD]: method }),
+                            (effect) => operation.measure(effect, { [ATTR_RPC_METHOD]: method }),
                         ),
                         Match.when(
                             (result: unknown): result is Stream.Stream<unknown> => Stream.isStream(result),
-                            (stream) => metrics.client.measureStream(stream, { [ATTR_RPC_METHOD]: method }),
+                            (stream) => operation.measureStream(stream, { [ATTR_RPC_METHOD]: method }),
                         ),
                         Match.orElse(Function.identity),
                     ),
         );
     }
 }
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const metrics = Record.map({ server: { name: METRIC_RPC_SERVER_CALL_DURATION, description: 'Duration of inbound RPC calls in seconds' }, client: { name: METRIC_RPC_CLIENT_CALL_DURATION, description: 'Duration of outbound RPC calls in seconds' } }, (duration) =>
-    OperationMetrics.make({
-        duration,
-        attributes: { [ATTR_RPC_SYSTEM_NAME]: 'effect_rpc' },
-        exitAttributes: (exit) =>
-            Exit.match(exit, {
-                onSuccess: Record.empty,
-                onFailure: (cause) =>
-                    Match.value(cause.pipe(Cause.findError, Result.orElse(Cause.findDefect), Result.getOrUndefined)).pipe(
-                        Match.when(isRpcError, (error) => ({ [ATTR_ERROR_TYPE]: error.reason._tag, [ATTR_RPC_STATUS_CODE]: `${error.code}` })),
-                        Match.when(hasReason, ({ reason }) => ({ [ATTR_ERROR_TYPE]: reason._tag })),
-                        Match.orElse(() => OperationMetrics.failureAttributes(exit)),
-                    ),
-            }),
-    }),
-);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

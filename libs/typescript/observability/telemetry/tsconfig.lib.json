@@ -1,1 +1,6 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["es2023", "es2024.arraybuffer", "es2024.collection", "es2024.object", "es2024.regexp", "es2024.sharedmemory", "es2024.string"] }, "exclude": ["dist", "sdk/browser.ts", "sdk/node.ts", "**/*.node.ts"] }
+{
+    "extends": "../../../../tsconfig.base.json",
+    "compilerOptions": { "lib": ["es2023", "es2024.arraybuffer", "es2024.collection", "es2024.object", "es2024.regexp", "es2024.sharedmemory", "es2024.string"] },
+    "exclude": ["dist", "sdk/browser.ts", "sdk/node.ts", "**/*.node.ts"],
+    "references": [{ "path": "../metrics/tsconfig.lib.json" }]
+}

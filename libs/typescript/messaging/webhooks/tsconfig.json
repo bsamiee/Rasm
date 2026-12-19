@@ -1,1 +1,1 @@
-{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"] }, "references": [{ "path": "../../data/errors" }, { "path": "../../observability/telemetry" }, { "path": "../cloudevents" }, { "path": "../../network/http" }] }
+{ "extends": "../../../../tsconfig.base.json", "compilerOptions": { "lib": ["esnext", "dom"] }, "references": [{ "path": "../../data/errors" }, { "path": "../../observability/metrics" }, { "path": "../cloudevents" }, { "path": "../../network/http" }] }

@@ -1,5 +1,7 @@
 #pragma once
 
+#ifdef __METAL_VERSION__
+
 #include "graphics/effects/finishing.h"
 #include "graphics/effects/viewport_operations.h"
 #include "graphics/shading/brdf.h"
@@ -111,3 +113,5 @@ static inline auto relight(
 }
 
 }
+
+#endif

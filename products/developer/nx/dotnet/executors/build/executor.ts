@@ -39,7 +39,7 @@ const build = executor.batch(
             return Option.getOrElse(Array.modify(grouped, at, Array.append(task)), () => [...grouped, Array.of(task)]);
         });
         return Effect.gen(function* () {
-            const { enableBinlog, maxCpuCount } = yield* Effect.all({ enableBinlog: Config.Boolean('NX_DOTNET_BINLOG').pipe(Config.option), maxCpuCount: Config.schema(Schema.Int.check(Schema.isGreaterThan(0)), 'NX_DOTNET_MAX_CPU_COUNT').pipe(Config.option) });
+            const { enableBinlog, maxCpuCount } = yield* Effect.all({ enableBinlog: Config.Boolean('NX_DOTNET_BINLOG').pipe(Config.option), maxCpuCount: MSBuild.maxCpuCount });
             const wantsBinlog = (group: (typeof batches)[number]) => {
                 const { command, __unparsed__ } = Array.headNonEmpty(group).options;
                 return Option.getOrElse(enableBinlog, () => group.length > 1 || __unparsed__.length > 0) && ![...command, ...__unparsed__].some((arg) => /^(?:--?|\/)(?:binarylogger|bl)(?=[:=]|$)/iv.test(arg));

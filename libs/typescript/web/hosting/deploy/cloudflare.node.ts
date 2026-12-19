@@ -22,7 +22,7 @@ import {
     ZeroTrustAccessApplication,
     ZeroTrustAccessPolicy,
 } from '@pulumi/cloudflare';
-import { all, type CustomResourceOptions, invokeOutputOptionsFromResourceOptions, jsonStringify, mergeOptions, output, secret } from '@pulumi/pulumi';
+import { all, type CustomResourceOptions, type Input, invokeOutputOptionsFromResourceOptions, jsonStringify, mergeOptions, output, secret } from '@pulumi/pulumi';
 import { Array, Config, Duration, Effect, Equal, FileSystem, flow, Hash, identity, Match, Number, Option, Order, Path, pipe, Predicate, Record, Redacted, Result, Schema, SchemaGetter, String, Struct, UndefinedOr } from 'effect';
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from 'effect/http';
 import { App } from '#/app';
@@ -145,7 +145,23 @@ const restoreModules = Effect.fnUntraced(
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environment, root, rollout = 100, tag, options }: { readonly app: App; readonly environment: keyof typeof App.environments; readonly root: string; readonly rollout?: number; readonly tag?: string; readonly options?: CustomResourceOptions }) {
+const deployCloudflare = Effect.fn('deployCloudflare')(function* ({
+    app,
+    environment,
+    root,
+    rollout = 100,
+    tag,
+    options,
+    secrets = {},
+}: {
+    readonly secrets?: Input<Record.ReadonlyRecord<string, string>>;
+    readonly app: App;
+    readonly environment: keyof typeof App.environments;
+    readonly root: string;
+    readonly rollout?: number;
+    readonly tag?: string;
+    readonly options?: CustomResourceOptions;
+}) {
     const [path, fs] = yield* Effect.all([Path.Path, FileSystem.FileSystem]);
     const context = yield* Effect.context<FileSystem.FileSystem | Path.Path>();
     const accountId = yield* Config.NonEmptyString('CLOUDFLARE_ACCOUNT_ID');
@@ -375,7 +391,8 @@ const deployCloudflare = Effect.fn('deployCloudflare')(function* ({ app, environ
                     return Match.value(binding).pipe(
                         Match.withReturnType<Effect.Effect<Omit<BindingSpec, 'type'>, HostingError | Config.ConfigError>>(),
                         Match.discriminators('type')({
-                            secret: () => Config.Redacted(variable).pipe(Effect.map((value) => ({ text: secret(Redacted.value(value)) }))),
+                            secret: () =>
+                                app.env[variable]?._tag === 'Webhook' ? Effect.succeed({ text: secret(output(secrets).apply((values) => Schema.decodeUnknownPromise(Schema.NonEmptyString)(values[variable]))) }) : Config.Redacted(variable).pipe(Effect.map((value) => ({ text: secret(Redacted.value(value)) }))),
                             text: ({ value }) => Effect.succeed({ text: value }),
                             json: ({ value }) => Effect.succeed({ json: pipe(Option.fromNullOr(value), Option.map(jsonStringify), Option.getOrUndefined) }),
                             d1: ({ id, name }) => Effect.succeed({ id: id ?? UndefinedOr.map(name, (database) => d1[database]?.id) }),

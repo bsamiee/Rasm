@@ -9,6 +9,12 @@ outputs:
     commit:
         description: Newest first-parent commit covered by a successful apply
         value: ${{ steps.base.outputs.commit }}
+    checkout:
+        description: Checked-out revision selected for this apply
+        value: ${{ steps.base.outputs.checkout }}
+    watermark:
+        description: Last included Doppler dispatch
+        value: ${{ steps.base.outputs.watermark }}
     secrets:
         description: Whether a Doppler dispatch remains unprocessed
         value: ${{ steps.base.outputs.secrets }}
@@ -23,21 +29,17 @@ runs:
           shell: bash
           env:
               GH_TOKEN: ${{ github.token }}
+              DISPATCH: ${{ github.event_name == 'repository_dispatch' && github.run_id || 0 }}
           run: |-
               workflow="${GITHUB_WORKFLOW_REF%@*}"
-              # GitHub caps filtered searches at 1,000 runs. Filter the paginated stream locally.
+              deployments="repos/${GITHUB_REPOSITORY}/deployments"
               {
                   git rev-list --first-parent HEAD | jq -Rn '[inputs]' &&
-                  gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow##*/}/runs?per_page=100"
-              } | jq -ner -L .github 'include "delivery";
-                  input as $history
-                  | input as $first
-                  | [($first, inputs) | .workflow_runs[] | {id, run_number, head_branch, head_sha, event, conclusion, display_title}]
-                  | unique_by(.id)
-                  | if length < $first.total_count then error("Incomplete Deploy run history") end
-                  | map(select(.head_branch == $ENV.GITHUB_REF_NAME))
-                  | deployed($history; $ENV.GITHUB_RUN_ID | tonumber)
-              ' >> "${GITHUB_OUTPUT}"
+                  gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/workflows/${workflow##*/}/runs?event=repository_dispatch&per_page=100" |
+                      jq -s '[.[].workflow_runs[].id, (env.DISPATCH | tonumber)] | max' &&
+                  gh api --paginate "${deployments}?environment=infrastructure&task=applied&per_page=100" |
+                      jq -c '.[] | {sha, watermark: .payload.doppler}'
+              } | jq -ner -L .github 'include "delivery"; input as $history | input as $watermark | [inputs] | deployed($history; $watermark)' >> "${GITHUB_OUTPUT}"
         - name: Explain full deployment
           if: ${{ steps.base.outputs.commit == '' }}
           shell: bash

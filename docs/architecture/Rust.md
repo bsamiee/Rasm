@@ -31,7 +31,7 @@ Library and product packages hold one target, a `[lib]` or a `[[bin]]`, compiled
 |  [02]   | Binary               | `main.rs` | `#![feature]` gates, `mod` lines, `fn main`                                    |
 |  [03]   | Library a host loads | `lib.rs`  | Library lines, each entry its host requires at root (`#[proc_macro]` function) |
 
-- Library roots hold no item with a body, and crate-level constants sit in the module of the concept they quantify
+- Library roots expose the public API and any entry a host requires there. Implementations and constants live with their concepts
 - `fn main` builds the async runtime the composed program runs on, and binary crates declare their error in `errors.rs`
 - Products hold one `[[bin]]` named for the product, and a second program is a product of its own
 - Suites run products through their built binary (`artifact = "bin"` row), and logic a test calls in process belongs in a library
@@ -138,9 +138,9 @@ Cargo unifies features across every package of a build, so each feature adds mod
 
 ## [09]-[ERRORS]
 
-Each crate declares one error enum in root `errors.rs`, `<Crate>Error` with its crate or product folder name in PascalCase, beside the fieldless reason enums its variants hold:
+Crates that introduce failures declare `<Crate>Error` in `errors.rs` at the root, using the crate or product folder name in PascalCase. An operation that forwards a dependency's failure unchanged can return its error type directly.
 - Refusals of a part nest as variants of the one error (`Box<Self>`, `NEVec<(<Key>, Self)>`)
-- Errors a derive generates (`nutype` `<Name>Error`) reach the crate error as one `#[from]` variant
+- Convert generated errors (`nutype` `<Name>Error`) through `#[from]` when only the source needs to travel with a variant
 - Binary crates convert their error into the exit status `fn main` returns
 - Use `rust:coding` for variants, messages, sources, and exit statuses
 

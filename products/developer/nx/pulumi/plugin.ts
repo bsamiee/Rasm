@@ -11,7 +11,7 @@ import { PulumiProject } from '#/project';
 const RUNS = {
     install: { args: ['install'], afterBuild: true, describe: (stacks: string) => `Applies ${stacks} on the local machine` },
     deploy: { args: ['deploy'], afterBuild: true, parallelism: false, describe: (stacks: string) => `Applies ${stacks} in the cloud` },
-    'dry-run': { args: ['deploy', '--operation=preview'], afterBuild: false, describe: (stacks: string) => `Previews ${stacks} in the cloud, failing on any change once the stack's last update ran at the clean HEAD` },
+    'dry-run': { args: ['deploy', '--operation=preview'], afterBuild: false, describe: (stacks: string) => `Refreshes provider state and previews ${stacks} in the cloud` },
 };
 const PACKAGES_INPUT = { json: posix.join('{projectRoot}', PulumiProject.file), fields: ['packages'] };
 
@@ -115,6 +115,7 @@ const plugin = Plugin({
                                           verb: 'codegen',
                                           target: {
                                               executor: context.executor('codegen'),
+                                              weight: context.cores,
                                               options: { packages },
                                               cache: true,
                                               inputs: [PACKAGES_INPUT, { runtime: 'pulumi version' }, { externalDependencies: ['@pulumi/pulumi', '@types/node', ...compiler.pipe(Option.map(Struct.get('name')), Option.toArray)] }],
@@ -140,8 +141,12 @@ const plugin = Plugin({
                                 root,
                                 entry,
                                 stacks: `the ${projectName} Pulumi stacks`,
-                                flags: [],
-                                inputs: Plugin.joinInputs([...programFiles, ...inspected.config.inputs]),
+                                flags: hosted.map(({ configFile }) => `--hosting=${posix.relative(root, configFile)}`),
+                                inputs: Plugin.joinInputs([
+                                    ...programFiles,
+                                    ...inspected.config.inputs,
+                                    ...hosted.flatMap((host) => [...[host.file, host.configFile, ...host.loaded, ...host.config.tsconfigs].map((at) => NxWorkspace.fileset(at)), ...host.config.inputs.filter((item) => typeof item !== 'string' || !item.includes('{projectRoot}'))]),
+                                ]),
                                 before: [...(hasPackages ? [codegen] : []), ...(inspected.needsSelfBuild ? [build] : []), ...(inspected.needsDepBuild ? [`^${build}`] : [])],
                                 after: (verb) => [`^${targetName(verb)}`],
                                 ordered: [],

@@ -21,6 +21,8 @@ const STUBS = '*.pyi';
 const PYTHON: readonly string[] = ['*.py', STUBS];
 const TYPED_SOURCES = [...PYTHON, 'py.typed'];
 const BENCHMARKS = 'bench_*.py';
+const MAX_AUTO_WORKERS = 8;
+const MYPY_WORKERS = 'MYPY_NUM_WORKERS';
 const DISCOVERY_ENV = ['UV_CONFIG_FILE', 'UV_NO_CONFIG', 'UV_PREVIEW_FEATURES', 'UV_PYTHON', 'UV_PYTHON_PREFERENCE'];
 const RESOLUTION_ENV = [...DISCOVERY_ENV, 'UV_PYTHON_ARCH', 'UV_PYTHON_DOWNLOADS'];
 const UV_ENV = [...RESOLUTION_ENV, 'CC', 'CXX', 'SDKROOT', 'MACOSX_DEPLOYMENT_TARGET', 'CMAKE_PREFIX_PATH', 'CPATH', 'HDF5_DIR', 'PKG_CONFIG_PATH', 'CFLAGS', 'CPPFLAGS', 'CXXFLAGS', 'LDFLAGS'];
@@ -51,10 +53,19 @@ const UvTool = Schema.Struct({
     index: Schema.Struct({ name: Schema.optionalKey(Schema.String), 'publish-url': Schema.optionalKey(Schema.String) }).pipe(Schema.Array, Schema.optionalKey),
 });
 const HatchTool = Schema.Struct({ build: Schema.Struct({ 'dev-mode-dirs': Schema.NonEmptyString.pipe(Schema.Array, Schema.optionalKey) }).pipe(Schema.optionalKey) });
+const MypyWorkers = Schema.Union([Schema.Literal('auto'), Schema.Int, Schema.FiniteFromString.check(Schema.isInt())]);
+const decodeMypyWorkers = Schema.decodeUnknownOption(MypyWorkers);
 const Pyproject = Schema.Struct({
     project: Schema.optionalKey(ProjectTable),
     'dependency-groups': Schema.optionalKey(Schema.Unknown),
-    tool: Schema.Struct({ uv: Schema.optionalKey(UvTool), hatch: Schema.optionalKey(HatchTool), pytest: Schema.optionalKey(PytestSettings), refurb: Schema.optionalKey(Schema.Unknown), vulture: Schema.optionalKey(Schema.Unknown) }).pipe(Schema.optionalKey),
+    tool: Schema.Struct({
+        uv: Schema.optionalKey(UvTool),
+        hatch: Schema.optionalKey(HatchTool),
+        mypy: Schema.optionalKey(Schema.Struct({ num_workers: Schema.optionalKey(MypyWorkers) })),
+        pytest: Schema.optionalKey(PytestSettings),
+        refurb: Schema.optionalKey(Schema.Unknown),
+        vulture: Schema.optionalKey(Schema.Unknown),
+    }).pipe(Schema.optionalKey),
 });
 const OptionsSchema = Schema.Struct({
     ...Struct.Record(['outputPath', 'environmentPath', 'benchmarkPath'], Schema.optionalKey(Schema.NonEmptyString)),
@@ -265,7 +276,7 @@ const plugin = Plugin({
             const interpreterInputs = [
                 ...['.python-version', '.python-versions', 'uv.toml'].map((f) => NxWorkspace.fileset(root, f)),
                 NxWorkspace.fileset(lock),
-                { runtime: `uv --color never --project . self version --short && ${interpreter} --resolve-links && ${interpreter} --show-version` },
+                { runtime: `uv --color never --project . self version --short && ${interpreter} --show-version` },
                 context.platformInput,
                 ...RESOLUTION_ENV.map((name) => ({ env: name })),
             ];
@@ -275,7 +286,7 @@ const plugin = Plugin({
             return {
                 sources,
                 memberPatterns: [...memberPatterns, ...allEditables.map((d) => posix.join(escapeGlob(d), '**'))],
-                environment: context.options.environmentPath === undefined ? DISCOVERY_ENV : UV_ENV,
+                environment: [MYPY_WORKERS, ...(context.options.environmentPath === undefined ? DISCOVERY_ENV : UV_ENV)],
                 warnings: stale ? [`no checker, test, or build target from ${lock}, uv lock rewrites it: ${staleReason}`] : [],
                 members: projects.map((member) => {
                     const pkg = byId.get(member.id);
@@ -345,10 +356,16 @@ const plugin = Plugin({
                                 plugins: localNames(plugins, context.readProjectName).filter((n) => n !== nxName),
                             };
                         });
+                    const mypyWorkers = context.env(MYPY_WORKERS).pipe(
+                        Option.flatMap(decodeMypyWorkers),
+                        Option.orElse(() => Array.findFirst(ancestors, (at) => Option.fromUndefinedOr(pyprojects.get(posix.join(at, MANIFEST))?.tool?.mypy?.num_workers))),
+                        Option.match({ onNone: () => 1, onSome: (n) => (n === 'auto' ? Math.min(context.cores, MAX_AUTO_WORKERS) : Math.max(1, n)) }),
+                    );
                     const check = (
                         command: Array.NonEmptyReadonlyArray<string>,
                         {
                             cwd = base,
+                            weight = 1,
                             folders = leaves,
                             extraFiles = Array.empty<string>(),
                             list = identity<readonly string[]>,
@@ -409,6 +426,7 @@ const plugin = Plugin({
                                     return matchedAny
                                         ? Option.some({
                                               prefix,
+                                              weight,
                                               sync,
                                               includes,
                                               entry: { command: [...prefix, ...args], cwd, env: entryEnv },
@@ -427,6 +445,7 @@ const plugin = Plugin({
                         ...Array.match(platforms, { onEmpty: () => [Array.empty<string>()], onNonEmpty: Array.map((platform) => ['--python-platform', platform]) }).map((targeted) =>
                             check(['ty', 'check', ...targeted], {
                                 cwd: root,
+                                weight: context.cores,
                                 folders: tyFolders,
                                 extraFiles: Array.dedupe(context.options.typeCheckFiles?.[root] ?? []),
                                 configs: ['ty.toml', MANIFEST],
@@ -436,8 +455,8 @@ const plugin = Plugin({
                                 scoped: true,
                             }),
                         ),
-                        check(['mypy'], { list: (f) => [...f, ...python, '--cache-dir', posix.relative(base, cachePath('mypy'))] }),
-                        check(['refurb'], { list: (f) => [...flag('--config-file', configFor('refurb')), ...python, ...f], assignments: { MYPY_CACHE_DIR: posix.relative(base, cachePath('refurb')) } }),
+                        check(['mypy'], { weight: mypyWorkers, list: (f) => [...f, ...python, '--cache-dir', posix.relative(base, cachePath('mypy'))] }),
+                        check(['refurb'], { weight: mypyWorkers, list: (f) => [...flag('--config-file', configFor('refurb')), ...python, ...f], assignments: { MYPY_CACHE_DIR: posix.relative(base, cachePath('refurb')) } }),
                         check(['vulture'], { list: (f) => [...flag('--config', configFor('vulture')), ...f], matches: ['*.py'], inputGlobs: ['*.py'], configs: [MANIFEST], variables: [], resolves: false }),
                     ]);
                     const tasks = {
@@ -474,6 +493,10 @@ const plugin = Plugin({
                             );
                             const synced = new Set(Record.keys(sharedSyncs));
                             const checkerCommands = checked.map((s) => (s.sync !== undefined && synced.has(s.sync.key) ? s.noSyncEntry : s.entry));
+                            const weight = Math.min(
+                                context.cores,
+                                checked.reduce((total, step) => total + step.weight, owner && synced.size === 0 ? 1 : 0),
+                            );
                             const checkCommands = [
                                 ...(owner ? [{ command: ['uv', 'lock', '--check', '--project', '.'], cwd: member.root }] : []),
                                 ...(synced.size > 0
@@ -516,7 +539,7 @@ const plugin = Plugin({
                                     : {
                                           verb: 'check',
                                           ...(member.root === '.' ? { tool: 'python' } : { merge: true }),
-                                          target: { executor: context.nxExecutor('run'), cache: true, options: { commands: checkCommands, parallel: synced.size === 0 }, inputs: checkInputs, metadata: { help: checkHelp } } satisfies TargetConfiguration,
+                                          target: { executor: context.nxExecutor('run'), weight, cache: true, options: { commands: checkCommands, parallel: synced.size === 0 }, inputs: checkInputs, metadata: { help: checkHelp } } satisfies TargetConfiguration,
                                       };
                             const outside = new Set(excluded);
                             const upgradeTarget = owner
@@ -566,7 +589,7 @@ const plugin = Plugin({
                             ]
                                 .map(quoteShellArg)
                                 .join(' ')}`;
-                            const installTarget = hasScripts ? { verb: 'install', target: { executor: 'nx:run-commands', options: { command: installCmd, cwd: root }, inputs: [...projectFiles, ...interpreterInputs], metadata: installMeta } satisfies TargetConfiguration } : undefined;
+                            const installTarget = hasScripts ? { verb: 'install', target: { executor: 'nx:run-commands', weight: context.cores, options: { command: installCmd, cwd: root }, inputs: [...projectFiles, ...interpreterInputs], metadata: installMeta } satisfies TargetConfiguration } : undefined;
                             const publishable = versioned && !dynamic.includes('classifiers') && !classifiers.some((c: string) => c.startsWith('Private ::'));
                             const publishOpts = { commands: Array.make(Array.make('uv', '--project', root, 'publish', ...publishIndex, '{args.file}')), preview: [Array.make('uv', '--project', root, 'publish', '--dry-run', ...publishIndex, '{args.file}')], credentials: ['ACTIONS_ID_TOKEN_REQUEST_URL'] };
                             const publishTarget = publishable ? context.publish({ dependsOn: [context.targetName('build')], files: ['**/*.whl', '**/*.tar.gz'], options: publishOpts, help: 'uv publish --help' }) : undefined;

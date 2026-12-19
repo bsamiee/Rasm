@@ -84,7 +84,7 @@ const decodeBdnFullJson = Effect.fnUntraced(function* (
                     const rows = Measurements.filter(({ IterationMode, IterationStage }) => IterationMode === 'Workload' && IterationStage === 'Actual');
                     const taken = (byCase.get(FullName) ?? []).map(([, sample]) => sample);
                     const declared = taken.flatMap(({ launches }) => Array.fromNullishOr(launches));
-                    const sizes = declared[0];
+                    const [sizes] = declared;
                     const indexed = rows.entries().toArray();
                     const byLaunch = Map.groupBy(indexed, ([, { LaunchIndex }]) => LaunchIndex);
                     const [covered, groups] = sizes !== undefined && byLaunch.size === 1 && byLaunch.has(0) ? Array.mapAccum(sizes, 0, (offset, count) => [offset + count, indexed.slice(offset, offset + count)] as const) : ([rows.length, byLaunch.values().toArray()] as const);

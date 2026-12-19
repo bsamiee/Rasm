@@ -1,14 +1,17 @@
 import { Container, type ContainerArgs, getRegistryImageOutput, Network, Provider, RemoteImage, Volume } from '@pulumi/docker';
 import dockerBuild from '@pulumi/docker-build';
 import { type CustomResourceOptions, getOrganization, getProject, type Input, interpolate, jsonStringify, output, secret, StackReference } from '@pulumi/pulumi';
+import { run } from '@rasm/process/child/run';
 import { Session } from '@rasm/web-hosting/auth/session';
 import type { planContainer } from '@rasm/web-hosting/deploy/container.node';
 import { Config, Data, Effect, Option, Record, Redacted, Schema, Struct, UndefinedOr } from 'effect';
+import { Inventory } from '#/inventory';
 import manifest from '#/package.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ENTRYPOINTS = { web: 80, websecure: 443 } as const;
+const AUTH_PORT = 9091;
+const GOTENBERG_PORT = 3000;
 const { images } = manifest.nx.metadata.docker;
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -23,16 +26,25 @@ const decodeNetwork = Schema.decodeUnknownPromise(Schema.NonEmptyString);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class DockerHost extends Data.Class<{ readonly domain: string; readonly provider: Provider; readonly buildProvider: dockerBuild.Provider; readonly network: Input<string> }> {
+class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<typeof DockerHost.site>>; readonly provider: Provider; readonly buildProvider: dockerBuild.Provider; readonly network: Input<string> }> {
+    // --- [SITE]
+
+    static readonly site = Effect.fnUntraced(function* (domain: string) {
+        const { engines, preview } = yield* Inventory.docker;
+        const host = yield* Config.NonEmptyString('DOCKER_HOST').pipe(Config.withDefault(`unix://${preview.socket}`));
+        const { stdout } = yield* run(['docker', '--host', host, 'info', '--format', '{{.Name}}']);
+        const engine = engines.find((name) => name === stdout.trim()) ?? null;
+        return { preview, host, domain, engine, stackName: ['local', ...(engine === null ? [] : [engine]), domain].join('.'), origin: (hostname: string) => new URL(`https://${hostname}:${preview.ports.websecure}`).origin };
+    });
+
     // --- [CONSTRUCTION]
 
-    static readonly stackName = (domain: string) => `local.${domain}`;
-    static readonly #connect = Effect.fnUntraced(function* (domain: string, network: (stackName: string, provider: Provider) => Input<string>) {
-        const stackName = DockerHost.stackName(domain);
-        const provider = new Provider(stackName, { registryAuth: yield* registryAuth });
-        return new DockerHost({ domain, provider, buildProvider: new dockerBuild.Provider(stackName), network: network(stackName, provider) });
+    static readonly #connect = Effect.fnUntraced(function* (site: DockerHost['site'], network: (stackName: string, provider: Provider) => Input<string>) {
+        const { stackName, host } = site;
+        const provider = new Provider(stackName, { host, registryAuth: yield* registryAuth });
+        return new DockerHost({ site, provider, buildProvider: new dockerBuild.Provider(stackName, { host }), network: network(stackName, provider) });
     });
-    static readonly fromStackReference = (domain: string) => DockerHost.#connect(domain, (stackName) => new StackReference(`${getOrganization()}/${getProject()}/${stackName}`).requireOutput('network').apply(decodeNetwork));
+    static readonly fromStackReference = (site: DockerHost['site']) => DockerHost.#connect(site, (stackName) => new StackReference(site.engine === null ? stackName : `${getOrganization()}/${getProject()}/${stackName}`).requireOutput('network').apply(decodeNetwork));
 
     // --- [IDENTITY]
 
@@ -40,14 +52,14 @@ class DockerHost extends Data.Class<{ readonly domain: string; readonly provider
     static readonly authResponseHeaders = { id: 'Remote-User', email: 'Remote-Email' } as const;
 
     get ownerEmail() {
-        return `owner@${this.domain}`;
+        return `owner@${this.site.domain}`;
     }
 
     // --- [ROUTING]
 
     route(service: string, port: number, extraLabels: Readonly<Record<string, string>> = {}) {
-        const hostname = `${service}.${this.domain}`;
-        const traefikLabels = { 'traefik.enable': 'true', [`traefik.http.routers.${service}.rule`]: `Host(\`${hostname}\`)`, [`traefik.http.routers.${service}.entrypoints`]: 'websecure' satisfies keyof typeof ENTRYPOINTS, [`traefik.http.services.${service}.loadbalancer.server.port`]: `${port}`, ...extraLabels };
+        const hostname = `${service}.${this.site.domain}`;
+        const traefikLabels = { 'traefik.enable': 'true', [`traefik.http.routers.${service}.rule`]: `Host(\`${hostname}\`)`, [`traefik.http.routers.${service}.entrypoints`]: 'websecure', [`traefik.http.services.${service}.loadbalancer.server.port`]: `${port}`, ...extraLabels };
         return { hostname, labels: Record.collect(traefikLabels, (label, value) => ({ label, value })) };
     }
 
@@ -88,34 +100,44 @@ class DockerHost extends Data.Class<{ readonly domain: string; readonly provider
 
     // --- [STACK]
 
-    static readonly stack = (domain: string) => ({
-        stackName: DockerHost.stackName(domain),
+    static readonly stack = (site: DockerHost['site']) => ({
+        stackName: site.stackName,
         program: Effect.gen(function* () {
+            const {
+                domain,
+                preview: { address, ports },
+            } = site;
             const secrets = yield* autheliaSecrets;
-            const dockerHost = yield* DockerHost.#connect(domain, (stackName, provider) => new Network(stackName, { name: getProject() }, { provider }).name);
+            const certFile = '/etc/traefik/preview.crt';
+            const keyFile = '/etc/traefik/preview.key';
+            const tlsFile = '/etc/traefik/tls.yml';
+            const dockerHost = yield* DockerHost.#connect(site, (stackName, provider) => new Network(stackName, { name: getProject() }, { provider }).name);
             const { authService, authResponseHeaders } = DockerHost;
             const proxy = dockerHost.runContainer('traefik', {
                 tests: ['CMD', 'traefik', 'healthcheck'],
                 image: dockerHost.pull(images.traefik),
                 envs: [
-                    ...Record.collect(ENTRYPOINTS, (name, port) => `TRAEFIK_ENTRYPOINTS_${name.toUpperCase()}_ADDRESS=:${port}`),
+                    ...Record.collect(ports, (name, port) => `TRAEFIK_ENTRYPOINTS_${name.toUpperCase()}_ADDRESS=:${port}`),
                     'TRAEFIK_ENTRYPOINTS_WEB_HTTP_REDIRECTIONS_ENTRYPOINT_TO=websecure',
                     'TRAEFIK_ENTRYPOINTS_WEBSECURE_HTTP_TLS=true',
                     'TRAEFIK_ENTRYPOINTS_WEBSECURE_TRANSPORT_RESPONDINGTIMEOUTS_READTIMEOUT=30m',
                     'TRAEFIK_LOG_NOCOLOR=true',
                     'TRAEFIK_PING=true',
+                    `TRAEFIK_PROVIDERS_FILE_FILENAME=${tlsFile}`,
                     'TRAEFIK_PROVIDERS_DOCKER=true',
                     'TRAEFIK_PROVIDERS_DOCKER_EXPOSEDBYDEFAULT=false',
                 ],
-                ports: Record.values(ENTRYPOINTS).map((port) => ({ ip: '127.0.0.1', internal: port, external: port })),
-                mounts: [
-                    { type: 'bind', source: '/var/run/docker.sock', target: '/var/run/docker.sock', readOnly: true },
-                    { type: 'volume', source: dockerHost.createVolume('traefik'), target: '/var/lib/traefik' },
+                ports: Record.values(ports).map((port) => ({ ip: address, internal: port, external: port })),
+                uploads: [
+                    { file: tlsFile, content: jsonStringify({ tls: { stores: { default: { defaultCertificate: { certFile, keyFile } } } } }) },
+                    { file: certFile, content: yield* Config.NonEmptyString('PREVIEW_CERTIFICATE') },
+                    { file: keyFile, content: secret(Redacted.value(yield* Config.Redacted('PREVIEW_PRIVATE_KEY'))) },
                 ],
+                mounts: [{ type: 'bind', source: '/var/run/docker.sock', target: '/var/run/docker.sock', readOnly: true }],
             });
             const afterProxy = { dependsOn: [proxy] };
-            const authRoute = dockerHost.route(authService, 9091, {
-                [`traefik.http.middlewares.${authService}-check.forwardauth.address`]: `http://${authService}:9091/api/authz/forward-auth`,
+            const authRoute = dockerHost.route(authService, AUTH_PORT, {
+                [`traefik.http.middlewares.${authService}-check.forwardauth.address`]: `http://${authService}:${AUTH_PORT}/api/authz/forward-auth`,
                 [`traefik.http.middlewares.${authService}-check.forwardauth.authResponseHeaders`]: Record.values(authResponseHeaders).join(','),
                 ...Record.mapEntries(authResponseHeaders, (header) => [`traefik.http.middlewares.${authService}-strip.headers.customrequestheaders.${header}`, '']),
                 [`traefik.http.middlewares.${authService}.chain.middlewares`]: `${authService}-strip,${authService}-check`,
@@ -125,7 +147,7 @@ class DockerHost extends Data.Class<{ readonly domain: string; readonly provider
                 authentication_backend: { file: { path: '/config/users.yml' }, password_reset: { disable: true } },
                 notifier: { filesystem: { filename: '/var/lib/authelia/notification.txt' } },
                 ntp: { disable_startup_check: true },
-                session: { cookies: [{ domain, authelia_url: `https://${authRoute.hostname}` }] },
+                session: { cookies: [{ domain, authelia_url: site.origin(authRoute.hostname) }] },
                 storage: { local: { path: '/var/lib/authelia/db.sqlite3' } },
             };
             dockerHost.runContainer(
@@ -143,9 +165,9 @@ class DockerHost extends Data.Class<{ readonly domain: string; readonly provider
                 },
                 afterProxy,
             );
-            const gotenbergRoute = dockerHost.route('gotenberg', 3000);
-            const gotenberg = dockerHost.runContainer('gotenberg', { tests: ['CMD', 'curl', '--fail', '--silent', 'http://127.0.0.1:3000/health'], image: dockerHost.pull(images.gotenberg), labels: gotenbergRoute.labels }, afterProxy);
-            return { network: dockerHost.network, gotenberg: gotenberg.urn.apply(() => `https://${gotenbergRoute.hostname}`) };
+            const gotenbergRoute = dockerHost.route('gotenberg', GOTENBERG_PORT);
+            const gotenberg = dockerHost.runContainer('gotenberg', { tests: ['CMD', 'curl', '--fail', '--silent', `http://127.0.0.1:${GOTENBERG_PORT}/health`], image: dockerHost.pull(images.gotenberg), labels: gotenbergRoute.labels }, afterProxy);
+            return { network: dockerHost.network, gotenberg: gotenberg.urn.apply(() => site.origin(gotenbergRoute.hostname)) };
         }),
     });
 }

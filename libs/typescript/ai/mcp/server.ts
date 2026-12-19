@@ -1,10 +1,10 @@
-import { ATTR_ERROR_TYPE, ERROR_TYPE_VALUE_OTHER } from '@opentelemetry/semantic-conventions';
-import { GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL } from '@opentelemetry/semantic-conventions/incubating';
+import { ATTR_ERROR_TYPE, ATTR_RPC_METHOD, ATTR_RPC_STATUS_CODE, ATTR_RPC_SYSTEM_NAME, ERROR_TYPE_VALUE_OTHER, METRIC_RPC_SERVER_CALL_DURATION } from '@opentelemetry/semantic-conventions';
+import { RPC_SYSTEM_NAME_VALUE_JSONRPC } from '@opentelemetry/semantic-conventions/incubating';
 import { Column } from '@rasm/database/schema/column';
 import { Problem } from '@rasm/http/message/problem';
 import { OriginPolicy } from '@rasm/http/policy/origin';
+import { Operation } from '@rasm/metrics/operation';
 import { Query } from '@rasm/search/query';
-import { OperationMetrics } from '@rasm/telemetry/metrics/operation';
 import { Array, Boolean, Cause, Context, Deferred, Duration, Effect, Exit, Fiber, FiberSet, Formatter, Function, Layer, Match, Number, Option, Order, RcMap, Record, Redacted, Ref, Result, Schema, type Scope, Stream, Struct, SubscriptionRef, Tuple, TxRef, TxSubscriptionRef, UndefinedOr } from 'effect';
 import { McpProtocol, McpSchema, McpServer } from 'effect/ai';
 import { type Aead, SecureRandom } from 'effect/crypto';
@@ -132,22 +132,8 @@ class HandleStore extends Context.Service<
 
 // --- [MIDDLEWARE]
 
-const operationMetrics = OperationMetrics.make({
-    duration: { name: 'mcp.server.operation.duration', description: 'MCP request or notification duration as observed on the receiver from the time it was received until the result or ack is sent.' },
-    exitAttributes: Exit.match({
-        onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_VALUE_OTHER } : {}),
-        onFailure: (cause) => ({ [ATTR_ERROR_TYPE]: cause.pipe(Cause.findErrorOption, Option.filter(isCodedError), Option.match({ onNone: () => OperationMetrics.errorType(cause), onSome: ({ code }) => `${code}` })) }),
-    }),
-});
-const targets = { tools: (name: string) => ({ 'gen_ai.tool.name': name }), resources: (uri: string) => ({ 'mcp.resource.uri': uri }), prompts: (name: string) => ({ 'gen_ai.prompt.name': name }) };
-const operations: Readonly<Partial<Record<McpServer.MiddlewareMethod, (target: string) => Readonly<Record<string, string>>>>> = {
-    'tools/call': (target) => ({ ...targets.tools(target), 'gen_ai.operation.name': GEN_AI_OPERATION_NAME_VALUE_EXECUTE_TOOL }),
-    'resources/read': targets.resources,
-    'prompts/get': targets.prompts,
-    'completion/complete': () => ({}),
-};
+const methods = { tools: McpSchema.CallTool._tag, resources: McpSchema.ReadResource._tag, prompts: McpSchema.GetPrompt._tag } as const;
 const handleMiddleware = McpServer.middleware<{ provides: Handle }>()((effect) => Effect.provideService(effect, Handle, handleState));
-const metricsMiddleware = McpServer.middleware((effect, { method, target }) => UndefinedOr.match(operations[method], { onUndefined: () => effect, onDefined: (attributing) => operationMetrics.measure(effect, { 'mcp.method.name': method, ...attributing(target) }) }), { global: true });
 const rankCompletions =
     <C, R>(complete: (input: string, context: C) => Effect.Effect<McpSchema.CompleteResult, McpSchema.InternalError, R>) =>
     (input: string, context: C) =>
@@ -225,6 +211,8 @@ const openServerState = Effect.fnUntraced(function* ({
     within,
     state,
     draining,
+    maxMetricTargets = 256,
+    durationBoundaries = { min: '10 millis', max: '5 minutes', precision: 0.35 },
 }: {
     readonly implementation: McpSchema.Implementation & { readonly name: typeof Scheme.Type };
     readonly retention: Duration.Duration;
@@ -232,6 +220,8 @@ const openServerState = Effect.fnUntraced(function* ({
     readonly within: Duration.Duration;
     readonly state?: string;
     readonly draining?: Deferred.Deferred<void>;
+    readonly maxMetricTargets?: number | undefined;
+    readonly durationBoundaries?: Parameters<typeof Operation.duration>[1] | undefined;
 }) {
     const [server, scope, live, random, crypto, signal, persisted, visibilitySnapshot] = yield* Effect.all([
         McpServer.McpServer,
@@ -241,7 +231,7 @@ const openServerState = Effect.fnUntraced(function* ({
         Effect.context<Aead.Aead | SecureRandom.SecureRandom>(),
         UndefinedOr.match(draining, { onUndefined: () => Deferred.make<void>(), onDefined: Effect.succeed }),
         Ref.make(Record.empty<string, (held: Context.Context<never>) => Effect.Effect<Schema.Json>>()),
-        Ref.make<Record.ReadonlyRecord<keyof typeof targets, Record.ReadonlyRecord<string, boolean>>>({ tools: {}, resources: {}, prompts: {} }),
+        Ref.make<Record.ReadonlyRecord<keyof typeof methods, Record.ReadonlyRecord<string, boolean>>>({ tools: {}, resources: {}, prompts: {} }),
     ]);
     const handles = yield* RcMap.make({
         lookup: Effect.fnUntraced(function* (id: string) {
@@ -287,19 +277,28 @@ const openServerState = Effect.fnUntraced(function* ({
         { discard: true },
     );
     const key = yield* Effect.orDie(Jwk.importSecret(store.secret, 'dir'));
-    yield* Layer.build(metricsMiddleware);
+    const operationMetrics = Operation.make(
+        { duration: Operation.duration(METRIC_RPC_SERVER_CALL_DURATION, durationBoundaries) },
+        {
+            attributes: { [ATTR_RPC_SYSTEM_NAME]: RPC_SYSTEM_NAME_VALUE_JSONRPC },
+            limits: { target: maxMetricTargets },
+            onSuccess: (value) => (isErrorResult(value) ? { [ATTR_ERROR_TYPE]: ERROR_TYPE_VALUE_OTHER } : {}),
+            onFailure: (error) => (isCodedError(error) ? Struct.Record([ATTR_ERROR_TYPE, ATTR_RPC_STATUS_CODE], String(error.code)) : undefined),
+        },
+    );
+    yield* Layer.build(McpServer.middleware((effect, { method, target, payload }) => (payload === undefined ? effect : operationMetrics.measure(effect, { [ATTR_RPC_METHOD]: method, target })), { global: true }));
     const handleArgument = Schema.Struct({ handle: Schema.optionalKey(Schema.String.annotate({ description: `Handle from a prior result; omit to start one (resets after ${Duration.format(retention)} idle)` })) });
     const handleProperties = Record.map(handleArgument.fields, (field) => Schema.toJsonSchemaDocument(field).schema);
     return { implementation, limit, within, server, scope, live, handles, nextSequence, random, crypto, key, draining: signal, persisted, visibilitySnapshot, handleArgument, handleProperties };
 });
-const visibilityServices = (state: ServerState, { kind, key }: { readonly kind: keyof typeof targets; readonly key: string }, { annotations, services = Context.empty() }: Pick<Parameters<McpServer.McpServer['Service']['addResource']>[0], 'annotations' | 'services'>) =>
+const visibilityServices = (state: ServerState, { kind, key }: { readonly kind: keyof typeof methods; readonly key: string }, { annotations, services = Context.empty() }: Pick<Parameters<McpServer.McpServer['Service']['addResource']>[0], 'annotations' | 'services'>) =>
     annotations.pipe(
         Context.getOrUndefined(Visibility),
         UndefinedOr.match({
             onUndefined: () => Effect.succeed(services),
             onDefined: (visible) => {
                 const checked = visible.pipe(
-                    Effect.tapCause((cause) => Effect.annotateLogs(Effect.logError('visibility check failed', cause), targets[kind](key))),
+                    Effect.tapCause((cause) => Effect.annotateLogs(Effect.logError('visibility check failed', cause), { [ATTR_RPC_METHOD]: methods[kind], target: key })),
                     orInternalError,
                 );
                 return checked.pipe(
@@ -325,7 +324,7 @@ const exposeTool = (state: ServerState) => (tool: McpSchema.Tool) =>
     });
 const admitTool = (state: ServerState) => (tool: McpSchema.Tool) => {
     const reserved = [...Array.intersection(Record.keys(state.handleProperties), Record.keys(tool.inputSchema.properties ?? {})), ...Array.intersection(Record.keys(LEADING_PROPERTIES), isToolJson(tool.outputSchema) ? Record.keys(tool.outputSchema.properties ?? {}) : [])];
-    return Array.isReadonlyArrayNonEmpty(reserved) ? Effect.logError(`unregistered, server adds ${reserved.join(', ')} to every tool`).pipe(Effect.annotateLogs(targets.tools(tool.name)), Effect.as(false)) : Effect.succeed(true);
+    return Array.isReadonlyArrayNonEmpty(reserved) ? Effect.logError(`unregistered, server adds ${reserved.join(', ')} to every tool`).pipe(Effect.annotateLogs({ [ATTR_RPC_METHOD]: methods.tools, target: tool.name }), Effect.as(false)) : Effect.succeed(true);
 };
 const runToolCall = <E extends McpSchema.InternalError | Cause.NoSuchElementError>(
     state: ServerState,

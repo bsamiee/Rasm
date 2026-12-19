@@ -11,7 +11,6 @@ import { transformProjectGraphForRust } from 'nx/src/native/transform-objects';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { createAncestorAwareIgnoreChecker, createIgnoreChainResolver } from 'nx/src/utils/ignore';
 import { getNxWorkspaceFilesFromContext } from 'nx/src/utils/workspace-context';
-import { Machine } from '#/machine';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -161,7 +160,7 @@ const rule = createConformanceRule({
             const hashedEnv = inspected.flatMap(({ task: { id, target }, environment }) => Array.dedupe(environment).map((variable) => ({ id, project: target.project, variable })));
             const [staticEnv, dynamicEnv] = Array.partition(
                 hashedEnv,
-                Filter.fromPredicate(({ variable }) => Machine.isLocalEnv(variable)),
+                Filter.fromPredicate(({ variable }) => NxWorkspace.isMachineVariable(variable)),
             );
             const taskViolations: ConformanceViolation[] = [
                 ...Array.filter(cleaning, ({ cache }) => cache).map(({ id, target }) => ({ sourceProject: target.project, message: `${id} is cached and runs or depends on a ${CLEANER} task, drop the cache or that dependsOn entry` })),
@@ -220,7 +219,7 @@ const rule = createConformanceRule({
                 ...staticEnv.map(({ id, project, variable }) => ({ sourceProject: project, message: `${id} hashes ${variable}, which is a machine-local environment variable, drop it from the inputs` })),
                 ...inspected.flatMap(({ task: { id, target }, runtime }) =>
                     Array.dedupe(runtime)
-                        .filter(Machine.isLocalRuntime)
+                        .filter(NxWorkspace.isMachineCommand)
                         .map((command) => ({ sourceProject: target.project, message: `${id} hashes machine-specific runtime input ${Formatter.formatJson(command)}, drop machine-local commands or paths` })),
                 ),
             ];
@@ -228,7 +227,7 @@ const rule = createConformanceRule({
                 Config.option(Config.String(variable)).pipe(
                     Config.map((found) =>
                         found.pipe(
-                            Option.filter((held) => matchesMachinePath(held) || (outside(held) && !Machine.isStorePath(held))),
+                            Option.filter((held) => matchesMachinePath(held) || (outside(held) && !NxWorkspace.isStorePath(held))),
                             Option.map((held) => ({ sourceProject: project, message: `${id} hashes ${variable}=${held}, which names a folder of this machine or a path outside the workspace, drop it from the inputs` })),
                             Result.fromOption(Function.constVoid),
                         ),

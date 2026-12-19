@@ -13,6 +13,8 @@ import { Array, Config, ConfigProvider, Effect, Exit, FileSystem, MutableRef, Op
 import { Argument, Command, Flag } from 'effect/cli';
 import { readNxJson } from 'nx/src/config/nx-json';
 import { getBaseRef } from 'nx/src/utils/command-line-utils';
+import { DockerHost } from '#/docker-host';
+import settings from '#/Pulumi.json' with { type: 'json' };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -20,7 +22,7 @@ const withoutUpdate = { update: Option.none<number>(), outputs: Record.empty<str
 const operations = {
     up: (stack: automation.Stack, options: automation.UpOptions) => stack.up({ ...options, runProgram: true }).then(({ summary, outputs }) => ({ update: Option.some(summary.version), outputs: Record.filter(outputs, ({ secret }) => !secret) })),
     preview: (stack: automation.Stack, options: automation.PreviewOptions) => stack.preview({ ...options, runProgram: true, diff: true }).then(() => withoutUpdate),
-    destroy: (stack: automation.Stack, options: automation.DestroyOptions) => stack.destroy({ ...options, remove: true }).then(() => withoutUpdate),
+    destroy: (stack: automation.Stack, options: automation.DestroyOptions) => stack.destroy({ ...options, remove: (options.exclude?.length ?? 0) === 0 }).then(() => withoutUpdate),
 };
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -29,12 +31,14 @@ const PackageManifest = Schema.fromJsonString(Schema.Struct({ name: Schema.NonEm
 const decodePackageManifest = Schema.decodeEffect(PackageManifest);
 const decodeSecrets = Schema.decodeEffect(Schema.fromJsonString(Schema.Record(Schema.String, Schema.String)));
 const decodeDeployTokens = Schema.decodeUnknownEffect(Schema.Struct(Struct.Record(['DOPPLER_IAC_TOKEN', 'PULUMI_ACCESS_TOKEN'], Schema.NonEmptyString)));
-const decodeHead = Schema.decodeUnknownOption(Schema.TemplateLiteralParser(['# branch.oid ', Schema.String.check(Schema.isPattern(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/v))]));
+const decodeRevision = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ nodes: Schema.Struct({ platform: Schema.Struct({ locked: Schema.Struct({ rev: Schema.NonEmptyString }) }) }) })));
 const encodeStackResult = Schema.encodeEffect(
     Schema.fromJsonString(
         Schema.Struct({
             project: Schema.NonEmptyString,
             stack: Schema.NonEmptyString,
+            checkout: Schema.NonEmptyString,
+            platform: Schema.NonEmptyString,
             operation: Schema.Literals(Struct.keys(operations)),
             result: Schema.Literals(['succeeded', 'failed']),
             summary: Schema.OptionFromOptionalKey(Schema.Unknown),
@@ -46,29 +50,20 @@ const encodeStackResult = Schema.encodeEffect(
 
 // --- [ERRORS] --------------------------------------------------------------------------
 
-class StackError extends ReasonError.tagged<StackError>()('StackError', { DirtyCheckout: {}, Failed: { operation: Schema.String, step: Schema.Literals(['open', 'run']) } }) {}
+class StackError extends ReasonError.tagged<StackError>()('StackError', { Failed: { operation: Schema.String, step: Schema.Literals(['open', 'run']) } }) {}
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const readPackageManifest = FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, 'package.json'))).pipe(Effect.flatMap(decodePackageManifest));
-const readCheckout = Effect.map(run(['git', '--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--no-ahead-behind', '-z'], { cwd: workspaceRoot }), ({ stdout }) => {
-    const entries = stdout.split('\0').filter(String.isNonEmpty);
-    return {
-        head: Option.map(
-            Array.findFirst(entries, (entry) => decodeHead(entry)),
-            ([, head]) => head,
-        ),
-        clean: entries.every(String.startsWith('# ')),
-    };
-});
+const checkout = Effect.map(run(['git', 'rev-parse', 'HEAD'], { cwd: workspaceRoot }), ({ stdout }) => stdout.trim());
+const platform = FileSystem.FileSystem.use((fs) => fs.readFileString(join(workspaceRoot, 'flake.lock'))).pipe(
+    Effect.flatMap(decodeRevision),
+    Effect.map(({ nodes }) => nodes.platform.locked.rev),
+);
 const isHeadMerged = Effect.sync(() => getBaseRef(readNxJson(workspaceRoot))).pipe(
     Effect.flatMap((base) => run(['git', 'rev-list', '--max-count=1', 'HEAD', `^${base}`], { cwd: workspaceRoot })),
     Effect.map(({ stdout }) => String.isEmpty(stdout.trim())),
 );
-const isHeadDeployed = Effect.fnUntraced(function* (stack: automation.Stack) {
-    const [{ head, clean }, latest] = yield* Effect.all([readCheckout, Effect.tryPromise({ try: () => stack.info(), catch: StackError.from({ _tag: 'Failed', operation: 'history', step: 'run' }, stack.name) })], { concurrency: 'unbounded' });
-    return clean && latest?.kind === 'update' && latest.result === 'succeeded' && latest.environment['git.dirty'] === 'false' && Option.exists(head, (oid) => oid === latest.environment['git.head']);
-});
 const localBackend = Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const stateHome = yield* Config.NonEmptyString('XDG_STATE_HOME').pipe(Config.withDefault(join(homedir(), '.local', 'state')));
@@ -81,43 +76,53 @@ const localBackend = Effect.gen(function* () {
 
 const stacks = Command.make(
     'stacks',
-    { action: Argument.Literals('action', ['install', 'deploy']), operation: Flag.Literals('operation', Struct.keys(operations)).pipe(Flag.withDefault('up')), appConfig: Flag.Path('app-config', { pathType: 'file', mustExist: true }).pipe(Flag.optional) },
-    Effect.fnUntraced(function* ({ action, operation, appConfig }) {
+    {
+        action: Argument.Literals('action', ['install', 'deploy']),
+        operation: Flag.Literals('operation', Struct.keys(operations)).pipe(Flag.withDefault('up')),
+        exclude: Flag.String('exclude').pipe(Flag.atLeast(0)),
+        hosting: Flag.Path('hosting', { pathType: 'file', mustExist: true }).pipe(Flag.atLeast(0)),
+        appConfig: Flag.Path('app-config', { pathType: 'file', mustExist: true }).pipe(Flag.optional),
+    },
+    Effect.fnUntraced(function* ({ action, operation, appConfig, hosting, exclude }) {
         const isDeploy = action === 'deploy';
-        yield* isDeploy && operation === 'up' ? readCheckout.pipe(Effect.filterOrFail(Struct.get('clean'), () => StackError.of({ _tag: 'DirtyCheckout' }, workspaceRoot))) : Effect.void;
-        const [{ name, description, repository }, secrets, project, artifacts] = yield* Effect.all(
-            [readPackageManifest, Effect.flatMap(run(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', isDeploy ? 'deploy' : 'dev']), ({ stdout }) => decodeSecrets(stdout)), Config.NonEmptyString('NX_TASK_TARGET_PROJECT'), Config.NonEmptyString('ARTIFACTS_DIR')],
+        const [{ name, description, repository }, secrets, project, artifacts, revision, locked] = yield* Effect.all(
+            [readPackageManifest, Effect.flatMap(run(['doppler', 'secrets', 'download', '--no-file', '--format', 'json', '--config', isDeploy ? 'deploy' : 'dev']), ({ stdout }) => decodeSecrets(stdout)), Config.NonEmptyString('NX_TASK_TARGET_PROJECT'), Config.NonEmptyString('ARTIFACTS_DIR'), checkout, platform],
             { concurrency: 'unbounded' },
         );
         const localDomain = `${name}.localhost`;
-        const { stackName, program } = yield* Option.match(appConfig, {
+        const [, organization, , repositoryName] = repository.url;
+        const namespace = `${organization}/${settings.name}`;
+        const infrastructure = `${namespace}/${name}`;
+        const site = isDeploy ? undefined : yield* DockerHost.site(localDomain);
+        const shared = site === undefined || site.engine !== null;
+        const selected = yield* Option.match(appConfig, {
             onNone: () =>
-                isDeploy
+                site === undefined
                     ? Effect.map(
                           Effect.promise(() => import('#/cloud')),
-                          ({ createCloudResources }) => ({ stackName: name, program: createCloudResources({ description, owner: repository.url[1], name: repository.url[3], googleProject: `${name}-release` }) }),
+                          ({ createCloudResources }) => ({ stackName: name, program: createCloudResources({ description, owner: organization, name: repositoryName, project: name, hosting, localDomain }) }),
                       )
-                    : Effect.map(
-                          Effect.promise(() => import('#/docker-host')),
-                          ({ DockerHost }) => DockerHost.stack(localDomain),
-                      ),
+                    : Effect.succeed(DockerHost.stack(site)),
             onSome: Effect.fnUntraced(function* (file) {
                 const { Hosting } = yield* Effect.promise(() => import('#/hosting'));
-                const hosting = yield* Hosting.load(resolve(file));
-                return yield* isDeploy ? Effect.map(isHeadMerged, (isMerged) => hosting.cloudflareStack(isMerged ? 'production' : 'preview')) : hosting.containerStack(localDomain);
+                const app = yield* Hosting.load(resolve(file));
+                return yield* site === undefined ? Effect.map(isHeadMerged, (isMerged) => app.cloudflareStack(isMerged ? 'production' : 'preview', infrastructure)) : app.containerStack(site);
             }),
         });
-        const envVars = yield* isDeploy ? Effect.map(decodeDeployTokens(secrets), ({ DOPPLER_IAC_TOKEN }) => ({ ...secrets, DOPPLER_TOKEN: DOPPLER_IAC_TOKEN })) : localBackend;
+        const { stackName, program } = selected;
+        const qualified = shared ? `${namespace}/${stackName}` : stackName;
+        const backend = shared ? Effect.succeed(secrets) : localBackend;
+        const envVars = yield* isDeploy ? Effect.map(decodeDeployTokens(secrets), ({ DOPPLER_IAC_TOKEN }) => ({ ...secrets, DOPPLER_TOKEN: DOPPLER_IAC_TOKEN })) : backend;
         const services = yield* Effect.context<Effect.Services<typeof program>>().pipe(Effect.provide(ConfigProvider.layerAdd(ConfigProvider.fromUnknown(secrets), { asPrimary: true })));
         const openFailed = StackError.from({ _tag: 'Failed', operation, step: 'open' }, stackName);
         const workspace = yield* Effect.tryPromise({ try: () => automation.LocalWorkspace.create({ workDir: import.meta.dirname, envVars, program: () => Effect.runPromiseWith(services)<Record.ReadonlyRecord<string, unknown>, Effect.Error<typeof program>>(program) }), catch: openFailed });
-        const stack = yield* Effect.tryPromise({ try: () => (operation === 'up' && (!isDeploy || Option.isSome(appConfig)) ? automation.Stack.createOrSelect : automation.Stack.select)(stackName, workspace), catch: openFailed });
-        const expectNoChanges = operation === 'preview' ? yield* isHeadDeployed(stack) : false;
+        const stack = yield* Effect.tryPromise({ try: () => (operation === 'up' ? automation.Stack.createOrSelect : automation.Stack.select)(qualified, workspace), catch: openFailed });
         const summary = MutableRef.make(Option.none<automation.SummaryEvent>());
         const fs = yield* FileSystem.FileSystem;
         yield* Effect.tryPromise({
             try: (signal: AbortSignal) =>
                 operations[operation](stack, {
+                    exclude: [...exclude],
                     onOutput: (out: string) => {
                         process.stdout.write(out);
                     },
@@ -127,7 +132,7 @@ const stacks = Command.make(
                     onEvent: ({ summaryEvent }) => {
                         MutableRef.update(summary, (seen) => Option.orElse(Option.fromUndefinedOr(summaryEvent), () => seen));
                     },
-                    expectNoChanges,
+                    refresh: isDeploy,
                     signal,
                 }),
             catch: StackError.from({ _tag: 'Failed', operation, step: 'run' }, stackName),
@@ -148,7 +153,7 @@ const stacks = Command.make(
                         Option.flatMapNullishOr(Struct.get('url')),
                         Option.map((page) => Option.match(update, { onNone: () => page, onSome: (version) => `${page}/updates/${version}` })),
                     );
-                    const text = yield* encodeStackResult({ project, stack: stackName, operation, result: Exit.isSuccess(exit) ? 'succeeded' : 'failed', summary: MutableRef.get(summary), url, outputs });
+                    const text = yield* encodeStackResult({ project, stack: qualified, checkout: revision, platform: locked, operation, result: Exit.isSuccess(exit) ? 'succeeded' : 'failed', summary: MutableRef.get(summary), url, outputs });
                     yield* fs.makeDirectory(join(artifacts, 'pulumi'), { recursive: true });
                     yield* fs.writeFileString(join(artifacts, 'pulumi', `${stackName}.json`), text);
                 }),

@@ -1,18 +1,22 @@
 {
     "name": "@rasm/nx-workspace",
     "version": "0.1.0",
-    "description": "Nx plugin inferring the workspace root project with artifact cleanup and upgrades for GitHub Actions and flake inputs",
+    "description": "Nx plugin inferring the workspace root project with artifact cleanup, upgrades, and task execution metrics and CI summaries",
     "files": [
-        "dist/plugin.js",
-        "dist/plugin.d.ts"
+        "dist/**/*.js",
+        "dist/**/*.d.ts"
     ],
     "type": "module",
     "sideEffects": false,
+    "imports": {
+        "#/*": "./*.ts"
+    },
     "exports": {
         ".": "./plugin.ts",
         "./package.json": "./package.json"
     },
     "dependencies": {
+        "@rasm/metrics": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/process": "workspace:*",
         "effect": "catalog:"

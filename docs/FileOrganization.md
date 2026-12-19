@@ -77,18 +77,18 @@ Storage packages in `libs/dotnet/data/` separate operations from dependencies ea
 
 Packages hold at most one entry file, the file their language's module system or build reads first, and a language reading none gets none:
 - Entry files hold module lines, a surface list, or host hooks their reader requires, one line per public module, and no implementation
-- Packages expose each module at its own path, and no file gathers, re-exports, or forwards other modules for a shorter import
+- Give each public item one import path. A package entry can expose items from private modules directly
 - Packages take one entry role, library or program, decided once
 - Program entries parse arguments, run the composed program once, and convert its failure to an exit status
 - Host entries (plug-in, extension, build tool plugin) register what the host loads and compose library workflows
 - Files a host's manifest names take the role name the host documents
 
-| [INDEX] | [SMELL]                                                         | [REBUILD]                                                     |
-| :-----: | :-------------------------------------------------------------- | :------------------------------------------------------------ |
-|  [01]   | Entry file declaring types, functions, or constants             | Items move to their concept modules, entry keeps its lines    |
-|  [02]   | Barrel: index module, umbrella header, or re-export of a module | Deleted, consumers importing each module where it is declared |
-|  [03]   | Program or host entry holding arguments, commands, or steps     | Concept modules of the package, the entry composing them      |
-|  [04]   | Library and program entries in one package                      | Program in a product or `tests/` project of its own           |
+| [INDEX] | [SMELL]                                                     | [REBUILD]                                                  |
+| :-----: | :---------------------------------------------------------- | :--------------------------------------------------------- |
+|  [01]   | Entry file declaring types, functions, or constants         | Items move to their concept modules, entry keeps its lines |
+|  [02]   | Barrel offering a second path to the same declarations      | Readers use the package's chosen public path               |
+|  [03]   | Program or host entry holding arguments, commands, or steps | Concept modules of the package, the entry composing them   |
+|  [04]   | Library and program entries in one package                  | Program in a product or `tests/` project of its own        |
 
 ## [05]-[MODULES]
 
@@ -111,7 +111,7 @@ Modules hold one concept whole: its primary type with every member, extension, a
 ## [06]-[EXPORTS]
 
 Surface counts internal and external names, and each item has one name at one public path:
-- Modules export what they declare, and no module re-exports, renames, aliases, or forwards another module's member
+- Implementation modules export their own declarations. Only the package entry publishes items from private modules
 - Each export holds one concept, and members of other subjects belong to their own concept's export
 - Surface shrinks as logic rebuilds into fewer, deeper members, never as names nest under a wrapper
 - Variants of one concept are values one entry takes, in place of an export per variant
@@ -120,7 +120,7 @@ Names can share a module when they serve one concept:
 
 | [INDEX] | [SMELL]                                                           | [REBUILD]                                         |
 | :-----: | :---------------------------------------------------------------- | :------------------------------------------------ |
-|  [01]   | Re-export, rename, or alias of another module's member            | Readers import from the declaring module          |
+|  [01]   | Second public path to a member, alias or forwarding module        | Readers import from the original public path      |
 |  [02]   | Object, namespace, or static class collecting unrelated functions | Members of the concept they serve, or module each |
 |  [03]   | Names nested under a wrapper to shorten an export list            | Logic rebuilt into fewer, deeper members          |
 |  [04]   | Export serving disjoint callers                                   | Module per concept                                |
@@ -174,8 +174,8 @@ Each declaration takes the narrowest scope its readers need, stated once through
 
 ## [09]-[ERRORS]
 
-Packages that can fail declare one error type at their root, over typed reasons callers recover from by case:
-- Failures of every operation in a package are reasons of its one error, as a second error type splits what callers match
+Packages that introduce failures declare one error type at their root. Its reasons distinguish the cases callers can act on.
+- Use the package error for new failures or recovery context. Return a dependency error directly when it describes the whole failure
 - Reasons carry typed values, and a reason holds no message or subject string
 - Base errors every package's error builds on sit in the package owning the capability they add (formatting, diagnostics)
 - Packages extending a dependency's types and adding no failure of their own return that dependency's error and declare none

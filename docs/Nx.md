@@ -58,7 +58,9 @@ Workspace configuration and operations for Nx plugins.
 - Run `nx sync` to write generated workspace configuration. Local tasks apply pending changes from their own sync generators
 - `-c <configuration>` applies to each dependency declaring that configuration, and other dependencies run their default
 - Nx refuses task cycles and continuous dependencies with `parallelism: false` at either end
-- Playwright targets set `parallelism: false` unless they wait on a `webServer` task, as each run sizes its workers from every CPU
+- A discrete task reserves its `weight` in slots, capped at the run’s `--parallel` limit. Tasks that fit can start while a heavier task waits. Batch and continuous tasks use separate scheduling
+- Plugins use `context.cores` for tools that use every available CPU and the configured worker count for smaller pools. Only the local inference cache depends on host capacity
+- Playwright targets use their resolved worker count and set `parallelism: false` unless they wait on a `webServer` task
 - SwiftPM owns its scratch directory. Xcode builds and runs its test schemes through `xcodebuild test`
 - After `nx clean rasm -c cache` succeeds, `nx reset` clears the shared Nx cache and database, and this checkout’s workspace data and daemon state
 - Graph and plugin state stay per checkout in the ignored `.nx/workspace-data`

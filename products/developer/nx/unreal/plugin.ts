@@ -38,7 +38,7 @@ const plugin = Plugin({
     technology: 'unreal',
     versionActions: true,
     dependencies: true,
-    nodes: Effect.fnUntraced(function* (_missed, { workspaceRoot, configFiles, options, executor, targetName, input, isProject, readProjectName, glob, resolveOutput, platformInput }) {
+    nodes: Effect.fnUntraced(function* (_missed, { workspaceRoot, cores, configFiles, options, executor, targetName, input, isProject, readProjectName, glob, resolveOutput, platformInput }) {
         const descriptors = Array.getSomes(
             yield* Effect.forEach(
                 Array.sort(configFiles, Order.String),
@@ -102,6 +102,7 @@ const plugin = Plugin({
                         const nested = nestedByRoot[root];
                         const inputs = [sourceInput, `^${sourceInput}`, platformInput, ...(nested?.roots.map((at) => ({ input: input(at), projects: readProjectName(at) })) ?? [])];
                         const cached = { cache: true, inputs, ...(installs.length > 0 && { dependsOn: [{ projects: installs, target: install }] }) };
+                        const compiled = { ...cached, weight: cores };
                         const editor = { descriptor: file, hosts: loaders.map(Struct.get('file')), ...(digests.length > 0 && { engineIdentity: digests.join(':') }) };
                         const packaging = { ...editor, dependencies: Array.dedupe(dependencies.filter(({ referenced }) => referenced).map(({ used }) => used.file)).toSorted() };
                         const row = (verb: string, description: string, target: TargetConfiguration) => ({ verb, target: { executor: unreal, parallelism: false, ...target, metadata: { description } } });
@@ -114,7 +115,7 @@ const plugin = Plugin({
                                 listings: [PLUGIN_GLOB],
                                 targets: [
                                     row('build', `Runs build of ${base} through UnrealBuildTool`, {
-                                        ...cached,
+                                        ...compiled,
                                         outputs: [
                                             NxWorkspace.fileset(root, 'Binaries'),
                                             ...folders(manifest)
@@ -125,7 +126,7 @@ const plugin = Plugin({
                                         options: { ...editor, arguments: ['Development'] },
                                     }),
                                     row('typegen', `Runs typegen of ${base} through UnrealBuildTool -Mode=GenerateClangDatabase`, {
-                                        ...cached,
+                                        ...compiled,
                                         outputs: Array.dedupe([
                                             NxWorkspace.fileset(root, 'compile_commands.json'),
                                             ...folders(manifest)
@@ -136,7 +137,7 @@ const plugin = Plugin({
                                         ]),
                                         options: { ...editor, arguments: ['DebugGame', '-Mode=GenerateClangDatabase'], databases: folders(manifest) },
                                     }),
-                                    row('check', `Runs check of ${base} through UnrealBuildTool -StaticAnalyzer=Default`, { ...cached, options: { ...editor, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] } }),
+                                    row('check', `Runs check of ${base} through UnrealBuildTool -StaticAnalyzer=Default`, { ...compiled, options: { ...editor, arguments: ['Development', '-StaticAnalyzer=Default', '-StaticAnalyzerProjectOnly', '-DisableUnity', '-NoPCH'] } }),
                                 ],
                             }),
                             Plugin: () => ({
@@ -149,7 +150,7 @@ const plugin = Plugin({
                                 listings: nested === undefined ? [] : [nested.pattern],
                                 targets: [
                                     row('build', `Runs build of ${base} through AutomationTool BuildPlugin -StrictIncludes`, {
-                                        ...cached,
+                                        ...compiled,
                                         outputs: [
                                             NxWorkspace.fileset(output, 'package'),
                                             ...Record.keys(manifest.nx.packages)
@@ -160,7 +161,7 @@ const plugin = Plugin({
                                     }),
                                     row('check', `Checks ${base} through ${build} and Fab store rules`, { ...cached, dependsOn: [build], options: { ...packaging, builds: posix.join(output, 'package'), checkFab: true } }),
                                     row('test', `Runs test of ${base} through UnrealEditor-Cmd Automation RunTests`, {
-                                        ...cached,
+                                        ...compiled,
                                         inputs: [...inputs, ...loaders.map((loader) => ({ input: input(loader.root), projects: loader.name }))],
                                         dependsOn: [install],
                                         outputs: [NxWorkspace.fileset(output, 'report')],

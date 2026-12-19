@@ -101,8 +101,12 @@ const plugin = Plugin({
                             const sharedConfigs = { ...configurations, ...(suites[dir]?.manifest === file && suites[dir].ui === true && ui) };
                             const description = `Runs Blender host ${runs} against ${file} built by ${packTarget}`;
                             return group === 'bench'
-                                ? Plugin.bench(context, { executor: executor('test-host'), dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs, description })
-                                : { verb, sampling: { flags: ['--hypothesis-seed', '--randomly-seed'] }, target: { executor: executor('test-host'), cache: false, parallelism: false, dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs, metadata: { description } } satisfies TargetConfiguration };
+                                ? Plugin.bench(context, { executor: executor('test-host'), weight: context.cores, dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs, description })
+                                : {
+                                      verb,
+                                      sampling: { flags: ['--hypothesis-seed', '--randomly-seed'] },
+                                      target: { executor: executor('test-host'), weight: context.cores, cache: false, parallelism: false, dependsOn, inputs: sharedInputs, options: sharedOptions, configurations: sharedConfigs, metadata: { description } } satisfies TargetConfiguration,
+                                  };
                         }),
                 );
             const hosted = (targets: readonly { readonly verb?: string }[]) => ({ metadata: { ...(Array.isReadonlyArrayNonEmpty(platforms) && { platforms }), ...(Array.isReadonlyArrayNonEmpty(targets) && { host: 'blender' }) } });
@@ -121,6 +125,7 @@ const plugin = Plugin({
                                 release: !isProbe,
                                 target: {
                                     executor: executor('pack'),
+                                    ...(owner !== undefined && { weight: context.cores }),
                                     cache: true,
                                     ...(nameOf(root) !== undefined && { dependsOn: [`^${targetName('build')}`] }),
                                     inputs: [{ dependentTasksOutputFiles: '**/*.whl', transitive: true }, source, `^${source}`, ...Array.fromNullishOr(owner).flatMap(locked), { runtime: 'uv --color never --project . self version --short' }, NxWorkspace.fileset('LICENSE'), { env: 'MACOSX_DEPLOYMENT_TARGET' }],

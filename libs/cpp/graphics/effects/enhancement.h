@@ -1,10 +1,10 @@
 #pragma once
 
+#ifdef __METAL_VERSION__
+
 #include "graphics/effects/finishing.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/sampling.h"
-
-#ifdef __METAL_VERSION__
 
 namespace enhancement {
 
