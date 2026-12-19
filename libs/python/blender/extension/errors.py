@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 import bpy
 
-from rasm.records import Fault, Reason
+from rasm.records.faults import Fault, Reason
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums

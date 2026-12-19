@@ -13,8 +13,8 @@ from hypothesis import given, strategies
 import pathops
 import pytest
 
-from rasm.testing import settled
 from rasm.testing.fonts import draw_ttf
+from rasm.testing.outcomes import settled
 from rasm.typography.faces.declaration import Face, TextNaskh, Values
 from rasm.typography.faces.glyphs import Point, recorded, Source
 from rasm.typography.faces.importing import imported

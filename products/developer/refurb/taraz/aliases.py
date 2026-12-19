@@ -27,7 +27,8 @@ from mypy.nodes import (
 )
 from mypy.types import get_proper_type, Instance
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import named, special, TYPING
 from .traversal import walked
 
@@ -62,7 +63,7 @@ class ErrorAliasedBinding(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports relays of typed declarations and final names, including literal unpacking and chained assignments, renaming imports, and renaming `type` statements."""
         alone = {found.lvalues[0]: found for found in file.nodes(AssignmentStmt) if len(found.lvalues) == 1}
         module, project = file.tree.fullname, file.project
@@ -116,7 +117,7 @@ class ErrorAliasedBinding(Rule):
                 cls.at(
                     target,
                     f"`{target.name}` renames `{file.line(source)}`, use the owning declaration directly",
-                    file.inlined(alone[target], target.node, file.text(source)) if target in alone and target.node is not None else (),
+                    file.inlined(alone[target], target.node, source) if target in alone and target.node is not None else (),
                 )
                 for found, target, source in file.bindings
                 if found.unanalyzed_type is None

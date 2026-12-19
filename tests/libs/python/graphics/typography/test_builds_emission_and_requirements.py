@@ -9,13 +9,14 @@ from fontTools.ttLib import TTFont
 import msgspec
 import pytest
 
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
 from rasm.testing.fonts import draw_ttf, probe_font
+from rasm.testing.outcomes import refused, settled
 from rasm.typography.builds import compressed, constructed, metered
 from rasm.typography.faces.coverage import Coverage
 from rasm.typography.faces.declaration import DotMatrix, Face, OrnamentFace, Ringed, Sheared, TextNaskh
-from rasm.typography.faces.glyphs import Joining, VerticalMetrics
+from rasm.typography.faces.glyphs import VerticalMetrics
+from rasm.typography.faces.joining import Joining
 from rasm.typography.requirements import (
     Covered,
     Distinct,
@@ -126,8 +127,8 @@ def test_constructed_ornament_and_text_faces_compile_deterministically_emit_stat
     updated = VerticalMetrics(ascender=920, descender=-280, win_ascent=950, win_descent=310)
     metered(ornament_built.font, ornament_built.ufo.info, updated)
     header = Binary(data=ornament_built.font).header
-    assert (header.hhea.ascent, header.hhea.descent) == (920, -280)
-    assert (header.os2.us_win_ascent, header.os2.us_win_descent) == (950, 310)
+    assert (header.ascent, header.descent) == (920, -280)
+    assert (header.us_win_ascent, header.us_win_descent) == (950, 310)
     assert (ornament_built.ufo.info.ascender, ornament_built.ufo.info.descender) == (920, -280)
 
     text_data, _, _ = probe_font(2, with_features=True, required=(0x0627, 0x0628))

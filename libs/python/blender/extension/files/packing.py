@@ -14,7 +14,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Result, Some
 import msgspec
 
-from rasm.records import Fault, Faults, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -81,7 +81,7 @@ class PackReport(BATPackReporter):
 
     @override
     def on_missing_file(self, blendfile: Path, relpath_in_pack: PurePath) -> None:
-        self._faults.extend(Fault.of(Reason.ABSENT, blendfile.parent, member=blendfile.name))
+        self._faults.extend(Fault.of(Reason.ABSENT, blendfile, member=relpath_in_pack))
 
 
 class Packing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -95,17 +95,16 @@ class Packing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @classmethod
     def started(cls, target: Path, project: Path, finished: Callable[[Outcome[Pack]], Outcome[object]], /) -> Outcome[Self]:
         """Starts copying a clean saved session into `target`, holding abort until completion."""
-        report = PackReport()
-        packer = BATPacker(project, Options(), report, pack_target_dir=target)
-        release = ExitStack()
-        release.callback(packer.abort)
+
+        def started(_: str) -> Outcome[Self]:
+            report = PackReport()
+            packer = BATPacker(project, Options(), report, pack_target_dir=target)
+            with ExitStack() as release:
+                release.callback(packer.abort)
+                return bat_called(packer.start).map_error(partial(Fault.of, Reason.UNREADABLE, project)).map(lambda _: cls(packer=packer, report=report, release=release.pop_all(), finished=finished))
+
         return (
-            option
-            .of_optional(bpy.data.filepath or None)
-            .filter(lambda _: not bpy.data.is_dirty)
-            .to_result_with(lambda: Fault.of(Reason.UNMET, "session", member="saved session file"))
-            .bind(lambda _: bat_called(packer.start).map_error(partial(Fault.of, Reason.UNREADABLE, project)).or_else_with(partial(aborted, release)))
-            .map(lambda _: cls(packer=packer, report=report, release=release, finished=finished))
+            option.of_optional(bpy.data.filepath or None).filter(lambda _: not bpy.data.is_dirty).to_result_with(lambda: Fault.of(Reason.UNMET, "session", member="saved session file")).bind(started)
         )
 
     @property
@@ -115,9 +114,8 @@ class Packing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
     def advanced(self) -> Outcome[Option[Self]]:
         """Advances one transfer step, finalizing with the pack on completion or aborting on failure."""
-        stepped = bat_called(self.packer.step)
-        match stepped.map_error(partial(Fault.of, Reason.UNREADABLE, self.packer.project_root)):
-            case Ok(pending) if pending:
+        match bat_called(self.packer.step).map_error(partial(Fault.of, Reason.UNREADABLE, self.packer.project_root)):
+            case Ok(True):
                 return Ok(Some(self))
             case Ok():
                 self.release.pop_all()
@@ -128,12 +126,6 @@ class Packing(msgspec.Struct, frozen=True, kw_only=True, eq=False):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def aborted[T](release: ExitStack, faults: Faults) -> Outcome[T]:
-    """Aborts the held packer while preserving its refusal faults."""
-    release.close()
-    return Error(faults)
 
 
 def bat_called[T](step: Callable[[], T]) -> Result[T, OSError | BlendFileError | BackgroundProcessNotRunningError]:

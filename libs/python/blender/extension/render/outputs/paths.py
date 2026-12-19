@@ -15,15 +15,17 @@ from types import MappingProxyType
 from typing import Annotated, ClassVar, Final, Self
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, identity, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, existing, Fault, joined, Outcome, Reason, removed
+from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.stores import existing, removed
 from rasm.rendering.outputs import Field, Fields, NumberField, NumberKey, Output, OutputName, stepped, TextField, TextKey
 
 from ...commands.invocations import Suppressible
-from ...commands.operators import Answer, Call, called, Done, Empty, Operator, tallied, Unchanged
+from ...commands.native import called
+from ...commands.operators import Answer, Call, Done, Empty, Operator, tallied, Unchanged
 from ...data.ids.ids import Handle
 from ...data.lifecycle.events import located, runtime
 from ...data.lifecycle.identity import Identity, Key
@@ -36,11 +38,12 @@ from ...data.rna.snapshots import assigned, SNAPSHOT_DECODER
 from ...errors import HostReason
 from ...files.sessions import BlendFile
 from ...scene.cameras import render_views
-from ...settings.attachments import Attached, Attachment, Stored
+from ...settings.attachments import Attached, Attachment
 from ...settings.presets import Preset
+from ...settings.storage import Stored
 from ...ui.layout.rows import OperatorButton
 from ...ui.layout.sections import Section
-from ...ui.layout.values import Store
+from ...ui.layout.stores import Store
 from .formats import extension
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -191,7 +194,7 @@ class OutputPath(msgspec.Struct, frozen=True, kw_only=True):
         def dropped(frame: int, view: Option[bpy.types.SceneRenderView]) -> Outcome[None]:
             return frame_file(scene.render, frame, view=view).bind(lambda file: removed(file).map(lambda _: None) if bpy.path.is_subdir(str(file), str(self.base)) else Ok(None))
 
-        views = tuple(map(Some, render_views(scene.render))) if scene.render.use_multiview and scene.render.image_settings.views_format == "INDIVIDUAL" else (NOTHING,)
+        views = frame_views(scene.render)
         return accumulated(dropped(frame, view) for frame in frames for view in views).map(lambda _: None)
 
 
@@ -286,6 +289,12 @@ def today() -> datetime.date:
     return datetime.datetime.now(datetime.UTC).astimezone().date()
 
 
+def frame_views(render: bpy.types.RenderSettings, *, individual: bool | None = None) -> tuple[Option[bpy.types.SceneRenderView], ...]:
+    """Returns one entry per independently written view, or one entry for a shared file."""
+    split = render.image_settings.views_format == "INDIVIDUAL" if individual is None else individual
+    return tuple(map(Some, render_views(render))) if render.use_multiview and split else (NOTHING,)
+
+
 def frame_file(render: bpy.types.RenderSettings, frame: int, *, preview: bool = False, view: Option[bpy.types.SceneRenderView] = NOTHING) -> Outcome[Path]:
     """Returns the native animation file path via `RenderSettings.frame_path`, with templates, frame, preview, and camera-view suffix resolved."""
     return (
@@ -347,7 +356,7 @@ def project_variable_value(variable: bpy.types.ProjectVariable) -> Option[str]:
             return NOTHING
 
 
-def image_path(scene: bpy.types.Scene, base: str, extension: str, view: Option[bpy.types.SceneRenderView], *, use_extension: bool, framed: Callable[[str], str] = lambda text: text) -> Outcome[str]:
+def image_path(scene: bpy.types.Scene, base: str, extension: str, view: Option[bpy.types.SceneRenderView], *, use_extension: bool, framed: Callable[[str], str] = identity) -> Outcome[str]:
     """Resolves Blender 5.4 project variables, native templates, frame padding, suffixes, and extensions.
 
     Args:
@@ -371,31 +380,29 @@ def image_path(scene: bpy.types.Scene, base: str, extension: str, view: Option[b
     }
 
     def resolved(parts: tuple[tuple[str, str | None, str | None, str | None], ...]) -> str:
-        text = path_bytes("".join(literal + (variables[key] if key is not None else "") for literal, key, _, _ in parts))
-        text = f"/{text[0].lower()}{text[2:]}" if os.name != "nt" and re.match(r"[A-Za-z]:[/\\]", text) else text
-        prefix = 4 if text.startswith("\\\\?\\") else 2 if text.startswith("\\\\") else 0
-        text = text[:prefix] + text[prefix:].replace("\\", "/")
-        text = path_bytes(f"{bpy.path.abspath('//')}{text[2:]}" if text.startswith("//") else bpy.path.abspath(text))
-        trailing = text.endswith((os.sep, os.altsep or os.sep))
-        terminal_dot = text.endswith(f"{os.sep}.")
-        terminal_parent = text.endswith(f"{os.sep}..")
-        text = os.path.normpath(text[:-1] if terminal_dot else text) if text else text
-        trailing = trailing or (terminal_parent and ntpath.basename(text) not in {".", ".."})
-        text = f"{text}{'' if text.endswith(os.sep) else os.sep}." if terminal_dot else text
-        text = f"{text}{os.sep}" if trailing and not text.endswith(os.sep) else text
-        text = framed(text)
-        text = path_suffix(text, bpy.app.translations.pgettext_data("Untitled")) if text.endswith((os.sep, os.altsep or os.sep)) else text
-        previous = ntpath.splitext(text)[1]
-        text = view_path(scene, text, view)
+        expanded = path_bytes("".join(literal + (variables[key] if key is not None else "") for literal, key, _, _ in parts))
+        mounted = f"/{expanded[0].lower()}{expanded[2:]}" if os.name != "nt" and re.match(r"[A-Za-z]:[/\\]", expanded) else expanded
+        prefix = 4 if mounted.startswith("\\\\?\\") else 2 if mounted.startswith("\\\\") else 0
+        slashed = mounted[:prefix] + mounted[prefix:].replace("\\", "/")
+        absolute = path_bytes(f"{bpy.path.abspath('//')}{slashed[2:]}" if slashed.startswith("//") else bpy.path.abspath(slashed))
+        separator = (os.sep, os.altsep or os.sep)
+        dot = absolute.endswith(f"{os.sep}.")
+        normalized = os.path.normpath(absolute[:-1] if dot else absolute) if absolute else absolute
+        directory = absolute.endswith(separator) or (absolute.endswith(f"{os.sep}..") and ntpath.basename(normalized) not in {".", ".."})
+        joined = f"{normalized}{os.sep}" if (dot or directory) and not normalized.endswith(os.sep) else normalized
+        numbered = framed(f"{joined}." if dot else joined)
+        named = path_suffix(numbered, bpy.app.translations.pgettext_data("Untitled")) if numbered.endswith(separator) else numbered
+        written = view_path(scene, named, view)
+        prior = ntpath.splitext(named)[1].lower()
         accepted = {".jpg": {".jpg", ".jpeg"}, ".tif": {".tif", ".tiff"}}.get(extension, {extension})
-        match use_extension and previous.lower() not in accepted:
+        match use_extension and prior not in accepted:
             case False:
-                return text
+                return written
             case True:
-                stem, suffix = ntpath.splitext(text)
+                stem, suffix = ntpath.splitext(written)
                 replaced = suffix.lower() in IMAGE_EXTENSIONS
-                target = stem if replaced else text.rstrip(".")
-                return f"{target}{extension}" if len(target.encode(errors="surrogateescape")) + len(extension.encode()) < CAPACITY else text if replaced else target
+                target = stem if replaced else written.rstrip(".")
+                return f"{target}{extension}" if len(target.encode(errors="surrogateescape")) + len(extension.encode()) < CAPACITY else written if replaced else target
 
     try:
         parts = tuple(string.Formatter().parse(path_bytes(base, 10)))
@@ -435,7 +442,7 @@ def file_output_path(
                     suffix,
                     view,
                     use_extension=node.use_file_extension,
-                    framed=partial(path_frame, frame=frame, digits=4) if animated else lambda text: text,
+                    framed=partial(path_frame, frame=frame, digits=4) if animated else identity,
                 ).map(Path)
                 for animated in animation.map(lambda mode: (mode,)).default_with(lambda: (False, True))
             )
@@ -464,8 +471,9 @@ def planned_replacements(nodes: Iterable[bpy.types.Node], properties: Replace) -
     """Plans every string edit before writes."""
     replacement = properties.replace
 
+    insert: Callable[[re.Match[str]], str] = (lambda found: found.expand(replacement)) if properties.regex else (lambda _: replacement)
+
     def substituted(pattern: re.Pattern[str], text: str) -> Outcome[Option[str]]:
-        insert: Callable[[re.Match[str]], str] = (lambda found: found.expand(replacement)) if properties.regex else (lambda _: replacement)
         try:
             changed = pattern.sub(insert, text)
         except (IndexError, re.PatternError) as error:
@@ -579,7 +587,7 @@ class ScenePaths(msgspec.Struct, frozen=True, kw_only=True):
 
     attachment: ClassVar[Attachment[Outputs]] = Attachment(key="outputs", form=Outputs, owner=bpy.types.Scene, changed=Some(changed))
     prerequisites: ClassVar[tuple[Registrable, ...]] = (attachment,)
-    section: ClassVar[Section[Outputs]] = Section(
+    section: ClassVar[Section] = Section(
         key=key, rows=(OperatorButton(target=output_take), OperatorButton(target=output_folder)), store=Some(Store(attachment=attachment, presets=Some(Preset(key=key, decoder=SNAPSHOT_DECODER))))
     )
 
@@ -635,6 +643,7 @@ __all__ = [
     "ScenePaths",
     "file_output_path",
     "frame_file",
+    "frame_views",
     "image_path",
     "output_folder",
     "output_replace",

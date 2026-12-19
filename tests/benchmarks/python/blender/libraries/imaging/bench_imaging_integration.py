@@ -8,10 +8,10 @@ from numpy.typing import NDArray
 
 from rasm.imaging.geometry.frames import Raster, Region
 from rasm.imaging.sampling.integration import footprint, Population, Precision
-from rasm.records import Outcome
-from rasm.testing import settled
+from rasm.records.faults import Outcome
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

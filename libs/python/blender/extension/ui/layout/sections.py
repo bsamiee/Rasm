@@ -3,7 +3,7 @@
 from collections.abc import Callable, Iterable, Mapping
 from functools import partial
 from types import MappingProxyType
-from typing import Final, Generic, Never, Protocol, runtime_checkable, TypeVar
+from typing import Final, Never, Protocol, runtime_checkable
 
 import bpy
 from expression import NOTHING, Ok, Option, option, Some
@@ -11,23 +11,24 @@ from expression.collections import seq
 import msgspec
 import rna_prop_ui
 
-from rasm.records import combined, label, Outcome, paired
+from rasm.records.faults import combined, Outcome, paired
+from rasm.records.fields import label
 
-from ...commands.operators import PopupKind, PopupTarget
+from ...commands.placements import PopupKind, PopupTarget
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import acquired_rows, Acquisitions, Declaration
 from ...data.rna.conditions import Condition, satisfied
 from ...data.rna.paths import context_path, is_collection, rna_definition, root_in, Struct, struct_at
 from ...data.rna.properties import annotated
-from ...settings.attachments import Attached, Host
+from ...settings.attachments import Attached
+from ...settings.storage import Host
 from .lists import ItemList
 from .members import Member, owner_key, ResolvedMember
+from .presets import StoreCommand
 from .rows import Opens, OperatorButton, Property, realized, RowContent, RowDraw
-from .values import Replacement, Store, StoreCommand
+from .stores import Replacement, Store
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-T_co = TypeVar("T_co", bound=bpy.types.PropertyGroup, covariant=True, default=bpy.types.PropertyGroup)
 
 
 @runtime_checkable
@@ -54,7 +55,7 @@ class Items(msgspec.Struct, frozen=True, kw_only=True):
     expanded: Option[str] = NOTHING
 
 
-class Section(msgspec.Struct, Generic[T_co], frozen=True, kw_only=True):  # ruff: ignore[non-pep695-generic-class]
+class Section(msgspec.Struct, frozen=True, kw_only=True):
     """Rows under a header over the holder `holder` reaches from the drawing holder, drawn as a panel or layout panel."""
 
     key: Key
@@ -63,7 +64,7 @@ class Section(msgspec.Struct, Generic[T_co], frozen=True, kw_only=True):  # ruff
     rows: tuple[RowContent, ...] = ()
     header: tuple[RowContent, ...] = ()
     enable: Option[Member] = NOTHING
-    store: Option[Store[T_co]] = NOTHING
+    store: Option[Store] = NOTHING
     condition: Option[Condition] = NOTHING
     holder: Option[Member | ItemList[bpy.types.PropertyGroup, Never] | Items] = NOTHING
     absent: tuple[RowContent, ...] = ()
@@ -132,7 +133,7 @@ class Section(msgspec.Struct, Generic[T_co], frozen=True, kw_only=True):  # ruff
                 case Items(collection=collection):
                     return collection.realized(identity, bpy.types.CollectionProperty).map(lambda bound: partial(held_structs, bound))
 
-        def stored(store: Store[T_co]) -> Outcome[tuple[Attached[bpy.types.PropertyGroup], Callable[[Struct, bpy.types.Context], Option[Host]], RowDraw, RowDraw]]:
+        def stored(store: Store) -> Outcome[tuple[Attached[bpy.types.PropertyGroup], Callable[[Struct, bpy.types.Context], Option[Host]], RowDraw, RowDraw]]:
             owner = store.attachment.owner
             host = store.host.map(lambda member: member.realized(identity).map(Some)).default_value(Ok(NOTHING))
             buttons = (
@@ -180,7 +181,7 @@ class SectionDraws(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [STATE]
 
-    section: Section[bpy.types.PropertyGroup]
+    section: Section
     name: str
     enable: Option[tuple[ResolvedMember, RowDraw]]
     store: Option[tuple[Attached[bpy.types.PropertyGroup], Callable[[Struct, bpy.types.Context], Option[Host]], RowDraw, RowDraw]]

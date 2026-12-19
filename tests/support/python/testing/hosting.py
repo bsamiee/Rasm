@@ -7,7 +7,7 @@ import functools
 from http import HTTPStatus
 from io import BytesIO
 import socket
-from typing import override
+from typing import override, TypeIs
 
 import anyio
 from anyio.from_thread import BlockingPortal, start_blocking_portal
@@ -23,6 +23,7 @@ import pytest
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Hosted = Callable[[Callable[[Received], Answer]], tuple[str, Sequence[Received]]]
+type _Headers = Mapping[str, str] | Sequence[tuple[str, str]]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -41,17 +42,21 @@ class Received(msgspec.Struct, frozen=True, kw_only=True):
     path: str
     raw_path: bytes
     query_string: bytes
-    headers: Mapping[str, str]
     header_items: tuple[tuple[str, str], ...]
     body: bytes
     at: timedelta
+
+    @property
+    def headers(self) -> Mapping[str, str]:
+        """The last value of each request header."""
+        return dict(self.header_items)
 
 
 class Answer(msgspec.Struct, frozen=True, kw_only=True):
     """Response sent after an optional gate and delay, with ordered field lines or a header mapping."""
 
     status: int = HTTPStatus.OK
-    headers: Mapping[str, str] | Sequence[tuple[str, str]] = ()
+    headers: _Headers = ()
     body: bytes = b""
     delay: timedelta = timedelta()
     gate: anyio.Event | None = None
@@ -68,6 +73,10 @@ class _LoopbackConfig(Config):
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _is_mapping(headers: _Headers, /) -> TypeIs[Mapping[str, str]]:
+    return isinstance(headers, Mapping)
 
 
 async def _read_body(receive: ASGIReceiveCallable, /) -> bytes | None:
@@ -111,7 +120,8 @@ async def _respond(receive: ASGIReceiveCallable, send: ASGISendCallable, answer:
                 case False:
                     pass
 
-    headers = answer.headers.items() if isinstance(answer.headers, Mapping) else answer.headers
+    fields = answer.headers
+    headers = fields.items() if _is_mapping(fields) else fields
     await send({"type": "http.response.start", "status": answer.status, "headers": [(name.lower().encode("ascii"), value.encode("latin-1")) for name, value in headers]})
     await send({"type": "http.response.body", "body": answer.body, "more_body": False})
 
@@ -145,7 +155,6 @@ def _hosting(stack: ExitStack, portal: BlockingPortal, answering: Callable[[Rece
                                     path=request_scope["path"],
                                     raw_path=request_scope["raw_path"],
                                     query_string=request_scope["query_string"],
-                                    headers=dict(headers),
                                     header_items=headers,
                                     body=body,
                                     at=at,

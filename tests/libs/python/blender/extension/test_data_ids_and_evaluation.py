@@ -18,8 +18,8 @@ from rasm.blender.errors import HostReason
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import digest_scene_geometry
 from rasm.blender_host.plugin import Registered
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

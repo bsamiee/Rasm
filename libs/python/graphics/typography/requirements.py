@@ -4,9 +4,10 @@ import sys
 from typing import Annotated
 lazy from functools import cache, partial, reduce
 lazy from heapq import nlargest
-lazy from itertools import combinations, pairwise, zip_longest
+lazy from itertools import combinations, groupby, pairwise, zip_longest
 lazy import math
 lazy from operator import gt, lt
+lazy from unicodedata import decimal
 
 import msgspec
 lazy from expression import Option
@@ -15,12 +16,14 @@ lazy from fontTools.misc.transform import Offset
 lazy from fontTools.ttLib.tables.otTables import LigatureSubst
 lazy from pathops import PathOp, PathOpsError
 
-lazy from rasm.records import Fault, Outcome, reached, Reason
+lazy from rasm.records.faults import Fault, Outcome, Reason
+lazy from rasm.records.trees import reached
 
 from .faces.declaration import Band, Em, Face, Faces, OrnamentFace, Ratio, Sheared
 lazy from .faces import coverage
-lazy from .faces.glyphs import Joining, Joinings, Point, Side
-lazy from .faces.importing import subtables
+lazy from .faces.glyphs import Point, Side
+lazy from .faces.joining import Joining, Joinings
+lazy from .faces.layout import subtables
 lazy from .faces.names import GlyphName
 lazy from .outlines import measure, paths
 lazy from .rules import measures
@@ -78,9 +81,10 @@ class Covered(_Requirement, frozen=True, kw_only=True, tag="coverage"):
     @staticmethod
     def measured(binary: Binary, /, *, coverage: coverage.Coverage, **_: object) -> tuple[tuple[str, str, str], ...]:
         """Every required code point the build leaves unmapped and every mapped one the coverage holds no record of."""
+        codes = binary.encoded.keys()
         return (
-            *((f"U+{code:04X}", "unmapped", "required") for code in coverage.uncovered(binary.encoded)),
-            *((f"U+{code:04X}", "mapped", "required, excluded, or kept") for code in coverage.unrecorded(binary.encoded)),
+            *((f"U+{code:04X}", "unmapped", "required") for code in coverage.uncovered(codes)),
+            *((f"U+{code:04X}", "mapped", "required, excluded, or kept") for code in coverage.unrecorded(codes)),
         )
 
 
@@ -287,9 +291,12 @@ class Distinct(_Requirement, frozen=True, kw_only=True):
 
     def measured(self, binary: Binary, /, **_: object) -> tuple[tuple[str, float, float], ...]:
         """Intersection over union of every two digits of one script, held under a bound."""
-        digits = sorted((code - int(chr(code)), glyph) for code, glyph in binary.encoded.items() if chr(code).isdecimal())
+        digits = sorted((code - digit, glyph) for code, glyph in binary.encoded.items() if (digit := decimal(chr(code), None)) is not None)
         return tuple(
-            (f"{a} {b}", overlap, self.bound) for (zero, a), (other, b) in combinations(digits, 2) if zero == other and (overlap := paths.iou(binary.outline(a), binary.outline(b))) >= self.bound
+            (f"{a} {b}", overlap, self.bound)
+            for _, family in groupby(digits, key=lambda entry: entry[0])
+            for a, b in combinations((glyph for _, glyph in family), 2)
+            if (overlap := paths.iou(binary.outline(a), binary.outline(b))) >= self.bound
         )
 
 
@@ -309,7 +316,7 @@ class LineMetrics(_Requirement, frozen=True, kw_only=True, tag="metrics"):
         Returns:
             The line pitch outside its band and each win metric short of the outline extent.
         """
-        upm, line, os2 = binary.upem, _pitch(binary), binary.header.os2
+        upm, line, header = binary.upem, _pitch(binary), binary.header
         low, high = self.pitch or (_pitch(original),) * 2
         extents = (
             *((glyph, box) for glyph in binary.order if (box := binary.extent(glyph))),
@@ -322,8 +329,8 @@ class LineMetrics(_Requirement, frozen=True, kw_only=True, tag="metrics"):
         )
         return (
             *(("line pitch", line, bound) for bound in (min(max(line, low), high),) if bound != line),
-            *nlargest(1, ((f"win ascent at {subject}", box.ymax / upm, os2.us_win_ascent / upm) for subject, box in extents if box.ymax > os2.us_win_ascent), key=lambda breach: breach[1]),
-            *nlargest(1, ((f"win descent at {subject}", -box.ymin / upm, os2.us_win_descent / upm) for subject, box in extents if -box.ymin > os2.us_win_descent), key=lambda breach: breach[1]),
+            *nlargest(1, ((f"win ascent at {subject}", box.ymax / upm, header.us_win_ascent / upm) for subject, box in extents if box.ymax > header.us_win_ascent), key=lambda breach: breach[1]),
+            *nlargest(1, ((f"win descent at {subject}", -box.ymin / upm, header.us_win_descent / upm) for subject, box in extents if -box.ymin > header.us_win_descent), key=lambda breach: breach[1]),
         )
 
 
@@ -417,8 +424,8 @@ def _letter(binary: Binary, form: str, language: str | None, /) -> str:
 
 def _pitch(binary: Binary, /) -> float:
     """Line pitch in em the `hhea` ascender, descender, and line gap state."""
-    hhea = binary.header.hhea
-    return (hhea.ascent - hhea.descent + hhea.line_gap) / binary.upem
+    header = binary.header
+    return (header.ascent - header.descent + header.line_gap) / binary.upem
 
 
 # --- [VERIFICATION]

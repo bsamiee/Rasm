@@ -2,96 +2,60 @@
 
 from collections.abc import Callable, Generator
 from contextlib import contextmanager, ExitStack
-from enum import Enum
 from functools import partial
-from typing import Annotated, ClassVar, Final, TYPE_CHECKING
+from typing import Annotated, ClassVar, Final
 
 import bpy
-from bpy_extras.io_utils import axis_conversion
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
-from expression.extra.result import catch
-from mathutils import Matrix, Vector
+from mathutils import Matrix
 import msgspec
 import numpy
 import PyOpenColorIO
 
 from rasm.imaging.analysis.lighting import LightingReading
 from rasm.imaging.sampling.tiles import SEED_BOUND
-from rasm.records import accumulated, combined, content_hash, Fault, joined, label, Outcome, paired, Positive, Reason, Retention, typed
-from rasm.rendering.lighting.rigs import Arranged, Disk, Gel, PlacedLight, PlacedRig, Point, ReferenceDistribution, ReferenceImage, REFERENCES, Rig, RIGS, Spot, Sun
+from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Reason, typed
+from rasm.records.fields import label, Retention
+from rasm.records.stores import content_hash
+from rasm.rendering.lighting.references import Gel, ReferenceDistribution, ReferenceImage, REFERENCES
+from rasm.rendering.lighting.rigs import Arranged, PlacedLight, PlacedRig, Rig, RIGS
 
 from ...commands.invocations import Popup
-from ...commands.operators import Call, called, Done, Empty, Operator
-from ...data.ids.evaluation import evaluated_depsgraph
+from ...commands.native import called
+from ...commands.operators import Call, Done, Empty, Operator
 from ...data.ids.ids import Handle, IdName
 from ...data.ids.images import Tag
 from ...data.ids.ownership import Mark, Ownership, released, retained, Saved
 from ...data.lifecycle.events import updated
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler
-from ...data.rna.descriptors import converted_value, Descriptor, Value, written
-from ...data.rna.paths import RnaPath, rooted
-from ...data.rna.properties import choices, enum_choices, reconciling
+from ...data.rna.descriptors import Descriptor, written
+from ...data.rna.enums import choices, enum_choices
+from ...data.rna.paths import rooted
+from ...data.rna.properties import reconciling
 from ...data.rna.snapshots import assigned, Snapshot
-from ...nodes import reconcile
-from ...nodes.expressions import lowered
-from ...nodes.graph import Expr, Generated
-from ...nodes.interface import owned
-from ...nodes.reconcile import tree_of
+from ...nodes.content import Generated
 from ...render.color.buffers import lighting
-from ...settings.attachments import Attached, Attachment, Stored
+from ...settings.attachments import Attached, Attachment
+from ...settings.storage import Stored
 from ...ui.layout.members import Member
 from ...ui.layout.rows import FUNCTIONS, OperatorButton, Property
 from ...ui.layout.sections import Section
-from ...ui.layout.values import Store
-from ...ui.screens.areas import AreaQuery, Located
+from ...ui.layout.stores import Store
 from ..collections import created
-from ..objects import active_object, bound_corners, descendants, ObjectState, owned_object, reconciled, spawned, StackEntry
+from ..objects import active_object, descendants, ObjectState, owned_object, reconciled, spawned, StackEntry
 from ..worlds import BackdropSource, reverted, swapped
 from .groups import light_group
 from .linking import LINK_STATE, linked, RECEIVERS
-
-if TYPE_CHECKING:
-    from bpy.stub_internal import rna_enums
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class RigFocus(Enum):
-    """Rig center, valued by its label and description."""
-
-    BOUNDS = ("Bounds", "Midpoint of evaluated bounds of target and descendants")
-    ORIGIN = ("Origin", "Target origin")
-    BONE = ("Bone", "Pose bone head of armature target")
-    CURSOR = ("3D Cursor", "3D cursor location")
-
-
-class RigAxes(Enum):
-    """Azimuth and elevation axes, valued by its label and description."""
-
-    CAMERA = ("Camera", "Scene camera axes")
-    VIEW = ("View", "3D view axes")
-    TARGET = ("Target", "Target object axes")
-    WORLD = ("World", "World +X right, +Z up, and -Y back")
-
+from .photometry import emitted, ies_reconciled
+from .rig_placement import rig_frame, RigSetup
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 LIGHT_TYPE: Final = Descriptor(root=bpy.types.Light, prop=bpy.types.Light.bl_rna.properties["type"])
 
 # --- [MODELS] ---------------------------------------------------------------------------
-
-
-class RigSetup(bpy.types.PropertyGroup):
-    """Focus, axes, linking, and reference of one rig empty."""
-
-    focus: Annotated[str, bpy.props.EnumProperty(name="Focus", description="Rig center", items=choices((focus.name, *focus.value) for focus in RigFocus), default=RigFocus.BOUNDS.name)]
-    bone: Annotated[str, bpy.props.StringProperty(name="Bone", description="Pose bone centering a bone focus")]
-    axes: Annotated[str, bpy.props.EnumProperty(name="Axes", description="Azimuth and elevation axes", items=choices((axes.name, *axes.value) for axes in RigAxes), default=RigAxes.CAMERA.name)]
-    linked: Annotated[bool, bpy.props.BoolProperty(name="Target Alone", description="Lights reach target and descendants alone")]
-    reference: Annotated[bpy.types.Image | None, bpy.props.PointerProperty(type=bpy.types.Image, name="Reference", description="Image a matched rig reads")]
-    size: Annotated[int, bpy.props.IntProperty(name="Reference Size", description="Side of the rendered reference image", min=1, default=256)]
 
 
 class RigState(msgspec.Struct, frozen=True, kw_only=True):
@@ -193,7 +157,7 @@ class LightRig(msgspec.Struct, frozen=True, kw_only=True):
                 self.references(),
             )
 
-    def section(self) -> Section[RigSetup]:
+    def section(self) -> Section:
         """Returns active rig setup with the place, pick, arrange, and remove buttons in its header."""
         return Section(
             key="light_rig",
@@ -270,21 +234,6 @@ def referenced_image(recipe: Callable[[RigState], ReferenceImage], holder: bpy.t
     )
 
 
-def ies_reconciled(light: bpy.types.Light, profile: str | None, identity: Identity) -> Outcome[None]:
-    """Reconciles a Blender 5.4 `ShaderNodeTexIES` light emission graph when `profile` is set, clearing stale owned IES graphs back to default white emission when cleared."""
-    if profile is None or not profile:
-        tree = light.node_tree
-        if tree is None or not owned(tree, identity):
-            return Ok(None)
-        default_emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", 1.0)), socket="Emission")
-        default_root = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", default_emission),), members={"is_active_output": True})
-        return lowered(bpy.types.ShaderNodeTree, default_root).bind(lambda graph: reconcile.reconciled(graph, tree, identity)).map(lambda _: None)
-    ies = Expr(kind=bpy.types.ShaderNodeTexIES, inputs=(("Strength", 1.0),), members={"mode": "EXTERNAL", "filepath": profile}, socket="Fac")
-    emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", (1.0, 1.0, 1.0, 1.0)), ("Strength", ies)), socket="Emission")
-    root = Expr(kind=bpy.types.ShaderNodeOutputLight, inputs=(("Surface", emission),), members={"is_active_output": True})
-    return joined(lambda graph, tree: reconcile.reconciled(graph, tree, identity), lowered(bpy.types.ShaderNodeTree, root), tree_of(light)).map(lambda _: None)
-
-
 # --- [PLACEMENT]
 
 
@@ -302,91 +251,24 @@ def rigged(target: bpy.types.Object, existing: Option[bpy.types.Object], context
     """
 
     def placing(scene: bpy.types.Scene, layer: bpy.types.ViewLayer, config: PyOpenColorIO.Config, rollback: ExitStack) -> Outcome[tuple[bpy.types.Object, ...]]:
-        def measured(setup: RigSetup, state: RigState) -> Outcome[tuple[tuple[Matrix, float], PlacedRig]]:
-            def centered(low: Vector, high: Vector) -> Outcome[Vector]:
-                match RigFocus[setup.focus]:
-                    case RigFocus.ORIGIN:
-                        return Ok(target.matrix_world.translation.copy())
-                    case RigFocus.BONE:
-                        pose = option.of_optional(target.pose).bind(lambda held: catch(lambda: held.bones[setup.bone], exception=KeyError)().to_option())
-                        return pose.map(lambda held: target.matrix_world @ held.head).to_result_with(lambda: Fault.of(Reason.ABSENT, target, member=setup.bone))
-                    case RigFocus.CURSOR:
-                        return Ok(scene.cursor.location.copy())
-                    case RigFocus.BOUNDS:
-                        return Ok((low + high) / 2.0)
+        members = (target, *descendants(target, layer))
 
-            def framed() -> Outcome[Matrix]:
-                world = axis_conversion(from_forward="-Z", from_up="Y")
-
-                def oriented(found: Located) -> Outcome[Matrix]:
-                    match found.area.spaces.active:
-                        case bpy.types.SpaceView3D(region_3d=bpy.types.RegionView3D(view_rotation=rotation)):
-                            return Ok(rotation.to_matrix())
-                        case space:
-                            return Error(Fault.of(Reason.OUTSIDE, f"{found.area!r}.spaces.active.region_3d", type(space).__name__, member=bpy.types.SpaceView3D))
-
-                match RigAxes[setup.axes]:
-                    case RigAxes.CAMERA:
-                        return option.of_optional(scene.camera).map(lambda camera: camera.matrix_world.to_3x3().normalized()).to_result_with(lambda: Fault.of(Reason.ABSENT, scene, member="camera"))
-                    case RigAxes.VIEW:
-                        return rooted(bpy.types.WindowManager, context).bind(lambda manager: AreaQuery(space=bpy.types.SpaceView3D).first(manager.windows)).bind(oriented)
-                    case RigAxes.TARGET:
-                        return Ok(target.matrix_world.to_3x3().normalized() @ world)
-                    case RigAxes.WORLD:
-                        return Ok(world)
-
-            def bounded(found: tuple[tuple[Vector, Vector], Vector, Matrix]) -> Outcome[tuple[Matrix, float]]:
-                (low, high), center, frame = found
-                reach = Vector(tuple(max(abs(lower), abs(upper)) for lower, upper in zip((low - center)[:], (high - center)[:], strict=True)))
-                return converted_value(reach.length, Positive, f"{target!r}.bound_box {low[:]} to {high[:]}").map(lambda radius: (Matrix.LocRotScale(center[:], frame, None).freeze(), radius))
-
-            def prepared(frame: tuple[Matrix, float], measurement: Option[LightingReading]) -> Outcome[tuple[tuple[Matrix, float], PlacedRig]]:
+        def measured(setup: RigSetup, state: RigState, /) -> Outcome[tuple[Matrix, float, PlacedRig]]:
+            def prepared(frame: tuple[Matrix, float], measurement: Option[LightingReading], /) -> Outcome[tuple[Matrix, float, PlacedRig]]:
+                pose, radius = frame
                 return (
                     state.rig
-                    .placements(config, frame[1], measurement)
+                    .placements(config, radius, measurement)
                     .bind(lambda placed: placed.to_result_with(lambda: Fault.of(Reason.ABSENT, setup, member="reference")))
-                    .map(lambda placed: (frame, placed))
+                    .map(lambda placed: (pose, radius, placed))
                 )
 
-            frame = (
-                evaluated_depsgraph(layer)
-                .bind(
-                    lambda depsgraph: (
-                        Ok((Vector(points.min(axis=0).tolist()).freeze(), Vector(points.max(axis=0).tolist()).freeze()))
-                        if (points := bound_corners((target, *descendants(target, layer)), depsgraph)).size
-                        else Error(Fault.of(Reason.ABSENT, target, member="bound_box"))
-                    )
-                )
-                .bind(lambda bounds: combined(lambda center, frame: (bounds, center, frame), centered(*bounds), framed()))
-                .bind(bounded)
-            )
-            return joined(prepared, frame, lighting(setup.reference, config))
+            return joined(prepared, rig_frame(scene, layer, context, target, members, setup), lighting(setup.reference, config))
 
         def lights(rig: bpy.types.Object, home: bpy.types.Collection, placed: PlacedRig, *, alone: bool) -> Outcome[tuple[bpy.types.Object, ...]]:
             aim = Snapshot.of(bpy.types.TrackToConstraint, {("target",): IdName.of(rig), ("track_axis",): "TRACK_NEGATIVE_Z", ("up_axis",): "UP_Y"})
             count = len(placed.lights)
             stale = tuple(block for block, mark in LightRig.lights.held(identity) if mark.of == Some(rig) and mark.slot.filter(lambda slot: slot < count).is_none())
-
-            def emitted(placement: PlacedLight, power: float) -> tuple["rna_enums.LightTypeItems", dict[RnaPath, Value]]:
-                light = placement.light
-                temperature: dict[RnaPath, Value] = {("temperature",): light.temperature} if light.temperature is not None else {}
-                shared: dict[RnaPath, Value] = {
-                    ("energy",): power,
-                    ("exposure",): light.exposure,
-                    ("normalize",): light.normalize,
-                    ("color",): light.color,
-                    ("use_temperature",): light.use_temperature,
-                    **temperature,
-                }
-                match light.emitter:
-                    case Point():
-                        return "POINT", {("shadow_soft_size",): placement.radius, **shared}
-                    case Spot(cone=cone, blend=blend):
-                        return "SPOT", {("shadow_soft_size",): placement.radius, ("spot_size",): cone, ("spot_blend",): blend, **shared}
-                    case Disk(spread=spread):
-                        return "AREA", {("shape",): "DISK", ("size",): 2.0 * placement.radius, ("spread",): spread, **shared}
-                    case Sun():
-                        return "SUN", {("angle",): light.size, **shared}
 
             def spawned_light(slot: int, placement: PlacedLight, power: float) -> Outcome[bpy.types.Object]:
                 kind, values = emitted(placement, power)
@@ -413,12 +295,10 @@ def rigged(target: bpy.types.Object, existing: Option[bpy.types.Object], context
                 ).bind(lambda pair: configured(*pair))
 
             def joined_to(lit_items: tuple[bpy.types.Object, ...]) -> Outcome[tuple[bpy.types.Object, ...]]:
-                members = (target, *descendants(target, layer)) if alone else ()
-                return (
-                    accumulated(linked(item, RECEIVERS, members, LINK_STATE.prop.default, target, context, identity) for item in lit_items).map(lambda _: None)
-                    if alone
-                    else accumulated(RECEIVERS.write(item.light_linking, None) for item in lit_items).map(lambda _: None)
-                ).map(lambda _: lit_items)
+                def write_links(item: bpy.types.Object, /) -> Outcome[object]:
+                    return linked(item, RECEIVERS, members, LINK_STATE.prop.default, target, context, identity) if alone else RECEIVERS.write(item.light_linking, None)
+
+                return accumulated(map(write_links, lit_items)).map(lambda _: lit_items)
 
             def backed() -> Outcome[None]:
                 return placed.background.map(
@@ -438,9 +318,9 @@ def rigged(target: bpy.types.Object, existing: Option[bpy.types.Object], context
                 .bind(lambda lit_items: released(stale).bind(lambda _: LightRig.data.removed(identity)).map(lambda _: lit_items))
             )
 
-        def built(attached: Attached[RigSetup], store: Stored[RigState], state: RigState, placement: tuple[tuple[Matrix, float], PlacedRig]) -> Outcome[tuple[bpy.types.Object, ...]]:
+        def built(attached: Attached[RigSetup], store: Stored[RigState], state: RigState, placement: tuple[Matrix, float, PlacedRig]) -> Outcome[tuple[bpy.types.Object, ...]]:
             setup = attached.struct(source)
-            (matrix, radius), placed = placement
+            matrix, radius, placed = placement
             display = Snapshot.of(bpy.types.Object, {("empty_display_type",): "SPHERE", ("empty_display_size",): radius})
             follow = Snapshot.of(bpy.types.ChildOfConstraint, {("target",): IdName.of(target)})
 
@@ -560,7 +440,6 @@ __all__ = [
     "ReferenceDraw",
     "ReferencePick",
     "RigPick",
-    "RigSetup",
     "rig_arrange",
     "rig_pick",
     "rig_place",

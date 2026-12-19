@@ -10,9 +10,10 @@ import msgspec
 import numpy
 import pytest
 
-from rasm.records import content_hash, Count, Name, RecordFile
-from rasm.testing import settled
+from rasm.records.fields import Count, Name
+from rasm.records.stores import content_hash, RecordFile
 from rasm.testing.bench import allocated, BenchmarkFixture, counted, digest_bytes, fixture_word, traced, written
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

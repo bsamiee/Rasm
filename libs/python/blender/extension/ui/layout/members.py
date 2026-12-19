@@ -9,7 +9,7 @@ from expression import NOTHING, Nothing, Ok, Option, Some
 from expression.collections import seq
 import msgspec
 
-from rasm.records import accumulated, Outcome
+from rasm.records.faults import accumulated, Outcome
 
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Declaration

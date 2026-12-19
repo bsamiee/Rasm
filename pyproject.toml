@@ -674,7 +674,6 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 
 "**/tests/**"                                         = ["assert", "implicit-namespace-package"]                                     # pytest imports each test file by rootdir path, a test root holds no package
 "tests/libs/python/runtime/telemetry/test_records.py" = ["banned-api"]                                                               # A case configures structlog process-wide, the state `telemetry.logger` stands apart from
-"tests/products/cli/foundry/test_checks.py"           = ["import-private-name"]                                                      # A build reaches fontspector reports only after compiling a declared set from its originals, so cases read them through private `_checks`
 "tests/libs/python/runtime/telemetry/test_process.py" = ["banned-api"]                                                               # Cases log through third-party stdlib loggers and read the logger class the scope restores
 "tests/support/python/blender_host/bootstrap.py"      = ["import-outside-top-level", "import-private-name", "private-member-access"] # Test-env site-packages join sys.path before pytest loads, and UI timer mode drives pytest's Config lifecycle hooks
 "tests/support/python/blender_host/plugin.py"         = ["pytest-fixture-autouse"]                                                   # Every Blender test runs over a factory-empty scene whose handlers, runtime scenes, and datablocks are checked at teardown
@@ -684,11 +683,10 @@ task-tags                 = ["---", "TODO", "FIXME", "XXX"]                     
 
 "{libs/python/*/*,products/apps/*/*,products/cli/*,products/developer/refurb/*}/**/*.py" = ["relative-imports"] # Intra-package imports survive wheel remapping and Blender vendoring
 
-"libs/python/blender/extension/data/_lifecycle/reports.py" = ["import-private-name"]                                        # opentelemetry-semantic-conventions holds `process.exit.code` in `_incubating` alone
-"libs/python/blender/rendering/batch/supervision.py"       = ["import-private-name"]                                        # opentelemetry-api holds `EnvironmentSetter` in private `_envcarrier` alone
-"libs/python/runtime/telemetry/_entries.py"                = ["banned-api"]                                                 # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
-"libs/python/runtime/telemetry/export.py"                  = ["import-private-name"]                                        # opentelemetry-api holds the entry point lookup the SDK caches in private `_importlib_metadata` alone
-"libs/python/runtime/telemetry/process.py"                 = ["banned-api", "import-private-name", "private-member-access"] # Composition root the `logging` rows name, opentelemetry-api holds environment carriers and its cached entry point lookup, the SDK its exporter name resolution, and system-metrics its default table in private members alone
+"libs/python/blender/rendering/batch/supervision.py" = ["import-private-name"]                                        # opentelemetry-api holds `EnvironmentSetter` in private `_envcarrier` alone
+"libs/python/runtime/telemetry/entries.py"           = ["banned-api"]                                                 # Holds the stdlib logger under each bound logger, the `logging.getLogger` call every other module leaves to it
+"libs/python/runtime/telemetry/export.py"            = ["import-private-name"]                                        # opentelemetry-api holds the entry point lookup the SDK caches in private `_importlib_metadata` alone
+"libs/python/runtime/telemetry/process.py"           = ["banned-api", "import-private-name", "private-member-access"] # Composition root the `logging` rows name, opentelemetry-api holds environment carriers and its cached entry point lookup, the SDK its exporter name resolution, and system-metrics its default table in private members alone
 
 # --- [TEMPLATES]
 
@@ -852,15 +850,15 @@ ignore_names      = ["[!_]*", "_*_"] # Public names are API, `_x_` and `__x__` n
 
 [tool.pytest]
 addopts                          = [
-    "--disable-plugin-autoload",                                 # Loads the plugins named below alone, never every `pytest11` entry point the environment holds
+    "--disable-plugin-autoload",                          # Loads the plugins named below alone, never every `pytest11` entry point the environment holds
     "-p",
     "hypothesispytest",
     "-p",
-    "pytester",                                                  # Inner pytest runs for the suites of pytest plugins
+    "pytester",                                           # Inner pytest runs for the suites of pytest plugins
     "-p",
     "randomly",
     "-p",
-    "pytest_socket",                                             # Named by its module to distinguish it from Python's `socket` module
+    "pytest_socket",                                      # Named by its module to distinguish it from Python's `socket` module
     "-p",
     "timeout",
     "-p",
@@ -877,7 +875,7 @@ filterwarnings                   = ["error"]
 parametrize_long_str_id_strategy = "disallow"
 strict                           = true
 timeout                          = "30"
-tmp_path_retention_policy        = "failed"                      # Keeps the folders of failed tests alone
+tmp_path_retention_policy        = "failed"               # Keeps the folders of failed tests alone
 
 # --- [TOMBI] ----------------------------------------------------------------------------
 

@@ -11,9 +11,9 @@ import pytest
 from rasm.blender.commands.modal import Gesture, Modal, Travel
 from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
 from rasm.blender.data.lifecycle.registration import Registration
-from rasm.blender_host.plugin import UiPump
-from rasm.records import Outcome
-from rasm.testing import settled
+from rasm.blender_host.events import UiPump
+from rasm.records.faults import Outcome
+from rasm.testing.outcomes import settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -114,6 +114,7 @@ def test_modal_track_cancel_restores_and_releases(addon: ModuleType, ui_pump: Ui
 @pytest.mark.blender_ui
 def test_modal_track_commit_undo_and_redo(addon: ModuleType, ui_pump: UiPump, scene: bpy.types.Scene) -> Generator[float]:
     """`Gesture.TRACK` drag + `LEFTMOUSE` commit applies previewed value, pushes undo, and round-trips through `ed.undo()` and `ed.redo()`."""
+    yield 0.0
     area, region, x, y, threshold = _drag_origin(ui_pump)
     drag_dx, apply_dx = threshold + 37, threshold + 48
     target = bpy.data.objects.new("ModalCommitCube", None)

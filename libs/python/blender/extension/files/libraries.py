@@ -1,7 +1,7 @@
 """Library loads exposing full Blender 5.4 `BlendDataLibraries.load` flags, import records, linked packing, and template escaping."""
 
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import AbstractContextManager, contextmanager, ExitStack
+from contextlib import AbstractContextManager, contextmanager
 from functools import partial
 from pathlib import Path
 from typing import Literal, overload, Self, TYPE_CHECKING, TypedDict, Unpack
@@ -12,7 +12,7 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 from ..data.ids.ids import collection_name, Handle, STORES
 from ..data.rna.descriptors import converted_value, Descriptor, written
@@ -121,21 +121,16 @@ def sourced[T](
     data: bpy.types.BlendData, path: Path, take: Callable[[object], tuple[T, Mapping[str, Sequence[str]]]], **load: Unpack[LoadOptions]
 ) -> Outcome[tuple[T, dict[str, tuple[bpy.types.ID | str | None, ...]]]]:
     """Returns source selection with loaded destination slots, unreadable fault when library load refuses the file."""
-
-    def requested(ends: tuple[object, object]) -> tuple[object, T, Mapping[str, Sequence[str]]]:
-        value, chosen = take(ends[0])
-        seq.iter(lambda row: setattr(ends[1], row[0], list(row[1])))(chosen.items())
-        return ends[1], value, chosen
-
     unreadable = partial(Fault.of, Reason.UNREADABLE, path)
-    with ExitStack() as loading:
 
-        @catch(exception=OSError)
-        def entered(opened: AbstractContextManager[tuple[object, object]]) -> tuple[object, object]:
-            return loading.enter_context(opened)
+    @catch(exception=OSError)
+    def loaded(opened: AbstractContextManager[tuple[object, object]]) -> tuple[T, dict[str, tuple[bpy.types.ID | str | None, ...]]]:
+        with opened as (source, target):
+            value, chosen = take(source)
+            seq.iter(lambda row: setattr(target, row[0], list(row[1])))(chosen.items())
+        return value, {name: tuple(getattr(target, name)) for name in chosen}
 
-        requests = opened_library(data, path, load).map_error(unreadable).bind(lambda opened: entered(opened).map_error(unreadable)).map(requested)
-    return requests.map(lambda held: (held[1], {name: tuple(getattr(held[0], name)) for name in held[2]}))
+    return opened_library(data, path, load).map_error(unreadable).bind(lambda opened: loaded(opened).map_error(unreadable))
 
 
 @contextmanager

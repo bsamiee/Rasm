@@ -11,9 +11,9 @@ import pytest
 from rasm.imaging.color.calibration import Calibration, ChartPlacement, Colors, PublishedChart
 from rasm.imaging.color.processors import REC709_SCENE
 from rasm.imaging.geometry.frames import Homography, Quad
-from rasm.testing import settled
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

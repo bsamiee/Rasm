@@ -21,7 +21,7 @@ import numpy
 from numpy.typing import NDArray
 from typing_extensions import TypeForm
 
-from rasm.records import Fault, Outcome, Reason, typed
+from rasm.records.faults import Fault, Outcome, Reason, typed
 
 from ...errors import HostReason
 from ..ids.ids import IdName

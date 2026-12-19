@@ -11,11 +11,11 @@ from types import MappingProxyType
 from typing import Annotated, Final, Self
 
 from expression import Error, NOTHING, Ok, Option, option
-from expression.collections import Block
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Case, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import Case
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -181,10 +181,11 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
 
         return accumulated(map(spelled, self.parts)).map("".join)
 
-    def parse(self, text: str) -> Outcome[Fields]:
-        """Parses relative extensionless name, requiring repeated fields to agree."""
+    def _parser(self) -> tuple[re.Pattern[str], Callable[[str], Fields | None]]:
         patterns = self.patterns()
         first = {part: index for index, part in reversed(tuple(enumerate(self.parts))) if not isinstance(part, Text)}
+        texts = tuple(field.key for field in patterns if isinstance(field, TextField))
+        numbers = tuple(field.key for field in patterns if isinstance(field, NumberField))
 
         def named(index: int, part: Part) -> str:
             match part:
@@ -194,17 +195,20 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
                     return f"(?P<{part.key}>{patterns[part].pattern})" if first[part] == index else f"(?P={part.key})"
 
         grammar = re.compile("".join(starmap(named, enumerate(self.parts))))
-        return (
-            option
-            .of_optional(grammar.fullmatch(text))
-            .map(
-                lambda found: Fields(
-                    texts={part.key: found[part.key] for part in self.fields if isinstance(part, TextField)},
-                    numbers={part.key: int(found[part.key]) for part in self.fields if isinstance(part, NumberField)},
-                )
-            )
-            .to_result_with(functools.partial(Fault.of, Reason.OUTSIDE, type(self), text, member=grammar.pattern))
-        )
+
+        def parsed(text: str) -> Fields | None:
+            match grammar.fullmatch(text):
+                case None:
+                    return None
+                case found:
+                    return Fields(texts={key: found[key] for key in texts}, numbers={key: int(found[key]) for key in numbers})
+
+        return grammar, parsed
+
+    def parse(self, text: str) -> Outcome[Fields]:
+        """Parses relative extensionless name, requiring repeated fields to agree."""
+        grammar, parsed = self._parser()
+        return option.of_optional(parsed(text)).to_result_with(functools.partial(Fault.of, Reason.OUTSIDE, type(self), text, member=grammar.pattern))
 
     def path(self, root: Path, fields: Fields, *, suffix: str | None = None, written: Callable[[Field], Option[str]] = lambda _: NOTHING) -> Outcome[Path]:
         """Composes path with its file suffix when one is given, refusing one resolving outside root."""
@@ -220,6 +224,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
     def next_version(self, root: Path, fields: Fields, *, stem_suffixes: tuple[str, ...] = ()) -> int:
         """Returns next version past matching files, allowing known suffixes before or without a file extension."""
         held = {key: count for key, count in fields.numbers.items() if key not in {NumberKey.VERSION, NumberKey.FRAME}}
+        _, parse = self._parser()
 
         def spellings(file: Path) -> set[str]:
             relative = file.relative_to(root)
@@ -233,7 +238,7 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
                 for file in root.rglob("*")
                 if file.is_file()
                 for text in spellings(file)
-                for name in self.parse(text).to_option().to_list()
+                if (name := parse(text)) is not None
                 if NumberKey.VERSION in name.numbers and fields.texts.items() <= name.texts.items() and held.items() <= name.numbers.items()
             ),
             default=0,
@@ -246,9 +251,8 @@ class OutputName(msgspec.Struct, frozen=True, kw_only=True):
 def stepped(text: str, offset: int) -> Option[str]:
     """Steps version tokens matching last version, keeping token widths."""
     return (
-        Block
-        .of_seq(reversed(VERSION.findall(text)))
-        .try_head()
+        option
+        .of_optional(next(reversed(VERSION.findall(text)), None))
         .map(int)
         .filter(lambda last: last + offset >= 0)
         .map(lambda last: VERSION.sub(lambda found: found[0].removesuffix(found[1]) + f"{last + offset:0{len(found[1])}d}" if int(found[1]) == last else found[0], text))

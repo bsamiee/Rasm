@@ -11,35 +11,32 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.nodes.expressions import column, sampled
-from rasm.blender.nodes.graph import Expr, rgba, xyz
-from rasm.blender.render.compositor import color_ops
-from rasm.blender.render.compositor.color_ops import curved, from_ycc, hsy, logarithmic, matrixed, nonnegative, preserved, ycc
-from rasm.blender.render.compositor.effects import CompositorRecord, GraphInputs, Mix
+from rasm.blender.nodes.sampling import column, sampled
+from rasm.blender.nodes.terms import Expr, rgba, xyz
+from rasm.blender.render.compositor import color_ops, grading, luts
+from rasm.blender.render.compositor.color_ops import from_ycc, hsy, logarithmic, matrixed, nonnegative, preserved, ycc
+from rasm.blender.render.compositor.effects import CompositorRecord, Mix
+from rasm.blender.render.compositor.inputs import GraphInputs
+from rasm.blender.render.compositor.luts import curved
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.imaging.color.colorimetry import st2084_eotf, st2084_oetf
 from rasm.imaging.color.luts import Lattice
 from rasm.imaging.color.processors import converted, lin_to_log
-from rasm.records import Outcome
-from rasm.testing import settled
+from rasm.records.faults import Outcome
+from rasm.testing.outcomes import settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class _LogRoundtrip(CompositorRecord, frozen=True, kw_only=True):
-    """Forward then inverse `logarithmic` transform."""
+class _LogGrade(CompositorRecord, frozen=True, kw_only=True):
+    """Logarithmic transform with an optional inverse pass."""
+
+    round_trip: bool = False
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        return logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, shell.color).bind(lambda logged: logarithmic(PyOpenColorIO.TRANSFORM_DIR_INVERSE, logged))
-
-
-class _LogForward(CompositorRecord, frozen=True, kw_only=True):
-    """Forward `logarithmic` transform."""
-
-    @override
-    def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        return logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, shell.color)
+        forward = logarithmic(PyOpenColorIO.TRANSFORM_DIR_FORWARD, shell.color)
+        return forward.bind(lambda logged: logarithmic(PyOpenColorIO.TRANSFORM_DIR_INVERSE, logged)) if self.round_trip else forward
 
 
 class _HsyRoundtrip(CompositorRecord, frozen=True, kw_only=True):
@@ -51,14 +48,14 @@ class _HsyRoundtrip(CompositorRecord, frozen=True, kw_only=True):
 
 
 class _ToneGrade(CompositorRecord, frozen=True, kw_only=True):
-    """Non-trivial 5-zone `color_ops.tone` matching OCIO `GradingToneTransform`."""
+    """Non-trivial 5-zone `grading.tone` matching OCIO `GradingToneTransform`."""
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        def zone(rgb: tuple[float, float, float], master: float, start: float, width: float) -> color_ops.Zone:
-            return color_ops.Zone(rgb=(xyz(rgb[0])["X"], xyz(rgb[1])["X"], xyz(rgb[2])["X"]), master=xyz(master, 0.0, 0.0)["X"], start=xyz(start, 0.0, 0.0)["X"], width=xyz(width, 0.0, 0.0)["X"])
+        def zone(rgb: tuple[float, float, float], master: float, start: float, width: float) -> grading.Zone:
+            return grading.Zone(rgb=(xyz(rgb[0])["X"], xyz(rgb[1])["X"], xyz(rgb[2])["X"]), master=xyz(master, 0.0, 0.0)["X"], start=xyz(start, 0.0, 0.0)["X"], width=xyz(width, 0.0, 0.0)["X"])
 
-        return color_ops.tone(
+        return grading.tone(
             shell.color,
             blacks=zone((1.05, 0.98, 1.0), 1.04, 0.0, 4.0),
             shadows=zone((0.95, 1.0, 1.08), 1.05, 2.0, 7.0),
@@ -70,15 +67,18 @@ class _ToneGrade(CompositorRecord, frozen=True, kw_only=True):
 
 
 class _LutGrade(CompositorRecord, frozen=True, kw_only=True):
-    """Tetrahedral 3D LUT via `color_ops.latticed`."""
+    """Tetrahedral 3D LUT via `luts.latticed`."""
 
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
-        cdl_tx = PyOpenColorIO.CDLTransform(slope=[1.15, 0.95, 1.05], offset=[0.02, -0.01, 0.01], power=[1.05, 0.98, 1.02], sat=1.1)
-        return color_ops.latticed("lut_probe", "LutProbe", shell.config, cdl_tx, Lattice(size=17), shell.color)
+        return luts.latticed("lut_probe", "LutProbe", shell.config, _lut_transform(), Lattice(size=17), shell.color)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def _lut_transform() -> PyOpenColorIO.CDLTransform:
+    return PyOpenColorIO.CDLTransform(slope=[1.15, 0.95, 1.05], offset=[0.02, -0.01, 0.01], power=[1.05, 0.98, 1.02], sat=1.1)
 
 
 def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -> None:
@@ -176,10 +176,10 @@ def test_compositor_logarithmic_hsy_tone_lut_and_zero_alpha_match_ocio(
         dtype=numpy.float32,
     )
 
-    log_rt = eval_effect(_LogRoundtrip(), plane, Mix.STRAIGHT)
+    log_rt = eval_effect(_LogGrade(round_trip=True), plane, Mix.STRAIGHT)
     assert_pixels_close(log_rt, plane, atol=2e-3, label="logarithmic-roundtrip")
 
-    log_fwd = eval_effect(_LogForward(), plane, Mix.REPLACE)
+    log_fwd = eval_effect(_LogGrade(), plane, Mix.REPLACE)
     ocio_log = settled(converted(ocio_config, lin_to_log(), plane[..., :3].reshape(-1, 3))).reshape((*plane.shape[:2], 3))
     assert_pixels_close(log_fwd[..., :3], ocio_log, atol=2e-3, label="logarithmic-vs-ocio")
 
@@ -202,7 +202,7 @@ def test_compositor_logarithmic_hsy_tone_lut_and_zero_alpha_match_ocio(
 
     unit_plane = numpy.clip(opaque, 0.0, 1.0)
     lut_out = eval_effect(_LutGrade(), unit_plane, Mix.REPLACE)
-    cdl_tx = PyOpenColorIO.CDLTransform(slope=[1.15, 0.95, 1.05], offset=[0.02, -0.01, 0.01], power=[1.05, 0.98, 1.02], sat=1.1)
+    cdl_tx = _lut_transform()
     ocio_cdl = settled(converted(ocio_config, cdl_tx, unit_plane[..., :3].reshape(-1, 3))).reshape((*unit_plane.shape[:2], 3))
     assert_pixels_close(lut_out[..., :3], ocio_cdl, atol=5e-3, label="tetrahedral-lut-vs-ocio")
 

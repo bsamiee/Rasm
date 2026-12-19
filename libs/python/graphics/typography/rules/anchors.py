@@ -21,7 +21,7 @@ lazy from ufo2ft.featureWriters.markFeatureWriter import LIGA_SEPARATOR, MARK_PR
 lazy from ufo2ft.filters.propagateAnchors import anchors_traversing_components, get_xy_rotation, rename_anchor_for_scale
 lazy from ufoLib2.objects import Component
 
-lazy from rasm.records import Outcome
+lazy from rasm.records.faults import Outcome
 
 from ..faces.declaration import Band, Code, Em, Ratio, Script
 from . import measures

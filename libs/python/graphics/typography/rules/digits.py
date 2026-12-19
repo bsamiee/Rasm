@@ -6,7 +6,7 @@ import msgspec
 lazy from expression import Ok
 lazy from fontTools.misc.transform import Transform
 
-lazy from rasm.records import Outcome
+lazy from rasm.records.faults import Outcome
 
 from ..faces.declaration import Advance, Em, Ratio, Script
 from . import measures

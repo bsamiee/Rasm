@@ -15,9 +15,9 @@ import tifffile
 from rasm.imaging.color.processors import basis, REC709_SCENE
 from rasm.imaging.files.documents import Document, LayerGroup, LinearRaw, PixelLayer
 from rasm.imaging.geometry.lenses import Optics
-from rasm.testing import settled
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted, written
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

@@ -1,6 +1,6 @@
 """View layer passes: Blender 5.4 pass kinds, engine flags, denoising pass names, requests, used layers, presets, and AOV and light group sync."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 import enum
 import functools
@@ -13,20 +13,22 @@ from expression.collections import Block, seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, label, Outcome, paired, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
+from rasm.records.fields import label
 
-from ...commands.operators import Answer, called, tallied, Unchanged
+from ...commands.native import called
+from ...commands.operators import Answer, tallied, Unchanged
 from ...data.ids.ownership import retained
 from ...data.lifecycle.identity import Identity
 from ...data.rna.conditions import Condition, Setting
 from ...data.rna.descriptors import Descriptor, written
 from ...data.rna.paths import id_data, rooted, Struct
 from ...errors import HostReason
-from ...nodes.interface import socket_at
-from ...nodes.reconcile import nested
+from ...nodes.sockets import socket_at
+from ...nodes.trees import nested
 from ...scene.materials import stored, Utility
 from ...settings.presets import Preset
-from ...ui.layout.values import Listing
+from ...ui.layout.presets import Listing
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -120,8 +122,6 @@ DENOISING_DEPTH: Final = "Denoising Depth"
 CYCLES_DENOISING_PASSES: Final = (DENOISING_ALBEDO, DENOISING_SPECULAR_ALBEDO, DENOISING_NORMAL, DENOISING_ROUGHNESS, DENOISING_DEPTH)
 CYCLES_DENOISING_MOTION_PASSES: Final = ("Denoising Backward Motion", "Denoising Specular Motion")
 EEVEE_DENOISING_PASSES: Final = (DENOISING_DEPTH, DENOISING_NORMAL, DENOISING_ROUGHNESS, DENOISING_DIFFUSE_ALBEDO, DENOISING_SPECULAR_ALBEDO)
-DEPRECATED_PASS_FLAGS: Final = frozenset({(bpy.types.ViewLayerEEVEE, "use_pass_bloom")})
-PASS_FLAG_PREFIXES: Final = ("use_pass_", "pass_debug_", "pass_render_", "denoising_store_")
 ENGINE: Final = Descriptor(root=bpy.types.Scene, owner=("render",), prop=bpy.types.RenderSettings.bl_rna.properties["engine"])
 CYCLES: Final = Setting(descriptor=ENGINE, accepted=("CYCLES",))
 EEVEE: Final = Setting(descriptor=ENGINE, accepted=("BLENDER_EEVEE",))
@@ -153,12 +153,15 @@ class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
                 (owner, Descriptor(root=bpy.types.ViewLayer, owner=path, prop=prop))
                 for path, owner, properties in structs
                 for prop in properties
-                if isinstance(prop, bpy.types.BoolProperty) and not prop.is_readonly and prop.identifier.startswith(PASS_FLAG_PREFIXES) and (owner, prop.identifier) not in DEPRECATED_PASS_FLAGS
+                if isinstance(prop, bpy.types.BoolProperty)
+                and not prop.is_readonly
+                and prop.identifier.startswith(("use_pass_", "pass_debug_", "pass_render_", "denoising_store_"))
+                and (owner, prop.identifier) != (bpy.types.ViewLayerEEVEE, "use_pass_bloom")
             )
         )
 
     @functools.cached_property
-    def families(self) -> Mapping[Family, tuple[frozenset[Descriptor], frozenset[Descriptor], frozenset[Descriptor]]]:
+    def families(self) -> Mapping[Family, Mapping[LightSlot, frozenset[Descriptor]]]:
         """Direct, indirect, and color flags of each family, the flags named `use_pass_<family>_<slot>` on any owner."""
 
         def identifier(flag: Descriptor) -> str:
@@ -166,22 +169,18 @@ class PassFlags(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         named = {name: frozenset(flags) for name, flags in groupby(sorted((flag for _, flag in self.every), key=identifier), key=identifier)}
 
-        def slot(family: Family, kind: LightSlot) -> frozenset[Descriptor]:
-            return named.get(f"use_pass_{str(family.name).lower()}_{kind}", frozenset())
-
-        return {family: (slot(family, LightSlot.DIRECT), slot(family, LightSlot.INDIRECT), slot(family, LightSlot.COLOR)) for family in Family}
+        return {family: {slot: named.get(f"use_pass_{str(family.name).lower()}_{slot}", frozenset()) for slot in LightSlot} for family in Family}
 
     @functools.cached_property
     def lobes(self) -> frozenset[Descriptor]:
         """Every family flag."""
-        return frozenset(flag for slots in self.families.values() for slot in slots for flag in slot)
+        return frozenset(flag for slots in self.families.values() for flags in slots.values() for flag in flags)
 
     def enabled_for(self, totals: Family, derived: Derived, ids: CryptomatteKind) -> frozenset[Descriptor]:
         """Returns flags the families summed, the derived layers, and the ID kinds read."""
+        requested = {slot for kind, slot in ((Derived.DIRECT_LIGHT, LightSlot.DIRECT), (Derived.INDIRECT_LIGHT, LightSlot.INDIRECT)) if kind in derived}
         return frozenset(entity.flag for entity in ids).union(
-            *(slot for family in totals for slot in self.families[family]),
-            *(direct | color for direct, _, color in self.families.values() if Derived.DIRECT_LIGHT in derived),
-            *(indirect | color for _, indirect, color in self.families.values() if Derived.INDIRECT_LIGHT in derived),
+            *(flags for family, slots in self.families.items() for slot, flags in slots.items() if family in totals or slot in requested or (requested and slot is LightSlot.COLOR)),
             {DEPTH} if derived & (Derived.DEPTH_MAP | Derived.INVERSE_DEPTH) else (),
         )
 
@@ -212,27 +211,29 @@ class PassRequest(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def denoising(cls, layer: str, *, engine: str | None = None, motion: bool = False) -> Outcome[Self]:
         """Returns the denoising data pass request for Cycles, EEVEE, or both engines in Blender 5.4."""
+
+        def flag(owner: str, member: str = "denoising_store_passes") -> Outcome[Descriptor[bpy.types.BoolProperty]]:
+            return Descriptor.resolve(bpy.types.ViewLayer, (owner, member), bpy.types.BoolProperty)
+
+        def request(form: type[Self], accepted: Setting, flags: Iterable[Descriptor]) -> Self:
+            return form(layer=layer, flags=frozenset(flags), condition=Some(accepted))
+
         match engine:
             case "BLENDER_EEVEE":
-                return Descriptor.resolve(bpy.types.ViewLayer, ("eevee", "denoising_store_passes"), bpy.types.BoolProperty).map(
-                    lambda flag: cls(layer=layer, flags=frozenset({flag}), condition=Some(EEVEE))
-                )
-            case "CYCLES":
-                paths = (("cycles", "denoising_store_passes"), *(("cycles", "denoising_store_motion_passes") for _ in range(int(motion))))
-                return accumulated(Descriptor.resolve(bpy.types.ViewLayer, path, bpy.types.BoolProperty) for path in paths).map(
-                    lambda flags: cls(layer=layer, flags=frozenset(flags), condition=Some(CYCLES))
-                )
-            case None:
-                eevee = Descriptor.resolve(bpy.types.ViewLayer, ("eevee", "denoising_store_passes"), bpy.types.BoolProperty)
-                cycles = Descriptor.resolve(bpy.types.ViewLayer, ("cycles", "denoising_store_passes"), bpy.types.BoolProperty)
-                motion_flag = Descriptor.resolve(bpy.types.ViewLayer, ("cycles", "denoising_store_motion_passes"), bpy.types.BoolProperty) if motion else Error(Fault.of(Reason.ABSENT, "motion"))
-                resolved = tuple(flag for outcome in (eevee, cycles, *(motion_flag for _ in range(int(motion)))) for flag in outcome.to_option().to_list())
-                accepted = tuple(name for name, outcome in (("CYCLES", cycles), ("BLENDER_EEVEE", eevee)) if outcome.is_ok())
-                return (
-                    Ok(cls(layer=layer, flags=frozenset(resolved), condition=Some(Setting(descriptor=ENGINE, accepted=accepted))))
-                    if resolved
-                    else paired(eevee, cycles).map(lambda pair: cls(layer=layer, flags=frozenset(pair), condition=Some(DENOISING_ENGINES)))
-                )
+                return flag("eevee").map(lambda held: request(cls, EEVEE, (held,)))
+            case "CYCLES" | None:
+                extra = (flag("cycles", "denoising_store_motion_passes"),) if motion else ()
+                cycles = flag("cycles")
+                match engine:
+                    case "CYCLES":
+                        return accumulated((cycles, *extra)).map(lambda flags: request(cls, CYCLES, flags))
+                    case _:
+                        eevee = flag("eevee")
+                        resolved = tuple(flag for result in (eevee, cycles, *extra) for flag in result.to_option().to_list())
+                        accepted = tuple(name for name, result in (("CYCLES", cycles), ("BLENDER_EEVEE", eevee)) if result.is_ok())
+                        return (
+                            Ok(request(cls, Setting(descriptor=ENGINE, accepted=accepted), resolved)) if resolved else paired(eevee, cycles).map(lambda flags: request(cls, DENOISING_ENGINES, flags))
+                        )
             case unsupported:
                 return Error(Fault.of(Reason.OUTSIDE, "denoising render engine", unsupported, member="CYCLES, BLENDER_EEVEE"))
 

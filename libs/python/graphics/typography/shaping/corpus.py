@@ -6,9 +6,11 @@ lazy from unicodedata import category
 
 import msgspec
 
+from ..faces.names import Form
+
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_JOINS = (("", ""), ("", "\N{ZERO WIDTH JOINER}"), ("\N{ZERO WIDTH JOINER}", "\N{ZERO WIDTH JOINER}"), ("\N{ZERO WIDTH JOINER}", ""))
+_JOINS = tuple(("\N{ZERO WIDTH JOINER}" * form.right, "\N{ZERO WIDTH JOINER}" * form.left) for form in Form)
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

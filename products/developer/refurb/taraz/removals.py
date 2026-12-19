@@ -7,7 +7,8 @@ from typing import override, Self
 from mypy.nodes import CallExpr
 from refurb.checks.common import is_true_literal
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 
 # --- [ERRORS] ---------------------------------------------------------------------------
 
@@ -33,7 +34,7 @@ class ErrorDiscardedRemovalFailure(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports the flag by keyword and by position."""
 
         def ignoring(call: CallExpr) -> bool:

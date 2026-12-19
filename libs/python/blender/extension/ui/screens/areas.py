@@ -10,9 +10,9 @@ from expression import Error, NOTHING, Nothing, Ok, Option, option, Some, try_do
 from expression.collections import seq
 import msgspec
 
-from rasm.records import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
-from ...commands.operators import called, Operation, Setting
+from ...commands.native import called, Operation, Setting
 from ...data.rna.conditions import Condition, satisfied
 from ...data.rna.descriptors import Descriptor, Value, written
 from ...data.rna.paths import Native, RnaPath, root_in, rooted, Struct, struct_at
@@ -42,11 +42,17 @@ class AreaRef(msgspec.Struct, frozen=True, kw_only=True):
         try:
             screen = window.screen
             uid = screen.session_uid
-            regular = next((index for index, candidate in enumerate(screen.areas) if candidate == area), None)
-            if regular is not None:
-                return Some(cls(screen_uid=uid, index=regular, is_global=False))
-            global_index = next((index for index, candidate in enumerate(window.global_areas) if candidate == area), None)
-            return Some(cls(screen_uid=uid, index=global_index, is_global=True)) if global_index is not None else NOTHING
+            return option.of_optional(
+                next(
+                    (
+                        cls(screen_uid=uid, index=index, is_global=global_area)
+                        for global_area, collection in ((False, screen.areas), (True, window.global_areas))
+                        for index, candidate in enumerate(collection)
+                        if candidate == area
+                    ),
+                    None,
+                )
+            )
         except ReferenceError:
             return NOTHING
 
@@ -66,18 +72,22 @@ class Located(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def resolve(cls, ref: AreaRef, *, ui_type: Option[str] = NOTHING) -> Option[Self]:
         """Resolves a live `(window, area)` from `(screen.session_uid, area_index)` with live area validation."""
-
-        def matching(window: bpy.types.Window) -> Option[Self]:
-            screen = window.screen
-            if screen.session_uid != ref.screen_uid:
-                return NOTHING
-            collection = window.global_areas if ref.is_global else screen.areas
-            if not (0 <= ref.index < len(collection)):
-                return NOTHING
-            area = collection[ref.index]
-            return Some(cls(window=window, area=area)) if all(area.ui_type == expected for expected in ui_type.to_list()) else NOTHING
-
-        return option.of_optional(next((found for manager in bpy.data.window_managers for window in manager.windows for found in matching(window).to_list()), None))
+        expected = ui_type.to_optional()
+        return option.of_optional(
+            next(
+                (
+                    cls(window=window, area=area)
+                    for manager in bpy.data.window_managers
+                    for window in manager.windows
+                    if window.screen.session_uid == ref.screen_uid
+                    for collection in (window.global_areas if ref.is_global else window.screen.areas,)
+                    if 0 <= ref.index < len(collection)
+                    for area in (collection[ref.index],)
+                    if expected is None or area.ui_type == expected
+                ),
+                None,
+            )
+        )
 
     @property
     def ref(self) -> Option[AreaRef]:
@@ -377,13 +387,24 @@ def render_viewer(space: bpy.types.Space | None, /) -> Option[RenderViewerState]
 
 def render_viewer_image(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor, /) -> Option[bpy.types.Image]:
     """Resolves the image displayed by a Blender 5.4 Render Viewer via `Scene.viewer_image`, `Scene.render_image`, or `SpaceImageEditor.image`."""
-    match space.is_render_viewer, space.render_stage, space.render_display_compositor:
-        case True, "COMPOSITOR", "ACTIVE_VIEWER":
-            return option.of_optional(scene.viewer_image).or_else_with(lambda: option.of_optional(space.image))
-        case True, _, _:
-            return option.of_optional(scene.render_image).or_else_with(lambda: option.of_optional(space.image))
-        case False, _, _:
-            return option.of_optional(space.image)
+    match space:
+        case bpy.types.SpaceImageEditor(is_render_viewer=True, render_stage="COMPOSITOR", render_display_compositor="ACTIVE_VIEWER"):
+            image = scene.viewer_image
+        case bpy.types.SpaceImageEditor(is_render_viewer=True):
+            image = scene.render_image
+        case _:
+            image = None
+    return option.of_optional(image).or_else_with(lambda: option.of_optional(space.image))
+
+
+def editor_image(context: bpy.types.Context, /) -> Option[bpy.types.Image]:
+    """Returns the current image editor's displayed image, including its active render pass."""
+    scene = root_in(bpy.types.Scene, context).to_optional()
+
+    def shown(space: bpy.types.SpaceImageEditor) -> Option[bpy.types.Image]:
+        return option.of_optional(space.image) if scene is None else render_viewer_image(scene, space)
+
+    return root_in(bpy.types.SpaceImageEditor, context).bind(shown)
 
 
 # --- [REGIONS]
@@ -427,9 +448,13 @@ def to_view(located: Located, x: float, y: float) -> Option[tuple[float, float]]
     """Returns editor coordinates of located region pixels without NumPy wrapping, Nothing without a region."""
 
     def viewed(region: bpy.types.Region) -> tuple[float, float]:
-        view_x, view_y = region.view2d.region_to_view(x, y)
-        scale = view_scale(located.area)
-        return float(view_x) / scale, float(view_y) / scale
+        coords: object = region.view2d.region_to_view(x, y)
+        match coords:
+            case float(view_x), float(view_y):
+                scale = view_scale(located.area)
+                return view_x / scale, view_y / scale
+            case _:
+                raise TypeError(coords)
 
     return located.region.map(viewed)
 
@@ -454,6 +479,7 @@ __all__ = [
     "SplitStep",
     "Step",
     "areas",
+    "editor_image",
     "flipped",
     "quadded",
     "redrawn",

@@ -16,16 +16,17 @@ import mathutils
 import networkx
 import numpy
 
-from rasm.records import accumulated, combined, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
 from rasm.rendering.outputs import Fields, NumberKey, OutputName, TextKey
 
-from ...commands.operators import Answer, answered, Call, Done, Empty, Operator, Placement, Unchanged
+from ...commands.operators import Answer, answered, Call, Done, Empty, Operator, Unchanged
+from ...commands.placements import Placement
 from ...data.ids.ownership import retained
 from ...data.lifecycle.identity import Identity
 from ...data.rna.conditions import Scenes, ViewLayers
 from ...data.rna.descriptors import Descriptor, Value, written
+from ...data.rna.enums import choices, enum_choices
 from ...data.rna.paths import rooted
-from ...data.rna.properties import choices, enum_choices
 from ...data.rna.snapshots import Applied, Snapshot
 from ...errors import HostReason
 from ...scene.collections import walked

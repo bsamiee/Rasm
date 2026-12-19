@@ -1,10 +1,12 @@
 """Darkroom proofs: every stock look rendered beside the pinned model, and the active effect's main property stepped across a parameter test strip, each compared as slices of the latest captured render."""
 
-from collections.abc import Callable, Hashable
+from collections.abc import Callable, Hashable, Mapping
+from functools import partial
+import math
 from typing import Annotated, Final
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 
@@ -13,7 +15,8 @@ from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.rna.descriptors import Value
 from rasm.blender.data.rna.paths import rooted
 from rasm.blender.nodes.interface import InterfacePanel, Socket
-from rasm.blender.render.compositor.effects import captured, CompositorEffect, EffectScale, entered, Entry, snapshot, valued
+from rasm.blender.render.compositor.effects import CompositorEffect, EffectScale, Entry
+from rasm.blender.render.compositor.inputs import captured, entered, snapshot, valued
 from rasm.blender.render.compositor.recipes import Valued
 from rasm.blender.render.outputs.results import active_render_slot
 from rasm.blender.render.previews.tiles import Tiled
@@ -21,14 +24,14 @@ from rasm.blender.settings.attachments import Attachment
 from rasm.blender.ui.images.slices import SlicePicture, SliceView
 from rasm.blender.ui.resources.theme import Metrics
 from rasm.blender.ui.screens.areas import AreaRef, Located
-from rasm.records import ContentHash, Fault, Outcome, Reason
+from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.stores import ContentHash
 
-from ..catalog import chain, stacks, tiles
+from ..catalog import effect_chain
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 MAX_STRIPS: Final = 9
-MIN_SPREAD: Final = 1.0 / 1024.0
 MAX_SPREAD: Final = 1024.0
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -38,7 +41,7 @@ class TestStrip(bpy.types.PropertyGroup):
     """Strip count and the share of the main property's usual range one strip spans across a parameter test strip."""
 
     count: Annotated[int, bpy.props.IntProperty(name="Strips", description="Candidates across the test strip", min=5, max=MAX_STRIPS, default=7)]
-    spread: Annotated[float, bpy.props.FloatProperty(name="Spread", description="Share of the usual range the whole strip spans", min=MIN_SPREAD, max=MAX_SPREAD, default=1.0)]
+    spread: Annotated[float, bpy.props.FloatProperty(name="Spread", description="Share of the usual range the whole strip spans", min=1.0 / MAX_SPREAD, max=MAX_SPREAD, default=1.0)]
 
 
 class Stepped(msgspec.Struct, frozen=True, kw_only=True):
@@ -47,21 +50,19 @@ class Stepped(msgspec.Struct, frozen=True, kw_only=True):
     entry: bpy.types.SceneCompositorEffect
     effect: CompositorEffect
     record: Entry
-    values: dict[Key, Value]
+    values: Mapping[Key, Value]
     socket: Socket
     current: float
 
     @property
     def usual(self) -> tuple[float, float]:
         """Everyday range of the main property, its domain while undeclared."""
-        low, high = self.effect.usual or (self.socket.min_value or 0.0, self.socket.max_value or 1.0)
-        return float(low), float(high)
+        return self.effect.usual or (option.of_optional(self.socket.min_value).default_value(0.0), option.of_optional(self.socket.max_value).default_value(1.0))
 
     @property
     def domain(self) -> tuple[float, float]:
         """Hard range of the main socket."""
-        low, high = self.socket.min_value, self.socket.max_value
-        return -float("inf") if low is None else float(low), float("inf") if high is None else float(high)
+        return option.of_optional(self.socket.min_value).default_value(-math.inf), option.of_optional(self.socket.max_value).default_value(math.inf)
 
     def span(self, spread: float) -> float:
         """Total parameter span for one spread share of the usual range."""
@@ -73,17 +74,17 @@ class Stepped(msgspec.Struct, frozen=True, kw_only=True):
         low, high = self.domain
         return self.span(spread) <= (high - low) + 1e-9
 
-    def candidates(self, strip: TestStrip, spread: float | None = None) -> tuple[float, ...]:
+    def candidates(self, count: int, spread: float, /) -> tuple[float, ...]:
         """Monotonic strip values centered on the current value and clamped as a window inside the socket domain."""
         low, high = self.domain
-        total = min(self.span(strip.spread if spread is None else spread), high - low)
+        total = min(self.span(spread), high - low)
         start = max(low, min(self.current - total * 0.5, high - total))
-        step = total / (strip.count - 1)
-        return tuple(start + index * step for index in range(strip.count))
+        step = total / (count - 1)
+        return tuple(start + index * step for index in range(count))
 
     def tiled(self, value: float) -> Tiled:
         """Entry record with its main input replaced by `value`."""
-        return Valued(structure=self.record, values=snapshot({**self.values, self.socket.key: value}))
+        return Valued(self.record, values=snapshot({**self.values, self.socket.key: value}))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -94,7 +95,7 @@ def proof_revision(identity: Identity, context: bpy.types.Context) -> Option[Con
     match context.scene, context.space_data:
         case bpy.types.Scene() as scene, bpy.types.SpaceImageEditor(image=bpy.types.Image(type="RENDER_RESULT")) as space:
             index, _ = active_render_slot(scene, space)
-            return tiles.proxy_key(identity, scene, slot=index)
+            return effect_chain.tiles.proxy_key(identity, scene, slot=index)
         case _:
             return NOTHING
 
@@ -116,7 +117,7 @@ def pictured[K: Hashable](
                 pictures = tuple(
                     SlicePicture(key=(key, captured_key), label=label, pixels=preview.pixels, pinned=pinned)
                     for key, tile_key, label, record, scale, pinned in held
-                    for preview in tiles.sample(identity, scene, slot(area, tile_key), record, side=side, scale=scale).to_list()
+                    for preview in effect_chain.tiles.sample(identity, scene, slot(area, tile_key), record, side=side, scale=scale).to_list()
                 )
                 return pictures if len(pictures) == len(held) else ()
 
@@ -127,7 +128,7 @@ def pictured[K: Hashable](
 
 def released(identity: Identity, scene: bpy.types.Scene, area: AreaRef, keys: tuple[str, ...]) -> Outcome[None]:
     """Releases every candidate tile of one editor area."""
-    seq.iter(lambda key: tiles.released(identity, scene, slot(area, key)))(keys)
+    seq.iter(lambda key: effect_chain.tiles.released(identity, scene, slot(area, key)))(keys)
     return Ok(None)
 
 
@@ -147,13 +148,16 @@ def current(identity: Identity, context: bpy.types.Context, captured_key: Conten
 def look_candidates(scene: bpy.types.Scene) -> Outcome[tuple[tuple[str | None, str, str, Tiled, EffectScale, bool], ...]]:
     """Pinned model of the current stack, then every stock look across all pages."""
     effects = scene.compositor_effects
-    return Ok(((None, "Model", "Model", effects[-1].name if effects else (), EffectScale.BROAD, True), *((name, name, name, look, EffectScale.BROAD, False) for name, look in stacks.looks.items())))
+    return Ok((
+        (None, "Model", "Model", effects[-1].name if effects else (), EffectScale.BROAD, True),
+        *((name, name, name, look, EffectScale.BROAD, False) for name, look in effect_chain.stacks.looks.items()),
+    ))
 
 
 def choose_look(identity: Identity, context: bpy.types.Context, key: tuple[str | None, ContentHash]) -> Outcome[None]:
     """Applies the chosen look at full strength in one undo step, the pinned model keeping the current stack."""
     stem, captured_key = key
-    return current(identity, context, captured_key).bind(lambda _: Ok(None) if stem is None else stacks.applied_look(identity, context, stem, 100).map(lambda _: None))
+    return current(identity, context, captured_key).bind(lambda _: Ok(None) if stem is None else effect_chain.stacks.applied_look(identity, context, stem, 100).map(lambda _: None))
 
 
 # --- [STRIP]
@@ -172,46 +176,27 @@ def scalar_value(held: Value, /) -> Option[float]:
 
 def stepped(identity: Identity, scene: bpy.types.Scene) -> Outcome[Stepped]:
     """Reads the active entry, its effect's main socket, and the scalar value it holds there."""
-    match scene.compositor_effects.active:
-        case bpy.types.SceneCompositorEffect() as entry:
-            pass
-        case _:
-            return Error(Fault.of(Reason.ABSENT, scene.compositor_effects, member="active Darkroom entry"))
+    missing = Fault.of(Reason.ABSENT, scene.compositor_effects, member="active Darkroom entry")
 
-    def sockets(effect: CompositorEffect) -> dict[Key, Socket]:
-        return {key: item[0] for key, item, _, _ in effect.interface.walked() if not isinstance(item, InterfacePanel)}
-
-    def read(effect: CompositorEffect, main: Key, socket: Socket) -> Outcome[Stepped]:
-        return effect.read(identity, entry).bind(
-            lambda record: (
-                captured(identity, entry)
-                .map(valued)
-                .bind(
-                    lambda values: (
-                        option
-                        .of_optional(values.get(main))
-                        .bind(scalar_value)
-                        .map(lambda held: Stepped(entry=entry, effect=effect, record=record, values=dict(values), socket=socket, current=held))
-                        .to_result_with(lambda: Fault.of(Reason.ABSENT, entry.name, member=main))
-                    )
-                )
-            )
-        )
-
-    return (
-        chain
-        .row(identity, entry)
-        .to_result_with(lambda: Fault.of(Reason.ABSENT, scene.compositor_effects, member="active Darkroom entry"))
-        .bind(
-            lambda effect: (
+    def selected(entry: bpy.types.SceneCompositorEffect, row: CompositorEffect) -> Outcome[Stepped]:
+        def measured(socket: Socket, record: Entry, values: Mapping[Key, Value]) -> Outcome[Stepped]:
+            return (
                 option
-                .of_optional(effect.main)
-                .bind(lambda main: option.of_optional(sockets(effect).get(main)).map(lambda socket: (main, socket)))
-                .to_result_with(lambda: Fault.of(Reason.ABSENT, effect.title, member="main property"))
-                .bind(lambda held: read(effect, *held))
+                .of_optional(values.get(socket.key))
+                .bind(scalar_value)
+                .map(lambda number: Stepped(entry=entry, effect=row, record=record, values=values, socket=socket, current=number))
+                .to_result_with(lambda: Fault.of(Reason.ABSENT, entry.name, member=socket.key))
             )
+
+        socket = next((item[0] for key, item, _, _ in row.interface.walked() if key == row.main and not isinstance(item, InterfacePanel)), None)
+        return (
+            option
+            .of_optional(socket)
+            .to_result_with(lambda: Fault.of(Reason.ABSENT, row.title, member="main property"))
+            .bind(lambda held: joined(partial(measured, held), row.read(identity, entry), captured(identity, entry).map(valued)))
         )
-    )
+
+    return option.of_optional(scene.compositor_effects.active).to_result(missing).bind(lambda entry: effect_chain.rows.row(identity, entry).to_result(missing).bind(partial(selected, entry)))
 
 
 def strip_candidates(identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[tuple[float, str, str, Tiled, EffectScale, bool], ...]]:
@@ -227,7 +212,7 @@ def strip_candidates(identity: Identity, scene: bpy.types.Scene) -> Outcome[tupl
                 held.effect.scale,
                 False,
             )
-            for index, value in enumerate(held.candidates(strip))
+            for index, value in enumerate(held.candidates(strip.count, strip.spread))
         )
 
     return stepped(identity, scene).bind(lambda held: STRIP.read(identity, scene).map(lambda strip: candidates(held, strip)))
@@ -246,10 +231,7 @@ def respread(call: Call[Empty], factor: float, refusal: str) -> Outcome[Answer]:
 
     def scaled(held: Stepped, strip: TestStrip) -> Outcome[Answer]:
         spread = strip.spread * factor
-        prop = try_downcast(bpy.types.FloatProperty, TestStrip.bl_rna.properties["spread"])
-        floor = prop.hard_min if prop is not None else MIN_SPREAD
-        ceiling = prop.hard_max if prop is not None else MAX_SPREAD
-        match floor <= spread <= ceiling and held.within_domain(spread):
+        match 1.0 / MAX_SPREAD <= spread <= MAX_SPREAD and held.within_domain(spread):
             case True:
                 strip.spread = spread
                 return Ok(Done(notes=(("INFO", f"{held.socket.title} strip spans {spread:.4g} of its usual range"),)))
@@ -278,8 +260,8 @@ proof: Final = SliceView(
     key="compare_render_looks",
     read=lambda identity, context: pictured(identity, context, look_candidates, "Compare Render Looks"),
     choose=choose_look,
-    release=Some(lambda identity, scene, area: released(identity, scene, area, ("Model", *stacks.looks))),
-    refreshes=(tiles.changed,),
+    release=Some(lambda identity, scene, area: released(identity, scene, area, ("Model", *effect_chain.stacks.looks))),
+    refreshes=(effect_chain.tiles.changed,),
     spaces="IMAGE_EDITOR",
 )
 strip_proof: Final = SliceView(
@@ -287,7 +269,7 @@ strip_proof: Final = SliceView(
     read=lambda identity, context: pictured(identity, context, lambda scene: strip_candidates(identity, scene), "Parameter Test Strip"),
     choose=choose_value,
     release=Some(lambda identity, scene, area: released(identity, scene, area, tuple(f"strip-{index}" for index in range(MAX_STRIPS)))),
-    refreshes=(tiles.changed, (STRIP, "spread"), (STRIP, "count")),
+    refreshes=(effect_chain.tiles.changed, (STRIP, "spread"), (STRIP, "count")),
     spaces="IMAGE_EDITOR",
     page_size=MAX_STRIPS,
 )
@@ -295,4 +277,4 @@ rows: Final = (STRIP, proof, strip_proof, finer_strip, wider_strip)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["STRIP", "Stepped", "TestStrip", "finer_strip", "proof", "proof_revision", "rows", "strip_proof", "wider_strip"]
+__all__ = ["STRIP", "Stepped", "TestStrip", "finer_strip", "proof", "proof_revision", "rows", "stepped", "strip_proof", "wider_strip"]

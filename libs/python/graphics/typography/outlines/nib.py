@@ -26,15 +26,10 @@ def _ribbons(outline: tuple[tuple[Point, ...], ...], start: tuple[float, float],
                 return (segment,)
 
     return tuple(
-        (
-            tuple(
-                Point(x=x + dx, y=y + dy, on=len(piece) == 2 or index != 1)
-                for (dx, dy), ordered in ((end, tuple(enumerate(piece))), (start, tuple(enumerate(piece))[::-1]))
-                for index, (x, y) in ordered
-            ),
-        )
+        (tuple(Point(x=x + dx, y=y + dy, on=len(piece) == 2 or index != 1) for (dx, dy), ordered in ((end, indexed), (start, reversed(indexed))) for index, (x, y) in ordered),)
         for segment in paths.segments(outline, closed=closed)
         for piece in split(segment)
+        for indexed in (tuple(enumerate(piece)),)
     )
 
 

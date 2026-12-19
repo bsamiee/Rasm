@@ -1,65 +1,58 @@
-"""Render plans, Blender 5.4 preflight audits (OCIO config, HDR video, GPU canvas limit, interface lock), temporal follow-ups, and queue observations."""
+"""Render plans, temporal follow-up jobs, and queue observations."""
 
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
 import copy
 import datetime
 from enum import auto, Enum
-from functools import cache, cached_property, partial
+from functools import cached_property, partial
 from itertools import chain, product
-from math import prod
-import os
 from pathlib import Path
 import subprocess
 import threading
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, override, Self
+from typing import Annotated, Final, Self
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
-from expression.collections import Block, seq
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import portalocker
 
-from rasm.records import accumulated, content_hash, existing, Fault, Faults, joined, Outcome, paired, Reason, RecordFile
+from rasm.records.faults import accumulated, Fault, Faults, joined, Outcome, paired, Reason
+from rasm.records.stores import content_hash, RecordFile
 from rasm.rendering.batch.control import leased
+from rasm.rendering.batch.host import HostCommands, RunCommand, RunFile
 from rasm.rendering.batch.notices import Endpoint, Listener, Notice, published
+from rasm.rendering.batch.processes import terminate_child
 from rasm.rendering.batch.queue import Ending, FixedCamera, Frames, JobCamera, MarkedCamera, Marker, observed, Progress, RenderQueue
-from rasm.rendering.batch.supervision import cleared, HostCommands, LocalMachine, Run, RunCommand, RunFile, spawned, terminate_child
+from rasm.rendering.batch.supervision import LocalMachine, Run
 from rasm.rendering.batch.targets import JobFile, Renderon, Target
-from rasm.rendering.errors import RenderReason
-from rasm.rendering.outputs import NumberKey, Output, OutputName, TextKey
+from rasm.rendering.outputs import NumberKey, OutputName, TextKey
 
-from ...commands.invocations import Popup
-from ...commands.operators import Answer, Call, Done, Empty, Operator, Placement
-from ...data.ids.evaluation import evaluated_depsgraph
-from ...data.ids.ids import embedded_tree
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, Resource
-from ...data.rna import conditions
 from ...data.rna.conditions import Setting
 from ...data.rna.descriptors import Descriptor
-from ...data.rna.paths import rna_definition, rooted, Struct
-from ...data.rna.properties import case_choices, enum_choices
+from ...data.rna.enums import case_choices, enum_choices
+from ...data.rna.paths import rooted
 from ...data.rna.snapshots import Snapshot, SNAPSHOT_DECODER
 from ...errors import HostReason
-from ...nodes.reconcile import nested
+from ...nodes.trees import nested
 from ...settings.attachments import Attached, Attachment
 from ...settings.presets import Preset
 from ...ui.elements.panels import Preference
-from ...ui.layout.rows import OperatorButton
 from ...ui.layout.sections import Section
-from ...ui.layout.values import Store
+from ...ui.layout.stores import Store
 from ..layers.passes import layer_of, used
 from ..layers.routing import PassRouting
-from ..outputs.formats import validate_hdr_video
-from ..outputs.framing import capacity, Framed, Framing
+from ..outputs.framing import Framed
 from ..outputs.paths import OutputPath, Pathed, ScenePaths
 from .execution import Render
-from .sets import Members
+from .members import Members
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -83,25 +76,6 @@ TARGET_CHOICES: Final = case_choices(Target)
 DEFAULT_TARGET: Final = TARGET_CHOICES[0][4]
 
 # --- [MODELS] ---------------------------------------------------------------------------
-
-
-class Folder(conditions.Condition, frozen=True, kw_only=True):
-    """Writable output folder of the scene frame path."""
-
-    @override
-    def holds(self, context: bpy.types.Context, item: Option[Struct] = NOTHING) -> bool:
-        return option.of_optional(context.scene).map(lambda scene: existing(Path(scene.render.frame_path()))).filter(lambda folder: os.access(folder, os.W_OK)).is_some()
-
-    @property
-    @override
-    def message(self) -> str:
-        return f"writable {rna_definition(bpy.types.RenderSettings).properties['filepath'].name} folder"
-
-
-class Shader(bpy.types.PropertyGroup):
-    """Shader node class to list material users of."""
-
-    kind: Annotated[str, bpy.props.EnumProperty(name="Shader", description="Shader node class to find", items=lambda _owner, _context: shader_rows(shader_kinds()))]
 
 
 class Dispatch(bpy.types.PropertyGroup):
@@ -273,119 +247,12 @@ SENT_DECODER: Final = msgspec.json.Decoder(Sent)
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
-class Preflight(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Audit operators and dispatch condition."""
-
-    # --- [CONDITIONS]
-
-    condition: ClassVar[conditions.AllOf] = (
-        Pathed.unsaved
-        & conditions.Count(
-            collection=Descriptor(root=bpy.types.Scene, prop=bpy.types.Scene.bl_rna.properties["view_layers"]),
-            where=Some(conditions.Setting(descriptor=Descriptor(root=bpy.types.ViewLayer, prop=bpy.types.ViewLayer.bl_rna.properties["use"]))),
-        )
-        & Folder()
-        & conditions.Job(kind="RENDER")
-    )
-
-    # --- [COMMANDS]
-
-    @cached_property
-    def operators(self) -> tuple[Operator[Empty] | Operator[Shader], ...]:
-        """Audit operators in section order."""
-        return (
-            Operator.of(Empty, icon=Some("CHECKMARK"), options=frozenset())(self.audit_file),
-            Operator.of(Empty, options=frozenset())(self.list_users),
-            Operator.of(Shader, invoke=Some(Popup[Shader](partial(bpy.types.WindowManager.invoke_search_popup))), options=frozenset(), primary=Some("kind"))(self.list_shader_users),
-            Operator.of(Empty, options=frozenset())(self.measure_view_layer),
-            Operator.of(Empty, icon=Some("FILE_BLEND"), options=frozenset())(self.open_library),
-        )
-
-    @staticmethod
-    def audit_file(call: Call[Empty]) -> Outcome[Answer]:
-        """Reports missing files, empty material slots, empty group or image nodes, and Blender 5.4 OCIO, HDR video, and compositor canvas findings."""
-        scene_check = option.of_optional(call.context.scene).map(preflight_scene).default_value(Ok(None))
-        return Ok(Done(skipped=paired(file_audit(), scene_check).swap().default_value(())))
-
-    @staticmethod
-    def list_users(call: Call[Empty]) -> Outcome[Answer]:
-        """Reports the data-blocks using the active data-block."""
-        return active_id(call.context).map(lambda block: Done(notes=tuple(("INFO", repr(user)) for user in bpy.data.user_map(subset=(block,))[block])))
-
-    @staticmethod
-    def list_shader_users(call: Call[Shader]) -> Outcome[Answer]:
-        """Reports the materials using a shader node, groups included."""
-        kind = call.properties.kind
-        return (
-            Block
-            .of_seq(shader_kinds())
-            .filter(lambda shader: shader.__name__ == kind)
-            .try_head()
-            .to_result_with(lambda: Fault.of(Reason.ABSENT, "bpy.types", member=kind))
-            .map(
-                lambda shader: Done(
-                    notes=tuple(
-                        ("INFO", repr(material))
-                        for material in bpy.data.materials
-                        for tree in option.of_optional(material.node_tree).to_list()
-                        if any(isinstance(node, shader) for held in nested((tree,)) for node in held.nodes)
-                    )
-                )
-            )
-        )
-
-    @staticmethod
-    def measure_view_layer(call: Call[Empty]) -> Outcome[Answer]:
-        """Reports the evaluated instance geometry and loaded image memory of the view layer."""
-
-        def counted(depsgraph: bpy.types.Depsgraph) -> Answer:
-            data = tuple(item.data for instance in depsgraph.object_instances for item in option.of_optional(instance.object).to_list())
-            meshes = tuple(mesh for mesh in data if isinstance(mesh, bpy.types.Mesh))
-            images = tuple(image for block in depsgraph.ids for image in (block.original,) if isinstance(image, bpy.types.Image))
-            counts = {
-                "Objects": len(data),
-                "Vertices": sum(len(mesh.vertices) for mesh in meshes),
-                "Faces": sum(len(mesh.polygons) for mesh in meshes),
-                "Triangles": sum(len(mesh.loop_triangles) for mesh in meshes),
-            }
-            memory = sum(prod(image.size) * image.channels * (4 if image.is_float else 1) for image in images)
-            return Done(notes=(*(("INFO", f"{name} {count:,}") for name, count in counts.items()), ("INFO", f"Images {len(images):,} ({memory / 2**20:,.1f} MiB)")))
-
-        return rooted(bpy.types.ViewLayer, call.context).bind(evaluated_depsgraph).map(counted)
-
-    @staticmethod
-    def open_library(call: Call[Empty]) -> Outcome[Answer]:
-        """Opens the library of the active data-block in a new Blender process."""
-
-        def opened(block: bpy.types.ID) -> Outcome[Answer]:
-            match block if isinstance(block, bpy.types.Library) else block.library:
-                case bpy.types.Library() as library:
-                    return spawned((bpy.app.binary_path, bpy.path.abspath(library.filepath)), detached=True).map(lambda _: Done())
-                case None:
-                    return Error(Fault.of(Reason.ABSENT, block, member="library"))
-
-        return active_id(call.context).bind(opened)
-
-    # --- [REGISTRATION]
-
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
-        """Returns audit operators for registration."""
-        return self.operators
-
-    # --- [SECTIONS]
-
-    @cached_property
-    def section(self) -> Section:
-        """Audit buttons and Find Missing Files."""
-        return Section(key="preflight", rows=(*(OperatorButton(target=row) for row in self.operators), OperatorButton(target=Placement(bpy.ops.file.find_missing_files))))
-
-
 class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, dict=True):
     """Plans temporal deliveries and binds the reconstruction to the job scene's settings."""
 
     key: Key
     form: type[G]
-    blended: Callable[[G, TemporalPlane, TemporalPlane | None, TemporalPlane | None], Pixels]
+    blended: Callable[[G, TemporalPlane, TemporalPlane | None, TemporalPlane | None], Outcome[Pixels]]
 
     @cached_property
     def settings(self) -> Attachment[G]:
@@ -393,13 +260,13 @@ class FollowUp[G: FollowUpSettings](msgspec.Struct, frozen=True, kw_only=True, d
         return Attachment(key=self.key, form=self.form, owner=bpy.types.Scene)
 
     @cached_property
-    def section(self) -> Section[G]:
+    def section(self) -> Section:
         """Scene settings and presets."""
         return Section(key=self.key, store=Some(Store(attachment=self.settings, presets=Some(Preset(key=self.key, decoder=SNAPSHOT_DECODER)))))
 
     def blended_frame(self, identity: Identity, scene: bpy.types.Scene, center: TemporalPlane, previous: TemporalPlane | None, following: TemporalPlane | None) -> Outcome[Pixels]:
         """Reconstructs the current layer and view from the available neighbors."""
-        return self.settings.read(identity, scene).map(lambda settings: self.blended(settings, center, previous, following))
+        return self.settings.read(identity, scene).bind(lambda settings: self.blended(settings, center, previous, following))
 
     def planned(self, identity: Identity, plan: Plan) -> Outcome[Plan]:
         """Declares producer and delivery scopes without writing authored scene data."""
@@ -507,13 +374,11 @@ class QueueState:
 
     def terminate_preparing(self) -> bool:
         """Terminates and reaps any active background preparation child, returning True when a live process was stopped."""
-        match self.preparing:
-            case Some((_, process)):
-                self.preparing = NOTHING
-                if process.poll() is None:
-                    terminate_child(process, owned=True)
-                    return True
-                return False
+        preparing, self.preparing = self.preparing, NOTHING
+        match preparing:
+            case Some((_, process)) if process.poll() is None:
+                terminate_child(process, owned=True)
+                return True
             case _:
                 return False
 
@@ -689,7 +554,7 @@ class Dispatcher(msgspec.Struct, frozen=True):
                 .filter(lambda now: not now.active)
                 .filter(lambda now: now.progress.filter(lambda pair: pair[0].ending is Ending.SUCCEEDED).is_some())
                 .bind(lambda now: now.sent.bind(lambda sent: sent.local(self.host)))
-                .map(lambda run: cleared(run.stem, self.host))
+                .map(lambda run: self.host.clear(run.stem))
                 .default_value(Ok(None)),
                 crashed.map(Error).default_value(Ok(None)),
             ).map(lambda _: pending)
@@ -719,97 +584,6 @@ def scene_of(name: str) -> Outcome[bpy.types.Scene]:
 def ranged(scene: bpy.types.Scene) -> Frames:
     """Returns inclusive frame range and step of scene."""
     return Frames(start=scene.frame_start, end=scene.frame_end, step=scene.frame_step)
-
-
-# --- [PREFLIGHT]
-
-
-def preflight_ocio() -> Outcome[None]:
-    """Checks Blender 5.4 `bpy.data.colorspace` OCIO configuration status."""
-    colorspace = bpy.data.colorspace
-    checks: tuple[Outcome[None], ...] = (
-        Error(Fault.of(RenderReason.INVALID_OCIO_CONFIG, colorspace.ocio_config_path or colorspace.ocio_config_source, member="OpenColorIO configuration failed to load"))
-        if colorspace.is_failed_opencolorio_config
-        else Ok(None),
-        Error(Fault.of(RenderReason.INVALID_OCIO_CONFIG, colorspace.ocio_config_path or colorspace.ocio_config_source, member="OpenColorIO colorspace, display, or view missing"))
-        if colorspace.is_missing_opencolorio_config
-        else Ok(None),
-    )
-    return accumulated(checks).map(lambda _: None)
-
-
-def preflight_scene(scene: bpy.types.Scene, *, require_lock_interface: bool = False) -> Outcome[None]:
-    """Runs Blender 5.4 render preflight checks: OCIO health, HDR video codec/depth, GPU compositor texture cap, and interface lock."""
-    framing = Framing.of(scene.render)
-    has_effects = scene.render.use_compositing and any(entry.enable_for_render for entry in scene.compositor_effects)
-    lock_check: Outcome[None] = (
-        Error(Fault.of(Reason.UNMET, scene.render, member="use_lock_interface required when mutating SceneCompositorEffect during render"))
-        if require_lock_interface and has_effects and not scene.render.use_lock_interface
-        else Ok(None)
-    )
-    canvas_check: Outcome[None] = capacity(scene, framing.pixels()) if scene.render.use_compositing else Ok(None)
-    return accumulated((preflight_ocio(), validate_hdr_video(scene), canvas_check, lock_check)).map(lambda _: None)
-
-
-def templated(path: OutputPath, scope: JobScope, scene: bpy.types.Scene, frames: Frames) -> Outcome[None]:
-    """Accumulates output path faults and missing layer, pass, or frame template fields."""
-    layers = option.of_optional(scope.layer).map(lambda layer: (layer,)).default_with(lambda: tuple(layer.name for layer in used(scene)))
-    keys = path.name.keys
-    varied = (
-        *((TextKey.LAYER,) if len(layers) > 1 and TextKey.LAYER not in keys else ()),
-        *((TextKey.PASS,) if not keys & {TextKey.PASS, TextKey.OUTPUT} else ()),
-        *((NumberKey.FRAME,) if len(frames.numbers) > 1 and NumberKey.FRAME not in keys else ()),
-    )
-    return paired(
-        accumulated(path.literal(layer, output, NOTHING, frames.start) for layer in layers for output in Output),
-        accumulated(Error(Fault.of(HostReason.REQUIRED, f"{{{field}}} in output template to name one file per {field}")) for field in varied),
-    ).map(lambda _: None)
-
-
-def active_id(context: bpy.types.Context) -> Outcome[bpy.types.ID]:
-    """Reads editor `context.id`, absent when unset."""
-    absent = partial(Fault.of, Reason.ABSENT, "bpy.context", member="id")
-    return catch(lambda: context.id, exception=AttributeError)().map_error(absent).bind(lambda value: option.of_optional(value).to_result_with(absent))
-
-
-def file_audit() -> Outcome[None]:
-    """Accumulates missing files, empty material slots, group nodes with no group tree, and image texture nodes with no image."""
-
-    def absent(owner: object, key: str) -> Outcome[None]:
-        """Returns absent fault naming owner and key."""
-        return Error(Fault.of(Reason.ABSENT, owner, member=key))
-
-    lost: list[Outcome[None]] = []
-
-    def visited(owner: bpy.types.ID, path: str, _: bpy.types.BlendDataPathMeta) -> None:
-        absolute = Path(os.path.abspath(bpy.path.abspath(path, library=owner.library)))
-        if not absolute.exists():
-            lost.append(absent(owner, str(absolute)))
-
-    bpy.data.file_path_foreach(visited, flags={"SKIP_PACKED", "SKIP_WEAK_REFERENCES", "EXPAND_TOKENS", "EXPAND_SEQUENCES"})
-    nodes = tuple(node for tree in (*(tree for block in bpy.data.all_ids for tree in embedded_tree(block).to_list()), *bpy.data.node_groups) for node in tree.nodes)
-    return accumulated((
-        *lost,
-        *(absent(item, str(index)) for item in bpy.data.objects for index, slot in enumerate(item.material_slots) if slot.material is None),
-        *(
-            absent(node, "node_tree")
-            for node in nodes
-            if isinstance(node, bpy.types.ShaderNodeGroup | bpy.types.CompositorNodeGroup | bpy.types.GeometryNodeGroup | bpy.types.TextureNodeGroup | bpy.types.NodeCustomGroup)
-            and node.node_tree is None
-        ),
-        *(absent(node, "image") for node in nodes if isinstance(node, bpy.types.ShaderNodeTexImage | bpy.types.ShaderNodeTexEnvironment) and node.image is None),
-    )).map(lambda _: None)
-
-
-def shader_kinds() -> tuple[type[bpy.types.ShaderNode], ...]:
-    """Returns every registered `ShaderNode` subclass in `bpy.types`."""
-    return tuple(kind for kind in map(partial(getattr, bpy.types), dir(bpy.types)) if isinstance(kind, type) and issubclass(kind, bpy.types.ShaderNode) and kind is not bpy.types.ShaderNode)
-
-
-@cache
-def shader_rows(kinds: tuple[type[bpy.types.ShaderNode], ...]) -> tuple[tuple[str, str, str], ...]:
-    """Returns enum rows of shader classes, cached so the host's dynamic enum reads keep their strings."""
-    return tuple((kind.__name__, rna.name, rna.description) for kind in kinds for rna in (rna_definition(kind),))
 
 
 # --- [TEMPORAL]
@@ -903,7 +677,6 @@ __all__ = [
     "Observed",
     "Pixels",
     "Plan",
-    "Preflight",
     "PrepareArguments",
     "QueuePreferences",
     "QueueState",
@@ -911,17 +684,10 @@ __all__ = [
     "Refused",
     "RenderScope",
     "Sent",
-    "Shader",
     "Temporal",
     "TemporalPlane",
-    "file_audit",
     "neighbors",
-    "preflight_ocio",
-    "preflight_scene",
     "ranged",
     "reserved",
     "scene_of",
-    "shader_kinds",
-    "shader_rows",
-    "templated",
 ]

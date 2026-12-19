@@ -4,11 +4,11 @@ from io import BytesIO
 
 from fontTools.ttLib import TTFont
 
-from rasm.testing import settled
 from rasm.testing.bench import BenchmarkFixture, digest_bytes, traced
+from rasm.testing.outcomes import settled
 from rasm.typography.builds import constructed, Construction
 from rasm.typography.faces.declaration import Face
-from rasm.typography.faces.glyphs import Joinings
+from rasm.typography.faces.joining import Joinings
 from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.runs import Binary
 

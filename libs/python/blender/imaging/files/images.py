@@ -1,49 +1,31 @@
-"""Image files, formats, storage settings, JPEG generation loss, and atomic writes."""
+"""Image file reads, color tags, and atomic writes."""
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 import contextlib
-from enum import StrEnum
 import functools
 import itertools
 import pathlib
 from types import MappingProxyType
-from typing import Annotated, Final, get_args, Literal, Self
+from typing import Final, Self
 
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
-import imagecodecs
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.records import Case, combined, committed, Fault, joined, Outcome, Reason
+from rasm.records.faults import combined, Fault, joined, Outcome, Reason
+from rasm.records.stores import committed
 
-from .buffers import checked, Coded, Coding, Depth, pixels, unassociated
+from .buffers import checked, Coded, Depth, pixels
+from .formats import Format, Storage
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Subsampling = Literal["4:4:4", "4:2:2", "4:2:0", "4:1:1"]
 type CicpCode = tuple[int, int, int, int]
-
-
-class Codec(StrEnum):
-    """Codec without level, its value the OpenImageIO compression name."""
-
-    NONE = "none"
-    RLE = "rle"
-    ZIPS = "zips"
-    PIZ = "piz"
-    PXR24 = "pxr24"
-    B44 = "b44"
-    B44A = "b44a"
-    HTJ2K256 = "htj2k256"
-    ZSTD = "zstd"
-    LZW = "lzw"
-    PACKBITS = "packbits"
-    LOSSLESS = "lossless"
 
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -52,19 +34,6 @@ UNTAGGED: Final = ("default_byte", "default_float")
 
 # --- [TABLES] ---------------------------------------------------------------------------
 
-DEPTH_WRITERS: Final = MappingProxyType({
-    Depth.UINT8: frozenset({"bmp", "dpx", "fits", "ico", "iff", "jpeg", "jpeg2000", "png", "pnm", "rla", "sgi", "targa", "tiff", "webp"}),
-    Depth.UINT16: frozenset({"dpx", "iff", "jpeg2000", "png", "pnm", "rla", "sgi", "tiff"}),
-    Depth.HALF: frozenset({"openexr", "tiff"}),
-    Depth.FLOAT: frozenset({"dpx", "fits", "hdr", "openexr", "pnm", "rla", "tiff"}),
-})
-CODEC_WRITERS: Final = MappingProxyType({
-    Codec.NONE: frozenset({"openexr", "tiff"}),
-    **dict.fromkeys((Codec.RLE, Codec.ZIPS, Codec.PIZ, Codec.PXR24, Codec.B44, Codec.B44A, Codec.HTJ2K256), frozenset({"openexr"})),
-    Codec.ZSTD: frozenset({"openexr", "tiff"}),
-    **dict.fromkeys((Codec.LZW, Codec.PACKBITS), frozenset({"tiff"})),
-    Codec.LOSSLESS: frozenset({"webp"}),
-})
 INTEROP_TO_CICP: Final[Mapping[str, CicpCode]] = MappingProxyType({
     "srgb_rec709_display": (1, 13, 0, 1),
     "srgb_rec709_scene": (1, 13, 0, 1),
@@ -91,156 +60,6 @@ INTEROP_TO_CICP: Final[Mapping[str, CicpCode]] = MappingProxyType({
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class Plain(Case, frozen=True, kw_only=True):
-    """Codec without level."""
-
-    margin = 0
-    codec: Codec = Codec.NONE
-
-    @property
-    def writers(self) -> frozenset[str]:
-        """Writers the codec names."""
-        return CODEC_WRITERS[self.codec]
-
-    @property
-    def lossy(self) -> bool:
-        """Whether codec discards data."""
-        return self.codec in {Codec.PXR24, Codec.B44, Codec.B44A}
-
-    @property
-    def attributes(self) -> tuple[tuple[str, OpenImageIO.TypeDesc, str | int], ...]:
-        """Spec attributes the codec sets."""
-        return (("compression", OpenImageIO.TypeString, self.codec.value),)
-
-
-class Deflate(Case, frozen=True, kw_only=True):
-    """Lossless zlib deflate at a level."""
-
-    writers = frozenset({"openexr", "png", "tiff"})
-    lossy = False
-    margin = 0
-    level: Annotated[int, msgspec.Meta(ge=1, le=9)] = 6
-
-    @property
-    def attributes(self) -> tuple[tuple[str, OpenImageIO.TypeDesc, str | int], ...]:
-        """Spec attributes the level sets."""
-        return (("compression", OpenImageIO.TypeString, f"zip:{self.level}"), ("png:compressionLevel", OpenImageIO.TypeInt, self.level))
-
-
-class Dwa(Case, frozen=True, kw_only=True):
-    """Lossy DCT compression of OpenEXR color channels."""
-
-    writers = frozenset({"openexr"})
-    lossy = True
-    level: Annotated[int, msgspec.Meta(ge=0, le=450)] = 45
-
-    @property
-    def margin(self) -> int:
-        """Half-float headroom level quantization needs."""
-        return 2048 + 32 * self.level if self.level <= 50 else 3624 + 128 * (self.level - 50)
-
-    @property
-    def attributes(self) -> tuple[tuple[str, OpenImageIO.TypeDesc, str | int], ...]:
-        """Spec attributes the level sets."""
-        return (("compression", OpenImageIO.TypeString, f"dwaa:{self.level}"),)
-
-
-class Quality(Case, frozen=True, kw_only=True):
-    """Lossy compression at an encoder quality."""
-
-    writers = frozenset({"jpeg", "webp"})
-    lossy = True
-    margin = 0
-    level: Annotated[int, msgspec.Meta(ge=0, le=100)] = 90
-
-    @property
-    def attributes(self) -> tuple[tuple[str, OpenImageIO.TypeDesc, str | int], ...]:
-        """Spec attributes the quality sets."""
-        return (("CompressionQuality", OpenImageIO.TypeInt, self.level),)
-
-
-type Compression = Plain | Deflate | Dwa | Quality
-
-
-class Storage(msgspec.Struct, frozen=True, kw_only=True):
-    """Stored depth, compression, and the coding of integer depths."""
-
-    depth: Depth = Depth.FLOAT
-    compression: Option[Compression] = NOTHING
-    coding: Coding = Coding.ROUNDED
-
-    @property
-    def attributes(self) -> tuple[tuple[str, OpenImageIO.TypeDesc, str | int], ...]:
-        """Spec attributes of compression, none for writer default."""
-        return self.compression.map(lambda compression: compression.attributes).default_value(())
-
-    def stored(self, plane: NDArray[numpy.float32], /) -> Outcome[NDArray[Coded]]:
-        """Returns associated float values as stored: integer depths coded from unassociated values, half floats clipped to the largest half less compression margin, or `FAILED` fault."""
-        match self.depth:
-            case Depth.UINT8 | Depth.UINT16:
-                return self.depth.coded(unassociated(plane), self.coding)
-            case Depth.HALF:
-                bound = float(numpy.finfo(numpy.float16).max) - self.compression.map(lambda compression: compression.margin).default_value(0)
-                return Ok(numpy.clip(plane, -bound, bound))
-            case Depth.FLOAT:
-                return Ok(plane)
-
-
-class Format(msgspec.Struct, frozen=True, kw_only=True):
-    """OpenImageIO extension list entry."""
-
-    name: str
-    extensions: tuple[str, *tuple[str, ...]]
-
-    @classmethod
-    def readable(cls) -> tuple[Self, ...]:
-        """Returns every format a reader exists for in OpenImageIO extension list order."""
-        entries = (entry.partition(":") for entry in OpenImageIO.get_string_attribute("extension_list").split(";"))
-        return tuple(cls(name=name, extensions=(first, *rest)) for name, _, suffixes in entries for first, *rest in (suffixes.split(","),))
-
-    @classmethod
-    def writable(cls) -> tuple[Self, ...]:
-        """Returns readable formats the output format list names with a depth."""
-        writers = frozenset(OpenImageIO.get_string_attribute("output_format_list").split(","))
-        return tuple(row for row in cls.readable() if row.name in writers and row.depths)
-
-    @classmethod
-    def writer(cls, name: str) -> Option[Self]:
-        """Returns the writable format named `name`, `NOTHING` for a format OpenImageIO does not write."""
-        return option.of_optional(next((row for row in cls.writable() if row.name == name), None))
-
-    @classmethod
-    def of(cls, path: pathlib.Path) -> Outcome[Self]:
-        """Returns the writable format OpenImageIO picks for `path`, `OUTSIDE` fault naming every writable suffix and the OpenImageIO refusal."""
-        return (
-            option
-            .of_optional(OpenImageIO.ImageOutput.create(str(path)))
-            .bind(lambda output: cls.writer(output.format_name()))
-            .to_result_with(lambda: Fault.of(Reason.OUTSIDE, path, OpenImageIO.geterror() or path.suffix, member=", ".join(suffix for row in cls.writable() for suffix in row.suffixes)))
-        )
-
-    @property
-    def suffixes(self) -> tuple[str, *tuple[str, ...]]:
-        """Dotted extensions in OpenImageIO order."""
-        first, *rest = self.extensions
-        return (f".{first}", *(f".{extension}" for extension in rest))
-
-    @property
-    def depths(self) -> tuple[Depth, ...]:
-        """Depths format writer stores unchanged."""
-        return tuple(depth for depth in Depth if self.name in DEPTH_WRITERS[depth])
-
-    @property
-    def compressions(self) -> tuple[Compression, ...]:
-        """Compressions the writer accepts: each plain codec, and every other case at its defaults."""
-        cases = msgspec.convert((*(Plain(codec=codec) for codec in Codec), *(kind() for kind in get_args(Compression.__value__) if kind is not Plain)), tuple[Compression, ...])
-        return tuple(form for form in cases if self.name in form.writers)
-
-    def stored(self, depth: Depth) -> Outcome[Depth]:
-        """Accepts a depth the writer stores unchanged."""
-        return Ok(depth).filter_with(self.depths.__contains__, lambda held: Fault.of(Reason.OUTSIDE, self.name, held.name, member=", ".join(member.name for member in self.depths)))
-
-
 class Subimage(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Written subimage with pixels on demand."""
 
@@ -261,8 +80,9 @@ class ImageFile(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         """Returns distinct layer names declared across all subimage headers at `path` without decoding pixels."""
 
         def inspected(image: OpenImageIO.ImageInput) -> Outcome[tuple[str, ...]]:
-            specs = tuple(image.spec() for _ in itertools.takewhile(lambda index: image.seek_subimage(index, 0), itertools.count()))
-            names = dict.fromkeys(owner if separator else spec.get_string_attribute("name") for spec in specs for channel in spec.channelnames for owner, separator, _ in (channel.rpartition("."),))
+            names = dict.fromkeys(
+                owner if separator else spec.get_string_attribute("name") for _, spec in headers(image) for channel in spec.channelnames for owner, separator, _ in (channel.rpartition("."),)
+            )
             return Ok(tuple(names))
 
         return opened(path, inspected)
@@ -325,6 +145,11 @@ def aspect(width: int, height: int, header: OpenImageIO.ImageSpec) -> float:
 
 
 # --- [IO]
+
+
+def headers(image: OpenImageIO.ImageInput, /) -> Iterator[tuple[int, OpenImageIO.ImageSpec]]:
+    """Yields each subimage index and header in file order, advancing the open reader."""
+    return ((index, image.spec()) for index in itertools.takewhile(lambda index: image.seek_subimage(index, 0), itertools.count()))
 
 
 def read_file(
@@ -476,18 +301,6 @@ def emitted(path: pathlib.Path, subimages: Callable[[OpenImageIO.ImageOutput], t
     )
 
 
-# --- [CODECS]
-
-
-def generations(rgb: NDArray[numpy.uint8], *, quality: int, subsampling: Subsampling, count: int) -> Outcome[NDArray[numpy.uint8]]:
-    """Returns eight-bit RGB after `count` in-memory JPEG encode and decode cycles at `quality` and chroma subsampling, or a `FAILED` fault."""
-    sampling = subsampling.replace(":", "")
-    try:
-        return Ok(functools.reduce(lambda held, _: imagecodecs.jpeg8_decode(imagecodecs.jpeg8_encode(held, level=quality, subsampling=sampling)), range(count), rgb))
-    except (imagecodecs.Jpeg8Error, ValueError) as error:
-        return Error(Fault.of(Reason.FAILED, generations, error))
-
-
 # --- [COLOR_TAGS]
 
 
@@ -525,27 +338,4 @@ def profile(config: PyOpenColorIO.Config, colorspace: str) -> Outcome[Option[byt
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "UNTAGGED",
-    "CicpCode",
-    "Codec",
-    "Compression",
-    "Deflate",
-    "Dwa",
-    "Format",
-    "ImageFile",
-    "Plain",
-    "Quality",
-    "Storage",
-    "Subimage",
-    "Subsampling",
-    "aspect",
-    "emitted",
-    "generations",
-    "opened",
-    "profile",
-    "read_codes",
-    "read_file",
-    "read_pixels",
-    "written",
-]
+__all__ = ["UNTAGGED", "CicpCode", "ImageFile", "Subimage", "aspect", "emitted", "headers", "opened", "profile", "read_codes", "read_file", "read_pixels", "written"]

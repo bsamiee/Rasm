@@ -3,10 +3,12 @@
 import argparse
 from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
+import ctypes
 from dataclasses import dataclass
 from importlib import import_module
 import inspect
 from io import StringIO
+from itertools import chain, islice
 from logging import LogRecord
 import os
 from pathlib import Path
@@ -36,12 +38,13 @@ def _require(checks: tuple[tuple[bool, str], ...], /) -> None:
             raise RuntimeError("\n".join(failures))
 
 
-def collect_ui_cases(collector: "pytest.Module | pytest.Class", name: str, function: Callable[..., object], /) -> "list[pytest.Function]":
+def collect_ui_cases[**P, R](collector: "pytest.Module | pytest.Class", name: str, function: Callable[P, R], /) -> "list[pytest.Function]":
     """Builds timer-driven cases using pytest's native fixture and parametrization pipeline."""
     return list(collector._genfunctions(name, function))
 
 
-def _ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, int]:
+def ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, int]:
+    """Runs pytest while yielding intervals to Blender between generator test steps."""
     from _pytest.capture import CaptureManager
     from _pytest.config import _prepareconfig, ConftestImportFailure, PluginImportFailure, print_conftest_import_error, print_plugin_import_error, print_usage_error
     from _pytest.logging import caplog_handler_key, caplog_records_key, LoggingPlugin
@@ -149,7 +152,7 @@ def _ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, 
                 except BaseException as cleanup_failure:
                     if failure is not None:
                         failure.add_note("".join(format_exception(cleanup_failure, chain=False)).rstrip())
-                    elif call is None or isinstance(cleanup_failure, reraise):
+                    elif isinstance(cleanup_failure, reraise):
                         raise
                     else:
                         call.excinfo = pytest.ExceptionInfo.from_current()
@@ -197,8 +200,8 @@ def _ui_pytest(args: list[str], /, *, measured: bool) -> Generator[float, None, 
             session.config.hook.pytest_runtestloop(session=session)
             return
 
-        for index, item in enumerate(session.items, start=1):
-            following = session.items[index] if index < len(session.items) else None
+        following_items = chain(islice(session.items, 1, None), (None,))
+        for item, following in zip(session.items, following_items, strict=False):
             yield from run_item(item, following)
             match session.shouldfail, session.shouldstop:
                 case reason, _ if reason:
@@ -293,6 +296,10 @@ def main() -> None:
     """Bootstraps pytest inside Blender using the arguments passed by `runner.py`."""
     import bpy
 
+    if sys.platform == "darwin":
+        runtime = ctypes.CDLL(None)
+        runtime.fesetenv(ctypes.byref(ctypes.c_char.in_dll(runtime, "_FE_DFL_ENV")))
+
     started = time.perf_counter()
     after_blender = sys.argv[sys.argv.index("--") + 1 :] if "--" in sys.argv else []
     split = after_blender.index("--") if "--" in after_blender else len(after_blender)
@@ -378,7 +385,7 @@ def main() -> None:
         import msgspec
 
         from rasm.blender_host.archive import verify_installed_archive
-        from rasm.testing import settled
+        from rasm.testing.outcomes import settled
 
         origins = settled(
             verify_installed_archive(archive, installed, package, library_origins=library_origins, blender_version=bpy.app.version_string, blender_build_hash=build, blender_binary=bpy.app.binary_path)
@@ -413,7 +420,7 @@ def main() -> None:
     ]
 
     def _record_verdict(exit_code: int) -> None:
-        from rasm.blender_host.plugin import peak_rss_bytes, record_pre_teardown_peak
+        from rasm.blender_host.telemetry import peak_rss_bytes, record_pre_teardown_peak
 
         peak = record_pre_teardown_peak()
         match import_module("rasm.testing.bench").darwin_counters() if measured else None:
@@ -443,7 +450,7 @@ def main() -> None:
             Path(stream.name).replace(verdict_path)
 
     def drive_ui_session() -> None:
-        steps = _ui_pytest(full_args, measured=measured)
+        steps = ui_pytest(full_args, measured=measured)
         preferences.view.show_splash = False
 
         def window() -> bpy.types.Window:

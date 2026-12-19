@@ -12,7 +12,7 @@ import msgspec
 from opentelemetry.instrumentation.httpx import HTTPX2ClientInstrumentor
 from tenacity import retry_if_result, RetryCallState, Retrying, stop_after_attempt, stop_before_delay, wait_exponential_jitter
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 from .queue import Forecast
 

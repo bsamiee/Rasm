@@ -4,34 +4,34 @@ from collections.abc import Mapping
 from contextlib import nullcontext
 import datetime
 from functools import partial
-import os
 from pathlib import Path
 from typing import ClassVar, Final
-from uuid import uuid4
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
 
 from rasm.imaging.color.processors import DisplayView
-from rasm.imaging.files.buffers import applied, fitted
+from rasm.imaging.files.buffers import fitted
 from rasm.imaging.files.images import ImageFile
 from rasm.imaging.files.multilayer import Multilayer
-from rasm.records import accumulated, content_hash, ContentHash, Dated, Fault, files_copied, History, joined, Outcome, paired, Reason, RecordFile, removed, Retention
+from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Reason
+from rasm.records.fields import Dated, History, Retention
+from rasm.records.stores import committed, content_hash, ContentHash, files_copied, RecordFile, removed
 
 from ...data.ids.ownership import Ownership, released, Saved
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, Declaration, Resource
-from ...data.rna.paths import root_in, rooted
+from ...data.rna.paths import rooted
 from ...data.rna.snapshots import Snapshot, SNAPSHOT_DECODER
 from ...ui.drawing.handlers import Signal
 from ...ui.resources.previews import PreviewKey, PREVIEWS
-from ...ui.screens.areas import render_viewer_image
-from ..color.buffers import viewing_processor
+from ...ui.screens.areas import editor_image
 from ..color.spaces import viewed
-from ..outputs.results import combined, CompletedRender, RenderSource, ResultRead, source_image, stable_metadata_key
+from ..outputs.frames import combined, CompletedRender, RenderSource, source_image, stable_metadata_key
+from ..outputs.results import ResultRead
 from ..previews.queue import Job, PreviewFeed, PreviewQueue, Rank
 from ..sessions.execution import RENDER_HISTORY
 
@@ -68,19 +68,8 @@ COMPLETED: Final = Resource[dict[Path, tuple[str, CompletedRender]]](made=lambda
 
 
 def placed_file(source: Path, destination: Path) -> Outcome[None]:
-    """Stores canonical EXR at `destination` via atomic hard link when on the same filesystem, falling back to `files_copied` across filesystems."""
-    try:
-        destination.parent.mkdir(parents=True, exist_ok=True)
-    except OSError as error:
-        return Error(Fault.of(Reason.UNWRITABLE, destination.parent, error))
-    staged = destination.with_name(f".{destination.name}.{uuid4().hex}.tmp")
-    try:
-        os.link(source, staged)
-        staged.replace(destination)
-        return Ok(None)
-    except OSError:
-        _ = catch(staged.unlink, exception=OSError)(missing_ok=True)
-        return files_copied(((source, destination),)).map(lambda _: None)
+    """Stores the render through an atomic hard link or copy."""
+    return committed(destination, lambda stage: catch(stage.hardlink_to, exception=OSError)(source).map(lambda _: ()).or_else_with(lambda _: files_copied(((source, stage),)))).map(lambda _: None)
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -148,15 +137,9 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
     @staticmethod
     def selected(identity: Identity, context: bpy.types.Context) -> Outcome[CompletedRender]:
         """Returns the current explicitly owned history image's file without associating native render slots with history."""
-
-        def resolved_image(space: bpy.types.SpaceImageEditor) -> Option[bpy.types.Image]:
-            return root_in(bpy.types.Scene, context).bind(lambda scene: render_viewer_image(scene, space)).or_else_with(lambda: option.of_optional(space.image))
-
+        missing = partial(Fault.of, Reason.ABSENT, context.space_data, member="explicitly opened history render")
         return (
-            rooted(bpy.types.SpaceImageEditor, context)
-            .bind(lambda space: resolved_image(space).to_result_with(partial(Fault.of, Reason.ABSENT, space, member="explicitly opened history render")))
-            .bind(lambda image: RenderHistory.opened(identity, image, PyOpenColorIO.GetCurrentConfig()))
-            .bind(lambda found: found.to_result_with(partial(Fault.of, Reason.ABSENT, context.space_data, member="explicitly opened history render")))
+            editor_image(context).to_result_with(missing).bind(lambda image: RenderHistory.opened(identity, image, PyOpenColorIO.GetCurrentConfig())).bind(lambda found: found.to_result_with(missing))
         )
 
     @staticmethod
@@ -237,7 +220,7 @@ class RenderHistory(msgspec.Struct, frozen=True, kw_only=True):
             run=lambda: (
                 self
                 .output(identity, key, config)
-                .bind(lambda file: viewing_processor(config, view, working=file.colorspace).map(lambda cpu: applied(cpu, file.pixels)))
+                .bind(lambda file: view.form(config, file.pixels, file.colorspace))
                 .bind(lambda found: fitted(found, (shown.side, shown.side)))
                 .bind(lambda pixels: PREVIEWS[identity].written(key.hex(), shown, Some(shown.checkered(pixels))))
                 .map(lambda _: None)

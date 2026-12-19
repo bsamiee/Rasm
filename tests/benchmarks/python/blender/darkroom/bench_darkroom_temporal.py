@@ -8,9 +8,9 @@ import numpy
 import pytest
 
 from rasm.blender_host.pixels import assert_non_black
-from rasm.testing import settled
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

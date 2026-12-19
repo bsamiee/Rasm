@@ -12,7 +12,7 @@ import numpy
 from numpy.typing import NDArray
 from scipy import constants
 
-from rasm.records import Finite
+from rasm.records.fields import Finite
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

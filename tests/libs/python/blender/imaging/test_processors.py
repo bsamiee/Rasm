@@ -13,8 +13,8 @@ from rasm.imaging.color.colorimetry import WhitePoint
 from rasm.imaging.color.processors import basis, bracketed, captured_scene_source, converted, converted_image, DisplayView, GRAY, hdr, lin_to_log, luma, pq, REC709_SCENE, rendering_basis, WorkingSpace
 from rasm.imaging.errors import ImagingReason
 from rasm.imaging.files.images import ImageFile
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

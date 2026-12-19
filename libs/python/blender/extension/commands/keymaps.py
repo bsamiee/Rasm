@@ -17,12 +17,14 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import rna_keymap_ui
 
-from rasm.records import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
+from ..data.lifecycle.acquisitions import Tier
 from ..data.lifecycle.identity import Identity
-from ..data.lifecycle.registration import acquired_rows, Acquisitions, Declaration, Tier
+from ..data.lifecycle.registration import acquired_rows, Acquisitions, Declaration
 from ..data.rna.paths import rna_definition, root_in, Struct
-from .operators import filled, Pairs, Placement, PopupKind, PopupTarget, Setting
+from .native import Setting
+from .placements import filled, Pairs, Placement, PopupKind, PopupTarget
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -34,6 +36,7 @@ type HierarchyNode = tuple[str, rna_enums.SpaceTypeItems, rna_enums.RegionTypeIt
 type Bindings = tuple[tuple[Chord, Placement], ...]
 type ModifierState = Literal[-1, 0, 1]
 type Row = tuple[str, EventSpec, dict[str, list[tuple[str, Setting]]]]
+type Keyconfig = list[tuple[str, dict[str, object], dict[str, list[Row]]]]
 
 
 class Modifiers(TypedDict, total=False):
@@ -209,9 +212,11 @@ def nesting(name: str, /) -> Outcome[tuple[Location, ...]]:
 def load_default_params_class(preset_path: str, /) -> type:
     """Loads `blender_default.py`'s `Params` class at most once per session."""
     loaded = runpy.run_path(str(Path(preset_path).parent / "keymap_data" / "blender_default.py"))["Params"]
-    if not isinstance(loaded, type):
-        raise TypeError(loaded)
-    return loaded
+    match loaded:
+        case type():
+            return loaded
+        case _:
+            raise TypeError(loaded)
 
 
 def default_parameters(manager: bpy.types.WindowManager, inputs: bpy.types.PreferencesInput, /) -> Outcome[Parameters]:
@@ -251,10 +256,10 @@ def needs_default_params(bindings: Bindings, /) -> bool:
 def resolved(identity: Identity, bindings: Bindings, /) -> Outcome[tuple[Row, ...]]:
     """Resolves bindings into keyconfig-data rows, probing `blender_default.py` lazily only when mouse roles or unset pie values require it."""
 
-    def doubled(rows: tuple[Row, ...]) -> tuple[Row, ...]:
-        data: list[tuple[str, dict[str, object], dict[str, list[Row]]]] = [("", {}, {"items": list(rows)})]
-        darwin: list[tuple[str, dict[str, object], dict[str, list[Row]]]] = platform_helpers.keyconfig_data_oskey_from_ctrl_for_macos(data) if sys.platform == "darwin" else data  # type: ignore[func-returns-value]  # ty: ignore[invalid-assignment]
-        return tuple(item for _, _, block in darwin for item in block["items"])
+    def mac_bindings(rows: tuple[Row, ...]) -> tuple[Row, ...]:
+        data: Keyconfig = [("", {}, {"items": list(rows)})]
+        expanded: Keyconfig = platform_helpers.keyconfig_data_oskey_from_ctrl_for_macos(data)  # type: ignore[func-returns-value]  # ty: ignore[invalid-assignment]
+        return tuple(item for _, _, block in expanded for item in block["items"])
 
     def row(held: Option[Parameters], chord: Chord, placement: Placement, placed: tuple[str, Pairs]) -> Row:
         match chord["type"], held:
@@ -271,14 +276,16 @@ def resolved(identity: Identity, bindings: Bindings, /) -> Outcome[tuple[Row, ..
         operator, pairs = placed
         return operator, event, {"properties": list(pairs)}
 
-    if not needs_default_params(bindings):
-        return Ok(doubled(tuple(row(NOTHING, chord, placement, placement.resolved(identity)) for chord, placement in bindings)))
+    def parameters() -> Outcome[Option[Parameters]]:
+        match bpy.context.window_manager, bpy.context.preferences:
+            case bpy.types.WindowManager() as manager, bpy.types.Preferences(inputs=inputs):
+                return default_parameters(manager, inputs).map(Some)
+            case _:
+                return Error(Fault.of(Reason.ABSENT, "bpy.context", member="window_manager"))
 
-    match bpy.context.window_manager, bpy.context.preferences:
-        case bpy.types.WindowManager() as manager, bpy.types.Preferences(inputs=inputs):
-            return default_parameters(manager, inputs).map(lambda held: doubled(tuple(row(Some(held), chord, placement, placement.resolved(identity)) for chord, placement in bindings)))
-        case _:
-            return Error(Fault.of(Reason.ABSENT, "bpy.context", member="window_manager"))
+    held: Outcome[Option[Parameters]] = parameters() if needs_default_params(bindings) else Ok(NOTHING)
+    rows = held.map(lambda params: tuple(row(params, chord, placement, placement.resolved(identity)) for chord, placement in bindings))
+    return rows.map(mac_bindings) if sys.platform == "darwin" else rows
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

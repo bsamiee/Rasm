@@ -81,7 +81,9 @@ def _shape(source: str, /) -> str | None:
 
 
 def _spliced(source: str, parts: Iterable[_Part], /) -> str:
-    return reduce(lambda text, part: f"{text[: part.start]}{part.text}{text[part.end :]}", sorted(parts, reverse=True), source)
+    ordered = sorted(parts)
+    ends = (0, *(part.end for part in ordered))
+    return "".join((*chain.from_iterable((source[end : part.start], part.text) for end, part in zip(ends, ordered)), source[ends[-1] :]))
 
 
 def _fitted(source: str, start: int, end: int, text: str, /) -> _Part:
@@ -166,12 +168,13 @@ def applied(text: str, changes: Iterable[tuple[Edit, ...]], /) -> str:
     edited = Source.of(_spliced(text, parts))
     names = tuple((node.id, *source.span(node)) for node in ast.walk(source.tree) if isinstance(node, ast.Name))
     dropped = {name for name, start, end in names for part in parts if part.start <= start and end <= part.end}
-    read = {node.id for node in ast.walk(edited.tree) if isinstance(node, ast.Name)} | set(
-        chain.from_iterable(re.findall(r"\w+", node.value) for node in ast.walk(edited.tree) if isinstance(node, ast.Constant) and isinstance(node.value, str))
+    nodes = tuple(ast.walk(edited.tree))
+    read = {node.id for node in nodes if isinstance(node, ast.Name)} | set(
+        chain.from_iterable(re.findall(r"\w+", node.value) for node in nodes if isinstance(node, ast.Constant) and isinstance(node.value, str))
     )
     unread = (
         (_removed(edited, *edited.span(alias)),)
-        for node in ast.walk(edited.tree)
+        for node in nodes
         if isinstance(node, ast.Import | ast.ImportFrom)
         for alias in node.names
         if (alias.asname or alias.name).partition(".")[0] in dropped - read

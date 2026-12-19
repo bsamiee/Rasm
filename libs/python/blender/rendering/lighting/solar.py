@@ -17,7 +17,8 @@ from pvlib import spa
 
 from rasm.imaging.files.buffers import Frozen
 from rasm.imaging.geometry.units import Bearing, Inclination
-from rasm.records import Count, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.fields import Count
 
 from ..errors import RenderReason
 

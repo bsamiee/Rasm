@@ -3,11 +3,11 @@
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import partial, reduce
-from itertools import chain, repeat, starmap
-from typing import Final
+from itertools import accumulate, chain, repeat
+from typing import Final, TYPE_CHECKING
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, snd, Some, try_downcast
+from expression import Error, NOTHING, Ok, Option, option, snd, Some
 from expression.collections import seq
 from expression.extra.result import catch
 from mathutils import Matrix
@@ -15,9 +15,9 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import accumulated, combined, Fault, Outcome, paired, Reason, typed
+from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason, typed
 
-from ..commands.operators import called
+from ..commands.native import called
 from ..data.ids.ids import Handle
 from ..data.ids.ownership import kept_block, Ownership, retained
 from ..data.lifecycle.identity import Identity
@@ -28,11 +28,11 @@ from ..data.rna.snapshots import Applied, Snapshot
 from ..errors import HostReason
 from .collections import relinked
 
+if TYPE_CHECKING:
+    from bpy.stub_internal import rna_enums
+
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Entries = Mapping[str, Option[Snapshot] | StackEntry]
-type Stack = bpy.types.VertexGroups | bpy.types.ObjectModifiers | bpy.types.ObjectConstraints | bpy.types.ObjectShaderFx
-type Mover = Callable[[str, int], Outcome[None]]
 type Step = Callable[[], Outcome[None]]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -42,10 +42,10 @@ VERTEX: Final = Descriptor.of(bpy.types.MeshVertex, ("co",), bpy.types.FloatProp
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class StackEntry(msgspec.Struct, frozen=True, kw_only=True):
+class StackEntry[K: str | None](msgspec.Struct, frozen=True, kw_only=True):
     """Desired modifier, constraint, or shader effect."""
 
-    kind: str
+    kind: K
     values: Option[Snapshot] = NOTHING
 
 
@@ -60,28 +60,42 @@ class ObjectState(msgspec.Struct, frozen=True, kw_only=True):
     hidden: Option[bool] = NOTHING
     selected: Option[bool] = NOTHING
     vertex_groups: Option[Mapping[str, Option[Snapshot]]] = NOTHING
-    modifiers: Option[Mapping[str, StackEntry]] = NOTHING
-    constraints: Option[Mapping[str, StackEntry]] = NOTHING
-    shader_effects: Option[Mapping[str, StackEntry]] = NOTHING
+    modifiers: Option[Mapping[str, StackEntry["rna_enums.ObjectModifierTypeItems"]]] = NOTHING
+    constraints: Option[Mapping[str, StackEntry["rna_enums.ConstraintTypeItems"]]] = NOTHING
+    shader_effects: Option[Mapping[str, StackEntry["rna_enums.ObjectShaderfxTypeItems"]]] = NOTHING
 
-    def stacks(self, item: bpy.types.Object) -> tuple[tuple[Stack, Outcome[Mover], Option[Entries]], ...]:
-        """Returns object stacks with their reorder call and desired entries."""
+    def stacks(self, item: bpy.types.Object) -> tuple[Outcome[tuple[Step, ...]], ...]:
+        """Plans collection changes before any object writes."""
+        groups, modifiers, constraints, effects = item.vertex_groups, item.modifiers, item.constraints, item.shader_effects
         return (
-            (
-                item.vertex_groups,
-                Ok(partial(vertex_group_moved, item)).filter_with(
-                    lambda _: not (isinstance(item.data, bpy.types.Lattice) and item.mode == "EDIT"),
-                    lambda _: Fault.of(Reason.OUTSIDE, f"{item!r}.mode", item.mode, member="Object Mode for lattice vertex-group reordering"),
-                ),
-                self.vertex_groups,
+            *(
+                restacked(
+                    groups,
+                    {name: StackEntry(kind=None, values=values) for name, values in entries.items()},
+                    groups.remove,
+                    lambda name, _: groups.new(name=name),
+                    Ok(partial(vertex_group_moved, item)).filter_with(
+                        lambda _: not (isinstance(item.data, bpy.types.Lattice) and item.mode == "EDIT"),
+                        lambda _: Fault.of(Reason.OUTSIDE, f"{item!r}.mode", item.mode, member="Object Mode for lattice vertex-group reordering"),
+                    ),
+                )
+                for entries in self.vertex_groups.to_list()
             ),
-            (item.modifiers, Ok(partial(modifier_moved, item.modifiers)), self.modifiers),
-            (
-                item.constraints,
-                Ok(lambda name, index: catch(item.constraints.move, exception=RuntimeError)(item.constraints.find(name), index).map_error(partial(Fault.of, HostReason.REFUSED, item.constraints))),
-                self.constraints,
+            *(
+                restacked(modifiers, entries, modifiers.remove, lambda name, kind: modifiers.new(name, type=kind), Ok(partial(modifier_moved, modifiers)), pinned=True)
+                for entries in self.modifiers.to_list()
             ),
-            (item.shader_effects, Ok(partial(shader_effect_moved, item)), self.shader_effects),
+            *(
+                restacked(
+                    constraints,
+                    entries,
+                    constraints.remove,
+                    lambda name, kind: constraints.new(kind, name=name),
+                    Ok(lambda name, index: catch(constraints.move, exception=RuntimeError)(constraints.find(name), index).map_error(partial(Fault.of, HostReason.REFUSED, constraints))),
+                )
+                for entries in self.constraints.to_list()
+            ),
+            *(restacked(effects, entries, effects.remove, lambda name, kind: effects.new(name, type=kind), Ok(partial(shader_effect_moved, item))) for entries in self.shader_effects.to_list()),
         )
 
 
@@ -193,6 +207,49 @@ def modifier_moved(stack: bpy.types.ObjectModifiers, name: str, index: int) -> O
     )
 
 
+def restacked[T: bpy.types.VertexGroup | bpy.types.Modifier | bpy.types.Constraint | bpy.types.ShaderFx, K: str | None](
+    stack: "bpy.types.bpy_prop_collection[T]",
+    entries: Mapping[str, StackEntry[K]],
+    remove: Callable[[T], None],
+    create: Callable[[str, K], T | None],
+    move: Outcome[Callable[[str, int], Outcome[None]]],
+    /,
+    *,
+    pinned: bool = False,
+) -> Outcome[tuple[Step, ...]]:
+    """Reuses matching entries, validates types and schedules changes in target order."""
+    rejected = partial(Fault.of, HostReason.REFUSED, stack)
+    leaving = {
+        row.name for row in stack if (entry := entries.get(row.name)) is None or entry.kind != (row.type if isinstance(row, bpy.types.Modifier | bpy.types.Constraint | bpy.types.ShaderFx) else None)
+    }
+    kept = tuple(row.name for row in stack if row.name not in leaving)
+    missing = entries.keys() - frozenset(kept)
+    adding = tuple(name for name in entries if name in missing)
+    ranks = {name: index for index, name in enumerate((*kept, *adding))}
+    minima = tuple(accumulate((ranks[name] for name in reversed(tuple(entries))), min))
+    moves = tuple((name, index) for index, name in enumerate(entries) if (adding and pinned) or ranks[name] != minima[-1 - index])
+    choices = tuple(choice.identifier for prop in rna_definition(stack).functions["new"].parameters if isinstance(prop, bpy.types.EnumProperty) and not prop.is_output for choice in prop.enum_items)
+    kinds = accumulated(Ok(entry.kind).filter_with(choices.__contains__, partial(Fault.of, Reason.OUTSIDE, stack, member=", ".join(choices))) for entry in entries.values() if entry.kind is not None)
+
+    def removed(name: str) -> Outcome[None]:
+        return catch(remove, exception=RuntimeError)(stack[name]).map_error(rejected)
+
+    def added(name: str) -> Outcome[None]:
+        return (
+            catch(create, exception=RuntimeError)(name, entries[name].kind)
+            .map_error(rejected)
+            .filter_with(lambda made: made is not None, lambda _: Fault.of(Reason.ABSENT, stack, member=name))
+            .map(lambda _: None)
+        )
+
+    planned = (*(partial(removed, row.name) for row in stack if row.name in leaving), *(partial(added, key) for key in adding))
+
+    def reordered(mover: Callable[[str, int], Outcome[None]]) -> tuple[Step, ...]:
+        return (*planned, *(partial(mover, name, index) for name, index in moves))
+
+    return paired(kinds, move.map(reordered) if moves else Ok(planned)).map(snd)
+
+
 def reconciler(state: ObjectState) -> Outcome[Callable[[bpy.types.Object, tuple[bpy.types.ViewLayer, ...]], Outcome[Applied]]]:
     """Resolves state handles once, returning per-object reconcile writing placement in parent frame."""
     framed = state.placement.map(
@@ -211,7 +268,12 @@ def reconciler(state: ObjectState) -> Outcome[Callable[[bpy.types.Object, tuple[
                 (pair for slots in state.material_slots.to_list() for pair in zip(item.material_slots, slots)),
                 (
                     (stack[name], values)
-                    for stack, _, wanted in state.stacks(item)
+                    for stack, wanted in (
+                        (item.vertex_groups, state.vertex_groups),
+                        (item.modifiers, state.modifiers),
+                        (item.constraints, state.constraints),
+                        (item.shader_effects, state.shader_effects),
+                    )
                     for entries in wanted.to_list()
                     for name, entry in entries.items()
                     for values in (entry.values if isinstance(entry, StackEntry) else entry).to_list()
@@ -221,63 +283,6 @@ def reconciler(state: ObjectState) -> Outcome[Callable[[bpy.types.Object, tuple[
 
         data, parent = found
         pointed = tuple((path, block) for path, held in ((("data",), data), (("parent",), parent)) for block in held.to_list())
-
-        def restacked(stack: Stack, move: Outcome[Mover], entries: Entries) -> Outcome[tuple[Step, ...]]:
-            new = rna_definition(stack).functions["new"]
-            choices = {
-                parameter.identifier: tuple(choice.identifier for choice in parameter.enum_items)
-                for parameter in new.parameters
-                if not parameter.is_output and isinstance(parameter, bpy.types.EnumProperty)
-            }
-            named = "name" in new.parameters
-            rows = tuple((name, {"type": entry.kind} if isinstance(entry, StackEntry) else {}) for name, entry in entries.items())
-            parameters = dict(rows)
-            leaving = tuple(entry.name for entry in stack if parameters.get(entry.name) != {key: getattr(entry, key) for key in choices})
-            kept = tuple(entry.name for entry in stack if entry.name not in leaving)
-            adding = tuple(key for key, _ in rows if key not in kept)
-            rank = {key: position for position, key in enumerate((*kept, *adding))}
-            moves = tuple((key, index) for index, (key, _) in enumerate(rows) if (adding and stack == item.modifiers) or rank[key] != min(rank[later] for later, _ in rows[index:]))
-            rejected = partial(Fault.of, HostReason.REFUSED, stack)
-
-            def removed(key: str) -> Outcome[None]:
-                match stack:
-                    case bpy.types.VertexGroups():
-                        return catch(stack.remove, exception=RuntimeError)(stack[key]).map_error(rejected)
-                    case bpy.types.ObjectModifiers():
-                        return catch(stack.remove, exception=RuntimeError)(stack[key]).map_error(rejected)
-                    case bpy.types.ObjectConstraints():
-                        return catch(stack.remove, exception=RuntimeError)(stack[key]).map_error(rejected)
-                    case bpy.types.ObjectShaderFx():
-                        return catch(stack.remove, exception=RuntimeError)(stack[key]).map_error(rejected)
-
-            def invoke_new(create: Callable[..., object], key: str) -> Outcome[object]:
-                return catch(create, exception=RuntimeError)(**({"name": key} if named else {}), **parameters[key]).map_error(rejected)
-
-            def created(key: str) -> Outcome[object]:
-                match stack:
-                    case bpy.types.VertexGroups():
-                        return invoke_new(stack.new, key)
-                    case bpy.types.ObjectModifiers():
-                        return invoke_new(stack.new, key)
-                    case bpy.types.ObjectConstraints():
-                        return invoke_new(stack.new, key)
-                    case bpy.types.ObjectShaderFx():
-                        return invoke_new(stack.new, key)
-
-            def added(key: str) -> Outcome[None]:
-                return (
-                    created(key)
-                    .bind(lambda made: option.of_optional(try_downcast(bpy.types.bpy_struct, made)).to_result_with(lambda: Fault.of(Reason.ABSENT, stack, member=key)))
-                    .bind(lambda made: Ok(None) if named else written(made, ("name",), key).map(lambda _: None))
-                )
-
-            planned = (*(partial(removed, key) for key in leaving), *(partial(added, key) for key in adding))
-            return paired(
-                accumulated(
-                    Ok(value).filter_with(choices[key].__contains__, partial(Fault.of, Reason.OUTSIDE, stack, member=", ".join(choices[key]))) for _, held in rows for key, value in held.items()
-                ),
-                move.map(lambda mover: (*planned, *starmap(partial, ((mover, *indices) for indices in moves)))) if moves else Ok(planned),
-            ).map(snd)
 
         refused = partial(Fault.of, HostReason.REFUSED, item)
         unchanged: Outcome[tuple[Step, ...]] = Ok(())
@@ -324,7 +329,7 @@ def reconciler(state: ObjectState) -> Outcome[Callable[[bpy.types.Object, tuple[
                 )
             ).to_list(),
             Ok(tuple(chain.from_iterable(map(layered, layers)))),
-            *(restacked(stack, move, entries) for stack, move, wanted in state.stacks(item) for entries in wanted.to_list()),
+            *state.stacks(item),
         )).map(lambda parts: tuple(chain.from_iterable(parts)))
         return (
             plan
@@ -350,11 +355,8 @@ def shaped(mesh: bpy.types.Mesh, vertices: NDArray[numpy.float32], faces: NDArra
     mesh.vertices.foreach_get("co", live)
     mesh.loops.foreach_get("vertex_index", loops)
     mesh.polygons.foreach_get("loop_start", starts)
-    current = (
-        numpy.array_equal(live.view(numpy.uint32), vertices.ravel().view(numpy.uint32))
-        and numpy.array_equal(loops, faces.ravel())
-        and numpy.array_equal(starts, numpy.arange(0, faces.size, faces.shape[1]))
-    )
+    offsets = numpy.arange(0, faces.size, faces.shape[1], dtype=numpy.int32)
+    current = numpy.array_equal(live.view(numpy.uint32), vertices.ravel().view(numpy.uint32)) and numpy.array_equal(loops, faces.ravel()) and numpy.array_equal(starts, offsets)
 
     @catch(exception=RuntimeError)
     def filled() -> None:
@@ -363,7 +365,7 @@ def shaped(mesh: bpy.types.Mesh, vertices: NDArray[numpy.float32], faces: NDArra
         mesh.loops.add(faces.size)
         mesh.polygons.add(len(faces))
         mesh.vertices.foreach_set("co", vertices.ravel())
-        mesh.polygons.foreach_set("loop_start", numpy.arange(0, faces.size, faces.shape[1], dtype=numpy.int32))
+        mesh.polygons.foreach_set("loop_start", offsets)
         mesh.polygons.foreach_set("vertices", faces.ravel().astype(numpy.int32))
         mesh.update(calc_edges=True)
         mesh.shade_flat()

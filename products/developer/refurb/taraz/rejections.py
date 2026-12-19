@@ -29,7 +29,8 @@ from mypy.nodes import (
     UnaryExpr,
 )
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import fullname
 from .traversal import walked
 
@@ -104,7 +105,7 @@ class ErrorSwallowedRejection(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each `try` whose body writes stated values and leaves, and whose rejection handler hides the error."""
         return (
             cls.at(

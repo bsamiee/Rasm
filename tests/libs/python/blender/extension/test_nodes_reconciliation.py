@@ -12,12 +12,15 @@ from rasm.blender.data.ids.ownership import Ownership, Saved
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.rna.descriptors import written
 from rasm.blender.data.rna.paths import Struct
-from rasm.blender.nodes.graph import CurvePoints, End, Generated, Graph, INPUTS, Link, Node, Ramp, Stop
-from rasm.blender.nodes.interface import Interface, InterfaceKeys, InterfacePanel, MenuItem, MenuItems, owned, Socket
+from rasm.blender.nodes.addressing import InterfaceKeys, owned
+from rasm.blender.nodes.content import CurvePoints, Generated, Ramp, Stop
+from rasm.blender.nodes.graph import End, Graph, INPUTS, Link, Node
+from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.items import MenuItem, MenuItems
 from rasm.blender.nodes.reconcile import made, NodeGroup
 from rasm.blender_host.bench.scenes import digest_node_tree
-from rasm.records import content_hash
-from rasm.testing import settled
+from rasm.records.stores import content_hash
+from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -222,7 +225,6 @@ def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edi
 
     settled(made(build_group(reordered, ramp_v1, curves_v1), identity))
     expected_sockets = tuple((item.name, ids_before[item.name]) for item in reordered)
-    assert menu_node.outputs is not None
     assert menu_node.inputs is not None
     assert tuple((socket.name, socket.identifier) for socket in menu_node.outputs if isinstance(socket, bpy.types.NodeSocketBool)) == expected_sockets
     assert tuple((socket.name, socket.identifier) for socket in menu_node.inputs if isinstance(socket, bpy.types.NodeSocketFloat)) == expected_sockets

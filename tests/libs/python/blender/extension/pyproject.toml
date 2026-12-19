@@ -5,17 +5,16 @@ name    = "rasm-extension-tests"
 version = "0.1.0"
 
 dependencies = [
-    "colour-science",            # ST 2084 transfer functions the compositor grades answer against
-    "expression",                # Results and options the extension operations answer in
-    "msgspec",                   # Records the extension stores and encodes
-    "numpy",                     # Pixel planes and coordinate grids
-    "opencolorio",               # Configs and transforms of compositor colors
-    "openimageio",               # Readback of rendered and written images
-    "pytest",                    # Fixtures, parameters, and raised refusals inside Blender
-    "rasm-blender-host",         # Host lifecycle, registration, and pixel matchers inside Blender
+    "expression",                           # Results and options the extension operations answer in
+    "msgspec",                              # Records the extension stores and encodes
+    "numpy",                                # Pixel planes and coordinate grids
+    "opencolorio",                          # Configs and transforms of compositor colors
+    "openimageio",                          # Readback of rendered and written images
+    "pytest",                               # Fixtures, parameters, and raised refusals inside Blender
+    "rasm-blender-host",                    # Host lifecycle, registration, and pixel matchers inside Blender
     "rasm-extension[render,lighting,pack]", # Library under test: data, nodes, render, scene, lighting, packing, and ui of `rasm.blender`
-    "rasm-imaging",              # LUT lattices, processors, and homographies the compositor matches
-    "rasm-records",              # Faults and outcomes of refused operations
-    "rasm-rendering",            # Batch supervision arguments of registered data
-    "rasm-testing[arrays,ocio]", # Seeded plates, array digests, the session OCIO config, and settled outcomes
+    "rasm-imaging",                         # LUT lattices, processors, and homographies the compositor matches
+    "rasm-records",                         # Faults and outcomes of refused operations
+    "rasm-rendering",                       # Batch supervision arguments of registered data
+    "rasm-testing[arrays,ocio]",            # Seeded plates, array digests, the session OCIO config, and settled outcomes
 ]

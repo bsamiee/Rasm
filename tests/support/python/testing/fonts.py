@@ -158,13 +158,14 @@ def _drawn(
     bold, italic = "bold" in words, "italic" in words
     builder = FontBuilder(1000, isTTF=True)
     epoch = timestampSinceEpoch(0)
-    builder.updateHead(created=epoch, modified=epoch, macStyle=bold | (italic << 1))
+    revision = 1.0
+    builder.updateHead(created=epoch, modified=epoch, macStyle=bold | (italic << 1), fontRevision=revision)
     builder.setupGlyphOrder(list(drawings))
     builder.setupCharacterMap(encoding, uvs=uvs)
     builder.setupGlyf(outlines)
     builder.setupHorizontalMetrics({name: (advance, outlines[name].xMin) for name, (advance, _) in drawings.items()})
     builder.setupHorizontalHeader(ascent=ascent, descent=descent)
-    builder.setupNameTable(_names(family, style, builder.font["head"].fontRevision))
+    builder.setupNameTable(_names(family, style, revision))
     builder.setupOS2(
         sTypoAscender=ascent, sTypoDescender=descent, usWinAscent=ascent, usWinDescent=-descent, usWeightClass=700 if bold else 400, fsSelection=italic | (bold << 5) | ((not (bold or italic)) << 6)
     )
@@ -200,7 +201,9 @@ def draw_ttf(
         Compiled TrueType bytes.
     """
     compile_font = _drawn if re.search(r"include\s*\(", features) else _cached_font
-    return compile_font(tuple(glyphs.items()), None if cmap is None else tuple(sorted(cmap.items())), tuple(sorted(variations.items())) if variations else (), features, family, style, ascent, descent)
+    encoding = None if cmap is None else tuple(sorted(cmap.items()))
+    selectors = () if variations is None else tuple(sorted(variations.items()))
+    return compile_font(tuple(glyphs.items()), encoding, selectors, features, family, style, ascent, descent)
 
 
 def probe_font(letter_count: int, /, *, with_features: bool, required: Iterable[int] = ()) -> tuple[bytes, dict[int, tuple[str, str]], tuple[int, ...]]:

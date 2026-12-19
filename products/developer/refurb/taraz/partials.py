@@ -8,7 +8,8 @@ from typing import override, Self
 from mypy.nodes import AssignmentStmt, CallExpr, ClassDef, Decorator, DictExpr, Expression, FUNC_NO_INFO, FuncDef, MemberExpr, NameExpr, RefExpr, TypeInfo, Var
 
 from .edits import Edit
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import based, fullname
 from .traversal import bound, walked
 
@@ -42,7 +43,7 @@ class ErrorPartialAttribute(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each partial a class body binds outside a record field, and each one bound onto a class by attribute, `setattr`, or the namespace of a `type` call."""
         owners = frozenset(
             function.arguments[0].variable

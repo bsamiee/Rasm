@@ -16,9 +16,10 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.blender.data import Snapshot
-from rasm.testing import settled
+from rasm.blender.data.ids.ownership import copied_block
+from rasm.blender.data.rna.snapshots import Snapshot
 from rasm.testing.arrays import synthetic_hdr_grid
+from rasm.testing.outcomes import settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -137,8 +138,7 @@ def build_architectural_studio(scene: bpy.types.Scene, /, *, complexity: Literal
         case bpy.types.World(users=users, library=None) as world if users <= 1:
             pass
         case bpy.types.World() as existing:
-            world = scene.world = existing.copy()
-    assert world is not None
+            world = scene.world = settled(copied_block(existing))
     world_tree = world.node_tree
     assert world_tree is not None
     world_tree.nodes.clear()

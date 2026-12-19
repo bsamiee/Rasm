@@ -8,12 +8,16 @@ import msgspec
 import numpy
 
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.nodes.expressions import column, EXPRESSIONS, grouped, sampled
-from rasm.blender.nodes.graph import cell, composed, equal, Expr, inverted, math, matrix, menus, mixed, rgba, switched, transformed, vector, where, xyz
-from rasm.blender.nodes.interface import decoded, fielded, MenuItem
+from rasm.blender.nodes.expressions import EXPRESSIONS
+from rasm.blender.nodes.groups import grouped
+from rasm.blender.nodes.interface import decoded, fielded
+from rasm.blender.nodes.items import MenuItem
+from rasm.blender.nodes.matrices import cell, composed, inverted, matrix, transformed
+from rasm.blender.nodes.sampling import column, sampled
+from rasm.blender.nodes.terms import equal, Expr, math, menus, mixed, rgba, switched, vector, where, xyz
 from rasm.blender.nodes.textures import MapRange
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

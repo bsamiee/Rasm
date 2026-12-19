@@ -1,9 +1,8 @@
-"""Darkroom editor interface: declarative Primary Tone Deck, Unified Strip (Looks, Viewport Styles, Parameter Test Strip, Views), Layers & Effects with signed-difference proof previews, Files Sentence with layered TIFF inspection, and Wave 6 workflow hooks."""
+"""Darkroom sidebar, editor transitions, and workflow extension rows."""
 
 from collections.abc import Iterable, Mapping
 from enum import auto, Enum, StrEnum
 from functools import partial
-from pathlib import Path
 from types import MappingProxyType
 from typing import Annotated, Final, override
 
@@ -11,18 +10,18 @@ from bl_ui.space_image import IMAGE_HT_header
 from bl_ui.space_node import NODE_HT_header
 from bl_ui.space_view3d import VIEW3D_HT_header
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 
-from rasm.blender.commands.invocations import Open
 from rasm.blender.commands.keymaps import Chord, Keymap
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator, Placement, PopupKind, PopupTarget, Unchanged
+from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
+from rasm.blender.commands.placements import Placement, PopupKind, PopupTarget
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.lifecycle.registration import Declaration
 from rasm.blender.data.rna.conditions import Condition, Setting
 from rasm.blender.data.rna.descriptors import Descriptor, written
-from rasm.blender.data.rna.paths import root_in, rooted, Struct
-from rasm.blender.data.rna.properties import enum_choices
+from rasm.blender.data.rna.enums import enum_choices
+from rasm.blender.data.rna.paths import rooted, Struct
 from rasm.blender.render.compositor.effects import Entry
 from rasm.blender.render.outputs.framing import camera_border, FrameSize, selection_border
 from rasm.blender.render.outputs.paths import ScenePaths
@@ -30,22 +29,23 @@ from rasm.blender.settings.attachments import Attachment
 from rasm.blender.ui.elements.menus import Append
 from rasm.blender.ui.elements.panels import Panel, PanelCopy, Sidebar
 from rasm.blender.ui.images.views import RESULT
-from rasm.blender.ui.layout.lists import ItemList
 from rasm.blender.ui.layout.members import Member
-from rasm.blender.ui.layout.rows import aligned, Collapsible, FilePath, Keywords, Label, Layout, Opens, OperatorButton, Property, RowContent, SceneCompositorEffects, Separator
+from rasm.blender.ui.layout.rows import aligned, Collapsible, Keywords, Layout, Opens, OperatorButton, Property, RowContent, Separator
 from rasm.blender.ui.layout.sections import Section
+from rasm.blender.ui.layout.text import Label
+from rasm.blender.ui.layout.widgets import SceneCompositorEffects
 from rasm.blender.ui.screens.areas import Arrangement, EditorState, Located
-from rasm.imaging.files.documents import Document
-from rasm.records import Fault, joined, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
-from .catalog import chain, entry_editor, stacks, tiles
+from .catalog import effect_chain
 from .color.looks import film_controls
 from .effects.finish.diagnostics import Difference, difference
 from .effects.grade.primary import tone_deck
-from .render.renders import delivery, production, render_picture
+from .render.workflow import delivery, production, render_picture
 from .review.metering import meter
 from .review.proof import finer_strip, proof, proof_revision, STRIP, strip_proof, wider_strip
-from .review.results import clipped_summary, cycle_loupe, FrameCharts, history, hold_original, scopes, toggle_chrome
+from .review.results import clipping, cycle_loupe, FrameCharts, history, hold_original, scopes, toggle_chrome
+from .tiff import inspection, TIFF_INSPECTION
 from .views import camera_controls, styles
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -63,12 +63,12 @@ class StripMode(Enum):
 class WorkflowSlot(StrEnum):
     """Extension hook slots inside the Darkroom sidebar for sibling view, camera, lighting, and wall workflows."""
 
-    STYLE_SLICES = "style_slices"
-    CAMERA_PLAN = "camera_plan"
-    LIGHT_EYEDROPPER = "light_eyedropper"
-    MORNING_WALL = "morning_wall"
-    NIGHT_QUEUE = "night_queue"
-    FILES_EXTRAS = "files_extras"
+    STYLE_SLICES = auto()
+    CAMERA_PLAN = auto()
+    LIGHT_EYEDROPPER = auto()
+    MORNING_WALL = auto()
+    NIGHT_QUEUE = auto()
+    FILES_EXTRAS = auto()
 
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -78,14 +78,10 @@ VIEW_SPACE: Final = Setting(descriptor=Descriptor(root=bpy.types.SpaceView3D, pr
 IMAGE_SPACE: Final = Setting(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("IMAGE_EDITOR",))
 COMPOSITOR_SPACE: Final = Setting(descriptor=Descriptor(root=bpy.types.SpaceNodeEditor, prop=bpy.types.SpaceNodeEditor.bl_rna.properties["tree_type"]), accepted=("CompositorNodeTree",))
 BORDER_ENABLED: Final = Setting(descriptor=Descriptor(root=bpy.types.Scene, owner=("render",), prop=bpy.types.RenderSettings.bl_rna.properties["use_border"]))
-EFFECT_MENU: Final = PopupTarget(chain.menu.key, PopupKind.MENU)
+EFFECT_MENU: Final = PopupTarget(effect_chain.rows.menu.key, PopupKind.MENU)
 SHOW_CHORD: Final[Chord] = {"type": "D", "alt": 1, "shift": 1}
 FIND_CHORD: Final[Chord] = {"type": "K", "alt": 1, "shift": 1}
 REVIEW_CHORD: Final[Chord] = {"type": "R", "alt": 1, "shift": 1}
-LOOKS_CHORD: Final[Chord] = {"type": "L", "alt": 1, "shift": 1}
-STRIP_CHORD: Final[Chord] = {"type": "T", "alt": 1, "shift": 1}
-TIFF_EXTENSIONS: Final = (".tif", ".tiff")
-TIFF_GLOB: Final = "*.tif;*.tiff"
 WORKFLOW_HOOKS: Final[dict[WorkflowSlot, list[RowContent]]] = {slot: [] for slot in WorkflowSlot}
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -95,20 +91,6 @@ class WorkflowStrip(bpy.types.PropertyGroup):
     """Active modality tab of the unified Darkroom strip on one screen."""
 
     mode: Annotated[str, bpy.props.EnumProperty(name="Strip", description="Switch between Looks, Viewport Styles, Parameter Test Strip, and Views", items=enum_choices(StripMode))]
-
-
-class TiffLayerRow(bpy.types.PropertyGroup):
-    """Inspected layer row from a layered TIFF's tag 37724 header."""
-
-    included: Annotated[bool, bpy.props.BoolProperty(name="Include", description="Mark layer for delivery inspection", default=True)]
-
-
-class TiffInspection(bpy.types.PropertyGroup):
-    """Scene state holding the inspected layered TIFF path and its read layer names."""
-
-    filepath: Annotated[str, bpy.props.StringProperty(name="Layered TIFF", description="Layered TIFF path to inspect for Photoshop layer names", subtype="FILE_PATH")]
-    inspected_path: Annotated[str, bpy.props.StringProperty(name="Inspected", description="Last layered TIFF successfully inspected", options={"HIDDEN", "SKIP_SAVE"})]
-    layers: Annotated[bpy.types.bpy_prop_collection_idprop[TiffLayerRow], bpy.props.CollectionProperty(type=TiffLayerRow, name="Layers", description="Layer names read from the inspected TIFF")]
 
 
 class ModelAvailable(Condition, frozen=True, kw_only=True):
@@ -139,27 +121,10 @@ class ProofReady(Condition, frozen=True, kw_only=True, eq=False):
         return "render a picture to compare slices"
 
 
-class StripSelected(Condition, frozen=True, kw_only=True, eq=False):
-    """Holds while the active screen's unified strip selects `mode`."""
-
-    identity: Identity
-    mode: StripMode
-
-    @override
-    def holds(self, context: bpy.types.Context, item: Option[Struct] = NOTHING) -> bool:
-        return root_in(bpy.types.Screen, context).bind(lambda screen: WORKFLOW_STRIP.read(self.identity, screen).to_option()).map(lambda held: held.mode == self.mode.name).default_value(value=False)
-
-    @property
-    @override
-    def message(self) -> str:
-        return f"strip mode {self.mode.name}"
-
-
 # --- [STATE] ----------------------------------------------------------------------------
 
 MODEL_AVAILABLE: Final = IMAGE_SPACE & ModelAvailable()
 WORKFLOW_STRIP: Final = Attachment(key="workflow_strip", form=WorkflowStrip, owner=bpy.types.Screen)
-TIFF_INSPECTION: Final = Attachment(key="tiff_inspector", form=TiffInspection, owner=bpy.types.Scene)
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -188,16 +153,15 @@ def picture_status(identity: Identity, context: bpy.types.Context) -> Iterable[s
             return ({"text": "Rendering", "icon": "TIME"},)
         case bpy.types.Scene(camera=None):
             return ({"text": "Choose a camera in Views", "icon": "CAMERA_DATA"},)
-        case bpy.types.Scene() as scene if not tiles.has_proxy(identity, scene):
+        case bpy.types.Scene() as scene if not effect_chain.tiles.has_proxy(identity, scene):
             return ({"text": "Render a picture to compare looks", "icon": "IMAGE_DATA"},)
         case _:
             return ()
 
 
 def clipped_badge(identity: Identity, context: bpy.types.Context) -> Iterable[str | Keywords]:
-    """Read-only `% clipped` union badge pulled from cached off-draw `CapturedFrame` counts."""
-    summary = clipped_summary(identity, context)
-    return ({"text": summary, "icon": "ERROR" if summary and not summary.startswith("0.0%") else "CHECKMARK"},) if summary else ()
+    """Shows cached highlight clipping for the displayed render."""
+    return tuple({"text": f"{counts.high_percent:.1f}% clipped", "icon": "ERROR" if counts.high_union_count else "CHECKMARK"} for counts in clipping(identity, context).to_list())
 
 
 def framing_pixels(identity: Identity, context: bpy.types.Context) -> Iterable[str | Keywords]:
@@ -223,37 +187,6 @@ def files_sentence(identity: Identity, context: bpy.types.Context) -> Iterable[s
             return (" · ".join(parts),) if parts else ()
         case _:
             return ()
-
-
-def tiff_layer_included(identity: Identity) -> Outcome[tuple[RowContent, ...]]:
-    """Resolves the registered `TiffLayerRow` collection subclass to build a declarative `Property` cell."""
-
-    def row_cell(descriptor: Descriptor[bpy.types.CollectionProperty]) -> Outcome[tuple[RowContent, ...]]:
-        row_type = option.of_optional(descriptor.prop.fixed_type).bind(lambda fixed: option.of_optional(bpy.types.PropertyGroup.bl_rna_get_subclass_py(fixed.identifier)))
-        return row_type.to_result_with(lambda: Fault.of(Reason.ABSENT, TiffLayerRow, member="registered row class")).map(
-            lambda form: (Property(target=Member(root=form, path=("included",)), keywords={"text": ""}),)
-        )
-
-    return TIFF_INSPECTION.bound(identity).bind(lambda attached: Descriptor.resolve(attached.form, ("layers",), bpy.types.CollectionProperty)).bind(row_cell)
-
-
-def populate_tiff_layers(inspection: TiffInspection, path: Path) -> Outcome[int]:
-    """Reads TIFF tag 37724 layer names via `Document.layer_names` off-draw and updates `inspection.layers`."""
-
-    def applied(names: tuple[str, ...]) -> int:
-        inspection.filepath = str(path)
-        inspection.inspected_path = str(path)
-        inspection.layers.clear()
-
-        def added(name: str) -> None:
-            row = inspection.layers.add()
-            row.name = name
-            row.included = True
-
-        seq.iter(added)(names)
-        return len(names)
-
-    return Document.layer_names(path).map(applied)
 
 
 def reveal_sidebar(identity: Identity, at: Located) -> Outcome[Answer]:
@@ -324,58 +257,9 @@ def toggle_difference_proof(call: Call[Empty]) -> Outcome[Answer]:
                     .map(lambda _: Done(notes=(("INFO", "Difference proof shown" if enabled else "Difference proof hidden"),)))
                 )
             case _:
-                return chain.placed(call.identity, scene, difference, Entry(record=Difference())).map(lambda _: Done(notes=(("INFO", "Placed signed-difference proof"),)))
+                return effect_chain.rows.placed(call.identity, scene, difference, Entry(Difference())).map(lambda _: Done(notes=(("INFO", "Placed signed-difference proof"),)))
 
     return rooted(bpy.types.Scene, call.context).bind(toggled)
-
-
-@Operator.of(Empty, invoke=Some(Open[Empty](extensions=lambda _: TIFF_EXTENSIONS)), icon=Some("FILE_FOLDER"), options=frozenset())
-def open_layered_tiff(call: Call[Empty]) -> Outcome[Answer]:
-    """Browse for a layered TIFF and inspect its tag 37724 layer names."""
-
-    def inspected(scene: bpy.types.Scene) -> Outcome[Answer]:
-        match call.paths:
-            case (chosen, *_):
-                return TIFF_INSPECTION.read(call.identity, scene).bind(lambda held: populate_tiff_layers(held, chosen)).map(lambda count: Done(notes=(("INFO", f"Read {count} TIFF layer(s)"),)))
-            case _:
-                return Ok(Unchanged(reason="No TIFF file selected"))
-
-    return rooted(bpy.types.Scene, call.context).bind(inspected)
-
-
-@Operator.of(Empty, icon=Some("FILE_REFRESH"), options=frozenset())
-def inspect_layered_tiff(call: Call[Empty]) -> Outcome[Answer]:
-    """Inspect Photoshop layer names from the configured layered TIFF path without decoding pixels."""
-
-    def inspected(scene: bpy.types.Scene) -> Outcome[Answer]:
-        def read_path(held: TiffInspection) -> Outcome[Answer]:
-            raw = held.filepath.strip()
-            return (
-                populate_tiff_layers(held, Path(bpy.path.abspath(raw))).map(lambda count: Done(notes=(("INFO", f"Read {count} TIFF layer(s)"),)))
-                if raw
-                else Error(Fault.of(Reason.ABSENT, "Layered TIFF", member="select a .tif or .tiff path"))
-            )
-
-        return TIFF_INSPECTION.read(call.identity, scene).bind(read_path)
-
-    return rooted(bpy.types.Scene, call.context).bind(inspected)
-
-
-@Operator.of(Empty, condition=Some(IMAGE_SPACE), icon=Some("IMAGE_DATA"), options=frozenset())
-def inspect_active_tiff(call: Call[Empty]) -> Outcome[Answer]:
-    """Inspect layer names from the active Image Editor's opened TIFF file."""
-
-    def inspected(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor) -> Outcome[Answer]:
-        raw = option.of_optional(space.image).map(lambda image: image.filepath.strip()).default_value("")
-        path = Path(bpy.path.abspath(raw)) if raw else None
-        return (
-            TIFF_INSPECTION.read(call.identity, scene).bind(lambda held: populate_tiff_layers(held, path)).map(lambda count: Done(notes=(("INFO", f"Read {count} TIFF layer(s)"),)))
-            if path is not None and path.suffix.lower() in TIFF_EXTENSIONS
-            else Error(Fault.of(Reason.UNMET, "Active Image", member="opened .tif or .tiff image"))
-        )
-
-    space = root_in(bpy.types.Space, call.context).bind(lambda held: option.of_optional(try_downcast(bpy.types.SpaceImageEditor, held))).to_result_with(lambda: Fault.of(Reason.UNMET, "Image Editor"))
-    return joined(inspected, rooted(bpy.types.Scene, call.context), space)
 
 
 # --- [LAYOUTS] --------------------------------------------------------------------------
@@ -384,20 +268,14 @@ def inspect_active_tiff(call: Call[Empty]) -> Outcome[Answer]:
 def strip_content(identity: Identity, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]]) -> Outcome[tuple[RowContent, ...]]:
     """Builds the four Unified Strip modalities conditioned on the active screen's `StripMode`."""
     ready = ProofReady(identity=identity)
-    looks_rows = Layout(
-        rows=(
+    pages: Mapping[StripMode, tuple[RowContent, ...]] = {
+        StripMode.LOOKS: (
             Layout(rows=(OperatorButton(target=proof.opening, condition=Some(ready), keywords={"text": "Compare Looks"}, icon=Some("ARROW_LEFTRIGHT")),), visible=Some(RESULT), prerequisites=(proof,)),
-            stacks.look,
+            effect_chain.stacks.look,
             film_controls,
         ),
-        visible=Some(StripSelected(identity=identity, mode=StripMode.LOOKS)),
-    )
-    styles_rows = Layout(
-        rows=(Layout(rows=(styles,), visible=Some(VIEW_SPACE)), slot_layout(WorkflowSlot.STYLE_SLICES, visible=Some(VIEW_SPACE), extensions=extensions)),
-        visible=Some(StripSelected(identity=identity, mode=StripMode.STYLES)),
-    )
-    test_strip_rows = Layout(
-        rows=(
+        StripMode.STYLES: (Layout(rows=(styles,), visible=Some(VIEW_SPACE)), slot_layout(WorkflowSlot.STYLE_SLICES, visible=Some(VIEW_SPACE), extensions=extensions)),
+        StripMode.TEST_STRIP: (
             Layout(
                 rows=(OperatorButton(target=strip_proof.opening, condition=Some(ready), keywords={"text": "Parameter Test Strip"}, icon=Some("SEQ_STRIP_DUPLICATE")),),
                 visible=Some(RESULT),
@@ -406,10 +284,7 @@ def strip_content(identity: Identity, extensions: Mapping[WorkflowSlot, tuple[Ro
             Property(target=Member(root=STRIP, path=("count",)), keywords={"slider": True}),
             Layout(rows=(OperatorButton(target=finer_strip, keywords={"text": "Finer"}), OperatorButton(target=wider_strip, keywords={"text": "Wider"})), container=Some(aligned)),
         ),
-        visible=Some(StripSelected(identity=identity, mode=StripMode.TEST_STRIP)),
-    )
-    views_rows = Layout(
-        rows=(
+        StripMode.VIEWS: (
             Layout(rows=(camera_controls,), visible=Some(VIEW_SPACE)),
             slot_layout(WorkflowSlot.CAMERA_PLAN, visible=Some(VIEW_SPACE), extensions=extensions),
             Label(text=partial(framing_pixels, identity)),
@@ -431,9 +306,13 @@ def strip_content(identity: Identity, extensions: Mapping[WorkflowSlot, tuple[Ro
                 rows=(*production, slot_layout(WorkflowSlot.NIGHT_QUEUE, extensions=extensions), slot_layout(WorkflowSlot.MORNING_WALL, extensions=extensions)),
             ),
         ),
-        visible=Some(StripSelected(identity=identity, mode=StripMode.VIEWS)),
+    }
+    return (
+        WORKFLOW_STRIP
+        .bound(identity)
+        .bind(lambda held: Descriptor.resolve(held.owner, (held.name, "mode"), bpy.types.EnumProperty))
+        .map(lambda descriptor: tuple(Layout(rows=rows, visible=Some(Setting(descriptor=descriptor, accepted=(mode.name,)))) for mode, rows in pages.items()))
     )
-    return Ok((looks_rows, styles_rows, test_strip_rows, views_rows))
 
 
 def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] = MappingProxyType({})) -> Panel:
@@ -467,13 +346,13 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
                             ),
                             container=Some(aligned),
                             visible=Some(IMAGE_SPACE),
-                            emboss=Some("NORMAL"),
+                            style={"emboss": "NORMAL"},
                         ),
                         tone_deck,
                         Layout(
                             rows=(
                                 Property(target=Member(root=FrameCharts.switches, path=("histogram",)), keywords={"toggle": True}, icon=Some("RNDCURVE")),
-                                Layout(builder=Some(lambda identity: Ok((Label(text=partial(clipped_badge, identity)),))), ui_units_x=Some(8.0)),
+                                Layout(builder=Some(lambda identity: Ok((Label(text=partial(clipped_badge, identity)),))), style={"ui_units_x": 8.0}),
                             ),
                             container=Some(aligned),
                             visible=Some(RESULT),
@@ -493,7 +372,6 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
                 Collapsible(
                     key=Some("layers_and_effects"),
                     title=Some("Layers & Effects"),
-                    default_closed=False,
                     rows=(
                         Layout(
                             rows=(
@@ -504,8 +382,8 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
                             container=Some(aligned),
                         ),
                         SceneCompositorEffects(),
-                        entry_editor.section,
-                        stacks.section(),
+                        effect_chain.editor.section,
+                        effect_chain.stacks.section(),
                         meter,
                         slot_layout(WorkflowSlot.LIGHT_EYEDROPPER, extensions=extensions),
                     ),
@@ -513,7 +391,6 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
                 Collapsible(
                     key=Some("files_sentence"),
                     title=Some("Files"),
-                    default_closed=False,
                     rows=(
                         Layout(builder=Some(lambda identity: Ok((Label(text=partial(files_sentence, identity)),)))),
                         Layout(
@@ -528,22 +405,7 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
                         delivery,
                         Layout(rows=(history.section(),), visible=Some(IMAGE_SPACE)),
                         Separator(keywords={"type": "LINE"}),
-                        Collapsible(
-                            key=Some("layered_tiff_inspector"),
-                            title=Some("Layered TIFF Inspector"),
-                            default_closed=True,
-                            rows=(
-                                FilePath(target=Member(root=TIFF_INSPECTION, path=("filepath",)), open_operator=Some(open_layered_tiff), filter_glob=TIFF_GLOB, placeholder="Select layered TIFF…"),
-                                Layout(
-                                    rows=(
-                                        OperatorButton(target=inspect_layered_tiff, keywords={"text": "Read Layers"}, icon=Some("FILE_REFRESH")),
-                                        OperatorButton(target=inspect_active_tiff, keywords={"text": "Active Image"}, icon=Some("IMAGE_DATA"), condition=Some(IMAGE_SPACE)),
-                                    ),
-                                    container=Some(aligned),
-                                ),
-                                TIFF_LAYER_LIST,
-                            ),
-                        ),
+                        inspection,
                         slot_layout(WorkflowSlot.FILES_EXTRAS, extensions=extensions),
                     ),
                 ),
@@ -560,13 +422,6 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-TIFF_LAYER_LIST: Final = ItemList(
-    key="tiff_layers",
-    collection=Member(root=TIFF_INSPECTION, path=("layers",)),
-    active=NOTHING,
-    cells=(Layout(builder=Some(tiff_layer_included)),),
-    absent=(Label(text="Inspect a layered TIFF to list its layers."),),
-)
 OPEN_BUTTON: Final = OperatorButton(target=show_darkroom, keywords={"text": CATEGORY})
 rows: Final[tuple[Declaration, ...]] = (
     WORKFLOW_STRIP,
@@ -582,8 +437,8 @@ rows: Final[tuple[Declaration, ...]] = (
             (SHOW_CHORD, Placement(show_darkroom)),
             (FIND_CHORD, Placement(EFFECT_MENU)),
             (REVIEW_CHORD, Placement(return_to_model)),
-            (LOOKS_CHORD, Placement(proof.opening)),
-            (STRIP_CHORD, Placement(strip_proof.opening)),
+            ({"type": "L", "alt": 1, "shift": 1}, Placement(proof.opening)),
+            ({"type": "T", "alt": 1, "shift": 1}, Placement(strip_proof.opening)),
         ),
     ),
     Keymap(keymap="Node Editor", bindings=((SHOW_CHORD, Placement(show_darkroom)),)),
@@ -591,24 +446,4 @@ rows: Final[tuple[Declaration, ...]] = (
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "TIFF_INSPECTION",
-    "WORKFLOW_STRIP",
-    "StripMode",
-    "TiffInspection",
-    "TiffLayerRow",
-    "WorkflowSlot",
-    "WorkflowStrip",
-    "files_sentence",
-    "inspect_active_tiff",
-    "inspect_layered_tiff",
-    "open_layered_tiff",
-    "populate_tiff_layers",
-    "register_workflow_rows",
-    "return_to_model",
-    "review_render",
-    "rows",
-    "show_darkroom",
-    "toggle_difference_proof",
-    "workflow_panel",
-]
+__all__ = ["WorkflowSlot", "register_workflow_rows", "rows", "workflow_panel"]

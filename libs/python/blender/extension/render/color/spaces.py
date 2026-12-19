@@ -20,7 +20,9 @@ import PyOpenColorIO
 from rasm.imaging.color.authoring import ConfigBuild
 from rasm.imaging.color.colorimetry import WhitePoint
 from rasm.imaging.color.processors import called, color_space, DisplayView, hdr, pq, WorkingSpace
-from rasm.records import accumulated, combined, committed, Fault, files_copied, folder_made, joined, Name, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
+from rasm.records.fields import Name
+from rasm.records.stores import committed, files_copied, folder_made
 
 from ...commands.operators import Call, Done, Empty, Operator
 from ...data.lifecycle.identity import Identity, Key
@@ -29,9 +31,10 @@ from ...data.rna.conditions import Condition, Setting
 from ...data.rna.descriptors import Descriptor, written
 from ...data.rna.paths import id_data, RnaPath, Struct
 from ...data.rna.snapshots import assigned
+from ...nodes.addressing import interface_sockets, owned
 from ...nodes.graph import member_paths, Members
-from ...nodes.interface import interface_sockets, owned, socket_at
-from ...nodes.reconcile import active_output, feeds
+from ...nodes.sockets import socket_at
+from ...nodes.trees import active_output, feeds
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -51,7 +54,6 @@ DISPLAY_NODE: Final[Key] = "display"
 EXPOSURE: Final = Descriptor.of(bpy.types.ColorManagedViewSettings, ("exposure",), bpy.types.FloatProperty).prop
 NO_LOOK: Final[str] = "None"
 TINT_PER_DUV: Final = 3000.0
-CURVE_SAMPLES: Final = 1024
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -372,7 +374,7 @@ def tint_of(white: WhitePoint) -> float:
     return white.duv * TINT_PER_DUV
 
 
-def sampled_curve_mapping(mapping: bpy.types.CurveMapping, *, samples: int = CURVE_SAMPLES) -> NDArray[numpy.float32]:
+def sampled_curve_mapping(mapping: bpy.types.CurveMapping, *, samples: int = 1024) -> NDArray[numpy.float32]:
     """Samples an initialized Blender `ColorManagedViewSettings.curve_mapping` onto a read-only `(samples, 3)` float32 RGB LUT over `[0, 1]` without mutating RNA (exact for `STANDARD` tone)."""
     curves = tuple(mapping.curves)
     grid = numpy.linspace(0.0, 1.0, samples, dtype=numpy.float64)
@@ -553,34 +555,30 @@ def trace_origin(config: PyOpenColorIO.Config, tree: bpy.types.NodeTree, socket:
                 return linear, ()
 
     def resolve(state: TraceState, active: frozenset[TraceState]) -> Option[ColorOrigin]:
-        if state in completed:
-            return completed[state]
-        if state in active:
-            return NOTHING
-        inlet, stack = state
-        owner = tree if not stack else stack[-1].node_tree
-        fed = linked(owner) if owner is not None else MappingProxyType({})
-        fallback, children = sources(inlet, stack, fed)
-        next_active = active | {state}
+        def inferred() -> Option[ColorOrigin]:
+            inlet, stack = state
+            owner = stack[-1].node_tree if stack else tree
+            fallback, children = sources(inlet, stack, linked(owner) if owner is not None else MappingProxyType({}))
+            visited = active | {state}
 
-        def merge(acc: tuple[bool, Option[ColorOrigin]], child: TraceState) -> tuple[bool, Option[ColorOrigin]]:
-            disagrees, agreed = acc
-            if disagrees:
-                return True, NOTHING
-            value = resolve(child, next_active)
-            if value.is_none():
-                return True, NOTHING
-            if agreed.is_some() and agreed != value:
-                return True, NOTHING
-            return False, agreed.or_else(value)
+            def merging(agreed: Option[ColorOrigin], child: TraceState) -> Option[ColorOrigin]:
+                return agreed.bind(lambda origin: resolve(child, visited).filter(lambda value: origin == value))
 
-        if not children:
-            result = fallback
-        else:
-            disagrees, agreed = reduce(merge, children, (False, NOTHING))
-            result = NOTHING if disagrees else agreed
-        completed[state] = result
-        return result
+            match children:
+                case (first, *rest):
+                    return reduce(merging, rest, resolve(first, visited))
+                case _:
+                    return fallback
+
+        match completed.get(state):
+            case cached if cached is not None:
+                return cached
+            case _ if state in active:
+                return NOTHING
+            case _:
+                result = inferred()
+                completed[state] = result
+                return result
 
     return resolve((socket, ()), frozenset())
 

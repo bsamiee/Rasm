@@ -6,14 +6,15 @@ from functools import partial
 from typing import Protocol, TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import NOTHING, Ok, Option, Some
 import msgspec
 
-from rasm.records import accumulated, Outcome
+from rasm.records.faults import accumulated, Outcome
 
+from ...data.lifecycle.acquisitions import scoped, Tier
 from ...data.lifecycle.events import Change, updated
 from ...data.lifecycle.identity import Identity
-from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, Handlers, scoped, Subscription, Tier, UnitHandler
+from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, Handlers, Subscription, UnitHandler
 from ...data.rna.conditions import AllOf, Setting
 from ...data.rna.descriptors import Descriptor
 from ...data.rna.paths import root_in, Struct
@@ -168,15 +169,14 @@ class Signal:
 
     def fired(self, *, changed: bool = True, refresh_popup: bool = False) -> Outcome[None]:
         """Tags only matching regions via `Region.tag_redraw()` (and active `region_popup.tag_refresh_ui()` when requested)."""
-        if not changed:
-            return Ok(None)
-        match self.area:
-            case Some(query):
+        match changed, self.area:
+            case False, _:
+                return Ok(None)
+            case True, Some(query):
                 windows = (window for manager in root_in(bpy.types.WindowManager, bpy.context).to_list() for window in manager.windows)
                 tag_regions(query.located(windows), region_type=self.region, refresh_popup=refresh_popup)
             case _:
-                if refresh_popup:
-                    option.of_optional(bpy.context.region_popup).map(lambda popup: popup.tag_refresh_ui())
+                tag_regions((), refresh_popup=refresh_popup)
         return accumulated(refresh() for refresh in tuple(self.refreshes)).map(lambda _: None)
 
 

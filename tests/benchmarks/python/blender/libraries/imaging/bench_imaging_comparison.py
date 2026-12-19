@@ -10,9 +10,9 @@ import pytest
 
 from rasm.imaging.analysis.comparison import Comparison, Metric
 from rasm.imaging.color.processors import REC709_SCENE
-from rasm.testing import settled
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

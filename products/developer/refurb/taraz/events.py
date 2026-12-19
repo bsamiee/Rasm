@@ -14,7 +14,8 @@ import structlog
 from structlog.stdlib import AsyncBoundLogger
 from structlog.typing import BindableLogger, FilteringBoundLogger
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import fullname, typed
 from .traversal import descended
 
@@ -98,7 +99,7 @@ class ErrorLostLogField(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each structlog call that loses a log field."""
 
         def formatted(event: Expression) -> bool:

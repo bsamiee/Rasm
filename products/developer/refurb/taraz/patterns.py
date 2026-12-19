@@ -15,6 +15,10 @@ from mypy.parse import parse
 from .symbols import resolved
 from .traversal import fields, same
 
+# --- [CONSTANTS] ------------------------------------------------------------------------
+
+MATERIALIZED = ("list(source)", "tuple(source)", "[*source]", "(*source,)")
+
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -61,9 +65,12 @@ def _aligned(form: object, found: object, /) -> Iterator[tuple[str, Expression] 
 
 def matched(form: Expression, found: Expression, /) -> Mapping[str, Expression] | None:
     """Captures and declarations of a pattern over an expression, a name it repeats meeting one operation over the same bindings."""
-    *pairs, end = ("", form), *iter(chain(_aligned(form, found), (("", form),)).__next__, None)
-    captures = dict(pairs[1:])
-    return captures if pairs and end == pairs[0] and all(same(part, captures[name]) for name, part in pairs[1:]) else None
+    match tuple(iter(chain(_aligned(form, found), (("", form),)).__next__, None)):
+        case [*pairs, ("", _)]:
+            captures = dict(pairs)
+            return captures if all(part is (held := captures[name]) or same(part, held) for name, part in pairs) else None
+        case _:
+            return None
 
 
 def captured(expression: Expression, /, *forms: str) -> Expression | None:
@@ -73,4 +80,4 @@ def captured(expression: Expression, /, *forms: str) -> Expression | None:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ("captured", "matched", "pattern", "symbol")
+__all__ = ("MATERIALIZED", "captured", "matched", "pattern", "symbol")

@@ -4,14 +4,14 @@ import itertools
 import math
 from typing import Annotated
 
-from expression import NOTHING, Option, Some
+from expression import Option, Some
 import msgspec
 import numpy
 from numpy.polynomial import Polynomial
 from numpy.typing import NDArray
 from scipy.integrate import quad_vec
 
-from rasm.records import Positive, Unit
+from rasm.records.fields import Positive, Unit
 
 from .arithmetic import Elementwise, Namespace, smoothstep
 from .panoramas import ImagePoint, shares
@@ -130,6 +130,24 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
         xmax = x.max(axis=0)[columns]
         ymin = y.min(axis=0)[rows]
         ymax = y.max(axis=0)[rows]
+        cell_area = (xmax - xmin) * (ymax - ymin)
+        if self.roundness == 1.0:
+
+            def disc(radius: float) -> NDArray[numpy.float64]:
+                def integral(edge: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+                    length = numpy.minimum(numpy.abs(edge), radius)
+                    height = numpy.sqrt(radius**2 - length**2)
+                    return numpy.asarray((length * height + radius**2 * numpy.arctan2(length, height)) / 2.0)
+
+                def quadrant(x: NDArray[numpy.float64], y: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
+                    segment = integral(x) + integral(y) - math.pi * radius**2 / 4.0
+                    return numpy.where(x**2 + y**2 <= radius**2, x * y, numpy.sign(x * y) * segment)
+
+                return quadrant(xmax, ymax) - quadrant(xmin, ymax) - quadrant(xmax, ymin) + quadrant(xmin, ymin)
+
+            result[rows, columns] = numpy.clip((disc(1.0) - disc(self.obstruction)) / cell_area, 0.0, 1.0)
+            return result
+
         center = numpy.arctan2(yc[rows, 0], xc[0, columns])
         corners = numpy.arctan2(numpy.stack((ymin, ymin, ymax, ymax), axis=1), numpy.stack((xmin, xmax, xmin, xmax), axis=1))
         offsets = (corners - center[:, None] + math.pi) % math.tau - math.pi
@@ -164,43 +182,29 @@ class Aperture(msgspec.Struct, frozen=True, kw_only=True):
             return numpy.asarray(span * width * numpy.clip(far - near, 0.0, None) * (outer - thickness * (far + near) / 2.0), dtype=numpy.float64)
 
         integrated, _ = quad_vec(area, 0.0, 1.0)
-        result[rows, columns] = numpy.bincount(owners, weights=integrated, minlength=len(rows)) * (1.0 - self.obstruction) / ((xmax - xmin) * (ymax - ymin))
+        result[rows, columns] = numpy.bincount(owners, weights=integrated, minlength=len(rows)) * (1.0 - self.obstruction) / cell_area
         return result
 
+    def _plane(self, radius: float) -> NDArray[numpy.float64]:
+        half = math.ceil(radius)
+        edges = (numpy.arange(2 * half + 2, dtype=numpy.float64) - half - 0.5) / (radius or 1.0)
+        covered = self.coverage(edges, -edges) if radius > 0.0 else numpy.ones((1, 1), dtype=numpy.float64)
+        return covered / float(covered.sum())
+
     def kernel(self, radius: float, /) -> Option[NDArray[numpy.float64]]:
-        """Returns the coverage kernel at circumradius `radius` pixels, odd sided with unit sum, a single tap at zero radius, absent for a closed iris."""
-        edges = (numpy.arange(2 * math.ceil(radius) + 2, dtype=numpy.float64) - math.ceil(radius) - 0.5) / (radius or 1.0)
-        return (
-            Some(self)
-            .filter(lambda iris: iris.obstruction < 1.0)
-            .map(lambda iris: iris.coverage(edges, -edges) if radius > 0.0 else numpy.ones((1, 1), dtype=numpy.float64))
-            .map(lambda covered: covered / covered.sum())
-        )
+        """Returns the normalized coverage kernel at the given pixel radius, a single tap at zero and absent for a closed iris."""
+        return Some(radius).filter(lambda _: self.obstruction < 1.0).map(self._plane)
 
     def psf_kernel(self, radius: float, /, *, chromatic_shift: float = 0.0) -> Option[NDArray[numpy.float32]]:
-        """Returns an odd-sided `(H, W, 3)` float32 RGB PSF kernel with unit per-channel energy ready for Blender 5.4 `CompositorNodeConvolve`, absent for a closed iris."""
-        if self.obstruction >= 1.0:
-            return NOTHING
-        factors = fringed(numpy.array(chromatic_shift, dtype=numpy.float64), numpy)
-        radii = tuple(max(0.0, radius * float(factor)) for factor in factors)
-        half = max((math.ceil(channel_radius) for channel_radius in radii), default=0)
-        side = 2 * half + 1
-        pixel_edges = numpy.arange(side + 1, dtype=numpy.float64) - half - 0.5
+        """Returns an odd-sided RGB point spread kernel with unit channel energy, absent for a closed iris."""
 
-        def channel_plane(channel_radius: float) -> NDArray[numpy.float64]:
-            if channel_radius <= 0.0:
-                delta = numpy.zeros((side, side), dtype=numpy.float64)
-                delta[half, half] = 1.0
-                return delta
-            scaled = pixel_edges / channel_radius
-            covered = self.coverage(scaled, -scaled)
-            total = float(covered.sum())
-            return covered / total if total > 0.0 else covered
+        def channels(iris: Aperture) -> NDArray[numpy.float32]:
+            radii = tuple(max(0.0, radius * float(factor)) for factor in fringed(numpy.array(chromatic_shift, dtype=numpy.float64), numpy))
+            half = math.ceil(max(radii))
+            planes = {r: numpy.pad(iris._plane(r), half - math.ceil(r)) for r in dict.fromkeys(radii)}
+            return numpy.stack(tuple(map(planes.__getitem__, radii)), axis=-1, dtype=numpy.float32)
 
-        if chromatic_shift == 0.0:
-            plane = channel_plane(radii[0])
-            return Some(numpy.ascontiguousarray(numpy.repeat(plane[..., None], 3, axis=-1), dtype=numpy.float32))
-        return Some(numpy.ascontiguousarray(numpy.stack(tuple(map(channel_plane, radii)), axis=-1), dtype=numpy.float32))
+        return Some(self).filter(lambda iris: iris.obstruction < 1.0).map(channels)
 
 
 class Radial[V: Elementwise](msgspec.Struct, frozen=True, kw_only=True):

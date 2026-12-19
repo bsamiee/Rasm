@@ -13,11 +13,12 @@ lazy from fontTools.otlLib.builder import LOOKUP_FLAG_IGNORE_MARKS
 lazy import numpy
 lazy from scipy.ndimage import maximum_filter1d
 
-lazy from rasm.records import Outcome
+lazy from rasm.records.faults import Outcome
 
 from ..faces.declaration import Band, Em, Ratio, Script
 from . import measures
-lazy from ..faces.glyphs import Glyph, Joining, Letter, Ligature, Mark, Side, Source
+lazy from ..faces.glyphs import Glyph, Letter, Ligature, Mark, Side, Source
+lazy from ..faces.joining import Joining
 lazy from ..faces.layout import Adjustment, Chain, Lifts, Pairs
 lazy from ..faces.names import Form
 lazy from ..outlines import measure, paths

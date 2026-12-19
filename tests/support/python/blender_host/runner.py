@@ -83,7 +83,6 @@ _INSTALL_FAILURE = re.compile(r"^(?:(?:[0-9:.]+ +[\w.-]+ +\| +)?(?:ERROR|FATAL)\
 _INSTALL_DIAGNOSTIC_LIMIT = 8192
 _TERMINATION_TIMEOUT = 5
 _STRIPPED_ENV_KEYS = frozenset({"VIRTUAL_ENV", "__PYVENV_LAUNCHER__", "XDG_CACHE_HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME"})
-_VERDICT_FILE = "session-exit.json"
 _BENCH_PINNED_ENV: Mapping[str, str] = MappingProxyType({
     "PYTHONHASHSEED": "0",
     "PYTHONNOUSERSITE": "1",
@@ -120,21 +119,6 @@ class SessionVerdict(msgspec.Struct, frozen=True, kw_only=True):
     instructions: int | None = None
     pcore_ratio: float | None = None
     energy_nj: int | None = None
-
-
-class SessionOptions(msgspec.Struct, frozen=True, kw_only=True):
-    """Configuration for a single-session in-Blender pytest invocation."""
-
-    pytest_args: tuple[str, ...]
-    archive: Path | None = None
-    test_dependencies: bool = False
-    artifacts: Path | None = None
-    mode: RunMode = RunMode.HEADLESS
-    gpu_backend: GpuBackend | None = None
-    blender_bin: str | None = None
-    expected_build: str | None = None
-    timeout: int | None = None
-    debug_cycles: bool = False
 
 
 class SessionResult(msgspec.Struct, frozen=True, kw_only=True):
@@ -349,80 +333,95 @@ def _install_archive(source: Path, profile: Path, log: Path, environment: Mappin
     return copied
 
 
-def run_blender_pytest(options: SessionOptions, /, *, echo: bool = True) -> SessionResult:
+def run_blender_pytest(
+    pytest_args: Sequence[str] = (),
+    /,
+    *,
+    archive: Path | None = None,
+    test_dependencies: bool = False,
+    artifacts: Path | None = None,
+    mode: RunMode = RunMode.HEADLESS,
+    gpu_backend: GpuBackend | None = None,
+    blender_bin: str | None = None,
+    expected_build: str | None = None,
+    timeout: int | None = None,
+    debug_cycles: bool = False,
+    echo: bool = True,
+) -> SessionResult:
     """Creates one isolated Blender profile, installs the optional extension archive once, and runs native pytest inside Blender."""
-    timeout = options.timeout if options.timeout is not None else options.mode.deadline
-    if timeout <= 0:
-        raise ValueError(f"Blender session timeout must be positive, got {timeout}")
-    requested = options.blender_bin or os.environ.get("BLENDER_BIN") or "blender"
+    deadline = mode.deadline if timeout is None else timeout
+    if deadline <= 0:
+        raise ValueError(f"Blender session timeout must be positive, got {deadline}")
+    requested = blender_bin or os.environ.get("BLENDER_BIN") or "blender"
     match shutil.which(requested):
         case None:
             raise FileNotFoundError(f"Blender executable not found: {requested!r} (set --blender-bin or BLENDER_BIN)")
         case found:
             binary = Path(found).resolve()
-    expected_build = options.expected_build if options.expected_build is not None else (os.environ.get("BLENDER_BUILD_HASH") or None)
+    expected = expected_build if expected_build is not None else (os.environ.get("BLENDER_BUILD_HASH") or None)
     startup = (str(binary), "--offline-mode", "--factory-startup")
-    gpu = ("--gpu-backend", options.gpu_backend.value, "--debug-gpu-backend-no-fallback") if options.gpu_backend is not None else ()
-    cycles = ("--log", "cycles,render") if options.debug_cycles else ()
+    gpu = ("--gpu-backend", gpu_backend.value) if gpu_backend is not None else ()
+    cycles = ("--log", "cycles,render") if debug_cycles else ()
     site_candidates = (*(location for name in ("purelib", "platlib") if (location := sysconfig.get_path(name))), *site.getsitepackages())
     site_paths = tuple(dict.fromkeys(str(resolved) for raw in site_candidates if (resolved := Path(raw).resolve()).is_dir()))
 
     with TemporaryDirectory(prefix="rasm-blender-pytest-") as temporary:
         resources, isolated = isolated_profile(Path(temporary))
         profile = resources.parent
-        environment = {**isolated, **_BENCH_PINNED_ENV} if options.mode.measured else isolated
-        artifacts = options.artifacts.resolve() if options.artifacts is not None else Path(mkdtemp(prefix="rasm-blender-evidence-"))
-        artifacts.mkdir(parents=True, exist_ok=True)
+        environment = {**isolated, **_BENCH_PINNED_ENV} if mode.measured else isolated
+        artifact_dir = artifacts.resolve() if artifacts is not None else Path(mkdtemp(prefix="rasm-blender-evidence-"))
+        artifact_dir.mkdir(parents=True, exist_ok=True)
         try:
-            verdict_path = artifacts / _VERDICT_FILE
-            seq.iter(partial(Path.unlink, missing_ok=True))((verdict_path, artifacts / "metrics.json", artifacts / "install.log", artifacts / "blender.log"))
-            copied_archive = _install_archive(options.archive.resolve(), profile, artifacts / "install.log", environment, startup) if options.archive is not None else None
+            verdict_path = artifact_dir / "session-exit.json"
+            seq.iter(partial(Path.unlink, missing_ok=True))((verdict_path, artifact_dir / "metrics.json", artifact_dir / "install.log", artifact_dir / "blender.log"))
+            copied_archive = _install_archive(archive.resolve(), profile, artifact_dir / "install.log", environment, startup) if archive is not None else None
             bootstrap_args = (
                 "--artifacts",
-                str(artifacts),
+                str(artifact_dir),
                 "--verdict",
                 str(verdict_path),
                 "--mode",
-                options.mode.value,
-                *(("--measured",) if options.mode.measured else ()),
+                mode.value,
+                *(("--measured",) if mode.measured else ()),
                 *(token for entry in site_paths for token in ("--site-path", entry)),
-                *(("--expected-build", expected_build) if expected_build is not None else ()),
+                *(("--expected-build", expected) if expected is not None else ()),
                 *(("--archive", str(copied_archive)) if copied_archive is not None else ()),
-                *(("--test-dependencies",) if options.test_dependencies else ()),
-                *(("--gpu-backend", options.gpu_backend.value) if options.gpu_backend is not None else ()),
+                *(("--test-dependencies",) if test_dependencies else ()),
+                *gpu,
                 "--",
-                *options.pytest_args,
+                *pytest_args,
             )
             command = (
                 *startup,
                 "--console-crash-handler",
                 "--python-exit-code",
                 "1",
-                *options.mode.window,
-                *(("--python-use-system-env",) if options.mode.measured else ()),
+                *mode.window,
+                *(("--python-use-system-env",) if mode.measured else ()),
                 *gpu,
+                *(("--debug-gpu-backend-no-fallback",) if gpu else ()),
                 *cycles,
                 "--python",
                 str(_BOOTSTRAP),
                 "--",
                 *bootstrap_args,
             )
-            process_status = _run_process(command, Path.cwd(), environment, artifacts / "blender.log", timeout=timeout, echo=echo)
+            process_status = _run_process(command, Path.cwd(), environment, artifact_dir / "blender.log", timeout=deadline, echo=echo)
             verdict, verdict_fault = _read_verdict(verdict_path)
         except BaseException as failure:
-            failure.add_note(f"Blender test artifacts: {artifacts}")
+            failure.add_note(f"Blender test artifacts: {artifact_dir}")
             try:
-                seq.iter(failure.add_note)(collect_profile_faults(profile, artifacts))
+                seq.iter(failure.add_note)(collect_profile_faults(profile, artifact_dir))
             except OSError as evidence_failure:
                 failure.add_note(f"Could not scan Blender profile {profile}: {evidence_failure}")
             raise
 
-        profile_faults = collect_profile_faults(profile, artifacts)
+        profile_faults = collect_profile_faults(profile, artifact_dir)
         exit_code = process_status or (verdict.exit_code if verdict is not None else 1) or int(bool(profile_faults))
-        remove_artifacts = options.artifacts is None and exit_code == 0
+        remove_artifacts = artifacts is None and exit_code == 0
         if remove_artifacts:
-            shutil.rmtree(artifacts)
-        return SessionResult(exit_code=exit_code, artifacts=None if remove_artifacts else artifacts, verdict=verdict, profile_faults=profile_faults, verdict_fault=verdict_fault)
+            shutil.rmtree(artifact_dir)
+        return SessionResult(exit_code=exit_code, artifacts=None if remove_artifacts else artifact_dir, verdict=verdict, profile_faults=profile_faults, verdict_fault=verdict_fault)
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -459,20 +458,19 @@ def main(argv: Sequence[str] | None = None) -> int:
     if parsed.timeout is not None and parsed.timeout <= 0:
         parser.error("--timeout must be positive")
     pytest_args = tuple(remainder[1:] if remainder and remainder[0] == "--" else remainder)
-    options = SessionOptions(
-        pytest_args=pytest_args,
-        archive=parsed.archive,
-        test_dependencies=parsed.test_dependencies,
-        artifacts=parsed.artifacts,
-        mode=parsed.mode,
-        gpu_backend=parsed.gpu_backend,
-        blender_bin=parsed.blender_bin,
-        expected_build=parsed.expected_build,
-        timeout=parsed.timeout,
-        debug_cycles=parsed.debug_cycles,
-    )
     with _cli_sigterm():
-        result = run_blender_pytest(options)
+        result = run_blender_pytest(
+            pytest_args,
+            archive=parsed.archive,
+            test_dependencies=parsed.test_dependencies,
+            artifacts=parsed.artifacts,
+            mode=parsed.mode,
+            gpu_backend=parsed.gpu_backend,
+            blender_bin=parsed.blender_bin,
+            expected_build=parsed.expected_build,
+            timeout=parsed.timeout,
+            debug_cycles=parsed.debug_cycles,
+        )
     sys.stderr.writelines((
         *((f"{result.verdict_fault}\n",) if result.verdict_fault is not None else ()),
         *((f"Blender test artifacts: {result.artifacts}\n",) if result.exit_code else ()),
@@ -483,4 +481,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["GpuBackend", "RunMode", "SessionOptions", "SessionResult", "SessionVerdict", "collect_profile_faults", "isolated_profile", "main", "run_blender_pytest"]
+__all__ = ["GpuBackend", "RunMode", "SessionResult", "SessionVerdict", "collect_profile_faults", "isolated_profile", "main", "run_blender_pytest"]

@@ -16,7 +16,7 @@ import zlib
 from expression import Error, Ok
 import msgspec
 
-from rasm.records import Fault, Faults, Outcome, Reason
+from rasm.records.faults import Fault, Faults, Outcome, Reason
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

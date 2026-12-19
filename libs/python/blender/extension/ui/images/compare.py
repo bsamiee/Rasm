@@ -13,15 +13,15 @@ from gpu_extras.batch import batch_for_shader
 from mathutils import Matrix
 import msgspec
 
-from rasm.records import combined, Outcome
+from rasm.records.faults import combined, Outcome
 
 from ...commands.operators import Answer, Call, Done, Empty, Operator
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, Declaration
 from ...data.rna.conditions import Condition
 from ...data.rna.descriptors import Value, written
+from ...data.rna.enums import enum_choices
 from ...data.rna.paths import RnaPath, root_in, rooted
-from ...data.rna.properties import enum_choices
 from ...data.rna.snapshots import assigned
 from ...settings.attachments import Attached, Attachment
 from ..drawing.canvas import Align, Canvas, ColorTransfer, configured, DECODED, draw_batch, DrawType, FontStyle, programs, QUAD, Rect, Shadow, UNCLIPPED

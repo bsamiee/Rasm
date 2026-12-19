@@ -11,14 +11,19 @@ import msgspec
 import numpy
 
 from rasm.blender.data.rna.descriptors import Descriptor
-from rasm.blender.nodes.graph import cell, Component, Expr, math, mixed, Ramp, rgba, Scalar, switched, vector, xyz
-from rasm.blender.nodes.interface import Interface, InterfacePanel, MenuItem, Socket, StockInput
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, FRAME_SCALE, GraphInputs, Mix, path_key
+from rasm.blender.nodes.content import Ramp
+from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.items import MenuItem
+from rasm.blender.nodes.matrices import cell
+from rasm.blender.nodes.stock import StockInput
+from rasm.blender.nodes.terms import Component, Expr, math, mixed, rgba, Scalar, switched, vector, xyz
+from rasm.blender.render.compositor.coordinates import dimensions, uv_mapped
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix
 from rasm.blender.render.compositor.filters import blurred, filtered
-from rasm.blender.render.compositor.geometry import dimensions, uv_mapped
+from rasm.blender.render.compositor.inputs import FRAME_SCALE, GraphInputs, path_key
 from rasm.blender.render.compositor.optics import camera_info
 from rasm.blender.render.layers.passes import CryptomatteKind, PassRequest
-from rasm.records import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -300,7 +305,7 @@ class GeometryOutline(CompositorRecord, frozen=True, kw_only=True):
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 edges: Final = CompositorEffect(
-    record=Edges,
+    Edges,
     interface=Interface(panels=(PAINT, OUTER, INNER, TAPER, PAPER)),
     mix=Mix.RESULT,
     scale=EffectScale.BROAD,
@@ -309,7 +314,7 @@ edges: Final = CompositorEffect(
     usual=(0.0005, 0.005),
 )
 geometry_outline: Final = CompositorEffect(
-    record=GeometryOutline,
+    GeometryOutline,
     interface=Interface(inputs=(COLOR, OUTLINE_UNITS, PIXEL_SIZE, WORLD_LENGTH, PIXEL_LIMIT), panels=(DEPTH_GAP, CREASE_ANGLE, PAPER)),
     mix=Mix.RESULT,
     scale=EffectScale.BROAD,

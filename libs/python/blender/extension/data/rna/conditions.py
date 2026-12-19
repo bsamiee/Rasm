@@ -10,11 +10,12 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Case, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import Case
 
 from .descriptors import converted_value, Descriptor, Value
+from .enums import case_choices
 from .paths import root_in, rooted, Struct
-from .properties import case_choices
 
 if TYPE_CHECKING:
     from bpy.stub_internal.rna_enums import WmJobTypeItems

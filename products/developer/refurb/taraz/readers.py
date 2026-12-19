@@ -42,7 +42,8 @@ from mypy.types import AnyType, Instance, Type, TypeOfAny, TypeType
 from mypy.util import correct_relative_import
 
 from .edits import Edit
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import classed, formals, fullname, resolved, typed
 from .traversal import inert, steps, walked
 
@@ -189,7 +190,7 @@ class ErrorNameReaders(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports a candidate read once, a private candidate nothing reads, another module's private name the file imports or reads through that module, and a private module's `__all__` name no other file reads."""
         node, module, project = file.tree, file.tree.fullname, file.project
         entry = node.is_package_init_file()
@@ -259,12 +260,12 @@ class ErrorNameReaders(Rule):
                     f"`{name}` has one reader, rebuild `{reader}` to perform its steps and delete it"
                     if call is None
                     else f"`{name}` forwards its parameters to `{file.text(call.callee)}` for one reader, call it in `{reader}` and delete `{name}`",
-                    file.inlined(declaration, declaration.node, file.text(value))
+                    file.inlined(declaration, declaration.node, value)
                     if value is not None
                     and isinstance(declaration, NameExpr)
                     and isinstance(declaration.node, Var)
                     and inert(value)
-                    and (not _rebuilt(value) or any(found.node is declaration.node and found is not declaration and found in file.outer for found in file.nodes(NameExpr)))
+                    and (not _rebuilt(value) or any(found is not declaration and found in file.outer for found in file.references.get(declaration.node, ())))
                     else (),
                 )
                 for (scope, name), declaration, value in declared

@@ -12,12 +12,12 @@ from numpy.typing import NDArray
 import pytest
 
 from rasm.imaging.files.buffers import Depth
-from rasm.imaging.files.images import Dwa, Storage
+from rasm.imaging.files.formats import Dwa, Storage
 from rasm.imaging.files.multilayer import Multilayer, Pass, PassRole
-from rasm.records import ContentHash
-from rasm.testing import settled
+from rasm.records.stores import ContentHash
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -71,7 +71,7 @@ def test_multilayer_read(benchmark: BenchmarkFixture, plate: NDArray[numpy.float
     run: Callable[[], tuple[NDArray[numpy.float32], ...]] = partial(_picked, _stored(tmp_path / "layers.exr", planes, passes).path, tuple(planes))
     color, *data = benchmark(run)
     numpy.testing.assert_allclose(color, plate.astype(numpy.float16).astype(numpy.float32), atol=0.03, rtol=0.05)
-    seq.iter(lambda channels: numpy.testing.assert_array_equal(*channels))(zip(data, (planes[_DEPTH], planes[_NORMAL], planes[_VECTOR]), strict=True))
+    seq.iter(lambda channels: numpy.testing.assert_array_equal(channels[0], channels[1]))(zip(data, (planes[_DEPTH], planes[_NORMAL], planes[_VECTOR]), strict=True))
     benchmark.extra_info |= {"digest": digest_array(numpy.concatenate(data, axis=-1)), **counted(run, calls=4)}
 
 

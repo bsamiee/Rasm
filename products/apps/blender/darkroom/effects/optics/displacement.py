@@ -13,21 +13,28 @@ import msgspec
 import PyOpenColorIO
 
 from rasm.blender.data.ids.images import Tag
+from rasm.blender.nodes.content import Loaded
 from rasm.blender.nodes.expressions import EXPRESSIONS
-from rasm.blender.nodes.graph import Expr, Loaded, math, mixed, Scalar, switched, vector, where, xyz
-from rasm.blender.nodes.interface import Interface, InterfacePanel, MenuItem, MenuItems, Socket, StockInput
+from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.items import MenuItem, MenuItems
+from rasm.blender.nodes.stock import StockInput
+from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, vector, where, xyz
 from rasm.blender.nodes.textures import Noise
 from rasm.blender.render.compositor.color_ops import with_alpha
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, GraphInputs, Mix, path_key, precise
+from rasm.blender.render.compositor.coordinates import Border, dimensions, extended, FrameSpace, uv_mapped
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
 from rasm.blender.render.compositor.filters import blurred
-from rasm.blender.render.compositor.geometry import bases, Basis, Border, dimensions, extended, FrameSpace, luminance, Perlin, PROFILE, profiled, rotated, textured, uv_mapped
-from rasm.blender.render.compositor.optics import CLOCK, Clock, clocked, hashed, origin, SEED, timing
+from rasm.blender.render.compositor.inputs import GraphInputs, path_key
+from rasm.blender.render.compositor.masks import luminance
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, hashed, origin, SEED, timing
+from rasm.blender.render.compositor.procedural import bases, Basis, Perlin, textured
+from rasm.blender.render.compositor.shapes import PROFILE, profiled, rotated
 from rasm.blender.render.compositor.workspace import FilePath
 from rasm.imaging.color.processors import GRAY
 from rasm.imaging.geometry.arithmetic import smoothstep
 from rasm.imaging.sampling.integration import placement, Population
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import combined, Outcome
+from rasm.records.faults import combined, Outcome
 
 from ..grade.exposure import LATER, later
 
@@ -359,7 +366,7 @@ TURBULENCE: Final = InterfacePanel.of(
     "turbulence", Interface(inputs=(AMPLITUDE, AXES, SEED), panels=(BASIS, TURBULENCE_CLOCK)), description="Movement along evolving procedural noise", toggle=Some(False)
 )
 displacement: Final = CompositorEffect(
-    record=Displacement,
+    Displacement,
     interface=Interface(inputs=(LATER, INTERPOLATION), panels=(TWIRL, WAVE, TURBULENCE, SPHERE, LUMA, BUBBLES, RAINDROPS, MAP, GLASS)),
     mix=Mix.RESULT,
     scale=EffectScale.BROAD,

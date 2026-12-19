@@ -10,8 +10,8 @@ import pytest
 from rasm.imaging.color import processors
 from rasm.imaging.color.luts import corrections, cube_split, Lattice, Logarithmic, LutFormat, LutOutput, pack_lattice, Rational, Shaper, tetrahedral_eval, Uniform, unpack_lattice, write_clf
 from rasm.imaging.color.processors import converted
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -20,7 +20,7 @@ lazy from collections import Counter
 lazy from collections.abc import AsyncGenerator, Iterable, Iterator, Sequence
 lazy from difflib import SequenceMatcher
 lazy from fnmatch import fnmatchcase
-lazy from itertools import accumulate, groupby, islice, pairwise
+lazy from itertools import accumulate, chain, groupby, islice, pairwise
 lazy import shlex
 lazy import shutil
 lazy import signal
@@ -30,6 +30,7 @@ lazy from uuid import uuid4
 from cyclopts import App, Parameter, validators
 from cyclopts.types import ExistingDirectory, PositiveInt
 from expression import Error, Ok, Result
+from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 lazy import anyio
@@ -62,6 +63,7 @@ _ATTRS = frozendict({1: "bold", 2: "dim", 3: "italic", 4: "underline", 5: "blink
 _SGR_OFF = frozendict({22: (1, 2), 23: (3,), 24: (4, 21), 25: (5, 6), 27: (7,), 28: (8,), 29: (9,), 54: (51, 52), 55: (53,)})
 _SGR_FG = frozendict({39: "", **{30 + i: f"color({i})" for i in range(8)}, **{90 + i: f"color({i + 8})" for i in range(8)}})
 _SGR_BG = frozendict({49: "", **{40 + i: f"color({i})" for i in range(8)}, **{100 + i: f"color({i + 8})" for i in range(8)}})
+_LOG_BOUNDARY = re.compile(r"\n(?=\d{4}-\d\d-\d\dT)")
 _ENTRY = re.compile(r'\d{4}-\d\d-\d\dT\S+ \[(?P<level>[A-Z]+)\] (?:(?P<quoted>"(?:[^"\\]|\\.)*")\n?$|(?P<text>.*))', re.DOTALL)
 _RECORD = re.compile(rf"\[{_RECORDER_NAME}\] \$\.ui\.log \(to debug\): PREVIEW \d+ (?P<more>[01]) (?P<chunk>.*)", re.DOTALL)
 _MODULE = re.compile(r"hooks module (?P<plugin>\S+)@inline (?P<verdict>(?:loaded|failed to load|reloaded).*)", re.DOTALL)
@@ -79,10 +81,10 @@ class _Fact(msgspec.Struct, frozen=True, cache_hash=True):
     fault: bool = False
 
     def lines(self, depth: int = 0, /) -> Iterator[str]:
-        yield from (f"{'  ' * depth}{self.text}\n", *(line for part in self.parts for line in part.lines(depth + 1)))
+        return chain((f"{'  ' * depth}{self.text}\n",), chain.from_iterable(part.lines(depth + 1) for part in self.parts))
 
     def faults(self) -> Iterator[str]:
-        yield from (*((self.text,) if self.fault else ()), *(text for part in self.parts for text in part.faults()))
+        return chain((self.text,) if self.fault else (), chain.from_iterable(map(_Fact.faults, self.parts)))
 
 
 # --- [STEPS]
@@ -404,20 +406,31 @@ class _Log:
     """Reads a debug log forward into entries and recorder records."""
 
     def __init__(self, stream: anyio.AsyncFile[str], name: str, /) -> None:
-        self.stream, self.name, self.pending, self.partial, self.entries, self.active = stream, name, "", "", list[tuple[str, str] | _Record](), float("-inf")
+        self.stream, self.name, self.pending = stream, name, ""
+        self.partial = ""
+        self.entries: list[tuple[str, str] | _Record] = []
+        self.active = float("-inf")
+
+    def append(self, hit: re.Match[str], /) -> None:
+        text = _DECODE_STR.decode(hit["quoted"]) if hit["quoted"] else hit["text"].rstrip("\n")
+        match _RECORD.match(text):
+            case re.Match() as chunk:
+                record = self.partial + chunk["chunk"]
+                match chunk["more"]:
+                    case "1":
+                        self.partial = record
+                    case _:
+                        self.entries.append(_DECODE_RECORD.decode(record))
+                        self.partial = ""
+                self.active = anyio.current_time()
+            case None:
+                self.entries.append((hit["level"], text))
+                self.active = anyio.current_time() if self.name in text else self.active
 
     async def read(self, *, final: bool = False) -> None:
-        whole = re.split(r"\n(?=\d{4}-\d\d-\d\dT)", self.pending + await self.stream.read())
+        whole = _LOG_BOUNDARY.split(self.pending + await self.stream.read())
         lines, self.pending = (whole, "") if final else (whole[:-1], whole[-1])
-        pieces = tuple(
-            (hit["level"], text, _RECORD.match(text))
-            for line in lines
-            if (hit := _ENTRY.match(line)) is not None
-            for text in (_DECODE_STR.decode(hit["quoted"]) if hit["quoted"] else hit["text"].rstrip("\n"),)
-        )
-        *done, self.partial = (self.partial + "".join(f"{chunk['chunk']}{'' if chunk['more'] == '1' else '\n'}" for *_, chunk in pieces if chunk)).split("\n")
-        self.entries.extend((*((level, text) for level, text, chunk in pieces if chunk is None), *map(_DECODE_RECORD.decode, done)))
-        self.active = anyio.current_time() if any(chunk or self.name in text for _, text, chunk in pieces) else self.active
+        seq.iter(self.append)(hit for line in lines if (hit := _ENTRY.match(line)) is not None)
 
 
 class _Terminal:
@@ -453,15 +466,15 @@ class _Terminal:
             self.done.set()
 
     async def pump(self) -> None:
-        async def ended() -> Result[bool, anyio.IncompleteRead | anyio.EndOfStream | anyio.BrokenResourceError | anyio.ClosedResourceError]:
+        async def ended() -> bool:
             try:
                 line = await self.output.receive_until(b"\n", sys.maxsize)
-                self.drawn = anyio.current_time() if line.startswith(b"%output") else self.drawn
-                return Ok(line.startswith(b"%exit"))
-            except (anyio.IncompleteRead, anyio.EndOfStream, anyio.BrokenResourceError, anyio.ClosedResourceError) as error:
-                return Error(error)
+            except anyio.IncompleteRead, anyio.EndOfStream, anyio.BrokenResourceError, anyio.ClosedResourceError:
+                return True
+            self.drawn = anyio.current_time() if line.startswith(b"%output") else self.drawn
+            return line.startswith(b"%exit")
 
-        await anext(n async for n in count() if (await ended()).default_with(lambda _: True))
+        await anext(n async for n in count() if await ended())
         self.done.set()
 
     async def settle(self, since: float, limit: float, /, *, quiet: float = _QUIET, until: re.Pattern[str] | None = None) -> str:

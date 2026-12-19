@@ -1,10 +1,11 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name        = "openexr-stubs"
-version     = "0.1.0"
-description = "OpenEXR stubs pybind11-stubgen generates at build time from the OpenEXR release the workspace locks"
-classifiers = ["Private :: Do Not Upload", "Typing :: Stubs Only"]
+name            = "openexr-stubs"
+version         = "0.1.0"
+description     = "OpenEXR stubs pybind11-stubgen generates at build time from the OpenEXR release the workspace locks"
+classifiers     = ["Private :: Do Not Upload", "Typing :: Stubs Only"]
+requires-python = ">=3.15"
 
 # --- [DEPENDENCY_GROUPS] ----------------------------------------------------------------
 
@@ -25,3 +26,8 @@ hooks.custom     = {}   # Registers `hatch_build.py`, the hook's default path
 
 [tool.uv]
 cache-keys = [{ file = "pyproject.toml" }, { file = "hatch_build.py" }]
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../pyproject.toml"

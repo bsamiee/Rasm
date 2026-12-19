@@ -19,7 +19,9 @@ from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import Case, content_hash, ContentHash, Count, Fault, Outcome, Reason, RecordFile
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.fields import Case, Count
+from rasm.records.stores import content_hash, ContentHash, RecordFile
 
 from ..outputs import Output
 from .control import ControlAddress
@@ -213,9 +215,14 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
         """Measured render time of every mark."""
         return sum((mark.elapsed for mark in self.marks), datetime.timedelta())
 
+    @property
+    def marked(self) -> frozenset[tuple[int, int]]:
+        """Job and frame pairs recorded as complete."""
+        return frozenset((mark.job, mark.frame) for mark in self.marks)
+
     def remaining(self, queue: RenderQueue) -> tuple[tuple[int, int], ...]:
         """Returns renders no mark covers."""
-        marked = {(mark.job, mark.frame) for mark in self.marks}
+        marked = self.marked
         return tuple(step for step in queue.steps if step not in marked)
 
     def done(self, queue: RenderQueue) -> Fraction:
@@ -228,24 +235,21 @@ class Progress(msgspec.Struct, frozen=True, kw_only=True):
 
     def forecast(self, queue: RenderQueue, now: datetime.datetime) -> Option[Forecast]:
         """Forecasts renders left at each job's measured seconds per weight, the mean rate for unmeasured jobs, `NOTHING` before any mark or past the longest duration."""
-        jobs = dict(enumerate(queue.jobs))
         finished = self._finished(queue)
+        measured = sorted((mark for mark in self.marks if mark.job in finished and mark.frame in queue.jobs[mark.job].frames.numbers), key=lambda mark: mark.job)
         rates = {
-            part: fmean(times[1:] or times) / jobs[part].weight
-            for part, marks in groupby(sorted(self.marks, key=lambda mark: mark.job), key=lambda mark: mark.job)
-            for times in ([mark.elapsed.total_seconds() for mark in marks],)
+            part: fmean(times[1:] or times) / queue.jobs[part].weight for part, marks in groupby(measured, key=lambda mark: mark.job) for times in ([mark.elapsed.total_seconds() for mark in marks],)
         }
         return (
             catch(fmean, exception=StatisticsError)(rates.values())
             .to_option()
-            .map(lambda average: math.fsum((len(job.frames.numbers) - finished[part]) * job.weight * rates.get(part, average) for part, job in jobs.items()))
+            .map(lambda average: math.fsum((len(job.frames.numbers) - finished[part]) * job.weight * rates.get(part, average) for part, job in enumerate(queue.jobs)))
             .bind(lambda seconds: catch(datetime.timedelta, exception=OverflowError)(seconds=seconds).to_option())
             .map(lambda left: Forecast(left=left, finish=catch(add, exception=OverflowError)(now, left).to_option()))
         )
 
     def _finished(self, queue: RenderQueue) -> Counter[int]:
-        marked = {(mark.job, mark.frame) for mark in self.marks}
-        return Counter(part for part, frame in marked if 0 <= part < len(queue.jobs) and frame in queue.jobs[part].frames.numbers)
+        return Counter(part for part, frame in self.marked if 0 <= part < len(queue.jobs) and frame in queue.jobs[part].frames.numbers)
 
 
 # --- [CODECS] ---------------------------------------------------------------------------
@@ -267,6 +271,11 @@ def observed(path: Path) -> Outcome[Option[tuple[Progress, datetime.datetime]]]:
     return RecordFile(path=path, decoder=PROGRESS_DECODER).found().bind(lambda found: found.map(beaten).default_value(Ok(NOTHING)))
 
 
+def saved_key(stem: str) -> Option[ContentHash]:
+    """Parses a hex queue stem as a `ContentHash` when round-tripping losslessly."""
+    return catch(lambda: msgspec.convert(bytes.fromhex(stem), type=ContentHash), exception=ValueError)().to_option().filter(lambda key: key.hex() == stem)
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
 __all__ = [
@@ -286,4 +295,5 @@ __all__ = [
     "RenderFrames",
     "RenderQueue",
     "observed",
+    "saved_key",
 ]

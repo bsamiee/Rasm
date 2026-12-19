@@ -11,19 +11,22 @@ import pytest
 
 from rasm.blender.commands.operators import Call, Done, Empty
 from rasm.blender.data.rna.descriptors import written
-from rasm.blender.render.compositor.catalog import OfferedEffects
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Entry, Phase, Prepared, Stage
+from rasm.blender.render.compositor.catalog import OfferedEffects, Phase
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Entry, Prepared, Stage
 from rasm.blender.render.outputs.paths import ScenePaths
 from rasm.blender.render.sessions.execution import RenderCall
-from rasm.blender.render.sessions.planning import FollowUp, FollowUpSettings, JobScope, Plan, Preflight, preflight_ocio
-from rasm.blender.render.sessions.sets import Category, EffectSetups, render_set_add, render_set_convert, render_set_lock, render_set_restore, render_set_unsync, RenderSet
+from rasm.blender.render.sessions.members import Category
+from rasm.blender.render.sessions.planning import FollowUp, FollowUpSettings, JobScope, Plan
+from rasm.blender.render.sessions.preflight import Preflight, preflight_ocio
+from rasm.blender.render.sessions.sets import render_set_add, render_set_convert, render_set_lock, render_set_restore, render_set_unsync, RenderSet
+from rasm.blender.render.sessions.setups import EffectSetups
 from rasm.blender.render.sessions.staging import StagedRender
 from rasm.blender.settings.attachments import Attachment
 from rasm.blender_host.plugin import CallOp, Registered
 from rasm.imaging.files.buffers import pixels
-from rasm.records import Outcome, Reason
+from rasm.records.faults import Outcome, Reason
 from rasm.rendering.batch.queue import FixedCamera, MarkedCamera, Marker
-from rasm.testing import refused, settled
+from rasm.testing.outcomes import refused, settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -50,10 +53,6 @@ class _CpuBoostRecord(CompositorRecord, frozen=True, kw_only=True):
         return _stage
 
 
-class _TemporalSettings(FollowUpSettings):
-    """Minimal follow-up settings group for temporal planning tests."""
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
@@ -65,12 +64,12 @@ def test_staged_render_runs_cpu_stage_and_restores_scene_and_entries(registered:
     cam.location = (0.0, -4.0, 0.0)
     settled(written(scene.render, ("engine",), "BLENDER_WORKBENCH"))
     scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = 8, 8, 100
-    boost = CompositorEffect(record=_CpuBoostRecord)
+    boost = CompositorEffect(_CpuBoostRecord)
     offered = OfferedEffects(phases=(Phase(key="cpu", members=(boost,)),))
     staged = StagedRender(rows=offered)
     active = registered((offered, staged))
 
-    entry = settled(offered.placed(active, scene, boost, Entry(record=_CpuBoostRecord(factor=2.5))))
+    entry = settled(offered.placed(active, scene, boost, Entry(_CpuBoostRecord(factor=2.5))))
     original_group = entry.node_group
     prior_lock = scene.render.use_lock_interface
     scene.render.use_lock_interface = False
@@ -90,7 +89,7 @@ def test_staged_render_runs_cpu_stage_and_restores_scene_and_entries(registered:
 @pytest.mark.usefixtures("render_output_dir")
 def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states(registered: Registered, scene: bpy.types.Scene) -> None:
     """`FollowUp.planned` computes neighbor frames respecting `MarkedCamera` cuts and refuses motion blur, active VSE strips, panoramic cameras, and unversioned templates."""
-    followup = FollowUp(key="temporal_probe", form=_TemporalSettings, blended=lambda _s, center, _prev, _nxt: center[0])
+    followup = FollowUp(key="temporal_probe", form=FollowUpSettings, blended=lambda _settings, center, _previous, _following: Ok(center[0]))
     paths_ext = ScenePaths()
     active = registered((paths_ext, followup))
 
@@ -139,7 +138,7 @@ def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states
 
 def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
     """`RenderSet` copies member scenes, respects sync locks, syncs and unsyncs categories cleanly, and converts `COPIES <-> LAYERS`."""
-    offered = OfferedEffects(phases=(Phase(key="cpu", members=(CompositorEffect(record=_CpuBoostRecord),)),))
+    offered = OfferedEffects(phases=(Phase(key="cpu", members=(CompositorEffect(_CpuBoostRecord),)),))
     cat = Category(key="frame_cat", settings=(("render", "resolution_x"), ("render", "resolution_y")), root=bpy.types.Scene)
     render_set = RenderSet(capture=EffectSetups(effects=offered), categories=(cat,))
     active = registered((offered, render_set))

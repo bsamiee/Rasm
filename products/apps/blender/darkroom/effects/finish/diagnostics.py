@@ -9,18 +9,20 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 
 from rasm.blender.data.ids.images import Tag
-from rasm.blender.nodes.expressions import placed
-from rasm.blender.nodes.graph import Expr, Loaded, math, mixed, Scalar, switched, vector, xyz
-from rasm.blender.nodes.interface import Interface, InterfacePanel, MenuItem, Socket
+from rasm.blender.nodes.content import Loaded
+from rasm.blender.nodes.groups import placed
+from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.items import MenuItem
+from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, vector, xyz
 from rasm.blender.render.compositor.color_ops import COLOR_INPUT, with_alpha
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, FRAME_ASPECT, FRAME_SCALE, GraphInputs, Mix, path_key, precise, Prepared, Stage, toggled, value
-from rasm.blender.render.compositor.geometry import (
+from rasm.blender.render.compositor.coordinates import dimensions, PixelGrid, uv_mapped
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise, Prepared, Stage
+from rasm.blender.render.compositor.inputs import FRAME_ASPECT, FRAME_SCALE, GraphInputs, path_key, toggled, value
+from rasm.blender.render.compositor.masks import (
     ASPECT_SOCKET,
-    dimensions,
     KEY,
     luminance,
     outlined,
-    PixelGrid,
     QUALIFIED_ITEM,
     QUALIFIER,
     qualifier,
@@ -30,14 +32,13 @@ from rasm.blender.render.compositor.geometry import (
     SHAPED_ITEM,
     TRANSITION,
     TRANSITIONED_ITEM,
-    uv_mapped,
     wipe,
 )
 from rasm.imaging.analysis.metering import Reach, Samples
 from rasm.imaging.color.processors import GRAY
 from rasm.imaging.files.buffers import fitted, pixels, rgba
 from rasm.imaging.files.images import read_file
-from rasm.records import combined, joined, Outcome
+from rasm.records.faults import combined, joined, Outcome
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -223,7 +224,7 @@ class Difference(CompositorRecord, frozen=True, kw_only=True):
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 contours: Final = CompositorEffect(
-    record=Contours,
+    Contours,
     interface=Interface(inputs=(STEP, CONTOUR_WIDTH, CONTOUR_COLOR), panels=(BURN,)),
     mix=Mix.INPUT,
     scale=EffectScale.BROAD,
@@ -232,7 +233,7 @@ contours: Final = CompositorEffect(
     usual=(0.5, 2.0),
 )
 isolation: Final = CompositorEffect(
-    record=Isolation,
+    Isolation,
     interface=Interface(inputs=(MASK_SOURCE, INVERT, THRESHOLD, OUTLINE_WIDTH, OUTLINE_COLOR, DIM), panels=(HATCH, SHAPE_PANEL, QUALIFIER_PANEL, TRANSITION_PANEL)),
     mix=Mix.RESULT,
     scale=EffectScale.BROAD,
@@ -241,7 +242,7 @@ isolation: Final = CompositorEffect(
     usual=(0.25, 0.85),
 )
 difference: Final = CompositorEffect(
-    record=Difference,
+    Difference,
     interface=Interface(inputs=(AUTO_GAIN, GAIN, QUANTILE, CEILING, MEASURED_GAIN)),
     mix=Mix.RESULT,
     scale=EffectScale.BROAD,

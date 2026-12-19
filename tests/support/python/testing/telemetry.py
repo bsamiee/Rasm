@@ -75,7 +75,7 @@ def quiet_telemetry(isolated_telemetry: Callable[[], list[logging.Handler]]) -> 
         The reader `isolated_telemetry` yields.
     """
     with pytest.MonkeyPatch.context() as environment:
-        seq.iter(lambda item: environment.setenv(*item))(QUIET_OTEL_ENV.items())
+        seq.iter(lambda setting: environment.setenv(setting[0], setting[1]))(QUIET_OTEL_ENV.items())
         yield isolated_telemetry
 
 

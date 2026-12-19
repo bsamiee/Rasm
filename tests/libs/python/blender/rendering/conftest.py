@@ -12,8 +12,8 @@ from expression import NOTHING, Option
 import msgspec
 import pytest
 
+from rasm.rendering.batch.host import HostCommands, RunCommand
 from rasm.rendering.batch.queue import FixedCamera, Frames, Job
-from rasm.rendering.batch.supervision import HostCommands, RunCommand
 
 # --- [SERVICES] -------------------------------------------------------------------------
 

@@ -10,9 +10,10 @@ import PyOpenColorIO
 import pytest
 
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.blender_host.plugin import CallOp, PreviewSampler
-from rasm.testing import raised, refused, settled
+from rasm.blender_host.plugin import CallOp
+from rasm.blender_host.sampling import PreviewSampler
 from rasm.testing.arrays import uniform_rgba
+from rasm.testing.outcomes import raised, refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -21,49 +22,49 @@ from rasm.testing.arrays import uniform_rgba
 
 def test_bases_all_six_cases_and_voronoi_feature_cells_fallback(darkroom: SimpleNamespace) -> None:
     """All 6 `Basis` cases evaluate to finite spatially varying node fields; `Voronoi.feature_cells` maps `DISTANCE_TO_EDGE`/`N_SPHERE_RADIUS` to `F1`/`EUCLIDEAN` while keeping `F2`/`CHEBYCHEV`."""
-    geometry_mod = darkroom.module("rasm.blender.render.compositor.geometry")
+    procedural = darkroom.module("rasm.blender.render.compositor.procedural")
     textures_mod = darkroom.module("rasm.blender.nodes.textures")
-    expressions_mod = darkroom.module("rasm.blender.nodes.expressions")
-    kinds = (geometry_mod.Perlin, geometry_mod.Voronoi, geometry_mod.Wave, geometry_mod.Gabor, geometry_mod.Magic, geometry_mod.White)
+    sampling = darkroom.module("rasm.blender.nodes.sampling")
+    kinds = (procedural.Perlin, procedural.Voronoi, procedural.Wave, procedural.Gabor, procedural.Magic, procedural.White)
 
-    chosen = geometry_mod.Wave()
-    ordered = geometry_mod.cased(kinds, chosen)
+    chosen = procedural.Wave()
+    ordered = procedural.cased(kinds, chosen)
     assert all(
         (cells.feature, cells.distance) == ("F1", "EUCLIDEAN")
         for feature in ("DISTANCE_TO_EDGE", "N_SPHERE_RADIUS")
-        for cells in (geometry_mod.Voronoi(texture=textures_mod.Voronoi(voronoi_dimensions="4D", feature=feature, distance="MANHATTAN")).feature_cells,)
+        for cells in (procedural.Voronoi(texture=textures_mod.Voronoi(voronoi_dimensions="4D", feature=feature, distance="MANHATTAN")).feature_cells,)
     )
 
-    kept = geometry_mod.Voronoi(texture=textures_mod.Voronoi(voronoi_dimensions="4D", feature="F2", distance="CHEBYCHEV"))
+    kept = procedural.Voronoi(texture=textures_mod.Voronoi(voronoi_dimensions="4D", feature="F2", distance="CHEBYCHEV"))
     assert kept.feature_cells == kept.texture
 
     pts = numpy.stack((numpy.linspace(-2.0, 2.0, 32), numpy.linspace(0.3, 3.5, 32), numpy.linspace(-1.2, 1.8, 32)), axis=-1).astype(numpy.float32)
-    p = expressions_mod.column("p", bpy.types.NodeSocketVector)
-    expressions = tuple(expr for case in ordered for expr in geometry_mod.drawn(case, p, 0.0, (0.0, 0.0, 0.0), NOTHING))
-    results = settled(expressions_mod.sampled(darkroom.identity, {"p": pts}, *expressions))
+    p = sampling.column("p", bpy.types.NodeSocketVector)
+    expressions = tuple(expr for case in ordered for expr in procedural.drawn(case, p, 0.0, (0.0, 0.0, 0.0), NOTHING))
+    results = settled(sampling.sampled(darkroom.identity, {"p": pts}, *expressions))
     assert all(numpy.all(numpy.isfinite(values)) and float(numpy.ptp(values)) > 0.0 for values in results)
 
 
 def test_emission_spectrum_evaluates_tint_unit_luminance_blackbody_and_gradient(darkroom: SimpleNamespace, ocio_config: PyOpenColorIO.Config) -> None:
     """`spectrum` interpolates `Tint` linearly, yields unit-luminance CIE blackbodies for `Incandescence`, and evaluates host `ShaderNodeValToRGB` ramps for `Gradient`."""
-    filters_mod = darkroom.module("rasm.blender.render.compositor.filters")
-    graph_mod = darkroom.module("rasm.blender.nodes.graph")
+    emission = darkroom.module("rasm.blender.render.compositor.emission")
+    content = darkroom.module("rasm.blender.nodes.content")
     tones = numpy.array([0.0, 0.25, 0.5, 1.0], dtype=numpy.float64)
 
-    tint = filters_mod.Tint(start=(0.2, 0.4, 0.8, 1.0), end=(1.0, 0.0, 0.2, 1.0))
-    tinted = settled(filters_mod.spectrum(darkroom.identity, tint, tones, ocio_config))
+    tint = emission.Tint(start=(0.2, 0.4, 0.8, 1.0), end=(1.0, 0.0, 0.2, 1.0))
+    tinted = settled(emission.spectrum(darkroom.identity, tint, tones, ocio_config))
     expected_tint = (1.0 - tones[:, None]) * numpy.array((0.2, 0.4, 0.8)) + tones[:, None] * numpy.array((1.0, 0.0, 0.2))
     numpy.testing.assert_allclose(tinted, expected_tint, atol=1e-6)
 
-    incandescent = filters_mod.Incandescence(cool=2000.0, hot=10000.0)
-    blackbodies = settled(filters_mod.spectrum(darkroom.identity, incandescent, tones, ocio_config))
+    incandescent = emission.Incandescence(cool=2000.0, hot=10000.0)
+    blackbodies = settled(emission.spectrum(darkroom.identity, incandescent, tones, ocio_config))
     luma_weights = settled(darkroom.processors.luma(ocio_config))
     numpy.testing.assert_allclose(blackbodies @ luma_weights, numpy.ones(len(tones)), atol=2e-3)
     assert float(blackbodies[0, 0] - blackbodies[0, 2]) > 0.0
     assert float(blackbodies[-1, 2] - blackbodies[-1, 0]) > 0.0
 
-    ramp = graph_mod.Ramp(stops=(graph_mod.Stop(position=0.0, color=(0.1, 0.2, 0.3)), graph_mod.Stop(position=1.0, color=(0.9, 0.8, 0.7))))
-    graded = settled(filters_mod.spectrum(darkroom.identity, filters_mod.Gradient(ramp=ramp), tones, ocio_config))
+    ramp = content.Ramp(stops=(content.Stop(position=0.0, color=(0.1, 0.2, 0.3)), content.Stop(position=1.0, color=(0.9, 0.8, 0.7))))
+    graded = settled(emission.spectrum(darkroom.identity, emission.Gradient(ramp=ramp), tones, ocio_config))
     numpy.testing.assert_allclose(graded[0], (0.1, 0.2, 0.3), atol=2e-3)
     numpy.testing.assert_allclose(graded[-1], (0.9, 0.8, 0.7), atol=2e-3)
 
@@ -76,10 +77,9 @@ def test_spatial_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_l
     detail_mod = darkroom.module("effects.optics.detail")
     exposure_mod = darkroom.module("effects.grade.exposure")
     snapshots_mod = darkroom.module("rasm.blender.data.rna.snapshots")
-    effects_mod = darkroom.module("rasm.blender.render.compositor.effects")
 
-    assert detail_mod.sharpen.scale is effects_mod.EffectScale.FINE
-    assert detail_mod.spatial_denoise.scale is effects_mod.EffectScale.FINE
+    assert detail_mod.sharpen.scale is darkroom.effects.EffectScale.FINE
+    assert detail_mod.spatial_denoise.scale is darkroom.effects.EffectScale.FINE
 
     settled(snapshots_mod.assigned(camera_scene, {("render", "engine"): "CYCLES", ("cycles", "use_denoising"): True}))
     denoise_entry = darkroom.place(camera_scene, detail_mod.spatial_denoise, values={"fireflies": True, "fireflies_threshold": 2.0, "frame_guides": "None"})
@@ -91,7 +91,7 @@ def test_spatial_denoise_suppresses_isolated_firefly_and_sharpen_gates_halo_by_l
     assert float(cleaned[8, 8, 0]) < 1.0
     assert_pixels_close(cleaned[2, 2, :3], numpy.array((0.2, 0.2, 0.2), dtype=numpy.float32), rtol=0.0, atol=5e-2, label="denoise-uniform-region")
 
-    settled(darkroom.catalog.chain.removed(darkroom.identity, camera_scene, denoise_entry.name))
+    settled(darkroom.chain.rows.removed(darkroom.identity, camera_scene, denoise_entry.name))
     assert camera_scene.path_resolve("cycles.use_denoising") is True
 
     step = uniform_rgba((0.1, 0.1, 0.1), shape=(12, 12))
@@ -117,7 +117,6 @@ def test_glare_diffraction_star_glare_bloom_gizmo_and_aperture_psf(darkroom: Sim
     """`Bloom` registers `BloomRingGizmoGroup`; `StarGlare` builds a `CompositorNodeGlare` `Kernel` graph from 31-band `Pupil.kernel`; `AperturePsf` convolves via `CompositorNodeConvolve` `Float Kernel` and `Color Kernel`."""
     glare_mod = darkroom.module("effects.optics.glare")
     lens_mod = darkroom.module("effects.optics.lens")
-    effects_mod = darkroom.module("rasm.blender.render.compositor.effects")
     lenses_mod = darkroom.module("rasm.imaging.geometry.lenses")
     tiles_mod = darkroom.module("rasm.imaging.sampling.tiles")
 
@@ -128,12 +127,13 @@ def test_glare_diffraction_star_glare_bloom_gizmo_and_aperture_psf(darkroom: Sim
     )
 
     raster = darkroom.frames.Raster(bounds=darkroom.frames.Region(), shape=(16, 16))
+    camera_scene.render.resolution_y, camera_scene.render.resolution_x = raster.shape
     star_record = glare_mod.StarGlare(pupil=tiles_mod.Pupil(core=0.1))
     star_entry = darkroom.place(camera_scene, glare_mod.star_glare, record=star_record)
-    star_group = settled(glare_mod.star_glare.grouped(darkroom.identity, camera_scene, effects_mod.Entry(record=star_record), ocio_config, entry=Some(star_entry), rasters=Some((raster, raster))))
+    star_group = settled(glare_mod.star_glare.grouped(darkroom.identity, camera_scene, darkroom.effects.Entry(star_record), ocio_config, entry=Some(star_entry), rasters=Some((raster, raster))))
     assert any(node.kind is bpy.types.CompositorNodeGlare and node.inputs.get("Type") == "Kernel" and node.inputs.get("Kernel Data Type") == "Color" for node, _ in star_group.graph.placed.values())
 
-    impulse = numpy.zeros((16, 16, 4), dtype=numpy.float32)
+    impulse = numpy.zeros((*raster.shape, 4), dtype=numpy.float32)
     impulse[..., 3] = 1.0
     impulse[8, 8, :3] = 10.0
 
@@ -160,7 +160,6 @@ def test_glare_diffraction_star_glare_bloom_gizmo_and_aperture_psf(darkroom: Sim
 def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignette(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, call_op: CallOp) -> None:
     """`Defocus` copies camera iris and refuses `fstop <= 0`; `Distortion` is identity at 0; `Aberration` weights sum to 1 per channel; `Vignette` applies `cos^4`, elliptical/box outlines, roundness, amount, and highlight protection."""
     lens_mod = darkroom.module("effects.optics.lens")
-    effects_mod = darkroom.module("rasm.blender.render.compositor.effects")
     previews_mod = darkroom.module("rasm.blender.render.previews.runtime")
 
     camera = camera_scene.camera
@@ -177,18 +176,16 @@ def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignet
 
     match_iris = lens_mod.defocus.registers[0].key
     assert settled(call_op(darkroom.identity, match_iris, {"name": defocus_entry.name})) == {"FINISHED"}
-    values = effects_mod.valued(settled(effects_mod.captured(darkroom.identity, defocus_entry)))
+    values = darkroom.inputs.valued(settled(darkroom.inputs.captured(darkroom.identity, defocus_entry)))
     assert values["depth_of_field_f_stop"] == pytest.approx(4.0, abs=1e-5)
 
     dof.aperture_fstop = 0.0
     with pytest.raises(RuntimeError, match=r"f_stop|positive"):
         raised(call_op(darkroom.identity, match_iris, {"name": defocus_entry.name}))
 
-    grad = numpy.zeros((16, 16, 4), dtype=numpy.float32)
+    grad = uniform_rgba((0.0, 0.0, 0.3), shape=(16, 16))
     grad[..., 0] = numpy.linspace(0.1, 0.9, 16, dtype=numpy.float32)[None, :]
     grad[..., 1] = numpy.linspace(0.2, 0.8, 16, dtype=numpy.float32)[:, None]
-    grad[..., 2] = 0.3
-    grad[..., 3] = 1.0
 
     dist_zero = darkroom.place(camera_scene, lens_mod.distortion, values={"distortion": 0.0})
     assert_pixels_close(sampler((dist_zero,), grad)[2:-2, 2:-2], grad[2:-2, 2:-2], rtol=0.0, atol=2e-3, label="distortion-zero-identity")
@@ -225,36 +222,33 @@ def test_lens_effects_cover_defocus_camera_iris_distortion_aberration_and_vignet
 def test_transform_refuses_nonconvex_corner_pin_and_ortho_tilt_and_projection_modes_evaluate(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """`Transform` refuses bowtie corner pins (`OUTSIDE`) and tilted perspective on `ORTHO` cameras; `Projection` evaluates all 4 modes to finite pixels."""
     warps_mod = darkroom.module("effects.optics.warps")
-    effects_mod = darkroom.module("rasm.blender.render.compositor.effects")
     transform_entry = darkroom.place(camera_scene, warps_mod.transform)
 
     uniform = uniform_rgba((0.2, 0.4, 0.6), shape=(12, 12))
     assert_pixels_close(sampler((transform_entry,), uniform), uniform, rtol=0.0, atol=2e-3, label="transform-identity")
 
     settled(
-        effects_mod.entered(
+        darkroom.inputs.entered(
             darkroom.identity,
             transform_entry,
             {"corner_pin": True, "corner_pin_top_left": (0.0, 1.0), "corner_pin_top_right": (1.0, 0.0), "corner_pin_bottom_right": (1.0, 1.0), "corner_pin_bottom_left": (0.0, 0.0)},
         )
     )
-    refused(warps_mod.transform.checked(darkroom.identity, camera_scene, Some(transform_entry)), darkroom.records.Reason.OUTSIDE)
+    refused(warps_mod.transform.checked(darkroom.identity, camera_scene, Some(transform_entry)), darkroom.faults.Reason.OUTSIDE)
 
-    settled(effects_mod.entered(darkroom.identity, transform_entry, {"corner_pin": False, "perspective_heading": 0.25}))
+    settled(darkroom.inputs.entered(darkroom.identity, transform_entry, {"corner_pin": False, "perspective_heading": 0.25}))
     camera = camera_scene.camera
     assert camera is not None
     cam_data = camera.data
     assert isinstance(cam_data, bpy.types.Camera)
     cam_data.type = "ORTHO"
-    refused(warps_mod.transform.checked(darkroom.identity, camera_scene, Some(transform_entry)), darkroom.records.Reason.UNMET)
+    refused(warps_mod.transform.checked(darkroom.identity, camera_scene, Some(transform_entry)), darkroom.faults.Reason.UNMET)
     cam_data.type = "PERSP"
     settled(warps_mod.transform.checked(darkroom.identity, camera_scene, Some(transform_entry)))
 
-    grad = numpy.zeros((16, 16, 4), dtype=numpy.float32)
+    grad = uniform_rgba((0.0, 0.0, 0.25), shape=(16, 16))
     grad[..., 0] = numpy.linspace(0.05, 0.95, 16, dtype=numpy.float32)[None, :]
     grad[..., 1] = numpy.linspace(0.1, 0.9, 16, dtype=numpy.float32)[:, None]
-    grad[..., 2] = 0.25
-    grad[..., 3] = 1.0
     outputs = {mode: sampler((darkroom.place(camera_scene, warps_mod.projection, values={"mode": mode}),), grad) for mode in ("Kaleidoscope", "Tiling", "Polar", "Panoramic")}
     assert all(numpy.all((out[..., :3] >= -1e-4) & (out[..., :3] <= 1.0 + 1e-4)) for out in outputs.values())
     assert not numpy.allclose(outputs["Kaleidoscope"], outputs["Polar"], atol=1e-2)
@@ -268,11 +262,10 @@ def test_flares_and_media_refuse_invalid_sources_and_cameras_and_emit_nonnegativ
     """`LensFlare`/`LightRays` refuse unbound `OBJECT` sources and `DIRECTION` on `ORTHO` cameras with `UNMET`; `Atmosphere` refuses `PANO`; `DepthFog` requests depth and evaluates cleanly; `LensFlare` and `NoiseField` modulate radiance."""
     flares_mod = darkroom.module("effects.optics.flares")
     media_mod = darkroom.module("effects.optics.media")
-    effects_mod = darkroom.module("rasm.blender.render.compositor.effects")
 
     flare_entry = darkroom.place(camera_scene, flares_mod.lens_flare)
-    settled(effects_mod.entered(darkroom.identity, flare_entry, {"source_kind": "Object"}))
-    refused(flares_mod.lens_flare.checked(darkroom.identity, camera_scene, Some(flare_entry)), darkroom.records.Reason.UNMET)
+    settled(darkroom.inputs.entered(darkroom.identity, flare_entry, {"source_kind": "Object"}))
+    refused(flares_mod.lens_flare.checked(darkroom.identity, camera_scene, Some(flare_entry)), darkroom.faults.Reason.UNMET)
 
     camera = camera_scene.camera
     assert camera is not None
@@ -281,15 +274,15 @@ def test_flares_and_media_refuse_invalid_sources_and_cameras_and_emit_nonnegativ
     cam_data.type = "ORTHO"
     target = bpy.data.objects.new("SunDummy", None)
     camera_scene.collection.objects.link(target)
-    settled(effects_mod.entered(darkroom.identity, flare_entry, {"source_object": target, "source_reading": "Direction"}))
-    refused(flares_mod.lens_flare.checked(darkroom.identity, camera_scene, Some(flare_entry)), darkroom.records.Reason.UNMET)
+    settled(darkroom.inputs.entered(darkroom.identity, flare_entry, {"source_object": target, "source_reading": "Direction"}))
+    refused(flares_mod.lens_flare.checked(darkroom.identity, camera_scene, Some(flare_entry)), darkroom.faults.Reason.UNMET)
 
     cam_data.type = "PANO"
-    refused(media_mod.atmosphere.checked(darkroom.identity, camera_scene, NOTHING), darkroom.records.Reason.UNMET)
+    refused(media_mod.atmosphere.checked(darkroom.identity, camera_scene, NOTHING), darkroom.faults.Reason.UNMET)
     cam_data.type = "PERSP"
     settled(media_mod.atmosphere.checked(darkroom.identity, camera_scene, NOTHING))
 
-    settled(effects_mod.entered(darkroom.identity, flare_entry, {"source_kind": "Frame Position", "source_position": (0.5, 0.5)}))
+    settled(darkroom.inputs.entered(darkroom.identity, flare_entry, {"source_kind": "Frame Position", "source_position": (0.5, 0.5)}))
     dark_plane = uniform_rgba((0.05, 0.05, 0.05), shape=(16, 16))
     flared = sampler((flare_entry,), dark_plane)
     assert numpy.all(numpy.isfinite(flared))
@@ -310,8 +303,8 @@ def test_flares_and_media_refuse_invalid_sources_and_cameras_and_emit_nonnegativ
 def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(darkroom: SimpleNamespace, ocio_config: PyOpenColorIO.Config) -> None:
     """`Particles.applied` short-circuits unchanged with zero standard error at `density == 0` or `obstruction == 1`, and deposits deterministic positive energy when emissive."""
     particles_mod = darkroom.module("effects.optics.particles")
-    filters_mod = darkroom.module("rasm.blender.render.compositor.filters")
-    linear_rgb = lambda req, tones: filters_mod.spectrum(darkroom.identity, req, tones, ocio_config)
+    emission = darkroom.module("rasm.blender.render.compositor.emission")
+    linear_rgb = lambda req, tones: emission.spectrum(darkroom.identity, req, tones, ocio_config)
 
     base = uniform_rgba((0.1, 0.1, 0.1), shape=(16, 16))
     buf = settled(darkroom.buffers.located(base, OpenImageIO.ImageBuf(OpenImageIO.ImageSpec(16, 16, 4, OpenImageIO.FLOAT))))
@@ -332,7 +325,7 @@ def test_particles_cpu_prepared_early_out_and_emissive_energy_conservation(darkr
     lit = particles_mod.Particles(
         population=darkroom.integration.Population(spacing=0.25, density=1.0, size=0.5, spread=0.0),
         coverage=None,
-        emission=filters_mod.Emission(spectrum=filters_mod.Tint(start=(1.0, 0.5, 0.25, 1.0), end=(1.0, 0.5, 0.25, 1.0)), intensity=1.0),
+        emission=emission.Emission(spectrum=emission.Tint(start=(1.0, 0.5, 0.25, 1.0), end=(1.0, 0.5, 0.25, 1.0)), intensity=1.0),
         layers=1,
         depth=1.0,
         seed=7,

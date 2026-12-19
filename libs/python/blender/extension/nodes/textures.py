@@ -11,12 +11,13 @@ import msgspec
 import numpy
 from numpy.typing import ArrayLike, NDArray
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 from ..data.rna.descriptors import Descriptor, Value
 from ..data.rna.paths import RnaPath
-from .graph import Expr, Scalar, Term, xyz
-from .interface import Socket, StockInput
+from .interface import Socket
+from .stock import StockInput
+from .terms import Expr, Scalar, Term, xyz
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

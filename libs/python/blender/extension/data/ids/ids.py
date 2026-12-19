@@ -1,4 +1,4 @@
-"""O(1) generation-cached session handles, BlendData collections, embedded node-tree owners, and Blender 5.4 ID operations."""
+"""Session handles, BlendData collections, embedded node-tree owners, and native ID operations."""
 
 from collections.abc import Iterable, Mapping, MutableMapping
 from dataclasses import dataclass, field
@@ -12,7 +12,7 @@ from expression.collections import Block, seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 from ...errors import HostReason
 
@@ -39,30 +39,20 @@ TREE_STORES: Final[tuple[tuple[str, str], ...]] = tuple((STORES[owner_type], mem
 
 @dataclass(slots=True)
 class HandleCache:
-    """Generation-stamped per-collection session_uid index invalidated on depsgraph, load, undo, and redo events."""
+    """Per-collection session UID index invalidated on depsgraph, load, undo, and redo events."""
 
-    generation: int = 0
-    by_collection: dict[str, tuple[int, int, dict[int, bpy.types.ID]]] = field(default_factory=dict)
-
-    def invalidate(self) -> None:
-        """Bumps generation and clears all cached collection maps."""
-        self.generation += 1
-        self.by_collection.clear()
+    by_collection: dict[str, dict[int, bpy.types.ID]] = field(default_factory=dict)
 
     def resolve(self, collection_attr: str, uid: int) -> Option[bpy.types.ID]:
         """Resolves a session_uid inside one BlendData collection in O(1) on warm cache, validating liveness against batch removals and undo."""
         store = getattr(bpy.data, collection_attr)
-        size = len(store)
-        entry = self.by_collection.get(collection_attr)
-        if entry is not None:
-            gen, cached_size, table = entry
-            if gen == self.generation and cached_size == size:
-                found = table.get(uid)
-                if found is not None and live_uid(found) == Some(uid):
-                    return Some(found)
-        rebuilt: dict[int, bpy.types.ID] = {block.session_uid: block for block in store}
-        self.by_collection[collection_attr] = (self.generation, size, rebuilt)
-        return option.of_optional(rebuilt.get(uid))
+        match self.by_collection.get(collection_attr):
+            case table if table is not None and len(table) == len(store) and (found := table.get(uid)) is not None and live_uid(found) == Some(uid):
+                return Some(found)
+            case _:
+                rebuilt: dict[int, bpy.types.ID] = {block.session_uid: block for block in store}
+                self.by_collection[collection_attr] = rebuilt
+                return option.of_optional(rebuilt.get(uid))
 
 
 CACHE: Final = HandleCache()
@@ -109,13 +99,16 @@ class Handle[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
         return cls(kind=type(block), uid=owner.session_uid, collection_attr=collection_name(type(owner)), embedded=held.is_embedded_data)
 
     def resolve(self: "Handle[T]") -> Outcome[T]:
-        """Returns live original in O(1) via the generation-stamped collection cache, absent fault once expired."""
+        """Returns the live original or an absent fault once expired."""
         attr = self.collection_attr or ("" if self.embedded else collection_name(self.kind))
-        if attr:
-            resolved = CACHE.resolve(attr, self.uid)
-            target = resolved.bind(embedded_tree) if self.embedded else resolved
-            return target.filter(lambda block: isinstance(block, self.kind)).map(lambda block: narrow(self.kind, block)).to_result_with(partial(Fault.of, Reason.ABSENT, self.kind, member=self.uid))
-        candidates = (found for store, _ in TREE_STORES for found in CACHE.resolve(store, self.uid).bind(embedded_tree).to_list() if isinstance(found, self.kind))
+        stores = (attr,) if attr else (store for store, _ in TREE_STORES)
+        candidates = (
+            found
+            for store in stores
+            for resolved in (CACHE.resolve(store, self.uid),)
+            for found in (resolved.bind(embedded_tree) if self.embedded else resolved).to_list()
+            if isinstance(found, self.kind)
+        )
         return option.of_optional(next(candidates, None)).to_result_with(partial(Fault.of, Reason.ABSENT, self.kind, member=self.uid))
 
 
@@ -125,8 +118,8 @@ class Handle[T: bpy.types.ID](msgspec.Struct, frozen=True, kw_only=True):
 
 
 def invalidate_handles(*_: object) -> None:
-    """Invalidates the generation-stamped handle cache after depsgraph updates, file loads, undo, or redo."""
-    CACHE.invalidate()
+    """Invalidates handle lookups after depsgraph updates, file loads, undo, or redo."""
+    CACHE.by_collection.clear()
 
 
 # --- [COLLECTIONS]
@@ -170,16 +163,6 @@ def renamed(block: bpy.types.ID, name: str, /, *, mode: RenameMode = "NEVER") ->
     return catch(block.rename, exception=RuntimeError)(name, mode=mode).map_error(partial(Fault.of, HostReason.REFUSED, block))
 
 
-def is_linked_packed(block: bpy.types.ID, /) -> bool:
-    """Returns whether an ID is a linked-and-packed library data-block (`ID.is_linked_packed`)."""
-    return block.is_linked_packed
-
-
-def deep_hash(block: bpy.types.ID, /) -> bytes:
-    """Returns the Blender 5.4 deep structural hash bytes of an ID (`ID.deep_hash`)."""
-    return block.deep_hash
-
-
 def pack_linked_hierarchy(root: bpy.types.ID, /) -> Outcome[bpy.types.ID]:
     """Packs a linked ID and its linked dependency hierarchy in place via `bpy.data.pack_linked_ids_hierarchy`."""
     return (
@@ -200,13 +183,6 @@ def live_uid(block: bpy.types.ID, /) -> Option[int]:
         return NOTHING
 
 
-def narrow[T: bpy.types.ID](kind: type[T], block: bpy.types.ID, /) -> T:
-    """Narrows a runtime-verified ID instance to `kind`."""
-    if isinstance(block, kind):
-        return block
-    raise TypeError(block)
-
-
 def joined_handles[T: bpy.types.ID](handles: Iterable[Handle[T]], originals: Iterable[bpy.types.ID]) -> dict[Handle[T], T]:
     """Joins handles to current originals through one native ID index."""
     held = tuple(handles)
@@ -221,19 +197,4 @@ def joined_handles[T: bpy.types.ID](handles: Iterable[Handle[T]], originals: Ite
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "STORES",
-    "Handle",
-    "IdName",
-    "RenameMode",
-    "RenameResult",
-    "collection_name",
-    "deep_hash",
-    "embedded_tree",
-    "holder",
-    "invalidate_handles",
-    "is_linked_packed",
-    "pack_linked_hierarchy",
-    "renamed",
-    "retained",
-]
+__all__ = ["STORES", "Handle", "IdName", "RenameMode", "RenameResult", "collection_name", "embedded_tree", "holder", "invalidate_handles", "pack_linked_hierarchy", "renamed", "retained"]

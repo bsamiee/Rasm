@@ -2,7 +2,7 @@
 # /// script
 # requires-python = ">=3.15"
 # dependencies = [
-#     "anyio", "msgspec", "pyromark", "regex", "types-regex", "wcwidth", "tree-sitter", "tree-sitter-bash", "tree-sitter-c-sharp", "tree-sitter-cpp", "tree-sitter-css", "tree-sitter-java", "tree-sitter-javascript", "tree-sitter-json",
+#     "anyio", "cyclopts", "msgspec", "pyromark", "regex", "types-regex", "wcwidth", "tree-sitter", "tree-sitter-bash", "tree-sitter-c-sharp", "tree-sitter-cpp", "tree-sitter-css", "tree-sitter-java", "tree-sitter-javascript", "tree-sitter-json",
 #     "tree-sitter-lua", "tree-sitter-nix", "tree-sitter-objc", "tree-sitter-python", "tree-sitter-rust", "tree-sitter-sql", "tree-sitter-swift", "tree-sitter-toml", "tree-sitter-typescript", "tree-sitter-yaml",
 # ]
 #
@@ -18,15 +18,16 @@ from pathlib import Path
 import re
 import sys
 from typing import Literal
-lazy import argparse
 lazy from bisect import bisect_left, bisect_right
 lazy from collections import Counter
-lazy from collections.abc import Callable, Iterable, Iterator, Sequence
+lazy from collections.abc import Callable, Iterable, Iterator
 lazy from itertools import accumulate, chain, count, dropwhile, groupby, islice, pairwise, starmap, takewhile, zip_longest
 lazy from pkgutil import resolve_name
 lazy import subprocess
 lazy from urllib.parse import unquote
 
+from cyclopts import App
+from cyclopts.types import ExistingPath
 import msgspec
 from msgspec.structs import replace
 lazy import anyio
@@ -163,7 +164,6 @@ class _Parsed(msgspec.Struct, frozen=True, gc=False):
 
 
 class _Markdown(msgspec.Struct, frozen=True, dict=True):
-    path: Path
     lines: tuple[_Line, ...]
     edits: int = 0
 
@@ -267,9 +267,7 @@ class _Grammar(msgspec.Struct, frozen=True, gc=False):
 
 
 class _Source(msgspec.Struct, frozen=True, dict=True):
-    path: Path
     grammar: _Grammar
-    order: frozendict[str, int]
     lines: tuple[_Code, ...]
     chomped: tuple[_Span, ...] = ()
     edits: int = 0
@@ -806,7 +804,7 @@ _SRC_FIXES: tuple[Callable[[_Source], Iterable[_Edit]], ...] = (
 
 
 def _markdown(path: Path, texts: tuple[str, ...], /) -> tuple[_Markdown, tuple[_Finding, ...]]:
-    doc = reduce(_applied, _MD_FIXES, _Markdown(path, tuple(map(_Line, texts, count()))))
+    doc = reduce(_applied, _MD_FIXES, _Markdown(tuple(map(_Line, texts, count()))))
     blocks, tables, inlines = doc.parsed.blocks, doc.parsed.tables, doc.parsed.inlines
     titles = [(b.span[0], doc.raw[i.span[0] : i.span[1]].decode() if (i := b.inline) and i.span[0] < i.span[1] else "") for b in blocks if b.top_level and b.level == 1]
     return doc, (
@@ -834,7 +832,7 @@ def _markdown(path: Path, texts: tuple[str, ...], /) -> tuple[_Markdown, tuple[_
 
 def _source(path: Path, order: frozendict[str, int], texts: tuple[str, ...], /) -> tuple[_Source, tuple[_Finding, ...]]:
     grammar = _grammars()[path.suffix]
-    doc = reduce(_applied, _SRC_FIXES, _Source(path, grammar, order, *grammar.lexed(texts)))
+    doc = reduce(_applied, _SRC_FIXES, _Source(grammar, *grammar.lexed(texts)))
     sections = [(n, d) for n, d in doc.dividers if d.full]
     firsts = {d.value: n for n, d in reversed(sections)}
     ranks = [
@@ -882,21 +880,20 @@ def _lint_batch(items: tuple[tuple[Path, frozendict[str, int]], ...], *, fix: bo
     return msgspec.msgpack.encode(tuple(_lint_one(p, o, fix=fix) for p, o in items))
 
 
-def _existing(text: str, /) -> Path:
-    match Path(text):
-        case path if path.exists():
-            return path
-        case missing:
-            raise argparse.ArgumentTypeError(f'"{missing}" does not exist.')
+app = App(help=__doc__, version_flags=())
 
 
-def main(argv: Sequence[str] | None = None, /) -> int:
-    """Report findings of Markdown and source comments, or write their fixes."""
-    parser = argparse.ArgumentParser(description=main.__doc__)
-    parser.add_argument("paths", nargs="*", type=_existing, help="Files and folders, else the working folder.")
-    parser.add_argument("--fix", action=argparse.BooleanOptionalAction, default=False, help="Write each fixable finding's fix.")
-    ns = parser.parse_intermixed_args(argv)
-    paths, fix = tuple(map(Path, ns.paths)), bool(ns.fix)
+@app.default
+def prose(*paths: ExistingPath, fix: bool = False) -> int:
+    """Report findings of Markdown and source comments, or write their fixes.
+
+    Args:
+        paths: Files and folders, or the working folder when empty.
+        fix: Write each available fix.
+
+    Returns:
+        Exit status, zero when no findings remain.
+    """
     cwd, gs = Path.cwd().resolve(), _grammars()
 
     def git(directory: Path, /, *args: str | Path) -> str:
@@ -939,4 +936,4 @@ def main(argv: Sequence[str] | None = None, /) -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    app()

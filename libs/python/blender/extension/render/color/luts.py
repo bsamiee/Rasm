@@ -1,6 +1,6 @@
-"""LUT formats, tetrahedral lattice export delegating to `rasm.imaging.color.luts`, compositor chain LUT baking, tone views, strip bakes, and targeted cache invalidation on reload."""
+"""LUT formats, compositor and sequencer bakes, and file reloads through OCIO."""
 
-from collections.abc import Generator, Iterable, Sequence
+from collections.abc import Generator, Iterable
 from contextlib import contextmanager, ExitStack
 from functools import cached_property, partial
 import hashlib
@@ -9,7 +9,7 @@ from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, Protocol
+from typing import Annotated, ClassVar, Final
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -21,72 +21,27 @@ import PyOpenColorIO
 
 from rasm.imaging.color.luts import Lattice, LATTICE_SIZES, LutFormat, LutOutput, Shaper
 from rasm.imaging.color.processors import converted, DisplayView
-from rasm.imaging.files.images import ImageFile, read_file, Storage
-from rasm.records import accumulated, Fault, Outcome, paired, Reason
+from rasm.imaging.files.formats import Storage
+from rasm.imaging.files.images import ImageFile, read_file
+from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
 
 from ...commands.invocations import Save
-from ...commands.operators import Call, called, Done, Operator
+from ...commands.native import called
+from ...commands.operators import Call, Done, Operator
 from ...data.ids.ownership import Mark, Ownership, Saved
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, Resource
 from ...data.rna.conditions import Count, Job
 from ...data.rna.descriptors import Descriptor, Value
+from ...data.rna.enums import case_choices, choices
 from ...data.rna.paths import rna, RnaPath, rooted
-from ...data.rna.properties import case_choices, choices
 from ...data.rna.snapshots import assigned, Snapshot
 from ...nodes.graph import member_paths
+from ..compositor.catalog import OfferedEffects
 from ..outputs.formats import OutputFormat
 from ..outputs.results import intermediate, INTERMEDIATES
 from ..previews.runtime import PreviewScene
-from .buffers import invalidate_processor_cache
 from .spaces import viewed
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class OwnedKey(Protocol):
-    """Minimal ownership descriptor carrying only its ownership key."""
-
-    @property
-    def key(self) -> Key:
-        """Ownership key."""
-        ...
-
-
-class PinnedRef(Protocol):
-    """Minimal pinned-entry protocol carrying its ownership key."""
-
-    @property
-    def ownership(self) -> OwnedKey:
-        """Group tree ownership descriptor for this pinned entry."""
-        ...
-
-
-class RowRef(Protocol):
-    """Minimal offered-effect protocol carrying its unique record kind key."""
-
-    @property
-    def kind(self) -> Key:
-        """Unique effect kind key."""
-        ...
-
-
-class EffectCatalog(Protocol):
-    """Minimal compositor effect catalog interface for LUT selection and chain baking without coupling to compositor modules."""
-
-    @property
-    def pinned(self) -> Sequence[PinnedRef]:
-        """Pinned compositor entries excluded from user LUT bakes."""
-        ...
-
-    def row(self, identity: Identity, entry: bpy.types.SceneCompositorEffect) -> Option[RowRef]:
-        """Resolves the catalog effect definition owning `entry`, Nothing for user groups."""
-        ...
-
-    def pointwise(self, identity: Identity, entry: bpy.types.SceneCompositorEffect) -> Outcome[object]:
-        """Validates whether `entry` is pointwise-compatible for LUT sampling."""
-        ...
-
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -213,12 +168,14 @@ class LutExport(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
-class LutSession(msgspec.Struct, frozen=True, kw_only=True, eq=False):
+class LutSession:
     """Per-session LUT modification stamps, active OCIO-bypass aliases, and managed temporary alias folder."""
 
-    folder: Path
-    stamps: dict[str, tuple[int, int]]
-    aliases: dict[str, str]
+    __slots__ = ("files", "folder")
+
+    def __init__(self, folder: Path) -> None:
+        self.folder = folder
+        self.files: dict[str, tuple[tuple[int, int], str]] = {}
 
 
 @contextmanager
@@ -226,7 +183,7 @@ def lut_session(identity: Identity) -> Generator[LutSession]:
     """Holds a session-scoped temporary folder for modified LUT reload aliases until extension unregister."""
     base = bpy.app.tempdir if bpy.app.tempdir and Path(bpy.app.tempdir).is_dir() else None
     with TemporaryDirectory(prefix=f"{identity.manifest.id}_luts_", dir=base) as folder:
-        yield LutSession(folder=Path(folder), stamps={}, aliases={})
+        yield LutSession(Path(folder))
 
 
 STAMPS: Final = Resource[LutSession](made=lut_session)
@@ -250,7 +207,7 @@ def extension(properties: Baking | Writing) -> tuple[str]:
     return (f".{FORMATS[properties.format].extension}",)
 
 
-def selected(rows: EffectCatalog, identity: Identity, scene: bpy.types.Scene, kinds: Option[frozenset[Key]] = NOTHING) -> tuple[tuple[bpy.types.SceneCompositorEffect, ...], tuple[Fault, ...]]:
+def selected(rows: OfferedEffects, identity: Identity, scene: bpy.types.Scene, kinds: Option[frozenset[Key]] = NOTHING) -> tuple[tuple[bpy.types.SceneCompositorEffect, ...], tuple[Fault, ...]]:
     """Returns render-enabled pointwise entries matching `kinds` (all non-pinned entries when unset) and faults of skipped entries."""
     pinned = frozenset(held.ownership.key for held in rows.pinned)
 
@@ -262,13 +219,13 @@ def selected(rows: EffectCatalog, identity: Identity, scene: bpy.types.Scene, ki
     return tuple(entry for entry, read_out in checked if read_out.is_ok()), tuple(fault for _, read_out in checked for fault in read_out.swap().default_value(()))
 
 
-def closing(rows: EffectCatalog, identity: Identity, scene: bpy.types.Scene, entries: Iterable[bpy.types.SceneCompositorEffect], *, formation_kind: Key | None = None) -> Option[DisplayView]:
+def closing(rows: OfferedEffects, identity: Identity, scene: bpy.types.Scene, entries: Iterable[bpy.types.SceneCompositorEffect], *, formation_kind: Key | None = None) -> Option[DisplayView]:
     """Returns the scene view closing `entries` when none already performs display formation."""
     has_formation = formation_kind is not None and any(rows.row(identity, entry).filter(lambda row: row.kind == formation_kind).is_some() for entry in entries)
     return NOTHING if has_formation else Some(viewed(scene))
 
 
-def bake_chain_lut(rows: EffectCatalog, call: Call[Baking], *, formation_kind: Key | None = None, kinds: Option[frozenset[Key]] = NOTHING, preview: PreviewScene | None = None) -> Outcome[Done]:
+def bake_chain_lut(rows: OfferedEffects, call: Call[Baking], *, formation_kind: Key | None = None, kinds: Option[frozenset[Key]] = NOTHING, preview: PreviewScene | None = None) -> Outcome[Done]:
     """Samples render-enabled pointwise compositor entries onto a tetrahedral lattice and writes the requested LUT file."""
     lattice = lattice_of(call.properties)
     sampler = preview if preview is not None else PreviewScene()
@@ -310,25 +267,23 @@ def reloaded(identity: Identity, path: str, config: PyOpenColorIO.Config) -> Out
 
     def held(status: os.stat_result) -> Outcome[str]:
         stamp = (status.st_mtime_ns, status.st_size)
-        if name not in session.stamps:
-            session.stamps[name] = stamp
-            session.aliases[name] = name
-            return Ok(name)
-        if session.stamps[name] == stamp:
-            return Ok(session.aliases[name])
-        prior_alias = session.aliases.get(name)
-        invalidate_processor_cache(path=name)
-        if prior_alias is not None and prior_alias != name:
-            invalidate_processor_cache(path=prior_alias)
+        match session.files.get(name):
+            case None:
+                session.files[name] = stamp, name
+                return Ok(name)
+            case previous, active if previous == stamp:
+                return Ok(active)
+            case _, prior_alias:
+                pass
         config.clearProcessorCache()
         digest = hashlib.blake2b(f"{name}\0{stamp[0]}\0{stamp[1]}".encode(), digest_size=12).hexdigest()
         alias = session.folder / f"{digest}{resolved.suffix}"
 
         def record(active: str) -> str:
-            if prior_alias is not None and prior_alias not in {name, active}:
-                Path(prior_alias).unlink(missing_ok=True)
-            session.stamps[name] = stamp
-            session.aliases[name] = active
+            match prior_alias:
+                case previous if previous not in {name, active}:
+                    Path(previous).unlink(missing_ok=True)
+            session.files[name] = stamp, active
             return active
 
         return link_alias(alias).map(record)
@@ -338,22 +293,4 @@ def reloaded(identity: Identity, path: str, config: PyOpenColorIO.Config) -> Out
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "FORMATS",
-    "Baking",
-    "EffectCatalog",
-    "LatticeFields",
-    "LutExport",
-    "OwnedKey",
-    "PinnedRef",
-    "RowRef",
-    "ToneView",
-    "Writing",
-    "bake_chain_lut",
-    "closing",
-    "extension",
-    "lattice_of",
-    "output",
-    "reloaded",
-    "selected",
-]
+__all__ = ["FORMATS", "Baking", "LatticeFields", "LutExport", "ToneView", "Writing", "bake_chain_lut", "closing", "extension", "lattice_of", "output", "reloaded", "selected"]

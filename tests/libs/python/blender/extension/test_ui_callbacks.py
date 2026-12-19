@@ -13,9 +13,9 @@ from rasm.blender.ui.drawing.canvas import Canvas, Rect
 from rasm.blender.ui.drawing.handlers import Drawing, DrawingPart, Overlay, Signal
 from rasm.blender.ui.resources.theme import Metrics
 from rasm.blender.ui.screens.areas import AreaQuery
-from rasm.blender_host.plugin import UiPump
-from rasm.records import Outcome
-from rasm.testing import settled
+from rasm.blender_host.events import UiPump
+from rasm.records.faults import Outcome
+from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -16,7 +16,7 @@ import sys
 from typing import Annotated, Literal, TypeForm
 lazy from collections import Counter, defaultdict
 lazy from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
-lazy from contextlib import AsyncExitStack
+lazy from contextlib import AsyncExitStack, nullcontext
 lazy from datetime import datetime, timedelta, UTC
 lazy from functools import reduce
 lazy from heapq import nlargest
@@ -863,16 +863,20 @@ async def monitor(*, wifi: bool = False, duration: NonNegativeInt = 15, interval
     Returns:
         Latency, Wi-Fi sample, and finding summary of the whole run.
     """
-    async with await anyio.open_file(out or os.devnull, "ab") as sink:
+    async with await anyio.open_file(out, "ab") if out is not None else nullcontext() as sink:
         gw = _rx(r"(?m)^\s*gateway:\s*(\S+)", _ok(await _run_cmd(("route", "-n", "get", "default"))))
         chosen = targets or tuple(t for t in (gw, _WAN_V4, _WAN_V6) if t is not None)
         count, started_iso, started_mono = None if duration == 0 else max(1, (duration * 1000 + interval_ms - 1) // interval_ms), _now_iso(), time.monotonic()
         lock, encoder = anyio.Lock(), msgspec.json.Encoder()
 
         async def emit_ndjson(obj: object, /) -> None:
-            async with lock:
-                await sink.write(encoder.encode_lines((obj,)))
-                await sink.flush()
+            match sink:
+                case None:
+                    return
+                case _:
+                    async with lock:
+                        await sink.write(encoder.encode_lines((obj,)))
+                        await sink.flush()
 
         async def sample(raw: bytes, /) -> _Obj:
             ts, elapsed = _now_iso(), round(time.monotonic() - started_mono, 3)
@@ -886,6 +890,7 @@ async def monitor(*, wifi: bool = False, duration: NonNegativeInt = 15, interval
             return tuple([await sample(raw) async for raw in _lines(stream)])
 
         opened = await _attempt(anyio.open_process((*_WIFI_CMD, "--watch", "2000"), stderr=subprocess.DEVNULL), OSError) if wifi else None
+        readings: Awaitable[tuple[_Obj, ...]] | None
         async with AsyncExitStack() as cleanup:
             match opened:
                 case Ok(proc):
@@ -894,10 +899,10 @@ async def monitor(*, wifi: bool = False, duration: NonNegativeInt = 15, interval
                     cleanup.callback(catch(radio.terminate, exception=ProcessLookupError))
                     readings = tasks.start_soon(watch_wifi, radio.stdout)
                 case _:
-                    readings = (await cleanup.enter_async_context(anyio.create_task_group())).start_soon(watch_wifi, None)
-            lat_rows = await _run_fping(chosen, count=count, interval_ms=interval_ms, started=started_mono, emit=emit_ndjson)
+                    readings = None
+            lat_rows = await _run_fping(chosen, count=count, interval_ms=interval_ms, started=started_mono, emit=emit_ndjson if sink is not None else None)
         dur_s, findings = round(time.monotonic() - started_mono, 2), _dedupe(_classify_latency(lat_rows, gw))
-        report = frozendict(started_at=started_iso, duration_s=dur_s, interval_ms=interval_ms, targets=lat_rows, wifi_samples=await readings, findings=findings)
+        report = frozendict(started_at=started_iso, duration_s=dur_s, interval_ms=interval_ms, targets=lat_rows, wifi_samples=await readings if readings is not None else (), findings=findings)
         await emit_ndjson(report)
         return report
 

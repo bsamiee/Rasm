@@ -7,6 +7,7 @@ from pathlib import Path
 import shutil
 from typing import override, Self
 
+from mypy.checker import flatten
 from mypy.nodes import (
     AssignmentExpr,
     AssignmentStmt,
@@ -18,19 +19,17 @@ from mypy.nodes import (
     ContinueStmt,
     Expression,
     IfStmt,
-    ListExpr,
     MemberExpr,
     Node,
     OpExpr,
     RaiseStmt,
     ReturnStmt,
-    StarExpr,
     Statement,
-    TupleExpr,
     UnaryExpr,
 )
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import fullname, resolved
 from .traversal import descended, evaluated, inert, same
 
@@ -87,15 +86,8 @@ def _paths(test: Expression, /, *, present: bool) -> tuple[Expression, ...]:
 
 def _rewriting(target: Expression, path: Expression, /) -> bool:
     """Whether assigning a target changes what a path names."""
-    match target, path:
-        case ((TupleExpr(items=parts) | ListExpr(items=parts)), _):
-            return any(_rewriting(part, path) for part in parts)
-        case StarExpr(expr=part), _:
-            return _rewriting(part, path)
-        case _, MemberExpr(expr=owner):
-            return same(target, path) or _rewriting(target, owner)
-        case _:
-            return same(target, path)
+    targets = flatten(target)
+    return any(same(part, owner) for owner in descended((path,), lambda node: (node.expr,) if isinstance(node, MemberExpr) else ()) for part in targets)
 
 
 # --- [ERRORS] ---------------------------------------------------------------------------
@@ -123,7 +115,7 @@ class ErrorRacingTest(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each test whose branch operates on the path it holds present, and each `if` leaving its block for an absent path its later siblings operate on."""
 
         def operated(scopes: Iterable[Node], path: Expression) -> bool:

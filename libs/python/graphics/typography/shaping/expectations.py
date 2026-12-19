@@ -6,7 +6,7 @@ from typing import Self
 import msgspec
 lazy from expression.extra.result import catch
 
-lazy from rasm.records import Fault, Outcome, Reason
+lazy from rasm.records.faults import Fault, Outcome, Reason
 
 lazy from .corpus import Corpus
 lazy from .runs import Binary

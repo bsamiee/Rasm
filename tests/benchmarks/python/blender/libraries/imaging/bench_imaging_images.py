@@ -13,10 +13,11 @@ import pytest
 
 from rasm.imaging.color.processors import REC709_SCENE
 from rasm.imaging.files.buffers import Depth
-from rasm.imaging.files.images import Codec, Compression, Deflate, Dwa, ImageFile, Plain, read_file, Storage
-from rasm.testing import settled
+from rasm.imaging.files.formats import Codec, Compression, Deflate, Dwa, Plain, Storage
+from rasm.imaging.files.images import ImageFile, read_file
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted, written
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

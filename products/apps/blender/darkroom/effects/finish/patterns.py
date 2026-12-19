@@ -12,17 +12,21 @@ import PyOpenColorIO
 
 from rasm.blender.data.lifecycle.identity import Key
 from rasm.blender.data.rna.descriptors import Descriptor
-from rasm.blender.nodes.expressions import grouped
-from rasm.blender.nodes.graph import Expr, math, mixed, Ramp, rgba, Scalar, switched, vector, where, xyz
-from rasm.blender.nodes.interface import Interface, InterfacePanel, MenuItem, Socket, StockInput
+from rasm.blender.nodes.content import Ramp
+from rasm.blender.nodes.groups import grouped
+from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.items import MenuItem
+from rasm.blender.nodes.stock import StockInput
+from rasm.blender.nodes.terms import Expr, math, mixed, rgba, Scalar, switched, vector, where, xyz
 from rasm.blender.nodes.textures import MapRange, Noise, Voronoi, WhiteNoise
 from rasm.blender.render.compositor.color_ops import hsy, with_alpha
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, GraphInputs, Mix, path_key, precise
+from rasm.blender.render.compositor.coordinates import dimensions, PixelGrid, shorter, uv_mapped
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
 from rasm.blender.render.compositor.filters import block_mean, blurred
-from rasm.blender.render.compositor.geometry import dimensions, PixelGrid, shorter, uv_mapped
-from rasm.blender.render.compositor.optics import CLOCK, Clock, clocked, origin, SEED, timing
+from rasm.blender.render.compositor.inputs import GraphInputs, path_key
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED, timing
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import joined, Outcome
+from rasm.records.faults import joined, Outcome
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -347,7 +351,7 @@ def drawn(kind: type[CompositorRecord], shell: GraphInputs, structure: Interface
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 pixelation: Final = CompositorEffect(
-    record=Pixelation,
+    Pixelation,
     interface=Interface(inputs=(SAMPLING, SEED), panels=(MOSAIC, CELLS, REDRAW)),
     mix=Mix.RESULT,
     scale=EffectScale.FINE,
@@ -357,7 +361,7 @@ pixelation: Final = CompositorEffect(
     derives=(timing,),
 )
 palette: Final = CompositorEffect(
-    record=Palette,
+    Palette,
     interface=Interface(panels=(POSTERIZE, GRADIENT)),
     mix=Mix.STRAIGHT,
     scale=EffectScale.FINE,
@@ -366,7 +370,7 @@ palette: Final = CompositorEffect(
     usual=(3.0, 15.0),
 )
 pattern: Final = CompositorEffect(
-    record=Pattern,
+    Pattern,
     interface=Interface(inputs=(REPLACING, SEED), panels=(HALFTONE, GLYPHS, PIXEL_SORT, REDRAW)),
     mix=Mix.STRAIGHT,
     scale=EffectScale.FINE,

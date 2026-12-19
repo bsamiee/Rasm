@@ -1,12 +1,12 @@
-"""Fontspector reports over built faces, read through the private `inspected` as a build reaches it only after compiling a declared set from its originals."""
+"""Fontspector reports over built faces, including per-face and family checks."""
 
 from pathlib import Path
 
 from expression import Error, Ok
 import pytest
 
-from rasm.foundry._checks import inspected
-from rasm.records import Reason
+from rasm.foundry.checks import inspected
+from rasm.records.faults import Reason
 from rasm.testing.fonts import draw_ttf
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -79,4 +79,3 @@ def test_binary_drawn(benchmark: BenchmarkFixture, naskh: tuple[bytes, Corpus], 
     extents = tuple(bounds(outline) for outlines in benchmark(run) for outline in outlines)
     assert extents == tuple(None if (box := binary.extent(placed.glyph)) is None else box.shifted(placed.x, placed.y) for item in shaped for placed in item.placed)
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(extents)), **counted(run, calls=8), **traced(run)}
-

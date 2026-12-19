@@ -11,21 +11,27 @@ import msgspec
 from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.rna.conditions import Present
 from rasm.blender.data.rna.descriptors import Descriptor
+from rasm.blender.nodes.content import Ramp, Stop
 from rasm.blender.nodes.expressions import EXPRESSIONS
-from rasm.blender.nodes.graph import Expr, math, mixed, Ramp, Scalar, Stop, switched, vector, xyz
-from rasm.blender.nodes.interface import Interface, InterfacePanel, MenuItem, MenuItems, Socket, StockInput
+from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.items import MenuItem, MenuItems
+from rasm.blender.nodes.stock import StockInput
+from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, vector, xyz
 from rasm.blender.nodes.textures import Noise
-from rasm.blender.render.compositor.effects import captured, chosen, CompositorEffect, CompositorRecord, depth_precise, EffectScale, entry_input, GraphInputs, path_key, valued
-from rasm.blender.render.compositor.filters import Emission, emission, emitted, Gradient, Tint
-from rasm.blender.render.compositor.geometry import bases, Basis, coverage, dimensions, highlight, HIGHLIGHTS, Perlin, rotated, textured
-from rasm.blender.render.compositor.optics import CLOCK, Clock, clocked, hashed, SEED, Sighted, timing
+from rasm.blender.render.compositor.coordinates import dimensions
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, depth_precise, EffectScale
+from rasm.blender.render.compositor.emission import Emission, emission, emitted, Gradient, Tint
+from rasm.blender.render.compositor.filters import glare, highlight, HIGHLIGHTS
+from rasm.blender.render.compositor.inputs import captured, chosen, entry_input, GraphInputs, path_key, valued
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, hashed, SEED, timing
+from rasm.blender.render.compositor.optics import Sighted
+from rasm.blender.render.compositor.procedural import bases, Basis, Perlin, textured
+from rasm.blender.render.compositor.shapes import coverage, rotated
 from rasm.blender.render.layers.passes import PassRequest
 from rasm.blender.scene.cameras import camera_type
 from rasm.imaging.geometry.lenses import Aperture, fringed
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import accumulated, combined, Outcome, paired
-
-from .glare import glared
+from rasm.records.faults import accumulated, combined, Outcome, paired
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -106,12 +112,10 @@ class LightRays(CompositorRecord, frozen=True, kw_only=True):
         """Adds highlight shafts marched toward the source through its depth gaps."""
         key = highlight(shell.color, shell.input(THRESHOLD), shell.input(SMOOTHNESS))
         position, front, occluded = located(shell)
-        rays = glared(
+        rays = glare(
             vector("SCALE", key, 1.0 - occluded),
             "Sun Beams",
-            ("Sun Position", shell.space.sampled(position)),
-            ("Size", shell.input(LENGTH) * shell.space.greater / vector("LENGTH", dimensions(shell.color))),
-            ("Jitter", shell.input(JITTER)),
+            inputs={"Sun Position": shell.space.sampled(position), "Size": shell.input(LENGTH) * shell.space.greater / vector("LENGTH", dimensions(shell.color)), "Jitter": shell.input(JITTER)},
         )
         return Ok(mixed(1.0, shell.color, vector("SCALE", vector("MULTIPLY", rays, shell.input(COLOR)), front), blend="ADD"))
 
@@ -285,7 +289,7 @@ def source_checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 light_rays: Final = CompositorEffect(
-    record=LightRays,
+    LightRays,
     interface=Interface(inputs=(THRESHOLD, SMOOTHNESS, LENGTH, JITTER, COLOR), panels=(SOURCE,)),
     scale=EffectScale.BROAD,
     synonyms=("light rays", "god rays", "sun beams", "sunbeams", "light shafts", "crepuscular rays", "volumetric light"),
@@ -294,7 +298,7 @@ light_rays: Final = CompositorEffect(
     check=Some(source_checked),
 )
 lens_flare: Final = CompositorEffect(
-    record=LensFlare,
+    LensFlare,
     interface=Interface(inputs=(RADIUS, SEED), panels=(SOURCE, HOTSPOT, STARBURST, ANAMORPHIC, HALO, GHOSTS)),
     scale=EffectScale.BROAD,
     synonyms=("lens flare", "flare", "starburst", "halo", "ghosts", "anamorphic", "streak", "sun flare"),

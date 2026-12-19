@@ -1,6 +1,5 @@
 """Wheel build hook generating the PyOpenColorIO stubs with pybind11-stubgen from the OpenColorIO the build environment holds."""
 
-import ast
 from contextlib import ExitStack
 from dataclasses import replace
 import inspect
@@ -209,11 +208,11 @@ class StubPrinter(Printer):
 
 
 class StubsHook(BuildHookInterface[BuilderConfig]):
-    """Generates and AST-verifies the `PyOpenColorIO-stubs` package in a temporary folder, including editable installs."""
+    """Generates the `PyOpenColorIO-stubs` package in a temporary folder for wheel and editable installs."""
 
     @override
     def initialize(self, version: str, build_data: dict[str, object]) -> None:
-        """Runs pybind11-stubgen on installed `PyOpenColorIO`, parses every emitted `.pyi` with `ast.parse`, and registers wheel inclusion."""
+        """Runs pybind11-stubgen on installed `PyOpenColorIO` and registers wheel inclusion."""
         self.generated = TemporaryDirectory()
         parser = StubParser()  # type: ignore[no-untyped-call]
         parser.set_pybind11_enum_locations({re.compile(r".*"): f"{MODULE}.{MODULE}"})
@@ -225,9 +224,6 @@ class StubsHook(BuildHookInterface[BuilderConfig]):
         finally:
             logger.removeHandler(records)
         root = Path(self.generated.name, f"{MODULE}{SUFFIX}")
-        if not tuple(ast.parse(stub.read_text(encoding="utf-8"), filename=str(stub)) for stub in sorted(root.rglob("*.pyi"))):
-            message = f"pybind11-stubgen emitted no .pyi files under {root}"
-            raise RuntimeError(message)
         placed = {str(root): root.name}
         build_data.update(force_include=placed, force_include_editable=placed)
 

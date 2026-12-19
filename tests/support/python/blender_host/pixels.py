@@ -1,5 +1,6 @@
 """Scene-linear OpenImageIO EXR readback and diagnostic pixel closeness assertions with `.npz` failure dumps."""
 
+from collections.abc import Callable
 from contextlib import closing
 from math import inf, isfinite
 from pathlib import Path
@@ -18,6 +19,14 @@ _EXR_FORMAT = "openexr"
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def image_handle[T](open_image: Callable[[str], T | None], filename: str, location: str, /) -> T:
+    match open_image(filename):
+        case None:
+            raise OSError(f"{location}: {OpenImageIO.geterror()}")
+        case image:
+            return image
+
+
 def read_exr(path: Path, /, *, subimage: int = 0) -> NDArray[numpy.float32]:
     """Reads a float32 image array from an OpenEXR file via OpenImageIO.
 
@@ -28,10 +37,7 @@ def read_exr(path: Path, /, *, subimage: int = 0) -> NDArray[numpy.float32]:
         OSError: When OpenImageIO cannot read `subimage` of `path`.
     """
     location = f"{path} subimage {subimage}"
-    image = OpenImageIO.ImageInput.open(str(path))
-    if image is None:
-        raise OSError(f"{location}: {OpenImageIO.geterror()}")
-    with closing(image):
+    with closing(image_handle(OpenImageIO.ImageInput.open, str(path), location)) as image:
         if (format_name := image.format_name()) != _EXR_FORMAT:
             raise OSError(f"{location}: expected OpenEXR, found {format_name}")
         if not image.seek_subimage(subimage, 0):
@@ -53,9 +59,7 @@ def write_exr(path: Path, pixels: NDArray[numpy.float32], /) -> None:
         case _:
             raise ValueError(f"Expected nonempty height x width x channels pixels, got {pixels.shape}")
     filename = str(path)
-    output = OpenImageIO.ImageOutput.create(filename)
-    if output is None:
-        raise OSError(f"{path}: {OpenImageIO.geterror()}")
+    output = image_handle(OpenImageIO.ImageOutput.create, filename, filename)
     if (format_name := output.format_name()) != _EXR_FORMAT:
         raise OSError(f"{path}: expected OpenEXR, found {format_name}")
     spec = OpenImageIO.ImageSpec(width, height, channels, OpenImageIO.FLOAT)

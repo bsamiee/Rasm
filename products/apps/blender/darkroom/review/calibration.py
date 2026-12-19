@@ -10,15 +10,15 @@ import bpy
 
 from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
 from rasm.blender.data.rna.paths import rooted
-from rasm.blender.render.compositor.effects import entered, path_key
+from rasm.blender.render.compositor.inputs import entered, path_key
 from rasm.blender.render.review.calibration import ChartCalibration
-from rasm.blender.render.review.viewer import ChartEditing
+from rasm.blender.render.review.editing import ChartEditing
 from rasm.blender.ui.elements.panels import Beside, Panel
 from rasm.blender.ui.layout.rows import OperatorButton
 from rasm.blender.ui.resources.icons import Icons
-from rasm.records import joined, Outcome
+from rasm.records.faults import joined, Outcome
 
-from ..catalog import chain
+from ..catalog import effect_chain
 from ..effects.grade.colorimetry import MIXER, Primaries, REMAP
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -37,7 +37,7 @@ def apply_calibration(call: Call[Empty]) -> Outcome[Answer]:
         return entered(call.identity, entry, {path_key(REMAP): MIXER.item.name, **{path_key(socket): row for socket, row in zip(MIXER.inputs, rows, strict=True)}})
 
     return joined(
-        lambda notes, scene: chain.assigned(call.identity, scene, Primaries()).bind(
+        lambda notes, scene: effect_chain.rows.assigned(call.identity, scene, Primaries()).bind(
             lambda entry: mixed(entry, notes.calibration.color_matrix).map(lambda _: Done(notes=(*calibration.conditioned(notes.fit), ("INFO", f"Calibrated {entry.name}"))))
         ),
         calibration.fitting(call),

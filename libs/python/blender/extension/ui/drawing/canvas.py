@@ -21,7 +21,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 from ...data.lifecycle.registration import Resource
 from ...data.rna.descriptors import Descriptor
@@ -79,7 +79,6 @@ DEPTH_TESTS: Final[Mapping[str, DepthTest]] = MappingProxyType({
     "GREATER_EQUAL": "GREATER_EQUAL",
 })
 UNCLIPPED: Final = partial(gpu.state.clip_distances_set, 0)
-ROUNDED_FLOATS: Final = 16
 
 DECODED: Final = """
 vec3 targeted(vec3 srgb) {
@@ -198,35 +197,31 @@ class ClipPlanes:
 class RoundedStorage:
     """Reusable `GPUStorageBuf` backing instanced rounded-rectangle draws without per-rect GPU allocations."""
 
-    __slots__ = ("_buffer", "_capacity", "_staging")
+    __slots__ = ("_held",)
 
     def __init__(self) -> None:
         """Starts empty until the first rounded frame draws."""
-        self._buffer: gpu.types.GPUStorageBuf | None = None
-        self._staging: NDArray[numpy.float32] | None = None
-        self._capacity = 0
+        self._held: tuple[NDArray[numpy.float32], gpu.types.GPUStorageBuf] | None = None
 
     def upload(self, rows: NDArray[numpy.float32]) -> gpu.types.GPUStorageBuf:
         """Uploads `(N, 16)` float32 rounded-box records, reallocating only when `N` exceeds capacity."""
-        count = int(rows.shape[0])
-        if self._buffer is None or self._staging is None or count > self._capacity:
-            capacity = max(16, 1 << (count - 1).bit_length())
-            staging = numpy.zeros((capacity, ROUNDED_FLOATS), dtype=numpy.float32)
-            staging[:count] = rows
-            self._staging = staging
-            self._capacity = capacity
-            self._buffer = gpu.types.GPUStorageBuf(gpu.types.Buffer("FLOAT", staging.shape, memoryview(staging)))
-            return self._buffer
-        staging = self._staging
-        staging[:count] = rows
-        self._buffer.update(gpu.types.Buffer("FLOAT", staging.shape, memoryview(staging)))
-        return self._buffer
+        count, stride = rows.shape
+        match self._held:
+            case staging, buffer if count <= len(staging):
+                staging[:count] = rows
+                buffer.update(gpu.types.Buffer("FLOAT", staging.shape, memoryview(staging)))
+                return buffer
+            case _:
+                capacity = max(16, 1 << (count - 1).bit_length())
+                staging = numpy.zeros((capacity, stride), dtype=numpy.float32)
+                staging[:count] = rows
+                buffer = gpu.types.GPUStorageBuf(gpu.types.Buffer("FLOAT", staging.shape, memoryview(staging)))
+                self._held = staging, buffer
+                return buffer
 
     def clear(self) -> None:
         """Releases Python references to the storage buffer and staging array before GPU teardown."""
-        self._buffer = None
-        self._staging = None
-        self._capacity = 0
+        self._held = None
 
 
 class Canvas(msgspec.Struct, frozen=True, kw_only=True):

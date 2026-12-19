@@ -8,15 +8,17 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 import msgspec
 
-from rasm.records import Outcome
+from rasm.records.faults import Outcome
 
-from ...commands.operators import Answer, Call, called, Done, Operator, Placement, Unchanged
+from ...commands.native import called
+from ...commands.operators import Answer, Call, Done, Operator, Unchanged
+from ...commands.placements import Placement
 from ...data.ids.ownership import Ownership, Saved
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions
 from ...data.rna.descriptors import Descriptor
+from ...data.rna.enums import choices
 from ...data.rna.paths import root_in, rooted, Struct, struct_at
-from ...data.rna.properties import choices
 from ...ui.layout.rows import operator_button, OperatorButton, realized, RowDraw
 from ..collections import created, relinked
 from ..objects import active_object

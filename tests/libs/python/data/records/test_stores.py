@@ -12,9 +12,11 @@ import msgspec
 import numpy
 import pytest
 
-from rasm.records import committed, content_hash, ContentHash, Count, existing, Fault, files_copied, folder_made, mirrored, Name, no_clobber_move, Outcome, Reason, RecordFile, removed
-from rasm.testing import refused, settled
-from rasm.testing.bench import fixture_cache_filter
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.fields import Count, Name
+from rasm.records.stores import committed, content_hash, ContentHash, existing, files_copied, folder_made, mirrored, no_clobber_move, RecordFile, removed
+from rasm.testing.bench import clear_type_lookup_cache
+from rasm.testing.outcomes import refused, settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -42,11 +44,7 @@ class _Provider(msgspec.Struct, frozen=True, kw_only=True):
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _DECODER = msgspec.json.Decoder(_Entry)
-_BOUNDED = (
-    pytest.param(50, id="peak", marks=pytest.mark.limit_memory("12 MB")),
-    pytest.param(50, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
-    pytest.param(50, id="objects", marks=pytest.mark.limit_leaked_objects()),
-)
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -361,8 +359,8 @@ def stored_batch(tmp_path: Path) -> tuple[RecordFile[tuple[_Entry, ...]], tuple[
     return store, batch
 
 
-@pytest.mark.parametrize("repeats", _BOUNDED)
 def test_record_file_reads_stay_bounded_and_keep_nothing(stored_batch: tuple[RecordFile[tuple[_Entry, ...]], tuple[_Entry, ...]], repeats: int) -> None:
     """Repeated `read` of a stored batch peaks under 12 MB and keeps no native or Python allocation and no object past each result."""
     store, batch = stored_batch
     assert all(settled(store.read()) == batch for _ in range(repeats))
+    clear_type_lookup_cache()

@@ -10,11 +10,16 @@ from typing import Annotated, Final
 import bpy
 from expression import Error, Ok, Some
 
-from rasm.blender.commands import Answer, Call, Done, Empty, Operator, Unchanged
-from rasm.blender.data import enum_choices, Identity, Resource, RnaPath, Struct, Value, written
-from rasm.blender.scene import viewport_camera
-from rasm.blender.ui import EditorState, Layout, Located, OperatorButton
-from rasm.records import Fault, Outcome, Reason
+from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.data.lifecycle.registration import Resource
+from rasm.blender.data.rna.descriptors import Value, written
+from rasm.blender.data.rna.enums import enum_choices
+from rasm.blender.data.rna.paths import RnaPath, Struct
+from rasm.blender.scene.cameras import viewport_camera
+from rasm.blender.ui.layout.rows import FUNCTIONS, Layout, OperatorButton
+from rasm.blender.ui.screens.areas import EditorState, Located
+from rasm.records.faults import Fault, Outcome, Reason
 
 
 class Style(Enum):
@@ -77,7 +82,7 @@ def set_view_style(call: Call[Styled]) -> Outcome[Answer]:
     def applied(at: Located, settings: EditorState) -> Outcome[Answer]:
         history = _STYLES[call.identity]
         key = (at.window.screen.session_uid, space.as_pointer())
-        original = dict(history[key].values) if key in history else {}
+        original = dict(history.get(key, EditorState()).values)
         target = EditorState(values=tuple((original | dict(settings.values)).items()))
 
         def remembered(prior: EditorState) -> Answer:
@@ -119,10 +124,13 @@ def _camera_controls(identity: Identity, layout: bpy.types.UILayout, _holder: St
             actions = layout.row(align=True)
             actions.operator("view3d.view_camera", text="Camera View", icon="CAMERA_DATA")
             actions.operator("view3d.camera_to_view", text="", icon="CON_CAMERASOLVER")
+            match space.use_local_camera, viewport_camera(scene, space):
+                case True, Some(camera_object) if camera_object != scene.camera:
+                    layout.operator(identity.name(bpy.types.Operator, render_from_viewport_camera.key), text="Use for Render", icon="RENDER_STILL")
+                case _:
+                    pass
             match owner.camera:
                 case bpy.types.Object(data=bpy.types.Camera() as camera):
-                    if space.use_local_camera and space.camera != scene.camera:
-                        layout.operator(identity.name(bpy.types.Operator, render_from_viewport_camera.key), text="Use for Render", icon="RENDER_STILL")
                     layout.prop(camera, "type", text="Projection")
                     match camera.type:
                         case "PERSP":
@@ -141,9 +149,7 @@ def _styles(layout: bpy.types.UILayout) -> bpy.types.UILayout:
     return layout.grid_flow(row_major=True, columns=2, even_columns=True, align=True)
 
 
-styles: Final = Layout(
-    rows=(OperatorButton(target=set_view_style, function=bpy.types.UILayout.bl_rna.functions["operator_enum"], keywords={"property": "style"}),), container=Some(_styles), prerequisites=(_STYLES,)
-)
+styles: Final = Layout(rows=(OperatorButton(target=set_view_style, function=FUNCTIONS["operator_enum"], keywords={"property": "style"}),), container=Some(_styles), prerequisites=(_STYLES,))
 camera_controls: Final = Layout(builder=Some(lambda identity: Ok((partial(_camera_controls, identity),))), prerequisites=(render_from_viewport_camera,))
 
 

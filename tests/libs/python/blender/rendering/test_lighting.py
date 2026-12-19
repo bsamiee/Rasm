@@ -11,7 +11,7 @@ import pytest
 from rasm.imaging.analysis.lighting import Lighting, LightingReading, PaletteEntry
 from rasm.rendering.errors import RenderReason
 from rasm.rendering.lighting.rigs import AmbientLight, Arranged, Disk, Light, LightRole, Matched, PlacedLight, Point, Rig, RIGS, Spot, Sun
-from rasm.testing import refused, settled
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

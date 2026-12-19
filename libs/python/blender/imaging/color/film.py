@@ -13,7 +13,8 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 from scipy.special import exprel
 
-from rasm.records import AtLeastOne, Fault, Finite, NonNegative, Outcome, Positive, Reason, Unit
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
 
 from .luts import Lattice, Logarithmic
 from .processors import bracketed, REC709_SCENE, WorkingSpace

@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 from scipy.spatial.transform import RigidTransform, Rotation
 
-from rasm.records import Case, Finite, NonNegative, Positive, Unit
+from rasm.records.fields import Case, Finite, NonNegative, Positive, Unit
 
 from .arithmetic import Elementwise, Namespace
 from .frames import Quad

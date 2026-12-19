@@ -8,13 +8,13 @@ import pytest
 from rasm.blender.data.rna.descriptors import written
 from rasm.blender.scene.cameras import camera_type, framed, widened
 from rasm.blender.scene.collections import active_editable, created, deleted, duplicated, grouped, instanced, ungrouped
-from rasm.blender.scene.lights.emitters import light_bulk, light_solo, light_unsolo, Solo
 from rasm.blender.scene.lights.groups import light_groups_assign, light_split, light_split_toggle, light_unsplit
+from rasm.blender.scene.lights.lists import light_bulk, light_solo, light_unsolo, Solo
 from rasm.blender.scene.lights.sun import sun_place, sun_remove, SunSetup
 from rasm.blender.settings.attachments import Attachment
 from rasm.blender_host.plugin import CallOp, Registered
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

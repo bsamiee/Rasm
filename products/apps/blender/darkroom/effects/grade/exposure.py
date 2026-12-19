@@ -12,20 +12,22 @@ import PyOpenColorIO
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.rna.animation import Animation, Keys, sampled
 from rasm.blender.data.rna.paths import id_path
-from rasm.blender.nodes.graph import Expr, math, mixed, rgba, Term, where, xyz
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.terms import Expr, math, mixed, rgba, Term, where, xyz
 from rasm.blender.nodes.textures import Noise
 from rasm.blender.render.color.spaces import EXPOSURE
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Enabled, entered, entry_input, GraphInputs, Mix, path_key, precise
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
+from rasm.blender.render.compositor.entries import Enabled
 from rasm.blender.render.compositor.filters import bilateral
-from rasm.blender.render.compositor.geometry import BLEND, luminance, OPACITY
-from rasm.blender.render.compositor.optics import CLOCK, Clock, clocked, origin, SEED, timing
-from rasm.blender.render.compositor.workspace import READ
+from rasm.blender.render.compositor.inputs import entered, entry_input, GraphInputs, path_key
+from rasm.blender.render.compositor.masks import BLEND, luminance, OPACITY
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED, timing
+from rasm.blender.render.compositor.viewers import READ
 from rasm.imaging.analysis.metering import Samples
 from rasm.imaging.color.processors import GRAY
 from rasm.imaging.files.images import ImageFile
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -167,7 +169,7 @@ def exposed(color: Term, stops: Term) -> Expr:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 exposure: Final = CompositorEffect(
-    record=Exposure,
+    Exposure,
     interface=Interface(inputs=(STOPS,)),
     pointwise=True,
     scale=EffectScale.BROAD,
@@ -176,7 +178,7 @@ exposure: Final = CompositorEffect(
     usual=(-2.0, 2.0),
 )
 flicker: Final = CompositorEffect(
-    record=Flicker,
+    Flicker,
     interface=Interface(inputs=(SEED, AMPLITUDE, LAMP_RATE), panels=(LAMP_CLOCK,)),
     pointwise=True,
     derives=(timing,),
@@ -186,7 +188,7 @@ flicker: Final = CompositorEffect(
     usual=(0.02, 0.3),
 )
 levels: Final = CompositorEffect(
-    record=Levels,
+    Levels,
     interface=Interface(inputs=(BLACK, WHITE)),
     pointwise=True,
     registers=(READ.measuring(auto_levels, icon=Some("SEQ_HISTOGRAM")),),
@@ -196,7 +198,7 @@ levels: Final = CompositorEffect(
     usual=(-1.0, 3.0),
 )
 local_exposure: Final = CompositorEffect(
-    record=LocalExposure,
+    LocalExposure,
     mix=Mix.STRAIGHT,
     interface=Interface(inputs=(HIGHLIGHTS, SHADOWS, CLARITY, SMOOTHING, REACH)),
     scale=EffectScale.BROAD,

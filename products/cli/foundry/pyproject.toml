@@ -7,6 +7,7 @@ description       = "Command-line release of Persian and Arabic font faces: buil
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.foundry"]
 import-namespaces = ["rasm"]
+requires-python   = ">=3.15"
 
 dependencies = [
     # --- [CORE]
@@ -31,7 +32,7 @@ dependencies = [
 ]
 
 [project.scripts]
-foundry = "rasm.foundry._cli:app.meta"
+foundry = "rasm.foundry.cli:app.meta"
 
 # --- [BUILD_SYSTEM] ---------------------------------------------------------------------
 
@@ -44,3 +45,8 @@ dev-mode-dirs              = ["../../../.config/python/rasm-foundry"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/foundry" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../pyproject.toml"

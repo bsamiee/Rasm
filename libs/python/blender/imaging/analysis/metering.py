@@ -1,5 +1,6 @@
 """Covered samples and working-space readings: exposure metering, stop histograms, vectorscopes, waveforms, clipping, reach, tile tones, chromatic profiles, view bands, and chromaticity."""
 
+from itertools import pairwise, product, starmap
 import math
 from typing import ClassVar, Self
 
@@ -9,7 +10,8 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.records import combined, Fault, Outcome, Unit
+from rasm.records.faults import combined, Fault, Outcome
+from rasm.records.fields import Unit
 
 from ..color.colorimetry import coordinates, rgb_to_ycbcr, st2084_eotf, ycbcr_to_rgb_matrix
 from ..color.processors import chromaticities, converted, DisplayView, GRAY, luma, WorkingSpace, xyz
@@ -36,8 +38,16 @@ class ClippedCounts(Frozen, frozen=True, kw_only=True, eq=False):
     covered_count: int
     low_union_count: int
     high_union_count: int
-    low_percent: float
-    high_percent: float
+
+    @property
+    def low_percent(self) -> float:
+        """Share of covered pixels clipped below the low bound, in percent."""
+        return 100.0 * self.low_union_count / self.covered_count if self.covered_count else 0.0
+
+    @property
+    def high_percent(self) -> float:
+        """Share of covered pixels clipped at or above the high bound, in percent."""
+        return 100.0 * self.high_union_count / self.covered_count if self.covered_count else 0.0
 
     @classmethod
     def of(cls, color: NDArray[numpy.float32], low: float, high: float) -> Self:
@@ -48,8 +58,7 @@ class ClippedCounts(Frozen, frozen=True, kw_only=True, eq=False):
         per_channel = numpy.stack((low_mask.sum(axis=0, dtype=numpy.intp), high_mask.sum(axis=0, dtype=numpy.intp)))
         low_union = int(low_mask.any(axis=-1).sum())
         high_union = int(high_mask.any(axis=-1).sum())
-        scale = 100.0 / covered if covered > 0 else 0.0
-        return cls(channels=per_channel, covered_count=covered, low_union_count=low_union, high_union_count=high_union, low_percent=low_union * scale, high_percent=high_union * scale)
+        return cls(channels=per_channel, covered_count=covered, low_union_count=low_union, high_union_count=high_union)
 
 
 class Samples(Frozen, frozen=True, kw_only=True, eq=False):
@@ -186,12 +195,7 @@ class StopHistogram(Frozen, frozen=True, kw_only=True, eq=False):
     ungraded: NDArray[numpy.intp]
     graded: Option[NDArray[numpy.intp]]
     channels: NDArray[numpy.intp]
-    covered_count: int
-    low_union_count: int
-    high_union_count: int
-    low_percent: float
-    high_percent: float
-    clipped_channels: NDArray[numpy.intp]
+    clipped: ClippedCounts
 
     @classmethod
     def stop_of(cls, luminance: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
@@ -208,7 +212,7 @@ class StopHistogram(Frozen, frozen=True, kw_only=True, eq=False):
         graded: NDArray[numpy.float32] | None = None,
         bins: int = 112,
         clip: tuple[float, float] = (0.0, 1.0),
-    ) -> Outcome[Self]:
+    ) -> Outcome["StopHistogram"]:
         """Computes signed-stop histograms on `[-8.0, +6.0]` around `GRAY = 0.18` with union and per-channel clipping over covered samples."""
         edges = numpy.linspace(cls.low_stop, cls.high_stop, bins + 1, dtype=numpy.float64)
 
@@ -216,22 +220,10 @@ class StopHistogram(Frozen, frozen=True, kw_only=True, eq=False):
             stops = numpy.clip(cls.stop_of(samples.luminance[samples.finite]), cls.low_stop, cls.high_stop)
             return numpy.histogram(stops, bins=edges)[0]
 
-        def built(ungraded_samples: Samples, graded_samples: Option[Samples]) -> Self:
+        def built(ungraded_samples: Samples, graded_samples: Option[Samples]) -> StopHistogram:
             color = ungraded_samples.color[ungraded_samples.covered]
             channel_hists = numpy.stack(tuple(numpy.histogram(numpy.clip(cls.stop_of(channel.astype(numpy.float64)), cls.low_stop, cls.high_stop), bins=edges)[0] for channel in color.T))
-            stats = ClippedCounts.of(color, clip[0], clip[1])
-            return cls(
-                edges=edges,
-                ungraded=bin_stops(ungraded_samples),
-                graded=graded_samples.map(bin_stops),
-                channels=channel_hists,
-                covered_count=stats.covered_count,
-                low_union_count=stats.low_union_count,
-                high_union_count=stats.high_union_count,
-                low_percent=stats.low_percent,
-                high_percent=stats.high_percent,
-                clipped_channels=stats.channels,
-            )
+            return cls(edges=edges, ungraded=bin_stops(ungraded_samples), graded=graded_samples.map(bin_stops), channels=channel_hists, clipped=ClippedCounts.of(color, *clip))
 
         primary = Samples.of(config, plane, working=working)
         secondary: Outcome[Option[Samples]] = Samples.of(config, graded, working=working).map(Some) if graded is not None else Ok(NOTHING)
@@ -296,8 +288,6 @@ class Reach(msgspec.Struct, frozen=True, kw_only=True):
 class TileTones(Frozen, frozen=True, kw_only=True, eq=False):
     """Per-tile luminance quantiles (10th, 50th, 90th percentile), mean luminance, and coverage share over a grid."""
 
-    rows: int
-    columns: int
     means: NDArray[numpy.float64]
     lows: NDArray[numpy.float64]
     medians: NDArray[numpy.float64]
@@ -305,29 +295,29 @@ class TileTones(Frozen, frozen=True, kw_only=True, eq=False):
     coverage: NDArray[numpy.float64]
 
     @classmethod
-    def of(cls, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], grid: tuple[int, int] = (4, 4), *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[Self]:
+    def of(cls, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], grid: tuple[int, int] = (4, 4), *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome["TileTones"]:
         """Divides `plane` into `grid` `(rows, columns)` tiles and computes working-space tonal statistics per tile."""
         tile_rows, tile_cols = grid
 
-        def tiled(samples: Samples) -> Self:
+        def tiled(samples: Samples) -> TileTones:
             height, width = samples.covered.shape
             row_edges = numpy.linspace(0, height, tile_rows + 1, dtype=numpy.intp)
             col_edges = numpy.linspace(0, width, tile_cols + 1, dtype=numpy.intp)
             finite = samples.finite
 
-            def cell_stats(r0: int, r1: int, c0: int, c1: int) -> tuple[float, float, float, float, float]:
-                mask = finite[r0:r1, c0:c1]
-                share = float(mask.sum()) / max(1, (r1 - r0) * (c1 - c0))
-                if not mask.any():
-                    return (0.0, 0.0, 0.0, 0.0, share)
-                vals = samples.luminance[r0:r1, c0:c1][mask]
-                q10, q50, q90 = numpy.percentile(vals, (10.0, 50.0, 90.0), method="inverted_cdf")
-                return (float(vals.mean(dtype=numpy.float64)), float(q10), float(q50), float(q90), share)
+            def cell_stats(rows: tuple[numpy.intp, numpy.intp], columns: tuple[numpy.intp, numpy.intp]) -> tuple[float, float, float, float, float]:
+                window = slice(*rows), slice(*columns)
+                mask = finite[window]
+                values = samples.luminance[window][mask]
+                match values.size:
+                    case 0:
+                        return 0.0, 0.0, 0.0, 0.0, 0.0
+                    case _:
+                        low, median, high = numpy.percentile(values, (10.0, 50.0, 90.0), method="inverted_cdf")
+                        return float(values.mean()), float(low), float(median), float(high), values.size / mask.size
 
-            packed = numpy.array(
-                [cell_stats(int(row_edges[r]), int(row_edges[r + 1]), int(col_edges[c]), int(col_edges[c + 1])) for r in range(tile_rows) for c in range(tile_cols)], dtype=numpy.float64
-            ).reshape(tile_rows, tile_cols, 5)
-            return cls(rows=tile_rows, columns=tile_cols, means=packed[..., 0], lows=packed[..., 1], medians=packed[..., 2], highs=packed[..., 3], coverage=packed[..., 4])
+            packed = numpy.array(list(starmap(cell_stats, product(pairwise(row_edges), pairwise(col_edges)))), dtype=numpy.float64).reshape(*grid, 5)
+            return cls(means=packed[..., 0], lows=packed[..., 1], medians=packed[..., 2], highs=packed[..., 3], coverage=packed[..., 4])
 
         return Samples.of(config, plane, working=working).map(tiled)
 
@@ -342,11 +332,11 @@ class ChromaticProfile(Frozen, frozen=True, kw_only=True, eq=False):
     centroid_xy: NDArray[numpy.float64]
 
     @classmethod
-    def of(cls, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR, bins: int = 36) -> Outcome[Self]:
+    def of(cls, config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR, bins: int = 36) -> Outcome["ChromaticProfile"]:
         """Measures hue histogram, chroma spread, and CIE xy centroid of covered pixels in explicit `working` space."""
         hue_edges = numpy.linspace(-math.pi, math.pi, bins + 1, dtype=numpy.float64)
 
-        def profiled(samples: Samples, coefficients: NDArray[numpy.float64], tristimulus: NDArray[numpy.float32]) -> Self:
+        def profiled(samples: Samples, coefficients: NDArray[numpy.float64], tristimulus: NDArray[numpy.float32]) -> ChromaticProfile:
             covered = samples.finite
             if not covered.any():
                 return cls(hue_edges=hue_edges, hue_counts=numpy.zeros(bins, dtype=numpy.intp), mean_chroma=0.0, peak_chroma=0.0, centroid_xy=numpy.full(2, numpy.nan, dtype=numpy.float64))

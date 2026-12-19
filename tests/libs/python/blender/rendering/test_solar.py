@@ -12,7 +12,7 @@ import pytest
 
 from rasm.rendering.errors import RenderReason
 from rasm.rendering.lighting.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
-from rasm.testing import refused, settled
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

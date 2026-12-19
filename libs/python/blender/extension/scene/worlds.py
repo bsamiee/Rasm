@@ -15,7 +15,8 @@ from mathutils import Color
 import msgspec
 import numpy
 
-from rasm.records import Fault, label, Outcome, Retention
+from rasm.records.faults import Fault, Outcome
+from rasm.records.fields import label, Retention
 from rasm.rendering.lighting.solar import SunPosition
 
 from ..commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
@@ -23,20 +24,26 @@ from ..data.ids.ids import Handle
 from ..data.ids.ownership import kept_block, Ownership, Saved
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import Acquisitions
+from ..data.rna.definitions import redeclared
 from ..data.rna.descriptors import Descriptor, Value, written
+from ..data.rna.enums import choices
 from ..data.rna.paths import RnaPath, rooted
-from ..data.rna.properties import choices, reconciling, redeclared
+from ..data.rna.properties import reconciling
 from ..data.rna.snapshots import assigned
 from ..errors import HostReason
+from ..nodes.addressing import owned
+from ..nodes.content import Loaded
 from ..nodes.expressions import lowered
-from ..nodes.graph import Expr, Graph, Loaded, Members, mixed, Term
-from ..nodes.interface import item_key, owned
-from ..nodes.reconcile import emptied, reconciled, tree_of
+from ..nodes.graph import Graph, Members
+from ..nodes.interface import item_key
+from ..nodes.reconcile import reconciled
+from ..nodes.terms import Expr, mixed, Term
+from ..nodes.trees import emptied, tree_of
 from ..settings.attachments import Attached, Attachment
 from ..ui.layout.members import Member
 from ..ui.layout.rows import OperatorButton, Property
 from ..ui.layout.sections import Section
-from ..ui.layout.values import Store
+from ..ui.layout.stores import Store
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -133,7 +140,7 @@ class WorldEnvironment(msgspec.Struct, frozen=True, kw_only=True):
         """Returns attachment, ownership, and operators."""
         return self.attachment, self.ownership, environment_place, environment_restore
 
-    def section(self) -> Section[Environment]:
+    def section(self) -> Section:
         """Returns environment, world settings, and place and restore buttons."""
         return Section(
             key="environment",

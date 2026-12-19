@@ -13,16 +13,18 @@ from numpy.typing import NDArray
 import pytest
 
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.nodes.expressions import column, sampled
-from rasm.blender.nodes.graph import Expr, rgba, vector, xyz
-from rasm.blender.render.compositor import filters, geometry
-from rasm.blender.render.compositor.effects import CompositorRecord, GraphInputs, Mix
+from rasm.blender.nodes.sampling import column, sampled
+from rasm.blender.nodes.terms import Expr, rgba, vector, xyz
+from rasm.blender.render.compositor import filters, shapes
+from rasm.blender.render.compositor.coordinates import Border, extended, folded, FrameSpace, pin_rows, pinned
+from rasm.blender.render.compositor.effects import CompositorRecord, Mix
 from rasm.blender.render.compositor.filters import bilateral, block_mean
-from rasm.blender.render.compositor.geometry import Border, extended, folded, FrameSpace, Join, pin_rows, pinned
+from rasm.blender.render.compositor.inputs import GraphInputs
+from rasm.blender.render.compositor.shapes import Join
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.imaging.geometry.frames import Homography, Quad
-from rasm.records import Outcome
-from rasm.testing import settled
+from rasm.records.faults import Outcome
+from rasm.testing.outcomes import settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -93,26 +95,26 @@ def test_sdf_primitives_join_coverage_and_gradients_match_analytic_oracles(ident
     """All 10 `geometry` SDF primitives, smooth `Join` booleans, `coverage`, gradients, match closed-form analytic values."""
     pts = numpy.array([[0.0, 0.0, 0.0], [0.5, 0.0, 0.0], [0.0, 0.5, 0.0], [0.25, 0.25, 0.0], [1.5, 0.0, 0.0]], dtype=numpy.float32)
     p = column("p", bpy.types.NodeSocketVector)
-    box = geometry.box(p, xyz(0.8)["X"], xyz(0.4)["X"], xyz(0.0)["X"])
-    ellipse = geometry.ellipse(p, xyz(1.0)["X"], xyz(1.0)["X"], xyz(2.0)["X"])
-    heart = geometry.heart(p, xyz(1.0)["X"])
-    lat_d, _ = geometry.lattice(p, xyz(0.5)["X"], xyz(0.5)["X"], xyz(0.0)["X"], xyz(0.1)["X"])
-    grid = geometry.grid(p, xyz(0.5)["X"], xyz(0.5)["X"], xyz(0.1)["X"], xyz(0.0)["X"])
+    box = shapes.box(p, xyz(0.8)["X"], xyz(0.4)["X"], xyz(0.0)["X"])
+    ellipse = shapes.ellipse(p, xyz(1.0)["X"], xyz(1.0)["X"], xyz(2.0)["X"])
+    heart = shapes.heart(p, xyz(1.0)["X"])
+    lat_d, _ = shapes.lattice(p, xyz(0.5)["X"], xyz(0.5)["X"], xyz(0.0)["X"], xyz(0.1)["X"])
+    grid = shapes.grid(p, xyz(0.5)["X"], xyz(0.5)["X"], xyz(0.1)["X"], xyz(0.0)["X"])
     joined = tuple(box.joined(ellipse, xyz(0.1)["X"], join).distance for join in (Join.UNION, Join.INTERSECTION, Join.DIFFERENCE))
     cases = (
         ("box", box.distance, (0, 1), (-0.2, 0.1), 1e-4),
         ("ellipse", ellipse.distance, (0, 1), (-0.5, 0.0), 1e-4),
-        ("stroke", geometry.stroke(p, xyz(-0.2, 0.0), xyz(0.2, 0.0), 0.1, 0.1).distance, (0, 1), (-0.1, 0.2), 1e-4),
-        ("cross", geometry.cross(p, xyz(1.0)["X"], xyz(0.2)["X"], xyz(1.0)["X"], xyz(0.0)["X"]).distance, (0, 4), (-0.1, 1.0), 1e-4),
-        ("triangle", geometry.triangle(p, xyz(-0.5, -0.5), xyz(0.5, -0.5), xyz(0.0, 0.5), xyz(0.0)["X"]).distance, (0, 4), (-0.2236068, 1.118034), 1e-4),
-        ("polygon", geometry.polygon(p, xyz(0.5)["X"], 4.0, xyz(0.0)["X"], xyz(0.0)["X"]).distance, (0, 1, 4), (-0.3535534, 0.0, 1.0), 1e-4),
-        ("line", geometry.line(p, xyz(1.0)["X"], xyz(0.2)["X"], xyz(0.0)["X"], xyz(1.0)["X"]).distance, (0,), (-0.1,), 1e-4),
-        ("coverage", geometry.coverage(box.distance, Some(box.width), 0.0, 0.02), (0, 4), (1.0, 0.0), 1e-5),
-        ("linear", geometry.linear(p, xyz(1.0)["X"], xyz(0.0)["X"]), (1,), (0.5,), 1e-5),
-        ("radial", geometry.radial(p, xyz(1.0)["X"], xyz(1.0)["X"]), (1,), (0.5,), 1e-5),
-        ("angular", geometry.angular(p), (2,), (0.25,), 1e-5),
-        ("diamond", geometry.diamond(p, xyz(1.0)["X"]), (3,), (0.5,), 1e-5),
-        ("rectangular", geometry.rectangular(p, xyz(0.5)["X"], xyz(0.5)["X"]), (1,), (1.0,), 1e-5),
+        ("stroke", shapes.stroke(p, xyz(-0.2, 0.0), xyz(0.2, 0.0), 0.1, 0.1).distance, (0, 1), (-0.1, 0.2), 1e-4),
+        ("cross", shapes.cross(p, xyz(1.0)["X"], xyz(0.2)["X"], xyz(1.0)["X"], xyz(0.0)["X"]).distance, (0, 4), (-0.1, 1.0), 1e-4),
+        ("triangle", shapes.triangle(p, xyz(-0.5, -0.5), xyz(0.5, -0.5), xyz(0.0, 0.5), xyz(0.0)["X"]).distance, (0, 4), (-0.2236068, 1.118034), 1e-4),
+        ("polygon", shapes.polygon(p, xyz(0.5)["X"], 4.0, xyz(0.0)["X"], xyz(0.0)["X"]).distance, (0, 1, 4), (-0.3535534, 0.0, 1.0), 1e-4),
+        ("line", shapes.line(p, xyz(1.0)["X"], xyz(0.2)["X"], xyz(0.0)["X"], xyz(1.0)["X"]).distance, (0,), (-0.1,), 1e-4),
+        ("coverage", shapes.coverage(box.distance, Some(box.width), 0.0, 0.02), (0, 4), (1.0, 0.0), 1e-5),
+        ("linear", shapes.linear(p, xyz(1.0)["X"], xyz(0.0)["X"]), (1,), (0.5,), 1e-5),
+        ("radial", shapes.radial(p, xyz(1.0)["X"], xyz(1.0)["X"]), (1,), (0.5,), 1e-5),
+        ("angular", shapes.angular(p), (2,), (0.25,), 1e-5),
+        ("diamond", shapes.diamond(p, xyz(1.0)["X"]), (3,), (0.5,), 1e-5),
+        ("rectangular", shapes.rectangular(p, xyz(0.5)["X"], xyz(0.5)["X"]), (1,), (1.0,), 1e-5),
     )
     *values, d_heart, d_lat, d_grid, d_u, d_i, d_d = settled(sampled(identity, {"p": pts}, *(expr for _, expr, _, _, _ in cases), heart.distance, lat_d, grid.distance, *joined))
 
@@ -229,28 +231,24 @@ def test_bilateral_preserves_constants_and_edges_and_block_mean_averages_quadran
     assert_pixels_close(bm_out[:2, :2, 0], numpy.full((2, 2), 0.3, dtype=numpy.float32), atol=2e-3, label="block-mean-tl")
     assert_pixels_close(bm_out[2:, 2:, 0], numpy.full((2, 2), 0.8, dtype=numpy.float32), atol=2e-3, label="block-mean-br")
 
-    def reference_block_mean(plane: NDArray[numpy.float32], *, length: float, frame_scale: float) -> NDArray[numpy.float32]:
+    def reference_block_mean(plane: NDArray[numpy.float32], record: _BlockMeanRecord, /) -> NDArray[numpy.float32]:
         height, width = plane.shape[:2]
-        bottom_up = plane[::-1]
-        margin = 0.5 - 0.5 * frame_scale
-        origin_x, origin_y = width * margin, height * margin
-        span = max(width, height) * frame_scale * length
-        xs = numpy.arange(width, dtype=numpy.float64) + 0.5
-        ys = numpy.arange(height, dtype=numpy.float64) + 0.5
-        cx = numpy.floor((xs - origin_x) / span)
-        cy = numpy.floor((ys - origin_y) / span)
-        x0 = numpy.maximum(numpy.ceil(cx * span + origin_x - 0.5).astype(int), 0)
-        x1 = numpy.minimum(numpy.ceil((cx + 1.0) * span + origin_x - 0.5).astype(int), width)
-        y0 = numpy.maximum(numpy.ceil(cy * span + origin_y - 0.5).astype(int), 0)
-        y1 = numpy.minimum(numpy.ceil((cy + 1.0) * span + origin_y - 0.5).astype(int), height)
-        expected = numpy.array([[bottom_up[y0[y] : y1[y], x0[x] : x1[x]].mean(axis=(0, 1)) for x in range(width)] for y in range(height)], dtype=numpy.float32)
-        return expected[::-1]
+        shape = numpy.array((height, width))
+        centers = numpy.indices((height, width), dtype=numpy.float64).reshape(2, -1).T + 0.5
+        origin = shape * (1.0 - record.frame_scale) / 2.0
+        span = max(height, width) * record.frame_scale * record.length
+        tiles = numpy.floor((centers - origin) / span)
+        _, index, counts = numpy.unique(tiles, axis=0, return_inverse=True, return_counts=True)
+        means = numpy.stack(tuple(numpy.bincount(index, weights=channel) / counts for channel in plane[::-1].reshape(-1, plane.shape[-1]).T), axis=-1)
+        return means[index].reshape(plane.shape)[::-1].astype(numpy.float32)
 
     rng = numpy.random.default_rng(41)
-    non_pow2 = rng.uniform(0.1, 2.5, size=(5, 7, 4)).astype(numpy.float32)
-    bm_frac = eval_effect(_BlockMeanRecord(length=0.45, frame_scale=0.8), non_pow2, Mix.REPLACE)
-    assert_pixels_close(bm_frac, reference_block_mean(non_pow2, length=0.45, frame_scale=0.8), atol=2e-3, label="block-mean-nonpow2-fractional-origin")
 
-    odd_span = rng.uniform(0.05, 1.8, size=(7, 7, 4)).astype(numpy.float32)
-    bm_odd = eval_effect(_BlockMeanRecord(length=3.0 / 7.0, frame_scale=1.0), odd_span, Mix.REPLACE)
-    assert_pixels_close(bm_odd, reference_block_mean(odd_span, length=3.0 / 7.0, frame_scale=1.0), atol=2e-3, label="block-mean-span3-bit-headroom")
+    def compared(case: tuple[str, _BlockMeanRecord, NDArray[numpy.float32]], /) -> None:
+        label, record, plane = case
+        assert_pixels_close(eval_effect(record, plane, Mix.REPLACE), reference_block_mean(plane, record), atol=2e-3, label=label)
+
+    seq.iter(compared)((
+        ("block-mean-fractional-origin", _BlockMeanRecord(length=0.45, frame_scale=0.8), rng.uniform(0.1, 2.5, size=(5, 7, 4)).astype(numpy.float32)),
+        ("block-mean-odd-span", _BlockMeanRecord(length=3.0 / 7.0), rng.uniform(0.05, 1.8, size=(7, 7, 4)).astype(numpy.float32)),
+    ))

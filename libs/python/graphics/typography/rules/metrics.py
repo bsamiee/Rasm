@@ -8,7 +8,7 @@ lazy from expression import Ok
 lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.ttLib import TTFont
 
-lazy from rasm.records import Outcome
+lazy from rasm.records.faults import Outcome
 
 from ..faces.declaration import Band
 from . import measures

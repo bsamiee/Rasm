@@ -1,8 +1,10 @@
 """Lookup records layout rules return and the feature emitter writes."""
 
 from typing import Annotated
+lazy from collections.abc import Iterator
 
 import msgspec
+lazy from fontTools.ttLib.tables.otBase import BaseTable
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -80,6 +82,22 @@ class Lifts(_Lookup, frozen=True, kw_only=True):
 
 type Lookups = Single | Ligatures | Contextual | Positions | Pairs | Lifts
 
+# --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def subtables(lookup: BaseTable, /) -> Iterator[BaseTable]:
+    """Unwraps native extension subtables without changing their priority."""
+
+    def unwrapped(table: BaseTable, /) -> BaseTable:
+        match table:
+            case BaseTable(ExtSubTable=BaseTable() as held):
+                return held
+            case _:
+                return table
+
+    yield from (unwrapped(entry.value) for entry in lookup.iterSubTables())
+
+
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Adjustment", "Chain", "Contextual", "Lifts", "Ligatures", "Lookups", "Pairs", "Positions", "Single", "Tag"]
+__all__ = ["Adjustment", "Chain", "Contextual", "Lifts", "Ligatures", "Lookups", "Pairs", "Positions", "Single", "Tag", "subtables"]

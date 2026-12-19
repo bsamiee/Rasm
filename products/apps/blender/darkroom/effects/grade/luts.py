@@ -16,20 +16,23 @@ from rasm.blender.commands.invocations import Open, Save
 from rasm.blender.commands.operators import Answer, Call, Done, Operator, Unchanged
 from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.rna.descriptors import Value
+from rasm.blender.data.rna.enums import choices, enum_choices, EnumItem
 from rasm.blender.data.rna.paths import rooted
-from rasm.blender.data.rna.properties import Callbacks, choices, enum_choices, EnumItem
-from rasm.blender.nodes.graph import Expr
+from rasm.blender.data.rna.properties import Callbacks
 from rasm.blender.nodes.interface import Interface, Socket
+from rasm.blender.nodes.terms import Expr
 from rasm.blender.render.color.luts import FORMATS, reloaded
 from rasm.blender.render.color.spaces import ColorSpace
 from rasm.blender.render.compositor import color_ops
-from rasm.blender.render.compositor.color_ops import latticed, tabled, TILES
-from rasm.blender.render.compositor.effects import captured, CompositorEffect, CompositorRecord, EffectScale, entered, FromFile, GraphInputs, Mix, Named, path_key, Prepared, Stage, value, valued
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, FromFile, Mix, Prepared, Stage
+from rasm.blender.render.compositor.entries import Named
+from rasm.blender.render.compositor.inputs import captured, entered, GraphInputs, path_key, value, valued
+from rasm.blender.render.compositor.luts import latticed, tabled, TILES
 from rasm.blender.render.compositor.workspace import FilePath
 from rasm.imaging.color.luts import corrections, cube_split, Lattice, LutFormat, LutOutput, Rational
 from rasm.imaging.color.processors import bracketed, converted, processor
 from rasm.imaging.files.buffers import located, pixels
-from rasm.records import combined, Fault, joined, Outcome, Reason, typed
+from rasm.records.faults import combined, Fault, joined, Outcome, Reason, typed
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -205,7 +208,7 @@ def lookup_reload(call: Call[Named]) -> Outcome[Answer]:
     """Rebuild the entry from its LUT file."""
     return (
         rooted(bpy.types.Scene, call.context)
-        .bind(lambda scene: lookup.named(call.identity, scene, call.properties.name).bind(lambda entry: lookup.revised(call.identity, scene, entry, Ok, form=Lookup)))
+        .bind(lambda scene: lookup.named(call.identity, scene, call.properties.name).bind(lambda entry: lookup.revised(call.identity, scene, entry, Ok)))
         .map(lambda changed: Done() if changed else Unchanged(reason=f"{call.properties.name} matches its reloaded file"))
     )
 
@@ -213,7 +216,7 @@ def lookup_reload(call: Call[Named]) -> Outcome[Answer]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 cdl: Final = CompositorEffect(
-    record=CDL,
+    CDL,
     mix=Mix.STRAIGHT,
     interface=Interface(inputs=(SLOPE, OFFSET, POWER, SATURATION)),
     pointwise=True,
@@ -232,13 +235,11 @@ cdl: Final = CompositorEffect(
     ),
 )
 lookup: Final = CompositorEffect(
-    record=Lookup,
+    Lookup,
     mix=Mix.STRAIGHT,
     pointwise=True,
     scale=EffectScale.BROAD,
     synonyms=("lut", "lookup", "3d lut", "cube", "clf", "ctf", "color lookup", "film lut", "show lut", "transform"),
-    main=None,
-    usual=None,
     source=FromFile(extensions=LutFormat.readable_suffixes, of=lambda path: Lookup(source=path)),
     registers=(TILES, Operator(form=Named, run=lookup_reload)),
 )

@@ -5,21 +5,22 @@ from contextlib import ExitStack
 from enum import IntEnum, StrEnum
 from functools import partial
 from itertools import starmap
-from pathlib import Path, PurePath
+from pathlib import Path
 import re
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final, get_args, Literal
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some
+from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 import PyOpenColorIO
 
-from rasm.records import accumulated, Case, Fault, Finite, joined, label, NonNegative, Outcome, Reason, Unit, words
+from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.fields import Case, Finite, label, NonNegative, Unit, words
 
 from ..commands.invocations import Open
-from ..commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
+from ..commands.operators import Answer, Call, Done, Empty, Operator, ReportEntry, Unchanged
 from ..data.ids.images import Tag
 from ..data.ids.ownership import kept_block, Ownership, retained, Saved
 from ..data.lifecycle.identity import Identity
@@ -28,10 +29,14 @@ from ..data.rna.conditions import Present, Scenes
 from ..data.rna.descriptors import Descriptor
 from ..data.rna.snapshots import Applied, Snapshot
 from ..errors import HostReason
-from ..nodes.expressions import grouped, lowered
-from ..nodes.graph import Expr, Loaded, Members, Term, vector, xyz
-from ..nodes.reconcile import emptied, reconciled, tree_of
-from ..settings.attachments import Stored
+from ..nodes.content import Loaded
+from ..nodes.expressions import lowered
+from ..nodes.graph import Members
+from ..nodes.groups import grouped
+from ..nodes.reconcile import reconciled
+from ..nodes.terms import Expr, Term, vector, xyz
+from ..nodes.trees import emptied, tree_of
+from ..settings.storage import Stored
 from .objects import ObjectState, reconciler, targets
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -279,35 +284,42 @@ def color_matrix(color: ColorExpr, red: VectorExpr, green: VectorExpr, blue: Vec
     return vector("SCALE", xyz(*(vector("DOT_PRODUCT", color, row) for row in (red, green, blue))), gain)
 
 
+def map_kind(path: Path, /) -> Option[MapKind]:
+    stem = "_".join(words(path.stem))
+    matches = tuple((len(word), kind) for kind, role in MAPS.items() for word in role.words if re.search(rf"(?<![a-z]){re.escape(word)}(?![a-z])", stem, re.IGNORECASE))
+    longest = max((size for size, _ in matches), default=0)
+    match tuple(dict.fromkeys(kind for size, kind in matches if size == longest)):
+        case (kind,):
+            return Some(kind)
+        case _:
+            return NOTHING
+
+
 @Operator.of(Empty, condition=Some(Present(descriptor=ACTIVE)), invoke=Some(Open[Empty](extensions=lambda _: IMAGE_EXTENSIONS)))
 def texture_setup(call: Call[Empty]) -> Outcome[Answer]:
     """Builds texture set material from chosen files into active object's active slot, noting unmatched files."""
-    paths = tuple(map(str, call.paths))
-    first: dict[MapKind, str] = {}
+    classified = tuple((kind, str(path)) for path in call.paths for kind in map_kind(path).to_list())
+    first = dict(reversed(classified))
+    conflicts = tuple(fault for kind, path in classified if path != first[kind] for fault in Fault.of(HostReason.TAKEN, path, member=first[kind]))
+    match conflicts, classified:
+        case (head, *rest), _:
+            return Error((head, *rest))
+        case _, ():
+            return Ok(Unchanged(reason="No chosen file matches a map kind"))
+        case _:
+            used = frozenset(first.values())
+            notes: tuple[ReportEntry, ...] = tuple(("INFO", f"{path.name} matches no map kind") for path in call.paths if str(path) not in used)
+            return textured_setup(call, dict(classified), notes)
+
+
+def textured_setup(call: Call[Empty], maps: Mapping[MapKind, str], notes: tuple[ReportEntry, ...], /) -> Outcome[Answer]:
     with ExitStack() as rollback:
         return retained(
-            accumulated(
-                Ok((kind, path)).filter_with(lambda pair: first.setdefault(*pair) == pair[1], lambda pair: Fault.of(HostReason.TAKEN, pair[1], member=first[pair[0]]))
-                for path in paths
-                for stem in ("_".join(words(PurePath(path).stem)),)
-                for found in (tuple((len(word), member) for member, role in MAPS.items() for word in role.words if re.search(rf"(?<![a-z]){re.escape(word)}(?![a-z])", stem, re.IGNORECASE)),)
-                for longest in (max((size for size, _ in found), default=0),)
-                for kinds in (frozenset(member for size, member in found if size == longest),)
-                if len(kinds) == 1
-                for kind in kinds
-            )
-            .map(dict[MapKind, str])
-            .bind(
-                lambda maps: (
-                    joined(
-                        ACTIVE_MATERIAL.write,
-                        option.of_optional(call.context.active_object).to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active_object")),
-                        material(Textured(maps=maps), call.identity, Some(rollback)),
-                    ).map(lambda _: Done(notes=tuple(("INFO", f"{PurePath(path).name} matches no map kind") for path in paths if path not in maps.values())))
-                    if maps
-                    else Ok(Unchanged(reason="No chosen file matches a map kind"))
-                )
-            ),
+            option
+            .of_optional(call.context.active_object)
+            .to_result_with(lambda: Fault.of(Reason.ABSENT, call.context, member="active_object"))
+            .bind(lambda item: material(Textured(maps=maps), call.identity, Some(rollback)).bind(partial(ACTIVE_MATERIAL.write, item)))
+            .map(lambda _: Done(notes=notes)),
             rollback,
         )
 

@@ -16,7 +16,7 @@ from expression import NOTHING, Option, Some
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 
 from ...errors import HostReason
 from ..rna.paths import addon_preferences, root_in, Struct

@@ -1,130 +1,54 @@
-"""Compositor workspace integration: explicit node arrangement and group splicing, active entry editor beside the stock effect list, Blender 5.4 Render Viewer and owned Viewer controls, and native 5.4 Sequencer CompositorStrip / SequencerCompositorModifierData placement."""
+"""Native editor for the active scene compositor entry, its record fields, and curve and ramp inputs."""
 
-from collections.abc import Callable, Generator, Hashable, Iterable, Iterator, Mapping
-from contextlib import contextmanager, ExitStack
-from enum import Enum
-from functools import cached_property, partial, update_wrapper
-from itertools import chain, filterfalse
-from pathlib import Path
+from collections.abc import Callable, Iterable, Iterator, Mapping
+from functools import cached_property, partial
+from itertools import chain
 from types import MappingProxyType, MemberDescriptorType
-from typing import Annotated, ClassVar, Final, Protocol, TYPE_CHECKING
+from typing import Annotated
 
 from bl_ui.properties_compositor import SCENE_PT_compositor_effects
-from bl_ui.space_sequencer import SEQUENCER_MT_modifier_add
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import Block, seq
-from expression.extra.result import catch, traverse
 import msgspec
 import msgspec.inspect
-import PyOpenColorIO
 from typing_extensions import TypeForm
 from typing_inspection.introspection import AnnotationSource, inspect_annotation
 
-from rasm.imaging.color.processors import called, captured_scene_source, converted_image
-from rasm.imaging.files.images import ImageFile
-from rasm.imaging.geometry.frames import Region
-from rasm.records import accumulated, amended, combined, Fault, joined, Outcome, Reason, typed
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import amended
 
 from ...commands.invocations import Open, Popup
-from ...commands.operators import Answer, Call, Command, Done, Operator, Placement, PopupKind, PopupTarget, Unchanged
-from ...data.ids.ids import Handle
-from ...data.ids.ownership import Mark, retained, tracked
+from ...commands.operators import Answer, Call, Command, Done, Operator, Unchanged
+from ...commands.placements import Placement
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import Acquisitions, Declaration, Resource
-from ...data.rna.conditions import AllOf, Condition, Job, Present, Setting
-from ...data.rna.descriptors import Descriptor, Value, written
-from ...data.rna.paths import id_data, rna, rna_definition, RnaPath, root_in, rooted, Struct, struct_at
-from ...data.rna.properties import Callbacks, choices, EnumItem, rebound
-from ...errors import HostReason
-from ...files.assets import AssetMark, published
-from ...nodes.graph import End, INPUTS, OUTPUTS
-from ...nodes.interface import Content, Interface, InterfaceKeys, InterfacePanel, item_key, MenuItem, owned, OwnedNodes, socket_at
-from ...nodes.reconcile import arrange_tree, arranged_positions, created, endpoints, group_set, linked_sockets, links_of, LOCATION, made, native, node_moves, NodeGroup, ordered, Removed, valued
+from ...data.lifecycle.registration import Acquisitions, Declaration
+from ...data.rna.descriptors import Descriptor, Value
+from ...data.rna.enums import choices, EnumItem
+from ...data.rna.paths import rna_definition, root_in, rooted, Struct
+from ...data.rna.properties import Callbacks, rebound
+from ...nodes.addressing import owned
+from ...nodes.content import Content
+from ...nodes.interface import Interface, InterfacePanel, item_key
+from ...nodes.items import MenuItem
 from ...settings.attachments import Attachment
-from ...ui.elements.menus import Append, Dropdown, Menu
 from ...ui.elements.panels import Beside, Panel
 from ...ui.layout.members import Member
-from ...ui.layout.rows import even, FUNCTIONS, gridded, Keywords, Label, Layout, Opens, operator_button, Property, realized, RowContent, RowDraw
+from ...ui.layout.rows import even, FUNCTIONS, gridded, Keywords, Layout, operator_button, Property, realized, RowContent, RowDraw
 from ...ui.layout.sections import field_rows, Section
-from ...ui.screens.areas import AreaQuery, areas, EditorState, Located, render_viewer, render_viewer_image, RenderViewerState
-from ..color.spaces import entering_space
-from ..outputs.results import INTERMEDIATES
-from ..sessions.staging import captured_input
-from .catalog import Choice, OfferedEffects
-from .color_ops import COLOR_INPUT, COLOR_RESULT
-from .effects import composites, CompositorEffect, CompositorRecord, Entry, entry_input, EXECUTING, grouped, Named, VIEWER
-
-if TYPE_CHECKING:
-    from bpy.stub_internal import rna_enums
+from ...ui.layout.text import Label
+from .catalog import OfferedEffects
+from .effects import CompositorEffect, CompositorRecord
+from .entries import composites, Named
+from .inputs import entry_input
+from .viewers import Viewers
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
+
 type FilePath = Annotated[str, msgspec.Meta(min_length=1)]
-type CompositorStripHolder = bpy.types.CompositorStrip | bpy.types.SequencerCompositorModifierData
-type PendingReads = tuple[dict[Handle[bpy.types.Scene], PendingRead], Callable[[Handle[bpy.types.Scene], PendingRead, ImageFile], None]]
-
-
-class Measure(Protocol):
-    """Read of an entry's entering frame writing what it measures into the entry, its name titling the undo step."""
-
-    __name__: str
-
-    def __call__(self, identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile, /) -> Outcome[bool]:
-        """Measures the frame into the entry."""
-        ...
-
-
-class StripHolder(Enum):
-    """What runs an effect on the active strip, valued by its description."""
-
-    MODIFIER = "Compositor strip modifier on the active strip"
-    STRIP = "Compositor strip over the active strip"
-
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-ACTIVE_STRIP_PATH: Final[RnaPath] = ("workspace", "sequencer_scene", "sequence_editor", "active_strip")
-STRIP_KEY: Final[Key] = "strip"
-
-# --- [CHOICES] --------------------------------------------------------------------------
-
-
-def asset_libraries(_owner: Struct, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
-    """User asset library items of the context preferences."""
-    return choices(
-        tuple(
-            (row.name, row.name, row.path)
-            for preferences in option.of_optional(context).bind(lambda held: option.of_optional(held.preferences)).to_list()
-            for row in preferences.filepaths.asset_libraries
-            if isinstance(row, bpy.types.PreferencesAssetLibrary)
-        )
-    )
-
 
 # --- [MODELS] ---------------------------------------------------------------------------
-
-
-class Arranger(msgspec.Struct, frozen=True, kw_only=True):
-    """Explicit layered layout for owned nodes executed during reconcile or command runs."""
-
-    across: ClassVar[float] = 80.0
-    down: ClassVar[float] = 20.0
-    band: ClassVar[float] = 60.0
-
-    def arranged[K: Hashable](
-        self, sizes: Mapping[K, tuple[float, float]], links: Iterable[tuple[K, int, K]], banded: Callable[[K], Hashable], origin: Callable[[K], tuple[float, ...]]
-    ) -> dict[K, tuple[float, float]]:
-        """Computes layered top-left positions for boxes over acyclic `(source, slot, target)` links."""
-        return arranged_positions(sizes, links, banded, origin, across=self.across, down=self.down, band=self.band)
-
-    def moves(self, tree: bpy.types.NodeTree, identity: Identity) -> tuple[tuple[str, tuple[float, float]], ...]:
-        """Computes changed owned node locations with pre-draw size fallback."""
-        return node_moves(tree, identity, across=self.across, down=self.down, band=self.band)
-
-    def arrange(self, tree: bpy.types.NodeTree, identity: Identity) -> Outcome[bool]:
-        """Applies layered positions to owned nodes in `tree` directly during reconcile or command execution."""
-        return arrange_tree(tree, identity, across=self.across, down=self.down, band=self.band)
 
 
 class FieldInfo(msgspec.Struct, frozen=True, kw_only=True):
@@ -150,231 +74,7 @@ class FieldEdit(Named):
     text: Annotated[str, bpy.props.StringProperty(name="Value", description="Text the field takes")]
 
 
-class ViewTarget(Named):
-    """Entry and group output to inspect."""
-
-    node: Annotated[str, bpy.props.StringProperty(name="Node", description="Group node key holding the output", default=INPUTS)]
-    socket: Annotated[str, bpy.props.StringProperty(name="Socket", description="Output socket key", default=COLOR_INPUT.key)]
-
-
-class PendingRead(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Captured input encoding, crop, and consumer for one requested prefix read."""
-
-    name: str
-    encoding: Option[PyOpenColorIO.Processor]
-    region: Option[Region]
-    consume: Callable[[Identity, bpy.types.Scene, bpy.types.SceneCompositorEffect, ImageFile], Outcome[Option[str]]]
-
-
-class StripChoice(Choice):
-    """Effect placement on active sequencer strip."""
-
-    placement: Annotated[str, bpy.props.EnumProperty(name="Placement", items=choices((holder.name, bpy.path.display_name(holder.name.lower()), holder.value) for holder in StripHolder))]
-
-
-class Saving(bpy.types.PropertyGroup):
-    """User asset library and catalog for active effect group."""
-
-    library: Annotated[str, bpy.props.EnumProperty(name="Library", items=asset_libraries)]
-    catalog: Annotated[str, bpy.props.StringProperty(name="Catalog", default="Effects")]
-
-
 # --- [SERVICES] -------------------------------------------------------------------------
-
-
-class ViewerRead(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
-    """Owned prefix captures delivered to one pending consumer per scene, forgotten at file load."""
-
-    @cached_property
-    def pending(self) -> Resource[PendingReads]:
-        """Pending reads and their scoped delivery queue."""
-        return Resource(made=self.held, renewed=Some(lambda held: (dict[Handle[bpy.types.Scene], PendingRead](), held[1])))
-
-    @contextmanager
-    def held(self, identity: Identity) -> Generator[PendingReads]:
-        """Keeps captured files deliverable while the declaration is acquired."""
-        with identity.scheduler.deferred(partial(self.delivered, identity)) as deferred:
-            yield dict[Handle[bpy.types.Scene], PendingRead](), deferred
-
-    def entering(
-        self,
-        identity: Identity,
-        scene: bpy.types.Scene,
-        entry: bpy.types.SceneCompositorEffect,
-        consume: Callable[[Identity, bpy.types.Scene, bpy.types.SceneCompositorEffect, ImageFile], Outcome[Option[str]]],
-        region: Option[Region] = NOTHING,
-    ) -> Outcome[None]:
-        """Captures the entry input and its encoding through an isolated native prefix render, then queues delivery."""
-
-        def queued(encoding: Option[PyOpenColorIO.Processor], file: ImageFile) -> None:
-            held, deferred = self.pending[identity]
-            handle = Handle.of(scene)
-            pending = held[handle] = PendingRead(name=entry.name, encoding=encoding, region=region, consume=consume)
-            deferred(handle, pending, file)
-
-        def prepared(config: PyOpenColorIO.Config, original: bpy.types.NodeTree, keyed_nodes: OwnedNodes, source: bpy.types.NodeSocket) -> Outcome[None]:
-            return (
-                entering_space(config, entry, source.identifier)
-                .to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="encoding colorspace"))
-                .bind(lambda space: captured_scene_source(config, space).map(lambda encoding: (space, encoding)))
-                .bind(lambda found: connected_viewer(identity, entry, keyed_nodes, source).bind(lambda _: captured_input(identity, scene, entry, original, found[0])).map(partial(queued, found[1])))
-            )
-
-        return joined(
-            lambda config, nodes: prepared(config, *nodes),
-            called(PyOpenColorIO.GetCurrentConfig, entry.name),
-            grouped(entry).bind(lambda tree: (keyed_nodes := OwnedNodes.of(tree, identity)).socket(INPUTS, COLOR_INPUT.key, output=True).map(lambda source: (tree, keyed_nodes, source))),
-        )
-
-    def delivered(self, identity: Identity, handle: Handle[bpy.types.Scene], pending: PendingRead, file: ImageFile) -> Outcome[Option[str]]:
-        """Consumes captured pixels while the capture is the scene's pending read."""
-        held, _ = self.pending[identity]
-
-        def consumed(current: PendingRead) -> Outcome[Option[str]]:
-            del held[handle]
-            cropped = current.region.map(lambda region: msgspec.structs.replace(file, pixels=file.pixels[region.window(*file.pixels.shape[:2])])).default_value(file)
-            return handle.resolve().bind(
-                lambda scene: (
-                    option
-                    .of_optional(scene.compositor_effects.get(current.name))
-                    .map(
-                        lambda entry: (
-                            cleared_viewer(identity, entry)
-                            .bind(lambda _: called(PyOpenColorIO.GetCurrentConfig, current.name))
-                            .bind(lambda config: converted_image(config, bpy.data.colorspace.working_space, cropped, source=current.encoding))
-                            .bind(lambda normalized: current.consume(identity, scene, entry, normalized))
-                        )
-                    )
-                    .default_value(Ok(NOTHING))
-                )
-            )
-
-        return option.of_optional(held.get(handle)).filter(lambda current: current is pending).map(consumed).default_value(Ok(NOTHING))
-
-    def measuring(self, measure: Measure, /, *, icon: Option["rna_enums.IconItems"] = NOTHING, condition: Option[Condition] = NOTHING) -> Operator[Named]:
-        """Builds the command measuring the named entry's entering frame, available while no render runs and the condition holds."""
-        running = Job(kind="RENDER")
-        return Operator(
-            form=Named, run=update_wrapper(partial(self.measured, measure), measure), options=frozenset(), icon=icon, condition=Some(condition.map(lambda held: running & held).default_value(running))
-        )
-
-    def measured(self, measure: Measure, call: Call[Named]) -> Outcome[Answer]:
-        """Views the named entry's input, the completed frame read by the measure."""
-        title = bpy.path.display_name(measure.__name__)
-
-        def consumed(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[Option[str]]:
-            return measure(identity, scene, entry, file).map(lambda wrote: Some(title) if wrote else NOTHING)
-
-        return (
-            rooted(bpy.types.Scene, call.context)
-            .bind(
-                lambda scene: (
-                    option
-                    .of_optional(scene.compositor_effects.get(call.properties.name))
-                    .to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=call.properties.name))
-                    .bind(lambda entry: self.entering(call.identity, scene, entry, consumed))
-                )
-            )
-            .map(lambda _: Done())
-        )
-
-    def acquisitions(self, _identity: Identity) -> Acquisitions:
-        """Acquires pending deliveries and native prefix isolation resources."""
-        return self.pending, INTERMEDIATES, EXECUTING
-
-
-class Viewers(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """View and clear commands over the owned Viewer of offered and pinned entries, targeting both compositor Node Editors and Blender 5.4 Render Viewers."""
-
-    rows: OfferedEffects
-    entering: ClassVar[End] = End(node=INPUTS, socket=COLOR_INPUT.key)
-    leaving: ClassVar[End] = End(node=OUTPUTS, socket=COLOR_RESULT.key)
-    ends: ClassVar[tuple[tuple[str, End], ...]] = (("Input", entering), ("Result", leaving))
-
-    def entry(self, identity: Identity, scene: bpy.types.Scene, name: str) -> Outcome[tuple[bpy.types.SceneCompositorEffect, Option[CompositorEffect]]]:
-        """Finds named offered or pinned entry with its offered effect, skipping user groups."""
-        keys = frozenset((*self.rows.keyed, *(row.ownership.key for row in self.rows.pinned)))
-        return (
-            option
-            .of_optional(scene.compositor_effects.get(name))
-            .bind(lambda entry: option.of_optional(entry.node_group).bind(lambda group: Mark.read(identity, group)).filter(lambda mark: mark.key in keys).map(lambda mark: (entry, mark)))
-            .map(lambda pair: (pair[0], option.of_optional(self.rows.keyed.get(pair[1].key))))
-            .to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=name))
-        )
-
-    def view_output(self, call: Call[ViewTarget]) -> Outcome[Answer]:
-        """Show effect group output in place of stack result, connecting the owned Viewer and updating open compositor Node Editors and 5.4 Render Viewers."""
-        node_query = AreaQuery(space=bpy.types.SpaceNodeEditor, ui_type=Some(rna_definition(bpy.types.CompositorNodeTree).identifier))
-        chosen = call.properties
-
-        def viewed(entry: bpy.types.SceneCompositorEffect, keyed_nodes: OwnedNodes) -> Outcome[None]:
-            entering = (
-                option
-                .of_optional(keyed_nodes.nodes.get(OUTPUTS))
-                .bind(lambda output: option.of_optional(keyed_nodes.sockets[OUTPUTS].get(chosen.socket)).bind(lambda identifier: socket_at(output.inputs, identifier).to_option()))
-                .bind(lambda socket: Block.of_seq(links_of(socket)).try_head().map(lambda link: endpoints(link)[1]))
-                .to_result_with(partial(Fault.of, Reason.ABSENT, keyed_nodes.interface.tree.links, member=chosen.socket))
-                if chosen.node == OUTPUTS
-                else keyed_nodes.socket(chosen.node, chosen.socket, output=True)
-            )
-            return entering.bind(partial(connected_viewer, call.identity, entry, keyed_nodes))
-
-        def focus_editors(node_state: EditorState, viewer_state: EditorState, manager: bpy.types.WindowManager) -> Outcome[Answer]:
-            render_viewers = tuple(at for at, _ in render_viewers_in(manager.windows))
-            node_editors_open = node_query.located(manager.windows)
-            applied_viewers = accumulated(viewer_state.applied(at) for at in render_viewers)
-            applied_nodes = Block.of_seq(node_editors_open).try_head().map(lambda at: node_state.applied(at).map(lambda _: True)).default_value(Ok(False))
-            return combined(
-                lambda _viewers, has_node: Done() if has_node or render_viewers else Done(notes=(("INFO", "No compositor Node Editor or Render Viewer open"),)), applied_viewers, applied_nodes
-            )
-
-        return joined(
-            lambda node_state, viewer_state, scene_entry: (
-                grouped(scene_entry[0])
-                .map(lambda tree: OwnedNodes.of(tree, call.identity))
-                .bind(partial(viewed, scene_entry[0]))
-                .bind(lambda _: rooted(bpy.types.WindowManager, call.context).bind(partial(focus_editors, node_state, viewer_state)))
-            ),
-            EditorState.of(bpy.types.SpaceNodeEditor, {("node_tree_sub_type",): "SCENE", ("show_backdrop",): True}),
-            EditorState.of(bpy.types.SpaceImageEditor, {("render_display_compositor",): "ACTIVE_VIEWER"}),
-            rooted(bpy.types.Scene, call.context).bind(lambda scene: self.entry(call.identity, scene, chosen.name)),
-        )
-
-    def clear_viewer(self, call: Call[Named]) -> Outcome[Answer]:
-        """Remove effect Viewer to show stack result."""
-        return (
-            rooted(bpy.types.Scene, call.context)
-            .bind(lambda scene: self.entry(call.identity, scene, call.properties.name))
-            .bind(lambda held: cleared_viewer(call.identity, held[0]).map(lambda removed: Done() if removed else Unchanged(reason=f"{held[0].name} has no Viewer")))
-        )
-
-    @cached_property
-    def viewing(self) -> Operator[ViewTarget]:
-        """Command showing an entry's group output."""
-        return Operator(form=ViewTarget, run=self.view_output, options=frozenset({"INTERNAL", "UNDO"}))
-
-    @cached_property
-    def clearing(self) -> Operator[Named]:
-        """Command removing an entry's owned Viewer."""
-        return Operator(form=Named, run=self.clear_viewer, options=frozenset({"INTERNAL", "UNDO"}))
-
-    def acquisitions(self, _identity: Identity) -> Acquisitions:
-        """Returns the entering-frame read and the view and clear commands."""
-        return READ, self.viewing, self.clearing
-
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
-        """Returns the row of Input, Result, and Clear buttons over the drawing entry."""
-        return Ok(partial(self.shown, identity))
-
-    def shown(self, identity: Identity, layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context) -> None:
-        """Draws the buttons viewing the entry's input and result and clearing its Viewer."""
-        match holder:
-            case bpy.types.SceneCompositorEffect() as entry:
-                line = layout.row(align=True)
-                viewed = (operator_button(line, identity, Placement(self.viewing, {"name": entry.name, "node": end.node, "socket": end.socket}), {"text": text}) for text, end in self.ends)
-                identity.telemetry.faulted(accumulated((*viewed, operator_button(line, identity, Placement(self.clearing, {"name": entry.name}), {"text": "Clear"}))))
-            case _:
-                pass
 
 
 class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -500,9 +200,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
         return rooted(bpy.types.Scene, call.context).bind(
             lambda scene: self.rows.found(call.identity, scene, chosen.name).bind(
-                lambda held: held.row.revised(call.identity, scene, held.entry, changed, form=held.row.record).map(
-                    lambda wrote: Done() if wrote else Unchanged(reason=f"{held.entry.name}.{chosen.field} unchanged")
-                )
+                lambda held: held.row.revised(call.identity, scene, held.entry, changed).map(lambda wrote: Done() if wrote else Unchanged(reason=f"{held.entry.name}.{chosen.field} unchanged"))
             )
         )
 
@@ -681,261 +379,7 @@ class EntryEditor(msgspec.Struct, frozen=True, kw_only=True, dict=True):
         return self.toggling, self.choosing, self.numbering, self.writing, self.opening, Panel(section=self.section, at=Beside(SCENE_PT_compositor_effects))
 
 
-class Strips(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Blender 5.4 Sequencer CompositorStrip and SequencerCompositorModifierData placement over standalone offered effects, plus asset saving."""
-
-    active: ClassVar[Descriptor[bpy.types.PointerProperty]] = Descriptor.of(bpy.types.Context, ACTIVE_STRIP_PATH, bpy.types.PointerProperty)
-    placeable: ClassVar[AllOf] = Present(descriptor=active) & ~Setting(
-        descriptor=Descriptor(root=bpy.types.Context, owner=ACTIVE_STRIP_PATH, prop=bpy.types.Strip.bl_rna.properties["type"]), accepted=("SOUND",)
-    )
-    rows: OfferedEffects
-
-    @cached_property
-    def placing(self) -> Operator[StripChoice]:
-        """Command running the chosen standalone effect on the active strip."""
-        return Operator(condition=Some(Strips.placeable), form=StripChoice, callbacks=Some(lambda identity: {"kind": Callbacks(items=partial(self.choices, identity))}), run=self.add_strip_effect)
-
-    def choices(self, identity: Identity, _owner: StripChoice, context: bpy.types.Context | None) -> tuple[EnumItem, ...]:
-        """Native choices from the actual sequencer scene, logging seed failures."""
-        return (
-            option
-            .of_optional(context)
-            .bind(lambda ctx: struct_at(ctx, Strips.active.owner, bpy.types.SequenceEditor))
-            .bind(lambda struct: id_data(bpy.types.Scene, struct))
-            .bind(identity.telemetry.reported(self.rows.standalone))
-            .map(lambda rows: choices((row.kind, row.title, row.description) for row in rows))
-            .default_value(())
-        )
-
-    @cached_property
-    def menu(self) -> Menu:
-        """Menu of every standalone effect, each placing it on the active strip."""
-        return Menu(
-            key=self.placing.key,
-            description=self.placing.description,
-            condition=Some(Strips.placeable),
-            body=Dropdown(entries=(Layout(builder=Some(lambda identity: Ok((partial(self.menu_drawn, identity),)))),), search=True),
-        )
-
-    def menu_drawn(self, identity: Identity, layout: bpy.types.UILayout, _holder: Struct, context: bpy.types.Context) -> None:
-        """Draws the scene's standalone effects after their seed and pass requirements resolve."""
-        rows = (
-            struct_at(context, Strips.active.owner, bpy.types.SequenceEditor)
-            .bind(lambda struct: id_data(bpy.types.Scene, struct))
-            .to_result_with(partial(Fault.of, Reason.ABSENT, context.workspace, member=rna(ACTIVE_STRIP_PATH[1:])))
-            .bind(self.rows.standalone)
-        )
-        identity.telemetry.faulted(rows.bind(lambda found: accumulated(operator_button(layout, identity, Placement(self.placing, {"kind": row.kind}), {"text": row.title}) for row in found)))
-
-    def add_strip_effect(self, call: Call[StripChoice]) -> Outcome[Answer]:
-        """Run chosen effect on active strip as a native 5.4 `SequencerCompositorModifierData` or `CompositorStrip`."""
-        match Strips.active.owner_of(call.context).to_optional():
-            case bpy.types.SequenceEditor(active_strip=bpy.types.Strip() as strip, id_data=bpy.types.Scene() as scene) as editor:
-                target: Outcome[tuple[bpy.types.Scene, bpy.types.SequenceEditor, bpy.types.Strip]] = Ok((scene, editor, strip))
-            case _:
-                target = Error(Fault.of(Reason.ABSENT, call.context.workspace, member=rna(ACTIVE_STRIP_PATH[1:])))
-        offered = self.rows.offering(call.properties.kind)
-
-        def built(scene: bpy.types.Scene, editor: bpy.types.SequenceEditor, strip: bpy.types.Strip, effect: CompositorEffect, record: CompositorRecord) -> Outcome[Answer]:
-            with ExitStack() as rollback:
-
-                def create_holder() -> Outcome[CompositorStripHolder]:
-                    match StripHolder[call.properties.placement]:
-                        case StripHolder.MODIFIER:
-                            return (
-                                catch(strip.modifiers.new, exception=RuntimeError)(name=effect.title, type="COMPOSITOR")
-                                .map_error(partial(Fault.of, HostReason.REFUSED, strip))
-                                .bind(lambda mod: tracked(rollback, strip.modifiers.remove, Ok(mod)))
-                                .bind(partial(typed, bpy.types.SequencerCompositorModifierData, strip))
-                            )
-                        case StripHolder.STRIP:
-                            return (
-                                catch(editor.strips.new_effect, exception=RuntimeError)(
-                                    name=effect.title, type="COMPOSITOR", channel=strip.channel + 1, frame_start=strip.left_handle, length=strip.duration, input1=strip
-                                )
-                                .map_error(partial(Fault.of, HostReason.REFUSED, strip))
-                                .bind(lambda made_strip: tracked(rollback, editor.strips.remove, Ok(made_strip)))
-                                .bind(partial(typed, bpy.types.CompositorStrip, strip))
-                            )
-
-                placed = (
-                    called(PyOpenColorIO.GetCurrentConfig, effect.kind)
-                    .bind(lambda config: effect.grouped(call.identity, scene, Entry(record=record), config))
-                    .bind(lambda group: made(msgspec.structs.replace(group, key=f"{group.key}_{STRIP_KEY}"), call.identity, of=Some(scene)))
-                    .bind(lambda group: arrange_tree(group, call.identity).map(lambda _: group))
-                    .bind(lambda group: create_holder().bind(lambda holder: written(holder, ("node_group",), group)))
-                )
-                return retained(placed, rollback).map(lambda _: Done(notes=(("INFO", f"Added {effect.title} to {strip.name}"),)))
-
-        return joined(lambda tgt, row: row.seeded(tgt[0]).bind(lambda record: built(*tgt, row, record)), target, offered)
-
-    def acquisitions(self, _identity: Identity) -> Acquisitions:
-        """Returns strip group ownerships, placement command, its menu in the stock strip modifier add menu, and asset save command."""
-        return (
-            *(msgspec.structs.replace(owner, key=f"{owner.key}_{STRIP_KEY}") for row in self.rows.rows for owner in row.ownerships),
-            self.placing,
-            self.menu,
-            Append(target=SEQUENCER_MT_modifier_add, rows=(Opens(target=PopupTarget(self.menu.key, PopupKind.MENU)),)),
-            save_effect,
-        )
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [EDITING]
-
-
-def inserted(
-    tree: bpy.types.NodeTree, after: Option[bpy.types.Node], cursor: tuple[float, float], group: NodeGroup, identity: Identity, *, inputs: Mapping[Key, Value] = MappingProxyType({})
-) -> Outcome[bpy.types.Node]:
-    """Splices `group` after a node's first enabled output, routing each consumer link through `group`, arranging newly created group nodes during execution."""
-    selected, active = tuple((node, node.select) for node in tree.nodes), tree.nodes.active
-    resources = ExitStack()
-
-    def reselected() -> None:
-        seq.iter(lambda row: setattr(row[0], "select", row[1]))(selected)
-        tree.nodes.active = active
-
-    def linked_into(target: bpy.types.NodeSocket, incoming: tuple[bpy.types.NodeLink | tuple[bpy.types.NodeSocket, bool], ...]) -> Outcome[None]:
-        current = links_of(target)
-        original = tuple((endpoints(link)[1], link.is_valid, link.is_muted) for link in current)
-        hidden = tuple((socket, socket.hide) for socket in (target, *(source for source, _, _ in original), *(each[0] for each in incoming if isinstance(each, tuple))))
-
-        def relinked() -> None:
-            def restored(entry: tuple[bpy.types.NodeSocket, bool, bool]) -> None:
-                source, valid, muted = entry
-                match tree.links.new(source, target, verify_limits=False):
-                    case bpy.types.NodeLink() as link:
-                        link.is_valid, link.is_muted = valid, muted
-                    case None:
-                        pass
-
-            seq.iter(tree.links.remove)(links_of(target))
-            seq.iter(restored)(reversed(original))
-            seq.iter(lambda row: setattr(row[0], "hide", row[1]))(hidden)
-
-        def linked(each: bpy.types.NodeLink | tuple[bpy.types.NodeSocket, bool]) -> Outcome[bpy.types.NodeLink]:
-            match each:
-                case bpy.types.NodeLink() as kept:
-                    return Ok(kept)
-                case source, muted:
-                    return linked_sockets(tree, source, target, verify_limits=False, handle_dynamic_sockets=True).bind(lambda link: written(link, ("is_muted",), muted).map(lambda _: link))
-
-        resources.callback(relinked)
-        seq.iter(tree.links.remove)(filterfalse(incoming.__contains__, current))
-        return traverse(linked, Block.of_seq(incoming)).bind(lambda links: ordered(endpoints(links.head())[3], tuple(links)))
-
-    def spliced(owned_tree: bpy.types.NodeTree, node: bpy.types.Node) -> Outcome[bpy.types.Node]:
-        at = after.map(lambda lead: (lead.location_absolute.x + lead.width + Arranger.across, lead.location_absolute.y)).default_value(cursor)
-
-        def rerouted(source: bpy.types.NodeSocket) -> Outcome[None]:
-            def socket(sockets: Iterable[bpy.types.NodeSocket]) -> Outcome[bpy.types.NodeSocket]:
-                return Block.of_seq(sockets).filter(lambda each: each.enabled and each.type == source.type).try_head().to_result_with(lambda: Fault.of(Reason.ABSENT, sockets, member=source.type))
-
-            links = tuple(link for link in links_of(source) if link.is_valid)
-            targets = dict.fromkeys(endpoints(link)[3] for link in links)
-            return joined(
-                lambda input_socket, output_socket: linked_into(input_socket, ((source, False),)).bind(
-                    lambda _: accumulated(linked_into(target, tuple((output_socket, link.is_muted) if link in links else link for link in links_of(target))) for target in targets).map(lambda _: None)
-                ),
-                socket(node.inputs),
-                socket(node.outputs),
-            )
-
-        def activated(_: object) -> bpy.types.Node:
-            tree.nodes.active = node
-            return node
-
-        return (
-            arrange_tree(owned_tree, identity)
-            .bind(lambda _: group_set(node, owned_tree))
-            .bind(lambda _: valued(node.inputs, inputs, InterfaceKeys.of(owned_tree, identity).sockets))
-            .bind(lambda _: after.bind(lambda lead: Block.of_seq(lead.outputs).filter(lambda each: each.enabled).try_head()).map(rerouted).default_value(Ok(None)))
-            .bind(lambda _: LOCATION.write(node, at))
-            .bind(lambda _: accumulated(written(each, ("select",), each == node) for each in tree.nodes))
-            .map(activated)
-        )
-
-    with resources:
-        resources.callback(reselected)
-        return retained(
-            native(type(tree), bpy.types.ShaderNodeGroup).bind(
-                lambda kind: made(group, identity).bind(lambda owned_tree: tracked(resources, tree.nodes.remove, created(tree, kind)).bind(partial(spliced, owned_tree)))
-            ),
-            resources,
-        )
-
-
-# --- [VIEWERS_AND_SEQUENCER]
-
-
-def render_viewers_in(windows: Iterable[bpy.types.Window]) -> tuple[tuple[Located, RenderViewerState], ...]:
-    """Returns every open Blender 5.4 Render Viewer area (`SpaceImageEditor.is_render_viewer`) with its state."""
-    return tuple((at, state) for at in areas(windows) for state in render_viewer(at.area.spaces.active).to_list())
-
-
-def viewer_image(scene: bpy.types.Scene, context: bpy.types.Context | None = None) -> Option[bpy.types.Image]:
-    """Resolves the active compositor viewer image via Blender 5.4 `SpaceImageEditor.{is_render_viewer,render_display_compositor}` and `Scene.viewer_image`."""
-    from_space = option.of_optional(context).bind(lambda ctx: option.of_optional(try_downcast(bpy.types.SpaceImageEditor, ctx.space_data))).bind(lambda space: render_viewer_image(scene, space))
-    return from_space.or_else_with(lambda: option.of_optional(scene.viewer_image))
-
-
-def sequencer_compositor_groups(scene: bpy.types.Scene) -> tuple[tuple[CompositorStripHolder, bpy.types.NodeTree], ...]:
-    """Returns every Blender 5.4 `CompositorStrip` and `SequencerCompositorModifierData` node group attached to `scene.sequence_editor`."""
-    editor = scene.sequence_editor
-    if editor is None:
-        return ()
-    strips = tuple((strip, group) for strip in editor.strips_all if isinstance(strip, bpy.types.CompositorStrip) for group in option.of_optional(strip.node_group).to_list())
-    modifiers = tuple(
-        (modifier, group)
-        for strip in editor.strips_all
-        for modifier in strip.modifiers
-        if isinstance(modifier, bpy.types.SequencerCompositorModifierData)
-        for group in option.of_optional(modifier.node_group).to_list()
-    )
-    return (*strips, *modifiers)
-
-
-def sequencer_node_editor_state() -> Outcome[EditorState]:
-    """Returns the Blender 5.4 `SpaceNodeEditor` state displaying Sequencer compositor node trees (`node_tree_sub_type == 'SEQUENCER'`)."""
-    return EditorState.of(bpy.types.SpaceNodeEditor, {("node_tree_sub_type",): "SEQUENCER"})
-
-
-def cleared_viewer(identity: Identity, entry: bpy.types.SceneCompositorEffect) -> Outcome[bool]:
-    """Removes owned Viewer, answering whether it existed."""
-
-    def removed(tree: bpy.types.NodeTree) -> Outcome[bool]:
-        keyed_nodes = OwnedNodes.of(tree, identity)
-        return option.of_optional(keyed_nodes.nodes.get(VIEWER)).map(lambda viewer: Removed(item=viewer).applied(keyed_nodes, identity).map(lambda _: True)).default_value(Ok(False))
-
-    return grouped(entry).bind(removed)
-
-
-def connected_viewer(identity: Identity, entry: bpy.types.SceneCompositorEffect, keyed_nodes: OwnedNodes, source: bpy.types.NodeSocket) -> Outcome[None]:
-    """Connects and activates the prepared native source, retaining the old Viewer until linking succeeds."""
-    tree = keyed_nodes.interface.tree
-    viewer = keyed_nodes.nodes.get(VIEWER)
-    stale = tuple(link for link in tree.links if link.to_node == viewer) if viewer is not None else ()
-    with ExitStack() as rollback:
-        placed = (
-            Ok(viewer)
-            if viewer is not None
-            else tracked(rollback, tree.nodes.remove, created(tree, bpy.types.CompositorNodeViewer)).bind(lambda node: Mark(key=VIEWER).write(identity, node).map(lambda _: node))
-        )
-        return retained(
-            placed.bind(
-                lambda node: (
-                    socket_at(node.inputs, "Image")
-                    .bind(lambda target: tracked(rollback, tree.links.remove, linked_sockets(tree, source, target, verify_limits=False)))
-                    .bind(lambda link: accumulated(Removed(item=old).applied(keyed_nodes, identity) for old in stale if old != link))
-                    .map(lambda _: node)
-                )
-            ),
-            rollback,
-        ).bind(lambda node: written(entry, ("is_active",), value=True).bind(lambda _: written(tree.nodes, ("active",), node)).map(lambda _: None))
-
-
-# --- [FIELDS]
 
 
 def declared_fields(record: msgspec.Struct, /) -> Mapping[Key, tuple[FieldInfo, object]]:
@@ -1011,9 +455,6 @@ def field_numeric(annotation: object, /) -> Option[Callable[[float], Value]]:
             return NOTHING
 
 
-# --- [DRAWING]
-
-
 def node_editors(layout: bpy.types.UILayout, nodes: Iterable[bpy.types.Node], /) -> None:
     """Draws the curve and ramp editors of nodes holding a curve mapping or color ramp through the node's own input template."""
 
@@ -1023,10 +464,8 @@ def node_editors(layout: bpy.types.UILayout, nodes: Iterable[bpy.types.Node], /)
         column.label(text=node.label or node.bl_label)
         column.template_node_inputs(node)
 
-    editable = (
-        node for node in nodes if any(isinstance(prop, bpy.types.PointerProperty) and isinstance(prop.fixed_type, bpy.types.CurveMapping | bpy.types.ColorRamp) for prop in node.bl_rna.properties)
-    )
-    seq.iter(drawn)(editable)
+    editable = tuple(map(rna_definition, (bpy.types.CurveMapping, bpy.types.ColorRamp)))
+    seq.iter(drawn)(node for node in nodes if any(isinstance(prop, bpy.types.PointerProperty) and prop.fixed_type in editable for prop in node.bl_rna.properties))
 
 
 def reached_input(identity: Identity, key: Key, context: bpy.types.Context) -> Option[Struct]:
@@ -1043,66 +482,7 @@ def scened_draw(struct: Callable[[bpy.types.Scene], Struct], draw: RowDraw, layo
             pass
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-READ: Final = ViewerRead()
-
-
-@Operator.of(Saving, invoke=Some(Popup(partial(bpy.types.WindowManager.invoke_props_dialog))), options=frozenset())
-def save_effect(call: Call[Saving]) -> Outcome[Answer]:
-    """Save active effect to user asset library."""
-    chosen = call.properties
-    group = rooted(bpy.types.Scene, call.context).bind(
-        lambda scene: (
-            option
-            .of_optional(scene.compositor_effects.active)
-            .bind(lambda entry: option.of_optional(entry.node_group))
-            .to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member="active"))
-        )
-    )
-    folder = rooted(bpy.types.Preferences, call.context).bind(
-        lambda preferences: (
-            option
-            .of_optional(preferences.filepaths.asset_libraries.get(chosen.library))
-            .map(lambda row: Path(row.path))
-            .to_result_with(partial(Fault.of, Reason.ABSENT, preferences.filepaths.asset_libraries, member=chosen.library))
-        )
-    )
-
-    def stored(mark: AssetMark, target_group: bpy.types.NodeTree, target_folder: Path) -> Outcome[Answer]:
-        return (
-            written(target_group, ("allow_usage_in_scene_compositor_effect",), value=True)
-            .bind(lambda _: published(call.identity, target_folder, bpy.path.clean_name(target_group.name), ((target_group, mark),), kept=True))
-            .map(lambda path: Done(notes=(("INFO", f"Saved {target_group.name} to {path}"),)))
-        )
-
-    return (
-        catch(lambda: AssetMark(key=save_effect.key, catalog=chosen.catalog), exception=msgspec.ValidationError)()
-        .map_error(partial(Fault.of, Reason.INVALID, chosen.catalog))
-        .bind(lambda mark: joined(partial(stored, mark), group, folder))
-    )
-
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "READ",
-    "Arranger",
-    "CompositorStripHolder",
-    "EntryEditor",
-    "FieldEdit",
-    "FilePath",
-    "Saving",
-    "StripChoice",
-    "StripHolder",
-    "Strips",
-    "ViewTarget",
-    "Viewers",
-    "inserted",
-    "node_editors",
-    "render_viewers_in",
-    "save_effect",
-    "sequencer_compositor_groups",
-    "sequencer_node_editor_state",
-    "viewer_image",
-]
+
+__all__ = ["EntryEditor", "FieldEdit", "FilePath", "node_editors"]

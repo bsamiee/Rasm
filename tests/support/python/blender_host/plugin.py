@@ -1,41 +1,41 @@
-"""Pytest plugin loaded inside Blender: extension fixtures, scene isolation, datablock leak detection, and UI event pumping."""
+"""Pytest plugin loaded inside Blender: extension fixtures, scene isolation, and host test hooks."""
 
 from collections import Counter
-from collections.abc import Callable, Collection, Generator, Iterator, Mapping
-from contextlib import contextmanager, ExitStack
-from dataclasses import dataclass, field
+from collections.abc import Callable, Generator, Iterator, Mapping
+from contextlib import AbstractContextManager, ExitStack
 from importlib import import_module
 import inspect
-from itertools import repeat
 from pathlib import Path
 import re
 import sys
 from tempfile import mkdtemp
-from time import monotonic
 from types import MappingProxyType, ModuleType
-from typing import Literal, Protocol
+from typing import Protocol, TYPE_CHECKING
 
 import bpy
 from expression import Option
 from expression.collections import seq
 import msgspec
-import numpy
-from numpy.typing import NDArray
-import psutil
 import pytest
 
-from rasm.blender.commands.operators import called, Setting
-from rasm.blender.data import Declarations, Identity, Registration, Snapshot
-from rasm.blender.render import CameraPose, CompositorEffect, CompositorRecord, Entry, Mix, PreviewScene
+from rasm.blender.commands.native import called, Setting
+from rasm.blender.data.lifecycle.identity import Identity
+from rasm.blender.data.lifecycle.registration import Declarations, Registration
 from rasm.blender_host.archive import read_manifest
 from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
 from rasm.blender_host.bootstrap import collect_ui_cases
+from rasm.blender_host.events import UiPump
 from rasm.blender_host.runner import GpuBackend, RunMode
-from rasm.records import Outcome
-from rasm.testing import settled
+from rasm.blender_host.telemetry import datablock_counts, datablock_leaks, record_pre_teardown_peak, reset_peak
+from rasm.records.faults import Outcome
+from rasm.testing.outcomes import settled
 
-if sys.platform != "win32":
-    import resource
+if TYPE_CHECKING:
+    import numpy
+    from numpy.typing import NDArray
+
+    from rasm.blender.render.compositor.effects import CompositorRecord, Mix
+    from rasm.blender_host.sampling import PreviewSampler
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -55,170 +55,7 @@ class CallOp(Protocol):
 _SAFE_NODE = re.compile(r"[^A-Za-z0-9_.-]+")
 _RENDERS = pytest.StashKey[dict[str, tuple[CyclesMetrics, ...]]]()
 
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
-class PeakTelemetry(msgspec.Struct, frozen=True, kw_only=True):
-    """High-water undo memory and `bpy.data` ID census captured before scene teardown, the lifetime peaks `ru_maxrss` and `phys_footprint` keep needing no sampling."""
-
-    undo_memory_bytes: int = 0
-    datablock_counts: Mapping[str, int] = MappingProxyType({})
-
-
-@dataclass(slots=True)
-class _PeakHolder:
-    snapshot: PeakTelemetry = field(default_factory=PeakTelemetry)
-
-
-_PEAK = _PeakHolder()
-
-
-@dataclass(frozen=True, slots=True)
-class UiPump:
-    """Timer-driven event pump for `@pytest.mark.blender_ui` generator tests inside Blender's main loop."""
-
-    window: bpy.types.Window
-
-    @staticmethod
-    def step(count: int = 1, /, *, interval: float = 0.0) -> Generator[float]:
-        """Yields control back to Blender's main loop for `count` passes."""
-        yield from repeat(interval, count)
-
-    @staticmethod
-    def until(ready: Callable[[], bool], /, *, timeout: float = 5.0, interval: float = 0.0, describe: Callable[[], object] | None = None) -> Generator[float]:
-        """Pumps Blender's main loop until `ready()` returns true or `timeout` seconds elapse."""
-        deadline = monotonic() + timeout
-
-        def waiting() -> bool:
-            match ready():
-                case True:
-                    return False
-                case False if monotonic() >= deadline:
-                    state = "" if describe is None else f": {describe()!r}"
-                    pytest.fail(f"UI condition timed out after {timeout:.2f}s{state}", pytrace=False)
-                case False:
-                    return True
-
-        yield from (interval for _ in iter(waiting, False))
-
-    def area(self, space_type: str = "VIEW_3D", /) -> tuple[bpy.types.Area, bpy.types.Region]:
-        """Returns the first area matching `space_type` and its `WINDOW` region on the active window."""
-        screen = self.window.screen
-        match next((candidate for candidate in screen.areas if candidate.type == space_type), None):
-            case None:
-                pytest.fail(f"Active screen holds no {space_type} area", pytrace=False)
-            case area:
-                match next((candidate for candidate in area.regions if candidate.type == "WINDOW"), None):
-                    case None:
-                        pytest.fail(f"{space_type} area holds no WINDOW region", pytrace=False)
-                    case region:
-                        return area, region
-
-    def wait_shader_compilation(self, /, *, timeout: float = 30.0, interval: float = 0.01) -> Generator[float]:
-        """Pumps Blender's main loop until deferred EEVEE/viewport shader compilation finishes."""
-        yield from self.until(lambda: not bpy.app.is_job_running("SHADER_COMPILATION"), timeout=timeout, interval=interval, describe=lambda: "SHADER_COMPILATION still active")
-
-
-@dataclass(frozen=True, slots=True, eq=False)
-class PreviewSampler:
-    """A preview service bound to one registration and source scene, including vendored extension modules."""
-
-    identity: Identity = field(compare=False, repr=False)
-    scene: bpy.types.Scene = field(compare=False, repr=False)
-    preview: PreviewScene = field(compare=False, repr=False)
-    render_module: ModuleType = field(compare=False, repr=False)
-
-    # --- [DEVICE]
-
-    @property
-    def runtime(self) -> bpy.types.Scene:
-        """Reused runtime scene allocated by the preview service."""
-        return settled(self.preview.scene.created(self.identity, bpy.data.scenes.new, "Preview"))
-
-    def device(self, device: Literal["CPU", "GPU"], /) -> None:
-        """Sets compositor device on the source and reused runtime scene."""
-        self.scene.render.compositor_device = device
-        self.runtime.render.compositor_device = device
-
-    # --- [SAMPLE]
-
-    def _render_stack(self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], viewpoint: CameraPose | bpy.types.Object | None, /) -> NDArray[numpy.float32]:
-        match viewpoint:
-            case None:
-                return settled(self.preview.sampled(self.identity, self.scene, entries, plane))
-            case _:
-                render = self.render_module
-                lighting = render.PreviewLighting()
-                world, _ = settled(lighting.prepared())
-                routed = tuple(render.RoutedEntry(entry=entry, group=group) for entry in entries if (group := entry.node_group) is not None)
-                staging = render.Staging(source=self.scene, input=plane, world=world, sun=lighting.sun, stack=render.PreviewStack(routed=routed), viewpoint=viewpoint)
-                return settled(self.preview.rendered(self.identity, staging)).plane[..., : plane.shape[2]]
-
-    def __call__(
-        self, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], /, *, alpha: bool = False, viewpoint: CameraPose | bpy.types.Object | None = None
-    ) -> NDArray[numpy.float32]:
-        """Samples compositor entries, reading alpha through an opaque RGB probe on request."""
-        contiguous = numpy.ascontiguousarray(plane, dtype=numpy.float32)
-        match contiguous.shape, alpha:
-            case (height, width, 4), True if height and width:
-                result = self._render_stack(entries, contiguous, viewpoint)
-                with ExitStack() as cleanup:
-                    probe = _alpha_probe(cleanup, self.scene)
-                    alpha_plane = self._render_stack((*entries, probe), contiguous, viewpoint)
-                return numpy.concatenate((result[..., :3], alpha_plane[..., :1]), axis=-1)
-            case (height, width, channels), _ if height and width and 1 <= channels <= 4:
-                return self._render_stack(entries, contiguous, viewpoint)
-            case _:
-                raise ValueError(f"Preview plane needs a positive height and width and up to four channels, received {contiguous.shape}")
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def _alpha_probe(scope: ExitStack, scene: bpy.types.Scene, /) -> bpy.types.SceneCompositorEffect:
-    tree = bpy.data.node_groups.new("Alpha Probe", "CompositorNodeTree")
-    assert tree is not None
-    scope.callback(bpy.data.node_groups.remove, tree)
-
-    def colored(direction: Literal["INPUT", "OUTPUT"], /) -> None:
-        socket = tree.interface.new_socket(name="Image", in_out=direction)
-        settled(Snapshot.of(type(socket), {("socket_type",): bpy.types.NodeSocketColor.__name__}).apply(socket).outcome)
-
-    seq.iter(colored)(("INPUT", "OUTPUT"))
-    source = tree.nodes.new(bpy.types.NodeGroupInput.__name__)
-    separate = tree.nodes.new(bpy.types.CompositorNodeSeparateColor.__name__)
-    combine = tree.nodes.new(bpy.types.CompositorNodeCombineColor.__name__)
-    target = tree.nodes.new(bpy.types.NodeGroupOutput.__name__)
-    opacity = separate.outputs["Alpha"]
-    tree.links.new(source.outputs["Image"], separate.inputs["Image"])
-    for channel in ("Red", "Green", "Blue"):
-        tree.links.new(opacity, combine.inputs[channel])
-    tree.links.new(combine.outputs["Image"], target.inputs["Image"])
-
-    entry = scene.compositor_effects.new(tree.name)
-    scope.callback(scene.compositor_effects.remove, entry)
-    entry.node_group = tree
-    return entry
-
-
-def peak_rss_bytes() -> int:
-    """Returns the process's lifetime peak resident bytes: `ru_maxrss`, which counts bytes on Darwin and KiB on Linux, and the peak working set on Windows."""
-    match psutil.Process().memory_info() if sys.platform == "win32" else resource:
-        case object(peak_wset=int(peak)):
-            return peak
-        case object(getrusage=usage, RUSAGE_SELF=process):
-            return int(usage(process).ru_maxrss) * (1 if sys.platform == "darwin" else 1024)
-        case _:
-            raise NotImplementedError(sys.platform)
-
-
-def record_pre_teardown_peak() -> PeakTelemetry:
-    """Keeps the session's highest `bpy.app.memory_usage_undo()` and largest live `bpy.data` ID census, sampled before teardown resets the scene."""
-    counts, prior = datablock_counts(), _PEAK.snapshot
-    _PEAK.snapshot = PeakTelemetry(
-        undo_memory_bytes=max(bpy.app.memory_usage_undo(), prior.undo_memory_bytes), datablock_counts=counts if sum(counts.values()) >= sum(prior.datablock_counts.values()) else prior.datablock_counts
-    )
-    return _PEAK.snapshot
 
 
 def _handler_lists() -> Mapping[str, list[object]]:
@@ -229,63 +66,6 @@ def _handler_changes(name: str, before: tuple[int, ...], after: tuple[int, ...],
     original, current = Counter(before), Counter(after)
     added, removed = (sum(delta.values()) for delta in (current - original, original - current))
     return f"handlers.{name}: +{added} leaked, -{removed} removed" if added or removed else f"handlers.{name}: reordered"
-
-
-def datablock_counts() -> Mapping[str, int]:
-    """Counts live datablocks in `bpy.data.all_ids` grouped by concrete RNA type name."""
-    return MappingProxyType(Counter(type(block).__name__ for block in bpy.data.all_ids))
-
-
-def _datablock_leaks(before: Mapping[str, int], after: Mapping[str, int], /, *, ignore: Collection[str] = ()) -> str:
-    return ", ".join(f"{kind}=+{delta}" for kind in sorted(after) if kind not in ignore if (delta := after[kind] - before.get(kind, 0)) > 0)
-
-
-def assert_no_datablock_leaks(before: Mapping[str, int], after: Mapping[str, int], /, *, label: str = "bpy.data", ignore: Collection[str] = ()) -> None:
-    """Fails immediately if `after` holds more non-excluded datablocks of any RNA kind than `before`."""
-    match _datablock_leaks(before, after, ignore=ignore):
-        case "":
-            pass
-        case summary:
-            pytest.fail(f"{label}: leaked bpy.data datablocks: {summary}", pytrace=False)
-
-
-@contextmanager
-def no_datablock_leaks(*, label: str = "bpy.data", ignore: Collection[str] = ()) -> Generator[None]:
-    """Reports net new Blender IDs and preserves body exceptions when the scope fails."""
-    before = datablock_counts()
-    try:
-        yield
-    except BaseException as failure:
-        match _datablock_leaks(before, datablock_counts(), ignore=ignore):
-            case "":
-                pass
-            case summary:
-                failure.add_note(f"{label}: leaked bpy.data datablocks: {summary}")
-        raise
-    else:
-        assert_no_datablock_leaks(before, datablock_counts(), label=label, ignore=ignore)
-
-
-@contextmanager
-def preview_sampler(identity: Identity, scene: bpy.types.Scene, /, *, render_module: ModuleType | None = None, preview: PreviewScene | None = None) -> Generator[PreviewSampler]:
-    """Samples through the supplied or a fresh preview service and releases its newly owned runtime data."""
-    render = import_module("rasm.blender.render") if render_module is None else render_module
-    service: PreviewScene = render.PreviewScene() if preview is None else preview
-    owners = tuple(row for row in service.acquisitions(identity) if isinstance(row, type(service.scene)))
-
-    def held() -> dict[int, bpy.types.ID]:
-        return {block.session_uid: block for owner in owners for block, _ in owner.held(identity) if block.is_runtime_data}
-
-    baseline = frozenset(held())
-
-    def release() -> None:
-        if created := tuple(block for uid, block in held().items() if uid not in baseline):
-            bpy.data.batch_remove(ids=created)
-
-    with ExitStack() as cleanup:
-        cleanup.callback(release)
-        cleanup.callback(record_pre_teardown_peak)
-        yield PreviewSampler(identity=identity, scene=scene, preview=service, render_module=render)
 
 
 def _reset_scene() -> None:
@@ -352,7 +132,7 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
 
 def pytest_sessionstart(session: pytest.Session) -> None:
     """Resets the session-scoped pre-teardown peak accumulator and the render rows of each node."""
-    _PEAK.snapshot = PeakTelemetry()
+    reset_peak()
     session.config.stash[_RENDERS] = {}
 
 
@@ -471,9 +251,10 @@ def render(addon: ModuleType) -> ModuleType:
 
 
 @pytest.fixture
-def sampler(identity: Identity, camera_scene: bpy.types.Scene, render: ModuleType) -> Iterator[PreviewSampler]:
+def sampler(identity: Identity, camera_scene: bpy.types.Scene, render: ModuleType) -> "Iterator[PreviewSampler]":
     """Yields a compositor sampler for the camera scene and releases its preview runtime data after the case."""
-    with preview_sampler(identity, camera_scene, render_module=render) as active:
+    scope: AbstractContextManager[PreviewSampler] = import_module(f"{__package__}.sampling").preview_sampler(identity, camera_scene, render_module=render)
+    with scope as active:
         yield active
 
 
@@ -513,7 +294,7 @@ def clean_scene(request: pytest.FixtureRequest) -> Iterator[None]:
             restore_handlers()
             runtime_scenes = tuple(sorted(scene.name_full for scene in bpy.data.scenes if scene.is_runtime_data and scene.session_uid not in baseline_runtime_scenes))
             missing = baseline_names.difference((type(block).__name__, block.name_full) for block in bpy.data.all_ids) if measured else frozenset()
-        reset_leaks = _datablock_leaks(baseline_datablocks, datablock_counts())
+        reset_leaks = datablock_leaks(baseline_datablocks, datablock_counts())
         benchmark_leaks = ", ".join(f"{kind} {name!r}" for kind, name in sorted(missing))
         leaks = (
             *handler_leaks,
@@ -577,20 +358,10 @@ def call_op() -> CallOp:
 
 
 @pytest.fixture
-def eval_effect(addon: ModuleType, scene: bpy.types.Scene) -> Callable[[CompositorRecord, NDArray[numpy.float32], Mix], NDArray[numpy.float32]]:
-    """Evaluates a single compositor effect through its scoped registration and preview service."""
-    preview = PreviewScene()
-
-    def run(record: CompositorRecord, pixels: NDArray[numpy.float32], mix: Mix = Mix.REPLACE) -> NDArray[numpy.float32]:
-        effect = CompositorEffect(record=type(record), mix=mix)
-        with Registration(addon.__name__, (preview, effect)).opened() as entered, ExitStack() as scope:
-            active = settled(entered)
-            sample = scope.enter_context(preview_sampler(active, scene, preview=preview))
-            entry = settled(effect.appended(active, scene, Entry(record=record)))
-            scope.callback(scene.compositor_effects.remove, entry)
-            return sample((entry,), pixels)
-
-    return run
+def eval_effect(addon: ModuleType, scene: bpy.types.Scene) -> "Callable[[CompositorRecord, NDArray[numpy.float32], Mix], NDArray[numpy.float32]]":
+    """Evaluates a compositor effect under the add-on's registration."""
+    evaluate: Callable[[ModuleType, bpy.types.Scene], Callable[[CompositorRecord, NDArray[numpy.float32], Mix], NDArray[numpy.float32]]] = import_module(f"{__package__}.sampling").effect_evaluator
+    return evaluate(addon, scene)
 
 
 @pytest.fixture
@@ -622,24 +393,16 @@ def ui_pump() -> UiPump:
 
 __all__ = [
     "CallOp",
-    "PeakTelemetry",
-    "PreviewSampler",
     "Registered",
-    "UiPump",
     "addon",
-    "assert_no_datablock_leaks",
     "blender_archive",
     "blender_artifacts",
     "call_op",
     "camera_scene",
     "clean_scene",
-    "datablock_counts",
     "eval_effect",
     "identity",
     "installed",
-    "no_datablock_leaks",
-    "peak_rss_bytes",
-    "preview_sampler",
     "pytest_addoption",
     "pytest_collection_modifyitems",
     "pytest_configure",
@@ -648,7 +411,6 @@ __all__ = [
     "pytest_runtest_teardown",
     "pytest_sessionfinish",
     "pytest_sessionstart",
-    "record_pre_teardown_peak",
     "registered",
     "render",
     "render_output_dir",

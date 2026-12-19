@@ -2,9 +2,7 @@
 
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
-from enum import Enum
 from functools import cache, cached_property, partial
-import math
 from operator import delitem
 from types import MappingProxyType
 from typing import Annotated, ClassVar, Final, TYPE_CHECKING
@@ -14,7 +12,6 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 import gpu
-from gpu_extras.batch import batch_for_shader
 import msgspec
 import numpy
 from numpy.typing import NDArray
@@ -22,44 +19,46 @@ import PyOpenColorIO
 
 from rasm.blender.commands.keymaps import Chord, Keymap
 from rasm.blender.commands.modal import Modal, Travel
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator, Placement
+from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
+from rasm.blender.commands.placements import Placement
 from rasm.blender.data.ids.ids import Handle
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.lifecycle.registration import Acquisitions, Declaration, Resource, Subscription
 from rasm.blender.data.rna.conditions import Setting
 from rasm.blender.data.rna.descriptors import Descriptor, Value, written
+from rasm.blender.data.rna.enums import enum_choices
 from rasm.blender.data.rna.paths import RnaPath, root_in, rooted
-from rasm.blender.data.rna.properties import annotated, enum_choices
+from rasm.blender.data.rna.properties import annotated
 from rasm.blender.data.rna.snapshots import assigned, Snapshot
-from rasm.blender.render.color.buffers import viewing_processor
 from rasm.blender.render.color.spaces import current_view, file_colorspace, NO_LOOK
-from rasm.blender.render.outputs.results import CompletedRender, Consume, ResultRead
+from rasm.blender.render.outputs.frames import CompletedRender, Consume
+from rasm.blender.render.outputs.results import ResultRead
 from rasm.blender.render.previews.queue import PreviewQueue
-from rasm.blender.render.previews.runtime import viewer_texture
 from rasm.blender.render.review.scopes import ScopeKind, ScopeOverlay, ScopeSample
 from rasm.blender.render.review.viewer import HistoryBrowser
 from rasm.blender.settings.attachments import Attachment
-from rasm.blender.ui.drawing.canvas import Align, Canvas, ColorTransfer, configured, DECODED, draw_batch, FontStyle, image_transfer, programs, QUAD, Rect, UNCLIPPED
+from rasm.blender.ui.drawing.canvas import Align, ColorTransfer, image_transfer, programs
 from rasm.blender.ui.drawing.handlers import CursorOverlay, Drawing, DrawingPart, Signal
 from rasm.blender.ui.elements.menus import Append
 from rasm.blender.ui.elements.panels import Beside, Panel
 from rasm.blender.ui.images.compare import Mode
-from rasm.blender.ui.images.views import active_render_image, coverage, image_editor, Masks, overlaid, RenderView, RESULT
+from rasm.blender.ui.images.views import coverage, image_editor, Masks, overlaid, RenderView, RESULT
 from rasm.blender.ui.layout.members import Member
 from rasm.blender.ui.layout.rows import even, Layout, Property, Separator
 from rasm.blender.ui.layout.sections import Section
 from rasm.blender.ui.resources.icons import Icon
-from rasm.blender.ui.resources.previews import Texture, uploaded
+from rasm.blender.ui.resources.previews import image_texture, Texture, uploaded
 from rasm.blender.ui.resources.theme import Color, Metrics
-from rasm.blender.ui.screens.areas import AreaQuery, AreaRef, Located, reached
+from rasm.blender.ui.screens.areas import AreaQuery, AreaRef, Located, reached, render_viewer_image
 from rasm.imaging.analysis.metering import ClippedCounts, Clipping, Samples
-from rasm.imaging.color.processors import converted_image, DisplayView, GRAY, WorkingSpace
-from rasm.imaging.files.buffers import applied, rgba
+from rasm.imaging.color.processors import converted_image, DisplayView, GRAY
+from rasm.imaging.files.buffers import rgba
 from rasm.imaging.files.images import ImageFile
-from rasm.records import accumulated, combined, Fault, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason
 
 from ..catalog import effect_chain
 from ..effects.grade.exposure import gain
+from .loupe import loupe_program, LoupeState, LoupeZoom
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -70,28 +69,10 @@ type SlotKey = tuple[str, str]
 type ChromeFlags = tuple[bool, bool, bool, bool]
 
 
-class LoupeZoom(Enum):
-    """Cursor loupe magnification factors cycling 1:1, 2:1, and 4:1."""
-
-    X1 = (1.0, "1:1")
-    X2 = (2.0, "2:1")
-    X4 = (4.0, "4:1")
-
-    def __init__(self, factor: float, caption: str) -> None:
-        """Stores magnification factor and display badge."""
-        self.factor = factor
-        self.caption = caption
-
-
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 IMAGE_SPACE: Final = Setting(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=bpy.types.Space.bl_rna.properties["type"]), accepted=("IMAGE_EDITOR",))
 IMAGE_AREA: Final = AreaQuery(space=bpy.types.SpaceImageEditor, ui_type=Some("IMAGE_EDITOR"))
-CHROME_MEMBERS: Final[tuple[str, str, str, str]] = ("show_region_header", "show_region_toolbar", "show_region_ui", "show_region_tool_header")
-CHROME_DEFAULT: Final[ChromeFlags] = (True, False, True, False)
-ORIGINAL_VIEW_DESCRIPTORS: Final = tuple(
-    Descriptor.of(bpy.types.Scene, ("view_settings", member), bpy.types.Property) for member in ("look", "exposure", "gamma", "use_white_balance", "use_curve_mapping")
-)
 NEUTRAL_VIEW_VALUES: Final[Mapping[RnaPath, Value]] = MappingProxyType({
     ("view_settings", "look"): NO_LOOK,
     ("view_settings", "exposure"): 0.0,
@@ -99,9 +80,7 @@ NEUTRAL_VIEW_VALUES: Final[Mapping[RnaPath, Value]] = MappingProxyType({
     ("view_settings", "use_white_balance"): False,
     ("view_settings", "use_curve_mapping"): False,
 })
-LOUPE_RING_COLOR: Final[Color] = (1.0, 1.0, 1.0, 0.85)
-LOUPE_UNITS: Final = 8
-LOUPE_ZOOM_ITEMS: Final = enum_choices(LoupeZoom)
+ORIGINAL_VIEW_DESCRIPTORS: Final = tuple(Descriptor.of(bpy.types.Scene, path, bpy.types.Property) for path in NEUTRAL_VIEW_VALUES)
 LOUPE_CYCLE: Final[tuple[str, ...]] = tuple(member.name for member in LoupeZoom)
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -117,14 +96,13 @@ class Charted(bpy.types.PropertyGroup):
     low: Annotated[bool, bpy.props.BoolProperty(name="Low Clip", description="Tint pixels at the written file's lowest code")]
     high: Annotated[bool, bpy.props.BoolProperty(name="High Clip", description="Tint pixels at the written file's highest code")]
     loupe: Annotated[bool, bpy.props.BoolProperty(name="Loupe", description="Circular pixel loupe at the cursor in the Image Editor")]
-    loupe_zoom: Annotated[str, bpy.props.EnumProperty(name="Loupe Zoom", description="Pixel magnification inside the cursor loupe", items=LOUPE_ZOOM_ITEMS)]
+    loupe_zoom: Annotated[str, bpy.props.EnumProperty(name="Loupe Zoom", description="Pixel magnification inside the cursor loupe", items=enum_choices(LoupeZoom))]
 
 
 class CapturedFrame(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=True):
     """Last render's captured frame keyed by `(image.name_full, render_slot)`, with off-draw linear buffers, clipping masks, and stop-contour mask."""
 
     scene: Handle[bpy.types.Scene]
-    slot: SlotKey
     source: ImageFile
     working: str
     linear: NDArray[numpy.float32]
@@ -139,7 +117,7 @@ class CapturedFrame(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
         """Uploads each precomputed clipping coverage mask once on first draw."""
 
         def uploaded_mask(mask: NDArray[numpy.float32]) -> Callable[[], Outcome[gpu.types.GPUTexture]]:
-            return cache(lambda: coverage(mask))
+            return cache(partial(coverage, mask))
 
         return self.clip_masks.map(lambda held: held.map(lambda pair: (uploaded_mask(pair[0]), uploaded_mask(pair[1]))).default_value(()))
 
@@ -151,7 +129,7 @@ class CapturedFrame(msgspec.Struct, frozen=True, kw_only=True, eq=False, dict=Tr
     @cached_property
     def display_texture(self) -> Callable[[], Outcome[gpu.types.GPUTexture]]:
         """Uploads display-formed RGBA16F texture once when the cursor loupe falls back to the captured frame."""
-        return cache(lambda: viewing_processor(PyOpenColorIO.GetCurrentConfig(), self.view, working=self.working).map(lambda cpu: applied(cpu, rgba(self.linear))).bind(uploaded))
+        return cache(lambda: self.view.form(PyOpenColorIO.GetCurrentConfig(), rgba(self.linear), self.working).bind(uploaded))
 
 
 class StageRestore(msgspec.Struct, frozen=True, kw_only=True):
@@ -172,14 +150,6 @@ class ViewRestore(msgspec.Struct, frozen=True, kw_only=True):
 type OriginalRestore = StageRestore | ViewRestore
 
 
-class LoupeState(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Cached full-resolution texture and magnification read by the `CursorOverlay` loupe shader."""
-
-    texture: gpu.types.GPUTexture
-    zoom: LoupeZoom
-    linear_to_srgb: bool
-
-
 # --- [STATE] ----------------------------------------------------------------------------
 
 FRAMES: Final = Resource[dict[SlotKey, CapturedFrame]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _frames: {}))
@@ -196,7 +166,7 @@ def working_space_name(config: PyOpenColorIO.Config) -> str:
 
 def shown_slot(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor) -> SlotKey | None:
     """Stable `(image.name_full, space.render_slot)` key when the editor shows this scene's native render result."""
-    match active_render_image(scene, space).to_optional():
+    match render_viewer_image(scene, space).to_optional():
         case bpy.types.Image(type="RENDER_RESULT") as result if result == scene.render_image:
             active_name = option.of_optional(result.render_slots.active).map(lambda slot: slot.name).default_value("")
             return (result.name_full, space.render_slot or active_name)
@@ -209,9 +179,9 @@ def captured_slot(scene: bpy.types.Scene, completed: CompletedRender) -> Option[
 
     def slot_name(result: bpy.types.Image) -> Option[str]:
         match completed.slot_name, completed.slot:
-            case str() as name, _:
+            case str(name), _:
                 return Some(name)
-            case None, int() as index if 0 <= index < len(result.render_slots):
+            case None, int(index) if 0 <= index < len(result.render_slots):
                 return Some(result.render_slots[index].name)
             case _:
                 return NOTHING
@@ -236,22 +206,17 @@ def active_slot_key(scene: bpy.types.Scene) -> Option[SlotKey]:
     return editor_key.or_else_with(lambda: option.of_optional(scene.render_image).bind(lambda result: option.of_optional(result.render_slots.active).map(lambda slot: (result.name_full, slot.name))))
 
 
-def stop_contour_mask(config: PyOpenColorIO.Config, plane: NDArray[numpy.float32], *, working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[NDArray[numpy.float32]]:
-    """Computes an off-draw `(H, W)` float32 mask of whole-stop `floor(log2(Y / 0.18))` transitions over covered pixels."""
-
-    def contoured(samples: Samples) -> NDArray[numpy.float32]:
-        finite = samples.finite
-        stops = numpy.floor(numpy.log2(numpy.maximum(samples.luminance, Samples.floor) / GRAY)).astype(numpy.int32)
-        padded_finite = numpy.pad(finite, 1, mode="constant", constant_values=False)
-        padded_stops = numpy.pad(stops, 1, mode="edge")
-        boundary = (padded_finite[1:-1, 2:] & (stops != padded_stops[1:-1, 2:])) | (padded_finite[2:, 1:-1] & (stops != padded_stops[2:, 1:-1]))
-        return (finite & boundary).astype(numpy.float32)
-
-    return Samples.of(config, plane, working=working).map(contoured)
+def stop_contour_mask(samples: Samples, covered: NDArray[numpy.bool], /) -> NDArray[numpy.float32]:
+    """Marks edges where neighboring covered pixels cross a whole-stop threshold."""
+    luminance = numpy.where(covered, numpy.maximum(samples.luminance, Samples.floor), Samples.floor)
+    stops = numpy.floor(numpy.log2(luminance / GRAY))
+    rows = numpy.pad(covered[1:, :] & (stops[1:, :] != stops[:-1, :]), ((0, 1), (0, 0)))
+    columns = numpy.pad(covered[:, 1:] & (stops[:, 1:] != stops[:, :-1]), ((0, 0), (0, 1)))
+    return numpy.asarray(covered & (rows | columns), dtype=numpy.float32)
 
 
-def clipped_summary(identity: Identity, context: bpy.types.Context) -> str:
-    """Returns the cached union high-clipped percentage badge for the shown render slot without touching pixels."""
+def clipping(identity: Identity, context: bpy.types.Context) -> Option[ClippedCounts]:
+    """Returns cached clipping statistics for the shown render slot."""
     match context.scene:
         case bpy.types.Scene() as scene:
             return (
@@ -259,11 +224,9 @@ def clipped_summary(identity: Identity, context: bpy.types.Context) -> str:
                 .bind(lambda key: option.of_optional(FRAMES[identity].get(key)))
                 .filter(lambda frame: frame.scene == Handle.of(scene))
                 .bind(lambda frame: frame.clipped.to_option())
-                .map(lambda counts: f"{counts.high_percent:.1f}% clipped" if counts.high_union_count > 0 else "0% clipped")
-                .default_value("")
             )
         case _:
-            return ""
+            return NOTHING
 
 
 def clipping_masks(codes: NDArray[numpy.uint8 | numpy.uint16]) -> tuple[NDArray[numpy.float32], NDArray[numpy.float32]]:
@@ -272,94 +235,24 @@ def clipping_masks(codes: NDArray[numpy.uint8 | numpy.uint16]) -> tuple[NDArray[
     return (numpy.any(clip.low_channels, axis=-1).astype(numpy.float32), numpy.any(clip.high_channels, axis=-1).astype(numpy.float32))
 
 
-def image_gpu_texture(image: bpy.types.Image) -> Option[gpu.types.GPUTexture]:
-    """Reads Blender's cached `GPUTexture` for a live `bpy.types.Image` without allocating per draw."""
-    if bpy.app.background or not image.has_data:
-        return NOTHING
-    try:
-        texture = gpu.texture.from_image(image)
-    except (AttributeError, RuntimeError, ValueError):
-        return NOTHING
-    return Some(texture).filter(lambda held: held.width > 0 and held.height > 0)
-
-
-@cache
-def loupe_program() -> tuple[gpu.types.GPUShader, gpu.types.GPUBatch]:
-    """Compiles the circular pixel-loupe `POST_PIXEL` shader and unit quad once per extension session."""
-    vertex = "void main() { local = pos; gl_Position = ModelViewProjectionMatrix * vec4(pos, 0.0, 1.0); }"
-    fragment = (
-        DECODED
-        + """
-vec3 linear_to_srgb(vec3 c) {
-    vec3 clamped = max(c, vec3(0.0));
-    return mix(clamped * 12.92, 1.055 * pow(clamped, vec3(1.0 / 2.4)) - 0.055, step(vec3(0.0031308), clamped));
-}
-
-void main() {
-    float diameter = params.x;
-    float border_width = params.y;
-    bool encode_srgb = params.z > 0.5;
-    vec2 delta = local - vec2(0.5);
-    float dist = length(delta) * diameter;
-    float radius = 0.5 * diameter;
-    float px = max(fwidth(dist), 1e-6);
-    float inside = clamp(0.5 + (radius - dist) / px, 0.0, 1.0);
-    if (inside <= 0.0) {
-        discard;
-    }
-    vec2 uv = uvBox.xy + delta * uvBox.zw;
-    ivec2 tex_size = textureSize(image, 0);
-    bool in_bounds = uv.x >= 0.0 && uv.x < 1.0 && uv.y >= 0.0 && uv.y < 1.0 && tex_size.x > 0 && tex_size.y > 0;
-    vec3 fill_rgb = vec3(0.08);
-    if (in_bounds) {
-        ivec2 coord = clamp(ivec2(floor(uv * vec2(tex_size))), ivec2(0), tex_size - ivec2(1));
-        vec4 sample_rgba = texelFetch(image, coord, 0);
-        fill_rgb = encode_srgb ? linear_to_srgb(sample_rgba.rgb) : sample_rgba.rgb;
-    }
-    vec2 px_offset = abs(delta * diameter);
-    bool cross = ((px_offset.x <= 0.75 && px_offset.y >= 3.0 && px_offset.y <= 9.0) || (px_offset.y <= 0.75 && px_offset.x >= 3.0 && px_offset.x <= 9.0));
-    vec3 interior = cross ? mix(fill_rgb, targeted(borderColor.rgb), 0.65) : fill_rgb;
-    float rim = clamp(0.5 + (dist - (radius - border_width)) / px, 0.0, 1.0) * borderColor.a;
-    vec3 rgb = mix(interior, targeted(borderColor.rgb), rim);
-    fragColor = vec4(rgb * inside, inside);
-}
-"""
-    )
-    interface = gpu.types.GPUStageInterfaceInfo("pixel_loupe")
-    interface.smooth("VEC2", "local")
-    info = gpu.types.GPUShaderCreateInfo()
-    info.sampler(0, "FLOAT_2D", "image")
-    info.vertex_in(0, "VEC2", "pos")
-    info.vertex_out(interface)
-    info.push_constant("MAT4", "ModelViewProjectionMatrix")
-    info.push_constant("VEC4", "uvBox")
-    info.push_constant("VEC4", "params")
-    info.push_constant("VEC4", "borderColor")
-    info.push_constant("BOOL", "srgbTarget")
-    info.fragment_out(0, "VEC4", "fragColor")
-    info.vertex_source(vertex)
-    info.fragment_source(fragment)
-    shader = gpu.shader.create_from_info(info)
-    return shader, batch_for_shader(shader, "TRI_STRIP", {"pos": QUAD})
-
-
-LOUPE_PROGRAMS: Final = programs(loupe_program.cache_clear)
-
-
 def begin_original(context: bpy.types.Context, _travel: Travel) -> Outcome[OriginalRestore]:
     """Switches a 5.4 Render Viewer to `'LAYERS'`, or neutralizes scene view settings as a guarded fallback for static images."""
 
     def entered(at: Located, space: bpy.types.SpaceImageEditor) -> Outcome[OriginalRestore]:
-        if (space.is_render_viewer or space.has_render_stages) and not space.is_property_readonly("render_stage"):
-            prior: rna_enums.SpaceImageRenderStageItems = space.render_stage
-            return written(space, ("render_stage",), "LAYERS").map(lambda _: (at.area.tag_redraw(), StageRestore(area=at.ref, prior=prior))[1])
+        def redrawn(state: OriginalRestore, /) -> OriginalRestore:
+            at.area.tag_redraw()
+            return state
+
         match space.image:
+            case _ if (space.is_render_viewer or space.has_render_stages) and not space.is_property_readonly("render_stage"):
+                prior = StageRestore(area=at.ref, prior=space.render_stage)
+                return written(space, ("render_stage",), "LAYERS").map(lambda _: redrawn(prior))
             case None:
                 return Error(Fault.of(Reason.ABSENT, space, member="image"))
             case _:
                 return rooted(bpy.types.Scene, context).bind(
                     lambda scene: Snapshot.capture(scene, Some(ORIGINAL_VIEW_DESCRIPTORS), inactive=True).bind(
-                        lambda prior: assigned(scene, NEUTRAL_VIEW_VALUES).map(lambda _: (at.area.tag_redraw(), ViewRestore(area=at.ref, scene=Handle.of(scene), prior=prior))[1])
+                        lambda prior: assigned(scene, NEUTRAL_VIEW_VALUES).map(lambda _: redrawn(ViewRestore(area=at.ref, scene=Handle.of(scene), prior=prior)))
                     )
                 )
 
@@ -425,14 +318,21 @@ def toggle_chrome(call: Call[Empty]) -> Outcome[Answer]:
         match at.ref:
             case Some(ref):
                 saved = CHROME_STATE[call.identity]
-                current: ChromeFlags = (bool(space.show_region_header), bool(space.show_region_toolbar), bool(space.show_region_ui), bool(space.show_region_tool_header))
-                if any(current):
-                    saved[ref] = current
-                    desired: ChromeFlags = (False, False, False, False)
-                else:
-                    prior = saved.pop(ref, CHROME_DEFAULT)
-                    desired = prior if any(prior) else CHROME_DEFAULT
-                return assigned(space, {(member,): flag for member, flag in zip(CHROME_MEMBERS, desired, strict=True)}).map(lambda _: (at.area.tag_redraw(), Done())[1])
+                current = (space.show_region_header, space.show_region_toolbar, space.show_region_ui, space.show_region_tool_header)
+                visible = any(current)
+                desired: ChromeFlags = (False, False, False, False) if visible else saved.get(ref, (True, False, True, False))
+
+                def completed(_: None) -> Answer:
+                    match visible:
+                        case True:
+                            saved[ref] = current
+                        case False:
+                            saved.pop(ref, None)
+                    at.area.tag_redraw()
+                    return Done()
+
+                members = ("show_region_header", "show_region_toolbar", "show_region_ui", "show_region_tool_header")
+                return assigned(space, {(member,): flag for member, flag in zip(members, desired, strict=True)}).map(completed)
             case _:
                 return Error(Fault.of(Reason.ABSENT, at.area, member="AreaRef"))
 
@@ -453,7 +353,7 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
     over: Color = (1.0, 0.0, 0.0, 1.0)
     contour: Color = (1.0, 0.85, 0.15, 0.85)
     switches: ClassVar[Attachment[Charted]] = Attachment(key="charts", form=Charted, owner=bpy.types.Screen)
-    prerequisites: ClassVar[tuple[Declaration, ...]] = (switches, FRAMES, SIGNAL, CHROME_STATE, LOUPE_PROGRAMS, PreviewQueue())
+    prerequisites: ClassVar[tuple[Declaration, ...]] = (switches, FRAMES, SIGNAL, CHROME_STATE, programs(loupe_program.cache_clear), PreviewQueue())
 
     # --- [FRAMES]
 
@@ -480,10 +380,11 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
                             else NOTHING
                         )
                         clips = completed.codes.map(lambda held: held.map(clipping_masks))
-                        clipped = Samples.of(config, linear_file.pixels, working=working).map(lambda samples: ClippedCounts.of(samples.color[samples.finite], 0.0, 1.0))
-                        contours = stop_contour_mask(config, linear_file.pixels, working=working)
+                        measured = Samples.of(config, linear_file.pixels, working=working).map(lambda samples: (samples, samples.finite))
+                        clipped = measured.map(lambda held: ClippedCounts.of(held[0].color[held[1]], 0.0, 1.0))
+                        contours = measured.map(lambda held: stop_contour_mask(*held))
                         frames[slot_key] = CapturedFrame(
-                            scene=handle, slot=slot_key, source=file, working=working, linear=linear_file.pixels, ungraded=ungraded, view=view, clip_masks=clips, clipped=clipped, contour_mask=contours
+                            scene=handle, source=file, working=working, linear=linear_file.pixels, ungraded=ungraded, view=view, clip_masks=clips, clipped=clipped, contour_mask=contours
                         )
                         PreviewQueue.invalidate(identity, scene=scene)
                         return SIGNAL[identity].fired()
@@ -544,63 +445,31 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
         """Resolves cached full-resolution `viewer_image` / Render Result / captured frame texture for the cursor loupe."""
 
         def resolved(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor, held: Charted) -> Outcome[Option[LoupeState]]:
-            if not held.loupe:
-                return Ok(NOTHING)
-            zoom = LoupeZoom[held.loupe_zoom] if held.loupe_zoom in LoupeZoom.__members__ else LoupeZoom.X1
-            live = active_render_image(scene, space).bind(
-                lambda img: image_gpu_texture(img).map(lambda tex: LoupeState(texture=tex, zoom=zoom, linear_to_srgb=image_transfer(img) is ColorTransfer.LINEAR_TO_SRGB))
-            )
-            if live.is_some():
-                return Ok(live)
-            viewer = viewer_texture(scene).map(lambda tex: LoupeState(texture=tex, zoom=zoom, linear_to_srgb=bpy.data.colorspace.working_space == "Linear Rec.709"))
-            if viewer.is_some():
-                return Ok(viewer)
-            return (
-                option
-                .of_optional(shown_slot(scene, space))
-                .bind(lambda key: option.of_optional(FRAMES[identity].get(key)))
-                .map(lambda frame: frame.display_texture().map(lambda tex: Some(LoupeState(texture=tex, zoom=zoom, linear_to_srgb=False))))
-                .default_value(Ok(NOTHING))
-            )
+            match held.loupe:
+                case False:
+                    return Ok(NOTHING)
+                case True:
+                    zoom = LoupeZoom.__members__.get(held.loupe_zoom, LoupeZoom.X1)
+
+                    def loaded(image: bpy.types.Image) -> Option[LoupeState]:
+                        return image_texture(image).map(lambda texture: LoupeState(texture=texture, zoom=zoom, transfer=image_transfer(image)))
+
+                    live = render_viewer_image(scene, space).bind(loaded).or_else_with(lambda: option.of_optional(scene.viewer_image).bind(loaded))
+                    return live.map(lambda loupe: Ok(Some(loupe))).default_with(
+                        lambda: (
+                            option
+                            .of_optional(shown_slot(scene, space))
+                            .bind(lambda key: option.of_optional(FRAMES[identity].get(key)))
+                            .map(lambda frame: frame.display_texture().map(lambda texture: Some(LoupeState(texture=texture, zoom=zoom, transfer=ColorTransfer.RAW))))
+                            .default_value(Ok(NOTHING))
+                        )
+                    )
 
         match bpy.context.screen, bpy.context.scene, bpy.context.space_data:
             case bpy.types.Screen() as screen, bpy.types.Scene() as scene, bpy.types.SpaceImageEditor() as space:
                 return FrameCharts.switches.read(identity, screen).bind(partial(resolved, scene, space))
             case _:
                 return Ok(NOTHING)
-
-    @staticmethod
-    def loupe_drawn(state: LoupeState, canvas: Canvas) -> None:
-        """Draws the circular `POST_PIXEL` loupe at the cursor sampling the cached full-resolution texture."""
-        match canvas.pointer:
-            case Some((wx, wy)) if canvas.extent.contains(wx, wy):
-                rx, ry = float(wx - canvas.region.x), float(wy - canvas.region.y)
-                raw_u, raw_v = canvas.region.view2d.region_to_view(rx, ry)
-                u, v = float(raw_u), float(raw_v)
-                if not (math.isfinite(u) and math.isfinite(v) and 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0):
-                    return
-                diameter = min(float(canvas.metrics.unit * LOUPE_UNITS), 0.75 * min(canvas.extent.width, canvas.extent.height))
-                if diameter <= 4.0:
-                    return
-                uv_span = (diameter / (state.zoom.factor * state.texture.width), diameter / (state.zoom.factor * state.texture.height))
-                border = float(canvas.metrics.line(1.5))
-                rect = Rect(x=wx - 0.5 * diameter, y=wy - 0.5 * diameter, width=diameter, height=diameter)
-                shader, quad = loupe_program()
-                with Canvas.mapped(rect), Canvas.blended("ALPHA_PREMULT"):
-                    draw_batch(
-                        quad,
-                        configured(
-                            (shader, UNCLIPPED),
-                            partial(shader.uniform_sampler, "image", state.texture),
-                            partial(shader.uniform_float, "uvBox", (u, v, uv_span[0], uv_span[1])),
-                            partial(shader.uniform_float, "params", (diameter, border, 1.0 if state.linear_to_srgb else 0.0, 0.0)),
-                            partial(shader.uniform_float, "borderColor", LOUPE_RING_COLOR),
-                        ),
-                    )
-                label_size = float(canvas.metrics.scaled(9.0))
-                canvas.label(state.zoom.caption, (wx, rect.y - label_size - float(canvas.metrics.scaled(3.0))), LOUPE_RING_COLOR, FontStyle(size=label_size, align=Align.CENTER))
-            case _:
-                return
 
     # --- [SECTIONS]
 
@@ -645,7 +514,7 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
                 ScopeOverlay(kind=ScopeKind.CHROMATICITY, source=self.scope_sample, enabled=partial(self.switch_enabled, lambda held: held.chromaticity), shown=RESULT, corner=Align.CENTER),
                 overlaid(Masks(read=lambda _metrics: self.read(identity, lambda held: held.low or held.high or held.contours, self.tinted)), RESULT, refreshes),
                 CursorOverlay[LoupeState](
-                    drawing=Drawing(area=IMAGE_AREA, part=DrawingPart(read=partial(self.loupe_read, identity), drawn=self.loupe_drawn), refreshes=refreshes), space="IMAGE_EDITOR"
+                    drawing=Drawing(area=IMAGE_AREA, part=DrawingPart(read=partial(self.loupe_read, identity), drawn=LoupeState.drawn), refreshes=refreshes), space="IMAGE_EDITOR"
                 ),
                 *(Subscription(owner=attached.form, setting=attached.form.bl_rna.properties[name], body=invalidated) for name in ("histogram", "vectorscope", "chromaticity")),
                 Subscription(owner=bpy.types.SpaceImageEditor, setting=bpy.types.SpaceImageEditor.bl_rna.properties["render_slot"], body=invalidated),
@@ -692,20 +561,4 @@ rows: Final = (
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "CapturedFrame",
-    "Charted",
-    "FrameCharts",
-    "LoupeState",
-    "LoupeZoom",
-    "SlotKey",
-    "clipped_summary",
-    "cycle_loupe",
-    "history",
-    "hold_original",
-    "rows",
-    "scopes",
-    "shown_slot",
-    "stop_contour_mask",
-    "toggle_chrome",
-]
+__all__ = ["CapturedFrame", "Charted", "FrameCharts", "SlotKey", "clipping", "cycle_loupe", "history", "hold_original", "rows", "scopes", "shown_slot", "toggle_chrome"]

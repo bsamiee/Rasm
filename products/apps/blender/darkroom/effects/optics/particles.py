@@ -4,7 +4,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from contextlib import nullcontext
 from functools import cache, partial
-from itertools import accumulate, islice
+from itertools import accumulate, islice, takewhile
 from math import cos, exp2, floor, pi, sin, tau
 from typing import Annotated, Final, override
 
@@ -21,24 +21,26 @@ from scipy.spatial import cKDTree
 
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.lifecycle.registration import Resource
-from rasm.blender.nodes.expressions import POSITION, sampled, W
 from rasm.blender.nodes.interface import decoded, fielded, Interface, InterfacePanel, item_key
+from rasm.blender.nodes.sampling import POSITION, sampled, W
 from rasm.blender.nodes.textures import Noise
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, path_key, precise, Prepared, Stage, toggled
-from rasm.blender.render.compositor.filters import colored, Emission, emission, Incandescence, spectra, SPECTRUM, Spectrum, spectrum, Tint
-from rasm.blender.render.compositor.geometry import based, bases, Basis, drawn, Perlin, Voronoi
-from rasm.blender.render.compositor.optics import Clock, IRIS, origin, rate, Shutter
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise, Prepared, Stage
+from rasm.blender.render.compositor.emission import colored, Emission, emission, Incandescence, spectra, SPECTRUM, Spectrum, spectrum, Tint
+from rasm.blender.render.compositor.inputs import path_key, toggled
+from rasm.blender.render.compositor.motion import Clock, origin, rate, Shutter
+from rasm.blender.render.compositor.optics import IRIS
+from rasm.blender.render.compositor.procedural import based, bases, Basis, drawn, Perlin, Voronoi
 from rasm.imaging.files.buffers import located, pixels
 from rasm.imaging.geometry.frames import Region
 from rasm.imaging.geometry.lenses import Aperture, fringed
 from rasm.imaging.sampling.integration import Estimate, Population, Precision, transmitted
 from rasm.imaging.sampling.tiles import Seed, stream, uniforms
-from rasm.records import accumulated, AtLeastOne, combined, content_hash, ContentHash, Fault, Finite, NonNegative, Outcome, Positive, Reason, Unit
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
+from rasm.records.stores import content_hash, ContentHash
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-SCATTER_CACHE_ENTRIES: Final = 16
-SCATTER_CACHE_BYTES: Final = 256 * 1024 * 1024
 SCATTER_CACHE: Final = Resource[OrderedDict[ContentHash, NDArray[numpy.float64]]](made=lambda _: nullcontext(OrderedDict()), renewed=Some(lambda _: OrderedDict()))
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -116,21 +118,14 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
             keys = numpy.column_stack((cells, numpy.full(len(cells), index, dtype=numpy.int64)))
             draws = uniforms(keys, stream(Particles), 7, seed=self.seed)
             kept = draws[:, 0] < self.population.density
-            depths = midpoint + self.depth_variation * (draws[kept, 6] - 0.5) / self.layers
+            x_cells, y_cells = cells[kept].T.astype(numpy.float64)
+            occupied = draws[kept]
+            depths = midpoint + self.depth_variation * (occupied[:, 6] - 0.5) / self.layers
             scales = self.depth ** (-depths)
-            x, y, radii, gains = self.population.placed(
-                (cells[kept, 0].astype(numpy.float64), cells[kept, 1].astype(numpy.float64)), tuple(draws[kept, :6].T), numpy.exp2, spacing=spacing, scale=scales
-            )
-            return keys[kept], depths, scales, numpy.column_stack((x, y)), radii, gains, draws[kept, 3]
+            x, y, radii, gains = self.population.placed((x_cells, y_cells), tuple(occupied[:, :6].T), numpy.exp2, spacing=spacing, scale=scales)
+            return keys[kept], depths, scales, numpy.column_stack((x, y)), radii, gains, occupied[:, 3]
 
-        layers = tuple(map(layer, range(self.layers)))
-        keys = numpy.concatenate([part[0] for part in layers])
-        depths = numpy.concatenate([part[1] for part in layers])
-        scales = numpy.concatenate([part[2] for part in layers])
-        centers = numpy.concatenate([part[3] for part in layers])
-        radii = numpy.concatenate([part[4] for part in layers])
-        gains = numpy.concatenate([part[5] for part in layers])
-        tones = numpy.concatenate([part[6] for part in layers])
+        keys, depths, scales, centers, radii, gains, tones = map(numpy.concatenate, zip(*map(layer, range(self.layers)), strict=True))
         order = numpy.lexsort((keys[:, 0], keys[:, 1], keys[:, 2], depths))
         return keys[order], scales[order], centers[order], radii[order], gains[order], tones[order]
 
@@ -415,15 +410,14 @@ def spectrum_config(linear_rgb: Callable[[Spectrum, NDArray[numpy.float64]], Out
 def store_scatter(cache_map: OrderedDict[ContentHash, NDArray[numpy.float64]], key: ContentHash, plane: NDArray[numpy.float64]) -> NDArray[numpy.float64]:
     """Stores a read-only baked scatter plane in the bounded content-hash cache."""
     plane.setflags(write=False)
-    match plane.nbytes <= SCATTER_CACHE_BYTES:
+    capacity = 256 * 1024**2
+    match plane.nbytes <= capacity:
         case False:
             return plane
         case True:
-            kept = tuple(
-                item
-                for item, total in zip(reversed(cache_map.items()), islice(accumulate((entry.nbytes for entry in reversed(cache_map.values())), initial=plane.nbytes), 1, None))
-                if total <= SCATTER_CACHE_BYTES
-            )[: SCATTER_CACHE_ENTRIES - 1]
+            totals = accumulate(entry.nbytes for entry in reversed(cache_map.values()))
+            recent = zip(reversed(cache_map.items()), totals, strict=True)
+            kept = tuple(item for item, _ in islice(takewhile(lambda entry: entry[1] <= capacity - plane.nbytes, recent), 15))
             cache_map.clear()
             cache_map.update(reversed(kept))
             cache_map[key] = plane
@@ -455,7 +449,7 @@ WIND: Final = bases(item_key(Particles.wind), DEFAULTS.wind, "Texture displacing
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 particles: Final = CompositorEffect(
-    record=Particles,
+    Particles,
     interface=Interface(
         inputs=fielded(DEFAULTS).inputs,
         panels=(

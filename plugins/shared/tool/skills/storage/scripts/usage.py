@@ -305,13 +305,13 @@ async def _walk(root: str, floor: int, /) -> tuple[_Folder, ...]:
             ending.callback(pending.shutdown, immediate=True)
             return tuple(map(partial(visit, buffer, memoryview(buffer).cast("B")), iter(taken, None)))
 
-    async def joined() -> tuple[_Folder, ...]:
+    async def joined() -> None:
         with ExitStack() as walking:
             walking.callback(pending.shutdown, immediate=True)
             await anyio.to_thread.run_sync(pending.join)
-            return ()
 
-    return tuple(chain.from_iterable(await anyio.gather(joined(), *(anyio.to_thread.run_sync(worker) for _ in range(_WORKERS)))))
+    visited, _ = await anyio.gather(anyio.amap(lambda _: anyio.to_thread.run_sync(worker), range(_WORKERS)), joined())
+    return tuple(chain.from_iterable(visited))
 
 
 # --- [DUPLICATES]
@@ -537,7 +537,7 @@ app = App(help=__doc__)
 
 
 @app.default
-def usage(target: Path = Path("/System/Volumes/Data"), floor: Annotated[_Bytes, Parameter(converter=lambda _, tokens: _Bytes.parse(tokens[0].value))] = _HEAD, /, *, clone: bool = False) -> int:
+async def usage(target: Path = Path("/System/Volumes/Data"), floor: Annotated[_Bytes, Parameter(converter=lambda _, tokens: _Bytes.parse(tokens[0].value))] = _HEAD, /, *, clone: bool = False) -> int:
     """Report a tree, or clone its duplicates on APFS.
 
     Args:
@@ -549,11 +549,12 @@ def usage(target: Path = Path("/System/Volumes/Data"), floor: Annotated[_Bytes, 
         1 when the target or a clone was refused, else 0.
     """
     seq.iter(lambda policy: _libc().setiopolicy_np(policy, 0, 1))(_Policy)
-    root, started = os.path.realpath(target), time.monotonic()
-    folders, seconds = anyio.run(_walk, root, floor), time.monotonic() - started
+    root, started = str(await anyio.Path(target).resolve()), time.monotonic()
+    folders = await _walk(root, floor)
+    seconds = time.monotonic() - started
     linked = map_reduce(sorted(chain.from_iterable(folder.linked for folder in folders), key=lambda item: (item.fileid, item.path)), keyfunc=lambda item: item.fileid)
     files = (*chain.from_iterable(folder.files for folder in folders), *(first for first, *_ in linked.values() if first.size >= floor))
-    groups, unread = anyio.run(_duplicates, files)
+    groups, unread = await _duplicates(files)
     refused, relative = sorted(chain.from_iterable(folder.refused for folder in folders)), partial(os.path.relpath, start=root)
     status = int(any(path == root for path, _ in refused))
     match clone:

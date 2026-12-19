@@ -15,7 +15,8 @@ from expression.extra.result import catch
 import msgspec
 import numpy
 
-from rasm.records import accumulated, Fault, Faults, merge, Outcome, Owner, Reason, transfer, Tree
+from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
+from rasm.records.trees import merge, Owner, transfer, Tree
 
 from ...errors import HostReason
 from .descriptors import Descriptor, effective, LEADING, sequenced, Value
@@ -102,7 +103,7 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
     # --- [CAPTURE]
 
     @classmethod
-    def of(cls, struct: type[Struct], values: Mapping[RnaPath, Value]) -> Self:
+    def of[P: RnaPath](cls, struct: type[Struct], values: Mapping[P, Value]) -> Self:
         """Returns snapshot of member values, each path placed under the owner its last identifier names."""
         rows: defaultdict[RnaPath, list[tuple[RnaPath, Value]]] = defaultdict(list)
 
@@ -129,7 +130,7 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
             Snapshot, refused fault for a removed struct.
         """
 
-        def stored_value(descriptor: Descriptor, struct: Native) -> Option[Value]:
+        def stored_value(descriptor: Descriptor, struct: Native, _compound: Option[Tree[Value, RnaPath, RnaPath]] = NOTHING) -> Option[Value]:
             match descriptor.prop, descriptor.read(struct):
                 case bpy.types.EnumProperty(is_enum_flag=False), "":
                     return NOTHING
@@ -138,36 +139,29 @@ class Snapshot(msgspec.Struct, frozen=True, kw_only=True):
                 case _, value:
                     return Some(value)
 
-        match selection:
-            case Some(descriptors) if all(
-                not descriptor.owner and not descriptor.coordinates and descriptor.valued() and not descriptor.compound and isinstance(owner, descriptor.root) for descriptor in descriptors
-            ):
-                try:
-                    definition = rna_definition(owner)
-                    if not inactive and not effective(owner):
-                        return Ok(cls(struct=definition.identifier, tree=Tree(roots=(), rows=())))
+        def captured(kind: type[Self]) -> Self:
+            definition = rna_definition(owner)
+            match selection:
+                case Some(descriptors) if all(
+                    not descriptor.owner and not descriptor.coordinates and descriptor.valued() and not descriptor.compound and isinstance(owner, descriptor.root) for descriptor in descriptors
+                ):
                     props = definition.properties
-                    rows = tuple(
-                        ((descriptor.prop.identifier,), value)
-                        for descriptor in descriptors
-                        if try_downcast(bpy.types.Property, props.get(descriptor.prop.identifier)) == descriptor.prop
-                        for value in stored_value(descriptor, owner).to_list()
+                    rows = (
+                        tuple(
+                            ((descriptor.prop.identifier,), value)
+                            for descriptor in descriptors
+                            if try_downcast(bpy.types.Property, props.get(descriptor.prop.identifier)) == descriptor.prop
+                            for value in stored_value(descriptor, owner).to_list()
+                        )
+                        if inactive or effective(owner)
+                        else ()
                     )
                     tree = Tree(roots=((),), rows=(((), Owner[Value, RnaPath, RnaPath](rows=rows)),)) if rows else Tree(roots=(), rows=())
-                    return Ok(cls(struct=definition.identifier, tree=tree))
-                except ReferenceError as error:
-                    return Error(Fault.of(HostReason.REFUSED, owner, error))
-            case _:
-                pass
+                case _:
+                    tree = Capture[Value](owner, stored_value, selection, owned=owned, inactive=inactive).tree()
+            return kind(struct=definition.identifier, tree=tree)
 
-        def read_value(descriptor: Descriptor, struct: Native, _compound: Option[Tree[Value, RnaPath, RnaPath]]) -> Option[Value]:
-            return stored_value(descriptor, struct)
-
-        return (
-            catch(Capture[Value](owner, read_value, selection, owned=owned, inactive=inactive).tree, exception=ReferenceError)()
-            .map_error(partial(Fault.of, HostReason.REFUSED, owner))
-            .map(lambda tree: cls(struct=rna_definition(owner).identifier, tree=tree))
-        )
+        return catch(captured, exception=ReferenceError)(cls).map_error(partial(Fault.of, HostReason.REFUSED, owner))
 
     # --- [APPLICATION]
 

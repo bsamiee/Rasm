@@ -1,17 +1,13 @@
 """Registration bands, typed handler union, callback lifetimes, manual maps, preset paths, and extension registries."""
 
 from abc import abstractmethod
-from base64 import b64decode
-from collections import deque
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import AbstractContextManager, contextmanager, ExitStack, nullcontext
 from dataclasses import dataclass, field
-from enum import auto, Enum
-from functools import partial, reduce
+from functools import partial
 import graphlib
-from itertools import chain, starmap
-from pathlib import Path
-import sys
+from inspect import getattr_static
+from itertools import chain
 from threading import Event
 from types import MappingProxyType
 from typing import ClassVar, Final, NoReturn, override, Protocol, runtime_checkable, TypeIs
@@ -22,34 +18,18 @@ from expression.collections import Block, seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import Fault, Faults, Outcome, Reason
+from rasm.records.faults import Fault, Faults, Outcome, Reason
 
 from ...errors import HostReason, rendered
 from ..ids.ids import invalidate_handles
-from ..rna.paths import rna_definition, root_in, Struct
-from ..rna.properties import annotated, hosted_annotations, needs_hosting, scoped_group_name, subclass
+from ..rna.paths import root_in, Struct
+from ..rna.properties import annotated, group_target, hosted_annotations, needs_hosting, scoped_group_name, subclass
+from .acquisitions import Acquisition, Classes, Tier
 from .events import runtime
-from .identity import Identity, Key
+from .identity import Identity
+from .registries import ManualMap, mapped
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Tier(Enum):
-    """Acquisition order, with resources released in reverse."""
-
-    GROUPS = auto()
-    ATTACHMENTS = auto()
-    RESOURCES = auto()
-    PREFERENCES = auto()
-    OPERATORS = auto()
-    INTERFACE = auto()
-    APPENDS = auto()
-    KEYMAP_ITEMS = auto()
-    DRAW_HANDLERS = auto()
-    APP_HANDLERS = auto()
-    SUBSCRIPTIONS = auto()
-    TIMERS = auto()
-    REGISTRIES = auto()
 
 
 type RegistrableStruct = (
@@ -72,7 +52,6 @@ type RegistrableStruct = (
 )
 type RegistrableClass = type[RegistrableStruct]
 type Handler = SceneHandler | DepsgraphHandler | FileHandlerHook | ImportHandler | UnitHandler
-type Acquisition = type | AbstractContextManager[Outcome[None]] | Classes
 type Declaration = Registrable | Handler | Subscription | Timer
 type Acquisitions = tuple[Declaration | type | tuple[Tier, Acquisition], ...]
 type Declarations = tuple[Declaration | Gathering | type | tuple[Tier, Acquisition], ...]
@@ -154,13 +133,6 @@ REGISTRABLE_BASES: Final = (
 )
 
 # --- [MODELS] ---------------------------------------------------------------------------
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class Classes:
-    """Deferred native classes, invoked in their acquisition band even when their factory also implements a context manager."""
-
-    build: Callable[[], Outcome[tuple[type, ...]]]
 
 
 class AppHandler(msgspec.Struct, frozen=True, kw_only=True, eq=False):
@@ -351,69 +323,6 @@ class Startup(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         return UnitHandler(handlers=bpy.app.handlers.load_post, body=reloaded), Timer(body=once)
 
 
-class Translations(msgspec.Struct, frozen=True, kw_only=True):
-    """Interface text translations registered under extension package."""
-
-    table: Mapping[str, Mapping[tuple[str, str], str]]
-
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
-        """Builds the registry acquisition holding the table under the extension package."""
-        table = {locale: dict(entries) for locale, entries in self.table.items()}
-        return ((Tier.REGISTRIES, scoped(identity.package, partial(bpy.app.translations.register, identity.package, table), lambda _: bpy.app.translations.unregister(identity.package))),)
-
-
-class ManualMap(msgspec.Struct, frozen=True, kw_only=True):
-    """Online manual URL mapping hook registered via `bpy.utils.register_manual_map`."""
-
-    hook: Callable[[], tuple[str, list[tuple[str, str]]]]
-    subject: str = "manual_map"
-
-    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
-        """Builds the registry acquisition holding the manual map hook until scope exit."""
-        return ((Tier.REGISTRIES, scoped(self.subject, partial(bpy.utils.register_manual_map, self.hook), lambda _: bpy.utils.unregister_manual_map(self.hook))),)
-
-
-class PresetPath(msgspec.Struct, frozen=True, kw_only=True):
-    """Preset directory root registered via `bpy.utils.register_preset_path`, defaulting to the extension's installed folder."""
-
-    folder: Option[Path] = NOTHING
-
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
-        """Builds the registry acquisition holding the preset path until scope exit."""
-        target = str(self.folder.default_with(lambda: identity.installed))
-        return ((Tier.REGISTRIES, scoped(target, partial(bpy.utils.register_preset_path, target), lambda _: bpy.utils.unregister_preset_path(target))),)
-
-
-class CliCommand[A](msgspec.Struct, frozen=True, kw_only=True):
-    """Command-line command with base64 JSON first argument, exiting with the code its run returns, 1 after faults."""
-
-    key: Key
-    decoder: msgspec.json.Decoder[A]
-    run: Callable[[A, tuple[str, ...]], Outcome[int]]
-
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
-        """Builds the prefixed command acquisition, stderr holding command faults."""
-        command = identity.identifier(self.key)
-        return ((Tier.REGISTRIES, scoped(command, partial(bpy.utils.register_cli_command, command, partial(self.traced, identity, command)), bpy.utils.unregister_cli_command)),)
-
-    def executed(self, command: str, arguments: list[str], /) -> Outcome[int]:
-        """Runs over the decoded first argument and the rest unchanged, unreadable fault for corrupt payload, absent fault for none."""
-        match arguments:
-            case [document, *trailing]:
-                return decoded_arg(self.decoder, command, document).bind(lambda value: self.run(value, tuple(trailing)))
-            case _:
-                return Error(Fault.of(Reason.ABSENT, command, member="arguments"))
-
-    def traced(self, identity: Identity, command: str, arguments: list[str], /) -> int:
-        """Runs the command instrumented as its own program, logging faults and returning its exit status."""
-        with identity.telemetry.commanded(command):
-            answer = identity.telemetry.spanned(command, partial(self.executed, command, arguments))
-            identity.telemetry.faulted(answer)
-            status = answer.default_with(refused)
-            identity.telemetry.logger.info("Command ended", status=status)
-            return status
-
-
 # --- [SERVICES] -------------------------------------------------------------------------
 
 
@@ -568,27 +477,6 @@ class Registration:
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [ARGUMENTS]
-
-
-def decoded_arg[T](decoder: msgspec.json.Decoder[T], subject: str, text: str, /) -> Outcome[T]:
-    """Decodes a base64-encoded JSON command argument, returning an `UNREADABLE` fault on malformed input."""
-    try:
-        payload = b64decode(text, validate=True)
-        return Ok(decoder.decode(payload))
-    except (ValueError, msgspec.DecodeError) as error:
-        return Error(Fault.of(Reason.UNREADABLE, subject, error))
-
-
-# --- [HANDLERS]
-
-
-def refused(faults: tuple[Fault, ...], /) -> int:
-    """Writes command faults to stderr, returning the failing exit code."""
-    sys.stderr.write("".join(f"{fault.message}\n" for fault in faults))
-    return 1
-
-
 # --- [ROWS]
 
 
@@ -616,14 +504,7 @@ def is_registrable(cls: type, /) -> TypeIs[RegistrableClass]:
 
 def needs_remapping(cls: type, registry: Mapping[type[bpy.types.PropertyGroup], type[bpy.types.PropertyGroup]], /) -> bool:
     """Whether any pointer or collection property on `cls` names a property group mapped to a derived class in `registry`."""
-    return any(
-        prop.function in {bpy.props.PointerProperty, bpy.props.CollectionProperty}
-        and isinstance(pointed := prop.keywords.get("type"), type)
-        and issubclass(pointed, bpy.types.PropertyGroup)
-        and pointed in registry
-        and registry[pointed] is not pointed
-        for prop in annotated(cls).values()
-    )
+    return any(registry.get(pointed, pointed) is not pointed for prop in annotated(cls).values() if (pointed := group_target(prop)) is not None)
 
 
 def entered(
@@ -632,13 +513,9 @@ def entered(
     """Registers a band's classes after the pointer targets and parent panels they name, then its managers and deferred builds."""
     registry = {} if scoped_groups is None else scoped_groups
     classes = tuple(acquisition for acquisition in acquisitions if isinstance(acquisition, type) and issubclass(acquisition, bpy.types.bpy_struct))
-    declared = {cls: {name: value for base in reversed(cls.__mro__) for name, value in vars(base).items()} for cls in classes}
-    panels: dict[object, type[Struct]] = {declared[panel].get("bl_idname", panel.__name__): panel for panel in classes if issubclass(panel, bpy.types.Panel)}
+    panels = {getattr_static(panel, "bl_idname", panel.__name__): panel for panel in classes if issubclass(panel, bpy.types.Panel)}
     targets = {
-        cls: {
-            *(prop.keywords["type"] for prop in annotated(cls).values() if prop.function in {bpy.props.PointerProperty, bpy.props.CollectionProperty}),
-            *(panels[name] for name in panels.keys() & {declared[cls].get("bl_parent_id")}),
-        }
+        cls: {*(pointed for prop in annotated(cls).values() if (pointed := group_target(prop)) in classes), *(panels[name] for name in panels.keys() & {getattr_static(cls, "bl_parent_id", None)})}
         for cls in classes
     }
     return (
@@ -698,62 +575,7 @@ def registered_item(identity: Identity, stack: ExitStack, registry: dict[type[bp
 
 def each[T](step: Callable[[T], Outcome[None]], items: Iterable[T], /) -> Outcome[None]:
     """Runs step over items in order until the first refusal."""
-    return reduce(lambda result, item: result.bind(lambda _: step(item)), items, Ok(None))
-
-
-# --- [REGISTRIES]
-
-
-@contextmanager
-def scoped[H](subject: str, acquired: Callable[[], H], released: Callable[[H], object], /, *, exception: type[Exception] = ValueError) -> Generator[Outcome[None]]:
-    """Runs a host acquisition and holds its handle's release until scope exit, yielding an `UNREGISTERED` fault on failure."""
-    with ExitStack() as stack:
-        yield catch(acquired, exception=exception)().map(lambda handle: stack.callback(released, handle)).map(lambda _: None).map_error(partial(Fault.of, HostReason.UNREGISTERED, subject))
-
-
-def mapped(identity: Identity, website: str, /) -> tuple[str, list[tuple[str, str]]]:
-    """Returns website with extension operator, type, and property patterns for Blender's Online Manual."""
-    category, prefix, group = identity.manifest.id.lower(), identity.manifest.prefix, rna_definition(bpy.types.PropertyGroup)
-
-    def grouped(struct: bpy.types.Struct) -> bool:
-        return struct.base == group
-
-    attached = tuple(target for identifier, target in walked((rna_definition(bpy.types.BlendData),), lambda _: True) if identity.owns(identifier) and grouped(target))
-    owned = identity.preferences(bpy.types.AddonPreferences).map(rna_definition).to_list()
-    nested = tuple(target for _, target in walked((*attached, *owned), grouped) if grouped(target))
-    return website, [
-        *((f"bpy.ops.{category}.{key}", f"#{key}") for key in dir(getattr(bpy.ops, category))),
-        (f"bpy.types.{prefix}*", ""),
-        (f"bpy.types.*.{prefix}*", ""),
-        *((f"bpy.types.{identifier.lower()}.*", "") for identifier in dict.fromkeys(struct.identifier for struct in (*owned, *attached, *nested))),
-    ]
-
-
-def walked(starts: tuple[bpy.types.Struct, ...], followed: Callable[[bpy.types.Struct], bool], /) -> tuple[tuple[str, bpy.types.Struct], ...]:
-    """Returns identifier and fixed target of each pointer and collection property breadth-first."""
-    seen, frontier = {start.identifier for start in starts}, deque(starts)
-
-    def take() -> bpy.types.Struct | None:
-        return frontier.popleft() if frontier else None
-
-    def followed_edge(name: str, target: bpy.types.Struct, /) -> tuple[str, bpy.types.Struct]:
-        if target.identifier not in seen and followed(target):
-            seen.add(target.identifier)
-            frontier.append(target)
-        return name, target
-
-    return tuple(
-        starmap(
-            followed_edge,
-            (
-                (prop.identifier, target)
-                for held in iter(take, None)
-                for prop in held.properties
-                if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty)
-                for target in option.of_optional(prop.fixed_type).to_list()
-            ),
-        )
-    )
+    return next((result for item in items if (result := step(item)).is_error()), Ok(None))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
@@ -761,8 +583,6 @@ def walked(starts: tuple[bpy.types.Struct, ...], followed: Callable[[bpy.types.S
 __all__ = [
     "DISPATCHERS",
     "Acquisitions",
-    "Classes",
-    "CliCommand",
     "Declaration",
     "Declarations",
     "DepsgraphHandler",
@@ -771,8 +591,6 @@ __all__ = [
     "Handler",
     "Handlers",
     "ImportHandler",
-    "ManualMap",
-    "PresetPath",
     "Registrable",
     "RegistrableClass",
     "RegistrableStruct",
@@ -781,12 +599,8 @@ __all__ = [
     "SceneHandler",
     "Startup",
     "Subscription",
-    "Tier",
     "Timer",
-    "Translations",
     "UnitHandler",
     "acquired_rows",
-    "decoded_arg",
     "entered",
-    "scoped",
 ]

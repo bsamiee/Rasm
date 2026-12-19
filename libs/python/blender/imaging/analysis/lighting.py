@@ -13,7 +13,8 @@ import PyOpenColorIO
 from scipy.cluster.vq import kmeans, vq
 from scipy.spatial.distance import cdist
 
-from rasm.records import AtLeastOne, Count, NonNegative, Outcome, paired, Positive, Unit
+from rasm.records.faults import Outcome, paired
+from rasm.records.fields import AtLeastOne, Count, NonNegative, Positive, Unit
 
 from ..color.colorimetry import srgb_eotf, WhitePoint, xyz_to_oklab
 from ..color.processors import basis, WorkingSpace

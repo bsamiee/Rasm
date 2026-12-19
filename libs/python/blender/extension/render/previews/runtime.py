@@ -1,21 +1,18 @@
-"""Preview runtime: zero-EXR GUI viewer readback, single-pass headless/AOV fallback, ShaderNodeMix RGBA graphs, PreviewRuntime.sample, Sampling, and node target renders."""
+"""Stage preview scenes and sample compositor effects against an image plane."""
 
 from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager, ExitStack
-from enum import auto, Enum, StrEnum
-from functools import cache, partial, reduce
-import itertools
+from enum import auto, Enum
+from functools import cache, partial
 import math
-from pathlib import Path
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Final, Self
+from typing import ClassVar, Final, Protocol, Self
 
 import bmesh
 import bpy
-from expression import Error, NOTHING, Nothing, Ok, Option, option, Some, try_downcast
+from expression import NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
-import gpu
 from mathutils import Vector
 import msgspec
 import numpy
@@ -24,42 +21,39 @@ import PyOpenColorIO
 
 from rasm.imaging.color.processors import DisplayView, WorkingSpace
 from rasm.imaging.files.buffers import applied
-from rasm.imaging.files.multilayer import Multilayer
 from rasm.imaging.geometry.frames import Raster, Region
-from rasm.records import accumulated, Case, combined, ContentHash, Fault, joined, label, NonNegative, Outcome, paired, Reason
-from rasm.rendering.outputs import Output
+from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
+from rasm.records.fields import Case, label, NonNegative
+from rasm.records.stores import ContentHash
 
 from ...data.ids.ids import Handle, IdName
-from ...data.ids.images import filled, loaded, read_pixels_into, Tag
-from ...data.ids.ownership import kept_block, Ownership, Saved, tracked
+from ...data.ids.images import filled, loaded, Tag
+from ...data.ids.ownership import kept_block, Mark, Ownership, Saved, tracked
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import Acquisitions
+from ...data.lifecycle.registration import Acquisitions, Registrable
 from ...data.rna.descriptors import Descriptor, Value, written
 from ...data.rna.paths import rna, RnaPath, rooted, struct_at
-from ...data.rna.properties import case_choices, choices, enum_choices
 from ...data.rna.snapshots import assigned, Snapshot
 from ...errors import HostReason
-from ...nodes import expressions
-from ...nodes.graph import Expr, Graph, group_input, Members, Term, typed_mix
-from ...nodes.interface import DATA_TYPES, Interface, Socket, socket_at
-from ...nodes.reconcile import active_output, created, endpoints, group_set, group_tree, Holder, linked_sockets, made, nested, reconciled, tree_of
+from ...nodes.graph import Graph
+from ...nodes.groups import built
+from ...nodes.interface import Interface, Socket
+from ...nodes.reconcile import made, reconciled
+from ...nodes.terms import Expr, Term
+from ...nodes.trees import group_set, nested, tree_of
 from ...scene.cameras import framed
-from ...scene.materials import Clay, shaded
 from ...scene.objects import bound_corners, owned_object
 from ...scene.worlds import shaders
-from ...ui.elements.panels import Preference
 from ..color.buffers import space_processor
-from ..color.spaces import viewed
-from ..compositor.color_ops import COLOR_INPUT, COLOR_RESULT, with_alpha
-from ..compositor.effects import added_entry, Enabled, inputs_of
-from ..compositor.optics import rate
-from ..outputs.formats import Colorspace, FileItem, FileItems, OutputFormat
+from ..compositor.entries import added_entry, Enabled
+from ..compositor.inputs import inputs_of
+from ..compositor.motion import rate
 from ..outputs.framing import RESOLUTION
-from ..outputs.paths import Pathed
 from ..outputs.results import intermediate, INTERMEDIATES, RENDER_ORIGINS
 from ..sessions.execution import ENGINE_SAMPLES, native, reads_render, Render, RenderCall
 from ..sessions.staging import StagedRender
-from .fingerprints import CLAY, fingerprinted, Position, PreviewScope, PreviewTarget, RenderKind, SWATCH
+from .capture import CAPTURE, capture, Readback, VIEWER
+from .fingerprints import fingerprinted
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -109,18 +103,19 @@ class CameraPose(Enum):
     FRONT = auto()
 
 
-class CaptureItem(StrEnum):
-    """File Output item of a single-pass preview fallback render, each value its file name part."""
-
-    IMAGE = auto()
-    VALUE = auto()
-    COVERAGE = auto()
-
-
 type Ambient = White | Studio
 type Restoring = Callable[[], Outcome[None]]
 
+
+class BlockOwnership(Registrable, Protocol):
+    """Registered owner of native datablocks."""
+
+    def held(self, identity: Identity, /) -> tuple[tuple[bpy.types.ID, Mark], ...]:
+        """Returns the owner's blocks and marks."""
+
+
 # --- [CONSTANTS] ------------------------------------------------------------------------
+
 
 CAMERAS: Final[Mapping[tuple[CameraPose, str | None], tuple[Mapping[RnaPath, Value], Mapping[RnaPath, Value]]]] = MappingProxyType({
     (CameraPose.TOP, None): ({("type",): "ORTHO", ("ortho_scale",): 2.0}, {("location",): (0.0, 0.0, 2.0), ("rotation_euler",): (0.0, 0.0, 0.0)}),
@@ -128,9 +123,7 @@ CAMERAS: Final[Mapping[tuple[CameraPose, str | None], tuple[Mapping[RnaPath, Val
     (CameraPose.PANORAMA, None): ({("type",): "PERSP", ("lens",): 12.0}, {("location",): (0.0, 0.0, 0.0), ("rotation_euler",): (1.3, 0.0, 0.0)}),
     (CameraPose.FRONT, None): ({("type",): "PERSP", ("lens",): 45.0}, {("location",): (0.0, -4.0, 0.0), ("rotation_euler",): (math.pi / 2.0, 0.0, 0.0)}),
 })
-SURFACES: Final = choices(item for item in Descriptor.of(bpy.types.Material, ("preview_render_type",), bpy.types.EnumProperty).prop.enum_items if item.identifier in PreviewMesh.__members__)
 FIXED_TRANSFORM: Final[Mapping[RnaPath, Value]] = MappingProxyType({("location",): (0.0, 0.0, 0.0), ("rotation_euler",): (0.0, 0.0, 0.0), ("scale",): (1.0, 1.0, 1.0), ("hide_render",): False})
-CLAY_AIM: Final = Vector((0.3, -0.6, 0.9)).normalized().to_track_quat("Z", "Y").to_euler()
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -182,38 +175,6 @@ class PreviewLighting(msgspec.Struct, frozen=True, kw_only=True):
     def sun(self) -> Mapping[RnaPath, Value]:
         """Key sun at key strength and aim as light object members."""
         return {("data", "energy"): self.key, ("rotation_euler",): self.aim}
-
-
-DEFAULT_LIGHTING: Final = PreviewLighting()
-
-
-class NodePreviews(bpy.types.PropertyGroup):
-    """Node preview settings of extension preferences, the previews rendering under their lighting and drawing by their thumbnail members."""
-
-    enabled: Annotated[bool, bpy.props.BoolProperty(name="Show Previews", description="Thumbnails over node editor nodes", default=True)]
-    automatic: Annotated[bool, bpy.props.BoolProperty(name="Auto Update", description="Changed nodes render again", default=True)]
-    scope: Annotated[str, bpy.props.EnumProperty(name="Scope", description="Nodes that take a thumbnail", items=enum_choices(PreviewScope))]
-    every: Annotated[bool, bpy.props.BoolProperty(name="All Linked Outputs", description="Every linked output side by side")]
-    frames: Annotated[bool, bpy.props.BoolProperty(name="Follow Frame", description="Render again on frame change and during playback")]
-    fields: Annotated[bool, bpy.props.BoolProperty(name="Field Nodes", description="Shader nodes of geometry trees as swatches", default=True)]
-    surface: Annotated[str, bpy.props.EnumProperty(name="Surface", description="Shader preview surface", items=SURFACES, default=DEFAULT_LIGHTING.surface.name)]
-    ambient: Annotated[str, bpy.props.EnumProperty(name="Ambient", description="Shader preview ambient light", items=case_choices(Ambient), default=Studio.__name__)]
-    world: Annotated[str, bpy.props.StringProperty(name="World", description="Studio light environment", default=Studio().name)]
-    strength: Annotated[float, bpy.props.FloatProperty(name="World Light", description="Ambient light strength", min=0.0, max=10.0, default=DEFAULT_LIGHTING.strength)]
-    key: Annotated[float, bpy.props.FloatProperty(name="Key Light", description="Key sun strength", min=0.0, max=20.0, default=DEFAULT_LIGHTING.key)]
-    scale: Annotated[float, bpy.props.FloatProperty(name="Thumbnail Size", description="Share of node width", subtype="FACTOR", min=0.25, max=3.0, default=1.0)]
-    position: Annotated[str, bpy.props.EnumProperty(name="Position", description="Node side holding thumbnail", items=enum_choices(Position))]
-    use_enlarge: Annotated[bool, bpy.props.BoolProperty(name="Enlarge Active Node", description="Active node thumbnail larger on top")]
-    enlarge: Annotated[float, bpy.props.FloatProperty(name="Enlarge", description="Active node scale while enlarged", min=1.25, max=6.0, default=2.5)]
-    checker: Annotated[bool, bpy.props.BoolProperty(name="Checkerboard", description="Theme checker behind thumbnails")]
-    show_values: Annotated[bool, bpy.props.BoolProperty(name="Show Values", description="Number on uniform swatches", default=True)]
-    limit: Annotated[int, bpy.props.IntProperty(name="Cached Thumbnails", description="Thumbnails kept in GPU memory and on disk", min=16, max=4096, default=256)]
-
-    @property
-    def lighting(self) -> PreviewLighting:
-        """Shader preview lighting."""
-        ambient = msgspec.convert({"kind": self.ambient, "name": self.world}, Ambient.__value__)
-        return PreviewLighting(surface=PreviewMesh[self.surface], ambient=ambient, strength=self.strength, key=self.key)
 
 
 class PreviewObject[D: bpy.types.Mesh | bpy.types.Camera | bpy.types.Light](msgspec.Struct, frozen=True, kw_only=True):
@@ -280,25 +241,7 @@ class Staging(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     @property
     def size(self) -> tuple[int, int]:
         """Width and height of the actual input plane or rendered surface."""
-        return (numpy.size(source, axis=1), numpy.size(source, axis=0)) if isinstance(source := self.input, numpy.ndarray) else (source[0], source[1])
-
-
-class Readback(msgspec.Struct, frozen=True, kw_only=True, eq=False):
-    """Associated compositor output in its colorspace with covered value AOV samples."""
-
-    plane: NDArray[numpy.float32]
-    colorspace: str
-    values: Option[NDArray[numpy.float32]] = NOTHING
-    covered: ClassVar[float] = 0.5
-
-    @property
-    def uniform(self) -> Option[float]:
-        """Mean of the covered value samples within a thousandth of their magnitude, `Nothing` when they vary or none is covered."""
-        return self.values.filter(lambda held: held.size > 0 and float(numpy.ptp(held)) <= 1e-3 * max(1.0, float(numpy.abs(held).max()))).map(lambda held: float(held.mean()))
-
-    def formed(self, view: DisplayView, config: PyOpenColorIO.Config) -> Outcome[Self]:
-        """Returns the readback with its plane formed through a view into the view's colorspace."""
-        return view.image(config, self.plane, self.colorspace).map(lambda image: msgspec.structs.replace(self, plane=image.pixels, colorspace=image.colorspace))
+        return (source.shape[1], source.shape[0]) if isinstance(source := self.input, numpy.ndarray) else source
 
 
 # --- [SERVICES] -------------------------------------------------------------------------
@@ -314,8 +257,6 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
     world: ClassVar[Ownership[bpy.types.World]] = Ownership(kind=bpy.types.World, key="preview_world", saved=Saved.NEVER)
     image: ClassVar[Ownership[bpy.types.Image]] = Ownership(kind=bpy.types.Image, key="preview_image", saved=Saved.NEVER)
     input_group: ClassVar[Ownership[bpy.types.NodeTree]] = Ownership(kind=bpy.types.CompositorNodeTree, key="preview_input", saved=Saved.NEVER)
-    capture: ClassVar[Ownership[bpy.types.NodeTree]] = Ownership(kind=bpy.types.CompositorNodeTree, key="preview_capture", saved=Saved.NEVER)
-    viewer_capture: ClassVar[Ownership[bpy.types.NodeTree]] = Ownership(kind=bpy.types.CompositorNodeTree, key="preview_viewer", saved=Saved.NEVER)
     value: ClassVar[Key] = "value"
 
     # --- [STAGES]
@@ -354,7 +295,7 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
         height, width, _ = pixels.shape
         tag = Tag(space=Some(bpy.data.colorspace.working_space), alpha=Some("PREMUL"))
 
-        def built() -> Outcome[bpy.types.Image]:
+        def new_image() -> Outcome[bpy.types.Image]:
             created_img = catch(bpy.data.images.new, exception=RuntimeError)("Preview Input", width=width, height=height, alpha=True, float_buffer=True)
             return kept_block(created_img.map_error(partial(Fault.of, HostReason.REFUSED, self.image.key)), lambda image: tag.applied(image).map(lambda _: image))
 
@@ -364,11 +305,11 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             return (
                 (Ok(None) if tuple(image.size) == (width, height) else catch(image.scale, exception=RuntimeError)(width, height).map_error(partial(Fault.of, HostReason.REFUSED, self.image.key)))
                 .bind(lambda _: filled(image, pixels))
-                .bind(lambda _: expressions.built(self.input_group.key, face, {"image": source}, bpy.types.CompositorNodeTree, name=Some("Preview Input")))
+                .bind(lambda _: built(self.input_group.key, face, {"image": source}, bpy.types.CompositorNodeTree, name=Some("Preview Input")))
                 .bind(lambda group: made(msgspec.structs.replace(group, saved=Saved.NEVER), identity))
             )
 
-        return self.image.made(identity, built).bind(graphed)
+        return self.image.made(identity, new_image).bind(graphed)
 
     def stacked(self, identity: Identity, staging: Staging, scene: bpy.types.Scene, release: ExitStack) -> Outcome[Restoring]:
         """Appends input and routed entries with their source inputs, removed when `release` closes, then runs the stack's placement, returning its removal."""
@@ -537,162 +478,70 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
     # --- [READBACK]
 
     def rendered(self, identity: Identity, staging: Staging) -> Outcome[Readback]:
-        """Renders staging using zero-EXR GUI `CompositorNodeViewer` readback when available, with single-pass `CompositorNodeOutputFile` fallback for background mode and value AOVs."""
-        size = staging.size
+        """Stages the scene, renders it, and reads its compositor output."""
 
-        def domain_image() -> tuple[Expr, Expr]:
-            image = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
-            domain = Expr(kind=bpy.types.CompositorNodeBlankImage, inputs=(("Size", size),), socket="Image", socket_type=bpy.types.NodeSocketColor, key=Some("domain"))
-            fitted_rgba = with_alpha(typed_mix(bpy.types.NodeSocketColor, 1.0, domain, image, blend="MIX"), image["Alpha"])
-            return image, fitted_rgba
-
-        def execute_render(scene: bpy.types.Scene) -> Outcome[object]:
+        def render(scene: bpy.types.Scene) -> Outcome[object]:
             return self.render.rendered(identity, scene, RenderCall(), rasters=staging.rasters) if isinstance(self.render, StagedRender) else self.render(identity, scene, RenderCall())
 
-        def gui_viewer_readback(scene: bpy.types.Scene, release: ExitStack) -> Outcome[Option[Readback]]:
-            """Zero-EXR GUI fast path: routes final RGBA into `CompositorNodeViewer` and reads `scene.viewer_image` in memory."""
-            image, fitted_rgba = domain_image()
-            viewer_node = Expr(kind=bpy.types.CompositorNodeViewer, inputs=(("Image", fitted_rgba),), key=Some("viewer"))
-            group_built = (
-                expressions
-                .built(
-                    self.viewer_capture.key,
-                    Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)),
-                    {COLOR_RESULT.key: image.keeping(viewer_node)},
-                    bpy.types.CompositorNodeTree,
-                    name=Some("Preview Viewer"),
-                )
-                .map(lambda group: msgspec.structs.replace(group, saved=Saved.NEVER))
-                .bind(lambda group: made(group, identity))
-                .bind(lambda tree: added_entry(release, scene, tree))
-            )
-
-            def read_viewer(_: object) -> Outcome[Option[Readback]]:
-                viewer = scene.viewer_image
-                if viewer is None or not viewer.has_data:
-                    return Ok(NOTHING)
-                width, height = int(viewer.size[0]), int(viewer.size[1])
-                if (width, height) != size or viewer.channels < 4:
-                    return Ok(NOTHING)
-                buf = numpy.empty((height, width, viewer.channels), dtype=numpy.float32)
-                return read_pixels_into(viewer, buf).map(lambda raw: Some(Readback(plane=numpy.ascontiguousarray(raw[::-1, :, :4], dtype=numpy.float32), colorspace=bpy.data.colorspace.working_space)))
-
-            return group_built.bind(lambda _: execute_render(scene)).bind(read_viewer)
-
-        def file_output_readback(scene: bpy.types.Scene, release: ExitStack) -> Outcome[Readback]:
-            """Truthful single-pass `CompositorNodeOutputFile` fallback for background mode, value AOVs, or viewer-size mismatch."""
-
-            def declared(value: Option[str], output: OutputFormat, *, paths: Mapping[CaptureItem, Path]) -> Outcome[None]:
-                image, fitted_rgba = domain_image()
-                passes = value.map(lambda name: {CaptureItem.VALUE: name, CaptureItem.COVERAGE: "Alpha"}).default_value({})
-                sources: dict[CaptureItem, Expr] = {
-                    CaptureItem.IMAGE: fitted_rgba,
-                    **{key: Expr(kind=bpy.types.CompositorNodeRLayers, members={"scene": IdName.of(scene)}, socket=socket) for key, socket in passes.items()},
-                }
-                files = Expr(
-                    kind=bpy.types.CompositorNodeOutputFile,
-                    inputs=tuple(sources.items()),
-                    members={Pathed.directory.path: bpy.app.tempdir, Pathed.file_name.path: "", **output.members(("format",))},
-                    content=Some(FileItems(items={key: FileItem(name=paths[key].stem, socket_type=DATA_TYPES[term.socket_type]) for key, term in sources.items()})),
-                )
-                return (
-                    expressions
-                    .built(
-                        self.capture.key,
-                        Interface(inputs=(COLOR_INPUT,), outputs=(COLOR_RESULT,)),
-                        {COLOR_RESULT.key: image.keeping(files)},
-                        bpy.types.CompositorNodeTree,
-                        name=Some("Preview Capture"),
-                    )
-                    .map(lambda group: msgspec.structs.replace(group, saved=Saved.NEVER))
-                    .bind(lambda group: made(group, identity))
-                    .bind(lambda tree: added_entry(release, scene, tree))
-                    .map(lambda _: None)
-                )
-
-            def stored() -> Outcome[OutputFormat]:
-                linear = Colorspace(name=bpy.data.colorspace.working_space)
-                return OutputFormat.exr(Output.DATA, layered=False).map(
-                    lambda held: msgspec.structs.replace(held, color_mode="RGBA", color_management="OVERRIDE", use_exr_interleave=False, linear_colorspace_settings=linear)
-                )
-
-            def covered(values: NDArray[numpy.float32], coverage: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-                mask = coverage[..., 0] > Readback.covered
-                return values[..., 0][mask] / coverage[..., 0][mask]
-
-            def readback(paths: Mapping[CaptureItem, Path]) -> Outcome[Readback]:
-                def read_item(key: CaptureItem, channels: tuple[str, ...]) -> Outcome[NDArray[numpy.float32]]:
-                    return Multilayer.read(paths[key]).bind(lambda file: file.picked(("",), channels))
-
-                sampled = combined(lambda val, cov: Some(covered(val, cov)), read_item(CaptureItem.VALUE, ("R",)), read_item(CaptureItem.COVERAGE, ("R",))) if staging.value else Ok(NOTHING)
-                return combined(lambda plane, values: Readback(plane=plane, colorspace=bpy.data.colorspace.working_space, values=values), read_item(CaptureItem.IMAGE, ("R", "G", "B", "A")), sampled)
-
-            paths = {key: Path(bpy.app.tempdir, f"{scene.session_uid}_{self.capture.key}_{key}.exr") for key in CaptureItem}
-            value = Some(identity.identifier(self.value)) if staging.value else NOTHING
-            release.callback(released_step, identity, partial(unlinked_captures, paths))
-            match value:
-                case Some(name):
-                    aovs = scene.view_layers[0].aovs
-                    aov = aovs.add()
-                    release.callback(aovs.remove, aov)
-                    aov.name, aov.type = name, "VALUE"
-                case Nothing():
-                    pass
-            return stored().bind(lambda output: declared(value, output, paths=paths)).bind(lambda _: unlinked_captures(paths)).bind(lambda _: execute_render(scene)).bind(lambda _: readback(paths))
-
-        def captured(scene: bpy.types.Scene) -> Outcome[Readback]:
-            if not bpy.app.background and not staging.value:
-                with ExitStack() as viewer_release:
-                    fast = gui_viewer_readback(scene, viewer_release)
-                match fast:
-                    case Ok(Some(result)):
-                        return Ok(result)
-                    case Error(faults):
-                        return Error(faults)
-                    case Ok(Nothing()):
-                        pass
-            with ExitStack() as fallback_release:
-                return file_output_readback(scene, fallback_release)
-
+        value = Some(identity.identifier(self.value)) if staging.value else NOTHING
         with intermediate(identity, staging.source), self.staged(identity, staging) as staged:
-            return staged.bind(captured)
+            return staged.bind(lambda scene: capture(identity, render, scene, size=staging.size, value=value))
 
-    def sampled(self, identity: Identity, scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...], pixels: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
-        """Renders float pixels through entries without adding formation."""
+    def sampled(
+        self,
+        identity: Identity,
+        scene: bpy.types.Scene,
+        entries: tuple[bpy.types.SceneCompositorEffect, ...],
+        pixels: NDArray[numpy.float32],
+        *,
+        viewpoint: CameraPose | bpy.types.Object | None = None,
+        working: WorkingSpace | str | None = None,
+    ) -> Outcome[NDArray[numpy.float32]]:
+        """Renders pixels through entries, with an optional round trip from another working space."""
         channels = pixels.shape[2]
         lighting = PreviewLighting()
         stack = PreviewStack(routed=tuple(RoutedEntry(entry=entry, group=group) for entry in entries for group in option.of_optional(entry.node_group).to_list()))
-        return (
-            lighting
-            .prepared()
-            .bind(lambda prepared: self.rendered(identity, Staging(source=scene, input=pixels, world=prepared[0], sun=lighting.sun, stack=stack)))
-            .map(lambda readback: readback.plane[..., :channels])
-        )
+        point = CameraPose.TOP if viewpoint is None else viewpoint
+
+        def sampled(plane: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
+            return (
+                lighting
+                .prepared()
+                .bind(lambda prepared: self.rendered(identity, Staging(source=scene, input=plane, world=prepared[0], sun=lighting.sun, stack=stack, viewpoint=point)))
+                .map(lambda readback: readback.plane[..., :channels])
+            )
+
+        match working:
+            case None:
+                return sampled(pixels)
+            case _:
+                config, host = PyOpenColorIO.GetCurrentConfig(), bpy.data.colorspace.working_space
+                return joined(
+                    lambda forward, reverse: sampled(pixels if forward.isNoOp() else applied(forward, pixels)).map(lambda plane: plane if reverse.isNoOp() else applied(reverse, plane)),
+                    space_processor(config, working, host),
+                    space_processor(config, host, working),
+                )
 
     def sampled_from(self, identity: Identity, source: Handle[bpy.types.Scene], entries: tuple[str, ...], pixels: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
         """Resolves a deferred scene and ordered entry names before sampling, retaining missing-source faults."""
-        match source.resolve():
-            case Ok(scene):
-                held = {entry.name: entry for entry in scene.compositor_effects}
-                return accumulated(option.of_optional(held.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=name)) for name in entries).bind(
-                    lambda chosen: self.sampled(identity, scene, chosen, pixels)
-                )
-            case Error(faults):
-                return Error(faults)
+        return source.resolve().bind(
+            lambda scene: accumulated(
+                option.of_optional(scene.compositor_effects.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, scene.compositor_effects, member=name)) for name in entries
+            ).bind(lambda chosen: self.sampled(identity, scene, chosen, pixels))
+        )
 
     # --- [REGISTRATION]
 
-    def acquisitions(self, _identity: Identity) -> Acquisitions:
-        """Returns owned preview scene, world, input, capture, viewer, surfaces, camera, and light."""
+    @property
+    def ownerships(self) -> tuple[BlockOwnership, ...]:
+        """Declarations for blocks created by staging and capture."""
         return (
-            RENDER_ORIGINS,
-            INTERMEDIATES,
             self.scene,
             self.world,
             self.image,
             self.input_group,
-            self.capture,
-            self.viewer_capture,
+            CAPTURE,
+            VIEWER,
             *(row for piece in SURFACE_OBJECTS.values() for row in (piece.objects, piece.data)),
             CAMERA_OBJECT.objects,
             CAMERA_OBJECT.data,
@@ -700,27 +549,13 @@ class PreviewScene(msgspec.Struct, frozen=True, kw_only=True):
             SUN_OBJECT.data,
         )
 
+    def runtime_blocks(self, identity: Identity, /) -> tuple[bpy.types.ID, ...]:
+        """Returns the service's runtime data held by this registration."""
+        return tuple(block for owner in self.ownerships for block, _ in owner.held(identity) if block.is_runtime_data)
 
-class PreviewRuntime(msgspec.Struct, frozen=True, kw_only=True):
-    """High-level preview sampling runtime shared across LUT baking, metering, and tone response scopes."""
-
-    preview: PreviewScene = PreviewScene()
-
-    def sample(
-        self, identity: Identity, scene: bpy.types.Scene, entries: tuple[bpy.types.SceneCompositorEffect, ...], plane: NDArray[numpy.float32], *, working: WorkingSpace | str | None = None
-    ) -> Outcome[NDArray[numpy.float32]]:
-        """Samples `plane` through `entries`, converting cleanly to/from `working` when specified."""
-        config = PyOpenColorIO.GetCurrentConfig()
-        host_working = str(bpy.data.colorspace.working_space)
-        if working is None:
-            return self.preview.sampled(identity, scene, entries, plane)
-        return paired(space_processor(config, working, host_working), space_processor(config, host_working, working)).bind(
-            lambda procs: self.preview.sampled(identity, scene, entries, plane if procs[0].isNoOp() else applied(procs[0], plane)).map(lambda out: out if procs[1].isNoOp() else applied(procs[1], out))
-        )
-
-    def acquisitions(self, identity: Identity) -> Acquisitions:
-        """Acquires the underlying `PreviewScene`."""
-        return self.preview.acquisitions(identity)
+    def acquisitions(self, _identity: Identity) -> Acquisitions:
+        """Registers staging and capture ownership with render tracking."""
+        return (RENDER_ORIGINS, INTERMEDIATES, *self.ownerships)
 
 
 class Sampling(msgspec.Struct, frozen=True, kw_only=True):
@@ -761,157 +596,13 @@ class Sampling(msgspec.Struct, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def viewer_texture(scene: bpy.types.Scene) -> Option[gpu.types.GPUTexture]:
-    """Binds `scene.viewer_image` directly as a zero-copy GPU texture when available in GUI mode."""
-    viewer = scene.viewer_image
-    if bpy.app.background or viewer is None or not viewer.has_data:
-        return NOTHING
-    try:
-        return Some(gpu.texture.from_image(viewer))
-    except (AttributeError, RuntimeError, ValueError):
-        return NOTHING
-
-
-def lighting_for(kind: RenderKind, requested: PreviewLighting) -> PreviewLighting:
-    """Returns field lighting or clay's fixed ambient strength and key light."""
-    return msgspec.structs.replace(requested, strength=0.25, key=4.0, aim=(CLAY_AIM.x, CLAY_AIM.y, CLAY_AIM.z)) if kind is RenderKind.GEOMETRY_CLAY else requested
-
-
-def node_named(tree: bpy.types.NodeTree, name: str) -> Outcome[bpy.types.Node]:
-    """Reads one native node, retaining its missing-key cause."""
-    return option.of_optional(tree.nodes.get(name)).to_result_with(partial(Fault.of, Reason.ABSENT, tree.nodes, member=name))
-
-
-def copied_block[T: bpy.types.ID](identity: Identity, block: T, copies: ExitStack) -> Outcome[T]:
-    """Copies a block under the preview route ownership for the copies' scope."""
-    refused = partial(Fault.of, HostReason.REFUSED, block)
-
-    def built() -> Outcome[T]:
-        return catch(block.copy, exception=RuntimeError)().map_error(refused).bind(lambda copied: option.of_optional(copied).to_result_with(refused))
-
-    return Ownership(kind=type(block), key="preview_route", saved=Saved.NEVER, single=False).made(identity, built, scope=Some(copies))
-
-
-def rendered(identity: Identity, preview: PreviewScene, target: PreviewTarget, size: int, lighting: PreviewLighting, world: Graph) -> Outcome[Readback]:
-    """Renders a geometry or field target through routed copies in the preview scene, formed through the scene view."""
-    editor = target.editor
-    aov = Some(identity.identifier(PreviewScene.value)) if target.valued else NOTHING
-
-    def staged(scene: bpy.types.Scene, **changes: object) -> Staging:
-        return msgspec.structs.replace(Staging(source=scene, input=(size, size), world=world, sun=lighting.sun), **changes)
-
-    def swatched() -> Outcome[bpy.types.Material]:
-        def graph(source: bpy.types.Node, name: Option[str]) -> Outcome[Graph]:
-            own: Members = {member.path: member.read(source) for member in Descriptor.saved(source, lambda prop: not prop.is_readonly and prop.identifier not in bpy.types.Node.bl_rna.properties)}
-            coordinates = Expr(kind=bpy.types.ShaderNodeTexCoord, socket="Generated", socket_type=bpy.types.NodeSocketVector, key=Some("coordinates"))
-            inputs = tuple(
-                (item.identifier, coordinates if item.type == "VECTOR" else found.read(item))
-                for item in source.inputs
-                if not item.is_linked
-                for found in Descriptor.resolve(item, ("default_value",), bpy.types.Property).to_option().to_list()
-            )
-            field = Expr(kind=type(source), inputs=inputs, members=own, socket=target.socket, key=Some("field"))
-            emission = Expr(kind=bpy.types.ShaderNodeEmission, inputs=(("Color", field),), socket="Emission", key=Some("emission"))
-            roots = (
-                Expr(kind=bpy.types.ShaderNodeOutputMaterial, inputs=(("Surface", emission),), members={"target": "ALL"}, key=Some("output")),
-                *(Expr(kind=bpy.types.ShaderNodeOutputAOV, inputs=(("Value", field),), members={"aov_name": held}, key=Some("aov")) for held in name.to_list()),
-            )
-            return expressions.lowered(bpy.types.ShaderNodeTree, *roots)
-
-        found: Outcome[bpy.types.Node] = (
-            editor.held().bind(lambda root: editor.tree(root).to_result_with(partial(Fault.of, Reason.ABSENT, editor, member=target.node))).bind(lambda tree: node_named(tree, target.node))
-        )
-        material = SWATCH.created(identity, bpy.data.materials.new, "Swatch")
-        return joined(lambda node, mat: joined(lambda graphed, tree: reconciled(graphed, tree, identity), graph(node, aov), tree_of(mat)).map(lambda _: mat), found, material)
-
-    def routed[H: Holder](holder: H, copies: ExitStack) -> Outcome[tuple[H, bpy.types.NodeSocket]]:
-        def exposed(inner: bpy.types.NodeTree, source: bpy.types.NodeSocket) -> Outcome[str]:
-            return (
-                active_output(inner)
-                .bind(lambda output: socket_at(output.inputs, "__extend__"))
-                .bind(lambda extend: linked_sockets(inner, source, extend, handle_dynamic_sockets=True))
-                .map(lambda link: endpoints(link)[3].identifier)
-            )
-
-        def entered(node: bpy.types.Node) -> Outcome[bpy.types.NodeTree]:
-            group = group_tree(node).to_result_with(partial(Fault.of, Reason.ABSENT, node, member=bpy.types.NodeTree))
-            return group.bind(lambda inner: copied_block(identity, inner, copies)).bind(lambda inner: written(node, ("node_tree",), inner).map(lambda _: inner))
-
-        def outward(tree: bpy.types.NodeTree) -> Outcome[bpy.types.NodeSocket]:
-            return reduce(
-                lambda held, name: held.bind(lambda state: node_named(state[0], name).bind(lambda node: entered(node).map(lambda inner: (inner, ((node, inner), *state[1]))))),
-                target.editor.groups,
-                Ok((tree, ())),
-            ).bind(
-                lambda state: reduce(
-                    lambda source, parent: source.bind(lambda socket: exposed(parent[1], socket).bind(lambda identifier: socket_at(parent[0].outputs, identifier))),
-                    state[1],
-                    node_named(state[0], target.node).bind(lambda node: socket_at(node.outputs, target.socket)),
-                )
-            )
-
-        return copied_block(identity, holder, copies).bind(lambda copy: tree_of(copy).bind(outward).map(lambda socket: (copy, socket)))
-
-    def clayed(copies: ExitStack) -> Outcome[bpy.types.Object]:
-        def material_set(group: bpy.types.NodeTree, upstream: bpy.types.NodeSocket, material: bpy.types.Material) -> Outcome[None]:
-            def connected(output: bpy.types.NodeGroupOutput, node: bpy.types.Node) -> Outcome[None]:
-                return accumulated((
-                    socket_at(node.inputs, "Geometry").bind(lambda socket: linked_sockets(group, upstream, socket)),
-                    socket_at(node.outputs, "Geometry").bind(lambda socket: linked_sockets(group, socket, output.inputs[0])),
-                    socket_at(node.inputs, "Material").bind(lambda socket: written(socket, ("default_value",), material)),
-                )).map(lambda _: None)
-
-            return joined(connected, active_output(group), created(group, bpy.types.GeometryNodeSetMaterial))
-
-        def prepared(source: bpy.types.Object, held: tuple[Holder, bpy.types.NodeSocket], material: bpy.types.Material) -> Outcome[bpy.types.Object]:
-            holder, socket = held
-            return joined(
-                lambda group, copied: accumulated((
-                    written(copied, ("hide_render",), value=False),
-                    written(copied, ("hide_viewport",), value=False),
-                    written(modifier := copied.modifiers[editor.modifier], ("node_group",), group),
-                    written(modifier, ("show_viewport",), value=True),
-                    written(modifier, ("show_render",), value=True),
-                    *(
-                        written(later, (member,), value=False)
-                        for later in itertools.dropwhile(lambda modifier: modifier.name != editor.modifier, copied.modifiers)
-                        if later.name != editor.modifier
-                        for member in ("show_viewport", "show_render")
-                    ),
-                    material_set(group, socket, material),
-                )).map(lambda _: copied),
-                tree_of(holder),
-                copied_block(identity, source, copies),
-            )
-
-        clay = CLAY.created(identity, bpy.data.materials.new, "Clay").bind(lambda mat: shaded(mat, Clay(), identity))
-        return joined(prepared, editor.item.resolve(), editor.held().bind(lambda group: routed(group, copies)), clay)
-
-    def sourced(scene: bpy.types.Scene) -> Outcome[Readback]:
-        with intermediate(identity, scene), ExitStack() as copies:
-            match target.kind:
-                case RenderKind.GEOMETRY_CLAY:
-                    staging = clayed(copies).map(lambda subject: staged(scene, viewpoint=subject))
-                case RenderKind.FIELD_SWATCH:
-                    staging = swatched().map(lambda material: staged(scene, material=Some(material), surface=Some(lighting.surface), value=target.valued))
-            return staging.bind(lambda desired: preview.rendered(identity, desired)).bind(lambda readback: readback.formed(viewed(scene), PyOpenColorIO.GetCurrentConfig()))
-
-    return editor.scene.resolve().bind(sourced)
-
-
 def released_step(identity: Identity, step: Callable[[], Outcome[object]]) -> None:
     """Runs one release step, logging its faults."""
     identity.telemetry.faulted(step())
 
 
-def unlinked_captures(paths: Mapping[CaptureItem, Path]) -> Outcome[None]:
-    """Deletes capture files a fallback render writes, absent ones included."""
-    return accumulated(catch(path.unlink, exception=OSError)(missing_ok=True).map_error(partial(Fault.of, Reason.UNWRITABLE, path)) for path in paths.values()).map(lambda _: None)
-
-
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-NODE_PREVIEWS: Final = Preference(key="node_previews", form=NodePreviews)
 SURFACE_OBJECTS: Final[Mapping[PreviewMesh, PreviewObject[bpy.types.Mesh]]] = MappingProxyType({
     shape: PreviewObject(
         data=Ownership(kind=bpy.types.Mesh, key=f"preview_{shape.name.lower()}", saved=Saved.NEVER), created=lambda data, name: data.meshes.new(name), seeded=shape.filled, rest=shape.rest
@@ -927,25 +618,4 @@ SUN_OBJECT: Final[PreviewObject[bpy.types.Light]] = PreviewObject(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "NODE_PREVIEWS",
-    "SURFACES",
-    "Ambient",
-    "CameraPose",
-    "NodePreviews",
-    "PreviewLighting",
-    "PreviewMesh",
-    "PreviewRuntime",
-    "PreviewScene",
-    "PreviewStack",
-    "Readback",
-    "Restoring",
-    "RoutedEntry",
-    "Sampling",
-    "Staging",
-    "Studio",
-    "White",
-    "lighting_for",
-    "rendered",
-    "viewer_texture",
-]
+__all__ = ["Ambient", "CameraPose", "PreviewLighting", "PreviewMesh", "PreviewScene", "PreviewStack", "Restoring", "RoutedEntry", "Sampling", "Staging", "Studio", "White"]

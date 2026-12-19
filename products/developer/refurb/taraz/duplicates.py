@@ -44,8 +44,9 @@ from mypy.nodes import (
 from mypy.types import AnyType, CallableType, get_proper_type
 
 from .edits import Edit
+from .modules import Module
 from .patterns import captured
-from .rules import File, Rule
+from .rules import Rule
 from .symbols import fullname
 from .traversal import descended, fields, steps
 
@@ -115,10 +116,9 @@ class ErrorDuplicateDefinition(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports repeated definitions of one module, class, or function body against the first matching computation."""
-        named = frozenset(found.callee for found in file.nodes(CallExpr) if any(found.arg_names))
-        called = frozenset(found.callee for found in file.nodes(CallExpr))
+        positional = frozenset(found.callee for found in file.nodes(CallExpr) if not any(found.arg_names))
 
         def computed(function: FuncDef) -> tuple[Hashable, bool] | None:
             """Key of a typed function of single assignments and a result past one name or literal, and whether it is a traversal callers collect or take the first result of."""
@@ -139,7 +139,7 @@ class ErrorDuplicateDefinition(Rule):
                     )
                     bound: dict[SymbolNode, int] = dict(zip(chain((argument.variable for argument in function.arguments), (variable for variable, _, _ in held)), count()))
                     argument = returned.args[0] if isinstance(returned, CallExpr) and returned.arg_names == [None] else returned
-                    taken = captured(returned, "tuple(query)") or captured(returned, "next(query, None)") or captured(argument, "next(query, None)")
+                    taken = captured(returned, "tuple(query)", "next(query, None)") or captured(argument, "next(query, None)")
                     traversal = taken if isinstance(taken, GeneratorExpr) else None
                     keys = tuple(
                         tuple(key for key, _ in descended((_branched(value, bound),), lambda part: starmap(_branched, part[1]))) for value in (*(value for _, _, value in held), traversal or returned)
@@ -156,8 +156,7 @@ class ErrorDuplicateDefinition(Rule):
 
         def merged(function: FuncDef, owner: FuncDef) -> tuple[Edit, ...]:
             """The repeated function's calls through the first, none where one passes a parameter by name or reads the function as a value."""
-            reads = tuple(found for found in file.nodes(NameExpr) if found.node is function)
-            return file.inlined(function, function, owner.name) if all(read in called and read not in named for read in reads) else ()
+            return file.inlined(function, function, owner) if positional.issuperset(file.references.get(function, ())) else ()
 
         def repeated(siblings: Iterable[object], inherited: frozenset[str]) -> Iterable[Self]:
             functions = tuple(found for found in siblings if isinstance(found, FuncDef) and not found.name.startswith("__") and found.name not in inherited)

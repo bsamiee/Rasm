@@ -11,7 +11,8 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, Owner, paired, Reason, revert, transfer, Tree
+from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
+from rasm.records.trees import Owner, revert, transfer, Tree
 
 from ...errors import HostReason
 from .descriptors import converted_value, Descriptor, sequenced, Value, written

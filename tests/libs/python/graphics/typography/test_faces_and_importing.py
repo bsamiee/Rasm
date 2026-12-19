@@ -9,13 +9,14 @@ import httpx2
 from hypothesis import given, strategies
 import pytest
 
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
 from rasm.testing.fonts import draw_ttf
+from rasm.testing.outcomes import refused, settled
 from rasm.typography.faces.coverage import Coverage
 from rasm.typography.faces.declaration import Face, OrnamentFace, TextNaskh
-from rasm.typography.faces.glyphs import Control, Digit, fetched, Glyph, Joining, Letter, Ligature, Mark, Ornament, Sign, Space
+from rasm.typography.faces.glyphs import Control, Digit, Glyph, Letter, Ligature, Mark, Ornament, Sign, Space
 from rasm.typography.faces.importing import imported
+from rasm.typography.faces.joining import fetched, Joining
 from rasm.typography.faces.layout import Contextual, Ligatures, Single
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

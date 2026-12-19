@@ -15,17 +15,20 @@ from rasm.blender.commands.operators import Answer, Call, Done, Operator, Unchan
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.rna.paths import rooted
 from rasm.blender.data.rna.snapshots import assigned, Snapshot
-from rasm.blender.nodes.graph import Expr
 from rasm.blender.nodes.interface import Interface, Socket
+from rasm.blender.nodes.terms import Expr
 from rasm.blender.render.color import spaces
 from rasm.blender.render.color.spaces import DISPLAY_NODE, DisplayFollowing, HdrWindow, NO_LOOK, viewed
 from rasm.blender.render.compositor.color_ops import convert_to_display, eetf
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, entered, GraphInputs, Holds, Mix, Named, Seeded
-from rasm.blender.render.compositor.workspace import READ
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix
+from rasm.blender.render.compositor.entries import Named
+from rasm.blender.render.compositor.holds import Holds
+from rasm.blender.render.compositor.inputs import entered, GraphInputs
+from rasm.blender.render.compositor.viewers import READ
 from rasm.imaging.analysis.metering import Samples
 from rasm.imaging.color.processors import converted, DisplayView
 from rasm.imaging.files.images import ImageFile
-from rasm.records import combined, Fault, Outcome, Reason
+from rasm.records.faults import combined, Fault, Outcome, Reason
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -93,11 +96,7 @@ def formation_entries(identity: Identity, scene: bpy.types.Scene) -> Iterator[bp
 def store_followed(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, _node: bpy.types.CompositorNodeConvertToDisplay, view: DisplayView) -> Outcome[bool]:
     """Stores the matched display view on `entry`, preserving its exposure and gamma."""
     return formation.revised(
-        identity,
-        scene,
-        entry,
-        lambda record: Ok(msgspec.structs.replace(record, display_view=msgspec.structs.replace(view, exposure=record.display_view.exposure, gamma=record.display_view.gamma))),
-        form=Formation,
+        identity, scene, entry, lambda record: Ok(msgspec.structs.replace(record, display_view=msgspec.structs.replace(view, exposure=record.display_view.exposure, gamma=record.display_view.gamma)))
     )
 
 
@@ -108,7 +107,7 @@ def displays(identity: Identity, scene: bpy.types.Scene) -> tuple[tuple[bpy.type
 
 def formed_view(identity: Identity, scene: bpy.types.Scene) -> Outcome[Option[DisplayView]]:
     """Returns the earliest formation entry's view, Nothing without one."""
-    return formation.current(identity, scene, form=Formation).map(lambda found: found.map(lambda record: record.display_view))
+    return formation.current(identity, scene).map(lambda found: found.map(lambda record: record.display_view))
 
 
 def current_view(identity: Identity, scene: bpy.types.Scene) -> Outcome[DisplayView]:
@@ -143,7 +142,7 @@ def reformed(identity: Identity, scene: bpy.types.Scene, change: Callable[[Displ
     return (
         option
         .of_optional(next(formation.entries(identity, scene), None))
-        .map(lambda entry: formation.revised(identity, scene, entry, lambda record: Ok(msgspec.structs.replace(record, display_view=change(record.display_view))), form=Formation))
+        .map(lambda entry: formation.revised(identity, scene, entry, lambda record: Ok(msgspec.structs.replace(record, display_view=change(record.display_view)))))
         .default_with(unformed_write)
     )
 
@@ -175,19 +174,17 @@ def encode_formation(call: Call[Named]) -> Outcome[Answer]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 formation: Final = CompositorEffect(
-    record=Formation,
+    Formation,
     mix=Mix.REPLACE,
     pointwise=True,
     scale=EffectScale.BROAD,
     synonyms=("display", "formation", "view transform", "agx", "aces", "filmic", "srgb", "p3", "hdr", "ocio", "output"),
-    main=None,
-    usual=None,
-    source=Seeded(seed=lambda scene: Formation(display_view=viewed(scene))),
+    source=lambda scene: Formation(display_view=viewed(scene)),
     holds=Holds(scene=unformed),
     registers=(Operator(form=Named, run=encode_formation), DisplayFollowing(entries=formation_entries, on_match=store_followed)),
 )
 peak_mapping: Final = CompositorEffect(
-    record=PeakMapping,
+    PeakMapping,
     interface=Interface(inputs=(SOURCE_PEAK, TARGET_PEAK, DISPLAY_BLACK, KNEE_OFFSET)),
     pointwise=True,
     scale=EffectScale.BROAD,

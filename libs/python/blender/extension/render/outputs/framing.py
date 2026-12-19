@@ -16,7 +16,8 @@ import numpy
 import OpenImageIO
 
 from rasm.imaging.geometry.frames import Raster, Region
-from rasm.records import accumulated, Case, Fault, joined, NonNegative, Outcome, paired, Reason
+from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Reason
+from rasm.records.fields import Case, NonNegative
 
 from ...commands.operators import Answer, answered, Call, Empty, Operator
 from ...data.lifecycle.identity import Identity, Key
@@ -28,9 +29,12 @@ from ...data.rna.restoration import BeforeAfter
 from ...data.rna.snapshots import assigned, Snapshot
 from ...errors import HostReason
 from ...scene.cameras import render_cameras, widened
-from ...settings.attachments import Attached, Attachment, Recovery, Stored
+from ...settings.attachments import Attached, Attachment
+from ...settings.recovery import Recovery
+from ...settings.storage import Stored
 from ...ui.elements.menus import Append
-from ...ui.layout.rows import Label
+from ...ui.layout.text import Label
+from ...ui.resources.previews import ensure_gpu
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -300,12 +304,8 @@ class Framed(msgspec.Struct, frozen=True, kw_only=True):
 
 
 def gpu_texture_limit() -> int:
-    """Derives the active GPU maximum 2D texture dimension via `gpu.capabilities`, falling back safely before headless `gpu.init()`."""
-    try:
-        limit = int(gpu.capabilities.max_texture_size_get())
-    except (AttributeError, RuntimeError):
-        return DEFAULT_GPU_TEXTURE_LIMIT
-    return limit if limit > 0 else DEFAULT_GPU_TEXTURE_LIMIT
+    """Reads the device limit after acquiring the background context when necessary."""
+    return ensure_gpu().map(lambda _: gpu.capabilities.max_texture_size_get()).to_option().filter(lambda limit: limit > 0).default_value(DEFAULT_GPU_TEXTURE_LIMIT)
 
 
 def capacity(scene: bpy.types.Scene, size: tuple[int, int]) -> Outcome[None]:

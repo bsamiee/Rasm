@@ -1,6 +1,5 @@
 """Darkroom compositor stacks of the grade, optics, and film catalog regimes sampled over HD and UHD linear plates through the catalog's preview scene, on the CPU and the hardware compositor."""
 
-from collections.abc import Callable, Mapping
 from types import SimpleNamespace
 from typing import Literal
 
@@ -9,24 +8,14 @@ import gpu
 import numpy
 import pytest
 
-from rasm.blender.data.lifecycle.identity import Key
-from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.render.compositor.effects import CompositorEffect
 from rasm.blender_host.pixels import assert_non_black, assert_pixels_close
-from rasm.blender_host.plugin import PreviewSampler
+from rasm.blender_host.sampling import PreviewSampler
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-REGIMES = (
-    pytest.param(lambda catalog, stops: ((catalog.exposure, {stops: 0.5}), (catalog.primary, None), (catalog.white_balance, None), (catalog.curves, None)), id="effects=grade"),
-    pytest.param(lambda catalog, _stops: ((catalog.bloom, None), (catalog.glare, None), (catalog.distortion, None), (catalog.aberration, None), (catalog.vignette, None)), id="effects=optics"),
-    pytest.param(
-        lambda catalog, stops: ((catalog.exposure, {stops: 0.35}), (catalog.halation, None), (catalog.grain, None), (catalog.neutral, None), (catalog.formation, None), (catalog.dither, None)),
-        id="effects=film",
-    ),
-)
+REGIMES = tuple(pytest.param(regime, id=f"effects={regime}") for regime in ("grade", "optics", "film"))
 SIZES = (pytest.param(1080, 1920, id="size=1920x1080"), pytest.param(2160, 3840, id="size=3840x2160"))
 DEVICES = (pytest.param("CPU", id="device=cpu"), pytest.param("GPU", id="device=gpu", marks=pytest.mark.blender_gpu))
 
@@ -42,7 +31,7 @@ def test_compositor_stacks(
     darkroom: SimpleNamespace,
     camera_scene: bpy.types.Scene,
     sampler: PreviewSampler,
-    regime: Callable[[SimpleNamespace, Key], tuple[tuple[CompositorEffect, Mapping[Key, Value] | None], ...]],
+    regime: Literal["grade", "optics", "film"],
     height: int,
     width: int,
     device: Literal["CPU", "GPU"],
@@ -55,8 +44,29 @@ def test_compositor_stacks(
         case "CPU":
             pass
     sampler.device(device)
-    stops = darkroom.module("effects.grade.exposure").STOPS.key
-    entries = tuple(darkroom.place(camera_scene, effect, values=values) for effect, values in regime(darkroom.catalog, stops))
+    load = darkroom.module
+    stops: float | None
+    match regime:
+        case "grade":
+            stops = 0.5
+            effects = (load("effects.grade.primary").primary, load("effects.grade.colorimetry").white_balance, load("effects.grade.curves").curves)
+        case "optics":
+            stops = None
+            glare = load("effects.optics.glare")
+            lens = load("effects.optics.lens")
+            effects = (glare.bloom, glare.glare, lens.distortion, lens.aberration, lens.vignette)
+        case "film":
+            stops = 0.35
+            effects = (
+                load("effects.optics.glare").halation,
+                load("effects.grade.grain").grain,
+                load("effects.formation.tone").neutral,
+                load("effects.formation.display").formation,
+                load("effects.finish.dither").dither,
+            )
+    exposure = load("effects.grade.exposure")
+    first = () if stops is None else (darkroom.place(camera_scene, exposure.exposure, values={exposure.STOPS.key: stops}),)
+    entries = (*first, *(darkroom.place(camera_scene, effect) for effect in effects))
     plate = synthetic_hdr_grid(height, width, channels=4, seed=42)
     reference = sampler(entries, plate)
     rendered = benchmark(sampler, entries, plate)

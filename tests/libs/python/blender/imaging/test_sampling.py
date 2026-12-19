@@ -13,8 +13,8 @@ from rasm.imaging.geometry.lenses import Aperture
 from rasm.imaging.sampling import tiles
 from rasm.imaging.sampling.integration import Estimate, footprint, integrated, Population, Precision, transmitted
 from rasm.imaging.sampling.tiles import blue_noise_tile, Pupil, ranks, rng, SEED_BOUND, Specks, stream, uniforms
-from rasm.records import content_hash
-from rasm.testing import settled
+from rasm.records.stores import content_hash
+from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

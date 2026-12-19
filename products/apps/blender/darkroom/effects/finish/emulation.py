@@ -14,21 +14,24 @@ from numpy.typing import NDArray
 import OpenImageIO
 
 from rasm.blender.nodes.expressions import EXPRESSIONS
-from rasm.blender.nodes.graph import Component, Expr, math, mixed, rgba, Scalar, switched, vector, where, xyz
-from rasm.blender.nodes.interface import decoded, Interface, InterfacePanel, MenuItem, Socket
+from rasm.blender.nodes.interface import decoded, Interface, InterfacePanel, Socket
+from rasm.blender.nodes.items import MenuItem
+from rasm.blender.nodes.terms import Component, Expr, math, mixed, rgba, Scalar, switched, vector, where, xyz
 from rasm.blender.nodes.textures import WhiteNoise
 from rasm.blender.render.compositor.color_ops import from_ycc, ycc
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, FRAME_SCALE, GraphInputs, Mix, path_key, precise, Prepared, Stage, toggled, value
+from rasm.blender.render.compositor.coordinates import Border, dimensions, extended, uv_mapped
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise, Prepared, Stage
 from rasm.blender.render.compositor.filters import blurred
-from rasm.blender.render.compositor.geometry import Border, dimensions, extended, uv_mapped
-from rasm.blender.render.compositor.optics import CLOCK, Clock, clocked, origin, SEED, timing
+from rasm.blender.render.compositor.inputs import FRAME_SCALE, GraphInputs, path_key, toggled, value
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED, timing
 from rasm.blender.render.outputs.framing import capacity
 from rasm.imaging.color.colorimetry import ycbcr_weights
 from rasm.imaging.files.buffers import associated, Depth, located, pixels, rescaled, resized, unassociated
-from rasm.imaging.files.images import generations, Subsampling
+from rasm.imaging.files.formats import generations, Subsampling
 from rasm.imaging.geometry.arithmetic import Elementwise, gaussian, Namespace
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import accumulated, combined, Count, joined, Outcome
+from rasm.records.faults import accumulated, combined, joined, Outcome
+from rasm.records.fields import Count
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -368,7 +371,7 @@ def canvases[V: Elementwise, B](lower: V, upper: V, lines: V, period: V, ns: Nam
 COMPRESSION: Final = InterfacePanel.of("compression", Compression(), toggle=Some(False))
 VIDEO_CLOCK: Final = InterfacePanel.of(CLOCK.key, Clock(speed=24.0))
 emulation: Final = CompositorEffect(
-    record=Emulation,
+    Emulation,
     interface=Interface(inputs=(LINES, SEED), panels=(COMPRESSION, CORRUPTION, TAPE, SIGNAL, DISPLAY, VIDEO_CLOCK)),
     mix=Mix.STRAIGHT,
     scale=EffectScale.FINE,

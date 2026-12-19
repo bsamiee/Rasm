@@ -7,7 +7,7 @@ from expression import Nothing, Some
 import msgspec
 import pytest
 
-from rasm.records import diff, merge, Owner, reached, revert, transfer, Tree
+from rasm.records.trees import diff, merge, Owner, reached, revert, transfer, Tree
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, fixture_word, traced
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

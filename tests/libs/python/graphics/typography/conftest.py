@@ -9,10 +9,11 @@ from fontTools.pens.statisticsPen import StatisticsPen
 import pathops
 import pytest
 
-from rasm.testing import settled
+from rasm.testing.outcomes import settled
 from rasm.typography.faces.declaration import Faces
-from rasm.typography.faces.glyphs import Joining, Source
+from rasm.typography.faces.glyphs import Source
 from rasm.typography.faces.importing import imported
+from rasm.typography.faces.joining import Joining
 from rasm.typography.rules.plans import planned, Rules
 from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.runs import Binary

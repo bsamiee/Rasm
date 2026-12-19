@@ -18,7 +18,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import accumulated, combined, Fault, Outcome, paired, Reason, Retention
+from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason
+from rasm.records.fields import Retention
 from rasm.rendering.lighting.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
 
 from ...commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
@@ -28,13 +29,14 @@ from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions
 from ...data.rna.animation import Animation, Keys
 from ...data.rna.descriptors import Descriptor, Value, written
+from ...data.rna.enums import choices
 from ...data.rna.paths import id_path, Native, RnaPath, root_in, rooted
-from ...data.rna.properties import choices, reconciling
+from ...data.rna.properties import reconciling
 from ...data.rna.snapshots import Snapshot
 from ...settings.attachments import Attached, Attachment
 from ...ui.layout.rows import ConditionalRow, OperatorButton, RowDraw
 from ...ui.layout.sections import Section
-from ...ui.layout.values import Store
+from ...ui.layout.stores import Store
 from ..objects import owned_object, shaped, VERTEX
 from ..worlds import followers, WorldEnvironment
 from .groups import Lobe
@@ -164,7 +166,7 @@ class SceneSun(msgspec.Struct, frozen=True, kw_only=True):
             self.section(),
         )
 
-    def section(self) -> Section[SunSetup]:
+    def section(self) -> Section:
         """Returns scene sun setup with solar caption and explicit place, sync, and remove buttons."""
         return Section(
             key="sun",

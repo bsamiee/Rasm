@@ -6,7 +6,8 @@ from typing import override, Self
 from mypy.nodes import AssignmentStmt, RefExpr, TypeInfo
 from mypy.types import UnboundType
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import special
 from .traversal import descended
 
@@ -39,7 +40,7 @@ class ErrorAnnotatedRegistration(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each `bpy.utils.register_class` of a class of the module annotating a field with `Annotated` anywhere in its declared type."""
 
         def annotated(part: UnboundType) -> bool:

@@ -7,7 +7,8 @@ import weakref
 
 from mypy.nodes import CallExpr, DictExpr, GDEF, ListExpr, NameExpr
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import fullname, resolved
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -45,7 +46,7 @@ class ErrorModuleCell(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each module name bound to an empty mutable collection or a mutable collection factory's result, outside functions."""
         return (
             cls.at(found, f"`{file.line(found)}` holds process state in a module cell, yield state from a scope-owned resource and pass values to reading operations as arguments")

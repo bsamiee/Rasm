@@ -11,7 +11,7 @@ from numpy.typing import NDArray
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def digest_array(array: "NDArray[numpy.generic[object]]", /) -> str:
+def digest_array(array: "numpy.ndarray[tuple[int, ...], numpy.dtype[numpy.generic[object]] | numpy.dtypes.StringDType[object]]", /) -> str:
     """Computes a 64-bit BLAKE2b digest over shape, dtype, and fixed-width element bytes in C order."""
     match array.dtype:
         case numpy.dtypes.StringDType():
@@ -28,7 +28,7 @@ def digest_array(array: "NDArray[numpy.generic[object]]", /) -> str:
             hasher.update(numpy.asarray(array).reshape(-1).view(numpy.uint8).data)
         case _:
             elements = numpy.asarray(array).view(numpy.dtype((numpy.void, array.itemsize)))
-            with numpy.nditer(elements, flags=("external_loop", "buffered"), op_flags=(("readonly", "contig"),), order="C", buffersize=max(1, 256 * 1024 // array.itemsize)) as chunks:
+            with numpy.nditer(elements, flags=("external_loop", "buffered"), order="C", buffersize=max(1, 256 * 1024 // array.itemsize)) as chunks:
                 seq.iter(hasher.update)(numpy.ascontiguousarray(chunk).view(numpy.uint8).data for chunk in chunks)
     return hasher.hexdigest()
 

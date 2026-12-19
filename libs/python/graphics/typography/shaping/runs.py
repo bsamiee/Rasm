@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from functools import cache, cached_property, partial
-from typing import Literal, override, Self
+from typing import Literal, override
 lazy from collections.abc import Callable, Iterable, Mapping, Sequence
 lazy from graphlib import TopologicalSorter
 lazy from io import BytesIO
@@ -18,70 +18,16 @@ lazy from fontTools.ttLib import getTableClass, TTFont
 lazy from fontTools.ttLib.ttFont import GlyphOrder
 lazy from uharfbuzz import Buffer, Face, Font, OTLayoutGlyphClass, shape
 
-lazy from rasm.records import Fault, Outcome, Reason
+lazy from rasm.records.faults import Fault, Outcome, Reason
 
 lazy from ..faces.glyphs import Point, traced
+lazy from ..faces.tables import Header
 lazy from ..outlines import paths
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type _Direction = Literal["ltr", "rtl", "ttb", "btt"]
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
-# --- [TABLES]
 
-
-class _Head(msgspec.Struct, frozen=True, kw_only=True, rename="camel"):
-    """`head` fields a source and its checks read."""
-
-    units_per_em: int
-    created: int
-    font_revision: float
-    lowest_rec_ppem: int = msgspec.field(name="lowestRecPPEM")
-
-
-class _Hhea(msgspec.Struct, frozen=True, kw_only=True, rename="camel"):
-    """`hhea` fields a source and its checks read."""
-
-    ascent: int
-    descent: int
-    line_gap: int
-    caret_offset: int
-
-
-class _Os2(msgspec.Struct, frozen=True, kw_only=True, rename="camel"):
-    """`OS/2` fields a source and its checks read."""
-
-    ach_vend_id: str = msgspec.field(name="achVendID")
-    us_win_ascent: int
-    us_win_descent: int
-
-
-class _Post(msgspec.Struct, frozen=True, kw_only=True, rename="camel"):
-    """`post` fields a source and its checks read."""
-
-    italic_angle: float
-
-
-class Header(msgspec.Struct, frozen=True, kw_only=True):
-    """Header table fields of a font decoded from the attributes fontTools sets on its table objects, each field keyed by its table tag."""
-
-    head: _Head
-    hhea: _Hhea
-    os2: _Os2 = msgspec.field(name="OS/2")
-    post: _Post
-
-    @classmethod
-    def read(cls, font: TTFont, /) -> Self:
-        """Decodes the tables of a font, `msgspec.ValidationError` naming the path of a field its tables lack or type apart."""
-        return msgspec.convert({field.encode_name: font[field.encode_name] for field in msgspec.structs.fields(cls)}, type=cls, from_attributes=True)
-
-
-# --- [SHAPES]
-
-
-class _Placed(msgspec.Struct, frozen=True, kw_only=True):
+class Placed(msgspec.Struct, frozen=True, kw_only=True):
     """Glyph name and cluster with HarfBuzz advances, offsets, and placed origin in font units."""
 
     glyph: str
@@ -99,7 +45,7 @@ class Shaped(msgspec.Struct, frozen=True, kw_only=True):
 
     text: str
     language: str | None
-    placed: tuple[_Placed, ...]
+    placed: tuple[Placed, ...]
     serialized: str
 
     @property
@@ -113,7 +59,7 @@ class Shaped(msgspec.Struct, frozen=True, kw_only=True):
         return tuple(placed.glyph for placed in self.placed)
 
     @property
-    def clusters(self) -> tuple[tuple[_Placed, ...], ...]:
+    def clusters(self) -> tuple[tuple[Placed, ...], ...]:
         """Glyphs grouped by cluster in visual order, a base with the marks HarfBuzz merged into its cluster."""
         return tuple(tuple(group) for _, group in groupby(self.placed, key=lambda placed: placed.cluster))
 
@@ -220,7 +166,7 @@ class Binary[T: bytes | TTFont = bytes]:
         language: str | None = None,
         features: Mapping[str, int | bool | Sequence[tuple[int, int, int | bool]]] = frozendict(),
         shapers: tuple[str, ...] = ("ot",),
-        direction: _Direction | None = None,
+        direction: Literal["ltr", "rtl", "ttb", "btt"] | None = None,
     ) -> Shaped:
         """Shapes text with script and direction guessed from its characters.
 
@@ -262,7 +208,7 @@ class Binary[T: bytes | TTFont = bytes]:
             text=text,
             language=language,
             placed=tuple(
-                _Placed(
+                Placed(
                     glyph=self.order[info.codepoint],
                     cluster=info.cluster,
                     x=x + position.x_offset,
@@ -323,11 +269,11 @@ class Binary[T: bytes | TTFont = bytes]:
         return split
 
     @cached_property
-    def placed_extents(self) -> Callable[[str, str | None], tuple[tuple[_Placed, paths.Box], ...]]:
+    def placed_extents(self) -> Callable[[str, str | None], tuple[tuple[Placed, paths.Box], ...]]:
         """Shaped glyphs with their curve extents at their positions, memoized for this binary."""
 
         @cache
-        def placed(text: str, language: str | None, /) -> tuple[tuple[_Placed, paths.Box], ...]:
+        def placed(text: str, language: str | None, /) -> tuple[tuple[Placed, paths.Box], ...]:
             return tuple((glyph, box.shifted(glyph.x, glyph.y)) for glyph in self.shaped(text, language=language).placed if (box := self.extent(glyph.glyph)))
 
         return placed
@@ -339,4 +285,4 @@ class Binary[T: bytes | TTFont = bytes]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Binary", "Header", "Shaped"]
+__all__ = ["Binary", "Placed", "Shaped"]

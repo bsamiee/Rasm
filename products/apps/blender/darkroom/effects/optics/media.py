@@ -5,19 +5,23 @@ from typing import Final, override
 import bpy
 from expression import Ok, Some
 
-from rasm.blender.nodes.graph import Expr, math, mixed, switched, vector, where, xyz
 from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.terms import Expr, math, mixed, switched, vector, where, xyz
 from rasm.blender.nodes.textures import MapRange, Noise
 from rasm.blender.render.compositor.color_ops import with_alpha
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, depth_precise, EffectScale, FRAME_METERS, GraphInputs, Mix, path_key, precise
-from rasm.blender.render.compositor.filters import blurred, Emission, emission, emitted, Incandescence
-from rasm.blender.render.compositor.geometry import bases, Basis, Perlin, textured, turned
-from rasm.blender.render.compositor.optics import chief_ray, CLOCK, Clock, clocked, SEED, timing
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, depth_precise, EffectScale, Mix, precise
+from rasm.blender.render.compositor.emission import Emission, emission, emitted, Incandescence
+from rasm.blender.render.compositor.filters import blurred
+from rasm.blender.render.compositor.inputs import FRAME_METERS, GraphInputs, path_key
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, SEED, timing
+from rasm.blender.render.compositor.optics import chief_ray
+from rasm.blender.render.compositor.procedural import bases, Basis, Perlin, textured
+from rasm.blender.render.compositor.shapes import turned
 from rasm.blender.scene.cameras import camera_type
 from rasm.imaging.color.colorimetry import srgb_eotf
 from rasm.imaging.color.processors import GRAY
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import Outcome
+from rasm.records.faults import Outcome
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -158,7 +162,7 @@ EMISSION: Final = emission("emission", GLOW, "Light the field adds", Some(True))
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 atmosphere: Final = CompositorEffect(
-    record=Atmosphere,
+    Atmosphere,
     interface=Interface(inputs=(ATTENUATION_LENGTH, START), panels=(INSCATTERING, NOISE, CUTOFF)),
     mix=Mix.RESULT,
     scale=EffectScale.BROAD,
@@ -169,7 +173,7 @@ atmosphere: Final = CompositorEffect(
     derives=(timing,),
 )
 depth_fog: Final = CompositorEffect(
-    record=DepthFog,
+    DepthFog,
     interface=Interface(inputs=(FOG_DENSITY, FOG_START, FOG_COLOR)),
     mix=Mix.RESULT,
     scale=EffectScale.BROAD,
@@ -178,7 +182,7 @@ depth_fog: Final = CompositorEffect(
     usual=(0.005, 0.2),
 )
 noise_field: Final = CompositorEffect(
-    record=NoiseField,
+    NoiseField,
     interface=Interface(inputs=(DRIFT, EVOLUTION, CENTER, ANGLE, SEED), panels=(BASIS, EMISSION, EXTINCTION, CLOCK, VORTEX, ENVELOPE)),
     mix=Mix.RESULT,
     scale=EffectScale.BROAD,

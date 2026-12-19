@@ -13,19 +13,24 @@ import msgspec
 
 from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.nodes.expressions import euler_to_rotation, EXPRESSIONS, rotate_vector
-from rasm.blender.nodes.graph import composed, Expr, inverted, math, switched, Term, transformed, vector, xyz
-from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, MenuItem, Socket
+from rasm.blender.nodes.expressions import EXPRESSIONS
+from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, Socket
+from rasm.blender.nodes.items import MenuItem
+from rasm.blender.nodes.matrices import composed, inverted, transformed
+from rasm.blender.nodes.rotations import euler_to_rotation, rotate_vector
+from rasm.blender.nodes.terms import Expr, math, switched, Term, vector, xyz
 from rasm.blender.nodes.textures import evolving, Noise
-from rasm.blender.render.compositor.effects import captured, CompositorEffect, CompositorRecord, DerivedInputs, EffectScale, FRAME_SCALE, GraphInputs, Mix, path_key, precise, Step, value, valued
-from rasm.blender.render.compositor.geometry import Border, BORDERS, dimensions, extended, PIN_ROWS, pin_rows, pinned, shorter
-from rasm.blender.render.compositor.optics import camera_info, CLOCK, Clock, clock, LENGTH, OPENING, origin, RATE, reaimed, SEED, seen, shutter, ShutterPoses, timing, to_camera_space, trailed
-from rasm.blender.render.compositor.stacks import AFFINE
+from rasm.blender.render.compositor.coordinates import Border, BORDERS, dimensions, extended, PIN_ROWS, pin_rows, pinned, shorter
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
+from rasm.blender.render.compositor.inputs import captured, DerivedInputs, FRAME_SCALE, GraphInputs, path_key, Step, value, valued
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clock, LENGTH, OPENING, origin, RATE, SEED, shutter, ShutterPoses, timing, trailed
+from rasm.blender.render.compositor.optics import camera_info, reaimed, seen, to_camera_space
+from rasm.blender.render.compositor.stack_graph import AFFINE
 from rasm.blender.scene.cameras import camera_type
 from rasm.imaging.geometry.frames import Homography, Quad
 from rasm.imaging.geometry.panoramas import Equirectangular, folded, from_polar, Panoramas, to_polar
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import accumulated, combined, Fault, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -236,7 +241,7 @@ def checked(identity: Identity, scene: bpy.types.Scene, entry: Option[bpy.types.
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 transform: Final = CompositorEffect(
-    record=Transform,
+    Transform,
     interface=Interface(inputs=(TRAVEL, TURN, ZOOM, EXTENSION, MOTION_BLUR), panels=(CORNER_PIN, PERSPECTIVE, PLACEMENT, SHAKE)),
     mix=Mix.RESULT,
     scale=EffectScale.BROAD,
@@ -248,7 +253,7 @@ transform: Final = CompositorEffect(
     animates=Some(POSES.keyed),
 )
 projection: Final = CompositorEffect(
-    record=Projection,
+    Projection,
     interface=Interface(inputs=(MODE,), panels=MODES.panels),
     mix=Mix.RESULT,
     scale=EffectScale.BROAD,

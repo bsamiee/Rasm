@@ -12,9 +12,9 @@ import pytest
 from rasm.imaging.color import processors
 from rasm.imaging.color.luts import cube_split, Lattice, LutFormat, LutOutput
 from rasm.imaging.color.processors import converted
-from rasm.testing import settled
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted, written
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

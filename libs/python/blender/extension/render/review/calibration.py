@@ -15,7 +15,8 @@ import PyOpenColorIO
 
 from rasm.imaging.color.calibration import Calibration, Colors
 from rasm.imaging.color.luts import LutOutput
-from rasm.records import Fault, joined, label, Outcome
+from rasm.records.faults import Fault, joined, Outcome
+from rasm.records.fields import label
 
 from ...commands.invocations import Save
 from ...commands.operators import Answer, Call, Done, Empty, Operator, ReportEntry
@@ -23,20 +24,21 @@ from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions, Declaration
 from ...data.rna.conditions import AllOf, Setting
 from ...data.rna.descriptors import Descriptor
+from ...data.rna.enums import choices, enum_choices
 from ...data.rna.paths import rooted
-from ...data.rna.properties import Callbacks, choices, enum_choices
+from ...data.rna.properties import Callbacks
 from ...data.rna.snapshots import Snapshot
 from ...scene.materials import color_matrix
 from ...settings.attachments import Attachment
 from ...ui.layout.members import Member
 from ...ui.layout.rows import grouped, Layout, OperatorButton, Property, RowContent
 from ...ui.layout.sections import Section
-from ...ui.layout.values import Store
+from ...ui.layout.stores import Store
 from ...ui.screens.areas import NodeEditing
 from ..color.luts import Baking, extension, FORMATS, output, Writing
-from ..compositor.workspace import inserted
-from .scopes import Need, PlacedChart
-from .viewer import ChartEditing
+from ..compositor.splice import inserted
+from .charts import Need, PlacedChart
+from .editing import ChartEditing
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -232,7 +234,7 @@ class ChartCalibration(msgspec.Struct, frozen=True, kw_only=True, dict=True):
 
     # --- [SECTIONS]
 
-    def section(self) -> Section[Calibrating]:
+    def section(self) -> Section:
         """Image editor calibration section: the shown image's chart, the consumer's actions and the file commands, then the scene's calibration fields."""
         return Section(
             key=KEY,

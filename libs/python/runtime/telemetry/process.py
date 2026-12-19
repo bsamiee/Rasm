@@ -34,9 +34,9 @@ import structlog
 from structlog.dev import ConsoleRenderer
 from structlog.stdlib import add_log_level, BoundLogger, ExtraAdder, LoggerFactory, ProcessorFormatter
 
-from ._entries import PROCESSORS, unhandled
-from ._settings import LogSettings
+from .entries import PROCESSORS, unhandled
 from .export import detected
+from .settings import LogSettings
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

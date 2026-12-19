@@ -13,7 +13,7 @@ import pytest
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.plugin import CallOp
-from rasm.testing import settled
+from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -71,11 +71,11 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
         assert isinstance(pending, Some), pending
         sent = darkroom.wait_for_sent(host, pending.value)
         job = darkroom.supervision.Run(queue=sent.issued[0], target=darkroom.supervision.LocalMachine(retries=0, sampled=False))
-        command = host.argv(darkroom.supervision.RunCommand.SUPERVISE, job)
+        command = host.argv(darkroom.run_host.RunCommand.SUPERVISE, job)
         rendered = subprocess.run((command[0], "--offline-mode", *command[1:]), capture_output=True, timeout=90)
         assert rendered.returncode == 0, rendered.stdout.decode(errors="replace") + rendered.stderr.decode(errors="replace")
 
-        progress = settled(darkroom.records.RecordFile(path=host.path(job.key_for(sent.queue, host).hex(), darkroom.supervision.RunFile.PROGRESS), decoder=darkroom.queue.PROGRESS_DECODER).read())
+        progress = settled(darkroom.stores.RecordFile(path=host.path(job.key_for(sent.queue, host).hex(), darkroom.run_host.RunFile.PROGRESS), decoder=darkroom.queue.PROGRESS_DECODER).read())
         assert progress.ending is darkroom.queue.Ending.SUCCEEDED, progress
 
         root = output / source.stem

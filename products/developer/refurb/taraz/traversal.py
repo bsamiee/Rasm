@@ -7,7 +7,7 @@ from types import NoneType
 from typing import override
 
 from expression import NOTHING, Some
-from expression.collections import Seq
+from expression.collections import Seq, seq
 from mypy.nodes import (
     AssignmentExpr,
     AwaitExpr,
@@ -168,8 +168,9 @@ def same(left: object, right: object, /) -> bool:
 
 def inert(expression: Expression, /) -> bool:
     """Whether an expression awaits, yields, and binds nothing and calls builtins without effects alone, so it can run once, never, or later with one result."""
-    return not walked(expression, AwaitExpr, YieldExpr, YieldFromExpr, AssignmentExpr) and all(
-        (name := resolved(call.callee)) in _EFFECTLESS or name.rpartition(".")[0] in _IMMUTABLE for call in walked(expression, CallExpr)
+    return all(
+        isinstance(part, CallExpr) and ((name := resolved(part.callee)) in _EFFECTLESS or name.rpartition(".")[0] in _IMMUTABLE)
+        for part in walked(expression, AwaitExpr, YieldExpr, YieldFromExpr, AssignmentExpr, CallExpr)
     )
 
 
@@ -178,9 +179,7 @@ def inert(expression: Expression, /) -> bool:
 
 @accept.register
 def _template(node: TemplateStrExpr, visitor: TraverserVisitor) -> None:
-    for part in node.items:
-        for value in filter(None, (part[0], part[3]) if isinstance(part, tuple) else (part,)):
-            visitor.accept(value)
+    seq.iter(visitor.accept)(chain.from_iterable(filter(None, (part[0], part[3])) if isinstance(part, tuple) else (part,) for part in node.items))
 
 
 @accept.register(TypeFormExpr)

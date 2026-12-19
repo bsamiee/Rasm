@@ -5,12 +5,13 @@ import functools
 import msgspec
 import pytest
 
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
 from rasm.testing.fonts import draw_ttf
+from rasm.testing.outcomes import refused, settled
 from rasm.typography.faces.declaration import Advance, Face, OrnamentFace, TextNaskh, Values
-from rasm.typography.faces.glyphs import Anchor, Joining, Ornament, Point, Source
+from rasm.typography.faces.glyphs import Anchor, Ornament, Point, Source
 from rasm.typography.faces.importing import imported
+from rasm.typography.faces.joining import Joining
 from rasm.typography.faces.layout import Contextual, Single
 from rasm.typography.outlines.measure import perimeter
 from rasm.typography.outlines.paths import area, pieces

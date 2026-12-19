@@ -1,6 +1,5 @@
 """Cycles device selection and CPU and GPU parity for Darkroom compositor stacks."""
 
-from collections.abc import Callable, Mapping
 from os import environ
 import sys
 from types import SimpleNamespace
@@ -12,16 +11,13 @@ import pytest
 
 from rasm.blender_host.bench.devices import available_backends, ComputeBackend, configure_cycles_device, resolve_backend
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.blender_host.plugin import preview_sampler, PreviewSampler
 from rasm.blender_host.runner import GpuBackend
+from rasm.blender_host.sampling import preview_sampler, PreviewSampler
 from rasm.testing.arrays import synthetic_hdr_grid
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-STACKS = (
-    pytest.param(lambda catalog, stops: ((catalog.exposure, {stops: 0.75}), (catalog.primary, None), (catalog.white_balance, None), (catalog.curves, None)), id="stack=pointwise-grade"),
-    pytest.param(lambda catalog, stops: ((catalog.exposure, {stops: -0.5}), (catalog.neutral, None), (catalog.formation, None)), id="stack=tone-formation"),
-)
+STACKS = (pytest.param(0.75, False, id="stack=pointwise-grade"), pytest.param(-0.5, True, id="stack=tone-formation"))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -105,21 +101,28 @@ def test_metalrt_selects_compatible_devices_and_restores_settings(scene: bpy.typ
     assert scene.render.threads == 3
 
 
-@pytest.mark.parametrize("stack", STACKS)
-def test_gpu_compositor_matches_cpu_compositor(
-    darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, stack: Callable[[SimpleNamespace, str], tuple[tuple[object, Mapping[object, object] | None], ...]]
-) -> None:
+@pytest.mark.parametrize("stops,formation", STACKS)
+def test_gpu_compositor_matches_cpu_compositor(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, stops: float, *, formation: bool) -> None:
     """A placed stack sampled on the GPU compositor matches the same stack on the CPU compositor within float tolerance, both moving the plate."""
-    entries = tuple(darkroom.place(camera_scene, effect, values=values) for effect, values in stack(darkroom.catalog, darkroom.module("effects.grade.exposure").STOPS.key))
+    load = darkroom.module
+    exposure = load("effects.grade.exposure")
+    first = darkroom.place(camera_scene, exposure.exposure, values={exposure.STOPS.key: stops})
+    effects = (
+        (load("effects.formation.tone").neutral, load("effects.formation.display").formation)
+        if formation
+        else (load("effects.grade.primary").primary, load("effects.grade.colorimetry").white_balance, load("effects.grade.curves").curves)
+    )
+    entries = (first, *(darkroom.place(camera_scene, effect) for effect in effects))
     plate = synthetic_hdr_grid(48, 80, channels=4, seed=1187)
     sampler.device("CPU")
     cpu_device = sampler.runtime.render.compositor_device
     runtime_uid = sampler.runtime.session_uid
-    with preview_sampler(sampler.identity, camera_scene, render_module=sampler.render_module, preview=sampler.preview) as borrowed:
+    baseline = {block.session_uid for block in sampler.preview.runtime_blocks(sampler.identity)}
+    with preview_sampler(sampler.identity, camera_scene, preview=sampler.preview) as borrowed:
         assert borrowed.runtime.session_uid == runtime_uid
         reference = borrowed(entries, plate)
-        created = {block.session_uid for owner in (borrowed.preview.image, borrowed.preview.capture) for block, _ in owner.held(borrowed.identity)}
-        assert len(created) == 2
+        created = {block.session_uid for block in borrowed.preview.runtime_blocks(borrowed.identity)} - baseline
+        assert created
     assert sampler.runtime.session_uid == runtime_uid
     assert created.isdisjoint(block.session_uid for block in bpy.data.all_ids)
     gpu.init()

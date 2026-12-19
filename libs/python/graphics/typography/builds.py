@@ -22,9 +22,10 @@ lazy from ufo2ft import compileTTF
 lazy from ufo2ft.constants import OPENTYPE_CATEGORIES_KEY, OPENTYPE_META_KEY, TRUETYPE_INSTRUCTIONS_KEY
 lazy from ufoLib2.objects.info import GaspBehavior, GaspRangeRecord
 
-lazy from rasm.records import Fault, Faults, Outcome, Reason
+lazy from rasm.records.faults import Fault, Faults, Outcome, Reason
 
-from .faces.glyphs import Glyph, Joinings, Ligature, Mark, Source, VerticalMetrics
+from .faces.glyphs import Glyph, Ligature, Mark, Source, VerticalMetrics
+from .faces.joining import Joinings
 lazy from .faces.declaration import Face, Faces
 lazy from .faces.importing import imported
 lazy from .rules.emission import FeatureWriter
@@ -52,15 +53,14 @@ class Construction:
         """
         face, buffer = self.source.face, BytesIO()
         self.font.save(buffer)
-        hinting = partial(
-            ttfautohint,
-            no_info=True,
-            epoch=round(self.source.info.created.timestamp()),
-            **({"default_script": unicodedata.script(chr(face.genre.script.stem)).lower()} if isinstance(face, Face) else {}),
-        )
-        return Ok(buffer.getvalue()).bind(
-            lambda data: catch(exception=TAError)(hinting)(in_buffer=data).map_error(partial(Fault.of, Reason.FAILED, face.postscript)) if isinstance(face, Face) and face.genre.hinting else Ok(data)
-        )
+        data = buffer.getvalue()
+        match face:
+            case Face(genre=genre) if genre.hinting:
+                return catch(ttfautohint, exception=TAError)(
+                    in_buffer=data, no_info=True, epoch=round(self.source.info.created.timestamp()), default_script=unicodedata.script(chr(genre.script.stem)).lower()
+                ).map_error(partial(Fault.of, Reason.FAILED, face.postscript))
+            case _:
+                return Ok(data)
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -114,15 +114,15 @@ def _built(rule: Metrics, corpus: Corpus, source: Source, /) -> Construction:
             openTypeOS2WinAscent=metrics.win_ascent,
             openTypeOS2WinDescent=metrics.win_descent,
             openTypeOS2WeightClass=weight,
+            openTypeOS2WidthClass=face.width if isinstance(face, Face) else None,
             openTypeOS2Selection=[7, 8],
             openTypeOS2Type=[2],
             openTypeHeadCreated=f"{info.created.astimezone(UTC):%Y/%m/%d %H:%M:%S}",
             openTypeHeadFlags=[0, 1],
             openTypeHeadLowestRecPPEM=metrics.lowest_ppem,
+            openTypeGaspRangeRecords=[GaspRangeRecord(rangeMaxPPEM=0xFFFF, rangeGaspBehavior=list(GaspBehavior))],
         ),
     )
-    ufo.info.openTypeOS2WidthClass = face.width if isinstance(face, Face) else None
-    ufo.info.openTypeGaspRangeRecords = [GaspRangeRecord(rangeMaxPPEM=0xFFFF, rangeGaspBehavior=list(GaspBehavior))]
     ufo.lib.update({
         **({OPENTYPE_CATEGORIES_KEY: categories} if any(isinstance(glyph.role, Mark | Ligature) for glyph in source.glyphs) else {}),
         TRUETYPE_INSTRUCTIONS_KEY: {"formatVersion": "1", "controlValueProgram": "PUSHW[ ] 511 SCANCTRL[ ] PUSHB[ ] 4 SCANTYPE[ ]"},

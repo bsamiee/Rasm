@@ -1,10 +1,11 @@
 # --- [PROJECT] --------------------------------------------------------------------------
 
 [project]
-name        = "pyopencolorio-stubs"
-version     = "0.1.0"
-description = "PyOpenColorIO stubs pybind11-stubgen generates at build time from the OpenColorIO release Blender bundles"
-classifiers = ["Private :: Do Not Upload", "Typing :: Stubs Only"]
+name            = "pyopencolorio-stubs"
+version         = "0.1.0"
+description     = "PyOpenColorIO stubs pybind11-stubgen generates at build time from the OpenColorIO release Blender bundles"
+classifiers     = ["Private :: Do Not Upload", "Typing :: Stubs Only"]
+requires-python = "==3.13.*"
 
 # --- [DEPENDENCY_GROUPS] ----------------------------------------------------------------
 
@@ -25,3 +26,8 @@ hooks.custom     = {}   # Registers `hatch_build.py`, the hook's default path
 
 [tool.uv]
 cache-keys = [{ file = "pyproject.toml" }, { file = "hatch_build.py" }]
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../pyproject.toml"

@@ -18,12 +18,14 @@ from expression.collections import seq
 import msgspec
 import pytest
 
-from rasm.records import Outcome, Reason, RecordFile
+from rasm.records.faults import Outcome, Reason
+from rasm.records.stores import RecordFile
 from rasm.rendering.batch import supervision
+from rasm.rendering.batch.host import HostCommands, RunFile
 from rasm.rendering.batch.queue import Ending, Frames, FrameTime, Job, Liveness, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue
-from rasm.rendering.batch.supervision import cleared, HostCommands, LocalMachine, Run, RunFile
+from rasm.rendering.batch.supervision import LocalMachine, Run
 from rasm.rendering.errors import RenderReason
-from rasm.testing import refused, settled
+from rasm.testing.outcomes import refused, settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -323,7 +325,7 @@ def test_cleared_deletes_only_the_named_runs_files(local_queue: _LocalQueue) -> 
     host.path(queue.stem, RunFile.LOG).write_text("gone", encoding="utf-8")
     host.path(queue.stem, RunFile.PROGRESS).write_text("{}", encoding="utf-8")
 
-    assert cleared(queue.stem, host) == Ok(None)
+    assert host.clear(queue.stem) == Ok(None)
     assert not host.path(queue.stem, RunFile.QUEUE).exists()
     assert not host.path(queue.stem, RunFile.PROGRESS).exists()
     assert not host.path(queue.stem, RunFile.LOG).exists()

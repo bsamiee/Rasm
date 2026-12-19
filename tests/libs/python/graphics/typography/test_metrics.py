@@ -8,11 +8,12 @@ from fontTools.ttLib import TTFont
 import msgspec
 import pytest
 
-from rasm.testing import settled
 from rasm.testing.fonts import draw_ttf
+from rasm.testing.outcomes import settled
 from rasm.typography.faces.declaration import Face, OrnamentFace, Sheared, TextNaskh
-from rasm.typography.faces.glyphs import Anchor, Joining, Letter, Point, Source
+from rasm.typography.faces.glyphs import Anchor, Letter, Point, Source
 from rasm.typography.faces.importing import imported
+from rasm.typography.faces.joining import Joining
 from rasm.typography.faces.layout import Lifts, Pairs
 from rasm.typography.rules.metrics import Metrics, Records
 from rasm.typography.rules.plans import planned
@@ -118,11 +119,7 @@ def test_records_measures_lowest_ppem_heights_and_sheared_caret_offset(corpus: C
         (Point(x=inner[0], y=inner[1]), Point(x=inner[0], y=inner[3]), Point(x=inner[2], y=inner[3]), Point(x=inner[2], y=inner[1])),
     )
     meem = msgspec.structs.replace(
-        base.named["uni0627"],
-        name=msgspec.structs.replace(base.named["uni0627"].name, stem=(0x0645,)),
-        role=Letter(joining=Joining.DUAL, form=base.named["uni0627"].name.form),
-        codes=frozenset({0x0645}),
-        contours=meem_contours,
+        base.named["uni0627"], name=msgspec.structs.replace(base.named["uni0627"].name, stem=(0x0645,)), role=Letter(joining=Joining.DUAL), codes=frozenset({0x0645}), contours=meem_contours
     )
     rule = next(item for item in planned(sheared) if isinstance(item, Records))
     done = settled(rule.applied(base.replaced(meem), original=Binary(data=data), corpus=corpus))

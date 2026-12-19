@@ -21,10 +21,12 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.records import accumulated, combined, content_hash, ContentHash, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.stores import content_hash, ContentHash
 
 from ..errors import ImagingReason
-from .images import Deflate, emitted, ImageFile, opened, read_file, read_pixels, Storage, Subimage
+from .formats import Deflate, Storage
+from .images import emitted, headers, ImageFile, opened, read_file, read_pixels, Subimage
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -116,18 +118,15 @@ class IdManifest(msgspec.Struct, frozen=True, kw_only=True):
         Returns:
             `Ok(Some(manifest))`, `Ok(NOTHING)` when the part carries no manifest attribute, or `CORRUPT_IMAGE` fault.
         """
-        spec = file.parts.get(part)
-        if spec is None:
-            return Ok(NOTHING)
-        raw = next((field.value for field in spec.extra_attribs if field.name.lower() in ID_MANIFEST_ATTRIBUTES), None)
-        if raw is None:
-            return Ok(NOTHING)
-        if isinstance(raw, numpy.ndarray):
-            blob = numpy.ascontiguousarray(raw, dtype=numpy.uint8).tobytes()
-        elif isinstance(raw, (bytes, bytearray, memoryview)):
-            blob = bytes(raw)
-        else:
-            return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, file.path, f"unexpected IDManifest attribute type {type(raw).__name__}"))
+        match next((field.value for spec in option.of_optional(file.parts.get(part)).to_list() for field in spec.extra_attribs if field.name.lower() in ID_MANIFEST_ATTRIBUTES), None):
+            case None:
+                return Ok(NOTHING)
+            case numpy.ndarray() as raw:
+                blob = numpy.ascontiguousarray(raw, dtype=numpy.uint8).tobytes()
+            case bytes() | bytearray() | memoryview() as value:
+                blob = bytes(value)
+            case other:
+                return Error(Fault.of(ImagingReason.CORRUPT_IMAGE, file.path, f"unexpected IDManifest attribute type {type(other).__name__}"))
         return cls.from_bytes(blob, subject=file.path).map(Some)
 
 
@@ -148,27 +147,17 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     @classmethod
-    def layer_names(cls, path: pathlib.Path) -> Outcome[tuple[str, ...]]:
-        """Reads distinct layer names across all part headers at `path` without decoding pixels."""
-        return ImageFile.layers(path)
-
-    @classmethod
     def read(cls, path: pathlib.Path) -> Outcome[Self]:
         """Indexes the parts of the file at `path`.
 
         Returns:
             Indexed file, or `UNREADABLE` fault.
         """
-        return opened(
-            path, lambda image: Ok(cls(path=path, parts=MappingProxyType({index: image.spec() for index in itertools.takewhile(lambda index: image.seek_subimage(index, 0), itertools.count())})))
-        )
+        return opened(path, lambda image: Ok(cls(path=path, parts=MappingProxyType(dict(headers(image))))))
 
     def metadata(self, part: int = 0) -> Mapping[str, object]:
         """Returns an immutable mapping of header metadata attributes on `part`, empty when `part` is absent."""
-        spec = self.parts.get(part)
-        if spec is None:
-            return MappingProxyType({})
-        return MappingProxyType({field.name: frozen_metadata_value(field.value) for field in spec.extra_attribs})
+        return MappingProxyType({field.name: frozen_metadata_value(field.value) for spec in option.of_optional(self.parts.get(part)).to_list() for field in spec.extra_attribs})
 
     def id_manifest(self, part: int = 0) -> Outcome[Option[IdManifest]]:
         """Reads and decodes the OpenEXR `IDManifest` attribute on `part` when present."""
@@ -268,7 +257,7 @@ class Multilayer(msgspec.Struct, frozen=True, kw_only=True):
         """
 
         def parts(image: OpenImageIO.ImageInput) -> Outcome[Option[tuple[Subimage, ...]]]:
-            specs = tuple(image.spec() for _ in itertools.takewhile(lambda index: image.seek_subimage(index, 0), itertools.count()))
+            specs = tuple(spec for _, spec in headers(image))
             renamed = tuple(channels(spec.channelnames) for spec in specs)
             return (
                 Ok(NOTHING)
@@ -420,13 +409,18 @@ def read_varint(stream: io.BytesIO, shift: int = 0, value: int = 0) -> int:
     return read_varint(stream, shift + 7, combined_value) if byte & 0x80 else combined_value
 
 
-def read_string_list(stream: io.BytesIO) -> tuple[bytes, ...]:
-    """Reads an OpenEXR IDManifest raw byte-string list from `stream`."""
-    (count,) = struct.unpack("<i", read_exact(stream, 4, "string list count"))
-    remaining = len(stream.getbuffer()) - stream.tell()
-    if count < 0 or count > remaining:
-        message = f"invalid IDManifest string list count {count}"
+def read_count(stream: io.BytesIO, label: str, width: int = 1) -> int:
+    """Reads a count bounded by the minimum encoded width of each following element."""
+    (count,) = struct.unpack("<i", read_exact(stream, 4, label))
+    if count < 0 or count * width > len(stream.getbuffer()) - stream.tell():
+        message = f"invalid IDManifest {label} {count}"
         raise ValueError(message)
+    return int(count)
+
+
+def read_string_list(stream: io.BytesIO) -> tuple[bytes, ...]:
+    """Reads a length table followed by the packed strings."""
+    count = read_count(stream, "string list count")
     lengths = tuple(read_varint(stream) for _ in range(count))
     return tuple(read_exact(stream, length, "string table") for length in lengths)
 
@@ -457,10 +451,8 @@ def parse_id_manifest(data: bytes) -> tuple[ChannelGroupManifest, ...]:
         lifetime = IdLifetime(read_exact(stream, 1, "lifetime byte")[0])
         hash_scheme = read_pascal_string(stream)
         encoding_scheme = read_pascal_string(stream)
-        storage_scheme, table_size = struct.unpack("<Bi", read_exact(stream, 5, "storage scheme and table size"))
-        if table_size < 0 or table_size > len(stream.getbuffer()) - stream.tell():
-            message = f"invalid IDManifest table size {table_size}"
-            raise ValueError(message)
+        storage_scheme = read_exact(stream, 1, "storage scheme")[0]
+        table_size = read_count(stream, "table size")
 
         def read_delta() -> int:
             match storage_scheme:
@@ -491,20 +483,14 @@ def parse_id_manifest(data: bytes) -> tuple[ChannelGroupManifest, ...]:
             message = f"unsupported IDManifest version {version}"
             raise ValueError(message)
         strings = tuple(item.decode("utf-8") for item in itertools.accumulate(read_string_list(stream), expand_string))
-        (rle_length,) = struct.unpack("<i", read_exact(stream, 4, "mapping table count"))
-        if rle_length < 0 or rle_length * 8 > len(stream.getbuffer()) - stream.tell():
-            message = f"invalid IDManifest mapping table count {rle_length}"
-            raise ValueError(message)
+        rle_length = read_count(stream, "mapping table count", struct.calcsize("<ii"))
         ranges = tuple(struct.unpack("<ii", read_exact(stream, 8, "mapping table")) for _ in range(rle_length))
         invalid = next((pair for pair in ranges if pair[0] < 0 or pair[1] < pair[0] or pair[1] >= len(strings)), None)
         if invalid is not None:
             message = f"invalid IDManifest mapping range {invalid}"
             raise ValueError(message)
         mapping = tuple(dict.fromkeys(entry for first, last in ranges for entry in range(first, last + 1)))
-        (group_count,) = struct.unpack("<i", read_exact(stream, 4, "group count"))
-        if group_count < 0 or group_count > len(stream.getbuffer()) - stream.tell():
-            message = f"invalid IDManifest group count {group_count}"
-            raise ValueError(message)
+        group_count = read_count(stream, "group count")
         return tuple(read_group(stream, mapping, strings) for _ in range(group_count))
 
 

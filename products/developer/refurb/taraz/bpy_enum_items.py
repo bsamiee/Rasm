@@ -6,7 +6,8 @@ from typing import override, Self
 from mypy.nodes import MemberExpr, NameExpr, TupleExpr
 
 from .edits import Edit
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import based
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -37,7 +38,7 @@ class ErrorEnumItemWithoutValue(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each tuple reading an item's identifier, name, and description, with or without its icon, and appends the icon and value it drops."""
         return (
             cls.at(

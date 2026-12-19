@@ -13,14 +13,15 @@ import PyOpenColorIO
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.rna.snapshots import Snapshot
 from rasm.blender.render.compositor.effects import EffectScale
-from rasm.blender.render.outputs.results import CompletedRender
-from rasm.blender.render.previews.fingerprints import bump_depsgraph_revision, fingerprinted, hot_fingerprint
+from rasm.blender.render.outputs.frames import CompletedRender
+from rasm.blender.render.previews.fingerprints import fingerprinted, Revisions
 from rasm.blender.render.previews.queue import Backlog, Job, Rank
 from rasm.blender.render.previews.tiles import EffectPreview, TileCache, TileKey
 from rasm.blender.render.review.calibration import Aim, ChartCalibration
+from rasm.blender.render.review.charts import Charting, PlacedChart
+from rasm.blender.render.review.editing import ChartEditing
 from rasm.blender.render.review.history import RenderHistory
-from rasm.blender.render.review.scopes import Charting, compositing_log_window, DEFAULT_TONE_WINDOW, PlacedChart
-from rasm.blender.render.review.viewer import ChartEditing
+from rasm.blender.render.review.scopes import compositing_log_window, DEFAULT_TONE_WINDOW
 from rasm.blender.ui.elements.panels import PreferencesPage
 from rasm.blender_host.plugin import Registered
 from rasm.imaging.color.calibration import PublishedChart
@@ -28,9 +29,9 @@ from rasm.imaging.color.processors import DisplayView
 from rasm.imaging.files.images import emitted, Subimage
 from rasm.imaging.files.multilayer import Multilayer
 from rasm.imaging.geometry.frames import Raster, Region
-from rasm.records import Outcome, Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Outcome, Reason
 from rasm.testing.arrays import uniform_rgba
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -48,15 +49,12 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
     mesh = bpy.data.meshes.new("HashMesh")
     mesh.from_pydata([(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], [], [(0, 1, 2)])
     mesh.update()
-    h1 = settled(fingerprinted(mesh))
-    assert h1.is_some()
-    assert settled(fingerprinted(mesh)) == h1
+    original = settled(fingerprinted(mesh)).value
+    assert settled(fingerprinted(mesh)) == Some(original)
 
     mesh.vertices[0].co.z = 0.5
     mesh.update()
-    h2 = settled(fingerprinted(mesh))
-    assert h2.is_some()
-    assert h2 != h1
+    assert settled(fingerprinted(mesh)).value != original
 
     obj = bpy.data.objects.new("HashObj", mesh)
     scene.collection.objects.link(obj)
@@ -67,12 +65,9 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
     subsurf = obj.modifiers.new(name="Subsurf", type="SUBSURF")
     assert isinstance(subsurf, bpy.types.SubsurfModifier)
     subsurf.levels = 1
-    before_subsurf_1 = settled(fingerprinted(obj, before_modifier=Some("Subsurf")))
+    before_subsurf = settled(fingerprinted(obj, before_modifier=Some(subsurf.name))).value
     bevel.width = 0.25
-    before_subsurf_2 = settled(fingerprinted(obj, before_modifier=Some("Subsurf")))
-    assert before_subsurf_1.is_some()
-    assert before_subsurf_2.is_some()
-    assert before_subsurf_1 != before_subsurf_2
+    assert settled(fingerprinted(obj, before_modifier=Some(subsurf.name))).value != before_subsurf
 
     tree = bpy.data.node_groups.new("HashTree", "CompositorNodeTree")
     assert tree is not None
@@ -80,21 +75,15 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
     val_in = math_node.inputs[0]
     assert isinstance(val_in, bpy.types.NodeSocketFloat)
     val_in.default_value = 1.0
-    t1 = settled(fingerprinted(tree))
+    nodes = settled(fingerprinted(tree)).value
     val_in.default_value = 2.0
-    t2 = settled(fingerprinted(tree))
-    assert t1.is_some()
-    assert t2.is_some()
-    assert t1 != t2
+    assert settled(fingerprinted(tree)).value != nodes
 
     img = bpy.data.images.new("HashImg", width=2, height=2, alpha=True, float_buffer=True)
     img.pixels.foreach_set(numpy.full(16, 0.25, dtype=numpy.float32))
-    i1 = settled(fingerprinted(img))
+    pixels = settled(fingerprinted(img)).value
     img.pixels.foreach_set(numpy.full(16, 0.75, dtype=numpy.float32))
-    i2 = settled(fingerprinted(img))
-    assert i1.is_some()
-    assert i2.is_some()
-    assert i1 != i2
+    assert settled(fingerprinted(img)).value != pixels
 
     seq_img = bpy.data.images.new("SeqImg", width=2, height=2)
     seq_img.source = "SEQUENCE"
@@ -126,14 +115,11 @@ def test_render_history_deduplicates_identical_renders_and_isolates_selected(reg
     settled(history.recorded(active, snap, t0, view, comp_a))
     settled(history.recorded(active, snap, t0 + datetime.timedelta(seconds=5), view, comp_a))
 
-    renders = settled(history.held(active))
-    assert len(renders.history.past) == 1
+    assert len(settled(history.held(active)).history.past) == 1
 
-    plane_c = uniform_rgba((0.8, 0.8, 0.8))
-    exr_c = _write_multilayer_exr(tmp_path / "c.exr", plane_c)
+    exr_c = _write_multilayer_exr(tmp_path / "c.exr", uniform_rgba((0.8, 0.8, 0.8)))
     settled(history.recorded(active, snap, t0 + datetime.timedelta(seconds=10), view, CompletedRender.stored(exr_c, ocio_config, space=Some(linear))))
-    renders_after = settled(history.held(active))
-    assert len(renders_after.history.past) == 2
+    assert len(settled(history.held(active)).history.past) == 2
 
     plain_img = bpy.data.images.new("PlainImage", width=2, height=2)
     assert settled(history.opened(active, plain_img, ocio_config)) == NOTHING
@@ -187,10 +173,11 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
 
 
 def test_hot_fingerprint_tile_cache_lru_backlog_cancellation_and_tone_window_fallback(scene: bpy.types.Scene) -> None:
-    """L1 `hot_fingerprint` bumps cleanly, `TileCache` enforces LRU & `EffectScale.FINE`, `Backlog` drops stale generations, and `compositing_log_window` falls back to `[-8, +6]`."""
-    first = hot_fingerprint(scene)
-    bump_depsgraph_revision(scene)
-    second = hot_fingerprint(scene)
+    """Preview revisions advance, the tile cache evicts the least recently used entry, backlog generations expire, and the tone window falls back."""
+    revisions = Revisions()
+    first = revisions.fingerprint(scene)
+    revisions.advance(scene)
+    second = revisions.fingerprint(scene)
     assert second.revision > first.revision
     assert first != second
 

@@ -18,7 +18,9 @@ from scipy.signal import ZoomFFT
 from scipy.special import ndtri
 from scipy.stats import rankdata
 
-from rasm.records import content_hash, ContentHash, NonNegative, Outcome
+from rasm.records.faults import Outcome
+from rasm.records.fields import NonNegative
+from rasm.records.stores import content_hash, ContentHash
 
 from ..color.colorimetry import spectral_samples
 from ..color.processors import matching, WorkingSpace

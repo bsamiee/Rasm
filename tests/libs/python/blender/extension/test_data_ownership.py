@@ -10,8 +10,8 @@ from rasm.blender.data.ids.ownership import Ownership, Saved
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.errors import HostReason
 from rasm.blender_host.plugin import Registered
-from rasm.records import Fault, Outcome, Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

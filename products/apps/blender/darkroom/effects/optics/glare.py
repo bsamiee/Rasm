@@ -22,19 +22,22 @@ from rasm.blender.data.lifecycle.registration import Acquisitions
 from rasm.blender.data.rna.conditions import Setting
 from rasm.blender.data.rna.descriptors import Descriptor
 from rasm.blender.data.rna.paths import rna_definition, root_in
-from rasm.blender.nodes.graph import Expr, Generated, math, mixed, Scalar, switched, Term, vector, xyz
-from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket, StockInput
-from rasm.blender.render.compositor import color_ops
-from rasm.blender.render.compositor.color_ops import GlareType
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, entered, entry_value, GraphInputs, path_key, Prepared, Stage
-from rasm.blender.render.compositor.filters import blurred, convolved
-from rasm.blender.render.compositor.geometry import dimensions, highlight, HIGHLIGHTS, shorter, uv_mapped
+from rasm.blender.nodes.content import Generated
+from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.stock import StockInput
+from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, vector, xyz
+from rasm.blender.render.compositor import filters
+from rasm.blender.render.compositor.coordinates import dimensions, shorter, uv_mapped
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Prepared, Stage
+from rasm.blender.render.compositor.filters import blurred, convolved, highlight, HIGHLIGHTS
+from rasm.blender.render.compositor.inputs import entered, entry_value, GraphInputs, path_key
 from rasm.blender.ui.drawing.canvas import Rect
 from rasm.blender.ui.elements.gizmos import Gizmo, GizmoGroup, Shape, TargetHandler
 from rasm.blender.ui.images.views import framed
 from rasm.imaging.geometry.frames import Raster
 from rasm.imaging.sampling.tiles import Pupil, Specks
-from rasm.records import content_hash, Outcome, typed
+from rasm.records.faults import Outcome, typed
+from rasm.records.stores import content_hash
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -88,7 +91,7 @@ class Bloom(CompositorRecord, frozen=True, kw_only=True):
             ).keyed(DIRT_FIELDS.key)
             fraction = shell.space.fraction
             dirt = uv_mapped(field, xyz(fraction["X"], fraction["Y"], 1.0))
-            mean = glared(shell.color, "Bloom", ("Size", spread(shell, shell.input(SIZE))))
+            mean = filters.glare(shell.color, "Bloom", inputs={"Size": spread(shell, shell.input(SIZE))})
             scatter = shell.input(SCATTER)
             clean = mixed(scatter, shell.color, mean)
             return switched(shell.input(LENS_DIRT), clean, vector("ADD", clean, vector("SCALE", vector("MULTIPLY", mean, dirt), scatter * shell.input(LENS_DIRT, DIRT_STRENGTH))))
@@ -121,7 +124,7 @@ class Glare(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Applies the photopic veil, then 31-band spectral diffraction through GPU FFT convolution over the evaluated data and camera rasters."""
-        veil = switched(shell.input(VEIL), shell.color, glared(shell.color, "Fog Glow", ("Size", spread(shell, shell.input(VEIL, VEIL_SIZE)))))
+        veil = switched(shell.input(VEIL), shell.color, filters.glare(shell.color, "Fog Glow", inputs={"Size": spread(shell, shell.input(VEIL, VEIL_SIZE))}))
         return Ok(
             shell.rasters.map(lambda rasters: switched(shell.input(APERTURE), veil, convolved(veil, pupil_kernel(KERNELS, "Spectral Pupil", self.pupil, shell.config, rasters)))).default_value(veil)
         )
@@ -146,13 +149,15 @@ class StarGlare(CompositorRecord, frozen=True, kw_only=True):
             kernel = pupil_kernel(STAR_KERNELS, "Star Diffraction Kernel", self.pupil, shell.config, rasters)
             kernel_image = Expr(kind=bpy.types.CompositorNodeImage, content=Some(kernel), socket="Image", socket_type=bpy.types.NodeSocketColor).keyed(STAR_KERNELS.key)
             strength = shell.input(STAR_STRENGTH) * math("POWER", 2.0, shell.input(STAR_RECOVERY))
-            stars = glared(
+            stars = filters.glare(
                 shell.color,
                 "Kernel",
-                *((stock.input, shell.input(STAR_HIGHLIGHTS, socket)) for socket in HIGHLIGHTS.inputs for stock in socket.stock.to_list()),
-                ("Strength", strength),
-                ("Kernel Data Type", "Color"),
-                ("Color Kernel", kernel_image),
+                inputs={
+                    **{stock.input: shell.input(STAR_HIGHLIGHTS, socket) for socket in HIGHLIGHTS.inputs for stock in socket.stock.to_list()},
+                    "Strength": strength,
+                    "Kernel Data Type": "Color",
+                    "Color Kernel": kernel_image,
+                },
             ).keyed("star_glare")
             return mixed(1.0, shell.color, stars, blend="ADD")
 
@@ -171,12 +176,14 @@ class Ghosts(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Adds recursive highlight ghosts to scene light."""
-        reflected = glared(
+        reflected = filters.glare(
             shell.color,
             "Ghosts",
-            *((stock.input, shell.input(GHOST_HIGHLIGHTS, socket)) for socket in HIGHLIGHTS.inputs for stock in socket.stock.to_list()),
-            ("Strength", shell.input(STRENGTH)),
-            *((stock.input, shell.input(socket)) for socket in ghosts.interface.inputs for stock in socket.stock.to_list()),
+            inputs={
+                **{stock.input: shell.input(GHOST_HIGHLIGHTS, socket) for socket in HIGHLIGHTS.inputs for stock in socket.stock.to_list()},
+                "Strength": shell.input(STRENGTH),
+                **{stock.input: shell.input(socket) for socket in ghosts.interface.inputs for stock in socket.stock.to_list()},
+            },
         ).keyed("ghosts")
         return Ok(mixed(1.0, shell.color, reflected, blend="ADD"))
 
@@ -195,11 +202,6 @@ class Halation(CompositorRecord, frozen=True, kw_only=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [KERNELS]
-
-
-def glared(image: Expr, kind: GlareType, /, *inputs: tuple[str, Term]) -> Expr:
-    """Glare node of one type over the whole image at high quality, `inputs` overriding the open highlight cut."""
-    return color_ops.glare(image, kind, inputs=dict(inputs))
 
 
 def spread(shell: GraphInputs, size: Scalar) -> Expr:
@@ -248,7 +250,7 @@ def place_bloom_ring(state: tuple[float, Rect]) -> Outcome[Option[Matrix]]:
 
 def write_bloom_radius(identity: Identity, context: bpy.types.Context, value: float) -> Outcome[None]:
     """Writes the clamped bloom size fraction to the active Bloom entry."""
-    clamped = min(max(float(value), 0.0), 1.0)
+    clamped = min(max(value, 0.0), 1.0)
     return root_in(bpy.types.Scene, context).bind(partial(active_bloom, identity)).map(lambda entry: entered(identity, entry, {SIZE.key: clamped}).map(lambda _: None)).default_value(Ok(None))
 
 
@@ -274,7 +276,7 @@ def drag_bloom_ring(identity: Identity, _gizmo: bpy.types.Gizmo, context: bpy.ty
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 bloom: Final = CompositorEffect(
-    record=Bloom,
+    Bloom,
     interface=Interface(inputs=(SCATTER, SIZE), panels=(LENS_DIRT,)),
     scale=EffectScale.BROAD,
     synonyms=("glow", "glare", "soft light", "diffusion"),
@@ -283,7 +285,7 @@ bloom: Final = CompositorEffect(
     registers=(DIRT_FIELDS, BloomRingGizmoGroup()),
 )
 glare: Final = CompositorEffect(
-    record=Glare,
+    Glare,
     interface=Interface(inputs=(APERTURE,), panels=(VEIL,)),
     scale=EffectScale.BROAD,
     synonyms=("glare", "veiling", "scatter", "wash", "haze", "diffraction"),
@@ -292,7 +294,7 @@ glare: Final = CompositorEffect(
     registers=(KERNELS,),
 )
 star_glare: Final = CompositorEffect(
-    record=StarGlare,
+    StarGlare,
     interface=Interface(inputs=(STAR_STRENGTH, STAR_RECOVERY), panels=(STAR_HIGHLIGHTS,)),
     scale=EffectScale.BROAD,
     synonyms=("starburst", "diffraction", "sunstar", "star glare", "glare"),
@@ -301,7 +303,7 @@ star_glare: Final = CompositorEffect(
     registers=(STAR_KERNELS,),
 )
 ghosts: Final = CompositorEffect(
-    record=Ghosts,
+    Ghosts,
     interface=Interface(
         inputs=(
             STRENGTH,
@@ -316,7 +318,7 @@ ghosts: Final = CompositorEffect(
     usual=(0.0, 2.0),
 )
 halation: Final = CompositorEffect(
-    record=Halation,
+    Halation,
     interface=Interface(inputs=(RADIUS, COLOR), panels=(HALO_HIGHLIGHTS,)),
     scale=EffectScale.BROAD,
     synonyms=("film glow", "red fringe", "cinestill"),
@@ -326,4 +328,4 @@ halation: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Bloom", "BloomRingGizmoGroup", "Ghosts", "Glare", "Halation", "StarGlare", "bloom", "ghosts", "glare", "glared", "halation", "star_glare"]
+__all__ = ["SCATTER", "SIZE", "Bloom", "BloomRingGizmoGroup", "Ghosts", "Glare", "Halation", "StarGlare", "bloom", "ghosts", "glare", "halation", "star_glare"]

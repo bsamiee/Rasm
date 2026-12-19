@@ -1,12 +1,13 @@
-"""Event-driven preview queue with coalesced debounce timer (0% idle CPU), monotonic (feed_id, generation) cancellation, held demands, and request tracking."""
+"""Preview requests, generation cancellation, and event-driven render scheduling."""
 
 from collections.abc import Callable, Generator, Hashable, Iterable
 from contextlib import contextmanager, ExitStack
 from enum import auto, Enum, IntEnum
 from functools import partial
+from itertools import count
 from operator import eq
 import time
-from typing import Annotated, ClassVar, Final
+from typing import Annotated, ClassVar, Final, Self
 import uuid
 
 import bpy
@@ -14,14 +15,15 @@ from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 import msgspec
 
-from rasm.records import accumulated, ContentHash, Outcome
+from rasm.records.faults import accumulated, Outcome
+from rasm.records.stores import ContentHash
 
 from ...data.lifecycle.events import updated
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions, Declaration, DepsgraphHandler, Resource, SceneHandler, UnitHandler
 from ...ui.elements.panels import Preference
 from ..outputs.results import INTERMEDIATES
-from .fingerprints import bump_depsgraph_revision
+from .fingerprints import REVISIONS
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -83,56 +85,51 @@ class Request:
 
     def executed(self, *, is_current: Callable[[CancellationToken], bool] | None = None) -> Outcome[None]:
         """Skips cancelled generations, otherwise marks request running, runs its job, and stores result."""
-        if is_current is not None and not is_current(self.token):
-            self.state = Phase.CANCELLED
-            return Ok(None)
-        self.state = Phase.RUNNING
-        self.state = result = self.job.run()
-        return result
+        match is_current is None or is_current(self.token):
+            case True:
+                self.state = Phase.RUNNING
+                self.state = result = self.job.run()
+                return result
+            case False:
+                self.state = Phase.CANCELLED
+                return Ok(None)
 
 
 class Backlog:
     """Registered feeds, monotonic `(feed_id, generation)` counters, requests, coalesced timer state, and render slots."""
 
-    __slots__ = ("dirty", "feed_ids", "feeds", "generations", "next_feed_id", "requests", "slots", "timer")
+    __slots__ = ("_ids", "dirty", "feed_ids", "generations", "requests", "slots", "timer")
 
     def __init__(self, *, feeds: Iterable[Feed] = ()) -> None:
         """Holds feeds with monotonic generation tracking and zero idle timers."""
-        self.feeds: list[Feed] = list(feeds)
-        self.feed_ids: dict[Feed, int] = {feed: index for index, feed in enumerate(self.feeds, 1)}
-        self.next_feed_id: int = len(self.feeds) + 1
+        self._ids = count(1)
+        self.feed_ids: dict[Feed, int] = {feed: next(self._ids) for feed in dict.fromkeys(feeds)}
         self.generations: dict[int, int] = dict.fromkeys(self.feed_ids.values(), 0)
         self.requests: dict[tuple[Option[Feed], Hashable], Request] = {}
         self.slots: dict[int, int] = {}
-        self.dirty: bool = bool(self.feeds)
+        self.dirty = bool(self.feed_ids)
         self.timer: Option[Callable[[], float | None]] = NOTHING
 
     def register_feed(self, feed: Feed) -> int:
         """Registers a feed under a monotonic feed ID and returns that ID."""
-        if feed not in self.feed_ids:
-            feed_id = self.next_feed_id
-            self.next_feed_id += 1
-            self.feed_ids[feed] = feed_id
-            self.generations[feed_id] = 0
-            self.feeds.append(feed)
-            self.dirty = True
-        return self.feed_ids[feed]
+        match self.feed_ids.get(feed):
+            case None:
+                self.feed_ids[feed] = feed_id = next(self._ids)
+                self.generations[feed_id] = 0
+                self.dirty = True
+                return feed_id
+            case feed_id:
+                return feed_id
 
     def unregister_feed(self, feed: Feed) -> None:
-        """Unregisters a feed, bumps its generation to cancel in-flight tokens, and drops its requests."""
-        feed_id = self.feed_ids.pop(feed, None)
-        if feed_id is not None:
-            self.generations[feed_id] = self.generations.get(feed_id, 0) + 1
-        if feed in self.feeds:
-            self.feeds.remove(feed)
+        """Unregisters a feed, retires its tokens, and drops its requests."""
+        seq.iter(self.generations.__delitem__)(option.of_optional(self.feed_ids.pop(feed, None)).to_list())
         self.requests = {(owner, spot): request for (owner, spot), request in self.requests.items() if owner != Some(feed)}
 
     def bump_generation(self, feed: Feed | None = None) -> None:
         """Advances generation counters for one feed or all registered feeds to cancel superseded work."""
-        if feed is None:
-            self.generations = {feed_id: gen + 1 for feed_id, gen in self.generations.items()}
-        elif (feed_id := self.feed_ids.get(feed)) is not None:
-            self.generations[feed_id] = self.generations.get(feed_id, 0) + 1
+        targets = self.generations if feed is None else option.of_optional(self.feed_ids.get(feed)).to_list()
+        self.generations.update((feed_id, self.generations[feed_id] + 1) for feed_id in targets)
         self.dirty = True
 
     def is_current(self, token: CancellationToken) -> bool:
@@ -144,6 +141,14 @@ class Backlog:
         """Unregisters the coalesced debounce timer if currently registered."""
         seq.iter(bpy.app.timers.unregister)(self.timer.filter(bpy.app.timers.is_registered).to_list())
         self.timer = NOTHING
+
+    def reset(self) -> Self:
+        """Releases requests and render slots after a file load."""
+        self.stop_timer()
+        self.bump_generation()
+        self.requests.clear()
+        self.slots.clear()
+        return self
 
     @property
     def jobs(self) -> tuple[tuple[Feed, Job], ...]:
@@ -171,10 +176,15 @@ class Backlog:
 
     def merged(self, reads: tuple[tuple[Feed, tuple[Job, ...]], ...]) -> None:
         """Replaces each read feed's requests by its jobs under fresh `(feed_id, generation)` tokens."""
+        match reads:
+            case ():
+                return
+            case _:
+                pass
 
         def next_token(feed: Feed) -> CancellationToken:
             feed_id = self.register_feed(feed)
-            generation = self.generations.get(feed_id, 0) + 1
+            generation = self.generations[feed_id] + 1
             self.generations[feed_id] = generation
             return (feed_id, generation)
 
@@ -208,13 +218,7 @@ def held_backlog(feeds: Iterable[Feed] = ()) -> Generator[Backlog]:
         yield backlog
 
 
-def renewed_backlog(held: Backlog) -> Backlog:
-    """Renews backlog on file load, stopping any stale timer while keeping registered feeds."""
-    held.stop_timer()
-    return Backlog(feeds=held.feeds)
-
-
-BACKLOG: Final = Resource[Backlog](made=lambda _identity: held_backlog(), renewed=Some(renewed_backlog))
+BACKLOG: Final = Resource[Backlog](made=lambda _identity: held_backlog(), renewed=Some(Backlog.reset))
 
 
 class Demands[K: Hashable]:
@@ -333,17 +337,19 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def arm_timer(cls, identity: Identity, backlog: Backlog) -> None:
         """Arms the coalesced debounce timer when feeds are registered and no timer is active."""
-        if not backlog.feeds:
-            return
-        if backlog.timer.filter(bpy.app.timers.is_registered).is_some():
-            return
-        queue = cls()
+        match bool(backlog.feed_ids) and backlog.timer.filter(bpy.app.timers.is_registered).is_none():
+            case False:
+                return
+            case True:
+                queue = cls()
 
         def timer_callback() -> float | None:
-            next_interval = queue.ticked(identity).default_value(NOTHING)
-            if next_interval.is_none():
-                backlog.timer = NOTHING
-            return next_interval.to_optional()
+            match queue.ticked(identity).default_value(NOTHING):
+                case Some(interval):
+                    return interval
+                case _:
+                    backlog.timer = NOTHING
+                    return None
 
         backlog.timer = Some(timer_callback)
         bpy.app.timers.register(timer_callback, first_interval=cls.debounce, persistent=False)
@@ -351,8 +357,11 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
     @classmethod
     def invalidate(cls, identity: Identity, *, scene: bpy.types.Scene | None = None, feed: Feed | None = None) -> None:
         """Marks the queue dirty on a real event, bumps generation to cancel superseded work, and arms a coalesced debounce timer."""
-        if scene is not None:
-            bump_depsgraph_revision(scene)
+        match scene:
+            case bpy.types.Scene():
+                REVISIONS[identity].advance(scene)
+            case None:
+                pass
         backlog = BACKLOG[identity]
         backlog.bump_generation(feed)
         cls.arm_timer(identity, backlog)
@@ -361,12 +370,12 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
     def wake(cls, identity: Identity, *, feed: Feed | None = None) -> None:
         """Wakes an idle queue without bumping generation or cancelling in-flight/queued work for `feed`."""
         backlog = BACKLOG[identity]
-        if backlog.timer.filter(bpy.app.timers.is_registered).is_some():
-            return
-        if feed is not None and any(owner == Some(feed) for owner, _ in backlog.requests):
-            return
-        backlog.dirty = True
-        cls.arm_timer(identity, backlog)
+        match backlog.timer.filter(bpy.app.timers.is_registered).is_some() or (feed is not None and any(owner == Some(feed) for owner, _ in backlog.requests)):
+            case True:
+                pass
+            case False:
+                backlog.dirty = True
+                cls.arm_timer(identity, backlog)
 
     # --- [EXECUTION]
 
@@ -408,12 +417,9 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
 
         def stepped(manager: bpy.types.WindowManager) -> Outcome[bool]:
             budget = self.preference.read(identity)
-            if backlog.dirty:
-                backlog.dirty = False
-                reads = tuple((feed, feed(identity, context)) for feed in tuple(backlog.feeds))
-                backlog.merged(tuple((feed, read.default_value(())) for feed, read in reads if feed in backlog.feeds))
-            else:
-                reads = ()
+            dirty, backlog.dirty = backlog.dirty, False
+            reads = tuple((feed, feed(identity, context)) for feed in (tuple(backlog.feed_ids) if dirty else ()))
+            backlog.merged(tuple((feed, read.default_value(())) for feed, read in reads if feed in backlog.feed_ids))
             playing = any(window.screen.is_animation_playing for window in manager.windows)
             start = time.perf_counter()
             return accumulated((
@@ -429,11 +435,9 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
             )).map(lambda _: backlog.dirty or backlog.has_pending(playing=playing))
 
         match context.window_manager, context.scene:
-            case bpy.types.WindowManager(is_interface_locked=False) as manager, bpy.types.Scene() as scene:
-                image, slot = scene.render_image, backlog.slots.get(scene.session_uid)
-                shifted = image is not None and slot is not None and image.render_slots.active_index != slot
-                if shifted:
-                    return Ok(NOTHING)
+            case bpy.types.WindowManager(is_interface_locked=False) as manager, bpy.types.Scene() as scene if (
+                scene.render_image is None or (slot := backlog.slots.get(scene.session_uid)) is None or scene.render_image.render_slots.active_index == slot
+            ):
                 has_more = identity.telemetry.reported(stepped)(manager).default_value(value=False)
                 return Ok(Some(self.debounce) if has_more else NOTHING)
             case bpy.types.WindowManager(is_interface_locked=True), _:
@@ -444,46 +448,36 @@ class PreviewQueue(msgspec.Struct, frozen=True, kw_only=True):
 
     # --- [REGISTRATION]
 
-    @contextmanager
-    def acquisitions(self, identity: Identity) -> Generator[Acquisitions]:
-        """Registers backlog, budget preference, and strictly event-driven invalidation handlers with zero idle polling timers."""
+    def acquisitions(self, identity: Identity) -> Acquisitions:
+        """Registers the queue, budget preference, and scene invalidation handlers."""
 
-        def on_depsgraph(scene: bpy.types.Scene, _updates: tuple[bpy.types.DepsgraphUpdate, ...]) -> Outcome[None]:
-            if scene.session_uid not in INTERMEDIATES[identity]:
-                self.invalidate(identity, scene=scene)
-            return Ok(None)
-
-        def on_render_post(scene: bpy.types.Scene) -> Outcome[None]:
-            if scene.session_uid not in INTERMEDIATES[identity]:
-                self.invalidate(identity, scene=scene)
+        def on_scene(scene: bpy.types.Scene, *_updates: object) -> Outcome[None]:
+            match scene.session_uid in INTERMEDIATES[identity]:
+                case False:
+                    self.invalidate(identity, scene=scene)
+                case True:
+                    pass
             return Ok(None)
 
         def on_render_complete(scene: bpy.types.Scene) -> Outcome[None]:
-            if scene.session_uid not in INTERMEDIATES[identity]:
-                match scene.render_image:
-                    case bpy.types.Image() as image if (slot := image.render_slots.active_index) is not None:
-                        BACKLOG[identity].slots[scene.session_uid] = slot
-                self.invalidate(identity, scene=scene)
-            return Ok(None)
-
-        def on_frame_change(scene: bpy.types.Scene) -> Outcome[None]:
-            if scene.session_uid not in INTERMEDIATES[identity]:
-                self.invalidate(identity, scene=scene)
-            return Ok(None)
+            match scene.render_image:
+                case bpy.types.Image() as image if scene.session_uid not in INTERMEDIATES[identity] and (slot := image.render_slots.active_index) is not None:
+                    BACKLOG[identity].slots[scene.session_uid] = slot
+            return on_scene(scene)
 
         def on_global_event() -> Outcome[None]:
-            bump_depsgraph_revision()
+            REVISIONS[identity].advance()
             self.invalidate(identity)
             return Ok(None)
 
-        yield (
+        return (
             BACKLOG,
+            REVISIONS,
             INTERMEDIATES,
             self.preference,
-            DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), on_depsgraph)),
-            SceneHandler(handlers=bpy.app.handlers.render_post, body=on_render_post),
+            DepsgraphHandler(handlers=bpy.app.handlers.depsgraph_update_post, body=partial(updated, (bpy.types.ID,), on_scene)),
             SceneHandler(handlers=bpy.app.handlers.render_complete, body=on_render_complete),
-            SceneHandler(handlers=bpy.app.handlers.frame_change_post, body=on_frame_change),
+            *(SceneHandler(handlers=handlers, body=on_scene) for handlers in (bpy.app.handlers.render_post, bpy.app.handlers.frame_change_post)),
             *(UnitHandler(handlers=handlers, body=on_global_event) for handlers in (bpy.app.handlers.load_post, bpy.app.handlers.undo_post, bpy.app.handlers.redo_post)),
         )
 
@@ -501,14 +495,11 @@ class PreviewFeed(msgspec.Struct, frozen=True, kw_only=True):
     @contextmanager
     def acquisitions(self, identity: Identity) -> Generator[Acquisitions]:
         """Registers the feed for the row's scope and triggers one initial event-driven pass."""
-
-        def unfed() -> None:
-            BACKLOG[identity].unregister_feed(self.feed)
-
+        backlog = BACKLOG[identity]
         with ExitStack() as stack:
-            BACKLOG[identity].register_feed(self.feed)
+            backlog.register_feed(self.feed)
+            stack.callback(backlog.unregister_feed, self.feed)
             PreviewQueue.invalidate(identity, feed=self.feed)
-            stack.callback(unfed)
             yield ()
 
 

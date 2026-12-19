@@ -1,533 +1,60 @@
-"""Render sets, members, category sync, conversion between copied scenes and view layers, PEP 695 effect setups, and setting/entry locks."""
+"""Render set registration, sync commands, and conversion between scenes and view layers."""
 
 from collections.abc import Callable, Generator, Iterable, Mapping
 from contextlib import contextmanager, ExitStack, nullcontext
-from enum import auto, Enum
 from functools import cached_property, partial
-from itertools import chain, starmap
-from types import GenericAlias, MappingProxyType
-from typing import Annotated, ClassVar, Final, Protocol, Self, TYPE_CHECKING
+from itertools import starmap
+from types import MappingProxyType
+from typing import Annotated, ClassVar, TYPE_CHECKING
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
-from typing_extensions import TypeForm
 
-from rasm.records import accumulated, combined, content_hash, Fault, joined, label, Name, Outcome, paired, Reason, Reparametrized, transfer
+from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
+from rasm.records.trees import Reparametrized
 
 from ...commands.invocations import Popup, Suppressible
-from ...commands.operators import Answer, answered, BoundBody, Call, confirmed, Done, Empty, Operator, Placement, PopupKind, PopupTarget, tallied, Unchanged
-from ...data.ids.ownership import Mark, Ownership, Saved
+from ...commands.operators import Answer, answered, BoundBody, Call, confirmed, Done, Empty, Operator, tallied, Unchanged
+from ...commands.placements import PopupKind, PopupTarget
+from ...data.ids.ownership import Mark
 from ...data.lifecycle.events import updated
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions, DepsgraphHandler, Registrable, Resource
 from ...data.rna.descriptors import Descriptor, Value, written
-from ...data.rna.paths import parsed_path, rna, RnaPath, rooted, Struct
-from ...data.rna.properties import enum_choices
+from ...data.rna.enums import enum_choices
+from ...data.rna.paths import parsed_path, RnaPath, rooted
 from ...data.rna.restoration import BeforeAfter
-from ...data.rna.snapshots import Applied, assigned, Snapshot, SNAPSHOT_DECODER
+from ...data.rna.snapshots import assigned, Snapshot
 from ...errors import HostReason
-from ...nodes.interface import interface_sockets
-from ...settings.attachments import Attached, Attachment, Recovery, Stored, TextRecord
-from ...settings.presets import Preset
+from ...settings.attachments import Attachment
+from ...settings.recovery import Recovery
+from ...settings.text import TextRecord
 from ...ui.elements.menus import Dropdown, Menu, PresetMenu
 from ...ui.layout.lists import ItemList
 from ...ui.layout.members import Member
-from ...ui.layout.rows import ConditionalRow, Layout, Opens, operator_button, OperatorButton, Property, RowContent, RowDraw
+from ...ui.layout.presets import Captured, menu_key
+from ...ui.layout.rows import Layout, Opens, OperatorButton, Property, RowContent
 from ...ui.layout.sections import Section
 from ...ui.layout.tables import SettingsTable
-from ...ui.layout.templates import PresetGallery
-from ...ui.layout.values import Captured, Listing, menu_key
-from ..compositor.catalog import OfferedEffects
-from ..compositor.color_ops import COLOR_INPUT
-from ..compositor.effects import CompositorRecord, Enabled, Entry, keyed
-from ..compositor.recipes import applied, projected, recorded, Valued
-from ..layers.passes import layer_of, used
+from ..layers.passes import used
 from .execution import samples
+from .locks import SETTING_LOCKS
+from .members import Category, Form, KEY, Members, MemberScope, Membership, Owner, OWNERSHIP, SceneMembership, Sets
+from .setups import Capture, SetupScope
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type Owner = bpy.types.Scene | bpy.types.ViewLayer
-type Toggle[K] = Callable[[K, bpy.types.UILayout, Struct, bpy.types.Context], None]
-
-
-class Form(Enum):
-    """Render set form."""
-
-    LAYERS = auto()
-    COPIES = auto()
-
-
-class Capture[C: msgspec.Struct](Protocol):
-    """What a render set captures from a member scene, writes back as a setup, and draws above its member lists."""
-
-    @property
-    def preset(self) -> Preset[C]:
-        """Setup presets of the record a capture decodes as."""
-        ...
-
-    def captured(self, members: "Members", scene: bpy.types.Scene, /) -> Outcome[C]:
-        """Captures a member scene."""
-        ...
-
-    def projected(self, members: "Members", scene: bpy.types.Scene, recipe: C, current: C, /) -> Outcome[tuple[C, C]]:
-        """Returns the sparse writes and the projected capture of a recipe over a scene's current capture, its locks kept."""
-        ...
-
-    def applied(self, members: "Members", scene: bpy.types.Scene, sparse: C, /) -> Outcome[None]:
-        """Writes sparse values to a member scene."""
-        ...
-
-    def rows(self, members: "Members", scope: "SetupScope[C]", /) -> tuple[RowContent, ...]:
-        """Rows drawn above the member lists."""
-        ...
-
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-KEY: Final[Key] = "render_sets"
-OWNERSHIP: Final = Ownership(kind=bpy.types.Scene, key="render_set", saved=Saved.ALWAYS, single=False)
-WHOLE: Final[Key] = ""
-SCENE_HOLDER: Final = ""
-
-# --- [MODELS] ---------------------------------------------------------------------------
-
-
-class Sets(bpy.types.PropertyGroup):
-    """File render set settings."""
-
-    form: Annotated[str, bpy.props.EnumProperty(name="Render Sets", description="Copied scenes or view layers of one scene", items=enum_choices(Form), default=Form.LAYERS.name)]
-    across: Annotated[bool, bpy.props.BoolProperty(name="Edit Across", description="Copy category edits to unlocked members")]
-
-
-class Membership(bpy.types.PropertyGroup):
-    """Sync lock of a member view layer, the host's `use` its render inclusion."""
-
-    locked: Annotated[bool, bpy.props.BoolProperty(name="Locked")]
-
-
-class SceneMembership(Membership):
-    """Sync lock and render inclusion of a member scene."""
-
-    rendered: Annotated[bool, bpy.props.BoolProperty(name="Render", default=True)]
-
 
 class Converting(bpy.types.PropertyGroup):
     """Target form of render set conversion."""
 
     form: Annotated[str, bpy.props.EnumProperty(name="Render Sets", items=enum_choices(Form), default=Form.COPIES.name)]
-
-
-class LockRequest(bpy.types.PropertyGroup):
-    """Lock key a lock button toggles on the holder it drew, as the text the host button shows."""
-
-    key: Annotated[str, bpy.props.StringProperty(name="Key", description="Lock key the button toggles")]
-
-
-class Category(msgspec.Struct, frozen=True, kw_only=True):
-    """Settings of one category on a scene or its view layers, each a typed path or a path the host states as text."""
-
-    key: Key
-    settings: tuple[RnaPath | str, ...]
-    root: type[bpy.types.Scene] | type[bpy.types.ViewLayer] = bpy.types.Scene
-
-    @property
-    def title(self) -> str:
-        """Display name of category key."""
-        return label(self.key)
-
-    @property
-    def preset(self) -> Preset[Snapshot]:
-        """Preset of the category's settings."""
-        return Preset(key=self.key, decoder=SNAPSHOT_DECODER)
-
-
-class CategorySettings(msgspec.Struct, frozen=True, kw_only=True):
-    """Category settings of one scene and of each of its view layers."""
-
-    scene: Snapshot
-    layers: Mapping[str, Snapshot]
-
-
-class EffectSetup[R: CompositorRecord = CompositorRecord](msgspec.Struct, frozen=True, kw_only=True):
-    """Category settings of a scene and its view layers, and the compositor entries it holds by name in stack order."""
-
-    settings: CategorySettings
-    effects: Mapping[Name, Valued[Entry[R]]]
-
-
-class Locks[K](msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
-    """Keys each holder of one scene keeps from setups, a holder named by its name in the scene, the scene itself by the empty name."""
-
-    held: Mapping[str, frozenset[K]] = MappingProxyType({})
-
-    def of(self, holder: str) -> frozenset[K]:
-        """Locked keys of a holder."""
-        return self.held.get(holder, frozenset())
-
-    def toggled(self, holder: str, key: K) -> Self:
-        """Locks with the key's lock on holder toggled."""
-        return msgspec.structs.replace(self, held={**self.held, holder: self.of(holder) ^ {key}})
-
-    def whole(self, key: K) -> frozenset[str]:
-        """Holders locking `key`."""
-        return frozenset(holder for holder, keys in self.held.items() if key in keys)
-
-
-class Locking[K](msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Per-scene locks of one key kind with their toggle command and button."""
-
-    key: Key
-    form: TypeForm[Locks[K]]
-    text: Callable[[K], str]
-    parsed: Callable[[str], Outcome[K]]
-
-    @property
-    def owner(self) -> Key:
-        """Context pointer key a toggle button publishes its holder under."""
-        return f"{self.key}_owner"
-
-    @cached_property
-    def operator(self) -> Operator[LockRequest]:
-        """Toggle command keyed after the locks."""
-        return Operator.of(LockRequest, named=Some(f"{self.key}_toggle"))(self.lock_toggle)
-
-    def stored(self, identity: Identity) -> Stored[Locks[K]]:
-        """Binds the per-scene lock store."""
-        return Stored.keyed(identity, self.key, msgspec.msgpack.Decoder(self.form))
-
-    def read(self, identity: Identity, scene: bpy.types.Scene) -> Outcome[Locks[K]]:
-        """Reads a scene's locks, none before the first lock."""
-        return locked_store(self.stored(identity), scene=scene)
-
-    def lock_toggle(self, call: Call[LockRequest]) -> Outcome[Done]:
-        """Toggles a key's lock on the holder its button drew, in the holder scene's lock store."""
-        store, pointer = self.stored(call.identity), call.identity.identifier(self.owner)
-        return joined(
-            lambda scene, key: locked_store(store, scene=scene[0]).bind(lambda locks: store.write(scene[0], locks.toggled(scene[1], key))),
-            held_owner(getattr(call.context, pointer, None)).to_result_with(partial(Fault.of, Reason.ABSENT, "bpy.context", member=pointer)),
-            self.parsed(call.properties.key),
-        ).map(lambda _: Done())
-
-    def toggles(self, identity: Identity) -> Toggle[K]:
-        """Binds the lock store once into the draw of any key's locked or unlocked toggle on the drawn holder."""
-
-        def toggle(name: str, store: Stored[Locks[K]], key: K, layout: bpy.types.UILayout, holder: Struct, _context: bpy.types.Context) -> None:
-            request = Placement(self.operator, {"key": self.text(key)})
-
-            def shown_button(scene: bpy.types.Scene, held: str) -> None:
-                identity.telemetry.faulted(
-                    locked_store(store, scene=scene).bind(
-                        lambda locks: operator_button(layout, identity, request, {"text": "", "emboss": False, "icon": "LOCKED" if key in locks.of(held) else "UNLOCKED"})
-                    )
-                )
-
-            layout.context_pointer_set(name, holder)
-            seq.iter(lambda draw: draw())(partial(shown_button, *found) for found in held_owner(holder).to_list())
-
-        return partial(toggle, identity.identifier(self.owner), self.stored(identity))
-
-    def drawn(self, key: K, identity: Identity) -> Outcome[RowDraw]:
-        """Draws the toggle of a key's lock on the drawn holder."""
-        return Ok(partial(self.toggles(identity), key))
-
-    def row(self, key: K) -> RowContent:
-        """Lock toggle of a key on the drawn holder with its command."""
-        return Layout(builder=Some(lambda identity: self.drawn(key, identity).map(lambda draw: (draw,))), prerequisites=(self.operator,))
-
-
-class EntryLocks(ConditionalRow, frozen=True, kw_only=True):
-    """Closed panel over a drawn compositor entry listing its enable flags and visible inputs, each beside the toggle of its entry lock."""
-
-    @staticmethod
-    def acquisitions(_identity: Identity, /) -> Acquisitions:
-        """Acquires the entry lock command."""
-        return (ENTRY_LOCKS.operator,)
-
-    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
-        """Binds the entry lock store once into the panel draw."""
-        return Ok(self.conditioned(partial(self.shown, identity, ENTRY_LOCKS.toggles(identity))))
-
-    @staticmethod
-    def shown(identity: Identity, toggle: Toggle[Key], layout: bpy.types.UILayout, holder: object, context: bpy.types.Context) -> None:
-        """Draws one line per lockable key of the entry, inputs named under their panel."""
-
-        def named(item: bpy.types.NodeTreeInterfaceSocket) -> str:
-            match item.parent:
-                case bpy.types.NodeTreeInterfacePanel(name=str(panel)) if panel:
-                    return f"{panel} > {item.name}"
-                case _:
-                    return item.name
-
-        def listed(entry: bpy.types.SceneCompositorEffect, group: bpy.types.NodeTree, sockets: Mapping[Key, str]) -> None:
-            live = {item.identifier: item for item in interface_sockets(group)}
-            lockable = (
-                *((enabled.descriptor.prop.name, enabled.value) for enabled in Enabled),
-                *((named(item), key) for key, identifier in sockets.items() if key != COLOR_INPUT.key for item in option.of_optional(live.get(identifier)).to_list() if not item.hide_in_modifier),
-            )
-            header, body = layout.panel(f"{entry.name}_{ENTRY_LOCKS.key}", default_closed=True)
-            header.label(text=label(ENTRY_LOCKS.key))
-
-            def row(panel: bpy.types.UILayout, item: tuple[str, Key]) -> None:
-                name, key = item
-                line = panel.row(align=True)
-                line.label(text=name)
-                toggle(key, line, entry, context)
-
-            match body:
-                case bpy.types.UILayout() as panel:
-                    seq.iter(partial(row, panel))(lockable)
-                case None:
-                    pass
-
-        match holder:
-            case bpy.types.SceneCompositorEffect() as entry:
-                identity.telemetry.faulted(keyed(identity, entry).map(lambda pair: listed(entry, *pair)))
-            case _:
-                pass
-
-
-# --- [SERVICES] -------------------------------------------------------------------------
-
-
-class Members(msgspec.Struct, frozen=True, kw_only=True):
-    """Stores and resolved descriptors every set operation reads."""
-
-    # --- [STATE]
-
-    identity: Identity
-    sets: Attached[Sets]
-    scenes: Attached[SceneMembership]
-    layers: Attached[Membership]
-    categories: Mapping[Category, tuple[Descriptor, ...]]
-    recovery: Recovery[BeforeAfter]
-
-    # --- [MEMBERSHIP]
-
-    def form(self, context: bpy.types.Context) -> Outcome[Form]:
-        """Reads file render set form from window manager."""
-        return rooted(bpy.types.WindowManager, context).map(lambda manager: Form[self.sets.struct(manager).form])
-
-    def source(self, context: bpy.types.Context) -> Outcome[bpy.types.Scene]:
-        """Returns marked source of active scene, else active scene."""
-
-        def sourced(scene: bpy.types.Scene) -> bpy.types.Scene:
-            match OWNERSHIP.marked(self.identity, scene).bind(lambda mark: mark.of).to_optional():
-                case bpy.types.Scene() as source:
-                    return source
-                case _:
-                    return scene
-
-        return rooted(bpy.types.Scene, context).map(sourced)
-
-    def copies(self, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Scene, ...]]:
-        """Returns source, then its member scenes in data order."""
-        return self.source(context).map(lambda source: (source, *OWNERSHIP.serving(self.identity, source)))
-
-    def member_scenes(self, context: bpy.types.Context) -> Outcome[tuple[bpy.types.Scene, ...]]:
-        """Returns member scenes under copy form, else source scene."""
-        return self.form(context).bind(lambda form: self.copies(context) if form is Form.COPIES else self.source(context).map(lambda scene: (scene,)))
-
-    def members(self, context: bpy.types.Context) -> Outcome[tuple[Owner, ...]]:
-        """Returns members of file form in list order."""
-
-        def selected(form: Form) -> Outcome[tuple[Owner, ...]]:
-            match form:
-                case Form.COPIES:
-                    return self.copies(context)
-                case Form.LAYERS:
-                    return self.source(context).map(lambda scene: tuple(scene.view_layers))
-
-        return self.form(context).bind(selected)
-
-    def membership(self, owner: Owner) -> Membership:
-        """Returns the membership group of a member scene or view layer."""
-        return self.scenes.struct(owner) if isinstance(owner, bpy.types.Scene) else self.layers.struct(owner)
-
-    def unlocked[O: Owner](self, owners: Iterable[O]) -> tuple[O, ...]:
-        """Returns unlocked owners in given order."""
-        return tuple(owner for owner in owners if not self.membership(owner).locked)
-
-    def rendered(self, context: bpy.types.Context) -> Outcome[tuple[tuple[bpy.types.Scene, Option[bpy.types.ViewLayer]], ...]]:
-        """Returns dispatch scenes, paired with each used layer under layer form."""
-
-        def dispatched(form: Form) -> Outcome[tuple[tuple[bpy.types.Scene, Option[bpy.types.ViewLayer]], ...]]:
-            match form:
-                case Form.COPIES:
-                    return self.copies(context).map(lambda scenes: tuple((scene, NOTHING) for scene in scenes if self.scenes.struct(scene).rendered))
-                case Form.LAYERS:
-                    return self.source(context).map(lambda scene: tuple((scene, Some(layer)) for layer in used(scene)))
-
-        return self.form(context).bind(dispatched)
-
-    # --- [SETTINGS]
-
-    def selected(self, root: type[bpy.types.Scene] | type[bpy.types.ViewLayer]) -> tuple[Descriptor, ...]:
-        """Resolved settings of every category on root."""
-        return tuple(descriptor for category, descriptors in self.categories.items() if category.root is root for descriptor in descriptors)
-
-    def captured(self, category: Category, context: bpy.types.Context) -> Outcome[Snapshot]:
-        """Captures category from source scene or its layer named like active one."""
-
-        def origin(scene: bpy.types.Scene) -> Outcome[Owner]:
-            match category.root, context.view_layer:
-                case root, _ if root is bpy.types.Scene:
-                    return Ok(scene)
-                case _, bpy.types.ViewLayer(name=name):
-                    return layer_of(scene, name)
-                case _, None:
-                    return Error(Fault.of(Reason.ABSENT, "bpy.context", member="view_layer"))
-
-        return self.source(context).bind(origin).bind(lambda source: Snapshot.capture(source, Some(self.categories[category])))
-
-
-class MemberScope(msgspec.Struct, frozen=True, kw_only=True):
-    """Owners selected by set form and sync locks."""
-
-    members: Members
-    owner_type: type[bpy.types.Scene] | type[bpy.types.ViewLayer]
-    unlocked: bool
-
-    def owners(self, context: bpy.types.Context) -> Outcome[tuple[Owner, ...]]:
-        """Returns owners of the member scenes, unlocked ones alone when `unlocked` is set."""
-        return (
-            self.members
-            .form(context)
-            .bind(
-                lambda form: self.members.member_scenes(context).map(
-                    lambda scenes: self.members.unlocked(scenes) if self.unlocked and (self.owner_type is bpy.types.Scene or form is Form.COPIES) else scenes
-                )
-            )
-            .map(
-                lambda scenes: (
-                    tuple(layer for scene in scenes for layer in scene.view_layers if not self.unlocked or not self.members.membership(layer).locked)
-                    if self.owner_type is bpy.types.ViewLayer
-                    else scenes
-                )
-            )
-        )
-
-
-class EffectSetups(msgspec.Struct, frozen=True, kw_only=True, dict=True):
-    """Capture of category settings on a scene and its view layers with owned compositor entries, keeping setting and entry locks."""
-
-    effects: OfferedEffects
-    tile: Option[Callable[[Identity, bpy.types.Scene, Key, tuple[Valued[Entry], ...]], Option[int]]] = NOTHING
-
-    @cached_property
-    def preset(self) -> Preset[EffectSetup]:
-        """Setup presets of the setup record over the offered effect records."""
-        return Preset(key=KEY, decoder=msgspec.json.Decoder(GenericAlias(EffectSetup, (self.effects.form,))))
-
-    def captured(self, members: Members, scene: bpy.types.Scene, /) -> Outcome[EffectSetup]:
-        """Captures scene and view layer category settings and owned entries."""
-        layers = members.selected(bpy.types.ViewLayer)
-        return combined(
-            lambda capture, layer_captures, effects: EffectSetup(settings=CategorySettings(scene=capture, layers=dict(layer_captures)), effects=effects),
-            Snapshot.capture(scene, Some(members.selected(bpy.types.Scene))),
-            accumulated(Snapshot.capture(layer, Some(layers)).map(lambda snapshot: (layer.name, snapshot)) for layer in scene.view_layers) if layers else Ok(()),
-            recorded(self.effects, members.identity, scene),
-        )
-
-    @staticmethod
-    def projected(members: Members, scene: bpy.types.Scene, recipe: EffectSetup, current: EffectSetup, /) -> Outcome[tuple[EffectSetup, EffectSetup]]:
-        """Projects recipe settings over current ones on the scene and its unlocked view layers present in both, and recipe entries over current ones, setting and entry locks kept."""
-
-        def held(locks: Locks[RnaPath]) -> Outcome[tuple[CategorySettings, CategorySettings]]:
-            layers = tuple(layer for layer in members.unlocked(scene.view_layers) if layer.name in recipe.settings.layers and layer.name in current.settings.layers)
-            return combined(
-                lambda scene_pair, layer_pairs: (
-                    CategorySettings(scene=scene_pair[0], layers={name: pair[0] for name, pair in layer_pairs}),
-                    CategorySettings(scene=scene_pair[1], layers={**current.settings.layers, **{name: pair[1] for name, pair in layer_pairs}}),
-                ),
-                recipe.settings.scene.projected(scene, current.settings.scene, locks.of(SCENE_HOLDER)),
-                accumulated(recipe.settings.layers[layer.name].projected(layer, current.settings.layers[layer.name], locks.of(layer.name)).map(lambda pair: (layer.name, pair)) for layer in layers),
-            )
-
-        return combined(
-            lambda settings, locked: (
-                EffectSetup(settings=settings[0], effects=recipe.effects),
-                EffectSetup(settings=settings[1], effects=projected(current.effects, recipe.effects, locked=locked.whole(WHOLE), fields=locked.held)),
-            ),
-            SETTING_LOCKS.read(members.identity, scene).bind(held),
-            ENTRY_LOCKS.read(members.identity, scene),
-        )
-
-    def applied(self, members: Members, scene: bpy.types.Scene, sparse: EffectSetup, /) -> Outcome[None]:
-        """Writes sparse scene and view layer settings, absent fault for a layer the scene no longer holds, and sparse entries, locked entries and fields kept."""
-        return paired(
-            sparse.settings.scene.apply(scene).outcome.bind(
-                lambda _: accumulated(layer_of(scene, name).bind(lambda layer: snapshot.apply(layer).outcome) for name, snapshot in sparse.settings.layers.items())
-            ),
-            ENTRY_LOCKS.read(members.identity, scene).bind(lambda locks: applied(self.effects, members.identity, scene, sparse.effects, locked=locks.whole(WHOLE), fields=locks.held)),
-        ).map(lambda _: None)
-
-    def rows(self, _members: Members, scope: "SetupScope[EffectSetup]", /) -> tuple[RowContent, ...]:
-        """Draws setup presets as tiles above the member lists while a tile source is given."""
-        return tuple(PresetGallery(listing=scope.listing, tile=partial(self.tiled, tile)) for tile in self.tile.to_list())
-
-    def tiled(self, tile: Callable[[Identity, bpy.types.Scene, Key, tuple[Valued[Entry], ...]], Option[int]], identity: Identity, context: bpy.types.Context | None, setup: EffectSetup) -> Option[int]:
-        """Returns the icon of the preview-enabled entries a setup projects over the context scene's entries, locks kept."""
-
-        def shown_entries(scene: bpy.types.Scene, current: Mapping[Name, Valued[Entry]], locks: Locks[Key]) -> Option[int]:
-            entries = tuple(held for held in projected(current, setup.effects, locked=locks.whole(WHOLE), fields=locks.held).values() if Enabled.PREVIEW in held.enables)
-            return tile(identity, scene, f"{KEY}_{content_hash(EffectSetups, setup).hex()}", entries)
-
-        return (
-            option
-            .of_optional(context)
-            .bind(lambda held: rooted(bpy.types.Scene, held).to_option())
-            .bind(lambda scene: paired(recorded(self.effects, identity, scene), ENTRY_LOCKS.read(identity, scene)).to_option().bind(lambda parts: shown_entries(scene, *parts)))
-        )
-
-
-class SetupScope[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True):
-    """Setup recipes of a render set's capture over its unlocked member scenes."""
-
-    members: Members
-    capture: Capture[C]
-
-    @property
-    def listing(self) -> Listing[C]:
-        """Setup preset actions with matches against the active scene."""
-        return Listing(preset=self.capture.preset, current=self.current, matches=self.matched, applied=self.applied)
-
-    def current(self, context: bpy.types.Context) -> Outcome[C]:
-        """Captures active scene, substituting no source."""
-        return rooted(bpy.types.Scene, context).bind(lambda scene: self.capture.captured(self.members, scene))
-
-    def matched(self, context: bpy.types.Context, recipes: tuple[C, ...]) -> Outcome[tuple[bool, ...]]:
-        """Answers per recipe whether projecting it leaves the active scene unchanged."""
-        return rooted(bpy.types.Scene, context).bind(
-            lambda scene: self.capture.captured(self.members, scene).bind(
-                lambda held: accumulated(self.capture.projected(self.members, scene, recipe, held).map(lambda pair: pair[1] == held) for recipe in recipes)
-            )
-        )
-
-    def applied(self, context: bpy.types.Context, recipe: C) -> Outcome[Answer]:
-        """Applies recipe to each unlocked member scene it changes."""
-
-        def planned(scene: bpy.types.Scene) -> Outcome[Option[tuple[bpy.types.Scene, C]]]:
-            return self.capture.captured(self.members, scene).bind(
-                lambda held: self.capture.projected(self.members, scene, recipe, held).map(lambda pair: Some((scene, pair[0])) if pair[1] != held else NOTHING)
-            )
-
-        def wrote(plans: tuple[Option[tuple[bpy.types.Scene, C]], ...]) -> Outcome[Answer]:
-            changing = tuple(plan for held in plans for plan in held.to_list())
-            match changing, plans:
-                case (), ():
-                    return Ok(Unchanged(reason="Every render set member is locked"))
-                case (), _:
-                    return Ok(Unchanged(reason="Unlocked render set members match setup"))
-                case _:
-                    return tallied(tuple(self.capture.applied(self.members, scene, sparse) for scene, sparse in changing))
-
-        return self.members.member_scenes(context).bind(lambda scenes: accumulated(map(planned, self.members.unlocked(scenes)))).bind(wrote)
 
 
 class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, dict=True):
@@ -593,16 +120,12 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
         """One sync command per category, keyed by its category and confirmed with its change counts."""
 
         def message(category: Category, members: Members, context: bpy.types.Context, _properties: Empty) -> Outcome[tuple[str, ...]]:
-            return (
-                MemberScope(members=members, owner_type=category.root, unlocked=True)
-                .owners(context)
-                .bind(lambda targets: transfers(members, category, context, targets))
-                .map(
-                    lambda rows: (
-                        f"Writes {sum(map(len, (edit.after for _, _, edits in rows for edit in edits)))} {category.title} settings across {sum(bool(edits) for _, _, edits in rows)} render sets",
-                    )
-                )
-            )
+            def counted(rows: tuple[tuple[Reparametrized[Value, RnaPath, RnaPath], ...], ...]) -> tuple[str]:
+                changed = tuple(filter(bool, rows))
+                settings = sum(map(len, (edit.after for edits in changed for edit in edits)))
+                return (f"Writes {settings} {category.title} settings across {len(changed)} render sets",)
+
+            return joined(partial(members.transfers, category), members.captured(category, context), MemberScope(members=members, owner_type=category.root, unlocked=True).owners(context)).map(counted)
 
         return tuple(
             Operator.of(
@@ -739,24 +262,6 @@ class RenderSet[C: msgspec.Struct](msgspec.Struct, frozen=True, kw_only=True, di
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
-# --- [LOCKS]
-
-
-def locked_store[K](store: Stored[Locks[K]], *, scene: bpy.types.Scene) -> Outcome[Locks[K]]:
-    """Reads a scene's locks from a store, none before the first lock."""
-    return store.read(scene).map(lambda held: held.default_with(Locks[K]))
-
-
-def held_owner(holder: object) -> Option[tuple[bpy.types.Scene, str]]:
-    """Returns the scene of a drawn scene, view layer, or compositor entry with the holder's name, the empty name for the scene itself."""
-    match holder:
-        case bpy.types.Scene() as scene:
-            return Some((scene, SCENE_HOLDER))
-        case bpy.types.ViewLayer(id_data=bpy.types.Scene() as scene, name=name) | bpy.types.SceneCompositorEffect(id_data=bpy.types.Scene() as scene, name=name):
-            return Some((scene, name))
-        case _:
-            return NOTHING
-
 
 # --- [MEMBERS]
 
@@ -795,22 +300,6 @@ def dropped(source: bpy.types.Scene, scenes: tuple[bpy.types.Scene, ...]) -> Out
 
 
 # --- [SYNCHRONIZATION]
-
-
-def transfers(
-    members: Members, category: Category, context: bpy.types.Context, targets: tuple[Owner, ...]
-) -> Outcome[tuple[tuple[Owner, Snapshot, tuple[Reparametrized[Value, RnaPath, RnaPath], ...]], ...]]:
-    """Returns value edits per target from source category."""
-    return members.captured(category, context).bind(
-        lambda source: accumulated(Snapshot.capture(target, Some(members.categories[category])).map(lambda held: (target, held, transfer(held.tree, source.tree))) for target in targets)
-    )
-
-
-def written_transfers(members: Members, category: Category, context: bpy.types.Context, targets: tuple[Owner, ...]) -> Outcome[tuple[Applied, ...]]:
-    """Applies source category, recording each target's pre-sync and synced values."""
-    return members.captured(category, context).bind(
-        lambda source: accumulated(members.recovery.recorded(target, ((target, source),), lambda ends: ends) for target in targets).map(lambda groups: tuple(chain.from_iterable(groups)))
-    )
 
 
 def propagated(members: Members, edited: Owner) -> Outcome[Option[str]]:
@@ -860,18 +349,16 @@ def render_set_sync(category: Category, members: Members, call: Call[Empty]) -> 
     """Copies the source settings of a category to unlocked render sets."""
     context, reason = call.context, f"Unlocked render sets match source {category.title} settings"
 
-    def wrote(targets: tuple[Owner, ...]) -> Outcome[Answer]:
-        return transfers(members, category, context, targets).bind(
+    def wrote(source: Snapshot, targets: tuple[Owner, ...]) -> Outcome[Answer]:
+        return members.transfers(category, source, targets).bind(
             lambda rows: (
-                written_transfers(members, category, context, targets)
-                .map(Applied.join)
-                .bind(lambda joined_applied: answered(joined_applied, reason, (("INFO", f"Synced {len(joined_applied.written)} {category.title} settings"),)))
-                if any(edits for _, _, edits in rows)
+                members.applied(source, targets).bind(lambda applied: answered(applied, reason, (("INFO", f"Synced {len(applied.written)} {category.title} settings"),)))
+                if any(rows)
                 else Ok(Unchanged(reason=reason))
             )
         )
 
-    return MemberScope(members=members, owner_type=category.root, unlocked=True).owners(context).bind(wrote)
+    return joined(wrote, members.captured(category, context), MemberScope(members=members, owner_type=category.root, unlocked=True).owners(context))
 
 
 def render_set_unsync(members: Members, call: Call[Empty]) -> Outcome[Answer]:
@@ -907,7 +394,7 @@ def render_set_lock(members: Members, call: Call[Empty]) -> Outcome[Answer]:
         def synced_first(held: Option[BeforeAfter]) -> Outcome[None]:
             return (
                 accumulated(
-                    written_transfers(members, category, context, targets)
+                    members.captured(category, context).bind(lambda source: members.applied(source, targets))
                     for category in members.categories
                     for targets in (tuple(owner.view_layers) if isinstance(owner, bpy.types.Scene) and category.root is bpy.types.ViewLayer else (owner,) if isinstance(owner, category.root) else (),)
                     if targets
@@ -998,48 +485,6 @@ def render_set_convert(members: Members, call: Call[Converting]) -> Outcome[Answ
     return rooted(bpy.types.WindowManager, context).bind(held)
 
 
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-SETTING_LOCKS: Final = Locking[RnaPath](key="render_setup_locks", form=Locks[RnaPath], text=rna, parsed=parsed_path)
-ENTRY_LOCKS: Final = Locking[Key](key="entry_locks", form=Locks[Key], text=str, parsed=Ok)
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "ENTRY_LOCKS",
-    "KEY",
-    "OWNERSHIP",
-    "SETTING_LOCKS",
-    "WHOLE",
-    "Capture",
-    "Category",
-    "CategorySettings",
-    "Converting",
-    "EffectSetup",
-    "EffectSetups",
-    "EntryLocks",
-    "Form",
-    "LockRequest",
-    "MemberScope",
-    "Members",
-    "Membership",
-    "Owner",
-    "RenderSet",
-    "SceneMembership",
-    "Sets",
-    "SetupScope",
-    "Toggle",
-    "added",
-    "propagated",
-    "removed",
-    "render_set_add",
-    "render_set_adopt",
-    "render_set_convert",
-    "render_set_lock",
-    "render_set_remove",
-    "render_set_restore",
-    "render_set_sync",
-    "render_set_unsync",
-    "shown",
-    "transfers",
-]
+__all__ = ["Converting", "RenderSet", "render_set_add", "render_set_adopt", "render_set_convert", "render_set_lock", "render_set_remove", "render_set_restore", "render_set_sync", "render_set_unsync"]

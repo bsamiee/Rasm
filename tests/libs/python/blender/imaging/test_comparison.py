@@ -14,10 +14,10 @@ import pytest
 
 from rasm.imaging.analysis.comparison import box_ssim, Comparison, DifferencePlate, Metric, Severity, Threshold
 from rasm.imaging.color.processors import DisplayView
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
 from rasm.testing.arrays import synthetic_hdr_grid
 from rasm.testing.bench import clear_type_lookup_cache, memory_footprint, memory_footprint_budget
+from rasm.testing.outcomes import refused, settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

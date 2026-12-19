@@ -12,8 +12,8 @@ import pytest
 
 from rasm.imaging.color import colorimetry, processors
 from rasm.imaging.color.colorimetry import WhitePoint
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

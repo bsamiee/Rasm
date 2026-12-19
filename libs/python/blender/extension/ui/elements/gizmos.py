@@ -13,13 +13,15 @@ from expression.extra.result import catch
 import mathutils
 import msgspec
 
-from rasm.records import accumulated, combined, Fault, label, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason
+from rasm.records.fields import label
 
 from ...commands.keymaps import Location, nesting
 from ...commands.modal import Press, Travel
-from ...commands.operators import filled, Pairs, Placement
+from ...commands.placements import filled, Pairs, Placement
+from ...data.lifecycle.acquisitions import Classes, Tier
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import acquired_rows, Acquisitions, Classes, Declaration, Tier
+from ...data.lifecycle.registration import acquired_rows, Acquisitions, Declaration
 from ...data.rna.conditions import Condition, satisfied
 from ...data.rna.descriptors import assign
 from ...data.rna.paths import rna, Struct
@@ -37,7 +39,9 @@ type TargetValue = float | tuple[float, ...]
 type HandleInstall[S] = Callable[[str, Callable[[], Option[S]], bpy.types.Gizmo], None]
 type BoundTarget[S] = tuple[str, Member[type[Struct]] | ResolvedMember] | tuple[str, HandleInstall[S]] | partial[Outcome[None]]
 
+
 # --- [CONSTANTS] ------------------------------------------------------------------------
+
 
 TARGETS: Final[Mapping[str, str]] = MappingProxyType({
     "GIZMO_GT_arrow_3d": "offset",
@@ -51,7 +55,7 @@ TARGETS: Final[Mapping[str, str]] = MappingProxyType({
 
 
 @final
-class TargetHandler[V, S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=True):
+class TargetHandler[V: TargetValue, S = bpy.types.Context](msgspec.Struct, frozen=True, kw_only=True):
     """Gizmo target installed once in `setup()` reading the latest draw state cell and writing through live context."""
 
     get: Callable[[S], V]
@@ -61,18 +65,13 @@ class TargetHandler[V, S = bpy.types.Context](msgspec.Struct, frozen=True, kw_on
 
     def installer(self, identity: Identity) -> HandleInstall[S]:
         """Builds a one-time `setup()` installer binding `target_set_handler` against a mutable state reader."""
-        write = identity.telemetry.reported(self.set)
 
         def install(key: str, read_state: Callable[[], Option[S]], gizmo: bpy.types.Gizmo) -> None:
-            def getter() -> object:
-                match read_state():
-                    case Some(state):
-                        return self.get(state)
-                    case _:
-                        return self.fallback.default_value(0.0)
+            def getter() -> TargetValue:
+                return read_state().map(self.get).or_else(self.fallback).default_value(0.0)
 
             def setter(value: V) -> None:
-                write(bpy.context, value)
+                identity.telemetry.faulted(self.set(bpy.context, value))
 
             def ranger() -> tuple[float, float]:
                 match read_state(), self.range:
@@ -81,7 +80,7 @@ class TargetHandler[V, S = bpy.types.Context](msgspec.Struct, frozen=True, kw_on
                     case _:
                         return (0.0, 0.0)
 
-            set_target_handler(gizmo, key, getter, setter, ranger if self.range.is_some() else None)
+            getattr(gizmo, bpy.types.Gizmo.target_set_handler.__name__)(key, get=getter, set=setter, range=ranger if self.range.is_some() else None)
 
         return install
 
@@ -130,8 +129,12 @@ class Shape(msgspec.Struct, frozen=True, kw_only=True):
 
             @override
             def exit(self, context: bpy.types.Context, cancel: bool | None) -> None:
-                if cancel is True:
-                    seq.iter(lambda pair: set_target_value(self, pair[0], pair[1]))(self.initial)
+                target_set_value: Callable[[str, TargetValue], None] = getattr(self, bpy.types.Gizmo.target_set_value.__name__)
+
+                def restore(pair: tuple[str, TargetValue]) -> None:
+                    target_set_value(*pair)
+
+                seq.iter(restore)(self.initial if cancel is True else ())
 
         return (Dragged if drags.is_some() else Shaped,)
 
@@ -315,16 +318,6 @@ def property_target[S](binding: BoundTarget[S], /) -> TypeIs[tuple[str, Member[t
 def operated(placed: tuple[tuple[str, Pairs], ...], gizmo: bpy.types.Gizmo, _context: bpy.types.Context) -> Outcome[None]:
     """Sets one operator per highlighted part in placement order and fills its properties."""
     return accumulated(filled(each, gizmo.target_set_operator(each[0], index=index)) for index, each in enumerate(placed)).map(lambda _: None)
-
-
-def set_target_value(gizmo: bpy.types.Gizmo, target: str, value: TargetValue) -> None:
-    """Writes a gizmo target value via `Gizmo.target_set_value(target, value)` (stub omits second `value` parameter)."""
-    gizmo.target_set_value(target, value)  # ty: ignore[too-many-positional-arguments]
-
-
-def set_target_handler(gizmo: bpy.types.Gizmo, target: str, getter: Callable[[], object], setter: Callable[..., None], ranger: Callable[[], tuple[float, float]] | None) -> None:
-    """Installs a gizmo target handler via `Gizmo.target_set_handler` (stub carries malformed `Callable` annotations)."""
-    gizmo.target_set_handler(target, get=getter, set=setter, range=ranger)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

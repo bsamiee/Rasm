@@ -11,18 +11,21 @@ from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 import msgspec
 
-from rasm.records import accumulated, Fault, label, Outcome, paired, Reason, typed
+from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason, typed
+from rasm.records.fields import label
 
 from ...commands.invocations import Popup, Suppressible
 from ...commands.keymaps import Keymap
 from ...commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
+from ...data.lifecycle.acquisitions import Classes, Tier
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import Acquisitions, Classes, Declaration, entered, Gathering, Tier
+from ...data.lifecycle.registration import Acquisitions, Declaration, entered, Gathering
 from ...data.rna.conditions import Condition, satisfied
 from ...data.rna.descriptors import Descriptor
 from ...data.rna.paths import rna_definition, Struct
 from ...data.rna.properties import declaring
-from ...settings.attachments import Attached, Attachment, LogPreferences
+from ...settings.attachments import Attached, Attachment
+from ...settings.preferences import LogPreferences
 from ..drawing.handlers import Signal
 from ..layout.members import Member
 from ..layout.rows import layout_method, OperatorButton, Property, realized, RowContent, RowDraw
@@ -137,11 +140,11 @@ class PanelCopy(msgspec.Struct, frozen=True, kw_only=True):
 class Panel(msgspec.Struct, frozen=True, kw_only=True):
     """Section registered as a panel at its placement and copies, supporting Blender 5.4 `bl_icon`, `bl_icon_value`, and `HEADER_LAYOUT_EXPAND`."""
 
-    section: Section[bpy.types.PropertyGroup]
+    section: Section
     at: FixedPlacement
     condition: Option[Condition] = NOTHING
     copies: tuple[PanelCopy, ...] = ()
-    children: tuple[Section[bpy.types.PropertyGroup], ...] = ()
+    children: tuple[Section, ...] = ()
     options: frozenset[PanelOption] = frozenset()
     units: Option[int] = NOTHING
     icon: "Option[rna_enums.IconItems]" = NOTHING
@@ -190,7 +193,7 @@ class PreferencesPage(msgspec.Struct, frozen=True, kw_only=True):
     """Add-on preferences page over declared preferences and sections with diff-guarded change notifications."""
 
     preferences: tuple[Preference[bpy.types.PropertyGroup], ...] = ()
-    sections: tuple[Section[bpy.types.PropertyGroup], ...] = ()
+    sections: tuple[Section, ...] = ()
     changed: Signal = msgspec.field(default_factory=Signal)
 
     @property
@@ -335,9 +338,7 @@ def displayed(panel: Panel, identity: Identity) -> Outcome[tuple[type, ...]]:
                 text = f"{space} {named}"
         return "_".join(match.group() for match in re.finditer(r"[a-z0-9]+", text.lower()))
 
-    def classed(
-        section: Section[bpy.types.PropertyGroup], draws: SectionDraws, name: str, members: Mapping[str, object], options: frozenset[str], condition: Option[Condition]
-    ) -> type[bpy.types.Panel]:
+    def classed(section: Section, draws: SectionDraws, name: str, members: Mapping[str, object], options: frozenset[str], condition: Option[Condition]) -> type[bpy.types.Panel]:
         """Builds a panel class over the section's draws, polled by the condition and whether the context reaches the section's holder."""
 
         def poll(_cls: type[bpy.types.Panel], context: bpy.types.Context) -> bool:

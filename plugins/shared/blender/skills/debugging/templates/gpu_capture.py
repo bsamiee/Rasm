@@ -1,8 +1,10 @@
 """Captures the Metal work of one call in a Blender launched with MTL_CAPTURE_ENABLED=1 into a .gputrace file."""
 
-from contextlib import ExitStack
+from collections.abc import Generator
+from contextlib import contextmanager, ExitStack
 import ctypes
 import os
+from pathlib import Path
 
 import bpy
 
@@ -27,25 +29,33 @@ def send(receiver: Id, selector: str, /, *arguments: Id | ctypes.c_long | ctypes
     return Id(ctypes.CFUNCTYPE(ctypes.c_void_p, Id, Id, *(type(argument) for argument in arguments))(("objc_msgSend", OBJC))(receiver, OBJC.sel_registerName(selector.encode()), *arguments))
 
 
+@contextmanager
+def capture(path: Path, /) -> Generator[None]:
+    """Captures Metal commands issued within the context to a trace file."""
+    match os.environ.get("MTL_CAPTURE_ENABLED"):
+        case "1":
+            pass
+        case _:
+            raise RuntimeError("launch lacks MTL_CAPTURE_ENABLED=1")
+    manager = send(OBJC.objc_getClass(b"MTLCaptureManager"), "sharedCaptureManager")
+    with ExitStack() as scope:
+        descriptor = send(OBJC.objc_getClass(b"MTLCaptureDescriptor"), "new")
+        scope.callback(send, descriptor, "release")
+        name = send(OBJC.objc_getClass(b"NSString"), "stringWithUTF8String:", ctypes.c_char_p(os.fsencode(path)))
+        send(descriptor, "setCaptureObject:", METAL.MTLCreateSystemDefaultDevice())
+        send(descriptor, "setDestination:", ctypes.c_long(2))
+        send(descriptor, "setOutputURL:", send(OBJC.objc_getClass(b"NSURL"), "fileURLWithPath:", name))
+        error = Id()
+        send(manager, "startCaptureWithDescriptor:error:", descriptor, ctypes.cast(ctypes.pointer(error), Id))
+        match error.value:
+            case None:
+                scope.callback(send, manager, "stopCapture")
+                yield
+            case _:
+                raise RuntimeError(ctypes.string_at(send(send(error, "localizedDescription"), "UTF8String")).decode())
+
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
-match os.environ.get("MTL_CAPTURE_ENABLED"):
-    case "1":
-        pass
-    case _:
-        raise RuntimeError("launch lacks MTL_CAPTURE_ENABLED=1")
-manager = send(OBJC.objc_getClass(b"MTLCaptureManager"), "sharedCaptureManager")
-descriptor = send(OBJC.objc_getClass(b"MTLCaptureDescriptor"), "new")
-send(descriptor, "setCaptureObject:", METAL.MTLCreateSystemDefaultDevice())
-send(descriptor, "setDestination:", ctypes.c_long(2))
-send(descriptor, "setOutputURL:", send(OBJC.objc_getClass(b"NSURL"), "fileURLWithPath:", send(OBJC.objc_getClass(b"NSString"), "stringWithUTF8String:", ctypes.c_char_p(b"<absolute file>.gputrace"))))
-error = Id()
-send(manager, "startCaptureWithDescriptor:error:", descriptor, ctypes.cast(ctypes.pointer(error), Id))
-match error.value:
-    case None:
-        pass
-    case _:
-        raise RuntimeError(ctypes.string_at(send(send(error, "localizedDescription"), "UTF8String")).decode())
-with ExitStack() as capture:
-    capture.callback(send, manager, "stopCapture")
+with capture(Path("<absolute file>.gputrace")):
     bpy.ops.render.render()

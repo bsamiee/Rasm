@@ -3,9 +3,9 @@
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager, ExitStack
 from functools import partial
-from itertools import dropwhile
+from itertools import dropwhile, groupby
 import operator
-from typing import Protocol, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 from bl_ui import UI_MT_button_context_menu, UI_MT_list_item_context_menu
 import bpy
@@ -14,43 +14,30 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, combined, Fault, label, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.fields import label
 
-from ...commands.operators import Command, idname, Operation, Placement, PopupKind, PopupTarget
+from ...commands.native import Operation
+from ...commands.operators import Command
+from ...commands.placements import idname, Placement, PopupKind, PopupTarget
+from ...data.lifecycle.acquisitions import Classes, Tier
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import acquired_rows, Acquisitions, Classes, Tier
+from ...data.lifecycle.registration import acquired_rows, Acquisitions
 from ...data.rna.conditions import Condition, polled, satisfied
 from ...data.rna.paths import rna_definition, Struct, subclass
 from ...data.rna.snapshots import Snapshot
 from ..layout.members import Member
+from ..layout.presets import Captured, Listing
 from ..layout.rows import ConditionalRow, Layout, layout_method, LayoutOwner, Opens, operator_context, OperatorButton, Property, realized, RowContent, RowDraw
-from ..layout.values import Captured, Listing, Store
+from ..layout.stores import Store
 
 if TYPE_CHECKING:
+    import _bpy_types
     from bpy.stub_internal import rna_enums
 
+    type StockLayout = bpy.types.Panel | bpy.types.Menu | bpy.types.Header | _bpy_types.Panel | _bpy_types.Menu | _bpy_types.Header
+
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class ExtendableLayout(Protocol):
-    """Stock or extension panel, menu, or header class supporting `append`, `prepend`, and `remove` without private `_bpy_types`."""
-
-    bl_rna: bpy.types.Struct
-
-    @classmethod
-    def append(cls, draw_func: Callable[..., None]) -> None:
-        """Appends a draw callback after the layout's native draw."""
-        ...
-
-    @classmethod
-    def prepend(cls, draw_func: Callable[..., None]) -> None:
-        """Prepends a draw callback before the layout's native draw."""
-        ...
-
-    @classmethod
-    def remove(cls, draw_func: Callable[..., None]) -> None:
-        """Removes a previously registered draw callback."""
-        ...
 
 
 type Slot = OperatorButton | Opens | Property | RowDraw
@@ -114,20 +101,23 @@ class Menu(msgspec.Struct, frozen=True, kw_only=True):
             case Dropdown(entries=rows, order=order, search=search):
                 submenus: tuple[Menu, ...] = ()
                 drawing = partial(ordered_draws, identity, rows, order)
-            case Submenus(entries=entries, search=search) if len(dict.fromkeys(group for group, _ in entries)) < 2:
-                return msgspec.structs.replace(self, body=Dropdown(entries=tuple(row for _, row in entries), search=search)).acquisitions(identity)
             case Submenus(entries=entries, search=search):
-                submenus = tuple(
-                    Menu(
-                        key=f"{self.key}_{group}",
-                        title=Some(group_title := label(group)),
-                        description=f"{group_title}: {self.description}",
-                        body=Dropdown(entries=tuple(row for held, row in entries if held == group)),
-                        condition=self.condition,
+                rank = {key: position for position, key in enumerate(dict.fromkeys(group for group, _ in entries))}
+                submenus = (
+                    tuple(
+                        Menu(
+                            key=f"{self.key}_{group}",
+                            title=Some(group_title := label(group)),
+                            description=f"{group_title}: {self.description}",
+                            body=Dropdown(entries=tuple(row for _, row in members)),
+                            condition=self.condition,
+                        )
+                        for group, members in groupby(sorted(entries, key=lambda entry: rank[entry[0]]), key=lambda entry: entry[0])
                     )
-                    for group in dict.fromkeys(held for held, _ in entries)
+                    if len(rank) > 1
+                    else ()
                 )
-                rows = tuple(Opens(target=PopupTarget(group.key, PopupKind.MENU)) for group in submenus)
+                rows = tuple(Opens(target=PopupTarget(group.key, PopupKind.MENU)) for group in submenus) if submenus else tuple(row for _, row in entries)
                 drawing = partial(realized, rows, identity)
             case Pie():
                 slots, search, submenus = msgspec.structs.astuple(self.body), False, ()
@@ -140,7 +130,7 @@ class Menu(msgspec.Struct, frozen=True, kw_only=True):
 class PresetMenu[T: msgspec.Struct = Snapshot](msgspec.Struct, frozen=True, kw_only=True):
     """Searchable preset listing with trailing rows."""
 
-    source: Store[bpy.types.PropertyGroup] | Listing[T] | Captured
+    source: Store | Listing[T] | Captured
     entries: tuple[RowContent, ...] = ()
 
     def acquisitions(self, identity: Identity) -> Acquisitions | Outcome[Acquisitions]:
@@ -218,7 +208,7 @@ class ContextMenu(msgspec.Struct, frozen=True, kw_only=True):
 class Append(msgspec.Struct, frozen=True, kw_only=True):
     """Layout content drawn after (or before with `prepend`) a stock panel, menu, header, or context menu."""
 
-    target: type[ExtendableLayout] | ContextMenu
+    target: "type[StockLayout] | ContextMenu"
     rows: tuple[RowContent, ...]
     prepend: bool = False
     condition: Option[Condition] = NOTHING
@@ -259,14 +249,20 @@ def listed_menu[S: msgspec.Struct](identity: Identity, entries: tuple[RowContent
 @contextmanager
 def extended(append: Append, identity: Identity) -> Generator[Outcome[None]]:
     """Adds the draw function to the target for the scope once the content and hovered test realize."""
-    target = append.target.menu if isinstance(append.target, ContextMenu) else append.target
-    pointed: Outcome[Option[Callable[[bpy.types.Context], bool]]] = append.target.pointing(identity).map(Some) if isinstance(append.target, ContextMenu) else Ok(NOTHING)
+    pointed: Outcome[Option[Callable[[bpy.types.Context], bool]]]
+    match append.target:
+        case ContextMenu(menu=target) as context_menu:
+            pointed = context_menu.pointing(identity).map(Some)
+        case target:
+            pointed = Ok(NOTHING)
     drawn = pointed.bind(lambda test: realized(append.rows, identity).map(lambda draw: partial(shown_append, append, draw, test)))
+    register: Callable[[Callable[[LayoutOwner, bpy.types.Context], None]], None] = getattr(target, (target.prepend if append.prepend else target.append).__name__)
+    unregister: Callable[[Callable[[LayoutOwner, bpy.types.Context], None]], None] = getattr(target, target.remove.__name__)
     with ExitStack() as stack:
 
         def installed(draw: Callable[[LayoutOwner, bpy.types.Context], None]) -> None:
-            (target.prepend if append.prepend else target.append)(draw)  # ty: ignore[invalid-argument-type]
-            stack.callback(target.remove, draw)  # ty: ignore[invalid-argument-type]
+            register(draw)
+            stack.callback(unregister, draw)
 
         yield drawn.map(installed)
 
@@ -290,9 +286,12 @@ def headed_draw(heading: Option[RowDraw], draw: RowDraw, layout: bpy.types.UILay
     """Leads with the search entry under `EXEC_REGION_WIN`, then runs entries under `INVOKE_REGION_WIN` so nested searchable submenus never duplicate Search."""
     match heading:
         case Some(entry):
-            if layout.operator_context == "EXEC_REGION_WIN":
-                entry(layout, holder, context)
-                layout.separator()
+            match layout.operator_context:
+                case "EXEC_REGION_WIN":
+                    entry(layout, holder, context)
+                    layout.separator()
+                case _:
+                    pass
             with operator_context(layout, "INVOKE_REGION_WIN"):
                 draw(layout, holder, context)
         case _:
@@ -344,4 +343,4 @@ def hovered_member(member: str, test: Callable[[Struct], bool], context: bpy.typ
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Append", "ContextMenu", "Dropdown", "ExtendableLayout", "Header", "Menu", "Pie", "PresetMenu", "Submenus"]
+__all__ = ["Append", "ContextMenu", "Dropdown", "Header", "Menu", "Pie", "PresetMenu", "Submenus"]

@@ -10,48 +10,44 @@ import bpy
 from expression import NOTHING, Some
 import msgspec
 
-from rasm.blender.nodes.expressions import Group, grouped
-from rasm.blender.nodes.graph import Expr, math, mixed, Ramp, Scalar, switched, Term, vector, xyz
-from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, MenuItem, MenuItems, Socket
+from rasm.blender.nodes.content import Ramp
+from rasm.blender.nodes.groups import Group, grouped
+from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, Socket
+from rasm.blender.nodes.items import MenuItem, MenuItems
+from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, Term, vector, xyz
 from rasm.blender.nodes.textures import MapRange, Noise
 from rasm.blender.render.compositor.color_ops import with_alpha
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, GraphInputs, Mix, path_key, precise, Step
-from rasm.blender.render.compositor.filters import Emission, emission, emitted, Tint
-from rasm.blender.render.compositor.geometry import (
+from rasm.blender.render.compositor.coordinates import Border, BORDERS, folded, FrameSpace, shorter
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
+from rasm.blender.render.compositor.emission import Emission, emission, emitted, Tint
+from rasm.blender.render.compositor.inputs import GraphInputs, path_key, Step
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, hashed, SEED, timing
+from rasm.blender.render.compositor.procedural import bases, Basis, Perlin, textured
+from rasm.blender.render.compositor.shapes import (
     angular,
-    bases,
-    Basis,
-    Border,
-    BORDERS,
     Bounded,
     box,
     coverage,
     cross,
     diamond,
     ellipse,
-    folded,
-    FrameSpace,
     heart,
     Join,
     lattice,
     line,
     linear,
-    Perlin,
     polygon,
     PROFILE,
     profiled,
     radial,
     rectangular,
     rotated,
-    shorter,
     stroke,
-    textured,
     triangle,
     turned,
 )
-from rasm.blender.render.compositor.optics import CLOCK, Clock, clocked, hashed, SEED, timing
 from rasm.imaging.sampling.tiles import stream
-from rasm.records import Outcome
+from rasm.records.faults import Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -455,7 +451,7 @@ FIELD: Final = Socket(
 EMISSION: Final = emission("emission", Shapes().emission, "Light the field adds", Some(False))
 EDGE_NOISE: Final = bases("edge_noise", Shapes().edge_noise, "Texture displacing field before coverage")
 shapes: Final = CompositorEffect(
-    record=Shapes,
+    Shapes,
     interface=Interface(inputs=(FIELD, SOFTNESS, ROUGHNESS, SEED, INVERT), panels=(FIGURE, BOOLEAN, MORPH, LIGHTNING, WINDOW, FILL, OUTLINE, EMISSION, EDGE_NOISE)),
     mix=Mix.RESULT,
     scale=EffectScale.BROAD,

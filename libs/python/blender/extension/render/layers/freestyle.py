@@ -11,7 +11,8 @@ from expression import Error, Ok, option, Some
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, combined, Fault, joined, Name, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
+from rasm.records.fields import Name
 
 from ...commands.operators import Answer, Call, Empty, Operator
 from ...data.ids.ownership import Ownership, Saved
@@ -22,9 +23,9 @@ from ...data.rna.paths import rooted
 from ...data.rna.snapshots import Applied, Snapshot
 from ...errors import HostReason
 from ...settings.presets import Preset
+from ...ui.layout.presets import Listing
 from ...ui.layout.rows import ConditionalRow, OperatorButton, realized, RowDraw
 from ...ui.layout.sections import Section
-from ...ui.layout.values import Listing
 from .passes import layer_listing, spread, used
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

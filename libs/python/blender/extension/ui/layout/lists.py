@@ -15,12 +15,15 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, combined, Fault, joined, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
 
 from ...commands.modal import Gesture, Modal, Travel
-from ...commands.operators import Answer, Call, Done, Empty, Operation, Operator, Placement
+from ...commands.native import Operation
+from ...commands.operators import Answer, Call, Done, Empty, Operator
+from ...commands.placements import Placement
+from ...data.lifecycle.acquisitions import Classes, Tier
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import acquired_rows, Acquisitions, Classes, Declaration, Tier
+from ...data.lifecycle.registration import acquired_rows, Acquisitions, Declaration
 from ...data.rna.conditions import Condition
 from ...data.rna.descriptors import assign
 from ...data.rna.paths import context_path, rna, Struct, struct_at
@@ -297,7 +300,7 @@ class ItemList(ConditionalRow, Generic[T_co, O_contra], frozen=True, kw_only=Tru
                         case Some(held), bpy.types.bpy_struct() as owner, _, _:
                             return held.at(owner, context).map(lambda at: getattr(*at) == item).default_value(value=False)
                         case _, bpy.types.bpy_struct() as owner, str(prop), _ if prop:
-                            return getattr(owner, prop) == index
+                            return isinstance(selected := getattr(owner, prop), int) and selected == index
                         case _, _, _, bpy.types.Region() as region:
                             return region.active_item_index_get(name, ui.list_id) == index
                         case _:

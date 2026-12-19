@@ -1,0 +1,134 @@
+"""Owned node groups built from expressions and callable bodies."""
+
+from collections.abc import Callable, Mapping
+from functools import partial
+import inspect
+from typing import Annotated, get_type_hints, Protocol
+
+import bpy
+from expression import Error, NOTHING, Ok, Option, option, Some
+import msgspec
+from typing_inspection.introspection import AnnotationSource, inspect_annotation
+
+from rasm.records.faults import Outcome
+
+from ..data.lifecycle.identity import Key
+from .expressions import lowered
+from .graph import End, Graph, GraphTree, INPUTS, Node, OUTPUTS, RESULT
+from .interface import Interface, InterfacePanel, item_key, Socket
+from .reconcile import NodeGroup
+from .stock import StockInput, StockSpec
+from .terms import Expr, group_input, menu, Scalar, Term, widest
+
+# --- [MODELS] -------------------------------------------------------------------------------
+
+
+class Body[**P](Protocol):
+    """Named function `grouped` declares as a group, read by its name and declaring module."""
+
+    __name__: str
+    __module__: str
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Scalar | Mapping[Key, Expr]:
+        """Builds the group outputs over its input expressions."""
+
+
+class Group[**P](msgspec.Struct, frozen=True, kw_only=True, eq=False):
+    """Owned group `grouped` declares from one body, placed by calling it like the body."""
+
+    body: Body[P]
+    group: NodeGroup
+
+    def __call__(self, *args: P.args, **kwargs: P.kwargs) -> Expr:
+        """Places the group node over arguments bound like the body, read at its first output."""
+        return self.output(self.group.interface.outputs[0].key, *args, **kwargs)
+
+    def output(self, key: Key, /, *args: P.args, **kwargs: P.kwargs) -> Expr:
+        """Places the group node over arguments bound like the body, read at the output of `key`."""
+        bound = inspect.signature(self.body).bind(*args, **kwargs)
+        bound.apply_defaults()
+        return placed(self.group, bound.arguments, key)
+
+
+# --- [OPERATIONS] ---------------------------------------------------------------------------
+
+
+def built(
+    key: Key, interface: Interface, outputs: Mapping[Key, Term], kind: type[GraphTree], /, *, name: Option[str] = NOTHING, stocks: dict[StockInput, StockSpec] | None = None
+) -> Outcome[NodeGroup]:
+    """Builds group outputs and anchors otherwise unused native menus."""
+    entered = (Graph(kind=kind, nodes={INPUTS: Node(kind=bpy.types.NodeGroupInput)}),) if interface.inputs or interface.panels else ()
+    output = Expr(kind=bpy.types.NodeGroupOutput, inputs=tuple(outputs.items()), members={"is_active_output": True}, key=Some(OUTPUTS))
+
+    def assemble(resolved: Interface, body: Graph, /) -> Outcome[NodeGroup]:
+        read = frozenset(link.source.socket for link in body.links if link.source.node == INPUTS)
+        stock_kinds = {socket_key: entry[0].kind for socket_key, entry, _, _ in interface.walked() if not isinstance(entry, InterfacePanel) and isinstance(entry[0].kind, StockInput)}
+        unread = tuple(entry[0] for socket_key, entry, _, _ in resolved.walked() if socket_key not in read and not isinstance(entry, InterfacePanel) and entry[1] == "INPUT")
+
+        def anchor(socket: Socket, /) -> tuple[Expr, ...]:
+            source = End(node=INPUTS, socket=socket.key)
+            match stock_kinds.get(socket.key), socket.base, socket.items:
+                case StockInput(node=node, input=member), bpy.types.NodeSocketMenu, _:
+                    return (Expr(kind=node, inputs=((member, source),)).keyed(item_key(INPUTS, socket.key)),)
+                case _, _, (first, *rest):
+                    return (menu(source, dict.fromkeys((first, *rest), 0.0)).keyed(item_key(INPUTS, socket.key)),)
+                case _:
+                    return ()
+
+        return (
+            lowered(kind, *(item for socket in unread for item in anchor(socket)))
+            .bind(lambda selected: Graph.merged(kind, (*entered, body, selected)))
+            .map(lambda graph: NodeGroup(key=key, name=name.default_with(lambda: bpy.path.display_name(key)), interface=resolved, graph=graph))
+        )
+
+    return interface.resolved(stocks=stocks).bind(lambda resolved: lowered(kind, output).bind(partial(assemble, resolved)))
+
+
+def placed(group: NodeGroup, inputs: Mapping[Key, Term], output: Key) -> Expr:
+    """Places a group node pointed at the group over operands by input item key, read at one output item."""
+    socket = {socket.key: socket for socket in group.interface.outputs}[output]
+    return Expr(kind=bpy.types.ShaderNodeGroup, inputs=tuple(inputs.items()), content=Some(group), socket=output, socket_type=socket.refined)
+
+
+def grouped[**P](*, kind: type[GraphTree], key: Option[Key] = NOTHING) -> Callable[[Body[P]], Group[P]]:
+    """Declares a body as an owned group of `kind`, built once at declaration and called like the body to place its group node."""
+
+    def declared(body: Body[P]) -> Group[P]:
+        name = body.__name__.lstrip("_")
+        owned_key = key.default_with(lambda: item_key(body.__module__.rpartition(".")[2].lstrip("_"), name))
+        hints = get_type_hints(body, include_extras=True)
+        metadata = {param: inspect_annotation(annotation, annotation_source=AnnotationSource.ANY, unpack_type_aliases="eager").metadata for param, annotation in hints.items()}
+        signature = inspect.signature(body)
+
+        def annotated(param: str) -> Option[type[bpy.types.NodeSocket]]:
+            return option.of_optional(next((held for held in metadata.get(param, ()) if isinstance(held, type) and issubclass(held, bpy.types.NodeSocket)), None))
+
+        def parameter(held: inspect.Parameter) -> Socket:
+            bounds = tuple(meta for meta in metadata.get(held.name, ()) if isinstance(meta, msgspec.Meta))
+            socket = Socket.of(held.name, Annotated[float, *bounds] if bounds else float, None if held.default is inspect.Parameter.empty else held.default).value
+            return annotated(held.name).map(lambda shape: msgspec.structs.replace(socket, kind=shape)).default_value(socket)
+
+        def assembled(inputs: tuple[Socket, ...]) -> Outcome[NodeGroup]:
+            bound = inspect.BoundArguments(signature, {entry.key: group_input(entry.key, entry.refined) for entry in inputs})
+            match body(*bound.args, **bound.kwargs):
+                case Expr() | End() | int() | float() as value:
+                    outputs: Mapping[Key, Term] = {RESULT: value}
+                    result = annotated("return")
+                case values:
+                    outputs = values
+                    result = NOTHING
+            interface = Interface(inputs=inputs, outputs=tuple(Socket(key=item, kind=result.default_with(partial(widest, term))) for item, term in outputs.items()))
+            return built(owned_key, interface, outputs, kind, name=Some(bpy.path.display_name(key.default_value(name))))
+
+        match assembled(tuple(map(parameter, signature.parameters.values()))):
+            case Ok(group):
+                return Group(body=body, group=group)
+            case Error(faults):
+                raise LookupError(owned_key, faults)
+
+    return declared
+
+
+# --- [EXPORTS] ------------------------------------------------------------------------------
+
+__all__ = ["Body", "Group", "built", "grouped", "placed"]

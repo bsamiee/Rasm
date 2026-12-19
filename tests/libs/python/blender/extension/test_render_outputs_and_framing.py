@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Literal
 
 import bpy
-from expression import NOTHING, Some
+from expression import Error, NOTHING, Ok, Some
+import msgspec
 import PyOpenColorIO
 import pytest
 
@@ -15,16 +16,17 @@ from rasm.blender.errors import HostReason
 from rasm.blender.render.outputs.formats import code_step, OutputFormat, rounds_straight, validate_hdr_video, VideoFormat
 from rasm.blender.render.outputs.framing import capacity, FrameSize, Framing, gpu_texture_limit, RenderRegion, Whole
 from rasm.blender.render.outputs.paths import frame_file, OutputPath, ScenePaths
-from rasm.blender.render.outputs.results import LongestSide, proxied, restored, Scaled
+from rasm.blender.render.outputs.proxies import LongestSide, proxied, restored, Scaled
 from rasm.blender_host.plugin import Registered
 from rasm.imaging.files.buffers import Depth
-from rasm.imaging.files.images import ImageFile, Storage
+from rasm.imaging.files.formats import Storage
+from rasm.imaging.files.images import ImageFile
 from rasm.imaging.geometry.frames import Region
-from rasm.records import Reason
+from rasm.records.faults import Reason
 from rasm.rendering.errors import RenderReason
 from rasm.rendering.outputs import Output
-from rasm.testing import refused, settled
 from rasm.testing.arrays import uniform_rgba
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -155,8 +157,7 @@ def test_output_format_exr_policy(output: Output, file_format: str, depth: str, 
     """Output type fixes layered format, depth, codec, and Blender 5.4 multi-part EXR (`use_exr_interleave=False`)."""
     fmt = settled(OutputFormat.exr(output, layered=layered))
     assert (fmt.file_format, fmt.color_depth, fmt.exr_codec, fmt.layered) == (file_format, depth, codec, layered)
-    if layered:
-        assert fmt.use_exr_interleave is False
+    assert fmt.use_exr_interleave is (False if layered else msgspec.UNSET)
 
 
 def test_output_format_refuses_preview_and_validates_hdr_video(scene: bpy.types.Scene) -> None:
@@ -165,8 +166,8 @@ def test_output_format_refuses_preview_and_validates_hdr_video(scene: bpy.types.
     scene.render.image_settings.media_type = "VIDEO"
     scene.render.image_settings.color_depth = "8"
     scene.render.ffmpeg.codec = "H264"
-    if scene.view_settings.is_hdr:
-        refused(validate_hdr_video(scene), RenderReason.UNSUPPORTED_FORMAT)
+    expected = Error(RenderReason.UNSUPPORTED_FORMAT) if scene.view_settings.is_hdr else Ok(None)
+    assert validate_hdr_video(scene).map_error(lambda faults: faults[0].reason) == expected
     assert isinstance(VideoFormat.stored(scene.render.ffmpeg), VideoFormat)
 
 

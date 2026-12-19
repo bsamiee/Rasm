@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --locked --script
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["expression", "msgspec", "psutil", "pygments", "pyromark", "pyyaml", "regex", "types-psutil", "types-pygments", "types-pyyaml", "types-regex", "types-unidiff", "unidiff", "wcwidth"]
+# dependencies = ["cyclopts", "expression", "msgspec", "networkx", "psutil", "pygments", "pyromark", "pyyaml", "regex", "types-networkx", "types-psutil", "types-pygments", "types-pyyaml", "types-regex", "types-unidiff", "unidiff", "wcwidth"]
 #
 # [tool.uv]
 # prerelease = "allow"
@@ -14,7 +14,6 @@ import os
 from pathlib import Path
 import sys
 from typing import Annotated, get_args, Self
-lazy import argparse
 lazy from bisect import bisect_left
 lazy from collections import Counter
 lazy from collections.abc import Callable, Iterable, Iterator, Sequence
@@ -25,9 +24,12 @@ lazy import re
 lazy import shlex
 lazy import subprocess
 
+from cyclopts import App
+from cyclopts.types import StdioPath
 from expression import Error, fst, Ok, Result, snd
 from expression.extra.result import catch
 import msgspec
+lazy import networkx
 lazy import psutil
 lazy from pygments.lexers import find_lexer_class_for_filename
 lazy from pygments.lexers.markup import MarkdownLexer
@@ -363,6 +365,8 @@ def _fences(markdown: str, /) -> dict[int, str | None]:
 
 
 def _height(line: str, width: int, /) -> int:
+    width = max(1, width)
+
     def placed(state: tuple[int, int], cells: int, /) -> tuple[int, int]:
         rows, used = state
         return (rows + 1, cells) if used + cells > width else (rows, used + cells)
@@ -918,11 +922,12 @@ def _asked(box: _Box, ask: _Ask, /) -> _Built:
             files = tuple((ch, doc) for ch, _, doc, _ in reads if doc is not None)
             added = tuple(doc for ch, doc in files if ask.group and ch is _Change.ADDED)
             paths = {doc.path.as_posix(): n for n, doc in enumerate(added)}
+            names = {
+                name: tuple(n for _, n in matches)
+                for name, matches in groupby(sorted((name, n) for n, doc in enumerate(added) for name in {doc.path.stem, doc.path.with_suffix("").as_posix()}), key=fst)
+            }
             named = {
-                (n, name): [o for o, _ in fnd if added[o].path.parent == d.path.parent] or [o for o, _ in fnd]
-                for n, d in enumerate(added)
-                for name in sorted(d.names)
-                if (fnd := [(o, t) for o, t in enumerate(added) if name in {t.path.stem, t.path.with_suffix("").as_posix()}])
+                (n, name): tuple(o for o in found if added[o].path.parent == d.path.parent) or found for n, d in enumerate(added) for name in sorted(d.names & names.keys()) for found in (names[name],)
             }
             edges = tuple(
                 (source, target)
@@ -933,11 +938,8 @@ def _asked(box: _Box, ask: _Ask, /) -> _Built:
                 if source != target
             )
             linking, linked = Counter(map(fst, edges)), Counter(map(snd, edges))
-            components = reduce(
-                lambda groups, edge: (*(g for g in groups if g.isdisjoint(edge)), frozenset[int]().union(*(g for g in groups if not g.isdisjoint(edge)))),
-                edges,
-                tuple(frozenset({n}) for n in range(len(added))),
-            )
+            graph: networkx.Graph[int, dict[str, object], dict[str, object]] = networkx.Graph(edges)
+            components = networkx.connected_components(graph)
             trials = tuple(
                 (members, next(iter(cuts), box.hidden(question, max((fst(_extent(card, box.width)) for card in cards), default=0), multi=len(files) > 1)[1]))
                 for component in sorted(sorted(c, key=lambda n: (-linking[n], -linked[n], added[n].path)) for c in components if len(c) > 1)
@@ -1037,118 +1039,118 @@ def _repeated(items: Iterable[str], /) -> str | None:
     return next((item for item, count in Counter(items).items() if count > 1), None)
 
 
+def _requests(box: _Box, source: str, /) -> tuple[tuple[dict[str, object], ...], tuple[str, ...]]:
+    items = msgspec.convert(_yaml(source), Annotated[tuple[object, ...], msgspec.Meta(min_length=1)])
+    made = _accepted(
+        catch(_asked, exception=_RefusedError)(box, ask).map_error(lambda error: error.faults)
+        for ask in _accepted(catch(_ask, exception=ValueError)(item).map_error(lambda error: (((), str(error)),)) for item in items)
+    )
+    queued = snd(reduce(_queued, made, (frozendict[str, tuple[_Asked, ...]](), frozendict[tuple[str, str] | None, tuple[_Asked, ...]]({None: ()}))))
+    drafts = tuple(
+        (after, why, len(batch) > 1, tuple((step, _cards(step, code, box)) for step in batch))
+        for after, steps in queued.items()
+        for batch in batched(steps, _OPTIONS, strict=False)
+        for code, why in (_forms(batch),)
+    )
+    shown = tuple((step.header, cards) for *_, carded in drafts for step, (_, cards, _, _) in carded)
+    calls = tuple(
+        (
+            after,
+            why,
+            tuple(
+                (step.question, wire, notes)
+                for step, (question, cards, cuts, owned) in steps
+                for extents in (tuple(_extent(card, box.width) for card in cards),)
+                for tallest in (max(map(fst, extents), default=0),)
+                for first in (fst(box.hidden(question, tallest, multi=multi)),)
+                for lines, hidden in (box.hidden(f"{question} Enlarge the pane to show {first} hidden lines." if first else question, tallest, multi=multi),)
+                for widths in (tuple((offer.label, cells) for offer, (_, cells) in zip(step.offers, extents, strict=False) if cells > box.width),)
+                for alike in (len(widths) == len(cards) and len(set(map(snd, widths))) == 1,)
+                for previews in (({"preview": card} for card in cards) if cards else ({} for _ in step.offers),)
+                for wire in (
+                    {
+                        "question": f"{question} Enlarge the pane to show {lines} hidden lines." if lines else question,
+                        "header": step.header,
+                        "options": [
+                            {"label": offer.label, "description": " · ".join((offer.does, *(f"{k} {v}" for k, v in offer.facts if not box.previews))), **preview}
+                            for offer, preview in zip(step.offers, previews, strict=True)
+                        ],
+                        **({"multiSelect": True} if step.multiple else {}),
+                    },
+                )
+                for notes in (
+                    (
+                        *(f"{step.header}: {cut}" for cut in cuts),
+                        *(f"{step.header} {_quoted(offer.label)}: {cut}" for offer, offered in zip(step.offers, owned, strict=False) for cut in offered),
+                        *((f"{step.header}: {hidden}",) if hidden else ()),
+                        *(f"{step.header}{'' if alike else f' {_quoted(label)}'}: wide {cells} cells, box {box.width}" for label, cells in widths[: 1 if alike else None]),
+                        *(f"{step.header} {_quoted(offer.label)}: runs {offer.runs}" for offer in step.offers if offer.runs),
+                    ),
+                )
+            ),
+        )
+        for after, why, multi, steps in drafts
+    )
+    titles = {question: title for _, _, batch in calls for question, wire, _ in batch for title, _, _ in (str(wire["question"]).partition("\n"),)}
+    match (
+        _repeated(step.question for *_, carded in drafts for step, _ in carded),
+        next((header for *_, carded in drafts if (header := _repeated(step.header for step, _ in carded)) is not None), None),
+        next((header for header, cards in shown if any(regex.search(r"… \[\+\d+ graphemes\]|\p{M}{9,}", card) is not None for card in cards)), None),
+        next(((header, most) for header, cards in shown if (most := max(map(_units, cards), default=0)) > _PREVIEW_UNITS), None),
+    ):
+        case str(question), _, _, _:
+            raise _RefusedError("question_repeated", question=question)
+        case None, str(header), _, _:
+            raise _RefusedError("header_repeated", header=header)
+        case None, None, str(header), _:
+            raise _RefusedError("preview_withheld", header=header)
+        case None, None, None, (header, most):
+            raise _RefusedError("preview_units", header=header, units=most, limit=_PREVIEW_UNITS, route="artifact page the question links")
+        case _:
+            return tuple({"questions": [wire for _, wire, _ in batch]} for _, _, batch in calls), (
+                *(
+                    *(
+                        *(f"call {index}: after {_quoted(titles[question])} answers {_quoted(label)}" for question, label in ((after,) if after is not None else ())),
+                        *why,
+                        *(line for _, _, held in batch for line in held),
+                    )
+                    for index, (after, why, batch) in enumerate(calls, 1)
+                ),
+                *(line for built in made for line in built.notes),
+            )
+
+
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 
-def main(argv: Sequence[str] | None = None, /) -> int:
-    """Print one AskUserQuestion input per line in calling order, and report rows on stderr."""
-    parser = argparse.ArgumentParser(description=main.__doc__)
-    parser.add_argument("spec", help="YAML or JSON spec, `-` for stdin.")
-    parser.add_argument("--plain", action=argparse.BooleanOptionalAction, default=False, help="Drop previews.")
-    ns = parser.parse_intermixed_args(argv)
-    spec, plain = str(ns.spec), bool(ns.plain)
+app = App(help=__doc__, version_flags=())
+
+
+@app.default
+def ask(spec: StdioPath, /, *, plain: bool = False) -> int:
+    """Print AskUserQuestion inputs in calling order and report rows on stderr.
+
+    Args:
+        spec: YAML or JSON spec, or `-` for stdin.
+        plain: Drop previews.
+
+    Returns:
+        Exit status, zero when all requests were written.
+    """
     box = _Box.of(plain=plain)
-
-    def built() -> tuple[tuple[dict[str, object], ...], tuple[str, ...]]:
-        items = msgspec.convert(_yaml(sys.stdin.read() if spec == "-" else Path(spec).read_text(encoding="utf-8")), Annotated[tuple[object, ...], msgspec.Meta(min_length=1)])
-        made = _accepted(
-            catch(_asked, exception=_RefusedError)(box, ask).map_error(lambda error: error.faults)
-            for ask in _accepted(catch(_ask, exception=ValueError)(item).map_error(lambda error: (((), str(error)),)) for item in items)
-        )
-        queued = snd(reduce(_queued, made, (frozendict[str, tuple[_Asked, ...]](), frozendict[tuple[str, str] | None, tuple[_Asked, ...]]({None: ()}))))
-        drafts = tuple(
-            (after, why, len(batch) > 1, tuple((step, _cards(step, code, box)) for step in batch))
-            for after, steps in queued.items()
-            for batch in batched(steps, _OPTIONS, strict=False)
-            for code, why in (_forms(batch),)
-        )
-        shown = tuple((step.header, cards) for *_, carded in drafts for step, (_, cards, _, _) in carded)
-        calls = tuple(
-            (
-                after,
-                why,
-                tuple(
-                    (step.question, wire, notes)
-                    for step, (question, cards, cuts, owned) in steps
-                    for extents in (tuple(_extent(card, box.width) for card in cards),)
-                    for tallest in (max(map(fst, extents), default=0),)
-                    for first in (fst(box.hidden(question, tallest, multi=multi)),)
-                    for lines, hidden in (box.hidden(f"{question} Enlarge the pane to show {first} hidden lines." if first else question, tallest, multi=multi),)
-                    for widths in (tuple((offer.label, cells) for offer, (_, cells) in zip(step.offers, extents, strict=False) if cells > box.width),)
-                    for alike in (len(widths) == len(cards) and len(set(map(snd, widths))) == 1,)
-                    for previews in (({"preview": card} for card in cards) if cards else ({} for _ in step.offers),)
-                    for wire in (
-                        {
-                            "question": f"{question} Enlarge the pane to show {lines} hidden lines." if lines else question,
-                            "header": step.header,
-                            "options": [
-                                {"label": offer.label, "description": " · ".join((offer.does, *(f"{k} {v}" for k, v in offer.facts if not box.previews))), **preview}
-                                for offer, preview in zip(step.offers, previews, strict=True)
-                            ],
-                            **({"multiSelect": True} if step.multiple else {}),
-                        },
-                    )
-                    for notes in (
-                        (
-                            *(f"{step.header}: {cut}" for cut in cuts),
-                            *(f"{step.header} {_quoted(offer.label)}: {cut}" for offer, offered in zip(step.offers, owned, strict=False) for cut in offered),
-                            *((f"{step.header}: {hidden}",) if hidden else ()),
-                            *(f"{step.header}{'' if alike else f' {_quoted(label)}'}: wide {cells} cells, box {box.width}" for label, cells in widths[: 1 if alike else None]),
-                            *(f"{step.header} {_quoted(offer.label)}: runs {offer.runs}" for offer in step.offers if offer.runs),
-                        ),
-                    )
-                ),
-            )
-            for after, why, multi, steps in drafts
-        )
-        titles = {question: title for _, _, batch in calls for question, wire, _ in batch for title, _, _ in (str(wire["question"]).partition("\n"),)}
-        match (
-            _repeated(step.question for *_, carded in drafts for step, _ in carded),
-            next((header for *_, carded in drafts if (header := _repeated(step.header for step, _ in carded)) is not None), None),
-            next((header for header, cards in shown if any(regex.search(r"… \[\+\d+ graphemes\]|\p{M}{9,}", card) is not None for card in cards)), None),
-            next(((header, most) for header, cards in shown if (most := max(map(_units, cards), default=0)) > _PREVIEW_UNITS), None),
-        ):
-            case str(question), _, _, _:
-                raise _RefusedError("question_repeated", question=question)
-            case None, str(header), _, _:
-                raise _RefusedError("header_repeated", header=header)
-            case None, None, str(header), _:
-                raise _RefusedError("preview_withheld", header=header)
-            case None, None, None, (header, most):
-                raise _RefusedError("preview_units", header=header, units=most, limit=_PREVIEW_UNITS, route="artifact page the question links")
-            case _:
-                return tuple({"questions": [wire for _, wire, _ in batch]} for _, _, batch in calls), (
-                    *(
-                        *(
-                            *(f"call {index}: after {_quoted(titles[question])} answers {_quoted(label)}" for question, label in ((after,) if after is not None else ())),
-                            *why,
-                            *(line for _, _, held in batch for line in held),
-                        )
-                        for index, (after, why, batch) in enumerate(calls, 1)
-                    ),
-                    *(line for built in made for line in built.notes),
-                )
-
-    def decoded() -> Result[tuple[tuple[dict[str, object], ...], tuple[str, ...]], OSError | yaml.YAMLError | msgspec.ValidationError | _RefusedError]:
-        try:
-            return Ok(built())
-        except (OSError, yaml.YAMLError, msgspec.ValidationError, _RefusedError) as error:
-            return Error(error)
-
-    match decoded():
-        case Error(error=_RefusedError(faults=faults)):
-            sys.stderr.writelines(("ask: refused\n", *(f"  {'.'.join(map(str, loc)) or 'spec'}: {detail}\n" for loc, detail in faults)))
-            return 1
-        case Error(error=error):
-            sys.stderr.write(f"ask: refused\n  spec: {type(error).__name__}, {' '.join(str(error).split())}\n")
-            return 1
-        case Ok(ok=output):
-            calls, rows = output
-            sys.stdout.buffer.writelines(msgspec.json.encode(call) + b"\n" for call in calls)
-            notes = rows if box.previews else (*rows, f"previews: none, {'flag --plain' if plain else f'host {box.entrypoint}'}")
-            sys.stderr.writelines(() if (len(calls), notes) == (1, ()) else (f"ask: calls {len(calls)}\n", *(f"  {row}\n" for row in notes)))
-            return 0
+    try:
+        calls, rows = _requests(box, spec.read_text(encoding="utf-8"))
+    except _RefusedError as error:
+        sys.stderr.writelines(("ask: refused\n", *(f"  {'.'.join(map(str, loc)) or 'spec'}: {detail}\n" for loc, detail in error.faults)))
+        return 1
+    except (OSError, yaml.YAMLError, msgspec.ValidationError) as error:
+        sys.stderr.write(f"ask: refused\n  spec: {type(error).__name__}, {' '.join(str(error).split())}\n")
+        return 1
+    sys.stdout.buffer.writelines(msgspec.json.encode(call) + b"\n" for call in calls)
+    notes = rows if box.previews else (*rows, f"previews: none, {'flag --plain' if plain else f'host {box.entrypoint}'}")
+    sys.stderr.writelines(() if (len(calls), notes) == (1, ()) else (f"ask: calls {len(calls)}\n", *(f"  {row}\n" for row in notes)))
+    return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    app()

@@ -10,9 +10,9 @@ from numpy.typing import NDArray
 import pytest
 
 from rasm.rendering.lighting.solar import Daylight, Site, SolarDay, SunPaths, SunPosition
-from rasm.testing import settled
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted, traced
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

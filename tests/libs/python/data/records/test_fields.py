@@ -12,7 +12,7 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.records import amended, AtLeastOne, Bearing, Case, Count, Dated, Finite, focused, Frozen, History, Inclination, Lens, Name, NonNegative, Percent, Positive, Retention, Rgb, Unit, words
+from rasm.records.fields import amended, AtLeastOne, Bearing, Case, Count, Dated, Finite, focused, Frozen, History, Inclination, Lens, Name, NonNegative, Percent, Positive, Retention, Rgb, Unit, words
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

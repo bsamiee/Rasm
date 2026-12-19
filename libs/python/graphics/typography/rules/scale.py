@@ -7,7 +7,7 @@ lazy from fontTools.misc import transform
 lazy from fontTools.misc.roundTools import otRound
 lazy from fontTools.unicodedata import script_extension
 
-lazy from rasm.records import Outcome
+lazy from rasm.records.faults import Outcome
 
 from ..faces.declaration import Em, Script
 from . import measures

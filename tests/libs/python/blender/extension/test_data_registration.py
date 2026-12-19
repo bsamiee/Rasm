@@ -13,14 +13,15 @@ from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.lifecycle.registration import CliCommand, Registration, Resource, SceneHandler
+from rasm.blender.data.lifecycle.registration import Registration, Resource, SceneHandler
+from rasm.blender.data.lifecycle.registries import CliCommand
 from rasm.blender.data.lifecycle.scheduler import Scheduler, WorkStep
 from rasm.blender.data.lifecycle.telemetry import Telemetry
 from rasm.blender.errors import HostReason
 from rasm.blender.settings.attachments import Attachment
 from rasm.blender_host.plugin import Registered
-from rasm.records import Fault, Outcome, Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.testing.outcomes import refused, settled
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -164,8 +165,11 @@ def test_foreign_class_collision_preserves_foreign_operator(addon: ModuleType, i
     operators = getattr(bpy.ops, category)
 
     def unregister_foreign() -> None:
-        if ForeignOperator.is_registered:
-            bpy.utils.unregister_class(ForeignOperator)
+        match ForeignOperator.is_registered:
+            case True:
+                bpy.utils.unregister_class(ForeignOperator)
+            case False:
+                pass
 
     bpy.utils.register_class(ForeignOperator)
     with ExitStack() as cleanup:

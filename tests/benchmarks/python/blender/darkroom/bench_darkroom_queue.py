@@ -2,13 +2,12 @@
 
 from contextlib import ExitStack
 from functools import partial
-from importlib import import_module
 import os
 from pathlib import Path
 import shutil
 import subprocess
 from tempfile import mkdtemp
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 
 import bpy
 from expression import NOTHING, Some
@@ -18,13 +17,13 @@ import msgspec
 import numpy
 import pytest
 
-from rasm.blender.render import Dispatcher, Sent
+from rasm.blender.render.sessions.planning import Dispatcher, Sent
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.pixels import read_exr
-from rasm.testing import settled
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -59,15 +58,7 @@ def _sent(dispatcher: Dispatcher, /) -> Sent:
 @pytest.mark.enable_socket
 @pytest.mark.parametrize("frames,width,height", _QUEUES)
 def test_queue_pipeline(
-    benchmark: BenchmarkFixture,
-    request: pytest.FixtureRequest,
-    addon: ModuleType,
-    darkroom: SimpleNamespace,
-    camera_scene: bpy.types.Scene,
-    blender_artifacts: Path,
-    frames: int,
-    width: int,
-    height: int,
+    benchmark: BenchmarkFixture, request: pytest.FixtureRequest, darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, blender_artifacts: Path, frames: int, width: int, height: int
 ) -> None:
     """Measures one queue per round from dispatch to the supervisor's exit, every round's plan, progress, and interior temporal frames audited outside the timing and every round writing the same frames."""
     configure_cycles_cpu(camera_scene, threads=4, resolution=(width, height))
@@ -93,27 +84,30 @@ def test_queue_pipeline(
     color = emission.inputs["Color"]
     assert isinstance(color, bpy.types.NodeSocketColor)
 
-    def keyframed(frame: int, value: float) -> None:
+    def keyframed(sample: tuple[int, float]) -> None:
+        frame, value = sample
         color.default_value = (value, value, value, 1.0)
         assert color.keyframe_insert(data_path="default_value", frame=frame)
 
-    seq.iter(lambda frame: keyframed(*frame))(enumerate(ramp, start=1))
-    darkroom.place(camera_scene, darkroom.catalog.exposure, values={darkroom.catalog.STOPS.key: _EXPOSURE})
+    seq.iter(keyframed)(enumerate(ramp, start=1))
+    exposure = darkroom.module("effects.grade.exposure")
+    darkroom.place(camera_scene, exposure.exposure, values={exposure.STOPS.key: _EXPOSURE})
     settings = settled(darkroom.temporal.temporal_denoise.settings.bound(darkroom.identity)).struct(camera_scene)
     settings.enabled, settings.value = True, 1.0
     sink = attach_exr_compositor_sink(camera_scene)
-    queue = next(row for row in darkroom.renders.rows if isinstance(row, darkroom.render.QueueRun))
+    queue = next(row for row in darkroom.renders.rows if isinstance(row, darkroom.dispatch.QueueRun))
     preferences = settled(queue.preference.read(darkroom.identity))
     preferences.kind, preferences.folder = "JobFile", str(blender_artifacts)
     preferences.command = preferences.topic = ""
     preferences.awake = preferences.shutdown = False
     dispatcher = settled(queue.bound(darkroom.identity))
     host = dispatcher.host
-    load = partial(import_module, package=addon.__name__)
-    supervision, jobs, records = (load(path) for path in (".rasm.rendering.batch.supervision", ".rasm.rendering.batch.queue", ".rasm.records"))
+    supervision, jobs, run_host, processes, stores = map(
+        darkroom.module, ("rasm.rendering.batch.supervision", "rasm.rendering.batch.queue", "rasm.rendering.batch.host", "rasm.rendering.batch.processes", "rasm.records.stores")
+    )
     domain, operator = darkroom.identity.name(bpy.types.Operator, queue.dispatching.key).split(".", 1)
     dispatch = getattr(getattr(bpy.ops, domain), operator)
-    render_log = darkroom.identity.telemetry.logs / f"{host.commands[supervision.RunCommand.RENDER]}.log"
+    render_log = darkroom.identity.telemetry.logs / f"{host.commands[run_host.RunCommand.RENDER]}.log"
     logged = catch(lambda: render_log.stat().st_size, exception=OSError)().default_value(0)
     expected = tuple(range(1, frames + 1))
     levels = numpy.asarray(ramp[1:-1], dtype=numpy.float32) * 2**_EXPOSURE
@@ -143,10 +137,9 @@ def test_queue_pipeline(
         assert isinstance(preparing, Some)
         _, process = preparing.value
         with ExitStack() as cleanup:
-            cleanup.callback(process.wait)
-            cleanup.callback(process.kill)
+            cleanup.callback(processes.terminate_child, process, owned=False)
             assert process.wait(timeout=60) == 0
-        binary, *args = host.argv(supervision.RunCommand.SUPERVISE, supervised(queue=_sent(dispatcher).issued[0]))
+        binary, *args = host.argv(run_host.RunCommand.SUPERVISE, supervised(queue=_sent(dispatcher).issued[0]))
         with (folder / "supervisor.log").open("wb") as stream:
             subprocess.run((binary, "--offline-mode", *args), stdout=stream, stderr=subprocess.STDOUT, timeout=600, check=True)
         return folder
@@ -159,7 +152,7 @@ def test_queue_pipeline(
             assert (temporal.raw_source, temporal.prerequisites) == (0, (0,))
             assert tuple(base.frames.numbers) == tuple(temporal.frames.numbers) == base.raw_frames == expected
             stem = supervised(queue=sent.issued[0]).key_for(sent.queue, host).hex()
-            progress = settled(records.RecordFile(path=host.path(stem, supervision.RunFile.PROGRESS), decoder=jobs.PROGRESS_DECODER).read())
+            progress = settled(stores.RecordFile(path=host.path(stem, run_host.RunFile.PROGRESS), decoder=jobs.PROGRESS_DECODER).read())
             assert progress.ending is jobs.Ending.SUCCEEDED, (folder / "supervisor.log").read_text(encoding="utf-8", errors="replace")
             assert not progress.pending
             assert tuple((mark.job, mark.frame) for mark in progress.marks) == sent.queue.steps

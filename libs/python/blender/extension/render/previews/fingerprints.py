@@ -1,33 +1,33 @@
-"""Two-tier fingerprinting (L1 hot revision/scalar tuple <0.1ms, L2 cold content hashes) and geometry node preview target selection."""
+"""Preview fingerprints over native scene state and captured content."""
 
 from collections.abc import Iterable, Iterator
-from enum import auto, Enum
+from contextlib import nullcontext
 from functools import cache, partial, reduce
 import itertools
 from itertools import product, takewhile
 import math
-from typing import Annotated, Final, overload, Protocol, Self
+from typing import Final, overload
 
 import bpy
-from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
+from expression import NOTHING, Ok, Option, option, Some
 from expression.extra.result import catch
 import msgspec
 import networkx
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import accumulated, combined, content_hash, ContentHash, Fault, Outcome, Reason, Tree
+from rasm.records.faults import accumulated, combined, Fault, Outcome
+from rasm.records.stores import content_hash, ContentHash
+from rasm.records.trees import Tree
 
-from ...data.ids.ids import Handle, IdName
+from ...data.ids.ids import IdName
 from ...data.ids.images import pixels
-from ...data.ids.ownership import Ownership, Saved
-from ...data.lifecycle.identity import Identity
+from ...data.lifecycle.registration import Resource
 from ...data.rna.descriptors import Descriptor, DTYPES, Value
 from ...data.rna.paths import definition_at, Native, rna_definition, RnaPath, Struct, struct_at
 from ...data.rna.snapshots import Capture, Snapshot
 from ...errors import HostReason
-from ...nodes.reconcile import endpoints, group_tree
-from ...settings.attachments import Attachment
+from ...nodes.trees import endpoints
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -35,44 +35,6 @@ type Elements[T] = bpy.types.bpy_prop_collection[T]
 type Subject = bpy.types.ID | bpy.types.Node | bpy.types.SceneCompositorEffect
 type ScalarValue = bool | int | float | str | tuple[float | int | bool, ...] | None
 
-
-class PreviewScope(Enum):
-    """Nodes that take a thumbnail."""
-
-    ALL = auto()
-    SELECTED = auto()
-    MARKED = auto()
-
-
-class Position(Enum):
-    """Side of a node its thumbnails sit on."""
-
-    ABOVE = auto()
-    BELOW = auto()
-    LEFT = auto()
-    RIGHT = auto()
-
-
-class RenderKind(Enum):
-    """Isolated render a node output takes."""
-
-    FIELD_SWATCH = auto()
-    GEOMETRY_CLAY = auto()
-
-
-class TargetFilter(Protocol):
-    """Settings protocol controlling which geometry node outputs produce preview targets."""
-
-    scope: str
-    every: bool
-    fields: bool
-
-
-# --- [CONSTANTS] ------------------------------------------------------------------------
-
-VALUED_SOCKETS: Final = frozenset({"VALUE", "INT", "BOOLEAN"})
-DEPSGRAPH_REVISIONS: dict[int, int] = {}
-GLOBAL_REVISION: list[int] = [0]
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -94,86 +56,41 @@ class HotFingerprint(msgspec.Struct, frozen=True, kw_only=True):
         return content_hash(HotFingerprint, self)
 
 
-class NodeSetting(bpy.types.PropertyGroup):
-    """Node thumbnail settings."""
-
-    use_output: Annotated[bool, bpy.props.BoolProperty(name="Pick Output", description="Show the named output, first linked when off")]
-    output: Annotated[str, bpy.props.StringProperty(name="Output", description="Name of the shown output")]
-
-
-class Editor(msgspec.Struct, frozen=True, kw_only=True):
-    """Source scene, object, modifier, and group path one geometry node editor previews."""
-
-    item: Handle[bpy.types.Object]
-    scene: Handle[bpy.types.Scene]
-    modifier: str
-    groups: tuple[str, ...]
-
-    @classmethod
-    def of(cls, space: bpy.types.SpaceNodeEditor, scene: bpy.types.Scene) -> Outcome[Option[Self]]:
-        """Reads a unique native group path and its active or sole modifier, refusing ambiguous editor paths."""
-        match space.id_from, space.node_tree:
-            case bpy.types.Object() as item, bpy.types.GeometryNodeTree() as root:
-                using = tuple(modifier for modifier in item.modifiers if isinstance(modifier, bpy.types.NodesModifier) and modifier.node_group == root)
-                match item.modifiers.active, using:
-                    case bpy.types.NodesModifier(node_group=group) as modifier, _ if group == root:
-                        chosen = Some(modifier)
-                    case _, (modifier,):
-                        chosen = Some(modifier)
-                    case _, ():
-                        return Ok(NOTHING)
-                    case _:
-                        return Error(Fault.of(Reason.UNMET, space, tuple(modifier.name for modifier in using), member="explicit preview modifier"))
-                return enclosing(space).map(
-                    lambda groups: chosen.map(lambda modifier: cls(item=Handle.of(item), scene=Handle.of(scene), modifier=modifier.name, groups=tuple(node.name for node in groups)))
-                )
-            case _:
-                return Ok(NOTHING)
-
-    def tree(self, root: bpy.types.NodeTree) -> Option[bpy.types.NodeTree]:
-        """Returns tree group path reaches from root."""
-        return reduce(lambda held, name: held.bind(lambda tree: option.of_optional(tree.nodes.get(name))).bind(group_tree), self.groups, Some(root))
-
-    def held(self) -> Outcome[bpy.types.NodeTree]:
-        """Resolves the group of the editor's modifier."""
-        return self.item.resolve().bind(
-            lambda item: (
-                option
-                .of_optional(try_downcast(bpy.types.NodesModifier, item.modifiers.get(self.modifier)))
-                .bind(lambda found: option.of_optional(found.node_group))
-                .to_result_with(partial(Fault.of, Reason.ABSENT, item.modifiers, member=self.modifier))
-            )
-        )
-
-
-class PreviewTarget(msgspec.Struct, frozen=True, kw_only=True):
-    """Node output a job renders and a cell draws, with the isolated render it takes and whether a uniform value reads back."""
-
-    editor: Editor
-    node: str
-    socket: str
-    kind: RenderKind
-    valued: bool
-
-
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 # --- [L1_HOT_FINGERPRINT]
 
 
-def depsgraph_revision(scene: bpy.types.Scene | None = None) -> int:
-    """Returns the monotonic L1 depsgraph revision for `scene` (or the global revision when `scene` is `None`)."""
-    return GLOBAL_REVISION[0] if scene is None else DEPSGRAPH_REVISIONS.get(scene.session_uid, 0)
+class Revisions:
+    """Per-registration scene revisions advanced by preview invalidation events."""
+
+    __slots__ = ("_baseline", "_clock", "_scenes")
+
+    def __init__(self) -> None:
+        """Starts with no scene updates."""
+        self._clock = itertools.count(1)
+        self._baseline = 0
+        self._scenes: dict[int, int] = {}
+
+    def revision(self, scene: bpy.types.Scene, /) -> int:
+        """Returns the last revision affecting the scene."""
+        return self._scenes.get(scene.session_uid, self._baseline)
+
+    def advance(self, scene: bpy.types.Scene | None = None, /) -> None:
+        """Invalidates one scene or all scenes after a file or history event."""
+        match scene:
+            case None:
+                self._baseline = next(self._clock)
+                self._scenes.clear()
+            case _:
+                self._scenes[scene.session_uid] = next(self._clock)
+
+    def fingerprint(self, scene: bpy.types.Scene, /, *, slot: int | None = None) -> HotFingerprint:
+        """Reads direct scene state and its latest revision for a preview cache key."""
+        return hot_fingerprint(self.revision(scene), scene, slot=slot)
 
 
-def bump_depsgraph_revision(scene: bpy.types.Scene | None = None) -> int:
-    """Advances the monotonic L1 depsgraph revision for `scene` (and the global counter) in O(1)."""
-    GLOBAL_REVISION[0] += 1
-    if scene is not None:
-        uid = scene.session_uid
-        DEPSGRAPH_REVISIONS[uid] = DEPSGRAPH_REVISIONS.get(uid, 0) + 1
-        return DEPSGRAPH_REVISIONS[uid]
-    return GLOBAL_REVISION[0]
+REVISIONS: Final = Resource[Revisions](made=lambda _identity: nullcontext(Revisions()))
 
 
 def scalar_socket_value(value: object) -> ScalarValue:
@@ -195,10 +112,10 @@ def effect_socket_summary(entry: bpy.types.SceneCompositorEffect) -> tuple[str, 
     group_uid = group.session_uid if group is not None else 0
     raw_inputs = getattr(getattr(entry, "properties", None), "inputs", None)
     sockets: tuple[tuple[str, ScalarValue], ...] = tuple((item.identifier, scalar_socket_value(getattr(item, "value", None))) for item in raw_inputs) if raw_inputs is not None else ()
-    return (entry.name, bool(entry.enable_for_render), bool(entry.enable_for_preview), group_uid, sockets)
+    return (entry.name, entry.enable_for_render, entry.enable_for_preview, group_uid, sockets)
 
 
-def hot_fingerprint(scene: bpy.types.Scene, *, slot: int | None = None) -> HotFingerprint:
+def hot_fingerprint(revision: int, scene: bpy.types.Scene, /, *, slot: int | None = None) -> HotFingerprint:
     """Computes the L1 hot fingerprint (<0.1ms) using only monotonic revision and direct scalar RNA reads."""
     display = scene.display_settings
     view = scene.view_settings
@@ -208,18 +125,18 @@ def hot_fingerprint(scene: bpy.types.Scene, *, slot: int | None = None) -> HotFi
         display.display_device,
         view.view_transform,
         view.look,
-        float(view.exposure),
-        float(view.gamma),
-        bool(view.use_curve_mapping),
-        bool(view.use_white_balance),
-        float(view.white_balance_temperature),
-        float(view.white_balance_tint),
+        view.exposure,
+        view.gamma,
+        view.use_curve_mapping,
+        view.use_white_balance,
+        view.white_balance_temperature,
+        view.white_balance_tint,
     )
     active_effects = tuple(effect_socket_summary(entry) for entry in scene.compositor_effects if entry.enable_for_preview or entry.enable_for_render)
     return HotFingerprint(
-        revision=depsgraph_revision(scene),
+        revision=revision,
         scene_uid=scene.session_uid,
-        frame=float(scene.frame_current_final),
+        frame=scene.frame_current_final,
         slot=active_slot,
         working_space=str(bpy.data.colorspace.working_space),
         view_settings=view_tuple,
@@ -511,100 +428,6 @@ def fingerprinted(owner: Subject | tuple[Subject, ...], *, weighted: bool = Fals
             return accumulated(hashed((subject,) if weighted else subject) for subject in owner)
 
 
-# --- [TARGETS]
-
-
-def targets(identity: Identity, editor: Editor, tree: bpy.types.NodeTree, settings: TargetFilter) -> Outcome[tuple[tuple[bpy.types.Node, bpy.types.NodeSocket, PreviewTarget], ...]]:
-    """Returns in-scope tree nodes outside zones with the targets their outputs and setting choose."""
-    scope = PreviewScope[settings.scope]
-    following: networkx.DiGraph[str, dict[str, object], dict[str, object]] = networkx.DiGraph(
-        (source.name, sink.name) for link in tree.links if link.is_valid and not link.is_muted for source, _, sink, _ in (endpoints(link),)
-    )
-    following.add_nodes_from(node.name for node in tree.nodes)
-
-    def within(start: bpy.types.Node, end: bpy.types.Node) -> set[str]:
-        boundary = end.name
-        return {start.name} | networkx.descendants(networkx.subgraph_view(following, filter_edge=lambda source, _: source != boundary), start.name)
-
-    zones = set().union(*(within(start, end) for start in tree.nodes for end in struct_at(start, ("paired_output",), bpy.types.Node).to_list()))
-
-    def chosen(node: bpy.types.Node, setting: NodeSetting) -> tuple[bpy.types.NodeSocket, ...]:
-        eligible = (
-            tuple(
-                socket
-                for socket in node.outputs
-                if socket.enabled and not socket.hide and (socket.type == "GEOMETRY" or (isinstance(node, bpy.types.ShaderNode) and socket.type in {"RGBA", "VECTOR", "VALUE"}))
-            )
-            if isinstance(node.id_data, bpy.types.GeometryNodeTree)
-            else ()
-        )
-        used_sockets = tuple(socket for socket in eligible if socket.is_linked)
-        picked = tuple(socket for socket in eligible if setting.use_output and socket.name == setting.output)
-        return used_sockets if settings.every else (picked or used_sockets or eligible)[:1]
-
-    def shown(node: bpy.types.Node) -> bool:
-        match scope:
-            case PreviewScope.ALL:
-                return True
-            case PreviewScope.SELECTED:
-                return node.select
-            case PreviewScope.MARKED:
-                return node.show_preview
-
-    def isolated(node: bpy.types.Node, socket: bpy.types.NodeSocket) -> Option[PreviewTarget]:
-        kind = Some(RenderKind.GEOMETRY_CLAY) if socket.type == "GEOMETRY" else Some(RenderKind.FIELD_SWATCH) if settings.fields and isinstance(node, bpy.types.ShaderNode) else NOTHING
-        return kind.map(lambda found: PreviewTarget(editor=editor, node=node.name, socket=socket.identifier, kind=found, valued=socket.type in VALUED_SOCKETS))
-
-    candidates = tuple(
-        node for node in tree.nodes if not (isinstance(node, bpy.types.NodeFrame | bpy.types.NodeReroute | bpy.types.NodeGroupInput | bpy.types.NodeGroupOutput) or node.mute or node.name in zones)
-    )
-    return SETTING.bound(identity).map(
-        lambda attached: tuple((node, socket, target) for node in candidates if shown(node) for socket in chosen(node, attached.struct(node)) for target in isolated(node, socket).to_list())
-    )
-
-
-def enclosing(space: bpy.types.SpaceNodeEditor) -> Outcome[tuple[bpy.types.Node, ...]]:
-    """Resolves unique group instances between native adjacent trees; repeated instances require an explicit `Editor.groups` path."""
-    trees = tuple(item.node_tree for item in space.path)
-
-    def entered(parent: bpy.types.NodeTree | None, child: bpy.types.NodeTree | None) -> Outcome[bpy.types.Node]:
-        match parent, child:
-            case bpy.types.NodeTree(), bpy.types.NodeTree():
-                match tuple(node for node in parent.nodes if group_tree(node) == Some(child)):
-                    case (node,):
-                        return Ok(node)
-                    case matches:
-                        return Error(Fault.of(Reason.OUTSIDE, space, tuple(node.name for node in matches), member="explicit Editor.groups for an ambiguous native path"))
-            case _:
-                return Error(Fault.of(Reason.ABSENT, space, member="native node-tree path"))
-
-    return accumulated(itertools.starmap(entered, itertools.pairwise(trees)))
-
-
-# --- [COMPOSITION] ----------------------------------------------------------------------
-
-SETTING: Final = Attachment(key="node_preview", form=NodeSetting, owner=bpy.types.Node)
-CLAY: Final = Ownership(kind=bpy.types.Material, key="preview_clay", saved=Saved.NEVER)
-SWATCH: Final = Ownership(kind=bpy.types.Material, key="preview_swatch", saved=Saved.NEVER)
-
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = [
-    "CLAY",
-    "SETTING",
-    "SWATCH",
-    "Editor",
-    "HotFingerprint",
-    "NodeSetting",
-    "Position",
-    "PreviewScope",
-    "PreviewTarget",
-    "RenderKind",
-    "TargetFilter",
-    "bump_depsgraph_revision",
-    "depsgraph_revision",
-    "enclosing",
-    "fingerprinted",
-    "hot_fingerprint",
-    "targets",
-]
+__all__ = ["REVISIONS", "HotFingerprint", "Revisions", "fingerprinted"]

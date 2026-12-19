@@ -9,9 +9,9 @@ from numpy.typing import NDArray
 import pytest
 
 from rasm.imaging.files.buffers import associated, Coding, Depth, IntegerDepth, unassociated
-from rasm.testing import settled
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

@@ -1,15 +1,15 @@
 """Valued structures shared by entry recipes and stack presets, each entry's record, input values, and enables captured in stack order, and sparse recipes merged into a scene's entries."""
 
 from collections.abc import Mapping
-from contextlib import ExitStack
 from types import MappingProxyType
-from typing import Final, final
+from typing import final
 
 import bpy
 from expression import Error, Ok, Option, option, Some
 import msgspec
 
-from rasm.records import accumulated, combined, Fault, joined, Name, Outcome, paired
+from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired
+from rasm.records.fields import Name
 
 from ...data.lifecycle.identity import Identity, Key
 from ...data.rna.descriptors import Descriptor
@@ -17,19 +17,27 @@ from ...data.rna.paths import rna
 from ...data.rna.snapshots import Snapshot
 from ...errors import HostReason
 from .catalog import OfferedEffects
-from .effects import captured, CompositorEffect, Enabled, Entry, hold, rebased, regrouped, relocated, restored
+from .effects import CompositorEffect, Entry
+from .entries import Enabled, keeping_active, relocated
+from .holds import hold
+from .inputs import captured, rebased, regrouped, restored
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
 @final
-class Valued[T](msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
+class Valued[T](msgspec.Struct, frozen=True, omit_defaults=True, rename={"_structure": "structure"}):
     """Stack, layer, or entry structure with group input values captured at item keys under its prefix and evaluations enabling it."""
 
-    structure: Final[T]
+    _structure: T
     values: Snapshot | None = None
     prefix: Key = ""
     enables: frozenset[Enabled] = frozenset(Enabled)
+
+    @property
+    def structure(self) -> T:
+        """Structure associated with the captured inputs and enable flags."""
+        return self._structure
 
     @property
     def captured(self) -> Option[Snapshot]:
@@ -44,16 +52,11 @@ class Valued[T](msgspec.Struct, frozen=True, kw_only=True, omit_defaults=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def restore_active_entry(entry: bpy.types.SceneCompositorEffect) -> None:
-    """Restores active flag on a compositor entry during rollback."""
-    entry.is_active = True
-
-
 def recorded(rows: OfferedEffects, identity: Identity, scene: bpy.types.Scene) -> Outcome[dict[Name, Valued[Entry]]]:
     """Reads owned entry records, input values, and enables by name in stack order."""
     return accumulated(
         combined(
-            lambda structure, values: (held.entry.name, Valued(structure=structure, values=values, enables=frozenset(enabled for enabled in Enabled if enabled.descriptor.read(held.entry) is True))),
+            lambda structure, values: (held.entry.name, Valued(structure, values=values, enables=frozenset(enabled for enabled in Enabled if enabled.descriptor.read(held.entry) is True))),
             held.row.read(identity, held.entry),
             captured(identity, held.entry),
         )
@@ -97,7 +100,7 @@ def applied(
 
             def arranged(placed: tuple[tuple[bpy.types.SceneCompositorEffect, CompositorEffect], ...]) -> Outcome[None]:
                 live = dict(zip(requested, (entry for entry, _ in placed)))
-                selected = iter(native.get(name, live[name]) if name in live else native[name] for name in desired)
+                selected = map((native | live).__getitem__, desired)
                 target = tuple(next(selected) if entry.name in current else entry for entry in order) + tuple(selected)
                 kept = frozenset(native[name] for name in current) | frozenset(live.values())
                 return (
@@ -107,12 +110,7 @@ def applied(
                     .map(lambda _: None)
                 )
 
-            with ExitStack() as scope, bpy.context.temp_override(scene=scene):
-                match scene.compositor_effects.active:
-                    case bpy.types.SceneCompositorEffect() as prior:
-                        scope.callback(restore_active_entry, prior)
-                    case None:
-                        pass
+            with keeping_active(scene), bpy.context.temp_override(scene=scene):
                 return accumulated(written_entry(name, val, row) for (name, val), row in zip(requested.items(), offered)).bind(arranged)
 
         restores, prop = accumulated(map(rows.offering, retired)), Descriptor.of(bpy.types.SceneCompositorEffect, ("name",), bpy.types.StringProperty).prop

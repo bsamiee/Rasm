@@ -16,9 +16,10 @@ from platformdirs import PlatformDirs, PlatformDirsABC
 import pytest
 import sysexits
 
-from rasm.cli import Folder, invoked, Settings
-from rasm.records import Fault, Outcome, Reason
-from rasm.telemetry import LogSettings
+from rasm.cli.invocations import invoked
+from rasm.cli.settings import Folder, Settings
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.telemetry.settings import LogSettings
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

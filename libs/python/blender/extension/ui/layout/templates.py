@@ -14,14 +14,17 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import label, Outcome
+from rasm.records.faults import Outcome
+from rasm.records.fields import label
 
 from ...commands.keymaps import Keymap
 from ...commands.operators import Done
+from ...data.lifecycle.acquisitions import Tier
 from ...data.lifecycle.identity import Identity
-from ...data.lifecycle.registration import Acquisitions, Tier
+from ...data.lifecycle.registration import Acquisitions
+from ...data.rna.enums import choices, IconedItem, offered
 from ...data.rna.paths import id_data, Struct
-from ...data.rna.properties import Callbacks, choices, IconedItem, offered
+from ...data.rna.properties import Callbacks
 from ...settings.attachments import Attachment
 from ..drawing.canvas import Canvas, PROGRAMS
 from ..drawing.handlers import Part, Refresh, refreshing
@@ -31,8 +34,8 @@ from ..resources.previews import PREVIEWS
 from ..resources.theme import Metrics
 from ..screens.areas import AreaRef, Located, region_in
 from .members import LocatedMembers, Member
+from .presets import CATALOGS, Listing, StoreCommand
 from .rows import ConditionalRow, FUNCTIONS, gridded, Keywords, Property, RowDraw
-from .values import Listing, StoreCommand
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -148,8 +151,8 @@ class PresetGallery[T: msgspec.Struct](ConditionalRow, frozen=True, kw_only=True
             yield {"preset": Callbacks(items=lambda _owner, context: offered(self.presets(identity, context)), get=partial(self.pick, identity), set=picked)}
 
     def acquisitions(self, _identity: Identity, /) -> Acquisitions:
-        """Acquires the pick."""
-        return (self.attachment,)
+        """Acquires the pick and its preset catalog scope."""
+        return (CATALOGS, self.attachment)
 
     def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
         """Warms the listing catalog once and realizes the gallery over the pick."""

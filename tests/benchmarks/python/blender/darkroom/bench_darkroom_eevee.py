@@ -15,11 +15,11 @@ import pytest
 
 from rasm.blender.ui.drawing.handlers import draw_handler
 from rasm.blender_host.bench.scenes import build_turntable_scene, digest_scene_geometry
+from rasm.blender_host.events import UiPump
 from rasm.blender_host.pixels import assert_non_black, read_exr
-from rasm.blender_host.plugin import UiPump
-from rasm.testing import settled
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -44,7 +44,7 @@ def test_eevee_offscreen(benchmark: BenchmarkFixture, darkroom: SimpleNamespace,
     def advanced() -> None:
         camera_scene.frame_set(camera_scene.frame_current % TURNTABLE + 1)
 
-    rendered = partial(darkroom.catalog.render.rendered, darkroom.identity, camera_scene, darkroom.execution.RenderCall(review=False))
+    rendered = partial(darkroom.chain.render.rendered, darkroom.identity, camera_scene, darkroom.execution.RenderCall(review=False))
     assert settled(benchmark.pedantic(rendered, setup=advanced, rounds=30, warmup_rounds=2)) == {"FINISHED"}
     output = blender_artifacts / f"eevee_{width}x{height}.exr"
     next(image for image in bpy.data.images if image.type == "RENDER_RESULT").save_render(str(output), scene=camera_scene)

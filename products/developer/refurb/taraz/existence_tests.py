@@ -28,8 +28,9 @@ from mypy.nodes import (
 from refurb.checks.common import is_true_literal
 
 from .edits import Edit
+from .modules import Module
 from .patterns import captured
-from .rules import File, Rule
+from .rules import Rule
 from .symbols import based, fullname, resolved
 from .traversal import inert, walked
 
@@ -98,7 +99,7 @@ class ErrorMaterializedTest(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each collection built for a truth test, a count compared with zero or one, or a membership test, one a loop rebuilds from a name aside, as an index hoisted out of the loop answers it."""
 
         def source(items: Expression) -> RefExpr | None:

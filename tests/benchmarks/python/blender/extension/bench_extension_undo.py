@@ -8,13 +8,12 @@ from mathutils import Matrix
 import pytest
 
 from rasm.blender_host.bench.scenes import build_instanced_field, digest_scene_geometry
-from rasm.blender_host.plugin import datablock_counts
+from rasm.blender_host.telemetry import datablock_counts
 from rasm.testing.bench import BenchmarkFixture, written
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _ROUNDS = 30
-_LIFT = Matrix.Translation((0.0, 0.0, 0.125))
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -22,8 +21,9 @@ _LIFT = Matrix.Translation((0.0, 0.0, 0.125))
 def _edited(names: tuple[str, ...], mesh: str, /) -> None:
     """Moves the last object, lifts the shared mesh, and writes one IDProperty, each resolved by name as undo reloads them."""
     bpy.data.objects[names[-1]].location.x += 0.5
-    bpy.data.meshes[mesh].transform(_LIFT)
-    bpy.data.meshes[mesh].update()
+    target = bpy.data.meshes[mesh]
+    target.transform(Matrix.Translation((0.0, 0.0, 0.125)))
+    target.update()
     bpy.data.objects[names[0]]["bench_payload"]["k00000"] = 10.0
 
 

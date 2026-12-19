@@ -8,14 +8,17 @@ import bpy
 from expression import Error, NOTHING, Option, option, Some
 import msgspec
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
-from ...commands.operators import Answer, Call, Empty, Operator, Placement, PopupKind, PopupTarget
+from ...commands.operators import Answer, Call, Empty, Operator
+from ...commands.placements import Placement, PopupKind, PopupTarget
+from ...data.lifecycle.acquisitions import Classes, Tier
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import acquired_rows, Acquisitions, Classes, Tier
+from ...data.lifecycle.registration import acquired_rows, Acquisitions
 from ...data.rna.conditions import Condition, polled
 from ...files.assets import AssetMark
-from ..layout.rows import realized, RowContent, RowDraw, ShelfPopover
+from ..layout.rows import realized, RowContent, RowDraw
+from ..layout.widgets import ShelfPopover
 from ..resources.icons import Icon
 
 if TYPE_CHECKING:

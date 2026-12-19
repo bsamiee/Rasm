@@ -14,7 +14,8 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import accumulated, Case, Fault, joined, Outcome, Reason, typed
+from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason, typed
+from rasm.records.fields import Case
 
 from ...errors import HostReason
 from .descriptors import Descriptor, differing, DTYPES, Value, written

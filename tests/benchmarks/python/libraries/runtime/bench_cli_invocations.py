@@ -14,8 +14,10 @@ import sys
 import msgspec
 import pytest
 
-from rasm.cli import EXITS, Invocation, invoked, Settings
-from rasm.records import Fault, Reason
+from rasm.cli.invocations import Invocation, invoked
+from rasm.cli.results import EXITS
+from rasm.cli.settings import Settings
+from rasm.records.faults import Fault, Reason
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced, waited
 from rasm.testing.telemetry import QUIET_OTEL_ENV
 
@@ -23,7 +25,7 @@ from rasm.testing.telemetry import QUIET_OTEL_ENV
 
 _UNLOADED = tuple(
     f"{name}."
-    for name in ("concurrent_log_handler", "numpy", "opentelemetry", "platformdirs", "portalocker", "pydantic", "pydantic_settings", "rasm.cli._invocations", "rasm.telemetry.process", "structlog")
+    for name in ("concurrent_log_handler", "numpy", "opentelemetry", "platformdirs", "portalocker", "pydantic", "pydantic_settings", "rasm.cli.invocations", "rasm.telemetry.process", "structlog")
 )
 _INVOKED = (
     *(pytest.param(("emit", "shot", "--count", str(lines)), lines, (), id=f"result=lines-{lines}") for lines in (1, 1024)),
@@ -63,8 +65,8 @@ def tool(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Path]:
 
 from cyclopts import App, config, Parameter
 
-from rasm.cli import DEFAULTS, Settings
-lazy from rasm.cli import invoked
+from rasm.cli.settings import DEFAULTS, Settings
+lazy from rasm.cli.invocations import invoked
 
 app = App(name="bench-tool", version="0.1.0", version_format="plaintext", default_parameter=Parameter(negative=()), error_formatter=str)
 app.meta.config = config.Env("BENCH_TOOL_", command=False)
@@ -91,7 +93,7 @@ from cyclopts import Parameter
 from expression import Error, Ok
 import msgspec
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 
 class Payload(msgspec.Struct, frozen=True, kw_only=True):

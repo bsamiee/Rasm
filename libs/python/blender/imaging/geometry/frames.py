@@ -11,7 +11,8 @@ from numpy.typing import NDArray
 import OpenImageIO
 from scipy.ndimage import gaussian_filter, map_coordinates, sobel
 
-from rasm.records import Count, Fault, Finite, joined, Outcome, Reason
+from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.records.fields import Count, Finite
 
 from ..files.buffers import checked, Frozen, pixels
 

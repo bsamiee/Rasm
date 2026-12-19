@@ -22,35 +22,29 @@ from rasm.blender.data.lifecycle.identity import Key
 from rasm.blender.data.rna.descriptors import Value
 from rasm.blender.data.rna.paths import rooted
 from rasm.blender.data.rna.snapshots import Snapshot
+from rasm.blender.nodes.content import Generated
 from rasm.blender.nodes.expressions import EXPRESSIONS
-from rasm.blender.nodes.graph import Component, Expr, Generated, math, mixed, rgba, switched, vector, where
-from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, MenuItem, MenuItems, Socket
+from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, Socket
+from rasm.blender.nodes.items import MenuItem, MenuItems
+from rasm.blender.nodes.terms import Component, Expr, math, mixed, rgba, switched, vector, where
 from rasm.blender.render.compositor.color_ops import with_alpha
-from rasm.blender.render.compositor.effects import (
-    captured,
-    chosen,
-    CompositorEffect,
-    CompositorRecord,
-    depth_precise,
-    EffectScale,
-    entered,
-    FRAME_METERS,
-    GraphInputs,
-    Holds,
-    Mix,
-    Named,
-    path_key,
-    value,
-    valued,
-)
+from rasm.blender.render.compositor.coordinates import Border, BORDERS, extended, shorter
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, depth_precise, EffectScale, Mix
+from rasm.blender.render.compositor.entries import Named
 from rasm.blender.render.compositor.filters import convolve_psf
-from rasm.blender.render.compositor.geometry import Border, BORDERS, box, edge, ellipse, extended, OUTLINES, SHAPE, shorter, turned
+from rasm.blender.render.compositor.holds import Holds
+from rasm.blender.render.compositor.inputs import captured, chosen, entered, FRAME_METERS, GraphInputs, path_key, value, valued
+from rasm.blender.render.compositor.masks import BOX_ITEM, edge, ELLIPSE_ITEM, SHAPE
 from rasm.blender.render.compositor.optics import chief_ray, confusion, IRIS, iris, radial
+from rasm.blender.render.compositor.shapes import box, ellipse, turned
 from rasm.blender.render.outputs.framing import FrameSize, Whole
-from rasm.imaging.files.images import ImageFile, Storage
+from rasm.imaging.files.formats import Storage
+from rasm.imaging.files.images import ImageFile
 from rasm.imaging.geometry.frames import Raster, StMap
 from rasm.imaging.geometry.lenses import Aperture, Radial
-from rasm.records import content_hash, Fault, joined, NonNegative, Outcome, paired, Reason
+from rasm.records.faults import Fault, joined, Outcome, paired, Reason
+from rasm.records.fields import NonNegative
+from rasm.records.stores import content_hash
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -102,7 +96,6 @@ SPECTRAL_EXTENSION: Final = msgspec.structs.replace(EXTENSION, default_value=Men
 # --- [VIGNETTE]
 
 NATURAL: Final = MenuItem(name="Natural", description="Relative illumination as fourth power of chief-ray cosine")
-BOX_ITEM, ELLIPSE_ITEM = OUTLINES.items
 SHAPE_OUTLINE, SHAPE_POSITION, SHAPE_SIZE, SHAPE_ROTATION, SHAPE_FEATHER = SHAPE.defaulted({SHAPE.inputs[2].key: (0.8, 0.45), SHAPE.inputs[4].key: 0.2}).inputs
 SHAPE_ROUNDNESS: Final = Socket(key="roundness", kind=bpy.types.NodeSocketFloatFactor, description="Corner roundness of a box outline", default_value=0.0)
 SHAPE_COLOR: Final = Socket(key="color", kind=bpy.types.NodeSocketColor, description="Scene-linear color outside shape", default_value=(0.0, 0.0, 0.0, 1.0))
@@ -318,7 +311,7 @@ def export_st_map(call: Call[Named]) -> Outcome[Done]:
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 defocus: Final = CompositorEffect(
-    record=Defocus,
+    Defocus,
     interface=Interface(inputs=(FOCUS, MAX_BLUR, FRINGE), panels=(*FOCI.panels, IRIS)),
     mix=Mix.RESULT,
     scale=EffectScale.BROAD,
@@ -329,7 +322,7 @@ defocus: Final = CompositorEffect(
     registers=(Operator(form=Named, run=match_camera_iris, icon=Some("CAMERA_DATA")),),
 )
 aperture_psf: Final = CompositorEffect(
-    record=AperturePsf,
+    AperturePsf,
     interface=Interface(inputs=(PSF_MIX,)),
     mix=Mix.RESULT,
     scale=EffectScale.BROAD,
@@ -339,7 +332,7 @@ aperture_psf: Final = CompositorEffect(
     registers=(PSF_KERNELS,),
 )
 distortion: Final = CompositorEffect(
-    record=Distortion,
+    Distortion,
     interface=Interface(inputs=(DISTORTION, FIT, DIRECTION, EXTENSION)),
     mix=Mix.RESULT,
     scale=EffectScale.BROAD,
@@ -349,7 +342,7 @@ distortion: Final = CompositorEffect(
     registers=(Operator(form=Named, run=export_st_map, invoke=Some(Save[Named](extensions=lambda _: (".exr",))), options=frozenset()),),
 )
 aberration: Final = CompositorEffect(
-    record=Aberration,
+    Aberration,
     interface=Interface(inputs=(DISPERSION, AXIAL, SPECTRAL_EXTENSION), panels=(IRIS,)),
     mix=Mix.RESULT,
     scale=EffectScale.BROAD,
@@ -358,7 +351,7 @@ aberration: Final = CompositorEffect(
     usual=(0.0, 0.15),
 )
 vignette: Final = CompositorEffect(
-    record=Vignette,
+    Vignette,
     interface=Interface(inputs=(FALLOFF, VIGNETTE_AMOUNT, VIGNETTE_HIGHLIGHTS), panels=(SHAPED,)),
     scale=EffectScale.BROAD,
     synonyms=("dark corners", "edge falloff", "frame", "vignetting"),
@@ -368,4 +361,22 @@ vignette: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Aberration", "AperturePsf", "Defocus", "Distortion", "Vignette", "aberration", "aperture_psf", "defocus", "distortion", "vignette"]
+__all__ = [
+    "FALLOFF",
+    "SHAPED",
+    "SHAPE_FEATHER",
+    "SHAPE_OUTLINE",
+    "SHAPE_SIZE",
+    "VIGNETTE_AMOUNT",
+    "VIGNETTE_HIGHLIGHTS",
+    "Aberration",
+    "AperturePsf",
+    "Defocus",
+    "Distortion",
+    "Vignette",
+    "aberration",
+    "aperture_psf",
+    "defocus",
+    "distortion",
+    "vignette",
+]

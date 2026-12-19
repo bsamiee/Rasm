@@ -13,7 +13,8 @@ import msgspec
 from opentelemetry.sdk.trace import TracerProvider
 import pytest
 
-from rasm.telemetry import logger, LogSettings, relayed
+from rasm.telemetry.entries import logger, relayed
+from rasm.telemetry.settings import LogSettings
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

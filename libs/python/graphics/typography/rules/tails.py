@@ -7,11 +7,12 @@ lazy from expression import Ok
 lazy from fontTools.misc.bezierTools import segmentSegmentIntersections
 lazy from fontTools.misc.transform import Offset, Transform
 
-lazy from rasm.records import Outcome
+lazy from rasm.records.faults import Outcome
 
 from ..faces.declaration import Code, Em, Ratio, Script
 from . import measures
-lazy from ..faces.glyphs import Glyph, Joinings, Letter, Source
+lazy from ..faces.glyphs import Glyph, Letter, Source
+lazy from ..faces.joining import Joinings
 lazy from ..outlines import paths
 
 # --- [MODELS] ---------------------------------------------------------------------------

@@ -9,15 +9,16 @@ from expression import NOTHING, Ok, Some
 import msgspec
 
 from rasm.blender.commands.keymaps import Button, Chord, Keymap, nesting, resolved
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator, Placement
+from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
+from rasm.blender.commands.placements import Placement
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.files.assets import bundled, UserLibrary
 from rasm.blender.files.sessions import Rebased, relinked
-from rasm.blender.settings.attachments import Stored
 from rasm.blender.settings.presets import Preset
+from rasm.blender.settings.storage import Stored
 from rasm.blender_host.plugin import Registered
-from rasm.records import Outcome, Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Outcome, Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

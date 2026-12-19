@@ -1,5 +1,6 @@
 """Camera framing, read-only multi-view camera lookup, viewport camera resolution, and render camera requirements."""
 
+from contextlib import ExitStack
 from functools import partial
 from typing import Final, Protocol, Self
 
@@ -12,15 +13,16 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import accumulated, Fault, joined, Outcome, paired, Reason, typed
+from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Reason, typed
 
+from ..data.ids.ownership import retained
 from ..data.lifecycle.identity import Identity
 from ..data.rna.conditions import Setting
 from ..data.rna.descriptors import Descriptor, Value
 from ..data.rna.paths import RnaPath
 from ..data.rna.snapshots import Snapshot
 from ..errors import HostReason
-from ..settings.attachments import Recovery
+from ..settings.recovery import Recovery
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -67,13 +69,13 @@ class FrameBounds(msgspec.Struct, frozen=True, kw_only=True):
         """Returns a rectangle at the given origin and extent."""
         return type(self)(x=x, y=y, width=width, height=height)
 
-    def intersection(self, other: Self, /) -> Self:
+    def intersection(self, other: RegionBounds, /) -> Self:
         """Returns the clipped overlap with `other`."""
         x0 = max(self.x, other.x)
         y0 = max(self.y, other.y)
         x1 = min(self.x + self.width, other.x + other.width)
         y1 = min(self.y + self.height, other.y + other.height)
-        return type(self)(x=x0, y=y0, width=max(0.0, x1 - x0), height=max(0.0, y1 - y0))
+        return self.located(x0, y0, max(0.0, x1 - x0), max(0.0, y1 - y0))
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -132,62 +134,14 @@ def widened(camera: bpy.types.Camera, factor: float) -> Option[Snapshot]:
 
 
 def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgraph: bpy.types.Depsgraph) -> Outcome[None]:
-    """Fits camera and clip planes to at least two finite world points under a single `try/except (RuntimeError, ValueError)` boundary."""
-    matrix = item.matrix_world.copy()
-    frame = matrix.normalized()
-    clips = tuple(Descriptor.of(bpy.types.Camera, (name,), bpy.types.FloatProperty).prop for name in ("clip_start", "clip_end"))
+    """Fits a camera and its clip planes to at least two finite world points."""
 
-    def applied() -> Result[Matrix, RuntimeError | ValueError]:
-        try:
-            item.matrix_world = matrix
-            depsgraph.update()
-            return Ok(item.evaluated_get(depsgraph).matrix_world.normalized().inverted())
-        except (RuntimeError, ValueError) as error:
-            return Error(error)
-
-    def clipped(camera: bpy.types.Camera, points: tuple[Vector, ...], scale: float, view: Matrix) -> Outcome[None]:
-        depths = tuple(-(view @ point).z for point in points)
-        span = min(depths), max(depths)
-        ortho = Descriptor.of(bpy.types.Camera, ("ortho_scale",), bpy.types.FloatProperty).prop
-        scaled = camera.type == "ORTHO"
-
-        def wrote() -> None:
-            camera.clip_start, camera.clip_end = (
-                float(numpy.nextafter(numpy.float32(span[0]), numpy.float32(clips[0].hard_min))),
-                float(numpy.nextafter(numpy.float32(span[1]), numpy.float32(clips[1].hard_max))),
-            )
-            if scaled:
-                camera.ortho_scale = scale
-
-        return paired(
-            Ok(span).filter_with(
-                lambda values: all(clip.hard_min <= value <= clip.hard_max for clip, value in zip(clips, values)),
-                lambda values: Fault.of(Reason.OUTSIDE, f"{item!r} clipping", values, member="native camera clip ranges"),
-            ),
-            Ok(scale).filter_with(lambda value: not scaled or value <= ortho.hard_max, lambda value: Fault.of(Reason.OUTSIDE, f"{item!r} framing", value, member=ortho.name)),
-        ).bind(lambda _: catch(wrote, exception=RuntimeError)().map_error(partial(Fault.of, HostReason.REFUSED, item)))
-
-    def shifted(camera: bpy.types.Camera, points: tuple[Vector, ...], scale: float, view: Matrix) -> Outcome[None]:
-        axis = numpy.asarray(view, numpy.float64)[2, :3]
-        backward = numpy.asarray(frame)[:3, 2].astype(numpy.float64)
-        clearance = float(numpy.nextafter(numpy.float32(clips[0].hard_min), numpy.float32(numpy.inf)))
-        match max(0.0, clearance - min(-(view @ point).z for point in points)) / float(axis @ backward):
-            case 0.0:
-                pass
-            case displacement:
-                translated = numpy.asarray(matrix.translation, numpy.float64) + backward * displacement
-                matrix.translation = Vector(
-                    numpy.where(axis == 0.0, translated, numpy.nextafter(translated.astype(numpy.float32), numpy.copysign(numpy.float32(numpy.inf), axis).astype(numpy.float32))).tolist()
-                )
-        return applied().map_error(partial(Fault.of, HostReason.REFUSED, item)).bind(lambda evaluated: clipped(camera, points, scale, evaluated))
-
-    def fitted(camera: bpy.types.Camera, points: NDArray[numpy.float32], fit: tuple[Vector, float]) -> Outcome[None]:
-        location, scale = fit
-        matrix.translation = location
+    def fitted(camera: bpy.types.Camera, points: NDArray[numpy.float32]) -> Outcome[None]:
+        vectors = tuple(Vector(point) for point in points)
         return (
-            catch(matrix.normalized().inverted, exception=ValueError)()
+            catch(item.camera_fit_coords, exception=RuntimeError)(depsgraph, points.ravel().tolist())
             .map_error(partial(Fault.of, HostReason.REFUSED, item))
-            .bind(lambda view: shifted(camera, tuple(Vector(point) for point in points), scale, view))
+            .bind(lambda fit: place_camera(item, camera, depsgraph, vectors, *fit))
         )
 
     points = (
@@ -195,15 +149,68 @@ def framed(item: bpy.types.Object, coordinates: NDArray[numpy.float32], depsgrap
         .map_error(partial(Fault.of, Reason.OUTSIDE, f"{item!r} framing", member="triples of world coordinates"))
         .filter_with(lambda points: len(points) > 1 and bool(numpy.isfinite(points).all()), lambda points: Fault.of(Reason.OUTSIDE, f"{item!r} framing", points, member="two or more finite points"))
     )
-    return joined(
-        lambda camera, points: (
-            catch(item.camera_fit_coords, exception=RuntimeError)(depsgraph, points.ravel().tolist())
-            .map_error(partial(Fault.of, HostReason.REFUSED, item))
-            .bind(lambda fit: fitted(camera, points, fit))
-        ),
-        typed(bpy.types.Camera, f"{item!r}.data", item.data),
-        points,
-    )
+    return joined(fitted, typed(bpy.types.Camera, f"{item!r}.data", item.data), points)
+
+
+def fit_pose(matrix: Matrix, points: tuple[Vector, ...], location: Vector, nearest: float, /) -> Matrix:
+    pose = matrix.copy()
+    pose.translation = location
+    frame = pose.normalized()
+    view = frame.inverted()
+    axis = numpy.asarray(view, numpy.float64)[2, :3]
+    backward = numpy.asarray(frame, numpy.float64)[:3, 2]
+    clearance = float(numpy.nextafter(numpy.float32(nearest), numpy.float32(numpy.inf)))
+    distance = max(0.0, clearance - min(-(view @ point).z for point in points))
+    match distance:
+        case 0.0:
+            return pose
+        case _:
+            translated = numpy.asarray(location, numpy.float64) + backward * (distance / float(axis @ backward))
+            outward = numpy.nextafter(translated.astype(numpy.float32), numpy.copysign(numpy.float32(numpy.inf), axis).astype(numpy.float32))
+            pose.translation = Vector(numpy.where(axis == 0.0, translated, outward).tolist())
+            return pose
+
+
+def place_camera(item: bpy.types.Object, camera: bpy.types.Camera, depsgraph: bpy.types.Depsgraph, points: tuple[Vector, ...], location: Vector, scale: float, /) -> Outcome[None]:
+    near, far, ortho = (Descriptor.of(bpy.types.Camera, (name,), bpy.types.FloatProperty).prop for name in ("clip_start", "clip_end", "ortho_scale"))
+    original = item.matrix_world.copy()
+    scaled = camera.type == "ORTHO"
+    refused = partial(Fault.of, HostReason.REFUSED, item)
+
+    def moved(pose: Matrix) -> Result[Matrix, RuntimeError | ValueError]:
+        try:
+            item.matrix_world = pose
+            depsgraph.update()
+            return Ok(item.evaluated_get(depsgraph).matrix_world.normalized().inverted())
+        except (RuntimeError, ValueError) as error:
+            return Error(error)
+
+    def clipped(view: Matrix) -> Outcome[None]:
+        depths = tuple(-(view @ point).z for point in points)
+        low, high = min(depths), max(depths)
+        values: dict[RnaPath, Value] = {
+            (near.identifier,): float(numpy.nextafter(numpy.float32(low), numpy.float32(near.hard_min))),
+            (far.identifier,): float(numpy.nextafter(numpy.float32(high), numpy.float32(far.hard_max))),
+            **({(ortho.identifier,): scale} if scaled else {}),
+        }
+        return paired(
+            Ok((low, high)).filter_with(
+                lambda span: near.hard_min <= span[0] <= near.hard_max and far.hard_min <= span[1] <= far.hard_max,
+                lambda span: Fault.of(Reason.OUTSIDE, f"{item!r} clipping", span, member="native camera clip ranges"),
+            ),
+            Ok(scale).filter_with(lambda held: not scaled or held <= ortho.hard_max, lambda held: Fault.of(Reason.OUTSIDE, f"{item!r} framing", held, member=ortho.name)),
+        ).bind(lambda _: Snapshot.of(bpy.types.Camera, values).apply(camera).outcome.map(lambda _: None))
+
+    def restored() -> None:
+        item.matrix_world = original
+        depsgraph.update()
+
+    def applied(pose: Matrix) -> Outcome[None]:
+        with ExitStack() as rollback:
+            rollback.callback(restored)
+            return retained(moved(pose).map_error(refused).bind(clipped), rollback)
+
+    return catch(fit_pose, exception=ValueError)(original, points, location, near.hard_min).map_error(refused).bind(applied)
 
 
 def camera_frame[R: RegionBounds](
@@ -217,18 +224,14 @@ def camera_frame[R: RegionBounds](
         match evaluated.data:
             case bpy.types.Camera() as lens:
                 pose = evaluated.matrix_world.normalized()
-                corners = tuple(location_3d_to_region_2d(region, view, pose @ corner) for corner in lens.view_frame(scene=scene))
-                points = tuple(corner for corner in corners if corner is not None)
-                if not points or len(points) != len(corners):
-                    return NOTHING
-                x0 = max(min(point.x for point in points), bounds.x)
-                y0 = max(min(point.y for point in points), bounds.y)
-                x1 = min(max(point.x for point in points), bounds.x + bounds.width)
-                y1 = min(max(point.y for point in points), bounds.y + bounds.height)
-                width, height = x1 - x0, y1 - y0
-                if width <= 0.0 or height <= 0.0:
-                    return NOTHING
-                return Some(bounds.located(x0, y0, width, height))
+                match tuple(location_3d_to_region_2d(region, view, pose @ corner) for corner in lens.view_frame(scene=scene)):
+                    case (Vector() as a, Vector() as b, Vector() as c, Vector() as d):
+                        x, y = zip(a[:2], b[:2], c[:2], d[:2], strict=True)
+                        left, bottom = min(x), min(y)
+                        overlap = FrameBounds(x=left, y=bottom, width=max(x) - left, height=max(y) - bottom).intersection(bounds)
+                        return Some(overlap).filter(lambda held: held.width > 0.0 and held.height > 0.0).map(lambda held: bounds.located(held.x, held.y, held.width, held.height))
+                    case _:
+                        return NOTHING
             case _:
                 return NOTHING
 

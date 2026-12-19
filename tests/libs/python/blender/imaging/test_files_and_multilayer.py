@@ -16,14 +16,15 @@ import pytest
 import tifffile
 
 from rasm.imaging.color.processors import basis, REC709_SCENE
-from rasm.imaging.files import images
+from rasm.imaging.files import formats, images
 from rasm.imaging.files.buffers import Coding, Depth
 from rasm.imaging.files.documents import Document, LayerGroup, LinearRaw, PixelLayer
-from rasm.imaging.files.images import Codec, Deflate, Format, ImageFile, Plain, read_codes, read_file, Storage
+from rasm.imaging.files.formats import Codec, Deflate, Format, Plain, Storage
+from rasm.imaging.files.images import ImageFile, read_codes, read_file
 from rasm.imaging.files.multilayer import IdLifetime, IdManifest, Matte, Multilayer, Pass, PassRole
 from rasm.imaging.geometry.lenses import Optics
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -32,13 +33,13 @@ from rasm.testing import refused, settled
 
 def test_dwa_margin_piecewise_seam_at_50_and_storage_headroom_clipping() -> None:
     """Dwa.margin follows the exact piecewise formula across level 50 and Storage clips HALF by margin."""
-    assert tuple(images.Dwa(level=level).margin for level in (0, 45, 50, 51, 100)) == (2048, 3488, 3648, 3752, 10024)
+    assert tuple(formats.Dwa(level=level).margin for level in (0, 45, 50, 51, 100)) == (2048, 3488, 3648, 3752, 10024)
 
     extreme = numpy.array([[[-1e5, 0.5, 1e5, 1.0]]], dtype=numpy.float32)
     half_plain = settled(Storage(depth=Depth.HALF).stored(extreme))
     numpy.testing.assert_array_equal(half_plain, [[[-65504.0, 0.5, 65504.0, 1.0]]])
 
-    dwa50 = images.Dwa(level=50)
+    dwa50 = formats.Dwa(level=50)
     half_dwa = settled(Storage(depth=Depth.HALF, compression=Some(dwa50)).stored(extreme))
     bound = 65504.0 - dwa50.margin
     numpy.testing.assert_array_equal(half_dwa, [[[-bound, 0.5, bound, 1.0]]])
@@ -53,7 +54,7 @@ def test_format_resolution_depth_validation_and_compressions(tmp_path: pathlib.P
     assert (png.name, exr.name) == ("png", "openexr")
     assert (settled(png.stored(Depth.UINT8)), settled(exr.stored(Depth.HALF))) == (Depth.UINT8, Depth.HALF)
     assert any(isinstance(c, Deflate) for c in png.compressions)
-    assert any(isinstance(c, images.Dwa) for c in exr.compressions)
+    assert any(isinstance(c, formats.Dwa) for c in exr.compressions)
 
     assert len(refused(png.stored(Depth.FLOAT), Reason.OUTSIDE)) == 1
 
@@ -111,8 +112,8 @@ def test_jpeg_generations_degrades_repeatedly_and_zero_count_is_identity() -> No
     """Zero JPEG generations returns input unchanged; repeated low-quality cycles preserve shape and introduce loss."""
     rng = numpy.random.default_rng(12)
     rgb = rng.integers(0, 256, size=(16, 16, 3), dtype=numpy.uint8)
-    numpy.testing.assert_array_equal(settled(images.generations(rgb, quality=80, subsampling="4:4:4", count=0)), rgb)
-    degraded = settled(images.generations(rgb, quality=15, subsampling="4:2:0", count=4))
+    numpy.testing.assert_array_equal(settled(formats.generations(rgb, quality=80, subsampling="4:4:4", count=0)), rgb)
+    degraded = settled(formats.generations(rgb, quality=15, subsampling="4:2:0", count=4))
     assert degraded.shape == rgb.shape
     assert degraded.dtype == numpy.uint8
     assert not numpy.array_equal(degraded, rgb)
@@ -157,9 +158,10 @@ def test_document_writes_layered_tiff_with_masks_groups_and_unicode_names(ocio_c
     numpy.testing.assert_array_equal(reread.composite, composite)
     assert len(reread.layers) == 2
 
-    for dtype, fill, mask_val in ((numpy.uint16, 42000, 32768), (numpy.float32, 0.75, 0.25)):
+    def roundtrip(values: tuple[type[numpy.uint16] | type[numpy.float32], float, float, float]) -> None:
+        dtype, fill, opacity, mask_val = values
         c = numpy.full((h, w, 3), fill, dtype=dtype)
-        a = numpy.full((h, w), 65535 if dtype is numpy.uint16 else 1.0, dtype=dtype)
+        a = numpy.full((h, w), opacity, dtype=dtype)
         m = numpy.full((h, w), mask_val, dtype=dtype)
         comp = numpy.concatenate((c, a[..., None]), axis=-1)
         doc_path = tmp_path / f"layered_{dtype.__name__}.tif"
@@ -170,6 +172,8 @@ def test_document_writes_layered_tiff_with_masks_groups_and_unicode_names(ocio_c
         numpy.testing.assert_allclose(layer0.color, c, atol=1e-6)
         (decoded_mask,) = layer0.mask.to_list()
         numpy.testing.assert_allclose(decoded_mask, m, atol=1e-6)
+
+    seq.iter(roundtrip)(((numpy.uint16, 42000, numpy.iinfo(numpy.uint16).max, 32768), (numpy.float32, 0.75, 1.0, 0.25)))
 
 
 def test_linear_raw_writes_dng_tags_and_refuses_singular_basis(ocio_config: PyOpenColorIO.Config, tmp_path: pathlib.Path) -> None:
@@ -210,11 +214,11 @@ def test_multilayer_forces_lossless_deflate_on_data_passes_and_supports_picked_a
     planes = {beauty: beauty_pixels, depth: depth_pixels}
 
     path = tmp_path / "multi.exr"
-    storage = Storage(depth=Depth.HALF, compression=Some(images.Dwa()))
+    storage = Storage(depth=Depth.HALF, compression=Some(formats.Dwa()))
     settled(Multilayer.written(path, tuple(itertools.batched((beauty, depth), passes)), storage, (8, 6), {"volatile": "v1", "stable": "keep"}, lambda p: Ok(planes[p])))
 
     multi = settled(Multilayer.read(path))
-    assert set(settled(Multilayer.layer_names(path))) == {"Beauty", "Depth"}
+    assert set(settled(ImageFile.layers(path))) == {"Beauty", "Depth"}
     assert multi.metadata(0).get("stable") == "keep"
     assert settled(multi.id_manifest(0)) is NOTHING
     expected = ("dwaa", "zip") if passes == 1 else ("zip",)
@@ -320,27 +324,12 @@ def test_cryptomatte_clamps_exponents_partitions_views_computes_coverage_and_ref
     assert Plain(codec=Codec.PIZ).lossy is False
     assert Plain(codec=Codec.PXR24).lossy is True
 
-    # Real OpenEXR v0 IDManifest payload with prefix compression, RLE mapping, and storage schemes 0, 1, 2
-    payload = bytearray()
-    payload += struct.pack("<I", 0)  # version 0
-    # 2 strings: "asset/hero", then prefix-compressed (common=6) "villain" -> "asset/villain"
-    payload += struct.pack("<iBB", 2, 10, 8) + b"asset/hero" + bytes([6]) + b"villain"
-    payload += struct.pack("<iii", 1, 0, 1)  # RLE mapping [0..1]
-    payload += struct.pack("<i", 3)  # 3 groups covering storage schemes 0 (u64), 1 (u32), 2 (varint)
-    for ch_name, lifetime_byte, scheme, encoded_id in (
-        (b"Crypto64", 0, 0, struct.pack("<Q", 0x100000001)),
-        (b"Crypto32", 1, 1, struct.pack("<I", 0x12345678)),
-        (b"CryptoVar", 2, 2, bytes([0x85, 0x02])),  # varint 261
-    ):
-        payload += struct.pack("<iB", 1, len(ch_name)) + ch_name
-        payload += struct.pack("<iB", 1, 4) + b"name"
-        payload += struct.pack("<B", lifetime_byte)
-        payload += struct.pack("<I", 14) + b"murmurhash3_32"
-        payload += struct.pack("<I", 6) + b"uint32"
-        payload += struct.pack("<Bi", scheme, 2)
-        payload += encoded_id + bytes([0])
-        payload += (struct.pack("<Q", 1) if scheme == 0 else struct.pack("<I", 1) if scheme == 1 else bytes([1])) + bytes([1])
-    compressed_manifest = struct.pack("<Q", len(payload)) + zlib.compress(bytes(payload))
+    groups = ((b"Crypto64", 0, struct.pack("<QBQ", 0x100000001, 0, 1)), (b"Crypto32", 1, struct.pack("<IBI", 0x12345678, 0, 1)), (b"CryptoVar", 2, bytes((0x85, 0x02, 0, 1))))
+    payload = struct.pack("<IiBB10sB7siiii", 0, 2, 10, 8, b"asset/hero", 6, b"villain", 1, 0, 1, len(groups)) + b"".join(
+        struct.pack("<iB", 1, len(channel)) + channel + struct.pack("<iB4sBI14sI6sBi", 1, 4, b"name", lifetime, 14, b"murmurhash3_32", 6, b"uint32", scheme, 2) + entries + b"\x01"
+        for scheme, (channel, lifetime, entries) in enumerate(groups)
+    )
+    compressed_manifest = struct.pack("<Q", len(payload)) + zlib.compress(payload)
     manifest_spec = OpenImageIO.ImageSpec(2, 2, 3, OpenImageIO.FLOAT)
     manifest_spec.attribute("openexr:compressedIDManifest", OpenImageIO.TypeDesc(f"uint8[{len(compressed_manifest)}]"), numpy.frombuffer(compressed_manifest, dtype=numpy.uint8))
     manifest_multi = Multilayer(path=tmp_path / "manifest.exr", parts={0: manifest_spec})
@@ -363,9 +352,5 @@ def test_cryptomatte_clamps_exponents_partitions_views_computes_coverage_and_ref
     rec2020_cfg.addColorSpace(rec2020_disp)
     rec2020_png = tmp_path / "rec2020.png"
     settled(ImageFile(pixels=numpy.full((2, 2, 3), 0.5, dtype=numpy.float32), colorspace="Rec.2020").written(rec2020_png, Storage(depth=Depth.UINT8), {}, rec2020_cfg))
-    rec2020_in = OpenImageIO.ImageInput.open(str(rec2020_png))
-    assert rec2020_in is not None
-    try:
-        assert tuple(rec2020_in.spec().getattribute("CICP")) == (9, 14, 0, 1)
-    finally:
-        rec2020_in.close()
+    cicp = settled(images.opened(rec2020_png, lambda image: Ok(tuple(image.spec().getattribute("CICP")))))
+    assert cicp == (9, 14, 0, 1)

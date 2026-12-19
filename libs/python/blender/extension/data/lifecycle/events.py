@@ -9,7 +9,7 @@ from typing import Self
 import bpy
 from expression import NOTHING, Ok, Option, option
 
-from rasm.records import Outcome
+from rasm.records.faults import Outcome
 
 from .identity import Identity
 

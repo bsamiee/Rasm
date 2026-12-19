@@ -7,7 +7,8 @@ from mypy.nodes import OpExpr, RefExpr, TupleExpr, TypeAlias, TypeInfo
 from mypy.patterns import ClassPattern
 from mypy.types import flatten_nested_unions, get_proper_type, Instance
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .traversal import descended
 
 # --- [ERRORS] ---------------------------------------------------------------------------
@@ -35,7 +36,7 @@ class ErrorCollectionTypeTest(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each `isinstance`, `issubclass`, or class pattern naming a struct the stubs derive from both `bpy_prop_collection` and `bpy_struct`, through nested tuples and `|` unions at any depth."""
         return (
             cls.at(reference, f"`{info.fullname}` names a collection declaration, read the collection as its owner's attribute")

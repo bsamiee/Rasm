@@ -15,12 +15,13 @@ lazy import msgspec
 lazy import numpy
 lazy from scipy.special import cosdg, sindg
 
-lazy from rasm.records import Outcome
+lazy from rasm.records.faults import Outcome
 
 from ..faces.coverage import Coverage
 from ..faces.declaration import Arrangement, Code, Foot, Script
 from . import measures
-lazy from ..faces.glyphs import Component, Glyph, Joining, Joinings, Mark, Point, Side, Source
+lazy from ..faces.glyphs import Component, Glyph, Mark, Point, Side, Source
+lazy from ..faces.joining import Joining, Joinings
 lazy from ..faces.layout import Ligatures, Single
 lazy from ..faces.names import Form, GlyphName
 lazy from ..outlines import measure, paths

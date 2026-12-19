@@ -3,7 +3,7 @@
 from collections.abc import Callable, Hashable, Mapping
 from functools import cached_property, partial
 from hashlib import blake2b
-from itertools import accumulate, pairwise
+from itertools import accumulate, batched, pairwise
 from math import fsum
 from time import monotonic
 from types import MappingProxyType
@@ -17,7 +17,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 from ...commands.modal import Modal, Tick, Travel
 from ...commands.operators import Answer, Body, Call, Done, Empty, Operator, Unchanged
@@ -29,7 +29,7 @@ from ..drawing.canvas import Align, Canvas, ColorTransfer, FontStyle, Rect, Roun
 from ..drawing.handlers import Drawing, DrawingPart, Overlay, Refresh, refreshing
 from ..resources.previews import uploaded
 from ..resources.theme import CLEAR, Color, display_color
-from ..screens.areas import AreaQuery, AreaRef, Located, region_in, render_viewer_image
+from ..screens.areas import AreaQuery, AreaRef, editor_image, Located, region_in
 from .views import framed
 
 if TYPE_CHECKING:
@@ -44,26 +44,8 @@ type SliceSpace = Literal["IMAGE_EDITOR", "VIEW_3D", "BOTH"]
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 DIGIT_KEYS: Final[Mapping[str, int]] = MappingProxyType({
-    "ONE": 0,
-    "NUMPAD_1": 0,
-    "TWO": 1,
-    "NUMPAD_2": 1,
-    "THREE": 2,
-    "NUMPAD_3": 2,
-    "FOUR": 3,
-    "NUMPAD_4": 3,
-    "FIVE": 4,
-    "NUMPAD_5": 4,
-    "SIX": 5,
-    "NUMPAD_6": 5,
-    "SEVEN": 6,
-    "NUMPAD_7": 6,
-    "EIGHT": 7,
-    "NUMPAD_8": 7,
-    "NINE": 8,
-    "NUMPAD_9": 8,
+    key: index for index, name in enumerate(("ONE", "TWO", "THREE", "FOUR", "FIVE", "SIX", "SEVEN", "EIGHT", "NINE")) for key in (name, f"NUMPAD_{index + 1}")
 })
-ANIMATION_INTERVAL: Final = 1.0 / 60.0
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -112,9 +94,6 @@ class Emphasis(msgspec.Struct, frozen=True, kw_only=True):
                 eased = fraction * fraction * (3.0 - 2.0 * fraction)
                 return tuple(before + (after - before) * eased for before, after in zip(self.start, self.target, strict=True))
 
-    def running(self, now: float) -> bool:
-        return self.duration > 0.0 and now - self.began < self.duration
-
 
 class Presentation[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, eq=False):
     """Last drawn slice layout and hit-testable pill rectangles."""
@@ -142,7 +121,9 @@ class Session[K: Hashable]:
         "motion",
         "page",
         "page_size",
+        "pages",
         "pictures",
+        "pinned",
         "pointed",
         "presentation",
         "scene",
@@ -162,9 +143,11 @@ class Session[K: Hashable]:
         self.hover_weight = max(1.0, hover_weight)
         self.page_size = max(1, page_size)
         self.page = 0
+        self.pages: tuple[tuple[SlicePicture[K], ...], ...] = ((),)
         self.pictures: tuple[SlicePicture[K], ...] = ()
+        self.pinned: tuple[SlicePicture[K], ...] = ()
         self.tokens: dict[K, Hashable] = {}
-        self.textures: dict[K, tuple[Hashable, gpu.types.GPUTexture]] = {}
+        self.textures: dict[K, gpu.types.GPUTexture] = {}
         self.motion = Emphasis()
         self.focus: int | None = None
         self.pointed: int | None = None
@@ -173,12 +156,10 @@ class Session[K: Hashable]:
 
     def current(self, context: bpy.types.Context) -> bool:
         """Whether `context` still shows the originating scene and editor space/image."""
-        if context.scene != self.scene:
-            return False
-        match self.space_type, context.space_data:
-            case "IMAGE_EDITOR", bpy.types.SpaceImageEditor():
+        match self.space_type, context.space_data, context.scene == self.scene:
+            case "IMAGE_EDITOR", bpy.types.SpaceImageEditor(), True:
                 return editor_image(context) == self.image
-            case "VIEW_3D", bpy.types.SpaceView3D():
+            case "VIEW_3D", bpy.types.SpaceView3D(), True:
                 return True
             case _:
                 return False
@@ -206,46 +187,34 @@ class Session[K: Hashable]:
 
     def visible_slices(self) -> tuple[SlicePicture[K], ...]:
         """Returns pinned reference slice(s) followed by the current page's candidates."""
-        pinned = tuple(picture for picture in self.pictures if picture.pinned)
-        paged = tuple(picture for picture in self.pictures if not picture.pinned)
-        slots = max(1, self.page_size - len(pinned))
-        pages = max(1, (len(paged) + slots - 1) // slots)
-        clamped = max(0, min(self.page, pages - 1))
-        self.page = clamped
-        start = clamped * slots
-        return (*pinned, *paged[start : start + slots])
-
-    def page_count(self) -> int:
-        """Returns total number of candidate pages."""
-        pinned_count = sum(1 for picture in self.pictures if picture.pinned)
-        paged_count = len(self.pictures) - pinned_count
-        slots = max(1, self.page_size - pinned_count)
-        return max(1, (paged_count + slots - 1) // slots)
+        return (*self.pinned, *self.pages[self.page])
 
     def set_page(self, new_page: int) -> None:
         """Navigates to `new_page`, resetting hover expansion to equal widths and clamping keyboard focus."""
-        total = self.page_count()
-        wrapped = new_page % total
-        if wrapped == self.page:
-            return
-        self.page = wrapped
-        visible = self.visible_slices()
-        self.pointed = None
-        self.focus = min(self.focus, len(visible) - 1) if self.focus is not None and visible else None
-        self.motion = Emphasis(target=(1.0,) * len(visible))
-        self.redraw()
+        match new_page % len(self.pages):
+            case wrapped if wrapped != self.page:
+                self.page = wrapped
+                visible = self.visible_slices()
+                self.pointed = None
+                self.presentation = None
+                self.focus = min(self.focus, len(visible) - 1) if self.focus is not None and visible else None
+                self.motion = Emphasis(target=(1.0,) * len(visible))
+                self.redraw()
+            case _:
+                return
 
     def loaded(self, pictures: tuple[SlicePicture[K], ...]) -> Outcome[None]:
-        """Validates incoming candidate revisions keyed by content token (never numpy `is` identity)."""
-        incoming_tokens = tuple(picture_token(picture) for picture in pictures)
-        if len(pictures) == len(self.pictures) and all(
-            new.key == held.key and new.label == held.label and new.pinned == held.pinned and token == self.tokens.get(held.key)
-            for new, held, token in zip(pictures, self.pictures, incoming_tokens, strict=True)
+        """Retains focus and GPU textures across candidate revisions with unchanged identities and content."""
+        incoming = {picture.key: picture_token(picture) for picture in pictures}
+        if (
+            incoming == self.tokens
+            and len(self.pictures) == len(pictures) == len(incoming)
+            and all((new.key, new.label, new.pinned) == (held.key, held.label, held.pinned) for new, held in zip(pictures, self.pictures, strict=True))
         ):
             return Ok(None)
         size = pictures[0].pixels.shape if pictures else ()
         valid = not pictures or (len(size) == 3 and size[-1] == 4 and all(size) and all(picture.pixels.shape == size for picture in pictures))
-        match valid, len({picture.key for picture in pictures}) == len(pictures):
+        match valid, len(incoming) == len(pictures):
             case False, _:
                 return Error(Fault.of(Reason.INVALID, "Comparison pictures", member="matching non-empty RGBA frames"))
             case _, False:
@@ -255,16 +224,17 @@ class Session[K: Hashable]:
         prior_visible = self.visible_slices()
         old_focus_key = prior_visible[self.focus].key if self.focus is not None and 0 <= self.focus < len(prior_visible) else None
         self.pictures = pictures
-        self.tokens = {picture.key: token for picture, token in zip(pictures, incoming_tokens, strict=True)}
+        self.textures = {key: texture for key, texture in self.textures.items() if incoming.get(key) == self.tokens[key]}
+        self.tokens = incoming
+        self.pinned = tuple(picture for picture in pictures if picture.pinned)
+        self.pages = tuple(batched((picture for picture in pictures if not picture.pinned), max(1, self.page_size - len(self.pinned)))) or ((),)
+        self.page = min(self.page, len(self.pages) - 1)
+        self.presentation = None
         visible = self.visible_slices()
-        equal = (1.0,) * len(visible)
         if tuple(picture.key for picture in visible) != tuple(picture.key for picture in prior_visible):
             self.focus = next((index for index, picture in enumerate(visible) if old_focus_key is not None and picture.key == old_focus_key), None)
             self.pointed = None
-            self.motion = Emphasis(target=equal)
-        if not pictures:
-            self.presentation = None
-            self.textures.clear()
+            self.motion = Emphasis(target=(1.0,) * len(visible))
         self.redraw()
         return Ok(None)
 
@@ -312,20 +282,14 @@ class Session[K: Hashable]:
         now = monotonic()
         visible = self.visible_slices()
         match event.type, event.value:
-            case "TIMER", _:
-                if self.motion.running(now):
-                    self.redraw()
-                elif self.motion.duration > 0.0:
-                    self.motion = Emphasis(target=self.motion.target)
-                    self.redraw()
+            case "TIMER", _ if self.motion.duration > 0.0:
+                self.motion = self.motion if now < self.motion.began + self.motion.duration else Emphasis(target=self.motion.target)
+                self.redraw()
                 return "PASS_THROUGH"
             case "ESC" | "RIGHTMOUSE", "PRESS":
                 return "CANCELLED"
-            case "PAGE_UP", "PRESS" if self.page_count() > 1:
-                self.set_page(self.page - 1)
-                return "RUNNING_MODAL"
-            case "PAGE_DOWN", "PRESS" if self.page_count() > 1:
-                self.set_page(self.page + 1)
+            case "PAGE_UP" | "PAGE_DOWN" as key, "PRESS" if len(self.pages) > 1:
+                self.set_page(self.page + (1 if key == "PAGE_DOWN" else -1))
                 return "RUNNING_MODAL"
             case key, "PRESS" if key in DIGIT_KEYS and (digit := DIGIT_KEYS[key]) < len(visible):
                 return self.pick(visible[digit])
@@ -342,11 +306,11 @@ class Session[K: Hashable]:
             case "MOUSEMOVE" | "LEFTMOUSE", _:
                 x, y = event.mouse_x - region.x, event.mouse_y - region.y
                 match event.type, event.value, self.presentation:
-                    case "MOUSEMOVE", _, Presentation(layout=layout):
-                        hit = layout.hit(x, y)
-                        if hit != self.pointed:
-                            self.pointed = hit
-                            self.emphasized(context, hit, now)
+                    case "MOUSEMOVE", _, Presentation(layout=layout) if (hit := layout.hit(x, y)) != self.pointed:
+                        self.pointed = hit
+                        self.emphasized(context, hit, now)
+                        return "PASS_THROUGH"
+                    case "MOUSEMOVE", _, _:
                         return "PASS_THROUGH"
                     case _, "PRESS", Presentation(exit_pill=closed) if closed.contains(x, y):
                         return "CANCELLED"
@@ -367,36 +331,24 @@ class Session[K: Hashable]:
     def pick(self, picture: SlicePicture[K] | None) -> EventOutcome:
         """Commits `picture` if its key and content token still match both the drawn presentation and loaded candidates."""
         match picture, self.presentation:
-            case SlicePicture(), Presentation(visible=shown):
-                token = self.tokens.get(picture.key)
-                if token is not None and any(held.key == picture.key for held in shown) and any(held.key == picture.key for held in self.pictures):
-                    self.chosen = picture
-                    return "FINISHED"
-                return "PASS_THROUGH"
+            case SlicePicture(), Presentation(visible=shown) if picture in shown:
+                self.chosen = picture
+                return "FINISHED"
             case _:
                 return "PASS_THROUGH"
 
     def plates(self) -> Outcome[tuple[gpu.types.GPUTexture, ...]]:
-        """Uploads visible candidate textures keyed by content token (never numpy `is` identity)."""
+        """Uploads missing textures and returns the visible strip in display order."""
         visible = self.visible_slices()
-        if all((entry := self.textures.get(picture.key)) is not None and entry[0] == self.tokens.get(picture.key) for picture in visible):
-            return Ok(tuple(self.textures[picture.key][1] for picture in visible))
 
-        def cached(picture: SlicePicture[K]) -> Outcome[tuple[K, Hashable, gpu.types.GPUTexture]]:
-            token = self.tokens[picture.key]
-            match self.textures.get(picture.key):
-                case (held_token, texture) if held_token == token:
-                    return Ok((picture.key, token, texture))
-                case _:
-                    return uploaded(picture.pixels).map(lambda texture: (picture.key, token, texture))
+        def retained(rows: tuple[tuple[K, gpu.types.GPUTexture], ...]) -> tuple[gpu.types.GPUTexture, ...]:
+            self.textures.update(rows)
+            return tuple(self.textures[picture.key] for picture in visible)
 
-        def retained(rows: tuple[tuple[K, Hashable, gpu.types.GPUTexture], ...]) -> tuple[gpu.types.GPUTexture, ...]:
-            keep = {picture.key for picture in self.pictures}
-            self.textures = {key: value for key, value in self.textures.items() if key in keep}
-            self.textures.update({key: (token, texture) for key, token, texture in rows})
-            return tuple(texture for _, _, texture in rows)
+        def upload(picture: SlicePicture[K]) -> Outcome[tuple[K, gpu.types.GPUTexture]]:
+            return uploaded(picture.pixels).map(lambda texture: (picture.key, texture))
 
-        return accumulated(map(cached, visible)).map(retained)
+        return accumulated(upload(picture) for picture in visible if picture.key not in self.textures).map(retained)
 
     def drawn(self, plates: tuple[gpu.types.GPUTexture, ...], canvas: Canvas) -> None:
         """Draws the slice strip, selection border/badges, pinned reference badge, and theme-adaptive exit/pagination pills."""
@@ -426,7 +378,7 @@ class Session[K: Hashable]:
             if self.focus == index:
                 frames.append(RoundedRect(rect=clip, fill=CLEAR, edge=accent, radius=0.0, edge_width=2.0))
             elif self.pointed == index:
-                frames.append(RoundedRect(rect=clip, fill=CLEAR, edge=accent, radius=0.0, edge_width=1.0))
+                frames.append(RoundedRect(rect=clip, fill=CLEAR, edge=accent, radius=0.0))
             badge_text = "Model" if picture.pinned else str(index + 1)
             badge_w = max(unit, canvas.measured(badge_text, style)[0] + 1.5 * margin)
             badge_h = unit * 0.85
@@ -453,7 +405,7 @@ class Session[K: Hashable]:
         prev_pill: Option[Rect] = NOTHING
         next_pill: Option[Rect] = NOTHING
 
-        total_pages = self.page_count()
+        total_pages = len(self.pages)
         if total_pages > 1:
             next_w = max(2.2 * unit, canvas.measured("Next", style)[0] + 2.0 * margin)
             prev_w = max(2.8 * unit, canvas.measured("Previous", style)[0] + 2.0 * margin)
@@ -590,9 +542,12 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
             index = session.pointed if session.pointed is not None else session.focus
             if index is not None and 0 <= index < len(visible):
                 layout.label(text=visible[index].label, translate=False)
-            layout.label(text="Hover to expand · 1-6 / Enter / Click to apply · PageUp/PageDown · Esc/RMB to close")
+            digits = min(len(visible), max(DIGIT_KEYS.values()) + 1)
+            keys = f"1-{digits} / " if digits > 1 else "1 / " if digits else ""
+            pages = "PageUp/PageDown · " if len(session.pages) > 1 else ""
+            layout.label(text=f"Hover to expand · {keys}Enter / Click to apply · {pages}Esc/RMB to close")
 
-        tick = Tick[Session[K]](interval=ANIMATION_INTERVAL, body=lambda _ctx, session, _elapsed: Ok(Some(session)))
+        tick = Tick[Session[K]](interval=1.0 / 60.0, body=lambda _ctx, session, _elapsed: Ok(Some(session)))
         modal = Modal[Session[K]](begin=began, tick=Some(tick), event=Some(lambda context, session, event: Ok((session, session.step(context, event)))), status=Some(status), release=Some(released))
         part = DrawingPart(read=reading, drawn=lambda state, canvas: state[0].drawn(state[1], canvas))
         overlays = tuple(item for space_cls in accepted_spaces for item in Overlay(drawing=Drawing(area=AreaQuery(space=space_cls), part=part), respect_overlays=False).acquisitions(identity))
@@ -600,17 +555,6 @@ class SliceView[K: Hashable](msgspec.Struct, frozen=True, kw_only=True, dict=Tru
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def editor_image(context: bpy.types.Context) -> bpy.types.Image | None:
-    """Returns the active image of an Image Editor or Blender 5.4 Render Viewer, None for other spaces."""
-    match context.space_data, context.scene:
-        case bpy.types.SpaceImageEditor() as space, bpy.types.Scene() as scene:
-            return render_viewer_image(scene, space).to_optional()
-        case bpy.types.SpaceImageEditor() as space, _:
-            return space.image
-        case _:
-            return None
 
 
 def session_key(context: bpy.types.Context) -> SessionKey | None:

@@ -1,4 +1,4 @@
-"""File handlers (`Importer` and `Interchange`), collection importers and exporters, export references, and scene length parsing."""
+"""File handlers, collection import and export, and external file references."""
 
 from collections.abc import Callable, Mapping
 from contextlib import ExitStack
@@ -15,14 +15,17 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, Fault, files_copied, label, Outcome, paired, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, paired, Reason
+from rasm.records.fields import label
+from rasm.records.stores import files_copied
 
-from ..commands.operators import called, Operation, Operator, Setting
+from ..commands.native import called, Operation, Setting
+from ..commands.operators import Operator
 from ..data.ids.ownership import retained, tracked
 from ..data.lifecycle.identity import Identity, Key
 from ..data.lifecycle.registration import Acquisitions
 from ..data.rna.descriptors import Descriptor, Value
-from ..data.rna.paths import rna_definition, subclass
+from ..data.rna.paths import rna_definition, Struct, subclass
 from ..data.rna.properties import length_scale
 from ..data.rna.snapshots import assigned
 from ..errors import HostReason
@@ -31,34 +34,6 @@ if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
 # --- [MODELS] ---------------------------------------------------------------------------
-
-
-class Importer[I: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
-    """Blender 5.4 `FileHandler` importer supporting single/multi-file drag-and-drop and collection import."""
-
-    key: Key
-    extensions: tuple[str, ...]
-    operator: Operator[I]
-    drop: Callable[[bpy.types.Context], bool] = poll_file_object_drop
-    collection_import: bool = False
-    title: Option[str] = NOTHING
-
-    def acquisitions(self, identity: Identity, /) -> Acquisitions:
-        """Registers the import operator and its `FileHandler` with `bl_import_operator`, `poll_drop`, and `bl_collection_import_enabled`."""
-        name = identity.name(bpy.types.FileHandler, self.key)
-        kind: type[bpy.types.FileHandler] = type(
-            name,
-            (bpy.types.FileHandler,),
-            {
-                "bl_idname": name,
-                "bl_label": self.title.default_with(lambda: label(self.key)),
-                "bl_file_extensions": ";".join(self.extensions),
-                "bl_import_operator": identity.name(bpy.types.Operator, self.operator.key),
-                "bl_collection_import_enabled": self.collection_import,
-                "poll_drop": classmethod(lambda _cls, context: self.drop(context)),
-            },
-        )
-        return (self.operator, kind)
 
 
 class Interchange[I: bpy.types.PropertyGroup, E: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
@@ -113,20 +88,16 @@ class References(msgspec.Struct, frozen=True, kw_only=True):
         return files_copied((Path(source), Path(target)) for source, target in copies).map(lambda _: reference)
 
 
-class Exporter(msgspec.Struct, frozen=True, kw_only=True):
-    """Collection exporter over a `FileHandler` `bl_idname`."""
+class CollectionFile(msgspec.Struct, frozen=True, kw_only=True):
+    """File and operator settings for a collection import or export through its file handler."""
 
     handler: str
     path: str
     values: Mapping[str, Value] = MappingProxyType({})
 
-
-class CollectionImporter(msgspec.Struct, frozen=True, kw_only=True):
-    """Blender 5.4 collection importer configuration targeting `Collection.importer`."""
-
-    handler: str
-    path: str
-    values: Mapping[str, Value] = MappingProxyType({})
+    def properties(self, settings: Struct) -> Outcome[None]:
+        """Writes the file handler's operator properties."""
+        return assigned(settings, {(key,): value for key, value in self.values.items()})
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -147,7 +118,7 @@ def length(scene: bpy.types.Scene, source: str) -> Outcome[float]:
     )
 
 
-def reconciled(collection: bpy.types.Collection, exporters: Mapping[str, Exporter]) -> Outcome[None]:
+def reconciled(collection: bpy.types.Collection, exporters: Mapping[str, CollectionFile]) -> Outcome[None]:
     """Reconciles collection exporters by name, removing created exporters if any write refuses."""
     held = collection.exporters
     existing = dict(held.items())
@@ -162,14 +133,11 @@ def reconciled(collection: bpy.types.Collection, exporters: Mapping[str, Exporte
                 return Error(Fault.of(HostReason.REFUSED, request, error))
             return tracked(cleanup, held.remove, Ok(item))
 
-        def placed(name: str, exporter: Exporter) -> Outcome[None]:
+        def placed(name: str, exporter: CollectionFile) -> Outcome[None]:
             def filled(item: bpy.types.CollectionExport) -> Outcome[None]:
                 return paired(
                     assigned(item, {("filepath",): exporter.path}),
-                    option
-                    .of_optional(item.export_properties)
-                    .map(lambda properties: assigned(properties, {(key,): value for key, value in exporter.values.items()}))
-                    .default_with(lambda: Error(Fault.of(Reason.ABSENT, item, member="export_properties"))),
+                    option.of_optional(item.export_properties).map(exporter.properties).default_with(lambda: Error(Fault.of(Reason.ABSENT, item, member="export_properties"))),
                 ).map(lambda _: None)
 
             def replaced() -> Outcome[bpy.types.CollectionExport]:
@@ -196,7 +164,7 @@ def reconciled(collection: bpy.types.Collection, exporters: Mapping[str, Exporte
         return accumulated(starmap(placed, exporters.items())).bind(completed)
 
 
-def reconciled_importer(collection: bpy.types.Collection, importer: CollectionImporter, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer) -> Outcome[bpy.types.CollectionImport]:
+def reconciled_importer(collection: bpy.types.Collection, importer: CollectionFile, *, scene: bpy.types.Scene, view_layer: bpy.types.ViewLayer) -> Outcome[bpy.types.CollectionImport]:
     """Configures a Blender 5.4 `Collection.importer` over `handler`, replacing any mismatched importer before writing `filepath` and `import_properties`."""
     override = Some(bpy.context.temp_override(collection=collection, scene=scene, view_layer=view_layer))
     wanted = subclass(bpy.types.FileHandler, importer.handler).to_option().map(lambda handler: handler.bl_import_operator)
@@ -211,11 +179,7 @@ def reconciled_importer(collection: bpy.types.Collection, importer: CollectionIm
 
     def configured_item(item: bpy.types.CollectionImport) -> Outcome[bpy.types.CollectionImport]:
         writes = assigned(item, {("filepath",): importer.path})
-        props = (
-            option.of_optional(item.import_properties).map(lambda properties: assigned(properties, {(key,): value for key, value in importer.values.items()})).default_value(Ok(None))
-            if importer.values
-            else Ok(None)
-        )
+        props = option.of_optional(item.import_properties).filter(lambda _: bool(importer.values)).map(importer.properties).default_value(Ok(None))
         return paired(writes, props).map(lambda _: item)
 
     match collection.importer:
@@ -252,4 +216,4 @@ def configured(collection: bpy.types.Collection, *, scene: bpy.types.Scene, view
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["CollectionImporter", "Exporter", "Importer", "Interchange", "References", "configured", "dropped_in", "exported", "length", "reconciled", "reconciled_importer"]
+__all__ = ["CollectionFile", "Interchange", "References", "configured", "dropped_in", "exported", "length", "reconciled", "reconciled_importer"]

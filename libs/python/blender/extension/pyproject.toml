@@ -7,25 +7,25 @@ description       = "Blender's bpy API behind one boundary: data, nodes, render,
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.blender"]
 import-namespaces = ["rasm"]
+requires-python   = "==3.13.*"
 
 dependencies = [
     # --- [CORE]
 
-    "expression>=7.0",                        # Results, options, and collections of every module
-    "msgspec>=0.23.0",                        # Records, tagged unions, field bounds, and JSON, TOML, and MessagePack codecs
-    "numpy",                                  # Arrays for image planes, geometry, and RNA buffers
-    "rasm-records",                           # Fault model, field domains, and record files
-    "rasm-telemetry[otlp-http,process]",      # Log settings and handler, bound logger, exception hooks, tracer provider, and background process instrumentation
-    "structlog",                              # Stdlib level names of the log preference
-    "typing-extensions",                      # Runtime `TypeForm` schemas where `typing` lacks `TypeForm`
-    "typing-inspection",                      # Annotation metadata and generic type-alias inspection
+    "expression>=7.0",                    # Results, options, and collections of every module
+    "msgspec>=0.23.0",                    # Records, tagged unions, field bounds, and JSON, TOML, and MessagePack codecs
+    "numpy",                              # Arrays for image planes, geometry, and RNA buffers
+    "rasm-records",                       # Fault model, field domains, and record files
+    "rasm-telemetry[otlp-http,process]",  # Log settings and handler, bound logger, exception hooks, tracer provider, and background process instrumentation
+    "structlog",                          # Stdlib level names of the log preference
+    "typing-extensions",                  # Runtime `TypeForm` schemas where `typing` lacks `TypeForm`
+    "typing-inspection",                  # Annotation metadata and generic type-alias inspection
 
     # --- [TELEMETRY]
 
-    "opentelemetry-api",                      # Operator and command spans
-    "opentelemetry-exporter-otlp-proto-http", # Direct OTLP HTTP span export from collector settings
-    "opentelemetry-sdk",                      # Tracer provider type, batch span processor, and offline SDK variable
-    "opentelemetry-semantic-conventions",     # `error.type` attribute on failed spans
+    "opentelemetry-api",                  # Operator and command spans
+    "opentelemetry-sdk",                  # Tracer provider type, batch span processor, and offline SDK variable
+    "opentelemetry-semantic-conventions", # `error.type` attribute on failed spans
 ]
 
 [project.optional-dependencies]
@@ -44,3 +44,8 @@ dev-mode-dirs              = ["../../../../.config/python/rasm-extension"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/blender" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../pyproject.toml"

@@ -8,13 +8,14 @@ import expression
 from mypy.nodes import AssignmentStmt, ConditionalExpr, DictionaryComprehension, ExpressionStmt, GeneratorExpr, ListComprehension, NameExpr, OpExpr, SetComprehension, WithStmt
 from mypy.types import flatten_nested_unions, get_proper_type, Instance, Type
 
-from .patterns import captured
-from .rules import COPIES, File, Rule
+from .modules import Module
+from .patterns import captured, MATERIALIZED
+from .rules import Rule
 from .symbols import classed, fullname, typed
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
-_CONSUMED = (*COPIES, "set(source)", "{*source}", "frozenset(source)", "collections.deque(source)", "collections.deque(source, maxlen=size)")
+_CONSUMED = (*MATERIALIZED, "set(source)", "{*source}", "frozenset(source)", "collections.deque(source)", "collections.deque(source, maxlen=size)")
 _OUTCOMES = frozenset(map(fullname, (expression.Some, expression.Nothing, expression.Ok, expression.Error)))
 _ABSENT = fullname(expression.Nothing)
 
@@ -45,7 +46,7 @@ class ErrorDiscardedIteration(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each expression statement, or assignment to `_`, whose value is built to be dropped, an iteration's or selection's apart from an outcome's."""
         raising = frozenset(call for _, call in file.calls(("_pytest.raises.raises",)))
         raised = frozenset(statement for block in file.nodes(WithStmt) if not raising.isdisjoint(block.expr) for statement in block.body.body)

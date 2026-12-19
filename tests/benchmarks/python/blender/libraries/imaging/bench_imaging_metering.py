@@ -11,9 +11,9 @@ import pytest
 
 from rasm.imaging.analysis.metering import Chromaticity, Histogram, Meter, Samples
 from rasm.imaging.color.processors import DisplayView
-from rasm.testing import settled
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

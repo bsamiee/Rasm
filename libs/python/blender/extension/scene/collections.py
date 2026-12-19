@@ -2,9 +2,9 @@
 
 from collections.abc import Iterable, Mapping
 from contextlib import ExitStack
-from functools import partial, reduce
+from functools import cache, partial, reduce
 from itertools import chain, starmap, takewhile
-from typing import Self
+from typing import Self, TypeIs
 
 import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
@@ -13,9 +13,10 @@ from expression.extra.result import catch
 from idprop.types import IDPropertyGroup
 import msgspec
 
-from rasm.records import accumulated, Fault, Outcome, reached, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.trees import reached
 
-from ..data.ids.ownership import kept_block, released, retained
+from ..data.ids.ownership import copied_block, kept_block, released, retained
 from ..data.rna.descriptors import Descriptor, written
 from ..data.rna.paths import Struct
 from ..data.rna.snapshots import Snapshot
@@ -112,7 +113,7 @@ def relinked(collection: bpy.types.Collection, members: tuple[Member, ...], *, l
 def active_editable(view_layer: bpy.types.ViewLayer) -> Outcome[bpy.types.Collection]:
     """Returns active collection or nearest editable included ancestor."""
     active = view_layer.active_layer_collection
-    path = next((*ancestors, node) for node, ancestors in walked(view_layer.layer_collection) if node == active)
+    path = next(((*ancestors, node) for node, ancestors in walked(view_layer.layer_collection) if node == active), ())
     return option.of_optional(next((layer.collection for layer in reversed(tuple(takewhile(lambda layer: not layer.exclude, path))) if editable(layer.collection)), None)).to_result_with(
         lambda: Fault.of(Reason.ABSENT, view_layer, member="active_layer_collection")
     )
@@ -190,30 +191,33 @@ def duplicated(collection: bpy.types.Collection, parent: bpy.types.Collection, c
                     for held, name, replacement in changes
                 ).map(lambda _: None)
 
-            writes: list[Outcome[None]] = []
+            @cache
+            def references(owner: Struct, /) -> tuple[tuple[bpy.types.PointerProperty | bpy.types.CollectionProperty, object], ...]:
+                return tuple((prop, getattr(owner, prop.identifier)) for prop in owner.bl_rna.properties if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty))
 
-            def followed(row: tuple[type[Struct], Struct]) -> Iterable[tuple[type[Struct], Struct]]:
-                _, owner = row
+            def is_struct(value: object, /) -> TypeIs[Struct]:
+                return isinstance(value, bpy.types.bpy_struct)
 
-                def routed(prop: bpy.types.PointerProperty | bpy.types.CollectionProperty) -> Iterable[tuple[type[Struct], Struct]]:
-                    match prop, getattr(owner, prop.identifier):
-                        case (bpy.types.PointerProperty(is_readonly=False) as pointer, bpy.types.ID() as value) if value in mapping:
-                            writes.append(Descriptor(root=type(owner), owner=(), prop=pointer).write(owner, mapping[value]).map(lambda _: None))
-                        case (bpy.types.PointerProperty(is_readonly=True), bpy.types.ID() as value) if value in owned:
-                            return ((type(value), value),)
-                        case (bpy.types.PointerProperty(), bpy.types.ID()):
-                            pass
-                        case (bpy.types.PointerProperty(), bpy.types.bpy_struct(id_data=held) as value) if held in owned:
-                            return ((type(value), value),)
-                        case (bpy.types.CollectionProperty(), items):
-                            return ((type(item), item) for item in items if item.id_data in owned)
-                        case _:
-                            pass
-                    return ()
+            def referenced(prop: bpy.types.PointerProperty | bpy.types.CollectionProperty, value: object, /) -> Iterable[Struct]:
+                match prop, value:
+                    case bpy.types.PointerProperty(is_readonly=True), bpy.types.ID() as block if block in owned:
+                        return (block,)
+                    case bpy.types.PointerProperty(), bpy.types.ID():
+                        return ()
+                    case bpy.types.PointerProperty(), child if is_struct(child) and child.id_data in owned:
+                        return (child,)
+                    case bpy.types.CollectionProperty(), Iterable() as items:
+                        return (item for item in items if is_struct(item) and item.id_data in owned)
+                    case _:
+                        return ()
 
-                yield from chain.from_iterable(routed(prop) for prop in owner.bl_rna.properties if isinstance(prop, bpy.types.PointerProperty | bpy.types.CollectionProperty))
-                if hasattr(owner, "__getitem__"):
-                    writes.append(custom(owner))
+            def repaired(owner: Struct, /) -> Iterable[Outcome[None]]:
+                yield from (
+                    Descriptor(root=type(owner), prop=prop).write(owner, mapping[value]).map(lambda _: None)
+                    for prop, value in references(owner)
+                    if isinstance(prop, bpy.types.PointerProperty) and not prop.is_readonly and isinstance(value, bpy.types.ID) and value in mapping
+                )
+                yield from (custom(owner),) if hasattr(owner, "__getitem__") else ()
 
             def rebuilt(original: bpy.types.Collection) -> Outcome[None]:
                 made = collections[original]
@@ -265,7 +269,8 @@ def duplicated(collection: bpy.types.Collection, parent: bpy.types.Collection, c
                 made.matrix_parent_inverse = original.matrix_parent_inverse.copy()
 
             seq.iter(positioned)(objects.items())
-            reached(((type(made), made) for made in mapping.values()), followed)
+            owners = reached(mapping.values(), lambda owner: chain.from_iterable(starmap(referenced, references(owner))))
+            writes = chain.from_iterable(map(repaired, owners))
             return accumulated(writes).bind(lambda _: accumulated(rebuilt(held) for held in tree)).bind(placed)
 
         return retained(
@@ -307,11 +312,6 @@ def deleted(collection: bpy.types.Collection) -> Outcome[int]:
 
 def parented(collection: bpy.types.Collection, parent: Option[bpy.types.Collection]) -> Outcome[bpy.types.Collection]:
     return parent.map(lambda held: relinked(held, (collection,), linked=True).map(lambda _: collection)).default_value(Ok(collection))
-
-
-def copied_block[T: bpy.types.ID](block: T) -> Outcome[T]:
-    copied = block.copy()
-    return option.of_optional(copied).to_result_with(lambda: Fault.of(Reason.ABSENT, block, member="copy"))
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------

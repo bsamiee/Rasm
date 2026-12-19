@@ -6,22 +6,25 @@ from typing import Final, override
 
 import bpy
 from expression import NOTHING, Option, Some
-from expression.collections import Block
 
 from rasm.blender.data.lifecycle.identity import Key
 from rasm.blender.data.rna.snapshots import Snapshot
-from rasm.blender.nodes.expressions import built, placed
-from rasm.blender.nodes.graph import Expr, group_input, math, menu, mixed, Scalar, switched, vector, where
-from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, MenuItem, Socket, StockInput
+from rasm.blender.nodes.groups import built, placed
+from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, Socket
+from rasm.blender.nodes.items import MenuItem
 from rasm.blender.nodes.reconcile import NodeGroup
+from rasm.blender.nodes.stock import StockInput
+from rasm.blender.nodes.terms import Expr, group_input, math, menu, mixed, Scalar, switched, vector, where
 from rasm.blender.render.compositor.color_ops import COLOR_INPUT, COLOR_RESULT
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, GraphInputs, Holds, path_key, ResultOverBase
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, ResultOverBase
 from rasm.blender.render.compositor.filters import filtered, ranked
-from rasm.blender.render.compositor.geometry import BLEND, LUMINANCE, luminance, luminance_group, OPACITY
-from rasm.blender.render.compositor.stacks import TermFiltering
-from rasm.blender.render.layers.passes import DENOISING_ALBEDO, DENOISING_NORMAL, Family, PassFlags, PassRequest
-from rasm.blender.render.layers.routing import LightGroups, Lobes, Recombined, TermFilter, TERMS
-from rasm.records import Outcome
+from rasm.blender.render.compositor.holds import Holds
+from rasm.blender.render.compositor.inputs import GraphInputs, path_key
+from rasm.blender.render.compositor.masks import BLEND, LUMINANCE, luminance, luminance_group, OPACITY
+from rasm.blender.render.compositor.stack_graph import TermFiltering
+from rasm.blender.render.layers.passes import DENOISING_ALBEDO, DENOISING_NORMAL, Family, LightSlot, PassFlags, PassRequest
+from rasm.blender.render.layers.recombination import LightGroups, Lobes, Recombined, TermFilter, TERMS
+from rasm.records.faults import Outcome
 
 from ..grade.exposure import LATER, later
 
@@ -138,7 +141,7 @@ def denoiser(luminance: NodeGroup) -> Outcome[NodeGroup]:
 
 def guide_passes(render: Expr, family: Option[Family]) -> tuple[Expr, Expr]:
     """Cycles denoising albedo and normal of a render layer, a family's color pass as the albedo of its term."""
-    albedo = family.bind(lambda held: Block.of_seq(sorted(flag.prop.name for flag in PassFlags.of().families[held][2])).try_head()).default_value(DENOISING_ALBEDO)
+    albedo = family.map(lambda held: min((flag.prop.name for flag in PassFlags.of().families[held][LightSlot.COLOR]), default=DENOISING_ALBEDO)).default_value(DENOISING_ALBEDO)
     return render.at(albedo, bpy.types.NodeSocketColor), render.at(DENOISING_NORMAL, bpy.types.NodeSocketVector)
 
 
@@ -172,7 +175,7 @@ def term_filter(source: Recombined, read: Callable[[Key], Expr], luminance: Node
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 spatial_denoise: Final = CompositorEffect(
-    record=SpatialDenoise,
+    SpatialDenoise,
     interface=Interface(inputs=(TARGET,), panels=(FIREFLIES, *TARGETS.panels)),
     scale=EffectScale.FINE,
     synonyms=("denoise", "noise reduction", "oidn", "fireflies", "grain removal", "clean"),
@@ -182,7 +185,7 @@ spatial_denoise: Final = CompositorEffect(
 )
 filtering: Final = TermFiltering(record=SpatialDenoise, filter=term_filter)
 sharpen: Final = CompositorEffect(
-    record=Sharpen,
+    Sharpen,
     interface=Interface(inputs=(SHARPNESS, LATER)),
     scale=EffectScale.FINE,
     synonyms=("sharpen", "sharpness", "unsharp mask", "crisp", "detail", "clarity", "laplace"),

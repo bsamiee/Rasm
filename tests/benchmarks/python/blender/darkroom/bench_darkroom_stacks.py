@@ -6,11 +6,11 @@ from types import SimpleNamespace
 import bpy
 import pytest
 
-from rasm.blender.render.compositor.stacks import LayerStack
+from rasm.blender.render.compositor.layers import LayerStack
 from rasm.blender_host.bench.scenes import digest_node_tree
-from rasm.blender_host.plugin import no_datablock_leaks
-from rasm.testing import settled
+from rasm.blender_host.telemetry import no_datablock_leaks
 from rasm.testing.bench import BenchmarkFixture
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -24,26 +24,21 @@ EDITS = (pytest.param(0, id="edit=none"), pytest.param(1, id="edit=effect"))
 @pytest.mark.parametrize("layers", LAYERS)
 def test_layer_stacks_reconciled(benchmark: BenchmarkFixture, darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, layers: int, removed: int) -> None:
     """Measures one stack rebuild into its compositor group, the stack before it rebuilt in setup, the group matching the one the same rebuild leaves untimed."""
-    catalog, stacks_mod = darkroom.catalog, darkroom.stacks
-    effects = tuple(darkroom.effects.Entry(record=effect.record()) for effect in (catalog.exposure, catalog.primary, catalog.curves))
+    model = darkroom.layers
+    effects = tuple(
+        darkroom.effects.Entry(form())
+        for form in (darkroom.module("effects.grade.exposure").Exposure, darkroom.module("effects.grade.primary").Primary, darkroom.module("effects.grade.curves").Curves)
+    )
 
-    service = settled(catalog.stacks.bound(darkroom.identity))
+    service = settled(darkroom.chain.stacks.bound(darkroom.identity))
     tree = settled(service.made(camera_scene, bpy.context))
 
     def rebuilt(stack: LayerStack, /) -> None:
         settled(service.rebuilt(camera_scene, tree, stack, bpy.context))
 
-    before, after = (
-        stacks_mod.LayerStack(
-            layers=tuple(
-                stacks_mod.StackLayer(
-                    key=f"layer_{index:02d}", name=f"Grade Layer {index:02d}", source=stacks_mod.Adjustment(), effects=effects[: len(effects) - trimmed] if index == layers - 1 else effects
-                )
-                for index in range(layers)
-            )
-        )
-        for trimmed in (0, removed)
-    )
+    before = model.LayerStack(tuple(model.StackLayer(f"layer_{index:02d}", f"Grade Layer {index:02d}", model.Adjustment(), effects) for index in range(layers)))
+    *head, last = before.layers
+    after = model.LayerStack((*head, model.StackLayer(last.key, last.name, last.source, effects[: len(effects) - removed])))
     rebuilt(before)
     rebuilt(after)
     expected = digest_node_tree(tree)

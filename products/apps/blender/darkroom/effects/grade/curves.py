@@ -17,15 +17,20 @@ import PyOpenColorIO
 from rasm.blender.commands.operators import Answer, Call, Done, Operator, Unchanged
 from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.rna.paths import rooted
-from rasm.blender.nodes.graph import CurveAxes, CurvePoints, Expr, math, Points, rgba, Scalar
-from rasm.blender.nodes.interface import item_key, owned
-from rasm.blender.render.compositor.color_ops import curved, hsy, logarithmic
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, GraphInputs, grouped, Mix, Named
-from rasm.blender.render.compositor.workspace import READ
+from rasm.blender.nodes.addressing import owned
+from rasm.blender.nodes.content import CurveAxes, CurvePoints, Points
+from rasm.blender.nodes.interface import item_key
+from rasm.blender.nodes.terms import Expr, math, rgba, Scalar
+from rasm.blender.render.compositor.color_ops import hsy, logarithmic
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix
+from rasm.blender.render.compositor.entries import Named
+from rasm.blender.render.compositor.inputs import GraphInputs, grouped
+from rasm.blender.render.compositor.luts import curved
+from rasm.blender.render.compositor.viewers import READ
 from rasm.imaging.analysis.metering import Samples
 from rasm.imaging.color.processors import converted, lin_to_log, luma
 from rasm.imaging.files.images import ImageFile
-from rasm.records import accumulated, Fault, joined, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
 
 from .colorimetry import unread
 
@@ -310,8 +315,8 @@ def editors(record: Grades) -> tuple[Expr, ...]:
 
 def revised(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, change: Callable[[Grades], Outcome[Grades]], /) -> Outcome[bool]:
     """Writes `change` of an entry's record through the curve effect owning it, answering whether the entry changed."""
-    effect, form = (curves, Curves) if entry in curves.entries(identity, scene) else (hue_curves, HueCurves)
-    return effect.revised(identity, scene, entry, change, form=form)
+    effect = curves if entry in curves.entries(identity, scene) else hue_curves
+    return effect.revised(identity, scene, entry, change)
 
 
 def curve_knot(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, file: ImageFile) -> Outcome[bool]:
@@ -370,23 +375,19 @@ def take_curve_edits(call: Call[Named]) -> Outcome[Answer]:
 
 COMMANDS: Final = (READ.measuring(curve_knot, icon=Some("EYEDROPPER")), Operator(form=Named, run=take_curve_edits, icon=Some("CHECKMARK")))
 curves: Final = CompositorEffect(
-    record=Curves,
+    Curves,
     mix=Mix.STRAIGHT,
     pointwise=True,
     scale=EffectScale.BROAD,
     synonyms=("curves", "rgb curves", "tone curve", "s-curve", "contrast curve", "master curve", "spline", "color curves"),
-    main=None,
-    usual=None,
     registers=COMMANDS,
 )
 hue_curves: Final = CompositorEffect(
-    record=HueCurves,
+    HueCurves,
     mix=Mix.STRAIGHT,
     pointwise=True,
     scale=EffectScale.BROAD,
     synonyms=("hue curves", "hue vs hue", "hue vs sat", "hue vs lum", "hsy", "hsl", "selective color", "secondary", "hue correct"),
-    main=None,
-    usual=None,
     registers=COMMANDS,
 )
 

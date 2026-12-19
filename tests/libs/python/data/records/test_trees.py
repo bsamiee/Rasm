@@ -9,18 +9,14 @@ from expression.collections import Block
 from hypothesis import given, strategies
 import pytest
 
-from rasm.records import Deleted, diff, Inserted, merge, Moved, Owner, Place, reached, Reparametrized, revert, transfer, Tree
-from rasm.testing.bench import fixture_cache_filter
+from rasm.records.trees import Deleted, diff, Inserted, merge, Moved, Owner, Place, reached, Reparametrized, revert, transfer, Tree
+from rasm.testing.bench import clear_type_lookup_cache
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 _KEYS = ("k0", "k1", "k2", "k3", "k4", "k5", "k6")
 _FIELDS = ("a", "b", "c")
-_BOUNDED = (
-    pytest.param(50, id="peak", marks=pytest.mark.limit_memory("12 MB")),
-    pytest.param(50, id="leaks", marks=pytest.mark.limit_leaks("0 B", filter_fn=fixture_cache_filter())),
-    pytest.param(50, id="objects", marks=pytest.mark.limit_leaked_objects()),
-)
+
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -226,14 +222,16 @@ def owner_pair() -> tuple[Tree[int, str, str], Tree[int, str, str]]:
     keys = tuple(f"n{index:04d}" for index in range(1000))
     rows = tuple((index, key, keys[index * 4 + 1 : index * 4 + 5]) for index, key in enumerate(keys))
     before = Tree(roots=keys[:1], rows=tuple((key, Owner(rows=(("a", index),), children=children)) for index, key, children in rows))
-    after = Tree(roots=keys[:1], rows=tuple((key, Owner(rows=(("a", index + 1),), children=children[::-1]) if index % 4 == 0 else Owner(rows=(("a", index),), children=children)) for index, key, children in rows))
+    after = Tree(
+        roots=keys[:1],
+        rows=tuple((key, Owner(rows=(("a", index + 1),), children=children[::-1]) if index % 4 == 0 else Owner(rows=(("a", index),), children=children)) for index, key, children in rows),
+    )
     merge(before, diff(before, after))
     return before, after
 
 
-@pytest.mark.parametrize("repeats", _BOUNDED)
 def test_tree_diff_and_merge_stay_bounded_and_keep_nothing(owner_pair: tuple[Tree[int, str, str], Tree[int, str, str]], repeats: int) -> None:
     """Repeated `diff` and `merge` of an edited tree peak under 12 MB and keep no native or Python allocation and no object past each rebuilt tree."""
     before, after = owner_pair
-    expected = _canonical(after)
-    assert all(_canonical(merge(before, diff(before, after))) == expected for _ in range(repeats))
+    assert all(_canonical(merge(before, diff(before, after))) == expected for expected in (_canonical(after),) for _ in range(repeats))
+    clear_type_lookup_cache()

@@ -7,7 +7,8 @@ from typing import override, Self
 from mypy.nodes import AssignmentStmt, CallExpr, Decorator, EllipsisExpr, Expression, ExpressionStmt, FuncDef, NameExpr, OverloadedFuncDef, PassStmt, RefExpr, Statement, StrExpr, TypeInfo
 from mypy.types import CallableType, get_proper_type, Instance, NoneType, TupleType, Type, UnionType
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .traversal import bound, descended
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -68,7 +69,7 @@ class ErrorIdentitySentinel(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each module or class binding whose value, or one branch of it, is a sentinel, less instances of a class the module declares optional."""
         declared = (
             *chain.from_iterable((*function.type.arg_types, function.type.ret_type) for function in file.nodes(FuncDef) if isinstance(function.type, CallableType)),

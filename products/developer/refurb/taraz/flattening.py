@@ -6,7 +6,8 @@ from mypy.nodes import Expression, NameExpr
 from mypy.types import get_proper_type, Instance
 from refurb.checks.common import extract_typeinfo
 
-from .rules import File, Form, Rule
+from .modules import Module
+from .rules import Form, Rule
 from .symbols import classed, fullname, typed
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -20,7 +21,7 @@ def _of(expression: Expression, kind: type, /) -> bool:
     return (info := classed(expression)) is not None and info.fullname == fullname(kind)
 
 
-def _holds_containers(_file: File, _found: Expression, held: Mapping[str, Expression], /) -> bool:
+def _holds_containers(_file: Module, _found: Expression, held: Mapping[str, Expression], /) -> bool:
     match typed(held["rows"]):
         case Instance(type=info, args=[item]) if info.fullname in {fullname(list), fullname(tuple)}:
             return (element := extract_typeinfo(get_proper_type(item))) is not None and element.fullname in _CONTAINERS
@@ -28,15 +29,15 @@ def _holds_containers(_file: File, _found: Expression, held: Mapping[str, Expres
             return False
 
 
-def _lazy(_file: File, _found: Expression, held: Mapping[str, Expression], /) -> bool:
+def _lazy(_file: Module, _found: Expression, held: Mapping[str, Expression], /) -> bool:
     return isinstance(held["item"], NameExpr) and isinstance(held["row"], NameExpr)
 
 
-def _eager(file: File, found: Expression, held: Mapping[str, Expression], /) -> bool:
+def _eager(file: Module, found: Expression, held: Mapping[str, Expression], /) -> bool:
     return _lazy(file, found, held) and (info := classed(held["row"])) is not None and info.fullname in _CONTAINERS
 
 
-def _merged(_file: File, _found: Expression, held: Mapping[str, Expression], /) -> bool:
+def _merged(_file: Module, _found: Expression, held: Mapping[str, Expression], /) -> bool:
     match held:
         case {"key": NameExpr(node=key), "value": NameExpr(node=value), "row": NameExpr() as row}:
             return key is not value and _of(row, dict)

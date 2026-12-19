@@ -11,7 +11,8 @@ from expression.collections import Block
 from mathutils import Matrix
 import msgspec
 
-from rasm.records import accumulated, Case, Fault, Name, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import Case, Name
 
 from ...commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
 from ...data.ids.ids import Handle
@@ -20,15 +21,16 @@ from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import Acquisitions
 from ...data.rna.conditions import chosen, Scenes, scope_choice, SCOPE_COLLECTION, Setting
 from ...data.rna.descriptors import converted_value, Descriptor, Value, written
+from ...data.rna.enums import case_choices
 from ...data.rna.paths import RnaPath, root_in, rooted
-from ...data.rna.properties import case_choices
 from ...data.rna.snapshots import Snapshot
 from ...ui.layout.members import Member
 from ...ui.layout.rows import OperatorButton, Property
 from ...ui.layout.sections import Section
 from ..collections import relinked
 from ..objects import active_object, ObjectState, reconciled, spawned
-from .emitters import emitters, picked
+from .emitters import emitters
+from .lists import picked
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

@@ -9,9 +9,9 @@ import pytest
 
 from rasm.blender.data.ids.evaluation import hit, Instance, instances, meshed
 from rasm.blender_host.bench.scenes import build_instanced_field, digest_scene_geometry
-from rasm.blender_host.plugin import datablock_counts
-from rasm.testing import settled
+from rasm.blender_host.telemetry import datablock_counts
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

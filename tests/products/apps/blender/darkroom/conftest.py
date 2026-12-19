@@ -4,7 +4,6 @@ from collections.abc import Callable, Mapping
 from contextlib import ExitStack
 from functools import partial
 from pathlib import Path
-import subprocess
 import sys
 import tomllib
 from types import ModuleType, SimpleNamespace
@@ -18,10 +17,13 @@ import OpenImageIO
 import PyOpenColorIO
 import pytest
 
+from rasm.blender.data.lifecycle.identity import Identity, Key
+from rasm.blender.data.rna.descriptors import Value
 from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord
 from rasm.blender_host.pixels import assert_pixels_close, pixel_at, read_exr
-from rasm.rendering.batch.supervision import HostCommands
-from rasm.testing import settled
+from rasm.rendering.batch.host import HostCommands
+from rasm.rendering.batch.processes import terminate_child
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -42,16 +44,6 @@ DELIVERY: tuple[int, ...] = (1, 3, 5, 7, 9)
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def stop_process(process: subprocess.Popen[bytes], /, *, timeout: float | None = None) -> None:
-    """Terminates a subprocess if still running and waits for exit."""
-    match process.poll():
-        case None:
-            process.kill()
-            process.wait(timeout=timeout)
-        case _:
-            return
-
-
 def wait_for_sent(darkroom: SimpleNamespace, host: HostCommands, stem: str, /, *, timeout: float = 60.0) -> object:
     """Waits for a preparing queue subprocess and returns its written sent record."""
     queues = darkroom.plans.QUEUES[darkroom.identity]
@@ -59,12 +51,12 @@ def wait_for_sent(darkroom: SimpleNamespace, host: HostCommands, stem: str, /, *
         case Some((held_stem, process)) if held_stem == stem:
             with ExitStack() as cleanup:
                 cleanup.callback(setattr, queues, "preparing", NOTHING)
-                cleanup.callback(stop_process, process)
+                cleanup.callback(terminate_child, process, owned=False)
                 assert process.wait(timeout=timeout) == 0
-    refused_file = darkroom.records.RecordFile(path=host.path(stem, darkroom.supervision.RunFile.REFUSED), decoder=darkroom.plans.REFUSED_DECODER)
+    refused_file = darkroom.stores.RecordFile(path=host.path(stem, darkroom.run_host.RunFile.REFUSED), decoder=darkroom.plans.REFUSED_DECODER)
     refused_record = settled(refused_file.found())
     assert refused_record.is_none(), refused_record
-    sent_file = darkroom.records.RecordFile(path=host.path(stem, darkroom.supervision.RunFile.SENT), decoder=darkroom.plans.SENT_DECODER)
+    sent_file = darkroom.stores.RecordFile(path=host.path(stem, darkroom.run_host.RunFile.SENT), decoder=darkroom.plans.SENT_DECODER)
     match settled(sent_file.found()):
         case Some(record):
             return record
@@ -108,7 +100,7 @@ def configure_queue_dispatch(darkroom: SimpleNamespace, folder: Path, *, render_
 
 
 @pytest.fixture(scope="session")
-def darkroom(pytestconfig: pytest.Config, addon: ModuleType, installed: Callable[[str], ModuleType], render: ModuleType, identity: object, ocio_config: PyOpenColorIO.Config) -> SimpleNamespace:
+def darkroom(pytestconfig: pytest.Config, addon: ModuleType, installed: Callable[[str], ModuleType], identity: Identity, ocio_config: PyOpenColorIO.Config) -> SimpleNamespace:
     """Returns the installed Darkroom package, vendored Rasm submodules, and placement/queue helpers for this Blender session, its vendored libraries and Blender's bundled packages checked once."""
     vendored = tomllib.loads((Path(addon.__file__ or "").resolve().parent / "vendored-imports.toml").read_text(encoding="utf-8"))
     assert {"rasm.blender", "rasm.imaging", "rasm.records", "rasm.rendering", "rasm.telemetry"} <= vendored.keys()
@@ -120,18 +112,20 @@ def darkroom(pytestconfig: pytest.Config, addon: ModuleType, installed: Callable
     assert all(Path(module.__file__).resolve().is_relative_to(host_python) for module in modules.values())
     assert {name: module.__version__ for name, module in modules.items()} == {name: pins[name] for name in modules}
 
-    catalog = installed("catalog")
+    chain = installed("catalog").effect_chain
     effects = installed("rasm.blender.render.compositor.effects")
 
-    def place(scene: bpy.types.Scene, effect: CompositorEffect, record: CompositorRecord | None = None, *, values: Mapping[object, object] | None = None) -> bpy.types.SceneCompositorEffect:
+    inputs = installed("rasm.blender.render.compositor.inputs")
+
+    def place(scene: bpy.types.Scene, effect: CompositorEffect, /, *, record: CompositorRecord | None = None, values: Mapping[Key, Value] | None = None) -> bpy.types.SceneCompositorEffect:
         chosen = settled(effect.seeded(scene)) if record is None else record
-        entry = settled(catalog.chain.placed(identity, scene, effect, effects.Entry(record=chosen)))
+        entry = settled(chain.rows.placed(identity, scene, effect, effects.Entry(chosen)))
         assert isinstance(entry, bpy.types.SceneCompositorEffect)
         match values:
             case None:
                 pass
-            case _:
-                settled(effects.entered(identity, entry, values))
+            case supplied:
+                settled(inputs.entered(identity, entry, supplied))
         return entry
 
     ns = SimpleNamespace(
@@ -139,28 +133,29 @@ def darkroom(pytestconfig: pytest.Config, addon: ModuleType, installed: Callable
         identity=identity,
         data=installed("rasm.blender.data.ids.ids"),
         snapshots=installed("rasm.blender.data.rna.snapshots"),
-        nodes=installed("rasm.blender.nodes.graph"),
-        render=render,
         effects=effects,
+        entries=installed("rasm.blender.render.compositor.entries"),
+        inputs=inputs,
         spaces=installed("rasm.blender.render.color.spaces"),
         luts=installed("rasm.blender.render.color.luts"),
         scopes=installed("rasm.blender.render.review.scopes"),
-        outputs=installed("rasm.blender.render.outputs.results"),
         plans=installed("rasm.blender.render.sessions.planning"),
         dispatch=installed("rasm.blender.render.sessions.dispatch"),
-        records=installed("rasm.records"),
+        faults=installed("rasm.records.faults"),
+        stores=installed("rasm.records.stores"),
         processors=installed("rasm.imaging.color.processors"),
         calibration=installed("rasm.imaging.color.calibration"),
         buffers=installed("rasm.imaging.files.buffers"),
+        formats=installed("rasm.imaging.files.formats"),
         images=installed("rasm.imaging.files.images"),
         frames=installed("rasm.imaging.geometry.frames"),
         integration=installed("rasm.imaging.sampling.integration"),
         color_luts=installed("rasm.imaging.color.luts"),
         queue=installed("rasm.rendering.batch.queue"),
+        run_host=installed("rasm.rendering.batch.host"),
         supervision=installed("rasm.rendering.batch.supervision"),
-        catalog=catalog,
-        interface=installed("interface"),
-        renders=installed("render.renders"),
+        chain=chain,
+        renders=installed("render.workflow"),
         temporal=installed("render.temporal"),
         looks=installed("color.looks"),
         stock=installed("color.stock"),
@@ -169,7 +164,6 @@ def darkroom(pytestconfig: pytest.Config, addon: ModuleType, installed: Callable
         results=installed("review.results"),
         module=installed,
         place=place,
-        stop_process=stop_process,
     )
     ns.configure_queue = partial(configure_queue_dispatch, ns)
     ns.wait_for_sent = partial(wait_for_sent, ns)

@@ -12,11 +12,12 @@ from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import Block
 from expression.extra.result import catch
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
 type Struct = bpy.types.bpy_struct[object]
+type PropertyRows[T] = bpy.types.bpy_prop_collection_idprop[T]
 type Native = Struct | bpy.types.bpy_prop_collection[Struct]
 type Step = str | int | tuple[str]
 type RnaPath = tuple[Step, ...]
@@ -263,6 +264,7 @@ def context_members[K: Native](root: type[K]) -> tuple[str, ...]:
 __all__ = [
     "Native",
     "NativeOwner",
+    "PropertyRows",
     "RnaPath",
     "Struct",
     "addon_preferences",

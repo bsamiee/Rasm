@@ -9,23 +9,26 @@ import numpy
 import PyOpenColorIO
 
 from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.nodes.graph import Expr, math, matrix, rgba, transformed, xyz
-from rasm.blender.nodes.interface import Interface, InterfacePanel, MenuItem, Socket, StockInput
+from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.items import MenuItem
+from rasm.blender.nodes.matrices import matrix, transformed
+from rasm.blender.nodes.stock import StockInput
+from rasm.blender.nodes.terms import Expr, math, rgba, xyz
 from rasm.blender.render.color.spaces import ColorSpace, tint_of
 from rasm.blender.render.compositor import color_ops
 from rasm.blender.render.compositor.color_ops import color_balance, converted_color, matrixed
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, entered, GraphInputs, Mix
-from rasm.blender.render.compositor.workspace import READ
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix
+from rasm.blender.render.compositor.inputs import entered, GraphInputs
+from rasm.blender.render.compositor.viewers import READ
 from rasm.imaging.analysis.metering import Samples
 from rasm.imaging.color.colorimetry import WhitePoint
 from rasm.imaging.color.processors import basis, bracketed, color_space, processor
 from rasm.imaging.files.images import ImageFile
-from rasm.records import Fault, Faults, joined, Outcome, Reason
+from rasm.records.faults import Fault, Faults, joined, Outcome, Reason
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 ACES_RGC_LOOK: Final = "ACES 2.0 - Reference Gamut Compression"
-ACES_RGC_BUILTIN: Final = "ACES-LMT - ACES 1.3 Reference Gamut Compression"
 WHITES: Final = tuple(
     InterfacePanel.of(
         key,
@@ -107,8 +110,10 @@ class GamutCompression(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         """Switches between Blender 5.4 bundled ACES 2.0 Reference Gamut Compression and custom per-channel limits, thresholds, and power."""
-        cyan, magenta, yellow = (tuple(map(shell.input, panel.inputs)) for panel in CHANNELS)
-        custom = color_ops.gamut_compression(shell.color, limits=(cyan[0], magenta[0], yellow[0]), thresholds=(cyan[1], magenta[1], yellow[1]), power=shell.input(POWER))
+        limits, thresholds = zip(*(tuple(map(shell.input, panel.inputs)) for panel in CHANNELS), strict=True)
+        cyan_limit, magenta_limit, yellow_limit = limits
+        cyan_threshold, magenta_threshold, yellow_threshold = thresholds
+        custom = color_ops.gamut_compression(shell.color, limits=(cyan_limit, magenta_limit, yellow_limit), thresholds=(cyan_threshold, magenta_threshold, yellow_threshold), power=shell.input(POWER))
         return reference_gamut_compression(shell.config, self.space, shell.color).map(lambda reference: shell.menu(GAMUT_MODE, cases={ACES_REFERENCE: reference, CUSTOM_GAMUT: custom}))
 
     @property
@@ -122,9 +127,9 @@ class GamutCompression(CompositorRecord, frozen=True, kw_only=True):
 
 def matrix_step(entering: Expr, operation: PyOpenColorIO.MatrixTransform) -> Expr:
     """Applies one 4x4 OCIO matrix transform to straight RGB, returning a Color expression."""
-    rows = numpy.asarray(operation.getMatrix(), dtype=numpy.float64).reshape(4, 4)
-    offset = operation.getOffset()
-    cells = {**{(row + 1, column + 1): float(rows[row, column]) for row in range(3) for column in range(3)}, **{(row + 1, 4): float(offset[row]) for row in range(3)}}
+    rows = numpy.asarray(operation.getMatrix(), dtype=numpy.float64).reshape(4, 4)[:3, :3]
+    affine = numpy.column_stack((rows, operation.getOffset()[:3]))
+    cells = {(row + 1, column + 1): float(cell) for (row, column), cell in numpy.ndenumerate(affine)}
     mapped = transformed(entering, matrix(cells))
     return rgba(mapped["X"], mapped["Y"], mapped["Z"])
 
@@ -141,7 +146,7 @@ def reference_gamut_compression(config: PyOpenColorIO.Config, space: str, enteri
         return (
             Ok(PyOpenColorIO.LookTransform(src=name, dst=name, looks=ACES_RGC_LOOK))
             if ACES_RGC_LOOK in config.getLookNames()
-            else bracketed(config, PyOpenColorIO.ROLE_INTERCHANGE_SCENE, PyOpenColorIO.BuiltinTransform(style=ACES_RGC_BUILTIN), working=name)
+            else bracketed(config, PyOpenColorIO.ROLE_INTERCHANGE_SCENE, PyOpenColorIO.BuiltinTransform(style="ACES-LMT - ACES 1.3 Reference Gamut Compression"), working=name)
         )
 
     def stepped(current: Outcome[Expr], operation: PyOpenColorIO.Transform) -> Outcome[Expr]:
@@ -183,7 +188,7 @@ def white_pick(identity: Identity, _scene: bpy.types.Scene, entry: bpy.types.Sce
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 white_balance: Final = CompositorEffect(
-    record=WhiteBalance,
+    WhiteBalance,
     mix=Mix.STRAIGHT,
     interface=Interface(panels=WHITES),
     pointwise=True,
@@ -194,17 +199,15 @@ white_balance: Final = CompositorEffect(
     registers=(READ.measuring(white_pick, icon=Some("EYEDROPPER")),),
 )
 primaries: Final = CompositorEffect(
-    record=Primaries,
+    Primaries,
     mix=Mix.STRAIGHT,
     interface=Interface(inputs=(REMAP,), panels=(MIXER,)),
     pointwise=True,
     scale=EffectScale.BROAD,
     synonyms=("primaries", "channel mixer", "matrix", "colorspace", "convert", "interop", "gamut", "calibration"),
-    main=None,
-    usual=None,
 )
 gamut_compression: Final = CompositorEffect(
-    record=GamutCompression,
+    GamutCompression,
     mix=Mix.STRAIGHT,
     interface=Interface(inputs=(GAMUT_MODE, POWER), panels=CHANNELS),
     pointwise=True,

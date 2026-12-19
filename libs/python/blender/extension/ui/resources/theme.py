@@ -65,7 +65,7 @@ class HdrDisplay(msgspec.Struct, frozen=True, kw_only=True):
         active_window = window if window is not None else bpy.context.window
         active_scene = scene if scene is not None else bpy.context.scene
         try:
-            gpu_supported = bool(gpu.capabilities.hdr_support_get())
+            gpu_supported = gpu.capabilities.hdr_support_get()
         except SystemError:
             gpu_supported = False
         return cls(
@@ -239,9 +239,10 @@ def display_color(values: Shade) -> Color:
     """Returns RGB or RGBA as a pure 4-float display RGBA tuple, alpha 1 when absent."""
     match values:
         case mathutils.Color(r=red, g=green, b=blue):
-            return (float(red), float(green), float(blue), 1.0)
+            return (red, green, blue, 1.0)
         case Iterable():
-            channels = tuple(float(channel) for channel in values if isinstance(channel, SupportsFloat))
+            source: Iterable[object] = values
+            channels = tuple(float(channel) for channel in source if isinstance(channel, SupportsFloat))
         case _:
             raise TypeError(values)
     match channels:

@@ -6,7 +6,8 @@ from typing import override, Self
 
 from mypy.nodes import AssignmentStmt, DelStmt, Expression, FuncDef, ListExpr, NameExpr, Statement, TupleExpr
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .traversal import descended, evaluated, walked
 
 # --- [ERRORS] ---------------------------------------------------------------------------
@@ -36,7 +37,7 @@ class ErrorSilencedParameter(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each statement whose every value is a parameter the function reads nowhere else, bound to names nothing reads or deleted."""
         written = frozenset(target for _, target, _ in file.bindings if isinstance(target, NameExpr))
         bound = {found: tuple(target for held, target, _ in file.bindings if held is found) for found in file.nodes(AssignmentStmt)}

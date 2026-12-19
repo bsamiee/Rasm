@@ -4,11 +4,11 @@ from expression import NOTHING
 import msgspec
 import pytest
 
-from rasm.testing import settled
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
+from rasm.testing.outcomes import settled
 from rasm.typography.builds import Construction
 from rasm.typography.faces.declaration import Face
-from rasm.typography.faces.glyphs import Joinings
+from rasm.typography.faces.joining import Joinings
 from rasm.typography.requirements import Identity, LineMetrics, MarkClearance, MarkLine, PartClearance, Requirements, requirements, Seam
 from rasm.typography.shaping.corpus import Corpus
 from rasm.typography.shaping.runs import Binary

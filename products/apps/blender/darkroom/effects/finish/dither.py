@@ -17,19 +17,26 @@ from rasm.blender.data.ids.images import Tag
 from rasm.blender.data.ids.ownership import Ownership, Saved
 from rasm.blender.data.lifecycle.identity import Identity, Key
 from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.data.rna.properties import choices
+from rasm.blender.data.rna.enums import choices
 from rasm.blender.data.rna.snapshots import Snapshot
-from rasm.blender.nodes.graph import Expr, Generated, mixed, switched, vector
-from rasm.blender.nodes.interface import Interface, MenuItem, MenuItems, Socket
+from rasm.blender.nodes.content import Generated
+from rasm.blender.nodes.interface import Interface, Socket
+from rasm.blender.nodes.items import MenuItem, MenuItems
+from rasm.blender.nodes.terms import Expr, mixed, switched, vector
 from rasm.blender.render.compositor.color_ops import space_item
-from rasm.blender.render.compositor.effects import captured, chosen, CompositorEffect, CompositorRecord, DerivedInputs, EffectScale, GraphInputs, Holds, Mix, precise, valued
-from rasm.blender.render.compositor.geometry import dimensions, PixelGrid, uv_mapped
+from rasm.blender.render.compositor.coordinates import dimensions, PixelGrid, uv_mapped
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
+from rasm.blender.render.compositor.holds import Holds
+from rasm.blender.render.compositor.inputs import captured, chosen, DerivedInputs, GraphInputs, valued
 from rasm.blender.render.outputs.formats import code_step, rounds_straight
-from rasm.blender.render.outputs.results import Finish, Written
+from rasm.blender.render.outputs.receipts import Written
+from rasm.blender.render.outputs.results import Finish
 from rasm.blender.settings.attachments import Attachment
 from rasm.imaging.files.buffers import blue_noise_tpdf, Coding, Depth, IntegerDepth
-from rasm.imaging.files.images import Format, ImageFile, read_file, Storage
-from rasm.records import accumulated, content_hash, Fault, Outcome, Reason
+from rasm.imaging.files.formats import Format, Storage
+from rasm.imaging.files.images import ImageFile, read_file
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.stores import content_hash
 from rasm.rendering.outputs import Output
 
 from ..formation.display import displayed_frame
@@ -158,7 +165,7 @@ def copied(scene: bpy.types.Scene, file: Written, identity: Identity) -> Outcome
 
 COPY: Final = Attachment(key="diffusion", form=DiffusedCopy, owner=bpy.types.Scene)
 dither: Final = CompositorEffect(
-    record=Dither,
+    Dither,
     interface=Interface(inputs=(METHOD,)),
     mix=Mix.RESULT,
     scale=EffectScale.FINE,

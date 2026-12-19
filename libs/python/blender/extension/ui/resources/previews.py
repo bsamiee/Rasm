@@ -17,7 +17,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 from ...data.lifecycle.registration import Resource
 from ...errors import HostReason
@@ -191,6 +191,19 @@ class Textures[M]:
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def image_texture(image: bpy.types.Image, /) -> Option[gpu.types.GPUTexture]:
+    """Returns Blender's shared GPU texture for a populated image."""
+    match bpy.app.background, image.has_data:
+        case False, True:
+            try:
+                held = gpu.texture.from_image(image)
+            except (AttributeError, RuntimeError, ValueError):
+                return NOTHING
+            return Some(held).filter(lambda texture: texture.width > 0 and texture.height > 0)
+        case _:
+            return NOTHING
+
+
 def ensure_gpu() -> Outcome[None]:
     """Initializes the headless GPU context ONLY in background mode; never calls `gpu.init()` in GUI mode."""
     return catch(gpu.init, exception=SystemError)().map_error(partial(Fault.of, HostReason.REFUSED, "gpu.init")) if bpy.app.background else Ok(None)
@@ -249,4 +262,4 @@ PREVIEWS: Final = Resource[Previews](made=lambda _identity: Previews.opened())
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["PREVIEWS", "PreviewKey", "Texture", "Textures", "ensure_gpu", "filled", "filled_u8", "uploaded", "uploaded_icon"]
+__all__ = ["PREVIEWS", "PreviewKey", "Texture", "Textures", "ensure_gpu", "filled", "filled_u8", "image_texture", "uploaded", "uploaded_icon"]

@@ -5,7 +5,8 @@ import functools
 
 from rasm.testing.fonts import draw_ttf
 from rasm.typography.faces.declaration import DotMatrix, Face, TextNaskh
-from rasm.typography.faces.glyphs import Control, Joining, Source
+from rasm.typography.faces.glyphs import Control, Source
+from rasm.typography.faces.joining import Joining
 from rasm.typography.faces.layout import Ligatures, Single
 from rasm.typography.outlines.paths import pieces
 from rasm.typography.rules.locale import Locale

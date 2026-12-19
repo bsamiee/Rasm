@@ -1,13 +1,18 @@
 """OpenColorIO configuration for pytest sessions."""
 
-import copy
+from collections.abc import Callable
+from copy import deepcopy
 import sys
 
 import PyOpenColorIO
 import pytest
 
 
-@pytest.fixture(scope="session")
-def ocio_config() -> PyOpenColorIO.Config:
-    """Snapshot Blender's active config on first use. Standalone sessions use `ocio://default`."""
-    return copy.deepcopy(PyOpenColorIO.GetCurrentConfig()) if sys.modules.get("bpy") is not None else PyOpenColorIO.Config.CreateFromBuiltinConfig("ocio://default")
+def _configured[T](current: Callable[[], T], builtin: Callable[[str], T], /) -> Callable[[], T]:
+    def config() -> T:
+        return deepcopy(current()) if sys.modules.get("bpy") is not None else builtin("ocio://default")
+
+    return config
+
+
+ocio_config = pytest.fixture(scope="session", name="ocio_config")(_configured(PyOpenColorIO.GetCurrentConfig, PyOpenColorIO.Config.CreateFromBuiltinConfig))

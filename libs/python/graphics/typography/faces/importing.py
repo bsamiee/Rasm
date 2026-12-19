@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from typing import Literal
 lazy from collections import ChainMap, Counter, deque
-lazy from collections.abc import Callable, Iterable, Iterator
+lazy from collections.abc import Callable, Iterable
 lazy import copy
 lazy from datetime import datetime, UTC
 lazy from io import BytesIO
@@ -22,13 +22,13 @@ lazy from fontTools.ttLib.tables.otTables import Coverage, LigatureSubst, Single
 lazy from fontTools.unicodedata import script_extension
 lazy from uharfbuzz import OTNameIdPredefined
 
-lazy from rasm.records import Fault, Outcome, Reason
+lazy from rasm.records.faults import Fault, Outcome, Reason
 
-lazy from ..shaping.runs import Header
 lazy from .declaration import Face, Faces, OrnamentFace
 lazy from .glyphs import Anchor, Glyph, Info, Joinings, Ornament, role, Side, Source, traced, VerticalMetrics
-lazy from .layout import Chain, Contextual, Ligatures, Single
+lazy from .layout import Chain, Contextual, Ligatures, Single, subtables
 lazy from .names import Form, GlyphName
+lazy from .tables import Header
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -54,22 +54,6 @@ class _Claims:
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
-
-# --- [READS]
-
-
-def subtables(lookup: BaseTable, /) -> Iterator[BaseTable]:
-    """Unwraps native extension subtables without changing their priority."""
-
-    def unwrapped(table: BaseTable, /) -> BaseTable:
-        match table:
-            case BaseTable(ExtSubTable=BaseTable() as held):
-                return held
-            case _:
-                return table
-
-    yield from (unwrapped(entry.value) for entry in lookup.iterSubTables())
-
 
 # --- [SOURCES]
 
@@ -314,12 +298,12 @@ def imported(original: bytes, face: Faces, joinings: Joinings, /) -> Outcome[Sou
         header = Header.read(font)
         notice, designer, vendor = (
             option.of_optional(text).map(str.strip).filter(bool).to_optional()
-            for text in (*map(font["name"].getDebugName, (OTNameIdPredefined.COPYRIGHT, OTNameIdPredefined.DESIGNER)), header.os2.ach_vend_id)
+            for text in (*map(font["name"].getDebugName, (OTNameIdPredefined.COPYRIGHT, OTNameIdPredefined.DESIGNER)), header.ach_vend_id)
         )
         return Ok(
             Source(
                 face=face,
-                upm=header.head.units_per_em,
+                upm=header.units_per_em,
                 glyphs=tuple(
                     Glyph(name=name, role=part, advance=advances[glyph][0], codes=encodings.get(glyph, frozenset()), contours=contours, anchors=anchors.get(glyph, ()))
                     for glyph, name in named.items()
@@ -327,20 +311,16 @@ def imported(original: bytes, face: Faces, joinings: Joinings, /) -> Outcome[Sou
                     if (contours := traced(lambda pen: glyphs[glyph].draw(DecomposingFilterPen(pen, glyphs)))) or not isinstance(part, Ornament)
                 ),
                 info=Info(
-                    created=datetime.fromtimestamp(header.head.created + epoch_diff, UTC),
-                    version=divmod(round(header.head.font_revision * 1000), 1000),
-                    copyright=notice,
-                    designer=designer,
-                    vendor=vendor,
+                    created=datetime.fromtimestamp(header.created + epoch_diff, UTC), version=divmod(round(header.font_revision * 1000), 1000), copyright=notice, designer=designer, vendor=vendor
                 ),
                 metrics=VerticalMetrics(
-                    ascender=header.hhea.ascent,
-                    descender=header.hhea.descent,
-                    win_ascent=header.os2.us_win_ascent,
-                    win_descent=header.os2.us_win_descent,
-                    caret_offset=header.hhea.caret_offset,
-                    italic_angle=header.post.italic_angle,
-                    lowest_ppem=header.head.lowest_rec_ppem,
+                    ascender=header.ascent,
+                    descender=header.descent,
+                    win_ascent=header.us_win_ascent,
+                    win_descent=header.us_win_descent,
+                    caret_offset=header.caret_offset,
+                    italic_angle=header.italic_angle,
+                    lowest_ppem=header.lowest_rec_ppem,
                 ),
                 lookups=tuple(substitutions_by_index[index] for index in features if index in substitutions_by_index),
             )
@@ -354,4 +334,4 @@ def imported(original: bytes, face: Faces, joinings: Joinings, /) -> Outcome[Sou
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["imported", "subtables"]
+__all__ = ["imported"]

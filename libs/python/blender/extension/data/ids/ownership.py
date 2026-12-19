@@ -14,11 +14,13 @@ import idprop
 import msgspec
 from typing_extensions import TypeForm
 
-from rasm.records import ContentHash, Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.stores import ContentHash
 
 from ...errors import HostReason
+from ..lifecycle.acquisitions import Tier
 from ..lifecycle.identity import Identity, Key
-from ..lifecycle.registration import Acquisitions, ImportHandler, Resource, Tier
+from ..lifecycle.registration import Acquisitions, ImportHandler, Resource
 from ..rna.descriptors import converted_value, custom_read
 from .ids import collection_name, renamed
 
@@ -206,6 +208,11 @@ MERGES: Final = Resource[Merges](made=Merges.opened)
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
+def copied_block[T: bpy.types.ID](block: T, /) -> Outcome[T]:
+    """Copies a Blender data-block, returning an absent fault when Blender refuses a copy."""
+    return option.of_optional(block.copy()).to_result_with(lambda: Fault.of(Reason.ABSENT, block, member=block.copy.__name__))
+
+
 def retained[T](result: Outcome[T], rollback: ExitStack, scope: Option[ExitStack] = NOTHING) -> Outcome[T]:
     """Moves rollback callbacks into scope on success, dropping them without scope."""
 
@@ -261,4 +268,4 @@ def local_held[T: bpy.types.ID](identity: Identity, kind: type[T], keys: frozens
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Mark", "Ownership", "Saved", "kept_block", "released", "retained", "tracked"]
+__all__ = ["Mark", "Ownership", "Saved", "copied_block", "kept_block", "released", "retained", "tracked"]

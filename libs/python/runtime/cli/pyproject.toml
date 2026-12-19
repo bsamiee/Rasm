@@ -7,6 +7,7 @@ description       = "Process entry of a command-line tool over cyclopts: setting
 classifiers       = ["Private :: Do Not Upload"]
 import-names      = ["rasm.cli"]
 import-namespaces = ["rasm"]
+requires-python   = ">=3.15"
 
 dependencies = [
     # --- [CORE]
@@ -41,3 +42,8 @@ dev-mode-dirs              = ["../../../../.config/python/rasm-cli"]
 exclude                    = ["*", "!*.py", "!py.typed"]
 targets.wheel.only-include = ["."]
 targets.wheel.sources      = { "." = "rasm/cli" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../pyproject.toml"

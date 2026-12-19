@@ -2,7 +2,6 @@
 
 __lazy_modules__ = ("memray",)
 
-from collections import deque
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
 from contextlib import closing, contextmanager, ExitStack
 from contextvars import ContextVar
@@ -13,7 +12,6 @@ import gc
 import hashlib
 import inspect
 from io import DEFAULT_BUFFER_SIZE
-from itertools import repeat, starmap
 import operator
 import os
 from pathlib import Path
@@ -25,7 +23,7 @@ from tempfile import TemporaryDirectory, TemporaryFile
 import tracemalloc
 from typing import Final, Protocol
 
-from expression import Ok
+from expression import Ok, Option, option
 from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
@@ -256,17 +254,13 @@ def memory_footprint() -> int:
 
 
 def _bytes_written() -> int | None:
-    match sys.platform, darwin_counters():
-        case "darwin", DarwinCounters(logical_writes=written_bytes):
-            return written_bytes
-        case "linux", _:
-            try:
-                with Path("/proc/self/io").open(encoding="utf-8") as counters:
-                    return next((int(value) for line in counters for key, _, value in (line.partition(": "),) if key == "write_bytes"), None)
-            except (FileNotFoundError, PermissionError):
-                return None
-        case _:
+    if sys.platform == "linux":
+        try:
+            return psutil.Process().io_counters().write_bytes
+        except (psutil.NoSuchProcess, psutil.AccessDenied, FileNotFoundError, RuntimeError):
             return None
+    counters = darwin_counters()
+    return None if counters is None else counters.logical_writes
 
 
 # --- [PASSES]
@@ -295,7 +289,10 @@ def _positive_calls(calls: int, /) -> None:
 
 
 def _repeated(run: Callable[[], object], calls: int, /) -> None:
-    deque(starmap(run, repeat((), calls)), maxlen=0)
+    def invoke(_: int, /) -> None:
+        run()
+
+    seq.iter(invoke)(range(calls))
 
 
 @contextmanager
@@ -313,43 +310,40 @@ def _counted(after: DarwinCounters, before: DarwinCounters, /) -> DarwinCounters
     return DarwinCounters(**{field: getattr(after, field) - getattr(before, field) for field in DarwinCounters.__struct_fields__})
 
 
-def _change[V](read: Callable[[], V | None], change: Callable[[V, V], V], run: Callable[[], object], calls: int, /) -> V | None:
+def _change[V](read: Callable[[], V | None], change: Callable[[V, V], V], run: Callable[[], object], calls: int, /) -> Option[V]:
+    def measured(before: V, /) -> Option[V]:
+        _repeated(run, calls)
+        return option.of_optional(read()).map(lambda after: change(after, before))
+
     with _settled():
-        match read():
-            case None:
-                return None
-            case before:
-                _repeated(run, calls)
-                after = read()
-    return change(after, before) if after is not None else None
+        return option.of_optional(read()).bind(measured)
 
 
 @_metric
 def counted(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
     """Returns retired instructions and cycles per call across `calls` calls on Darwin, net of the pass's own reads and loop, failing a pass the efficiency cores ran, and no metric elsewhere."""
     _positive_calls(calls)
-    match _change(darwin_counters, _counted, run, calls) if sys.platform == "darwin" else None:
-        case None:
-            return {}
-        case DarwinCounters(cycles=cycles, pcycles=performance_cycles) if cycles and performance_cycles < _PCORE_SHARE * cycles:
-            pytest.fail(f"p_core_ratio {performance_cycles / cycles:.3f} below {_PCORE_SHARE} across {calls} calls", pytrace=False)
-        case spent:
-            match _change(darwin_counters, _counted, _idle, calls):
-                case None:
-                    return {}
-                case idle:
-                    return {"instructions": (spent.instructions - idle.instructions) / calls, "cycles": (spent.cycles - idle.cycles) / calls}
+
+    def net(spent: DarwinCounters, /) -> dict[str, float]:
+        cycles, performance_cycles = spent.cycles, spent.pcycles
+        match cycles != 0 and performance_cycles < _PCORE_SHARE * cycles:
+            case True:
+                pytest.fail(f"p_core_ratio {performance_cycles / cycles:.3f} below {_PCORE_SHARE} across {calls} calls", pytrace=False)
+            case False:
+                return (
+                    _change(darwin_counters, _counted, _idle, calls)
+                    .map(lambda idle: {"instructions": (spent.instructions - idle.instructions) / calls, "cycles": (cycles - idle.cycles) / calls})
+                    .default_value({})
+                )
+
+    return _change(darwin_counters, _counted, run, calls).map(net).default_value({})
 
 
 @_metric
 def written(run: Callable[[], object], /, *, calls: int) -> dict[str, float]:
     """Returns bytes written per call across `calls` calls, logical writes from `proc_pid_rusage` on Darwin and `/proc/self/io` dirtied bytes on Linux, and no metric elsewhere."""
     _positive_calls(calls)
-    match _change(_bytes_written, operator.sub, run, calls):
-        case None:
-            return {}
-        case spent:
-            return {"written_bytes": spent / calls}
+    return _change(_bytes_written, operator.sub, run, calls).map(lambda spent: {"written_bytes": spent / calls}).default_value({})
 
 
 def _collections() -> tuple[int, ...]:
@@ -554,7 +548,7 @@ def pytest_runtest_makereport(item: pytest.Item) -> Generator[None, pytest.TestR
     match report, fixture:
         case pytest.TestReport(outcome="failed"), pytest_benchmark.fixture.BenchmarkFixture() as benchmark:
             benchmark.has_error = True
-        case pytest.TestReport(outcome="passed", when="call"), pytest_benchmark.fixture.BenchmarkFixture() as benchmark if benchmark.enabled and (benchmark.has_error or not benchmark.stats):
+        case pytest.TestReport(outcome="passed", when="call"), pytest_benchmark.fixture.BenchmarkFixture() as benchmark if benchmark.enabled and (benchmark.has_error or not bool(benchmark.stats)):
             report.outcome, report.longrepr = "failed", "Benchmark case recorded no timing samples"
             benchmark.has_error = True
         case _:

@@ -13,8 +13,8 @@ import pytest
 
 from rasm.imaging.files import buffers
 from rasm.imaging.files.buffers import applied, checked, Coding, Depth, fitted, located, pixels, premultiplied, rgba, unassociated
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -63,7 +63,8 @@ def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int
     headroom = 0.5 / levels
     work = numpy.pad(numpy.clip(values[..., :color_channels], -headroom, 1.0 + headroom) * levels, ((0, 1), (1, 1), (0, 0)))
 
-    def diffuse(row: int, col: int) -> None:
+    def diffuse(pixel: tuple[int, int]) -> None:
+        row, col = pixel
         clamped = numpy.clip(work[row, col + 1], 0.0, levels)
         quantized = numpy.rint(clamped)
         expected[row, col, :color_channels] = quantized.astype(integer)
@@ -73,7 +74,7 @@ def test_wavefront_diffusion_matches_sequential_floyd_steinberg(shape: tuple[int
         work[row + 1, col + 1] += err * (5.0 / 16.0)
         work[row + 1, col + 2] += err * (1.0 / 16.0)
 
-    seq.iter(lambda pixel: diffuse(*pixel))(itertools.product(range(height), range(width)))
+    seq.iter(diffuse)(itertools.product(range(height), range(width)))
     actual = settled(depth.coded(plane, Coding.DIFFUSED))
     numpy.testing.assert_array_equal(actual, expected)
 

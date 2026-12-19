@@ -11,17 +11,18 @@ import pytest
 
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.rna.descriptors import Descriptor
+from rasm.blender.data.rna.paths import PropertyRows
 from rasm.blender.data.rna.snapshots import assigned, Snapshot
 from rasm.blender.settings.attachments import Attachment
 from rasm.blender_host.bench.scenes import build_instanced_field, digest_scene_geometry
-from rasm.blender_host.plugin import datablock_counts, Registered
-from rasm.records import content_hash
-from rasm.testing import settled
+from rasm.blender_host.plugin import Registered
+from rasm.blender_host.telemetry import datablock_counts
+from rasm.records.stores import content_hash
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
-type _Rows = bpy.types.bpy_prop_collection_idprop[_Row]
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -42,7 +43,7 @@ class _Settings(bpy.types.PropertyGroup):
 
     gain: Annotated[float, bpy.props.FloatProperty(default=1.0)]
     active_layer: Annotated[str, bpy.props.StringProperty(default="Beauty")]
-    rows: Annotated[_Rows, bpy.props.CollectionProperty(type=_Row)]
+    rows: Annotated[PropertyRows[_Row], bpy.props.CollectionProperty(type=_Row)]
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

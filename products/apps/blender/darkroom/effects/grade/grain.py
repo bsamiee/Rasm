@@ -12,22 +12,27 @@ import PyOpenColorIO
 
 from rasm.blender.data.ids.images import Tag
 from rasm.blender.data.ids.ownership import Ownership, Saved
+from rasm.blender.nodes.content import Generated
 from rasm.blender.nodes.expressions import EXPRESSIONS
-from rasm.blender.nodes.graph import equal, Expr, Generated, math, mixed, vector, where, xyz
-from rasm.blender.nodes.interface import Interface, InterfacePanel, MenuItem, Socket
+from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
+from rasm.blender.nodes.items import MenuItem
+from rasm.blender.nodes.terms import equal, Expr, math, mixed, vector, where, xyz
 from rasm.blender.nodes.textures import MapRange, WhiteNoise
 from rasm.blender.render.color.buffers import normalized
 from rasm.blender.render.compositor.color_ops import space_item
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, GraphInputs, Mix, path_key, precise
+from rasm.blender.render.compositor.coordinates import PixelGrid
+from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
 from rasm.blender.render.compositor.filters import tiled
-from rasm.blender.render.compositor.geometry import luminance, PixelGrid
-from rasm.blender.render.compositor.optics import CLOCK, Clock, clocked, origin, SEED, timing
+from rasm.blender.render.compositor.inputs import GraphInputs, path_key
+from rasm.blender.render.compositor.masks import luminance
+from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED, timing
 from rasm.blender.render.compositor.workspace import FilePath
 from rasm.imaging.color.processors import GRAY
 from rasm.imaging.files.images import read_file
 from rasm.imaging.geometry.arithmetic import gaussian
 from rasm.imaging.sampling.tiles import blue_noise_tile, correlated, normal_scores, stream
-from rasm.records import combined, content_hash, ContentHash, Outcome
+from rasm.records.faults import combined, Outcome
+from rasm.records.stores import content_hash, ContentHash
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -162,7 +167,7 @@ def procedural_tile() -> tuple[NDArray[numpy.float32], ContentHash, NDArray[nump
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 grain: Final = CompositorEffect(
-    record=Grain,
+    Grain,
     mix=Mix.STRAIGHT,
     interface=Interface(inputs=(MEDIUM, CHROMA, SEED), panels=(FILM, SENSOR, GRAIN_CLOCK)),
     scale=EffectScale.FINE,
@@ -175,4 +180,4 @@ grain: Final = CompositorEffect(
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Grain", "grain"]
+__all__ = ["FILM", "GRANULARITY", "Grain", "grain"]

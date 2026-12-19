@@ -7,7 +7,8 @@ from typing import override, Self
 
 from mypy.nodes import CallExpr, Expression, ExpressionStmt, IndexExpr, LambdaExpr, MemberExpr, RefExpr, Var
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import based, fullname, resolved
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -69,7 +70,7 @@ class ErrorUnreleasedListener(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports attaches of a fresh callable or to a registry the module never releases from, releases of a fresh callable, discarded draw handles, and subscriptions owned by a fresh value."""
 
         def registry(receiver: Expression) -> bool:

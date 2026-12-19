@@ -12,7 +12,8 @@ from expression.collections import seq
 import msgspec
 
 from rasm.imaging.files.buffers import Depth
-from rasm.records import accumulated, Fault, Faults, Outcome, Reason, transfer
+from rasm.records.faults import accumulated, Fault, Faults, Outcome, Reason
+from rasm.records.trees import transfer
 from rasm.rendering.errors import RenderReason
 from rasm.rendering.outputs import Output
 
@@ -22,11 +23,12 @@ from ...data.rna.descriptors import converted_value, Descriptor, differing, Valu
 from ...data.rna.paths import rna_definition, RnaPath, rooted, Struct
 from ...data.rna.snapshots import assigned, Snapshot, SNAPSHOT_DECODER
 from ...errors import HostReason
+from ...nodes.content import ItemContent
 from ...nodes.graph import member_paths
-from ...nodes.interface import ItemContent, matched_items, ordered_items
-from ...nodes.reconcile import nested
+from ...nodes.items import matched_items, ordered_items
+from ...nodes.trees import nested
 from ...settings.presets import Preset
-from ...ui.layout.values import Listing
+from ...ui.layout.presets import Listing
 from ..color.spaces import DisplaySettings, Settings, ViewSettings
 
 if TYPE_CHECKING:
@@ -145,11 +147,6 @@ class VideoFormat(Settings, frozen=True, kw_only=True):
         """Reads every configured FFmpeg member from `settings`."""
         return msgspec.convert(settings, cls, from_attributes=True)
 
-    @staticmethod
-    def hardware_available(settings: bpy.types.FFmpegSettings) -> bool:
-        """Whether the active host GPU/FFmpeg build exposes hardware video encoding for `settings`."""
-        return bool(settings.hardware_encoder_available)
-
     def applied(self, settings: bpy.types.FFmpegSettings) -> Outcome[None]:
         """Writes format/codec members before validating hardware encoder availability, rolling back on refusal."""
         paths = member_paths(self.members())
@@ -161,15 +158,16 @@ class VideoFormat(Settings, frozen=True, kw_only=True):
                 prior.apply(settings)
                 return Error(faults)
 
-            def finalize(_done: None) -> Outcome[None]:
-                if self.encoder == "HARDWARE" and not settings.hardware_encoder_available:
-                    prior.apply(settings)
-                    return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, settings, member="hardware FFmpeg encoder unavailable for selected codec/format"))
-                if encoder_key not in paths:
-                    return Ok(None)
-                return assigned(settings, {encoder_key: paths[encoder_key]}).or_else_with(rollback_error)
+            def encoded(_done: None) -> Outcome[None]:
+                match self.encoder, paths.get(encoder_key, msgspec.UNSET):
+                    case "HARDWARE", _ if not settings.hardware_encoder_available:
+                        return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, settings, member="hardware FFmpeg encoder unavailable for selected codec/format"))
+                    case _, msgspec.UnsetType():
+                        return Ok(None)
+                    case _, value:
+                        return assigned(settings, {encoder_key: value})
 
-            return (assigned(settings, non_encoder) if non_encoder else Ok(None)).or_else_with(rollback_error).bind(finalize)
+            return assigned(settings, non_encoder).bind(encoded).or_else_with(rollback_error)
 
         return Snapshot.capture(settings, inactive=True).bind(apply_with_rollback)
 
@@ -308,19 +306,18 @@ def validate_hdr_video(scene: bpy.types.Scene) -> Outcome[None]:
     render = scene.render
     settings = render.image_settings
     ffmpeg = render.ffmpeg
-    is_video = settings.media_type == "VIDEO" or render.is_movie_format
-    if not is_video:
-        return Ok(None)
-    if ffmpeg.encoder == "HARDWARE" and not ffmpeg.hardware_encoder_available:
-        return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, ffmpeg, member="hardware FFmpeg encoder unavailable on this host"))
-    view_settings = settings.view_settings if settings.color_management == "OVERRIDE" else scene.view_settings
-    if not bool(view_settings.is_hdr):
-        return Ok(None)
-    if ffmpeg.codec not in HDR_VIDEO_CODECS:
-        return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, ffmpeg.codec, member=f"HDR video requires codec in {', '.join(sorted(HDR_VIDEO_CODECS))}"))
-    if settings.color_depth not in HDR_VIDEO_DEPTHS:
-        return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, settings.color_depth, member=f"HDR video requires color depth in {', '.join(sorted(HDR_VIDEO_DEPTHS))}"))
-    return Ok(None)
+    view = settings.view_settings if settings.color_management == "OVERRIDE" else scene.view_settings
+    match settings.media_type == "VIDEO" or render.is_movie_format, ffmpeg.encoder, view.is_hdr:
+        case False, _, _:
+            return Ok(None)
+        case True, "HARDWARE", _ if not ffmpeg.hardware_encoder_available:
+            return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, ffmpeg, member="hardware FFmpeg encoder unavailable on this host"))
+        case True, _, True if ffmpeg.codec not in HDR_VIDEO_CODECS:
+            return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, ffmpeg.codec, member=f"HDR video requires codec in {', '.join(sorted(HDR_VIDEO_CODECS))}"))
+        case True, _, True if settings.color_depth not in HDR_VIDEO_DEPTHS:
+            return Error(Fault.of(RenderReason.UNSUPPORTED_FORMAT, settings.color_depth, member=f"HDR video requires color depth in {', '.join(sorted(HDR_VIDEO_DEPTHS))}"))
+        case _:
+            return Ok(None)
 
 
 def format_member(struct: type[Struct]) -> Option[str]:
@@ -332,7 +329,8 @@ def format_member(struct: type[Struct]) -> Option[str]:
 
 def storage_depth(settings: bpy.types.ImageFormatSettings) -> Option[Depth]:
     """Returns the depth storing the format's bits, the float type of a linear format and else the integer one, Nothing for packed 10-bit and 12-bit files."""
-    return option.of_optional(min((depth for depth in Depth if depth.bits == int(settings.color_depth)), key=lambda depth: -depth if settings.has_linear_colorspace else depth, default=None))
+    bits = int(settings.color_depth)
+    return option.of_optional(min((depth for depth in Depth if depth.bits == bits), key=lambda depth: -depth if settings.has_linear_colorspace else depth, default=None))
 
 
 def code_step(settings: bpy.types.ImageFormatSettings) -> float:

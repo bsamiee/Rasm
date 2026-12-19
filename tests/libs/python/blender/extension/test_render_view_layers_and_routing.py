@@ -4,7 +4,7 @@ import datetime
 from pathlib import Path
 
 import bpy
-from expression import Some
+from expression import Ok, Some
 from expression.collections import seq
 import pytest
 
@@ -15,8 +15,8 @@ from rasm.blender.render.layers.passes import EEVEE_DENOISING_PASSES, Family, Pa
 from rasm.blender.render.layers.routing import RoutingRow
 from rasm.blender.render.outputs.paths import OutputPath, ScenePaths
 from rasm.blender_host.plugin import CallOp, Registered
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -130,7 +130,7 @@ def test_pass_flags_routing_two_pass_reconciliation_and_cryptomatte_name_refusal
     bad_obj = bpy.data.objects.new("Bad, Name", bpy.data.meshes.new("BadMesh"))
     scene.collection.objects.link(bad_obj)
     layer_routing.ids = {"OBJECT"}
-    refused(routing.reconciled(scene, bpy.context, OutputPath.of(outputs, scene, (render_output_dir.as_posix(), render_output_dir), Some(tmp_path / "shot_01.blend"), day)), Reason.INVALID)
+    refused(routing.reconciled(scene, bpy.context, Ok(explicit)), Reason.INVALID)
 
 
 def test_freestyle_copy_propagates_settings_linesets_and_style_modifiers(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:

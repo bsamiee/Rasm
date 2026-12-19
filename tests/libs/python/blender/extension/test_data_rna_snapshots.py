@@ -9,13 +9,14 @@ import pytest
 
 from rasm.blender.data.lifecycle.identity import Identity
 from rasm.blender.data.rna.descriptors import Descriptor, stored, written
-from rasm.blender.data.rna.paths import id_path
+from rasm.blender.data.rna.paths import id_path, PropertyRows
 from rasm.blender.data.rna.restoration import BeforeAfter
 from rasm.blender.data.rna.snapshots import assigned, Snapshot
-from rasm.blender.settings.attachments import Attachment, Recovery
+from rasm.blender.settings.attachments import Attachment
+from rasm.blender.settings.recovery import Recovery
 from rasm.blender_host.plugin import Registered
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -27,14 +28,11 @@ class _RowItem(bpy.types.PropertyGroup):
     value: Annotated[int, bpy.props.IntProperty(default=0)]
 
 
-type _RowCollection = bpy.types.bpy_prop_collection_idprop[_RowItem]
-
-
 class _RuntimeSettings(bpy.types.PropertyGroup):
     """Runtime scene settings verifying ghost-IDProp prevention and collection resizing."""
 
     flag: Annotated[bool, bpy.props.BoolProperty(default=False)]
-    rows: Annotated[_RowCollection, bpy.props.CollectionProperty(type=_RowItem)]
+    rows: Annotated[PropertyRows[_RowItem], bpy.props.CollectionProperty(type=_RowItem)]
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

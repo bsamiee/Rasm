@@ -7,7 +7,7 @@ lazy from fontTools.pens.perimeterPen import PerimeterPen
 lazy from fontTools.pens.statisticsPen import StatisticsPen
 lazy import numpy
 lazy from numpy.typing import NDArray
-lazy from pathops import Path, PathOp
+lazy from pathops import PathOp
 lazy from scipy.optimize import minimize_scalar
 lazy from shapely import build_area, linestrings, maximum_inscribed_circle, MultiLineString, multilinestrings, MultiPolygon, node, Polygon
 
@@ -33,16 +33,15 @@ class _Moments(msgspec.Struct, frozen=True, kw_only=True):
 def perimeter(outline: tuple[tuple[Point, ...], ...], /) -> float:
     """Returns the edge length of the outline's union."""
     pen = PerimeterPen()
-    paths.draw(pen, outline)
+    paths.filled(outline).draw(pen)
     return float(pen.value)
 
 
 def stroke(outline: tuple[tuple[Point, ...], ...], /) -> float:
     """Returns the mean stroke width as twice the area over the perimeter, 0 for the empty outline."""
-    path, pen = Path(), PerimeterPen()
-    paths.draw(path.getPen(), outline)
+    path, pen = paths.filled(outline), PerimeterPen()
     path.draw(pen)
-    return 2 * float(path.area) / float(pen.value) if pen.value else 0.0
+    return 2 * path.area / float(pen.value) if pen.value else 0.0
 
 
 def restroked(outline: tuple[tuple[Point, ...], ...], pen: float, /) -> tuple[tuple[Point, ...], ...]:
@@ -67,7 +66,7 @@ def counters(outline: tuple[tuple[Point, ...], ...], /) -> tuple[tuple[tuple[Poi
 def moments(outline: tuple[tuple[Point, ...], ...], /) -> _Moments:
     """Returns the center of mass, principal axis, and elongation of the outline's filled area from its first and second moments, an elongation infinite for a filled line."""
     pen = StatisticsPen()
-    paths.draw(pen, outline)
+    paths.filled(outline).draw(pen)
     middle, spread = (pen.varianceX + pen.varianceY) / 2, math.hypot((pen.varianceX - pen.varianceY) / 2, pen.covariance)
     return _Moments(
         centre=(float(pen.meanX), float(pen.meanY)),
@@ -86,8 +85,10 @@ def _flattened(outline: tuple[tuple[Point, ...], ...], /) -> tuple[NDArray[numpy
         dtype=numpy.float64,
     ).reshape(-1, 3, 2)
     steps = numpy.maximum(1, numpy.ceil(numpy.sqrt(numpy.hypot(*(held[:, 0] - 2 * held[:, 1] + held[:, 2]).T)))).astype(numpy.intp)
-    runs = numpy.repeat(numpy.arange(len(held)), steps + 1)
-    t = ((numpy.arange(len(runs)) - numpy.repeat(numpy.cumsum(steps + 1) - steps - 1, steps + 1)) / numpy.repeat(steps, steps + 1))[:, None]
+    samples = steps + 1
+    runs = numpy.repeat(numpy.arange(len(held), dtype=numpy.intp), samples)
+    offsets = numpy.cumulative_sum(samples, include_initial=True)
+    t = ((numpy.arange(len(runs)) - offsets[runs]) / steps[runs])[:, None]
     start, control, end = held[runs].transpose(1, 0, 2)
     return ((1 - t) ** 2 * start + 2 * t * (1 - t) * control + t**2 * end, runs)
 
@@ -135,7 +136,8 @@ def gap(a: tuple[tuple[Point, ...], ...], b: tuple[tuple[Point, ...], ...], /, a
                 (
                     float(numpy.min(numpy.abs(vertices[:, None, 1] - start[None, :, 1] - (vertices[:, None, 0] - start[None, :, 0]) * slope[None, :]), initial=math.inf, where=inside))
                     for vertices, spans, ids in ((points, others, sides), (others, points, runs))
-                    for start, end in ((spans[:-1][ids[1:] == ids[:-1]], spans[1:][ids[1:] == ids[:-1]]),)
+                    for adjacent in (ids[1:] == ids[:-1],)
+                    for start, end in ((spans[:-1][adjacent], spans[1:][adjacent]),)
                     for slope in (numpy.divide(end[:, 1] - start[:, 1], end[:, 0] - start[:, 0], out=numpy.zeros(len(start)), where=end[:, 0] != start[:, 0]),)
                     for inside in (
                         (end[None, :, 0] != start[None, :, 0])

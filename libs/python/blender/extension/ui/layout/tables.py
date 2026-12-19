@@ -8,7 +8,7 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import Block, seq
 
-from rasm.records import accumulated, combined, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
 
 from ...data.lifecycle.identity import Identity
 from ...data.lifecycle.registration import acquired_rows, Acquisitions

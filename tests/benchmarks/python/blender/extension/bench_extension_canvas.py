@@ -13,10 +13,12 @@ import pytest
 from rasm.blender.ui.drawing.canvas import Canvas, captured, FontStyle, Rect
 from rasm.blender.ui.drawing.handlers import draw_handler, Drawing, DrawingPart, Overlay
 from rasm.blender.ui.screens.areas import AreaQuery
-from rasm.blender_host.plugin import datablock_counts, Registered, UiPump
-from rasm.testing import settled
+from rasm.blender_host.events import UiPump
+from rasm.blender_host.plugin import Registered
+from rasm.blender_host.telemetry import datablock_counts
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
+from rasm.testing.outcomes import settled
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

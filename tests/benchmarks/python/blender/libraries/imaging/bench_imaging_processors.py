@@ -10,9 +10,9 @@ import PyOpenColorIO
 
 from rasm.imaging.color.processors import captured_scene_source, converted, converted_image, DisplayView, REC709_SCENE
 from rasm.imaging.files.images import ImageFile
-from rasm.testing import settled
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -7,10 +7,14 @@ from typing import Final
 from expression import Error, Ok, option
 import msgspec
 
-from rasm.records import accumulated, Case, committed, Fault, Outcome, Reason, RecordFile
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.fields import Case
+from rasm.records.stores import committed, RecordFile
 
+from .host import HostCommands, Program, RunCommand, RunFile
+from .processes import reaped, spawned
 from .queue import RENDER_QUEUE_DECODER, RenderQueue
-from .supervision import HostCommands, LocalMachine, Program, reaped, RunCommand, RunFile, spawned
+from .supervision import LocalMachine
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -50,12 +54,13 @@ class Renderon(Case, frozen=True, kw_only=True):
 
     def sent(self, queue: RenderQueue, host: HostCommands) -> Outcome[str]:
         """Writes one queue line per frame range, then starts a detached supervisor running B-Renderon on the lines when executable is set, returning the queue path."""
-        path = host.path(queue.stem, RunFile.RENDERON)
-        lines = LINES.encode_lines(
+        stem = queue.stem
+        path = host.path(stem, RunFile.RENDERON)
+        items = (
             QueueItem(folder=str(file.parent), file=file.name, blender=self.blender, scene=job.scene, start=str(start), end=str(end))
             for job in queue.jobs
             for file in (PurePath(job.file),)
-            for start, end in (((job.frames.start, job.frames.end),) if job.frames.step == 1 else tuple((frame, frame) for frame in job.frames.numbers))
+            for start, end in (((job.frames.start, job.frames.end),) if job.frames.step == 1 else ((frame, frame) for frame in job.frames.numbers))
         )
         return (
             accumulated(
@@ -66,16 +71,15 @@ class Renderon(Case, frozen=True, kw_only=True):
                 )
                 if cause
             )
-            .bind(lambda _: committed(path, lines))
+            .bind(lambda _: committed(path, LINES.encode_lines(items)))
             .bind(
                 lambda written: (
                     option
                     .of_optional(self.executable)
-                    .map(lambda program: spawned(host.argv(RunCommand.SUPERVISE, Program(key=queue.stem, argv=(program, "-sq", str(written)))), detached=True).map(partial(reaped, written)))
-                    .default_value(Ok(written))
+                    .map(lambda program: spawned(host.argv(RunCommand.SUPERVISE, Program(key=stem, argv=(program, "-sq", str(written)))), detached=True).map(partial(reaped, str(written))))
+                    .default_value(Ok(str(written)))
                 )
             )
-            .map(lambda _: str(path))
         )
 
 
@@ -87,12 +91,13 @@ class JobFile(Case, frozen=True, kw_only=True):
 
     def sent(self, queue: RenderQueue, host: HostCommands) -> Outcome[str]:
         """Writes queue file into folder when set, then runs command over the file when set, its output relayed into the run log, returning the queue file path."""
-        path = option.of_optional(self.folder).map(lambda held: msgspec.structs.replace(host, folder=held)).default_value(host).path(queue.stem, RunFile.QUEUE)
+        stem = queue.stem
+        path = option.of_optional(self.folder).map(lambda held: msgspec.structs.replace(host, folder=held)).default_value(host).path(stem, RunFile.QUEUE)
         return (
             RecordFile(path=path, decoder=RENDER_QUEUE_DECODER)
             .written(queue)
-            .bind(lambda written: option.of_optional(self.command).map(lambda program: host.run(queue.stem, (program, str(written))).map(lambda _: written)).default_value(Ok(written)))
-            .map(str)
+            .bind(lambda written: option.of_optional(self.command).map(lambda program: host.run(stem, (program, str(written)))).default_value(Ok(None)))
+            .map(lambda _: str(path))
         )
 
 

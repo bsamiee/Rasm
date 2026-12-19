@@ -15,7 +15,8 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 from scipy.linalg import block_diag
 
-from rasm.records import accumulated, combined, Fault, Name, NonNegative, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, paired, Reason
+from rasm.records.fields import Name, NonNegative
 
 from ..errors import ImagingReason
 from ..files.buffers import applied
@@ -171,25 +172,26 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
         scale = math.exp2(self.exposure)
 
         def linear_stage() -> Outcome[tuple[PyOpenColorIO.Transform, ...]]:
-            if self.white_balance is not None:
-                wb = self.white_balance
+            def balanced(wb: WhitePoint, space_basis: NDArray[numpy.float64]) -> Outcome[tuple[PyOpenColorIO.Transform, ...]]:
+                adapted = bradford_matrix(wb.xyz, space_basis.sum(axis=1)) @ space_basis
+                return (
+                    catch(numpy.linalg.solve, exception=numpy.linalg.LinAlgError)(space_basis, adapted)
+                    .map_error(partial(Fault.of, Reason.FAILED, self))
+                    .map(lambda wb_matrix: (matrix(numpy.asarray(wb_matrix, dtype=numpy.float64) * scale),))
+                )
 
-                def balanced(space_basis: NDArray[numpy.float64]) -> Outcome[tuple[PyOpenColorIO.Transform, ...]]:
-                    adapted = bradford_matrix(wb.xyz, space_basis.sum(axis=1)) @ space_basis
-                    return (
-                        catch(numpy.linalg.solve, exception=numpy.linalg.LinAlgError)(space_basis, adapted)
-                        .map_error(partial(Fault.of, Reason.FAILED, self))
-                        .map(lambda wb_matrix: (matrix(numpy.asarray(wb_matrix, dtype=numpy.float64) * scale),))
-                    )
-
-                return basis(config, working).bind(balanced)
-            if self.exposure != 0.0:
-                return Ok((PyOpenColorIO.MatrixTransform.Scale([scale, scale, scale, 1.0]),))
-            return Ok(())
+            match self.white_balance, self.exposure:
+                case WhitePoint() as white_point, _:
+                    return basis(config, working).bind(partial(balanced, white_point))
+                case None, 0.0:
+                    return Ok(())
+                case _:
+                    return Ok((PyOpenColorIO.MatrixTransform.Scale([scale, scale, scale, 1.0]),))
 
         curve_stage: Outcome[tuple[PyOpenColorIO.Transform, ...]] = curve_transform(self.curve_lut).map(lambda tx: (tx,)) if self.curve_lut is not None else Ok(())
 
         def assembled(space_name: str, linear: tuple[PyOpenColorIO.Transform, ...], curve: tuple[PyOpenColorIO.Transform, ...]) -> Outcome[PyOpenColorIO.Processor]:
+            """Composes resolved transforms in a fresh config because OCIO cache keys omit in-memory LUT samples."""
             built = PyOpenColorIO.LegacyViewingPipeline()
             built.setDisplayViewTransform(PyOpenColorIO.DisplayViewTransform(src=space_name, display=self.display, view=self.view))
             built.setLooksOverrideEnabled(self.looks_override is not None)
@@ -197,13 +199,14 @@ class DisplayView(msgspec.Struct, frozen=True, kw_only=True, eq=False):
             built.setDisplayCC(PyOpenColorIO.ExponentTransform([self.inverse_gamma] * 3 + [1.0]) if self.gamma != 1.0 else PyOpenColorIO.GroupTransform())
             pre_stages: tuple[PyOpenColorIO.Transform, ...] = (*linear, *curve)
             viewing = called(built.getProcessor, self, config)
-            if not pre_stages:
-                return viewing
-            return viewing.bind(lambda proc: called(config.getProcessor, self, PyOpenColorIO.GroupTransform([*pre_stages, proc.createGroupTransform()])))
+            match pre_stages:
+                case ():
+                    return viewing
+                case _:
+                    compiler = PyOpenColorIO.Config.CreateRaw() if curve else config
+                    return viewing.bind(lambda proc: called(compiler.getProcessor, self, PyOpenColorIO.GroupTransform([*pre_stages, proc.createGroupTransform()])))
 
-        return combined(lambda name, linear, curve: (name, linear, curve), color_space(config, working).map(PyOpenColorIO.ColorSpace.getName), linear_stage(), curve_stage).bind(
-            lambda parts: assembled(*parts)
-        )
+        return joined(assembled, color_space(config, working).map(PyOpenColorIO.ColorSpace.getName), linear_stage(), curve_stage)
 
     def form(self, config: PyOpenColorIO.Config, values: NDArray[numpy.float32], working: WorkingSpace | str = PyOpenColorIO.ROLE_SCENE_LINEAR) -> Outcome[NDArray[numpy.float32]]:
         """Returns associated display colors of associated `values` in explicit `working` space."""

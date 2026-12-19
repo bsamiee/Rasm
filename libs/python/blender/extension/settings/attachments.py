@@ -1,218 +1,39 @@
-"""Form group attachments, cached MsgPack record storage, OTLP collector config, locks, histories, recovery, and text records."""
+"""Registration and access for Blender form pointer properties."""
 
-from collections import defaultdict
 from collections.abc import Callable, Generator, Mapping
 from contextlib import AbstractContextManager, contextmanager, ExitStack
 from dataclasses import dataclass
 import datetime
-from functools import lru_cache, partial
+from functools import partial
 import inspect
 from types import MappingProxyType
-from typing import Annotated, ClassVar, Generic, Never, TYPE_CHECKING, TypeVar
+from typing import ClassVar, Generic, Never, TYPE_CHECKING, TypeVar
 
 import bpy
-from expression import Error, fst, NOTHING, Ok, Option, option, Result, Some, try_downcast
+from expression import Error, fst, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import Block, seq
-from expression.extra.result import catch
-from idprop.types import IDPropertyGroup
 import msgspec
-from opentelemetry.exporter.otlp.proto.http import Compression, trace_exporter
-from structlog.stdlib import LEVEL_TO_NAME
 
-from rasm.records import accumulated, Dated, Fault, History, joined, label, merge, Outcome, paired, Reason, Retention, transfer, Tree, typed
-from rasm.telemetry import LogSettings
+from rasm.records.faults import accumulated, Fault, joined, Outcome, paired, Reason
+from rasm.records.fields import Dated, History, Retention
 
 from ..data.ids.ids import embedded_tree
-from ..data.ids.ownership import Ownership, Saved
+from ..data.lifecycle.acquisitions import Tier
 from ..data.lifecycle.identity import Identity, Key
-from ..data.lifecycle.registration import Acquisitions, Startup, Tier, Timer, UnitHandler
-from ..data.rna.descriptors import custom_read, Descriptor, stored
-from ..data.rna.paths import Native, RnaPath, rooted, Struct
-from ..data.rna.properties import annotated, Callbacks, Changed, choices, declaring, pointed
-from ..data.rna.restoration import BeforeAfter, native, NativeTree, NativeValue, persisted
-from ..data.rna.snapshots import Applied, Snapshot
-from ..errors import HostReason
+from ..data.lifecycle.registration import Acquisitions, Startup
+from ..data.rna.descriptors import Descriptor, stored
+from ..data.rna.paths import RnaPath, rooted, Struct
+from ..data.rna.properties import annotated, Callbacks, Changed, declaring, pointed
+from ..data.rna.snapshots import Snapshot
+from .storage import Host, Stored
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type Host = bpy.types.ID | bpy.types.Node | bpy.types.ViewLayer
-type Holder = Host | bpy.types.PropertyGroup
-G_co = TypeVar("G_co", bound=bpy.types.PropertyGroup, covariant=True, default=bpy.types.PropertyGroup)
-
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class Collector(msgspec.Struct, frozen=True, kw_only=True):
-    """OTLP HTTP trace collector configuration constructing `OTLPSpanExporter` directly."""
-
-    endpoint: str | None = None
-    headers: Mapping[str, str] | None = None
-    timeout: float | None = None
-    compression: Compression | None = None
-
-    def exporter(self) -> trace_exporter.OTLPSpanExporter:
-        """Returns a new OTLP HTTP span exporter configured by this collector."""
-        return trace_exporter.OTLPSpanExporter(endpoint=self.endpoint, headers=self.headers, timeout=self.timeout, compression=self.compression)
-
-
-class Stored[T](msgspec.Struct, frozen=True, kw_only=True):
-    """MessagePack record with ID references under one ID property key, memoizing immutable reference-free decodes by `(owner.session_uid, raw_bytes)`."""
-
-    reference_code: ClassVar[int] = 0
-    data_key: ClassVar[str] = ".data"
-    references_key: ClassVar[str] = ".references"
-    name: str
-    decoder: msgspec.msgpack.Decoder[T]
-    enc_hook: Option[Callable[[object], object]] = NOTHING
-
-    @staticmethod
-    def keyed[V](identity: Identity, key: Key, decoder: msgspec.msgpack.Decoder[V], /, *, enc_hook: Option[Callable[[object], object]] = NOTHING) -> "Stored[V]":
-        """Returns the store under the extension's identifier of key."""
-        return Stored(name=identity.identifier(key), decoder=decoder, enc_hook=enc_hook)
-
-    def read(self, host: Holder) -> Outcome[Option[T]]:
-        """Returns decoded value, `Nothing` when absent, hitting the session-UID + raw-bytes cache for pure immutable records."""
-        request = f"{host!r}[{self.name!r}]"
-        uid = owner_uid(host)
-
-        def decoded(kind: type, value: object) -> object:
-            return value if isinstance(value, kind) else option.of_optional(self.decoder.dec_hook).map(lambda hook: hook(kind, value)).default_with(lambda: refused_type(kind))
-
-        def extended(references: IDPropertyGroup, code: int, data: memoryview) -> object:
-            hook = self.decoder.ext_hook
-            return references.get(bytes(data).decode()) if code == self.reference_code else hook(code, data) if hook is not None else msgspec.msgpack.Ext(code, data)
-
-        def unpacked(references: IDPropertyGroup, data: bytes) -> Outcome[T]:
-            if next(iter(references.keys()), None) is None:
-                return catch(decode_cached, exception=msgspec.DecodeError)(self.decoder, uid, data).map_error(partial(Fault.of, Reason.OUTSIDE, request, member=self.decoder.type))
-            reading = msgspec.msgpack.Decoder(self.decoder.type, strict=self.decoder.strict, dec_hook=decoded, ext_hook=partial(extended, references))
-            return catch(reading.decode, exception=msgspec.DecodeError)(data).map_error(partial(Fault.of, Reason.OUTSIDE, request, member=self.decoder.type))
-
-        def found(held: IDPropertyGroup) -> Outcome[T]:
-            return joined(unpacked, typed(IDPropertyGroup, request, held.get(self.references_key)), typed(bytes, request, held.get(self.data_key)))
-
-        return (
-            custom_read(host, self.name)
-            .map_error(partial(Fault.of, HostReason.REFUSED, request))
-            .bind(lambda held: option.of_optional(held).map(lambda value: typed(IDPropertyGroup, request, value).bind(found).map(Some)).default_value(Ok(NOTHING)))
-        )
-
-    def write(self, host: Holder, record: T) -> Outcome[None]:
-        """Encodes record and replaces its stored group atomically."""
-        refused = partial(Fault.of, HostReason.REFUSED, f"{host!r}[{self.name!r}]")
-        references: dict[str, bpy.types.ID] = {}
-
-        def encoded(value: object) -> object:
-            match value:
-                case bpy.types.ID():
-                    references[key := str(len(references))] = value
-                    return msgspec.msgpack.Ext(self.reference_code, key.encode())
-                case _:
-                    return self.enc_hook.map(lambda hook: hook(value)).default_with(lambda: refused_type(type(value)))
-
-        return (
-            catch(msgspec.msgpack.encode, exception=TypeError)(record, enc_hook=encoded, order="deterministic")
-            .map_error(refused)
-            .bind(lambda data: id_property(host, self.name, Some({self.data_key: data, self.references_key: references})).map_error(refused))
-            .map(lambda _: None)
-        )
-
-    def removed(self, host: Holder) -> Outcome[bool]:
-        """Removes stored record, returning whether host held one."""
-        return id_property(host, self.name, NOTHING).map_error(partial(Fault.of, HostReason.REFUSED, f"{host!r}[{self.name!r}]")).map(lambda found: found is not None)
-
-
-class Recovery[T](msgspec.Struct, frozen=True, kw_only=True):
-    """Stored values the members an operation writes held before and after it, restored where live values still match after."""
-
-    stored: Stored[T]
-    before_after_of: Callable[[T], BeforeAfter]
-
-    @staticmethod
-    def before_after(identity: Identity, key: Key) -> "Recovery[BeforeAfter]":
-        """Returns recovery holding unwrapped before and after records under the extension's identifier of key."""
-        return Recovery(stored=Stored.keyed(identity, key, msgspec.msgpack.Decoder(BeforeAfter)), before_after_of=lambda ends: ends)
-
-    def recorded(self, holder: Host, writes: tuple[tuple[Native, Snapshot], ...], held: Callable[[BeforeAfter], T]) -> Outcome[tuple[Applied, ...]]:
-        """Stores the written members' live values, applies each snapshot, then stores both ends."""
-        selections: defaultdict[Native, list[Descriptor]] = defaultdict(list)
-        seq.iter(lambda row: selections[row[0]].extend(row[1].selection(row[0])))(writes)
-
-        def prior() -> Outcome[Option[tuple[NativeTree, NativeTree]]]:
-            return self.stored.read(holder).bind(lambda found: found.map(lambda kept: self.before_after_of(kept).decoded(holder, self.stored.name).map(Some)).default_value(Ok(NOTHING)))
-
-        def captured() -> Outcome[NativeTree]:
-            return accumulated(native(owner, Some(tuple(selection))) for owner, selection in selections.items()).map(Tree[NativeValue, RnaPath, RnaPath].joined)
-
-        def written_ends(current: NativeTree, prior_ends: Option[tuple[NativeTree, NativeTree]]) -> Outcome[tuple[Applied, ...]]:
-            before = prior_ends.map(lambda ends: current.merged(ends[0])).default_value(current)
-
-            def finished(after: NativeTree) -> Outcome[None]:
-                latest = prior_ends.map(lambda ends: ends[1].merged(merge(merge(current, transfer(current, ends[1])), transfer(current, after)))).default_value(after)
-                return joined(lambda stored_before, stored_after: self.stored.write(holder, held(BeforeAfter(before=stored_before, after=stored_after))), persisted(before), persisted(latest))
-
-            def changed(_: None) -> Outcome[tuple[Applied, ...]]:
-                applied = tuple(snapshot.apply(owner) for owner, snapshot in writes)
-                return paired(accumulated(outcome.outcome for outcome in applied), captured().bind(finished)).map(lambda _: applied)
-
-            return persisted(before).bind(lambda kept: self.stored.write(holder, held(BeforeAfter(before=kept)))).bind(changed)
-
-        return joined(written_ends, captured(), prior())
-
-    def reverted(self, holder: Host) -> Outcome[bool]:
-        """Restores members still at their after values, every before value of a record never completed, then removes the record."""
-
-        def restored(kept: T) -> Outcome[bool]:
-            return self.before_after_of(kept).restored().bind(lambda _: self.stored.removed(holder))
-
-        return self.stored.read(holder).bind(lambda found: found.map(restored).default_value(Ok(False)))
-
-
-class LogPreferences(bpy.types.PropertyGroup):
-    """Extension log level, rotation, and direct OTLP HTTP collector preferences."""
-
-    level: Annotated[
-        str,
-        bpy.props.EnumProperty(
-            name="Level", description="Least severe entry logged", items=choices((name, name.title(), None) for _, name in sorted(LEVEL_TO_NAME.items())), default=LogSettings().level
-        ),
-    ]
-    size: Annotated[int, bpy.props.IntProperty(name="Size", description="Megabytes log file reaches before rotating", min=1, max=1024, default=LogSettings().size >> 20)]
-    age: Annotated[float, bpy.props.FloatProperty(name="Age", description="Days log file reaches before rotating", min=1.0 / 24.0, max=365.0, default=LogSettings().age / datetime.timedelta(days=1))]
-    files: Annotated[int, bpy.props.IntProperty(name="Files", description="Rotated log files kept", min=1, max=100, default=LogSettings().files)]
-    use_export: Annotated[bool, bpy.props.BoolProperty(name="Export", description="Send operator and command spans to OpenTelemetry collector while online access is allowed")]
-    endpoint: Annotated[str, bpy.props.StringProperty(name="Collector", description="OTLP HTTP traces URL of collector, empty for the OTEL_EXPORTER_OTLP variables and their default")]
-    timeout: Annotated[float, bpy.props.FloatProperty(name="Export Timeout", description="Seconds one export holds interface at most", unit="TIME_ABSOLUTE", min=0.1, max=60.0, default=1.0)]
-
-    @property
-    def settings(self) -> LogSettings:
-        """Log settings record of the level, size, age, and count."""
-        return LogSettings(level=self.level, size=self.size << 20, age=datetime.timedelta(days=self.age), files=self.files)
-
-    @property
-    def collector(self) -> Option[Collector]:
-        """Collector record while export is on, `Nothing` while off."""
-        return Some(Collector(endpoint=self.endpoint or None, timeout=self.timeout)).filter(lambda _: self.use_export)
-
-
-class RetentionSettings(bpy.types.PropertyGroup):
-    """History capacity and merge interval of extension preferences, read as the retention record."""
-
-    capacity: Annotated[int, bpy.props.IntProperty(name="Capacity", description="Entries kept, newest first", min=1, max=100, default=Retention().capacity)]
-    interval: Annotated[
-        float,
-        bpy.props.FloatProperty(
-            name="Merge Interval", description="Seconds within which next entry replaces newest", unit="TIME_ABSOLUTE", min=0.0, max=600.0, default=Retention().interval.total_seconds()
-        ),
-    ]
-
-    @property
-    def retention(self) -> Retention:
-        """Retention record of the settings."""
-        return Retention(capacity=self.capacity, interval=datetime.timedelta(seconds=self.interval))
+G_co = TypeVar("G_co", bound=bpy.types.PropertyGroup, covariant=True, default=bpy.types.PropertyGroup)
 
 
 class Attached(msgspec.Struct, Generic[G_co], frozen=True, kw_only=True):  # ruff: ignore[non-pep695-generic-class]
@@ -425,99 +246,6 @@ class Attachment(Generic[G_co]):  # ruff: ignore[non-pep695-generic-class]
             )
 
 
-class TextRecord[G: bpy.types.PropertyGroup](msgspec.Struct, frozen=True, kw_only=True):
-    """Window manager form group saved as a snapshot in an owned fake-user text block."""
-
-    # --- [STATE]
-
-    key: Key
-    form: type[G]
-
-    # --- [STORAGE]
-
-    @property
-    def attachment(self) -> Attachment[G]:
-        """Window manager attachment."""
-        return Attachment(key=self.key, form=self.form, owner=bpy.types.WindowManager)
-
-    @property
-    def ownership(self) -> Ownership[bpy.types.Text]:
-        """Text block holding the snapshot, kept by fake user."""
-        return Ownership(kind=bpy.types.Text, key=self.key, saved=Saved.ALWAYS)
-
-    def loaded(self, identity: Identity, attached: Attached[G], manager: bpy.types.WindowManager) -> Outcome[None]:
-        """Applies the snapshot of the owned text block, defaults kept when absent."""
-        return self.ownership.found(identity).map(lambda text: Snapshot.parsed(text, text.as_string()).bind(lambda snapshot: snapshot.apply(attached.struct(manager)).outcome)).default_value(Ok(None))
-
-    def saved(self, identity: Identity, attached: Attached[G], manager: bpy.types.WindowManager) -> Outcome[None]:
-        """Saves the window manager group snapshot into the owned text block, created on first save."""
-        title = f"{identity.manifest.name} {label(self.key)}"
-
-        def stored_text(snapshot: Snapshot) -> Outcome[None]:
-            return self.ownership.made(identity, lambda: catch(bpy.data.texts.new, exception=RuntimeError)(title).map_error(partial(Fault.of, HostReason.REFUSED, title))).map(
-                lambda text: text.from_string(snapshot.text)
-            )
-
-        return Snapshot.capture(attached.struct(manager)).bind(stored_text)
-
-    # --- [REGISTRATION]
-
-    def acquisitions(self, identity: Identity) -> Acquisitions:
-        """Returns attachment, text ownership, load and save handlers, and a startup load."""
-
-        def session() -> Outcome[tuple[Attached[G], bpy.types.WindowManager]]:
-            return paired(self.attachment.bound(identity), rooted(bpy.types.WindowManager, bpy.context))
-
-        def started() -> Outcome[Option[float]]:
-            return session().bind(lambda pair: Ok(None) if pair[0].stored(pair[1]) else self.loaded(identity, *pair)).map(lambda _: NOTHING)
-
-        return (
-            self.attachment,
-            self.ownership,
-            UnitHandler(handlers=bpy.app.handlers.load_post, body=lambda: session().bind(lambda pair: self.loaded(identity, *pair))),
-            UnitHandler(handlers=bpy.app.handlers.save_pre, body=lambda: session().bind(lambda pair: self.saved(identity, *pair))),
-            Timer(body=started),
-        )
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def owner_uid(host: Holder, /) -> int:
-    """Returns the owning data-block's `session_uid` for cache keying without `as_pointer()`."""
-    match host:
-        case bpy.types.ID():
-            return host.session_uid
-        case bpy.types.bpy_struct(id_data=bpy.types.ID() as owner):
-            return owner.session_uid
-        case _:
-            return 0
-
-
-@lru_cache(maxsize=512)
-def decode_cached[T](decoder: msgspec.msgpack.Decoder[T], _owner_uid_key: int, data: bytes) -> T:
-    """Decodes an immutable reference-free MessagePack record once per `(decoder, owner_uid, raw_bytes)`."""
-    return decoder.decode(data)
-
-
-def refused_type(kind: type) -> object:
-    """Raises the type error msgspec reports as a validation error at decode and an unsupported type at encode."""
-    raise TypeError(kind)
-
-
-def id_property(host: Holder, name: str, value: Option[Mapping[str, object]]) -> Result[object, TypeError | ReferenceError]:
-    """Sets or pops one ID property under a single `try/except (TypeError, ReferenceError)` boundary."""
-    try:
-        match value:
-            case Some(held):
-                host[name] = held
-                return Ok(held)
-            case _:
-                return Ok(host.pop(name, None))
-    except (TypeError, ReferenceError) as error:
-        return Error(error)
-
-
 def skipped_paths(struct: Struct) -> frozenset[RnaPath]:
     """Paths of members the host skips in presets, through nested property groups."""
 
@@ -538,4 +266,4 @@ def skipped_paths(struct: Struct) -> frozenset[RnaPath]:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["Attached", "Attachment", "Collector", "Holder", "Host", "LogPreferences", "Recovery", "RetentionSettings", "Stored", "TextRecord"]
+__all__ = ["Attached", "Attachment"]

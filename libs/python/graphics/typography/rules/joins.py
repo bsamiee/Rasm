@@ -8,7 +8,7 @@ import msgspec
 lazy from expression import Error, Ok
 lazy from fontTools.misc.transform import Identity, Offset, Transform
 
-lazy from rasm.records import Fault, Outcome, Reason
+lazy from rasm.records.faults import Fault, Outcome, Reason
 
 from ..faces.declaration import Em
 from . import measures

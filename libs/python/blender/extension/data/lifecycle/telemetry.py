@@ -1,61 +1,36 @@
-"""Extension log file under its settings, config-digest guarded OTLP span export, background command instrumentation, and fault logging."""
+"""Extension log rotation, OTLP span export, command instrumentation, and fault logging."""
 
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Callable, Generator
 from contextlib import AbstractContextManager, closing, contextmanager, ExitStack
-from functools import partial
+from dataclasses import replace
+from functools import partial, wraps
 import logging
 import os
 from pathlib import Path
 import subprocess
 from threading import RLock
-from typing import override, Protocol, Self
+from types import MappingProxyType
+from typing import override, Self
 
 import bpy
 from expression import NOTHING, Ok, Option, Some
 from expression.collections import seq
 from expression.extra.result import catch
 from opentelemetry import trace
-from opentelemetry.exporter.otlp.proto.http import Compression, trace_exporter
 from opentelemetry.sdk.environment_variables import OTEL_SDK_DISABLED
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
 from opentelemetry.semconv.attributes.error_attributes import ERROR_TYPE
 from opentelemetry.trace import Status, StatusCode
 
-from rasm.records import Fault, Faults, Outcome, Reason
-from rasm.telemetry import logger, LogSettings, unhandled
+from rasm.records.faults import Fault, Faults, Outcome, Reason
+from rasm.telemetry.entries import logger, unhandled
 from rasm.telemetry.export import ManualSpanProcessor, provider
+from rasm.telemetry.otlp import Collector
 from rasm.telemetry.process import instrumented
+from rasm.telemetry.settings import LogSettings
 
 from ...errors import report_level
-
-# --- [TYPES] ----------------------------------------------------------------------------
-
-
-class SpanCollector(Protocol):
-    """OTLP HTTP collector configuration constructing its span exporter."""
-
-    @property
-    def endpoint(self) -> str | None:
-        """Whole URL spans post to, signal path included, or None for OTEL environment defaults."""
-
-    @property
-    def headers(self) -> Mapping[str, str] | None:
-        """HTTP headers attached to each export request."""
-
-    @property
-    def timeout(self) -> float | None:
-        """Maximum seconds one export attempt holds."""
-
-    @property
-    def compression(self) -> Compression | None:
-        """HTTP payload compression scheme."""
-
-    def exporter(self) -> trace_exporter.OTLPSpanExporter:
-        """Returns a new OTLP HTTP span exporter posting to this collector."""
-
-
-type ConfigDigest = tuple[str, int, object, int, bool, Option[tuple[str | None, tuple[tuple[str, str], ...] | None, float | None, Compression | None]]]
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
@@ -64,14 +39,14 @@ class Telemetry(AbstractContextManager["Telemetry"]):
     """Extension log file, fault deduplication, and OTLP span export entered first in registration scope.
 
     `logs` holds `<extension id>.log` under the extension's user folder, appending JSON records under one cross-process lock.
-    `configured` hashes the active log settings, collector parameters, and `bpy.app.online_access` flag so unchanged Preferences edits are zero-cost no-ops instead of tearing down and reopening OpenTelemetry providers.
+    `configured` reopens the provider when log settings, active collector options, or online access changes.
     """
 
     # --- [STATE]
 
     __slots__ = (
         "_collector",
-        "_digest",
+        "_configuration",
         "_export",
         "_extension",
         "_flushed",
@@ -96,8 +71,8 @@ class Telemetry(AbstractContextManager["Telemetry"]):
         self.logger, self.settings = logger(package), LogSettings()
         self.tracer = trace.get_tracer(package)
         self._export: Option[TracerProvider] = NOTHING
-        self._collector: Option[SpanCollector] = NOTHING
-        self._digest: Option[ConfigDigest] = NOTHING
+        self._collector: Option[Collector] = NOTHING
+        self._configuration: tuple[LogSettings, Option[Collector], bool] | None = None
         self._logged: set[str] = set()
         self._lock = RLock()
 
@@ -120,7 +95,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
     def __enter__(self) -> Self:
         """Opens the log file and attaches load/save/render handlers until scope exit."""
         self._opened(self.settings, NOTHING)
-        self._digest = Some(config_digest(self.settings, NOTHING, online=bpy.app.online_access))
+        self._configuration = (self.settings, NOTHING, bpy.app.online_access)
 
         bpy.app.handlers.load_post.append(self._loaded)
         self._scope.callback(bpy.app.handlers.load_post.remove, self._loaded)
@@ -135,16 +110,17 @@ class Telemetry(AbstractContextManager["Telemetry"]):
     @override
     def __exit__(self, *_: object) -> None:
         """Unregisters handlers, flushes export, and closes the log file."""
-        self._digest = NOTHING
+        self._configuration = None
         self._scope.close()
         self._telemetry.close()
 
-    def _opened(self, settings: LogSettings, collector: Option[SpanCollector], /) -> None:
-        """Closes held log file and export, then reopens both under settings and online-access policy."""
+    def _opened(self, settings: LogSettings, collector: Option[Collector], /) -> None:
+        """Installs a replacement log handler and provider."""
+        handler = settings.handler(self.path, service=self._service, version=self._version)
         self._telemetry.close()
         self.logger.setLevel(settings.severity)
-        self.settings, self._collector = settings, collector.filter(lambda _: bpy.app.online_access)
-        handler = self._telemetry.enter_context(closing(self.handler(self.path)))
+        self.settings, self._collector = settings, collector
+        self._telemetry.enter_context(closing(handler))
         self.logger.addHandler(handler)
         self._telemetry.callback(self.logger.removeHandler, handler)
         self._telemetry.enter_context(unhandled(self.logger, self._package))
@@ -153,22 +129,21 @@ class Telemetry(AbstractContextManager["Telemetry"]):
         self._telemetry.callback(held.shutdown)
         self._telemetry.callback(self._flushed)
 
-    def configured(self, settings: LogSettings, collector: Option[SpanCollector], /) -> Outcome[None]:
+    def configured(self, settings: LogSettings, collector: Option[Collector], /) -> Outcome[None]:
         """Reopens log file and span export only when active settings, collector, or online access changed.
 
         Returns:
             Ok when unchanged or reopened, `UNWRITABLE` fault when the log folder refuses creation.
         """
-        target = config_digest(settings, collector, online=bpy.app.online_access)
-        if self._digest == Some(target):
-            return Ok(None)
+        online = bpy.app.online_access
+        active = collector.filter(lambda _: online).map(lambda target: replace(target, headers=MappingProxyType(dict(target.headers))) if target.headers is not None else target)
+        configuration = (settings, active, online)
 
         def applied() -> None:
-            self._digest = NOTHING
-            self._opened(settings, collector)
-            self._digest = Some(target)
+            self._opened(settings, active)
+            self._configuration = configuration
 
-        return catch(applied, exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, self.path))
+        return Ok(None) if configuration == self._configuration else catch(applied, exception=OSError)().map_error(partial(Fault.of, Reason.UNWRITABLE, self.path))
 
     @contextmanager
     def commanded(self, command: str, /) -> Generator[None]:
@@ -177,7 +152,7 @@ class Telemetry(AbstractContextManager["Telemetry"]):
         Yields:
             Nothing while the process records as the command.
         """
-        self._digest = NOTHING
+        self._configuration = None
         self._telemetry.close()
         self._service = command
         os.environ.update({OTEL_SDK_DISABLED: "true"} if not bpy.app.online_access else {})
@@ -241,25 +216,14 @@ class Telemetry(AbstractContextManager["Telemetry"]):
     def reported[**P, T](self, callback: Callable[P, Outcome[T]], /) -> Callable[P, Option[T]]:
         """Wraps callback to return Some(value) on success, or Nothing after logging its faults."""
 
+        @wraps(callback)
         def translated(*args: P.args, **kwargs: P.kwargs) -> Option[T]:
             """Logs faults, returning Option."""
             return self.settled(callback(*args, **kwargs))
 
-        translated.__name__ = getattr(callback, "__name__", translated.__name__)
-        translated.__qualname__ = getattr(callback, "__qualname__", translated.__qualname__)
-        translated.__doc__ = getattr(callback, "__doc__", translated.__doc__)
         return translated
-
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-def config_digest(settings: LogSettings, collector: Option[SpanCollector], /, *, online: bool) -> ConfigDigest:
-    """Computes a comparable digest over active log settings, online flag, and effective collector options."""
-    active = collector.filter(lambda _: online).map(lambda target: (target.endpoint, None if target.headers is None else tuple(sorted(target.headers.items())), target.timeout, target.compression))
-    return (settings.level, settings.size, settings.age, settings.files, online, active)
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["SpanCollector", "Telemetry"]
+__all__ = ["Telemetry"]

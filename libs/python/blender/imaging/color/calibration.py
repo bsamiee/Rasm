@@ -17,7 +17,8 @@ import OpenImageIO
 import PyOpenColorIO
 import scipy.linalg
 
-from rasm.records import Case, Fault, Outcome, paired, Reason
+from rasm.records.faults import Fault, Outcome, paired, Reason
+from rasm.records.fields import Case
 
 from ..errors import ImagingReason
 from ..files.buffers import Frozen

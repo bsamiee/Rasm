@@ -10,7 +10,8 @@ from mypy.subtypes import is_subtype
 from mypy.types import AnyType, flatten_nested_unions, get_proper_type, Instance, is_named_instance, TupleType, Type, TypeOfAny
 from refurb.checks.common import stringify
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import EMPTY, formals, typed
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -90,7 +91,7 @@ class ErrorIteratedAbsence(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each operand a loop, unpacking, delegation, membership test, or iterable parameter reads."""
         operands = chain(
             ((found.expr, _typed(found.expr)) for found in file.nodes(StarExpr, YieldFromExpr)),

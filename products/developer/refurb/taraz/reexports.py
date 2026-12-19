@@ -3,7 +3,8 @@
 from collections.abc import Iterable
 from typing import override, Self
 
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 
 # --- [ERRORS] ---------------------------------------------------------------------------
 
@@ -31,7 +32,7 @@ class ErrorReexport(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each `__all__` item naming an imported module or a declaration whose full name lies outside the module."""
         return (
             cls.at(item, f"`__all__` exports `{item.value}`, a name the module imports, import it from its own module at each consumer and list only names the module declares")

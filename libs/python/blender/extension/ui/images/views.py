@@ -1,13 +1,12 @@
 """Image editor views, Blender 5.4 Render Viewer queries, cached quad outlines, and normalized frame cages."""
 
-from collections import OrderedDict
 from collections.abc import Callable
-from functools import partial, wraps
+from functools import lru_cache, partial, wraps
 import math
 from typing import Annotated, ClassVar, Final, Literal, Self, TYPE_CHECKING
 
 import bpy
-from expression import NOTHING, Ok, Option, option, Some, try_downcast
+from expression import Error, NOTHING, Ok, Option, option, Some, try_downcast
 from expression.collections import seq
 from expression.extra.result import catch
 import gpu
@@ -17,10 +16,11 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import Fault, joined, Outcome, paired, Reason
+from rasm.records.faults import Fault, joined, Outcome, paired, Reason
 
 from ...commands.invocations import Pick
-from ...commands.operators import Answer, Call, called, Done, Empty, Operator
+from ...commands.native import called
+from ...commands.operators import Answer, Call, Done, Empty, Operator
 from ...data.lifecycle.identity import Identity, Key
 from ...data.lifecycle.registration import Acquisitions
 from ...data.rna.conditions import Condition, Setting
@@ -28,29 +28,20 @@ from ...data.rna.descriptors import Descriptor
 from ...data.rna.paths import rna_definition, root_in, rooted
 from ...errors import HostReason
 from ..drawing.canvas import Canvas, ColorTransfer, configured, draw_batch, DrawType, programs, Rect
-from ..drawing.handlers import Drawing, Overlay, Part, Refresh
+from ..drawing.handlers import Drawing, DrawingPart, Overlay, Part, Refresh
 from ..elements.gizmos import Gizmo, GizmoGroup, TargetHandler
 from ..elements.panels import Beside, Sidebar
 from ..resources.previews import Texture, uploaded
-from ..resources.theme import Color, display_color, Metrics, Shade
-from ..screens.areas import AreaQuery, Arrangement, EditorState, Located, region_in, render_viewer_image
+from ..resources.theme import Color, display_color, Metrics
+from ..screens.areas import AreaQuery, Arrangement, editor_image, EditorState, Located, region_in
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [TYPES] ----------------------------------------------------------------------------
-
-type EdgeCacheKey = tuple[tuple[tuple[float, float], ...], int, int]
-
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
 HANDLE: Final = 0.2
-MAX_EDGE_BATCHES: Final = 64
 WINDOW: Final = Setting(descriptor=Descriptor(root=bpy.types.Context, owner=("region",), prop=rna_definition(bpy.types.Region).properties["type"]), accepted=("WINDOW",))
-
-# --- [STATE] ----------------------------------------------------------------------------
-
-EDGE_BATCHES: Final[OrderedDict[EdgeCacheKey, gpu.types.GPUBatch]] = OrderedDict()
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
@@ -167,38 +158,6 @@ class Masks(msgspec.Struct, frozen=True, kw_only=True):
                 return
 
 
-class Edges(msgspec.Struct, frozen=True, kw_only=True):
-    """Part outlining a frame quad in a theme color with geometry + viewport cached `GPUBatch`."""
-
-    draw_type: ClassVar[DrawType] = "POST_VIEW"
-    quad: Callable[[bpy.types.Context], Outcome[Option[FrameQuad]]]
-    role: Callable[[bpy.types.ThemeUserInterface], Shade]
-
-    def read(self, _metrics: Metrics, /) -> Outcome[Option[gpu.types.GPUBatch]]:
-        """Looks up or builds the closed corner strip batch keyed by quad geometry and viewport dimensions."""
-        _, _, viewport_w, viewport_h = gpu.state.viewport_get()
-
-        def batched(held: FrameQuad) -> gpu.types.GPUBatch:
-            key: EdgeCacheKey = (held.corners, viewport_w, viewport_h)
-            cached = EDGE_BATCHES.get(key)
-            if cached is not None:
-                EDGE_BATCHES.move_to_end(key)
-                return cached
-            batch = batch_for_shader(gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR"), "LINE_STRIP", {"pos": (*held.corners, held.corners[0])})
-            EDGE_BATCHES[key] = batch
-            EDGE_BATCHES.move_to_end(key)
-            if len(EDGE_BATCHES) > MAX_EDGE_BATCHES:
-                EDGE_BATCHES.popitem(last=False)
-            return batch
-
-        return self.quad(bpy.context).map(lambda found: found.map(batched))
-
-    def drawn(self, state: gpu.types.GPUBatch, canvas: Canvas, /) -> None:
-        """Draws the cached strip in the role's theme color."""
-        lines = canvas.lines(1.0)
-        draw_batch(state, configured(lines, partial(lines[0].uniform_float, "color", display_color(self.role(canvas.metrics.preferences.themes[0].user_interface)))))
-
-
 # --- [CAGES]
 
 
@@ -236,7 +195,26 @@ class FrameRegion(msgspec.Struct, frozen=True, kw_only=True):
             for index in range(len(FrameQuad().corners) if self.corners else 0)
         )
         group = GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(*corners, cage), read=self.held, condition=Some(self.shown))
-        return (group, *((overlaid(Edges(quad=self.read, role=lambda ui: ui.gizmo_primary), self.shown, self.refreshes), VIEW_PROGRAMS) if self.corners else ()))
+        match self.corners:
+            case False:
+                return (group,)
+            case True:
+
+                @lru_cache(maxsize=64)
+                def batched(quad: FrameQuad) -> gpu.types.GPUBatch:
+                    corners = quad.corners
+                    return batch_for_shader(gpu.shader.from_builtin("POLYLINE_UNIFORM_COLOR"), "LINE_STRIP", {"pos": (*corners, corners[0])})
+
+                def read(_metrics: Metrics) -> Outcome[Option[gpu.types.GPUBatch]]:
+                    return self.read(bpy.context).map(lambda found: found.map(batched))
+
+                def drawn(batch: gpu.types.GPUBatch, canvas: Canvas) -> None:
+                    program = canvas.lines(1.0)
+                    color = display_color(canvas.metrics.preferences.themes[0].user_interface.gizmo_primary)
+                    draw_batch(batch, configured(program, partial(program[0].uniform_float, "color", color)))
+
+                edges = DrawingPart(read=read, drawn=drawn, draw_type="POST_VIEW")
+                return (group, programs(batched.cache_clear), overlaid(edges, self.shown, self.refreshes))
 
     # --- [READS]
 
@@ -323,11 +301,6 @@ def image_type(kinds: tuple[str, ...]) -> Setting:
     return Setting(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, owner=("image",), prop=rna_definition(bpy.types.Image).properties["type"]), accepted=kinds)
 
 
-def active_render_image(scene: bpy.types.Scene, space: bpy.types.SpaceImageEditor, /) -> Option[bpy.types.Image]:
-    """Resolves the image displayed in a Blender 5.4 Render Viewer via `Scene.render_image` / `Scene.viewer_image`."""
-    return render_viewer_image(scene, space)
-
-
 def image_editor(shown: Condition) -> AreaQuery:
     """Returns the query over image editors whose space `shown` accepts."""
     return AreaQuery(space=bpy.types.SpaceImageEditor, ui_type=Some("IMAGE_EDITOR"), shows=Some(shown))
@@ -336,29 +309,24 @@ def image_editor(shown: Condition) -> AreaQuery:
 def framed(region: bpy.types.Region) -> Rect:
     """Returns the displayed frame's rectangle in region pixels without NumPy wrapping."""
     view = region.view2d
-    raw_left, raw_bottom = view.region_to_view(0.0, 0.0)
-    raw_right, raw_top = view.region_to_view(float(region.width), float(region.height))
-    left, bottom, right, top = float(raw_left), float(raw_bottom), float(raw_right), float(raw_top)
-    if not all(map(math.isfinite, (left, bottom, right, top))) or right <= left or top <= bottom or region.width <= 0 or region.height <= 0:
-        return Rect(x=0.0, y=0.0, width=0.0, height=0.0)
-    width, height = region.width / (right - left), region.height / (top - bottom)
-    return Rect(x=-left * width, y=-bottom * height, width=width, height=height)
+    low, high = view.region_to_view(0.0, 0.0), view.region_to_view(float(region.width), float(region.height))
+    left, bottom, right, top = float(low[0]), float(low[1]), float(high[0]), float(high[1])
+    match all(map(math.isfinite, (left, bottom, right, top))) and right > left and top > bottom and region.width > 0 and region.height > 0:
+        case True:
+            width, height = region.width / (right - left), region.height / (top - bottom)
+            return Rect(x=-left * width, y=-bottom * height, width=width, height=height)
+        case False:
+            return Rect(x=0.0, y=0.0, width=0.0, height=0.0)
 
 
 def displayed_aspect(context: bpy.types.Context) -> Outcome[float]:
     """Returns the shown image's aspect from its editor's main-region frame."""
     return (
-        rooted(bpy.types.SpaceImageEditor, context)
-        .bind(
-            lambda space: (
-                root_in(bpy.types.Scene, context)
-                .bind(lambda scene: active_render_image(scene, space))
-                .or_else_with(lambda: option.of_optional(space.image))
-                .to_result_with(partial(Fault.of, Reason.ABSENT, space, member="image"))
-            )
-        )
+        editor_image(context)
+        .to_result_with(partial(Fault.of, Reason.ABSENT, context.area, member="image"))
         .bind(lambda _: rooted(bpy.types.Area, context).bind(region_in))
         .map(framed)
+        .filter_with(lambda frame: frame.height > 0.0, lambda frame: Fault.of(Reason.ABSENT, frame, member="displayed image frame"))
         .map(lambda frame: frame.width / frame.height)
     )
 
@@ -410,15 +378,14 @@ def regioned(record: Picked, located: tuple[bpy.types.SpaceImageEditor, bpy.type
     zoom_x, zoom_y = float(space.zoom[0]), float(space.zoom[1])
     frame = framed(region)
     width, height = round(frame.width / zoom_x), round(frame.height / zoom_y)
-    raw_x, raw_y = region.view2d.region_to_view(record.x, record.y)
-    column, row = math.floor(float(raw_x) * width), math.floor(float(raw_y) * height)
-    if not (0 <= column < width and 0 <= row < height):
-        return option.of_optional(None).to_result_with(partial(Fault.of, Reason.ABSENT, space.image, member=f"pixel {column}, {row}"))
-    left = min(max((column - record.radius) / width, 0.0), 1.0)
-    bottom = min(max((row - record.radius) / height, 0.0), 1.0)
-    right = min(max((column + record.radius + 1) / width, 0.0), 1.0)
-    top = min(max((row + record.radius + 1) / height, 0.0), 1.0)
-    return Ok(FrameBox(left=left, bottom=bottom, right=right, top=top))
+    point = region.view2d.region_to_view(record.x, record.y)
+    column, row = math.floor(float(point[0]) * width), math.floor(float(point[1]) * height)
+    match 0 <= column < width and 0 <= row < height:
+        case False:
+            return Error(Fault.of(Reason.ABSENT, space.image, member=f"pixel {column}, {row}"))
+        case True:
+            radius = record.radius
+            return Ok(FrameBox(left=max(column - radius, 0) / width, bottom=max(row - radius, 0) / height, right=min(column + radius + 1, width) / width, top=min(row + radius + 1, height) / height))
 
 
 # --- [CAGES]
@@ -442,7 +409,6 @@ def cage_frame(pixels: NDArray[numpy.float64]) -> Matrix:
 RENDER_VIEWER: Final[Setting] = Setting(descriptor=Descriptor(root=bpy.types.SpaceImageEditor, prop=rna_definition(bpy.types.SpaceImageEditor).properties["is_render_viewer"]), accepted=(True,))
 RESULT: Final[Condition] = RENDER_VIEWER | image_type(("RENDER_RESULT",))
 RENDERED: Final = image_editor(RESULT)
-VIEW_PROGRAMS: Final = programs(EDGE_BATCHES.clear)
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
@@ -450,14 +416,12 @@ __all__ = [
     "HANDLE",
     "RENDER_VIEWER",
     "RESULT",
-    "VIEW_PROGRAMS",
     "FrameBox",
     "FrameQuad",
     "FrameRegion",
     "Masks",
     "Picked",
     "RenderView",
-    "active_render_image",
     "coverage",
     "displayed_aspect",
     "framed",

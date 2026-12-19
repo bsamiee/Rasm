@@ -9,7 +9,8 @@ from typing import override, Self
 from mypy.nodes import AwaitExpr, CallExpr, FuncDef, GeneratorExpr, Node
 
 from .edits import Edit
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import fullname
 from .traversal import evaluated
 
@@ -45,7 +46,7 @@ class ErrorBlockingCall(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports calls in a coroutine's body, the class bodies, decorators, and defaults it evaluates, and the first iterable of each generator inside it."""
 
         def parts(generator: GeneratorExpr) -> tuple[Node, ...]:

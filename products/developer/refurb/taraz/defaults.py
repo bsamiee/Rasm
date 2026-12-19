@@ -33,7 +33,8 @@ from mypy.types import CallableType
 from refurb.checks.common import is_bool_literal, is_equivalent, is_none_literal, stringify
 
 from .edits import Edit
-from .rules import File, Rule
+from .modules import Module
+from .rules import Rule
 from .symbols import classed, fullname, named, STRUCT, typed
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -115,7 +116,7 @@ class ErrorRestatedDefault(Rule):
 
     @override
     @classmethod
-    def found(cls, file: File, /) -> Iterable[Self]:
+    def found(cls, file: Module, /) -> Iterable[Self]:
         """Reports each keyword argument restating the literal default a final or same-module function or a `msgspec.Struct` field declares."""
         functions = frozenset((*(found for found in file.nodes(FuncDef) if not found.is_decorated), *(found.func for found in file.nodes(Decorator) if not found.decorators)))
         return (

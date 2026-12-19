@@ -13,10 +13,11 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import accumulated, Fault, Outcome, Reason, typed
+from rasm.records.faults import accumulated, Fault, Outcome, Reason, typed
 
+from ...data.lifecycle.acquisitions import Tier
 from ...data.lifecycle.identity import Identity
-from ...data.lifecycle.registration import Acquisitions, Declaration, Resource, Tier
+from ...data.lifecycle.registration import Acquisitions, Declaration, Resource
 from ...data.rna.paths import rna_definition
 from .previews import filled_u8, PREVIEWS
 from .theme import Color, display_color, Metrics, Theme

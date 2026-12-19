@@ -5,13 +5,14 @@ from functools import partial, reduce
 import msgspec
 import pytest
 
-from rasm.records import content_hash
-from rasm.testing import settled
+from rasm.records.stores import content_hash
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes, traced
+from rasm.testing.outcomes import settled
 from rasm.typography.builds import Construction
 from rasm.typography.faces.declaration import Face
-from rasm.typography.faces.glyphs import Joinings, Letter, Ligature, Source, VerticalMetrics
+from rasm.typography.faces.glyphs import Letter, Ligature, Source, VerticalMetrics
 from rasm.typography.faces.importing import imported
+from rasm.typography.faces.joining import Joinings
 from rasm.typography.rules.anchors import Anchors
 from rasm.typography.rules.fits import Outlines
 from rasm.typography.rules.joins import Joins
@@ -69,4 +70,3 @@ def test_metrics_measured(benchmark: BenchmarkFixture, face: Face, probe: tuple[
     assert vertical == built.source.metrics
     assert vertical.win_ascent >= vertical.ascender > 0 > vertical.descender >= -vertical.win_descent
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(vertical)), **counted(run, calls=2)}
-

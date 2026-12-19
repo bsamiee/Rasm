@@ -10,9 +10,11 @@ from typing import get_protocol_members, Protocol, runtime_checkable, TypeIs
 import bpy
 from expression.collections import seq
 
-from rasm.blender.data import assigned, RnaPath, Value
+from rasm.blender.data.rna.descriptors import Value
+from rasm.blender.data.rna.paths import RnaPath
+from rasm.blender.data.rna.snapshots import assigned
 from rasm.blender_host.runner import GpuBackend
-from rasm.testing import settled
+from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -92,9 +94,13 @@ def _is_cycles_preferences(value: object, /) -> TypeIs[_CyclesPreferences]:
 def _cycles_devices() -> tuple[_CyclesPreferences, _CyclesDevices] | None:
     preferences = bpy.context.preferences
     addon = None if preferences is None else preferences.addons.get("cycles")
-    cprefs = None if addon is None else addon.preferences
-    native = sys.modules.get("_cycles")
-    return (cprefs, native) if _is_cycles_preferences(cprefs) and isinstance(native, _CyclesDevices) else None
+    preferences_value: object = None if addon is None else addon.preferences
+    native: object = sys.modules.get("_cycles")
+    match preferences_value, native:
+        case candidate, _CyclesDevices() as module if _is_cycles_preferences(candidate):
+            return candidate, module
+        case _:
+            return None
 
 
 def _eligible_devices(backend: ComputeBackend, devices: Iterable[_DeviceInfo], /) -> tuple[_DeviceInfo, ...]:

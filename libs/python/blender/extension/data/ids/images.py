@@ -2,6 +2,7 @@
 
 from contextlib import AbstractContextManager, ExitStack
 from functools import partial
+from math import prod
 import os
 from pathlib import Path
 from typing import Literal, Self
@@ -14,7 +15,7 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 from ...errors import HostReason
 from ..rna.descriptors import Value
@@ -138,37 +139,38 @@ def load_imbuf(path: Path, region: Region | None = None) -> Outcome[NDArray[nump
 # --- [PIXELS]
 
 
-def read_pixels_into(image: bpy.types.Image, buf: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
-    """Copies image pixels directly into caller-owned float32 buffer via `image.pixels.foreach_get`.
-
-    Primary host read path for all `bpy.types.Image` instances (packed, generated, painted, `//`-relative).
-
-    Returns:
-        The caller's filled buffer, or a fault if the image or buffer cannot be read.
-    """
-    if image.type == "MULTILAYER":
-        return Error(Fault.of(Reason.UNMET, image, member="single-layer image"))
+def pixel_shape(image: bpy.types.Image, /) -> Outcome[tuple[int, int, int]]:
     width, height = int(image.size[0]), int(image.size[1])
-    channels = image.channels
-    if width <= 0 or height <= 0 or channels <= 0:
-        return Error(Fault.of(Reason.ABSENT, image, member=image.filepath))
-    expected = (height, width, channels)
-    flat_size = height * width * channels
-    if buf.dtype != numpy.float32 or not buf.flags.c_contiguous or buf.shape not in {expected, (flat_size,)}:
-        return Error(Fault.of(Reason.OUTSIDE, image, (buf.shape, buf.dtype), member=f"contiguous float32 buffer of shape {expected}"))
-    return catch(image.pixels.foreach_get, exception=TypeError)(buf.reshape(-1)).map_error(partial(Fault.of, HostReason.REFUSED, image)).map(lambda _: buf)
+    shape = (height, width, image.channels)
+    match image.type:
+        case "MULTILAYER":
+            return Error(Fault.of(Reason.UNMET, image, member="single-layer image"))
+        case _ if min(shape) <= 0:
+            return Error(Fault.of(Reason.ABSENT, image, member=image.filepath))
+        case _:
+            return Ok(shape)
+
+
+def copied_pixels(image: bpy.types.Image, buffer: NDArray[numpy.float32], /) -> Outcome[NDArray[numpy.float32]]:
+    return catch(image.pixels.foreach_get, exception=TypeError)(buffer.reshape(-1)).map_error(partial(Fault.of, HostReason.REFUSED, image)).map(lambda _: buffer)
+
+
+def read_pixels_into(image: bpy.types.Image, buf: NDArray[numpy.float32]) -> Outcome[NDArray[numpy.float32]]:
+    """Copies pixels into a caller-owned contiguous float32 buffer with matching shape or element count."""
+
+    def copied(shape: tuple[int, int, int], /) -> Outcome[NDArray[numpy.float32]]:
+        match buf.dtype == numpy.float32 and buf.flags.c_contiguous, buf.shape:
+            case True, current if current == shape or current == (prod(shape),):
+                return copied_pixels(image, buf)
+            case _:
+                return Error(Fault.of(Reason.OUTSIDE, image, (buf.shape, buf.dtype), member=f"contiguous float32 buffer of shape {shape}"))
+
+    return pixel_shape(image).bind(copied)
 
 
 def pixels(image: bpy.types.Image) -> Outcome[NDArray[numpy.float32]]:
     """Reads float32 pixels bottom row first as `(height, width, channels)`, refusing `MULTILAYER` or empty buffers."""
-    if image.type == "MULTILAYER":
-        return Error(Fault.of(Reason.UNMET, image, member="single-layer image"))
-    width, height = int(image.size[0]), int(image.size[1])
-    channels = image.channels
-    if width <= 0 or height <= 0 or channels <= 0:
-        return Error(Fault.of(Reason.ABSENT, image, member=image.filepath))
-    plane = numpy.empty((height, width, channels), dtype=numpy.float32)
-    return read_pixels_into(image, plane)
+    return pixel_shape(image).bind(lambda shape: copied_pixels(image, numpy.empty(shape, dtype=numpy.float32)))
 
 
 def aspect(image: bpy.types.Image) -> Outcome[float]:
@@ -199,13 +201,15 @@ def filled(image: bpy.types.Image, plane: NDArray[numpy.float32]) -> Outcome[Non
 
 def unassociated(plane: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
     """Converts premultiplied RGBA float32 pixels to straight alpha without external imaging libraries."""
-    if plane.shape[-1] != 4:
-        return plane
-    result = numpy.array(plane, dtype=numpy.float32, copy=True)
-    alpha = result[..., 3:4]
-    numpy.divide(result[..., :3], alpha, out=result[..., :3], where=alpha > 0.0)
-    result[..., :3] = numpy.where(alpha > 0.0, result[..., :3], numpy.float32(0.0))
-    return result
+    match plane.shape[-1]:
+        case 4:
+            result = numpy.zeros_like(plane)
+            alpha = plane[..., 3:4]
+            result[..., 3:4] = alpha
+            numpy.divide(plane[..., :3], alpha, out=result[..., :3], where=alpha > 0.0)
+            return result
+        case _:
+            return plane
 
 
 def straight_alpha(image: bpy.types.Image) -> bool:

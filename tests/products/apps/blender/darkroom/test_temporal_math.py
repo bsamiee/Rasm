@@ -11,8 +11,8 @@ from numpy.typing import NDArray
 import pytest
 
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.testing import settled
 from rasm.testing.arrays import uniform_rgba
+from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

@@ -48,7 +48,7 @@ class _Manifest(msgspec.Struct, frozen=True, rename="kebab"):
     def entries(self) -> Iterator[tuple[str, str]]:
         """Modules and names the manifest starts as commands and entry points."""
         return (
-            (module, name)
+            (module, name.partition(".")[0])
             for group in (self.project.scripts, self.project.gui_scripts, *self.project.entry_points.values())
             for target in group.values()
             for module, _, name in (target.partition(":"),)

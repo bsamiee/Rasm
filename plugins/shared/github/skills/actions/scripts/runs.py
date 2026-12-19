@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --locked --script
 # /// script
 # requires-python = ">=3.15"
-# dependencies = ["anyio", "cyclopts", "duckdb", "expression", "httpx2", "msgspec"]
+# dependencies = ["anyio", "cyclopts", "duckdb", "expression", "httpx2", "more-itertools", "msgspec"]
 #
 # [tool.uv]
 # prerelease = "allow"
@@ -35,10 +35,11 @@ from cyclopts import App, Parameter, validators
 import msgspec
 lazy import anyio
 lazy import duckdb
-lazy from expression import Error, fst, Ok, Result, Some
+lazy from expression import Error, fst, Ok, Result, snd, Some
 lazy from expression.collections import seq
 lazy from expression.extra.result import catch
 lazy import httpx2
+lazy from more_itertools import map_reduce
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -268,37 +269,33 @@ class _Trace(msgspec.Struct, frozen=True, gc=False):
     @classmethod
     def read(cls, archive: zipfile.ZipFile, job: _Job, ran: tuple[_Step, ...], layout: Mapping[int, str] | str, /) -> _Trace:
         failed = frozenset(step.number for step in ran if step.conclusion in _FAILED)
-        image, body = _logged(archive, ran, failed, layout)
+        first = ran[0].number
+        body = map_reduce(_logged(archive, ran, failed, layout), keyfunc=fst, valuefunc=snd, reducefunc=tuple)
         facts = {
             fact: value
-            for line in takewhile(lambda line: line != "##[endgroup]", dropwhile(lambda line: line != "##[group]Runner Image", image))
+            for line in takewhile(lambda line: line != "##[endgroup]", dropwhile(lambda line: line != "##[group]Runner Image", body.get(first, ())))
             for fact, sep, value in (line.partition(": "),)
             if sep
         }
         return cls(
             job.id,
             tuple(
-                sorted(
-                    (
-                        _Event(number, outcome, _KEY_END.split(content[event.end() :], maxsplit=1)[0])
-                        for number, content in body
-                        if (event := _EVENT.match(content)) and (outcome := event.lastgroup) is not None
-                    ),
-                    key=lambda event: event.step,
-                )
+                _Event(number, outcome, _KEY_END.split(content[event.end() :], maxsplit=1)[0])
+                for number, lines in sorted(body.items())
+                for content in lines
+                if (event := _EVENT.match(content)) and (outcome := event.lastgroup) is not None
             ),
-            tuple(_Failure.read(step.number, [content for number, content in body if number == step.number]) for step in ran if step.number in failed),
+            tuple(_Failure.read(step.number, body.get(step.number, ())) for step in ran if step.number in failed),
             facts.get("Image"),
             facts.get("Version"),
         )
 
 
-def _logged(archive: zipfile.ZipFile, ran: tuple[_Step, ...], failed: frozenset[int], layout: Mapping[int, str] | str, /) -> tuple[Iterable[str], tuple[tuple[int, str], ...]]:
+def _logged(archive: zipfile.ZipFile, ran: tuple[_Step, ...], failed: frozenset[int], layout: Mapping[int, str] | str, /) -> Iterator[tuple[int, str]]:
     first = ran[0].number
     match layout:
         case str(member):
-            text = archive.read(member).decode("utf-8", "replace")
-            lines = (_ANSI.sub("", text) if "\x1b" in text else text).splitlines()
+            lines = _log_text(archive.read(member)).splitlines()
             bounds = tuple(
                 _Bound(
                     step.number,
@@ -309,15 +306,9 @@ def _logged(archive: zipfile.ZipFile, ran: tuple[_Step, ...], failed: frozenset[
                 for step in ran
                 if step.started_at
             )
-            return (
-                (content for number, content in _scanned(bounds, lines, lambda _: True) if number == first),
-                tuple((number, content) for number, content in _scanned(bounds, lines, lambda line: bool(failed) or "Cache " in line) if failed or content.startswith("Cache "))
-                if failed or "Cache " in text
-                else (),
-            )
+            yield from ((number, content) for number, content in _scanned(bounds, lines) if number == first or number in failed or content.startswith("Cache "))
         case steps:
-            read = {number: _log_lines(raw) for number, member in steps.items() if b"Cache " in (raw := archive.read(member)) or number == first or number in failed}
-            return read.get(first, ()), tuple((number, line) for number, lines in read.items() for line in lines)
+            yield from ((number, line) for number, member in steps.items() if b"Cache " in (raw := archive.read(member)) or number == first or number in failed for line in _log_lines(raw))
 
 
 class _Logs(msgspec.Struct, frozen=True, gc=False):
@@ -337,7 +328,8 @@ class _Logs(msgspec.Struct, frozen=True, gc=False):
         named = Counter(name for name, _, _ in running)
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
             members = tuple((*member.rpartition("/"), member) for member in archive.namelist())
-            tops = tuple((hit[2], bool(hit[1]), member) for _, slash, file, member in members if not slash and (hit := _WHOLE_LOG.fullmatch(file)))
+            tops = (((hit[2], bool(hit[1])), member) for _, slash, file, member in members if not slash and (hit := _WHOLE_LOG.fullmatch(file)))
+            whole = map_reduce(tops, keyfunc=fst, valuefunc=snd, reducefunc=tuple)
             nested = sorted((folder, int(hit[1]), member) for folder, slash, file, member in members if slash and (hit := _STEP_LOG.fullmatch(file)))
             repeated = Counter((folder, number) for folder, number, _ in nested)
             steps = {folder: {number: member for _, number, member in group if repeated[folder, number] == 1} for folder, group in groupby(nested, key=lambda entry: entry[0])}
@@ -346,10 +338,10 @@ class _Logs(msgspec.Struct, frozen=True, gc=False):
                 for name, job, ran in running
                 if named[name] == 1
                 for by_step in (steps.get(name, {}),)
-                for files in (tuple(member for owner, legacy, member in tops if owner == name and not legacy) or tuple(member for owner, legacy, member in tops if owner == name and legacy),)
+                for files in (whole.get((name, False)) or whole.get((name, True), ()),)
                 for layout in ((by_step,) if by_step else files if len(files) == 1 else ())
             )
-        found = {name for name, _, _ in tops} | steps.keys()
+        found = {name for name, _ in whole} | steps.keys()
         return cls(attempt, _Archive.READ, tuple(trace for _, trace in matched), len(running) - len(matched), len(found - {name for name, _ in matched}))
 
 
@@ -434,7 +426,7 @@ class _Run(msgspec.Struct, frozen=True, gc=False):
         }
         blocks = {key: tuple(_VARYING.sub("#", line) for line in f.lines) for key, f in captured.items() if f.lines}
         names = {job.id: job.name for job in failed}
-        repeats = {block: {job: names[job] for job, number in targets if blocks.get((job, number)) == block} for block in dict.fromkeys(blocks[key] for key in targets if key in blocks)}
+        repeats = map_reduce(((blocks[key], key[0]) for key in targets if key in blocks), keyfunc=fst, valuefunc=snd, reducefunc=lambda ids: {job: names[job] for job in ids})
         rows = [
             {"name": job.name, "result": job.conclusion, "runner": ",".join(job.labels), "image": trace.image, "version": trace.version}
             | {"queue": job.started_at - job.created_at, "duration": (job.completed_at or job.started_at) - job.started_at}
@@ -733,9 +725,13 @@ def _section(label: str, rows: Sequence[Mapping[str, object]], /, **fields: obje
 # --- [LOGS]
 
 
-def _log_lines(raw: bytes, /) -> list[str]:
+def _log_text(raw: bytes, /) -> str:
     text = raw.decode("utf-8", "replace")
-    return _STAMP.sub("", _ANSI.sub("", text) if "\x1b" in text else text).splitlines()
+    return _ANSI.sub("", text) if "\x1b" in text else text
+
+
+def _log_lines(raw: bytes, /) -> list[str]:
+    return _STAMP.sub("", _log_text(raw)).splitlines()
 
 
 def _stamped(line: str, /) -> tuple[str | None, str]:
@@ -759,11 +755,10 @@ def _advanced(bounds: tuple[_Bound, ...], state: tuple[tuple[_Bound, ...], int],
             return (*opened, *(nsmallest(1, following, key=lambda bound: (bound.name != name, bound.name == "Wait" or bound.name.startswith("Wait for all background "))) if opens else ())), nested
 
 
-def _scanned(bounds: tuple[_Bound, ...], lines: Sequence[str], relevant: Callable[[str], bool], /) -> Iterator[tuple[int, str]]:
+def _scanned(bounds: tuple[_Bound, ...], lines: Sequence[str], /) -> Iterator[tuple[int, str]]:
     return (
         (next((bound.number for bound in reversed(opened) if bound.holds(stamp)), opened[-1].number), content)
         for (opened, _), line in zip(islice(accumulate(lines, partial(_advanced, bounds), initial=(bounds[:1], 0)), 1, None), lines, strict=True)
-        if relevant(line)
         for stamp, content in (_stamped(line),)
     )
 

@@ -13,7 +13,7 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 from expression.collections import seq
 
-from rasm.records import Fault, Faults, Outcome
+from rasm.records.faults import Fault, Faults, Outcome
 
 from ...errors import HostReason
 from ..rna.paths import root_in

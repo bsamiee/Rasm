@@ -18,7 +18,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -240,38 +240,45 @@ def premultiplied(values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
     return out
 
 
-def applied(operation: PyOpenColorIO.CPUProcessor | Callable[[NDArray[numpy.float32]], NDArray[numpy.float32]], values: NDArray[numpy.float32]) -> NDArray[numpy.float32]:
-    """Applies an OCIO CPUProcessor or straight-RGB callable to associated colors in at most two working buffers, preserving zero-alpha additive RGB and bit-exact alpha."""
+def applied(operation: PyOpenColorIO.CPUProcessor | Callable[[NDArray[numpy.float32]], NDArray[numpy.float32]], values: NDArray[numpy.float32], *, straight: bool = False) -> NDArray[numpy.float32]:
+    """Transforms RGB in associated or straight colors, preserving zero-alpha additive RGB and bit-exact alpha."""
     out = numpy.array(values, dtype=numpy.float32, copy=True, order="C")
     channels = out.shape[-1]
-    if channels < 4:
-        match operation:
-            case PyOpenColorIO.CPUProcessor():
-                if out.size > 0:
+    match operation, channels:
+        case PyOpenColorIO.CPUProcessor(), count if count < 4:
+            match out.size:
+                case 0:
+                    return out
+                case _:
                     operation.applyRGB(out)
-                return out
-            case _:
-                return numpy.ascontiguousarray(operation(out), dtype=numpy.float32)
-    alpha = values[..., 3]
-    positive = alpha > 0.0
-    has_positive = bool(numpy.any(positive))
-    scale = numpy.where(positive, alpha, numpy.float32(1.0))
-    if has_positive:
-        out[..., :3] /= scale[..., None]
-    match operation:
-        case PyOpenColorIO.CPUProcessor():
-            if out.size > 0:
-                if channels == 4:
-                    operation.applyRGBA(out)
-                else:
-                    rgba_slice = numpy.ascontiguousarray(out[..., :4])
-                    operation.applyRGBA(rgba_slice)
-                    out[..., :4] = rgba_slice
-            out[..., 3] = alpha
+                    return out
+        case _, count if count < 4 and not isinstance(operation, PyOpenColorIO.CPUProcessor):
+            return numpy.ascontiguousarray(operation(out), dtype=numpy.float32)
         case _:
-            out[..., :3] = operation(out[..., :3])
-    if has_positive:
-        out[..., :3] *= scale[..., None]
+            pass
+    alpha = values[..., 3:4]
+    scale = None if straight or not numpy.any(positive := alpha > 0.0) else numpy.where(positive, alpha, numpy.float32(1.0))
+    color = out[..., :3]
+    match scale:
+        case numpy.ndarray():
+            numpy.divide(color, scale, out=color)
+        case None:
+            pass
+    match operation:
+        case PyOpenColorIO.CPUProcessor() if out.size == 0:
+            return out
+        case PyOpenColorIO.CPUProcessor():
+            pixels = numpy.ascontiguousarray(out[..., :4])
+            operation.applyRGBA(pixels)
+            color[...] = pixels[..., :3]
+            out[..., 3:4] = alpha
+        case transform:
+            color[...] = transform(color)
+    match scale:
+        case numpy.ndarray():
+            numpy.multiply(color, scale, out=color)
+        case None:
+            pass
     return out
 
 

@@ -15,8 +15,7 @@ from typing import Annotated, Literal
 lazy from collections import Counter
 lazy from collections.abc import Container, Generator, Iterable, Mapping
 lazy import copy
-lazy from functools import partial
-lazy from itertools import accumulate, groupby
+lazy from itertools import accumulate, groupby, islice
 lazy from pathlib import Path, PurePosixPath
 lazy import re
 lazy import tempfile
@@ -187,19 +186,19 @@ def _indexed(memory: Path, /) -> tuple[str, tuple[_Issue, ...]]:
     lines = tuple((number, line, re.fullmatch(r"## [^\s#]+|- \[(?P<stem>[^\]\n]+)\]\((?P=stem)\.md\)(?: — .+)?", line)) for number, line in enumerate(previous.split("\n"), 1) if line.strip())
     listed = frozendict({stem: line for _, line, hit in lines if hit and (stem := hit["stem"])})
     foreign = (_Issue("warning", _INDEX_NAME, number, f"line dropped: {textwrap.shorten(line, _DESCRIPTION_LIMIT)}") for number, line, hit in lines if not hit)
-    paths = frozendict({path.stem: path for path in memory.glob(_TOPIC) if path.name != _INDEX_NAME})
-    fields = frozendict({stem: stem.partition("-")[0] for stem in paths})
-    read = frozendict(zip(paths, map(partial(_entry, listed, paths), paths.values()), strict=True))
-    shared = Counter(fields.values())
-    headings = frozendict({fields[stem]: f"## {fields[stem]}\n" for stem, (*_, kind) in read.items() if shared[fields[stem]] > 1 and kind in {"project", "reference"}})
-    entries = sorted((headings.get(fields[stem], ""), (stem, index_line)) for stem, (index_line, *_) in read.items())
+    paths = tuple(path for path in memory.glob(_TOPIC) if path.name != _INDEX_NAME)
+    stems = frozenset(path.stem for path in paths)
+    read = tuple((path.stem, path.stem.partition("-")[0], *_entry(listed, stems, path)) for path in paths)
+    shared = Counter(field for _, field, *_ in read)
+    headings = frozenset(field for _, field, _, _, kind in read if shared[field] > 1 and kind in {"project", "reference"})
+    entries = sorted((f"## {field}\n" if field in headings else "", (stem, index_line)) for stem, field, index_line, _, _ in read)
     text = "\n".join(heading + "".join(f"{line}\n" for _, (_, line) in group) for heading, group in groupby(entries, key=fst))
     sized = (
         _Issue("error" if size > limit else "warning", _INDEX_NAME, 1, f"index: {size} {unit}, {f'load limit {limit}' if size > limit else f'compaction from {limit * 4 // 5}'}")
         for size, (limit, unit) in zip((text.count("\n"), len(text.strip().encode("utf-16-le")) // 2), ((200, "lines"), (25_000, "characters")), strict=True)
         if size * 5 >= limit * 4
     )
-    issues = (*foreign, *(issue for _, found, _ in read.values() for issue in found), *sized)
+    issues = (*foreign, *(issue for _, _, _, found, _ in read for issue in found), *sized)
     return text, tuple(sorted(issues, key=lambda issue: (issue.path, issue.line, issue.message)))
 
 
@@ -303,7 +302,7 @@ def _reversal(repo: pygit2.Repository, /) -> Result[tuple[pygit2.Commit, pygit2.
             head = repo.head.peel(pygit2.Commit)
             newest = repo.walk(head.id, pygit2.enums.SortMode.TOPOLOGICAL | pygit2.enums.SortMode.TIME)
             walked = accumulate(newest, lambda held, commit: (fst(held) | {commit.message_trailers.get("Reverts", "").lower()}, commit), initial=(frozenset[str](), head))
-            match next((commit for reverted, commit in walked if commit.message_trailers.get("Source") == "dream" and str(commit.id) not in reverted), None):
+            match next((commit for reverted, commit in islice(walked, 1, None) if commit.message_trailers.get("Source") == "dream" and str(commit.id) not in reverted), None):
                 case None:
                     return Error(_Refusal("undo: no un-reverted dream commit found"))
                 case target:
@@ -396,7 +395,9 @@ def undo(memory: Path, /) -> tuple[_Row, ...]:
                     case Error(refusal):
                         return (refusal,)
                     case Ok((head, target, before, undone)):
-                        seq.iter(lambda path: repo.checkout_tree(before, strategy=pygit2.enums.CheckoutStrategy.SAFE | pygit2.enums.CheckoutStrategy.DISABLE_PATHSPEC_MATCH, paths=[path]))(undone)
+                        seq.iter(lambda paths: repo.checkout_tree(before, strategy=pygit2.enums.CheckoutStrategy.SAFE | pygit2.enums.CheckoutStrategy.DISABLE_PATHSPEC_MATCH, paths=paths))(
+                            (undone,) if undone else ()
+                        )
                         text, issues = _indexed(memory)
                         _written(memory / _INDEX_NAME, text)
                         tree_id = _staged(repo.index, None)

@@ -14,13 +14,17 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, combined, Fault, label, Outcome, paired, Reason
+from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason
+from rasm.records.fields import label
 
 from ...commands.invocations import Pick
 from ...commands.keymaps import Bindings, resolved, Row
-from ...commands.operators import Command, idname, Operation, Operator, Placement
+from ...commands.native import Operation
+from ...commands.operators import Command, Operator
+from ...commands.placements import idname, Placement
+from ...data.lifecycle.acquisitions import Tier
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import acquired_rows, Acquisitions, Tier
+from ...data.lifecycle.registration import acquired_rows, Acquisitions
 from ...data.rna.paths import rna_definition, Struct
 from ...errors import HostReason
 from ..drawing.handlers import DrawCallback, Drawing

@@ -9,7 +9,8 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 
-from rasm.records import accumulated, Fault, NonNegative, Outcome
+from rasm.records.faults import accumulated, Fault, Outcome
+from rasm.records.fields import NonNegative
 
 from ..errors import ImagingReason
 from ..files.buffers import checked, Frozen, pixels, unassociated

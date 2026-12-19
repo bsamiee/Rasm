@@ -11,7 +11,7 @@ from expression.extra.result import catch
 from mathutils import Vector
 import msgspec
 
-from rasm.records import Fault, Outcome, Reason
+from rasm.records.faults import Fault, Outcome, Reason
 
 from ...errors import HostReason
 from ..lifecycle.events import Change

@@ -12,8 +12,8 @@ from rasm.imaging.color.processors import converted, REC709_SCENE, WorkingSpace
 from rasm.imaging.errors import ImagingReason
 from rasm.imaging.geometry.frames import Homography, Quad
 from rasm.imaging.geometry.panoramas import Equirectangular, PanoramaView, Rectilinear
-from rasm.records import Reason
-from rasm.testing import refused, settled
+from rasm.records.faults import Reason
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

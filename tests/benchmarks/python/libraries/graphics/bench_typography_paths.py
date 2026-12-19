@@ -83,4 +83,3 @@ def test_outline_offset(benchmark: BenchmarkFixture, glyphs: tuple[tuple[tuple[P
     areas = tuple(map(area, benchmark(run)))
     assert all((moved - area(glyph)) * distance > 0 for moved, glyph in zip(areas, glyphs, strict=True))
     benchmark.extra_info |= {"digest": digest_bytes(msgspec.json.encode(tuple(round(moved, 1) for moved in areas))), **counted(run, calls=2)}
-

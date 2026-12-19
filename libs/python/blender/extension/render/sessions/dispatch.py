@@ -10,6 +10,7 @@ from pathlib import Path
 import posixpath
 from string import Formatter
 import time
+from types import ModuleType
 from typing import ClassVar, TYPE_CHECKING
 
 import bpy
@@ -18,44 +19,50 @@ from expression.collections import seq
 from expression.extra.result import catch
 import msgspec
 
-from rasm.records import accumulated, combined, content_hash, Fault, Faults, joined, label, Outcome, paired, Reason, RecordFile, typed
+from rasm.records.faults import accumulated, combined, Fault, Faults, joined, Outcome, paired, Reason, typed
+from rasm.records.fields import label
+from rasm.records.stores import content_hash, RecordFile
 from rasm.rendering.batch import supervision
+from rasm.rendering.batch.host import Program, RunCommand, RunFile
 from rasm.rendering.batch.notices import Cancelled, Completed, Estimated, Failed, Started, Test
+from rasm.rendering.batch.power import awake, shutdown
+from rasm.rendering.batch.processes import spawned
 from rasm.rendering.batch.queue import Ending, FixedCamera, FrameTime, Job, Liveness, MarkedCamera, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderFrames, RenderQueue
-from rasm.rendering.batch.supervision import awake, LocalMachine, Program, Run, RunCommand, RunFile, shutdown_cancelled, spawned, supervise
+from rasm.rendering.batch.supervision import LocalMachine, Run, shutdown_cancelled, supervise
 from rasm.rendering.outputs import NumberKey, Output
 
 from ...commands.invocations import Popup
-from ...commands.operators import BoundBody, Call, called, confirmed, Done, Empty, Operator
+from ...commands.native import called
+from ...commands.operators import BoundBody, Call, confirmed, Done, Empty, Operator
 from ...data.ids.ids import IdName
 from ...data.lifecycle.identity import Identity, Key
-from ...data.lifecycle.registration import Acquisitions, CliCommand, Declaration, Startup
+from ...data.lifecycle.registration import Acquisitions, Declaration, Startup
+from ...data.lifecycle.registries import CliCommand
 from ...data.rna.paths import rna, rooted, struct_at
 from ...data.rna.snapshots import assigned, Snapshot
 from ...files.sessions import saved
-from ...nodes.reconcile import nested
-from ...settings.attachments import TextRecord
+from ...nodes.trees import nested
+from ...settings.text import TextRecord
 from ...ui.elements.panels import Preference
 from ...ui.layout import rows
-from ...ui.layout.rows import FUNCTIONS, Label
+from ...ui.layout.rows import FUNCTIONS
 from ...ui.layout.sections import Section
+from ...ui.layout.text import Label
 from ..layers.passes import assign_use, layer_of, PassFlags, solo_uses, used
 from ..layers.routing import RoutingRow
 from ..outputs.framing import FrameSize
 from ..outputs.paths import OutputPath
 from ..outputs.results import RENDER_ORIGINS
-from .execution import native, Render, RenderCall, samples, Tile
+from .engine import Tile
+from .execution import native, Render, RenderCall, samples
 from .planning import (
     Dispatch,
     Dispatcher,
-    file_audit,
     JobScope,
     LocalRun,
     Observed,
     Plan,
     PLAN_DECODER,
-    Preflight,
-    preflight_scene,
     PrepareArguments,
     Queued,
     QueuePreferences,
@@ -67,9 +74,9 @@ from .planning import (
     scene_of,
     Sent,
     SENT_DECODER,
-    templated,
     Temporal,
 )
+from .preflight import file_audit, Preflight, preflight_scene, templated
 from .raw import RawStore
 from .sets import RenderSet
 
@@ -270,7 +277,7 @@ def dispatch(dispatcher: Dispatcher, call: Call[Dispatch]) -> Outcome[Done]:
                     for binding, name in bindings
                 ),
             )),
-            pathed.path(scene, day).bind(partial(templated, scope=scope, scene=scene, frames=frames)),
+            pathed.path(scene, day).bind(partial(templated, scene=scene, frames=frames, layer=scope.layer)),
             option.of_optional(scope.layer).map(lambda name: layer_of(scene, name).map(lambda _: None)).default_value(Ok(None)),
             preflight_scene(scene),
         ).map(lambda _: None)
@@ -580,7 +587,7 @@ def supervised(dispatcher: Dispatcher, run: Run | Program, trailing: tuple[str, 
             datetime.timedelta(seconds=preferences.interval),
             started=started,
             finished=finished,
-            power_off=supervision.PowerOff(delay=datetime.timedelta(minutes=1), perform=supervision.shutdown) if preferences.shutdown else None,
+            power_off=supervision.PowerOff(delay=datetime.timedelta(minutes=1), perform=shutdown) if preferences.shutdown else None,
         )
         return (awake(operation) if preferences.awake else operation()).or_else_with(failed)
 
@@ -655,24 +662,26 @@ def cancel_shutdown(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
 
 def pack(dispatcher: Dispatcher, call: Call[Empty]) -> Outcome[Done]:
     """Starts packing the saved session file and dependencies via optional `rasm-extension[pack]` (`files.packing.Packing`)."""
-    try:
-        packing_module = importlib.import_module("...files.packing", __package__)
-        packing_service: type[Packing] = packing_module.Packing
-    except ImportError as error:
-        return Error(Fault.of(Reason.UNMET, "Asset packing", error, member="rasm-extension[pack] optional extra"))
-
     moment = datetime.datetime.now(datetime.UTC).astimezone()
 
-    def finished(packed: Outcome["Pack"]) -> Outcome[None]:
-        return packed.bind(lambda held: accumulated(Error((found,)) for found in held.skipped).map(lambda _: None))
+    def started(module: ModuleType, target: Path) -> Outcome[Done]:
+        service: type[Packing] = module.Packing
 
-    def started(target: Path) -> Outcome[Done]:
-        return packing_service.started(target, Path(bpy.data.filepath).parent, finished).bind(call.identity.scheduler.queued).map(lambda _: Done(notes=(("INFO", f"Packing into {target}"),)))
+        def finished(packed: Outcome["Pack"]) -> Outcome[None]:
+            return packed.bind(lambda held: accumulated(Error((found,)) for found in held.skipped).map(lambda _: None))
+
+        return service.started(target, Path(bpy.data.filepath).parent, finished).bind(call.identity.scheduler.queued).map(lambda _: Done(notes=(("INFO", f"Packing into {target}"),)))
 
     return (
-        rooted(bpy.types.Scene, call.context)
-        .bind(lambda scene: dispatcher.routing.pathed.path(scene, moment.date()))
-        .bind(lambda path: started(path.base / "packs" / f"{Path(bpy.data.filepath).stem}_{moment:%Y%m%d-%H%M%S}"))
+        catch(importlib.import_module, exception=ImportError)("...files.packing", __package__)
+        .map_error(partial(Fault.of, Reason.UNMET, "Asset packing", member="rasm-extension[pack] optional extra"))
+        .bind(
+            lambda module: (
+                rooted(bpy.types.Scene, call.context)
+                .bind(lambda scene: dispatcher.routing.pathed.path(scene, moment.date()))
+                .bind(lambda path: started(module, path.base / "packs" / f"{Path(bpy.data.filepath).stem}_{moment:%Y%m%d-%H%M%S}"))
+            )
+        )
     )
 
 

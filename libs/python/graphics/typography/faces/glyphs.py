@@ -2,20 +2,15 @@
 
 from datetime import datetime
 from enum import StrEnum
-from functools import cache, cached_property, partial
+from functools import cache, cached_property
 from typing import Annotated, ClassVar, Self
-from urllib.parse import urlsplit
 lazy from collections.abc import Callable, Mapping
-lazy import csv
-lazy import hashlib
 lazy from itertools import chain, groupby
-lazy from pathlib import Path
 lazy import unicodedata
 
 import msgspec
-lazy from expression import Ok, Option, option
+lazy from expression import Option, option
 lazy from expression.collections import seq
-lazy from expression.extra.result import catch
 lazy from fontTools.pens.basePen import AbstractPen
 lazy from fontTools.pens.boundsPen import BoundsPen
 lazy from fontTools.pens.cu2quPen import Cu2QuPen
@@ -23,31 +18,13 @@ lazy from fontTools.pens.filterPen import DecomposingFilterPen
 lazy from fontTools.pens.pointPen import AbstractPointPen, PointToSegmentPen, SegmentToPointPen
 lazy from fontTools.pens.recordingPen import RecordingPointPen
 lazy from fontTools.unicodedata import script
-lazy import httpx2
-
-lazy from rasm.records import committed, Fault, Outcome, read, Reason
 
 from .declaration import Faces
+from .joining import Joining, Joinings
 from .layout import Lookups
 from .names import Form, GlyphName
 
 # --- [TYPES] ----------------------------------------------------------------------------
-
-
-class Joining(StrEnum):
-    """Joining type, each value its UCD `Joining_Type` code."""
-
-    DUAL = "D"
-    RIGHT = "R"
-    LEFT = "L"
-    NONE = "U"
-    CAUSING = "C"
-    TRANSPARENT = "T"
-
-    @classmethod
-    def of(cls, joinings: Joinings, code: int, /) -> Joining:
-        """Returns the joining type `ArabicShaping.txt` states, transparent for unlisted marks and format controls."""
-        return listed[0] if (listed := joinings.get(code)) else cls.TRANSPARENT if unicodedata.category(chr(code)) in {"Mn", "Me", "Cf"} else cls.NONE
 
 
 class Side(StrEnum):
@@ -60,9 +37,6 @@ class Side(StrEnum):
     def of(cls, code: int, /) -> Side:
         """Returns the side a mark's canonical combining class states, below for class 220 and the kasra and kasratan classes."""
         return cls.BELOW if unicodedata.combining(chr(code)) in {220, *map(unicodedata.combining, "ٍِ")} else cls.ABOVE
-
-
-type Joinings = frozendict[int, tuple[Joining, str]]
 
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -103,10 +77,9 @@ class _Role(msgspec.Struct, frozen=True, kw_only=True, tag_field="kind", tag=str
 
 
 class Letter(_Role, frozen=True, kw_only=True):
-    """Joining letter in one positional form."""
+    """Joining letter."""
 
     joining: Joining
-    form: Form
 
 
 class Mark(_Role, frozen=True, kw_only=True):
@@ -334,8 +307,8 @@ def role(joinings: Joinings, name: GlyphName, /, *, components: tuple[str, ...] 
     match len(name.codes), name.form, unicodedata.category(chr(head)), joinings.get(head):
         case count, _, _, _ if count > 1:
             return Ligature(components=components or tuple(GlyphName(stem=(code,)).text for code in name.codes))
-        case 1, form, _, _ if form is not Form.ISOL:
-            return Letter(joining=Joining.of(joinings, head), form=form)
+        case 1, Form.INIT | Form.MEDI | Form.FINA, _, _:
+            return Letter(joining=Joining.of(joinings, head))
         case 1, _, "Mn" | "Me", _:
             return Mark(side=Side.of(head))
         case 1, _, "Cf" | "Cc", _:
@@ -345,45 +318,9 @@ def role(joinings: Joinings, name: GlyphName, /, *, components: tuple[str, ...] 
         case 1, _, "Nd", _:
             return Digit(zero=head - unicodedata.decimal(chr(head)))
         case 1, _, "Lo" | "Lm", (joining, _):
-            return Letter(joining=joining, form=Form.ISOL)
+            return Letter(joining=joining)
         case _:
             return Sign()
-
-
-# --- [UNICODE]
-
-
-def fetched(cache: Path, /) -> Outcome[Joinings]:
-    """Reads the pinned `ArabicShaping.txt` a cache folder holds, downloading it where the folder lacks a copy matching its checksum.
-
-    Returns:
-        Ok(joining type and group of each listed code point), `FAILED` for a refused download, `OUTSIDE` for downloaded bytes of another checksum, `UNWRITABLE` for the cache.
-    """
-    source = "https://www.unicode.org/Public/18.0.0/ucd/ArabicShaping.txt"
-    held = cache.joinpath(*urlsplit(source).path.split("/"))
-
-    def verified(data: bytes, /) -> Outcome[bytes]:
-        digest, pinned = hashlib.sha256(data).hexdigest(), "8ccde4ebd070500a68e8bcb9d5514522fb0bebe57b9ebad3ff925b8e1e669f83"
-        return Ok(data).filter_with(lambda _: digest == pinned, lambda _: Fault.of(Reason.OUTSIDE, source, digest, member=f"SHA-256 {pinned}"))
-
-    return (
-        read(held)
-        .bind(verified)
-        .or_else_with(
-            lambda _: (
-                catch(lambda: httpx2.get(source, follow_redirects=True).raise_for_status().content, exception=httpx2.HTTPError)()
-                .map_error(partial(Fault.of, Reason.FAILED, source))
-                .bind(verified)
-                .bind(lambda data: committed(held, data).map(lambda _: data))
-            )
-        )
-        .map(
-            lambda data: frozendict({
-                int(code, 16): (Joining(joining), group)
-                for code, _, joining, group in csv.reader((line for line in data.decode().splitlines() if line.strip() if not line.startswith("#")), delimiter=";", skipinitialspace=True)
-            })
-        )
-    )
 
 
 # --- [EXPORTS] --------------------------------------------------------------------------
@@ -395,8 +332,6 @@ __all__ = [
     "Digit",
     "Glyph",
     "Info",
-    "Joining",
-    "Joinings",
     "Letter",
     "Ligature",
     "Mark",
@@ -408,7 +343,6 @@ __all__ = [
     "Space",
     "VerticalMetrics",
     "draw_points",
-    "fetched",
     "recorded",
     "role",
     "traced",

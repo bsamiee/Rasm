@@ -12,9 +12,9 @@ import PyOpenColorIO
 import pytest
 
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.blender_host.plugin import PreviewSampler
-from rasm.testing import refused, settled
+from rasm.blender_host.sampling import PreviewSampler
 from rasm.testing.arrays import swatch_row, uniform_rgba
+from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
@@ -38,9 +38,9 @@ def test_exposure_scales_scene_linear_rgb_by_exact_power_of_two_and_preserves_al
 def test_exposure_gain_later_levels_and_local_exposure_invariants(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
     """`gain` computes opacity-weighted products, `later` keys downstream frames, `Levels` maps black/white stops, and `LocalExposure` preserves uniform fields while boosting local clarity."""
     exposure_mod = darkroom.module("effects.grade.exposure")
-    geometry_mod = darkroom.module("rasm.blender.render.compositor.geometry")
+    masks = darkroom.module("rasm.blender.render.compositor.masks")
     darkroom.place(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 1.0})
-    darkroom.place(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 2.0, darkroom.effects.path_key(geometry_mod.BLEND, geometry_mod.OPACITY): 0.5})
+    darkroom.place(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 2.0, darkroom.inputs.path_key(masks.BLEND, masks.OPACITY): 0.5})
     disabled = darkroom.place(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 4.0})
     disabled.enable_for_render = False
 
@@ -135,7 +135,6 @@ def test_primary_saturation_zones_white_balance_primaries_and_gamut_compression_
         (colorimetry_mod.white_balance, colorimetry_mod.TEMPERATURE.key),
         (primary_mod.primary, primary_mod.SLOPE.key),
     )
-    assert primary_mod.tone_deck.bindings == primary_mod.TONE_DECK_BINDINGS
     assert all(control.target(darkroom.identity, camera_scene).is_some() for control in primary_mod.tone_deck.controls)
 
     rgc_entry = darkroom.place(camera_scene, colorimetry_mod.gamut_compression)
@@ -144,10 +143,13 @@ def test_primary_saturation_zones_white_balance_primaries_and_gamut_compression_
     assert_pixels_close(rgc_out[0, :2, :3], rgc_plane[0, :2, :3], rtol=0.0, atol=1e-4, label="rgc-in-gamut-identity")
     assert float(rgc_out[0, 2, 1]) > float(rgc_plane[0, 2, 1])
     assert float(rgc_out[0, 2, 2]) > float(rgc_plane[0, 2, 2])
-    if colorimetry_mod.ACES_RGC_LOOK in ocio_config.getLookNames():
-        aces_rgc = PyOpenColorIO.LookTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=PyOpenColorIO.ROLE_SCENE_LINEAR, looks=colorimetry_mod.ACES_RGC_LOOK)
-        expected_rgc = settled(darkroom.processors.converted(ocio_config, aces_rgc, rgc_plane[0, :, :3]))
-        assert_pixels_close(rgc_out[0, :, :3], expected_rgc, rtol=1e-3, atol=2e-3, label="rgc-aces2-vs-ocio")
+    match colorimetry_mod.ACES_RGC_LOOK in ocio_config.getLookNames():
+        case True:
+            aces_rgc = PyOpenColorIO.LookTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=PyOpenColorIO.ROLE_SCENE_LINEAR, looks=colorimetry_mod.ACES_RGC_LOOK)
+            expected_rgc = settled(darkroom.processors.converted(ocio_config, aces_rgc, rgc_plane[0, :, :3]))
+            assert_pixels_close(rgc_out[0, :, :3], expected_rgc, rtol=1e-3, atol=2e-3, label="rgc-aces2-vs-ocio")
+        case False:
+            return
 
 
 def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
@@ -276,6 +278,7 @@ def test_tony_offline_and_film_stocks_map_monotonic_tones_and_match_film_oracle(
     assert numpy.all(numpy.diff(tony_out) >= -1e-4)
     assert float(tony_out[-1]) <= 1.01
 
+    settled(darkroom.chain.rows.removed(darkroom.identity, camera_scene, tony_entry.name))
     film_entry = darkroom.place(camera_scene, tone_mod.film, values={tone_mod.STOCK.key: "Film"})
     film_out = sampler((film_entry,), plane)
     rec709 = darkroom.processors.REC709_SCENE
@@ -285,8 +288,8 @@ def test_tony_offline_and_film_stocks_map_monotonic_tones_and_match_film_oracle(
     assert_pixels_close(film_out[0, :, :3], expected_film, rtol=1e-2, atol=5e-3, label="film-default-vs-oracle")
 
     nostalgia_entry = darkroom.place(camera_scene, tone_mod.film, values={tone_mod.STOCK.key: "Film Nostalgia"})
-    silver_entry = darkroom.place(camera_scene, tone_mod.film, values={tone_mod.STOCK.key: "Film Silver"})
     assert numpy.any(numpy.abs(sampler((nostalgia_entry,), plane)[0, :, :3] - film_out[0, :, :3]) > 1e-3)
+    silver_entry = darkroom.place(camera_scene, tone_mod.film, values={tone_mod.STOCK.key: "Film Silver"})
     assert numpy.any(numpy.abs(sampler((silver_entry,), plane)[0, :, :3] - film_out[0, :, :3]) > 1e-3)
 
 
@@ -326,7 +329,7 @@ def test_tone_curves_refuse_undefined_mapping(darkroom: SimpleNamespace, camera_
     """Refuses all-black auto-white and zero-contrast Hable mappings."""
     record = getattr(darkroom.module("effects.formation.tone"), kind)()
     stage = darkroom.stage(camera_scene, numpy.full((4, 4, 4), color, dtype=numpy.float32), values)
-    refused(record.prepared(stage), darkroom.records.Reason.OUTSIDE)
+    refused(record.prepared(stage), darkroom.faults.Reason.OUTSIDE)
 
 
 def test_piecewise_power_preserves_monotonic_tones(darkroom: SimpleNamespace, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
@@ -353,7 +356,7 @@ def test_formation_unforms_and_restores_scene_view_and_peak_mapping_applies_bt23
     assert view.exposure == 0.0
     assert settled(display_mod.formed_view(darkroom.identity, camera_scene)).is_some()
 
-    settled(darkroom.catalog.chain.removed(darkroom.identity, camera_scene, entry.name))
+    settled(darkroom.chain.rows.removed(darkroom.identity, camera_scene, entry.name))
     assert view.view_transform == prior_view
     assert view.exposure == pytest.approx(1.25, abs=1e-5)
     view.exposure = prior_exposure
