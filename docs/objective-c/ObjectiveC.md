@@ -1,449 +1,374 @@
 # Objective-C and Objective-C++
 
-## Message dispatch and implementation ABI
+## Class clusters and ordered folds over runs
 
-A selector identifies a message independently of its types. `@selector(readSegment:error:)` names two fixed argument positions. A declaration supplies the return type, parameter types, variadic status, and ARC conventions. Two unrelated classes can implement the same selector with incompatible signatures. A declaration on a concrete receiver or `id<SegmentReader>` gives Clang a signature. Erasing the receiver to `id` can send the same selector using a signature inferred from visible method declarations. A selector, method type encoding, and ownership convention are distinct pieces of information. [Clang ARC language model](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#general), [Apple messaging guide](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtHowMessagingWorks.html).
+A sample series can be packed, sliced, concatenated or an implicit zero run. One **internal iterator** folds over logical runs. A slice changes coordinates, a concatenation composes folds, and a zero run contributes a sum in constant time. [Apple class clusters](https://developer.apple.com/library/archive/documentation/General/Conceptual/CocoaEncyclopedia/ClassClusters/ClassClusters.html).
 
-The messenger resolves an implementation from the receiver's dynamic class and selector, with the class's method cache as its fast path. Class messages target class objects and search metaclasses. `[super publish]` keeps the original receiver and starts lookup at the lexical superclass. A subsequent `[self substep]` inside that implementation resumes dynamic lookup from the receiver's class. The lookup origin therefore changes for one send, even when several methods collaborate on the same receiver. [Apple objects and classes](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocObjectsClasses.html), [Apple arm64 messenger source](https://github.com/apple-oss-distributions/objc4/blob/main/runtime/Messengers.subproj/objc-msg-arm64.s).
+```objectivec
+#import <Foundation/Foundation.h>
 
-A C call through an `IMP` requires a function type with `self`, `_cmd`, the declared parameters, and the correct result convention. For a struct-valued method, arm64 and x86-64 can use different return conventions. For an owned result or consumed parameter, the ARC annotations on the function type must match the method. Capturing an `IMP` also fixes the selected implementation and bypasses later lookup, replacement, forwarding, and nil-receiver behavior. A lookup cached for one class is insufficient for a different dynamic class. Use normal message syntax when the call depends on any of these semantics. [Clang ARC consumed and retained conventions](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#retainable-object-pointers-as-operands-and-arguments), [Apple runtime implementation](https://github.com/apple-oss-distributions/objc4/blob/main/runtime/objc-runtime-new.mm).
+@protocol SampleRun
+- (double)sumInRange:(NSRange)range;
+@end
 
-A nil send still evaluates its arguments. Object results are nil and documented scalar results are zero. For aggregates, the target ABI and generated caller matter. The arm64 messenger's nil branch clears return registers and leaves indirect result storage to the caller's generated code. An API that treats zero as a valid measurement needs a separate absence outcome. `[maybeReader readSegment:nextRange() error:&error]` can advance the range source and leave the error slot untouched when the receiver is nil. [Apple nil messaging rules](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocObjectsClasses.html), [Apple arm64 nil path](https://github.com/apple-oss-distributions/objc4/blob/main/runtime/Messengers.subproj/objc-msg-arm64.s).
+@interface SampleSeries : NSObject
+@property(nonatomic, readonly) NSUInteger count;
+@property(nonatomic, readonly) NSDictionary<NSString *, NSString *> *metadata;
+- (double)foldRange:(NSRange)range from:(double)seed
+               step:(double (NS_NOESCAPE ^)(double, id<SampleRun>, NSRange))step;
+@end
 
-### Resolution, forwarding, and introspection
+@interface SampleSeries (Reduction)
+- (double)sumInRange:(NSRange)range;
+- (NSNumber *)objectAtIndexedSubscript:(NSUInteger)index;
+- (NSString * _Nullable)objectForKeyedSubscript:(NSString *)field;
+@end
 
-Dynamic resolution can install an implementation through `+resolveInstanceMethod:` or `+resolveClassMethod:`. For a class method, the installation belongs to the metaclass. An introspection operation such as `respondsToSelector:` can itself trigger resolution. `@dynamic` suppresses accessor synthesis and tells Clang an implementation will be supplied separately. The class or framework still has to provide the implementation. [Dynamic method resolution](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtDynamicResolution.html), [Apple customization guide](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ProgrammingWithObjectiveC/CustomizingExistingClasses/CustomizingExistingClasses.html).
+@implementation SampleSeries (Reduction)
+- (double)sumInRange:(NSRange)range {
+    return [self foldRange:range from:0 step:^double(double total, id<SampleRun> run, NSRange local) {
+        return total + [run sumInRange:local];
+    }];
+}
+- (NSNumber *)objectAtIndexedSubscript:(NSUInteger)index {
+    return @([self sumInRange:NSMakeRange(index, 1)]);
+}
+- (NSString * _Nullable)objectForKeyedSubscript:(NSString *)field { return self.metadata[field]; }
+@end
 
-After resolution, an `NSObject` forwarding policy can redirect an unresolved message with `forwardingTargetForSelector:`. Full forwarding pairs `methodSignatureForSelector:` with `forwardInvocation:` so Foundation can form the call using the declared ABI. An `NSProxy` subclass can make forwarding its primary behavior. Its selector support and protocol introspection should represent the proxy's chosen contract. Advertising every capability of a target can accidentally expose selectors outside that contract. Falling through the superclass implementation retains the unrecognized-selector behavior. [Apple runtime forwarding](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtForwarding.html), [NSProxy](https://developer.apple.com/documentation/foundation/nsproxy).
+@interface ZeroRun : NSObject <SampleRun>
+@end
 
-A proxy for `-readSegment:error:` can reserve that selector, return the immutable target's signature for it, and synchronously invoke that target. All three decisions, signature lookup, `respondsToSelector:`, and invocation, can use the same selector and target policy. A mutable routing table needs a stable signature per routed selector across those calls. Otherwise the signature can describe one target while forwarding invokes another with incompatible argument layout. An `NSInvocation` describes fixed arguments and excludes variadic calls and union arguments. `retainArguments` retains object arguments and the target and copies documented C strings and blocks. A caller's `NSError **`, buffer pointer, or other borrowed address can still expire when the original send completes. Retaining an invocation is therefore insufficient for turning arbitrary synchronous messages into asynchronous operations. [Using NSInvocation](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/DistrObjects/Tasks/invocations.html), [NSInvocation retainArguments](https://developer.apple.com/documentation/foundation/nsinvocation/retainarguments).
+@implementation ZeroRun
+- (double)sumInRange:(NSRange)range { return 0; }
+@end
 
-A required protocol method is a source-level obligation. An optional delegate method requires a selector-support decision. A weak delegate can disappear between two independent loads, so promote it once to a strong local and query and invoke through that local. Protocol conformance, presence of a runtime method entry, and the ability to handle a forwarded send are separate predicates. Clang's `objc_non_runtime_protocol` supports a protocol used exclusively for static checking. Its metadata is absent from runtime lookup and `@protocol(ProtocolName)` is unavailable for it. [Clang weak loads](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#semantics), [Clang non-runtime protocols](https://clang.llvm.org/docs/AttributeReference.html#objc-non-runtime-protocol).
+static double foldConcatenation(SampleSeries *left, SampleSeries *right, NSRange range,
+                                double seed,
+                                double (NS_NOESCAPE ^step)(double, id<SampleRun>, NSRange)) {
+    const NSUInteger cut = left.count;
+    const NSUInteger begin = MIN(range.location, cut);
+    const NSUInteger prefix = MIN(range.length, cut - begin);
+    return [right foldRange:NSMakeRange(range.location - begin, range.length - prefix)
+                       from:[left foldRange:NSMakeRange(begin, prefix) from:seed step:step]
+                       step:step];
+}
+```
 
-### Direct methods, categories, and replacement
+Packed runs read only their requested intervals. Suppose a packed run contains `[2, 5]` and the next run contains a million implicit zeros. Summing the interval from index 1 through the end visits packed range `{1, 1}` and zero range `{0, 1000000}`. The runs contribute 5 and 0. A pointer-only primitive would require a contiguous allocation or another access contract for the zeros. Each private class implements `foldRange:from:step:` on checked intervals. An empty interval returns the seed unchanged. The nested send computes the left result before the right fold begins. For a noncommutative example, folding `x ↦ a·x + b` for each run in order composes affine state transitions. Replacing two runs by a single summary requires the composition `(a₂a₁, a₂b₁+b₂)`. A concatenation stores both children with a representable total length and compatible metadata. `foldConcatenation` uses the cached cut to translate both child ranges. Grouping floating-point sums by run can change rounding. The indexed reduction assumes numerical sample equality. Preserving a signed zero or a NaN payload bit for bit would require a direct sample projection.
 
-`objc_direct` gives a statically resolved send a direct, hidden implementation symbol within the linkage unit. The method has no dynamic method-list entry, cannot satisfy a protocol requirement, and cannot participate in overriding or forwarding. A nil send still produces the zero result specified for direct methods, and a direct class send still performs class initialization. A property can declare `direct` for its implicit accessors, while `objc_direct_members` supplies the eligible default for a class interface, extension, or implementation. Dynamic hooks such as KVC and KVO need discoverable accessors. [Clang direct method attributes](https://clang.llvm.org/docs/AttributeReference.html#objc-direct).
+Normalize a slice of root interval `[base, base + count)` by storing its checked subrange `[base + start, base + start + length)` against the root. Establish `start <= count` and `length <= count - start` before translation, with the root interval already representable. Cached subtree lengths and balanced concatenation preserve logarithmic tree descent. Repeatedly joining to one side instead makes indexed access and recursion linear in the number of joins. A small slice can retain a large root, so an explicit compacting copy solves a storage cost independently of logical equality. Equality and hashing follow logical samples. [Apple class cluster design](https://developer.apple.com/library/archive/documentation/General/Conceptual/CocoaEncyclopedia/ClassClusters/ClassClusters.html), [Foundation equality contract](https://developer.apple.com/documentation/objectivec/nsobjectprotocol/1418795-isequal).
 
-A class extension contributes declarations to the class's primary implementation. It can refine a readonly property to readwrite for private use. A named category adds methods to the original class and cannot add ivars. A category property needs an implementation of its accessors. A static archive can contain a category with no referenced ordinary symbol, so `-ObjC` tells the Apple linker to extract members implementing Objective-C classes or categories. Category selector collisions and swizzling both alter shared dispatch. In particular, changing the implementation of a `Method` obtained by searching a subclass can change an inherited method owned by a superclass. Delegation or composition keeps extension behavior local to the configured objects. [Apple class extensions and categories](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ProgrammingWithObjectiveC/CustomizingExistingClasses/CustomizingExistingClasses.html), [Apple static archive category linking](https://developer.apple.com/library/archive/qa/qa1490/_index.html), [Apple runtime method lookup and replacement](https://github.com/apple-oss-distributions/objc4/blob/main/runtime/objc-runtime-new.mm).
+Static operand type selects the subscript send. `series[4]` sends `objectAtIndexedSubscript:` and requires at least five samples. `series[@4]` selects keyed access and violates this declaration's string-key contract. `series[@"unit"]` sends `objectForKeyedSubscript:` to the same receiver and reads field metadata. Assignment uses `setObject:atIndexedSubscript:` or `setObject:forKeyedSubscript:`. NSMutableDictionary removes a key assigned nil. NSMutableArray rejects nil, replaces below `count`, and appends at `count`. An Objective-C++ operand can supply a single appropriate conversion to the integral or object-pointer type. Subscripts and dot syntax send accessors. They provide no address, bindable C++ reference, or atomic read-modify-write. [Clang literals and subscripting](https://clang.llvm.org/docs/ObjectiveCLiterals.html#object-subscripting), [NSMutableDictionary keyed setter](https://developer.apple.com/documentation/foundation/nsmutabledictionary/setobject(_:forkeyedsubscript:)), [NSMutableArray indexed setter](https://developer.apple.com/documentation/foundation/nsmutablearray/setobject%3Aatindexedsubscript%3A), [Apple declared properties](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocProperties.html).
 
-Associated objects provide external storage under an address key and policy. A distinct stable key address separates independent clients. Retain and copy policies can add ownership cycles, and the assign policy leaves a nonzeroing association. Clear an individual association by setting its value to nil. Removing every association also discards other clients' state. [Apple associative references](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocAssociativeReferences.html), [objc_removeAssociatedObjects](https://developer.apple.com/documentation/objectivec/objc_removeassociatedobjects%28_%3A%29).
+## Message dispatch and the caller ABI
 
-## Representation, construction, and static contracts
+Each `sumInRange:` send selects an implementation from the run's dynamic class and selector. The method cache is the fast path. `[super sumInRange:range]` keeps the receiver and starts lookup at the lexical superclass. A further send to `self` resumes dynamic lookup. A class send targets a class object and searches its metaclass. `+resolveInstanceMethod:` can install a missing instance method on the class. `+resolveClassMethod:` installs on the metaclass. [Apple messaging guide](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtHowMessagingWorks.html), [Dynamic method resolution](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtDynamicResolution.html), [Apple arm64 messenger](https://github.com/apple-oss-distributions/objc4/blob/main/runtime/Messengers.subproj/objc-msg-arm64.s).
 
-A class cluster gives an immutable logical value one API and several private storage classes. A sample series can hold packed samples, a retained slice, concatenated segments, or an implicit zero run. Keep the primitives representation-neutral. Count, checked range access, and ordered enumeration of logical runs work across all four classes. A primitive that returns one contiguous pointer would force concatenations and zero runs to materialize. Scope a native access block to one available run, or publish an explicit conversion that returns an owning contiguous buffer. [Apple class clusters](https://developer.apple.com/library/archive/documentation/General/Conceptual/CocoaEncyclopedia/ClassClusters/ClassClusters.html), [NSData range enumeration](https://developer.apple.com/documentation/foundation/nsdata/enumeratebytes(_:)?language=objc).
+Binding the implementation to a function pointer changes the time of dispatch. Capture from a nonnil run implementing the method, then replace the implementation. Subsequent sends see the replacement, while calling the saved pointer still reaches the previous implementation. [Apple runtime method lookup and replacement](https://github.com/apple-oss-distributions/objc4/blob/main/runtime/objc-runtime-new.mm).
 
-A slice can reduce nested offsets to one interval over a retained root, and concatenation can discard empty operands and coalesce adjacent runs. Keep cumulative lengths representable and use subtraction when checking an unsigned range. Recursively chaining a linear number of concatenations creates linear random access and recursion depth even when construction stays cheap. Cached subtree lengths and balanced concatenation change those costs without changing the public value. Equality and hashing follow logical contents. A small slice that retains a large backing object can justify an explicit compacting operation independently of its equality or identity. [Apple class cluster design](https://developer.apple.com/library/archive/documentation/General/Conceptual/CocoaEncyclopedia/ClassClusters/ClassClusters.html), [Foundation equality contract](https://developer.apple.com/documentation/objectivec/nsobjectprotocol/1418795-isequal).
+```objectivec
+static double sumUsingBoundImplementation(NSObject<SampleRun> *run, NSRange range) {
+    SEL selector = @selector(sumInRange:);
+    double (*sum)(id, SEL, NSRange) =
+        (double (*)(id, SEL, NSRange))[run methodForSelector:selector];
+    return sum(run, selector, range);
+}
+```
 
-Use a designated initializer to establish a concrete class's invariants once. `NS_DESIGNATED_INITIALIZER` tells Clang which initializer has to delegate upward, and convenience initializers delegate within their own class. A cluster factory can select private representations, whereas a normal inheritable factory with an `instancetype` result promises related-result typing at the call site. A factory that always returns a sibling concrete object cannot fulfill that promise for arbitrary subclass receivers. Use `NS_UNAVAILABLE` for unsupported inherited construction paths and `objc_subclassing_restricted` on a concrete class that requires a closed hierarchy. `NS_REQUIRES_SUPER` diagnoses a missing superclass call in an override, while ordering and state assumptions belong in the method contract. [Clang initializer and subclassing attributes](https://clang.llvm.org/docs/AttributeReference.html), [Apple adopting modern Objective-C](https://developer.apple.com/library/archive/releasenotes/ObjectiveC/ModernizationObjC/).
+Protocol-qualified `id<SampleRun>` supplies parameter and result types, variadic status, and ARC conventions. A selector names argument positions independently of those facts. Calling an `IMP` requires the exact function type, including `self`, `_cmd`, and ownership annotations for a retained result or consumed parameter. An erased `id` receiver leaves Clang to infer a signature from visible declarations. A true nil send evaluates its arguments and returns nil or documented scalar zero. Aggregate results depend on ABI and generated caller behavior. Calling a bound implementation bypasses the messenger's nil handling, future lookup, and forwarding. [Clang ARC calling conventions](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#retainable-object-pointers-as-operands-and-arguments), [Apple nil messaging rules](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocObjectsClasses.html).
 
-A readonly property is an accessor interface. Immutable value semantics require the backing state and logical elements to remain stable. Foundation container copying is ordinarily shallow with respect to elements. Copying a mutable container isolates its membership from later edits, while shared mutable elements can still change logical equality or recorded events. KVC uses runtime keys and a documented accessor and ivar search order. KVO wraps eligible changes and has distinct accessors and mutation proxies for to-many relationships. Direct edits to a shared mutable array bypass notification through its containing property, and independent notifications expose intermediate states. An immutable snapshot and one replacement message make the observation unit explicit. [Apple KVC accessor search](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/KeyValueCoding/SearchImplementation.html), [Apple collection accessors](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/KeyValueCoding/AccessingCollectionProperties.html), [Apple KVO compliance](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/KeyValueObserving/Articles/KVOCompliance.html).
+After dynamic resolution, fast forwarding can redirect an unresolved send with `forwardingTargetForSelector:`. Full forwarding pairs `methodSignatureForSelector:` with `forwardInvocation:` so Foundation can form the call. A run proxy can reserve `sumInRange:` and use one selector-to-target policy for both `respondsToSelector:` and forwarding. Give the reserved selector a stable signature from the declared contract. If a proxy instead gets an encoding from one target and forwards after a target change, a replacement that reads a `double` argument in place of `NSRange` can read a different register or stack slot. A weak delegate also needs one strong local for the support query and send. Conformance, selector support, and a runtime method-list entry represent separate facts. An introspection query can trigger resolution. A static-only `objc_non_runtime_protocol` emits no runtime protocol object. [Apple message forwarding](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtForwarding.html), [NSProxy](https://developer.apple.com/documentation/foundation/nsproxy), [Clang non-runtime protocols](https://clang.llvm.org/docs/AttributeReference.html#objc-non-runtime-protocol).
 
-| Declaration | Contract at the boundary |
+NSInvocation represents fixed arguments and excludes variadic and union arguments. Its `retainArguments` retains object arguments and the target and copies documented C strings and blocks. A borrowed `NSError **` or data pointer still expires with its original storage. A proxy that queues work needs an independently owned request and a new result channel. [Using NSInvocation](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/DistrObjects/Tasks/invocations.html), [NSInvocation retainArguments](https://developer.apple.com/documentation/foundation/nsinvocation/retainarguments).
+
+`objc_direct` binds eligible calls within the linkage unit and emits no method-list entry. It cannot satisfy a protocol requirement or take part in overriding, forwarding, or dynamic accessor lookup. The compiler preserves the direct method's nil-result semantics and class initialization. Use `direct` for synthesized property accessors or `objc_direct_members` for eligible members. A class extension can refine readonly to readwrite in the primary implementation. `@dynamic` delegates synthesis to a runtime provider. Named categories add methods, supply their own accessors, and add no ivars. The Apple linker flag `-ObjC` extracts archive members that provide Objective-C classes or categories. A category collision or replacement of an inherited method can change dispatch for other clients. [Clang direct methods](https://clang.llvm.org/docs/AttributeReference.html#objc-direct), [Apple categories and extensions](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ProgrammingWithObjectiveC/CustomizingExistingClasses/CustomizingExistingClasses.html), [Apple static archive linking](https://developer.apple.com/library/archive/qa/qa1490/_index.html).
+
+`objc_setAssociatedObject` adds external storage keyed by a stable address. Retain and copy policies can add ownership cycles. The assign policy leaves a nonzeroing reference. Clear a single association with nil. Removing every association also discards other clients' state. [Apple associative references](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocAssociativeReferences.html).
+
+## Static contracts on dynamic objects
+
+Designated initializers establish invariants and delegate to superclass initializers. Convenience initializers delegate within the class. `NS_DESIGNATED_INITIALIZER` exposes that relationship to Clang. Use `NS_UNAVAILABLE` for unsupported construction and `objc_subclassing_restricted` when a concrete result class must be closed. An inheritable factory returning `instancetype` promises related-result typing. A cluster factory returning its own private classes must honor subclass receivers or declare the cluster's base type. `NS_REQUIRES_SUPER` diagnoses an omitted superclass call. Its order belongs to the override contract. [Clang initializer and subclassing attributes](https://clang.llvm.org/docs/AttributeReference.html), [Apple modern Objective-C](https://developer.apple.com/library/archive/releasenotes/ObjectiveC/ModernizationObjC/).
+
+Readonly properties supply getters. Immutable value semantics also require stable backing storage and elements. Copying a mutable collection isolates its membership while sharing element objects. KVC follows a runtime accessor and ivar search order. KVO observes eligible setters and exposes separate operations for to-many mutations. Direct edits to an array bypass its containing property's notification. A KVC mutable-array proxy can instead route mutations through indexed accessors. Publishing an immutable snapshot with one setter makes the observation unit explicit. [Apple KVC accessor search](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/KeyValueCoding/SearchImplementation.html), [Apple KVO compliance](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/KeyValueObserving/Articles/KVOCompliance.html).
+
+| Declaration | Compile-time contract |
 |---|---|
-| `id<Readable, NSCopying>` | Interface requirements across classes. Runtime conformance records adoption. A forwarded send still needs a compatible implementation |
-| `__kindof SampleNode *` | Allows a subtype of the bounded family where context determines the desired type. A concrete subtype still needs independent evidence |
-| `Series<Sample *>` | Lightweight generic arguments specialize declarations at compile time and erase from class identity at runtime |
-| `__covariant` or `__contravariant` parameters | A producer can widen its result type and a consumer can narrow the type of accepted arguments. Unrestricted read and write through one parameter requires invariance for sound substitution |
-| `NS_ASSUME_NONNULL_BEGIN` | Supplies default nullability in eligible declarations. Annotate each relevant pointer level and spell out exceptional nullable paths |
-| `NS_TYPED_EXTENSIBLE_ENUM` | Defines a typed constant family for import while retaining the underlying Objective-C representation. Extensibility permits values beyond the declared constants |
-| `NS_ERROR_ENUM` | Associates an error-code enum with a domain for source tooling and import. The Objective-C runtime represents the domain and code through `NSError` |
+| `id<Readable, NSCopying>` | Requires both interfaces across classes |
+| `__kindof SampleNode *` | Allows a context-selected subtype of SampleNode |
+| `Series<Sample *>` | Specializes element declarations and erases the argument from runtime class identity |
+| `__covariant` | Producer of `Sample *` can serve clients expecting `NSObject *` |
+| `__contravariant` | Consumer of `NSObject *` can serve clients restricted to `Sample *` |
+| `NS_ASSUME_NONNULL_BEGIN` | Supplies eligible defaults. Annotate exceptional values and relevant pointer levels |
+| `NS_TYPED_EXTENSIBLE_ENUM` | Imports a typed constant family that permits additional values |
+| `NS_ERROR_ENUM` | Associates error codes with the domain that NSError reports |
 
-Clang can diagnose type and nullability mismatches, but erased container types cannot certify elements decoded from a property list, archives, or otherwise untyped input. An `NSArray<Sample *> *` declaration gives element access a static `Sample *` type regardless of the objects currently stored. A decoder should create the typed collection after establishing its element contract. When a public header must be consumed by both `.m` and `.mm`, keep its pointer layers and ownership annotations identical in both language modes. [Clang Objective-C language extensions](https://clang.llvm.org/docs/LanguageExtensions.html#objective-c-features), [Clang nullability attributes](https://clang.llvm.org/docs/AttributeReference.html#nullability-attributes), [Clang API Notes](https://clang.llvm.org/docs/APINotes.html).
+Read-write element parameters need invariance. An `NSArray<Sample *> *` gives reads a static `Sample *` type and supplies no runtime evidence about elements from an archive. Establish the element contract at the decoder. Preserve pointer-layer nullability and ownership in headers shared by `.m` and `.mm`. [Clang Objective-C extensions](https://clang.llvm.org/docs/LanguageExtensions.html#objective-c-features), [Clang nullability](https://clang.llvm.org/docs/AttributeReference.html#nullability-attributes).
 
-## Expression grammar and typed subscripting
+`@selector` names a selector, `@protocol(SampleRun)` refers to runtime protocol metadata, and `@encode` returns a C string describing a type. An encoding describes argument layout for runtime consumers and omits nullability, lightweight generic arguments, and call ownership. `-fobjc-encode-cxx-class-template-spec` increases encoding precision for C++ templates. `@(value)` boxes according to the expression's type, including an enum's underlying type. C string boxing requires live, null-terminated UTF-8. `objc_boxable` lets NSValue copy a record representation, leaving embedded pointer lifetimes unchanged. Collection literals require nonnil members, so use an explicit sentinel when absence must survive interchange. [Apple type encodings](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtTypeEncodings.html), [Clang boxed expressions](https://clang.llvm.org/docs/ObjectiveCLiterals.html), [Clang encoding option](https://clang.llvm.org/docs/ClangCommandLineReference.html#cmdoption-clang-fobjc-encode-cxx-class-template-spec).
 
-`@selector` is a selector expression, `@protocol` refers to runtime protocol metadata, and `@encode` produces a C string describing a type encoding. An `@encode` string can describe an invocation's data layout without expressing lightweight generic arguments, nullability, or the ownership behavior of a call. Objective-C++ can change some encoding precision via `-fobjc-encode-cxx-class-template-spec`. The encoding remains a runtime type description and cannot stand in for C++ layout, RTTI, or lifetime rules. [Apple type encodings](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjCRuntimeGuide/Articles/ocrtTypeEncodings.html), [Clang command-line reference](https://clang.llvm.org/docs/ClangCommandLineReference.html#cmdoption-clang-fobjc-encode-cxx-class-template-spec).
+## Predicate composition and storage demand
 
-`@(value)` selects boxing from the expression type. An enum uses its underlying integral type, so boxing after conversion can change which numeric factory and representation apply. A C string expression requires a live, null-terminated UTF-8 string. `objc_boxable` allows eligible record values to use Foundation's `NSValue` boxing. Use it for value records with an agreed encoding and layout. Boxing copies the record representation. Embedded pointer fields retain their original lifetime and address-space constraints. Container literals require nonnil members and copy dictionary keys through the collection contract. Use an explicit sentinel where absent, empty, and present values must survive interchange. [Clang Objective-C literals and boxed expressions](https://clang.llvm.org/docs/ObjectiveCLiterals.html), [NSValue](https://developer.apple.com/documentation/foundation/nsvalue).
+Frame queries specify columns for storage and predicates for decoded rows. A threshold captures the same field it declares. An ordered compound derives dependencies by union and evaluation by finding the first child that differs from the operator's identity. A `>=` threshold rejects NaN. Reordering children requires pure, total predicates with a compatible comparison policy. The Objective-C++ excerpts assume Foundation, Dispatch and the standard C++23 headers. Include the Range-v3 headers before Foundation to avoid its `Nil` macro.
 
-Subscript classification uses the static operand type. For the same object, `series[4]` sends `objectAtIndexedSubscript:`, while `series[@4]` sends `objectForKeyedSubscript:`. An API may give the integral offset and the boxed key distinct meanings. A simple assignment uses `setObject:atIndexedSubscript:` or `setObject:forKeyedSubscript:`. In a custom class, those setters define the operation. `NSMutableDictionary` uses nil to remove a key, A read from `NSArray` requires an index below `count`. The current `NSMutableArray` setter accepts `count` to append, while a larger index raises `NSRangeException`. Use each class's accessor contract for bounds and nil behavior. Objective-C++ can classify a C++ index by an appropriate single conversion to an integral or Objective-C object-pointer type. Give distinct index wrappers explicit conversions if the chosen interpretation should be visible at the call site. An object subscript is a message-backed lvalue with no address or bindable C++ reference. Compound assignment cannot fuse the getter and setter into an atomic update. [Clang object subscripting](https://clang.llvm.org/docs/ObjectiveCLiterals.html#object-subscripting), [NSMutableDictionary keyed setter](https://developer.apple.com/documentation/foundation/nsmutabledictionary/setobject(_:forkeyedsubscript:)), [NSMutableArray indexed setter](https://developer.apple.com/documentation/foundation/nsmutablearray/setobject%3Aatindexedsubscript%3A).
+```objectivecpp
+enum Field : NSUInteger { clipped, peak, rms };
+typedef double (^ReadField)(Field);
 
-Dot syntax similarly names an accessor send. `receiver.state = next` invokes a setter, which can implement copying, notification, or synchronization. Direct ivar access bypasses those operations. A nominal type with both subscript kinds and independent accessor dispatch can offer ergonomic reads while restricting updates to a named operation that preserves the relationship between views. [Apple declared properties](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocProperties.html).
-
-## Compositional plans and typed block consumers
-
-### Field witnesses and multiple interpretations
-
-A filter over physical measurements has two consumers. A storage adapter needs the columns to load, and an evaluator needs the rule that reads their values. A field witness pairs the logical projection with its physical dependency, so a threshold can derive both interpretations. The compiled filter below stores the product of those interpretations. Composition accumulates dependencies and builds a short-circuit predicate in one operation.
-
-```objectivec
-#import <Foundation/Foundation.h>
-
-typedef NS_OPTIONS(uint8_t, FrameColumns) {
-    FrameColumnRMS = 1 << 0,
-    FrameColumnPeak = 1 << 1,
-    FrameColumnClipped = 1 << 2,
+struct Predicate {
+    NSIndexSet *fields;
+    BOOL (^matches)(ReadField);
 };
 
-typedef struct {
-    double rms;
-    double peak;
-    BOOL clipped;
-} SignalFrame;
-
-typedef BOOL (^FramePredicate)(SignalFrame);
-
-typedef struct {
-    FrameColumns columns;
-    double (^read)(SignalFrame);
-} FrameField;
-
-typedef struct {
-    FrameColumns columns;
-    FramePredicate accepts;
-} FrameFilter;
-
-static FrameFilter atLeast(FrameField field, double threshold) {
-    return (FrameFilter){
-        .columns = field.columns,
-        .accepts = ^BOOL(SignalFrame frame) { return field.read(frame) >= threshold; },
-    };
+static Predicate compare(Field field, BOOL (^accept)(double)) {
+    return {[NSIndexSet indexSetWithIndex:field],
+            [^BOOL(ReadField read) { return accept(read(field)); } copy]};
 }
 
-static FrameFilter allOf(FrameFilter left, FrameFilter right) {
-    return (FrameFilter){
-        .columns = left.columns | right.columns,
-        .accepts = ^BOOL(SignalFrame frame) {
-            return left.accepts(frame) && right.accepts(frame);
-        },
-    };
-}
-
-static FrameFilter eitherOf(FrameFilter left, FrameFilter right) {
-    return (FrameFilter){
-        .columns = left.columns | right.columns,
-        .accepts = ^BOOL(SignalFrame frame) {
-            return left.accepts(frame) || right.accepts(frame);
-        },
-    };
-}
-
-static FrameFilter monitoringFilter(double peakLimit, double rmsLimit) {
-    const FrameField peak = {FrameColumnPeak, ^double(SignalFrame frame) { return frame.peak; }};
-    const FrameField rms = {FrameColumnRMS, ^double(SignalFrame frame) { return frame.rms; }};
-    const FrameFilter unclipped = {
-        FrameColumnClipped, ^BOOL(SignalFrame frame) { return !frame.clipped; },
-    };
-    return allOf(unclipped, eitherOf(atLeast(peak, peakLimit), atLeast(rms, rmsLimit)));
+static Predicate compound(bool identity, const std::same_as<Predicate> auto&... children) {
+    NSMutableIndexSet *fields = [NSMutableIndexSet indexSet];
+    ([fields addIndexes:children.fields], ...);
+    NSArray<BOOL (^)(ReadField)> *ordered = @[ children.matches... ];
+    return {[fields copy], [^BOOL(ReadField read) {
+        const NSUInteger decisive = [ordered indexOfObjectPassingTest:
+            ^BOOL(BOOL (^test)(ReadField), NSUInteger, BOOL *) {
+                return static_cast<bool>(test(read)) != identity;
+            }];
+        return (decisive == NSNotFound) == identity;
+    } copy]};
 }
 ```
 
-The reader plans for all three columns. Evaluation reads neither amplitude for a clipped frame, and skips RMS when peak suffices. Union describes a conservative dependency before evaluation. The predicate's short-circuit behavior describes an individual row. Construction derives both from the same witnesses. Keep field construction internal to prevent attaching a projection to an unrelated column. Define comparison semantics for NaN at the threshold operation, since `>=` rejects a NaN input and an added negation could accept it.
+The C++ comma fold unions the field sets. Clang's [pack expansion in a collection literal](https://github.com/llvm/llvm-project/blob/main/clang/test/SemaObjCXX/literals.mm#L124-L155) forms an immutable callback array in the same order. With no children the comma fold does nothing, the array is empty, and the result is the operator's identity. `compound(true, clean, compound(false, peakPass, rmsPass))` uses `clean = compare(clipped, ^BOOL(double flag) { return flag == 0; })`. A clipped row reads neither amplitude. Passing the peak threshold skips RMS. The declared set contains clipped, peak, and RMS. Each plan explicitly copies its capturing block before returning the aggregate. Blocks hide their originating syntax, so preserve a separate typed syntax tree when the same plan must be serialized, normalized, or lowered to another evaluator. A comparison node can retain its threshold, its operand order, and a two- or three-valued comparison policy for every interpreter. [NSArray ordered predicate search](https://developer.apple.com/documentation/foundation/nsarray/indexofobject(passingtest:)), [Clang block captures](https://clang.llvm.org/docs/BlockLanguageSpec.html#variables-and-blocks).
 
-Block-backed compounds suit in-process execution and derivative metadata. Captures hide the shape of the originating expression. If the plan must be serialized, normalized, compared structurally, or lowered to another execution engine, keep a closed sum of leaf and combination records. Give a range leaf a field identity and bounds, and give a binary node its operands. Interpret that tree into the product above. Now the plan can retain information such as interval inclusion, operand order, and a two-valued or three-valued comparison policy that recovering from an opaque block would lose. If rewrites reorder operands, they require a pure, total predicate and a compatible comparison policy. Typed records and blocks compose as values here, and ARC manages block fields as nontrivial aggregate members. [Clang block variables](https://clang.llvm.org/docs/BlockLanguageSpec.html#variables-and-blocks), [Clang ARC aggregate semantics](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#ownership-qualified-fields-of-structs-and-unions).
+### Compose selection, projection, and termination
 
-### Push composition and termination
+In the continuation below, a source returns either a frame reader or one of its own completion reasons. Its `nextWithFields:` sends to the active decoder and advances by one frame. An array-backed decoder owns an immutable snapshot and supplies the requested columns or a malformed result. The sink accepts a projected value and can request that delivery stop. Only the driver can report that its budget expired.
 
-A producer can transfer typed values and distinguish exhausting input, a consumer-requested stop, and a malformed element. A filter wraps the consumer once and permits the producer to preserve its own termination and traversal rules. The adapter below consumes an ordered array of immutable data objects. The decoder must populate the requested columns before reporting success. Both the selection rule and the consumer supply their column requirements, so storage can skip independent fields that neither will read.
+```objectivecpp
+enum class SourceEnd { exhausted, malformed };
+struct CallerStopped {};
+struct LimitReached {};
+struct FrameEnd { std::variant<SourceEnd, CallerStopped, LimitReached> reason; };
 
-```objectivec
-typedef NS_CLOSED_ENUM(uint8_t, FrameFlow) {
-    FrameContinue,
-    FrameStop,
-};
+@protocol FrameSource
+- (std::expected<ReadField, SourceEnd>)nextWithFields:(NSIndexSet *)fields;
+@end
 
-typedef NS_CLOSED_ENUM(uint8_t, FrameEnd) {
-    FrameExhausted,
-    FrameStopped,
-    FrameMalformed,
-};
-
-typedef FrameFlow (^FrameSink)(SignalFrame);
-typedef FrameEnd (^FrameSource)(NS_NOESCAPE FrameSink sink);
-typedef BOOL (^FrameDecode)(NSData *, FrameColumns, SignalFrame *);
-
-typedef struct {
-    FrameColumns columns;
-    FrameSink consume;
-} FrameConsumer;
-
-static FrameSource decodedFrames(NSArray<NSData *> *input, FrameColumns columns,
-                                 FrameDecode decode) {
-    NSArray<NSData *> *snapshot = [input copy];
-    return ^FrameEnd(NS_NOESCAPE FrameSink sink) {
-        __block FrameEnd end = FrameExhausted;
-        [snapshot enumerateObjectsUsingBlock:^(NSData *bytes, __unused NSUInteger index, BOOL *stop) {
-            SignalFrame frame = {0};
-            end = !decode(bytes, columns, &frame) ? FrameMalformed
-                : sink(frame) == FrameStop ? FrameStopped : FrameExhausted;
-            if (end != FrameExhausted) {
-                *stop = YES;
-            }
-        }];
-        return end;
-    };
-}
-
-static FrameSource selectedFrames(FrameSource source, FramePredicate accepts) {
-    return ^FrameEnd(NS_NOESCAPE FrameSink sink) {
-        return source(^FrameFlow(SignalFrame frame) {
-            return accepts(frame) ? sink(frame) : FrameContinue;
+static FrameEnd deliver(id<FrameSource> source, Predicate selection, Field projection,
+                        NSInteger limit,
+                        NS_NOESCAPE std::expected<void, CallerStopped> (^sink)(double)) {
+    NSMutableIndexSet *columns = [selection.fields mutableCopy];
+    [columns addIndex:projection];
+    auto visits = ranges::views::generate([&] {
+        auto frames = ranges::views::generate([&] { return [source nextWithFields:columns]; });
+        const auto& next = *ranges::find_if(frames, [&](const auto& frame) {
+            return !frame || selection.matches(*frame);
         });
-    };
-}
-
-static FrameEnd deliverFrames(NSArray<NSData *> *input, FrameDecode decode,
-                              FrameFilter filter, FrameConsumer consumer) {
-    return selectedFrames(decodedFrames(input, filter.columns | consumer.columns, decode),
-                          filter.accepts)(consumer.consume);
-}
-```
-
-The predicate sees each successfully decoded frame once, and only accepted frames reach the consumer. A stop ends both decoding and predicate evaluation. The consumer may read only its declared columns. A malformed frame remains distinct from an ordinary filtered value. A bounded adapter of its own needs to translate the stop it induced into its advertised completion result, while preserving a stop initiated by the downstream sink. The array's membership is snapshotted and its elements must remain immutable. Returning the producer makes it an owned escaping block. The per-invocation consumer remains nonescaping, and Foundation's `BOOL *stop` belongs to the current callback. Switching to concurrent enumeration changes callback overlap and permits already scheduled work to race with a stop. [Clang noescape attribute](https://clang.llvm.org/docs/AttributeReference.html#noescape), [NSArray enumeration](https://developer.apple.com/documentation/foundation/nsarray/enumerateobjects(_:)), [NSArray enumeration options](https://developer.apple.com/documentation/foundation/nsarray/enumerateobjects(options:using:)).
-
-A pull interface exposes different powers. `NSFastEnumeration` offers repeated batches through `countByEnumeratingWithState:objects:count:`. Its state identifies an item buffer and a mutation marker, whose storage must stay valid while iteration uses it. A collection can return its own array or fill the supplied storage. ARC uses unsafe-unretained elements for fast-enumeration storage and preserves the enumerated collection for the loop. The mutation marker detects a violated traversal contract and provides no synchronization. It also cannot detect arbitrary semantic mutations of elements. Choose ordered block enumeration when reducers need positions or explicit stop reasons, and fast enumeration when client-controlled interruption with the collection's object iteration suffices. [Apple fast enumeration](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocFastEnumeration.html), [Clang ARC fast enumeration](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#fast-enumeration-iteration-variables).
-
-## ARC ownership, borrowing, and storage
-
-ARC manages retainable object pointer types and block pointers. A slot's qualifier governs its storage and access, while a function or method's ownership convention governs transfer. `__strong` owns its referent, `__weak` is zeroing and loads a temporarily retained value, and `__unsafe_unretained` leaves lifetime to the caller without zeroing. `__autoreleasing` is used for autoreleasing storage, including conventional out-parameters. A property can add accessor behavior such as copying an assigned object. An atomic accessor can coordinate an individual read or write while the referent and any multi-property invariant need their own synchronization. [Clang ARC ownership qualification and semantics](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#ownership-qualification), [Apple declared properties](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocProperties.html).
-
-Method families derive from the first selector piece and its camel-case boundary as well as the signature. `newSeries` belongs to the `new` family, while `newspaper` does not. The `alloc`, `new`, `copy`, and `mutableCopy` families return at +1. A conventional object result returns at +0. An `init` method consumes its owned receiver and returns an owned object that can differ from the original or be nil. `objc_method_family(none)`, `ns_returns_retained`, `ns_returns_not_retained`, and `ns_consumed` express specific exceptions or transfers. The caller and callee must agree even when the method is dynamically dispatched. Changing a selector or dropping attributes from an imported declaration can change generated ownership operations with no change to the pointer representation. [Clang method families](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#method-families), [Clang ownership conventions](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#retainable-object-pointers-as-operands-and-arguments).
-
-Pass-by-writeback permits `&error` from a qualifying local `NSError *__strong` variable at a call expecting an autoreleasing out-parameter. Clang uses temporary autoreleasing storage and copies the result back. `NSError * _Nullable __autoreleasing * _Nullable` describes the object, the slot's ownership, and the possibility that the caller supplies no slot. Changing an ordinary error parameter into a callback-owned output slot also changes its lifetime and requires a different API. Read the Cocoa method's result sentinel before reading the error. The error slot may contain an earlier value on success. [Clang pass-by-writeback](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#passing-to-an-out-parameter-by-writeback), [Apple error handling](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ErrorHandlingCocoa/CreateCustomizeNSError/CreateCustomizeNSError.html).
-
-### Toll-free representations and explicit transfers
-
-```objectivec
-#import <Foundation/Foundation.h>
-#import <CoreFoundation/CoreFoundation.h>
-
-NSString *copyLabel(CFStringRef source) {
-    return CFBridgingRelease(CFStringCreateCopy(kCFAllocatorDefault, source));
-}
-
-CFStringRef createLabelToken(NSString *source) CF_RETURNS_RETAINED;
-CFStringRef createLabelToken(NSString *source) {
-    return (__bridge_retained CFStringRef)source;
+        return next.transform_error([](SourceEnd end) { return FrameEnd{end}; })
+            .and_then([&](ReadField read) {
+                return sink(read(projection)).transform_error([](CallerStopped stop) {
+                    return FrameEnd{stop};
+                });
+            });
+    });
+    const std::expected<void, FrameEnd> cap = std::unexpected{FrameEnd{LimitReached{}}};
+    auto outcomes = ranges::views::concat(visits | ranges::views::take_exactly(limit),
+                                          ranges::views::single(cap));
+    return ranges::find_if(outcomes, [](const auto& visit) { return !visit; })->error();
 }
 ```
 
-The Core Foundation Create and Copy conventions confer ownership even when the implementation reuses an immutable value. `CFBridgingRelease` is the transfer into ARC. `__bridge_retained` exports a +1 obligation to a caller outside ARC, and `__bridge` reinterprets a compatible pointer without transferring ownership. Core Foundation Get results are generally borrowed from the supplier. A documented toll-free pair supplies representation compatibility independently of the ownership cast. A retained `void *` callback context needs a matching release in the foreign registration's dispose operation, after its protocol guarantees that callbacks have stopped using the context. An unregister operation that only requests cancellation does not establish that point. [Clang bridge casts and audited C interfaces](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#bridged-casts), [Core Foundation ownership](https://developer.apple.com/library/archive/documentation/CoreFoundation/Conceptual/CFMemoryMgmt/Concepts/Ownership.html), [Apple toll-free bridging](https://developer.apple.com/library/archive/documentation/General/Conceptual/CocoaEncyclopedia/Toll-FreeBridgin/Toll-FreeBridgin.html).
+Nonnegative limits count accepted deliveries. The inner generator caches each pull while the search identifies a match or source termination. The outer generator caches each visit while the search identifies a terminal outcome. A rejected row consumes no budget. Projection for delivery begins only after selection, using the requested column already loaded by the decoder. A caller stop on the last permitted visit wins over the appended limit result. A zero limit never pulls input, and reaching a positive limit leaves the next row unread. An error before the cap keeps its source reason. Each argument's type restricts the reasons its author can construct. For example, rejected, accepted, accepted, malformed with a budget of two runs the sink twice and leaves the malformed row unread. A second call sees `SourceEnd::malformed`. `[&]` borrows local state only because both lazy searches finish inside `deliver`. Returning the view would also export references to the block parameter and the by-value selection. [Range-v3 generator](https://github.com/ericniebler/range-v3/blob/0.12.0/include/range/v3/view/generate.hpp), [Range-v3 take_exactly](https://github.com/ericniebler/range-v3/blob/0.12.0/include/range/v3/view/take_exactly.hpp), [Range-v3 concepts](https://github.com/ericniebler/range-v3/blob/0.12.0/include/concepts/concepts.hpp), [C++ expected transformations](https://eel.is/c++draft/expected.monadic).
 
-### Interior pointers and native aggregate lifetimes
+NSEnumerator and NSFastEnumeration offer pull and batch traversal. Fast enumeration's item buffer and mutation marker must remain valid while the current batch is used. ARC uses unsafe-unretained item storage and keeps the enumerated collection alive. A mutation marker detects invalidated traversal, while concurrency and semantic mutations of individual elements require their own contracts. Ordered block enumeration can instead expose offsets and an explicit stop slot. A Foundation callback's `BOOL *stop` belongs to that invocation. Concurrent enumeration can already have scheduled work when a stop arrives. [Apple fast enumeration](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocFastEnumeration.html), [Clang ARC fast enumeration](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#fast-enumeration-iteration-variables), [NSArray enumeration options](https://developer.apple.com/documentation/foundation/nsarray/enumerateobjects(options:using:)).
 
-ARC can end an automatic strong local's imprecise lifetime after its last use. `objc_precise_lifetime` keeps the variable's ownership through the defining scope. `NS_RETURNS_INNER_POINTER` describes an accessor whose nonretainable result points into the receiver. Clang extends the receiver's lifetime to at least the earlier of the final derived-pointer use in the calling function and the innermost autorelease pool's end. The rule excludes uses after the calling function returns and treats a receiver loaded directly from a precise strong local separately. It never makes mutable storage stable across mutations. Use an owner and explicit borrow scope for an escaping slice. When queuing native work, capture immutable `NSData` and obtain its `bytes` on the worker, or transfer a native buffer owner. A no-copy initializer transfers or shares the allocation through the documented deallocator, which can execute wherever the object's last release occurs unless the API specifies stronger affinity. [Clang precise lifetime and interior pointers](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#interior-pointers), [NSData no-copy initialization](https://developer.apple.com/documentation/foundation/nsdata/init(bytesnocopy:length:deallocator:)).
+## ARC ownership, borrowing, and disposal
 
-An ARC-qualified aggregate can carry owning or weak slots without a wrapper object. In Objective-C, Clang classifies operations on C records with such fields as nontrivial. An owning member can make corresponding C union operations illegal. In Objective-C++ the fields participate like C++ members with nontrivial construction, copying, moving, and destruction. For example, `std::vector<id>` uses the template inference rule that supplies `__strong`. The result is a vector of owning entries. `memcpy` over live owning slots can duplicate ownership records without retaining the objects. Moving weak slots as bytes also breaks address-based weak registration. ARC and non-ARC code that share an aggregate declaration must satisfy the specification's compatibility and transfer rules across the call boundary. [Clang aggregate operations and compatibility](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#ownership-qualified-fields-of-structs-and-unions), [Clang template argument inference](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#template-arguments).
+Slot qualifiers govern storage and access. A function or method convention governs transfer across the call. `__strong` owns its referent. A zeroing `__weak` load obtains a temporary strong reference. `__unsafe_unretained` leaves lifetime to the caller. `__autoreleasing` supports autorelease and out-parameter conventions. An atomic property can serialize individual accessor operations while its referent and cross-property invariants still need synchronization. [Clang ARC ownership qualifiers](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#ownership-qualification), [Apple declared properties](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ObjectiveC/Chapters/ocProperties.html).
 
-`@autoreleasepool` bounds autoreleased objects on the executing thread. A strong reference can cross that boundary, and dispatch queue autorelease frequency can bound temporary work per item when configured. Ordinary ARC cleanup for strong locals during exception unwinding defaults off in Objective-C and on in Objective-C++. `-fobjc-arc-exceptions` and its negative form set that behavior explicitly. Weak cleanup follows its separate rules. [Clang autorelease pools and exceptions](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#exceptions), [Dispatch autorelease frequency](https://developer.apple.com/documentation/dispatch/dispatchqueue/autoreleasefrequency).
+Method families depend on selector spelling and signature. `newSeries` belongs to `new`, and `newspaper` uses the ordinary convention. `alloc`, `new`, `copy`, and `mutableCopy` families return at +1. An ordinary object result is +0. `init` consumes the owned receiver and returns a +1 result that may be a replacement object or nil. `objc_method_family(none)`, `ns_returns_retained`, `ns_returns_not_retained`, and `ns_consumed` declare exceptions and transfers. Changing an imported declaration's attributes can change ARC operations without changing its pointer representation. [Clang ARC method families](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#method-families).
 
-## Blocks, asynchronous delivery, and cancellation
+Passing `&error` from an eligible `NSError *__strong` local to an autoreleasing out-parameter uses a temporary autoreleasing slot and writes back after the call. `NSError * _Nullable __autoreleasing * _Nullable` describes optional error value, slot ownership, and optional slot address. A caller reads the method's result sentinel first because success can leave the error unchanged. A callback storing an error after the call must own separate storage. [Clang pass-by-writeback](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#passing-to-an-out-parameter-by-writeback), [Apple error handling](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ErrorHandlingCocoa/CreateCustomizeNSError/CreateCustomizeNSError.html).
 
-A block pointer combines an invocation signature with a compiler-managed environment. Depending on use, the representation can have global, stack, or heap storage. Copy and dispose helpers implement the captured fields' ownership and destruction. A block captures an automatic value at construction. `__block` gives nested closures a shared by-reference cell that can migrate to the heap through its forwarding pointer. The cell's ownership qualifier still governs its referent. A block that reads an instance ivar implicitly captures `self`. A copied block property documents an escaping owner, and `NS_NOESCAPE` declares the opposite contract at an individual parameter. Neither form makes the captured state immutable or synchronizes invocation. [Clang blocks specification](https://clang.llvm.org/docs/BlockLanguageSpec.html), [Apple Blocks ABI](https://clang.llvm.org/docs/Block-ABI-Apple.html), [Clang ARC blocks](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#blocks).
-
-An enqueued block can hold an object until its last invocation and release without forming a cycle. A stored handler that owns its own retaining object creates a cycle unless the terminal operation removes an edge. Weak capture suits a result that can be dropped when the target disappears. When delivery is mandatory, retain the handler or a separate operation owner until a chosen terminal event breaks the ownership graph. Notification center block observers similarly need an explicit token owner and removal. [Foundation block observer contract](https://developer.apple.com/documentation/foundation/notificationcenter/addobserver(forname:object:queue:using:)), [Clang ARC blocks](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#blocks).
-
-The relay below gives one private serial queue authority to claim its handler. Both completion and cancellation submit to that queue. The first serialized action claims or clears the handler. Once claimed, its main-queue delivery proceeds even when cancellation arrives before the callback runs.
+Foreign data objects can borrow immutable bytes and release their owner on disposal. With a custom destructor, Dispatch stores the supplied address and arranges disposal when its storage is no longer referenced. The raw context carries exactly one retained transfer. [Dispatch data creation](https://developer.apple.com/documentation/dispatch/dispatch_data_create).
 
 ```objectivec
-#import <Foundation/Foundation.h>
 #import <dispatch/dispatch.h>
 
-NS_ASSUME_NONNULL_BEGIN
+static dispatch_data_t shareData(NSData *source, dispatch_queue_t disposalQueue) {
+    NSData *owner = [source copy];
+    void *context = (__bridge_retained void *)owner;
+    return dispatch_data_create(owner.bytes, owner.length, disposalQueue, ^{
+        (void)(__bridge_transfer NSData *)context;
+    });
+}
+```
 
-typedef void (^ReadingHandler)(NSData *);
+Copying the destructor block copies its C context pointer without retaining the object. The disposal call transfers the +1 back into ARC once. A subrange keeps the underlying storage alive after the original dispatch object is released. An empty request can dispose the unused context immediately through the supplied queue. An ordinary strong object capture offers a different ownership schedule. A block copy retains or copies strong fields in its capture record, and disposing the block releases them. A block that captures the `Predicate` aggregate also copies its strong fields. An Objective-C++ copy or destructor acts on ARC-qualified C++ members, so `std::vector<id>` holds owning entries. `memcpy` over live strong slots duplicates ownership without retaining. Bytewise moves of weak slots break address-based registration. In C, nontrivial ARC members can also make implicit union operations unavailable. [Dispatch data implementation](https://github.com/swiftlang/swift-corelibs-libdispatch/blob/main/src/data.c), [Apple Blocks ABI](https://clang.llvm.org/docs/Block-ABI-Apple.html), [Clang ARC aggregate semantics](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#ownership-qualified-fields-of-structs-and-unions).
+
+Core Foundation Create and Copy results confer +1 ownership even when the API reuses a value. Get results generally borrow. `CFBridgingRelease` transfers a retained result into ARC. `__bridge` changes pointer interpretation without transfer, with documented toll-free pairs establishing representation compatibility. A request to unregister a callback can return while published callbacks still use its context. Tie the transfer back to a disposal callback that follows their final use. [Core Foundation ownership](https://developer.apple.com/library/archive/documentation/CoreFoundation/Conceptual/CFMemoryMgmt/Concepts/Ownership.html), [Apple toll-free bridging](https://developer.apple.com/library/archive/documentation/General/Conceptual/CocoaEncyclopedia/Toll-FreeBridgin/Toll-FreeBridgin.html), [Clang ARC bridge casts](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#bridged-casts).
+
+Clang can end an imprecise automatic strong lifetime at the last use. `objc_precise_lifetime` keeps ownership through scope exit. An accessor annotated `NS_RETURNS_INNER_POINTER` extends its receiver's lifetime at least until the earlier of the caller's final derived-pointer use and the end of its innermost autorelease pool. A derived pointer escaping the caller needs its own owner. An extended lifetime preserves ownership while mutation can still invalidate the address. Capture an immutable owner for queued work and obtain its bytes on the worker. No-copy data initializers use their documented deallocator, which can run wherever final release occurs. [Clang ARC interior pointers](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#interior-pointers), [NSData no-copy initializer](https://developer.apple.com/documentation/foundation/nsdata/init(bytesnocopy:length:deallocator:)).
+
+`@autoreleasepool` bounds autoreleased objects on the executing thread. Strong references can survive the pool, and a dispatch queue can choose per-item autorelease frequency. Strong-local cleanup during exception unwinding defaults off in Objective-C and on in Objective-C++. `-fobjc-arc-exceptions` and its negative form select cleanup explicitly. Weak cleanup follows separate rules. [Clang ARC exceptions](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#exceptions), [Dispatch autorelease frequency](https://developer.apple.com/documentation/dispatch/dispatchqueue/autoreleasefrequency).
+
+## Blocks, delivery, and cancellation
+
+Blocks pair callable signatures with captured environments. A literal can use global, stack, or heap storage. `__block` makes closures share a by-reference cell that can move to the heap through its forwarding pointer. Reading an ivar captures `self`. A copied block property owns an escaping callback. `NS_NOESCAPE` constrains a parameter's lifetime. `NS_NOESCAPE` can remove the need to copy a borrowed closure. Captured references still need a synchronization policy. Capturing a relay in its own stored block can form a cycle until a terminal event removes the relay's ownership. Notification-center block observers similarly need a token owner and removal. [Clang block variables](https://clang.llvm.org/docs/BlockLanguageSpec.html#variables-and-blocks), [Apple Blocks ABI](https://clang.llvm.org/docs/Block-ABI-Apple.html), [NotificationCenter block observer](https://developer.apple.com/documentation/foundation/notificationcenter/addobserver(forname:object:queue:using:)).
+
+Delivery owns its recipient until the first terminal action claims it. The recipient stores a mandatory copied handler. Completion sends the claimed object a message, and cancellation merely releases the claim. A nil receiver absorbs a send without attempting a call through a missing block.
+
+```objectivecpp
+@interface ReadingRecipient : NSObject
+@property(nonatomic, copy) void (^handler)(NSData *);
+- (void)enqueueReading:(NSData *)reading;
+@end
+
+@implementation ReadingRecipient
+- (void)enqueueReading:(NSData *)reading {
+    NSData *snapshot = [reading copy];
+    auto handler = self.handler;
+    dispatch_async(dispatch_get_main_queue(), ^{ handler(snapshot); });
+}
+@end
 
 @interface ReadingDelivery : NSObject
-- (instancetype)init NS_UNAVAILABLE;
-+ (instancetype)new NS_UNAVAILABLE;
-- (instancetype)initWithHandler:(ReadingHandler)handler NS_DESIGNATED_INITIALIZER;
-- (void)complete:(NSData *)data;
++ (instancetype)deliveryWithHandler:(void (^ _Nonnull)(NSData *))handler;
+- (void)complete:(NSData *)reading;
 - (void)cancel;
 @end
 
 @implementation ReadingDelivery {
-    dispatch_queue_t _state;
-    ReadingHandler _Nullable _handler;
+    ReadingRecipient *_recipient;
 }
-
-- (instancetype)initWithHandler:(ReadingHandler)handler {
-    self = [super init];
-    if (self) {
-        _state = dispatch_queue_create("reading.delivery", DISPATCH_QUEUE_SERIAL);
-        _handler = [handler copy];
++ (instancetype)deliveryWithHandler:(void (^)(NSData *))handler {
+    ReadingDelivery *delivery = [self new];
+    ReadingRecipient *recipient = [ReadingRecipient new];
+    recipient.handler = handler;
+    delivery->_recipient = recipient;
+    return delivery;
+}
+- (ReadingRecipient * _Nullable)claim {
+    @synchronized (self) {
+        return std::exchange(_recipient, nullptr);
     }
-    return self;
 }
+- (void)complete:(NSData *)reading { [[self claim] enqueueReading:reading]; }
+- (void)cancel { [self claim]; }
+@end
+```
 
-- (void)complete:(NSData *)data {
-    NSData *snapshot = [data copy];
-    dispatch_async(_state, ^{
-        ReadingHandler _Nullable handler = self->_handler;
-        self->_handler = nil;
-        if (handler) {
-            dispatch_async(dispatch_get_main_queue(), ^{ handler(snapshot); });
+Construction assigns `_recipient` before publication. The exchange is the linearization point. The returned strong reference outlives the synchronized scope, and the main-queue block owns only the handler and immutable snapshot. A losing completion and a winning cancellation create neither snapshot nor main-queue callback. A completion that wins the exchange delivers even if cancellation arrives before it enqueues. A reentrant callback likewise finds the slot empty. The input must remain stable during the winning copy. Swift async import requires exactly one completion per terminal path, so silent cancellation needs a synchronous or callback interface. A variant that imports as async can send the winning recipient a cancellation outcome. [Apple synchronization](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/Multithreading/ThreadSafety/ThreadSafety.html), [Swift async import proposal](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0297-concurrency-objc.md).
+
+Target queues can give child queues a shared serial execution domain. Synchronous redispatch into that domain can deadlock across different queue names. A barrier provides an exclusive phase only for work reaching the appropriate private concurrent queue. Dispatch sources can coalesce events. A cancelled source stops new handler invocations and calls its cancellation handler after in-progress work, when the underlying descriptor can be closed safely. [Concurrency with GCD](https://developer.apple.com/videos/play/wwdc2016/720/), [Dispatch source cancellation](https://developer.apple.com/documentation/dispatch/dispatch_source_set_cancel_handler_f).
+
+Objective-C++ block copy and dispose helpers construct and destroy captured C++ values. By-value capture needs a copyable value. A compatible lambda converts to a block by capturing a copy of the closure. A C trampoline can carry a `std::move_only_function` in an owning context. Its registration must specify whether invocation or disposal destroys that context. A copied shared owner permits retention across queues and leaves final destruction affinity unspecified. [Clang block variables](https://clang.llvm.org/docs/BlockLanguageSpec.html#variables-and-blocks), [Clang lambda-to-block conversion](https://clang.llvm.org/docs/LanguageExtensions.html#interoperability-with-c-11-lambdas).
+
+## Objective-C++ PCM across physical regions
+
+An empty sequence has a count, a singleton adds a mean, and two samples establish a positive denominator for sample variance. `expected` carries framing failure, the outer `optional` carries emptiness, and the inner `optional` distinguishes insufficient data from zero dispersion.
+
+```objectivecpp
+class Moments {
+    std::size_t count = 1;
+    double mean;
+    std::optional<double> squaredDeviation;
+
+    Moments(std::size_t size, double average, double m2) noexcept
+        : count(size), mean(average), squaredDeviation(m2) {}
+
+public:
+    explicit Moments(double sample) noexcept : mean(sample) {}
+
+    static Moments merge(Moments left, Moments right) noexcept {
+        const auto count = left.count + right.count;
+        const auto delta = right.mean - left.mean;
+        const auto weight = static_cast<double>(right.count) / static_cast<double>(count);
+        return {count, left.mean + delta * weight,
+                left.squaredDeviation.value_or(0) + right.squaredDeviation.value_or(0)
+                    + delta * delta * static_cast<double>(left.count) * weight};
+    }
+
+    auto estimates() const noexcept {
+        return std::tuple{count, mean, squaredDeviation.transform([&](double m2) {
+            return m2 / static_cast<double>(count - 1);
+        })};
+    }
+};
+
+static auto measurePCM(NSData *snapshot) -> std::expected<std::optional<Moments>, int> {
+    switch (snapshot.length % 2) {
+    case 1: return std::unexpected(EINVAL);
+    }
+    __block std::expected<std::vector<std::span<const std::byte>>, int> regions{std::in_place};
+    [snapshot enumerateByteRangesUsingBlock:^(const void *bytes, NSRange range, BOOL *stop) {
+        try {
+            regions->emplace_back(static_cast<const std::byte *>(bytes), range.length);
+        } catch (const std::bad_alloc&) {
+            regions = std::unexpected(ENOMEM);
+            *stop = YES;
+        } catch (const std::length_error&) {
+            regions = std::unexpected(EOVERFLOW);
+            *stop = YES;
         }
+    }];
+    return regions.transform([](auto& spans) {
+        auto bytes = spans | std::views::join;
+        auto frames = std::views::zip_transform([](std::byte low, std::byte high) {
+            const auto word = std::to_integer<unsigned>(low) | (std::to_integer<unsigned>(high) << 8);
+            return Moments{static_cast<double>(static_cast<std::int16_t>(word))};
+        }, bytes | std::views::stride(2), bytes | std::views::drop(1) | std::views::stride(2));
+        return std::ranges::fold_left_first(frames, Moments::merge);
     });
 }
 
-- (void)cancel {
-    dispatch_async(_state, ^{ self->_handler = nil; });
-}
-@end
-
-NS_ASSUME_NONNULL_END
-```
-
-Copying data precedes state-queue submission, so a mutable input must stay stable during that copy. Two overlapping calls are ordered by submission even if the copying caller entered first. Clearing the handler before scheduling delivery allows a reentrant recipient to complete or cancel without causing a second delivery. The state-queue block captures the relay. The main-queue block captures only the handler and snapshot. A handler that captures its relay can keep both alive while waiting for a terminal action. The published semantics are at-most-once, with silence on cancellation. An exactly-once variant has an explicit cancelled outcome and enqueues it after winning the same claim. [Apple dispatch queue guide](https://developer.apple.com/library/archive/documentation/General/Conceptual/ConcurrencyProgrammingGuide/OperationQueues/OperationQueues.html).
-
-A target queue can serialize work submitted through multiple child queues into a common execution domain. Synchronous redispatch into the same serial domain can deadlock even when the immediate queue names differ. Barriers provide an exclusive phase on a suitable private concurrent queue for work submitted through it. Independently accessing the state bypasses that ordering. A dispatch source can coalesce events. Its cancellation suppresses new handler invocations, while its cancellation handler runs after in-progress work and release of the underlying handle by the system. A tracked descriptor can be closed there without racing its event handler and descriptor reuse. [Concurrent Programming with GCD](https://developer.apple.com/videos/play/wwdc2016/720/), [Dispatch source cancellation handler](https://developer.apple.com/documentation/dispatch/dispatch_source_set_cancel_handler_f).
-
-An Objective-C++ block can capture a C++ value and emit constructor and destructor helpers. Ordinary by-value capture needs a copyable value and cannot directly hold a move-only object. A copyable shared owner can refer to movable native state, while a dedicated operation object can hold exclusive state under its own protocol. Objective-C++ permits a compatible C++ lambda to convert implicitly to a block pointer. The compiler wraps a copy of the closure in a block, so move-only captures remain a barrier. Immediate conversion can avoid heap copying when the resulting block has literal lifetime. A C function pointer with context and a `std::move_only_function` still require a representation-specific adapter with the correct registration lifetime. [Clang block captures](https://clang.llvm.org/docs/BlockLanguageSpec.html#variables-and-blocks), [Blocks copy and dispose helpers](https://clang.llvm.org/docs/Block-ABI-Apple.html), [Clang lambda and block interoperability](https://clang.llvm.org/docs/LanguageExtensions.html#interoperability-with-c-11-lambdas).
-
-## Objective-C++ byte ranges and numeric outcomes
-
-A public Objective-C interface can describe a native result without exporting C++ layout, exceptions, or allocator choice. A PCM analyzer has independent distinctions for valid empty input, rejected byte framing, and a defined estimate. Mean is absent for zero samples. Sample variance is absent for fewer than two samples. Both can be present with a value of zero.
-
-```objectivec
-#import <Foundation/Foundation.h>
-
-NS_ASSUME_NONNULL_BEGIN
-
-FOUNDATION_EXPORT NSErrorDomain const WaveStatisticsErrorDomain;
-typedef NS_ERROR_ENUM(WaveStatisticsErrorDomain, WaveStatisticsError) {
-    WaveStatisticsErrorIncompleteFrame = 1,
-};
-
-@interface WaveStatistics : NSObject
-@property(nonatomic, readonly) NSUInteger count;
-@property(nonatomic, readonly, nullable) NSNumber *mean;
-@property(nonatomic, readonly, nullable) NSNumber *sampleVariance;
-
-- (instancetype)init NS_UNAVAILABLE;
-+ (instancetype)new NS_UNAVAILABLE;
-+ (nullable instancetype)statisticsForPCM16LE:(NSData *)data
-                                        error:(NSError * _Nullable * _Nullable)error;
-@end
-
-NS_ASSUME_NONNULL_END
-```
-
-The implementation belongs in a `.mm` translation unit with the interface visible and C++23 library support. A byte span leaves storage, provenance, and extent at the boundary. Explicit little-endian assembly avoids typed loads that assume alignment, aliasing permission, or host endianness. Welford-style moments retain enough information to combine independently summarized sample partitions.
-
-```objectivecpp
-#include <algorithm>
-#include <cstddef>
-#include <cstdint>
-#include <expected>
-#include <ranges>
-#include <span>
-
-NSErrorDomain const WaveStatisticsErrorDomain = @"WaveStatisticsErrorDomain";
-
-namespace {
-
-struct Moments {
-    std::size_t count{};
-    double mean{};
-    double m2{};
-};
-
-enum class FrameError { incomplete };
-
-constexpr auto merge(Moments left, Moments right) noexcept -> Moments {
-    if (left.count == 0) {
-        return right;
-    }
-    if (right.count == 0) {
-        return left;
-    }
-    const auto count = left.count + right.count;
-    const auto delta = right.mean - left.mean;
-    const auto fraction = static_cast<double>(right.count) / static_cast<double>(count);
-    return {
-        count,
-        left.mean + delta * fraction,
-        left.m2 + right.m2 + delta * delta * static_cast<double>(left.count) * fraction,
-    };
-}
-
-constexpr auto sampleAt(std::span<const std::byte> bytes, std::size_t index) noexcept -> double {
-    const auto offset = index * 2;
-    const auto word = std::to_integer<unsigned>(bytes[offset])
-                    | (std::to_integer<unsigned>(bytes[offset + 1]) << 8);
-    return static_cast<std::int16_t>(word);
-}
-
-auto summarize(std::span<const std::byte> bytes) noexcept -> std::expected<Moments, FrameError> {
-    if (bytes.size() % 2 != 0) {
-        return std::unexpected{FrameError::incomplete};
-    }
-    const auto frames = std::views::iota(std::size_t{0}, bytes.size() / 2)
-        | std::views::transform([bytes](std::size_t index) noexcept {
-              return Moments{1, sampleAt(bytes, index), 0};
-          });
-    return std::ranges::fold_left(frames, Moments{}, merge);
-}
-
-}
-
-@interface WaveStatistics ()
-- (instancetype)initWithCount:(NSUInteger)count
-                          mean:(NSNumber * _Nullable)mean
-                      variance:(NSNumber * _Nullable)variance;
-@end
-
-@implementation WaveStatistics
-
-- (instancetype)initWithCount:(NSUInteger)count
-                          mean:(NSNumber * _Nullable)mean
-                      variance:(NSNumber * _Nullable)variance {
-    self = [super init];
-    if (self) {
-        _count = count;
-        _mean = mean;
-        _sampleVariance = variance;
-    }
-    return self;
-}
-
-+ (instancetype)statisticsForPCM16LE:(NSData *)data error:(NSError **)error {
+static NSDictionary<NSString *, NSNumber *> * _Nullable
+pcmStatistics(NSData *data, void (NS_NOESCAPE ^reject)(NSError *)) {
     __attribute__((objc_precise_lifetime)) NSData *snapshot = [data copy];
-    const auto bytes = std::span{
-        static_cast<const std::byte *>(snapshot.bytes), snapshot.length
-    };
-    const auto summary = summarize(bytes);
-    if (!summary) {
-        if (error) {
-            *error = [NSError errorWithDomain:WaveStatisticsErrorDomain
-                                          code:WaveStatisticsErrorIncompleteFrame
-                                      userInfo:@{NSLocalizedDescriptionKey : @"Incomplete 16-bit PCM frame"}];
-        }
-        return nil;
-    }
-    return [[self alloc] initWithCount:summary->count
-                                mean:summary->count ? @(summary->mean) : nil
-                            variance:summary->count > 1
-                                ? @(summary->m2 / static_cast<double>(summary->count - 1))
-                                : nil];
+    return measurePCM(snapshot).transform([](const auto& summary) {
+        return summary.transform([](const Moments& moments) -> NSDictionary<NSString *, NSNumber *> * {
+            const auto [count, mean, variance] = moments.estimates();
+            NSMutableDictionary<NSString *, NSNumber *> *result =
+                [@{@"count": @(count), @"mean": @(mean)} mutableCopy];
+            result[@"sampleVariance"] = variance.transform([](double x) { return @(x); })
+                                                .value_or(nullptr);
+            return [result copy];
+        }).value_or(@{@"count": @0});
+    }).transform_error([&](int code) {
+        reject([NSError errorWithDomain:NSPOSIXErrorDomain code:code userInfo:nil]);
+        return code;
+    }).value_or(nullptr);
 }
-@end
 ```
 
-The bytes `FE FF 00 00 02 00` represent samples `[-2, 0, 2]`. The first merge yields `{2, -1, 2}`. Merging the last sample gives `{3, 0, 8}` in exact arithmetic, with sample variance 4. Floating-point execution can leave a mean near zero because the last partition has weight one third. The fold's empty moment supplies its identity, and the facade boxes statistics once after native evaluation. A trailing byte yields a typed refusal before traversal. The total count fits when combining disjoint subsets of a single span. An independently reusable cross-buffer merge needs an explicit total-count bound. Fixed partition boundaries and reduction order preserve reproducibility when floating-point merges are parallelized. [C++ integral conversions](https://eel.is/c++draft/conv.integral), [C++ fold semantics](https://eel.is/c++draft/alg.fold), [Clang ARC precise lifetime](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#precise-lifetime-semantics).
+Joining spans skips empty regions and preserves byte order without flattening. Striding the joined sequence from logical offsets 0 and 1 pairs global offsets `(2i, 2i + 1)`, even when they belong to different regions. For fragments `[FE] [] [FF 00] [00 02 00]`, the pairs are `FE FF`, `00 00`, and `02 00`. Little-endian assembly and signed conversion yield `[-2, 0, 2]` without unaligned typed loads. Folding −2 and 0 gives count 2, mean −1, and squared deviation 2. Adding the last gives count 3, mean 0, and squared deviation 8 in exact arithmetic, hence sample variance 4. Floating-point results depend on partition and reduction order. [NSData byte-range enumeration](https://developer.apple.com/documentation/foundation/nsdata/enumeratebytes(_:)?language=objc), [C++ zip transform and stride](https://eel.is/c++draft/range.adaptors), [C++ integral conversions](https://eel.is/c++draft/conv.integral).
 
-For segmented storage, Foundation byte-range enumeration or a dispatch data region iterator can avoid flattening a buffer. An individual region can end between the two bytes of a sample. A sequential segmented interpreter carries one pending low byte across the next boundary and reports an incomplete frame only at end of input. A partitionable interpreter instead aligns splits to frame boundaries or includes boundary fragments in its summaries. Applying the contiguous fold independently to arbitrary regions loses that state and rejects some valid inputs. [NSData byte-range enumeration](https://developer.apple.com/documentation/foundation/nsdata/enumeratebytes(_:)?language=objc), [dispatch_data_apply](https://developer.apple.com/documentation/dispatch/dispatch_data_apply).
+Odd byte counts fail before decoding. The first-element fold represents valid empty input by absence and never calls the merge with count zero. The variance closure runs only after a merge made a positive denominator possible. Nil dictionary assignment leaves that key absent. An even logical byte offset is a legal independent partition boundary. An odd physical offset needs one neighboring byte across the split, including across empty regions. Counts fit because disjoint partitions account for at most half the length of one NSData. A cross-buffer reducer needs a corresponding bound on the total. `double` also stops representing consecutive integer counts above 2⁵³. Fixed logical cuts and a fixed merge order preserve reproducibility when parallel work precedes the merge. [C++ first-element fold](https://eel.is/c++draft/alg.fold), [C++ optional transformations](https://eel.is/c++draft/optional.monadic).
 
-The Objective-C result sentinel communicates expected decode failure. C++ `noexcept` terminates on a C++ exception that escapes, so an exported function with fallible native callees needs explicit exception translation within its boundary. Objective-C `NSException` has `@try` and `@catch` semantics and commonly denotes a separate programmer error. In a mixed call, specify which exceptions may propagate across each language and linkage boundary. For independently built C clients, an opaque handle with C linkage, documented borrow extents, and paired create and destroy functions hides native state. Linkage alone supplies no portable layout, unwind, ownership, or cross-module allocation contract. [Apple error handling](https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/ErrorHandlingCocoa/ErrorHandling/ErrorHandling.html), [Clang ARC exception behavior](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#exceptions), [C++ language linkage](https://eel.is/c++draft/dcl.link).
+NSData documents region pointers until deallocation, so the precise-lifetime snapshot owns every borrow during the native fold. Mutable input must stay stable during copying. The callback intercepts allocation and vector length failures before native unwinding could traverse Foundation. Assigning an error destroys the partial vector, the stop slot ends enumeration, and `transform` skips decoding. The facade translates the one remaining error code to `NSError`. An `NSException` remains a separate contract and propagates according to `@try` and `@catch` rules. A C++ `noexcept` boundary terminates on an escaping exception, so fallible native work needs translation inside such a boundary. Independently built C clients can use opaque handles with paired create and destroy operations and documented borrows. `extern "C"` alone supplies neither native layout nor cross-module allocation and unwind conventions. [Clang ARC precise lifetime](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#precise-lifetime-semantics), [Clang ARC exceptions](https://clang.llvm.org/docs/AutomaticReferenceCounting.html#exceptions), [C++ language linkage](https://eel.is/c++draft/dcl.link).
 
-## Compiler, SDK, and deployment support
+## Frontend, library, and deployment
 
-The published Apple release on 19 December 2026 is Xcode 27.3 build 27C47 with the 27.3 platform SDKs. Apple's 27.4 platform betas were announced on 15 December. Use the 27.4 platform betas as runtime targets and the released Xcode SDKs as the source of declarations. Xcode 27's release notes separately document Apple Clang API Notes support for annotating C++ operators declared in classes. Upstream LLVM 23.1.8 is the latest published LLVM release at this date, and Clang 24 is represented by in-progress notes. Apple Clang and upstream Clang follow separate feature histories. [Xcode 27.3 release](https://developer.apple.com/news/releases/release-20261214h), [Xcode 27.3 SDK list](https://developer.apple.com/documentation/xcode-release-notes/xcode-27_3-release-notes), [Apple 27.4 platform betas](https://developer.apple.com/news/get-ready-with-latest-beta-27-4/), [Apple Clang release notes](https://developer.apple.com/documentation/xcode-release-notes/xcode-27-release-notes), [LLVM 23.1.8 release](https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.8), [Clang 24 development notes](https://clang.llvm.org/docs/ReleaseNotes.html).
+Xcode 27.3 build 27C47 supplies the released 27.3 Apple SDKs as of December 19, 2026. The 27.4 platform betas supply newer runtime targets. Upstream LLVM 23.1.8 and Clang 24 development track separate releases. The PCM example uses C++23 `zip_transform`, `stride`, and the ranges folds, implemented together in upstream libc++ 23. The FrameSource example uses Range-v3 0.12.0 `view/generate.hpp`, `view/take_exactly.hpp`, `view/concat.hpp`, `view/single.hpp` and `algorithm/find_if.hpp` under `range/v3/`, together with C++23 monadic `expected`. Check `__cpp_lib_ranges_zip`, `__cpp_lib_ranges_stride`, `__cpp_lib_ranges_fold`, and `__cpp_lib_expected` against the selected headers. A frontend draft-mode flag neither upgrades the library nor adds runtime symbols. [Xcode 27.3 SDKs](https://developer.apple.com/documentation/xcode-release-notes/xcode-27_3-release-notes), [Apple 27.4 platform betas](https://developer.apple.com/news/get-ready-with-latest-beta-27-4/), [LLVM 23.1.8](https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.8), [libc++ C++23 status](https://libcxx.llvm.org/Status/Cxx23.html), [Range-v3 0.12.0](https://github.com/ericniebler/range-v3/releases/tag/0.12.0).
 
-Upstream Clang 23 documents compile-time emission of eligible Foundation number, array, and dictionary literals on runtimes with the corresponding constant classes. A collection with a computed member can still need a runtime factory. A C static initializer needs an expression accepted as constant by that language mode and target. Objective-C++ can accept an initializer using dynamic initialization, so successful compilation there alone establishes neither constant emission nor source compatibility with `.m`. `-fno-objc-constant-literals` disables the feature, and `-fno-constant-nsnumber-literals`, `-fno-constant-nsarray-literals`, and `-fno-constant-nsdictionary-literals` permit separate control. The feature probe is `__has_feature(objc_constant_literals)`. Literal identity remains an implementation choice. [Clang 23 Objective-C changes](https://releases.llvm.org/23.1.0/tools/clang/docs/ReleaseNotes.html#objective-c-language-changes), [Clang target runtime support](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/clang/include/clang/Basic/ObjCRuntime.h), [Clang literal caveats](https://clang.llvm.org/docs/ObjectiveCLiterals.html#caveats), [Clang literal feature probes](https://clang.llvm.org/docs/LanguageExtensions.html#object-literals-and-subscripting).
+Upstream Clang 23 can emit eligible constant Foundation numbers, arrays, and dictionaries on supporting runtimes. A literal with a computed member can still require a runtime factory. C static initialization requires an expression accepted as constant by the active language mode. An Objective-C++ static initializer can instead run dynamic initialization, so successful compilation alone does not establish constant emission. Probe `__has_feature(objc_constant_literals)`. The master opt-out is `-fno-objc-constant-literals`, with controls for individual literal classes. Literal identity remains an implementation choice. [Clang 23 Objective-C changes](https://releases.llvm.org/23.1.0/tools/clang/docs/ReleaseNotes.html#objective-c-language-changes), [Clang literal feature probes](https://clang.llvm.org/docs/LanguageExtensions.html#object-literals-and-subscripting), [Clang target runtime support](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/clang/include/clang/Basic/ObjCRuntime.h).
 
-Clang 23 also corrected `__has_feature(modules)`, which now indicates the module-map semantics activated with `-fmodules`. Selecting `-std=c++20` or newer in a `.mm` file supplies a C++ language mode. It no longer makes that probe true by itself. `@import Foundation` uses a Clang module map, and C++ named module import follows different rules. A Clang module carries declarations, attributes, and importer metadata. API Notes can attach metadata without editing the headers. `NS_SWIFT_ASYNC` can identify a completion block for an async import, `NS_SWIFT_SENDABLE` describes imported sendability, and `NS_SWIFT_SENDING` marks transfer in the Swift type system. The Objective-C implementation still defines which queue runs a callback and which storage it retains. A completion imported as an async method requires exactly one completion on each terminal path covered by its contract. [Clang 23 module probe change](https://releases.llvm.org/23.1.0/tools/clang/docs/ReleaseNotes.html#potentially-breaking-changes), [Clang modules](https://clang.llvm.org/docs/Modules.html), [Clang API Notes](https://clang.llvm.org/docs/APINotes.html), [Clang Swift interoperability attributes](https://clang.llvm.org/docs/AttributeReference.html#swift-attributes), [Swift async import proposal](https://github.com/swiftlang/swift-evolution/blob/main/proposals/0297-concurrency-objc.md).
+Clang 23's `__has_feature(modules)` reports Clang module-map semantics selected by `-fmodules`. The `-std=c++20` and newer dialects support C++ named modules independently. `@import Foundation` uses the SDK module map and importer metadata. API Notes can annotate headers externally. Xcode 27 Apple Clang can also annotate operators declared inside C++ classes, for instance to change how an overload imports. `NS_SWIFT_ASYNC`, `NS_SWIFT_SENDABLE`, and `NS_SWIFT_SENDING` describe Swift entry points and type contracts. The Objective-C implementation establishes capture ownership, callback execution context, and exactly-once behavior. [Clang module-probe change](https://releases.llvm.org/23.1.0/tools/clang/docs/ReleaseNotes.html#potentially-breaking-changes), [Clang modules](https://clang.llvm.org/docs/Modules.html), [Clang API Notes](https://clang.llvm.org/docs/APINotes.html), [Xcode 27 Apple Clang changes](https://developer.apple.com/documentation/xcode-release-notes/xcode-27-release-notes), [Clang Swift attributes](https://clang.llvm.org/docs/AttributeReference.html#swift-attributes).
 
-| Control | Selection and consequence |
+| Control | Consequence |
 |---|---|
-| `-fobjc-arc`, `-fobjc-weak`, `-fblocks` | Select language features whose operation also needs appropriate target runtime entry points. `__has_feature(objc_arc)`, `__has_feature(objc_arc_weak)`, and `__has_feature(blocks)` describe the active compilation |
-| `-fobjc-runtime=` | Selects a runtime family and version. Foundation, Core Foundation, and libdispatch are separate dependencies |
-| `-fobjc-msgsend-selector-stubs`, `-fobjc-msgsend-class-selector-stubs` | Change eligible Darwin message call lowering. Upstream driver defaults depend on target architecture and linker support. The resulting stubs still perform dynamic dispatch |
-| `-fobjc-direct-precondition-thunk` | Opt-in upstream NeXT-family lowering for direct calls that can require nil and class-initialization preconditions. The thunk changes where those preconditions execute |
-| `-std=c++2d` or `-std=gnu++2d` | Upstream Clang 23 experimental C++ draft modes usable in the Objective-C++ frontend. A mode flag supplies neither missing compiler features nor a newer standard library |
-| `-fbounds-safety` | Published Apple Clang C extension. `__counted_by` measures elements and `__sized_by` measures bytes. Use the language-mode and target support of the actual compiler |
-| `-fexperimental-bounds-safety` | Upstream experimental frontend flag. Mainline field annotations cover a smaller domain than the full external and wide-pointer model |
+| `-fobjc-arc`, `-fobjc-weak`, `-fblocks` | Select ARC, zeroing weak references, and blocks. `__has_feature(objc_arc)`, `__has_feature(objc_arc_weak)` and `__has_feature(blocks)` report active support |
+| `-fobjc-runtime=` | Selects the Objective-C runtime family and version |
+| `-fobjc-msgsend-selector-stubs` | Lowers eligible Darwin sends through selector stubs |
+| `-fobjc-msgsend-class-selector-stubs` | Adds class-specific Darwin selector stubs |
+| `-fobjc-direct-precondition-thunk` | Moves nil and class initialization preconditions to thunks |
+| `-std=c++2d` or `-std=gnu++2d` | Selects an upstream experimental C++ draft dialect for Objective-C++ |
+| `-fbounds-safety` | Selects the published Apple Clang C extension |
+| `-fexperimental-bounds-safety` | Enables upstream experimental field annotations |
 
-`__has_attribute` probes attribute syntax and `__has_feature` probes compiler features. An SDK availability declaration expresses introduction and deprecation per platform, while the deployment target influences weak linking, warnings, and runtime selection. `if (@available(macOS 27.0, iOS 27.0, *))` or the C-family `__builtin_available` permits use of a declared API on supported running systems. The compiler still needs a declaration in its SDK or another imported header. A weakly linked function can still be absent on an older deployment and must follow its documented call guard. For native standard-library features, use the applicable feature-test macro and the actual library's deployment requirements separately from the frontend's dialect. [Clang feature probes](https://clang.llvm.org/docs/LanguageExtensions.html#feature-checking-macros), [Clang availability attributes](https://clang.llvm.org/docs/AttributeReference.html#availability), [Apple symbol availability](https://developer.apple.com/documentation/swift/marking-api-availability-in-objective-c), [Clang flag reference](https://clang.llvm.org/docs/ClangCommandLineReference.html), [Darwin driver selector-stub defaults](https://clang.llvm.org/doxygen/Darwin_8cpp_source.html), [Apple C bounds checking](https://developer.apple.com/documentation/xcode/enabling-enhanced-security-for-your-app), [Upstream bounds-safety status](https://clang.llvm.org/docs/BoundsSafety/index.html#upstream-status).
+Foundation, Core Foundation, and Dispatch remain distinct from the Objective-C runtime. The Apple bounds-safety attributes `__counted_by` and `__sized_by` measure elements and bytes, respectively. Upstream field annotations cover a smaller domain than the full external and wide-pointer model. [Clang driver flags](https://clang.llvm.org/docs/ClangCommandLineReference.html), [Apple C bounds checking](https://developer.apple.com/documentation/xcode/enabling-enhanced-security-for-your-app), [Upstream bounds-safety status](https://clang.llvm.org/docs/BoundsSafety/index.html#upstream-status).
 
-Clang 24 development also changes tool traversal of Objective-C exception handlers. A `RecursiveASTVisitor` now visits the exception parameter declaration inside an `@catch`. Analyses backed by the visitor can begin to report declaration-level findings on unchanged source. This is an AST traversal fix in development and leaves runtime exception handling unchanged. [Clang 24 Objective-C tooling notes](https://clang.llvm.org/docs/ReleaseNotes.html#objective-c-specific-potentially-breaking-changes).
+Availability declarations record introduction and deprecation per platform. The deployment target affects weak linking, diagnostics, and runtime selection. Apply `@available` or `__builtin_available` to code using newer declarations and follow the guard prescribed for weak imports. The build still needs a declaration in the SDK or imported headers. `__has_attribute` reports whether Clang recognizes the attribute. Availability encodes runtime compatibility. [Clang feature probes](https://clang.llvm.org/docs/LanguageExtensions.html#feature-checking-macros), [Clang availability](https://clang.llvm.org/docs/AttributeReference.html#availability).
+
+Clang 24 development changes AST traversal of Objective-C catch handlers. RecursiveASTVisitor now reaches the exception parameter declaration in `@catch`, so declaration-level analyses can report findings on unchanged source. Separately, C++26 `views::cache_latest` caches the last dereferenced result of a view. It can prevent a subsequent filter and consumer from invoking the same expensive transformation twice. It is an input-only view and does not turn a pure `transform` into a generator that owns source advancement. Check library status independently of frontend dialect flags. [Clang 24 development notes](https://clang.llvm.org/docs/ReleaseNotes.html#objective-c-specific-potentially-breaking-changes), [C++ cache_latest](https://eel.is/c++draft/range.cache.latest), [libc++ C++26 status](https://libcxx.llvm.org/Status/Cxx26.html).

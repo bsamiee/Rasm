@@ -2,7 +2,7 @@
 
 ## Closure state and callable types
 
-`[&]` grants implicit reference capture where the language requires capture. Implicit capture is syntactic and can include a potentially referenced entity in a discarded `if constexpr` arm. For capture analysis, `typeid` does not provide the ordinary unevaluated-operand exclusion. Returning the closure, storing it, or suspending its coroutine can extend use past the life of the captured entity. With a reference variable, reference capture follows the referent's lifetime. Simple copy capture of a reference to an object stores a copy of the referred-to object. `[value = ref]` deduces a value member and `[&value = ref]` preserves the borrow. A copy of a span, reference wrapper, cursor, or coroutine handle still carries its original dependency. A nested lambda's capture depends on how the immediately enclosing lambda captured that entity. [Lambda captures](https://eel.is/c++draft/expr.prim.lambda.capture).
+`[&]` grants implicit reference capture where the language requires it, including for some potentially referenced entities in a discarded `if constexpr` arm. `typeid` does not give the usual unevaluated-operand exclusion. Simple copy capture of a reference to an object copies its referent. `[value = ref]` deduces a value member and `[&value = ref]` borrows the referent. Copying a span, cursor, reference wrapper, or coroutine handle preserves the original dependency. A nested capture depends on how the immediately enclosing lambda captured the entity. [Lambda captures](https://eel.is/c++draft/expr.prim.lambda.capture).
 
 | Form | Contract |
 |---|---|
@@ -20,28 +20,23 @@
 
 An explicit object member function uses its first parameter to express the receiver contract. Its address has ordinary function-pointer type, and it cannot be virtual or use trailing cv/ref qualifiers. A lambda with an explicit object parameter cannot be `mutable` and loses the implicit captureless conversion to function pointer. A generic captureless lambda under the applicable rules has a conversion function template. A generic or non-generic lambda can use `constexpr`, `consteval`, or conditional `noexcept(noexcept(expression))` under the respective rules. [Closure and conversion grammar](https://eel.is/c++draft/expr.prim.lambda.closure), [Explicit object member functions](https://wg21.link/P0847R7), [Static call operators](https://wg21.link/P1169R4).
 
-A reusable bound argument set can let its receiver category determine which operations can borrow and which can consume. Pass the operation at invocation time so the same stored state serves multiple protocols.
+The closure's receiver determines which arguments can be borrowed or consumed. The standard declarations here can come from `import std;` on a toolchain with a configured standard module.
 
 ```cpp
-#include <functional>
-#include <utility>
-
 template<class... Input>
-auto bind_arguments(Input&&... input) {
-    return [...held = std::forward<Input>(input)]
-        <class Operation>(this auto&& self, Operation&& operation) -> decltype(auto)
-        requires requires {
-            std::invoke(std::forward<Operation>(operation),
-                        std::forward_like<decltype(self)>(held)...);
-        }
+constexpr auto bind_arguments(Input&&... input) {
+    return [...held = std::forward<Input>(input)]<class Self, class Operation>(
+        this Self&&, Operation&& operation)
+        noexcept(std::is_nothrow_invocable_v<Operation, decltype(std::forward_like<Self>(held))...>)
+        -> decltype(auto)
+        requires std::invocable<Operation, decltype(std::forward_like<Self>(held))...>
     {
-        return std::invoke(std::forward<Operation>(operation),
-                           std::forward_like<decltype(self)>(held)...);
+        return std::invoke(std::forward<Operation>(operation), std::forward_like<Self>(held)...);
     };
 }
 ```
 
-A binder containing a `std::unique_ptr<T>` accepts a `const std::unique_ptr<T>&` observer through a const lvalue and a by-value consumer through an rvalue. An rvalue call makes consumption possible. The implementation of the operation determines whether a move occurs, and the same binder can still be named afterward. A consumer returning a reference into temporary bound state can dangle. A sink and a reusable decorator need different return and retention contracts. For a decorator observing the stored result after invocation, constrain invocation of the observer with the actual stored type and category, commonly `const std::decay_t<std::invoke_result_t<F&, X>>&`. Deal separately with `void`, returned borrows, and prvalues whose type is immovable. Returning a named materialized result can require a move even when initial construction enjoyed guaranteed elision. [Invocation](https://eel.is/c++draft/func.invoke), [`forward_like`](https://eel.is/c++draft/forward), [Copy elision](https://eel.is/c++draft/class.copy.elision).
+Bind a `unique_ptr<Reading>` and configuration. `std::as_const(bound)(observer)` can return `const Reading&` through a `noexcept` observer taking const references. A by-value pointer consumer is nonviable there. `std::move(bound)(consume)` presents xvalues, so a by-value parameter can take ownership. One category projection governs candidate viability, the exception specification, and invocation. A reference into a temporary binder's state or uniquely owned object can dangle. Materializing a named result for observation can require a move when returning it, even if initial construction enjoyed guaranteed elision. [Invocation](https://eel.is/c++draft/func.invoke), [Forwarding](https://eel.is/c++draft/forward), [Copy elision](https://eel.is/c++draft/class.copy.elision).
 
 | Representation | Ownership and dispatch |
 |---|---|
@@ -51,32 +46,47 @@ A binder containing a `std::unique_ptr<T>` accepts a `const std::unique_ptr<T>&`
 | `std::function` | Legacy copyable ownership with `bad_function_call` for an empty call. Its const call operator can invoke a mutable target |
 | Object pointer and entry function | Explicit erased context protocol. The disposer and ABI determine ownership and calling convention |
 
-Erase at a boundary where signature stability or instantiation cost justifies it. Call overhead, allocation, and code duplication are independent costs. A virtual call can devirtualize when the receiver is provable. An erased call can avoid allocation for an eligible small target while still producing an indirect branch. `std::invoke` handles callable objects, pointer-to-member operations, and `std::reference_wrapper` through one protocol. `std::invoke_r<R>` adds an explicit result conversion and `void` handling. [Callable wrappers](https://eel.is/c++draft/func.wrap), [Invocation and result conversion](https://eel.is/c++draft/func.invoke).
+An adapter from `std::bind_back(std::cref(bound), observer)` can supply a borrowed `std::function_ref<const Reading&() const noexcept>` when the observer is nonthrowing. The wrapper borrows the adapter and the adapter borrows the bound state. Binding a consuming operation with `std::bind_back(std::move(bound), consume)` instead gives an owning adapter that can move into `std::move_only_function<Reading() &&>`. That signature restricts calls to rvalues. Any consumption rests on the operation and the state it moves. Allocation, indirection, and template instantiation have separate costs. `std::invoke_r<R>` adds explicit result conversion or discards a value for `void`. [Callable wrappers](https://eel.is/c++draft/func.wrap), [Bind front and back](https://eel.is/c++draft/func.bind.partial), [Invocation](https://eel.is/c++draft/func.invoke).
 
 ## Template identity, viability, and specialization
 
 Deduction, candidate viability, and ordering are distinct. `std::type_identity_t<T>` makes a parameter a non-deduced context, so a second operand can convert after the first fixes `T`. A constrained candidate drops out when its dependent requirement substitutes invalidly in immediate context. Instantiating a side-effecting helper declaration or a body can still cause a hard error. A `requires` expression evaluates dependent requirements in lexical order. A nondependent invalid expression outside a templated declaration remains ill-formed. [Deduction rules](https://eel.is/c++draft/temp.deduct), [Requires expressions](https://eel.is/c++draft/expr.prim.req), [Immediate context](https://wg21.link/P4149R1).
 
 ```cpp
-#include <concepts>
-#include <type_traits>
-
-template<class T>
-concept Encodable = requires(const T& value) { encode(value); };
-
-template<class T>
-concept FixedEncoding = Encodable<T> && requires {
-    typename std::integral_constant<decltype(T::encoded_extent), T::encoded_extent>;
+struct Marker {
+    std::array<std::byte, 4> bytes;
+    friend constexpr auto encode(const Marker& value) noexcept {
+        return std::span{value.bytes};
+    }
 };
 
-template<class... T> requires (Encodable<T> && ...)
-void write_record(const T&... fields);
+template<class T>
+concept Encodable = requires(const T& value) {
+    requires std::same_as<std::ranges::range_value_t<decltype(encode(value))>, std::byte>;
+    { std::views::all(encode(value)) } -> std::ranges::contiguous_range;
+};
 
-template<class... T> requires (FixedEncoding<T> && ...)
-void write_record(const T&... fields);
+template<class T>
+concept FixedEncoding = Encodable<T> && requires(const T& value) {
+    requires (decltype(std::span{encode(value)})::extent != std::dynamic_extent);
+};
+
+template<Encodable... T>
+constexpr auto pack_record(const T&... fields) {
+    return std::ranges::to<std::vector<std::byte>>(
+        std::views::concat(encode(fields)..., std::span<const std::byte, 0>{}));
+}
+
+template<FixedEncoding... T>
+constexpr auto pack_record(const T&... fields) {
+    std::array<std::byte, (0zu + ... + decltype(std::span{encode(fields)})::extent)> bytes;
+    std::ranges::copy(std::views::concat(encode(fields)..., std::span<const std::byte, 0>{}),
+                      bytes.begin());
+    return bytes;
+}
 ```
 
-The second overload can prepare one fixed-layout buffer. C++26 fold-expanded constraints can order the overloads via the shared `Encodable` atom, provided the expansions have the required compatible pack structure. Earlier modes can treat each fold as a single unrelated atom. Copying `requires(const T& value) { encode(value); }` into a second concept loses atomic identity even if both expressions accept the same arguments. Requiring `T::encoded_extent` as a constant template argument establishes compile-time usability. The format still owns its unit, admissible extent, and field alignment laws. [Atomic constraints](https://eel.is/c++draft/temp.constr.atomic), [Subsumption](https://eel.is/c++draft/temp.constr.order), [Fold-expanded constraints](https://wg21.link/P2963R3).
+ADL selects each encoder from the field's type. A record of fixed encodings selects the array overload through C++26 fold subsumption of the shared `Encodable` atom. Repeating the requires-expression would create a distinct atom. Clang supports P2963 from 19 in C++26 mode and GCC lists it as unimplemented. Both folds expand compatible packs. The empty pack selects the zero-byte array, with the empty span supplying `concat`'s one input. Each extent counts bytes. Their sum must fit `std::size_t` and the implementation's array limits. The fixed overload inserts no native padding. For custom ranges the element reference types must also satisfy `concat`'s common-reference rules and remain valid through the copy. Alignment, framing, and byte order remain format requirements. A dynamic span selects the vector overload. [Atomic constraints](https://eel.is/c++draft/temp.constr.atomic), [Fold-expanded constraints](https://wg21.link/P2963R3), [Clang status](https://clang.llvm.org/cxx_status.html#cxx2c), [GCC status](https://gcc.gnu.org/projects/cxx-status.html), [Concat](https://eel.is/c++draft/range.concat.overview).
 
 | Mechanism | Selection boundary |
 |---|---|
@@ -100,133 +110,52 @@ P3861R1 in the revised DIS designates `basic_string_view`, `span`, and qualifyin
 
 ## Algebraic decisions and expression representations
 
-A closed sum makes each phase own its state. A transition computes an instruction before performing an effect. Give the result cases their legal payloads too, so a caller cannot accidentally combine a successful commit with its old cursor. The request identifier is an authority to update a slot even when the payload carries a separate data revision.
+Several subscribers can await the same generation. One resolution removes the entire equivalence class and returns a batch of owned deliveries. An obsolete completion has zero recipients. For `Outcome = std::expected<std::optional<Snapshot>, std::errc>`, success carries a snapshot or a cancellation, and failure carries a load error.
 
 ```cpp
-#include <cstdint>
-#include <expected>
-#include <variant>
-
-struct RequestId {
-    std::uint64_t value;
-    bool operator==(const RequestId&) const = default;
-};
-
-struct Revision { std::uint64_t value; };
-struct Snapshot { Revision revision; };
-struct LoadError { int code; };
-struct Ready { Revision current; };
-struct Pending { Revision current; RequestId request; };
-struct Cancel { RequestId request; };
-
-struct Finished {
-    RequestId request;
-    std::expected<Snapshot, LoadError> outcome;
-};
-
-struct Retain {};
-struct Restore { Ready next; };
-struct Publish { Snapshot snapshot; };
-struct Report { Ready next; LoadError error; };
-
-using Phase = std::variant<Ready, Pending>;
-using Event = std::variant<Cancel, Finished>;
-using Decision = std::variant<Retain, Restore, Publish, Report>;
-
-constexpr auto transition(const Phase& phase, const Event& event) -> Decision {
-    struct Decide {
-        constexpr auto operator()(Ready, Cancel) const -> Decision { return Retain{}; }
-        constexpr auto operator()(Ready, const Finished&) const -> Decision { return Retain{}; }
-
-        constexpr auto operator()(Pending current, Cancel event) const -> Decision {
-            return current.request == event.request
-                ? Decision{Restore{Ready{current.current}}}
-                : Decision{Retain{}};
-        }
-
-        constexpr auto operator()(Pending current, const Finished& event) const -> Decision {
-            return current.request != event.request
-                ? Decision{Retain{}}
-                : event.outcome
-                    ? Decision{Publish{*event.outcome}}
-                    : Decision{Report{Ready{current.current}, event.outcome.error()}};
-        }
-    };
-    return std::visit(Decide{}, phase, event);
+template<class Generation, class Subscriber, class Outcome>
+auto resolve(std::multimap<Generation, Subscriber>& pending,
+             const Generation& generation, Outcome outcome) {
+    const auto [first, last] = pending.equal_range(generation);
+    auto deliveries = std::views::zip(
+        std::ranges::subrange(first, last) | std::views::values,
+        std::views::repeat(std::move(outcome)))
+        | std::ranges::to<std::vector<std::tuple<Subscriber, Outcome>>>();
+    pending.erase(first, last);
+    return deliveries;
 }
 ```
 
-`std::visit` checks every phase × event combination. Explicit overloads expose missing cases when the domain grows, subject to conversions that can make a new alternative invocable. A commit interpreter derives its resulting revision from the published snapshot. Retaining the phase is a distinct result, so ignoring an obsolete completion leaves the in-flight request intact. Associate identifiers with an owner generation or never recycle a number while an old completion can arrive. A variant can become `valueless_by_exception()` when changing to an alternative whose construction throws. Design the domain's permitted operations and alternative moves to fit its failure model. A static protocol can instead expose `Prepared::start() && -> Running` and `Running::finish() &&`, transferring an owned capability at each step. Rvalue qualification still leaves moved-from object semantics to the type. [Variant modifiers and visitation](https://eel.is/c++draft/variant), [Explicit object parameters](https://wg21.link/P0847R7).
+`repeat` shares one outcome during traversal. `zip` stops at the end of the matching range. Materialization copies each subscriber and result into a value tuple **before** erasure. Keeping the lazy zip would leave iterators pointing into erased nodes. A large immutable snapshot can travel through `std::shared_ptr<const Snapshot>`. An exclusively owned resource requires a different distribution policy. Allocation or copying failure leaves the pending entries in place. Serialize extraction and erase, then deliver outside that critical section. A call arriving during delivery can register a different generation without invalidating the completed batch. Reusing an identity while a stale completion can arrive would violate that guarantee. [Associative containers](https://eel.is/c++draft/associative.reqmts) · [Repeat](https://eel.is/c++draft/range.repeat) · [Zip](https://eel.is/c++draft/range.zip) · [Range conversion](https://eel.is/c++draft/range.utility.conv)
 
-A tagless-final encoding makes a rule polymorphic over the representation of its expressions. A native interpreter returns closures that inline into the kernel. A rendering interpreter offers typed diagnostics. A further interpreter can construct a deep embedding for rewrites, serialization, or code generation. The expression algebra enforces operand and result sorts before any interpreter runs.
+The subscriber relation removes a Cartesian product of states and terminal events. For genuinely independent sums, `std::visit` requires a callable for every alternative combination. A product of two mutually exclusive variants instead admits spurious combinations. One `std::variant` of legal product types avoids those overloads. A throwing replacement can still leave a variant `valueless_by_exception()`. An `&&`-qualified typestate transition restricts the call category. Actual consumption follows from the ownership transfer in its body. [Visitation](https://eel.is/c++draft/variant.visit)
+
+Eigen's expression templates preserve operand structure until assignment. Removing the symmetric component of a square matrix uses both `(row, column)` and `(column, row)` from the original. A disjoint destination admits direct evaluation. Updating the source requires the derived result before any coefficient is replaced.
 
 ```cpp
-#include <cmath>
-#include <format>
-#include <string>
-#include <string_view>
+#include <Eigen/Core>
 
-struct Sample { double previous; double current; };
-struct Voltage { double volts; };
-struct Predicate { bool matches; };
+constexpr auto skew_component(const auto& input) {
+    return (input - input.transpose()) * 0.5;
+}
 
-template<class Sort, class Read>
-struct Kernel {
-    [[no_unique_address]] Read read;
-    auto operator()(const Sample& sample) const -> Sort { return read(sample); }
+struct Reads {
+    bool direct, reflected;
+    constexpr Reads transpose() const { return {reflected, direct}; }
+    friend constexpr Reads operator-(Reads a, Reads b) {
+        return {a.direct || b.direct, a.reflected || b.reflected};
+    }
+    friend constexpr Reads operator*(Reads a, double) { return a; }
 };
 
-template<class Sort>
-struct Text { std::string expression; };
-
-struct Native {
-    static auto field(double Sample::*field, std::string_view) {
-        auto read = [field](const Sample& row) { return Voltage{row.*field}; };
-        return Kernel<Voltage, decltype(read)>{read};
-    }
-
-    template<class Left, class Right>
-    static auto subtract(Kernel<Voltage, Left> left, Kernel<Voltage, Right> right) {
-        auto read = [left, right](const Sample& row) {
-            return Voltage{left(row).volts - right(row).volts};
-        };
-        return Kernel<Voltage, decltype(read)>{read};
-    }
-
-    template<class Read>
-    static auto exceeds(Kernel<Voltage, Read> input, Voltage limit) {
-        auto read = [input, limit](const Sample& row) {
-            return Predicate{std::abs(input(row).volts) > limit.volts};
-        };
-        return Kernel<Predicate, decltype(read)>{read};
-    }
-};
-
-struct Describe {
-    static auto field(double Sample::*, std::string_view name) -> Text<Voltage> {
-        return {std::string{name}};
-    }
-
-    static auto subtract(Text<Voltage> left, Text<Voltage> right) -> Text<Voltage> {
-        return {std::format("({} - {})", left.expression, right.expression)};
-    }
-
-    static auto exceeds(Text<Voltage> input, Voltage limit) -> Text<Predicate> {
-        return {std::format("abs{} > {} V", input.expression, limit.volts)};
-    }
-};
-
-template<class Algebra>
-auto step_change(Voltage limit) {
-    return Algebra::exceeds(
-        Algebra::subtract(
-            Algebra::field(&Sample::current, "current"),
-            Algebra::field(&Sample::previous, "previous")),
-        limit);
+void remove_symmetric_component(Eigen::MatrixXd& input) {
+    input = skew_component(input).eval();
 }
 ```
 
-`step_change<Native>({0.2})({0.1, 0.4})` produces `Predicate{true}`. `step_change<Describe>({0.2})` produces `abs(current - previous) > 0.2 V`. A predicate cannot feed `subtract` even under text interpretation, and `Native` can compose kernels with unrelated closure types. An expression template can instead keep operation nodes as a nested type and delay evaluation until its destination is known. A transpose assigned into overlapping storage needs a materialization barrier because its earlier writes can clobber later reads. A rewrite that reassociates floating-point operations also needs permission to change rounding, exceptional cases, or signed-zero behavior. [Class and function templates](https://eel.is/c++draft/temp), [Floating-point evaluation](https://eel.is/c++draft/expr.pre), [Eigen aliasing and materialization](https://eigen.tuxfamily.org/dox/group__TopicAliasing.html).
+The same function has two interpretations. `skew_component(Reads{true, false})` is `{true, true}`. The abstract interpreter maps subtraction to union of read sets and transposition to coordinate exchange. It conservatively retains reads even when algebraic simplification could cancel them. For a diagonal element those coordinates coincide. Off the diagonal each write can interfere with a future read of its reflected partner.
+
+With Eigen, `Eigen::MatrixXd result = skew_component(input);` evaluates subtraction and scaling into a fresh matrix. On `[[0, 4], [2, 0]]`, the skew component is `[[0, 1], [-1, 0]]`. Direct assignment to `input` can overwrite an off-diagonal coefficient needed for the other coefficient's transposed read. `.eval()` evaluates all source accesses before assignment. Keeping the lazy expression across mutation or destruction of its operand has different semantics from retaining an owning result. The generic operation is a tagless-final encoding. Eigen's expression tree supplies a deep embedding at the concrete interpretation. Reassociation still needs separate numerical permission. [Eigen aliasing](https://libeigen.gitlab.io/eigen/docs-nightly/group__TopicAliasing.html), [Eigen lazy evaluation](https://libeigen.gitlab.io/eigen/docs-nightly/TopicLazyEvaluation.html), [Expression evaluation](https://eel.is/c++draft/expr.pre).
 
 ## Traversal, cardinality, and failure
 
@@ -245,77 +174,74 @@ View composition chooses when work executes and what references mean. `transform
 | `transform_reduce` | Permits regrouping and permutation under its generalized-sum law. The operation must support combinations of partial values and transformed elements |
 | `ranges::to<Container>` | Materialization gives reusable owned elements when the destination element type owns them |
 
-A weighted mean has the merge state `{weighted_sum, total_weight}` and identity `{0, 0}` under componentwise addition. Divide only when eliminating the aggregate to a result. Taking a mean of partition means gives incorrect weights. Even the mathematically associative combine can vary under IEEE floating-point regrouping. A deterministic merge tree and a compensated accumulator address different numerical requirements. For sparse or unbounded data, choose between runs, indexed accumulation, hash grouping, ordered maps, and sort-plus-reduce based on the input ordering, retained state, and output ordering. [Numeric operations and regrouping](https://eel.is/c++draft/numeric.ops), [Range fold](https://eel.is/c++draft/alg.fold), [C++26 concat](https://wg21.link/P2542R8), [Rename to as_input](https://wg21.link/P3828R1).
+A weighted mean has the merge state `{weighted_sum, total_weight}` and identity `{0, 0}` under componentwise addition. Divide only when eliminating the aggregate to a result. For values `(10, 4)` with weights `(1, 3)`, the merged state `(22, 4)` gives `5.5`. Averaging the partition means gives `7`. Signed weights can cancel to a zero denominator even for a nonempty range. Even the mathematically associative combine can vary under IEEE floating-point regrouping. A deterministic merge tree and a compensated accumulator address different numerical requirements. For sparse or unbounded data, choose between runs, indexed accumulation, hash grouping, ordered maps, and sort-plus-reduce based on the input ordering, retained state, and output ordering. [Numeric operations and regrouping](https://eel.is/c++draft/numeric.ops), [Range fold](https://eel.is/c++draft/alg.fold), [C++26 concat](https://wg21.link/P2542R8), [Rename to as_input](https://wg21.link/P3828R1).
 
 `decode(bytes).and_then(normalize).transform(render)` sequences `expected` results without nesting. `and_then` requires a compatible error type and `transform_error` changes the error representation. `or_else` can recover or change the error channel while preserving the value type. Receiver categories govern the forwarding of held values and errors. `value_or(build_default())` evaluates its argument regardless of presence. `optional::or_else` defers a fallback returning an optional. A fold with an `expected` accumulator can suppress subsequent business operations after an error while still advancing the source. A terminating driver, search, or push consumer must own short-circuiting of the traversal itself. [Expected monadic operations](https://eel.is/c++draft/expected.object.monadic), [Optional monadic operations](https://eel.is/c++draft/optional.monadic).
 
 ```cpp
-#include <functional>
-#include <ranges>
-#include <utility>
-
-enum class Demand { more, stop };
-
-auto filter_map(auto decode, auto sink) {
-    return [decode = std::move(decode), sink = std::move(sink)]
-        (auto&& raw) mutable -> Demand {
-        auto value = std::invoke(decode, std::forward<decltype(raw)>(raw));
-        return value ? std::invoke(sink, *std::move(value)) : Demand::more;
-    };
-}
-
-template<std::ranges::input_range Source, class Sink>
-auto consume(Source&& source, Sink&& sink) -> Demand {
-    for (auto&& value : source) {
-        if (std::invoke(sink, std::forward<decltype(value)>(value)) == Demand::stop) {
-            return Demand::stop;
-        }
-    }
-    return Demand::more;
+auto first_reading(std::ranges::viewable_range auto&& lines,
+                   std::optional<std::expected<double, std::errc>> (*decode)(std::string_view),
+                   auto accept) -> std::expected<std::optional<double>, std::errc> {
+    auto readings = std::forward<decltype(lines)>(lines) | std::views::transform(decode)
+        | std::views::join | std::views::transform([](const auto& result) {
+              return result.transform([](double reading) { return std::optional{reading}; });
+          });
+    auto bounded = std::views::concat(std::move(readings),
+        std::views::single(std::expected<std::optional<double>, std::errc>{}));
+    return *std::ranges::find_if(bounded, [&accept](const auto& reading) {
+        return reading.transform([&accept](const auto& value) {
+            return value.transform(accept).value_or(true);
+        }).value_or(true);
+    });
 }
 ```
 
-The consumer adapter changes emitted values and keeps evaluation to one decode per delivered source value. The driver advances, dereferences, and stops once the sink has enough. Returning `Demand::stop` prevents acquisition of the following element. Giving the adapter an `expected` decoder without changing its contract would silently discard failures, so make the error an emitted alternative or make it a terminal outcome when failure carries information. A decoder producing references must honor the source's next-increment invalidation. [Input range requirements](https://eel.is/c++draft/range.refinements), [Range-based for](https://eel.is/c++draft/stmt.ranged).
+The decoder emits an optional range of zero or one result. Absence skips a line, and a decoding failure remains an emitted `expected`. The join retains each prvalue optional, so dereferencing the match does not rerun the decoder. An exhausted source reaches the explicit empty-reading event. `find_if` leaves the cursor on a match and never acquires the following line. `accept` returns `bool` and sees only successfully decoded readings. The join has input traversal because its inner ranges are prvalues. A temporary owning source lasts through the search, while views of borrowed bytes depend on the bytes' owner. Returning an owned result avoids exporting a cursor into the local views. [Optional iteration](https://eel.is/c++draft/optional.iterators), [Join](https://eel.is/c++draft/range.join), [Find](https://eel.is/c++draft/alg.find), [Expected transforms](https://eel.is/c++draft/expected.object.monadic).
 
 ## Views, layout mappings, and lane evaluation
 
 `std::mdspan<Element, Extents, Layout, Accessor>` separates logical shape, mapping of indices to offsets, and access through a data handle. `layout_right` makes the rightmost index contiguous and `layout_left` makes the leftmost contiguous. With indices `[frame, channel]`, those choices express interleaved and planar storage without changing the coordinates. `layout_stride` permits explicitly strided unique mappings. Padded layouts can preserve a known unit-stride dimension and a known or dynamic spacing between rows. `required_span_size()` reports the mapping's offset-domain extent. `is_unique()` speaks to collision within the mapping, `is_exhaustive()` to holes, and `is_strided()` to constant stride in each dimension. Disjointness between views is a separate storage guarantee. [Multidimensional span and mapping requirements](https://eel.is/c++draft/mdspan), [Padded layouts](https://wg21.link/P2642R6), [Aligned accessor](https://wg21.link/P2897R7).
 
 ```cpp
-#include <cstddef>
-#include <functional>
-#include <mdspan>
-#include <ranges>
-#include <variant>
+#include <simd>
 
-using FrameShape = std::dextents<std::size_t, 2>;
-using Frames = std::variant<
-    std::mdspan<const float, FrameShape, std::layout_right>,
-    std::mdspan<const float, FrameShape, std::layout_left>>;
+template<class Extents>
+auto channel_energy(std::mdspan<const double, Extents, std::layout_stride> channel) {
+    const auto count = channel.extent(0);
+    return std::ranges::fold_left(std::views::iota(decltype(channel.extent(0)){}, count), 0.0,
+        [channel](double sum, auto index) {
+            const double sample = channel[index];
+            return sum + sample * sample;
+        });
+}
 
-auto channel_energy(const Frames& frames, std::size_t channel) -> double {
-    return std::visit([channel](auto source) {
-        const auto lane = std::submdspan(source, std::full_extent, channel);
-        return std::ranges::fold_left(
-            std::views::iota(std::size_t{0}, lane.extent(0))
-                | std::views::transform([lane](std::size_t index) {
-                      const double value = lane[index];
-                      return value * value;
-                  }),
-            0.0, std::plus<>{});
-    }, frames);
+template<class Extents>
+auto channel_energy(std::mdspan<const double, Extents, std::layout_left> channel) {
+    auto blocks = std::views::chunk(std::span{channel.data_handle(), channel.extent(0)},
+        std::simd::vec<double>::size());
+    return std::ranges::fold_left(blocks, 0.0, [](double sum, auto block) {
+        const auto samples = std::simd::partial_load<std::simd::vec<double>>(block);
+        return sum + std::simd::reduce(samples * samples);
+    });
+}
+
+template<std::size_t Frames, class Layout>
+auto prefix_energy(std::mdspan<const double, std::dextents<std::size_t, 2>, Layout> source,
+                   std::size_t channel) {
+    return channel_energy(std::submdspan(source,
+        std::range_slice{std::cw<0zu>, std::cw<Frames>}, channel));
 }
 ```
 
-The layout dispatch runs once. The indexed `submdspan` reduces rank, rebases the data handle through the accessor's offset policy, and derives the slice mapping under its preservation rules. A planar lane can keep unit-stride access, while an interleaved lane traverses a stride tied to channel count. Shaping external bytes and establishing storage size, alignment, channel bounds, and lifetime belong where the view is admitted. The example assumes a valid source and channel. The reduction preserves its numerical accumulation order. A layout-specific vector path needs permission to change that order and must respect the load function's contiguity and alignment constraints. [Submdspan semantics](https://eel.is/c++draft/mdspan.sub), [Range folds](https://eel.is/c++draft/alg.fold).
+For a planar source, the half-open prefix retains `layout_left`. The default accessor and unit stride allow forming a span. For an interleaved source the slice has `layout_stride`, even when its runtime channel count happens to be one. The strided overload reads through the mapping. On the planar path `partial_load` zero-fills lanes beyond the final short block and avoids reading over the selected prefix. `simd::reduce` can regroup additions within a block, so the two paths can differ in floating-point rounding. The caller supplies an in-bounds channel and prefix over live storage. [Left mapping slice](https://eel.is/c++draft/mdspan.sub.map.left), [Right mapping slice](https://eel.is/c++draft/mdspan.sub.map.right), [SIMD load and store](https://eel.is/c++draft/simd.loadstore), [SIMD reductions](https://eel.is/c++draft/simd.reductions).
 
-`std::constant_wrapper` lets slice values carry compile-time evidence through ordinary function arguments. With current C++26 naming, `std::range_slice{std::cw<0zu>, std::cw<4zu>}` describes the first four indices and preserves a static result extent. The analogous slice with runtime bounds produces a dynamic result extent even when the runtime values happen to be zero and four. `std::extent_slice` takes offset, number of retained positions, and stride. `std::range_slice` instead takes a half-open interval and optional stride. Their canonicalization derives the output mapping and can retain contiguous or padded layout properties. [Constant wrapper](https://eel.is/c++draft/const.wrap.class), [Submdspan slicing and extent deduction](https://eel.is/c++draft/mdspan.sub).
+`std::cw<V>` carries a compile-time value through an ordinary argument. Runtime bounds yield a dynamic extent even when equal to the static values. `extent_slice` gives offset, retained count, and stride. `range_slice` gives a half-open interval with optional stride. `submdspan` rebases the handle through the accessor's offset policy, which can change the resulting accessor type. [Constant wrapper](https://eel.is/c++draft/const.wrap.class), [Submdspan](https://eel.is/c++draft/mdspan.sub).
 
-`std::simd::vec<T, N>` and its mask type express static lane widths, elementwise computation, and masked selection. Native width can vary with the target and chosen ABI. Keep target-specific types behind source or binary boundaries that can consistently select the target. Tail handling needs a partial load/store, a valid masked operation, or a scalar remainder. An aligned load's flag is a precondition on the address. A gather over interleaved data can erase the expected throughput gain through memory traffic. `std::linalg` expresses BLAS-style operations through multidimensional views and execution-policy customization. A transposed mapping, a packed matrix, and a lazy element expression have different traffic and aliasing behavior. [SIMD synopsis and load/store](https://eel.is/c++draft/simd.syn), [Linear algebra](https://wg21.link/P1673R13), [GCC 16.2 implementation series](https://gcc.gnu.org/gcc-16/changes.html).
+Native SIMD width and ABI can vary with the target. An aligned load requires matching address alignment. A gather can cost more memory traffic than a contiguous load. `std::linalg` exposes BLAS-style operations and execution-policy customization over multidimensional views. [SIMD synopsis](https://eel.is/c++draft/simd.syn), [Linear algebra](https://wg21.link/P1673R13), [GCC 16 implementation](https://gcc.gnu.org/gcc-16/changes.html).
 
 ## Object lifetime, ownership, and storage reuse
 
-Storage, object lifetime, and identity are independent facts about a reusable slot. A live object can occupy the same address that a stale handle once addressed. Generation counters distinguish logical incarnations when storage is reused. Destruction of an object ends lifetime before its address is recycled. A replacement of the same type can be addressed through existing pointers only when the transparent-replacement conditions apply. Subobject cases and potentially overlapping storage require special attention. [Object lifetime](https://eel.is/c++draft/basic.life), [Object creation and representation](https://eel.is/c++draft/basic.memobj).
+Storage, lifetime, and identity are independent. A generation can distinguish objects at the same address. Transparent replacement specifies when an old pointer can address a new object, with distinct rules for some subobjects and overlapping storage. With a monotonic allocator, old bytes can remain reserved long after the object that occupied them has died. [Object lifetime](https://eel.is/c++draft/basic.life), [Object creation](https://eel.is/c++draft/basic.memobj).
 
 | Operation | Required guarantee |
 |---|---|
@@ -339,46 +265,57 @@ A protocol decoder must establish alignment, an appropriate lifetime and valid r
 
 Allocation policy travels independently from value or identity semantics. `pmr::polymorphic_allocator` dispatches through a resource that must outlive its users' allocations. `monotonic_buffer_resource::release()` invalidates its storage even when owners remain alive, and element destructors belong to the containing objects. Move assignment of an allocator-aware container can require elementwise moves when allocators differ and propagation forbids transferring the old storage. A `unique_ptr` owns pointer disposal, `indirect<T>` owns a deep-copyable value, and `polymorphic<T>` also preserves a copyable dynamic concrete model. `inplace_vector<T,N>` directly owns bounded storage with variable size. `hive<T>` uses blocks and reuses erased slots with distinct reference, iterator, and ordering guarantees. [Allocator requirements](https://eel.is/c++draft/allocator.requirements), [Memory resources](https://eel.is/c++draft/mem.res), [Value-like ownership](https://wg21.link/P3019R14), [Inplace vector](https://eel.is/c++draft/inplace.vector), [Hive](https://eel.is/c++draft/hive).
 
-An owning accessor can permit borrowing on `const &` and delete a `const &&` overload. Helpers accepting `const&` can still pass a temporary indirectly, and a successful call cannot preserve iterators across mutation. A view's referent owner, the range or accessor object, and the invalidating operation are separate sources of obligations. A throwing close or commit needs a caller-visible operation while a destructor performs the unfinished-resource cleanup it can guarantee. The rule of zero works where member types naturally express deep copy, shared identity, transfer, or immobility. A custom destructor can suppress an implicit move. [Special member functions](https://eel.is/c++draft/special), [Object lifetime](https://eel.is/c++draft/basic.life), [Smart pointers](https://eel.is/c++draft/util.smartptr), [Clang lifetime analysis](https://clang.llvm.org/docs/LifetimeSafety.html).
+```cpp
+class Samples {
+public:
+    explicit Samples(std::pmr::memory_resource& memory) : values_{&memory} {}
+
+    void append(double sample) { values_.push_back(sample); }
+
+    auto view(this const Samples& self [[clang::lifetimebound]]) noexcept {
+        return std::span{self.values_};
+    }
+
+    auto view(this const Samples&&) = delete;
+
+private:
+    std::pmr::vector<double> values_;
+};
+```
+
+The resource supplies storage when `append` reallocates. The old element lifetimes end even when a monotonic resource retains the bytes, and existing spans become invalid. Appending within capacity keeps existing elements alive, while an older span keeps its original length. Deleted rvalue access excludes a direct temporary. Clang's annotation exposes dependence on the receiver to diagnostics. A helper taking a const reference must still propagate that dependence. A throwing close or commit belongs in a caller-visible operation, with destruction performing the unfinished cleanup. Member ownership determines when defaulted special members suffice, and a custom destructor can suppress implicit move. [Vector modifiers](https://eel.is/c++draft/vector.modifiers), [Clang lifetimebound](https://clang.llvm.org/docs/AttributeReference.html#lifetimebound), [Special members](https://eel.is/c++draft/special).
 
 ## Declaration-driven code and constant evaluation
 
-A typed member descriptor keeps a stable external name independent of source rename and lets each member retain its own type. `std::apply` unpacks a heterogeneous tuple of descriptors. A comma fold over void expressions sequences visits and ensures built-in comma semantics. A named pointer-to-member is compiler-checked and `std::invoke` uses the actual object type. A reflection-based exporter can derive the names when declaration spelling really is the external contract. Generated tables are warranted for runtime indexing or indirect dispatch. Direct expansion can keep the call and type visible to the optimizer. [Tuple application](https://eel.is/c++draft/tuple.apply), [Fold expressions](https://eel.is/c++draft/expr.prim.fold), [Invocation](https://eel.is/c++draft/func.invoke).
-
-```cpp
-#include <cstddef>
-#include <functional>
-#include <utility>
-
-template<class Record, class Emit>
-constexpr void emit_fields(Record& record, Emit&& emit) {
-    auto& [...fields] = record;
-    (static_cast<void>(std::invoke(emit, fields)), ...);
-}
-
-template<std::size_t Index, class... Item>
-constexpr decltype(auto) forward_field(Item&&... item) {
-    return std::forward<Item...[Index]>(item...[Index]);
-}
-```
-
-A structured-binding pack decomposes what the tuple protocol, aggregate-like member binding, or arrays expose. Bit-fields resist binding to ordinary references. Pack indexing selects one type or expression at a constant index. It preserves the selected object category when forwarding and can expose a temporary lifetime to the caller. In a structured-binding condition, `if (auto [position, accepted] = result)` tests the hidden decomposition object's contextual bool conversion. That distinction permits a type to decompose into arbitrary fields while owning the decision independently. [Structured-binding packs](https://wg21.link/P1061R10), [Pack indexing](https://wg21.link/P2662R3), [Structured binding as a condition](https://wg21.link/P0963R3).
+A C++26 structured binding `auto const& [head, ...tail] = record` exposes a prefix and an arbitrarily sized pack. Inside a template, `consume(head, tail...)` expands the remaining fields and `tail...[I]` selects one with `I < sizeof...(tail)`. A forwarded parameter pack can preserve category with `std::forward<Ts...[I]>(args...[I])`. A returned reference can still designate a temporary. Decomposition follows array, tuple protocol or accessible member rules, and bit-fields limit ordinary reference binding. `std::apply` follows the supported tuple-like protocol. Neither mechanism retrieves a member's annotations. A structured-binding condition tests the hidden object's contextual conversion to `bool` independently of the bound fields. [Binding packs](https://wg21.link/P1061R10) · [Pack indexing](https://wg21.link/P2662R3) · [Binding conditions](https://wg21.link/P0963R3) · [Tuple application](https://eel.is/c++draft/tuple.apply)
 
 ```cpp
 #include <meta>
 
-template<class Record, class Emit>
-void export_members(const Record& record, Emit&& emit) {
-    constexpr auto members = std::define_static_array(
-        std::meta::nonstatic_data_members_of(
-            ^^Record, std::meta::access_context::current()));
-    template for (constexpr auto member : members) {
-        emit(std::meta::identifier_of(member), record.[:member:]);
+struct FieldId {
+    unsigned value;
+};
+
+struct Reading {
+    [[=FieldId{21}]] double volts;
+    [[=FieldId{34}]] unsigned channel;
+    bool interpolated;
+};
+
+void encode_fields(const Reading& reading, auto emit) {
+    constexpr auto fields = std::define_static_array(
+        std::meta::nonstatic_data_members_of(^^Reading, std::meta::access_context::current()));
+    template for (constexpr auto field : fields) {
+        constexpr auto tags = std::define_static_array(
+            std::meta::annotations_of_with_type(field, ^^FieldId));
+        template for (constexpr auto tag : tags) {
+            emit(std::meta::extract<FieldId>(tag).value, reading.[:field:]);
+        }
     }
 }
 ```
 
-Reflection queries consume `std::meta::info` values at compile time. The access context determines what the query sees. Moving a query into a friend or member changes which fields are included. `std::define_static_array` promotes eligible compile-time results to static storage so the expansion can hold a constant span after the query's transient allocation is released. Every instantiated body sees one constant declaration identity. An enumerating expansion can instead take heterogeneous braced expressions, and a destructuring expansion accepts a tuple-like source. An iterating expansion over reflected elements requires its constant source and implementation support. [Reflection](https://wg21.link/P2996R13), [Expansion statements](https://wg21.link/P1306R5), [Static storage promotion](https://wg21.link/P3491R3).
+One `FieldId` annotation per emitted field gives the encoder both its wire ID and its actual C++ type. `interpolated` has an empty annotation range and emits nothing. The lookup uses its access context. Two annotations produce two calls. Uniqueness across members has to follow from the schema. A stable external ID can survive a rename that would change `std::meta::identifier_of`. Query vectors allocate transiently, while `define_static_array` promotes member and annotation identities into storage that survives constant evaluation. Nested expansions splice each selected member into a typed call. Enumerating expansions take heterogeneous braced expressions and destructuring expansions take a tuple-like source. [Reflection](https://wg21.link/P2996R13), [Annotation reflection](https://wg21.link/P3394R4), [Expansion statements](https://wg21.link/P1306R5), [Static storage promotion](https://wg21.link/P3491R3).
 
 | Facility | Representation decision |
 |---|---|
@@ -391,66 +328,55 @@ Reflection queries consume `std::meta::info` values at compile time. The access 
 | Parameter reflection | Exposes declarations in a function parameter list, independent of runtime argument values |
 | Selectively transparent using-declarator | P4466R2 permits reflection through selected namespace using-declarators. Inline and unnamed nesting can be transparent under the paper's namespace and attachment rules |
 
-P4466R2 addresses namespace re-export patterns used to build `import std;`, including implementations that present `std::basic_string` through a using-declarator. Importing a member into a derived class or a name from an unrelated ordinary namespace remains a different case. P3861R1's structural library types simplify composing constant metadata, but a reflected name's pointer identity and text identity remain distinct. A versioned external format can derive typed access through a splice and obtain its stable wire ID from an annotation. Large heterogeneous schemas can yield substantial compile-time work even when they emit compact runtime code. [Selective transparency](https://wg21.link/P4466R2), [Structural library types](https://wg21.link/P3861R1), [Annotation reflection](https://wg21.link/P3394R4), [Base splicing](https://wg21.link/P3293R3), [Parameter reflection](https://wg21.link/P3096R12).
+[Selective transparency](https://wg21.link/P4466R2), [Base splicing](https://wg21.link/P3293R3), [Parameter reflection](https://wg21.link/P3096R12).
 
 C++26 expands the evaluator's vocabulary with constexpr placement new, constrained casts from `void*`, exception handling during constant evaluation when the exception is handled within the evaluation, and more constexpr container and algorithm operations. Transient allocation can support sorting a schema and deduplicating metadata. Its storage still must satisfy the constant-expression lifetime rules. A generated `static_assert` message is a constant expression with the specified `size()` and `data()` operations. `#embed` supplies file bytes as preprocessing tokens and supports standard parameters such as `limit`, `prefix`, `suffix`, and `if_empty`. The C++29 working draft adds `offset`. Embedded resource dependencies belong in the build graph, and byte-format semantics still govern interpretation of the resource. [Constant expression rules](https://eel.is/c++draft/expr.const), [Constexpr placement new](https://wg21.link/P2747R2), [Constexpr exceptions](https://wg21.link/P3068R6), [User-generated static assertions](https://wg21.link/P2741R3), [Resource inclusion](https://wg21.link/P1967R14), [Embed offset](https://wg21.link/P3540R3).
 
 ## Coroutines, sender expressions, and completion ownership
 
-A coroutine's return type selects a promise via `std::coroutine_traits`. `co_await` can first route the expression through `promise.await_transform` and then select `operator co_await`. Its awaiter separates readiness, suspension, and resumption. `await_suspend` can return `void`, `bool`, or a coroutine handle to express different transfer behavior. Suspension precedes that call, so publishing a handle can permit another thread to resume and destroy the frame before `await_suspend` finishes. Ownership must allow that race at the point of publication. `initial_suspend` and `final_suspend` define the coroutine's entry and completion boundaries. Frame allocation can be elided under the stated conditions. [Coroutine definitions](https://eel.is/c++draft/dcl.fct.def.coroutine), [Await expressions](https://eel.is/c++draft/expr.await).
+A coroutine's return type selects a promise via `std::coroutine_traits`. `co_await` can first route the expression through `promise.await_transform` and then select `operator co_await`. The awaiter supplies `await_ready`, `await_suspend` and `await_resume`. `co_return value` routes to `return_value`, while a bare return uses the promise's `return_void`. `await_suspend` can return `void`, `bool`, or a coroutine handle to express different transfer behavior. Suspension precedes that call, so publishing a handle can permit another thread to resume and destroy the frame before `await_suspend` finishes. Ownership must allow that race at the point of publication. `initial_suspend` and `final_suspend` define the coroutine's entry and completion boundaries. Frame allocation can be elided under the stated conditions. [Coroutine definitions](https://eel.is/c++draft/dcl.fct.def.coroutine), [Await expressions](https://eel.is/c++draft/expr.await).
 
 ```cpp
 #include <generator>
-#include <ranges>
-#include <vector>
 
-struct Node {
-    std::vector<Node> children;
-    double peak;
-};
-
-auto terminal_nodes(const Node& node) -> std::generator<const Node&> {
-    if (node.children.empty()) {
-        co_yield node;
-    } else {
-        for (const Node& child : node.children) {
-            co_yield std::ranges::elements_of(terminal_nodes(child));
-        }
+auto replay(std::vector<std::generator<std::span<const double>>> shards)
+    -> std::generator<std::span<const double>> {
+    for (auto& shard : shards) {
+        co_yield std::ranges::elements_of(std::move(shard));
     }
 }
-
-auto terminal_nodes(const Node&&) -> std::generator<const Node&> = delete;
 ```
 
-Nested `elements_of` delegates to a child generator and flattens its yielded references. The tree must outlive iteration and stay structurally stable across suspension. Deleting the direct temporary overload helps at the API boundary, and a helper still needs to carry the same dependence. A graph version needs a cycle policy, and deep recursion can retain a frame chain. An immediately invoked capturing coroutine lambda can have its closure die as the call expression completes. Ownership by value in coroutine parameters puts the owning objects in the frame. Copying a span, reference parameter, or implicit object pointer still leaves a borrow. `std::generator` is a C++23 library feature shipped by libstdc++ beginning with GCC 14. libc++ continues to track P2502 as incomplete. [Recursive generator](https://eel.is/c++draft/coro.generator), [GCC 14 release changes](https://gcc.gnu.org/gcc-14/changes.html), [libc++ C++23 status](https://libcxx.llvm.org/Status/Cxx23.html).
+Each shard already emits a batch and can be empty. `elements_of` delegates to its generator promise when the yielded types match. The outer frame owns the vector and its remaining generators. Frame ownership leaves the spans borrowed, so the shard's underlying sample storage must survive use and can be reused at the next resumption. An immediately invoked capturing coroutine lambda can lose its closure when the call expression completes. Owning coroutine parameters keep their values in the frame. C++23 `generator` is available in libstdc++ from GCC 14 and remains incomplete in libc++. [Generator semantics](https://eel.is/c++draft/coro.generator), [GCC 14 changes](https://gcc.gnu.org/gcc-14/changes.html), [libc++ C++23 status](https://libcxx.llvm.org/Status/Cxx23.html).
 
 A sender describes permitted completion signatures in an environment. `connect` binds it to a receiver to construct operation state, and `start` starts that state. Some senders can complete synchronously from `start`, so an ownership protocol that initializes callbacks or publishes state afterward can race even on one thread. `then` transforms a value completion and can translate a thrown invocation into error completion. `let_value` derives a child sender from incoming values, connects it, and starts it. The values passed to the continuation are available through its operation-state lifetime under the algorithm's rules. `starts_on` changes where work starts and `continues_on` transfers completion. `when_all` coordinates multiple child operations and stop propagation. [Senders and receivers](https://eel.is/c++draft/exec), [Then](https://eel.is/c++draft/exec.then), [Let adaptors](https://eel.is/c++draft/exec.let).
 
 ```cpp
 #include <execution>
-#include <utility>
 
-template<class Source, class Decode, class Upload, class Destination>
-auto decode_and_upload(Source&& source, Decode decode, Upload upload,
-                       Destination delivery) {
-    return std::forward<Source>(source)
-        | std::execution::then(std::move(decode))
-        | std::execution::let_value(std::move(upload))
-        | std::execution::continues_on(std::move(delivery));
+auto decode_on(std::execution::run_loop& loop, std::string packet,
+               std::expected<double, std::errc> (*decode)(std::string_view)) {
+    return std::execution::just(std::move(packet))
+        | std::execution::let_value([scheduler = loop.get_scheduler(), decode](std::string& stored) {
+              return std::execution::schedule(scheduler)
+                  | std::execution::then([text = std::string_view{stored}, decode] {
+                        return decode(text);
+                    });
+          });
 }
 ```
 
-The source defines the read operation. `decode` returns the data for a new upload sender. `upload` accepts the decoded lvalue held in operation state and returns that child sender. If the decoder returns `expected<Decoded, Error>`, the expected object is delivered through `set_value` unless another step explicitly routes its failure. A stopped completion expresses a distinct terminal outcome, with request handling governed by the particular scheduler or operation. A cancellation racing with publication needs an ownership or linearization decision about whether a result is installed. `jthread` destruction can request stop and join, which can deadlock when the joining thread supplies progress that the worker needs. [Completion signatures and stop](https://eel.is/c++draft/exec), [Joining threads](https://eel.is/c++draft/thread.jthread.class), [Stop tokens](https://eel.is/c++draft/thread.stoptoken).
+In a stoppable receiver environment, this sender has `set_value_t(std::expected<double, std::errc>)`, `set_error_t(std::exception_ptr)`, and `set_stopped_t()`. Decoding failure inside `expected` uses the value channel. A thrown decoder exception uses the error channel, and a stop requested before the run loop executes the queued operation can use the stopped channel. An unstoppable environment omits that last signature. `just` completes synchronously during `start`, then `let_value` retains the string while the queued child borrows it. The connected operation and run loop must survive completion. A `std::jthread` destructor can request stop and join. Joining on the only thread that can service the worker's outstanding request deadlocks. [Let adaptors](https://eel.is/c++draft/exec.let), [Then](https://eel.is/c++draft/exec.then), [Run loop](https://eel.is/c++draft/exec.run.loop), [Joining threads](https://eel.is/c++draft/thread.jthread.class).
 
 P4453R1 gives `execution::task` a way to obtain a separately supplied scheduler allocator through `get_scheduler_allocator(env)`, with fallback to the environment's `get_allocator` query. When the environment already supplies the correct scheduler type, the task directly initializes it from that object. Erasing a scheduler, allocating a coroutine frame, and allocating a scheduler backend's internal state remain distinct allocation sites. The frame allocation protocol uses the coroutine's allocator argument convention. Backend storage and its replacement interface have their own contract. The `std::execution` example uses revised draft names. NVIDIA stdexec offers an independent implementation with its own revision and namespace, while libc++ tracks the standard sender framework as incomplete. [Task allocator revision](https://wg21.link/P4453R1), [Parallel scheduler replacement](https://wg21.link/P2079R10), [NVIDIA stdexec](https://github.com/NVIDIA/stdexec), [libc++ C++26 status](https://libcxx.llvm.org/Status/Cxx26.html).
 
-Acquire/release publication and memory reclamation answer different questions. An acquire load observing a release publication gets the required happens-before relationship for preceding initialization. Shared ownership can keep a snapshot alive, while separately mutable pointees still need synchronization. Hazard pointers couple a reader's candidate observation to a protection record so unlinking and destruction can proceed separately. Read-copy update delays reclamation across a grace period for preexisting readers. A caller that needs a resource retired with its container needs an explicit reclamation boundary, such as the C++29 hazard-pointer cohort. [Atomic ordering](https://eel.is/c++draft/atomics.order), [Safe reclamation](https://eel.is/c++draft/saferecl), [Synchronous hazard-pointer reclamation](https://wg21.link/P3427R9).
+Acquire/release publication and memory reclamation answer different questions. An acquire load observing a release publication gets the required happens-before relationship for preceding initialization. A stop request through `std::stop_token` leaves already issued borrows live until their protocol returns them. Shared ownership can keep a snapshot alive, while separately mutable pointees still need synchronization. Hazard pointers couple a reader's candidate observation to a protection record so unlinking and destruction can proceed separately. Read-copy update delays reclamation across a grace period for preexisting readers. A caller that needs a resource retired with its container needs an explicit reclamation boundary, such as the C++29 hazard-pointer cohort. [Atomic ordering](https://eel.is/c++draft/atomics.order), [Safe reclamation](https://eel.is/c++draft/saferecl), [Synchronous hazard-pointer reclamation](https://wg21.link/P3427R9).
 
 ## Modules and ABI boundaries
 
 A module interface exports declarations. Named module attachment affects reachability and linkage. `module;` starts a global module fragment for textual dependencies and macro configuration. `export import` re-exports an interface. Interface and implementation partitions belong to the same named module and have distinct visibility rules. A private module fragment requires a primary interface that is the only unit of that module. Header units retain specified macro import behavior and differ from named modules. Clang module maps specify the separate Clang modules extension. [Standard module grammar and linkage](https://eel.is/c++draft/module), [Clang standard modules](https://clang.llvm.org/docs/StandardCPlusPlusModules.html), [Clang module maps](https://clang.llvm.org/docs/Modules.html).
 
-A BMI or PCM is compiler-specific input to a dependent compilation. The compiled module interface and object code can be separately emitted artifacts. Dependency scanning determines producer order from imports, allowing changes to the interface set to propagate through module build edges. `import std;` adds a standard-library module unit, whose tooling support depends on the compiler, library distribution, and build system. A rebuilt interface can preserve source compatibility while exposing changed machine layout or mangling to binary clients. Module attachment, export, ELF or Mach-O symbol visibility, mangling, and versioned binary compatibility have their own contracts. Inline namespaces or ABI tags can distinguish names. Pimpl can hide size and alignment of the implementation, while the public vtable shape, exception policy, allocator expectations, and lifetime protocol still matter. [CMake module dependency scanning](https://cmake.org/cmake/help/latest/manual/cmake-cxxmodules.7.html), [Itanium C++ ABI](https://itanium-cxx-abi.github.io/cxx-abi/abi.html), [libc++ ABI guarantees](https://libcxx.llvm.org/ABIGuarantees.html).
+The scanner orders BMI producers before dependent compilations. Compiler-specific BMI and object code can be separate artifacts, and `import std;` needs support from the compiler, library, and build graph. Exporting `Samples` makes its interface reachable while class layout, inline members, allocator arguments, and symbol visibility still affect binary clients. Pimpl can hide implementation layout, while the public vtable, allocator, exception policy, and lifetime protocol remain part of the ABI. [CMake module scanning](https://cmake.org/cmake/help/latest/manual/cmake-cxxmodules.7.html), [Itanium ABI](https://itanium-cxx-abi.github.io/cxx-abi/abi.html), [libc++ ABI guarantees](https://libcxx.llvm.org/ABIGuarantees.html).
 
 For a stable plugin boundary, a C-linkage entry function can return a sized, versioned record of function pointers and an opaque context with its own disposer. A producer can extend the record after the agreed prefix. Each side respects the negotiated layout and lifetime, and releases native allocations through the side that created them. `extern "C"` supplies language linkage. A signature using that linkage can still use C++ types. Portable data layout, exception behavior, and allocation strategy are separate ABI decisions. [Language linkage](https://eel.is/c++draft/dcl.link), [Itanium ABI data layout](https://itanium-cxx-abi.github.io/cxx-abi/abi.html#layout).
 
@@ -473,23 +399,20 @@ For a stable plugin boundary, a C-linkage entry function can return a sized, ver
 | `-Rpass=loop-vectorize`, `-Rpass-missed=loop-vectorize`, `-Rpass-analysis=loop-vectorize` | Clang reports vectorizer decisions, candidate failures, and explanatory observations |
 | `-ffp-contract=…`, `-ffast-math` | Control floating contraction and broader algebraic permissions. Fused and reassociated arithmetic can change value and exception semantics |
 
-Lifetime annotations describe dependencies while an owner and invalidation protocol enforce them. An annotated borrowed accessor can still outlive a temporary through an unmodeled call chain. An effect annotation carries its force across an indirect call only when the type and frontend preserve the effect. A nonallocating invocation can still be reached through an allocating wrapper, and destruction of captures can perform separate work. [Standard attributes](https://eel.is/c++draft/dcl.attr), [Clang attributes](https://clang.llvm.org/docs/AttributeReference.html), [Lifetime safety](https://clang.llvm.org/docs/LifetimeSafety.html), [Function effect analysis](https://clang.llvm.org/docs/FunctionEffectAnalysis.html), [Thread safety annotations](https://clang.llvm.org/docs/ThreadSafetyAnalysis.html), [Clang matrix types](https://clang.llvm.org/docs/MatrixTypes.html), [Clang type-aware allocation](https://clang.llvm.org/docs/CXXTypeAwareAllocators.html), [Clang optimization and floating options](https://clang.llvm.org/docs/UsersManual.html).
+`Samples::view` annotates the receiver to let Clang diagnose some escaping spans, while vector growth can still invalidate a successful borrow. Function effect evidence belongs on the function type when analysis crosses an indirect call. Wrapper construction and capture destruction remain separate operations. [Standard attributes](https://eel.is/c++draft/dcl.attr), [Clang attributes](https://clang.llvm.org/docs/AttributeReference.html), [Lifetime safety](https://clang.llvm.org/docs/LifetimeSafety.html), [Function effects](https://clang.llvm.org/docs/FunctionEffectAnalysis.html), [Thread safety](https://clang.llvm.org/docs/ThreadSafetyAnalysis.html), [Clang matrix types](https://clang.llvm.org/docs/MatrixTypes.html), [Type-aware allocation](https://clang.llvm.org/docs/CXXTypeAwareAllocators.html), [Clang user manual](https://clang.llvm.org/docs/UsersManual.html).
 
 Trunk Clang documents `__builtin_sort_pack` and `__builtin_dedup_pack` for synthesizing canonical type sets in templates. The deduplicator preserves first occurrence, while sorting uses Clang's `__builtin_type_order`. Use the resulting pack where its implementation supports expansion, such as a template argument list or base specifiers. A type set can normalize a purely internal cache key. Reindexing variant alternatives or a serialized discriminant changes an externally observable identity, and compiler ordering is an unsuitable persistence format. `__builtin_structured_binding_size(T)` finds the decomposition arity in substitution contexts. A tuple-like type can report its arity through `tuple_size` while still failing the actual `tuple_element` or `get` protocol. [Clang builtin type aliases and trait primitives](https://clang.llvm.org/docs/LanguageExtensions.html#builtin-type-aliases), [Clang trunk release notes](https://clang.llvm.org/docs/ReleaseNotes.html).
 
 ## Revised C++26 Draft International Standard
 
-On 19 December 2026, ISO/IEC 14882:2024 is the published C++23 edition. The first C++26 Draft International Standard ballot failed in October. WG21's Búzios motions revised the draft, and N5067 called a virtual plenary for 18 December to finalize it. N5071 records changes in DIS Version 2 and distinguishes motions made only to N5070, the C++29 working draft. The revised DIS raises `__cplusplus` from `202603L` to `202611L`. Individual toolchains can still expose an earlier reporting value or individual components from a later working draft. [WG21 report on the ballot](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/n5069.pdf), [Virtual plenary notice](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/n5067.pdf), [N5071 editor's report](https://open-std.org/JTC1/SC22/WG21/docs/papers/2026/n5071.html).
+ISO/IEC 14882:2024 remains the published C++23 edition. The first C++26 DIS ballot failed in October 2026. Búzios motions produced Version 2, and N5067 called a virtual plenary for 18 December. The December editor's report distinguishes its changes from motions applied solely to N5070, the C++29 working draft. The revised DIS advances `__cplusplus` from `202603L` to `202611L`. [Ballot report](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/n5069.pdf), [Plenary notice](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/n5067.pdf), [N5071](https://open-std.org/JTC1/SC22/WG21/docs/papers/2026/n5071.html).
 
 | Change in DIS Version 2 | Practical consequence |
 |---|---|
 | P4451R2 always-enforced label | `pre<std::contracts::controls::enforced>(condition)`, `post<std::contracts::controls::enforced>(result : condition)`, and `contract_assert<std::contracts::controls::enforced>(condition);` use an ordinary-lookup, nondependent control specifier |
-| P4453R1 scheduler allocation | `get_scheduler_allocator` gives type-erased scheduler construction an environment-specific allocator path separate from coroutine-frame allocation |
-| P3861R1 standard structural types | Templates can use certain standard views and vocabulary values as constant template arguments, with specialized equivalence rules |
-| P4466R2 transparent using-declarators | Reflection follows certain namespace re-exports, including intended standard-library module patterns |
 | P4488R0 issues 3241 and 3242 | Revises static-storage side-effect wording and states the exact-overlap and same-type requirements for reading an overlapping object in an assignment. [Core issue resolutions](https://wg21.link/P4488R0) |
 
-Contracts distinguish ignore, observe, enforce, and quick-enforce semantics. Observe can continue after handler return. Enforce terminates after the handler returns. Quick-enforce terminates without invoking it. The always-enforced control limits evaluation to terminating semantics, subject to the specified exception for notional constant-initializability evaluation. It needs the declaration from `<contracts>` or `import std;`. Broader source-level assertion controls remain proposed in P3400, while P3097R3 virtual-function contracts entered the C++29 working draft. The editor assigned `__cpp_contracts` values `202502L` for the baseline, `202611L` for the revised DIS, and `202612L` for virtual contracts. GCC 16's `-fcontracts` and `-fcontract-evaluation-semantic=` support a baseline implementation, and GCC 17 development tracks the enforced label. Clang's status lists both contract papers unimplemented. [Contract assertions](https://wg21.link/P2900R14), [Enforced control](https://wg21.link/P4451R2), [Proposed generalized controls](https://wg21.link/P3400R5), [Virtual contracts](https://wg21.link/P3097R3), [GCC 16.2 dialect options](https://gcc.gnu.org/onlinedocs/gcc-16.2.0/gcc/C_002b_002b-Dialect-Options.html), [GCC status](https://gcc.gnu.org/projects/cxx-status.html), [Clang status](https://clang.llvm.org/cxx_status.html).
+Version 2 also adopts P4453R1 scheduler allocation, P3861R1 structural library types, and P4466R2 transparent using-declarations. Contracts support ignore, observe, enforce, and quick-enforce. Observe can continue after the handler returns. Enforce terminates after the handler and quick-enforce terminates without calling it. An always-enforced assertion needs `<contracts>` or `import std;` and selects terminating semantics, subject to the specified constant-initializability exception. `__cpp_contracts` identifies baseline contracts (`202502L`), revised DIS (`202611L`), and C++29 virtual contracts (`202612L`). GCC 16 supplies the baseline under `-fcontracts` with `-fcontract-evaluation-semantic=`. GCC 17 implements the enforced label. Clang's tracker lists both papers open. Generalized source controls remain proposed. [N5071](https://open-std.org/JTC1/SC22/WG21/docs/papers/2026/n5071.html), [Contracts](https://wg21.link/P2900R14), [Enforced control](https://wg21.link/P4451R2), [Generalized controls](https://wg21.link/P3400R5), [Virtual contracts](https://wg21.link/P3097R3), [GCC 16.2 dialect options](https://gcc.gnu.org/onlinedocs/gcc-16.2.0/gcc/C_002b_002b-Dialect-Options.html), [GCC status](https://gcc.gnu.org/projects/cxx-status.html), [Clang status](https://clang.llvm.org/cxx_status.html).
 
 ## C++29 working-draft features and active proposals
 
@@ -505,15 +428,15 @@ Contracts distinguish ignore, observe, enforce, and quick-enforce semantics. Obs
 | `transform_sender` wording for `let_*` | Simplifies how sender constructors expose children for destructuring while controlling operation-state ownership. P4354R0 removes the need for the interim dummy-tag transformation strategy. libc++ tracks it as open. [P4354R0](https://wg21.link/P4354R0) |
 | `std::clmul` and widening carry-less product | The scalar operation computes the low part of the polynomial product over binary coefficients. The widening operation exposes both parts. Useful for binary prefix parity and bit interleaving. libc++ 24 tracks scalar work as implemented and SIMD overloads as incomplete. [P3642R8](https://wg21.link/P3642R8) |
 
-Earlier Brno motions add other useful forms. Template-name pack indexing selects a template from a pack before supplying its arguments. Clang 24 partially implements P3670R4 with mangling still incomplete and GCC lists it unimplemented. A compound requirement `{ invoke() } noexcept(RequireNoThrow) -> std::same_as<Result>;` permits a potentially-throwing expression when the boolean is false. GCC 17 implements P3822R2 and upstream Clang lists it unimplemented. P4101R1 reworks the immediate boundary around consteval-only **values**, allowing objects with a reflection-capable type when their actual held values meet the rules. This can make a generic constexpr function using an immediate dispatch table escalate appropriately. GCC 17 implements that defect-report change and Clang lists it as open. [Template-name indexing](https://wg21.link/P3670R4), [Conditional compound requirements](https://wg21.link/P3822R2), [Consteval-only values](https://wg21.link/P4101R1), [GCC C++29 status](https://gcc.gnu.org/projects/cxx-status.html#cxx29), [Clang C++2d status](https://clang.llvm.org/cxx_status.html#cxx2d).
+Brno's template-name pack indexing selects a template before supplying its arguments. Clang 24 partially supports P3670R4 with mangling incomplete. GCC lists it unimplemented. `{ invoke() } noexcept(RequireNoThrow) -> std::same_as<Result>;` makes the exception guarantee a conditional compound requirement, implemented in GCC 17. P4101R1 constrains consteval-only values, permitting suitable held values of reflection-capable types and changing when immediate dispatch escalates. GCC 17 implements the defect report. Both P3822R2 and P4101R1 remain open in upstream Clang. [Template-name indexing](https://wg21.link/P3670R4), [Conditional requirements](https://wg21.link/P3822R2), [Consteval-only values](https://wg21.link/P4101R1), [GCC C++29 status](https://gcc.gnu.org/projects/cxx-status.html#cxx29), [Clang C++2d status](https://clang.llvm.org/cxx_status.html#cxx2d).
 
-Brno also adopted designated initialization of bases, defaulted postfix increment and decrement, revised defaulted assignment restrictions, and the coroutine change allowing a promise to declare both `return_value` and `return_void` when the relevant coroutine form uses the appropriate operation. GCC 17 and Clang 24 distribute these changes differently. Pointer provenance, invalid pointer operations, and pointer values after lifetime end received separate defect-report motions. A portable layout abstraction depends on which conversions preserve a usable pointer and which operations may inspect its value after the pointed-to object's lifetime ends. [Designated bases](https://wg21.link/P2287R6), [Defaulted postfix](https://wg21.link/P3668R4), [Defaulted assignment](https://wg21.link/P2953R5), [Promise return operations](https://wg21.link/P3950R1), [Provenance](https://wg21.link/P2434R5), [Invalid pointer operations](https://wg21.link/P3347R6), [Lifetime-end pointers](https://wg21.link/P2414R12).
+Brno also adopted designated initialization of bases, defaulted postfix increment and decrement, revised defaulted assignment restrictions, and promise types with both `return_value` and `return_void` when the coroutine's return form satisfies the corresponding rule. Pointer provenance, invalid pointer operations, and pointer values after lifetime end received separate defect reports. [Designated bases](https://wg21.link/P2287R6), [Defaulted postfix](https://wg21.link/P3668R4), [Defaulted assignment](https://wg21.link/P2953R5), [Promise return operations](https://wg21.link/P3950R1), [Provenance](https://wg21.link/P2434R5), [Invalid pointer operations](https://wg21.link/P3347R6), [Lifetime-end pointers](https://wg21.link/P2414R12).
 
-Pattern matching with `match` and `case` in P2688R6 remains proposed. Its guarded decomposition can address dispatch that presently lives in visitors, overloads, and explicit projections. Relocation work after P3920R0 remains a design discussion with materially different lifetime and layout proposals. These papers are separate from motions listed in N5071. The C++29 draft and current implementation tables also include defect reports that can change prior language modes. [Pattern matching proposal](https://wg21.link/P2688R6), [Relocation design survey](https://wg21.link/P4197R0), [Búzios motions](https://open-std.org/JTC1/SC22/WG21/docs/papers/2026/n5071.html), [libc++ C++29 status](https://libcxx.llvm.org/Status/Cxx29.html).
+`match` and `case` remain proposed in P2688R6. Relocation work after P3920R0 still considers different lifetime and layout models. Defect reports in C++29 can affect earlier language modes even when adopted draft features require the new mode. [Pattern matching](https://wg21.link/P2688R6), [Relocation](https://wg21.link/P4197R0), [Búzios motions](https://open-std.org/JTC1/SC22/WG21/docs/papers/2026/n5071.html), [libc++ C++29 status](https://libcxx.llvm.org/Status/Cxx29.html).
 
 ## Toolchain and library availability
 
-December releases include LLVM 23.1.8 and Xcode 27.3. GCC 16.2 is the current GCC release series update and Visual Studio 2026 18.12 ships MSVC Build Tools 14.52. LLVM 24 and GCC 17 status rows refer to development versions. A dialect flag selects a grammar and language mode. A library feature also requires the intended standard library, its headers and configuration, and compatible link and deployment runtimes. In MSVC, `/Zc:__cplusplus` requests a conforming value for `__cplusplus`, while `_MSVC_LANG` reports the selected mode. Check feature-level `__cpp_*` and `__cpp_lib_*` macros at their relevant revisions. Library feature-test macros are provided through `<version>` and the feature's header when specified. [LLVM 23.1.8](https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.8), [Xcode 27.3](https://developer.apple.com/news/releases/release-20261214h), [GCC 16 series](https://gcc.gnu.org/gcc-16/), [Visual Studio release notes](https://learn.microsoft.com/visualstudio/releases/), [MSVC `/Zc:__cplusplus`](https://learn.microsoft.com/cpp/build/reference/zc-cplusplus), [SD-6 feature tests](https://isocpp.org/std/standing-documents/sd-6-sg10-feature-test-recommendations).
+December releases include LLVM 23.1.8, Xcode 27.3, GCC 16.2, and Visual Studio 2026 18.12 with MSVC Build Tools 14.52. LLVM 24 and GCC 17 are development series. Library availability depends on the headers, configuration, and linked runtime. Select preview dialects and use the feature's `__cpp_*` or `__cpp_lib_*` revision. `<version>` supplies library feature tests, and individual headers expose their specified macros. MSVC `/Zc:__cplusplus` requests a conforming language macro. `_MSVC_LANG` reports the selected mode. [LLVM 23.1.8](https://github.com/llvm/llvm-project/releases/tag/llvmorg-23.1.8), [Xcode 27.3](https://developer.apple.com/news/releases/release-20261214h), [GCC 16](https://gcc.gnu.org/gcc-16/), [Visual Studio notes](https://learn.microsoft.com/visualstudio/releases/), [MSVC language macro](https://learn.microsoft.com/cpp/build/reference/zc-cplusplus), [SD-6](https://isocpp.org/std/standing-documents/sd-6-sg10-feature-test-recommendations).
 
 | Mode or implementation | Feature scope |
 |---|---|
@@ -530,14 +453,14 @@ December releases include LLVM 23.1.8 and Xcode 27.3. GCC 16.2 is the current GC
 
 | Library capability | Status and interface |
 |---|---|
-| `optional<T&>` | GCC 16 and libc++ 22 record implementations. Assignment rebinds. C++26 optional range support is a separate facility, tracked as experimental in libc++ 22 |
+| `optional<T&>`, `__cpp_lib_optional_range_support` | Reference assignment rebinds. GCC 16 and libc++ 22 list optional references. libc++ 22 makes iteration experimental |
 | `function_ref` and `copyable_function` | GCC 16 lists both. libc++ records `function_ref` complete for 24 and `copyable_function` open |
-| `simd`, `inplace_vector`, `indirect`, `polymorphic` | GCC 16 lists experimental implementations. libc++ has open rows for the corresponding papers |
+| `inplace_vector`, `indirect`, `polymorphic` | GCC 16 lists experimental implementations. libc++ tracks them as open |
 | `hive` and `linalg` | Adopted C++26 facilities with open libc++ implementation work |
-| `views::concat` and `views::cache_latest` | libc++ 23 lists concatenation complete. Caching remains open |
+| `__cpp_lib_ranges_concat`, `views::cache_latest` | libc++ 23 lists concat complete. `cache_latest` remains open |
 | `span::at`, `saturating_add`, `dynamic_format` | Bounded access, saturation, and an explicit runtime format-string path. libc++ 23 records the C++26 saturation and format renames. Earlier implementations can use `add_sat` and `runtime_format` |
-| `constant_wrapper<V>` and `std::cw<V>` | Carry a constant value through an ordinary argument type. A slice can receive a static extent through `cw<4>` and preserve it in the resulting type. GCC 16 implements an earlier form and later paper rows specify revisions |
-| `view_interface::at()` and `optional::get_ptr` | C++29 changes tracked as implemented in libc++ 24 development |
+| `submdspan`, `std::cw<V>`, `std::simd` | GCC 16 lists experimental support. Revised `range_slice` and `extent_slice` require the applicable P3982 revision |
+| `view_interface::at()` | Implemented in libc++ 24 development |
 | `std::execution` and hazard pointers | Adopted C++26 facilities with open libc++ implementation work |
 | `<rcu>` | libc++ 24 development lists experimental support under `-fexperimental-library` |
 
