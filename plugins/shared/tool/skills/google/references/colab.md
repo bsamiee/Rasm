@@ -54,7 +54,6 @@ Use the [Colab API](https://developers.google.com/colab/api) for programmatic al
 - Send `POST https://colaboratory.googleapis.com/v1beta/runtimes?requestId=<uuid4>` with `{"runtimeSpec": …}` from the eligible specs
 - Keep the returned operation name and wait for `done`. Read `error.details[].reason` on refusal and `response.name` on success
 - `google <account> colab` selects the CLI session store and ADC for usage, SSH and CLI transfers. A hosted MCP session has its own resource name
-- `google <account> open colab` opens the local Drive bookmark when set. The Drive copy runs its own revision on a separate runtime
 - In the browser, choose the build for the GPU actually granted, save results and interrupt the cell. Confirm release under Manage sessions
 
 ### [03.1]-[SITE_GRANTS]
