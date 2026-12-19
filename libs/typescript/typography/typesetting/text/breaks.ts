@@ -1,4 +1,4 @@
-import { Array, Data, Effect, Equal, Function, Match, Option, Order, pipe, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Data, Effect, Equal, Function, Match, Option, Order, pipe, Record, Struct, UndefinedOr } from 'effect';
 import { type DataProvider, LineBreak, LineBreakStrictness, LineBreakWordOption, LineSegmenter, Locale, LocaleFallbacker, LocaleFallbackPriority } from 'icu';
 import { createHyphenator } from 'justif/hyphenate/liang';
 import { languages } from '#/hyphenation/languages';
@@ -16,21 +16,18 @@ type Break = Data.TaggedEnum<{ Mandatory: { readonly offset: number }; Opportuni
 const SOFT_HYPHEN = '\u{AD}';
 const MANDATORY = new Set([LineBreak.MandatoryBreak, LineBreak.CarriageReturn, LineBreak.LineFeed, LineBreak.NextLine]);
 const FALLBACK = new LocaleFallbacker().forConfig({ priority: LocaleFallbackPriority.Language });
-const APPLIED = { strictness: { Loose: true, Normal: true, Strict: true, Anywhere: false }, words: { Normal: true, BreakAll: false, KeepAll: true } } as const satisfies { readonly [K in keyof ParagraphStyle['lineBreak']]: Record<ParagraphStyle['lineBreak'][K], boolean> };
-const HYPHENS = { none: { soft: false, patterns: false }, manual: { soft: true, patterns: false }, auto: { soft: true, patterns: true } } as const satisfies Record<ParagraphStyle['hyphens'], { readonly soft: boolean; readonly patterns: boolean }>;
-const HYPHENATES = { block: false, clustered: false, cursive: false, other: true } as const satisfies Record<ScriptRun['spacing'], boolean>;
 const HYPHENATOR = Function.memoize(createHyphenator);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Break = Data.taggedEnum<Break>();
-const isHyphenated = Schema.is(Schema.Literals(Struct.keys(languages)));
+const loaders = new Map<string, (typeof languages)[keyof typeof languages]>(Record.toEntries(languages));
 
 class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readonly Break[] }> {
     static readonly Break = Break;
     static readonly of = Effect.fn('Breaks.of')(function* (text: string, style: Pick<ParagraphStyle, 'lineBreak' | 'hyphens'> & { readonly dictionaries?: Option.Option<DataProvider> | undefined }, spans: readonly { readonly span: Span; readonly language: Option.Option<string> }[]) {
-        const applied = APPLIED.strictness[style.lineBreak.strictness] && APPLIED.words[style.lineBreak.words];
         const options = { strictness: LineBreakStrictness[style.lineBreak.strictness], wordOption: LineBreakWordOption[style.lineBreak.words] };
+        const applied = options.strictness !== LineBreakStrictness.Anywhere && options.wordOption !== LineBreakWordOption.BreakAll;
         const dictionaries = yield* UndefinedOr.match(style.dictionaries, { onUndefined: () => Words.dictionaries(text), onDefined: Effect.succeed });
         const opportunities = Array.dedupeWith([Option.none<string>(), ...spans.map(Struct.get('language'))], Equal.equals).flatMap((language) => {
             const locale = language.pipe(Option.map(Locale.fromString), Option.getOrNull);
@@ -39,7 +36,7 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
                 .flatMap((offset): readonly Break[] =>
                     Match.value({ mandatory: offset === text.length || MANDATORY.has(LineBreak.forChar(text.charCodeAt(offset - 1))), soft: applied && text[offset - 1] === SOFT_HYPHEN }).pipe(
                         Match.when({ mandatory: true }, () => [Break.Mandatory({ offset })]),
-                        Match.when({ soft: true }, () => (HYPHENS[style.hyphens].soft ? [Break.Hyphenation({ offset, explicit: true })] : [])),
+                        Match.when({ soft: true }, () => (style.hyphens === 'none' ? [] : [Break.Hyphenation({ offset, explicit: true })])),
                         Match.orElse(() => [Break.Opportunity({ offset })]),
                     ),
                 );
@@ -47,31 +44,19 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
         const hyphenators = yield* Effect.forEach(
             spans.flatMap(({ span, language }) =>
                 pipe(
-                    applied && HYPHENS[style.hyphens].patterns ? language : Option.none(),
+                    applied && style.hyphens === 'auto' ? language : Option.none(),
                     Option.flatMap((tag) => {
                         const locale = new Intl.Locale(tag);
                         const maximized = locale.maximize();
-                        return Array.findFirst(
-                            [
-                                locale.toString(),
-                                ...[tag, maximized.baseName].flatMap((each) =>
-                                    Iterator.from(FALLBACK.fallbackForLocale(Locale.fromString(each)))
-                                        .map(String)
-                                        .toArray(),
-                                ),
-                                ...Option.fromUndefinedOr(maximized.script).pipe(
-                                    Option.map((script) => new Intl.Locale('mul', { script }).toString()),
-                                    Option.toArray,
-                                ),
-                            ],
-                            isHyphenated,
-                        );
+                        const fallback = [tag, maximized.baseName].values().flatMap((name) => Iterator.from(FALLBACK.fallbackForLocale(Locale.fromString(name))).map(String));
+                        const scriptLocale = Option.map(Option.fromUndefinedOr(maximized.script), (script) => new Intl.Locale('mul', { script }).toString());
+                        return Option.fromIterable(Iterator.concat([locale.toString()], fallback, Option.toArray(scriptLocale)).flatMap((name) => Array.fromNullishOr(loaders.get(name))));
                     }),
-                    Option.map((key) => ({ span, key })),
+                    Option.map((load) => ({ span, load })),
                     Option.toArray,
                 ),
             ),
-            ({ span, key }) => Effect.map(Effect.promise(languages[key]), ({ default: patterns }) => ({ span, hyphenate: HYPHENATOR(patterns) })),
+            ({ span, load }) => Effect.map(Effect.promise(load), ({ default: patterns }) => ({ span, hyphenate: HYPHENATOR(patterns) })),
             { concurrency: 'unbounded' },
         );
         const words = Array.match(hyphenators, {
@@ -79,7 +64,7 @@ class Breaks extends Data.Class<{ readonly text: string; readonly breaks: readon
             onNonEmpty: () => {
                 const segmented = Words.of(text, spans, dictionaries);
                 return ScriptRun.of(text)
-                    .filter(({ spacing }) => HYPHENATES[spacing])
+                    .filter(({ spacing }) => spacing === 'other')
                     .flatMap(({ span }) => segmented.within(span))
                     .filter((word) => Words.Word.$is('Letter')(word) && !word.span.slice(text).includes(SOFT_HYPHEN));
             },

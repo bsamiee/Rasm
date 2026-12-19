@@ -43,14 +43,13 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
     // --- [CONSTRUCTORS]
 
     static readonly make = <Proto extends Protocol, Payload extends Schema.Top>({ tolerance = Duration.minutes(5), maxBodySize = ByteSize.mebibytes(1), contentType = 'application/json', idPrefix = 'msg_', ...fields }: EndpointOptions<Payload> & Pick<EndpointFields<Proto, Payload>, 'protocol' | 'payload'>) =>
-        decodeSettings({ tolerance, contentType }).pipe(
-            Result.map((checked) => new Endpoint<Proto, Payload>({ eventType: undefined, deliveryId: undefined, timestamp: undefined, handshake: undefined, ...fields, tolerance: checked.tolerance, maxBodySize: ByteSize.fromInputUnsafe(maxBodySize), contentType: checked.contentType, idPrefix })),
-            Result.getOrThrow,
-        );
+        new Endpoint<Proto, Payload>({ eventType: undefined, deliveryId: undefined, timestamp: undefined, handshake: undefined, ...fields, ...Result.getOrThrow(decodeSettings({ tolerance, contentType })), maxBodySize: ByteSize.fromInputUnsafe(maxBodySize), idPrefix });
 
     // --- [OPERATIONS]
 
     readonly #codec = utf8.pipe(Schema.decodeTo(this.payload.pipe(Schema.toCodecJson, Schema.fromJsonString)));
+    readonly #decode = Schema.decodeEffect(this.#codec);
+    readonly #encode = Schema.encodeEffect(this.#codec);
     readonly #essence = Option.fromNullishOr(MIMEType.parse(this.contentType)?.essence);
 
     with({ tolerance = this.tolerance, maxBodySize = this.maxBodySize, contentType = this.contentType, idPrefix = this.idPrefix, ...callbacks }: EndpointOptions<S>) {
@@ -62,11 +61,11 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
     }
 
     decode(bytes: Uint8Array, options?: SchemaAST.ParseOptions) {
-        return Schema.decodeEffect(this.#codec)(bytes, options);
+        return this.#decode(bytes, options);
     }
 
     encode(event: S['Type'], options?: SchemaAST.ParseOptions) {
-        return Schema.encodeEffect(this.#codec)(event, options);
+        return this.#encode(event, options);
     }
 
     eventTypeOf(event: S['Type']) {
@@ -90,10 +89,7 @@ class Endpoint<out P extends Protocol = Protocol, S extends Schema.Top = Schema.
     }
 
     generateId() {
-        return SecureRandom.SecureRandom.pipe(
-            Effect.flatMap((random) => random.uuidV7()),
-            Effect.map((uuid) => `${this.idPrefix}${uuid}`),
-        );
+        return SecureRandom.SecureRandom.use((random) => random.uuidV7()).pipe(Effect.map((uuid) => `${this.idPrefix}${uuid}`));
     }
 
     toJsonSchema(options?: Schema.ToJsonSchemaOptions) {

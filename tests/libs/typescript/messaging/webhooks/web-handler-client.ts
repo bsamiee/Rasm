@@ -3,13 +3,19 @@ import { FetchHttpClient, HttpEffect, type HttpServerRequest, type HttpServerRes
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const webHandlerClient = <E>(app: Effect.Effect<HttpServerResponse.HttpServerResponse, E, HttpServerRequest.HttpServerRequest | Scope.Scope>) => {
-    const fetching = Effect.map(Effect.context<never>(), (context) => {
-        const served = HttpEffect.toWebHandlerWith<never, HttpServerRequest.HttpServerRequest | Scope.Scope>(context)(app);
-        return (...request: Parameters<typeof fetch>) => served(new Request(...request));
-    });
-    return Layer.provide(FetchHttpClient.layer, Layer.effect(FetchHttpClient.Fetch, fetching));
-};
+const webHandlerClient = <E>(app: Effect.Effect<HttpServerResponse.HttpServerResponse, E, HttpServerRequest.HttpServerRequest | Scope.Scope>) =>
+    Layer.provide(
+        FetchHttpClient.layer,
+        Layer.effect(
+            FetchHttpClient.Fetch,
+            Effect.context<never>().pipe(
+                Effect.map((context): typeof fetch => {
+                    const serve = HttpEffect.toWebHandlerWith<never, HttpServerRequest.HttpServerRequest | Scope.Scope>(context)(app);
+                    return (input, init) => serve(new Request(input, init));
+                }),
+            ),
+        ),
+    );
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

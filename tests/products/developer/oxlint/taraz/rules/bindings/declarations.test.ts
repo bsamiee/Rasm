@@ -99,7 +99,7 @@ testRule('no-packed-binding', {
         { name: 'reports dropped elements in an unpacked tuple literal', code: `const [name] = [reader.text(), reader.text()];`, errors: [{ messageId: 'dropped', line: 1 }] },
         { name: 'suggests unpacking an object literal while preserving renames', code: `const { path: name, size } = { path: readPath(), size: readSize() } as const;`, errors: [{ messageId: 'packed', line: 1, suggestions: [{ messageId: 'packed', output: `const name = readPath();\nconst size = readSize();` }] }] },
         { name: 'reports dropped fields in an unpacked object literal', code: `const { size } = { path: readPath(), size: readSize() };`, errors: [{ messageId: 'dropped', line: 1 }] },
-        { name: 'keeps the evaluation order of the literal in its suggestion', code: `const read = () => first;\nconst [first, second] = [1, read()];`, errors: [{ messageId: 'packed', line: 2, suggestions: [{ messageId: 'packed', output: `const read = () => first;\nconst first = 1;\nconst second = read();` }] }] },
+        { name: 'reports a callback reading the uninitialized binding without suggesting a timing change', code: `const read = () => first;\nconst [first, second] = [1, read()];`, errors: [{ messageId: 'packed', line: 2, suggestions: null }] },
         { name: 'reports a let pattern without a suggestion', code: `let [a, b] = [1, two()];`, errors: [{ messageId: 'packed', line: 1, suggestions: null }] },
     ],
 });

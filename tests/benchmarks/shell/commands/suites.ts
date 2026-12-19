@@ -2,7 +2,7 @@ import { dirname, join } from 'node:path';
 import { measureCommands } from '@rasm/bench/subprocess';
 import { BenchmarkError } from '@rasm/benchmark/errors';
 import { run } from '@rasm/process/child/run';
-import { Array, Effect, FileSystem, Schema, String } from 'effect';
+import { Array, Effect, FileSystem, Option, Schema, String } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -13,7 +13,7 @@ const RUNS = 30;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const CargoMetadata = Schema.fromJsonString(Schema.Struct({ target_directory: Schema.NonEmptyString, packages: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.NonEmptyString })) }));
+const CargoMetadata = Schema.fromJsonString(Schema.Struct({ target_directory: Schema.NonEmptyString, packages: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, version: Schema.NonEmptyString, targets: Schema.Array(Schema.Struct({ name: Schema.NonEmptyString, kind: Schema.Array(Schema.String) })) })) }));
 const Installed = Schema.fromJsonString(Schema.Struct({ script: Schema.NonEmptyString, version: Schema.NonEmptyString, commands: Schema.NonEmptyArray(Schema.NonEmptyString) }));
 const Invocation = Schema.fromJsonString(Schema.StructWithRest(Schema.Struct({ conversationId: Schema.NonEmptyString, modelName: Schema.NonEmptyString }), [Schema.Record(Schema.String, Schema.Unknown)]));
 const GuardState = Schema.fromJsonString(Schema.Struct({ initial: Schema.String }));
@@ -53,8 +53,11 @@ const suites = {
                 ).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(Installed)(stdout)));
                 const foundry = join(dirname(python), script);
                 const metadata = yield* run(['cargo', 'metadata', '--no-deps', '--format-version', '1'], { cwd: context.workspace }).pipe(Effect.flatMap(({ stdout }) => Schema.decodeEffect(CargoMetadata)(stdout)));
-                const derang = yield* Array.findFirst(metadata.packages, ({ name }) => name === DERANG.crate).pipe(Effect.fromOption(() => BenchmarkError.of({ _tag: 'Missing', expected: `${DERANG.crate} in cargo metadata` }, DERANG.crate)));
-                yield* run(['cargo', 'build', '--profile', DERANG.profile, '--package', derang.name], { cwd: context.workspace });
+                const derang = yield* Array.findFirst(metadata.packages, ({ name }) => name === DERANG.crate).pipe(
+                    Option.flatMap((crate) => Array.findFirst(crate.targets, ({ kind }) => kind.includes('bin')).pipe(Option.map(({ name }) => ({ name, version: crate.version })))),
+                    Effect.fromOption(() => BenchmarkError.of({ _tag: 'Missing', expected: `binary target of ${DERANG.crate}` }, DERANG.crate)),
+                );
+                yield* run(['nx', 'build', DERANG.crate, '-c', DERANG.profile], { cwd: context.workspace });
                 const invocation = yield* fs.readFileString(join(INPUTS, 'pre-invocation.json')).pipe(Effect.flatMap(Schema.decodeEffect(Invocation)));
                 const input = join(scratch, 'pre-invocation.json');
                 yield* Schema.encodeEffect(Invocation)({ ...invocation, artifactDirectoryPath: scratch }).pipe(Effect.flatMap((text) => fs.writeFileString(input, text)));

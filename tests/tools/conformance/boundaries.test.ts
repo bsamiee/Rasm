@@ -109,19 +109,20 @@ describe('boundaries', () => {
         ]);
     });
 
-    it('reports a dependency once when tag constraints repeat', async ({ workspace }) => {
+    it('reports each importing file once even when constraints repeat and both files import the same project', async ({ workspace }) => {
         const restricted = { sourceTag: 'restricted', onlyDependOnProjectsWithTags: ['allowed'] };
+        const importing = ['libs/limited/entry.ts', 'libs/limited/render.ts'];
         const violations = await runRule(
             workspace,
             boundariesRule,
             { layers: { libs: { dependsOn: ['libs'] } }, depConstraints: [{ sourceTag: 'npm:public', notDependOnProjectsWithTags: ['npm:private'] }, restricted, { ...restricted }] },
-            { projects: { published: { tags: ['npm:public'] }, unpublished: { tags: ['npm:private'] }, limited: { tags: ['restricted'] } }, imports: { 'libs/published/entry.ts': ['unpublished'], 'libs/limited/entry.ts': ['unpublished'] } },
+            {
+                projects: { published: { tags: ['npm:public'] }, unpublished: { tags: ['npm:private'] }, limited: { tags: ['restricted'] }, allowed: { tags: ['allowed'] } },
+                imports: { 'libs/published/entry.ts': ['unpublished'], 'libs/limited/entry.ts': ['allowed', 'unpublished'], 'libs/limited/render.ts': ['unpublished'], 'libs/limited/ok.ts': ['allowed'] },
+            },
         );
 
-        expect(violations).toStrictEqual([
-            { sourceProject: 'published', file: 'libs/published/entry.ts', message: refusal('npm:public', 'unpublished') },
-            { sourceProject: 'limited', file: 'libs/limited/entry.ts', message: refusal('restricted', 'unpublished') },
-        ]);
+        expect(violations).toStrictEqual([{ sourceProject: 'published', file: 'libs/published/entry.ts', message: refusal('npm:public', 'unpublished') }, ...importing.map((file) => ({ sourceProject: 'limited', file, message: refusal('restricted', 'unpublished') }))]);
     });
 
     it('accepts application imports only from layers allowing them and reports each refusal once', async ({ workspace }) => {

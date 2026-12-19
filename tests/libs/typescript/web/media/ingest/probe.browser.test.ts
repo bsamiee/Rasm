@@ -14,10 +14,14 @@ const options = { ladder: Rendition.Ladder.make({ widths: { _tag: 'Layout', slot
 
 const solid = Effect.fnUntraced(function* (width: number, height: number, fill: string) {
     const context = yield* Effect.fromNullishOr(new OffscreenCanvas(width, height).getContext('2d'));
-    context.fillStyle = fill;
-    context.fillRect(0, 0, width, height);
+    paint(context, fill);
     return context;
 });
+
+const paint = (context: OffscreenCanvasRenderingContext2D, fill: string) => {
+    Object.assign(context, { fillStyle: fill });
+    context.fillRect(0, 0, context.canvas.width, context.canvas.height);
+};
 
 const probeImage = Effect.fnUntraced(function* (parts: BlobPart[]) {
     const { asset, encoded } = yield* probe(new File(parts, 'photo.png', { type: 'image/png' }), options);
@@ -69,17 +73,26 @@ it.effect.each([
 it.effect(
     'measures a video and encodes posters of its middle frame',
     Effect.fnUntraced(function* () {
-        const { canvas } = yield* solid(64, 48, 'red');
+        const source = yield* solid(64, 48, 'red');
         const target = new BufferTarget();
         const output = new Output({ format: new WebMOutputFormat(), target });
-        const frames = new CanvasSource(canvas, { codec: 'vp8', quality: new Quality('high') });
+        const frames = new CanvasSource(source.canvas, { codec: 'vp8', quality: new Quality('high') });
         output.addVideoTrack(frames);
-        yield* Effect.promise(async () => {
-            await output.start();
-            await frames.add(0, 0.5);
-            await frames.add(0.5, 0.5);
-            await output.finalize();
-        });
+        yield* Effect.promise(() => output.start());
+        yield* Effect.forEach(
+            [
+                { color: 'red', start: 0, duration: 0.25 },
+                { color: 'lime', start: 0.25, duration: 0.5 },
+                { color: 'blue', start: 0.75, duration: 0.25 },
+            ],
+            ({ color, start, duration }) =>
+                Effect.promise(() => {
+                    paint(source, color);
+                    return frames.add(start, duration);
+                }),
+            { discard: true },
+        );
+        yield* Effect.promise(() => output.finalize());
         const { asset, encoded } = yield* probe(new File([yield* Effect.fromNullishOr(target.buffer)], 'walkthrough.webm', { type: 'video/webm' }), options);
         const video = yield* Effect.fromOption(Option.liftPredicate(asset, MediaAsset.guards.video));
         const poster = yield* Effect.fromNullishOr(encoded[0]);
@@ -96,8 +109,8 @@ it.effect(
                 [32, 24],
             ],
         );
-        assert.isAbove(red, 230);
-        assert.isBelow(green, 25);
+        assert.isBelow(red, 25);
+        assert.isAbove(green, 230);
         assert.isBelow(blue, 25);
     }),
 );

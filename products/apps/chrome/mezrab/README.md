@@ -15,7 +15,7 @@ Mezrab's toolbar button and keyboard shortcut run one action:
 - Chrome's minimum font size setting raises that type to its own size on the same 24px line, inside the 48px pill
 - Toasts paint the fill of Chrome's toast at its default theme:
   - `#062E6F` under `#F2F2F2` text in a light scheme
-  - `#ECF3FE` under `#1F1F1F` text in a dark scheme
+  - `#ECF3FE` under `#191B1F` text in a dark scheme
 - Toasts in an Incognito window paint that dark pair in a light scheme too, as Chrome's toasts do there
 - Toasts paint a `CanvasText` background under `Canvas` text when `prefers-contrast: more` matches
 - Toasts draw a solid border under forced colors and none without them

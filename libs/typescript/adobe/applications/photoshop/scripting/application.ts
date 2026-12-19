@@ -57,7 +57,18 @@ class Photoshop extends Context.Service<Photoshop>()('@rasm/photoshop/scripting/
     static readonly modal = Effect.fnUntraced(function* <A, E, R>(commandName: string, body: (context: ExecutionContext) => Effect.Effect<A, E, R>) {
         const [services, outcome] = yield* Effect.all([Effect.context<R>(), Deferred.make<A, E | ObjectModelError>()]);
         yield* Effect.tryPromise({
-            try: (signal) => core.executeAsModal((context) => Effect.runPromiseWith(services)(Effect.raceFirst(body(context), Photoshop.#cancelled(context)).pipe(Deferred.into(outcome)), { signal }), { commandName }),
+            try: (signal) =>
+                core.executeAsModal(
+                    (context) =>
+                        Effect.runPromiseWith(services)(
+                            Effect.raceFirst(
+                                Photoshop.#cancelled(context),
+                                Effect.suspend(() => body(context)),
+                            ).pipe(Deferred.into(outcome)),
+                            { signal },
+                        ),
+                    { commandName },
+                ),
             catch: (cause) => Option.match(decodeRejected(cause), { onNone: () => ObjectModelError.refused(commandName)(cause), onSome: (reason) => ObjectModelError.from(reason, commandName)(cause) }),
         }).pipe(Effect.catch((error) => Deferred.fail(outcome, error)));
         return yield* Deferred.await(outcome);

@@ -1,73 +1,81 @@
+import { deepStrictEqual } from 'node:assert';
+import { Buffer } from 'node:buffer';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import chrome from '@rasm/nx-chrome';
 import { publish } from '@rasm/nx-chrome/executors/publish/executor';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Formatter, type Record } from 'effect';
+import { Formatter, Record } from 'effect';
 import { expect, vi } from 'vitest';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ITEM = 'jpignaibiiemhngfjkcpokkamffknabf';
-const LISTING = { category: 'Tools', description: 'Copies the tab link', purpose: 'Copy the tab link', justifications: {}, data: [] };
-const MANIFEST = '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }';
-const STATUS = `GET /v2/publishers/publisher-7/items/${ITEM}:fetchStatus`;
-const UPLOAD = `POST /upload/v2/publishers/publisher-7/items/${ITEM}:upload`;
-const PUBLISH = `POST /v2/publishers/publisher-7/items/${ITEM}:publish`;
+const account = { publisher: 'publisher-7', credential: 'access-9', item: 'jpignaibiiemhngfjkcpokkamffknabf' };
+const extension = { manifest_version: 3, name: 'Clipper', version: '1.2.3' };
+const itemPath = `v2/publishers/${account.publisher}/items/${account.item}`;
+const request = { status: `GET /${itemPath}:fetchStatus`, upload: `POST /upload/${itemPath}:upload`, review: `POST /${itemPath}:publish` };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const revision = (state: string, version: string) => ({ state, distributionChannels: [{ crxVersion: version }] });
 
-const test = Workspace.it.extend('store', async ({ workspace }) => {
+const test = Workspace.it.extend('publishArchive', async ({ workspace }) => {
     vi.spyOn(console, 'log').mockReturnValue(undefined);
-    vi.stubEnv('CHROME_WEB_STORE_TOKEN', 'access-9');
-    vi.stubEnv('CHROME_WEB_STORE_PUBLISHER', 'publisher-7');
-    workspace.install(import.meta.resolve('@rasm/nx-chrome/package.json')).write({ '.gitignore': '*.zip\nnode_modules\n', 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }', 'clipper/manifest.json': MANIFEST });
-    await workspace.zip('clipper/clipper.zip', { 'manifest.json': MANIFEST });
-    return {
-        publishes: async (listing: object, answers: Record.ReadonlyRecord<string, readonly object[]>) => {
-            const said = (input: string | URL | Request, init?: RequestInit) => `${init?.method ?? 'GET'} ${new URL(input instanceof Request ? input.url : input).pathname}${new Headers(init?.headers).get('authorization') === 'Bearer access-9' ? '' : ' unsigned'}`;
-            const fetched = vi.spyOn(globalThis, 'fetch');
-            fetched.mockImplementation((input, init) => {
-                const call = said(input, init);
-                const listed = answers[call] ?? [];
-                const answer = listed[Math.min(fetched.mock.calls.filter(([each, held]) => said(each, held) === call).length, listed.length) - 1];
-                return Promise.resolve(answer === undefined ? Response.json({ error: call }, { status: 404 }) : Response.json(answer));
-            });
-            workspace.write({ 'clipper/store.json': Formatter.formatJson({ ...listing, ...LISTING }) }).committed('clipper@1.2.3');
-            const graph = await workspace.graph(chrome);
-            const [ended] = await Promise.allSettled([workspace.execute(publish, { graph, project: 'clipper', target: 'nx-release-publish' })]);
-            return { ended, asked: fetched.mock.calls.map(([input, init]) => said(input, init)) };
-        },
+    vi.stubEnv('CHROME_WEB_STORE_TOKEN', account.credential);
+    vi.stubEnv('CHROME_WEB_STORE_PUBLISHER', account.publisher);
+    const manifest = Formatter.formatJson(extension);
+    workspace.install(import.meta.resolve('@rasm/nx-chrome/package.json')).write({ '.gitignore': '*.zip\nnode_modules\n', 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }', 'clipper/manifest.json': manifest });
+    const archive = 'clipper/clipper.zip';
+    await workspace.zip(archive, { 'manifest.json': manifest, 'service-worker.js': 'console.info("loaded");\n' });
+    const zip = readFileSync(join(workspace.root, archive));
+    return async (answers: Record.ReadonlyRecord<string, readonly object[]>, item: string | null = account.item) => {
+        const exchanges = Record.map(answers, (values) => ({ remaining: values.values(), last: values.at(-1) }));
+        const asked = vi.fn<(call: string) => void>();
+        vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+            const received = new Request(input, init);
+            const { origin, pathname, search } = new URL(received.url);
+            const call = `${received.method} ${pathname}`;
+            asked(call);
+            const body = call === request.upload ? Buffer.from(await received.arrayBuffer()) : null;
+            const exchange = exchanges[call];
+            const answer = exchange?.remaining.next().value ?? exchange?.last;
+            deepStrictEqual([origin, search, received.headers.get('authorization'), received.headers.get('content-type'), body], ['https://chromewebstore.googleapis.com', '', `Bearer ${account.credential}`, ...(call === request.upload ? ['application/zip', zip] : [null, null])]);
+            return answer === undefined ? Response.json({ error: call }, { status: 404 }) : Response.json({ itemId: item, ...answer });
+        });
+        workspace.write({ 'clipper/store.json': Formatter.formatJson({ ...(item !== null && { item }), category: 'Tools', description: 'Copies the tab link', purpose: 'Copy the tab link', justifications: {}, data: [] }) }).committed(`clipper@${extension.version}`);
+        const graph = await workspace.graph(chrome);
+        const [ended] = await Promise.allSettled([workspace.execute(publish, { graph, project: 'clipper', target: 'nx-release-publish' })]);
+        return { ended, asked: asked.mock.calls.flat() };
     };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 test.for([
-    { store: 'publishes the version', held: { publishedItemRevisionStatus: revision('PUBLISHED', '1.2.3') }, asked: [STATUS] },
-    { store: 'reviews the version', held: { publishedItemRevisionStatus: revision('PUBLISHED', '1.2.2'), submittedItemRevisionStatus: revision('PENDING_REVIEW', '1.2.3') }, asked: [STATUS] },
-    { store: 'publishes an earlier version', held: { publishedItemRevisionStatus: revision('PUBLISHED', '1.2.2') }, asked: [STATUS, UPLOAD, PUBLISH] },
-    { store: 'rejected the version', held: { submittedItemRevisionStatus: revision('REJECTED', '1.2.3') }, asked: [STATUS, UPLOAD, PUBLISH] },
-])('submits the archive for review only when the Web Store neither publishes nor reviews its version, here when it $store', async ({ held, asked }, { store }) => {
-    const published = await store.publishes({ item: ITEM }, { [STATUS]: [{ itemId: ITEM, ...held }], [UPLOAD]: [{ itemId: ITEM, crxVersion: '1.2.3', uploadState: 'SUCCEEDED' }], [PUBLISH]: [{ itemId: ITEM, state: 'PENDING_REVIEW' }] });
+    { store: 'publishes the version', held: { publishedItemRevisionStatus: revision('PUBLISHED', extension.version) }, asked: [request.status] },
+    { store: 'reviews the version', held: { publishedItemRevisionStatus: revision('PUBLISHED', '1.2.2'), submittedItemRevisionStatus: revision('PENDING_REVIEW', extension.version) }, asked: [request.status] },
+    { store: 'publishes an earlier version', held: { publishedItemRevisionStatus: revision('PUBLISHED', '1.2.2') }, asked: [request.status, request.upload, request.review] },
+    { store: 'rejected the version', held: { submittedItemRevisionStatus: revision('REJECTED', extension.version) }, asked: [request.status, request.upload, request.review] },
+])('submits the archive for review only when the Web Store neither publishes nor reviews its version, here when it $store', async ({ held, asked }, { publishArchive }) => {
+    const published = await publishArchive({ [request.status]: [held], [request.upload]: [{ crxVersion: extension.version, uploadState: 'SUCCEEDED' }], [request.review]: [{ state: 'PENDING_REVIEW' }] });
 
     expect(published).toMatchObject({ ended: { status: 'fulfilled' }, asked });
 });
 
-test('submits for review once an upload the Web Store still processes succeeds', async ({ store }) => {
-    const published = await store.publishes({ item: ITEM }, { [STATUS]: [{ itemId: ITEM }, { itemId: ITEM, lastAsyncUploadState: 'IN_PROGRESS' }, { itemId: ITEM, lastAsyncUploadState: 'SUCCEEDED' }], [UPLOAD]: [{ itemId: ITEM, uploadState: 'IN_PROGRESS' }], [PUBLISH]: [{ itemId: ITEM, state: 'PENDING_REVIEW' }] });
+test('submits for review once an upload the Web Store still processes succeeds', async ({ publishArchive }) => {
+    const published = await publishArchive({ [request.status]: [{}, { lastAsyncUploadState: 'IN_PROGRESS' }, { lastAsyncUploadState: 'SUCCEEDED' }], [request.upload]: [{ uploadState: 'IN_PROGRESS' }], [request.review]: [{ state: 'PENDING_REVIEW' }] });
 
-    expect(published).toMatchObject({ ended: { status: 'fulfilled' }, asked: [STATUS, UPLOAD, STATUS, STATUS, PUBLISH] });
+    expect(published).toMatchObject({ ended: { status: 'fulfilled' }, asked: [request.status, request.upload, request.status, request.status, request.review] });
 });
 
-test('fails naming the upload state when the Web Store refuses the archive, submitting nothing', async ({ store }) => {
-    const { ended, asked } = await store.publishes({ item: ITEM }, { [STATUS]: [{ itemId: ITEM }], [UPLOAD]: [{ itemId: ITEM, uploadState: 'FAILED' }] });
+test('fails naming the upload state when the Web Store refuses the archive, submitting nothing', async ({ publishArchive }) => {
+    const { ended, asked } = await publishArchive({ [request.status]: [{}], [request.upload]: [{ uploadState: 'FAILED' }] });
 
     expect('reason' in ended ? ended.reason : ended).toSatisfy(matchError(/clipper\.zip upload: refused \(FAILED\)/v));
-    expect(asked).toStrictEqual([STATUS, UPLOAD]);
+    expect(asked).toStrictEqual([request.status, request.upload]);
 });
 
-test('skips an extension whose store.json names no item, asking the Web Store nothing', async ({ store }) => {
-    await expect(store.publishes({}, {})).resolves.toStrictEqual({ ended: { status: 'fulfilled', value: { success: true } }, asked: [] });
+test('skips an extension whose store.json names no item, asking the Web Store nothing', async ({ publishArchive }) => {
+    await expect(publishArchive({}, null)).resolves.toStrictEqual({ ended: { status: 'fulfilled', value: { success: true } }, asked: [] });
 });

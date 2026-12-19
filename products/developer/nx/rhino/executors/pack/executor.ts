@@ -38,26 +38,27 @@ const packageName = (archive: string) => /^(?<name>[\w\-]+)-\d+\./v.exec(archive
 
 const packYak = executor(
     Schema.Struct({
-        source: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Published project directory containing manifest.yml and plug-in outputs, relative to the workspace root; inferred from build outputs when omitted' }),
+        source: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: `Published project directory containing ${MANIFEST} and plug-in outputs, relative to the workspace root; inferred from build outputs when omitted` }),
         outputPath: Schema.NonEmptyString.annotate({ description: 'Workspace-relative directory receiving the new Yak archives in place of earlier ones' }),
         platform: executor.defaulted(Schema.Literals(['mac', 'win', 'any']), 'any', 'Yak --platform target derived from MSBuild SupportedPlatform'),
         outputs: executor.outputs,
     }).annotate({ description: "Builds a Rhino Yak archive from the project's publish directory for its supported platforms" }),
     function* ({ source, outputPath, platform, __unparsed__ }, { files, project, root }) {
         const fs = yield* FileSystem.FileSystem;
-        const published = yield* UndefinedOr.match(source, {
-            onDefined: (dir) => Effect.succeed(resolve(root, dir)),
+        const manifest = yield* UndefinedOr.match(source, {
+            onDefined: (dir) => Effect.succeed(resolve(root, dir, MANIFEST)),
             onUndefined: () =>
                 files.pipe(
                     Effect.map(Array.filter((file) => basename(file) === MANIFEST)),
                     Effect.filterOrFail(Predicate.isTupleOf(1), (candidates) => NxError.of(Array.isReadonlyArrayNonEmpty(candidates) ? { _tag: 'Ambiguous', candidates } : { _tag: 'Missing', expected: `${MANIFEST} in publish output` }, project.name)),
-                    Effect.map(([manifest]) => dirname(resolve(root, manifest))),
+                    Effect.map(([file]) => resolve(root, file)),
                 ),
         });
+        const published = dirname(manifest);
         const destination = resolve(root, outputPath);
-        yield* fs.stat(join(published, MANIFEST)).pipe(
+        yield* fs.stat(manifest).pipe(
             Effect.filterOrFail(({ type }) => type === 'File'),
-            Effect.mapError(() => new Cause.NoSuchElementError(`${published}: ${MANIFEST} missing in publish output`)),
+            Effect.mapError(() => new Cause.NoSuchElementError(`${published}: ${basename(manifest)} missing in publish output`)),
         );
         const stage = yield* fs.makeTempDirectoryScoped();
         yield* Effect.tryPromise({ try: () => cp(published, stage, { recursive: true, dereference: true, filter: (at) => extname(at).toLowerCase() !== '.yak' }), catch: (cause) => new Cause.UnknownError(cause, `Failed to stage Yak package from ${published}`) });

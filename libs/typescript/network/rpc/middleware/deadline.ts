@@ -6,7 +6,7 @@ import { RpcError } from '#/errors';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const HEADER = 'rpc-deadline-ms';
-const MILLIS = Schema.decodeUnknownOption(Schema.String.check(Schema.isPattern(/^-?\d+$/v)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString)));
+const decodeDeadline = Schema.decodeUnknownOption(Schema.Trim.check(Schema.isPattern(/^-?\d+$/v)).pipe(Schema.decodeTo(Schema.Int, SchemaTransformation.numberFromString), Schema.decodeTo(Schema.Duration, SchemaTransformation.durationFromMillis)));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -28,7 +28,7 @@ class Deadline extends RpcMiddleware.Service<Deadline>()('@rasm/rpc/middleware/d
 const enforce =
     (fallback: Duration.Duration, cap = fallback) =>
     <A, E, R>(headers: Headers.Headers, subject: string, run: (duration: Duration.Duration) => Effect.Effect<A, E, R>) =>
-        Option.match(Headers.get(headers, HEADER), { onNone: () => Effect.succeed(fallback), onSome: (raw) => Effect.fromOption(Option.map(MILLIS(raw.trim()), Duration.millis), () => RpcError.of({ _tag: 'InvalidArgument', detail: `invalid ${HEADER} header` }, subject)) }).pipe(
+        Option.match(Headers.get(headers, HEADER), { onNone: () => Effect.succeed(fallback), onSome: (raw) => Effect.fromOption(decodeDeadline(raw), () => RpcError.of({ _tag: 'InvalidArgument', detail: `invalid ${HEADER} header` }, subject)) }).pipe(
             Effect.map((duration) => Duration.min(duration, cap)),
             Effect.filterOrFail(Duration.isGreaterThan(Duration.zero), () => RpcError.of({ _tag: 'DeadlineExceeded', duration: Duration.zero }, subject)),
             Effect.flatMap((duration) => Effect.timeoutOrElse(run(duration), { duration, orElse: () => RpcError.of({ _tag: 'DeadlineExceeded', duration }, subject) })),

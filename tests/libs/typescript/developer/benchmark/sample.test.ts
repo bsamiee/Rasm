@@ -11,34 +11,18 @@ const compared = (baseline: readonly number[], candidate: readonly number[]) => 
 
 describe(Sample, () => {
     it('matches published exact Wilcoxon signed-rank probabilities and Walsh confidence intervals', () => {
-        const sixAllPos = Sample.signedRank([1, 2, 3, 4, 5, 6], 0.05);
-        const sixOneNeg = Sample.signedRank([-1, 10, 11, 12, 13, 14], 0.05);
-        const sevenReject = Sample.signedRank([-2, 1, 10, 11, 12, 13, 14], 0.05);
-        const sevenRetain = Sample.signedRank([-3, 1, 2, 10, 11, 12, 13], 0.05);
-        const eightRamp = Sample.signedRank([1, 2, 3, 4, 5, 6, 7, 8], 0.05);
-        const tenPowers = Sample.signedRank([1, 2, 4, 8, 16, 32, 64, 128, 256, 512], 0.05);
-        const hamilton = Sample.signedRank([6, 8, 14, 16, 23, 24, 28, 29, 41, -48, 49, 56, 60, -67, 75], 0.05);
-        const tied = Sample.signedRank([1, 1, 1, 1, 1, 1, -1, -1], 0.05);
+        const cases = [
+            [[1, 2, 3, 4, 5, 6], { shift: 3.5, pValue: 2 / 64, resolution: 1 / 32, lower: 1, upper: 6 }],
+            [[-1, 10, 11, 12, 13, 14], { pValue: 4 / 64, lower: -1, upper: 14, resolution: 1 / 32 }],
+            [[-2, 1, 10, 11, 12, 13, 14], { pValue: 6 / 128, lower: 1, upper: 13 }],
+            [[-3, 1, 2, 10, 11, 12, 13], { pValue: 10 / 128, lower: -0.5, upper: 12 }],
+            [[1, 2, 3, 4, 5, 6, 7, 8], { shift: 4.5, lower: 2, upper: 7 }],
+            [[1, 2, 4, 8, 16, 32, 64, 128, 256, 512], { lower: 6, upper: 257 }],
+            [[6, 8, 14, 16, 23, 24, 28, 29, 41, -48, 49, 56, 60, -67, 75], { pValue: 0.041259765625 }],
+            [[1, -1, 1, 1, -1, 1, 1, 1], { pValue: 74 / 256 }],
+        ] as const;
 
-        expect({
-            sixAllPos,
-            sixOneNeg: Struct.pick(sixOneNeg, ['pValue', 'lower', 'upper', 'resolution']),
-            sevenReject: Struct.pick(sevenReject, ['pValue', 'lower', 'upper']),
-            sevenRetain: Struct.pick(sevenRetain, ['pValue', 'lower', 'upper']),
-            eightRamp: Struct.pick(eightRamp, ['shift', 'lower', 'upper']),
-            tenPowers: Struct.pick(tenPowers, ['lower', 'upper']),
-            hamilton: hamilton.pValue,
-            tied: tied.pValue,
-        }).toStrictEqual({
-            sixAllPos: { shift: 3.5, pValue: 2 / 64, resolution: 1 / 32, lower: 1, upper: 6 },
-            sixOneNeg: { pValue: 4 / 64, lower: -1, upper: 14, resolution: 1 / 32 },
-            sevenReject: { pValue: 6 / 128, lower: 1, upper: 13 },
-            sevenRetain: { pValue: 10 / 128, lower: -0.5, upper: 12 },
-            eightRamp: { shift: 4.5, lower: 2, upper: 7 },
-            tenPowers: { lower: 6, upper: 257 },
-            hamilton: 0.041259765625,
-            tied: 74 / 256,
-        });
+        expect(cases.map(([differences]) => Sample.signedRank(differences, 0.05))).toMatchObject(cases.map(([, expected]) => expected));
     });
 
     it('obeys signed-rank shift, scale, and sign-flip laws, zero-difference rules, and large-sample normal approximation', () => {
@@ -75,44 +59,27 @@ describe(Sample, () => {
     });
 
     it('matches published exact Mann-Whitney tables, symmetry laws, and the exact-to-normal crossover', () => {
-        const u0Four = compared([1, 2, 3, 4], [5, 6, 7, 8]);
-        const u1Four = compared([1, 2, 3, 5], [4, 6, 7, 8]);
-        const u2Four = compared([1, 2, 3, 6], [4, 5, 7, 8]);
-        const u2Five = compared([1, 2, 3, 4, 7], [5, 6, 8, 9, 10]);
-        const u3Five = compared([1, 2, 3, 4, 8], [5, 6, 7, 9, 10]);
-        const unequal = compared([1, 2, 4], [3, 5, 6, 7, 8]);
-        const reversed = compared([5, 6, 7, 8], [1, 2, 3, 4]);
+        const cases = [
+            { low: [1, 2, 3, 4], high: [5, 6, 7, 8], u: 0, p: 2 / 70 },
+            { low: [1, 2, 3, 5], high: [4, 6, 7, 8], u: 1, p: 4 / 70 },
+            { low: [1, 2, 3, 6], high: [4, 5, 7, 8], u: 2, p: 8 / 70 },
+            { low: [1, 2, 3, 4, 7], high: [5, 6, 8, 9, 10], u: 2, p: 8 / 252 },
+            { low: [1, 2, 3, 4, 8], high: [5, 6, 7, 9, 10], u: 3, p: 14 / 252 },
+            { low: [1, 2, 4], high: [3, 5, 6, 7, 8], u: 1, p: 4 / 56 },
+        ];
+        const left = Array.makeBy(20, Number.increment);
+        const right = (size: number) => Array.makeBy(size, (index) => index + 21);
+        const observed = cases.map(({ low, high }) => [compared(low, high), compared(high, low)]);
+        const verdicts = observed.map((pair) => pair.map(({ exact, u, pValue }) => [exact, u, rounded(pValue)]));
         const tied = compared([10, 10, 10, 11, 11, 12], [12, 13, 14, 15, 16, 17]);
-        const atBoundary = compared(
-            Array.makeBy(20, Number.increment),
-            Array.makeBy(20, (index) => index + 21),
-        );
-        const pastBoundary = compared(
-            Array.makeBy(20, Number.increment),
-            Array.makeBy(21, (index) => index + 21),
-        );
+        const pastBoundary = compared(left, right(21));
 
-        expect({
-            u0Four: { exact: u0Four.exact, u: u0Four.u, shift: u0Four.shift, pValue: rounded(u0Four.pValue) },
-            u1Four: { exact: u1Four.exact, u: u1Four.u, pValue: rounded(u1Four.pValue) },
-            u2Four: { exact: u2Four.exact, u: u2Four.u, pValue: rounded(u2Four.pValue) },
-            u2Five: { exact: u2Five.exact, u: u2Five.u, pValue: rounded(u2Five.pValue) },
-            u3Five: { exact: u3Five.exact, u: u3Five.u, pValue: rounded(u3Five.pValue) },
-            unequal: { exact: unequal.exact, u: unequal.u, pValue: rounded(unequal.pValue) },
-            symmetry: [reversed.u === u0Four.u, reversed.pValue === u0Four.pValue, reversed.shift === -u0Four.shift],
-            tied: { exact: tied.exact, pValue: rounded(tied.pValue) },
-            crossover: [atBoundary.exact, pastBoundary.exact, pastBoundary.pValue < 1e-6],
-        }).toStrictEqual({
-            u0Four: { exact: true, u: 0, shift: 1, pValue: rounded(2 / 70) },
-            u1Four: { exact: true, u: 1, pValue: rounded(4 / 70) },
-            u2Four: { exact: true, u: 2, pValue: rounded(8 / 70) },
-            u2Five: { exact: true, u: 2, pValue: rounded(8 / 252) },
-            u3Five: { exact: true, u: 3, pValue: rounded(14 / 252) },
-            unequal: { exact: true, u: 1, pValue: rounded(4 / 56) },
-            symmetry: [true, true, true],
-            tied: { exact: true, pValue: rounded(2 / 462) },
-            crossover: [true, false, true],
-        });
+        expect(verdicts).toStrictEqual(cases.map(({ u, p }) => Array.replicate([true, u, rounded(p)], 2)));
+        expect(observed[0]?.map(Struct.get('shift'))).toStrictEqual([1, -1]);
+        expect([tied.exact, rounded(tied.pValue)]).toStrictEqual([true, rounded(2 / 462)]);
+        expect(compared(left, right(20)).exact).toBe(true);
+        expect(pastBoundary.exact).toBe(false);
+        expect(pastBoundary.pValue).toBeLessThan(1e-6);
     });
 
     it('computes exact and bisected Hodges-Lehmann ratio intervals obeying duality, scale equivariance, and inversion symmetry', () => {

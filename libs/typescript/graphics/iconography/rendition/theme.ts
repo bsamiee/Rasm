@@ -1,6 +1,6 @@
 import { Color } from '@rasm/color/color';
 import { Array, Effect, Number, Option, Order, Predicate, Record, Schema, String, Struct } from 'effect';
-import { type CssNodePlain, fromPlainObject, generate, lexer } from '#css-tree';
+import { type CssNodePlain, fromPlainObject, generate, parse } from '#css-tree';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -8,14 +8,15 @@ type Serialize = (value: Color | number) => Option.Option<string>;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const OPACITIES = ['opacity', 'fillOpacity', 'strokeOpacity'] as const;
-const PAINTS = { fill: ['opacity', 'fillOpacity'], stroke: ['opacity', 'strokeOpacity'], color: ['opacity'], stopColor: [], floodColor: [], lightingColor: [] } as const satisfies Record<string, readonly (typeof OPACITIES)[number][]>;
-const PROPERTIES = Schema.decodeUnknownOption(Schema.Struct({ properties: Schema.Record(Schema.String, Schema.Unknown) }))(lexer).pipe(Option.map(({ properties }) => Record.fromIterableWith(Record.keys(properties), (name) => [String.camelCase(name), name])));
+const PAINTS = { fill: ['opacity', 'fillOpacity'], stroke: ['opacity', 'strokeOpacity'], color: ['opacity'], stopColor: [], floodColor: [], lightingColor: [] } as const;
+const OPACITIES = Array.dedupe(Object.values(PAINTS).flat());
+const WIDE_GAMUT = parse('(color-gamut:p3)', { context: 'mediaQueryList', list: false });
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Unit = Schema.Finite.check(Schema.isBetween({ minimum: 0, maximum: 1 }));
 const PartName = Schema.String.check(Schema.isPattern(/^-?[A-Z_a-z][\w\-]*$/v));
+const isPartName = Schema.is(PartName);
 class Part extends Schema.Opaque<Part>()(Schema.Struct({ ...Struct.Record(Struct.keys(PAINTS), Schema.optionalKey(Color.FromInput)), ...Struct.Record(OPACITIES, Schema.optionalKey(Unit)) }).check(Schema.isMinProperties(1))) {}
 class Schemes extends Schema.Opaque<Schemes>()(
     Schema.Struct(
@@ -30,7 +31,7 @@ const Finding = Schema.TaggedUnion({ Contrast: { part: Schema.Option(PartName), 
 class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Theme')({
     color: Color.FromInput,
     parts: Schema.Record(Schema.String, Part)
-        .check(Schema.makeFilter((parts) => Record.keys(parts).every(Schema.is(PartName)), { expected: 'part names an unescaped ASCII class selector reads' }))
+        .check(Schema.makeFilter((parts) => Record.keys(parts).every(isPartName), { expected: 'part names an unescaped ASCII class selector reads' }))
         .pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
 }) {
     static readonly Part = Part;
@@ -53,20 +54,7 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
                 [{ property: 'color-scheme', value: Struct.keys(Schemes.fields).join(' ') }],
             ),
             ...rules(schemes, painted),
-            ...Array.match(wide, {
-                onEmpty: () => [],
-                onNonEmpty: (children): readonly CssNodePlain[] => [
-                    {
-                        type: 'Atrule',
-                        name: 'media',
-                        prelude: {
-                            type: 'AtrulePrelude',
-                            children: [{ type: 'MediaQueryList', children: [{ type: 'MediaQuery', modifier: null, mediaType: null, condition: { type: 'Condition', kind: 'media', children: [{ type: 'Feature', kind: 'media', name: 'color-gamut', value: { type: 'Identifier', name: 'p3' } }] } }] }],
-                        },
-                        block: { type: 'Block', children: [...children] },
-                    },
-                ],
-            }),
+            ...Array.match(wide, { onEmpty: () => [], onNonEmpty: (children): readonly CssNodePlain[] => [{ type: 'Atrule', name: 'media', prelude: { type: 'AtrulePrelude', children: [WIDE_GAMUT] }, block: { type: 'Block', children: [...children] } }] }),
         ]);
     };
 
@@ -79,40 +67,31 @@ class Theme extends Schema.Class<Theme, { readonly brand: unique symbol }>('Them
             Option.flatMap((name) => Record.get(this.parts, name)),
             Option.getOrUndefined,
         );
-        const resolved = held?.[role] ?? held?.color ?? this.color;
-        return resolved.withAlpha(Number.multiplyAll([resolved.alpha ?? 1, ...PAINTS[role].map((opacity) => held?.[opacity] ?? 1)]));
+        return withOpacity(held?.[role] ?? held?.color ?? this.color, role, held);
     }
 
     verify(backdrops: Array.NonEmptyReadonlyArray<Color>, level: typeof Color.Contrast.Type = Color.levels.ui): readonly (typeof Finding.Type)[] {
+        const checks = Struct.keys(level).flatMap((algorithm) => Array.fromNullishOr(level[algorithm]).map((minimum) => [algorithm, minimum] as const));
         const inks = [
             { part: Option.none<string>(), property: 'color' as const, color: this.color },
-            ...Record.collect(this.parts, (name, part) =>
-                Struct.keys(PAINTS).flatMap((property) =>
-                    Option.fromUndefinedOr(part[property]).pipe(
-                        Option.map((color) => ({ part: Option.some(name), property, color: color.withAlpha(Number.multiplyAll([color.alpha ?? 1, ...PAINTS[property].map((opacity) => part[opacity] ?? 1)])) })),
-                        Option.toArray,
-                    ),
-                ),
-            ).flat(),
+            ...Record.toEntries(this.parts).flatMap(([name, part]) => Struct.keys(PAINTS).flatMap((property) => Array.fromNullishOr(part[property]).map((color) => ({ part: Option.some(name), property, color: withOpacity(color, property, part) })))),
         ];
-        return Array.cartesianWith(
-            inks,
-            Array.map(backdrops, (color, index) => ({ color, index })),
-            (ink, backdrop) =>
-                Struct.keys(level).flatMap((algorithm) =>
-                    Option.fromUndefinedOr(level[algorithm]).pipe(
-                        Option.filter((minimum) => !ink.color.meetsMinimum([backdrop.color], { [algorithm]: minimum })),
-                        Option.map((minimum) => Finding.cases.Contrast.make({ part: ink.part, property: ink.property, backdrop: backdrop.index, algorithm, contrast: Math.abs(ink.color.contrast(backdrop.color, algorithm)), minimum })),
-                        Option.toArray,
-                    ),
-                ),
-        ).flat();
+        return inks.flatMap(({ part, property, color }) =>
+            backdrops.flatMap((background, backdrop) =>
+                checks.flatMap(([algorithm, minimum]) => {
+                    const contrast = Math.abs(color.contrast(background, algorithm));
+                    return contrast / minimum >= 1 ? [] : [Finding.cases.Contrast.make({ part, property, backdrop, algorithm, contrast, minimum })];
+                }),
+            ),
+        );
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const painted: Serialize = (value) => Option.some(Predicate.isNumber(value) ? `${value}` : Theme.paint(value));
+
+const withOpacity = (color: Color, role: keyof typeof PAINTS, part: Part | undefined): Color => color.withAlpha(Number.multiplyAll([color.alpha ?? 1, ...PAINTS[role].map((key) => part?.[key] ?? 1)]));
 
 const rule = (selector: readonly CssNodePlain[], declarations: readonly { readonly property: string; readonly value: string }[]): readonly CssNodePlain[] =>
     Array.match(declarations, {
@@ -136,7 +115,12 @@ const paints = (light: Part, dark: Part, serialize: Serialize) =>
             return [key, value] as const;
         }),
         ...OPACITIES.map((key) => [key, Option.flatMap(Option.fromUndefinedOr(light[key] ?? dark[key]), serialize)] as const),
-    ].flatMap(([key, value]) => Option.toArray(Option.all({ property: Option.flatMap(PROPERTIES, Record.get(key)), value })));
+    ].flatMap(([key, value]) =>
+        value.pipe(
+            Option.map((text) => ({ property: String.kebabCase(key), value: text })),
+            Option.toArray,
+        ),
+    );
 
 const rules = ({ light, dark }: Schemes, serialize: Serialize): readonly CssNodePlain[] => [
     ...rule([{ type: 'TypeSelector', name: 'svg' }], paints({ color: light.color }, { color: dark.color }, serialize)),

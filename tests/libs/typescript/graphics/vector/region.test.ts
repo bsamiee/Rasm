@@ -41,9 +41,22 @@ describe(Region, () => {
         ({ a, b }) => {
             const left = Region.of(rectangle(a.x, a.y, a.width, a.height));
             const right = Region.of(rectangle(b.x, b.y, b.width, b.height));
-            const overlap = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+            const x = Math.max(a.x, b.x);
+            const y = Math.max(a.y, b.y);
+            const width = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - x);
+            const height = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - y);
+            const overlap = width * height;
             const total = a.width * a.height + b.width * b.height;
-            assert.closeTo(left.combine(right, 'intersection').area(), overlap, 1e-6);
+            const intersection = left.combine(right, 'intersection');
+            assert.closeTo(intersection.area(), overlap, 1e-6);
+            const bounds = intersection.bounds();
+            assert.strictEqual(Option.isSome(bounds), overlap > 0);
+            Option.toArray(bounds).forEach((box) => {
+                assert.closeTo(box.x, x, 1e-9);
+                assert.closeTo(box.y, y, 1e-9);
+                assert.closeTo(box.width, width, 1e-9);
+                assert.closeTo(box.height, height, 1e-9);
+            });
             assert.closeTo(left.combine(right, 'union').area(), total - overlap, 1e-6);
             assert.closeTo(left.combine(right, 'difference').area(), a.width * a.height - overlap, 1e-6);
             assert.closeTo(left.combine(right, 'xor').area(), total - 2 * overlap, 1e-6);

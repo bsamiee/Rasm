@@ -47,7 +47,7 @@ const tabIndex = (tabs: typeof TABS) =>
         matchesFilter: (tab, { key, value, negated }) => (key === 'audible' ? tab.audible : tab[key].toLowerCase().includes(value.toLowerCase())) !== negated,
     });
 
-const answers = (index: ReturnType<typeof tabIndex>) => [...Record.keys(TAB_QUERIES), 'workspace sheet'].map((query) => index.matches(query).map(({ item, spans }) => [item.id, spans.title.length > 0]));
+const answers = (index: ReturnType<typeof tabIndex>) => [...Record.keys(TAB_QUERIES), 'workspace sheet'].map((query) => Array.map(index(query).matches(), ({ item, spans }) => [item.id, spans.title.length > 0]));
 
 const highlighted = (index: ReturnType<typeof Query.default.index<(typeof MARKS)[number]>>) =>
     MARK_QUERIES.map(([query]) => [

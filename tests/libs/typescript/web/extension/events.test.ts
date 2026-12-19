@@ -59,15 +59,16 @@ describe('ExtensionEvents.stream', () => {
         'drops events beyond a full dropping buffer',
         Effect.fnUntraced(function* () {
             const event = new ChromeEvent<[value: number]>();
-            const drained = yield* Deferred.make<void>();
+            const delivered = yield* Queue.unbounded<number>();
             const collected = yield* ExtensionEvents.stream(event, { bufferSize: 2, strategy: 'dropping' }).pipe(
-                Stream.tap(([value]) => (value === 2 ? Deferred.succeed(drained, undefined) : Effect.void)),
+                Stream.tap(([value]) => Queue.offer(delivered, value)),
                 Stream.take(3),
                 Stream.runCollect,
                 Effect.forkChild({ startImmediately: true }),
             );
             [1, 2, 3, 4].forEach((value) => event.emit(value));
-            yield* Deferred.await(drained);
+            yield* Queue.take(delivered);
+            yield* Queue.take(delivered);
             event.emit(5);
             assert.deepStrictEqual(yield* Fiber.join(collected), [[1], [2], [5]]);
         }),

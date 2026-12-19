@@ -1,7 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
 import { Raster } from '@rasm/color/image/raster';
 import { spaces } from 'colorjs.io/fn';
-import { Result } from 'effect';
+import { Option, Result } from 'effect';
 import { deviations } from '#/deviations';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -29,16 +29,22 @@ describe(Raster, () => {
 
     it.each([
         { name: 'a half covered pixel', data: Uint8Array.of(64, 32, 0, 128), expected: [0.5, 0.25, 0, 128 / 255] },
-        { name: 'a pixel without coverage', data: Uint8Array.of(0, 0, 0, 0), expected: [0, 0, 0, 0] },
+        { name: 'a pixel without coverage', data: Uint8Array.of(200, 73, 19, 0), expected: [0, 0, 0, 0] },
     ] as const)('divides alpha out of $name', ({ data, expected }) => {
-        const [plain] = pixel(Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }), data).toPlain();
-        assert.isDefined(plain);
-        assert.deepStrictEqual(deviations([...plain.coords, Number(plain.alpha)], expected, 1e-12), []);
+        const plain = pixel(Premultiplied.make({ order: ['r', 'g', 'b', 'a'] }), data).toPlain();
+        assert.deepStrictEqual(
+            deviations(
+                plain.flatMap(({ coords, alpha }) => [...coords, Option.getOrThrow(Option.fromUndefinedOr(alpha))]),
+                expected,
+                1e-12,
+            ),
+            [],
+        );
     });
 
     it('multiplies alpha back into the pixels it maps', () => {
         const premultiplied = pixel(Premultiplied.make({ order: ['a', 'b', 'g', 'r'] }), Uint8Array.of(128, 0, 32, 64));
-        assert.deepStrictEqual([...premultiplied.map(spaces.sRGB, (plain) => plain).data], [128, 0, 32, 64]);
+        assert.deepStrictEqual([...premultiplied.map(spaces.sRGB, (plain) => ({ ...plain, alpha: 64 / 255 })).data], [64, 0, 16, 32]);
     });
 
     it.each([

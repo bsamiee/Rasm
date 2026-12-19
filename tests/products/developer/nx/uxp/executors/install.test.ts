@@ -1,5 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { homedir } from 'node:os';
+import { existsSync, mkdirSync, mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import uxp from '@rasm/nx-uxp';
 import { install } from '@rasm/nx-uxp/executors/install/executor';
@@ -7,18 +7,20 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Schema } from 'effect';
 import { expect, vi } from 'vitest';
 
-const it = Workspace.it.extend('adobe', { scope: 'file' }, ({}, { onCleanup }) => {
-    onCleanup(() => rmSync(homedir(), { recursive: true, force: true }));
-    return join(homedir(), 'Library', 'Application Support', 'Adobe');
-});
+const homes = join(tmpdir(), 'uxp-home-');
+const it = Workspace.it
+    .extend('home', { scope: 'file' }, ({}, { onCleanup }) => {
+        const home = mkdtempDisposableSync(homes);
+        onCleanup(() => home.remove());
+        return home.path;
+    })
+    .extend('adobe', ({ home }) => {
+        vi.stubEnv('HOME', home);
+        vi.stubEnv('USERPROFILE', home);
+        return join(home, 'Library', 'Application Support', 'Adobe');
+    });
 
 vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const }));
-
-vi.mock(import('node:os'), async (actual) => {
-    const [real, { mkdtempSync }, path] = await Promise.all([actual(), import('node:fs'), import('node:path')]);
-    const home = mkdtempSync(path.join(real.tmpdir(), 'uxp-home-'));
-    return { ...real, homedir: () => home };
-});
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -36,8 +38,10 @@ it('installs the plugin, registers it with each host it names that UXP serves, a
     vi.spyOn(console, 'log').mockReturnValue(undefined);
     const oldExternal = join(adobe, 'UXP', 'Plugins', 'External', 'com.example.suite_1.0.0');
     const oldCep = join(adobe, 'CEP', 'extensions', 'com.example.suite');
+    const neighbor = join(adobe, 'UXP', 'Plugins', 'External', 'com.example.suite_extra_1.0.0');
     mkdirSync(oldExternal, { recursive: true });
     mkdirSync(join(oldCep, 'CSXS'), { recursive: true });
+    mkdirSync(neighbor, { recursive: true });
     writeFileSync(join(oldExternal, 'stale.txt'), 'old');
     writeFileSync(join(oldCep, 'CSXS', 'manifest.xml'), '<ExtensionManifest ExtensionBundleId="com.example.suite"/>');
 
@@ -49,7 +53,7 @@ it('installs the plugin, registers it with each host it names that UXP serves, a
     const indesignRegistry = join(adobe, 'UXP', 'PluginsInfo', 'v1', 'ID.json');
     const illustratorRegistry = join(adobe, 'UXP', 'PluginsInfo', 'v1', 'AI.json');
 
-    expect([existsSync(join(installedTarget, 'main.js')), existsSync(oldExternal), existsSync(oldCep), existsSync(illustratorRegistry)]).toStrictEqual([true, false, false, false]);
+    expect([readFileSync(join(installedTarget, 'main.js'), 'utf-8'), existsSync(oldExternal), existsSync(oldCep), existsSync(illustratorRegistry), existsSync(neighbor)]).toStrictEqual(['module.exports = 2;\n', false, false, false, true]);
     expect(Schema.decodeSync(Registry)(readFileSync(indesignRegistry, 'utf-8')).plugins).toStrictEqual([{ pluginId: 'com.example.suite', path: '$localPlugins/External/com.example.suite_2.0.0', status: 'enabled', versionString: '2.0.0', hostMinVersion: '20.0.0' }]);
 });
 

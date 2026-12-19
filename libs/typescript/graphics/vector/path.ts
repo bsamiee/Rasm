@@ -1,5 +1,5 @@
-import { Array, Data, Effect, Equal, Match, Number, Option, Predicate, pipe, Result, Schema, SchemaIssue, SchemaTransformation, String, Struct, Tuple } from 'effect';
-import { area, closestPointOnBezier, evalDeCasteljau, fromTo, getBoundingBox, hausdorffDistanceOneSidedBounds, splitByDeviationFromStraightLine } from 'flo-bezier3';
+import { Array, Data, Effect, Equal, Iterable, Match, Number, Option, Predicate, pipe, Result, Schema, SchemaIssue, SchemaTransformation, String, Struct, Tuple } from 'effect';
+import { area, closestPointOnBezier, evalDeCasteljau, fromTo, hausdorffDistanceOneSidedBounds, splitByDeviationFromStraightLine } from 'flo-bezier3';
 import { grahamScan } from 'flo-graham-scan';
 import type { EqualizeOptions, NormalSegment, PathArray, PathSegment } from 'svg-path-commander';
 import { arcTools, equalize, normalizePath, parsePathString, pathToString, resamplePath, reversePath, shapeToPathArray } from 'svg-path-commander/util';
@@ -53,10 +53,14 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
                 Schema.Finite,
                 SchemaTransformation.transform({
                     decode: (degrees) => degrees * DEGREE,
-                    encode: (radians) =>
-                        Array.range(1, ROUND_TRIP_DIGITS)
-                            .map((digits) => Number.Number((radians / DEGREE).toPrecision(digits)))
-                            .find((degrees) => degrees * DEGREE === radians) ?? radians / DEGREE,
+                    encode: (radians) => {
+                        const degrees = radians / DEGREE;
+                        const rounded = Iterable.makeBy((index) => Number.Number(degrees.toPrecision(index + 1)), { length: ROUND_TRIP_DIGITS });
+                        return Option.getOrElse(
+                            Iterable.findFirst(rounded, (candidate) => candidate * DEGREE === radians),
+                            () => degrees,
+                        );
+                    },
                 }),
             ),
         ),
@@ -155,17 +159,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
         const lerp = (from: Point, to: Point) => Point.lerp(from, to, factor);
         return Equal.equals(structure(a), structure(b))
             ? decodePath({
-                  contours: Array.zipWith(a.contours, b.contours, (from, to) => ({
-                      start: lerp(from.start, to.start),
-                      segments: Array.zipWith(from.segments, to.segments, (left, right) =>
-                          Segment.match(left, {
-                              Line: () => Command.Line({ to: lerp(left.to, right.to) }),
-                              Quad: ({ control }) => Command.Quad({ control: lerp(control, right._tag === 'Quad' ? right.control : right.to), to: lerp(left.to, right.to) }),
-                              Cubic: ({ control1, control2 }) => Command.Cubic({ control1: lerp(control1, right._tag === 'Cubic' ? right.control1 : right.to), control2: lerp(control2, right._tag === 'Cubic' ? right.control2 : right.to), to: lerp(left.to, right.to) }),
-                          }),
-                      ),
-                      closed: from.closed,
-                  })),
+                  contours: Array.zipWith(a.contours, b.contours, (from, to) => ({ start: lerp(from.start, to.start), segments: Array.zipWith(from.segments, to.segments, (left, right) => curveToSegment([...Array.zipWith(controls(left), controls(right), lerp), lerp(left.to, right.to)])), closed: from.closed })),
               }).pipe(Result.mapError(VectorError.from({ _tag: 'Refused' }, `interpolation factor ${factor}`)))
             : Result.fail(VectorError.of({ _tag: 'Refused' }, 'interpolated paths of differing structure'));
     };
@@ -179,15 +173,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     // --- [MEASUREMENTS]
 
     bounds(): Option.Option<Box> {
-        return Box.unionAll(
-            this.contours.flatMap(({ start, segments }) => [
-                { minX: start.x, minY: start.y, maxX: start.x, maxY: start.y },
-                ...Array.mapAccum(segments, start, (from, segment) => {
-                    const [[minX = from.x, minY = from.y] = [], [maxX = minX, maxY = minY] = []] = getBoundingBox(segmentCurve(from, segment));
-                    return [segment.to, { minX, minY, maxX, maxY }] as const;
-                })[1],
-            ]),
-        );
+        return Box.unionAll(this.contours.flatMap(({ start, segments }) => [{ minX: start.x, minY: start.y, maxX: start.x, maxY: start.y }, ...Array.mapAccum(segments, start, (from, segment) => [segment.to, CurveKernel.bounds(segmentCurve(from, segment))])[1]]));
     }
     signedArea(): number {
         return Number.sumAll(this.contours.filter(Struct.get('closed')).flatMap(contourCurves).map(area));
@@ -196,8 +182,7 @@ class Path extends Schema.Class<Path, { readonly brand: unique symbol }>('Path')
     // --- [TRANSFORMS]
 
     map(f: (point: Point) => Point): Path {
-        const mapSegment = Segment.match({ Line: ({ to }) => Command.Line({ to: f(to) }), Quad: ({ control, to }) => Command.Quad({ control: f(control), to: f(to) }), Cubic: ({ control1, control2, to }) => Command.Cubic({ control1: f(control1), control2: f(control2), to: f(to) }) });
-        return Path.make({ contours: this.contours.map(({ start, segments, closed }) => ({ start: f(start), segments: segments.map(mapSegment), closed })) });
+        return Path.make({ contours: this.contours.map(({ start, segments, closed }) => ({ start: f(start), segments: segments.map((segment) => curveToSegment([...controls(segment), segment.to].map((point) => f(point)))), closed })) });
     }
     transform(matrix: Transform): Path {
         return this.map((point) => matrix.apply(point));
@@ -270,24 +255,9 @@ const fromPathArray = (pathArray: PathArray): Path => Path.fromCommands(normaliz
 
 const decodePath = Schema.decodeResult(Path);
 
-const segmentCurve = (from: Point, segment: typeof Segment.Type): number[][] =>
-    Segment.match(segment, {
-        Line: ({ to }) => [
-            [from.x, from.y],
-            [to.x, to.y],
-        ],
-        Quad: ({ control, to }) => [
-            [from.x, from.y],
-            [control.x, control.y],
-            [to.x, to.y],
-        ],
-        Cubic: ({ control1, control2, to }) => [
-            [from.x, from.y],
-            [control1.x, control1.y],
-            [control2.x, control2.y],
-            [to.x, to.y],
-        ],
-    });
+const controls = Segment.match({ Line: () => [], Quad: ({ control }) => [control], Cubic: ({ control1, control2 }) => [control1, control2] });
+
+const segmentCurve = (from: Point, segment: typeof Segment.Type): number[][] => [from, ...controls(segment), segment.to].map(Point.toTuple);
 
 const curveToSegment = (points: readonly Point[]) =>
     Option.liftPredicate(points, Predicate.isTupleOf(3)).pipe(

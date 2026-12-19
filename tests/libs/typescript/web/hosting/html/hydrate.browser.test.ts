@@ -20,10 +20,13 @@ it.effect.each([
 ])(
     'refuses to hydrate a document with $label',
     Effect.fnUntraced(function* ({ root, stateId, state, reason, subject }) {
-        yield* Effect.all([attachElement('div', { id: root }), attachElement('script', { id: stateId, type: 'application/json', textContent: state })]);
+        const [container, script] = yield* Effect.all([attachElement('div', { id: root, textContent: 'Server drawing' }), attachElement('script', { id: stateId, type: 'application/json', textContent: state })]);
+        const original = container.firstChild;
         const failure = yield* Effect.flip(hydrate(Sheet, { container: '#drawing', stateId: 'drawing-state' }));
 
         assertInstanceOf(failure, HostingError);
         assert.deepStrictEqual({ reason: failure.reason._tag, subject: failure.subject }, { reason, subject });
+        assert.strictEqual(container.firstChild, original);
+        assert.strictEqual(script.textContent, state);
     }),
 );

@@ -8,8 +8,8 @@ import { Locator, Story } from 'effect/ui/testing';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const spec = FocusStrip.Layout.make({ heroWidth: 200, neighborScale: 0.8, heroGap: 16, outerGap: 8, mode: 'spatial-anchor', slots: 5 });
-const rows = ['A', 'B', 'C', 'D', 'E'];
-const stripLayout = FocusStrip.Layout.make({ heroWidth: 160, neighborScale: 0.8, heroGap: 12, outerGap: 8, mode: 'spatial-anchor', slots: 3 });
+const rows = ['A', 'B', 'C', 'D', 'E'] as const;
+const strip = { items: rows.map((id) => ({ id, value: id, label: `Tab ${id}` })), label: 'Open tabs', layout: FocusStrip.Layout.make({ heroWidth: 160, neighborScale: 0.8, heroGap: 12, outerGap: 8, mode: 'spatial-anchor', slots: 3 }) };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -21,16 +21,12 @@ it('places hero at scale 1 and neighbors at neighborScale with compositor-only o
     const placed = FocusStrip.place(spec, { count: 3, active: 1 });
     assert.strictEqual(placed.heroX, 0);
     assert.deepStrictEqual(
-        placed.items.map(({ index, scale, active }) => ({ index, scale, active })),
+        placed.items.map(({ index, scale, active, x }) => [index, scale, active, x]),
         [
-            { index: 0, scale: 0.8, active: false },
-            { index: 1, scale: 1, active: true },
-            { index: 2, scale: 0.8, active: false },
+            [0, 0.8, false, -196],
+            [1, 1, true, 0],
+            [2, 0.8, false, 196],
         ],
-    );
-    assert.deepStrictEqual(
-        placed.items.map(({ x }) => x),
-        [-196, 0, 196],
     );
     const rtl = FocusStrip.place(spec, { count: 3, active: 0, rtl: true });
     const ltr = FocusStrip.place(spec, { count: 3, active: 0, rtl: false });
@@ -82,20 +78,15 @@ it.prop(
 );
 
 it('renders windowed focus strip items with overflow counts and emits selection and activation', () => {
-    const stripItems = rows.map((id) => ({ id, value: id, label: `Tab ${id}` }));
-    const scene = HtmlScene.start(
-        Strip,
-        { items: stripItems, label: 'Open tabs', layout: stripLayout },
-        {
-            elements: Html.vocabulary,
-            view: (p, h) =>
-                p.root(h.div).children(
-                    p.overflowStart(h.button).children(`${p.window.beforeCount}`),
-                    p.items.map((entry) => p.item(h.div.key(entry.id), entry).children(entry.label)),
-                    p.overflowEnd(h.button).children(`${p.window.afterCount}`),
-                ),
-        },
-    );
+    const scene = HtmlScene.start(Strip, strip, {
+        elements: Html.vocabulary,
+        view: (p, h) =>
+            p.root(h.div).children(
+                p.overflowStart(h.button).children(`${p.window.beforeCount}`),
+                p.items.map((entry) => p.item(h.div.key(entry.id), entry).children(entry.label)),
+                p.overflowEnd(h.button).children(`${p.window.afterCount}`),
+            ),
+    });
     scene.expect(Locator.attr('data-focus-strip')).toHaveAttribute('data-overflow-end', '2');
     scene.expect(Locator.attr('data-focus-strip-overflow', 'start')).toBeDisabled();
     scene.expect(Locator.attr('data-focus-strip-overflow', 'end')).toBeDisabled(false);
@@ -108,8 +99,7 @@ it('renders windowed focus strip items with overflow counts and emits selection 
 });
 
 it('arms focus strip pointer selection only after genuine movement and locks on keyboard step', () => {
-    const stripItems = rows.map((id) => ({ id, value: id, label: `Tab ${id}` }));
-    const scene = HtmlScene.start(Strip, { items: stripItems, label: 'Open tabs', layout: stripLayout }, { elements: Html.vocabulary, view: (p, h) => p.root(h.div).children(p.items.map((entry) => p.item(h.div.key(entry.id), entry).children(entry.label))) });
+    const scene = HtmlScene.start(Strip, strip, { elements: Html.vocabulary, view: (p, h) => p.root(h.div).children(p.items.map((entry) => p.item(h.div.key(entry.id), entry).children(entry.label))) });
     const listbox = HtmlLocator.role('listbox', { name: 'Open tabs' });
     const tabB = HtmlLocator.role('option', { name: 'Tab B' });
     const tabC = HtmlLocator.role('option', { name: 'Tab C' });
@@ -119,37 +109,32 @@ it('arms focus strip pointer selection only after genuine movement and locks on 
     scene.fire(listbox, 'pointermove', { x: 10, y: 20 });
     scene.fire(tabB, 'pointerenter');
     assert.deepStrictEqual(scene.current.emitted, []);
-    scene.fire(listbox, 'pointermove', { x: 18, y: 20 });
+    scene.fire(listbox, 'pointermove', { x: 10, y: 28 });
     scene.fire(tabB, 'pointerenter').emitted({ _tag: 'SelectionChanged', selection: Option.some({ id: 'B', index: 1 }) });
     scene.keydown(listbox, 'ArrowLeft').emitted({ _tag: 'SelectionChanged', selection: Option.some({ id: 'A', index: 0 }) });
     scene.fire(tabC, 'pointerenter');
     assert.deepStrictEqual(scene.current.emitted, []);
 });
 
-it.effect('checks FocusStrip invariants across generated stories with Story.check', () => {
-    const stripItems = rows.map((id) => ({ id, value: id, label: `Tab ${id}` }));
-    return Story.check(
-        Strip,
-        { items: stripItems, label: 'Open tabs', layout: stripLayout },
-        {
-            seed: 2030,
-            runs: 40,
-            messages: Schema.TaggedUnion({
-                Stepped: { delta: Schema.Literals([-1, 1]) },
-                Paged: { direction: Schema.Literals([-1, 1]) },
-                JumpedEdge: { edge: Schema.Literals(['start', 'end']) },
-                PointerMoved: { x: Schema.Literals([10, 20]), y: Schema.Literal(10) },
-                Selected: { id: Schema.Literals(['A', 'B', 'C', 'D', 'E']), source: Schema.Literals(['keyboard', 'pointer']) },
-                ActivatedCurrent: {},
-            }),
-            invariant: ({ model }) => {
-                const activeIndex = Option.match(model.activeId, { onNone: () => -1, onSome: (id) => stripItems.findIndex((entry) => entry.id === id) });
-                assert.strictEqual(model.window.beforeCount, model.window.start);
-                assert.strictEqual(model.window.afterCount, stripItems.length - model.window.end);
-                assert.strictEqual(model.window.end - model.window.start, stripLayout.slots);
-                assert.isAtLeast(activeIndex, model.window.start);
-                assert.isBelow(activeIndex, model.window.end);
-            },
+it.effect('checks FocusStrip invariants across generated stories with Story.check', () =>
+    Story.check(Strip, strip, {
+        seed: 2030,
+        runs: 40,
+        messages: Schema.TaggedUnion({
+            Stepped: { delta: Schema.Literals([-1, 1]) },
+            Paged: { direction: Schema.Literals([-1, 1]) },
+            JumpedEdge: { edge: Schema.Literals(['start', 'end']) },
+            PointerMoved: { x: Schema.Literals([10, 20]), y: Schema.Literal(10) },
+            Selected: { id: Schema.Literals(rows), source: Schema.Literals(['keyboard', 'pointer']) },
+            ActivatedCurrent: {},
+        }),
+        invariant: ({ model }) => {
+            const activeIndex = Option.match(model.activeId, { onNone: () => -1, onSome: (id) => strip.items.findIndex((entry) => entry.id === id) });
+            assert.strictEqual(model.window.beforeCount, model.window.start);
+            assert.strictEqual(model.window.afterCount, strip.items.length - model.window.end);
+            assert.strictEqual(model.window.end - model.window.start, strip.layout.slots);
+            assert.isAtLeast(activeIndex, model.window.start);
+            assert.isBelow(activeIndex, model.window.end);
         },
-    );
-});
+    }),
+);

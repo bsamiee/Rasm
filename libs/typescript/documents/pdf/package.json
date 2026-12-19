@@ -180,7 +180,7 @@
                     }
                 ],
                 "outputs": [
-                    "{projectRoot}/conformance/page-validation"
+                    "{projectRoot}/conformance/page-validation/**/*"
                 ],
                 "metadata": {
                     "description": "Builds the patched Page validator and its TypeScript bindings from the pinned release"

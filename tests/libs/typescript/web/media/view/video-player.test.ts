@@ -13,7 +13,7 @@ const poster = {
     image: { mime: 'image/jpeg', width: 1200, height: 800 },
     src: '/full.jpg',
     sources: [
-        { mime: 'image/webp', width: 400, src: '/small.webp' },
+        { mime: 'image/webp', width: 640, src: '/medium.webp' },
         { mime: 'image/jpeg', width: 400, src: '/small.jpg' },
     ],
     alt: { _tag: 'Described', text: 'Courtyard' },
@@ -25,12 +25,13 @@ const videoProps = { video, source: VideoPlayer.Source.cases.Progressive.make({ 
 
 const inline = { ...videoProps, playback: VideoPlayer.Playback.cases.Inline.make({ label: 'Walkthrough', controls: 'native' }) };
 
-it('names its native player, lists its captions and fetches nothing until revealed', () => {
+it('names its native player and sets no poster or preload before reveal', () => {
     const scene = HtmlScene.start(VideoPlayer, inline).current;
     const player = scene.get(Locator.tag('video')).attrs;
 
-    expect(player).toMatchObject({ controls: '', 'aria-label': 'Walkthrough', preload: 'none' });
+    expect(player).toMatchObject({ controls: '', 'aria-label': 'Walkthrough', preload: 'none', width: '1200', height: '800' });
     expect(player?.['poster']).toBeUndefined();
+    expect(scene.get(Locator.tag('source')).attrs).toMatchObject({ src: '/walkthrough.mp4', type: 'video/mp4; codecs="avc1.640028, mp4a.40.2"' });
     expect(scene.get(Locator.tag('track')).attrs).toMatchObject({ kind: 'captions', srclang: 'en', src: '/captions.vtt', label: 'English' });
 });
 

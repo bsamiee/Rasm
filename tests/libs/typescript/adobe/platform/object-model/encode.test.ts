@@ -31,17 +31,14 @@ describe(encode, () => {
         { held: 'nonfinite numbers', value: { ratio: Number.NaN, bounds: [Infinity, -Infinity, 0.5] }, expected: { ratio: null, bounds: [null, null, 0.5] } },
         { held: 'an undefined field', value: { first: undefined, last: 7 }, expected: { last: 7 } },
         { held: 'undefined alone', value: undefined, expected: undefined },
+        { held: 'a sparse array with an explicit undefined', value: Object.assign([], { 1: 'Ink', 2: undefined, length: 4 }), expected: [null, 'Ink', null, null] },
     ])('writes $held as native JSON does', ({ value, expected }) => {
         assert.deepStrictEqual(encode(value), expected);
     });
 
-    it('writes each hole of a sparse array as null', () => {
-        assert.deepStrictEqual(encode(Object.assign([], { 1: 'Ink', length: 4 })), [null, 'Ink', null, null]);
-    });
-
     it('writes a child two branches share once in each', () => {
         const swatch = { name: 'Teal', tint: 25 };
-        assert.deepStrictEqual(encode({ left: swatch, right: { swatch } }), { left: { name: 'Teal', tint: 25 }, right: { swatch: { name: 'Teal', tint: 25 } } });
+        assert.deepStrictEqual(encode({ left: swatch, right: { swatch } }), { left: swatch, right: { swatch } });
     });
 
     it('refuses an object that holds itself', () => {
@@ -58,7 +55,7 @@ describe(encode, () => {
     it('writes a record without a prototype by its fields', () => {
         const swatch = { tint: 80 };
         Object.setPrototypeOf(swatch, null);
-        assert.deepStrictEqual(encode(swatch), { tint: 80 });
+        assert.deepStrictEqual(encode(swatch), Object.fromEntries(Object.entries(swatch)));
     });
 
     it('writes a host object by its text', () => {

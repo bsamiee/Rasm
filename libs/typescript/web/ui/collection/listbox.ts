@@ -1,8 +1,7 @@
-import { Array, Match, Option, pipe, Result, Schema } from 'effect';
+import { Array, Match, Option, Result, Schema, UndefinedOr } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand } from 'effect/ui/html';
 import { DirectionProvider, ListNavigation, Typeahead } from 'effect/ui/kit';
-import { Indexed } from '#/collection/indexed';
 import { Messages } from '#/messages';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -48,24 +47,18 @@ const Listbox = {
         }).make({
             init: () => ({ active: Option.none(), typeahead: Typeahead.initial }),
             update: ($, message) => {
-                const open = Array.filterMap($.props.items, (entry, position) => (ListNavigation.available(entry) ? Result.succeed(position) : Result.failVoid));
-                const rtl = Messages.direction($.reads) === 'rtl';
-                const orientation = $.props.orientation ?? 'vertical';
                 const shown = (active: number) => $.evolve({ active: Option.some(active) }).run(HtmlCommand.ScrollIntoView.make({ ref: OptionRef.at(active), options: { block: 'nearest', inline: 'nearest' } }).pipe(Command.asNoop));
-                const activate = (position: number) =>
-                    pipe(
-                        Array.get($.props.items, position),
-                        Option.filter((entry) => ListNavigation.available(entry)),
-                        Option.match({ onNone: () => $.model, onSome: ({ value }) => $.evolve({ active: Option.some(position) }).emit(Events.Activated({ value })) }),
-                    );
+                const activate = (position: number) => Array.get($.props.items, position).pipe(Option.filter(ListNavigation.available), Option.match({ onNone: () => $.model, onSome: ({ value }) => $.evolve({ active: Option.some(position) }).emit(Events.Activated({ value })) }));
                 return Message.match(message, {
-                    Focused: () => Option.match($.model.active, { onNone: () => Option.match(Array.head(open), { onNone: () => $.model, onSome: shown }), onSome: () => $.model }),
-                    Navigated: ({ key }) =>
-                        pipe(
-                            Option.fromUndefinedOr(ListNavigation.target(key, { at: Option.match($.model.active, { onNone: () => -1, onSome: (active) => open.indexOf(active) }), last: open.length - 1, orientation, rtl, loop: 'none' })),
-                            Option.flatMap((at) => Array.get(open, at)),
+                    Focused: () => (Option.isSome($.model.active) ? Option.none() : Array.findFirstIndex($.props.items, ListNavigation.available)).pipe(Option.match({ onNone: () => $.model, onSome: shown })),
+                    Navigated: ({ key }) => {
+                        const open = Array.filterMap($.props.items, (entry, position) => (ListNavigation.available(entry) ? Result.succeed(position) : Result.failVoid));
+                        const at = Option.map($.model.active, (active) => open.indexOf(active)).pipe(Option.getOrElse(() => -1));
+                        return Option.fromUndefinedOr(ListNavigation.target(key, { at, last: open.length - 1, orientation: $.props.orientation ?? 'vertical', rtl: Messages.direction($.reads) === 'rtl', loop: 'none' })).pipe(
+                            Option.flatMap((position) => Array.get(open, position)),
                             Option.match({ onNone: () => $.model, onSome: shown }),
-                        ),
+                        );
+                    },
                     Typed: ({ key }) => {
                         const typed = Typeahead.step(
                             $.model.typeahead,
@@ -82,29 +75,23 @@ const Listbox = {
                 });
             },
             view: (h, model) => {
-                const orientation = h.props.orientation ?? 'vertical';
+                const active = Option.getOrUndefined(model.active);
                 return h.div
-                    .attrs({ role: 'listbox', tabindex: '0', 'data-surface': 'elevated', 'aria-label': h.props.label, 'aria-orientation': h.props.orientation, 'aria-activedescendant': Option.match(model.active, { onNone: () => undefined, onSome: (active) => h.id('option', active) }) })
+                    .attrs({ role: 'listbox', tabindex: '0', 'data-surface': 'elevated', 'aria-label': h.props.label, 'aria-orientation': h.props.orientation, 'aria-activedescendant': UndefinedOr.map(active, (position) => h.id('option', position)) })
                     .on('focus', Message.Focused())
-                    .on('keydown', (event) => matchKeydown({ event, orientation, typing: Typeahead.isTyping(model.typeahead) }), { preventDefault: true })
+                    .on('keydown', (event) => matchKeydown({ event, orientation: h.props.orientation ?? 'vertical', typing: Typeahead.isTyping(model.typeahead) }), { preventDefault: true })
                     .children(
-                        Indexed.entries(h.props.items).map((entry, position) => {
-                            const selected = Option.contains(model.active, position);
+                        h.props.items.map((entry, position) => {
+                            const selected = active === position;
+                            const label = h.id('label', position);
+                            const description = entry.description === undefined ? undefined : h.id('description', position);
+                            const disabled = entry.disabled === true;
                             return h.div
-                                .key(entry.key)
+                                .key(String(position))
                                 .ref(OptionRef.at(position))
-                                .attrs({
-                                    id: h.id('option', position),
-                                    role: 'option',
-                                    'aria-selected': `${selected}`,
-                                    'aria-disabled': entry.disabled === true ? 'true' : undefined,
-                                    'aria-labelledby': h.id('label', position),
-                                    'aria-describedby': entry.description === undefined ? undefined : h.id('description', position),
-                                    'data-highlighted': selected ? '' : undefined,
-                                    'data-disabled': entry.disabled === true ? '' : undefined,
-                                })
+                                .attrs({ id: h.id('option', position), role: 'option', 'aria-selected': `${selected}`, 'aria-disabled': disabled ? 'true' : undefined, 'aria-labelledby': label, 'aria-describedby': description, 'data-highlighted': selected ? '' : undefined, 'data-disabled': disabled ? '' : undefined })
                                 .on('click', Message.Pressed({ position }))
-                                .children(h.span.attr('id', h.id('label', position)).children(entry.label), entry.description === undefined ? undefined : h.span.attr('id', h.id('description', position)).children(entry.description));
+                                .children(h.span.attr('id', label).children(entry.label), description === undefined ? undefined : h.span.attr('id', description).children(entry.description));
                         }),
                     );
             },

@@ -18,7 +18,7 @@ const native = (value: unknown): ReturnType<ReturnType<typeof Properties.decode>
         Match.when(isLocated, ({ specifier }) => InDesign.resolve(specifier)),
         Match.when(isEnumerated, ({ type, member }) => Properties.member(type, member)),
         Match.when(Array.isArray, Effect.forEach(native)),
-        Match.when(Predicate.isObject, (values) => Effect.all(Record.map(values, native))),
+        Match.when(Predicate.isObject, nativeFields),
         Match.orElse(Effect.succeed),
     );
 const nativeFields = (values: Record.ReadonlyRecord<string, unknown>) => Effect.all(Record.map(values, native));

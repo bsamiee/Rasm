@@ -11,7 +11,7 @@ import { Portfolio } from '#/model/portfolio';
 
 const RequestError = Schema.TaggedUnion({
     SchemaError: { issue: Schema.declare(SchemaIssue.isIssue, { expected: 'SchemaIssue' }) },
-    PlacementConflictError: { placements: Schema.Array(Api.PlacementConflictError.fields.placements.value) },
+    PlacementConflictError: { placements: Api.PlacementConflictError.fields.placements },
     PreconditionFailedError: { revision: Api.PreconditionFailedError.fields.revision },
     UploadRefusedError: { message: Schema.String },
     Unauthorized: {},
@@ -26,8 +26,6 @@ const Remote = <F extends Schema.Struct.Fields>(loaded: F) => UiSchema.TaggedEnu
 
 const UploadDestination = Schema.TaggedUnion({ Library: {}, Hero: {}, Entry: { id: Portfolio.Entry.fields.id } });
 
-const PickedFile = Schema.declare((input): input is File => input instanceof File);
-
 const UploadStatus = Schema.TaggedUnion({
     Queued: {},
     Reading: {},
@@ -37,7 +35,7 @@ const UploadStatus = Schema.TaggedUnion({
     Failed: { message: Schema.String, asset: Schema.NullOr(Asset.Id) },
 });
 
-class UploadItem extends Schema.Opaque<UploadItem>()(Schema.Struct({ id: Schema.String, file: PickedFile, destination: UploadDestination, status: UploadStatus })) {}
+const UploadItem = Schema.Struct({ id: Schema.String, file: Schema.declare((input): input is File => input instanceof File), destination: UploadDestination, status: UploadStatus });
 
 const portfolioCodec: Schema.Codec<Portfolio> = Schema.toType(Portfolio);
 const assetsCodec: Schema.Codec<typeof Asset.Library.schema.Type> = Schema.toType(Asset.Library.schema);
@@ -66,7 +64,7 @@ const toRequestError = Match.type<(typeof Api extends HttpApi.HttpApi<string, in
     Match.orElse(({ _tag }) => ({ _tag })),
 );
 
-const request = <A, B>(run: (api: Effect.Success<typeof client>) => Effect.Effect<A, (typeof Api extends HttpApi.HttpApi<string, infer Groups> ? HttpApiEndpoint.Errors<HttpApiGroup.Endpoints<Groups>> : never) | HttpClientError.HttpClientError | Schema.SchemaError>, failed: (error: typeof RequestError.Type) => B) =>
+const request = <A, B>(run: (api: Effect.Success<typeof client>) => Effect.Effect<A, Parameters<typeof toRequestError>[0]>, failed: (error: typeof RequestError.Type) => B) =>
     client.pipe(
         Effect.flatMap(run),
         Effect.catch((error) => Effect.succeed(failed(toRequestError(error)))),
@@ -77,7 +75,7 @@ const updatePortfolio =
     (update: (portfolio: Portfolio) => Portfolio) =>
     (draft: Draft): Draft => ({ ...draft, portfolio: update(draft.portfolio) });
 
-const isPendingUpload = ({ status }: UploadItem): boolean => !UploadStatus.guards.Done(status);
+const isPendingUpload = ({ status }: typeof UploadItem.Type): boolean => !UploadStatus.guards.Done(status);
 
 const encodePortfolio = Schema.encodeEffect(Portfolio);
 
@@ -93,7 +91,6 @@ const EditorState = {
     DraftLoad,
     RecoveryLoad,
     UploadDestination,
-    PickedFile,
     UploadStatus,
     UploadItem,
     SaveDraftOutcome,
@@ -134,18 +131,18 @@ const EditorState = {
         ),
     ),
     entered: (input: string) => Option.getOrUndefined(Option.liftPredicate(input, String.isNonEmpty)),
-    updateEntry: (id: (typeof Portfolio.Entry)['Type']['id'], update: (entry: (typeof Portfolio.Entry)['Type']) => (typeof Portfolio.Entry)['Type']) =>
+    updateEntry: (id: Portfolio['entries'][number]['id'], update: (entry: Portfolio['entries'][number]) => Portfolio['entries'][number]) =>
         updatePortfolio(
             Optic.id<Portfolio>()
                 .key('entries')
-                .modify(Array.map((item) => (item.id === id ? update(item) : item))),
+                .modify(Array.map((entry) => (entry.id === id ? update(entry) : entry))),
         ),
     updatePortfolio,
     updateHero: (placement: typeof Placement.Type | undefined) => updatePortfolio(Optic.replace(Optic.id<Portfolio>().optionalKey('hero'), placement)),
     destinationKey: UploadDestination.match({ Library: () => 'library', Hero: () => 'hero', Entry: ({ id }) => id }),
     isPendingUpload,
-    pendingAsset: (status: typeof UploadStatus.Type) => UploadStatus.matchOrElse(status, { Uploading: ({ asset }) => Option.some(asset), Saving: ({ asset }) => Option.some(asset), Failed: ({ asset }) => Option.fromNullOr(asset) }, Option.none),
-    isPendingHero: (uploads: readonly UploadItem[], excludeId?: string): boolean => uploads.some((item) => item.id !== excludeId && isPendingUpload(item) && item.destination._tag === 'Hero'),
+    pendingAsset: UploadStatus.matchOrElse({ Uploading: ({ asset }) => Option.some(asset), Saving: ({ asset }) => Option.some(asset), Failed: ({ asset }) => Option.fromNullOr(asset) }, Option.none),
+    isPendingHero: (uploads: readonly (typeof UploadItem.Type)[], excludeId?: string): boolean => uploads.some((item) => item.id !== excludeId && isPendingUpload(item) && item.destination._tag === 'Hero'),
 } as const;
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -79,8 +79,12 @@ const magnitude = Match.fn(({ plain, binary, leading, radix, places }: Partial<N
     Match.when({ leading: Match.string }, ({ leading }, _, { options }) => Option.getOrElse(Option.liftThrowable(BigInt)(`${options.octalzeroes ? '0o' : ''}${leading}`), () => refused)),
     Match.when({ radix: Match.string, places: Match.string }, ({ radix, places }, _, dialect) => {
         const base = Number.Number(radix);
-        const values = Number.between(base, { minimum: 2, maximum: dialect.zsh ? caseless : digits.length }) ? Option.all(Array.map([...(base <= caseless ? places.toLowerCase() : places)], (digit) => Option.filter(Option.fromUndefinedOr(ordinals.get(digit)), Number.isLessThan(base)))) : Option.none();
-        return Option.match(values, { onNone: () => exceed(dialect), onSome: (each) => Array.reduce(each, 0n, (sum, value) => sum * BigInt(base) + BigInt(value)) });
+        return Number.between(base, { minimum: 2, maximum: dialect.zsh ? caseless : digits.length })
+            ? ((base <= caseless ? places.toLowerCase() : places)[Symbol.iterator]().reduce<bigint | undefined>((sum, digit) => {
+                  const value = ordinals.get(digit);
+                  return sum === undefined || value === undefined || value >= base ? undefined : sum * BigInt(base) + BigInt(value);
+              }, 0n) ?? exceed(dialect))
+            : exceed(dialect);
     }),
     Match.orElse(() => unknown),
 );

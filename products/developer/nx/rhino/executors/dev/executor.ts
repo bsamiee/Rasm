@@ -16,21 +16,24 @@ const NEWLINE = /\r?\n/v;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const devRhino = executor(
-    Schema.Struct({ source: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: 'Published project directory containing manifest.yml and plug-in outputs, relative to the workspace root; inferred from build outputs when omitted' }) }).annotate({ description: 'Prepares the published Rhino plug-in directory for RHINO_PACKAGE_DIRS development loading' }),
+    Schema.Struct({ source: Schema.optionalKey(Schema.NonEmptyString).annotate({ description: `Published project directory containing ${MANIFEST} and plug-in outputs, relative to the workspace root; inferred from build outputs when omitted` }) }).annotate({
+        description: 'Prepares the published Rhino plug-in directory for RHINO_PACKAGE_DIRS development loading',
+    }),
     function* ({ source }, { files, project, root }) {
         const fs = yield* FileSystem.FileSystem;
-        const published = yield* UndefinedOr.match(source, {
-            onDefined: (dir) => Effect.succeed(resolve(root, dir)),
+        const manifest = yield* UndefinedOr.match(source, {
+            onDefined: (dir) => Effect.succeed(resolve(root, dir, MANIFEST)),
             onUndefined: () =>
                 files.pipe(
                     Effect.map(Array.filter((file) => basename(file) === MANIFEST)),
                     Effect.filterOrFail(Predicate.isTupleOf(1), (candidates) => NxError.of(Array.isReadonlyArrayNonEmpty(candidates) ? { _tag: 'Ambiguous', candidates } : { _tag: 'Missing', expected: `${MANIFEST} in publish output` }, project.name)),
-                    Effect.map(([manifest]) => dirname(resolve(root, manifest))),
+                    Effect.map(([file]) => resolve(root, file)),
                 ),
         });
-        yield* fs.stat(join(published, MANIFEST)).pipe(
+        const published = dirname(manifest);
+        yield* fs.stat(manifest).pipe(
             Effect.filterOrFail(({ type }) => type === 'File'),
-            Effect.mapError(() => new Cause.NoSuchElementError(`${published}: ${MANIFEST} missing in publish output`)),
+            Effect.mapError(() => new Cause.NoSuchElementError(`${published}: ${basename(manifest)} missing in publish output`)),
         );
         const rhps = (yield* fs.glob(RHINO_PLUGINS, { root: published })).map((file) => join(published, file));
         yield* Array.match(rhps, {
@@ -65,15 +68,7 @@ const devRhino = executor(
                     : Effect.forEach(found, (rhp) => fs.utimes(rhp, now, now), { concurrency: 'unbounded', discard: true });
             }),
         });
-        const existing = yield* Config.String('RHINO_PACKAGE_DIRS').pipe(
-            Config.option,
-            Config.map(
-                Option.match({
-                    onNone: Array.empty<string>,
-                    onSome: (raw) => raw.split(';').map(String.trim).filter(String.isNonEmpty),
-                }),
-            ),
-        );
+        const existing = yield* Config.String('RHINO_PACKAGE_DIRS').pipe(Config.option, Config.map(Option.match({ onNone: Array.empty<string>, onSome: (raw) => raw.split(';').map(String.trim).filter(String.isNonEmpty) })));
         yield* Console.log(`RHINO_PACKAGE_DIRS=${Array.dedupe([published, ...existing]).join(';')}`);
     },
 );

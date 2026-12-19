@@ -14,11 +14,10 @@ const type = TypeScale.make({ progression: { _tag: 'Fluid', width: { min: 320, m
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const lengthOf = Effect.fnUntraced(function* (token: string) {
-    const element = yield* attachElement('div');
-    element.style.width = `var(${token})`;
+const lengthOf = (element: HTMLElement, token: string) => {
+    element.style.setProperty('width', `var(${token})`);
     return globalThis.Number.parseFloat(getComputedStyle(element).width);
-});
+};
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -33,7 +32,8 @@ it.effect.each([
     Effect.fnUntraced(function* ({ width, lengths }) {
         yield* Effect.promise(() => page.viewport(width, 720));
         yield* attachElement('style', { textContent: yield* Effect.fromResult(Theme.make({ type, space: { ratio: 2, steps: { negative: 3, positive: 2 }, pairs: [[-3, 2]] }, radius: 0.5 }).toCss()) });
-        yield* Effect.forEach(Object.entries(lengths), ([token, expected]) => Effect.map(lengthOf(token), (actual) => assert.approximately(actual, expected, 0.05, token)));
+        const element = yield* attachElement('div');
+        Object.entries(lengths).forEach(([token, expected]) => assert.approximately(lengthOf(element, token), expected, 0.05, token));
     }),
 );
 
@@ -46,7 +46,7 @@ it.effect.each([
         yield* attachElement('style', { textContent: yield* Effect.fromResult(Theme.make({ type: TypeScale.make({ ...type, progression: { _tag: 'Static', size: 16, ratio: 1.25 } }), radius: 1 }).toCss({ layer })) });
         yield* attachElement('style', { textContent: '@layer app { :root { --radius: 3px; } }' });
 
-        assert.strictEqual(yield* lengthOf('--radius'), radius);
+        assert.strictEqual(lengthOf(yield* attachElement('div'), '--radius'), radius);
     }),
 );
 
@@ -132,9 +132,13 @@ it.effect(
         const element = yield* attachElement('div');
         const furthest = (family: string) => {
             element.style.transitionTimingFunction = `var(--ease-${family})`;
-            const easing = getComputedStyle(element).transitionTimingFunction;
+            const effect = new KeyframeEffect(element, [], { duration: 100, easing: getComputedStyle(element).transitionTimingFunction, fill: 'both' });
+            const animation = new Animation(effect);
             return Array.max(
-                Array.makeBy(101, (elapsed) => element.animate(null, { duration: 100, delay: -elapsed, easing, fill: 'both' }).effect?.getComputedTiming().progress ?? 0),
+                Array.makeBy(101, (elapsed) => {
+                    animation.currentTime = elapsed;
+                    return effect.getComputedTiming().progress ?? 0;
+                }),
                 Number.Order,
             );
         };

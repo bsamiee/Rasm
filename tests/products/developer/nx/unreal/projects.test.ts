@@ -4,16 +4,13 @@ import { Workspace } from '@rasm/testing-nx/workspace';
 import { Formatter, Record } from 'effect';
 import { describe, expect, vi } from 'vitest';
 
-vi.mock(import('node:process'), async (actual) => {
-    const platform: NodeJS.Platform = 'darwin';
-    return { ...(await actual()), platform };
-});
+vi.mock(import('node:process'), async (actual) => ({ ...(await actual()), platform: 'darwin' as const }));
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const { it } = Workspace;
 const ENGINE = { 'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n' };
-const enabling = (...plugins: readonly string[]) => Formatter.formatJson({ FileVersion: 3, EngineAssociation: '../Engine', Plugins: plugins.map((Name) => ({ Name, Enabled: true })) });
+const enabling = (plugins: readonly string[], EngineAssociation = '../Engine') => Formatter.formatJson({ FileVersion: 3, EngineAssociation, Plugins: plugins.map((Name) => ({ Name, Enabled: true })) });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -23,7 +20,7 @@ describe('projects', () => {
             .write({
                 ...ENGINE,
                 'Engine/Plugins/Bundled/Bundled.uplugin': '{ "FileVersion": 3, "VersionName": "1.0.0", "Installed": true }',
-                'Game/Game.uproject': enabling('Lights'),
+                'Game/Game.uproject': enabling(['Lights']),
                 'Game/Plugins/Lights/Lights.uplugin': Formatter.formatJson({ FileVersion: 3, Version: 1, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib' } } } }),
                 'libs/native/project.json': '{ "name": "native_lib" }',
             })
@@ -40,7 +37,7 @@ describe('projects', () => {
     });
 
     it('refuses an empty outputPath', async ({ workspace }) => {
-        workspace.write({ 'Game/Game.uproject': enabling() });
+        workspace.write({ 'Game/Game.uproject': enabling([]) });
 
         await expect(workspace.graph(plugin, { outputPath: '' })).rejects.toSatisfy(matchError(/outputPath/v));
     });
@@ -61,7 +58,7 @@ describe('platforms', () => {
         },
         { modules: [], platforms: ['darwin', 'linux'] },
     ])('limits a plug-in whose modules state $modules to $platforms', async ({ modules, platforms }, { workspace }) => {
-        const { nodes } = await workspace.write({ ...ENGINE, 'Game/Game.uproject': enabling('Lights'), 'Game/Plugins/Lights/Lights.uplugin': Formatter.formatJson({ FileVersion: 3, Modules: modules }) }).graph(plugin);
+        const { nodes } = await workspace.write({ ...ENGINE, 'Game/Game.uproject': enabling(['Lights']), 'Game/Plugins/Lights/Lights.uplugin': Formatter.formatJson({ FileVersion: 3, Modules: modules }) }).graph(plugin);
 
         expect(nodes['Lights']?.data.metadata?.['platforms']).toStrictEqual(platforms);
     });
@@ -74,13 +71,7 @@ describe('engines', () => {
         { association: 'UE_5.7', files: {}, engineVersion: '5.6.0', game: ['5.7'], lights: ['5.6', '5.7'] },
         { association: '../Engine', files: {}, engineVersion: undefined, game: undefined, lights: undefined },
     ])('read $game for a project associated with $association and $lights for a plug-in stating EngineVersion $engineVersion', async ({ association, files, engineVersion, game, lights }, { workspace }) => {
-        const { nodes } = await workspace
-            .write({
-                ...files,
-                'Game/Game.uproject': Formatter.formatJson({ FileVersion: 3, EngineAssociation: association, Plugins: [{ Name: 'Lights', Enabled: true }] }),
-                'Game/Plugins/Lights/Lights.uplugin': Formatter.formatJson({ FileVersion: 3, ...(engineVersion !== undefined && { EngineVersion: engineVersion }) }),
-            })
-            .graph(plugin);
+        const { nodes } = await workspace.write({ ...files, 'Game/Game.uproject': enabling(['Lights'], association), 'Game/Plugins/Lights/Lights.uplugin': Formatter.formatJson({ FileVersion: 3, EngineVersion: engineVersion }) }).graph(plugin);
 
         expect(['Game', 'Lights'].map((name): unknown => nodes[name]?.data.metadata?.['engines'])).toStrictEqual([game, lights]);
     });

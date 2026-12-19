@@ -6,7 +6,7 @@ import { View } from '@rasm/automation-tools/handlers/view';
 import { Target } from '@rasm/automation-tools/target';
 import { Tools } from '@rasm/automation-tools/tools';
 import { Action } from '@rasm/macos-automation/action';
-import { Duration, Effect, Record, Result, Schema } from 'effect';
+import { Duration, Effect, Result, Schema } from 'effect';
 import { SyntheticApplication } from '#/synthetic-application';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -18,7 +18,12 @@ const { container, control, frame, installation, instance, open, window } = Synt
 const decodeView = Schema.decodeUnknownEffect(Tools.viewWithObject.parametersSchema);
 const decodeAct = Schema.decodeUnknownEffect(Tools.act.parametersSchema);
 const decodeInspect = Schema.decodeUnknownEffect(Tools.inspect.parametersSchema);
-const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.JsonObject));
+const encodeApplications = Schema.encodeEffect(Tools.applications.successSchema);
+const encodeView = Schema.encodeEffect(Tools.view.successSchema);
+const encodeInspect = Schema.encodeEffect(Tools.inspect.successSchema);
+const encodeAct = Schema.encodeEffect(Tools.act.successSchema);
+const readChildren = Schema.decodeUnknownEffect(Schema.Struct({ children: Schema.Array(Schema.Unknown), _tag: Schema.optionalKey(Schema.Never), locator: Schema.optionalKey(Schema.Never) }));
+const displayed = Schema.decodeUnknownEffect(Schema.Array(Schema.Struct({ ref: Schema.Int, label: Schema.Unknown, value: Schema.Unknown, _tag: Schema.optionalKey(Schema.Never), locator: Schema.optionalKey(Schema.Never), positional: Schema.optionalKey(Schema.Never) })));
 const drawing = Effect.fnUntraced(function* (client: NonNullable<Parameters<typeof open>[0]>['client'] = {}) {
     const main = container(1, '["AXWindow","Canvas"]', { title: 'Canvas', window: window.number, children: [control(2, '["AXWindow","Canvas","AXButton"]', { text: 'Fill', positional: true, frame: window.frame })] });
     const application = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'menus' ? { sequence: 0, elements: [] } : { sequence: 1, elements: [main] }), client });
@@ -103,7 +108,7 @@ it.effect.each([
     },
 ] as const)('shows of a $state pressure reading only what departs from nominal', ({ reading, expected }) =>
     Effect.gen(function* () {
-        const { pressure } = yield* Effect.flatMap(Schema.encodeEffect(Schema.fromJsonString(Tools.applications.successSchema))({ pressure: Result.succeed(reading) }), decodeJson);
+        const { pressure } = yield* encodeApplications({ pressure: Result.succeed(reading) });
         assert.deepStrictEqual(pressure, expected);
     }),
 );
@@ -120,11 +125,14 @@ it.effect.each([{}, { find: 'Fill' }])('omits _tag, locator, and positional whil
         });
         const { run } = yield* open({ read: (scope) => Effect.succeed(scope._tag === 'menus' ? { sequence: 0, elements: [] } : { sequence: 1, elements: [main] }) });
         yield* run(Target.set({ row: installation, instance: instance.instance }));
-        const { value } = yield* run(Inspect.run(given));
-        const shown = yield* Schema.encodeEffect(Schema.fromJsonString(Tools.inspect.successSchema))(value);
+        const shown = yield* run(Inspect.run(given)).pipe(Effect.flatMap(({ value }) => encodeInspect(value)));
+        const elements = yield* shown.items === undefined ? readChildren(shown.tree?.elements?.[0]).pipe(Effect.flatMap(({ children }) => displayed(children))) : displayed(shown.items);
         assert.deepStrictEqual(
-            ['"label":"Fill"', '"value":"solid"', '{"text":"Fill Alpha","source":"recognized"}', '"value":true', '"_tag"', '"locator"', '"positional"'].map((text) => shown.includes(text)),
-            [true, true, true, true, false, false, false],
+            elements.toSorted((left, right) => left.ref - right.ref),
+            [
+                { ref: 2, label: 'Fill', value: 'solid' },
+                { ref: 3, label: { text: 'Fill Alpha', source: 'recognized' }, value: true },
+            ],
         );
     }),
 );
@@ -134,8 +142,8 @@ it.effect('hides the locator of the clipboard an act observes, its content kept'
         const pasteboard = Action.Pasteboard.make({ locator: 'clipboard', types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'cobalt' } });
         const { run } = yield* drawing({ act: () => Effect.succeed({ outcomes: [Result.succeed(Action.StepOutcome.make({ proof: 'accepted' }))], state: instance.state, pasteboard: Result.succeed(pasteboard), released: [] }) });
         const { value } = yield* run(Act.run(yield* decodeAct({ steps: [{ at: 2 }], observe: ['pasteboardText'] })));
-        const shown = yield* Effect.flatMap(Schema.encodeEffect(Schema.fromJsonString(Tools.act.successSchema))(value), decodeJson);
-        assert.deepStrictEqual(shown['pasteboard'], { types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'cobalt' } });
+        const shown = yield* encodeAct(value);
+        assert.deepStrictEqual(shown.pasteboard, { types: ['text/plain'], accessBehavior: 'default', content: { _tag: 'text', value: 'cobalt' } });
     }),
 );
 
@@ -144,7 +152,7 @@ it.effect('leaves out launch facts and duplicate instances of an application alr
         const { run } = yield* drawing({ capture: () => Effect.succeed({ frames: [Result.succeed(frame)] }) });
         const opened = yield* run(Applications.run({ action: 'open', application: instance.instance }));
         const viewed = yield* run(View.run({ of: 2, frames: 6 }));
-        const shown = yield* Effect.all([Effect.flatMap(Schema.encodeEffect(Schema.fromJsonString(Tools.applications.successSchema))(opened.value), decodeJson), Effect.flatMap(Schema.encodeEffect(Schema.fromJsonString(Tools.view.successSchema))(viewed.value), decodeJson)]);
-        assert.deepStrictEqual([shown[0]['target'], Record.has(shown[0], 'launched'), Record.has(shown[0], 'instances'), Record.has(shown[1], 'captures'), Record.has(shown[1], 'elements')], [instance.instance, false, false, true, false]);
+        const [application, image] = yield* Effect.all([encodeApplications(opened.value), encodeView(viewed.value)]);
+        assert.deepStrictEqual([application.target, Object.hasOwn(application, 'launched'), Object.hasOwn(application, 'instances'), Object.hasOwn(image, 'captures'), Object.hasOwn(image, 'elements')], [instance.instance, false, false, true, false]);
     }),
 );

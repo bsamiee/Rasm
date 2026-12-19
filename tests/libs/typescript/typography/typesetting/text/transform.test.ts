@@ -11,12 +11,14 @@ import { Digest } from 'effect/crypto';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
+const STACK = Face.open(Face.Source.make({ data: syntheticFont() })).pipe(Effect.map((face) => FontStack.of([face])));
+
 it.layer(Layer.provideMerge(Face.layer(1), Digest.layerWebCrypto), { excludeTestServices: true })('text-transform', (methods) => {
     methods.effect.each([
         { text: 'i', change: { language: Option.some('tr'), transform: { case: 'uppercase' as const } }, transformed: '\u{130}', offsets: [0, 1] },
         { text: 'i', change: { language: Option.some('en'), transform: { case: 'uppercase' as const } }, transformed: 'I', offsets: [0, 1] },
         { text: 'I', change: { language: Option.some('tr'), transform: { case: 'lowercase' as const } }, transformed: '\u{131}', offsets: [0, 1] },
-        { text: 'straße', change: { language: Option.some('de'), transform: { case: 'uppercase' as const } }, transformed: 'STRASSE', offsets: [0, 1, 2, 3, 4, 6, 7] },
+        { text: 'ßaß', change: { language: Option.some('de'), transform: { case: 'uppercase' as const } }, transformed: 'SSASS', offsets: [0, 2, 3, 5] },
         { text: 'ΟΔΟΣ', change: { language: Option.some('el'), transform: { case: 'lowercase' as const } }, transformed: 'οδο\u{3C2}', offsets: [0, 1, 2, 3, 4] },
         { text: 'ijssel', change: { language: Option.some('nl'), transform: { case: 'capitalize' as const } }, transformed: 'IJssel', offsets: [0, 1, 2, 3, 4, 5, 6] },
         { text: 'hello world', change: { language: Option.some('en'), transform: { case: 'capitalize' as const } }, transformed: 'Hello World', offsets: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] },
@@ -35,9 +37,8 @@ it.layer(Layer.provideMerge(Face.layer(1), Digest.layerWebCrypto), { excludeTest
     ])(
         'transforms $text into $transformed and maps each source offset onto the start of its image (CSS Text text-transform, MathML Core math-auto)',
         Effect.fnUntraced(function* ({ text, change, transformed, offsets }) {
-            const face = yield* Face.open(Face.Source.make({ data: syntheticFont() }));
-            const style = yield* CharacterStyle.merge(CharacterStyle.make({}), change);
-            const paragraph = yield* Paragraph.of(text, ParagraphStyle.make({}), [Paragraph.Styled.Text({ span: Span.of(text), style, font: FontStack.of([face]) })]);
+            const [font, style] = yield* Effect.all([STACK, CharacterStyle.merge(CharacterStyle.make({}), change)]);
+            const paragraph = yield* Paragraph.of(text, ParagraphStyle.make({}), [Paragraph.Styled.Text({ span: Span.of(text), style, font })]);
             assert.deepStrictEqual({ text: paragraph.text, offsets: Array.makeBy(text.length + 1, paragraph.offset) }, { text: transformed, offsets });
         }),
     );
@@ -49,9 +50,8 @@ it.layer(Layer.provideMerge(Face.layer(1), Digest.layerWebCrypto), { excludeTest
     ] as const)(
         'transforms $text by $first before offset $cut and $second after it, a word taking the case of the run holding its first letter',
         Effect.fnUntraced(function* ({ text, cut, first, second, transformed }) {
-            const face = yield* Face.open(Face.Source.make({ data: syntheticFont() }));
-            const [head, tail] = yield* Effect.all([CharacterStyle.merge(CharacterStyle.make({}), { transform: { case: first } }), CharacterStyle.merge(CharacterStyle.make({}), { transform: { case: second } })]);
-            const paragraph = yield* Paragraph.of(text, ParagraphStyle.make({}), [Paragraph.Styled.Text({ span: Span.make({ start: 0, end: cut }), style: head, font: FontStack.of([face]) }), Paragraph.Styled.Text({ span: Span.make({ start: cut, end: text.length }), style: tail, font: FontStack.of([face]) })]);
+            const [font, head, tail] = yield* Effect.all([STACK, CharacterStyle.merge(CharacterStyle.make({}), { transform: { case: first } }), CharacterStyle.merge(CharacterStyle.make({}), { transform: { case: second } })]);
+            const paragraph = yield* Paragraph.of(text, ParagraphStyle.make({}), [Paragraph.Styled.Text({ span: Span.make({ start: 0, end: cut }), style: head, font }), Paragraph.Styled.Text({ span: Span.make({ start: cut, end: text.length }), style: tail, font })]);
             assert.strictEqual(paragraph.text, transformed);
         }),
     );

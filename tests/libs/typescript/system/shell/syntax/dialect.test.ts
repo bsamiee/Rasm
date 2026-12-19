@@ -2,11 +2,11 @@ import { assert, describe, it, layer } from '@effect/vitest';
 import { assertDefined, assertTrue, assertUndefined } from '@effect/vitest/utils';
 import { Shell } from '@rasm/shell/shell';
 import { Dialect } from '@rasm/shell/syntax/dialect';
-import { Cause, Deferred, Effect, Exit, Fiber, FileSystem, Layer, Option, Ref, Sink, Stream, Struct } from 'effect';
+import { Cause, Deferred, Effect, Exit, Fiber, FileSystem, Option, Ref, Sink, Stream, Struct } from 'effect';
 import { ChildProcessSpawner } from 'effect/process';
 import { TestClock } from 'effect/testing';
 import { processor } from 'sh-syntax/sync';
-import { InstalledDialects } from '#/installed-dialects';
+import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -36,7 +36,7 @@ const hang = Effect.gen(function* () {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true })('installed dialects', (suite) => {
+layer(installedDialects.layer, { excludeTestServices: true })('installed dialects', (suite) => {
     suite.effect.each<{ readonly shell: string; readonly startup: string; readonly probed: (dialect: Dialect) => unknown; readonly expected: unknown; readonly source: string; readonly args: readonly string[] }>([
         { shell: 'zsh', startup: String.raw`print -r -- '"'; printf '\0shell-probe\n\0'; setopt nonomatch`, probed: ({ options }) => options.nomatch, expected: false, source: 'rec zz*', args: ['zz*'] },
         { shell: 'zsh', startup: String.raw`print -r -- '"'; printf '\0shell-probe\n\0'; setopt nullglob`, probed: ({ options }) => options.nullglob, expected: true, source: 'rec zz*', args: [] },
@@ -49,7 +49,7 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
     ])(
         '$shell probes $expected after $startup, and runs $source with $args',
         Effect.fnUntraced(function* ({ shell, startup, probed, expected, source, args }) {
-            const [realShell, { start }] = yield* Effect.all([RealShell, InstalledDialects]);
+            const [realShell, { start }] = yield* Effect.all([RealShell, installedDialects.service]);
             const { dialect, environment } = yield* start(shell, { startup });
             const ran = yield* realShell.runShell(shell, source, environment);
             assert.deepStrictEqual([probed(dialect), ran.exit, ran.records.map(Struct.get('args'))], [expected, 0, [args]]);
@@ -59,7 +59,7 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
     suite.effect(
         'dash probes aliases defined in an explicitly sourced startup file',
         Effect.fnUntraced(function* () {
-            const [realShell, { start }] = yield* Effect.all([RealShell, InstalledDialects]);
+            const [realShell, { start }] = yield* Effect.all([RealShell, installedDialects.service]);
             const source = yield* realShell.write('sourced', `alias s='rec "s t"'`);
             const { dialect } = yield* start('dash', { source });
             const ran = yield* realShell.run([dialect.binary, '-c', '. "$1"\ns', dialect.binary, source]);

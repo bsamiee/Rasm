@@ -1,4 +1,4 @@
-import { Array, Effect, Option, Predicate, type Scope } from 'effect';
+import { Array, Effect, MutableRef, Option, Predicate, type Scope } from 'effect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
@@ -25,7 +25,6 @@ const TEARDOWN_EVENTS = ['toggle', 'transitionend', 'transitioncancel', 'animati
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const signals = new WeakMap<HTMLElement, AbortSignal>();
-const focusState = new WeakMap<HTMLElement, { readonly frame: boolean; readonly inner: Option.Option<Element> }>();
 const sheetText = new WeakMap<CSSStyleSheet, string>();
 
 const isZoomMessage = Predicate.compose(Predicate.hasProperty('pageZoom'), Predicate.Struct({ pageZoom: Predicate.isNumber }));
@@ -42,36 +41,26 @@ const localize = (root: HTMLElement): void => {
         });
 };
 
-const replaceSheet = (sheet: CSSStyleSheet | undefined, text: string): CSSStyleSheet =>
-    Option.fromUndefinedOr(sheet).pipe(
-        Option.filter((held) => sheetText.get(held) === text),
-        Option.getOrElse(() => {
-            const next = sheet ?? new CSSStyleSheet();
-            next.replaceSync(text);
-            sheetText.set(next, text);
-            return next;
-        }),
-    );
+const replaceSheet = (sheet: CSSStyleSheet, text: string): CSSStyleSheet => {
+    (sheetText.get(sheet) === text ? undefined : sheet)?.replaceSync(text);
+    sheetText.set(sheet, text);
+    return sheet;
+};
 
 const applySheets = (root: ShadowRoot, css: string | readonly string[]): void => {
     const current = root.adoptedStyleSheets;
     const [existing] = current;
-    const base = existing ?? replaceSheet(undefined, '@layer reset, tokens, base, components, motion; @layer reset { :host > [popover] { zoom: calc(1 / var(--page-zoom)); color-scheme: light dark; &[data-incognito] { color-scheme: dark; } } }');
-    const next = [base, ...Array.ensure(css).map((text, index) => replaceSheet(current[index + 1], text))];
+    const base = existing ?? replaceSheet(new CSSStyleSheet(), '@layer reset, tokens, base, components, motion; @layer reset { :host > [popover] { zoom: calc(1 / var(--page-zoom)); color-scheme: light dark; &[data-incognito] { color-scheme: dark; } } }');
+    const next = [base, ...Array.ensure(css).map((text, index) => replaceSheet(current[index + 1] ?? new CSSStyleSheet(), text))];
     Object.assign(root, next.length !== current.length || next.some((sheet, index) => sheet !== current[index]) ? ({ adoptedStyleSheets: next } satisfies Partial<ShadowRoot>) : {});
 };
 
-const deepActive = (root: DocumentOrShadowRoot): Option.Option<Element> =>
-    Option.fromNullishOr(root.activeElement).pipe(
-        Option.map((active) =>
-            Option.fromNullishOr(active instanceof HTMLElement ? browser.dom.openOrClosedShadowRoot(active) : null).pipe(
-                Option.flatMap(deepActive),
-                Option.getOrElse(() => active),
-            ),
-        ),
-    );
+const activeElement = ({ activeElement: active }: DocumentOrShadowRoot): Element | null => {
+    const shadow = active instanceof HTMLElement ? browser.dom.openOrClosedShadowRoot(active) : null;
+    return shadow === null ? active : (activeElement(shadow) ?? active);
+};
 
-const focused = () => ({ frame: document.activeElement instanceof HTMLIFrameElement, inner: deepActive(document) });
+const focused = () => ({ frame: document.activeElement instanceof HTMLIFrameElement, inner: activeElement(document) });
 
 const open = <K extends keyof HTMLElementTagNameMap>(options: Options<K>): Option.Option<ContentUiHandle<K>> =>
     Option.gen(function* () {
@@ -82,17 +71,12 @@ const open = <K extends keyof HTMLElementTagNameMap>(options: Options<K>): Optio
             Option.filter(({ aborted }) => !aborted),
             Option.getOrElse(() => {
                 const controller = new AbortController();
-                const observer = new MutationObserver(() => {
-                    if (!host.isConnected) {
-                        controller.abort();
-                    }
-                });
+                const observer = new MutationObserver(() => (host.isConnected ? undefined : controller.abort()));
                 controller.signal.addEventListener(
                     'abort',
                     () => {
                         observer.disconnect();
                         signals.delete(host);
-                        focusState.delete(host);
                     },
                     { once: true },
                 );
@@ -105,17 +89,11 @@ const open = <K extends keyof HTMLElementTagNameMap>(options: Options<K>): Optio
             root.querySelector(options.surface) ??
             (yield* Option.liftPredicate(document.createElement(options.surface), (node) => 'popover' in node).pipe(
                 Option.map((element) => {
-                    focusState.set(host, focused());
-                    const refresh = (): void => {
-                        if (document.activeElement !== host) {
-                            focusState.set(host, focused());
-                        }
+                    const prior = MutableRef.make(focused());
+                    const refresh = () => {
+                        MutableRef.update(prior, (previous) => (document.activeElement === host ? previous : focused()));
                     };
-                    const zoomed = (message: unknown): void => {
-                        if (isZoomMessage(message)) {
-                            element.style.setProperty('--page-zoom', `${message.pageZoom}`);
-                        }
-                    };
+                    const zoomed = (message: unknown): void => (isZoomMessage(message) ? element.style.setProperty('--page-zoom', `${message.pageZoom}`) : undefined);
                     host.style.setProperty('all', 'initial', 'important');
                     Object.assign(element, { popover: 'manual' } satisfies Partial<HTMLElement>);
                     element.toggleAttribute('data-incognito', browser.extension.inIncognitoContext);
@@ -127,39 +105,20 @@ const open = <K extends keyof HTMLElementTagNameMap>(options: Options<K>): Optio
                     host.addEventListener(
                         'focus',
                         ({ relatedTarget }) => {
-                            const prior = focusState.get(host);
-                            if (prior !== undefined && relatedTarget === null && !prior.frame) {
-                                focusState.set(host, { frame: prior.frame, inner: Option.none() });
-                            }
+                            MutableRef.update(prior, (previous) => (relatedTarget === null && !previous.frame ? { ...previous, inner: null } : previous));
                         },
                         { signal },
                     );
                     element.addEventListener(
                         'beforetoggle',
                         (event) => {
-                            if (event instanceof ToggleEvent && event.newState === 'closed' && document.activeElement === host) {
-                                const target = Option.fromUndefinedOr(focusState.get(host)).pipe(
-                                    Option.flatMap(({ inner }) => inner),
-                                    Option.filter((node): node is HTMLElement | SVGElement | MathMLElement => node instanceof HTMLElement || node instanceof SVGElement || node instanceof MathMLElement),
-                                );
-                                if (Option.isSome(target)) {
-                                    target.value.focus({ preventScroll: true });
-                                }
-                            }
+                            const { inner } = MutableRef.get(prior);
+                            const closing = event instanceof ToggleEvent && event.newState === 'closed' && document.activeElement === host;
+                            (closing && (inner instanceof HTMLElement || inner instanceof SVGElement || inner instanceof MathMLElement) ? inner : undefined)?.focus({ preventScroll: true });
                         },
                         { signal },
                     );
-                    TEARDOWN_EVENTS.forEach((name) =>
-                        element.addEventListener(
-                            name,
-                            () => {
-                                if (!element.matches(':popover-open') && (document.hidden || element.getAnimations().length === 0)) {
-                                    host.remove();
-                                }
-                            },
-                            { signal },
-                        ),
-                    );
+                    TEARDOWN_EVENTS.forEach((name) => element.addEventListener(name, () => (!element.matches(':popover-open') && (document.hidden || element.getAnimations().length === 0) ? host.remove() : undefined), { signal }));
                     root.append(element);
                     container.append(host);
                     return element;

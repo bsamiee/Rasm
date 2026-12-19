@@ -12,8 +12,7 @@ import { Digest } from 'effect/crypto';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const INTER_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2')));
-const GOOGLE_SANS_WOFF2 = readFileSync(new URL(import.meta.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2')));
+const INTER = Face.open(Face.Source.make({ data: readFileSync(new URL(import.meta.resolve('@fontsource-variable/inter/files/inter-latin-wght-normal.woff2'))) }));
 const FACE_LAYER = Layer.provideMerge(Face.layer(32), Digest.layerWebCrypto);
 const PROSE = 'Typography is the art and technique of arranging type to make written language legible, readable, and appealing when displayed.';
 
@@ -36,7 +35,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Paragraph composition', (me
     ] as const)(
         'applies whiteSpace.collapse $collapse on "$source"',
         Effect.fnUntraced(function* ({ collapse, source, expected }) {
-            const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
+            const inter = yield* INTER;
             const paragraph = yield* makeParagraph(source, inter, { paragraph: ParagraphStyle.make({ whiteSpace: { collapse, wrap: 'wrap' } }) });
             assert.strictEqual(paragraph.text, expected);
         }),
@@ -57,47 +56,40 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Paragraph composition', (me
                 }),
             );
             const text = 'AAA AA AA AAAAA';
-            const firstFit = yield* makeParagraph(text, face, { paragraph: ParagraphStyle.make({ breaking: { _tag: 'FirstFit' } }) });
-            const totalFit = yield* makeParagraph(text, face, { paragraph: ParagraphStyle.make({ breaking: ParagraphStyle.fields.breaking.schema.cases.TotalFit.make({}) }) });
-            assert.deepStrictEqual(
-                firstFit.compose(48).map((line) => line.runs.map(({ span }) => span.slice(text)).join('')),
+            const breaks = ParagraphStyle.fields.breaking.schema.cases;
+            const layouts = yield* Effect.forEach([breaks.FirstFit.make({}), breaks.TotalFit.make({})], (breaking) => makeParagraph(text, face, { paragraph: ParagraphStyle.make({ breaking }) }).pipe(Effect.map((paragraph) => paragraph.compose(48).map((line) => line.runs.map(({ span }) => span.slice(text)).join('')))));
+            assert.deepStrictEqual(layouts, [
                 ['AAA AA', 'AA', 'AAAAA'],
-            );
-            assert.deepStrictEqual(
-                totalFit.compose(48).map((line) => line.runs.map(({ span }) => span.slice(text)).join('')),
                 ['AAA', 'AA AA', 'AAAAA'],
-            );
+            ]);
         }),
     );
 
     methods.effect(
-        'keeps a nowrap paragraph on one line however narrow the measure',
+        'keeps a nowrap paragraph together at a measure that wraps its words onto separate lines',
         Effect.fnUntraced(function* () {
-            const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
-            const nowrap = yield* makeParagraph('alpha beta gamma delta', inter, { paragraph: ParagraphStyle.make({ whiteSpace: { collapse: 'collapse', wrap: 'nowrap' } }) });
-
-            assert.strictEqual(nowrap.compose(60).length, 1);
+            const text = 'alpha beta gamma delta';
+            const inter = yield* INTER;
+            const paragraphs = yield* Effect.forEach(['nowrap', 'wrap'] as const, (wrap) => makeParagraph(text, inter, { paragraph: ParagraphStyle.make({ whiteSpace: { collapse: 'collapse', wrap }, breaking: { _tag: 'FirstFit' } }) }));
+            assert.deepStrictEqual(
+                paragraphs.map((paragraph) => paragraph.compose(60).map(({ runs }) => runs.map(({ span }) => span.slice(text)).join(''))),
+                [[text], ['alpha', 'beta', 'gamma', 'delta']],
+            );
         }),
     );
 
     methods.effect(
         'aligns the decimal point of a tabbed figure on its character stop and ends the line at the end stop',
         Effect.fnUntraced(function* () {
-            const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
+            const inter = yield* INTER;
             const text = 'Item\t12.50\tEnd';
             const point = text.indexOf('.');
-            const tabbed = yield* makeParagraph(text, inter, {
-                paragraph: ParagraphStyle.make({
-                    whiteSpace: { collapse: 'preserve', wrap: 'wrap' },
-                    tabs: {
-                        size: { _tag: 'Spaces', count: 4 },
-                        stops: [
-                            { position: 120, alignment: { _tag: 'Character', character: '.' }, leader: Option.some('.') },
-                            { position: 220, alignment: { _tag: 'End' }, leader: Option.none() },
-                        ],
-                    },
-                }),
-            });
+            const character = text.charAt(point);
+            const stops = [
+                { position: 120, alignment: { _tag: 'Character', character }, leader: Option.some(character) },
+                { position: 220, alignment: { _tag: 'End' }, leader: Option.none() },
+            ] as const;
+            const tabbed = yield* makeParagraph(text, inter, { paragraph: ParagraphStyle.make({ whiteSpace: { collapse: 'preserve', wrap: 'wrap' }, tabs: { size: { _tag: 'Spaces', count: 4 }, stops } }) });
             const [line] = tabbed.compose(260);
             const decimal = yield* Effect.fromNullishOr(
                 line
@@ -106,15 +98,15 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Paragraph composition', (me
                     .find(({ cluster }) => cluster === point),
             );
 
-            assert.closeTo(line.advance(), 220, 1e-6);
-            assert.closeTo(decimal.pen.x + decimal.xOffset, 120, 1e-6);
+            assert.closeTo(line.advance(), stops[1].position, 1e-6);
+            assert.closeTo(decimal.pen.x + decimal.xOffset, stops[0].position, 1e-6);
         }),
     );
 
     methods.effect(
         'indents the lines an initial letter sinks into and no line after them',
         Effect.fnUntraced(function* () {
-            const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
+            const inter = yield* INTER;
             const dropCap = yield* makeParagraph(PROSE, inter, { paragraph: ParagraphStyle.make({ initialLetter: Option.some({ size: 3, sink: Option.some(3) }) }) });
             const [, second, third, fourth] = dropCap.compose(200);
 
@@ -130,7 +122,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Paragraph composition', (me
     ] as const)(
         'hangs an opening quote past the start edge only under $margins._tag margins',
         Effect.fnUntraced(function* ({ margins, hangs }) {
-            const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
+            const inter = yield* INTER;
             const quoted = yield* makeParagraph('"Typography," said the printer.', inter, { paragraph: ParagraphStyle.make({ margins }) });
             const [line] = quoted.compose(400);
 
@@ -139,13 +131,14 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Paragraph composition', (me
     );
 
     methods.effect.each([
-        { word: 20, hyphenates: true },
-        { word: 21, hyphenates: false },
+        { extra: 0, hyphenates: true },
+        { extra: 1, hyphenates: false },
     ])(
-        'hyphenates the 20-letter word internationalization only when the word limit is at most its length, here $word',
-        Effect.fnUntraced(function* ({ word, hyphenates }) {
-            const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
-            const limited = yield* makeParagraph('internationalization', inter, { paragraph: ParagraphStyle.make({ hyphens: 'auto', hyphenateLimitChars: { word: Option.some(word), before: Option.none(), after: Option.none() } }) });
+        'tests hyphenation with the minimum word length set to the word length plus $extra',
+        Effect.fnUntraced(function* ({ extra, hyphenates }) {
+            const inter = yield* INTER;
+            const text = 'internationalization';
+            const limited = yield* makeParagraph(text, inter, { paragraph: ParagraphStyle.make({ hyphens: 'auto', hyphenateLimitChars: { word: Option.some(text.length + extra), before: Option.none(), after: Option.none() } }) });
 
             assert.strictEqual(
                 limited.breaks.breaks.some((point) => point._tag === 'Hyphenation'),
@@ -157,7 +150,7 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Paragraph composition', (me
     methods.effect(
         'fills a justified line of prose to its measure',
         Effect.fnUntraced(function* () {
-            const flex = yield* Face.open(Face.Source.make({ data: GOOGLE_SANS_WOFF2 }));
+            const flex = yield* Face.open(Face.Source.make({ data: readFileSync(new URL(import.meta.resolve('@fontsource-variable/google-sans-flex/files/google-sans-flex-latin-full-normal.woff2'))) }));
             const justified = yield* makeParagraph(PROSE, flex, { paragraph: ParagraphStyle.make({ alignment: { _tag: 'Justified', last: 'start', single: 'justified' }, spacing: { word: { min: 0.75, desired: 1, max: 1.5 }, letter: { min: -0.02, desired: 0, max: 0.05 }, glyph: { min: 0.9, desired: 1, max: 1.1 } } }) });
             const [first] = justified.compose(200);
 
@@ -199,11 +192,12 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('Paragraph composition', (me
     methods.effect(
         'spaces French punctuation by an eighth of an em before each of its two marks and English not at all',
         Effect.fnUntraced(function* () {
-            const inter = yield* Face.open(Face.Source.make({ data: INTER_WOFF2 }));
-            const autospace = { spacing: { _tag: 'Spaced', contexts: ['punctuation'], existing: 'insert' }, size: 0.125 } as const;
-            const [french = 0, english = 0] = yield* Effect.forEach(['fr', 'en'], (language) => Effect.map(makeParagraph('bonjour; monde!', inter, { character: CharacterStyle.make({ size: 20, language: Option.some(language), autospace }) }), (paragraph) => paragraph.compose(400)[0].advance()));
+            const inter = yield* INTER;
+            const typography = { size: 20, autospace: { spacing: { _tag: 'Spaced', contexts: ['punctuation'], existing: 'insert' }, size: 0.125 } } as const;
+            const advance = (language: string) => Effect.map(makeParagraph('bonjour; monde!', inter, { character: CharacterStyle.make({ ...typography, language: Option.some(language) }) }), (paragraph) => paragraph.compose(400)[0].advance());
+            const [french, english] = yield* Effect.all([advance('fr'), advance('en')]);
 
-            assert.closeTo(french - english, 2 * 0.125 * 20, 1e-6);
+            assert.closeTo(french - english, 2 * typography.autospace.size * typography.size, 1e-6);
         }),
     );
 });

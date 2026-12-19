@@ -1,6 +1,6 @@
 import { OpenTui } from '@effect/ui-opentui';
 import { ColorScheme } from '@rasm/color/theme/scheme';
-import { Array, Effect, flow, Layer, Option, Predicate, Schema, UndefinedOr } from 'effect';
+import { Array, Effect, flow, Function, Layer, Option, Predicate, Schema, Struct, UndefinedOr } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Command, UiSchema, type Validation } from 'effect/ui';
 import { KeyMap } from '#/keymap';
@@ -19,10 +19,6 @@ const ANSWERS = [false, true] as const;
 const Frame = { title: Schema.optionalKey(Schema.String), placement: Schema.optionalKey(Overlay.Placement) };
 
 const Alert = { body: Schema.String, accept: Schema.String, reject: Schema.String, destructive: Schema.optionalKey(Schema.Boolean) };
-
-const Field = { label: Schema.String, submit: Schema.String, placeholder: Schema.optionalKey(Schema.String), initial: Schema.optionalKey(Schema.String) };
-
-const Check = { required: Schema.optionalKey(Schema.String), rules: Schema.declare((rule): rule is Validation.Rule<string> => Array.isArray(rule) && Predicate.isTupleOf(rule, 2) && Predicate.isFunction(rule[0])).pipe(Schema.Array, Schema.optionalKey) };
 
 const Listing = { items: Schema.NonEmptyArray(List.Item), filter: Schema.optionalKey(Schema.Struct({ placeholder: Schema.optionalKey(Schema.String) })), empty: Schema.optionalKey(Schema.String) };
 
@@ -64,18 +60,21 @@ class Confirm extends Command.Service<Confirm>()('@rasm/tui/Dialog/Confirm', { a
         },
     });
 
-    static readonly open = ({ title, placement, ...alert }: Command.ArgsOf<typeof Frame & typeof Alert>) =>
+    static readonly open = ({ title, placement, ...alert }: Parameters<typeof Confirm.make>[0]) =>
         Overlay.use((overlay) => overlay.open({ frame: { title }, placement, result: Confirm.success, content: Confirm.#content, props: ({ ground }) => ({ ...alert, ground }), settle: answered, close: () => Effect.succeedSome(false) }));
 }
 
-class Prompt extends Command.Service<Prompt>()('@rasm/tui/Dialog/Prompt', { args: { ...Frame, ...Field, ...Check }, success: Schema.Option(Schema.String) }) {
-    static readonly open = ({ label, placeholder, initial, required, rules, ...form }: Command.ArgsOf<typeof Frame & typeof Field & typeof Check>) => {
-        const shown = { ...form, ...UndefinedOr.match(initial, { onUndefined: () => ({}), onDefined: (value) => ({ initial: { value } }) }) };
-        return UndefinedOr.match(required, {
-            onUndefined: () => Form.run({ ...shown, fields: { value: { label, placeholder, rules } } }).pipe(Effect.map(Option.flatMap(({ value }) => value))),
-            onDefined: (message) => Form.run({ ...shown, fields: { value: { label, placeholder, rules, required: message } } }).pipe(Effect.map(Option.map(({ value }) => value))),
-        });
-    };
+class Prompt extends Command.Service<Prompt>()('@rasm/tui/Dialog/Prompt', {
+    args: {
+        ...Frame,
+        ...Struct.Record(['label', 'submit'], Schema.String),
+        ...Struct.Record(['placeholder', 'initial', 'required'], Schema.optionalKey(Schema.String)),
+        rules: Schema.declare((rule): rule is Validation.Rule<string> => Array.isArray(rule) && Predicate.isTupleOf(rule, 2) && Predicate.isFunction(rule[0])).pipe(Schema.Array, Schema.optionalKey),
+    },
+    success: Schema.Option(Schema.String),
+}) {
+    static readonly open = ({ label, placeholder, initial, required, rules, ...form }: Parameters<typeof Prompt.make>[0]) =>
+        Form.run({ ...form, initial: UndefinedOr.map(initial, (value) => ({ value })), fields: { value: { label, placeholder, rules, required: UndefinedOr.map(required, Function.constant) } } }).pipe(Effect.map(Option.flatMap(Struct.get('value'))));
 }
 
 class Choose extends Command.Service<Choose>()('@rasm/tui/Dialog/Choose', { args: { ...Frame, ...Listing }, success: Schema.Option(List.Item) }) {
@@ -95,7 +94,7 @@ class Choose extends Command.Service<Choose>()('@rasm/tui/Dialog/Choose', { args
                 ),
     });
 
-    static readonly open = ({ title, placement, ...listing }: Command.ArgsOf<typeof Frame & typeof Listing>) =>
+    static readonly open = ({ title, placement, ...listing }: Parameters<typeof Choose.make>[0]) =>
         Overlay.use((overlay) => overlay.open({ frame: { title }, placement, result: Choose.success, content: Choose.#content, props: ({ ground }) => ({ ...listing, ground }), settle: answered, close: () => Effect.succeedSome(Option.none()) }));
 }
 

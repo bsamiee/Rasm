@@ -22,7 +22,7 @@ const CHUNK = 1400;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const post = (body: Uint8Array) => HttpClientRequest.post(TARGET).pipe(HttpClientRequest.bodyUint8Array(body, 'application/octet-stream'));
+const post = (body: Uint8Array) => HttpClientRequest.bodyUint8Array(HttpClientRequest.post(TARGET), body);
 const header = (message: HttpClientRequest.HttpClientRequest, name: string) => Option.getOrThrow(Headers.get(message.headers, name));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -86,9 +86,7 @@ describe('@rasm/http', () => {
                 return [size, { request: post(body), digest: `sha-256=:${hash('sha256', body, 'base64')}:` }] as const;
             });
             yield* Effect.promise(() =>
-                Workload.measure(bench, inputs, (workload) => [
-                    workload('messageSignature.sign MiB', { work: ({ request }) => run(scheme.sign([key], request)), verify: (signed, { digest }) => assert.strictEqual(header(signed, 'content-digest'), digest), digest: (signed) => header(signed, 'content-digest') }),
-                ]),
+                Workload.measure(bench, inputs, (workload) => [workload('messageSignature.sign MiB', { work: ({ request }) => run(scheme.sign([key], request)), verify: (signed, { digest }) => assert.strictEqual(header(signed, 'content-digest'), digest), digest: (signed) => header(signed, 'content-digest') })]),
             );
         }).pipe(Effect.scoped, Effect.runPromise));
 

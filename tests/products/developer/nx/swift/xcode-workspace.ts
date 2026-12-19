@@ -5,7 +5,6 @@ import { Formatter, Record } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const IDENTIFIER = 'A10000000000000000000002';
 const PLUGINS = [import.meta.resolve('@rasm/nx-swift/package.json'), import.meta.resolve('@rasm/nx/package.json')] as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -43,7 +42,8 @@ const test = Workspace.it
                 }: { readonly project?: { readonly files?: readonly unknown[]; readonly 'build-settings'?: Readonly<Record<string, string>>; readonly [key: string]: unknown }; readonly target?: Readonly<Record<string, unknown>>; readonly actions?: string } = {},
             ) => {
                 const name = basename(container, '.xcodeproj');
-                const reference = `<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${IDENTIFIER}" BuildableName="${name}.app" BlueprintName="${name}" ReferencedContainer="container:${basename(container)}"/>`;
+                const app = { name, id: 'A10000000000000000000002', product: `Products/${name}.app`, 'product-type': 'application', 'build-phases': ['compile-sources', 'frameworks', 'resources'], ...target };
+                const reference = `<BuildableReference BuildableIdentifier="primary" BlueprintIdentifier="${app.id}" BuildableName="${basename(app.product)}" BlueprintName="${app.name}" ReferencedContainer="container:${basename(container)}"/>`;
                 return {
                     [join(container, 'project.xcproj')]: Formatter.formatJson({
                         'default-configuration': 'Release',
@@ -51,7 +51,7 @@ const test = Workspace.it
                         localizations: { development: 'en', supported: ['Base'] },
                         ...project,
                         files: [{ kind: 'folder', path: 'Sources', 'target-membership': [name] }, ...files, { kind: 'group', name: 'Products', children: [{ path: `<PRODUCTS>/${name}.app`, id: 'A10000000000000000000001', type: 'wrapper.application', index: false }] }],
-                        targets: [{ name, id: IDENTIFIER, product: `Products/${name}.app`, 'product-type': 'application', 'build-phases': ['compile-sources', 'frameworks', 'resources'], ...target }],
+                        targets: [app],
                         'build-settings': { MARKETING_VERSION: '0.1.0', PRODUCT_NAME: '$(TARGET_NAME)', SDKROOT: 'macosx', ...settings },
                     }),
                     [join(container, 'xcshareddata/xcschemes', `${name}.xcscheme`)]:
@@ -63,16 +63,16 @@ const test = Workspace.it
         'scheme',
         { scope: 'file' },
         ({}) =>
-            (container: string, name: string, { builds, tests = [], plans = [], folder = '', projects = [] }: { readonly builds: readonly string[]; readonly tests?: readonly string[]; readonly plans?: readonly string[]; readonly folder?: string; readonly projects?: readonly string[] }) => ({
+            (container: string, name: string, { builds, tests = [], plans = [], folder = '.', projects = [] }: { readonly builds: readonly string[]; readonly tests?: readonly string[]; readonly plans?: readonly string[]; readonly folder?: string; readonly projects?: readonly string[] }) => ({
                 [join(container, 'contents.xcworkspacedata')]: `<?xml version="1.0" encoding="UTF-8"?>\n<Workspace version="1.0">${[folder, ...projects].map((group) => `<FileRef location="group:${group}"/>`).join('')}</Workspace>\n`,
                 [join(container, 'xcshareddata/xcschemes', `${name}-Package.xcscheme`)]: [
                     '<?xml version="1.0" encoding="UTF-8"?>\n<Scheme LastUpgradeVersion="2720" version="1.7"><BuildAction parallelizeBuildables="YES" buildImplicitDependencies="YES"><BuildActionEntries>',
                     ...builds.map((target) => `<BuildActionEntry buildForTesting="YES" buildForRunning="YES" buildForProfiling="YES" buildForArchiving="YES" buildForAnalyzing="YES">${packaged(target, folder)}</BuildActionEntry>`),
-                    '</BuildActionEntries></BuildAction><TestAction buildConfiguration="Debug"><Testables>',
-                    ...tests.map((target) => `<TestableReference skipped="NO">${packaged(target, folder)}</TestableReference>`),
-                    '</Testables><TestPlans>',
-                    ...plans.map((plan, index) => `<TestPlanReference reference="container:${plan}.xctestplan"${index === 0 ? ' default="YES"' : ''}/>`),
-                    '</TestPlans></TestAction></Scheme>\n',
+                    '</BuildActionEntries></BuildAction><TestAction buildConfiguration="Debug" shouldUseLaunchSchemeArgsEnv="YES">',
+                    ...(plans.length === 0
+                        ? ['<Testables>', ...tests.map((target) => `<TestableReference skipped="NO">${packaged(target, folder)}</TestableReference>`), '</Testables>']
+                        : ['<TestPlans>', ...plans.map((plan, index) => `<TestPlanReference reference="container:${plan}.xctestplan"${index === 0 ? ' default="YES"' : ''}/>`), '</TestPlans>']),
+                    '</TestAction></Scheme>\n',
                 ].join(''),
             }),
     )

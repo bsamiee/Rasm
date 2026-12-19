@@ -5,7 +5,7 @@ import { pathToFileURL } from 'node:url';
 import plugin from '@rasm/nx-typescript';
 import { typegen } from '@rasm/nx-typescript/executors/typegen/executor';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Option } from 'effect';
+import { Array, Option } from 'effect';
 import { expect } from 'vitest';
 
 const { it } = Workspace;
@@ -32,11 +32,12 @@ const CONFIG_MANIFEST = Option.fromUndefinedOr(findPackageJSON('@cloudflare/conf
 it.for([false, true])('writes Worker binding declarations with runtime types %s, leaving an identical file untouched', async (includeRuntime, { workspace }) => {
     const graph = await workspace.install(CONFIG_MANIFEST).write(EDGE).graph(plugin);
     const task = { graph, project: 'edge', target: 'typegen' };
-    const outputPath = 'apps/edge/.cloudflare/types/index.d.ts';
-    const output = join(workspace.root, outputPath);
+    const outputs = Workspace.outputs(task);
     const options = { includeRuntime };
 
-    expect(Workspace.outputs(task)).toStrictEqual([outputPath]);
+    expect(outputs).toStrictEqual(['apps/edge/.cloudflare/types/index.d.ts']);
+
+    const output = join(workspace.root, Array.head(outputs).pipe(Option.getOrThrow));
 
     await workspace.execute(typegen, task, options);
 

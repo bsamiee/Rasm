@@ -25,7 +25,7 @@ test.for([
             'apps/e2e/playwright.config.js': "require('../../tools/pw/base.js');\nmodule.exports = { reporter: [['html', { outputFolder: '../../reports/e2e' }], ['junit']] };\n",
         })
         .graph(plugin, options);
-    const { command, cwd, env = {} } = Schema.decodeUnknownSync(Schema.Struct({ command: Schema.String, cwd: Schema.String, env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }))(graph.nodes['e2e']?.data.targets?.['test']?.options);
+    const { commands, cwd, env = {} } = Schema.decodeUnknownSync(Schema.Struct({ commands: Schema.String.pipe(Schema.NonEmptyArray, Schema.NonEmptyArray), cwd: Schema.String, env: Schema.optionalKey(Schema.Record(Schema.String, Schema.String)) }))(graph.nodes['e2e']?.data.targets?.['test']?.options);
 
-    expect([Workspace.unportable(graph), [command, cwd, ...Record.values(env)].filter((stated) => stated.includes('\\'))]).toStrictEqual([[], []]);
+    expect([Workspace.unportable(graph), [...commands.flat(), cwd, ...Record.values(env)].filter((stated) => stated.includes('\\'))]).toStrictEqual([[], []]);
 });

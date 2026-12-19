@@ -89,26 +89,20 @@ const scopedPlugins = Record.fromIterableWith(SCOPES, (scope) => [`./${scope}.mj
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('executor inputs', () => {
-    it.for(['check--runner', 'check', 'nx-release-publish'])('app:%s hashes the modules its executor loads from every workspace package, and no other file of them', async (target, { workspace }) => {
+    it('hashes the executor import closure for the runner and aggregate but excludes it for the shell target', async ({ workspace }) => {
         const graph = await workspace
             .write(provider)
             .install(...['runner', 'shared', 'deep'].map((tool) => pathToFileURL(join(workspace.root, 'tools', tool, 'package.json')).href))
             .graph(executing('@acme/runner:run'));
 
-        const { files } = await workspace.planned({ graph, project: 'app', target });
+        const targets = ['check--runner', 'check', 'nx-release-publish', 'check--shell'];
+        const paths = await Array.fromAsync(targets, async (target) => {
+            const { files } = await workspace.planned({ graph, project: 'app', target });
+            return [target, files.filter((file) => file.startsWith('tools/')).toSorted()] as const;
+        });
+        const closure = ['tools/deep/index.ts', 'tools/runner/executors/run/executor.ts', 'tools/runner/executors/run/schema.json', 'tools/runner/executors/run/script.py', 'tools/runner/late.ts', 'tools/shared/index.ts'];
 
-        expect(files.filter((file) => file.startsWith('tools/')).toSorted()).toStrictEqual(['tools/deep/index.ts', 'tools/runner/executors/run/executor.ts', 'tools/runner/executors/run/schema.json', 'tools/runner/executors/run/script.py', 'tools/runner/late.ts', 'tools/shared/index.ts']);
-    });
-
-    it('app:check--shell hashes none of them, as it runs another executor', async ({ workspace }) => {
-        const graph = await workspace
-            .write(provider)
-            .install(pathToFileURL(join(workspace.root, 'tools/runner/package.json')).href)
-            .graph(executing('@acme/runner:run'));
-
-        const { files } = await workspace.planned({ graph, project: 'app', target: 'check--shell' });
-
-        expect(files.filter((file) => file.startsWith('tools/'))).toStrictEqual([]);
+        expect(Object.fromEntries(paths)).toStrictEqual({ 'check--runner': closure, check: closure, 'nx-release-publish': closure, 'check--shell': [] });
     });
 
     it.for([

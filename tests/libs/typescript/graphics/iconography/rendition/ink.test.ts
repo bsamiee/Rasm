@@ -1,5 +1,4 @@
 import { assert, describe, it } from '@effect/vitest';
-import { assertInstanceOf } from '@effect/vitest/utils';
 import { Color } from '@rasm/color/color';
 import { Ink } from '@rasm/iconography/rendition/ink';
 import { Master } from '@rasm/iconography/source/master';
@@ -8,7 +7,7 @@ import { Path } from '@rasm/vector/path';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
 import { Region } from '@rasm/vector/region';
-import { Effect, Option, Record, Schema } from 'effect';
+import { Option, Record, Result, Schema } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -78,10 +77,7 @@ describe(Ink, () => {
         );
     });
 
-    it.effect(
-        'refuses a canvas without area',
-        Effect.fnUntraced(function* () {
-            assertInstanceOf(yield* Effect.flip(Schema.decodeEffect(Ink)({ canvas: { x: 0, y: 0, width: 0, height: 24 }, layers: [] })), Schema.SchemaError);
-        }),
-    );
+    it('refuses a canvas without area', () => {
+        assert.isTrue(Result.isFailure(Schema.decodeResult(Ink)({ ...Schema.encodeSync(Ink)(ICON), canvas: { x: 0, y: 0, width: 0, height: 24 } })));
+    });
 });

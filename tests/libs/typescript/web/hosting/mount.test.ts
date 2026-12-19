@@ -25,7 +25,7 @@ const serve = ({ served, schedules }: Pick<ReturnType<typeof makeMount<App['env'
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
-    'keeps liveness independent from readiness and rejects readiness while draining',
+    'keeps liveness independent from dependency failure and draining readiness',
     Effect.fnUntraced(function* () {
         const ready = yield* Ref.make(true);
         const mount = makeMount(App.make({ name: 'drawing', env: {} }), () => Layer.empty, {
@@ -38,16 +38,14 @@ it.effect(
             ),
         });
         const { handler } = yield* serve(mount);
-        const request = (probe: string) => Effect.promise(() => handler(new Request(`https://drawing.example${probe}`)));
-        assert.strictEqual((yield* request('/readyz')).status, 204);
-        yield* Ref.set(ready, false);
-        assert.strictEqual((yield* request('/readyz')).status, 503);
-        assert.strictEqual((yield* request('/livez')).status, 204);
-        yield* Ref.set(ready, true);
-        assert.strictEqual((yield* request('/readyz')).status, 204);
-        yield* mount.draining;
-        assert.strictEqual((yield* request('/readyz')).status, 503);
-        assert.strictEqual((yield* request('/livez')).status, 204);
+        const states = [Effect.void, Ref.set(ready, false), Ref.set(ready, true), mount.draining];
+        const probes = Effect.forEach(['/readyz', '/livez'], (path) => Effect.promise(() => handler(new Request(`https://drawing.example${path}`)).then(({ status }) => status)));
+        assert.deepStrictEqual(yield* Effect.forEach(states, (state) => Effect.andThen(state, probes)), [
+            [204, 204],
+            [503, 204],
+            [204, 204],
+            [503, 204],
+        ]);
     }),
 );
 

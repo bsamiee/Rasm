@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer';
 import { assert, layer, vi } from '@effect/vitest';
 import { assertInstanceOf, assertNone, assertSome } from '@effect/vitest/utils';
 import { Ffi } from '@rasm/darwin/ffi';
@@ -6,6 +7,8 @@ import { Keychain } from '@rasm/darwin/frameworks/keychain';
 import { Effect, Layer, Option, Schema } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const decodePointer = Schema.decodeUnknownSync(Schema.BigInt);
 
 const answering = Effect.fnUntraced(function* (response: Parameters<CoreFoundation['Service']['createValue']>[0], status: number = 0) {
     const [{ functions }, cf, stack] = yield* Effect.all([Ffi, CoreFoundation, Ffi.scopedStack]);
@@ -56,13 +59,13 @@ layer(Layer.effect(Keychain, Keychain.make).pipe(Layer.provideMerge(Layer.effect
         'asks Security with the attribute and value names its headers define',
         Effect.fnUntraced(function* () {
             const [{ functions }, cf, keychain] = yield* Effect.all([Ffi, CoreFoundation, Keychain]);
-            const asked = vi.fn<(query: unknown) => void>();
+            const searches = vi.fn<(query: ReturnType<typeof cf.readValue>) => void>();
             vi.spyOn(functions, 'SecItemCopyMatching').mockImplementation((query) => {
-                asked(cf.readValue(Schema.decodeUnknownSync(Schema.BigInt)(query)));
+                searches(cf.readValue(decodePointer(query)));
                 return -25_300;
             });
-            yield* keychain.find({ kSecClass: 'kSecClassKey', kSecReturnAttributes: true, kSecMatchLimit: 'kSecMatchLimitAll', kSecAttrLabel: 'demo' });
-            assert.deepStrictEqual(asked.mock.calls, [[Option.some({ class: 'keys', r_Attributes: true, m_Limit: 'm_LimitAll', labl: 'demo' })]]);
+            assertNone(yield* keychain.find({ kSecClass: 'kSecClassKey', kSecReturnAttributes: true, kSecMatchLimit: 'kSecMatchLimitAll', kSecAttrLabel: 'demo' }));
+            assert.deepStrictEqual(searches.mock.calls, [[Option.some({ class: 'keys', r_Attributes: true, m_Limit: 'm_LimitAll', labl: 'demo' })]]);
         }),
     );
 
@@ -76,11 +79,11 @@ layer(Layer.effect(Keychain, Keychain.make).pipe(Layer.provideMerge(Layer.effect
     );
 
     suite.effect(
-        'reports a failed authentication as PermissionDenied',
+        'distinguishes failed authentication from a missing item',
         Effect.fnUntraced(function* () {
             const [{ functions }, keychain] = yield* Effect.all([Ffi, Keychain]);
             vi.spyOn(functions, 'SecItemCopyMatching').mockImplementation(yield* answering({ labl: 'discarded' }, -25_293));
-            assert.strictEqual((yield* Effect.flip(keychain.find({ kSecClass: 'kSecClassCertificate' }))).reason._tag, 'PermissionDenied');
+            assert.include((yield* Effect.flip(keychain.find({ kSecClass: 'kSecClassCertificate' }))).reason, { _tag: 'PermissionDenied', method: 'find', syscall: 'SecItemCopyMatching' });
         }),
     );
 
@@ -97,12 +100,16 @@ layer(Layer.effect(Keychain, Keychain.make).pipe(Layer.provideMerge(Layer.effect
         }),
     );
 
-    suite.effect.each([{ kSecReturnAttributes: true }, { kSecReturnData: true }, { kSecReturnPersistentRef: true }] as const)(
-        'returns the added item when asked by %o',
-        Effect.fnUntraced(function* (returning) {
+    suite.effect.each([
+        { returning: { kSecReturnAttributes: true }, raw: { class: 'genp', labl: 'created' }, expected: { kSecClass: 'kSecClassGenericPassword', kSecAttrLabel: 'created' } },
+        { returning: { kSecReturnData: true }, raw: Uint8Array.of(0, 254, 9), expected: Buffer.from('00fe09', 'hex') },
+        { returning: { kSecReturnPersistentRef: true }, raw: Uint8Array.of(13, 0, 127), expected: Buffer.from('0d007f', 'hex') },
+    ] as const)(
+        'returns the requested value for $returning',
+        Effect.fnUntraced(function* ({ returning, raw, expected }) {
             const [{ functions }, keychain] = yield* Effect.all([Ffi, Keychain]);
-            vi.spyOn(functions, 'SecItemAdd').mockImplementation(yield* answering({ class: 'genp', labl: 'created' }));
-            assertSome(yield* keychain.add({ kSecClass: 'kSecClassGenericPassword', ...returning }), { kSecClass: 'kSecClassGenericPassword', kSecAttrLabel: 'created' });
+            vi.spyOn(functions, 'SecItemAdd').mockImplementation(yield* answering(raw));
+            assertSome(yield* keychain.add({ kSecClass: 'kSecClassGenericPassword', ...returning }), expected);
         }),
     );
 
@@ -111,7 +118,7 @@ layer(Layer.effect(Keychain, Keychain.make).pipe(Layer.provideMerge(Layer.effect
         Effect.fnUntraced(function* () {
             const [{ functions }, keychain] = yield* Effect.all([Ffi, Keychain]);
             vi.spyOn(functions, 'SecItemAdd').mockReturnValue(-25_299);
-            assert.strictEqual((yield* Effect.flip(keychain.add({ kSecClass: 'kSecClassGenericPassword', kSecAttrLabel: 'created' }))).reason._tag, 'AlreadyExists');
+            assert.include((yield* Effect.flip(keychain.add({ kSecClass: 'kSecClassGenericPassword', kSecAttrLabel: 'created' }))).reason, { _tag: 'AlreadyExists', method: 'add', syscall: 'SecItemAdd' });
         }),
     );
 });

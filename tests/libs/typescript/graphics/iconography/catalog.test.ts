@@ -10,6 +10,7 @@ import { Digest } from 'effect/crypto';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const svgOf = (width: number, paint = 'currentColor') => `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${width}" fill="${paint}"><rect width="${width}" height="${width}"/></svg>`;
+const drawings = Effect.all([Master.parse(svgOf(16)), Master.parse(svgOf(24)), Master.parse(svgOf(32))]);
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -17,7 +18,7 @@ it.layer(Layer.merge(layer, Digest.layerWebCrypto))('Catalog', (suite) => {
     suite.effect(
         'holds the drawings of an icon from smallest to largest and refuses them out of order',
         Effect.fnUntraced(function* () {
-            const [small, medium, large] = yield* Effect.all([Master.parse(svgOf(16)), Master.parse(svgOf(24)), Master.parse(svgOf(32))]);
+            const [small, medium, large] = yield* drawings;
             assert.deepStrictEqual(Icon.of(large, small, medium).masters, [small, medium, large]);
             assert.deepStrictEqual(Icon.makeOption({ masters: [large, small] }), Option.none());
         }),
@@ -34,7 +35,8 @@ it.layer(Layer.merge(layer, Digest.layerWebCrypto))('Catalog', (suite) => {
     ])(
         'draws $target pixels from the $width pixel master, $reason',
         Effect.fnUntraced(function* ({ target, width }) {
-            const icon = Icon.of(yield* Master.parse(svgOf(32)), yield* Master.parse(svgOf(16)), yield* Master.parse(svgOf(24)));
+            const [small, medium, large] = yield* drawings;
+            const icon = Icon.of(large, small, medium);
             assert.strictEqual(icon.select(target).size.width, width);
         }),
     );

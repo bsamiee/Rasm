@@ -14,7 +14,9 @@ it.each([
     assert.deepStrictEqual([tagFromString(text), tagToString(tag)], [tag, written]);
 });
 
-it.prop('converts every tag of one to four printable ASCII characters back to itself padded with spaces to four', { codes: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0x20, maximum: 0x7e }))).check(Schema.isBetweenLength(1, 4)) }, ({ codes }) => {
-    const text = String.fromCharCode(...codes);
-    assert.strictEqual(tagToString(tagFromString(text)), text.padEnd(4, ' '));
+it.prop('packs printable ASCII into four big-endian bytes with a space for each missing character', { codes: Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0x20, maximum: 0x7e }))).check(Schema.isBetweenLength(1, 5)) }, ({ codes }) => {
+    const bytes = Uint8Array.of(0x20, 0x20, 0x20, 0x20);
+    bytes.set(codes.slice(0, bytes.length));
+    const tag = new DataView(bytes.buffer).getUint32(0);
+    assert.deepStrictEqual([tagFromString(String.fromCharCode(...codes)), tagToString(tag)], [tag, String.fromCharCode(...bytes)]);
 });

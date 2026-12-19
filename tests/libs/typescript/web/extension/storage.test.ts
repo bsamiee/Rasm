@@ -10,9 +10,10 @@ it.for([
     { stored: { visits: 'three' }, expected: [] },
     { stored: {}, expected: [] },
 ])('reads $expected from $stored', async ({ stored, expected }, { page }) => {
-    const read = await page.evaluate((items) => {
+    const read = await page.evaluate(async (items) => {
         const { modules } = globalThis.window;
-        return modules.Storage.set('session', items).pipe(modules.Effect.andThen(modules.Storage.get('session', 'visits', modules.Schema.Record(modules.Schema.String, modules.Schema.Finite))), modules.Effect.map(modules.Option.toArray), modules.Effect.runPromise);
+        await browser.storage.session.set<Record<string, unknown>>({ ...items, unrelated: { visits: 99 } });
+        return modules.Storage.get('session', 'visits', modules.Schema.Record(modules.Schema.String, modules.Schema.Finite)).pipe(modules.Effect.map(modules.Option.toArray), modules.Effect.runPromise);
     }, stored);
 
     expect(read).toStrictEqual(expected);
@@ -23,9 +24,10 @@ it.for([
     { stored: { seed: 'ruby' }, expected: { seed: 'ruby', accent: 'gold' } },
     { stored: { seed: '', accent: 'ruby' }, expected: { seed: 'teal', accent: 'gold' } },
 ])('reads $expected from defaults beneath $stored', async ({ stored, expected }, { page }) => {
-    const read = await page.evaluate((items) => {
+    const read = await page.evaluate(async (items) => {
         const { modules } = globalThis.window;
-        return modules.Storage.set('sync', items).pipe(modules.Effect.andThen(modules.Storage.getMany('sync', { seed: 'teal', accent: 'gold' }, modules.Schema.Struct({ seed: modules.Schema.NonEmptyString, accent: modules.Schema.NonEmptyString }))), modules.Effect.runPromise);
+        await browser.storage.sync.set<Record<string, unknown>>({ ...items, spare: 'silver' });
+        return modules.Effect.runPromise(modules.Storage.getMany('sync', { seed: 'teal', accent: 'gold' }, modules.Schema.Struct({ seed: modules.Schema.NonEmptyString, accent: modules.Schema.NonEmptyString })));
     }, stored);
 
     expect(read).toStrictEqual(expected);
@@ -93,15 +95,15 @@ it('stores text and bytes as a key-value store, and reads other values as missin
 });
 
 it.for([
-    { prefix: 'page/', left: ['ink'] },
-    { prefix: 'layer/', left: ['ink', 'page/1', 'page/2'] },
+    { prefix: 'page/', left: ['ink', 'old/page/1', 'page'] },
+    { prefix: 'layer/', left: ['ink', 'old/page/1', 'page', 'page/1', 'page/2'] },
     { prefix: '', left: [] },
 ])('keeps $left when a key-value store clears prefix "$prefix"', async ({ prefix, left }, { page }) => {
     const kept = await page.evaluate((cleared) => {
         const { modules } = globalThis.window;
         return modules.Effect.gen(function* () {
             const store = yield* modules.KeyValueStore.KeyValueStore;
-            yield* modules.Storage.set('local', { 'page/1': 'a', 'page/2': 'b', ink: 'c' });
+            yield* modules.Effect.promise(() => browser.storage.local.set({ 'page/1': 'a', 'page/2': 'b', ink: 'c', page: 'd', 'old/page/1': 'e' }));
             yield* store.clearPrefix(cleared);
             return { keys: (yield* store.keys).toSorted(), size: yield* store.size };
         }).pipe(modules.Effect.provide(modules.Storage.keyValueStore('local')), modules.Effect.runPromise);

@@ -30,29 +30,25 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
     static readonly Events = RpcGroup.make(Rpc.make('events', { success: UxpPeer.Event, error: Schema.ErrorInstance(), stream: true }));
     static readonly Evaluate = Object.assign(EvaluateGroup, {
         Result,
-        layer: <E extends typeof Failure.Type, R = never>(evaluate: (code: string, label: string) => Effect.Effect<Option.Option<Schema.Json>, E, R>) => EvaluateGroup.toLayer({ evaluate: ({ code, label }) => Effect.map(evaluate(code, label), (result) => ({ result })) }),
+        bind: <E extends typeof Failure.Type, R = never>(evaluate: (code: string, label: string) => Effect.Effect<typeof Result.Type.result, E, R>) => [EvaluateGroup, EvaluateGroup.toLayer({ evaluate: ({ code, label }) => Effect.map(evaluate(code, label), (result) => ({ result })) })] as const,
         wrapBody: (body: string, awaits: boolean) => `((alert, confirm, prompt) => ${awaits ? 'async ' : ''}function body() {\n${body}\n})((...message) => undefined, (...message) => false, (...message) => null)`,
         formatLabel: (body: string) => `Run ${Array.findFirst(String.linesIterator(body), String.hasNonWhitespace).pipe(Option.match({ onNone: () => 'script', onSome: String.trim }))}`,
     });
-    static readonly Render = Object.assign(RenderGroup, {
-        layer: <E extends typeof Failure.Type, R = never>(render: (target: Specifier) => Effect.Effect<{ readonly image: Schema.Uint8Array['Type']; readonly width: number; readonly height: number }, E, R>) => RenderGroup.toLayer({ render: ({ target }) => render(target) }),
-    });
+    static readonly Render = Object.assign(RenderGroup, { bind: <E extends typeof Failure.Type, R = never>(render: (target: Specifier) => Effect.Effect<Rpc.Success<RpcGroup.Rpcs<typeof RenderGroup>>, E, R>) => [RenderGroup, RenderGroup.toLayer({ render: ({ target }) => render(target) })] as const });
 
     // --- [OPERATIONS]
 
     static readonly group = <R extends Rpc.Any>(rpcs: RpcGroup.RpcGroup<R>) => UxpPeer.Events.merge(rpcs.middleware(Dialogs));
-    static readonly connect = Effect.fnUntraced(function* <Rpcs extends Rpc.Any, EA, RA, EH, RH, RD = never, EE extends Error = never, RE = never>(
+    static readonly connect = Effect.fnUntraced(function* <const Protocol extends readonly (readonly [RpcGroup.Any, Layer.Any])[], EA, RA, RD = never, EE extends Error = never, RE = never>(
         manifest: typeof UxpManifest.Identity.Type,
         {
             application,
-            group,
-            handlers,
+            protocol,
             events = Stream.empty,
             dialogs = Effect.void,
         }: {
             readonly application: Effect.Effect<UxpPeer['application'], EA, RA>;
-            readonly group: RpcGroup.RpcGroup<Rpcs>;
-            readonly handlers: Layer.Layer<Rpc.ToHandler<Rpcs>, EH, RH>;
+            readonly protocol: Protocol & { readonly [I in keyof Protocol]: Rpc.ToHandler<RpcGroup.Rpcs<Protocol[I][0]>> extends Layer.Success<Protocol[I][1]> ? Protocol[I] : never };
             readonly events?: Stream.Stream<typeof UxpPeer.Event.Type, EE, RE>;
             readonly dialogs?: Effect.Effect<unknown, ObjectModelError, Scope.Scope | RD>;
         },
@@ -69,7 +65,9 @@ class UxpPeer extends Schema.Class<UxpPeer, { readonly brand: unique symbol }>('
             Effect.map((services) => Dialogs.of((request) => Effect.updateContext(dialogs, (scope: Context.Context<Scope.Scope>) => Context.merge(services, scope)).pipe(Effect.andThen(request), Effect.scoped))),
             Layer.effect(Dialogs),
         );
-        return yield* Peer.dial(UxpPeer.group(group), { url: new URL(UxpPeer.path, endpoint), peer: identity, concurrency: 1 }).pipe(Layer.provide([handlers, gate, UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) }), RpcSerialization.layerJson]), Layer.launch);
+        const group = RpcGroup.make().merge(...protocol.map((entry: Protocol[number]): Protocol[number][0] => entry[0]));
+        const handlers = protocol.map((entry: Protocol[number]): Protocol[number][1] => entry[1]);
+        return yield* Peer.dial(UxpPeer.group(group), { url: new URL(UxpPeer.path, endpoint), peer: identity, concurrency: 1 }).pipe(Layer.provide([gate, UxpPeer.Events.toLayer({ events: () => Rpc.fork(events) }), RpcSerialization.layerJson, ...handlers]), Layer.launch);
     });
     static readonly listener = (origin: string = UxpPeer.origin) => ({ path: UxpPeer.path, origin: OriginPolicy.make({ trustedOrigins: [origin] }), peer: UxpPeer, key: ({ application, plugin }: UxpPeer) => `${plugin} in ${Predicate.isString(application) ? application : application.href}` });
     static readonly runsIn =

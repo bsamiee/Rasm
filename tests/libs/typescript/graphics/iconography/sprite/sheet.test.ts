@@ -114,9 +114,11 @@ layer(Layer.merge(Path.layer, Digest.layerWebCrypto))('SpriteSheet', (it) => {
         Effect.fnUntraced(function* () {
             const gradient = yield* Master.parse('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><defs><linearGradient id="g"/></defs><rect fill="url(#g)"/></svg>');
             const plain = yield* SpriteSheet.build({ mark: gradient });
-            const [taken = ''] = attributesOf(yield* elementsOf(plain), 'linearGradient').map(({ id }) => id);
-            const [renamed] = attributesOf(yield* elementsOf(yield* SpriteSheet.build({ [taken]: gradient })), 'linearGradient').map(({ id }) => id);
+            const taken = Option.getOrThrow(Array.findFirst(attributesOf(yield* elementsOf(plain), 'linearGradient'), ({ id }) => Option.fromUndefinedOr(id)));
+            const recolored = yield* elementsOf(yield* SpriteSheet.build({ [taken]: gradient }));
+            const renamed = Option.getOrThrow(Array.findFirst(attributesOf(recolored, 'linearGradient'), ({ id }) => Option.fromUndefinedOr(id)));
             assert.notStrictEqual(renamed, taken);
+            assert.deepStrictEqual(attributesOf(recolored, 'rect'), [{ fill: `url(#${renamed})` }]);
         }),
     );
 

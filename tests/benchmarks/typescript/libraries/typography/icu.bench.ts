@@ -30,15 +30,17 @@ describe('icu', () => {
         const turkish = Locale.fromString('tr');
         await Workload.measure(
             bench,
-            [100, 20_000].map((length) => [length, { mixed: passage('mixed', length), turkish: passage('turkish', length) }] as const),
+            [100, 20_000].map((length) => {
+                const mixed = passage('mixed', length);
+                return [length, { mixed, turkish: passage('turkish', length), grapheme: boundaries(mixed, 'grapheme'), word: boundaries(mixed, 'word'), characters: Array.fromIterable(mixed).flatMap((character) => Array.replicate(character, ENCODER.encode(character).length)) }] as const;
+            }),
             (workload) => [
                 workload('segmenter.segment chars', {
                     work: ({ mixed }) => ({ lines: [...line.segment(mixed)], words: [...word.segment(mixed)], graphemes: [...grapheme.segment(mixed)] }),
-                    verify: ({ lines, words, graphemes }, { mixed }) => {
-                        assert.deepStrictEqual(graphemes, boundaries(mixed, 'grapheme'));
-                        assert.deepStrictEqual(words, boundaries(mixed, 'word'));
+                    verify: ({ lines, words, graphemes }, { mixed, grapheme: expectedGraphemes, word: expectedWords }) => {
+                        assert.deepStrictEqual([graphemes, words], [expectedGraphemes, expectedWords]);
                         assert.deepStrictEqual([lines.at(0), lines.at(-1)], [0, mixed.length]);
-                        assert.isTrue(lines.every((boundary) => boundary === 0 || boundary === mixed.length || mixed[boundary - 1] === ' ' || mixed[boundary - 1] === '-'));
+                        assert.isTrue(lines.includes(mixed.indexOf(' ') + 1) && lines.every((boundary, index) => boundary === 0 || (boundary > (lines[index - 1] ?? 0) && (boundary === mixed.length || mixed[boundary - 1] === ' ' || mixed[boundary - 1] === '-'))));
                     },
                 }),
                 workload('bidi.reorderVisual chars', {
@@ -47,11 +49,12 @@ describe('icu', () => {
                         const levels = Array.makeBy(paragraph.size, (index) => paragraph.levelAt(index));
                         return { levels, visual: [...bidi.reorderVisual(levels).asSlice] };
                     },
-                    verify: ({ levels, visual }, { mixed }) => {
-                        const characters = Array.fromIterable(mixed).flatMap((character) => Array.replicate(character, ENCODER.encode(character).length));
+                    verify: ({ levels, visual }, { characters }) => {
                         assert.strictEqual(levels.length, characters.length);
                         assert.isTrue(Array.zipWith(levels, characters, (level, character) => (Bidi.levelIsRtl(level) ? !LEFT_TO_RIGHT.test(character) : !RIGHT_TO_LEFT.test(character))).every(Boolean));
                         assert.deepStrictEqual(visual.toSorted(Order.Number), Array.makeBy(characters.length, identity));
+                        const positions = new Map(visual.map((logical, visualIndex) => [logical, visualIndex]));
+                        assert.isTrue(levels.every((level, logical) => level % 2 === 0 || levels[logical + 1] !== level || (positions.get(logical) ?? -1) > (positions.get(logical + 1) ?? -1)));
                     },
                 }),
                 workload('CaseMapper.uppercase Turkish chars', { work: ({ turkish: text }) => CaseMapper.uppercaseWithCompiledData(text, turkish), verify: (output, { turkish: text }) => assert.strictEqual(output, text.toLocaleUpperCase('tr')) }),

@@ -16,20 +16,10 @@ declare global {
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const modules = {
-    Effect,
-    Fiber,
-    KeyValueStore,
-    Message,
-    Option,
-    Schema,
-    Scripting,
-    Storage,
-    Stream,
-    findTab: async (url: string) => {
-        const [tab] = await browser.tabs.query({ url });
-        return Option.getOrThrow(Option.fromNullishOr(tab?.id));
-    },
-    overlay: path,
+const findTab = async (url: string) => {
+    const [tab] = await browser.tabs.query({ url });
+    return Option.getOrThrow(Option.fromNullishOr(tab?.id));
 };
+
+const modules = { Effect, Fiber, KeyValueStore, Message, Option, Schema, Scripting, Storage, Stream, findTab, injectOverlay: async (url: string) => Effect.runPromise(Scripting.inject({ tabId: await findTab(url) }, { kind: 'script', file: path })) };
 Object.assign(globalThis, { modules: { ...modules, ContentUi } });

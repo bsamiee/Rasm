@@ -1,5 +1,6 @@
+import { Buffer } from 'node:buffer';
 import { assert, layer } from '@effect/vitest';
-import { PDF, PdfArray, PdfStream } from '@libpdf/core';
+import { PDF, PdfArray, PdfName, PdfStream } from '@libpdf/core';
 import { Kura } from '@rasm/pdf/conformance/kura';
 import { Validation } from '@rasm/pdf/conformance/validation';
 import { PdfError } from '@rasm/pdf/errors';
@@ -15,19 +16,18 @@ layer(Layer.effect(Kura, Kura.make()))('Validation', (it) => {
             const kura = yield* Kura;
             const plain = yield* samplePdf({ lines: ['Validation body'] });
             const { pdf } = yield* kura.convert(plain, Option.some('2b'));
-            const [before, after] = yield* Effect.forEach([plain, pdf], (bytes) => Validation.validate(bytes, '2b'));
-            assert.deepStrictEqual([before?.compliant, after?.compliant], [false, true]);
-            assert.sameMembers([...new Set(before?.findings.map(({ source }) => source))], ['kura', 'page-validation']);
+            const [before, after] = yield* Effect.all([Validation.validate(plain, '2b'), Validation.validate(pdf, '2b')]);
+            assert.deepStrictEqual([before.compliant, new Set(before.findings.map(({ source }) => source)), after], [false, new Set(['kura', 'page-validation']), { compliant: true, findings: [] }]);
         }),
     );
 
     it.effect(
-        'names the clause and pages of a broken rule',
+        'reports a missing embedded font as a document-level rule violation',
         Effect.fnUntraced(function* () {
-            const { findings } = yield* Validation.validate(yield* samplePdf({ lines: ['Validation body'] }), '2b');
+            const { findings } = yield* Validation.validate(yield* samplePdf({}, { lines: ['Validation body'] }), '2b');
             const embedding = findings.filter(({ clause }) => Option.contains(clause, '6.2.11.4.1'));
             assert.isNotEmpty(embedding);
-            assert.isTrue(embedding.every(({ severity, source }) => severity === 'Error' && source === 'page-validation'));
+            assert.isTrue(embedding.every(({ severity, source, pages }) => severity === 'Error' && source === 'page-validation' && pages.length === 0));
         }),
     );
 
@@ -41,10 +41,11 @@ layer(Layer.effect(Kura, Kura.make()))('Validation', (it) => {
             const { pdf } = yield* kura.convert(yield* samplePdf({ lines: ['Validation body'] }), Option.some('2b'));
             const document = yield* Effect.promise(() => PDF.load(pdf));
             const page = yield* Effect.fromNullishOr(document.getPage(0));
-            const data = 'q Q\r';
-            page.dict.set('Contents', PdfArray.of(...Array.fromNullishOr(page.dict.get('Contents')), document.context.register(new PdfStream([], new TextEncoder().encode(data)))));
+            const stream = new PdfStream([], new TextEncoder().encode('q Q\r'));
+            page.dict.set(PdfName.Contents, PdfArray.of(...Array.fromNullishOr(page.dict.get(PdfName.Contents)), document.context.register(stream)));
             const saved = yield* Effect.promise(() => document.save({ incremental: true, compressStreams: false }));
-            const bytes = saved.with(new TextDecoder('latin1').decode(saved).indexOf(`>>\nstream\n${data}\nendstream`) - 1, String(declared).charCodeAt(0));
+            const length = Buffer.from(saved.buffer, saved.byteOffset, saved.byteLength).indexOf(`>>\nstream\n${new TextDecoder().decode(stream.data)}\nendstream`) - 1;
+            const bytes = saved.with(length, String(declared).charCodeAt(0));
             const { compliant, findings } = yield* Validation.validate(bytes, '2b');
             assert.deepStrictEqual(
                 {

@@ -38,7 +38,7 @@ it.each([
     { locales: 'en', value: 7, total: 9, shown: '7' },
     { locales: 'en', value: 7, total: 10, shown: '07' },
     { locales: 'en', value: 1200, total: 1500, shown: '1200' },
-    { locales: 'ar-EG', value: 7, total: 100, shown: '٠٠٧' },
+    { locales: 'en-u-nu-mathmono', value: 9, total: 10, shown: '𝟶𝟿' },
 ])('pads $value of $total in $locales to $shown without grouping', ({ locales, value, total, shown }) => {
     assert.strictEqual(new Format({ locales }).numeral(value, total), shown);
 });
@@ -77,9 +77,9 @@ it.each([
 });
 
 it.each([
-    { offset: Duration.millis(59_400), shown: 'in 59 seconds' },
-    { offset: Duration.millis(59_600), shown: 'in 1 minute' },
-    { offset: Duration.millis(-59_600), shown: '1 minute ago' },
+    { offset: Duration.millis(59_499), shown: 'in 59 seconds' },
+    { offset: Duration.millis(59_500), shown: 'in 1 minute' },
+    { offset: Duration.millis(-59_500), shown: '1 minute ago' },
     { offset: Duration.seconds(3571), shown: 'in 1 hour' },
     { offset: Duration.infinity, shown: '∞' },
 ])('shows the offset $offset as $shown, in the unit its rounded count reaches', ({ offset, shown }) => {

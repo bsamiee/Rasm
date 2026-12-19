@@ -1,37 +1,35 @@
 import { Suite } from '@rasm/benchmark/suite';
-import { Runtime } from '@rasm/nx/runtime';
-import { Array, Record, Schema } from 'effect';
+import { Array, Effect, Record } from 'effect';
 import { describe, expect, it } from 'vitest';
+import { suiteOf } from '#/suite-builders';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe(Suite, () => {
-    it('retains each independent process and minimum pCoreRatio when merging, and refuses divergent coverage, digest, unit, or exact counts', async () => {
-        const roundOf = (values: Array.NonEmptyReadonlyArray<number>, { digest, pCoreRatio, exact }: { readonly digest: string; readonly pCoreRatio: number; readonly exact: number }) =>
-            Schema.decodeSync(Suite)({
-                ecosystem: 'cpp',
-                suite: 'unit',
-                host: { platform: 'darwin', arch: 'arm64', pCoreRatio },
-                benchmarks: [{ name: 'command', digest, metrics: { instructions: { samples: values, rounds: Array.map(values, (value) => [value] as const) }, ops: { samples: [exact], sampling: 'exact' } } }],
-            });
-        const first = roundOf([781, 789, 793, 797], { digest: 'v1', pCoreRatio: 0.99, exact: 42 });
-        const next = roundOf([780, 784, 797, 800], { digest: 'v1', pCoreRatio: 0.94, exact: 42 });
-        const combined = await Runtime(Suite.merge([first, next]));
+    it('preserves independent process boundaries and rejects changed workload, coverage, units, or exact counts', () => {
+        const exact = { samples: [42], sampling: 'exact' } as const;
+        const process = { name: 'command', digest: 'v1', metrics: { wall_ns: { samples: [780], unit: 'ns' }, ops: exact } } as const;
+        const host = { platform: 'darwin', arch: 'arm64' };
+        const first = suiteOf([{ ...process, metrics: { ...process.metrics, wall_ns: { rounds: [[781, 793], [797]], unit: 'ns' } } }], { ...host, pCoreRatio: 0.99 });
+        const merge = (next: Suite) => Suite.merge([first, next]);
+        const combined = Effect.runSync(merge(suiteOf([process], { ...host, pCoreRatio: 0.94 })));
 
-        expect({ rounds: combined.benchmarks[0]?.metrics['instructions']?.rounds, pCoreRatio: combined.host?.pCoreRatio }).toStrictEqual({ rounds: [[781], [789], [793], [797], [780], [784], [797], [800]], pCoreRatio: 0.94 });
+        const changes = [
+            suiteOf([]),
+            suiteOf([{ ...process, digest: 'v2' }]),
+            suiteOf([{ ...process, metrics: { ops: exact } }]),
+            suiteOf([{ ...process, metrics: { ...process.metrics, wall_ns: { ...process.metrics.wall_ns, unit: 'ms' } } }]),
+            suiteOf([{ ...process, metrics: { ...process.metrics, ops: { ...exact, samples: [43] } } }]),
+        ];
 
-        await expect(Runtime(Suite.merge([first, roundOf([780], { digest: 'v2', pCoreRatio: 0.99, exact: 42 })]))).rejects.toThrow(/coverage, digest, or metric metadata changed/v);
-        await expect(Runtime(Suite.merge([first, roundOf([780], { digest: 'v1', pCoreRatio: 0.99, exact: 43 })]))).rejects.toThrow(/coverage, digest, or metric metadata changed/v);
+        expect(combined).toMatchObject({ benchmarks: [{ metrics: { wall_ns: { samples: [781, 793, 797, 780], rounds: [[781, 793], [797], [780]] } } }], host: { pCoreRatio: 0.94 } });
+        expect(changes.map((next) => merge(next).pipe(Effect.flip, Effect.runSync).reason)).toStrictEqual(Array.replicate({ _tag: 'Refused', detail: 'benchmark coverage, digest, or metric metadata changed between rounds', findings: ['command'] }, 5));
     });
 
     it('keeps timing and count metrics comparable, leaves context and rate metrics out, and catches ISA feature drift on instruction counts', () => {
-        const measured = Schema.decodeSync(Suite)({
-            ecosystem: 'cpp',
-            suite: 'unit',
-            host: { platform: 'darwin', arch: 'arm64', isaFeatures: 'neon' },
-            benchmarks: [{ name: 'hot', metrics: { wall_ns: { samples: [100], unit: 'ns' }, instructions: { samples: [500], budget: 'instructions' }, bytes_per_sec: { samples: [900], unit: 'B/s', polarity: 'higher' }, p_core_ratio: { samples: [1], sampling: 'context' } } }],
-        });
-        const otherIsa = new Suite({ ...measured, host: { platform: 'darwin', arch: 'arm64', isaFeatures: 'neon sve' } });
+        const host = { platform: 'darwin', arch: 'arm64', isaFeatures: 'neon' };
+        const measured = suiteOf([{ name: 'hot', metrics: { wall_ns: { samples: [100], unit: 'ns' }, instructions: { samples: [500], budget: 'instructions' }, bytes_per_sec: { samples: [900], unit: 'B/s', polarity: 'higher' }, p_core_ratio: { samples: [1], sampling: 'context' } } }], host);
+        const otherIsa = suiteOf(measured.benchmarks, { ...host, isaFeatures: 'neon sve' });
 
         expect({ comparable: measured.comparable().benchmarks.flatMap(({ metrics }) => Record.keys(metrics)), isaMismatch: measured.align(otherIsa).incompatible }).toStrictEqual({ comparable: ['wall_ns', 'instructions'], isaMismatch: ['hot [instructions]: ISA features differ'] });
     });

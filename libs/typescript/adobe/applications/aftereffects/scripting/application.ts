@@ -2,7 +2,7 @@ import { Containment } from '@rasm/object-model/containment';
 import { ObjectModelError } from '@rasm/object-model/errors';
 import { HostObject } from '@rasm/object-model/host-object';
 import { UxpHost } from '@rasm/uxp/host';
-import { Array, Context, Effect, Option, Predicate, Record, Schema } from 'effect';
+import { Context, Effect, Option, Predicate, Record, Schema } from 'effect';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -21,7 +21,7 @@ class AfterEffects extends Context.Service<AfterEffects>()('@rasm/aftereffects/s
         app,
         CompItem,
         ToolType,
-        tools: new Map(Array.map(Record.toEntries(ToolType), ([id, toolType]) => [toolType, { id, label: id }] as const)),
+        tools: new Map(Record.collect(ToolType, (id, toolType) => [toolType, { id, label: id }] as const)),
         containment: new Containment(app, {
             project: Containment.kind({ property: ({ project }: typeof Application.Type) => project }),
             item: Containment.kind({

@@ -108,9 +108,7 @@ class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<t
                 preview: { address, ports },
             } = site;
             const secrets = yield* autheliaSecrets;
-            const certFile = '/etc/traefik/preview.crt';
-            const keyFile = '/etc/traefik/preview.key';
-            const tlsFile = '/etc/traefik/tls.yml';
+            const { tlsFile, ...defaultCertificate } = Record.map({ tlsFile: 'tls.yml', certFile: 'preview.crt', keyFile: 'preview.key' }, (file) => `/etc/traefik/${file}`);
             const dockerHost = yield* DockerHost.#connect(site, (stackName, provider) => new Network(stackName, { name: getProject() }, { provider }).name);
             const { authService, authResponseHeaders } = DockerHost;
             const proxy = dockerHost.runContainer('traefik', {
@@ -129,9 +127,9 @@ class DockerHost extends Data.Class<{ readonly site: Effect.Success<ReturnType<t
                 ],
                 ports: Record.values(ports).map((port) => ({ ip: address, internal: port, external: port })),
                 uploads: [
-                    { file: tlsFile, content: jsonStringify({ tls: { stores: { default: { defaultCertificate: { certFile, keyFile } } } } }) },
-                    { file: certFile, content: yield* Config.NonEmptyString('PREVIEW_CERTIFICATE') },
-                    { file: keyFile, content: secret(Redacted.value(yield* Config.Redacted('PREVIEW_PRIVATE_KEY'))) },
+                    { file: tlsFile, content: jsonStringify({ tls: { stores: { default: { defaultCertificate } } } }) },
+                    { file: defaultCertificate.certFile, content: yield* Config.NonEmptyString('PREVIEW_CERTIFICATE') },
+                    { file: defaultCertificate.keyFile, content: secret(Redacted.value(yield* Config.Redacted('PREVIEW_PRIVATE_KEY'))) },
                 ],
                 mounts: [{ type: 'bind', source: '/var/run/docker.sock', target: '/var/run/docker.sock', readOnly: true }],
             });

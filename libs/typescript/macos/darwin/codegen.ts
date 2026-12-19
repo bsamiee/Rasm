@@ -1,33 +1,22 @@
 import { runMain } from '@effect/platform-node/NodeRuntime';
 import { layer } from '@effect/platform-node/NodeServices';
 import { run } from '@rasm/process/child/run';
-import { Config, Effect, FileSystem, Path, Record, Schema, String } from 'effect';
+import { Config, Effect, FileSystem, Path, Record, Schema, String, Unify } from 'effect';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const PRODUCT = 'DarwinExports';
-
-const PACKAGES = 'libs/swift/macos';
-
 const FRAMEWORKS = ['CoreFoundation', 'CoreGraphics', 'IOKit', 'Security'] as const;
-
 const HARDENING_FLAGS = ['-std=c++26', '-fno-exceptions', '-ftrap-function=abort', '-fstrict-flex-arrays=3', '-fstack-protector-strong'] as const;
-
 const WARNING_FLAGS = ['-Weverything', '-Wno-c++98-compat-pedantic', '-Wno-pre-c23-compat', '-Wno-padded', '-Wno-switch-default', '-Wno-nullability-extension', '-Werror'] as const;
-
 const SANITIZED = { env: Record.fromIterableWith(['CC', 'CXX', 'CFLAGS', 'CXXFLAGS', 'LDFLAGS', 'CPATH', 'CPLUS_INCLUDE_PATH', 'SDKROOT'], (name) => [name, undefined] as const) };
-
 const INHERITED = { ...SANITIZED, stdout: 'inherit', stderr: 'inherit' } as const;
-
 const ABI_FILES = ['darwin_exports.h', 'module.modulemap', 'ABI.md'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const CompileCommands = Schema.Struct({ directory: Schema.String, file: Schema.String, arguments: Schema.Array(Schema.String) }).pipe(Schema.Array, Schema.fromJsonString);
+const encodeCompileCommands = Schema.encodeEffect(Schema.Struct({ directory: Schema.String, file: Schema.String, arguments: Schema.Array(Schema.String) }).pipe(Schema.Array, Schema.fromJsonString));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
-
-const encodeCompileCommands = Schema.encodeEffect(CompileCommands);
 
 const xcrun = (args: readonly string[]) => run(['xcrun', '--sdk', 'macosx', ...args], SANITIZED).pipe(Effect.map((ran) => String.trim(ran.stdout)));
 
@@ -38,37 +27,34 @@ runMain(
         const [fs, path, workspace, cache, artifactsRoot] = yield* Effect.all([FileSystem.FileSystem, Path.Path, Config.NonEmptyString('NX_WORKSPACE_ROOT'), Config.NonEmptyString('CACHE_DIR'), Config.NonEmptyString('ARTIFACTS_DIR')]).pipe(Effect.orDie);
         const artifacts = path.join(artifactsRoot, 'darwin');
         const staging = path.join(cache, 'darwin');
-        const products = path.join(cache, 'swiftpm', PACKAGES, PRODUCT, '.build', 'out', 'Products', 'Release');
+        const packageRoot = path.join(workspace, 'libs/swift/macos/DarwinExports');
+        const product = path.basename(packageRoot);
+        const products = path.join(cache, 'swiftpm', path.relative(workspace, packageRoot), '.build', 'out', 'Products', 'Release');
         yield* Effect.forEach([staging, artifacts], (folder) => fs.makeDirectory(folder, { recursive: true }), { concurrency: 'unbounded', discard: true });
         const scratch = yield* fs.makeTempDirectoryScoped({ directory: staging, prefix: 'sdk.' });
         const { clangxx, sdkPath } = yield* Effect.all({ clangxx: xcrun(['--find', 'clang++']), sdkPath: xcrun(['--show-sdk-path']) }, { concurrency: 'unbounded' });
-        const headers = path.join(workspace, PACKAGES, PRODUCT, 'include');
-        const compileArgs = [...HARDENING_FLAGS, '-isysroot', sdkPath, `-I${headers}`, ...WARNING_FLAGS] as const;
+        const headers = path.join(packageRoot, 'include');
+        const compiler = [clangxx, ...HARDENING_FLAGS, '-isysroot', sdkPath, `-I${headers}`, ...WARNING_FLAGS] as const;
         const binary = path.join(scratch, 'sdk');
-        yield* run([clangxx, ...compileArgs, ...FRAMEWORKS.flatMap((name) => ['-framework', name]), `-L${products}`, `-l${PRODUCT}`, `-Wl,-rpath,${products}`, '-o', binary, 'sdk.cpp'], INHERITED);
-        const sdkTs = path.join(scratch, 'sdk.ts');
-        const dylib = `lib${PRODUCT}.dylib`;
-        const stagedDylib = path.join(scratch, dylib);
-        const stagedInclude = path.join(scratch, 'include');
-        const previousInclude = path.join(scratch, 'include.previous');
-        const stagedCompileCommands = path.join(scratch, 'compile_commands.json');
-        const compileDb = yield* encodeCompileCommands([{ directory: path.resolve('.'), file: path.resolve('sdk.cpp'), arguments: [clangxx, ...compileArgs, 'sdk.cpp'] }]);
-        yield* fs.makeDirectory(stagedInclude, { recursive: true });
-        yield* Effect.all(
-            [
-                run([binary], SANITIZED).pipe(Effect.flatMap((ran) => fs.writeFileString(sdkTs, ran.stdout))),
-                fs.writeFileString(stagedCompileCommands, `${compileDb}\n`),
-                fs.copyFile(path.join(products, dylib), stagedDylib).pipe(Effect.andThen(run(['strip', '-x', stagedDylib], INHERITED)), Effect.andThen(run(['codesign', '--force', '--sign', '-', stagedDylib], INHERITED))),
-                ...ABI_FILES.map((file) => fs.copyFile(path.join(headers, file), path.join(stagedInclude, file))),
-            ],
-            { concurrency: 'unbounded', discard: true },
-        );
-        const movedInclude = yield* fs.rename('include', previousInclude).pipe(
+        const source = path.resolve('sdk.cpp');
+        yield* run([...compiler, ...FRAMEWORKS.flatMap((name) => ['-framework', name]), `-L${products}`, `-l${product}`, `-Wl,-rpath,${products}`, '-o', binary, path.basename(source)], INHERITED);
+        const dylib = `lib${product}.dylib`;
+        const outputs = {
+            'sdk.ts': (at: string) => run([binary], SANITIZED).pipe(Effect.flatMap(({ stdout }) => fs.writeFileString(at, stdout))),
+            [path.join(artifacts, 'compile_commands.json')]: (at: string) => encodeCompileCommands([{ directory: path.dirname(source), file: source, arguments: [...compiler, path.basename(source)] }]).pipe(Effect.flatMap((json) => fs.writeFileString(at, `${json}\n`))),
+            [dylib]: (at: string) => fs.copyFile(path.join(products, dylib), at).pipe(Effect.andThen(run(['strip', '-x', at], INHERITED)), Effect.andThen(run(['codesign', '--force', '--sign', '-', at], INHERITED))),
+            include: (at: string) => fs.makeDirectory(at).pipe(Effect.andThen(Effect.forEach(ABI_FILES, (file) => fs.copyFile(path.join(headers, file), path.join(at, file)), { concurrency: 'unbounded', discard: true }))),
+        };
+        const staged = Record.collect(outputs, (file, write) => {
+            const at = path.join(scratch, path.basename(file));
+            return { publish: fs.rename(at, file), stage: Unify.unify(write(at)) };
+        });
+        yield* Effect.forEach(staged, ({ stage }) => stage, { concurrency: 'unbounded', discard: true });
+        const previous = path.join(scratch, 'include.previous');
+        const moved = yield* fs.rename('include', previous).pipe(
             Effect.as(true),
             Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(false)),
         );
-        yield* Effect.all([fs.rename(sdkTs, 'sdk.ts'), fs.rename(stagedDylib, dylib), fs.rename(stagedCompileCommands, path.join(artifacts, 'compile_commands.json')), fs.rename(stagedInclude, 'include')], { concurrency: 'unbounded', discard: true }).pipe(
-            Effect.onError(() => (movedInclude ? fs.rename(previousInclude, 'include').pipe(Effect.ignore) : Effect.void)),
-        );
+        yield* Effect.forEach(staged, ({ publish }) => publish, { concurrency: 'unbounded', discard: true }).pipe(Effect.onError(() => (moved ? fs.rename(previous, 'include').pipe(Effect.ignore) : Effect.void)));
     }).pipe(Effect.scoped, Effect.provide(layer)),
 );

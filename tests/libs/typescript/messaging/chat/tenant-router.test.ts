@@ -2,7 +2,7 @@ import { assert, it } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { ChatDispatchError } from '@rasm/chat/errors';
 import { TenantRouter } from '@rasm/chat/tenant-router';
-import { Context, Duration, Effect, Layer, Number, Option, Ref } from 'effect';
+import { Context, Effect, Layer, Number, Option, Ref } from 'effect';
 import { Chat, ChatTest, ChatThread } from 'effect/chat';
 import { TestClock } from 'effect/testing';
 
@@ -46,12 +46,11 @@ it.effect(
     Effect.fnUntraced(function* () {
         const builds = yield* Ref.make(0);
         const router = yield* TenantRouter.make(({ tenantId }) => builds.pipe(Ref.update(Number.increment), Effect.as(Option.some(Layer.succeed(Tenant, tenantId)))), { idleTimeToLive: '1 minute' });
-        const buildsAfter = Effect.fnUntraced(function* (idle: Duration.Duration) {
-            yield* TestClock.adjust(idle);
-            yield* Tenant.use(Effect.succeed).pipe(Effect.provide(router.get(key('slack', 'one'))));
-            return yield* Ref.get(builds);
-        });
-        assert.deepStrictEqual(yield* Effect.forEach([Duration.zero, Duration.seconds(59), Duration.seconds(61)], buildsAfter), [1, 1, 2]);
+        const open = Tenant.use(Effect.succeed).pipe(Effect.provide(router.get(key('slack', 'one'))), Effect.andThen(Ref.get(builds)));
+        const initial = yield* open;
+        const beforeExpiry = yield* TestClock.adjust('59999 millis').pipe(Effect.andThen(open));
+        const atExpiry = yield* TestClock.adjust('1 minute').pipe(Effect.andThen(open));
+        assert.deepStrictEqual([initial, beforeExpiry, atExpiry], [1, 1, 2]);
     }),
 );
 

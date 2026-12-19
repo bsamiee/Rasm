@@ -71,8 +71,7 @@ it.layer(Layer.merge(layer, Digest.layerWebCrypto))('Master', (suite) => {
         Effect.fnUntraced(function* () {
             const raw = yield* Master.parse(svgOf('<script>alert(1)</script><a xlink:href="javascript:void(0)" onclick="boom()"><rect fill="#ff0000" style="stroke:#00ff00"/></a><rect class="accent" fill="#339af0"/><rect fill="transparent" stroke="none"/>', 'width="24" height="24"'));
             const { root, findings } = yield* raw.normalize();
-            assert.deepStrictEqual(findings, []);
-            assert.strictEqual(root.attributes['viewBox'], '0 0 24 24');
+            assert.deepStrictEqual({ findings, viewBox: root.attributes['viewBox'] }, { findings: [], viewBox: '0 0 24 24' });
             assert.deepStrictEqual(
                 Master.descendants(root)
                     .filter(({ localName }) => localName === 'rect')
@@ -93,10 +92,10 @@ it.layer(Layer.merge(layer, Digest.layerWebCrypto))('Master', (suite) => {
         'optimizes a drawing: $request',
         Effect.fnUntraced(function* ({ removeTitle, title }) {
             const optimized = yield* (yield* Master.parse(svgOf('<title>Star</title><path d="M1.234567 2.345678L23 20"/>'))).optimize({ floatPrecision: 1, removeTitle });
-            const paths = Master.descendants(optimized.root).flatMap(({ attributes }) => Option.toArray(Option.fromUndefinedOr(attributes['d'])));
+            const paths = Master.descendants(optimized.root).filter(({ localName }) => localName === 'path');
             assert.deepStrictEqual(optimized.title, title);
             assert.deepStrictEqual(
-                paths.map((d) => Schema.decodeSync(Path.Svg)(d).toPolygons()),
+                paths.map(({ attributes }) => Schema.decodeUnknownSync(Path.Svg)(attributes['d']).toPolygons()),
                 [
                     [
                         [

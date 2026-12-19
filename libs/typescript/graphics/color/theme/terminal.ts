@@ -4,30 +4,17 @@ import { Color } from '#/color';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const XTERM = {
-    system: [
-        [0, 0, 0],
-        [205, 0, 0],
-        [0, 205, 0],
-        [205, 205, 0],
-        [0, 0, 238],
-        [205, 0, 205],
-        [0, 205, 205],
-        [229, 229, 229],
-        [127, 127, 127],
-        [255, 0, 0],
-        [0, 255, 0],
-        [255, 255, 0],
-        [92, 92, 255],
-        [255, 0, 255],
-        [0, 255, 255],
-        [255, 255, 255],
-    ],
-    cube: { side: 6, base: 55, step: 40 },
-    gray: { count: 24, base: 8, step: 10 },
-} as const;
+const ansi = (level: number) =>
+    Array.makeBy(8, (bits) => {
+        const channel = (mask: number) => ((bits & mask) === 0 ? 0 : level);
+        return [channel(1), channel(2), channel(4)] as const;
+    });
 
-const LEVELS = Array.makeBy(XTERM.cube.side, (step) => (step === 0 ? 0 : XTERM.cube.base + XTERM.cube.step * step));
+const SYSTEM = [...ansi(205).with(4, [0, 0, 238]).with(7, [229, 229, 229]), ...ansi(255).with(0, [127, 127, 127]).with(4, [92, 92, 255])];
+const LEVELS = Array.prepend(
+    Array.makeBy(5, (step) => 95 + 40 * step),
+    0,
+);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -35,7 +22,7 @@ const Depth = Schema.TaggedUnion({ Indexed: { bits: Schema.Literals([4, 8]) }, D
 
 class Terminal extends Schema.Class<Terminal, { readonly brand: unique symbol }>('Terminal')({
     depth: Schema.Union([Depth.cases.Indexed.fields.bits, Depth.cases.Direct.fields.bits]).pipe(
-        Schema.decodeTo(Depth, { decode: SchemaGetter.transform((bits) => (Schema.is(Depth.cases.Direct.fields.bits)(bits) ? Depth.cases.Direct.make({ bits }) : Depth.cases.Indexed.make({ bits }))), encode: SchemaGetter.transform(({ bits }) => bits) }),
+        Schema.decodeTo(Depth, { decode: SchemaGetter.transform((bits) => (bits === Depth.cases.Direct.fields.bits.literal ? Depth.cases.Direct.make({ bits }) : Depth.cases.Indexed.make({ bits }))), encode: SchemaGetter.transform(({ bits }) => bits) }),
     ),
     reported: Color.Css.pipe(Schema.OptionFromNullOr, Schema.Array, Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))),
 }) {
@@ -46,11 +33,11 @@ class Terminal extends Schema.Class<Terminal, { readonly brand: unique symbol }>
     // --- [PALETTE]
 
     static readonly #xterm = pipe(
-        XTERM.system,
-        Array.appendAll(Array.cartesianWith(Array.cartesian(LEVELS, LEVELS), LEVELS, ([red, green], blue) => [red, green, blue] as const)),
+        Array.cartesianWith(Array.cartesian(LEVELS, LEVELS), LEVELS, ([red, green], blue) => [red, green, blue] as const),
+        Array.prependAll(SYSTEM),
         Array.appendAll(
             Array.map(
-                Array.makeBy(XTERM.gray.count, (step) => XTERM.gray.base + XTERM.gray.step * step),
+                Array.makeBy(24, (step) => 8 + 10 * step),
                 (level) => [level, level, level] as const,
             ),
         ),
@@ -58,11 +45,7 @@ class Terminal extends Schema.Class<Terminal, { readonly brand: unique symbol }>
     );
 
     get palette(): Array.NonEmptyReadonlyArray<Color> {
-        return Array.map(Terminal.#xterm, (fallback, index) => Option.getOrElse(this.#reported(index), () => fallback));
-    }
-
-    #reported(index: number): Option.Option<Color> {
-        return Option.flatten(Array.get(this.reported, index));
+        return Array.map(Terminal.#xterm, (fallback, index) => Option.getOrElse(this.reported[index] ?? Option.none(), () => fallback));
     }
 
     // --- [QUANTIZATION]
@@ -75,11 +58,12 @@ class Terminal extends Schema.Class<Terminal, { readonly brand: unique symbol }>
         );
         return Depth.match(this.depth, {
             Indexed: ({ bits }) => {
-                const [prefix] = Array.splitAtNonEmpty(
-                    Array.map(this.palette, (entry, index) => ({ color: entry, index })),
-                    2 ** bits,
-                );
-                const known = prefix.filter(({ index }) => index >= XTERM.system.length || Option.isSome(this.#reported(index)));
+                const [fallbacks] = Array.splitAtNonEmpty(Terminal.#xterm, 2 ** bits);
+                const prefix = Array.map(fallbacks, (fallback, index) => {
+                    const reported = this.reported[index] ?? Option.none();
+                    return { color: Option.getOrElse(reported, () => fallback), index, known: index >= SYSTEM.length || Option.isSome(reported) };
+                });
+                const known = prefix.filter((candidate) => candidate.known);
                 const candidates = Array.isReadonlyArrayNonEmpty(known) ? known : prefix;
                 const nearest = Array.headNonEmpty(
                     direct.nearest(

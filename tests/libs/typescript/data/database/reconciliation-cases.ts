@@ -185,7 +185,8 @@ const reconciliationCases = (
         '$label',
         Effect.fnUntraced(function* ({ steps, tables, stored: rows, undeclared }) {
             const reports = yield* Effect.forEach(steps, applied);
-            assert.deepStrictEqual({ tables: yield* dialect.tables, stored: yield* Effect.forEach(Record.keys<string, unknown>(rows), stored), undeclared: Array.lastNonEmpty(reports) }, { tables, stored: Record.values<string, unknown>(rows), undeclared });
+            const observed = yield* Effect.all(Record.map<string, unknown, ReturnType<typeof stored>>(rows, (_, table) => stored(table)));
+            assert.deepStrictEqual({ tables: yield* dialect.tables, stored: observed, undeclared: Array.lastNonEmpty(reports) }, { tables, stored: rows, undeclared });
         }),
     );
     it.effect.each(refusals)(
@@ -194,7 +195,7 @@ const reconciliationCases = (
             yield* applied(seeded);
             const refused = yield* Effect.flip(Catalog.reconcile(Catalog.make({ tables: declared })));
             assertInstanceOf(refused, ReconciliationError);
-            assert.deepStrictEqual({ findings: refused.findings, tables: yield* dialect.tables, people: yield* stored('people') }, { findings, tables: ['people', 'pets'], people: seeded.written.people });
+            assert.deepStrictEqual({ findings: refused.findings, tables: yield* dialect.tables, people: yield* stored('people'), pets: yield* stored('pets') }, { findings, tables: ['people', 'pets'], ...seeded.written });
         }),
     );
     it.effect(
@@ -203,9 +204,7 @@ const reconciliationCases = (
             const sql = yield* SqlClient.SqlClient;
             yield* Catalog.reconcile(Catalog.make({ tables: [bounded] }));
             const faults = yield* Effect.forEach(bounds, ({ field, accepted, refused }, index) =>
-                dialect.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `ok-${index}`, [field]: accepted })}`).pipe(
-                    Effect.andThen(dialect.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `bad-${index}`, [field]: refused })}`)),
-                    Effect.flip,
+                Effect.andThen(dialect.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `ok-${index}`, [field]: accepted })}`), Effect.flip(dialect.command(sql`INSERT INTO bounded ${sql.insert({ ...valid, id: `bad-${index}`, [field]: refused })}`))).pipe(
                     Effect.map((error) => ({ field, refused, fault: dialect.fault(error) })),
                 ),
             );

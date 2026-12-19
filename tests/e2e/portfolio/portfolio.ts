@@ -14,9 +14,7 @@ import { CorePaths, Miniflare } from 'miniflare';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const FORWARDED = { id: 'x-forwarded-user', email: 'x-forwarded-email' } as const;
-const OWNER = { [FORWARDED.id]: 'owner', [FORWARDED.email]: 'owner@portfolio.test' } as const;
-const SAME_ORIGIN = { 'sec-fetch-site': 'same-origin' } as const;
-const identities = { owner: OWNER, guest: { [FORWARDED.id]: 'guest', [FORWARDED.email]: 'guest@portfolio.test' }, sameOrigin: SAME_ORIGIN } as const;
+const identities = { owner: { [FORWARDED.id]: 'owner', [FORWARDED.email]: 'owner@portfolio.test' }, guest: { [FORWARDED.id]: 'guest', [FORWARDED.email]: 'guest@portfolio.test' }, sameOrigin: { 'sec-fetch-site': 'same-origin' } } as const;
 const STORAGE = { binding: 'BUCKET', bucket: 'portfolio', accessKeyId: 'portfolio', secretAccessKey: 'portfolio' } as const;
 const PIXEL = Uint8Array.fromBase64('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
 const SHEET = Uint8Array.fromBase64(
@@ -63,13 +61,13 @@ const content = {
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Upload = Schema.Struct({ attempt: Schema.String, objects: Schema.Array(Schema.Struct({ key: Schema.String })) });
-const Cleared = Schema.Struct({ script: Schema.String });
+const decodeDelete = Schema.decodeUnknownEffect(Schema.Struct({ script: Schema.String }));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const publish = Effect.fnUntraced(function* (origin: string, { files, portfolio }: { readonly files: readonly { readonly asset: { readonly id: string; readonly mime: string }; readonly bytes: Uint8Array }[]; readonly portfolio: object }) {
     const client = HttpClient.filterStatusOk(yield* HttpClient.HttpClient);
-    const owner = HttpClient.mapRequest(client, Function.flow(HttpClientRequest.prependUrl(origin), HttpClientRequest.setHeaders({ ...OWNER, ...SAME_ORIGIN })));
+    const owner = HttpClient.mapRequest(client, Function.flow(HttpClientRequest.prependUrl(origin), HttpClientRequest.setHeaders({ ...identities.owner, ...identities.sameOrigin })));
     yield* Effect.forEach(
         files,
         Effect.fnUntraced(function* ({ asset, bytes }) {
@@ -108,7 +106,7 @@ const serve = Effect.gen(function* () {
         Effect.sync(() => new Miniflare(emulated)),
         (held) => Effect.promise(() => held.dispose()),
     );
-    const [stored, identityEnv] = yield* Effect.all([Effect.promise(() => storage.ready), Identity.encodeEnv({ _tag: 'ForwardAuth', ...FORWARDED, logout: '/' }, [OWNER[FORWARDED.email]])]);
+    const [stored, identityEnv] = yield* Effect.all([Effect.promise(() => storage.ready), Identity.encodeEnv({ _tag: 'ForwardAuth', ...FORWARDED, logout: '/' }, [identities.owner[FORWARDED.email]])]);
     const database = join(state, 'portfolio.sqlite');
     const { origin } = yield* startApp({
         product: '@rasm/portfolio',
@@ -118,35 +116,34 @@ const serve = Effect.gen(function* () {
     });
     const reset = Effect.gen(function* () {
         const held = yield* Effect.acquireDisposable(Effect.sync(() => new DatabaseSync(database, { timeout: 5000 })));
-        const { script } = yield* Schema.decodeUnknownEffect(Cleared)(held.prepare(`SELECT group_concat(format('DELETE FROM "%w"', name), ';') AS script FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'`).get());
+        const { script } = yield* decodeDelete(held.prepare(`SELECT group_concat(format('DELETE FROM "%w"', name), ';') AS script FROM sqlite_schema WHERE type = 'table' AND name NOT GLOB 'sqlite_*'`).get());
         held.exec(`BEGIN;${script};COMMIT`);
         const bucket = yield* Effect.promise(() => storage.getR2Bucket(STORAGE.binding));
         const { objects } = yield* Effect.promise(() => bucket.list());
         const keys = objects.map(({ key }) => key);
         yield* Effect.promise(() => bucket.delete(keys));
     }).pipe(Effect.scoped);
-    return { origin, reset };
+    const run = Effect.runPromiseWith(yield* Effect.context<HttpClient.HttpClient>());
+    return { origin, reset: () => run(reset), publish: (shown: Parameters<typeof publish>[1]) => run(publish(origin, shown)), content, headers: identities };
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const portfolio = test.extend<{ readonly owner: Page }, { readonly site: { readonly origin: string; readonly publish: (shown: Parameters<typeof publish>[1]) => Promise<void>; readonly reset: () => Promise<void>; readonly content: typeof content; readonly headers: typeof identities } }>({
+const portfolio = test.extend<{ readonly owner: Page }, { readonly site: Effect.Success<typeof serve> }>({
     site: [
         ({}, use) =>
             Effect.provide(serve, Layer.merge(layerNodeHttp, layer)).pipe(
-                Effect.flatMap(({ origin, reset }) => Effect.promise(() => use({ origin, publish: (shown) => publish(origin, shown).pipe(Effect.provide(layerNodeHttp), Effect.runPromise), reset: () => Effect.runPromise(reset), content, headers: identities }))),
+                Effect.flatMap((site) => Effect.promise(() => use(site))),
                 Effect.scoped,
                 Effect.runPromise,
             ),
         { scope: 'worker' },
     ],
     baseURL: ({ site: { origin } }, use) => use(origin),
-    owner: ({ browser, baseURL }, use) =>
-        Effect.acquireDisposable(Effect.promise(() => browser.newContext({ extraHTTPHeaders: OWNER, ...(baseURL !== undefined && { baseURL }) }))).pipe(
-            Effect.flatMap((context) => Effect.promise(() => context.newPage().then(use))),
-            Effect.scoped,
-            Effect.runPromise,
-        ),
+    owner: async ({ browser, site: { origin } }, use) => {
+        await using context = await browser.newContext({ extraHTTPHeaders: identities.owner, baseURL: origin });
+        await use(await context.newPage());
+    },
 });
 
 // --- [EXPORTS] -------------------------------------------------------------------------

@@ -1,5 +1,6 @@
 import { Array, Function, Match, Number, Option, Predicate, Result, Schema, Struct } from 'effect';
-import { bezierBezierIntersection, bezierSelfIntersection, evalDeCasteljau, getBoundingBox, isReallyPoint, type X } from 'flo-bezier3';
+import { bezierBezierIntersection, bezierSelfIntersection, evalDeCasteljau, type X } from 'flo-bezier3';
+import { CurveKernel } from '#/kernels/curve';
 import type { Path } from '#/path';
 import { Box } from '#/primitives/box';
 import { Point } from '#/primitives/point';
@@ -30,19 +31,17 @@ const IntersectionUnion = Schema.TaggedUnion({ Crossing: Hit.fields, Endpoint: H
 
 const curves = (path: Path) =>
     Array.zip(path.contours, path.toBeziers()).flatMap(([{ start, segments, closed }, beziers], contour) => {
-        const drawn = beziers.map((points, segment) => ({ points, segment })).filter(({ points }) => !isReallyPoint(points));
+        const drawn = CurveKernel.drawn(beziers);
         const dot = closed || Array.isReadonlyArrayNonEmpty(segments) ? [{ points: [Point.toTuple(start), Point.toTuple(start)], segment: 0 }] : [];
-        return (Array.isArrayNonEmpty(drawn) ? drawn : dot)
-            .flatMap(({ points, segment }) =>
-                Box.fromPoints(getBoundingBox(points).map(Point.fromTuple)).pipe(
-                    Option.map((box) => ({ points, segment, box })),
-                    Option.toArray,
-                ),
-            )
-            .map((curve, order, placed) => ({ ...curve, contour, order, count: placed.length, closed }));
+        return (Array.isArrayNonEmpty(drawn) ? drawn : dot).map(({ points, segment }, order, placed) => ({ points, segment, box: Box.fromBounds(CurveKernel.bounds(points)), contour, order, count: placed.length, closed }));
     });
 
 const at = ({ contour, segment }: Curve, t: number): Location => ({ contour, segment, t });
+
+const nearby = (geometry: readonly Curve[]) => {
+    const index = SpatialIndex.of(geometry.map(Struct.get('box')));
+    return (curve: Curve, filter?: Parameters<SpatialIndex['search']>[1]) => index.search(curve.box, filter).map((candidate) => Array.getUnsafe(geometry, candidate));
+};
 
 const touches = ({ tS, tE }: Interval, end: number): boolean => Number.between(end, { minimum: tS, maximum: tE });
 
@@ -88,19 +87,13 @@ const Intersection = Object.assign(IntersectionUnion, {
     Location,
     Hit,
     between: (a: Path, b: Path): readonly Intersection[] => {
-        const right = curves(b);
-        const index = SpatialIndex.of(right.map(Struct.get('box')));
-        return curves(a).flatMap((left) => Array.filterMap(index.search(left.box), (j) => Result.fromOption(Array.get(right, j), Function.constVoid)).flatMap((other) => fold(raws(left, other), Function.constFalse)));
+        const candidates = nearby(curves(b));
+        return curves(a).flatMap((left) => candidates(left).flatMap((right) => fold(raws(left, right), Function.constFalse)));
     },
     within: (path: Path): readonly Intersection[] => {
         const all = curves(path);
-        const index = SpatialIndex.of(all.map(Struct.get('box')));
-        return all.flatMap((a, i) =>
-            Array.filterMap(
-                index.search(a.box, (j) => j >= i),
-                (j) => Result.fromOption(Array.get(all, j), Function.constVoid),
-            ).flatMap((b) => fold(raws(a, b), ({ ri1, ri2 }) => (follows(a, b) && touches(ri1, 1) && touches(ri2, 0)) || (follows(b, a) && touches(ri1, 0) && touches(ri2, 1)))),
-        );
+        const candidates = nearby(all);
+        return all.flatMap((a, i) => candidates(a, (j) => j >= i).flatMap((b) => fold(raws(a, b), ({ ri1, ri2 }) => (follows(a, b) && touches(ri1, 1) && touches(ri2, 0)) || (follows(b, a) && touches(ri1, 0) && touches(ri2, 1)))));
     },
 } as const);
 

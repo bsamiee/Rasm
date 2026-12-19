@@ -44,7 +44,7 @@ describe(Path, () => {
         assert.deepStrictEqual(Path.fromCommands([Path.Command.Move({ to: Point.zero }), Path.Command.Arc({ rx, ry: 5, rotation: 0, largeArc: false, sweep: true, to })]).contours, [{ start: Point.zero, segments, closed: false }]);
     });
 
-    it('writes SVG path data that reads back as the same curves', () => {
+    it('writes one SVG path at full and at requested precision while keeping the same command kinds', () => {
         const drawn = Path.fromCommands([
             Path.Command.Move({ to: Point.zero }),
             Path.Command.Line({ to: Point.of(10, 0) }),
@@ -53,6 +53,9 @@ describe(Path, () => {
             Path.Command.Close(),
         ]);
         assert.deepStrictEqual(Schema.decodeSync(Path.Svg)(drawn.toSvg()), drawn);
+        assert.deepStrictEqual(Schema.decodeSync(Path.Svg)(drawn.toSvg(3)).contours, [
+            { start: Point.zero, segments: [Path.Command.Line({ to: Point.of(10, 0) }), Path.Command.Cubic({ control1: Point.of(15, 0), control2: Point.of(15, 10), to: Point.of(10, 10) }), Path.Command.Quad({ control: Point.of(5, 15), to: Point.of(0, 0.333) })], closed: true },
+        ]);
     });
 
     it('starts a drawing command after a closepath where the closed subpath started', () => {

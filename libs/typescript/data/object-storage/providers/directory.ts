@@ -47,10 +47,13 @@ const Directory = Provider.layers(
             (effect, key, operation) => Effect.catchTag(effect, 'PlatformError', fail(operation, key)),
         );
         const describe = (key: string, operation: ObjectStorageError['operation']) =>
-            Effect.tryPromise({ try: (signal) => objects.headObject(key, { signal }), catch: fail(operation, key) }).pipe(
-                Effect.map(({ contentLength, etag, lastModified }) => Option.some({ key, size: ByteSize.bytes(contentLength), contentType: Option.getOrUndefined(Mime.getType(key)), etag, lastModified: Option.fromUndefinedOr(lastModified).pipe(Option.flatMap(DateTime.make), Option.getOrUndefined) })),
-                Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.succeedNone),
-            );
+            Provider.ifFound(Effect.tryPromise({ try: (signal) => objects.headObject(key, { signal }), catch: fail(operation, key) }), ({ contentLength, etag, lastModified }) => ({
+                key,
+                size: ByteSize.bytes(contentLength),
+                contentType: Option.getOrUndefined(Mime.getType(key)),
+                etag,
+                lastModified: Option.fromUndefinedOr(lastModified).pipe(Option.flatMap(DateTime.make), Option.getOrUndefined),
+            }));
         const store = Effect.fnUntraced(function* (target: string, { ifNoneMatch }: { readonly ifNoneMatch?: '*' | undefined }, fill: (temporary: string) => Effect.Effect<void, PlatformError.PlatformError | ObjectStorageError>) {
             const folder = path.dirname(target);
             yield* fs.makeDirectory(folder, { recursive: true }).pipe(Effect.catchReason('PlatformError', 'AlreadyExists', () => Effect.void));
@@ -60,15 +63,18 @@ const Directory = Provider.layers(
         }, Effect.scoped);
         const walk = (folder: readonly string[]): Effect.Effect<readonly { readonly key: string }[], PlatformError.PlatformError> =>
             fs.readDirectoryEntries(path.join(resolvedRoot, ...folder)).pipe(
-                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed(Array.empty<FileSystem.DirectoryEntry>())),
-                Effect.map(Array.filter(({ name }) => !name.startsWith(TEMPORARY))),
-                Effect.flatMap(
-                    Effect.forEach(({ name, type }) =>
-                        Match.value(type).pipe(
-                            Match.when('Directory', () => walk([...folder, name])),
-                            Match.when('File', () => Effect.succeed([{ key: [...folder, name].join('/') }])),
-                            Match.orElse(() => Effect.succeed([])),
-                        ),
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed([])),
+                Effect.flatMap((entries) =>
+                    Effect.forEach(
+                        entries.filter(({ name }) => !name.startsWith(TEMPORARY)),
+                        ({ name, type }) => {
+                            const child = [...folder, name];
+                            return Match.value(type).pipe(
+                                Match.when('Directory', () => walk(child)),
+                                Match.when('File', () => Effect.succeed([{ key: child.join('/') }])),
+                                Match.orElse(() => Effect.succeed([])),
+                            );
+                        },
                     ),
                 ),
                 Effect.map(Array.flatten),

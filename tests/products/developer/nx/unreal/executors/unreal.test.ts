@@ -17,12 +17,16 @@ vi.mock(import('node:process'), async (actual) => {
 
 const MARKER = { FileVersion: 3, Version: 1, VersionName: '1.2.3', FabURL: 'https://www.fab.com/listings/00000000-0000-0000-0000-000000000000', Modules: [{ Name: 'Marker', Type: 'Runtime', PlatformAllowList: ['Mac', 'Linux'] }] };
 const NATIVE = { ...MARKER, nx: { packages: { 'Source/ThirdParty/Native': { project: 'native_lib' } } } };
-const PACKAGE = '.artifacts/unreal/Marker/package/5.6/Marker';
-const PASSING = 'printf %s \'{"tests":[{"fullTestPath":"Marker.Lights","state":"Success"}]}\' > "$reports/index.json"';
+const ENGINE = { MajorVersion: 5, MinorVersion: 6, PatchVersion: 0 };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 const decodeDescriptor = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({ EngineVersion: Schema.String })));
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+const output = (project: string, ...folders: readonly string[]) => join('.artifacts', 'unreal', project, ...folders);
+const packaged = output('Marker', 'package', [ENGINE.MajorVersion, ENGINE.MinorVersion].join('.'), 'Marker');
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -31,19 +35,22 @@ const it = Workspace.it
         const graph = await workspace
             .write({
                 '.gitignore': '.artifacts\n.bin\n*.log\n',
-                'Engine/Engine/Build/Build.version': '{ "MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 0 }\n',
+                'Engine/Engine/Build/Build.version': Formatter.formatJson(ENGINE),
                 'Game/Game.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
                 'Plugins/Marker/Marker.uplugin': Formatter.formatJson(MARKER),
                 'Plugins/Marker/Source/Marker/Marker.cpp': '// Copyright 2026 Rasm. All Rights Reserved.\nint marker() { return 0; }\n',
                 'libs/native/project.json': '{ "name": "native_lib" }',
                 'libs/native/CMakePresets.json': '{ "version": 10 }',
-                ...files,
             })
-            .graph(plugin, { outputPath: '.artifacts/unreal/{projectName}' });
+            .write(files)
+            .graph(plugin, { outputPath: output('{projectName}') });
         return workspace.execute(unreal, { graph, project, target });
     })
-    .extend('editing', ({ workspace }) => (editor: string) => {
-        workspace.commands({ 'RunUBT.sh': 'true' }, { folder: 'Engine/Engine/Build/BatchFiles' }).commands({ 'UnrealEditor-Cmd': `for word in "$@"; do case "$word" in -ReportExportPath=*) reports="\${word#-ReportExportPath=}" ;; esac; done\nmkdir -p "$reports"\n${editor}` }, { folder: 'Engine/Engine/Binaries/Mac' });
+    .extend('editing', ({ workspace }) => (state?: string, exitCode = 0) => {
+        const report = state === undefined ? '' : `printf %s '${Formatter.formatJson({ tests: [{ fullTestPath: 'Marker.Lights', state }] })}' > "$reports/index.json"\n`;
+        workspace
+            .commands({ 'RunUBT.sh': 'true' }, { folder: 'Engine/Engine/Build/BatchFiles' })
+            .commands({ 'UnrealEditor-Cmd': `for word in "$@"; do case "$word" in -ReportExportPath=*) reports="\${word#-ReportExportPath=}" ;; esac; done\nmkdir -p "$reports"\n${report}exit ${exitCode}` }, { folder: 'Engine/Engine/Binaries/Mac' });
     });
 
 describe('build', () => {
@@ -55,7 +62,7 @@ describe('build', () => {
 
         const engine = join(workspace.root, 'Engine');
 
-        expect(readFileSync(log, 'utf-8').split('\n')).toStrictEqual([`${engine} --preset`, `${engine} --build`, `${engine} --install`, `BuildPlugin -Plugin=${join(workspace.root, 'Plugins/Marker/Marker.uplugin')} -Package=${join(workspace.root, PACKAGE)} -StrictIncludes`, '']);
+        expect(readFileSync(log, 'utf-8').split('\n')).toStrictEqual([`${engine} --preset`, `${engine} --build`, `${engine} --install`, `BuildPlugin -Plugin=${join(workspace.root, 'Plugins/Marker/Marker.uplugin')} -Package=${join(workspace.root, packaged)} -StrictIncludes`, '']);
         expect(['lib/native.a', '.gitignore'].map((file) => readFileSync(join(workspace.root, 'Plugins/Marker/Source/ThirdParty/Native/Mac', file), 'utf-8'))).toStrictEqual(['lib', '*\n']);
     });
 
@@ -84,7 +91,7 @@ describe('check', () => {
         { rule: '4.3.7.3.a', case: 'build output in the plug-in', files: { 'Plugins/Marker/Binaries/Mac/Marker.dylib': 'library' } },
         { rule: '4.3.7.3.b', case: 'a folder FilterPlugin.ini does not list', files: { 'Plugins/Marker/Docs/guide.txt': 'guide' } },
         { rule: '4.3.7.3.c', case: 'an archived path of 171 characters', files: { [`Plugins/Marker/Source/Marker/${'a'.repeat(146)}.txt`]: 'long' } },
-        { rule: '4.3.7.3.d', case: 'a native package outside Source/ThirdParty', files: { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, nx: { packages: { 'Source/Native': { project: 'native_lib' } } } }), [`${PACKAGE}/Source/Native/lib/native.a`]: 'lib' } },
+        { rule: '4.3.7.3.d', case: 'a native package outside Source/ThirdParty', files: { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson({ ...MARKER, nx: { packages: { 'Source/Native': { project: 'native_lib' } } } }), [join(packaged, 'Source/Native/lib/native.a')]: 'lib' } },
     ])('refuses $case under Fab rule $rule', async ({ rule, files }, { running }) => {
         await expect(running('check', files)).rejects.toSatisfy(matchError(new RegExp(String.raw`^Plugins/Marker/Marker\.uplugin: refused[\s\S]*\(Fab ${RegExp.escape(rule)}\)`, 'v')));
     });
@@ -92,11 +99,10 @@ describe('check', () => {
 
 describe('pack', () => {
     it('archives the plug-in per engine with the native libraries it packaged, EngineVersion set to that engine, and no generated .gitignore', async ({ workspace, running }) => {
-        await running('pack', { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson(NATIVE), 'Plugins/Marker/Source/ThirdParty/Native/Mac/.gitignore': '*\n', [`${PACKAGE}/Source/ThirdParty/Native/Mac/lib/native.a`]: 'lib', [`${PACKAGE}/Source/ThirdParty/Native/Mac/.gitignore`]: '*\n' });
+        await running('pack', { 'Plugins/Marker/Marker.uplugin': Formatter.formatJson(NATIVE), 'Plugins/Marker/Source/ThirdParty/Native/Mac/.gitignore': '*\n', [join(packaged, 'Source/ThirdParty/Native/Mac/lib/native.a')]: 'lib', [join(packaged, 'Source/ThirdParty/Native/Mac/.gitignore')]: '*\n' });
 
-        const opened = ZipFile.openSync(join(workspace.root, '.artifacts/unreal/Marker/archive/Marker-5.6.zip'));
+        using opened = ZipFile.openSync(join(workspace.root, output('Marker', 'archive', 'Marker-5.6.zip')));
         const archived = [[...opened.keys()].toSorted(), decodeDescriptor(opened.getSync('Marker/Marker.uplugin').contentSync().toString('utf-8')).EngineVersion];
-        opened.closeSync();
 
         expect(archived).toStrictEqual([['Marker/Marker.uplugin', 'Marker/Source/Marker/Marker.cpp', 'Marker/Source/ThirdParty/Native/Mac/lib/native.a'], '5.6.0']);
     });
@@ -108,7 +114,7 @@ describe('install', () => {
             'Game/Game.uproject': null,
             'Present/Present.uproject': '{ "FileVersion": 3, "EngineAssociation": "../Engine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
             'Absent/Absent.uproject': '{ "FileVersion": 3, "EngineAssociation": "../NoEngine", "Plugins": [{ "Name": "Marker", "Enabled": true }] }',
-            [`${PACKAGE}/Binaries/Mac/Marker.dylib`]: 'library',
+            [join(packaged, 'Binaries/Mac/Marker.dylib')]: 'library',
         });
 
         expect([...workspace.files('.artifacts')].filter((file) => file.includes('Marker.dylib')).toSorted()).toStrictEqual(['Present/Plugins/Marker/Binaries/Mac/Marker.dylib']);
@@ -117,17 +123,17 @@ describe('install', () => {
 
 describe('test', () => {
     it('passes where each enabling editor reports every automation test succeeding', async ({ editing, running }) => {
-        editing(PASSING);
+        editing('Success');
 
         await expect(running('test')).resolves.toStrictEqual({ success: true });
     });
 
     it.for([
-        { case: 'a test fails', editor: PASSING.replace('Success', 'Fail'), refusal: /Marker\.Lights Fail/v },
-        { case: 'the editor writes no report', editor: 'true', refusal: /automation failed/v },
-        { case: 'the editor exits with a failure after a passing report', editor: `${PASSING}\nexit 1`, refusal: /automation failed/v },
-    ])('refuses where $case', async ({ editor, refusal }, { editing, running }) => {
-        editing(editor);
+        { case: 'a test fails', state: 'Fail', refusal: /Marker\.Lights Fail/v },
+        { case: 'the editor writes no report', refusal: /automation failed/v },
+        { case: 'the editor exits with a failure after a passing report', state: 'Success', exitCode: 1, refusal: /automation failed/v },
+    ])('refuses where $case', async ({ state, exitCode, refusal }, { editing, running }) => {
+        editing(state, exitCode);
 
         await expect(running('test')).rejects.toSatisfy(matchError(refusal));
     });

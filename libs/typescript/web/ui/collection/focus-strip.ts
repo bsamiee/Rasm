@@ -1,4 +1,4 @@
-import { Array, Equal, Equivalence, Function, Number, Option, Predicate, Record, Result, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Equal, Equivalence, Function, Number, Option, Predicate, Record, Result, Schema, Struct } from 'effect';
 import { Command, UiSchema } from 'effect/ui';
 import { Html, HtmlCommand, HtmlKeyboard } from 'effect/ui/html';
 import { DirectionProvider, ListNavigation } from 'effect/ui/kit';
@@ -110,29 +110,32 @@ const empty = State.make({ activeId: Option.none(), previousIds: [], window: win
 const place = (spec: Layout, { count, active, rtl = false, coupled, window: given }: { readonly count: number; readonly active: number; readonly window?: WindowRange | undefined; readonly rtl?: boolean | undefined; readonly coupled?: ((l: number, r: number) => boolean) | undefined }) => {
     const settle = (value: number) => Number.round(value, 3) + 0;
     const range = given ?? window({ count, active, slots: spec.slots, mode: spec.mode });
-    const indices = Array.makeBy(Number.max(0, range.end - range.start), (slot) => range.start + slot);
-    const [totalWidth, centers] = Array.mapAccum(indices, 0, (cursor, index, slot) => {
-        const adjacent = index - 1 === active || index === active ? spec.heroGap : spec.outerGap;
-        const gap = slot > 0 && coupled?.(index - 1, index) === true ? (spec.coupledGap ?? spec.outerGap) : adjacent;
-        const startX = slot === 0 ? 0 : cursor + gap;
-        const width = index === active ? spec.heroWidth : spec.heroWidth * spec.neighborScale;
-        return [startX + width, startX + width / 2] as const;
+    const indices = Array.Array.from({ length: range.end - range.start }, (_, slot) => range.start + slot);
+    const [totalWidth, positioned] = Array.mapAccum(indices, 0, (cursor, index, slot) => {
+        const hero = index === active;
+        const joined = slot > 0 && coupled?.(index - 1, index) === true;
+        const spacing = hero || index - 1 === active ? spec.heroGap : spec.outerGap;
+        const start = slot === 0 ? 0 : cursor + (joined ? (spec.coupledGap ?? spec.outerGap) : spacing);
+        const scale = hero ? 1 : spec.neighborScale;
+        const width = spec.heroWidth * scale;
+        return [start + width, { index, slot, scale, hero, joined, center: start + width / 2 }] as const;
     });
-    const anchor = Modes[spec.mode].anchor(centers[active - range.start], totalWidth / 2);
-    const items = Array.zipWith(indices, centers, (index, center) => ({ index, slot: index - range.start, x: settle((center - anchor) * (rtl ? -1 : 1)), scale: index === active ? 1 : spec.neighborScale, active: index === active }));
-    const couplings = UndefinedOr.match(coupled, {
-        onUndefined: () => [],
-        onDefined: (joined) =>
-            Array.window(items, 2)
-                .values()
-                .filter(([l, r]) => joined(l.index, r.index))
-                .map(([l, r]) => {
-                    const low = Number.min(l.x - (spec.heroWidth * l.scale) / 2, r.x - (spec.heroWidth * r.scale) / 2);
-                    const high = Number.max(l.x + (spec.heroWidth * l.scale) / 2, r.x + (spec.heroWidth * r.scale) / 2);
-                    return { leftIndex: l.index, rightIndex: r.index, leftSlot: l.slot, rightSlot: r.slot, centerX: settle((low + high) / 2), width: settle(Number.max(0, high - low)) };
-                })
-                .toArray(),
-    });
+    const anchor = Modes[spec.mode].anchor(positioned[active - range.start]?.center, totalWidth / 2);
+    const items = positioned.map(({ index, slot, scale, hero, center }) => ({ index, slot, scale, active: hero, x: settle((center - anchor) * (rtl ? -1 : 1)) }));
+    const couplings =
+        coupled === undefined
+            ? []
+            : Array.window(items, 2)
+                  .values()
+                  .filter(([, right]) => positioned[right.slot]?.joined === true)
+                  .map(([left, right]) => {
+                      const leftHalf = (spec.heroWidth * left.scale) / 2;
+                      const rightHalf = (spec.heroWidth * right.scale) / 2;
+                      const low = Number.min(left.x - leftHalf, right.x - rightHalf);
+                      const high = Number.max(left.x + leftHalf, right.x + rightHalf);
+                      return { leftIndex: left.index, rightIndex: right.index, leftSlot: left.slot, rightSlot: right.slot, centerX: settle((low + high) / 2), width: settle(Number.max(0, high - low)) };
+                  })
+                  .toArray();
     return { totalWidth: settle(totalWidth), heroX: items[active - range.start]?.x ?? 0, items, couplings };
 };
 

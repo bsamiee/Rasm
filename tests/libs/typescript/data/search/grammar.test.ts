@@ -13,51 +13,54 @@ const grammar = new Grammar({
 // --- [TESTS] ---------------------------------------------------------------------------
 
 it('sorts tokens into scopes, filters, negations, phrases, and terms, each with its UTF-16 span', () => {
-    const input = String.raw`🚀 /A site:github.com -g:"Work \"Ops\""g:"Adjacent group" is:silent -is:pinned tag:v2 "exact phrase" -"bad idea" -draft --keep search`;
-    const parsed = grammar.parse(input);
-    assert.deepStrictEqual(parsed.scopes, ['active']);
-    assert.deepStrictEqual(parsed.filters, [
-        { key: 'host', value: 'github.com', negated: false },
-        { key: 'group', value: 'Work "Ops"', negated: true },
-        { key: 'group', value: 'Adjacent group', negated: false },
-        { key: 'muted', value: 'silent', negated: false },
-        { key: 'pinned', value: 'pinned', negated: true },
-        { key: 'tag', value: 'v2', negated: false },
-    ]);
-    assert.deepStrictEqual(parsed.negated, ['bad idea', 'draft']);
-    assert.deepStrictEqual(parsed.phrases, ['exact phrase']);
-    assert.deepStrictEqual(parsed.terms, ['🚀', '--keep', 'search']);
-    assert.strictEqual(parsed.freeText, '🚀 exact phrase --keep search');
-    assert.deepStrictEqual(
-        parsed.sourceSpans.map(({ _tag, span: [start, end] }) => ({ _tag, slice: input.slice(start, end) })),
-        [
-            { _tag: 'Term', slice: '🚀' },
-            { _tag: 'Scope', slice: '/A' },
-            { _tag: 'Filter', slice: 'site:github.com' },
-            { _tag: 'Filter', slice: String.raw`-g:"Work \"Ops\""` },
-            { _tag: 'Filter', slice: 'g:"Adjacent group"' },
-            { _tag: 'Filter', slice: 'is:silent' },
-            { _tag: 'Filter', slice: '-is:pinned' },
-            { _tag: 'Filter', slice: 'tag:v2' },
-            { _tag: 'Phrase', slice: '"exact phrase"' },
-            { _tag: 'Negated', slice: '-"bad idea"' },
-            { _tag: 'Negated', slice: '-draft' },
-            { _tag: 'Term', slice: '--keep' },
-            { _tag: 'Term', slice: 'search' },
+    const tokens = [
+        ['Term', '🚀', ''],
+        ['Scope', '/A'],
+        ['Filter', 'site:github.com'],
+        ['Filter', String.raw`-g:"Work \"Ops\""`],
+        ['Filter', 'g:"Adjacent group"', ''],
+        ['Filter', 'is:silent'],
+        ['Filter', '-is:pinned'],
+        ['Filter', 'tag:v2'],
+        ['Phrase', '"exact phrase"'],
+        ['Negated', '-"bad idea"'],
+        ['Negated', '-draft'],
+        ['Term', '--keep'],
+        ['Term', 'search'],
+    ] as const;
+    const input = tokens.map(([, token, gap = ' ']) => gap + token).join('');
+    const { sourceSpans, ...parsed } = grammar.parse(input);
+    assert.deepStrictEqual(parsed, {
+        scopes: ['active'],
+        filters: [
+            { key: 'host', value: 'github.com', negated: false },
+            { key: 'group', value: 'Work "Ops"', negated: true },
+            { key: 'group', value: 'Adjacent group', negated: false },
+            { key: 'muted', value: 'silent', negated: false },
+            { key: 'pinned', value: 'pinned', negated: true },
+            { key: 'tag', value: 'v2', negated: false },
         ],
+        negated: ['bad idea', 'draft'],
+        phrases: ['exact phrase'],
+        terms: ['🚀', '--keep', 'search'],
+        freeText: '🚀 exact phrase --keep search',
+    });
+    const [, expected] = Array.mapAccum(tokens, 0, (offset, [_tag, token, gap = ' ']) => {
+        const span = [offset + gap.length, offset + gap.length + token.length] as const;
+        return [span[1], { _tag, span }];
+    });
+    assert.deepStrictEqual(
+        sourceSpans.map(({ _tag, span }) => ({ _tag, span })),
+        expected,
     );
 });
 
 it('names a repeated scope once, drops empty quotes, and reads unknown keys and flag values as terms', () => {
     const input = '/p :active /p is:unknown state:open https://example.com/p host: - "" -"" "unclosed phrase';
-    const parsed = grammar.parse(input);
-    assert.deepStrictEqual(parsed.scopes, ['pinned', 'active']);
-    assert.deepStrictEqual(parsed.filters, [{ key: 'state', value: 'open', negated: false }]);
-    assert.deepStrictEqual(parsed.phrases, ['unclosed phrase']);
-    assert.deepStrictEqual(parsed.terms, ['is:unknown', 'https://example.com/p', 'host:', '-']);
-    assert.deepStrictEqual(parsed.negated, []);
+    const { sourceSpans, ...parsed } = grammar.parse(input);
+    assert.deepStrictEqual(parsed, { scopes: ['pinned', 'active'], filters: [{ key: 'state', value: 'open', negated: false }], phrases: ['unclosed phrase'], terms: ['is:unknown', 'https://example.com/p', 'host:', '-'], negated: [], freeText: 'is:unknown https://example.com/p host: - unclosed phrase' });
     assert.deepStrictEqual(
-        parsed.sourceSpans.map(({ span: [start, end] }) => input.slice(start, end)),
+        sourceSpans.map(({ span: [start, end] }) => input.slice(start, end)),
         ['/p', ':active', '/p', 'is:unknown', 'state:open', 'https://example.com/p', 'host:', '-', '"unclosed phrase'],
     );
     assert.deepStrictEqual(grammar.parse('"" -""').sourceSpans, []);

@@ -100,10 +100,13 @@ describe('page text', () => {
         'searches every page or the chosen ones',
         Effect.fnUntraced(function* () {
             const document = yield* Document.open(yield* samplePdf({ lines: ['Invoice one'] }, { lines: ['Letter'] }, { lines: ['Invoice two'] }));
-            const matches = yield* Effect.forEach([{}, { pages: [2, 1] }], (options) => Stream.runCollect(Text.search(document, 'Invoice', options)));
+            const matches = yield* Effect.forEach([{}, { pages: [2, 1, 0] }], (options) => Stream.runCollect(Text.search(document, 'Invoice', options)));
             assert.deepStrictEqual(
                 matches.map((held) => held.map(({ page }) => page)),
-                [[0, 2], [2]],
+                [
+                    [0, 2],
+                    [2, 0],
+                ],
             );
         }),
     );

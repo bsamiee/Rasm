@@ -30,10 +30,10 @@ describe(Length, () => {
         assert.closeTo(Length.to(length, unit), value, 1e-9);
     });
 
-    it('keeps a percentage as one', () => {
-        const length = Length.cases.Percentage.make({ value: 50 });
-        assert.deepStrictEqual(Schema.decodeSync(Length.Css)('50%'), length);
-        assert.strictEqual(Schema.encodeSync(Length.Css)(length), '50%');
+    it('reads a fractional percentage and removes its leading sign and whitespace when writing it', () => {
+        const length = Length.cases.Percentage.make({ value: 12.5 });
+        assert.deepStrictEqual(Schema.decodeSync(Length.Css)(' +12.5% '), length);
+        assert.strictEqual(Schema.encodeSync(Length.Css)(length), '12.5%');
     });
 
     it.each(['12em', '50vw', '10rem', ''])('refuses "%s", which needs more than its own value', (text) => {

@@ -1,7 +1,7 @@
 import { assert, layer } from '@effect/vitest';
 import { Ingress } from '@rasm/chat/ingress';
 import { Array, Cause, Chunk, Effect, Exit, Fiber, Logger, Metric, MutableRef, Ref, References } from 'effect';
-import { ChatEvent, ChatHandler, ChatTest } from 'effect/chat';
+import { ChatEvent, ChatTest } from 'effect/chat';
 import { TestClock } from 'effect/testing';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -34,32 +34,18 @@ layer(ChatTest.layer(), { buildPerTest: true })('Ingress', (it) => {
         { label: 'typed failure', run: () => Effect.fail('handler-rejected') },
         { label: 'defect', run: () => Effect.die(new RangeError('handler crashed')) },
     ])(
-        'converts a $label into NotAccepted and logs the event dedupe key as refusal subject',
+        'handles a $label through the registered ingress and logs the refused event',
         Effect.fnUntraced(function* ({ run }) {
             const fake = yield* ChatTest.ChatTest;
             const thread = yield* fake.makeThread();
             const message = yield* fake.userPosts(thread, { text: 'request' });
             const subjects = MutableRef.make(Chunk.empty<unknown>());
-            const capture = Logger.make(({ fiber }) => {
-                MutableRef.update(subjects, Chunk.append(fiber.getRef(References.CurrentLogAnnotations)['chat.refusal.subject']));
-            });
-            const refusal = yield* Ingress.make(run)(message).pipe(Effect.provide(Logger.layer([capture])), Effect.flip);
+            const seen = yield* Ref.make(Array.empty<string>());
+            const capture = Logger.make(({ fiber }) => MutableRef.update(subjects, Chunk.append(fiber.getRef(References.CurrentLogAnnotations)['chat.refusal.subject'])));
+            const ingress = Ingress.layer((event) => Ref.update(seen, Array.append(event.thread.id)).pipe(Effect.andThen(run)));
+            const refusal = yield* fake.deliver(message).pipe(Effect.provide([Logger.layer([capture]), ingress]), Effect.flip);
             assert.strictEqual(refusal._tag, 'NotAccepted');
-            assert.deepStrictEqual(subjects.pipe(MutableRef.get, Chunk.toReadonlyArray), [ChatEvent.dedupeKey(message)]);
-        }),
-    );
-
-    it.effect(
-        'answers NotAccepted through ChatHandler after its handler fails',
-        Effect.fnUntraced(function* () {
-            const fake = yield* ChatTest.ChatTest;
-            const thread = yield* fake.makeThread();
-            const message = yield* fake.userPosts(thread, { text: 'request' });
-            const seen = yield* Ref.make<readonly string[]>([]);
-            const ingress = Ingress.layer((event) => Ref.update(seen, Array.append(event.thread.id)).pipe(Effect.andThen(Effect.fail('handler-rejected'))));
-            const refusal = yield* ChatHandler.ChatHandler.use((handler) => handler.handle(message)).pipe(Effect.provide(ingress), Effect.flip);
-            assert.strictEqual(refusal._tag, 'NotAccepted');
-            assert.deepStrictEqual(yield* Ref.get(seen), [thread.id]);
+            assert.deepStrictEqual([yield* Ref.get(seen), subjects.pipe(MutableRef.get, Chunk.toReadonlyArray)], [[thread.id], [ChatEvent.dedupeKey(message)]]);
         }),
     );
 

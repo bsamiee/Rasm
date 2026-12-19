@@ -155,9 +155,8 @@ describe(Color, () => {
 
     it('maps a yellow below its cusp darker toward gray and lighter toward the cusp', () => {
         const yellow = Color.of(spaces.OKLCH, [0.72, 0.3, 109]);
-        const [towardGray, towardCusp] = ([MapToAdaptiveGray, MapToAdaptiveCuspL] as const).map((method) => yellow.toGamut({ gamut: Color.gamuts.sRGB, method }));
-        assert.isDefined(towardGray);
-        assert.isDefined(towardCusp);
+        const towardGray = yellow.toGamut({ gamut: Color.gamuts.sRGB, method: MapToAdaptiveGray });
+        const towardCusp = yellow.toGamut({ gamut: Color.gamuts.sRGB, method: MapToAdaptiveCuspL });
         assert.isBelow(oklch(towardGray).lightness, 0.72);
         assert.isAbove(oklch(towardCusp).lightness, 0.72);
         [towardGray, towardCusp].forEach((mapped) => {

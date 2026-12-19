@@ -1,8 +1,7 @@
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
-import { createServer } from 'node:http';
-import { BoundSocket } from 'node:net';
-import { join } from 'node:path';
+import { BoundSocket, createServer } from 'node:net';
+import { dirname, join } from 'node:path';
 import process from 'node:process';
 import { type ProjectGraph, readProjectsConfigurationFromProjectGraph } from '@nx/devkit';
 import { runCommandsExecutor } from '@nx/devkit/internal';
@@ -13,17 +12,18 @@ import { Formatter } from 'effect';
 import { ReadinessProbe } from 'nx/src/native';
 import { createTaskGraph } from 'nx/src/tasks-runner/create-task-graph';
 import { getReadyWhen } from 'nx/src/tasks-runner/readiness/ready-when';
-import { assert, expect, onTestFinished, vi } from 'vitest';
+import type { BuildOptions } from 'vite';
+import { assert, expect, vi } from 'vitest';
 
 const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const LIB = "lib: { entry: 'index.ts', formats: ['es'] }";
 const PAGE = { 'apps/web/index.html': '<!doctype html>\n' };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
+const library = (options: Omit<BuildOptions, 'lib'> = {}) => Formatter.formatJson({ lib: { entry: 'index.ts', formats: ['es'] }, ...options } satisfies BuildOptions);
 const before = (workspace: Workspace, task: Parameters<Workspace['context']>[0]) =>
     workspace
         .context(task)
@@ -33,10 +33,6 @@ const ready = ({ root }: Workspace, graph: ProjectGraph, target: string, overrid
     const task = createTaskGraph(graph, {}, ['web'], [target], undefined, overrides).tasks[`web:${target}`];
     assert(task);
     return getReadyWhen(task, graph, readProjectsConfigurationFromProjectGraph(graph).projects, root, process.env);
-};
-const freePort = () => {
-    using socket = new BoundSocket({ host: '127.0.0.1' });
-    return socket.address().port;
 };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -52,7 +48,7 @@ it('previews after the build of the project, and builds after its codegen and th
             'apps/web/project.json': '{ "name": "web", "implicitDependencies": ["ui"], "targets": { "codegen": { "executor": "nx:noop" } } }',
             'apps/web/vite.config.ts': 'export default {};\n',
             'libs/ui/project.json': '{ "name": "ui" }',
-            'libs/ui/vite.config.ts': `export default { build: { ${LIB} } };\n`,
+            'libs/ui/vite.config.ts': `export default { build: ${library()} };\n`,
         })
         .graph(plugin);
 
@@ -73,7 +69,7 @@ it.for([
 });
 
 it('builds into the outDir the config selects under the NODE_ENV of each graph', async ({ workspace }) => {
-    workspace.write({ 'apps/web/vite.config.ts': `export default { build: { ${LIB}, outDir: process.env.NODE_ENV === 'production' ? 'production' : 'other' } };\n` });
+    workspace.write({ 'apps/web/vite.config.ts': `export default { build: { ...${library()}, outDir: process.env.NODE_ENV === 'production' ? 'production' : 'other' } };\n` });
 
     vi.stubEnv('NODE_ENV', 'production');
     const production = await workspace.graph(plugin);
@@ -84,8 +80,9 @@ it('builds into the outDir the config selects under the NODE_ENV of each graph',
 });
 
 it('builds into the outDir an ignored dotenv file selects as it appears, changes, and disappears', async ({ workspace }) => {
-    const file = 'apps/web/.env.production';
-    workspace.write({ '.gitignore': '.env*\n', 'apps/web/vite.config.ts': `import { loadEnv } from 'vite';\n\nexport default ({ mode }) => ({ build: { ${LIB}, outDir: loadEnv(mode, import.meta.dirname).VITE_OUT_DIR ?? 'dist' } });\n` });
+    const config = 'apps/web/vite.config.ts';
+    const file = join(dirname(config), '.env.production');
+    workspace.write({ '.gitignore': '.env*\n', [config]: `import { loadEnv } from 'vite';\n\nexport default ({ mode }) => ({ build: { ...${library()}, outDir: loadEnv(mode, import.meta.dirname).VITE_OUT_DIR ?? 'dist' } });\n` });
 
     const absent = await workspace.graph(plugin);
     const added = await workspace.write({ [file]: 'VITE_OUT_DIR=first\n' }).graph(plugin);
@@ -96,10 +93,10 @@ it('builds into the outDir an ignored dotenv file selects as it appears, changes
 });
 
 it.for([
-    { folder: 'the default outDir', options: {}, files: {}, config: `export default { build: { ${LIB} } };\n` },
-    { folder: 'the outDir a plugin sets for the environment', options: {}, files: {}, config: `export default { build: { ${LIB} }, plugins: [{ name: 'routes', configEnvironment: () => ({ build: { outDir: '.output/client' } }) }] };\n` },
-    { folder: 'an outputPath outside the project', options: { outputPath: '.artifacts/vite/{projectName}' }, files: {}, config: `export default { build: { ${LIB}, outDir: 'lib' } };\n` },
-    { folder: 'the SSR environment of a config stating build.ssr as empty text', options: {}, files: {}, config: `export default { build: { ${LIB}, ssr: '' }, environments: { ssr: { build: { outDir: 'server' } } } };\n` },
+    { folder: 'the default outDir', options: {}, files: {}, config: `export default { build: ${library()} };\n` },
+    { folder: 'the outDir a plugin sets for the environment', options: {}, files: {}, config: `export default { build: ${library()}, plugins: [{ name: 'routes', configEnvironment: () => ({ build: { outDir: '.output/client' } }) }] };\n` },
+    { folder: 'an outputPath outside the project', options: { outputPath: '.artifacts/vite/{projectName}' }, files: {}, config: `export default { build: ${library({ outDir: 'lib' })} };\n` },
+    { folder: 'the SSR environment of a config stating build.ssr as empty text', options: {}, files: {}, config: `export default { build: ${library({ ssr: '' })}, environments: { ssr: { build: { outDir: 'server' } } } };\n` },
     {
         folder: 'the folder a Vite plugin declares through api.nx.outputs',
         options: {},
@@ -108,7 +105,7 @@ it.for([
             'node_modules/emitter/index.js':
                 "import { mkdirSync, writeFileSync } from 'node:fs';\nimport { join } from 'node:path';\n\nexport default () => ({ name: 'emits', api: { nx: { outputs: ['.custom/output'] } }, closeBundle() { const folder = join(this.environment.config.root, '.custom/output'); mkdirSync(folder, { recursive: true }); writeFileSync(join(folder, 'config.json'), '{}'); } });\n",
         },
-        config: `import emitter from 'emitter';\n\nexport default { build: { ${LIB} }, plugins: [emitter()] };\n`,
+        config: `import emitter from 'emitter';\n\nexport default { build: ${library()}, plugins: [emitter()] };\n`,
     },
 ])('caches every file vite build writes in $folder', async ({ options, files, config }, { workspace }) => {
     const graph = await workspace.write({ ...files, 'apps/web/vite.config.ts': config }).graph(plugin, options);
@@ -123,7 +120,7 @@ it.for([
 });
 
 it('empties the outputPath folder of files an earlier build left', async ({ workspace }) => {
-    const graph = await workspace.write({ 'apps/web/vite.config.ts': `export default { build: { ${LIB} } };\n`, '.artifacts/vite/web/stale.js': 'export {};\n' }).graph(plugin, { outputPath: '.artifacts/vite/{projectName}' });
+    const graph = await workspace.write({ 'apps/web/vite.config.ts': `export default { build: ${library()} };\n`, '.artifacts/vite/web/stale.js': 'export {};\n' }).graph(plugin, { outputPath: '.artifacts/vite/{projectName}' });
 
     await expect(workspace.execute(runCommandsExecutor, { graph, project: 'web', target: 'build' })).resolves.toMatchObject({ success: true });
     expect(existsSync(join(workspace.root, '.artifacts/vite/web/stale.js'))).toBe(false);
@@ -133,7 +130,7 @@ it('reads the build outputs without running the configResolved hook a build acts
     await workspace
         .write({
             'apps/web/.output/kept.json': '{}',
-            'apps/web/vite.config.ts': `import { rmSync } from 'node:fs';\nimport { join } from 'node:path';\n\nexport default { build: { ${LIB} }, plugins: [{ name: 'cleans', configResolved: ({ command, root }) => command === 'build' && rmSync(join(root, '.output'), { recursive: true }) }] };\n`,
+            'apps/web/vite.config.ts': `import { rmSync } from 'node:fs';\nimport { join } from 'node:path';\n\nexport default { build: ${library()}, plugins: [{ name: 'cleans', configResolved: ({ command, root }) => command === 'build' && rmSync(join(root, '.output'), { recursive: true }) }] };\n`,
         })
         .graph(plugin);
 
@@ -141,7 +138,8 @@ it('reads the build outputs without running the configResolved hook a build acts
 });
 
 it('removes the Vite cacheDir under clean -c cache alone', async ({ workspace }) => {
-    const graph = await workspace.write({ ...PAGE, 'apps/web/vite.config.ts': "export default { cacheDir: '.vite-cache' };\n", 'apps/web/.vite-cache/deps/_metadata.json': '{}' }).graph(plugin);
+    workspace.write({ ...PAGE, 'apps/web/vite.config.ts': "export default { cacheDir: '.vite-cache' };\n" }).committed();
+    const graph = await workspace.write({ 'apps/web/.vite-cache/deps/_metadata.json': '{}' }).graph(plugin);
     const cached = () => existsSync(join(workspace.root, 'apps/web/.vite-cache/deps/_metadata.json'));
 
     await workspace.execute(clean, { graph, project: 'web', target: 'clean' });
@@ -160,21 +158,19 @@ it('waits for the ready signal of a config loading an nx-ready-signal plugin', a
 it.for([
     { target: 'serve', block: 'server' },
     { target: 'preview', block: 'preview' },
-])('counts $target ready once the port of the $block block listens, and not before', async ({ target, block }, { workspace }) => {
-    const ports = { server: freePort(), preview: freePort() };
-    const graph = await workspace.write({ ...PAGE, 'apps/web/vite.config.ts': `export default { server: { port: ${ports.server}, strictPort: true }, preview: { port: ${ports.preview}, strictPort: true } };\n` }).graph(plugin);
+] as const)('counts $target ready only when the port of the $block block listens', async ({ target, block }, { workspace }) => {
+    using server = new BoundSocket({ host: '127.0.0.1' });
+    using preview = new BoundSocket({ host: '127.0.0.1' });
+    const graph = await workspace.write({ ...PAGE, 'apps/web/vite.config.ts': `export default { server: { port: ${server.address().port}, strictPort: true }, preview: { port: ${preview.address().port}, strictPort: true } };\n` }).graph(plugin);
     const stated = ready(workspace, graph, target);
     assert(stated?.kind === 'port');
     const settled = (timeout: number) => new ReadinessProbe({ ...stated, timeout }, workspace.root).wait();
 
+    await using other = createServer().listen(block === 'server' ? preview : server);
+    await once(other, 'listening');
     const early = await settled(200);
-    const bound = createServer().listen(block === 'server' ? ports.server : ports.preview, '127.0.0.1');
-    onTestFinished(() => {
-        const closed = bound.listening ? bound[Symbol.asyncDispose]() : Promise.resolve();
-        bound.closeAllConnections();
-        return closed;
-    });
-    await once(bound, 'listening');
+    await using listening = createServer().listen(block === 'server' ? server : preview);
+    await once(listening, 'listening');
 
     expect([early, await settled(20_000)]).toStrictEqual([false, true]);
 });
@@ -192,7 +188,7 @@ it('probes the port and host the config states or the run overrides, and none wh
 
 it('serves a library on the port and host its config function states for development mode while NODE_ENV is unset', async ({ workspace }) => {
     vi.stubEnv('NODE_ENV', undefined);
-    const graph = await workspace.write({ 'apps/web/vite.config.ts': `export default ({ mode }) => ({ build: { ${LIB} }, ...(mode === 'development' && { server: { port: 4420, host: '127.0.0.1' } }) });\n` }).graph(plugin);
+    const graph = await workspace.write({ 'apps/web/vite.config.ts': `export default ({ mode }) => ({ build: ${library()}, ...(mode === 'development' && { server: { port: 4420, host: '127.0.0.1' } }) });\n` }).graph(plugin);
 
     expect(ready(workspace, graph, 'serve')).toMatchObject({ kind: 'port', port: 4420, host: '127.0.0.1' });
 });

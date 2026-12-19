@@ -10,7 +10,6 @@ const KERNEL = 'Rasm.Core.Benchmarks.KernelBench.Run';
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const bdnReport = ({
-    name = KERNEL,
     ns = 1000,
     alloc = 0,
     exceptions = 0,
@@ -18,13 +17,13 @@ const bdnReport = ({
     debuggerAttached = false,
     launchCount = 1,
     unlabelledLaunches = false,
-}: { readonly name?: string; readonly ns?: number; readonly alloc?: number; readonly exceptions?: number; readonly configuration?: string; readonly debuggerAttached?: boolean; readonly launchCount?: number; readonly unlabelledLaunches?: boolean } = {}) =>
+}: { readonly ns?: number; readonly alloc?: number; readonly exceptions?: number; readonly configuration?: string; readonly debuggerAttached?: boolean; readonly launchCount?: number; readonly unlabelledLaunches?: boolean } = {}) =>
     Formatter.formatJson({
         HostEnvironmentInfo: { HasAttachedDebugger: debuggerAttached, Configuration: configuration, PhysicalCoreCount: 16 },
         Benchmarks: [
             {
-                FullName: name,
-                DisplayInfo: `${name}: Job-random`,
+                FullName: KERNEL,
+                DisplayInfo: `${KERNEL}: Job-random`,
                 Statistics: { Mean: ns },
                 Measurements: [
                     { IterationMode: 'Overhead', IterationStage: 'Actual', LaunchIndex: 1, IterationIndex: 1, Operations: 100, Nanoseconds: 5 },
@@ -135,35 +134,35 @@ describe('BDN full JSON decoder', () => {
         const suite = await Effect.runPromise(decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport(), companions }], { ecosystem: 'dotnet', suiteName: 'S' }));
 
         expect(suite.host?.pCoreRatio).toBeUndefined();
-        expect(suite.benchmarks[0]?.metrics['energy_nj']).toStrictEqual({
-            samples: energy, rounds: [energy], unit: 'nJ', budget: 'latency', polarity: 'lower', sampling: 'sampled',
-        });
+        expect(suite.benchmarks[0]?.metrics['energy_nj']).toStrictEqual({ samples: energy, rounds: [energy], unit: 'nJ', budget: 'latency', polarity: 'lower', sampling: 'sampled' });
         expect(suite.benchmarks[0]?.metrics['cycles']).toBeUndefined();
         expect(suite.benchmarks[0]?.metrics['instructions']).toBeUndefined();
     });
 
     it.each([
-        { runner: 'a separate process', unlabelledLaunches: false, wall: [[1000, 1002, 1001, 1000, 1002], [1001, 1000, 1002, 1001, 1000]] },
-        { runner: 'an in-process toolchain', unlabelledLaunches: true, wall: [[1000, 1001, 1002, 1000, 1001], [1002, 1000, 1001, 1002, 1000]] },
+        {
+            runner: 'a separate process',
+            unlabelledLaunches: false,
+            wall: [
+                [1000, 1002, 1001, 1000, 1002],
+                [1001, 1000, 1002, 1001, 1000],
+            ],
+        },
+        {
+            runner: 'an in-process toolchain',
+            unlabelledLaunches: true,
+            wall: [
+                [1000, 1001, 1002, 1000, 1001],
+                [1002, 1000, 1001, 1002, 1000],
+            ],
+        },
     ])('keeps all timing launches and attributes diagnostic samples to the final launch in $runner', async ({ unlabelledLaunches, wall }) => {
         const cycles = [261, 263, 265, 267, 269];
         const instructions = [101, 103, 105, 107, 109];
         const companions = [{ file: 'result-samples-CpuCounterDiagnoser.json', text: Formatter.formatJson({ [KERNEL]: { launches: [5, 5], series: { cycles, instructions }, host: { p_core_ratio: 0.975 } } }) }];
         const suite = await Effect.runPromise(decodeBdnFullJson([{ file: 'result-report-full.json', text: bdnReport({ launchCount: 2, unlabelledLaunches }), companions }], { ecosystem: 'rhino', suiteName: 'Rhino' }));
 
-        expect(suite).toMatchObject({
-            host: { pCoreRatio: 0.975 },
-            benchmarks: [
-                {
-                    name: KERNEL,
-                    metrics: {
-                        wall_ns: { rounds: wall },
-                        cycles: { samples: cycles, rounds: [cycles] },
-                        instructions: { samples: instructions, rounds: [instructions] },
-                    },
-                },
-            ],
-        });
+        expect(suite).toMatchObject({ host: { pCoreRatio: 0.975 }, benchmarks: [{ name: KERNEL, metrics: { wall_ns: { rounds: wall }, cycles: { samples: cycles, rounds: [cycles] }, instructions: { samples: instructions, rounds: [instructions] } } }] });
     });
 
     it.each([

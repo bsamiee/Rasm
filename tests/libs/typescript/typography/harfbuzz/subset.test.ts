@@ -9,16 +9,18 @@ import { SubsetFace, SubsetInput, SubsetPlan, Subsetter } from 'harfbuzzjs/subse
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SOURCE = syntheticFont();
+const instantiate = Effect.promise(() => Subsetter.instantiate(subsetModule));
+const owned = <A extends { readonly destroy: () => void }>(acquire: () => A | undefined) => Effect.acquireRelease(Effect.flatMap(Effect.sync(acquire), Effect.fromNullishOr), ({ destroy }) => Effect.sync(destroy));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
     'maps glyphs 0 and 3 of a plan keeping é to 0 and 1, and é to source glyph 3, as hb-subset does',
     Effect.fnUntraced(function* () {
-        const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
-        const input = yield* Effect.fromNullishOr(subsetter.createInput());
+        const subsetter = yield* instantiate;
+        const [face, input] = yield* Effect.all([owned(() => subsetter.createFace(SOURCE)), owned(() => subsetter.createInput())]);
         input.set(SubsetSets.UNICODE).add(0xe9);
-        const plan = yield* Effect.fromNullishOr(subsetter.createPlan(subsetter.createFace(SOURCE), input));
+        const plan = yield* owned(() => subsetter.createPlan(face, input));
         assert.deepStrictEqual(
             [plan.oldToNewGlyphMapping(), plan.newToOldGlyphMapping(), plan.unicodeToOldGlyphMapping()],
             [
@@ -39,13 +41,13 @@ it.effect(
 it.effect(
     'executes a plan after the face it planned from is destroyed and another face of its size is made',
     Effect.fnUntraced(function* () {
-        const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
-        const face = subsetter.createFace(SOURCE);
-        const input = yield* Effect.fromNullishOr(subsetter.createInput());
+        const subsetter = yield* instantiate;
+        const [face, input] = yield* Effect.all([owned(() => subsetter.createFace(SOURCE)), owned(() => subsetter.createInput())]);
         input.set(SubsetSets.UNICODE).add(0xe9);
-        const plan = yield* Effect.fromNullishOr(subsetter.createPlan(face, input));
+        const plan = yield* owned(() => subsetter.createPlan(face, input));
+        input.destroy();
         face.destroy();
-        subsetter.createFace(new Uint8Array(SOURCE.byteLength));
+        yield* owned(() => subsetter.createFace(new Uint8Array(SOURCE.byteLength)));
         const subset = new Font(new Face(new Blob(yield* Effect.fromNullishOr(plan.execute()))));
         assert.deepStrictEqual([subset.face.collectUnicodes(), [0, 1].map((glyph) => subset.glyphHAdvance(glyph))], [Uint32Array.of(0xe9), [500, 550]]);
     }),
@@ -54,8 +56,8 @@ it.effect(
 it.effect(
     'keeps the COLR layer glyph and CPAL palette of a kept color glyph, renumbered past a dropped glyph as hb-subset does',
     Effect.fnUntraced(function* () {
-        const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
-        const input = yield* Effect.fromNullishOr(subsetter.createInput());
+        const subsetter = yield* instantiate;
+        const input = yield* owned(() => subsetter.createInput());
         input.set(SubsetSets.UNICODE).add(0x41);
         const colored = syntheticFont({
             glyphs: [
@@ -74,7 +76,8 @@ it.effect(
                 ],
             ]),
         });
-        const subset = new Font(new Face(new Blob(yield* Effect.fromNullishOr(subsetter.subset(subsetter.createFace(colored), input)))));
+        const face = yield* owned(() => subsetter.createFace(colored));
+        const subset = new Font(new Face(new Blob(yield* Effect.fromNullishOr(subsetter.subset(face, input)))));
         assert.deepStrictEqual(
             [[0, 1, 2].map((glyph) => subset.glyphHAdvance(glyph)), subset.face.getGlyphColorLayers(1), subset.face.getColorPalettes()],
             [
@@ -100,7 +103,7 @@ it.effect(
 it.effect(
     'releases a subset face, input, and plan once each however often each is destroyed',
     Effect.fnUntraced(function* () {
-        const { wasm } = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
+        const { wasm } = yield* instantiate;
         const counted = { ...wasm };
         const destroyFace = vi.spyOn(counted, 'hb_face_destroy');
         const destroyInput = vi.spyOn(counted, 'hb_subset_input_destroy');
@@ -125,8 +128,8 @@ it.effect.each([
 ])(
     'reads a cleared set given $values as its values ascending, and as undefined while inverted',
     Effect.fnUntraced(function* ({ values, expected }) {
-        const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
-        const set = (yield* Effect.fromNullishOr(subsetter.createInput())).set(SubsetSets.DROP_TABLE_TAG);
+        const subsetter = yield* instantiate;
+        const set = (yield* owned(() => subsetter.createInput())).set(SubsetSets.DROP_TABLE_TAG);
         set.clear();
         values.forEach((value) => set.add(value));
         const plain = set.values();
@@ -140,13 +143,15 @@ it.effect.each([
 it.effect(
     'grows its memory for a face larger than that memory and keeps set values read before',
     Effect.fnUntraced(function* () {
-        const subsetter = yield* Effect.promise(() => Subsetter.instantiate(subsetModule));
-        const set = (yield* Effect.fromNullishOr(subsetter.createInput())).set(SubsetSets.UNICODE);
+        const subsetter = yield* instantiate;
+        const set = (yield* owned(() => subsetter.createInput())).set(SubsetSets.UNICODE);
         set.add(0x42);
         set.add(0x41);
         const values = set.values();
         const held = subsetter.wasm.memory.buffer.byteLength;
-        subsetter.createFace(new Uint8Array(held));
-        assert.deepStrictEqual([subsetter.wasm.memory.buffer.byteLength > held, values], [true, Uint32Array.of(0x41, 0x42)]);
+        yield* owned(() => subsetter.createFace(new Uint8Array(held)));
+        set.delete(0x41);
+        set.add(0xe9);
+        assert.deepStrictEqual([subsetter.wasm.memory.buffer.byteLength > held, values, set.values()], [true, Uint32Array.of(0x41, 0x42), Uint32Array.of(0x42, 0xe9)]);
     }),
 );

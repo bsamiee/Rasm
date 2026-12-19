@@ -42,8 +42,13 @@ it.effect(
         const container = yield* attachElement('main');
         yield* BrowserHost.mountEffect(MaterialForm, { control: 'radios' }, container, { head: false });
         yield* Accessibility.assert(container);
-        yield* Effect.promise(() => userEvent.click(page.getByRole('radio', { name: 'Steel' })));
-        yield* Effect.promise(() => expect.element(page.getByRole('radio', { name: 'Steel' })).toBeChecked());
+        const limestone = page.getByRole('radio', { name: 'Limestone' });
+        const steel = page.getByRole('radio', { name: 'Steel' });
+        yield* Effect.promise(() => userEvent.click(limestone));
+        yield* Effect.promise(() => expect.element(limestone).toBeChecked());
+        yield* Effect.promise(() => userEvent.keyboard('{ArrowRight}'));
+        yield* Effect.promise(() => expect.element(steel).toBeChecked());
+        yield* Effect.promise(() => expect.element(limestone).not.toBeChecked());
         yield* Accessibility.assert(container);
     }),
 );

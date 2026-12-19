@@ -5,10 +5,6 @@ import { API, type Checker, DiagnosticCategory, ModuleKind, ModuleResolutionKind
 import { Array, Effect, Filter, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
 import { Declaration } from '#/declaration';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SCRIPT = '/script.ts';
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Range = Schema.TemplateLiteralParser([Schema.String, '(Range: ', Schema.Finite, ' to ', Schema.Finite, ')', Schema.String]);
@@ -224,9 +220,11 @@ class TypeScriptDeclarations {
             const preamble = source.preamble ?? '';
             const offset = preamble.split('\n').length;
             const packageRoot = resolve(modules, source.root);
+            const sources = [['/script.ts', formatScript(preamble, '')]] as const;
+            const [[script]] = sources;
             const base = api.createSnapshot({
-                fileSystem: createFileSystemWithLib([[SCRIPT, formatScript(preamble, '')]], libraries),
-                createPrograms: [{ rootFiles: [SCRIPT], compilerOptions: { module: ModuleKind.ESNext, moduleResolution: ModuleResolutionKind.Bundler, strict: false, skipLibCheck: true, noEmit: true, lib: [...source.lib], types: [...(source.types ?? [])] } }],
+                fileSystem: createFileSystemWithLib(sources, libraries),
+                createPrograms: [{ rootFiles: sources.map(([file]) => file), compilerOptions: { module: ModuleKind.ESNext, moduleResolution: ModuleResolutionKind.Bundler, strict: false, skipLibCheck: true, noEmit: true, lib: [...source.lib], types: [...(source.types ?? [])] } }],
             });
             const [program] = base.operation.createdPrograms;
             const { id, checker } = program.getProject();
@@ -235,10 +233,10 @@ class TypeScriptDeclarations {
             return {
                 check: (code: string) =>
                     Effect.sync(() => {
-                        using next = base.update({ fileSystem: createFileSystemLayer([[SCRIPT, formatScript(preamble, code)]]), fileNotifications: { changed: [SCRIPT] }, ensurePrograms: true });
+                        using next = base.update({ fileSystem: createFileSystemLayer([[script, formatScript(preamble, code)]]), fileNotifications: { changed: [script] }, ensurePrograms: true });
                         const project = UndefinedOr.getOrThrow(next.getProject(id));
-                        const file = project.program.getSourceFile(SCRIPT);
-                        return Iterator.concat(project.program.getSyntacticDiagnostics(SCRIPT), project.program.getSemanticDiagnostics(SCRIPT))
+                        const file = project.program.getSourceFile(script);
+                        return Iterator.concat(project.program.getSyntacticDiagnostics(script), project.program.getSemanticDiagnostics(script))
                             .filter(({ category }) => Object.is(category, DiagnosticCategory.Error))
                             .map((diagnostic) => {
                                 const access = file === undefined ? undefined : getTouchingPropertyName(file, diagnostic.pos).parent;

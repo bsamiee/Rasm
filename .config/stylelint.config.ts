@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import patches from '@csstools/css-syntax-patches-for-csstree' with { type: 'json' };
 import wallace from '@projectwallace/stylelint-plugin';
+import webUi from '@rasm/web-ui/package.json' with { type: 'json' };
 import type { Theme } from '@rasm/web-ui/theme';
 import { type DSNode, fork } from 'css-tree';
 import { Array, Match, Result, Schema, String } from 'effect';
@@ -18,8 +19,6 @@ import { themeReference } from 'stylelint-taraz/theme-loader';
 
 const VENDOR_PREFIX = /^-(?!-)/v;
 const TOP = dirname(import.meta.dirname);
-const UI_PACKAGE = '@rasm/web-ui';
-const DEFAULT_THEME_FILE = fileURLToPath(import.meta.resolve(`${UI_PACKAGE}/theme`));
 const IGNORED = ['**/dist/**', 'tests/benchmarks/typescript/stylelint/fixtures/**'];
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -51,7 +50,7 @@ const colorFunctions = grammar('color-function')
 // --- [SHEETS] --------------------------------------------------------------------------
 
 const themeAt = <M>(file: string, pick: (module: M) => Theme) => themeReference(file, (target) => import(pathToFileURL(target).href).then((module: M) => Result.getOrThrow(pick(module).toCss())));
-const defaultTheme = themeAt(DEFAULT_THEME_FILE, (module: { readonly Theme: typeof Theme }) => module.Theme.default);
+const defaultTheme = themeAt(fileURLToPath(import.meta.resolve('@rasm/web-ui/theme')), (module: { readonly Theme: typeof Theme }) => module.Theme.default);
 const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '--exclude-standard', '--deduplicate', '--', ':(glob)**/*.css', ...IGNORED.map((glob) => `:(exclude,glob)${glob}`)], { cwd: TOP, encoding: 'utf-8' })
     .split('\0')
     .filter(String.isNonEmpty)
@@ -60,9 +59,9 @@ const sheets = execFileSync('git', ['ls-files', '-z', '--cached', '--others', '-
 
 const overrides = [...Map.groupBy(sheets, (file) => findPackageJSON(pathToFileURL(file)))].flatMap(([manifest = join(TOP, 'package.json'), files]) => {
     const config = join(dirname(manifest), 'theme.config.ts');
-    const { name, dependencies = {}, devDependencies = {}, peerDependencies = {} } = decodeManifest(readFileSync(manifest, 'utf-8'));
-    const uiThemes = name === UI_PACKAGE || [dependencies, devDependencies, peerDependencies].some((declared) => Object.hasOwn(declared, UI_PACKAGE)) ? [defaultTheme] : [];
-    const themes = existsSync(config) ? [themeAt(config, (module: { readonly default: Theme }) => module.default)] : uiThemes;
+    const { name, ...dependencies } = decodeManifest(readFileSync(manifest, 'utf-8'));
+    const defaults = name === webUi.name || Object.values(dependencies).some((declared) => Object.hasOwn(declared, webUi.name)) ? [defaultTheme] : [];
+    const themes = existsSync(config) ? [themeAt(config, (module: { readonly default: Theme }) => module.default)] : defaults;
     return files.map((file) => ({ files: file, referenceFiles: [...files.filter((peer) => peer !== file), ...themes] }));
 });
 

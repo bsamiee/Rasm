@@ -7,7 +7,14 @@ import { ToastPage } from '#/toast-page';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LEDGER = 'https://page.test/articles/ledger?sort=desc#totals';
-const it = ToastPage.test;
+const it = ToastPage.test.extend<{ readonly shareable: ToastPage }>({
+    shareable: async ({ toast }, use) => {
+        await toast.open();
+        await toast.acceptShares();
+        await toast.show();
+        await use(toast);
+    },
+});
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -18,6 +25,7 @@ const it = ToastPage.test;
         {
             tab: 'an http: tab whose navigator.canShare accepts every share',
             url: 'http://page.test/plain',
+            visible: true,
             install: () => {
                 Object.assign(navigator, { share: () => Promise.resolve(), canShare: () => true });
             },
@@ -25,53 +33,43 @@ const it = ToastPage.test;
         {
             tab: 'an https: tab whose navigator.canShare accepts only the URL and title of the tab',
             url: LEDGER,
+            visible: true,
             install: () => {
                 Object.assign(navigator, { share: () => Promise.resolve(), canShare: ({ url, title }: ShareData) => url === location.href && title === document.title });
             },
         },
-    ] as const
-).forEach(({ tab, url, install }) =>
-    it(`ends in a share button on ${tab}`, async ({ toast }) => {
-        await toast.open({ url });
-        await toast.installWebShare(install);
-
-        await toast.show();
-
-        await expect(toast.share).toBeVisible();
-    }),
-);
-
-(
-    [
         {
-            support: 'navigator.canShare refuses the link',
+            tab: 'a tab where navigator.canShare refuses the link',
+            visible: false,
             install: () => {
                 Object.assign(navigator, { share: () => Promise.resolve(), canShare: () => false });
             },
         },
         {
-            support: 'navigator.share is missing',
+            tab: 'a tab where navigator.share is missing',
+            visible: false,
             install: () => {
                 Object.assign(navigator, { canShare: () => true });
                 Reflect.deleteProperty(Navigator.prototype, 'share');
             },
         },
         {
-            support: 'navigator.canShare is missing',
+            tab: 'a tab where navigator.canShare is missing',
+            visible: false,
             install: () => {
                 Object.assign(navigator, { share: () => Promise.resolve() });
                 Reflect.deleteProperty(Navigator.prototype, 'canShare');
             },
         },
     ] as const
-).forEach(({ support, install }) =>
-    it(`draws no share button where ${support}`, async ({ toast }) => {
-        await toast.open();
+).forEach(({ tab, visible, install, ...page }) =>
+    it(`${visible ? 'shows' : 'omits'} the share button on ${tab}`, async ({ toast }) => {
+        await toast.open(page);
         await toast.installWebShare(install);
 
         await toast.show();
 
-        await expect(toast.share).toHaveCount(0);
+        await (visible ? expect(toast.share).toBeVisible() : expect(toast.share).toHaveCount(0));
     }),
 );
 
@@ -91,12 +89,12 @@ it('draws no share button on a file: tab whose navigator.canShare accepts every 
 
 (
     [
-        { titled: 'titled Ledger', title: 'Ledger', data: { url: LEDGER, title: 'Ledger' } },
-        { titled: 'with no title', title: '', data: { url: LEDGER } },
+        { titled: 'titled Ledger', data: { url: LEDGER, title: 'Ledger' } },
+        { titled: 'with no title', data: { url: LEDGER } },
     ] as const
-).forEach(({ titled, title, data }) =>
+).forEach(({ titled, data }) =>
     it(`shares ${Object.keys(data).join(' and ')} once on a click on the share button of a page ${titled}`, async ({ toast }) => {
-        await toast.open({ url: LEDGER, title });
+        await toast.open({ title: '', ...data });
         await toast.acceptShares();
         await toast.show();
 
@@ -106,18 +104,14 @@ it('draws no share button on a file: tab whose navigator.canShare accepts every 
     }),
 );
 
-it('stays open with its hold paused while a share it started is pending, then closes once the share resolves', async ({ page, toast }) => {
-    await toast.open();
-    await toast.acceptShares();
-    await toast.show();
-
-    await toast.share.click();
+it('stays open with its hold paused while a share it started is pending, then closes once the share resolves', async ({ page, shareable }) => {
+    await shareable.share.click();
     await page.mouse.move(0, 400);
     await page.getByRole('textbox', { name: 'Other' }).focus();
 
-    await expect.poll(() => toast.hold(([animation]) => animation?.playState)).toBe('paused');
-    await toast.settleShare(() => globalThis.shares.at(-1)?.resolve());
-    await expect(toast.surface).toBeHidden();
+    await expect.poll(() => shareable.hold(([animation]) => animation?.playState)).toBe('paused');
+    await shareable.settleShare(() => globalThis.shares.at(-1)?.resolve());
+    await expect(shareable.surface).toBeHidden();
 });
 
 // --- [HOLD]
@@ -191,45 +185,36 @@ it('leaves the toast open and Escape to the page while focus rests outside the t
         { dismissal: 'Enter and a canceled share', dismiss: (page: Page, toast: ToastPage) => page.keyboard.press('Enter').then(() => toast.settleShare(() => globalThis.shares.at(-1)?.reject(new DOMException('Share canceled', 'AbortError')))) },
     ] as const
 ).forEach(({ dismissal, dismiss }) =>
-    it(`closes and returns focus to the field focused before the share button on ${dismissal}`, async ({ page, toast }) => {
-        await toast.open();
-        await toast.acceptShares();
-        await toast.show();
+    it(`closes and returns focus to the field focused before the share button on ${dismissal}`, async ({ page, shareable }) => {
         await page.getByRole('textbox', { name: 'Draft' }).focus();
         await page.keyboard.press('Tab');
-        await expect(toast.share).toBeFocused();
+        await expect(shareable.share).toBeFocused();
 
-        await dismiss(page, toast);
+        await dismiss(page, shareable);
 
-        await expect(toast.surface).toBeHidden();
+        await expect(shareable.surface).toBeHidden();
         await expect(page.getByRole('textbox', { name: 'Draft' })).toBeFocused();
     }),
 );
 
-it('leaves focus on the page itself when focus reached the share button from outside the page and Escape closes the toast', async ({ page, toast }) => {
-    await toast.open();
-    await toast.acceptShares();
-    await toast.show();
-    await toast.share.focus();
+it('leaves focus on the page itself when focus reached the share button from outside the page and Escape closes the toast', async ({ page, shareable }) => {
+    await shareable.share.focus();
 
     await page.keyboard.press('Escape');
 
-    await expect(toast.surface).toBeHidden();
+    await expect(shareable.surface).toBeHidden();
     expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 });
 
-it('leaves focus where it is when its hold ends after focus moved from the share button to another field', async ({ page, toast }) => {
-    await toast.open();
-    await toast.acceptShares();
-    await toast.show();
+it('leaves focus where it is when its hold ends after focus moved from the share button to another field', async ({ page, shareable }) => {
     await page.getByRole('textbox', { name: 'Draft' }).focus();
     await page.keyboard.press('Tab');
-    await expect(toast.share).toBeFocused();
+    await expect(shareable.share).toBeFocused();
     await page.getByRole('textbox', { name: 'Other' }).click();
 
-    await toast.hold(([animation]) => animation?.finish());
+    await shareable.hold(([animation]) => animation?.finish());
 
-    await expect(toast.surface).toBeHidden();
+    await expect(shareable.surface).toBeHidden();
     await expect(page.getByRole('textbox', { name: 'Other' })).toBeFocused();
 });
 
@@ -238,7 +223,7 @@ it('leaves focus where it is when its hold ends after focus moved from the share
 it('announces its text to screen readers on each action', async ({ page, extension, toast }) => {
     await toast.open({ body: '<ul></ul>' });
     await toast.show();
-    const text = (await toast.surface.textContent()) ?? '';
+    const text = await extension.worker.evaluate(() => browser.i18n.getMessage('copied'));
     await toast.evaluate(() => {
         [Document.prototype, Element.prototype].forEach((prototype) => {
             Object.assign(prototype, { ariaNotify: (announcement: string) => document.querySelector('ul')?.append(Object.assign(document.createElement('li'), { textContent: announcement })) });

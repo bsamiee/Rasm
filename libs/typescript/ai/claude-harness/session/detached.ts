@@ -13,7 +13,8 @@ type Ending = Data.TaggedEnum<{ Exited: { readonly code: number; readonly end: D
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ENTRY = 'detached';
+const WAIT_FOR_EXIT = `exec 3<>"$1/exit" 4<"$1/exit" 3>&-
+cat <&4 >/dev/null`;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -36,7 +37,7 @@ class Child extends Schema.Class<Child, { readonly brand: unique symbol }>('Chil
 }) {
     // --- [PATHS]
 
-    static readonly entry = (session: string, key: string) => [ENTRY, session, key].join('/');
+    static readonly entry = (...parts: readonly string[]) => ['detached', ...parts].join('/');
 
     get entry(): string {
         return Child.entry(this.session, this.key);
@@ -61,38 +62,18 @@ class Detached extends Context.Service<Detached>()('@rasm/claude-harness/session
     make: Effect.gen(function* () {
         const [engine, store, fs, path, random, processes] = yield* Effect.all([Engine, Store, FileSystem.FileSystem, Path.Path, SecureRandom.SecureRandom, ChildProcessSpawner.ChildProcessSpawner]);
         const copy = yield* random.uuidV7();
-        const read = (entries: readonly string[]) => Effect.forEach(entries, (entry) => store.get(entry, Child).pipe(Effect.option, Effect.map(Option.flatten)), { concurrency: 'unbounded' }).pipe(Effect.map(Array.getSomes));
+        const read = (prefix: string) => Effect.flatMap(store.keys, (keys) => Effect.forEach(keys.filter(String.startsWith(prefix)), (entry) => store.get(entry, Child).pipe(Effect.option, Effect.map(Option.flatten)), { concurrency: 'unbounded' })).pipe(Effect.map(Array.getSomes));
         const shell = (script: string, words: readonly CommandLine.Word[], options: ChildProcess.CommandOptions = {}) => run(ChildProcess.make('bash', ['-c', script, 'bash', ...words], options)).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, processes));
         const kill = (child: Child, signal: ChildProcess.Signal) => engine.process.run(['kill', '-s', signal.replace(/^SIG/v, ''), '--', `-${child.pid}`]).pipe(Effect.ignore({ log: 'Warn', message: `signal ${signal} to process group ${child.pid} failed` }));
-        const release = (child: Child) =>
-            engine.process
-                .run([
-                    'bash',
-                    '-c',
-                    `exec 3<>"$1/exit" 4<"$1/exit" 3>&-
-cat <&4 >/dev/null
-exec rm -rf -- "$1"`,
-                    'bash',
-                    child.folder,
-                ])
-                .pipe(Effect.andThen(store.remove(child.entry)));
+        const release = (child: Child) => engine.process.run(['bash', '-c', `${WAIT_FOR_EXIT}\nexec rm -rf -- "$1"`, 'bash', child.folder]).pipe(Effect.andThen(store.remove(child.entry)));
+        const stop = (child: Child) => kill(child, 'SIGTERM').pipe(Effect.andThen(release(child)));
         const started = (pids: readonly number[]) => ProcessTree.started(pids).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, processes));
         return {
             copy,
             start: Effect.fnUntraced(function* ({ key, name, command }: { readonly key: string; readonly name: string; readonly command: ChildProcess.StandardCommand }) {
                 const [session, data, id, claude, start] = yield* Effect.all([engine.id, Config.String('CLAUDE_PLUGIN_DATA'), random.uuidV7(), Config.Int('CLAUDE_PID'), DateTime.now]);
-                const owner = {
-                    pid: claude,
-                    start: yield* started([claude]).pipe(
-                        Effect.flatMap((starts) =>
-                            Option.fromUndefinedOr(starts.get(claude)).pipe(
-                                Effect.fromOption,
-                                Effect.mapError(() => HarnessError.of({ _tag: 'Unconfigured', missing: ['CLAUDE_PID'] }, `process ${claude}`)),
-                            ),
-                        ),
-                    ),
-                };
-                const folder = path.join(data, 'detached', id);
+                const began = yield* started([claude]).pipe(Effect.flatMap((starts) => Effect.fromOption(Option.fromUndefinedOr(starts.get(claude)), () => HarnessError.of({ _tag: 'Unconfigured', missing: ['CLAUDE_PID'] }, `process ${claude}`))));
+                const folder = path.join(data, Child.entry(id));
                 const { stdout } = yield* shell(
                     `folder=$1; shift
 mkdir -p "$folder" && mkfifo "$folder/started" "$folder/exit" || exit
@@ -112,7 +93,7 @@ printf '%s %s\\n' "$child" "$!"`,
                     command.options,
                 );
                 const [pid, supervisor] = yield* decodeLaunched(String.split(stdout.trim(), ' ')).pipe(Effect.mapError((error) => HarnessError.of({ _tag: 'InvalidReply', detail: stdout }, name, error)));
-                const child = Child.make({ key, name, session, owner, copy, pid, supervisor, start, folder });
+                const child = Child.make({ key, name, session, owner: { pid: claude, start: began }, copy, pid, supervisor, start, folder });
                 yield* store.set(child.entry, Child, child).pipe(Effect.tapError(() => kill(child, 'SIGTERM')));
                 return child;
             }),
@@ -125,32 +106,23 @@ printf '%s %s\\n' "$child" "$!"`,
                         Option.map((held) => Child.make({ ...held, copy })),
                     )
                     .pipe(Effect.flatMap(Effect.fromOption)),
-            children: Effect.all([engine.id, store.keys]).pipe(Effect.flatMap(([session, keys]) => read(keys.filter(String.startsWith(Child.entry(session, '')))))),
+            children: Effect.flatMap(engine.id, (session) => read(Child.entry(session, ''))),
             reconcile: Effect.gen(function* () {
-                const held = yield* Effect.flatMap(store.keys, (keys) => read(keys.filter(String.startsWith(`${ENTRY}/`))));
+                const held = yield* read(Child.entry(''));
                 const starts = yield* started(held.map(({ owner }) => owner.pid));
                 const orphaned = held.filter(({ owner }) => !Option.fromUndefinedOr(starts.get(owner.pid)).pipe(Option.exists((start) => DateTime.Equivalence(start, owner.start))));
-                yield* Effect.forEach(orphaned, (child) => kill(child, 'SIGTERM').pipe(Effect.andThen(release(child))), { concurrency: 'unbounded', discard: true });
+                yield* Effect.forEach(orphaned, stop, { concurrency: 'unbounded', discard: true });
             }),
             wait: (child: Child) =>
-                shell(
-                    `exec 3<>"$1/exit" 4<"$1/exit" 3>&-
-cat <&4 >/dev/null
-exec cat "$1/status"`,
-                    [child.folder],
-                ).pipe(
+                shell(`${WAIT_FOR_EXIT}\nexec cat "$1/status"`, [child.folder]).pipe(
                     Effect.flatMap(({ stdout }): Effect.Effect<Ending> =>
                         Option.match(decodeCode(stdout.trim()), {
                             onNone: () => Effect.succeed(Ending.Lost()),
                             onSome: (code) =>
                                 fs.stat(child.status).pipe(
                                     Effect.option,
-                                    Effect.flatMap((info) =>
-                                        info.pipe(
-                                            Option.flatMap(({ mtime }) => mtime),
-                                            Option.match({ onNone: () => DateTime.now, onSome: (date) => Effect.succeed(DateTime.fromDateUnsafe(date)) }),
-                                        ),
-                                    ),
+                                    Effect.map(Option.flatMap(({ mtime }) => mtime)),
+                                    Effect.flatMap(Option.match({ onNone: () => DateTime.now, onSome: (date) => Effect.succeed(DateTime.fromDateUnsafe(date)) })),
                                     Effect.map((end) => Ending.Exited({ code, end })),
                                 ),
                         }),
@@ -159,6 +131,7 @@ exec cat "$1/status"`,
                 ),
             kill,
             release,
+            stop,
         };
     }),
 }) {

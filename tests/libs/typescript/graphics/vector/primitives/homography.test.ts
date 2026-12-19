@@ -26,9 +26,10 @@ describe(Homography, () => {
     });
 
     it('maps the crossing of the diagonals onto the crossing of theirs, and back through its inverse', () => {
-        const crossing = Option.getOrThrow(projection.apply(Point.of(5, 5)));
-        assert.closeTo(Point.distance(crossing, Point.of(5, 4.5)), 0, 1e-9);
-        assert.closeTo(Point.distance(Option.getOrThrow(projection.inverse().pipe(Option.flatMap((inverse) => inverse.apply(crossing)))), Point.of(5, 5)), 0, 1e-9);
+        const center = Point.of(5, 5);
+        const crossing = Point.of(5, 4.5);
+        assert.closeTo(Point.distance(Option.getOrThrow(projection.apply(center)), crossing), 0, 1e-9);
+        assert.closeTo(Point.distance(Option.getOrThrow(projection.inverse().pipe(Option.flatMap((inverse) => inverse.apply(crossing)))), center), 0, 1e-9);
     });
 
     it('maps a line to the line between its mapped ends', () => {

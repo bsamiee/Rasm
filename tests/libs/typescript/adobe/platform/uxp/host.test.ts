@@ -13,36 +13,29 @@ import { Effect, FileSystem, Option, Path, Schema, Stream } from 'effect';
 import sharp from 'sharp';
 import { vi } from 'vitest';
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-type Uxp = UxpHost['Service']['uxp'];
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const hosted = (stated: { readonly temporary?: string; readonly statFailure?: unknown }) =>
+const hosted = ({ temporary, stat }: { readonly temporary?: string; readonly stat?: UxpHost['Service']['fs']['lstatSync'] } = {}) =>
     Effect.provideService(
         UxpHost,
         UxpHost.of({
-            fs: hostValue<UxpHost['Service']['fs']>({ lstatSync: 'statFailure' in stated ? vi.fn<() => never>().mockThrow(stated.statFailure) : lstatSync, readFileSync }),
-            uxp: hostValue<Uxp>({
-                host: hostValue<Uxp['host'] & { readonly applicationPath: string }>({ applicationPath: '/Applications/Adobe Photoshop 2026/Adobe Photoshop.app' }),
-                ...Option.match(Option.fromNullishOr(stated.temporary), {
-                    onNone: () => ({}),
-                    onSome: (root) => ({
-                        storage: hostValue<Uxp['storage']>({
-                            localFileSystem: hostValue<Uxp['storage']['localFileSystem']>({
-                                getTemporaryFolder: () =>
-                                    Promise.resolve(
-                                        hostValue<Awaited<ReturnType<Uxp['storage']['localFileSystem']['getTemporaryFolder']>>>({
-                                            nativePath: root,
-                                            createFile: (name: string) => {
-                                                const nativePath = `${root}/${name}`;
-                                                writeFileSync(nativePath, new Uint8Array());
-                                                return Promise.resolve(hostValue<File>({ nativePath, delete: () => rm(nativePath).then(() => 0) }));
-                                            },
-                                        }),
-                                    ),
-                            }),
+            fs: hostValue<UxpHost['Service']['fs']>({ lstatSync: stat ?? lstatSync, readFileSync }),
+            uxp: hostValue<UxpHost['Service']['uxp']>({
+                host: hostValue<UxpHost['Service']['uxp']['host'] & { readonly applicationPath: string }>({ applicationPath: '/Applications/Adobe Photoshop 2026/Adobe Photoshop.app' }),
+                ...(temporary !== undefined && {
+                    storage: hostValue<UxpHost['Service']['uxp']['storage']>({
+                        localFileSystem: hostValue<UxpHost['Service']['uxp']['storage']['localFileSystem']>({
+                            getTemporaryFolder: () =>
+                                Promise.resolve(
+                                    hostValue<Awaited<ReturnType<UxpHost['Service']['uxp']['storage']['localFileSystem']['getTemporaryFolder']>>>({
+                                        nativePath: temporary,
+                                        createFile: (name: string) => {
+                                            const nativePath = `${temporary}/${name}`;
+                                            writeFileSync(nativePath, new Uint8Array());
+                                            return Promise.resolve(hostValue<File>({ nativePath, delete: () => rm(nativePath).then(() => 0) }));
+                                        },
+                                    }),
+                                ),
                         }),
                     }),
                 }),
@@ -95,20 +88,20 @@ it.layer(layer)('UxpHost', (suite) => {
     suite.effect(
         'expresses the host application path as an escaped directory file URL',
         Effect.fnUntraced(function* () {
-            const application = yield* UxpHost.application.pipe(hosted({}));
+            const application = yield* UxpHost.application.pipe(hosted());
             assert.strictEqual(application.href, 'file:///Applications/Adobe%20Photoshop%202026/Adobe%20Photoshop.app/');
         }),
     );
 
     suite.effect.each([
-        { stat: 'answers a present path', found: true },
-        { stat: 'answers the UXP missing-file code -2', found: false },
+        { stat: 'answers a present path', provide: hosted(), found: true },
+        { stat: 'answers the UXP missing-file code -2', provide: hosted({ stat: vi.fn<() => never>().mockThrow(-2) }), found: false },
     ])(
         'reads a path as existing $found when its stat $stat',
-        Effect.fnUntraced(function* ({ found }) {
+        Effect.fnUntraced(function* ({ provide, found }) {
             const path = yield* Path.Path;
             const root = yield* temporaryFolder({ present: '' });
-            assert.strictEqual(yield* UxpHost.exists(path.join(root, 'present')).pipe(hosted(found ? {} : { statFailure: -2 })), found);
+            assert.strictEqual(yield* UxpHost.exists(path.join(root, 'present')).pipe(provide), found);
         }),
     );
 
@@ -116,7 +109,7 @@ it.layer(layer)('UxpHost', (suite) => {
         'keeps a stat failure other than a missing file as a refusal carrying its cause',
         Effect.fnUntraced(function* () {
             const denied = new Error('permission denied');
-            const failure = yield* Effect.flip(UxpHost.exists('/Applications').pipe(hosted({ statFailure: denied })));
+            const failure = yield* Effect.flip(UxpHost.exists('/Applications').pipe(hosted({ stat: vi.fn<() => never>().mockThrow(denied) })));
             assert.deepStrictEqual([failure.reason, failure.cause], [{ _tag: 'Refused' }, denied]);
         }),
     );

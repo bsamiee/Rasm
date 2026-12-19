@@ -51,8 +51,13 @@ const Language = Schema.String.pipe(
         SchemaTransformation.transform({ decode: (tag) => Result.getOrElse(canonical(tag), () => tag), encode: Function.identity }),
     ),
 );
-const Leading = Schema.TaggedUnion({ Normal: {}, Auto: { ratio: Positive }, Fixed: { length: Positive }, Extents: { ratio: Positive.pipe(initial(Effect.succeed(1))) } });
-const Marks = Schema.Struct({ x: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))), y: Schema.Finite.pipe(Schema.withConstructorDefault(Effect.succeed(0))) });
+const Leading = Schema.TaggedUnion({
+    Normal: {},
+    Auto: { ratio: Positive.annotate({ description: 'Line height over the size, as in CSS line-height <number>' }) },
+    Fixed: { length: Positive.annotate({ description: 'Line height in output units, as in CSS line-height <length>' }) },
+    Extents: { ratio: Positive.pipe(initial(Effect.succeed(1)), Schema.annotateEncoded({ description: 'Ratio over the prior line descent plus the current line ascent, including marks' })) },
+}).annotate({ description: 'Normal uses the face ascender, descender, and line gap' });
+const Marks = Schema.Struct({ x: Schema.Finite.annotate({ description: 'Em right of GDEF mark placement' }).pipe(Schema.withConstructorDefault(Effect.succeed(0))), y: Schema.Finite.annotate({ description: 'Em away from the base, downward for marks below it' }).pipe(Schema.withConstructorDefault(Effect.succeed(0))) });
 const Kerning = Schema.Literals(Struct.keys(KEYWORDS.kerning));
 const Weight = Schema.Finite.check(Schema.isBetween({ minimum: 1, maximum: 1000 }));
 const Slope = Schema.TaggedUnion({

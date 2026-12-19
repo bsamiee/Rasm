@@ -52,12 +52,13 @@ const published = (file: string) => Schema.decodeSync(Schema.fromJsonString(Sche
 
 describe('@rasm/nx-dotnet:bench executor', () => {
     const it = test.extend('benchmarks', async ({ workspace, report }) => {
-        const folder = 'benchmarks/Rhino';
+        const project = 'Rhino';
+        const folder = join('benchmarks', project);
         const runReport = `${folder}/report.json`;
         const series = Record.fromIterableWith(['gc_pause_ns', 'jit_ns', 'jit_methods', 'instructions', 'cycles'], (metric) => [metric, Array.replicate(1, 10)]);
         const processOrder = join(workspace.root, 'order.txt');
         const prepared = join(workspace.root, 'prepared.txt');
-        const graph = await workspace.write({ [`${folder}/Rhino.csproj`]: '<Project />', [runReport]: bdnReport({ alloc: 128 }), [`${folder}/samples.json`]: Formatter.formatJson({ [KERNEL]: { series, host: {} } }), 'order.txt': '', 'prepared.txt': '', ...report({ [`${folder}/Rhino.csproj`]: RHINO }) }).graph(plugin);
+        const graph = await workspace.write({ ...report({ [`${folder}/${project}.csproj`]: RHINO }), [runReport]: bdnReport({ alloc: 128 }), [`${folder}/samples.json`]: Formatter.formatJson({ [KERNEL]: { series, host: {} } }), 'order.txt': '', 'prepared.txt': '' }).graph(plugin);
         workspace.commands({
             caffeinate: '[ "$1" = "-dims" ] || exit 17\nshift\nexec "$@"',
             dotnet: [
@@ -77,7 +78,7 @@ describe('@rasm/nx-dotnet:bench executor', () => {
         vi.stubEnv('FIXTURE_ORDER', processOrder);
         vi.stubEnv('FIXTURE_PREPARED', prepared);
         vi.stubEnv('FIXTURE_STORE', join(workspace.root, 'store'));
-        const task = { graph, project: 'Rhino', target: 'bench' };
+        const task = { graph, project, target: 'bench' };
         const { outputDir } = await workspace.targetOptions(bench.options, task);
         return { folder, runReport, processOrder, prepared, task, suiteReport: join(workspace.root, outputDir, 'suite.json') };
     });

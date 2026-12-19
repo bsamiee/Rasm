@@ -16,7 +16,8 @@ const sender = { secret: 'tskey-webhook-kExample1CNTRL-0123456789abcdef', header
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const event = (message: string) => Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown))([{ timestamp: '2022-09-21T13:37:51.658918-04:00', version: 1, type: 'test', tailnet: 'example.com', message, data: null }]);
+const encodeEvent = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const event = (message: string) => encodeEvent([{ timestamp: '2022-09-21T13:37:51.658918-04:00', version: 1, type: 'test', tailnet: 'example.com', message, data: null }]);
 const signed = (at: number, body: string, secret: string = sender.secret) => ({ [sender.header]: [`t=${at}`, createHmac('sha256', secret).update(`${at}.${body}`).digest('hex')].join(',v1=') });
 const posted = (body: string, headers: Readonly<Record<string, string>>) => Effect.map(HttpClient.post(sender.path, { headers, body: HttpBody.text(body, 'application/json') }), ({ status }) => status);
 const digest = (body: string) => hash('sha256', body);
@@ -57,14 +58,17 @@ it.layer(receiver, { excludeTestServices: true })('webhook receiver', (methods) 
     );
 
     methods.effect(
-        'answers a delivery a sender repeats after its work without working it again',
+        'acknowledges a completed delivery again and refuses a changed body carrying its original signature',
         Effect.fnUntraced(function* () {
             const body = yield* event('repeated delivery');
+            const changed = yield* event('changed delivery');
             const headers = signed(DateTime.toEpochSeconds(yield* DateTime.now), body);
             const first = yield* added(posted(body, headers));
-            const worked = (yield* settled).filter(({ id }) => id === digest(body));
-            const repeated = yield* added(posted(body, headers));
-            assert.deepStrictEqual({ first, repeated, replayed: (yield* settled).filter(({ id }) => id === digest(body)) }, { first: { answered: 204, added: [{ id: digest(body), state: 'completed', attempts: 1 }] }, repeated: { answered: 204, added: [] }, replayed: worked });
+            assert.deepStrictEqual(first, { answered: 204, added: [{ id: digest(body), state: 'completed', attempts: 1 }] });
+            const worked = yield* settled;
+            assert.strictEqual(yield* posted(body, headers), 204);
+            assert.strictEqual(yield* posted(changed, headers), 401);
+            assert.deepStrictEqual(yield* settled, worked);
         }),
     );
 });

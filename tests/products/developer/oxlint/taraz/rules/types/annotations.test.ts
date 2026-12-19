@@ -9,7 +9,7 @@ testRule('no-chained-assertion', {
         { name: 'accepts one assertion', code: `const read = value as Input;` },
     ],
     invalid: [
-        { name: 'reports chained as assertions once on the outer assertion', code: `const row = value as unknown as Row;`, errors: [{ messageId: 'chain', line: 1 }] },
+        { name: 'reports the outer assertion over the complete chain', code: `const row = value as unknown as Row;`, errors: [{ messageId: 'chain', line: 1, column: 12, endLine: 1, endColumn: 35 }] },
         { name: 'reports chained angle-bracket assertions', code: `const row = <Row><unknown>value;`, errors: [{ messageId: 'chain', line: 1 }] },
         { name: 'reports mixed angle-bracket and multi-step as assertion chains once', code: `const row = (<unknown>value) as object as Row;`, errors: [{ messageId: 'chain', line: 1 }] },
     ],
@@ -19,7 +19,7 @@ testRule('no-erased-literal', {
     valid: [
         { name: 'accepts unknown over a call', code: `const payload: unknown = parse(raw);` },
         { name: 'accepts a literal checked by satisfies', code: `const payload = { id: 42 } satisfies object;` },
-        { name: 'accepts unknown over a let binding', code: `let value: unknown = null;` },
+        { name: 'accepts a mutable binding that later holds a different type', code: `let value: unknown = { id: 42 }; value = 'reset';` },
     ],
     invalid: [
         { name: 'fixes unknown type annotation erasing a const object literal', code: `const payload: unknown = { id: 42 };`, output: `const payload = { id: 42 };`, errors: [{ messageId: 'erased', line: 1 }] },

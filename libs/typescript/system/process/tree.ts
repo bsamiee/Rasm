@@ -1,4 +1,4 @@
-import { Array, Data, DateTime, Duration, Effect, FileSystem, Filter, Function, Graph, Iterable, Option, Order, Predicate, Record, Result, Schema, String, Struct, flow, pipe } from 'effect';
+import { Array, Data, DateTime, Duration, Effect, FileSystem, Filter, Function, Graph, Iterable, Option, Order, Predicate, Record, Result, Schema, String, Struct, pipe } from 'effect';
 import { run } from '#/child/run';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -30,8 +30,8 @@ class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly p
         Effect.withSpan('ProcessTree.read'),
     );
 
-    static readonly started = Effect.fn('ProcessTree.started')(function* (pids: readonly number[]) {
-        return yield* Array.match(Array.dedupe(pids), {
+    static readonly started = Effect.fn('ProcessTree.started')((pids: readonly number[]) =>
+        Array.match(Array.dedupe(pids), {
             onEmpty: () => Effect.succeed<ReadonlyMap<number, DateTime.Utc>>(new Map()),
             onNonEmpty: (some) =>
                 query(['ps', '-o', 'pid=,lstart=', '-p', some.join(',')], { env: { LC_ALL: 'C', TZ: 'UTC' } }).pipe(
@@ -47,28 +47,25 @@ class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly p
                             ),
                     ),
                 ),
-        });
-    });
+        }),
+    );
 
     static readonly openWrites = Effect.fn('ProcessTree.openWrites')(function* (paths: readonly string[]) {
         const fs = yield* FileSystem.FileSystem;
         const existing = yield* Effect.filter(Array.dedupe(paths), fs.exists, { concurrency: 'unbounded' });
-        return yield* Option.liftPredicate(existing, Array.isReadonlyArrayNonEmpty).pipe(Option.map(Array.prepend('--')), readOpenWrites);
+        return yield* readOpenWrites(existing, Array.prepend('--'));
     });
 
     // --- [QUERIES]
 
     openWrites() {
-        return Option.liftPredicate(this.processes, Array.isReadonlyArrayNonEmpty).pipe(
-            Option.map((processes) => Array.make('-b', '-p', processes.map(Struct.get('pid')).join(','))),
-            readOpenWrites,
-            Effect.withSpan('ProcessTree.openWrites'),
-        );
+        return readOpenWrites(this.processes, (processes) => ['-b', '-p', processes.map(Struct.get('pid')).join(',')]).pipe(Effect.withSpan('ProcessTree.openWrites'));
     }
 
     cpu() {
-        return Option.liftPredicate(Array.dedupe(this.processes.map(({ pid }) => `${pid}`)), Array.isReadonlyArrayNonEmpty).pipe(
-            Option.map((pids) =>
+        return Array.match(Array.dedupe(this.processes.map(({ pid }) => `${pid}`)), {
+            onEmpty: () => Effect.succeed(Duration.zero),
+            onNonEmpty: (pids) =>
                 run([
                     'osascript',
                     '-l',
@@ -97,11 +94,7 @@ class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly p
                     ),
                     Effect.map(Duration.ReducerSum.combineAll),
                 ),
-            ),
-            Effect.transposeOption,
-            Effect.map(Option.getOrElse(() => Duration.zero)),
-            Effect.withSpan('ProcessTree.cpu'),
-        );
+        }).pipe(Effect.withSpan('ProcessTree.cpu'));
     }
 
     get(pid: number) {
@@ -109,11 +102,19 @@ class ProcessTree extends Data.Class<{ readonly processes: readonly { readonly p
     }
 
     subtree(pid: number) {
-        return this.get(pid).pipe(Option.map(() => new ProcessTree({ processes: indexOf(this).pipe(Graph.dfs({ start: [pid] }), Graph.values, Array.fromIterable) })));
+        return this.#walk(pid, 'outgoing').pipe(Option.map((nodes) => new ProcessTree({ processes: Array.fromIterable(nodes) })));
     }
 
     ancestor(pid: number, predicate: (process: ProcessTree['processes'][number]) => boolean) {
-        return this.get(pid).pipe(Option.flatMap(() => indexOf(this).pipe(Graph.dfs({ start: [pid], direction: 'incoming' }), Graph.values, Iterable.drop(1), Iterable.findFirst(predicate))));
+        return this.#walk(pid, 'incoming').pipe(Option.flatMap((nodes) => Iterable.findFirst(Iterable.drop(nodes, 1), predicate)));
+    }
+
+    #walk(pid: number, direction: 'incoming' | 'outgoing') {
+        return this.pipe(
+            indexOf,
+            Option.liftPredicate(Graph.hasNode(pid)),
+            Option.map((index) => index.pipe(Graph.dfs({ start: [pid], direction }), Graph.values)),
+        );
     }
 }
 
@@ -134,11 +135,12 @@ const indexOf = Function.memoize((tree: ProcessTree) => {
     });
 });
 
-const readOpenWrites = flow(
-    Option.map(
-        Effect.fnUntraced(function* (words: Array.NonEmptyReadonlyArray<string>) {
+const readOpenWrites = <A>(targets: readonly A[], flags: (targets: Array.NonEmptyReadonlyArray<A>) => readonly string[]) =>
+    Array.match(targets, {
+        onEmpty: () => Effect.succeed(Array.empty()),
+        onNonEmpty: Effect.fnUntraced(function* (selected: Array.NonEmptyReadonlyArray<A>) {
             const fs = yield* FileSystem.FileSystem;
-            const { stdout } = yield* query(['lsof', '-w', '-n', '-P', '-F', 'pRftan0', ...words]);
+            const { stdout } = yield* query(['lsof', '-w', '-n', '-P', '-F', 'pRftan0', ...flags(selected)]);
             const [, written] = Array.mapAccum(stdout.split('\n'), Record.empty<string, string>(), (owner, line) => {
                 const fields = Record.fromIterableWith(line.split('\0').filter(String.isNonEmpty), (field) => [field.charAt(0), field.slice(1)]);
                 const held = Record.has(fields, 'p') ? fields : owner;
@@ -164,10 +166,7 @@ const readOpenWrites = flow(
             );
             return pipe(entries, Array.filterMap(Filter.fromPredicateOption((entry) => Option.map(Record.get(modified, entry.path), (at) => ({ ...entry, modified: at })))), Array.sortWith(Struct.get('modified'), Order.flip(DateTime.Order)));
         }),
-    ),
-    Effect.transposeOption,
-    Effect.map(Option.getOrElse(Array.empty)),
-);
+    });
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

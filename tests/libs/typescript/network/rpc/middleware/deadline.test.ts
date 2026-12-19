@@ -1,7 +1,7 @@
 import { assert, it } from '@effect/vitest';
 import { RpcError } from '@rasm/rpc/errors';
 import { Deadline } from '@rasm/rpc/middleware/deadline';
-import { Duration, Effect, Fiber, Function, Layer, Option, Schema, Stream } from 'effect';
+import { Deferred, Duration, Effect, Fiber, Function, Layer, Option, Schema, Stream } from 'effect';
 import { Headers } from 'effect/http';
 import { Rpc, RpcGroup, RpcMiddleware, RpcTest } from 'effect/rpc';
 import { TestClock } from 'effect/testing';
@@ -16,7 +16,7 @@ const Jobs = RpcGroup.make(Rpc.make('wait', { error: RpcError }), Rpc.make('watc
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const connect = (server: Deadline['Service']) => RpcTest.makeClient(Jobs).pipe(Effect.provide([Jobs.toLayer({ wait: () => Effect.never, watch: () => Stream.never, received: (_, { headers }) => Effect.succeed(Headers.get(headers, HEADER)) }), Layer.succeed(Deadline, server)]));
+const connect = (server: Deadline['Service'], wait: Effect.Effect<never> = Effect.never) => RpcTest.makeClient(Jobs).pipe(Effect.provide([Jobs.toLayer({ wait: () => wait, watch: () => Stream.never, received: (_, { headers }) => Effect.succeed(Headers.get(headers, HEADER)) }), Layer.succeed(Deadline, server)]));
 
 const expiresAt = Effect.fnUntraced(function* <A>(call: Effect.Effect<A, RpcError>, deadline: Duration.Duration) {
     const failed = yield* call.pipe(Effect.flip, Effect.forkChild);
@@ -49,12 +49,12 @@ it.effect.each([
     { header: '1.5', reason: 'InvalidArgument' },
     { header: '1e3', reason: 'InvalidArgument' },
     { header: '99999999999999999999', reason: 'InvalidArgument' },
-])(
+] as const)(
     'server refuses deadline "$header" at once with $reason',
     Effect.fnUntraced(function* ({ header, reason }) {
         const client = yield* connect(Deadline.make());
         const refused = yield* Effect.flip(client.wait(undefined, { headers: { [HEADER]: header } }));
-        assert.strictEqual(refused.reason._tag, reason);
+        assert.deepStrictEqual(refused.reason, reason === 'DeadlineExceeded' ? { _tag: reason, duration: Duration.zero } : { _tag: reason, detail: 'invalid rpc-deadline-ms header' });
     }),
 );
 
@@ -82,9 +82,11 @@ it.effect(
 );
 
 it.effect(
-    'client completes a discarded call once its handler starts',
+    'client completes a discarded call while its handler is still waiting',
     Effect.fnUntraced(function* () {
-        const client = yield* connect(Function.identity).pipe(Effect.provide(RpcMiddleware.layerClient(Deadline, Deadline.client('100 millis'))));
+        const started = yield* Deferred.make<void>();
+        const client = yield* connect(Function.identity, Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never))).pipe(Effect.provide(RpcMiddleware.layerClient(Deadline, Deadline.client('100 millis'))));
         assert.isUndefined(yield* client.wait(undefined, { discard: true }));
+        yield* Deferred.await(started);
     }),
 );

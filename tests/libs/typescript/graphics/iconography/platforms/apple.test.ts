@@ -1,6 +1,5 @@
 import { layerPosix } from '@effect/platform-node/NodePath';
 import { assert, layer } from '@effect/vitest';
-import { assertInstanceOf } from '@effect/vitest/utils';
 import { Icon } from '@rasm/iconography/icon';
 import { IconComposer } from '@rasm/iconography/platforms/apple';
 import { Renderer } from '@rasm/iconography/rendition/renderer';
@@ -8,7 +7,7 @@ import { ResvgRenderer } from '@rasm/iconography/rendition/renderer.node';
 import { Theme } from '@rasm/iconography/rendition/theme';
 import { Master } from '@rasm/iconography/source/master';
 import { Box } from '@rasm/vector/primitives/box';
-import { Effect, Layer, Option, Record, Schema } from 'effect';
+import { Effect, Layer, Option, Record, Result, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -51,25 +50,19 @@ layer(Layer.merge(ResvgRenderer.layer.pipe(Layer.provideMerge(layerPosix)), Dige
         }),
     );
 
-    it.effect.each([
+    it.each([
         { read: 'srgb:0.25,0.5,0.75,0.8', written: 'srgb:0.25,0.5,0.75,0.8' },
         { read: 'display-p3:1,0,0,1', written: 'display-p3:1,0,0,1' },
         { read: 'extended-srgb:1.5,-0.2,0,1', written: 'extended-srgb:1.5,-0.2,0,1' },
         { read: 'gray:0.5,0.75', written: 'srgb:0.5,0.5,0.5,0.75' },
         { read: 'extended-gray:1.2,1', written: 'extended-srgb:1.2,1.2,1.2,1' },
-    ] as const)(
-        'reads the color $read and writes $written, the narrowest space that holds it',
-        Effect.fnUntraced(function* ({ read, written }) {
-            assert.strictEqual(yield* Schema.encodeEffect(IconComposer.Color)(yield* Schema.decodeEffect(IconComposer.Color)(read)), written);
-        }),
-    );
+    ] as const)('reads the color $read and writes $written, the narrowest space that holds it', ({ read, written }) => {
+        assert.strictEqual(Schema.encodeSync(IconComposer.Color)(Schema.decodeSync(IconComposer.Color)(read)), written);
+    });
 
-    it.effect(
-        'refuses a color whose alpha passes 1',
-        Effect.fnUntraced(function* () {
-            assertInstanceOf(yield* Effect.flip(Schema.decodeEffect(IconComposer.Color)('srgb:0.5,0.5,0.5,1.2')), Schema.SchemaError);
-        }),
-    );
+    it('refuses a color whose alpha passes 1', () => {
+        assert.isTrue(Result.isFailure(Schema.decodeResult(IconComposer.Color)('srgb:0.5,0.5,0.5,1.2')));
+    });
 
     it.effect.each([
         { fault: 'no extent', content: '<rect width="24" height="24"/>', weights: { extent: 0, stroke: 0.08 }, reason: { _tag: 'Attribute', name: 'extent', value: '0' } },

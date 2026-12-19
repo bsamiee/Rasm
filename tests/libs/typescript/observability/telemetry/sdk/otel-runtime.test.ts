@@ -2,12 +2,14 @@ import { assert, it } from '@effect/vitest';
 import { logs } from '@opentelemetry/api';
 import { LoggerProvider } from '@opentelemetry/sdk-logs';
 import { NodeTelemetry } from '@rasm/telemetry/sdk/node';
-import { Deferred, Effect, Exit, Fiber, Function, Layer, Logger, Queue, Scope } from 'effect';
+import { Array, Deferred, Effect, Exit, Fiber, Function, Layer, Logger, Queue, Scope } from 'effect';
 import { TestClock } from 'effect/testing';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const telemetry = Layer.suspend(() => NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], metrics: false, sdk: { spanProcessors: [], logRecordProcessors: [{ onEmit: Function.constVoid, forceFlush: () => Promise.resolve(), shutdown: () => Promise.resolve() }] } }));
+const configure = (shutdown: () => Promise<void> = () => Promise.resolve()) =>
+    NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], metrics: false, sdk: { spanProcessors: [], logRecordProcessors: [{ onEmit: Function.constVoid, forceFlush: () => Promise.resolve(), shutdown }] }, shutdownTimeout: '3 seconds' });
+const telemetry = Layer.suspend(configure);
 
 const registered = Effect.acquireRelease(
     Effect.sync(() => {
@@ -19,15 +21,9 @@ const registered = Effect.acquireRelease(
 );
 
 const stopping = Effect.fnUntraced(function* (shutdown: () => Promise<void>) {
-    const levels = yield* Queue.unbounded<string>();
-    yield* Effect.void.pipe(
-        Effect.provide(
-            NodeTelemetry.layer({ resource: { serviceName: 'ingest' }, sinks: [], metrics: false, sdk: { spanProcessors: [], logRecordProcessors: [{ onEmit: Function.constVoid, forceFlush: () => Promise.resolve(), shutdown }] }, shutdownTimeout: '3 seconds' }).pipe(
-                Layer.provide(Logger.layer([Logger.make(({ logLevel }) => Queue.offerUnsafe(levels, logLevel))])),
-            ),
-        ),
-    );
-    return yield* Queue.clear(levels);
+    const warnings = yield* Queue.unbounded<unknown>();
+    yield* Effect.void.pipe(Effect.provide(configure(shutdown).pipe(Layer.provide(Logger.layer([Logger.make(({ logLevel, message }) => Queue.offerUnsafe(warnings, [logLevel, Array.ensure(message)[0]]))])))));
+    return yield* Queue.clear(warnings);
 });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -94,13 +90,13 @@ it.effect(
         );
         yield* Deferred.await(started);
         yield* TestClock.adjust('3 seconds');
-        assert.deepStrictEqual(yield* Fiber.join(stops), ['Warn']);
+        assert.deepStrictEqual(yield* Fiber.join(stops), [['Warn', 'OpenTelemetry SDK shutdown timed out']]);
     }),
 );
 
 it.effect(
     'closes with a warning when a processor refuses to shut down',
     Effect.fnUntraced(function* () {
-        assert.deepStrictEqual(yield* stopping(() => Promise.reject(new Error('export closed'))), ['Warn']);
+        assert.deepStrictEqual(yield* stopping(() => Promise.reject(new Error('export closed'))), [['Warn', 'OpenTelemetry SDK shutdown failed']]);
     }),
 );

@@ -78,7 +78,7 @@ const builds = [
 
 layer(server, { excludeTestServices: true, concurrent: true })('PostgreSQL', (shared) =>
     shared.layer(database, { buildPerTest: true })('in a fresh database', (it) => {
-        relationalCases(it, { fault, unique: '23505', reference: '23503', isolated: 4 });
+        relationalCases.register(it, { fault, unique: '23505', reference: '23503', isolated: 4 });
 
         it.effect.each(builds)(
             '$label once across concurrent reconciles, outside the transaction and with no deadlock',

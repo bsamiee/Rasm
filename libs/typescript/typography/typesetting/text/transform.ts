@@ -1,4 +1,4 @@
-import { Array, Data, Equal, Function, Number, Option, Record, Struct } from 'effect';
+import { Array, Equal, Function, Number, Option, Record, Struct } from 'effect';
 import { CaseMapper, CodePointMapData8, CodePointSetData, EastAsianWidth, GeneralCategory, HangulSyllableType, LeadingAdjustment, Locale, TrailingCase } from 'icu';
 import type { CharacterStyle } from '#/style/character';
 import { ItalicMappings } from '#/text/italic-mappings';
@@ -28,8 +28,8 @@ const KANA = new Map(
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-class TextTransform extends Data.Class<{ readonly text: string; readonly offset: (at: number) => number }> {
-    static readonly of = (text: string, runs: readonly { readonly span: Span; readonly style: Pick<CharacterStyle, 'transform' | 'language'> }[]): TextTransform => {
+const TextTransform = {
+    of: (text: string, runs: readonly { readonly span: Span; readonly style: Pick<CharacterStyle, 'transform' | 'language'> }[]) => {
         const units = Array.match(
             runs.map((run, index) => ({ ...run, joins: Option.exists(Array.get(runs, index - 1), (previous) => previous.span.end === run.span.start && CASES[run.style.transform.case].merges && Equal.equals(Struct.pick(previous.style, ['transform', 'language']), Struct.pick(run.style, ['transform', 'language']))) })),
             { onEmpty: Array.empty, onNonEmpty: Array.groupWith((next) => next.joins) },
@@ -78,10 +78,10 @@ class TextTransform extends Data.Class<{ readonly text: string; readonly offset:
             }),
         );
         const [end, offsets] = Array.mapAccum(pieces, 0, (target, piece) => [target + piece.text.length, Array.makeBy(piece.source.length, (unit) => target + Number.clamp(piece.text.length - 1, { minimum: 0, maximum: unit }))] as const);
-        const table = [...offsets.flat(), end];
-        return new TextTransform({ text: pieces.map(Struct.get('text')).join(''), offset: (at) => table[at] ?? at });
-    };
-}
+        const positions = Array.append(offsets.flat(), end);
+        return { text: pieces.map(Struct.get('text')).join(''), offset: (at: number) => positions[at] ?? at };
+    },
+} as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

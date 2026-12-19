@@ -88,8 +88,8 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
         const { baseline, candidate, baseRounds, candRounds } = pair;
         const groupedBase = baseline.rounds !== undefined;
         const groupedHead = candidate.rounds !== undefined;
-        const oldRounds = groupedBase ? baseRounds : (baseRounds[0]?.map((value) => [value]) ?? []);
-        const nextRounds = groupedHead ? candRounds : (candRounds[0]?.map((value) => [value]) ?? []);
+        const oldRounds = groupedBase ? baseRounds : Array.map(baseRounds[0], (value) => [value] as const);
+        const nextRounds = groupedHead ? candRounds : Array.map(candRounds[0], (value) => [value] as const);
         const zipped = Array.zipWith(oldRounds, nextRounds, (base, head) => [Sample.of(base), Sample.of(head)] as const);
         const valid = groupedBase === groupedHead && zipped.length > 0 && oldRounds.length === nextRounds.length;
         const stats = [
@@ -137,28 +137,26 @@ class Policy extends Schema.Class<Policy, { readonly brand: unique symbol }>('Po
             Match.when({ statistical: true }, () => Math.abs(baselineMedian) * this.allocTolerance + (unit === 'bytes' ? this.allocToleranceBytes : 0)),
             Match.orElse(() => 0),
         );
-        return [
-            {
-                statistic: 'median' as const,
-                baselineMedian,
-                candidateMedian,
-                n: statistical ? Number.min(old.sorted.length, next.sorted.length) : 1,
-                deltaRatio: baselineMedian === 0 ? Math.sign(delta) : delta / Math.abs(baselineMedian),
-                lower: undefined,
-                upper: undefined,
-                pValue: statistical ? old.compare(next).pValue : undefined,
-                resolution: statistical ? Sample.roundsFloor(old.sorted.length, next.sorted.length) : 0,
-                tolerance,
-                delta,
-                invalid: false,
-                underpowered: false,
-            },
-        ];
+        return {
+            statistic: 'median' as const,
+            baselineMedian,
+            candidateMedian,
+            n: statistical ? Number.min(old.sorted.length, next.sorted.length) : 1,
+            deltaRatio: baselineMedian === 0 ? Math.sign(delta) : delta / Math.abs(baselineMedian),
+            lower: undefined,
+            upper: undefined,
+            pValue: statistical ? old.compare(next).pValue : undefined,
+            resolution: statistical ? Sample.roundsFloor(old.sorted.length, next.sorted.length) : 0,
+            tolerance,
+            delta,
+            invalid: false,
+            underpowered: false,
+        };
     }
 
     evaluateSuite(baseline: Suite, candidate: Suite) {
         const { missingBenchmarks, addedBenchmarks, missingMetrics, addedMetrics, incompatible, paired } = baseline.align(candidate);
-        const measured = paired.flatMap((pair) => (Suite.isTiming(pair.metric, pair.baseline) ? this.#timing(pair) : this.#counts(pair)).map((reading) => ({ pair, reading })));
+        const measured = paired.flatMap((pair) => (Suite.isTiming(pair.metric, pair.baseline) ? this.#timing(pair) : [this.#counts(pair)]).map((reading) => ({ pair, reading })));
         const family = measured.flatMap(({ reading }) => Array.fromNullishOr(reading.pValue));
         const adjusted = Policy.adjustPValues(family);
         const [, comparisons] = Array.mapAccum(measured, 0, (index, { pair: { benchmark, metric, baseline: series, unit }, reading: { invalid, underpowered, resolution, tolerance, delta, ...reading } }) => {

@@ -31,23 +31,26 @@ const CONTAINER = { text: TEXT, bounds: BOUNDS, paragraphs: [], tables: [], list
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const Json = Schema.fromJsonString(Schema.Unknown);
+const encodeReply = Schema.encodeEffect(Json);
+const decodeRequest = Schema.decodeSync(Json);
+const textRequest = { languages: [ENGLISH], words: [], level: 'Fast' } as const;
 
 const answering = Effect.fnUntraced(function* (reply: unknown, statuses: readonly number[] = [darwin_vision_status_ready], posts: Stream.Stream<string> = Stream.fromIterable(statuses.map(String))) {
     const [{ functions }, cf, stack] = yield* Effect.all([Ffi, CoreFoundation, Ffi.scopedStack]);
-    const job = yield* Effect.fromResult(cf.createValue(yield* Schema.encodeEffect(Json)(reply), stack));
+    const job = yield* Effect.fromResult(cf.createValue(yield* encodeReply(reply), stack));
     const text = vi.spyOn(functions, 'darwin_vision_text_start').mockReturnValue(job);
-    const document = vi.spyOn(functions, 'darwin_vision_document_start').mockReturnValue(job);
+    vi.spyOn(functions, 'darwin_vision_document_start').mockReturnValue(job);
     const closed = vi.spyOn(functions, 'darwin_vision_request_close').mockReturnValue(undefined);
-    const copied = vi.spyOn(functions, 'darwin_vision_request_copy_result').mockReturnValue(darwin_vision_status_pending);
-    statuses.forEach((status) => {
-        copied.mockImplementationOnce((_job, result) => {
-            assertInstanceOf(result, BigUint64Array);
-            result.set([status === darwin_vision_status_ready ? functions.CFRetain(job) : 0n]);
-            return status;
-        });
+    const pending = statuses.values();
+    const copied = vi.spyOn(functions, 'darwin_vision_request_copy_result').mockImplementation((request, result) => {
+        assert.strictEqual(request, job);
+        assertInstanceOf(result, BigUint64Array);
+        const status = pending.next().value ?? darwin_vision_status_pending;
+        result.set([status === darwin_vision_status_ready ? functions.CFRetain(job) : 0n]);
+        return status;
     });
     const vision = yield* Vision.make.pipe(Effect.provide(Layer.mock(Notifications, { watch: () => Effect.succeed(posts) })));
-    return { vision, text, document, closed, job };
+    return { vision, text, copied, closed, job };
 });
 
 const recognizing = (options: typeof Recognizer.VisionOptions.Type, reply: unknown) =>
@@ -65,7 +68,7 @@ layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provideMerge(
         'refuses $data.length samples as a $width by $height image before starting a request',
         Effect.fnUntraced(function* (image) {
             const { vision, text } = yield* answering([]);
-            const failed = yield* Effect.flip(vision.recognizeText(image, { languages: [ENGLISH], words: [], level: 'Fast' }));
+            const failed = yield* Effect.flip(vision.recognizeText(image, textRequest));
             assert.strictEqual(failed.reason._tag, 'BadArgument');
             assert.strictEqual(text.mock.calls.length, 0);
         }),
@@ -77,7 +80,7 @@ layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provideMerge(
             const { functions } = yield* Ffi;
             const imaged = vi.spyOn(functions, 'CGImageCreate');
             const { vision } = yield* answering([]);
-            yield* vision.recognizeText(IMAGE, { languages: [ENGLISH], words: [], level: 'Fast' });
+            yield* vision.recognizeText(IMAGE, textRequest);
             assert.deepStrictEqual(
                 imaged.mock.calls.map((described) => described.slice(0, 5)),
                 [[20, 10, 8, 32, 80]],
@@ -93,7 +96,7 @@ layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provideMerge(
             assert.deepStrictEqual(
                 text.mock.calls.map(([, request, length]) => {
                     assertInstanceOf(request, Buffer);
-                    return Schema.decodeSync(Json)(request.toString('utf-8', 0, Number(length)));
+                    return decodeRequest(request.toString('utf-8', 0, Number(length)));
                 }),
                 [{ languages: ['en-US'], words: ['Größe'], level: 'Fast' }],
             );
@@ -103,12 +106,14 @@ layer(Layer.effect(CoreFoundation, CoreFoundation.make).pipe(Layer.provideMerge(
     suite.effect(
         'waits past a pending status for the reply',
         Effect.fnUntraced(function* () {
-            const { vision } = yield* answering([LINE], [darwin_vision_status_pending, darwin_vision_status_ready]);
-            const lines = yield* vision.recognizeText(IMAGE, { languages: [ENGLISH], words: [], level: 'Fast' });
+            const { vision, copied, closed, job } = yield* answering([LINE], [darwin_vision_status_pending, darwin_vision_status_ready]);
+            const lines = yield* vision.recognizeText(IMAGE, textRequest);
             assert.deepStrictEqual(
-                lines.map(({ text }) => text),
-                ['Cell'],
+                lines.map(({ text, confidence }) => ({ text, confidence })),
+                [{ text: 'Cell', confidence: 0.72 }],
             );
+            assert.strictEqual(copied.mock.calls.length, 2);
+            assert.deepStrictEqual(closed.mock.calls, [[job]]);
         }),
     );
 

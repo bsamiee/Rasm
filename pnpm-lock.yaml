@@ -204,9 +204,6 @@ catalogs:
     '@aws-sdk/lib-storage':
       specifier: 3.1190.0
       version: 3.1190.0
-    '@axe-core/playwright':
-      specifier: 4.14.2-ff3a772.0.sha-ff3a772
-      version: 4.14.2-ff3a772.0.sha-ff3a772
     '@azure/storage-blob':
       specifier: 12.35.0-beta.1
       version: 12.35.0-beta.1
@@ -1004,7 +1001,6 @@ catalogs:
 
 overrides:
   '@adobe/eslint-plugin-premierepro@27.1.0-beta.23>eslint:peer': ^9.0.0 || ^10.0.0
-  '@axe-core/playwright>playwright-core': 1.67.0-alpha-2026-12-19
   '@effect/opentelemetry>@opentelemetry/resources': 3.2.0
   '@effect/opentelemetry>@opentelemetry/sdk-logs': 3.2.0
   '@effect/sql-pglite>@electric-sql/pglite': 0.6.3
@@ -4617,9 +4613,6 @@ importers:
 
   tests/e2e/portfolio:
     devDependencies:
-      '@axe-core/playwright':
-        specifier: 'catalog:'
-        version: 4.14.2-ff3a772.0.sha-ff3a772(playwright-core@1.67.0-alpha-2026-12-19(patch_hash=c1e962f502d6e5c2a9ede366a90d3660746b62c597a690229e038d69618a1128))
       '@effect/platform-node':
         specifier: 'catalog:'
         version: 4.2.1(effect@4.2.1(patch_hash=74fcceda85cc66acdde288377053519af1e1ce96e300d844f6ca2f671a05f907))(redis@6.3.1(@opentelemetry/api@1.10.0))
@@ -6336,9 +6329,6 @@ importers:
       '@nx/devkit':
         specifier: 'catalog:'
         version: 24.2.0-beta.6(nx@24.2.0-beta.6(patch_hash=01b5c7c9a998345b27f40098925b60b7d9ac0ced6b9e98487b9e1220a075f557)(@typescript/typescript6@6.0.2))
-      '@rasm/benchmark':
-        specifier: workspace:*
-        version: link:../../../../../libs/typescript/developer/benchmark
       '@rasm/nx':
         specifier: workspace:*
         version: link:../../../../../libs/typescript/developer/nx
@@ -7175,12 +7165,6 @@ packages:
   '@aws/lambda-invoke-store@0.3.0':
     resolution: {integrity: sha512-sl4Bm6yiMNYrZKkqqDFWN0UfnWhlS8ivKxrYl+6t0gCLrqr8y3B2IqZZbFRkfaVVp7C/baApyh71P+LeE1A2sQ==}
     engines: {node: '>=18.0.0'}
-
-  '@axe-core/playwright@4.14.2-ff3a772.0.sha-ff3a772':
-    resolution: {integrity: sha512-oPH75alHX645fZqhgU7qtwKg0YatGIR0AtexgsFuzVnTi1F4p5EvvoFcIWWAza+Up1LUxVMk2GcsbmCbPlEuzg==}
-    engines: {node: '>=22.12.0'}
-    peerDependencies:
-      playwright-core: 1.67.0-alpha-2026-12-19
 
   '@azure-rest/core-client@2.9.0':
     resolution: {integrity: sha512-6933vNLqh06RR7rumnrq3UZIeBtRLeBHDPMrieDPIljiCaMMwt0nRw++nd3TOxiohtasNtm29rC+b/9ZVKCOqg==}
@@ -16222,11 +16206,6 @@ snapshots:
       tslib: 2.9.1
 
   '@aws/lambda-invoke-store@0.3.0': {}
-
-  '@axe-core/playwright@4.14.2-ff3a772.0.sha-ff3a772(playwright-core@1.67.0-alpha-2026-12-19(patch_hash=c1e962f502d6e5c2a9ede366a90d3660746b62c597a690229e038d69618a1128))':
-    dependencies:
-      axe-core: 4.14.1
-      playwright-core: 1.67.0-alpha-2026-12-19(patch_hash=c1e962f502d6e5c2a9ede366a90d3660746b62c597a690229e038d69618a1128)
 
   '@azure-rest/core-client@2.9.0(supports-color@10.2.2)':
     dependencies:

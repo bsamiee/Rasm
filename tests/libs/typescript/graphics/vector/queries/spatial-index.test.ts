@@ -21,15 +21,16 @@ describe(SpatialIndex, () => {
             const meeting = boxes.flatMap(({ x, y, width, height }, position) => (x <= query.x + query.width && x + width >= query.x && y <= query.y + query.height && y + height >= query.y ? [position] : []));
             const reaches = boxes.map(({ x, y, width, height }) => Math.hypot(Math.max(x - point.x, 0, point.x - x - width), Math.max(y - point.y, 0, point.y - y - height)));
             const nearest = index.nearest(point, { maxResults: 3 });
-            assert.deepStrictEqual([...index.search(Box.make(query))].toSorted(Number.Order), meeting);
+            const bounds = Box.make(query);
+            assert.deepStrictEqual([...index.search(bounds)].toSorted(Number.Order), meeting);
             assert.deepStrictEqual(
-                [...index.search(Box.make(query), (position) => position % 2 === 0)].toSorted(Number.Order),
+                [...index.search(bounds, (position) => position % 2 === 0)].toSorted(Number.Order),
                 meeting.filter((position) => position % 2 === 0),
             );
-            assert.strictEqual(index.collides(Box.make(query)), meeting.length > 0);
+            assert.strictEqual(index.collides(bounds), meeting.length > 0);
             assert.deepStrictEqual(Array.dedupe(nearest), nearest);
             assert.deepStrictEqual(
-                nearest.flatMap((position) => reaches.slice(position, position + 1)),
+                nearest.map((position) => reaches[position]),
                 reaches.toSorted(Number.Order).slice(0, 3),
             );
         },

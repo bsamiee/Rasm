@@ -36,6 +36,7 @@ const it = ToastPage.test.extend<{ readonly setMinimumFontSize: (pixels: unknown
 it('keeps its on-screen size when page zoom is 200% as the action runs and when zoom returns to 100% while it shows', async ({ page, extension, toast }) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await toast.open();
+    const scale = await page.evaluate(() => devicePixelRatio);
     const zoom = (factor: number) =>
         extension.worker
             .evaluate(async (zoomFactor) => {
@@ -43,11 +44,13 @@ it('keeps its on-screen size when page zoom is 200% as the action runs and when 
                 await browser.tabs.setZoomSettings(tab?.id, { scope: 'per-tab' });
                 await browser.tabs.setZoom(tab?.id, zoomFactor);
             }, factor)
-            .then(() => expect.poll(() => page.evaluate(() => devicePixelRatio)).toBe(factor));
+            .then(() => expect.poll(() => page.evaluate(() => devicePixelRatio)).toBeCloseTo(scale * factor));
     await zoom(2);
     await toast.show();
     await toast.hold(([animation]) => animation?.pause());
     const zoomed = await toast.surface.evaluate(deviceSize);
+    expect(zoomed[0]).toBeGreaterThan(0);
+    expect(zoomed[1]).toBeGreaterThan(0);
 
     await zoom(1);
 

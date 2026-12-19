@@ -11,9 +11,13 @@ const FILES = { 'panel/manifest.json': '{ "manifestVersion": 5, "id": "com.examp
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it('packs, installs, and serves the plugin after the target building it', async ({ workspace }) => {
-    const graph = await workspace.write(FILES).graph(uxp, { buildTargetName: 'compile' });
+    const ordinary = await workspace.write(FILES).graph(uxp);
+    const custom = await workspace.graph(uxp, { buildTargetName: 'compile' }, ordinary);
 
-    expect(['pack', 'install', 'serve'].map((target) => workspace.context({ graph, project: 'panel-plugin', target }).taskGraph?.dependencies[`panel-plugin:${target}`]?.map(({ id }) => id))).toStrictEqual([['panel-plugin:compile'], ['panel-plugin:compile'], ['panel-plugin:compile']]);
+    expect([ordinary, custom].map((graph) => ['pack', 'install', 'serve'].map((target) => workspace.context({ graph, project: 'panel-plugin', target }).taskGraph?.dependencies[`panel-plugin:${target}`]?.map(({ id }) => id)))).toStrictEqual([
+        [[], [], []],
+        [['panel-plugin:compile'], ['panel-plugin:compile'], ['panel-plugin:compile']],
+    ]);
 });
 
 it.for([

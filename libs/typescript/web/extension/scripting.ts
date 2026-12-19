@@ -1,4 +1,4 @@
-import { type Cause, Effect, Function, Match, Predicate, Queue, Result, Schema, type Scope, Stream, UndefinedOr } from 'effect';
+import { type Cause, Effect, Function, Match, Predicate, Queue, Schema, type Scope, Stream, UndefinedOr } from 'effect';
 import { ExtensionError } from '#/errors';
 import { ExtensionEvents } from '#/events';
 
@@ -17,13 +17,11 @@ const Scripting = {
         const zoom = ExtensionError.call('tab zoom', () => browser.tabs.getZoom(target.tabId));
         const base = { target, injectImmediately: entry.injectImmediately ?? true, ...UndefinedOr.map(entry.world, (world) => ({ world })) };
         const execute = (injection: chrome.scripting.ScriptInjection<Args, R>) => ExtensionError.call('execute script', () => browser.scripting.executeScript(injection));
+        const independent = (injection: chrome.scripting.ScriptInjection<Args, R>) => Effect.all({ zoom, results: execute(injection) }, { concurrency: 'unbounded' });
         return yield* Match.value(entry).pipe(
             Match.discriminatorsExhaustive('kind')({
-                script: ({ file }) => Effect.all({ zoom, results: execute({ ...base, files: [file] }) }, { concurrency: 'unbounded' }),
-                injection: ({ func, args }) =>
-                    Predicate.isFunction(args)
-                        ? Effect.flatMap(zoom, (factor) => Effect.map(execute({ ...base, func, args: args(factor) }), (results) => ({ zoom: factor, results })))
-                        : Effect.all({ zoom, results: execute(UndefinedOr.match(args, { onUndefined: () => ({ ...base, func }), onDefined: (resolved) => ({ ...base, func, args: resolved }) })) }, { concurrency: 'unbounded' }),
+                script: ({ file }) => independent({ ...base, files: [file] }),
+                injection: ({ func, args }) => (Predicate.isFunction(args) ? Effect.flatMap(zoom, (factor) => Effect.map(execute({ ...base, func, args: args(factor) }), (results) => ({ zoom: factor, results }))) : independent({ ...base, func, ...UndefinedOr.map(args, (resolved) => ({ args: resolved })) })),
             }),
         );
     }),
@@ -49,27 +47,19 @@ const Scripting = {
         yield* ExtensionEvents.listen(port.onDisconnect, () => {
             Queue.endUnsafe(queue);
         });
+        const encode = outgoing === undefined ? Effect.succeed : Schema.encodeEffect(outgoing);
         const decode = Schema.decodeUnknownEffect(incoming);
-        const post = (payload: unknown): Effect.Effect<void, ExtensionError> => ExtensionError.try(port.name, () => port.postMessage(payload), { _tag: 'Unavailable' });
-        const send = UndefinedOr.match(outgoing, {
-            onUndefined:
-                () =>
-                (message: Outgoing['Type']): Effect.Effect<void, ExtensionError | Schema.SchemaError, Outgoing['EncodingServices']> =>
-                    post(message),
-            onDefined: (schema) => {
-                const encode = Schema.encodeEffect(schema);
-                return (message: Outgoing['Type']): Effect.Effect<void, ExtensionError | Schema.SchemaError, Outgoing['EncodingServices']> => Effect.flatMap(encode(message), post);
-            },
-        });
         return {
             port,
-            messages: Stream.filterMapEffect(Stream.fromQueue(queue), (message) =>
-                decode(message).pipe(
-                    Effect.map(Result.succeed),
-                    Effect.catch((error) => UndefinedOr.match(onDecodeError, { onUndefined: () => Effect.logWarning('Dropped malformed port message').pipe(Effect.annotateLogs({ port: port.name, error })), onDefined: (report) => Effect.sync(() => report(message, error)) }).pipe(Effect.as(Result.failVoid))),
+            messages: Stream.fromQueue(queue).pipe(
+                Stream.filterMapEffect((message) =>
+                    decode(message).pipe(
+                        Effect.tapError((error) => (onDecodeError === undefined ? Effect.logWarning('Dropped malformed port message').pipe(Effect.annotateLogs({ port: port.name, error })) : Effect.sync(() => onDecodeError(message, error)))),
+                        Effect.result,
+                    ),
                 ),
             ),
-            send,
+            send: (message: Outgoing['Type']) => Effect.flatMap(encode(message), (payload) => ExtensionError.try(port.name, () => port.postMessage(payload), { _tag: 'Unavailable' })),
         };
     }),
 } as const;

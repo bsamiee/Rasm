@@ -1,4 +1,4 @@
-import { Array, Effect, Layer, Option, Predicate, Record, Result, Schema, Stream, UndefinedOr } from 'effect';
+import { Array, Effect, Layer, Option, Predicate, Record, Schema, Stream, UndefinedOr } from 'effect';
 import { KeyValueStore } from 'effect/persistence';
 import { ExtensionError } from '#/errors';
 import { ExtensionEvents } from '#/events';
@@ -48,8 +48,8 @@ const Storage = {
         return ExtensionEvents.stream(browser.storage[area].onChanged).pipe(
             Stream.filterMapEffect(([changes]) =>
                 decode(changes).pipe(
-                    Effect.map(Result.succeed),
-                    Effect.catch((error) => UndefinedOr.match(onDecodeError, { onUndefined: () => Effect.logWarning('Dropped malformed storage change').pipe(Effect.annotateLogs({ area, error })), onDefined: (report) => Effect.sync(() => report(changes, error)) }).pipe(Effect.as(Result.failVoid))),
+                    Effect.tapError((error) => (onDecodeError === undefined ? Effect.logWarning('Dropped malformed storage change').pipe(Effect.annotateLogs({ area, error })) : Effect.sync(() => onDecodeError(changes, error)))),
+                    Effect.result,
                 ),
             ),
         );

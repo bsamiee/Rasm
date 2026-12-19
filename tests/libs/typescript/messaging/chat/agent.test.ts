@@ -101,28 +101,20 @@ layer(ChatTest.layer(), { buildPerTest: true })('Agent with full capabilities', 
         }),
     );
 
-    methods.effect(
-        'lists the opener once when history already holds it',
-        Effect.fnUntraced(function* () {
-            const fake = yield* ChatTest.ChatTest;
-            const chat = yield* Chat.Chat;
-            const thread = yield* fake.makeThread('thread');
-            const opener = Option.getOrThrow(yield* chat.opener(thread));
-            assert.deepStrictEqual((yield* Agent.hydratePrompt(thread)).messages, [opener]);
-        }),
-    );
-
-    methods.effect(
-        'leaves the opener out when includeOpener is false',
-        Effect.fnUntraced(function* () {
+    methods.effect.each([
+        { includeOpener: true, maxMessages: 3, expected: ['thread opener', 'first', 'second'] },
+        { includeOpener: false, maxMessages: 1, expected: ['second'] },
+    ])(
+        'keeps the expected history with includeOpener=$includeOpener and maxMessages=$maxMessages',
+        Effect.fnUntraced(function* ({ includeOpener, maxMessages, expected }) {
             const fake = yield* ChatTest.ChatTest;
             const thread = yield* fake.makeThread('thread');
             yield* fake.userPosts(thread, { authorId: 'alice', text: 'first' });
             yield* fake.userPosts(thread, { authorId: 'bob', text: 'second' });
-            const { messages } = yield* Agent.hydratePrompt(thread, { maxMessages: 1, includeOpener: false });
+            const { messages } = yield* Agent.hydratePrompt(thread, { maxMessages, includeOpener });
             assert.deepStrictEqual(
                 messages.map(({ text }) => text),
-                ['second'],
+                expected,
             );
         }),
     );

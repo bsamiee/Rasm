@@ -26,10 +26,10 @@ const MetricSeries = Schema.Struct({
     polarity: MetricPolarity.pipe(Schema.withDecodingDefaultKey(Effect.succeed('lower' as const)), Schema.withConstructorDefault(Effect.succeed('lower' as const))),
     budget: Schema.Literals(['latency', 'zero-tolerance', 'ceiling', 'instructions']).pipe(Schema.withDecodingDefaultKey(Effect.succeed('latency' as const)), Schema.withConstructorDefault(Effect.succeed('latency' as const))),
 }).check(
-    Schema.makeFilter(
-        ({ samples, rounds, sampling }) =>
-            ((rounds?.flat() ?? samples).every((value, index) => value === samples[index]) && (rounds?.flat().length ?? samples.length) === samples.length && (sampling !== 'exact' || samples.every((value) => value === samples[0]))) || 'Round samples must match the pooled series and exact samples must agree',
-    ),
+    Schema.makeFilter(({ samples, rounds, sampling }) => {
+        const pooled = rounds?.flat() ?? samples;
+        return (pooled.length === samples.length && pooled.every((value, index) => value === samples[index]) && (sampling !== 'exact' || samples.every((value) => value === samples[0]))) || 'Round samples must match the pooled series and exact samples must agree';
+    }),
 );
 const Entry = Schema.Struct({ name: Schema.NonEmptyString, metrics: Schema.Record(Schema.String, MetricSeries), ...Struct.Record(['error', 'skipReason', 'digest'] as const, Schema.optionalKey(Schema.String)), skipped: Schema.optionalKey(Schema.Boolean) });
 
@@ -51,25 +51,33 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
     static readonly merge = (rounds: Array.NonEmptyReadonlyArray<Suite>): Effect.Effect<Suite, BenchmarkError> => {
         const first = Array.headNonEmpty(rounds);
         const placement = rounds.flatMap(({ host }) => Array.fromNullishOr(host?.pCoreRatio));
-        const [merged, divergent] = Array.partition(Record.toEntries(Array.groupBy(rounds.flatMap(Struct.get('benchmarks')), Struct.get('name'))), ([name, entries]) =>
-            Option.match(Array.findFirst(entries, isErrored), {
-                onSome: Result.succeed,
-                onNone: () => {
-                    const head = Array.headNonEmpty(entries);
-                    const required = Record.toEntries(head.metrics);
-                    const ok =
-                        entries.length === rounds.length &&
-                        entries.every(
-                            ({ digest, metrics }) => digest === head.digest && Record.keys(metrics).length === required.length && required.every(([m, s]) => Option.exists(Record.get(metrics, m), (h) => h.unit === s.unit && sameSeries(h, s) && (s.sampling !== 'exact' || h.samples.every((v) => v === s.samples[0])))),
+        const [merged, divergent] = Array.partition(Record.values(Array.groupBy(rounds.flatMap(Struct.get('benchmarks')), Struct.get('name'))), (entries) => {
+            const [head] = entries;
+            return Array.findFirst(entries, isErrored).pipe(
+                Option.orElse(() =>
+                    Option.gen(function* () {
+                        yield* Option.liftPredicate(entries, (held) => held.length === rounds.length && held.every(({ digest }) => digest === head.digest));
+                        const readings = Array.groupBy(
+                            entries.flatMap(({ metrics }) => Record.toEntries(metrics)),
+                            ([metric]) => metric,
                         );
-                    const metrics = Record.map(head.metrics, (series, metric) => {
-                        const pooled = Array.flatMap(entries, ({ metrics: m }) => m[metric]?.rounds ?? [m[metric]?.samples ?? series.samples]);
-                        return { ...series, samples: Array.flatten(pooled), rounds: pooled };
-                    });
-                    return ok ? Result.succeed({ ...head, metrics }) : Result.fail(name);
-                },
-            }),
-        );
+                        const metrics = yield* Option.all(
+                            Record.map(readings, (column) => {
+                                const [[, series]] = column;
+                                return Option.liftPredicate(column, (held) => held.length === entries.length && held.every(([, value]) => value.unit === series.unit && sameSeries(series, value) && (series.sampling !== 'exact' || value.samples[0] === series.samples[0]))).pipe(
+                                    Option.map((held) => {
+                                        const pooled = Array.flatMap(held, ([, value]) => roundsOf(value));
+                                        return { ...series, samples: Array.flatten(pooled), rounds: pooled };
+                                    }),
+                                );
+                            }),
+                        );
+                        return { ...head, metrics };
+                    }),
+                ),
+                Result.fromOption(() => head.name),
+            );
+        });
         return Array.match([...divergent, ...rounds.flatMap((round) => (sameSuite(first, round) ? [] : [`${round.ecosystem}/${round.suite}`]))], {
             onNonEmpty: (findings) => Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'benchmark coverage, digest, or metric metadata changed between rounds', findings }, first.suite)),
             onEmpty: () => Effect.succeed(new Suite({ ...first, ...(first.host !== undefined && Array.isReadonlyArrayNonEmpty(placement) && { host: { ...first.host, pCoreRatio: Array.min(placement, Number.Order) } }), benchmarks: merged })),
@@ -81,65 +89,69 @@ class Suite extends Schema.Class<Suite, { readonly brand: unique symbol }>('Suit
     }
 
     comparable(): Suite {
-        return new Suite({
-            ...this,
-            benchmarks: this.benchmarks.flatMap((entry) => {
-                const metrics = Record.filter(entry.metrics, (series, metric) => series.sampling !== 'context' && !/(?:^|_)(?:(?:per_)?second|per_sec|ratio|throughput)$/v.test(metric) && !/\/(?:s|sec|second)$/v.test(series.unit ?? ''));
-                return Record.isEmptyReadonlyRecord(metrics) ? [] : [{ ...entry, metrics }];
-            }),
-        });
+        return new Suite({ ...this, benchmarks: this.#comparableEntries() });
     }
 
     align(candidate: Suite) {
-        const candMap = validEntries(candidate);
-        const baseSel = validEntries(this.comparable());
-        const candSel = validEntries(candidate.comparable());
-        const [present, missingMetrics] = Array.partition(
+        const candMap = validEntries(candidate.benchmarks);
+        const baseSel = validEntries(this.#comparableEntries());
+        const candSel = validEntries(candidate.#comparableEntries());
+        const [paired, rejected] = Array.partition(
             Record.toEntries(baseSel).flatMap(([benchmark, baseEntry]) =>
-                Option.match(Record.get(candMap, benchmark), { onNone: () => [], onSome: (entry) => Record.toEntries(baseEntry.metrics).map(([metric, baseline]) => ({ benchmark, metric, baseline, candidate: entry.metrics[metric], sameWorkload: baseEntry.digest === entry.digest })) }),
+                Option.toArray(Record.get(candMap, benchmark)).flatMap((entry) => Record.toEntries(baseEntry.metrics).map(([metric, baseline]) => ({ benchmark, metric, baseline, observed: entry.metrics[metric], sameWorkload: baseEntry.digest === entry.digest }))),
             ),
-            ({ candidate: candSeries, ...row }) => (candSeries === undefined ? Result.fail({ benchmark: row.benchmark, metric: row.metric }) : Result.succeed({ ...row, candidate: candSeries })),
-        );
-        const [compatible, incompatible] = Array.partition(present, (pair) =>
-            Option.match(
-                Array.findFirst(
-                    [
-                        [pair.sameWorkload, 'workload digest differs'],
-                        [sameSeries(pair.baseline, pair.candidate), 'unit, polarity, budget, or sampling differs'],
-                        [pair.metric !== 'instructions' || this.host?.isaFeatures === candidate.host?.isaFeatures, 'ISA features differ'],
-                    ] as const,
-                    ([ok]) => !ok,
+            ({ benchmark, metric, baseline, observed, sameWorkload }) =>
+                Result.fromNullishOr(observed, () => ({ benchmark, metric })).pipe(
+                    Result.flatMap((reading) => {
+                        const conflict = Array.findFirst(
+                            [
+                                [sameWorkload, 'workload digest differs'],
+                                [sameSeries(baseline, reading), 'unit, polarity, budget, or sampling differs'],
+                                [metric !== 'instructions' || this.host?.isaFeatures === candidate.host?.isaFeatures, 'ISA features differ'],
+                            ] as const,
+                            ([ok]) => !ok,
+                        );
+                        return Option.match(conflict, {
+                            onSome: ([, reason]) => Result.fail(`${benchmark} [${metric}]: ${reason}`),
+                            onNone: () => {
+                                const scales = Option.all([scaleOf(baseline), scaleOf(reading)]);
+                                const [base, cand] = Option.getOrElse(scales, () => [1, 1]);
+                                return Result.succeed({ benchmark, metric, baseline, candidate: reading, unit: Option.isSome(scales) ? 'ns' : baseline.unit, baseRounds: roundsOf(baseline, base), candRounds: roundsOf(reading, cand) });
+                            },
+                        });
+                    }),
                 ),
-                { onNone: () => Result.succeed(pair), onSome: ([, reason]) => Result.fail(`${pair.benchmark} [${pair.metric}]: ${reason}`) },
-            ),
         );
+        const [incompatible, missingMetrics] = Array.partition(rejected, (reason) => (typeof reason === 'string' ? Result.succeed(reason) : Result.fail(reason)));
         return {
             missingBenchmarks: Array.difference(Record.keys(baseSel), Record.keys(candMap)),
             addedBenchmarks: Array.difference(Record.keys(candSel), Record.keys(baseSel)),
             missingMetrics,
             addedMetrics: Record.toEntries(candSel).flatMap(([benchmark, { metrics }]) => Option.match(Record.get(baseSel, benchmark), { onNone: () => [], onSome: (entry) => Array.difference(Record.keys(metrics), Record.keys(entry.metrics)).map((metric) => ({ benchmark, metric })) })),
             incompatible: [...(sameSuite(this, candidate) ? [] : ['suite, ecosystem, host, or toolchain differs']), ...incompatible],
-            paired: compatible.map(({ benchmark, metric, baseline, candidate: candSeries }) =>
-                Option.match(Option.all({ base: scaleOf(baseline), cand: scaleOf(candSeries) }), {
-                    onNone: () => ({ benchmark, metric, baseline, candidate: candSeries, unit: baseline.unit, baseRounds: roundsOf(baseline), candRounds: roundsOf(candSeries) }),
-                    onSome: ({ base, cand }) => ({ benchmark, metric, baseline, candidate: candSeries, unit: 'ns', baseRounds: roundsOf(baseline, base), candRounds: roundsOf(candSeries, cand) }),
-                }),
-            ),
+            paired,
         };
     }
 
     encode(): string {
-        return `${Formatter.formatJson(Schema.encodeSync(Suite)(this), { space: 4 })}\n`;
+        return `${Formatter.formatJson(encodeSuite(this), { space: 4 })}\n`;
+    }
+
+    #comparableEntries() {
+        return this.benchmarks.flatMap((entry) => {
+            const metrics = Record.filter(entry.metrics, (series, metric) => series.sampling !== 'context' && !/(?:^|_)(?:(?:per_)?second|per_sec|ratio|throughput)$/v.test(metric) && !/\/(?:s|sec|second)$/v.test(series.unit ?? ''));
+            return Record.isEmptyReadonlyRecord(metrics) ? [] : [{ ...entry, metrics }];
+        });
     }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const isErrored = ({ error, skipped, skipReason, metrics }: Suite['benchmarks'][number]): boolean => error !== undefined || skipped === true || skipReason !== undefined || Record.isEmptyReadonlyRecord(metrics);
-const validEntries = (suite: Suite) =>
-    Record.fromIterableWith(
-        suite.benchmarks.filter((entry) => !isErrored(entry)),
-        (entry) => [entry.name, entry] as const,
+const validEntries = (entries: Suite['benchmarks']) =>
+    Record.fromIterableBy(
+        entries.filter((entry) => !isErrored(entry)),
+        Struct.get('name'),
     );
 const scaleOf = (series: { readonly unit?: string }) => Option.fromUndefinedOr(series.unit).pipe(Option.flatMap((unit) => Record.get(TIME_UNIT_NS, unit)));
 const sameSeries = (left: Suite['benchmarks'][number]['metrics'][string], right: Suite['benchmarks'][number]['metrics'][string]): boolean =>
@@ -148,7 +160,11 @@ const sameSuite = (left: Suite, right: Suite): boolean =>
     left.suite === right.suite &&
     left.ecosystem === right.ecosystem &&
     (left.host === undefined || right.host === undefined || (left.host.platform === right.host.platform && left.host.arch === right.host.arch && left.host.gpu === right.host.gpu && left.host.cpuCores === right.host.cpuCores && left.host.toolchain === right.host.toolchain));
-const roundsOf = (series: Suite['benchmarks'][number]['metrics'][string], scale = 1) => (series.rounds ?? [series.samples]).map((round) => (scale === 1 ? round : round.map((value) => value * scale)));
+const roundsOf = ({ rounds, samples }: Suite['benchmarks'][number]['metrics'][string], scale = 1) => {
+    const grouped = rounds ?? Array.make(samples);
+    return scale === 1 ? grouped : Array.map(grouped, (round) => Array.map(round, (value) => value * scale));
+};
+const encodeSuite = Schema.encodeSync(Suite);
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

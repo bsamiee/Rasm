@@ -35,8 +35,8 @@ const wrap = <O extends object, K extends keyof O & string>(owner: O, names: rea
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const { GRAPH_TRACE, GRAPH_PLUGINS, GRAPH_NX } = process.env;
-assert.ok(GRAPH_TRACE !== undefined && GRAPH_PLUGINS !== undefined && GRAPH_NX !== undefined);
+const { GRAPH_TRACE, GRAPH_PLUGINS, GRAPH_NX, GRAPH_CACHE } = process.env;
+assert.ok(GRAPH_TRACE !== undefined && GRAPH_PLUGINS !== undefined && GRAPH_NX !== undefined && GRAPH_CACHE !== undefined);
 const traced = fs.openSync(GRAPH_TRACE, 'a');
 const owners = GRAPH_PLUGINS.split(delimiter).flatMap(locations);
 const nx = locations(GRAPH_NX);
@@ -61,12 +61,11 @@ const logEffect = (kind: string, what: unknown) => {
     const { at, outsideNx } = stackInfo();
     writeEvent({ kind, what: describe(what), at, owned: at !== '' || outsideNx });
 };
-const logRead = (kind: string, what: unknown) =>
-    [stackInfo()]
-        .filter(({ at, throughNx }) => at !== '' && !throughNx)
-        .forEach(({ at }) => {
-            writeEvent({ kind, what: describe(what), at, owned: true });
-        });
+const logRead = (kind: string, what: unknown) => {
+    const { at, throughNx } = stackInfo();
+    const owned = at !== '' && !throughNx;
+    Array.fromNullishOr(owned || what === GRAPH_CACHE ? { kind, what: describe(what), at, owned } : undefined).forEach(writeEvent);
+};
 
 wrap(childProcess, ['spawn', 'spawnSync', 'exec', 'execSync', 'execFile', 'execFileSync', 'fork'], logEffect);
 wrap(fs, ['writeFile', 'writeFileSync', 'appendFile', 'appendFileSync'], logEffect);

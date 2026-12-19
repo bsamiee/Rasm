@@ -86,48 +86,40 @@ layer(Layer.effect(Ffi, Ffi.make))('UnifiedLog', (suite) => {
     );
 
     suite.effect(
-        'opens no handle for a category holding a NUL',
+        'routes each valid category through its own handle and rejects an embedded NUL',
         Effect.fnUntraced(function* () {
-            const { log, opened } = yield* listening;
+            const { log, opened, written } = yield* listening;
+            opened.mockReturnValueOnce(31n).mockReturnValueOnce(52n);
             const write = yield* log.open('org.example.app');
-            write('topic\0name', 'Error', () => 'started');
-            assert.deepStrictEqual(opened.mock.calls, []);
-        }),
-    );
-
-    suite.effect(
-        'opens one handle per category',
-        Effect.fnUntraced(function* () {
-            const { log, opened } = yield* listening;
-            const write = yield* log.open('org.example.app');
-            ['topic', 'other', 'topic'].forEach((category) => write(category, 'Error', () => 'started'));
+            ['topic', 'topic\0name', 'other', 'topic'].forEach((category) => write(category, 'Error', () => category));
             assert.deepStrictEqual(opened.mock.calls, [
                 ['org.example.app', 'topic'],
                 ['org.example.app', 'other'],
             ]);
+            assert.deepStrictEqual(
+                written.mock.calls.map(([handle, , message]) => [handle, message]),
+                [
+                    [31n, 'topic'],
+                    [52n, 'other'],
+                    [31n, 'topic'],
+                ],
+            );
         }),
     );
 
     suite.effect(
-        'closes its handles with its scope',
+        'closes its handles with its scope and stops accepting writes through old handles',
         Effect.fnUntraced(function* () {
-            const { closed } = yield* listening.pipe(
-                Effect.tap(({ log }) => Effect.map(log.open('org.example.app'), (write) => write('topic', 'Error', () => 'started'))),
-                Effect.scoped,
-            );
+            const { log, write, written, closed } = yield* Effect.gen(function* () {
+                const held = yield* listening;
+                const put = yield* held.log.open('org.example.app');
+                put('topic', 'Error', () => 'recorded');
+                assert.deepStrictEqual(held.closed.mock.calls, []);
+                return { ...held, write: put };
+            }).pipe(Effect.scoped);
+            write('topic', 'Error', () => 'after close');
+            assert.deepStrictEqual(written.mock.calls, [[HANDLE, 0x10, 'recorded', darwin_unified_log_privacy_private]]);
             assert.deepStrictEqual(closed.mock.calls, [[HANDLE]]);
-        }),
-    );
-
-    suite.effect(
-        'refuses to open or write once its scope has closed',
-        Effect.fnUntraced(function* () {
-            const { log, put, written } = yield* listening.pipe(
-                Effect.flatMap((held) => Effect.map(held.log.open('org.example.app'), (write) => ({ ...held, put: write }))),
-                Effect.scoped,
-            );
-            put('topic', 'Error', () => 'started');
-            assert.deepStrictEqual(written.mock.calls, []);
             assert.strictEqual((yield* Effect.flip(log.open('org.example.app'))).reason._tag, 'BadResource');
         }),
     );

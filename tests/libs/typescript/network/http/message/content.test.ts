@@ -6,9 +6,10 @@ import { HttpBody } from 'effect/http';
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect(
-    'Content.bytes refuses a Stream body',
+    'Content.bytes returns only the selected in-memory bytes and refuses a streaming body',
     Effect.fnUntraced(function* () {
-        const refused = yield* Effect.flip(Content.bytes(HttpBody.stream(Stream.empty)));
-        assert.strictEqual(refused._tag, 'IllegalArgumentError');
+        const bytes = Uint8Array.fromHex('00ff80fe01').subarray(1, 4);
+        const [empty, held, refused] = yield* Effect.all([Content.bytes(HttpBody.empty), Content.bytes(HttpBody.uint8Array(bytes)), Effect.flip(Content.bytes(HttpBody.stream(Stream.make(bytes))))]);
+        assert.deepStrictEqual([empty.toHex(), held.toHex(), refused._tag], ['', 'ff80fe', 'IllegalArgumentError']);
     }),
 );

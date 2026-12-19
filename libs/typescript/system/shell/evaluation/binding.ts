@@ -14,10 +14,11 @@ const Binding = {
     Known,
     Listed,
     Unknown,
+    unknown: Unknown({ origins: HashSet.empty() }),
     $is,
     $match,
     from: (text: Option.Option<string>, origins?: Iterable<Origin>): Binding =>
-        Option.match(text, { onNone: () => Binding.Unknown({ origins: UndefinedOr.match(origins, { onUndefined: HashSet.empty, onDefined: (given) => (HashSet.isHashSet(given) ? given : HashSet.fromIterable(given)) }) }), onSome: (value) => Binding.Known({ value }) }),
+        Option.match(text, { onNone: () => UndefinedOr.match(origins, { onUndefined: () => Binding.unknown, onDefined: (given) => Binding.Unknown({ origins: HashSet.isHashSet(given) ? given : HashSet.fromIterable(given) }) }), onSome: (value) => Binding.Known({ value }) }),
     known: (held: Binding): Option.Option<string> => (held._tag === 'Known' ? Option.some(held.value) : Option.none()),
     origins: (held: Binding): HashSet.HashSet<Origin> => (held._tag === 'Unknown' ? held.origins : literal),
 };

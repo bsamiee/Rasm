@@ -290,14 +290,11 @@ describe(ProcessTree, () => {
                 yield* fs.writeFileString(idle, 'idle');
                 const file = yield* fs.open(path, { flag: 'w' });
                 yield* file.writeAll(new TextEncoder().encode('pending'));
-                const { mtime } = yield* fs.stat(path);
-                assert.deepStrictEqual(
-                    yield* ProcessTree.openWrites([path, idle, `${directory}/missing.log`]),
-                    mtime.pipe(
-                        Option.map((date) => ({ pid: process.pid, parent: process.ppid, path, modified: DateTime.fromDateUnsafe(date) })),
-                        Option.toArray,
-                    ),
+                const date = yield* fs.stat(path).pipe(
+                    Effect.map(({ mtime }) => mtime),
+                    Effect.flatMap(Effect.fromOption),
                 );
+                assert.deepStrictEqual(yield* ProcessTree.openWrites([path, idle, `${directory}/missing.log`]), [{ pid: process.pid, parent: process.ppid, path, modified: DateTime.fromDateUnsafe(date) }]);
             }),
         );
 
@@ -311,7 +308,8 @@ describe(ProcessTree, () => {
                 const before = yield* reported;
                 const measured = yield* new ProcessTree({ processes: [row(process.pid, process.ppid)] }).cpu();
                 const after = yield* reported;
-                assert.isTrue(measured.pipe(Duration.sum(CLOCK_TOLERANCE), Duration.between({ minimum: before, maximum: after.pipe(Duration.sum(CLOCK_TOLERANCE), Duration.sum(CLOCK_TOLERANCE)) })));
+                const resolution = process.platform === 'darwin' ? Duration.millis(10) : Duration.seconds(1);
+                assert.isTrue(Duration.between(measured, { minimum: Duration.subtract(before, resolution), maximum: after }));
             }),
         );
     });

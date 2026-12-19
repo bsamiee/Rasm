@@ -4,7 +4,7 @@ import { join, posix } from 'node:path';
 import { runCommandsExecutor } from '@nx/devkit/internal';
 import python from '@rasm/nx-python';
 import { runCommands } from '@rasm/nx/executors/run/executor';
-import { Effect, Record } from 'effect';
+import { Record, String } from 'effect';
 import { expect, vi } from 'vitest';
 import { test } from '#/uv-workspace';
 
@@ -14,14 +14,11 @@ const ONE = 'def one() -> int:\n    return 1\n';
 const TESTED = { 'proj/library/tests/test_library.py': 'from library import one\n\n\ndef test_one() -> None:\n    assert one() == 1\n' };
 const APPLICATION = { path: 'proj/application', table: { project: { dependencies: ['library'] }, tool: { uv: { sources: { library: { workspace: true } } } } }, source: '' };
 const CHECKS = { path: 'proj/checks', table: { project: { 'entry-points': { 'refurb.plugins': { checks: 'checks' } } } }, source: 'NAME = "checks"\n' };
-const ROOTED = { groups: { dev: ['mypy'] }, members: [APPLICATION], appended: { '.python-version': '3.13\n' }, changes: true };
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 test.for([
-    { ...ROOTED, edit: '.python-version appears at the uv root', project: 'application', target: 'check' },
-    { ...ROOTED, edit: '.python-version appears at the uv root', project: 'uv-tutorial', target: 'check--python' },
-    { ...ROOTED, edit: '.python-version appears at the uv root', project: 'application', target: 'build' },
+    ...Record.collect({ check: 'application', 'check--python': 'uv-tutorial', build: 'application' }, (target, project) => ({ edit: '.python-version appears at the uv root', groups: { dev: ['mypy'] }, members: [APPLICATION], project, target, appended: { '.python-version': '3.13\n' }, changes: true })),
     { edit: 'mypy.ini appears in the member Refurb runs mypy from', groups: { dev: ['refurb'] }, project: 'library', target: 'check', appended: { 'proj/library/mypy.ini': '[mypy]\ndisallow_untyped_defs = True\n' }, changes: true },
     { edit: 'a member manifest, which ty reads through uv, gains a table', groups: { dev: ['ty'] }, project: 'uv-tutorial', target: 'check--python', appended: { 'proj/library/pyproject.toml': '\n[project.urls]\nSource = "https://example.invalid"\n' }, changes: true },
     { edit: 'a sibling manifest gains a table', groups: { test: ['pytest>=8'] }, members: [APPLICATION], files: TESTED, project: 'library', target: 'test', appended: { 'proj/application/pyproject.toml': '\n[project.urls]\nSource = "https://example.invalid"\n' }, changes: true },
@@ -41,8 +38,10 @@ test.for([
         appended: { 'proj/words/src/words/__init__.py': 'WORD = "two"\n' },
         changes: true,
     },
-    { edit: 'a Refurb plugin a mypy-only check never loads', groups: { dev: ['mypy', 'checks'] }, sources: ['checks'], members: [CHECKS], project: 'library', target: 'check', appended: { 'proj/checks/src/checks/__init__.py': 'NAME = "renamed"\n' }, changes: false },
-    { edit: 'a Refurb plugin the Refurb check loads', groups: { dev: ['refurb', 'checks'] }, sources: ['checks'], members: [CHECKS], project: 'library', target: 'check', appended: { 'proj/checks/src/checks/__init__.py': 'NAME = "renamed"\n' }, changes: true },
+    ...[
+        { edit: 'a Refurb plugin a mypy-only check never loads', checker: 'mypy', changes: false },
+        { edit: 'a Refurb plugin the Refurb check loads', checker: 'refurb', changes: true },
+    ].map(({ edit, checker, changes }) => ({ edit, groups: { dev: [checker, 'checks'] }, sources: ['checks'], members: [CHECKS], project: 'library', target: 'check', appended: { 'proj/checks/src/checks/__init__.py': 'NAME = "renamed"\n' }, changes })),
     ...[
         { target: 'check', changes: true },
         { target: 'test', changes: false },
@@ -57,8 +56,9 @@ test.for([
         appended: { 'proj/words-stubs/src/words-stubs/__init__.pyi': 'WORD: int\n' },
         changes,
     })),
-])('hashes $project:$target apart after an edit to $edit: $changes', async ({ groups, sources = [], members = [], files = {}, project, target, appended, changes }, { workspace, write, lock, root, member }) => {
-    lock({ ...root(groups, { sources }), ...member('proj/library', {}, ONE), ...Record.fromEntries(members.flatMap(({ path, table, source }) => Record.toEntries(member(path, table, source)))), ...files });
+])('hashes $project:$target apart after an edit to $edit: $changes', async (scenario, { workspace, write, lock, root, member }) => {
+    const { groups, members = [], project, target, appended, changes } = scenario;
+    lock({ ...root(groups, 'sources' in scenario ? { sources: scenario.sources ?? [] } : {}), ...member('proj/library', {}, ONE), ...Record.fromEntries(members.flatMap(({ path, table, source }) => Record.toEntries(member(path, table, source)))), ...('files' in scenario && scenario.files) });
     const before = await workspace.hashed({ graph: await workspace.graph(python), project, target });
     const edits: Record.ReadonlyRecord<string, string> = appended;
 
@@ -134,14 +134,24 @@ test('hashes the build of a member apart after an edit to each file uv packs int
     const graph = await workspace.graph(python);
     const sources = workspace.files();
     await workspace.execute(runCommandsExecutor, { graph, ...task });
-    const packed = execFileSync(...workspace.spawned('tar', ['-tzf', join(workspace.root, 'dist/my_lib-0.1.0.tar.gz')], { encoding: 'utf-8' }))
-        .split('\n')
+    const packed = Iterator.from(String.linesIterator(execFileSync(...workspace.spawned('tar', ['-tzf', 'dist/my_lib-0.1.0.tar.gz'], { encoding: 'utf-8' }))))
         .map((entry) => entry.replace('my_lib-0.1.0/', 'proj/my-lib/'))
-        .filter((file) => sources.has(file));
+        .filter((file) => sources.has(file))
+        .toArray();
+    const edits = { 'proj/my-lib/README.md': '# Updated library\n', 'proj/my-lib/pyproject.toml': '\n[tool.fixture]\nactive = true\n', 'proj/my-lib/src/my_lib/__init__.py': '\nVALUE = 37\n' };
 
-    const hashes = await Effect.runPromise(Effect.forEach(packed, (file) => Effect.promise(async () => workspace.hashed({ graph: await workspace.write({ [file]: `${readFileSync(join(workspace.root, file), 'utf-8')}\n` }).graph(python), ...task }))));
+    expect(packed.toSorted()).toStrictEqual(Record.keys(edits).toSorted());
 
-    expect([packed.toSorted(), new Set([await workspace.hashed({ graph, ...task }), ...hashes]).size]).toStrictEqual([['proj/my-lib/README.md', 'proj/my-lib/pyproject.toml', 'proj/my-lib/src/my_lib/__init__.py'], packed.length + 1]);
+    const original = await workspace.hashed({ graph, ...task });
+    const hashes = await Array.fromAsync(Record.toEntries(edits), async ([file, changed]) => {
+        const content = readFileSync(join(workspace.root, file), 'utf-8');
+        const updated = await workspace.write({ [file]: `${content}\n${changed}` }).graph(python);
+        const changedHash = await workspace.hashed({ graph: updated, ...task });
+        workspace.write({ [file]: content });
+        return changedHash;
+    });
+
+    expect(new Set([original, ...hashes]).size).toBe(packed.length + 1);
 });
 
 test('hashes the sources behind editable links and PEP 561 markers in the checks of the members reaching them', async ({ workspace, write, lock, root, member }) => {

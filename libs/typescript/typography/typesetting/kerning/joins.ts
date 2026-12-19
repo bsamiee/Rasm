@@ -1,5 +1,5 @@
 import { Array, Effect, MutableHashMap, Number, Option, Order, Record, Result, Schema, Struct } from 'effect';
-import { JoiningType } from 'icu';
+import { CodePointMapData8, GraphemeClusterBreak, JoiningType } from 'icu';
 import { TypographyError } from '#/errors';
 import type { Face } from '#/font/face';
 import { Variations } from '#/font/variations';
@@ -19,7 +19,7 @@ type Pair = { readonly text: string; readonly preceding: { readonly span: Span; 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const LONE_PUNCTUATION = /^\p{P}$/v;
-const ZWJ = '\u{200D}';
+const ZWJ = String.fromCodePoint(...CodePointMapData8.createGraphemeClusterBreak().iterRangesForValue(GraphemeClusterBreak.Zwj.toIntegerValue()));
 const BY_FIT = Order.mapInput(Order.Tuple([Order.Number, Order.flip(Order.Number)]), ({ gap, rise }: { readonly gap: number; readonly rise: number }) => [gap - Math.abs(rise), Math.abs(rise)] as const);
 const BEARINGS = { left: { facing: 'right', of: ({ left }: Profile) => Number.ReducerMin.combineAll(left.values()) }, right: { facing: 'left', of: ({ right, advance }: Profile) => advance - Number.ReducerMax.combineAll(right.values()) } } as const satisfies Record<
     Pair['side'],

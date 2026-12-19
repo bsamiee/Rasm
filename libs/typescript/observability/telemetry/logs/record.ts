@@ -1,5 +1,5 @@
 import { ATTR_CODE_FUNCTION_NAME, ATTR_CODE_STACKTRACE, ATTR_EXCEPTION_MESSAGE, ATTR_EXCEPTION_STACKTRACE, ATTR_EXCEPTION_TYPE, ATTR_SERVICE_NAME, ATTR_SERVICE_VERSION } from '@opentelemetry/semantic-conventions';
-import { Array, Cause, Context, Effect, ErrorReporter, Filter, Formatter, Function, Iterable, Layer, Logger, LogLevel, Option, Order, Predicate, Record, Redactable, References, Schema, type Scope, String, Struct, Tracer, Tuple } from 'effect';
+import { Array, Cause, Context, Effect, ErrorReporter, Filter, Formatter, Function, Iterable, Layer, Logger, LogLevel, Option, Order, Predicate, Record, Redactable, References, Schema, type Scope, String, Struct, Tracer, Tuple, pipe } from 'effect';
 import type { OtlpResource } from 'effect/observability';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -31,10 +31,10 @@ const formatValue = (value: unknown) => {
     return Predicate.isString(redacted) ? redacted : Formatter.format(redacted);
 };
 
-const traceContext = (span: Tracer.AnySpan): Option.Option<{ readonly trace_id: string; readonly span_id: string; readonly trace_flags: string }> =>
-    Option.some({ trace_id: span.traceId.padStart(32, '0'), span_id: span.spanId, trace_flags: span.sampled ? '01' : '00' }).pipe(
-        Option.filter(({ trace_id, span_id }) => !Context.get(span.annotations, Tracer.DisablePropagation) && VALID_TRACE_ID.test(trace_id) && VALID_SPAN_ID.test(span_id)),
-        Option.orElse(() => Option.liftPredicate(span, (current) => current._tag === 'Span').pipe(Option.flatMap(Struct.get('parent')), Option.flatMap(traceContext))),
+const ancestors = (first: Option.Option<Tracer.AnySpan>) =>
+    Iterable.unfold(
+        first,
+        Option.map((span) => Tuple.make(span, span._tag === 'Span' ? span.parent : Option.none())),
     );
 
 const resolveStack = (stack: string) =>
@@ -80,7 +80,15 @@ const LogRecord = {
                     Option.bindTo('scope'),
                     Option.getOrUndefined,
                 ),
-                ...span.pipe(Option.flatMap(traceContext), Option.getOrUndefined),
+                ...span.pipe(
+                    ancestors,
+                    Iterable.findFirst((candidate) => {
+                        const trace_id = candidate.traceId.padStart(32, '0');
+                        const span_id = candidate.spanId;
+                        return !Context.get(candidate.annotations, Tracer.DisablePropagation) && VALID_TRACE_ID.test(trace_id) && VALID_SPAN_ID.test(span_id) ? Option.some({ trace_id, span_id, trace_flags: candidate.sampled ? '01' : '00' }) : Option.none();
+                    }),
+                    Option.getOrUndefined,
+                ),
                 attributes: {
                     ...fiber.getRef(References.CurrentLogAnnotations),
                     'effect.fiberId': fiber.id,
@@ -117,34 +125,36 @@ const LogRecord = {
     ) =>
         Effect.gen(function* () {
             const floor = level ?? (yield* References.MinimumLogLevel);
-            const scopes = Record.keys(filter).toSorted(Order.flip(Order.mapInput(Order.Number, String.length)));
             const loggers = yield* Logger.CurrentLoggers;
+            const threshold = Record.isEmptyRecord(filter)
+                ? () => floor
+                : (fiber: Logger.Options<unknown>['fiber']) =>
+                      pipe(
+                          Iterable.appendAll(
+                              Record.get(fiber.getRef(References.CurrentLogAnnotations), 'scope').pipe(Option.filter(Predicate.isString), Option.toArray),
+                              fiber.context.pipe(Context.getOption(Tracer.ParentSpan), ancestors, Iterable.filterMap(Filter.map(Filter.tagged<Tracer.AnySpan, 'Span'>('Span'), Struct.get('name')))),
+                          ),
+                          Iterable.findFirst((name) =>
+                              Iterable.findFirst(
+                                  Iterable.unfold(
+                                      Option.some(name),
+                                      Option.map((scope) => {
+                                          const split = scope.lastIndexOf('.');
+                                          return Tuple.make(scope, split === -1 ? Option.none() : Option.some(scope.slice(0, split)));
+                                      }),
+                                  ),
+                                  (scope) => Record.get(filter, scope),
+                              ),
+                          ),
+                          Option.getOrElse(() => floor),
+                      );
             return Layer.merge(
                 Layer.succeed(References.MinimumLogLevel, Array.min([floor, ...Record.values(filter)], LogLevel.Order)),
                 Layer.succeed(
                     Logger.CurrentLoggers,
                     new Set([
                         Logger.make((entry: Logger.Options<unknown>) => {
-                            const threshold = (Record.isEmptyRecord(filter) ? Option.none() : Option.some(entry.fiber)).pipe(
-                                Option.flatMap((fiber) =>
-                                    Array.findFirst(
-                                        [
-                                            ...Record.get(fiber.getRef(References.CurrentLogAnnotations), 'scope').pipe(Option.filter(Predicate.isString), Option.toArray),
-                                            ...Array.unfold(
-                                                Context.getOption(fiber.context, Tracer.ParentSpan),
-                                                Function.flow(
-                                                    Option.filterMap(Filter.tagged<Tracer.AnySpan, 'Span'>('Span')),
-                                                    Option.map(({ name, parent }) => Tuple.make(name, parent)),
-                                                ),
-                                            ),
-                                        ],
-                                        (name) => Array.findFirst(scopes, (scope) => name === scope || name.startsWith(`${scope}.`)),
-                                    ),
-                                ),
-                                Option.flatMap((key) => Record.get(filter, key)),
-                                Option.getOrElse(() => floor),
-                            );
-                            Iterable.forEach(LogLevel.isGreaterThanOrEqualTo(entry.logLevel, threshold) ? loggers : Iterable.empty(), (logger) => {
+                            Iterable.forEach(LogLevel.isGreaterThanOrEqualTo(entry.logLevel, threshold(entry.fiber)) ? loggers : Iterable.empty(), (logger) => {
                                 logger.log(entry);
                             });
                         }),

@@ -333,7 +333,7 @@ const classed =
 const CONTEXTS = {
     'ideograph-alpha': classed('letter'),
     'ideograph-numeric': classed('numeral'),
-    punctuation: ({ face, font, style }, before, after) =>
+    punctuation: ({ face, style }, before, after) =>
         Array.findFirst(
             [
                 { spaces: FRENCH.before.get(after.codePoint), beside: before },
@@ -342,7 +342,7 @@ const CONTEXTS = {
             ({ spaces, beside }) => (spaces === undefined || SEPARATORS.contains(GeneralCategory.forChar(beside.codePoint)) ? Option.none() : Option.some(spaces)),
         ).pipe(
             Option.flatMap((spaces) => (Option.exists(style.language, (tag) => new Intl.Locale(tag).language === 'fr') ? Array.findFirst(spaces, (codePoint) => face.glyph(codePoint)) : Option.none())),
-            Option.map((glyph) => font.em(font.font.glyphHAdvance(glyph))),
+            Option.as(style.autospace.size),
         ),
 } as const satisfies Record<Spaced['contexts'][number], (item: Item, before: Unit, after: Unit) => Option.Option<number>>;
 const spacing = (item: Item, { line, bounds }: { readonly line: Array.NonEmptyReadonlyArray<Item>; readonly bounds: Span }) => {

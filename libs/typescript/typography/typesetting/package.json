@@ -71,10 +71,6 @@
         "effect": "catalog:peers"
     },
     "nx": {
-        "implicitDependencies": [
-            "@rasm/harfbuzz",
-            "@rasm/icu"
-        ],
         "targets": {
             "codegen": {
                 "executor": "nx:run-commands",

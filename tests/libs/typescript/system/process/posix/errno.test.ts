@@ -1,5 +1,7 @@
 import { assert, describe, it } from '@effect/vitest';
+import { assertTrue } from '@effect/vitest/utils';
 import { systemError } from '@rasm/process/posix/errno';
+import { Struct } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -15,12 +17,12 @@ describe(systemError, () => {
         { name: 'its own code when the cause holds one without a tag', code: 'ENOENT', cause: { code: 'ENOSPC' }, expected: 'NotFound' },
         { name: 'its own code when the cause holds a number', code: 'EEXIST', cause: { code: 42 }, expected: 'AlreadyExists' },
         { name: 'its own code when the cause is a primitive', code: 'EBUSY', cause: 'ENOENT', expected: 'Busy' },
-    ])('classifies $name as $expected', ({ cause, code, expected }) => {
-        assert.strictEqual(systemError({ module: 'os', method: 'call', cause, code }).reason._tag, expected);
-    });
-
-    it('keeps where the call failed beside its tag', () => {
-        const origin = { module: 'fs', method: 'rmdir', pathOrDescriptor: '/tmp/dir', description: 'remove failed', cause: new Error('not empty') };
-        assert.deepInclude(systemError({ ...origin, code: 'ENOTEMPTY' }).reason, { ...origin, _tag: 'DirectoryNotEmpty' });
+        { name: 'a nonempty directory', code: 'ENOTEMPTY', cause: new Error('not empty'), expected: 'DirectoryNotEmpty' },
+    ] as const)('classifies $name as $expected', ({ cause, code, expected }) => {
+        const origin = { module: 'fs', method: 'rmdir', pathOrDescriptor: '/tmp/with spaces', description: 'remove failed' };
+        const error = systemError({ ...origin, code, cause });
+        assertTrue(error.reason._tag !== 'BadArgument');
+        assert.deepStrictEqual(Struct.pick(error.reason, ['module', 'method', 'pathOrDescriptor', 'description', '_tag']), { ...origin, _tag: expected });
+        assert.strictEqual(error.cause, cause);
     });
 });

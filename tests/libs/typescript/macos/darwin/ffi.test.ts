@@ -30,9 +30,17 @@ describe(Ffi, () => {
         assert.deepStrictEqual(decoded, { signedByte: -128, unsignedByte: 254, signedShort: -300, unsignedShort: 60_000, signedInt: 305_419_896, unsignedInt: 2_309_737_967, signedLong: -305_419_896n, unsignedLong: 18_364_758_544_493_064_720n, single: -1.5, double: 4.5, text: 'hé' });
     });
 
-    it('ends a C string at its field size or its first NUL', () => {
+    it('ends a C string at its field size or its first NUL and rejects fields outside the byte view', () => {
         const fields = { text: { offset: 1, type: 'cstring', size: 3 }, empty: { offset: 4, type: 'cstring', size: 2 }, marker: { offset: 6, type: 'u8' } } as const;
-        assert.deepStrictEqual(Ffi.decodeStruct(fields)(Buffer.from('!abc\0QX')), { text: 'abc', empty: '', marker: 88 });
+        const bytes = Buffer.from('!abc\0QX');
+        assert.deepStrictEqual(Ffi.decodeStruct(fields)(bytes), { text: 'abc', empty: '', marker: 88 });
+        const short = bytes.subarray(0, 3);
+        assert.throws(() => {
+            Ffi.decodeStruct({ scalar: { offset: 1, type: 'u32' } })(short);
+        }, RangeError);
+        assert.throws(() => {
+            Ffi.decodeStruct({ text: fields.text })(short);
+        }, RangeError);
     });
 
     it.effect(

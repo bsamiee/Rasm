@@ -11,27 +11,28 @@ import { AutomationError } from '@rasm/macos-automation/errors';
 import { InterfaceDescription } from '@rasm/macos-automation/interface/description';
 import { Element } from '@rasm/macos-automation/interface/element';
 import { InterfaceMap } from '@rasm/macos-automation/interface/map.node';
-import { Array, DateTime, Deferred, Effect, FileSystem, Layer, Option, Path, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
+import { Array, DateTime, Deferred, Effect, FileSystem, Formatter, Layer, Option, Path, Predicate, Record, Result, Schema, Stream, Struct, SubscriptionRef } from 'effect';
 import { SqlClient } from 'effect/sql';
 import { TestConsole } from 'effect/testing';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const TOGGLE = '["AXCheckBox","Facing Pages"]';
-const MENU = '["AXMenuBarItem","Window","AXMenu"]';
-const SUBMENU = '["AXMenuBarItem","Window","AXMenu","AXMenuItem","Recent","AXMenu"]';
-const RECENT = '["AXMenuItem","Recent"]';
-const CLOSE = '["AXMenuItem","Close"]';
-const CLOSE_ALL = '["AXMenuItem","Close All"]';
 const LAYOUT = '["AXWindow","Layout"]';
-const NEW = '["AXMenuItem","New Document…"]';
 const DIALOG = '["AXDialog","New Document"]';
-const UNITS = '["AXPopUpButton","Units"]';
-const WIDTH = '["AXButton","Width"]';
 const START = Temporal.Instant.from('2026-11-25T09:00:00Z').epochMilliseconds;
 const OWNER = { username: 'alice', homedir: '/Users/alice' } as const;
-const BUTTON = '["AXButton","Apply"]';
-const BUTTON_SHAPE = { kind: 'action', role: 'AXButton', label: { text: 'Apply' }, positional: false } as const;
+const locate = <const Control extends { readonly role: string; readonly label: { readonly text: string } }>(control: Control) => [Formatter.formatJson([control.role, control.label.text]), control] as const;
+const [BUTTON, BUTTON_SHAPE] = locate({ kind: 'action', role: 'AXButton', label: { text: 'Apply' }, positional: false });
+const [RECENT, RECENT_ITEM] = locate({ kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' } });
+const [CLOSE, CLOSE_ITEM] = locate({ kind: 'item', role: 'AXMenuItem', label: { text: 'Close' } });
+const [CLOSE_ALL, CLOSE_ALL_ITEM] = locate({ ...CLOSE_ITEM, label: { text: 'Close All' }, alternate: CLOSE });
+const [NEW, NEW_ITEM] = locate({ ...RECENT_ITEM, label: { text: 'New Document…' } });
+const [UNITS, UNIT_CHOICE] = locate({ kind: 'choice', role: 'AXPopUpButton', label: { text: 'Units' } });
+const [WIDTH, WIDTH_CONTROL] = locate({ kind: 'measure', role: 'AXButton', label: { text: 'Width' }, help: 'Page width', positional: true, parent: DIALOG });
+const MENU_PATH = ['AXMenuBarItem', 'Window', 'AXMenu'] as const;
+const MENU = Formatter.formatJson(MENU_PATH);
+const SUBMENU = Formatter.formatJson([...MENU_PATH, RECENT_ITEM.role, RECENT_ITEM.label.text, 'AXMenu']);
 const POSITIONAL = { ...BUTTON_SHAPE, positional: true } as const;
 const BUNDLE = 'example.synthetic.layout';
 const BUILDS = ['22.1.0.19', '22.2.0.4'] as const;
@@ -44,13 +45,14 @@ const DOCUMENT = '[{"key":{"document":{"type":"example.synthetic.document"}},"ro
 
 const instant = (minute: number) => DateTime.formatIso(DateTime.makeUnsafe(START + minute * 60_000));
 const decodeObservation = Schema.decodeSync(Element.Observation);
-const observation = (patch: Partial<typeof Element.Observation.Encoded>) => decodeObservation({ container: DOCUMENT, kind: 'window', build: BUILDS[0], opened: instant(0), at: instant(0), documents: [], conditions: [], controls: {}, layout: {}, values: {}, ...patch });
-const observedMap = (reads: readonly (typeof Element.Observation.Type)[]) => reads.reduce((map, read) => map.observe(read, OWNER)[1], InterfaceMap.empty);
+const observation = ({ at = 0, opened = at, ...patch }: Omit<Partial<typeof Element.Observation.Encoded>, 'opened' | 'at'> & { readonly at?: number; readonly opened?: number } = {}) =>
+    decodeObservation({ container: DOCUMENT, kind: 'window', build: BUILDS[0], opened: instant(opened), at: instant(at), documents: [], conditions: [], controls: {}, layout: {}, values: {}, ...patch });
+const observedMap = (reads: readonly (typeof Element.Observation.Type)[], initial = InterfaceMap.empty) => reads.reduce((map, read) => map.observe(read, OWNER)[1], initial);
 const customPointer = (tool: string, digest: string): typeof Element.Pointer.Type => ({ tool, cursor: { _tag: 'custom', digest, hotSpot: [2, 3], size: [12, 16] } });
 const storageLayer = Effect.map(Effect.all([FileSystem.FileSystem.use((fs) => fs.makeTempDirectoryScoped()), Path.Path]), ([folder, path]) => Catalog.layer(InterfaceMap.catalog, SqliteNode.layer({ filename: path.join(folder, 'map.sqlite') })));
 
 const newDocument = [
-    observation({ container: LAYOUT, kind: 'window', layer: 0, size: [1440, 900], conditions: [{ _tag: 'documents', held: false }, { _tag: 'modal' }], controls: { [NEW]: { kind: 'item', role: 'AXMenuItem', label: { text: 'New Document…' }, shortcut: { key: 'n', modifiers: ['command'] } } } }),
+    observation({ container: LAYOUT, kind: 'window', layer: 0, size: [1440, 900], conditions: [{ _tag: 'documents', held: false }, { _tag: 'modal' }], controls: { [NEW]: { ...NEW_ITEM, shortcut: { key: 'n', modifiers: ['command'] } } } }),
     observation({
         container: DIALOG,
         kind: 'dialog',
@@ -58,15 +60,14 @@ const newDocument = [
         modal: true,
         layer: 8,
         size: [720, 480],
-        opened: instant(1),
-        at: instant(1),
+        at: 1,
         opener: { container: LAYOUT, control: NEW },
         conditions: [
             { _tag: 'value', at: UNITS, value: 'Millimeters' },
             { _tag: 'documents', held: false },
             { _tag: 'modal', at: DIALOG },
         ],
-        controls: { [UNITS]: { kind: 'choice', role: 'AXPopUpButton', label: { text: 'Units' }, options: ['Inches', 'Millimeters', 'Points'] }, [WIDTH]: { kind: 'measure', role: 'AXButton', label: { text: 'Width' }, help: 'Page width', positional: true, parent: DIALOG } },
+        controls: { [UNITS]: { ...UNIT_CHOICE, options: ['Inches', 'Millimeters', 'Points'] }, [WIDTH]: WIDTH_CONTROL },
         layout: {
             [WIDTH]: [
                 [24, 96],
@@ -124,7 +125,7 @@ describe('InterfaceMap.observe', () => {
         { name: 'three unexplained misses across two openings', openings: [1, 1, 2], retired: Option.some(BUILDS[0]), changes: [{ _tag: 'Retired', at: BUTTON }] },
     ])('retires a control of the same build only after three unexplained misses across two openings: $name', ({ openings, retired, changes }) => {
         const initial = observation({ controls: { [BUTTON]: BUTTON_SHAPE } });
-        const reads = openings.map((opened, index) => observation({ opened: instant(opened), at: instant(index + 1) }));
+        const reads = openings.map((opened, index) => observation({ opened, at: index + 1 }));
         const states = Array.scan(reads, InterfaceMap.empty.observe(initial, OWNER), ([, map], read) => map.observe(read, OWNER));
         const [, last] = Array.lastNonEmpty(states);
         assert.deepStrictEqual(last.containers[DOCUMENT]?.controls[BUTTON]?.retired, retired);
@@ -136,7 +137,7 @@ describe('InterfaceMap.observe', () => {
 
     it('retires nothing from a truncated read of a newer build', () => {
         const initial = observedMap([observation({ controls: { [BUTTON]: BUTTON_SHAPE } })]);
-        const [changes, next] = initial.observe(observation({ build: BUILDS[1], opened: instant(1), at: instant(1), truncated: true }), OWNER);
+        const [changes, next] = initial.observe(observation({ build: BUILDS[1], at: 1, truncated: true }), OWNER);
         assert.deepStrictEqual(changes, []);
         assert.deepStrictEqual(next.containers[DOCUMENT]?.controls[BUTTON], initial.containers[DOCUMENT]?.controls[BUTTON]);
         assert.deepStrictEqual(next.application.builds, [BUILDS[1], BUILDS[0]]);
@@ -147,7 +148,7 @@ describe('InterfaceMap.observe', () => {
         const absent = [{ _tag: 'value', at: TOGGLE, value: false }] as const;
         const read = observation({ controls: { [BUTTON]: BUTTON_SHAPE }, conditions: present });
         const initial = observedMap([read]);
-        const rebuilt = observation({ build: BUILDS[1], opened: instant(1), at: instant(1), conditions: absent });
+        const rebuilt = observation({ build: BUILDS[1], at: 1, conditions: absent });
         const [changes, next] = initial.observe(rebuilt, OWNER);
         assert.deepStrictEqual(changes, []);
         assert.deepStrictEqual(next.containers[DOCUMENT]?.controls[BUTTON]?.presence, Option.some({ present, absent }));
@@ -158,11 +159,11 @@ describe('InterfaceMap.observe', () => {
         const present = [{ _tag: 'value', at: TOGGLE, value: true }] as const;
         const absent = [{ _tag: 'value', at: TOGGLE, value: false }] as const;
         const paths = [present, absent, absent, present] as const;
-        const map = observedMap([observation({ conditions: present, controls: { [BUTTON]: BUTTON_SHAPE } }), ...paths.map((conditions, index) => observation({ conditions, opened: instant(index + 1), at: instant(index + 1) }))]);
+        const map = observedMap([observation({ conditions: present, controls: { [BUTTON]: BUTTON_SHAPE } }), ...paths.map((conditions, index) => observation({ conditions, at: index + 1 }))]);
         const entry = map.containers[DOCUMENT]?.controls[BUTTON];
         assert.deepStrictEqual(entry?.retired, Option.none());
         assert.strictEqual(entry?.stats.missed, 4);
-        const [changes, returned] = map.observe(observation({ conditions: present, opened: instant(5), at: instant(5), controls: { [BUTTON]: BUTTON_SHAPE } }), OWNER);
+        const [changes, returned] = map.observe(observation({ conditions: present, at: 5, controls: { [BUTTON]: BUTTON_SHAPE } }), OWNER);
         assert.deepStrictEqual(changes, []);
         assert.deepStrictEqual(returned.containers[DOCUMENT]?.controls[BUTTON]?.retired, Option.none());
         assert.strictEqual(returned.containers[DOCUMENT]?.controls[BUTTON]?.stats.persistent, false);
@@ -170,31 +171,33 @@ describe('InterfaceMap.observe', () => {
 
     it('retires a control at its first unexplained absence from a newer build', () => {
         const initial = observedMap([observation({ controls: { [BUTTON]: BUTTON_SHAPE } })]);
-        const [changes, next] = initial.observe(observation({ build: BUILDS[1], at: instant(1), opened: instant(1) }), OWNER);
+        const [changes, next] = initial.observe(observation({ build: BUILDS[1], at: 1 }), OWNER);
         assert.deepStrictEqual(changes, [{ _tag: 'Retired', at: BUTTON }]);
         assert.deepStrictEqual(next.containers[DOCUMENT]?.controls[BUTTON]?.retired, Option.some(BUILDS[1]));
     });
 
     it('keeps a control that returned after retirement through later misses of that build', () => {
         const read = observation({ controls: { [BUTTON]: BUTTON_SHAPE } });
-        const prior = observedMap([read, observation({ build: BUILDS[1], opened: instant(1), at: instant(1) })]);
-        const [returned, persistent] = prior.observe(observation({ build: BUILDS[1], opened: instant(2), at: instant(2), controls: { [BUTTON]: BUTTON_SHAPE } }), OWNER);
+        const prior = observedMap([read, observation({ build: BUILDS[1], at: 1 })]);
+        const [returned, persistent] = prior.observe(observation({ build: BUILDS[1], at: 2, controls: { [BUTTON]: BUTTON_SHAPE } }), OWNER);
         assert.deepStrictEqual(prior.containers[DOCUMENT]?.controls[BUTTON]?.retired, Option.some(BUILDS[1]));
         assert.deepStrictEqual(returned, [{ _tag: 'Appeared', at: BUTTON }]);
         assert.deepStrictEqual(persistent.containers[DOCUMENT]?.controls[BUTTON]?.retired, Option.none());
         assert.strictEqual(persistent.containers[DOCUMENT]?.controls[BUTTON]?.stats.persistent, true);
-        const misses = [3, 4, 5].map((minute) => observation({ build: BUILDS[1], opened: instant(minute), at: instant(minute) }));
-        const final = misses.reduce((map, missed) => map.observe(missed, OWNER)[1], persistent);
+        const final = observedMap(
+            [3, 4, 5].map((at) => observation({ build: BUILDS[1], at })),
+            persistent,
+        );
         assert.deepStrictEqual(final.containers[DOCUMENT]?.controls[BUTTON]?.retired, Option.none());
-        const [retired] = final.observe(observation({ build: '23.0.0', opened: instant(6), at: instant(6) }), OWNER);
+        const [retired] = final.observe(observation({ build: '23.0.0', at: 6 }), OWNER);
         assert.deepStrictEqual(retired, [{ _tag: 'Retired', at: BUTTON }]);
     });
 
     it('forgets a retired control two builds later', () => {
         const initial = observedMap([observation({ controls: { [BUTTON]: BUTTON_SHAPE } })]);
-        const [, retired] = initial.observe(observation({ build: BUILDS[1], opened: instant(1), at: instant(1) }), OWNER);
-        const [, oneLater] = retired.observe(observation({ build: '23.0.0', opened: instant(2), at: instant(2) }), OWNER);
-        const [, twoLater] = oneLater.observe(observation({ build: '24.0.0', opened: instant(3), at: instant(3) }), OWNER);
+        const [, retired] = initial.observe(observation({ build: BUILDS[1], at: 1 }), OWNER);
+        const [, oneLater] = retired.observe(observation({ build: '23.0.0', at: 2 }), OWNER);
+        const [, twoLater] = oneLater.observe(observation({ build: '24.0.0', at: 3 }), OWNER);
         assert.deepStrictEqual(oneLater.containers[DOCUMENT]?.controls[BUTTON]?.retired, Option.some(BUILDS[1]));
         const entry = twoLater.containers[DOCUMENT];
         assertDefined(entry);
@@ -202,51 +205,10 @@ describe('InterfaceMap.observe', () => {
     });
 
     it('matches each positional control of a newer build to the nearest overlapping one', () => {
-        const initial = observedMap([
-            observation({
-                controls: { first: POSITIONAL },
-                layout: {
-                    first: [
-                        [10, 20],
-                        [50, 40],
-                    ],
-                },
-            }),
-            observation({
-                opened: instant(1),
-                at: instant(1),
-                controls: { first: POSITIONAL, second: POSITIONAL },
-                layout: {
-                    first: [
-                        [10, 20],
-                        [50, 40],
-                    ],
-                    second: [
-                        [40, 20],
-                        [50, 40],
-                    ],
-                },
-            }),
-        ]);
-        const [changes, next] = initial.observe(
-            observation({
-                build: BUILDS[1],
-                opened: instant(2),
-                at: instant(2),
-                controls: { renamedSecond: POSITIONAL, renamedFirst: POSITIONAL },
-                layout: {
-                    renamedSecond: [
-                        [54, 21],
-                        [50, 40],
-                    ],
-                    renamedFirst: [
-                        [32, 22],
-                        [50, 40],
-                    ],
-                },
-            }),
-            OWNER,
-        );
+        const layout = (origins: Readonly<Record<string, readonly [number, number]>>) => Record.map(origins, (origin) => [origin, [50, 40]] as const);
+        const first = layout({ first: [10, 20] });
+        const initial = observedMap([observation({ controls: { first: POSITIONAL }, layout: first }), observation({ at: 1, controls: { first: POSITIONAL, second: POSITIONAL }, layout: { ...first, ...layout({ second: [40, 20] }) } })]);
+        const [changes, next] = initial.observe(observation({ build: BUILDS[1], at: 2, controls: { renamedSecond: POSITIONAL, renamedFirst: POSITIONAL }, layout: layout({ renamedSecond: [54, 21], renamedFirst: [32, 22] }) }), OWNER);
         const entry = next.containers[DOCUMENT];
         assertDefined(entry);
         assert.deepStrictEqual(changes, []);
@@ -279,52 +241,12 @@ describe('InterfaceMap.observe', () => {
     });
 
     it.each([
-        {
-            name: 'touching edge only',
-            build: BUILDS[1],
-            shape: POSITIONAL,
-            layout: {
-                renamed: [
-                    [30, 10],
-                    [20, 20],
-                ],
-            },
-        },
-        { name: 'missing frame', build: BUILDS[1], shape: POSITIONAL, layout: {} },
-        {
-            name: 'different kind',
-            build: BUILDS[1],
-            shape: { ...POSITIONAL, kind: 'number' },
-            layout: {
-                renamed: [
-                    [11, 11],
-                    [20, 20],
-                ],
-            },
-        },
-        {
-            name: 'non-positional control',
-            build: BUILDS[1],
-            shape: BUTTON_SHAPE,
-            layout: {
-                renamed: [
-                    [11, 11],
-                    [20, 20],
-                ],
-            },
-        },
-        {
-            name: 'same-build observation',
-            build: BUILDS[0],
-            shape: POSITIONAL,
-            layout: {
-                renamed: [
-                    [11, 11],
-                    [20, 20],
-                ],
-            },
-        },
-    ] as const)('matches no positional control across $name', ({ build, shape, layout }) => {
+        { name: 'touching edge only', position: [30, 10] },
+        { name: 'missing frame', position: null },
+        { name: 'different kind', shape: { ...POSITIONAL, kind: 'number' } },
+        { name: 'non-positional control', shape: BUTTON_SHAPE },
+        { name: 'same-build observation', build: BUILDS[0] },
+    ] as const)('matches no positional control across $name', ({ build = BUILDS[1], shape = POSITIONAL, position = [11, 11] }) => {
         const initial = observedMap([
             observation({
                 controls: { old: POSITIONAL },
@@ -336,7 +258,8 @@ describe('InterfaceMap.observe', () => {
                 },
             }),
         ]);
-        const [changes, next] = initial.observe(observation({ build, opened: instant(1), at: instant(1), controls: { renamed: shape }, layout }), OWNER);
+        const layout = Record.fromEntries(Array.fromNullishOr(position).map((origin) => ['renamed', [origin, [20, 20]]] as const));
+        const [changes, next] = initial.observe(observation({ build, at: 1, controls: { renamed: shape }, layout }), OWNER);
         assert.deepStrictEqual(changes.filter(Predicate.isTagged('Appeared')), [{ _tag: 'Appeared', at: 'renamed' }]);
         const entry = next.containers[DOCUMENT];
         assertDefined(entry);
@@ -350,17 +273,13 @@ describe('InterfaceMap.observe', () => {
         { name: 'changed within a build', build: BUILDS[0], options: ['Gamma', 'Delta', 'Epsilon'], expected: { count: 3 } },
         { name: 'changed in a new build', build: BUILDS[1], options: ['Gamma', 'Delta'], expected: ['Gamma', 'Delta'] },
     ])('keeps options as a list until they change within a build: $name', ({ build, options, expected }) => {
-        const initial = observedMap([observation({ controls: { [UNITS]: { kind: 'choice', role: 'AXPopUpButton', options: ['Alpha', 'Beta'] } } })]);
-        const [, next] = initial.observe(observation({ build, opened: instant(1), at: instant(1), controls: { [UNITS]: { kind: 'choice', role: 'AXPopUpButton', options } } }), OWNER);
+        const initial = observedMap([observation({ controls: { [UNITS]: { ...UNIT_CHOICE, options: ['Alpha', 'Beta'] } } })]);
+        const [, next] = initial.observe(observation({ build, at: 1, controls: { [UNITS]: { ...UNIT_CHOICE, options } } }), OWNER);
         assert.deepStrictEqual(next.containers[DOCUMENT]?.controls[UNITS]?.options, Option.some(expected));
     });
 
     it('counts options that once changed within a build in later builds', () => {
-        const reads = [
-            observation({ controls: { [UNITS]: { kind: 'choice', role: 'AXPopUpButton', options: ['Alpha'] } } }),
-            observation({ opened: instant(1), at: instant(1), controls: { [UNITS]: { kind: 'choice', role: 'AXPopUpButton', options: ['Beta', 'Gamma'] } } }),
-            observation({ build: BUILDS[1], opened: instant(2), at: instant(2), controls: { [UNITS]: { kind: 'choice', role: 'AXPopUpButton', options: ['Delta'] } } }),
-        ];
+        const reads = [observation({ controls: { [UNITS]: { ...UNIT_CHOICE, options: ['Alpha'] } } }), observation({ at: 1, controls: { [UNITS]: { ...UNIT_CHOICE, options: ['Beta', 'Gamma'] } } }), observation({ build: BUILDS[1], at: 2, controls: { [UNITS]: { ...UNIT_CHOICE, options: ['Delta'] } } })];
         const states = Array.scan(reads, InterfaceMap.empty, (map, read) => map.observe(read, OWNER)[1]);
         assert.deepStrictEqual(
             states.slice(1).map((map) => map.containers[DOCUMENT]?.controls[UNITS]?.options),
@@ -401,11 +320,7 @@ describe('InterfaceMap.observe', () => {
     });
 
     it('keeps a menu and the submenu it opened across a truncated read', () => {
-        const menu = observation({
-            container: MENU,
-            kind: 'menu',
-            controls: { [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' } }, [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close' }, separated: true }, [CLOSE_ALL]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close All' }, alternate: CLOSE } },
-        });
+        const menu = observation({ container: MENU, kind: 'menu', controls: { [RECENT]: RECENT_ITEM, [CLOSE]: { ...CLOSE_ITEM, separated: true }, [CLOSE_ALL]: CLOSE_ALL_ITEM } });
         const submenu = observation({ container: SUBMENU, kind: 'menu', opener: { container: MENU, control: RECENT } });
         const initial = observedMap([menu, submenu]);
         const [changes, next] = initial.observe(Struct.assign(menu, { at: DateTime.add(menu.at, { seconds: 15 }), truncated: true }), OWNER);
@@ -550,17 +465,8 @@ describe(InterfaceMap, () => {
 
     it('counts the containers of the newest build by kind beside each opener it never saw open', () => {
         const [, dialog] = newDocument;
-        const zoom = '["AXPopUpButton","Zoom"]';
-        const window = observation({
-            container: LAYOUT,
-            kind: 'window',
-            controls: {
-                [NEW]: { kind: 'item', role: 'AXMenuItem', label: { text: 'New Document…' } },
-                [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' }, opens: SUBMENU },
-                [zoom]: { kind: 'choice', role: 'AXPopUpButton', label: { text: 'Zoom' } },
-                [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close' } },
-            },
-        });
+        const [zoom, zoomChoice] = locate({ ...UNIT_CHOICE, label: { text: 'Zoom' } });
+        const window = observation({ container: LAYOUT, kind: 'window', controls: { [NEW]: NEW_ITEM, [RECENT]: { ...RECENT_ITEM, opens: SUBMENU }, [zoom]: zoomChoice, [CLOSE]: CLOSE_ITEM } });
         const [, first] = InterfaceMap.empty.observe(window, OWNER);
         const [, opened] = first.observe(dialog, OWNER);
         const [, rebuilt] = opened.observe(Struct.assign(window, { build: Option.some(BUILDS[1]), opened: DateTime.add(window.at, { minutes: 9 }), at: DateTime.add(window.at, { minutes: 9 }) }), OWNER);
@@ -594,21 +500,9 @@ describe(InterfaceMap, () => {
         assert.deepStrictEqual({ coverage: InterfaceMap.empty.coverage, unopened: InterfaceMap.empty.unopened }, { coverage: { containers: {}, earlier: 0, unopened: 0 }, unopened: [] });
     });
 
-    const legacy = '["AXMenuItem","Legacy"]';
+    const [legacy, legacyItem] = locate({ ...RECENT_ITEM, label: { text: 'Legacy' } });
     const [layout] = newDocument;
-    const menu = observation({
-        container: MENU,
-        kind: 'menu',
-        opened: instant(2),
-        at: instant(2),
-        opener: { container: LAYOUT, control: NEW },
-        controls: {
-            [RECENT]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Recent' } },
-            [CLOSE]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Close' } },
-            [CLOSE_ALL]: { kind: 'item', role: 'AXMenuItem', label: { text: 'C1ose A11', source: 'recognized' } },
-            [legacy]: { kind: 'item', role: 'AXMenuItem', label: { text: 'Legacy' } },
-        },
-    });
+    const menu = observation({ container: MENU, kind: 'menu', at: 2, opener: { container: LAYOUT, control: NEW }, controls: { [RECENT]: RECENT_ITEM, [CLOSE]: CLOSE_ITEM, [CLOSE_ALL]: { ...RECENT_ITEM, label: { text: 'C1ose A11', source: 'recognized' } }, [legacy]: legacyItem } });
     const rebuiltMenu = Struct.assign(menu, { build: Option.some(BUILDS[1]), opened: DateTime.add(menu.at, { minutes: 1 }), at: DateTime.add(menu.at, { minutes: 1 }), controls: Record.remove(menu.controls, legacy) });
     const read = observedMap([layout, menu]);
     const [, rebuilt] = read.observe(rebuiltMenu, OWNER);
@@ -653,18 +547,16 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMap storage', (suite)
         Effect.fnUntraced(function* () {
             const opened = yield* storageLayer;
             const [, dialog] = newDocument;
+            const original = [
+                { locator: DIALOG, last: instant(1) },
+                { locator: LAYOUT, last: instant(0) },
+            ];
             yield* Effect.gen(function* () {
                 const map = yield* InterfaceMap.open(BUNDLE, 'en', OWNER);
                 yield* Effect.forEach(newDocument, map.observe);
-                assert.deepStrictEqual(yield* storedReads, [
-                    { locator: DIALOG, last: instant(1) },
-                    { locator: LAYOUT, last: instant(0) },
-                ]);
+                assert.deepStrictEqual(yield* storedReads, original);
                 yield* Effect.forEach(newDocument, (read) => map.observe(Struct.assign(read, { at: DateTime.add(read.at, { minutes: 1 }) })));
-                assert.deepStrictEqual(yield* storedReads, [
-                    { locator: DIALOG, last: instant(1) },
-                    { locator: LAYOUT, last: instant(0) },
-                ]);
+                assert.deepStrictEqual(yield* storedReads, original);
                 const { [LAYOUT]: opener } = (yield* map.present).containers;
                 assertDefined(opener);
                 assert.deepStrictEqual(opener.controls[NEW]?.opens, Option.some(DIALOG));
@@ -689,7 +581,7 @@ layer(nodeServicesLayer, { buildPerTest: true })('InterfaceMap storage', (suite)
             const present = [{ _tag: 'documents', held: true }] as const;
             const absent = [{ _tag: 'documents', held: false }] as const;
             const read = observation({ conditions: present, controls: { apply: BUTTON_SHAPE } });
-            const missed = observation({ conditions: absent, at: instant(1) });
+            const missed = observation({ conditions: absent, at: 1, opened: 0 });
             const neighbor = observation({ container: LAYOUT });
 
             const written = yield* Effect.gen(function* () {

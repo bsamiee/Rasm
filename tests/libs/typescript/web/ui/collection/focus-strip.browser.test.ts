@@ -61,6 +61,7 @@ it.effect.each([
         yield* Effect.promise(() => userEvent.click(tab('A')));
         yield* Effect.promise(() => userEvent.keyboard(`{${next}}`));
         yield* Effect.promise(() => expect.element(tab('B')).toHaveAttribute('aria-selected', 'true'));
+        yield* Effect.promise(() => expect.element(tab('A')).toHaveAttribute('aria-selected', 'false'));
     }),
 );
 

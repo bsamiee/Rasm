@@ -6,10 +6,6 @@ import { Scope } from '#/evaluation/scope';
 import type { Dialect } from '#/syntax/dialect';
 import type { Script } from '#/syntax/script';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const status = '?';
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 class Variable extends Data.Class<{ readonly values: HashSet.HashSet<Binding>; readonly exported: boolean }> {
@@ -76,7 +72,7 @@ class State extends Data.Class<{ readonly variables: Total<Variable>; readonly f
     // --- [CHANGING]
 
     assign(name: string, values: HashSet.HashSet<Binding>, exported = this.variables.get(name).exported): State {
-        return new State({ ...this, variables: this.variables.set(name, Variable.of(values, name !== status && exported)) });
+        return new State({ ...this, variables: this.variables.set(name, Variable.of(values, name !== Scope.status && exported)) });
     }
 
     bind(name: string, binding: Binding): State {
@@ -102,14 +98,14 @@ class State extends Data.Class<{ readonly variables: Total<Variable>; readonly f
 
     enter(script: Pick<Script, 'scope' | 'dialect'>, positional: State['positional'], name: string): State {
         const started = State.start(script.scope, script.dialect);
-        const passed = HashMap.filter(this.variables.listed, (held, key) => key !== status && (held.exported || key === 'PWD'));
+        const passed = HashMap.filter(this.variables.listed, (held, key) => key !== Scope.status && (held.exported || key === 'PWD'));
         const base = this.variables.unlisted.exported ? Total.of(this.variables.unlisted) : started.variables;
         return new State({ ...started, variables: new Total({ listed: HashMap.union(base.listed, passed), unlisted: base.unlisted }), positional, name });
     }
 
     havoc(): State {
         return new State({
-            variables: Total.of(Variable.of(HashSet.make(Binding.Unknown({ origins: HashSet.empty() })), true)),
+            variables: Total.of(Variable.of(HashSet.make(Binding.unknown), true)),
             functions: new Total({ listed: HashMap.map(this.functions.listed, HashSet.add(Option.none<{ readonly body: Stmt; readonly script: Script }>())), unlisted: HashSet.make(Option.none<{ readonly body: Stmt; readonly script: Script }>()) }),
             positional: Option.none(),
             name: this.name,
@@ -138,7 +134,7 @@ class State extends Data.Class<{ readonly variables: Total<Variable>; readonly f
                 ...next.variables,
                 listed: HashMap.map(next.variables.listed, (held, name) => {
                     const prior = this.variables.get(name);
-                    const settled = name === status || Equal.equals(held.values, prior.values) || held.values.pipe(HashSet.difference(prior.values), HashSet.every(finite));
+                    const settled = name === Scope.status || Equal.equals(held.values, prior.values) || held.values.pipe(HashSet.difference(prior.values), HashSet.every(finite));
                     return settled ? held : Variable.of(HashSet.make(Binding.Unknown({ origins: flatten(held.origins) })), held.exported);
                 }),
             }),

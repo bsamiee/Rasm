@@ -1,12 +1,11 @@
 import { layer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it } from '@effect/vitest';
-import { assertInstanceOf } from '@effect/vitest/utils';
 import { Color } from '@rasm/color/color';
 import { Frame } from '@rasm/iconography/rendition/frame';
 import { Master } from '@rasm/iconography/source/master';
 import { Box } from '@rasm/vector/primitives/box';
 import { Point } from '@rasm/vector/primitives/point';
-import { Effect, Layer, Option, Schema } from 'effect';
+import { Effect, Layer, Option, Result, Schema } from 'effect';
 import { Digest } from 'effect/crypto';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -99,16 +98,13 @@ describe(Frame, () => {
         assert.deepStrictEqual(Frame.targetWidth(Schema.decodeSync(Frame)(frame)), Option.some(32));
     });
 
-    it.effect.each([
+    it.each([
         { fault: 'padding that leaves no artwork', frame: { _tag: 'OpticalPad', width: 32, padding: 0.5 } },
         { fault: 'negative padding', frame: { _tag: 'Contain', width: 32, height: 32, padding: -0.01 } },
         { fault: 'a circle without area', frame: { _tag: 'Inscribed', width: 32, radius: 0 } },
         { fault: 'a circle wider than the frame', frame: { _tag: 'Inscribed', width: 32, radius: 0.51 } },
         { fault: 'a frame without pixels', frame: { _tag: 'PixelGrid', width: 0 } },
-    ])(
-        'refuses $fault',
-        Effect.fnUntraced(function* ({ frame }) {
-            assertInstanceOf(yield* Effect.flip(Schema.decodeUnknownEffect(Frame)(frame)), Schema.SchemaError);
-        }),
-    );
+    ])('refuses $fault', ({ frame }) => {
+        assert.isTrue(Result.isFailure(Schema.decodeUnknownResult(Frame)(frame)));
+    });
 });

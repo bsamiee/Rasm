@@ -1,6 +1,7 @@
-import { Array, BigDecimal, Data, Effect, Option, Order, Predicate, pipe, Record, Schema, SchemaGetter, String, Struct } from 'effect';
+import { Array, BigDecimal, Data, Effect, Iterable, Option, Order, Predicate, pipe, Record, Schema, SchemaGetter, String, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import type { Face } from 'harfbuzzjs';
+import { Locale } from 'icu';
 import { MacEncodings } from '#/font/mac-encodings';
 import type { Tables } from '#/font/tables';
 import { Tag } from '#/font/tag';
@@ -12,8 +13,7 @@ const NON_ALPHANUMERIC = /[^0-9A-Za-z]/gv;
 const UTF8_ENCODER = new TextEncoder();
 const FIXED = 2 ** 16;
 const POSTSCRIPT_LIMIT = 127;
-const ENGLISH = 'en';
-const UNDETERMINED = 'und';
+const UNDETERMINED = Locale.unknown().language;
 const UNICODE = 0;
 const MACINTOSH = 1;
 const WINDOWS = 3;
@@ -109,9 +109,15 @@ class Names extends Data.Class<{ readonly strings: ReadonlyMap<number, ReadonlyM
     find(kind: keyof typeof Names.ids, language?: string) {
         return Array.findFirst(Names.ids[kind], (id) => this.findById(id, language));
     }
-    findById(id: number | undefined, language: string = ENGLISH) {
+    findById(id: number | undefined, language?: string) {
         return Option.flatMapNullishOr(Option.fromUndefinedOr(id), (key) => this.strings.get(key)).pipe(
-            Option.flatMap((byLanguage) => Option.firstSomeOf([Names.#closest(byLanguage.keys(), language), Names.#closest(byLanguage.keys(), ENGLISH), Option.fromIterable(byLanguage.keys())]).pipe(Option.flatMapNullishOr((chosen) => byLanguage.get(chosen)))),
+            Option.flatMap((byLanguage) => {
+                const candidates = Iterable.map(Array.append(Array.fromNullishOr(language), 'en'), (wanted) => Names.#closest(byLanguage.keys(), wanted));
+                return Option.firstSomeOf(candidates).pipe(
+                    Option.orElse(() => Option.fromIterable(byLanguage.keys())),
+                    Option.flatMapNullishOr((chosen) => byLanguage.get(chosen)),
+                );
+            }),
         );
     }
     prefix() {

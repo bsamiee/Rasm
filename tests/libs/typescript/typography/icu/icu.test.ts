@@ -31,11 +31,11 @@ describe('icu', () => {
     });
 
     it('iterates every code point of every range in a set', () => {
-        assert.deepStrictEqual([...CodePointSetData.createAsciiHexDigit().iterRanges()], [...Array.range(0x30, 0x39), ...Array.range(0x41, 0x46), ...Array.range(0x61, 0x66)]);
+        assert.deepStrictEqual(String.fromCodePoint(...CodePointSetData.createAsciiHexDigit().iterRanges()), '0123456789ABCDEFabcdef');
     });
 
     it.for([
-        { kind: 'line', segmenter: LineSegmenter.createAuto(), text: 'hello world', expected: [0, 6, 11] },
+        { kind: 'line', segmenter: LineSegmenter.createAuto(), text: 'hello 🦊', expected: [0, 6, 8] },
         { kind: 'word', segmenter: WordSegmenter.createAuto(), text: 'hello, world!', expected: [0, 5, 6, 7, 12, 13] },
         { kind: 'grapheme cluster', segmenter: new GraphemeClusterSegmenter(), text: 'a\u{301}\u{1F468}\u{200D}\u{1F469}', expected: [0, 2, 7] },
         { kind: 'sentence', segmenter: new SentenceSegmenter(), text: 'First. Second!', expected: [0, 7, 14] },
@@ -51,11 +51,12 @@ describe('icu', () => {
         { source: 'provided dictionary', segmenter: LineSegmenter.dictionaryWithOptionsAndProvider(dictionaries, Locale.fromString('th'), NORMAL) },
     ])('applies LB20a and LB21a of Unicode 17 from $source rules', ({ segmenter }) => {
         assert.deepStrictEqual(
-            ['\u{5BE}a', '\u{58A}a', '\u{5D0}\u{5BE}a'].map((text) => [...segmenter.segment(text)]),
+            ['\u{5BE}a', '\u{58A}a', '\u{5D0}\u{5BE}a', 'a\u{5BE}a'].map((text) => [...segmenter.segment(text)]),
             [
                 [0, 2],
                 [0, 2],
                 [0, 3],
+                [0, 2, 3],
             ],
         );
     });

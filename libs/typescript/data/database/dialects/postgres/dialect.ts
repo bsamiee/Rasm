@@ -98,9 +98,9 @@ class PgTable extends PgObject.extend<PgTable>('PgTable')({
     ),
     policies: Schema.Array(Schema.Struct({ name: Schema.String, using: Schema.NullOr(Schema.String), check: Schema.NullOr(Schema.String), roles: Schema.Array(Schema.String) })),
 }) {
-    static readonly #named = Function.memoize((table: PgTable): Record.ReadonlyRecord<string, PgAttribute> => Record.fromIterableBy(table.columns, Struct.get('name')));
-    get named(): Record.ReadonlyRecord<string, PgAttribute> {
-        return PgTable.#named(this);
+    readonly #named = Record.fromIterableBy(this.columns, Struct.get('name'));
+    column(name: string) {
+        return Record.get(this.#named, name);
     }
     columnChecks(column: string) {
         return HashSet.fromIterable(
@@ -108,19 +108,13 @@ class PgTable extends PgObject.extend<PgTable>('PgTable')({
                 .filter(({ columns }) => Predicate.isTupleOf(columns, 1) && columns[0] === column)
                 .map(({ definition }) => {
                     const parsed = parseSync(`ALTER TABLE _ ADD ${definition}`);
-                    traverse(parsed, {
-                        ColumnRef: (ref) => {
-                            if (Option.isSome(decodeColumnRef(ref.node).pipe(Option.filter(({ fields }) => Equal.equals(Array.lastNonEmpty(fields), { String: { sval: column } }))))) {
-                                ref.replaceWith({ ColumnRef: { fields: [{ String: { sval: '$column' } }] } } satisfies Node);
-                            }
-                        },
-                    });
+                    traverse(parsed, { ColumnRef: (ref) => (Option.exists(decodeColumnRef(ref.node), ({ fields }) => Equal.equals(Array.lastNonEmpty(fields), { String: { sval: column } })) ? ref.replaceWith({ ColumnRef: { fields: [{ String: { sval: '$column' } }] } } satisfies Node) : undefined) });
                     return deparseSync(parsed);
                 }),
         );
     }
     hasColumnDrift(now: PgAttribute, { definition }: MatchedPgTable['fields'][number]) {
-        return Option.exists(Record.get(this.named, definition.column.name), (wants) => !now.bothGenerated(wants) && (!now.hasSameShape(wants) || !Equal.equals(now.expression, wants.expression)));
+        return Option.exists(this.column(definition.column.name), (wants) => !now.bothGenerated(wants) && (!now.hasSameShape(wants) || !Equal.equals(now.expression, wants.expression)));
     }
     hasCheckDrift(live: PgTable, now: PgAttribute, { definition, recordedDigest }: MatchedPgTable['fields'][number]) {
         return Option.match(recordedDigest, { onSome: (digest) => digest !== definition.digest, onNone: () => !Equal.equals(live.columnChecks(now.name), this.columnChecks(definition.column.name)) });
@@ -341,7 +335,11 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
             const resolved = compiled.diff(observed.tables);
             const populated = yield* resolved.populated;
             yield* Effect.promise(() => loadModule());
-            const grantees = [...Option.toArray(runtime).map((grantee) => ({ grantee, privileges: privileges.runtime })), ...Option.toArray(catalog.reader).map((grantee) => ({ grantee, privileges: privileges.reader }))].filter(({ grantee }) => grantee !== environment.migrator);
+            const grantees = Record.toEntries({ runtime, reader: catalog.reader }).flatMap(([kind, selected]) =>
+                Option.toArray(selected)
+                    .filter((name) => name !== environment.migrator)
+                    .map((grantee) => ({ grantee, privileges: privileges[kind] })),
+            );
             const drifted = new Set(environment.configurations.filter(({ drift }) => Array.isReadonlyArrayNonEmpty(drift)).map(Struct.get('name')));
             const accessControl = ({ table, policy, previousIdentifier }: Pick<MatchedPgTable, 'table' | 'policy' | 'previousIdentifier'>, held: Pick<PgTable, 'grants' | 'rls' | 'force' | 'policies'>, wanted: PgTable['policies']) => [
                 ...Array.filterMap(grantees, (grant) => {
@@ -390,7 +388,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                             indexed.foreign,
                             Filter.fromPredicate(({ name }) => retiredIndexes.has(name)),
                         );
-                        const located = entry.owned ? Array.filterMap(fields, (field) => Option.zipWith(Record.get(desired.named, field.definition.column.name), field.found, (wants, now) => ({ ...field, wants, now })).pipe(Result.fromOption(Function.constVoid))) : [];
+                        const located = entry.owned ? Array.filterMap(fields, (field) => Option.zipWith(desired.column(field.definition.column.name), field.found, (wants, now) => ({ ...field, wants, now })).pipe(Result.fromOption(Function.constVoid))) : [];
                         const [derived, held] = Array.partition(
                             located,
                             Filter.fromPredicate(({ wants, now }) => now.bothGenerated(wants)),
@@ -423,7 +421,7 @@ const postgresDialect = Effect.fnUntraced(function* (client: SqlClient.Base & { 
                         const added = [
                             ...Array.filterMap(
                                 entry.added,
-                                Filter.fromPredicateOption((definition) => Option.map(Record.get(desired.named, definition.column.name), (row) => ({ row, definition }))),
+                                Filter.fromPredicateOption((definition) => Option.map(desired.column(definition.column.name), (row) => ({ row, definition }))),
                             ),
                             ...regenerated.map(({ definition, wants }) => ({ row: wants, definition })),
                         ];

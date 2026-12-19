@@ -7,6 +7,7 @@ import { vi } from 'vitest';
 // --- [MODELS] --------------------------------------------------------------------------
 
 class PhotoshopLayer {
+    readonly typename = 'Layer';
     readonly id: number;
     readonly document: PhotoshopDocument;
     readonly parent: PhotoshopLayer | null;
@@ -22,6 +23,7 @@ class PhotoshopLayer {
     }
 }
 class PhotoshopDocument {
+    readonly typename = 'Document';
     readonly id: number;
     layers: PhotoshopLayer[] = [];
     activeLayers: PhotoshopLayer[] = [];

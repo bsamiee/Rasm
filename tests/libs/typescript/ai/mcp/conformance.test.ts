@@ -32,7 +32,7 @@ const CONFORMANCE = fileURLToPath(new URL(conformance.bin.conformance, import.me
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Checks = Schema.Struct({ id: Schema.String }).pipe(Schema.Array, Schema.fromJsonString);
+const decodeChecks = Schema.decodeEffect(Schema.fromJsonString(Schema.NonEmptyArray(Schema.Struct({ id: Schema.NonEmptyString, status: Schema.Literals(['SUCCESS', 'FAILURE', 'WARNING', 'INFO']) }))));
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -46,9 +46,15 @@ it.layer(layer, { excludeTestServices: true, concurrent: true })('official confo
             const [output, code] = yield* Effect.all([run.all.pipe(Stream.decodeText, Stream.mkString), run.exitCode], { concurrency: 'unbounded' }).pipe(
                 Effect.timeoutOrElse({ duration: RUN, orElse: () => Effect.fail(new Cause.UnknownError(scenario, `conformance ${scenario} exited with no code after ${Duration.format(RUN)}`)) }),
             );
-            const files = (yield* fs.readDirectory(results, { recursive: true })).filter((file) => path.basename(file) === 'checks.json');
-            const checks = yield* Effect.forEach(files, (file) => Effect.flatMap(fs.readFileString(path.join(results, file)), Schema.decodeEffect(Checks)));
-            assert.deepStrictEqual({ code, ran: checks.flat().length > 0 }, { code: 0, ran: true }, output);
+            const files = yield* fs.glob('**/checks.json', { root: results });
+            const checks = yield* Effect.forEach(files, (file) => Effect.flatMap(fs.readFileString(path.join(results, file)), decodeChecks));
+            const outcomes = checks.flat();
+            assert.include(
+                outcomes.map(({ status }) => status),
+                'SUCCESS',
+                output,
+            );
+            assert.deepStrictEqual({ code, failed: outcomes.filter(({ status }) => status === 'FAILURE' || status === 'WARNING') }, { code: 0, failed: [] }, output);
         }, Effect.scoped),
         RUN.pipe(Duration.sum(Duration.seconds(30)), Duration.toMillis),
     );

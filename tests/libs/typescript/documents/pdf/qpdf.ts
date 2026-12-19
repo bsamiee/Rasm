@@ -12,26 +12,30 @@ const Report = Schema.fromJsonString(
 
 const decodeReport = Schema.decodeEffect(Report);
 
-const run = (bytes: Uint8Array, ...args: readonly string[]): Effect.Effect<string> =>
-    Effect.promise(async () => {
-        const printed = MutableRef.make(Chunk.empty<string>());
-        const print = (line: string) => {
-            MutableRef.update(printed, Chunk.append(line));
-        };
-        const module = await createQpdf({ print, printErr: print });
-        module.FS.writeFile('input.pdf', bytes);
-        const code = module.callMain(['input.pdf', ...args]);
-        const output = printed.pipe(MutableRef.get, Chunk.toReadonlyArray).join('\n');
-        assert.strictEqual(code, 0, output);
-        return output;
-    });
-
 const qpdf = Effect.fnUntraced(function* (bytes: Uint8Array, password = '') {
-    yield* run(bytes, `--password=${password}`, '--check');
+    const input = 'input.pdf';
+    const run = (mode: '--check' | '--json=2') =>
+        Effect.promise(async () => {
+            const output = MutableRef.make(Chunk.empty<string>());
+            const errors = MutableRef.make(Chunk.empty<string>());
+            const module = await createQpdf({
+                print: (line) => {
+                    MutableRef.update(output, Chunk.append(line));
+                },
+                printErr: (line) => {
+                    MutableRef.update(errors, Chunk.append(line));
+                },
+            });
+            module.FS.writeFile(input, bytes);
+            const code = module.callMain([input, `--password=${password}`, mode]);
+            assert.strictEqual(code, 0, output.pipe(MutableRef.get, Chunk.appendAll(MutableRef.get(errors)), Chunk.join('\n')));
+            return output.pipe(MutableRef.get, Chunk.join('\n'));
+        });
+    yield* run('--check');
     const {
         qpdf: [, objects],
         ...sections
-    } = yield* run(bytes, `--password=${password}`, '--json=2').pipe(Effect.flatMap(decodeReport), Effect.orDie);
+    } = yield* run('--json=2').pipe(Effect.flatMap(decodeReport), Effect.orDie);
     const object = (key: string) => Option.map(Record.get(objects, key), (held) => ('value' in held ? held.value : held.stream.dict));
     return (...path: readonly (string | number)[]): unknown =>
         path.reduce<unknown>(

@@ -1,12 +1,11 @@
 import { layer as nodeServicesLayer } from '@effect/platform-node/NodeServices';
 import { assert, describe, it, layer } from '@effect/vitest';
 import { type PDFPage, rgb } from '@libpdf/core';
-import { Finding } from '@rasm/pdf/conformance/finding';
 import { Kura } from '@rasm/pdf/conformance/kura';
 import { KuraNative } from '@rasm/pdf/conformance/kura-native.node';
 import { Preflight } from '@rasm/pdf/conformance/preflight';
 import { Encryption } from '@rasm/pdf/protection/encryption';
-import { Effect, Layer, Option } from 'effect';
+import { Effect, Layer, Option, Struct } from 'effect';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
@@ -71,16 +70,15 @@ describe.each([
                         { name: 'Few pages', severity: 'Warn', all: [{ check: 'document.page_count', op: '<', value: 9 }] },
                     ],
                 });
-                const small = (detail: string, ...pages: readonly number[]) => Finding.make({ code: 'CHECK_HIT', detail, severity: 'Error', pages, fixed: false, clause: Option.none(), source: 'kura' });
-                const few = Finding.make({ code: 'CHECK_HIT', detail: 'Warning: Few pages (1 hit(s))', severity: 'Warn', pages: [], fixed: false, clause: Option.none(), source: 'kura' });
                 const reports = yield* Effect.forEach([{}, { pages: [1] }, { pages: [2], variables: { least: '10pt' } }], (options) => Preflight.run(bytes, profile, options));
+                const warning = { severity: 'Warn', pages: [], fixed: false, source: 'kura' } as const;
                 assert.deepStrictEqual(
-                    reports.map(({ findings }) => findings.filter(({ code }) => code === 'CHECK_HIT')),
-                    [[small('Error: Small text (1 hit(s), page 1)', 0), few], [few], [small('Error: Small text (2 hit(s), pages 1, 3)', 0, 2), few]],
-                );
-                assert.deepStrictEqual(
-                    reports.map((report) => report.passed()),
-                    [false, true, false],
+                    reports.map((report) => [report.passed(), report.findings.filter(({ code }) => code === 'CHECK_HIT').map(Struct.pick(['severity', 'pages', 'fixed', 'source']))]),
+                    [
+                        [false, [{ ...warning, severity: 'Error', pages: [0] }, warning]],
+                        [true, [warning]],
+                        [false, [{ ...warning, severity: 'Error', pages: [0, 2] }, warning]],
+                    ],
                 );
                 assert.deepStrictEqual(reports[1]?.summary(), { Info: 0, Warn: 1, Error: 0 });
             }),

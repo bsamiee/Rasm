@@ -1,7 +1,7 @@
 import { Rendition } from '@rasm/web-media/rendition';
 import { Alt } from '@rasm/web-media/view/alt';
 import { Picture } from '@rasm/web-media/view/picture';
-import { Array, Effect, Match, Schema, Stream, Struct } from 'effect';
+import { Array, Effect, Match, Record, Schema, Stream, Struct } from 'effect';
 import { Component, Mount, UiSchema } from 'effect/ui';
 import { Html } from 'effect/ui/html';
 import { MediaStatus } from '#/media/status';
@@ -11,14 +11,9 @@ import { Placement } from '#/model/placement';
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Presentation = Schema.Literals(['expandable', 'expanded', 'full', 'preview', 'thumbnail']);
-const presentations = {
-    expandable: { decorative: false, still: false, expanded: false, expands: true },
-    expanded: { decorative: false, still: false, expanded: true, expands: false },
-    full: { decorative: false, still: false, expanded: false, expands: false },
-    preview: { decorative: false, still: true, expanded: false, expands: false },
-    thumbnail: { decorative: true, still: true, expanded: false, expands: false },
-} as const satisfies Record<typeof Presentation.Type, { readonly decorative: boolean; readonly still: boolean; readonly expanded: boolean; readonly expands: boolean }>;
+const variants = { expandable: { expands: true }, expanded: { expanded: true }, full: {}, preview: { still: true }, thumbnail: { decorative: true, still: true } };
+const Presentation = Schema.Literals(Record.keys(variants));
+const presentations = Record.map(variants, (settings) => ({ decorative: false, still: false, expanded: false, expands: false, ...settings }));
 
 const MediaElementProps = Schema.Struct({ placement: Schema.toType(Placement), active: Schema.Boolean, priority: Schema.Boolean, presentation: Presentation });
 

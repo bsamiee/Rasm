@@ -3,7 +3,7 @@ import { assertNone, assertSome } from '@effect/vitest/utils';
 import { Text } from '@rasm/pdf/content/text';
 import { Document } from '@rasm/pdf/document';
 import { Imposition } from '@rasm/pdf/prepress/imposition';
-import { Effect, Number, Option, Result, Schema } from 'effect';
+import { Array, Effect, Number, Option, Result, Schema } from 'effect';
 import { qpdf } from '#/qpdf';
 import { samplePdf } from '#/sample-pdf';
 
@@ -20,12 +20,11 @@ describe('sheet imposition', () => {
         const { bleed, gutter, margin } = spacing;
         const sheet = { width: trim.width + 2 * (bleed + margin) + slack.width, height: trim.height + 2 * (bleed + margin) + slack.height };
         const fitted = Result.getOrThrow(Imposition.fit(trim, sheet, spacing));
-        const upright = Result.getOrThrow(Imposition.fit(trim, sheet, { ...spacing, rotate: false }));
-        const turned = Imposition.fit({ width: trim.height, height: trim.width }, sheet, { ...spacing, rotate: false });
-        const used = (count: number, side: number) => count * (side + 2 * bleed) + (count - 1) * gutter + 2 * margin;
-        assert.isTrue(used(upright.columns, trim.width) <= sheet.width && sheet.width < used(upright.columns + 1, trim.width));
-        assert.isTrue(used(upright.rows, trim.height) <= sheet.height && sheet.height < used(upright.rows + 1, trim.height));
-        assert.strictEqual(fitted.columns * fitted.rows, Math.max(upright.columns * upright.rows, Result.match(turned, { onFailure: () => 0, onSuccess: ({ columns, rows }) => columns * rows })));
+        const holds = (side: number, available: number) => Array.range(1, Math.floor(available / side)).filter((count) => count * (side + 2 * bleed) + (count - 1) * gutter + 2 * margin <= available).length;
+        const upright = [holds(trim.width, sheet.width), holds(trim.height, sheet.height)];
+        const turned = [holds(trim.height, sheet.width), holds(trim.width, sheet.height)];
+        const chosen = Number.multiplyAll(turned) > Number.multiplyAll(upright) ? turned : upright;
+        assert.deepStrictEqual([fitted.columns, fitted.rows], chosen);
         assert.closeTo(fitted.waste * sheet.width * sheet.height, sheet.width * sheet.height - fitted.columns * fitted.rows * trim.width * trim.height, 1e-6);
     });
 

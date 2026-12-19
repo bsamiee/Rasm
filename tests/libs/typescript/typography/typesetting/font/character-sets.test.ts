@@ -10,7 +10,7 @@ import { Digest } from 'effect/crypto';
 const FACE_LAYER = Layer.provideMerge(Face.layer(8), Digest.layerWebCrypto);
 const LATIN_SMALL = Array.from({ length: 26 }, (_, offset) => String.fromCodePoint(0x61 + offset));
 const BENGALI_MAIN = [
-    ...'\u09BC\u09FA\u0985\u0986\u0987\u0988\u0989\u098A\u098B\u09E0\u098C\u09E1\u098F\u0990\u0993\u0994\u0982\u0983\u0981\u0995\u0996\u0997\u0998\u0999\u099A\u099B\u099C\u099D\u099E\u099F\u09A0\u09A1\u09A2\u09A3\u09A4\u09CE\u09A5\u09A6\u09A7\u09A8\u09AA\u09AB\u09AC\u09AD\u09AE\u09AF\u09B0\u09B2\u09B6\u09B7\u09B8\u09B9\u09BD\u09BE\u09BF\u09C0\u09C1\u09C2\u09C3\u09C4\u09E2\u09E3\u09C7\u09C8\u09CB\u09CC\u09CD\u09D7',
+    ...'\u09BC\u0985\u0986\u0987\u0988\u0989\u098A\u098B\u09E0\u098C\u09E1\u098F\u0990\u0993\u0994\u0982\u0983\u0981\u0995\u0996\u0997\u0998\u0999\u099A\u099B\u099C\u099D\u099E\u099F\u09A0\u09A1\u09A2\u09A3\u09A4\u09CE\u09A5\u09A6\u09A7\u09A8\u09AA\u09AB\u09AC\u09AD\u09AE\u09AF\u09B0\u09B2\u09B6\u09B7\u09B8\u09B9\u09BD\u09BE\u09BF\u09C0\u09C1\u09C2\u09C3\u09C4\u09E2\u09E3\u09C7\u09C8\u09CB\u09CC\u09CD\u09D7',
     '\u0995\u09CD\u09B7',
     '\u09A1\u09BC',
     '\u09A2\u09BC',
@@ -58,12 +58,13 @@ it.layer(FACE_LAYER, { excludeTestServices: true })('CharacterSets', (methods) =
     );
 
     methods.effect.each([
-        { language: 'en', main: [...LATIN_SMALL, ...LATIN_SMALL.map((letter) => letter.toUpperCase())] },
-        { language: 'bn', main: BENGALI_MAIN },
+        { language: 'en', main: [...LATIN_SMALL, ...LATIN_SMALL.map((letter) => letter.toUpperCase())], auxiliary: false },
+        { language: 'bn', main: BENGALI_MAIN, auxiliary: true },
     ] as const)(
         'reads the CLDR main exemplar characters of $language with their implied uppercase and conjunct clusters',
-        Effect.fnUntraced(function* ({ language, main }) {
-            assert.deepStrictEqual((yield* CharacterSets.exemplars(language)).sets['main'], new Set(main));
+        Effect.fnUntraced(function* ({ language, main, auxiliary }) {
+            const { sets } = yield* CharacterSets.exemplars(language);
+            assert.deepStrictEqual([sets['main'], sets['auxiliary']?.has('\u09FA')], [new Set(main), auxiliary]);
         }),
     );
 

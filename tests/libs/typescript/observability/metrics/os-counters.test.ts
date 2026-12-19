@@ -1,10 +1,10 @@
 import { assert, it } from '@effect/vitest';
 import { OsCounters } from '@rasm/metrics/os-counters';
-import { ByteSize, Effect, FileSystem, PlatformError, Result } from 'effect';
+import { ByteSize, Effect, FileSystem, Option, PlatformError, Result } from 'effect';
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const unreadable = (reason: 'NotFound' | 'PermissionDenied' | 'Unknown') => Effect.fail(PlatformError.systemError({ _tag: reason, module: 'FileSystem', method: 'readFileString' }));
+const unreadable = (_tag: 'NotFound' | 'PermissionDenied' | 'Unknown') => PlatformError.systemError({ _tag, module: 'FileSystem', method: 'readFileString' });
 
 const read = (counter: 'interfaces' | 'memory' | 'process', files: Parameters<typeof FileSystem.layerNoop>[0]) =>
     Effect.gen(function* () {
@@ -22,12 +22,16 @@ it.effect.each([
             '/proc/net/dev': [
                 'Inter-|   Receive                                                |  Transmit',
                 ' face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed',
-                '  eth0: 12345678901234 11 12 13 0 0 0 0 912 21 22 23 0 0 0 0',
+                '  eth0: 9007199254740993 11 12 13 0 0 0 0 912 21 22 23 0 0 0 0',
                 '  eth1: -1 11 12 13 0 0 0 0 912 21 22 23 0 0 0 0',
-                '  eth2: 1 2 3',
+                '  bad: 1 2 3',
+                '  eth2: 1 2 3 4 0 0 0 0 5 6 7 8 0 0 0 0',
             ].join('\n'),
         },
-        expected: [{ name: 'eth0', traffic: { receive: { bytes: ByteSize.bytes(12_345_678_901_234n), packets: 11, errors: 12, dropped: 13 }, transmit: { bytes: ByteSize.bytes(912), packets: 21, errors: 22, dropped: 23 } } }],
+        expected: [
+            { name: 'eth0', traffic: { receive: { bytes: ByteSize.bytes(2n ** 53n + 1n), packets: 11, errors: 12, dropped: 13 }, transmit: { bytes: ByteSize.bytes(912), packets: 21, errors: 22, dropped: 23 } } },
+            { name: 'eth2', traffic: { receive: { bytes: ByteSize.bytes(1), packets: 2, errors: 3, dropped: 4 }, transmit: { bytes: ByteSize.bytes(5), packets: 6, errors: 7, dropped: 8 } } },
+        ],
     },
     { subject: 'the paging of the system', counter: 'memory', files: { '/proc/vmstat': 'nr_free_pages 66\npgpgin 22\npgpgout 33\npswpin 44\npswpout 55\npgfault 101\n' }, expected: { paging: { faults: 101, pageins: 22, pageouts: 33, swapins: 44, swapouts: 55 } } },
     { subject: 'available memory from /proc/meminfo', counter: 'memory', files: { '/proc/meminfo': 'MemTotal:       16384 kB\nMemAvailable:    4096 kB\n' }, expected: { available: ByteSize.kibibytes(4096), paging: undefined } },
@@ -44,17 +48,16 @@ it.effect.each([
     'reads $subject',
     Effect.fnUntraced(function* ({ counter, files, expected }) {
         const contents = new Map(Object.entries(files));
-        const actual = yield* read(counter, { readFileString: (path) => Effect.fromNullishOr(contents.get(path)).pipe(Effect.catch(() => unreadable('NotFound'))), readDirectory: () => Effect.succeed(['0', '1', '2']) });
+        const actual = yield* read(counter, { readFileString: (path) => Effect.fromOption(Option.fromUndefinedOr(contents.get(path)), () => unreadable('NotFound')), readDirectory: () => Effect.succeed(['0', '1', '2']) });
         assert.deepStrictEqual<unknown>(actual, expected);
     }),
 );
 
-it.effect.each([
-    { reason: 'PermissionDenied', answer: 'no interfaces', expected: Result.succeed([]) },
-    { reason: 'Unknown', answer: 'the failure', expected: unreadable('Unknown').pipe(Effect.result, Effect.runSync) },
-] as const)(
-    'answers $answer when a read fails with $reason',
-    Effect.fnUntraced(function* ({ reason, expected }) {
-        assert.deepStrictEqual<unknown>(yield* Effect.result(read('interfaces', { readFileString: () => unreadable(reason) })), expected);
+it.effect.each(['PermissionDenied', 'Unknown'] as const)(
+    'distinguishes an absent interface list from %s',
+    Effect.fnUntraced(function* (reason) {
+        const error = unreadable(reason);
+        const actual = yield* Effect.result(read('interfaces', { readFileString: () => Effect.fail(error) }));
+        assert.deepStrictEqual<unknown>(actual, reason === 'PermissionDenied' ? Result.succeed([]) : Result.fail(error));
     }),
 );

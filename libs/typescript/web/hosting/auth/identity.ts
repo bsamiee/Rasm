@@ -20,7 +20,7 @@ type State = typeof Session.State.Type;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const CLOUDFLARE = { header: 'cf-access-jwt-assertion', cookie: 'CF_Authorization', algorithm: 'RS256', certs: '/cdn-cgi/access/certs', logout: '/cdn-cgi/access/logout', maxTokenLength: 16_384, clockTolerance: Duration.seconds(30) } as const;
-const DEVELOPMENT_COOKIE = 'development-user';
+const developmentCookie = 'development-user';
 const variables = { provider: 'ACCESS', allowed: 'ALLOWED' } as const;
 const LOCAL_ORIGIN = 'https://local.invalid';
 const SCHEME_PREFIX = /^[a-z][\d+\-.a-z]*:/iv;
@@ -41,7 +41,6 @@ const Logout = Schema.NonEmptyString.check(Schema.makeFilter((value) => !UNSAFE_
 const Addresses = Schema.NonEmptyString.pipe(Schema.Array, Schema.fromJsonString);
 const CloudflareClaims = Schema.Struct({ sub: Schema.optionalKey(Schema.String), common_name: Schema.optionalKey(Schema.String), email: Schema.optionalKey(Schema.String), name: Schema.optionalKey(Schema.String) });
 const UserJson = Schema.fromJsonString(CurrentUser.User);
-const DevelopmentCookie = Schema.Struct({ [DEVELOPMENT_COOKIE]: UserJson });
 const SignInForm = Schema.Struct({ email: Schema.Trim.check(Schema.isNonEmpty()) });
 const Provider = Schema.TaggedUnion({ CloudflareAccess: { teamDomain: Origin, audience: Schema.NonEmptyString }, ForwardAuth: { id: Header, email: Header, logout: Logout, name: Schema.optionalKey(Header) } }).check(
     Schema.makeFilter((value) => value._tag !== 'ForwardAuth' || (value.id !== value.email && value.name !== value.id && value.name !== value.email), { expected: 'distinct ForwardAuth header names' }),
@@ -50,9 +49,12 @@ const ProviderJson = Schema.fromJsonString(Provider);
 const encodeProvider = Schema.encodeEffect(ProviderJson);
 const decodeProvider = Schema.decodeEffect(Provider);
 const encodeUser = Schema.encodeEffect(UserJson);
+const decodeUser = Schema.decodeEffect(UserJson);
 const decodeEgress = Schema.decodeEffect(Egress);
 const encodeEmails = Schema.encodeEffect(Addresses);
 const isNonEmpty = Schema.is(Schema.NonEmptyString);
+
+const signOut = <E, R>(response: Effect.Effect<HttpServerResponse.HttpServerResponse, E, R>) => Array.map(['GET', 'POST'] as const, (method) => HttpRouter.route(method, Session.paths.signOut, signOutOrigins.checkCrossOrigin().pipe(Effect.andThen(response), Effect.map(ResponsePolicy.withClearSiteData))));
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -70,7 +72,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
             yield* origins.checkCrossOrigin();
             const { email } = yield* HttpServerRequest.schemaBodyUrlParams(SignInForm);
             const encoded = yield* Effect.orDie(encodeUser({ id: email, email: Option.some(email), name: Option.none() }));
-            return HttpServerResponse.setCookieUnsafe(yield* redirectBack, DEVELOPMENT_COOKIE, encoded, { path: '/', httpOnly: true, sameSite: 'lax' });
+            return HttpServerResponse.setCookieUnsafe(yield* redirectBack, developmentCookie, encoded, { path: '/', httpOnly: true, sameSite: 'lax' });
         }).pipe(Effect.catchTag('SchemaError', () => htmlResponse(HttpStatus.fromLiteral('BadRequest'))));
         yield* Option.isNone(configured) && options?.development !== true && allowed.size > 0 ? HostingError.of({ _tag: 'Unconfigured' }, 'Identity') : Effect.void;
         const { read, routes } = yield* Option.match(configured, {
@@ -78,21 +80,8 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                 Effect.succeed(
                     options?.development === true
                         ? {
-                              read: resolveUser(DevelopmentCookie.pipe(HttpServerRequest.schemaCookies, Effect.map(Struct.get(DEVELOPMENT_COOKIE)), Effect.asSome)),
-                              routes: HttpRouter.addAll([
-                                  HttpRouter.route('GET', Session.paths.signIn, htmlResponse()),
-                                  HttpRouter.route('POST', Session.paths.signIn, signInPost),
-                                  ...(['GET', 'POST'] as const).map((method) =>
-                                      HttpRouter.route(
-                                          method,
-                                          Session.paths.signOut,
-                                          signOutOrigins.checkCrossOrigin().pipe(
-                                              Effect.andThen(redirectBack),
-                                              Effect.map((response) => ResponsePolicy.withClearSiteData(HttpServerResponse.expireCookieUnsafe(response, DEVELOPMENT_COOKIE, { path: '/' }))),
-                                          ),
-                                      ),
-                                  ),
-                              ]),
+                              read: resolveUser(HttpServerRequest.HttpServerRequest.use(({ cookies }) => Record.get(cookies, developmentCookie).pipe(Effect.fromOption, Effect.flatMap(decodeUser), Effect.asSome))),
+                              routes: HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, htmlResponse()), HttpRouter.route('POST', Session.paths.signIn, signInPost), ...redirectBack.pipe(Effect.map(HttpServerResponse.expireCookieUnsafe(developmentCookie, { path: '/' })), signOut)]),
                           }
                         : { read: noUser(), routes: Layer.empty },
                 ),
@@ -115,10 +104,7 @@ class Identity extends Context.Service<Identity>()('@rasm/web-hosting/auth/ident
                     Effect.map(({ read: provided, logout, redactedHeaders }) => ({
                         read: resolveUser(provided),
                         routes: Layer.mergeAll(
-                            HttpRouter.addAll([
-                                HttpRouter.route('GET', Session.paths.signIn, redirectBack),
-                                ...(['GET', 'POST'] as const).map((method) => HttpRouter.route(method, Session.paths.signOut, Effect.as(signOutOrigins.checkCrossOrigin(), ResponsePolicy.withClearSiteData(ResponsePolicy.withNoStore(HttpServerResponse.redirect(logout)))))),
-                            ]),
+                            HttpRouter.addAll([HttpRouter.route('GET', Session.paths.signIn, redirectBack), ...HttpServerResponse.redirect(logout).pipe(ResponsePolicy.withNoStore, Effect.succeed, signOut)]),
                             Layer.effect(
                                 Headers.CurrentRedactedNames,
                                 Headers.CurrentRedactedNames.useSync((existing) => Array.dedupe([...existing, ...redactedHeaders])),

@@ -162,15 +162,17 @@ describe('pack', () => {
             options: {},
         },
         { case: 'belongs to a configure preset no workflow runs', stated: { packagePresets: [archive], workflowPresets: [] }, options: {} },
-        { case: 'packs under an output path', stated: { packagePresets: [archive] }, options: { outputPath: 'dist/{projectName}' } },
-    ])('archives and releases a versioned project whose package preset $case', async ({ stated, options }, { workspace, configured }) => {
+        { case: 'packs under an output path', stated: { packagePresets: [archive] }, options: { outputPath: 'dist/{projectName}' }, output: 'dist/tool/cpack' },
+    ])('archives and releases a versioned project whose package preset $case', async ({ stated, options, output = 'build/default/tool/packages' }, { workspace, configured }) => {
         const graph = await configured(packaged, { stated, options });
         const task = { graph, project: 'tool', target: 'pack' };
 
         const { success } = await workspace.execute(runCmake, task);
+        const archiveFile = readdirSync(join(workspace.root, output)).find((file) => file.endsWith('.tar.gz'));
 
         expect(success).toBe(true);
-        expect([...workspace.cached(task)]).toContainEqual(expect.stringMatching(/\/tool-0\.1\.0-.+\.tar\.gz$/v));
+        expect(archiveFile).toMatch(/^tool-0\.1\.0-.+\.tar\.gz$/v);
+        expect(workspace.cached(task).has(`${output}/${archiveFile}`)).toBe(true);
         expect(graph.nodes['tool']?.data.release).toBeDefined();
         expect(graph.nodes['core']?.data.targets).not.toHaveProperty('pack');
     });

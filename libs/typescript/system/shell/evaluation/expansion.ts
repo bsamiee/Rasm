@@ -1,4 +1,4 @@
-import { Array, Data, Filter, Function, HashMap, HashSet, Iterable, Match, Option, pipe, Predicate, Record, String, Struct, Tuple, UndefinedOr } from 'effect';
+import { Array, Chunk, Data, Filter, Function, HashMap, HashSet, Iterable, Match, Option, pipe, Predicate, Record, String, Struct, Tuple, UndefinedOr } from 'effect';
 import { type ArithmExpr, type DblQuoted, LangVariant, type Lit, type ParamExp, ParExpOperator, ParNamesOperator, type SglQuoted, type Word, type WordPart } from 'sh-syntax';
 import { Integer } from '#/evaluation/arithmetic';
 import { Binding } from '#/evaluation/binding';
@@ -10,31 +10,31 @@ import type { Dialect } from '#/syntax/dialect';
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-type Segment = Extract<Chunk, { readonly _tag: 'Text' | 'Unknown' }>;
-type Step = readonly [Scope, readonly Chunk[]];
+type Segment = Extract<Token, { readonly _tag: 'Text' | 'Unknown' }>;
+type Step = readonly [Scope, readonly Token[]];
 type Alternatives = Option.Option<readonly (readonly WordPart[])[]>;
 type Operator = (exp: ParamExp, frame: Frame, plain: boolean) => (carry: Carry) => Carry;
-type Splitting = { readonly fields: readonly Draft[]; readonly current: Draft; readonly edge: 'Field' | 'Start' | 'Closed' | 'Separated'; readonly exact: boolean };
+type Splitting = { readonly fields: Chunk.Chunk<Draft>; readonly current: Draft; readonly edge: 'Field' | 'Start' | 'Closed' | 'Separated'; readonly exact: boolean };
 type Site = { readonly braces: boolean; readonly split: boolean; readonly single: boolean; readonly sole: boolean; readonly tilde: boolean; readonly colons: boolean; readonly named: boolean; readonly heredoc: Option.Option<boolean>; readonly glob: Option.Option<Option.Option.Value<Field['matching']>['_tag']> };
 type Frame = { readonly dialect: Dialect; readonly site: Site; readonly quoted: boolean; readonly result: boolean; readonly secret: (part: WordPart) => boolean };
-type Carry = { readonly value: Parameter; readonly scope: Scope; readonly splice: Option.Option<readonly Chunk[]> };
-type Draft = { readonly segments: readonly Segment[]; readonly certain: boolean };
+type Carry = { readonly value: Parameter; readonly scope: Scope; readonly splice: Option.Option<readonly Token[]> };
+type Draft = { readonly segments: Chunk.Chunk<Segment>; readonly certain: boolean };
 type Braces = { readonly dialect: Dialect; readonly split: (node: Word | DblQuoted) => Option.Option<Word> };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const spaces = ' \t\n';
+const ifsWhitespace = [' ', '\t', '\n'] as const;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-type Chunk = Data.TaggedEnum<{
+type Token = Data.TaggedEnum<{
     Text: { readonly text: string; readonly quoted: boolean; readonly split: boolean; readonly glob: boolean; readonly secret: boolean };
     Unknown: { readonly origin: Origin; readonly certain: boolean; readonly many: boolean };
     Break: { readonly split: boolean };
     Items: { readonly items: readonly string[]; readonly spread: boolean };
     Refusal: Parameter['refusals'][number];
 }>;
-const Chunk = Data.taggedEnum<Chunk>();
+const Token = Data.taggedEnum<Token>();
 
 type Expansion = Data.TaggedEnum<{ Expanded: { readonly fields: readonly Field[]; readonly exact: boolean; readonly refusals: readonly Origin[] }; Refused: { readonly origin: Origin } }>;
 
@@ -51,13 +51,13 @@ const place = {
     Heredoc: (): Site => ({ ...place.Operand(), tilde: false, heredoc: Option.some(true) }),
     VerbatimHeredoc: (): Site => ({ ...place.Operand(), tilde: false, heredoc: Option.some(false) }),
 };
-const quote = (text: string, secret = false) => Chunk.Text({ text, quoted: true, split: false, glob: false, secret });
+const quote = (text: string, secret = false) => Token.Text({ text, quoted: true, split: false, glob: false, secret });
 const splits = ({ site, dialect }: Frame, exp?: ParamExp) => site.split && (exp?.split === 1 || (dialect.options.wordsplit && exp?.split !== 2));
-const emit = (text: string, frame: Frame, exp?: ParamExp) => Chunk.Text({ text, quoted: frame.quoted, split: !frame.quoted && splits(frame, exp), glob: !frame.quoted && Option.isSome(frame.site.glob) && (exp?.globSubst === 1 || (frame.dialect.options.globsubst && exp?.globSubst !== 2)), secret: false });
-const obscure = (origin: Origin, frame: Frame, exp?: ParamExp) => Chunk.Unknown({ origin, certain: frame.quoted || frame.site.single, many: !frame.site.single && !frame.quoted && splits(frame, exp) });
-const spell = (chunks: readonly Chunk[], write = ({ text }: Extract<Chunk, { readonly _tag: 'Text' }>) => text): Option.Option<string> =>
-    Option.map(Option.all(chunks.map(Chunk.$match({ Text: (held) => Option.some(write(held)), Break: () => Option.some(' '), Items: ({ items }) => Option.some(items.join(' ')), Unknown: () => Option.none(), Refusal: () => Option.some('') }))), Array.join(''));
-const separators = (scope: Scope): Option.Option<string> => Binding.$match(scope.get('IFS'), { Unset: () => Option.some(spaces), Known: ({ value }) => Option.some(value), Listed: () => Option.none(), Unknown: () => Option.none() });
+const emit = (text: string, frame: Frame, exp?: ParamExp) => Token.Text({ text, quoted: frame.quoted, split: !frame.quoted && splits(frame, exp), glob: !frame.quoted && Option.isSome(frame.site.glob) && (exp?.globSubst === 1 || (frame.dialect.options.globsubst && exp?.globSubst !== 2)), secret: false });
+const obscure = (origin: Origin, frame: Frame, exp?: ParamExp) => Token.Unknown({ origin, certain: frame.quoted || frame.site.single, many: !frame.site.single && !frame.quoted && splits(frame, exp) });
+const spell = (chunks: readonly Token[], write = ({ text }: Extract<Token, { readonly _tag: 'Text' }>) => text): Option.Option<string> =>
+    Option.map(Option.all(chunks.map(Token.$match({ Text: (held) => Option.some(write(held)), Break: () => Option.some(' '), Items: ({ items }) => Option.some(items.join(' ')), Unknown: () => Option.none(), Refusal: () => Option.some('') }))), Array.join(''));
+const separators = (scope: Scope): Option.Option<string> => Binding.$match(scope.get('IFS'), { Unset: () => Option.some(ifsWhitespace.join('')), Known: ({ value }) => Option.some(value), Listed: () => Option.none(), Unknown: () => Option.none() });
 
 // --- [BRACES]
 
@@ -168,7 +168,7 @@ const expandPattern = (pattern: readonly WordPart[] | undefined, carry: Carry, f
         onDefined: (parts) => {
             const within = { ...frame, site: place.Pattern(), quoted: false, result: false };
             const [scope, chunks] = expandParts(parts, carry.scope, within);
-            return [{ ...carry, scope, value: carry.value.refuse(...chunks.filter(Chunk.$is('Refusal'))) }, Option.some(Field.fromSegments(gather(chunks).segments, frame.dialect, within.site.glob))];
+            return [{ ...carry, scope, value: carry.value.refuse(...chunks.filter(Token.$is('Refusal'))) }, Option.some(Field.fromSegments(Chunk.toReadonlyArray(gather(chunks).segments), frame.dialect, within.site.glob))];
         },
     });
 const keep: Operator = () => Function.identity;
@@ -183,8 +183,8 @@ const substitute =
     ({ value, scope }) => {
         const [next, chunks] = (given ? Option.fromNullishOr(exp.exp?.word) : Option.none()).pipe(Option.match({ onNone: (): Step => [scope, []], onSome: ({ parts }) => expandParts(parts, scope, { ...frame, result: true }) }));
         return plain
-            ? { value, scope: next, splice: Option.some(Array.match(chunks, { onEmpty: () => [given ? Chunk.Text({ text: '', quoted: frame.quoted, split: false, glob: false, secret: false }) : emit('', frame, exp)], onNonEmpty: Function.identity })) }
-            : { value: (!frame.quoted && splits(frame, exp) ? value.obscure({ many: true }) : value.set(spell(chunks))).refuse(...chunks.filter(Chunk.$is('Refusal'))), scope: next, splice: Option.none() };
+            ? { value, scope: next, splice: Option.some(Array.match(chunks, { onEmpty: () => [given ? Token.Text({ text: '', quoted: frame.quoted, split: false, glob: false, secret: false }) : emit('', frame, exp)], onNonEmpty: Function.identity })) }
+            : { value: (!frame.quoted && splits(frame, exp) ? value.obscure({ many: true }) : value.set(spell(chunks))).refuse(...chunks.filter(Token.$is('Refusal'))), scope: next, splice: Option.none() };
     };
 const assign: Operator =
     (exp, frame) =>
@@ -192,7 +192,7 @@ const assign: Operator =
         const [next, chunks] = expandWord(exp.exp?.word, scope, frame);
         const spelled = spell(chunks);
         const target = value.named && exp.index === null && exp.nestedParam === null ? Option.some(exp.param?.value ?? '') : Option.none();
-        return { value: value.refuse(...chunks.filter(Chunk.$is('Refusal'))).set(Option.flatMap(target, () => spelled)), scope: Option.match(target, { onNone: () => next, onSome: (name) => next.set(name, Binding.from(spelled, [value.origin])) }), splice };
+        return { value: value.refuse(...chunks.filter(Token.$is('Refusal'))).set(Option.flatMap(target, () => spelled)), scope: Option.match(target, { onNone: () => next, onSome: (name) => next.set(name, Binding.from(spelled, [value.origin])) }), splice };
     };
 const test =
     (colon: boolean, { empty, full, unknown = forget }: { readonly empty: Operator; readonly full: Operator; readonly unknown?: Operator }): Operator =>
@@ -284,9 +284,9 @@ const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame): St
                     const { prefix = '', user = '' } = (colons ? /^(?<prefix>~(?<user>[^\/:\\]*))/v : /^(?<prefix>~(?<user>[^\/\\]*))/v).exec(text)?.groups ?? {};
                     const rest = text.slice(prefix.length);
                     const following = Array.get(items, at + 1);
-                    const home = (of: Option.Option<string>) => [...(dialect.zsh && Option.isSome(of) ? [Chunk.Refusal({ origin: Origin.Home({ user: of }), certain: false })] : Array.empty()), Chunk.Unknown({ origin: Origin.Home({ user: of }), certain: true, many: false })];
+                    const home = (of: Option.Option<string>) => [...(dialect.zsh && Option.isSome(of) ? [Token.Refusal({ origin: Origin.Home({ user: of }), certain: false })] : Array.empty()), Token.Unknown({ origin: Origin.Home({ user: of }), certain: true, many: false })];
                     const stacked = (name: string) => {
-                        const unknown = (origins: HashSet.HashSet<Origin>) => [Chunk.Unknown({ origin: Origin.Variable({ name, origins }), certain: true, many: false })];
+                        const unknown = (origins: HashSet.HashSet<Origin>) => [Token.Unknown({ origin: Origin.Variable({ name, origins }), certain: true, many: false })];
                         return Binding.$match(from.get(name), { Known: ({ value }) => [quote(value)], Unset: () => [quote(prefix)], Listed: () => unknown(HashSet.empty()), Unknown: ({ origins }) => unknown(origins) });
                     };
                     const tilde = Match.value({
@@ -309,7 +309,7 @@ const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame): St
                     return [
                         from,
                         [
-                            ...Option.getOrElse(tilde, Array.empty<Chunk>),
+                            ...Option.getOrElse(tilde, Array.empty<Token>),
                             ...Match.value({ empty: String.isEmpty(literal), heredoc: site.heredoc, quoted }).pipe(
                                 Match.when({ empty: true }, () => []),
                                 Match.when({ heredoc: Option.contains(true) }, () => [quote(literal.replaceAll(/\\(?:\n|(?<escaped>[$\\`]))/gv, '$<escaped>'), secret)]),
@@ -319,7 +319,7 @@ const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame): St
                                     literal
                                         .matchAll(/\\(?<escaped>[\s\S])|(?<plain>[^\\]+)|\\$/gv)
                                         .flatMap(({ groups: { escaped = '\\', plain } = {} }: RegExpExecArray) =>
-                                            UndefinedOr.match(plain, { onUndefined: () => (escaped === '\n' ? Array.empty() : [quote(escaped, secret)]), onDefined: (held) => [Chunk.Text({ text: held, quoted: false, split: frame.result && splits(frame), glob: Option.isSome(site.glob), secret })] }),
+                                            UndefinedOr.match(plain, { onUndefined: () => (escaped === '\n' ? Array.empty() : [quote(escaped, secret)]), onDefined: (held) => [Token.Text({ text: held, quoted: false, split: frame.result && splits(frame), glob: Option.isSome(site.glob), secret })] }),
                                         )
                                         .toArray(),
                                 ),
@@ -342,7 +342,7 @@ const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame): St
                                     ),
                                     Option.map(Array.join('')),
                                     Option.map((bytes) => Option.liftThrowable(decodeURIComponent)(dialect.zsh ? bytes : Option.match(String.indexOf(bytes, '%00'), { onNone: () => bytes, onSome: (nul) => bytes.slice(0, nul) }))),
-                                    Option.match({ onNone: () => Chunk.Refusal({ origin: Origin.Bytes(), certain: true }), onSome: Option.match({ onNone: () => Chunk.Unknown({ origin: Origin.Bytes(), certain: true, many: false }), onSome: (decoded) => quote(decoded, secret) }) }),
+                                    Option.match({ onNone: () => Token.Refusal({ origin: Origin.Bytes(), certain: true }), onSome: Option.match({ onNone: () => Token.Unknown({ origin: Origin.Bytes(), certain: true, many: false }), onSome: (decoded) => quote(decoded, secret) }) }),
                                 ),
                             ),
                             Match.orElse(() => quote(value, secret)),
@@ -374,7 +374,7 @@ const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame): St
                                     frame,
                                 );
                                 const [replaced, replacement] = expandWord(repl.with, searched.scope, frame);
-                                const value = searched.value.refuse(...replacement.filter(Chunk.$is('Refusal')));
+                                const value = searched.value.refuse(...replacement.filter(Token.$is('Refusal')));
                                 return {
                                     ...searched,
                                     scope: replaced,
@@ -385,47 +385,47 @@ const expandParts = (parts: readonly WordPart[], scope: Scope, frame: Frame): St
                                 };
                             }),
                         ],
-                        { value: exp.isSet ? found.exists() : found, scope: looked, splice: Option.none<readonly Chunk[]>() },
+                        { value: exp.isSet ? found.exists() : found, scope: looked, splice: Option.none<readonly Token[]>() },
                         (held, stage) => stage(held),
                     );
-                    const render = (parameter: Parameter): readonly Chunk[] => {
+                    const render = (parameter: Parameter): readonly Token[] => {
                         const strict = dialect.options.nounset;
                         return Match.valueTags(parameter.content, {
-                            Unset: () => [...(strict ? [Chunk.Refusal({ origin: parameter.origin, certain: true })] : Array.empty()), ...(quoted || site.single ? [emit('', frame, exp)] : Array.empty())],
+                            Unset: () => [...(strict ? [Token.Refusal({ origin: parameter.origin, certain: true })] : Array.empty()), ...(quoted || site.single ? [emit('', frame, exp)] : Array.empty())],
                             Scalar: ({ text }) => [emit(text, frame, exp)],
                             List: ({ items: values, spread }) => {
                                 const between = spread && site.single && dialect.variant === LangVariant.LangBash ? Option.some(' ') : separators(carry.scope).pipe(Option.map((ifs) => Option.getOrElse(Iterable.head(ifs), () => '')));
-                                const joined = (write: (value: string) => Chunk) => Option.match(between, { onNone: () => Chunk.Unknown({ origin: Origin.Variable({ name: 'IFS', origins: HashSet.empty() }), certain: true, many: false }), onSome: (separator) => write(values.join(separator)) });
+                                const joined = (write: (value: string) => Token) => Option.match(between, { onNone: () => Token.Unknown({ origin: Origin.Variable({ name: 'IFS', origins: HashSet.empty() }), certain: true, many: false }), onSome: (separator) => write(values.join(separator)) });
                                 return Match.value({ single: site.single, quoted, spread, empty: Array.isReadonlyArrayEmpty(values) }).pipe(
                                     Match.when({ single: true }, () => [joined((value) => emit(value, frame, exp))]),
-                                    Match.when({ quoted: true, spread: true }, () => [Chunk.Items({ items: values, spread })]),
-                                    Match.when({ quoted: true, empty: false }, () => [joined((value) => Chunk.Items({ items: [value], spread }))]),
+                                    Match.when({ quoted: true, spread: true }, () => [Token.Items({ items: values, spread })]),
+                                    Match.when({ quoted: true, empty: false }, () => [joined((value) => Token.Items({ items: [value], spread }))]),
                                     Match.when({ quoted: true }, () => [joined((value) => emit(value, frame, exp))]),
                                     Match.orElse(() =>
                                         Array.intersperse(
-                                            values.map((value): Chunk => emit(value, frame, exp)),
-                                            Chunk.Break({ split: splits(frame, exp) }),
+                                            values.map((value): Token => emit(value, frame, exp)),
+                                            Token.Break({ split: splits(frame, exp) }),
                                         ),
                                     ),
                                 );
                             },
-                            Unknown: ({ origin, many }) => [...(strict ? [Chunk.Refusal({ origin, certain: false })] : Array.empty()), many ? Chunk.Unknown({ origin, certain: false, many: !site.single }) : obscure(origin, frame, exp)],
+                            Unknown: ({ origin, many }) => [...(strict ? [Token.Refusal({ origin, certain: false })] : Array.empty()), many ? Token.Unknown({ origin, certain: false, many: !site.single }) : obscure(origin, frame, exp)],
                         });
                     };
                     const modified = letters.reduce((held, letter) => held.modify(letter, carry.scope.text('PWD')), carry.value);
                     const incomplete = exp.width || exp.rcExpand === 1 || exp.subscripts.length > 0 || (exp.names !== ParNamesOperator.None && !exp.excl);
                     const final = incomplete ? Option.none() : (exp.length ? modified.measure() : modified).flag(written, quoted);
-                    return [carry.scope, [...carry.value.refusals.map(Chunk.Refusal), ...Option.match(final, { onNone: () => render(carry.value.obscure({ many: true })), onSome: (resolved) => Option.getOrElse(carry.splice, () => render(resolved)) })]];
+                    return [carry.scope, [...carry.value.refusals.map(Token.Refusal), ...Option.match(final, { onNone: () => render(carry.value.obscure({ many: true })), onSome: (resolved) => Option.getOrElse(carry.splice, () => render(resolved)) })]];
                 },
                 CmdSubst: (node): Step => [from, [obscure(substituted(node), frame)]],
-                ProcSubst: (node): Step => [from, [Chunk.Unknown({ origin: substituted(node), certain: true, many: false })]],
+                ProcSubst: (node): Step => [from, [Token.Unknown({ origin: substituted(node), certain: true, many: false })]],
                 ArithmExp: ({ x }): Step =>
                     Tuple.evolve(calculate(x, from, frame), [
                         undefined,
-                        Integer.$match({ Known: ({ value }) => [emit(`${value}`, frame)], Unknown: () => [Chunk.Refusal({ origin: Origin.Arithmetic(), certain: false }), obscure(Origin.Arithmetic(), frame)], Refused: () => [Chunk.Refusal({ origin: Origin.Arithmetic(), certain: true })] }),
+                        Integer.$match({ Known: ({ value }) => [emit(`${value}`, frame)], Unknown: () => [Token.Refusal({ origin: Origin.Arithmetic(), certain: false }), obscure(Origin.Arithmetic(), frame)], Refused: () => [Token.Refusal({ origin: Origin.Arithmetic(), certain: true })] }),
                     ]),
-                ExtGlob: ({ pattern }): Step => [from, [Chunk.Unknown({ origin: Origin.Glob({ text: pattern?.value ?? '' }), certain: false, many: !site.single && Option.isSome(site.glob) })]],
-                BraceExp: (): Step => [from, [Chunk.Unknown({ origin: Origin.Braces(), certain: false, many: true })]],
+                ExtGlob: ({ pattern }): Step => [from, [Token.Unknown({ origin: Origin.Glob({ text: pattern?.value ?? '' }), certain: false, many: !site.single && Option.isSome(site.glob) })]],
+                BraceExp: (): Step => [from, [Token.Unknown({ origin: Origin.Braces(), certain: false, many: true })]],
             }),
         );
     });
@@ -435,34 +435,32 @@ const expandWord = (word: Word | null | undefined, scope: Scope, frame: Frame): 
 
 // --- [FIELDS]
 
-const blank: Draft = { segments: [], certain: false };
-const emptySplit: Splitting = { fields: Array.empty<Draft>(), current: blank, edge: 'Start', exact: true };
+const blank: Draft = { segments: Chunk.empty(), certain: false };
+const emptySplit: Splitting = { fields: Chunk.empty(), current: blank, edge: 'Start', exact: true };
 const scatters = (segment: Segment | undefined) => segment?._tag === 'Unknown' && segment.many;
-const append =
-    (segment: Segment) =>
-    (state: Splitting): Splitting => {
-        const { segments, certain } = state.current;
-        const sure = segment._tag === 'Text' || segment.certain;
-        const { closed, current } = Match.value({ many: scatters(segment), open: Array.isReadonlyArrayNonEmpty(segments), after: scatters(segments.at(-1)) }).pipe(
-            Match.when({ many: true, open: true }, () => ({ closed: [{ segments: [...segments, segment], certain: true }], current: { segments: [segment], certain: sure } })),
-            Match.when({ many: false, after: true }, () => ({ closed: [state.current], current: { segments: [...segments, segment], certain: sure } })),
-            Match.orElse(() => ({ closed: [], current: { segments: [...segments, segment], certain: certain || sure } })),
-        );
-        return { ...state, fields: [...state.fields, ...closed], current, edge: 'Field', exact: state.exact && !scatters(segment) };
-    };
-const end =
-    (space: boolean, nulls = true) =>
-    (state: Splitting): Splitting =>
-        Match.value({ edge: state.edge, space }).pipe(
-            Match.withReturnType<Splitting>(),
-            Match.when({ edge: 'Field' }, () => ({ fields: [...state.fields, ...(nulls || Array.isReadonlyArrayNonEmpty(state.current.segments) ? [state.current] : Array.empty())], current: blank, edge: space ? 'Closed' : 'Start', exact: state.exact && state.current.certain })),
-            Match.when({ space: false }, () => ({ ...state, edge: 'Start' })),
-            Match.when({ edge: 'Closed' }, () => state),
-            Match.orElse(() => ({ ...state, edge: 'Separated' })),
-        );
-const push = (state: Splitting): Splitting => ({ ...state, fields: [...state.fields, { ...state.current, certain: true }], current: blank, edge: 'Start' });
+const append = (state: Splitting, segment: Segment): Splitting => {
+    const { segments, certain } = state.current;
+    const sure = segment._tag === 'Text' || segment.certain;
+    const many = scatters(segment);
+    const joined = Chunk.append(segments, segment);
+    const { fields, current } = Match.value({ many, open: Chunk.isNonEmpty(segments), after: segments.pipe(Chunk.last, Option.exists(scatters)) }).pipe(
+        Match.when({ many: true, open: true }, () => ({ fields: Chunk.append(state.fields, { segments: joined, certain: true }), current: { segments: Chunk.of(segment), certain: sure } })),
+        Match.when({ many: false, after: true }, () => ({ fields: Chunk.append(state.fields, state.current), current: { segments: joined, certain: sure } })),
+        Match.orElse(() => ({ fields: state.fields, current: { segments: joined, certain: certain || sure } })),
+    );
+    return { fields, current, edge: 'Field', exact: state.exact && !many };
+};
+const end = (state: Splitting, space: boolean, nulls = true): Splitting =>
+    Match.value({ edge: state.edge, space }).pipe(
+        Match.withReturnType<Splitting>(),
+        Match.when({ edge: 'Field' }, () => ({ fields: nulls || Chunk.isNonEmpty(state.current.segments) ? Chunk.append(state.fields, state.current) : state.fields, current: blank, edge: space ? 'Closed' : 'Start', exact: state.exact && state.current.certain })),
+        Match.when({ space: false }, () => ({ ...state, edge: 'Start' })),
+        Match.when({ edge: 'Closed' }, () => state),
+        Match.orElse(() => ({ ...state, edge: 'Separated' })),
+    );
+const push = (state: Splitting): Splitting => ({ ...state, fields: Chunk.append(state.fields, { ...state.current, certain: true }), current: blank, edge: 'Start' });
 const delimit = (state: Splitting): Splitting => ({ ...(state.edge === 'Closed' ? state : push(state)), edge: 'Separated' });
-const gather = (chunks: readonly Chunk[]): Draft => ({ segments: chunks.filter((chunk): chunk is Segment => chunk._tag === 'Unknown' || (chunk._tag === 'Text' && chunk.text !== '')), certain: true });
+const gather = (chunks: readonly Token[]): Draft => ({ segments: Chunk.fromIterable(chunks.values().filter((chunk): chunk is Segment => chunk._tag === 'Unknown' || (chunk._tag === 'Text' && chunk.text !== ''))), certain: true });
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -489,111 +487,112 @@ const Expansion = {
         return Option.match(site.braces ? alternate(Option.getOrElse(braces(word), () => word).parts, { dialect, split: braces }, choose) : Option.some([word.parts]), {
             onNone: () => ({ expansion: Expansion.Expanded({ ...opaque, refusals: [] }), scope }),
             onSome: (alternatives) => {
-                const [next, words] = Array.mapAccum(alternatives, scope, (from, parts) => {
+                const [expandedScope, words] = Array.mapAccum(alternatives, scope, (from, parts) => {
                     const [to, chunks] = expandParts(parts, from, frame);
                     const made = Match.value(site.single).pipe(
                         Match.when(true, () => ({ fields: [gather(chunks)], exact: true })),
-                        Match.orElse((): Pick<Splitting, 'fields' | 'exact'> => {
+                        Match.orElse(() => {
                             const ifs = separators(to);
                             const breaks = Option.map(ifs, (by) => {
                                 const [white, hard] = Array.partition(
-                                    [...by],
-                                    Filter.fromPredicate((character) => spaces.includes(character)),
-                                ).map((characters) => characters.map(RegExp.escape).join(''));
-                                return new RegExp(`(?<space>[${white ?? ''}]+)|(?<delimiter>[${hard ?? ''}])|[^${white ?? ''}${hard ?? ''}]+`, 'gu');
+                                    by,
+                                    Filter.fromPredicate((character) => ifsWhitespace.some((space) => space === character)),
+                                );
+                                const escape = (characters: readonly string[]) => characters.map(RegExp.escape).join('');
+                                const whitespace = escape(white);
+                                const delimiters = escape(hard);
+                                return new RegExp(`(?<space>[${whitespace}]+)|(?<delimiter>[${delimiters}])|[^${whitespace}${delimiters}]+`, 'gu');
                             });
-                            const glue = Option.match(ifs, { onNone: () => Option.some(' '), onSome: Iterable.head });
-                            const read = (chunk: Chunk, at: { readonly literal: boolean; readonly hard: boolean }): readonly ((state: Splitting) => Splitting)[] =>
-                                Chunk.$match(chunk, {
-                                    Break: (broken) =>
-                                        at.hard
-                                            ? [delimit]
-                                            : (broken.split && dialect.supports('ifsJoin') ? glue : Option.none()).pipe(Option.match({ onNone: () => [end(true, dialect.supports('leadingNulls'))], onSome: (between) => read(Chunk.Text({ text: between, quoted: false, split: true, glob: false, secret: false }), at) })),
-                                    Items: ({ items, spread }) =>
-                                        spread && !dialect.supports('listNulls')
-                                            ? Array.intersperse(
-                                                  items.map((item) => (String.isEmpty(item) ? Array.empty() : [append(quote(item))])),
-                                                  [push],
-                                              ).flat()
-                                            : Array.intersperse(
-                                                  items.map((item) => append(quote(item))),
-                                                  end(false),
-                                              ),
-                                    Refusal: () => [],
-                                    Unknown: (unknown) => [append(unknown)],
-                                    Text: (literal) =>
-                                        (literal.split && literal.text !== '' ? breaks : Option.none()).pipe(
-                                            Option.match({
-                                                onSome: (pattern) =>
-                                                    literal.text
-                                                        .matchAll(pattern)
-                                                        .flatMap(([piece, space, delimiter]) =>
-                                                            Match.value({ space, delimiter }).pipe(
-                                                                Match.when({ space: Match.string }, (found) => (at.hard ? Array.replicate(delimit, found.space.length) : [end(true, dialect.supports('leadingNulls'))])),
-                                                                Match.when({ delimiter: Match.string }, () => [delimit]),
-                                                                Match.orElse(() => [append({ ...literal, text: piece })]),
-                                                            ),
-                                                        )
-                                                        .toArray(),
-                                                onNone: () =>
-                                                    Match.value({ split: literal.split, empty: literal.text === '', quoted: literal.quoted }).pipe(
-                                                        Match.when({ split: false, empty: true, quoted: true }, () => [
-                                                            (state: Splitting): Splitting =>
-                                                                Match.value({ edge: state.edge, literal: at.literal }).pipe(
-                                                                    Match.when({ edge: Match.is('Field', 'Start') }, () => dialect.supports('leadingNulls')),
-                                                                    Match.when({ literal: true }, () => dialect.supports('nulls')),
-                                                                    Match.orElse(() => dialect.supports('expandedNulls')),
-                                                                )
-                                                                    ? { ...state, current: { ...state.current, certain: true }, edge: 'Field' }
-                                                                    : state,
-                                                        ]),
-                                                        Match.when({ empty: true }, () => []),
-                                                        Match.when({ split: false }, () => [append(literal)]),
-                                                        Match.orElse(() => [append(Chunk.Unknown({ origin: Origin.Variable({ name: 'IFS', origins: HashSet.empty() }), certain: false, many: true }))]),
-                                                    ),
+                            const glue = Option.match(ifs, { onNone: () => Option.some(ifsWhitespace[0]), onSome: Iterable.head });
+                            const whitespace = (state: Splitting) => end(state, true, dialect.supports('leadingNulls'));
+                            const readText = (state: Splitting, token: Extract<Token, { readonly _tag: 'Text' }>, at: { readonly literal: boolean; readonly hard: boolean }): Splitting =>
+                                Option.match(token.split && token.text !== '' ? breaks : Option.none(), {
+                                    onSome: (pattern) =>
+                                        token.text.matchAll(pattern).reduce(
+                                            (next, [piece, space, delimiter]) =>
+                                                Match.value({ space, delimiter }).pipe(
+                                                    Match.when({ space: Match.string }, ({ space: run }) => (at.hard ? pipe(Iterable.replicate(undefined, run.length), Iterable.reduce(next, delimit)) : whitespace(next))),
+                                                    Match.when({ delimiter: Match.string }, () => delimit(next)),
+                                                    Match.orElse(() => append(next, { ...token, text: piece })),
+                                                ),
+                                            state,
+                                        ),
+                                    onNone: () =>
+                                        Match.value({ empty: token.text === '', split: token.split, quoted: token.quoted }).pipe(
+                                            Match.when({ empty: true, split: false, quoted: true }, () => {
+                                                const supported = Match.value(state.edge).pipe(
+                                                    Match.when(Match.is('Field', 'Start'), () => dialect.supports('leadingNulls')),
+                                                    Match.orElse(() => dialect.supports(at.literal ? 'nulls' : 'expandedNulls')),
+                                                );
+                                                return supported ? { ...state, current: { ...state.current, certain: true }, edge: 'Field' as const } : state;
                                             }),
+                                            Match.when({ empty: true }, () => state),
+                                            Match.when({ split: false }, () => append(state, token)),
+                                            Match.orElse(() => append(state, Token.Unknown({ origin: Origin.Variable({ name: 'IFS', origins: HashSet.empty() }), certain: false, many: true }))),
                                         ),
                                 });
-                            const [region, steps] = Array.mapAccum(chunks, { open: false, listed: false, hard: false, joined: false }, (held, chunk, at) => {
-                                const lone = Chunk.$is('Items')(chunk) && chunk.items.length === 1 && chunk.items[0] === '';
-                                const regional = chunk._tag === 'Break' || (chunk._tag === 'Text' && chunk.split);
-                                const starts = regional && chunk._tag === 'Text' && !held.joined;
-                                const hard = regional && (starts ? held.listed && !dialect.supports('listSpaces') : held.hard);
-                                return [
-                                    { open: lone || (held.open && (chunk._tag === 'Refusal' || (chunk._tag === 'Text' && chunk.text === ''))), listed: chunk._tag === 'Items' && chunk.spread ? Array.isReadonlyArrayNonEmpty(chunk.items) : held.listed && !starts, hard, joined: chunk._tag === 'Break' },
-                                    held.open && lone && !dialect.supports('adjacentNulls')
-                                        ? [append(Chunk.Unknown({ origin: Origin.Bytes(), certain: true, many: false }))]
-                                        : read(chunk, { literal: at === chunks.length - 1 && Option.exists(Array.last(parts), quotes) && !Option.exists(Array.findLast(parts, Predicate.not(quotes)), positional), hard }),
-                                ] as const;
-                            });
-                            const last = steps.flat().reduce((state, step) => step(state), emptySplit);
+                            const closing = Option.exists(Array.last(parts), quotes) && !Option.exists(Array.findLast(parts, Predicate.not(quotes)), positional);
+                            const settled = chunks.reduce(
+                                (held, chunk, at) => {
+                                    const lone = chunk._tag === 'Items' && chunk.items.length === 1 && chunk.items[0] === '';
+                                    const regional = chunk._tag === 'Break' || (chunk._tag === 'Text' && chunk.split);
+                                    const starts = regional && chunk._tag === 'Text' && !held.joined;
+                                    const hard = regional && (starts ? held.listed && !dialect.supports('listSpaces') : held.hard);
+                                    const erased = chunk._tag === 'Refusal' || (chunk._tag === 'Text' && chunk.text === '');
+                                    const literal = at === chunks.length - 1 && closing;
+                                    const state = held.fields;
+                                    const fields =
+                                        held.open && lone && !dialect.supports('adjacentNulls')
+                                            ? append(state, Token.Unknown({ origin: Origin.Bytes(), certain: true, many: false }))
+                                            : Token.$match(chunk, {
+                                                  Break: ({ split }) =>
+                                                      hard
+                                                          ? delimit(state)
+                                                          : Option.match(split && dialect.supports('ifsJoin') ? glue : Option.none(), { onNone: () => whitespace(state), onSome: (separator) => readText(state, Token.Text({ text: separator, quoted: false, split: true, glob: false, secret: false }), { literal, hard }) }),
+                                                  Items: ({ items, spread }) => {
+                                                      const preserve = !spread || dialect.supports('listNulls');
+                                                      const separate = preserve ? (prior: Splitting) => end(prior, false) : push;
+                                                      return items.reduce((prior, item, index) => {
+                                                          const next = index === 0 ? prior : separate(prior);
+                                                          return preserve || item !== '' ? append(next, quote(item)) : next;
+                                                      }, state);
+                                                  },
+                                                  Refusal: () => state,
+                                                  Unknown: (unknown) => append(state, unknown),
+                                                  Text: (token) => readText(state, token, { literal, hard }),
+                                              });
+                                    return { open: lone || (held.open && erased), listed: chunk._tag === 'Items' && chunk.spread ? Array.isReadonlyArrayNonEmpty(chunk.items) : held.listed && !starts, hard, joined: chunk._tag === 'Break', fields };
+                                },
+                                { open: false, listed: false, hard: false, joined: false, fields: emptySplit },
+                            );
+                            const last = settled.fields;
                             const open = last.edge === 'Field';
-                            const isListed = region.listed && !dialect.supports('listNulls');
-                            const fields = open || isListed ? [...last.fields, { ...last.current, certain: last.current.certain || !open }] : last.fields;
+                            const isListed = settled.listed && !dialect.supports('listNulls');
+                            const fields = Chunk.toReadonlyArray(open || isListed ? Chunk.append(last.fields, { ...last.current, certain: last.current.certain || !open }) : last.fields);
                             return {
                                 fields: Array.isReadonlyArrayEmpty(fields) && chunks.every((chunk) => chunk._tag === 'Refusal' || (chunk._tag === 'Text' && chunk.text === '')) && chunks.some((chunk) => chunk._tag === 'Text' && chunk.quoted) ? [{ ...blank, certain: true }] : fields,
                                 exact: last.exact && (!open || last.current.certain),
                             };
                         }),
                     );
-                    const equated = made.fields.map((draft): readonly [Draft, readonly Chunk[]] => {
-                        const written = Array.dropWhile(draft.segments, Predicate.not(Chunk.$is('Text')));
+                    const equated = made.fields.map((draft): readonly [Draft, readonly Token[]] => {
+                        const written = Array.dropWhile(draft.segments, Predicate.not(Token.$is('Text')));
                         return Array.head(written).pipe(
                             Option.filter((segment) => dialect.options.equals && !site.single && segment._tag === 'Text' && segment.glob && !segment.quoted && segment.text.startsWith('=') && (segment.text.length > 1 || written.length > 1)),
                             Option.match({
-                                onNone: (): readonly [Draft, readonly Chunk[]] => [draft, []],
+                                onNone: (): readonly [Draft, readonly Token[]] => [draft, []],
                                 onSome: () => {
                                     const origin = Origin.Command({ name: written.some((segment) => segment._tag === 'Text' && segment.secret) ? Option.none() : Option.map(spell(written), (whole) => whole.slice(1)) });
-                                    return [{ segments: [Chunk.Unknown({ origin, certain: true, many: false })], certain: draft.certain }, [Chunk.Refusal({ origin, certain: false })]];
+                                    return [{ segments: Chunk.of(Token.Unknown({ origin, certain: true, many: false })), certain: draft.certain }, [Token.Refusal({ origin, certain: false })]];
                                 },
                             }),
                         );
                     });
                     return [to, { exact: made.exact, fields: kept && Array.isReadonlyArrayEmpty(equated) ? [{ ...blank, certain: true }] : equated.map(([draft]) => draft), chunks: [...chunks, ...equated.flatMap(([, refusals]) => refusals)] }] as const;
                 });
-                const fields = words.flatMap((made) => made.fields.map((draft) => Field.fromSegments(draft.segments, dialect, site.glob)));
+                const fields = words.flatMap((made) => made.fields.map((draft) => Field.fromSegments(Chunk.toReadonlyArray(draft.segments), dialect, site.glob)));
                 const exact = words.every((made) => made.exact) && !fields.some(Struct.get('isPathGlob'));
-                const refusals = [...words.flatMap(({ chunks }) => chunks.filter(Chunk.$is('Refusal'))), ...Array.filterMap(fields, Filter.fromPredicateOption(Struct.get('refusedGlob'))).map((origin) => ({ origin, certain: false }))];
+                const refusals = [...words.flatMap(({ chunks }) => chunks.filter(Token.$is('Refusal'))), ...Array.filterMap(fields, Filter.fromPredicateOption(Struct.get('refusedGlob'))).map((origin) => ({ origin, certain: false }))];
                 return {
                     expansion: Array.findFirst(refusals, Struct.get('certain')).pipe(
                         Option.map(Struct.get('origin')),
@@ -601,13 +600,13 @@ const Expansion = {
                         Option.match({
                             onNone: () =>
                                 Expansion.Expanded({
-                                    ...(kept && words.some(({ chunks }) => chunks.some((chunk) => Chunk.$is('Break')(chunk) || (Chunk.$is('Items')(chunk) && chunk.items.length > 1))) ? opaque : { fields, exact }),
+                                    ...(kept && words.some(({ chunks }) => chunks.some((chunk) => Token.$is('Break')(chunk) || (Token.$is('Items')(chunk) && chunk.items.length > 1))) ? opaque : { fields, exact }),
                                     refusals: [...refusals.map(({ origin }) => origin), ...(site.sole && !exact ? [Origin.Ambiguous()] : Array.empty())],
                                 }),
                             onSome: (origin) => Expansion.Refused({ origin }),
                         }),
                     ),
-                    scope: next,
+                    scope: expandedScope,
                 };
             },
         });

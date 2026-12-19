@@ -8,7 +8,6 @@
     },
     "devDependencies": {
         "@nx/devkit": "catalog:",
-        "@rasm/benchmark": "workspace:*",
         "@rasm/nx": "workspace:*",
         "@rasm/nx-dotnet": "workspace:*",
         "@rasm/testing-nx": "workspace:*",

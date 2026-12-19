@@ -2,17 +2,17 @@ import { inspect } from 'node:util';
 import { assert, layer } from '@effect/vitest';
 import { assertFalse, assertTrue } from '@effect/vitest/utils';
 import { Shell } from '@rasm/shell/shell';
-import { Effect, Formatter, Layer, Option, Redactable, Redacted, Schema, Struct } from 'effect';
-import { InstalledDialects } from '#/installed-dialects';
+import { Effect, Formatter, Option, Redactable, Redacted, Schema, Struct } from 'effect';
+import { installedDialects } from '#/installed-dialects';
 import { RealShell } from '#/real-shell';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true })('script', (it) => {
+layer(installedDialects.layer, { excludeTestServices: true })('script', (it) => {
     it.effect(
         'executes redacted holes with their secrets while every display, serialization, and argv view hides them',
         Effect.fnUntraced(function* () {
-            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
+            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);
             const secret = 'hunter2 "and" it\'s';
             const built = yield* shell.script(named.bash)`rec ${Redacted.make(secret)} "${Redacted.make(secret, { label: 'token' })}" ${['open', Redacted.make(secret)]} plain`;
             const [{ records }, json] = yield* Effect.all([realShell.run(built.argv()), Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Unknown))(built)]);
@@ -31,7 +31,7 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
     it.effect(
         'keeps unredacted scripts plain in argv and forwards trailing operands to the real shell',
         Effect.fnUntraced(function* () {
-            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, InstalledDialects]);
+            const [shell, realShell, { named }] = yield* Effect.all([Shell, RealShell, installedDialects.service]);
             const script = yield* shell.read('rec "$0" "$@"', { dialect: named.bash });
             const argv = script.argv('alpha', 'two words');
             const ran = yield* realShell.run(argv);
@@ -45,7 +45,7 @@ layer(Layer.effectContext(InstalledDialects.open), { excludeTestServices: true }
     it.effect(
         'returns known text only for exact unredacted words',
         Effect.fnUntraced(function* () {
-            const [shell, { named }] = yield* Effect.all([Shell, InstalledDialects]);
+            const [shell, { named }] = yield* Effect.all([Shell, installedDialects.service]);
             const script = yield* shell.script(named.bash)`rec plain ${Redacted.make('secret')} *.txt "$$"`;
             assert.deepStrictEqual(
                 script.tree.nodes('Word').map((word) => script.text(word)),

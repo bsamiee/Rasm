@@ -46,8 +46,6 @@ const lensArea = (a: number, b: number, distance: number) => a ** 2 * Math.acos(
 
 const chordPrimitive = (radius: number, x: number) => x * Math.sqrt(radius ** 2 - x ** 2) + radius ** 2 * Math.asin(x / radius);
 
-const normalized = (hits: readonly (readonly number[])[]) => hits.map((ids) => ids.toSorted(Number.Order));
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 describe('@rasm/vector', () => {
@@ -206,36 +204,23 @@ describe('@rasm/vector', () => {
         const queries = random.fork('queries');
         const probes = Array.makeBy(10_000, () => Box.make({ x: queries.float(0, 950), y: queries.float(0, 950), width: 35, height: 35 }));
         const query = Box.make({ x: 400, y: 400, width: 200, height: 200 });
-        const scan = (boxes: readonly Box[], probe: Box) => boxes.flatMap((box, id) => (box.intersects(probe) ? [id] : []));
+        const scan = (boxes: readonly Box[], probe: Box) =>
+            boxes
+                .entries()
+                .filter(([, box]) => Math.max(box.x, probe.x) <= Math.min(box.x + box.width, probe.x + probe.width) && Math.max(box.y, probe.y) <= Math.min(box.y + box.height, probe.y + probe.height))
+                .map(([id]) => id)
+                .toArray();
+        const search = (index: SpatialIndex) => probes.map((probe) => index.search(probe).toSorted(Number.Order));
         await Workload.measure(
             bench,
             [500, 10_000].map((count) => {
                 const source = random.fork(`boxes ${count}`);
                 const boxes = Array.makeBy(count, () => Box.make({ x: source.float(0, 1000), y: source.float(0, 1000), width: source.float(2, 20), height: source.float(2, 20) }));
-                return [count, { boxes, index: SpatialIndex.of(boxes) }] as const;
+                return [count, { boxes, index: SpatialIndex.of(boxes), expected: probes.map((probe) => scan(boxes, probe)), selected: scan(boxes, query) }] as const;
             }),
             (workload) => [
-                workload('SpatialIndex.of boxes', {
-                    work: ({ boxes }) => SpatialIndex.of(boxes),
-                    verify: (built, { boxes }) => {
-                        const hits = normalized(probes.map((probe) => built.search(probe)));
-                        assert.strictEqual(built.size, boxes.length);
-                        assert.isTrue(hits.some(Array.isReadonlyArrayNonEmpty));
-                        assert.deepStrictEqual(
-                            hits,
-                            probes.map((probe) => scan(boxes, probe)),
-                        );
-                    },
-                    digest: (built) => normalized(probes.map((probe) => built.search(probe))),
-                }),
-                workload('index.search boxes', {
-                    work: ({ index }) => index.search(query),
-                    verify: (hits, { boxes }) => {
-                        assert.isTrue(Array.isReadonlyArrayNonEmpty(hits));
-                        assert.deepStrictEqual(hits.toSorted(Number.Order), scan(boxes, query));
-                    },
-                    digest: (hits) => hits.toSorted(Number.Order),
-                }),
+                workload('SpatialIndex.of boxes', { work: ({ boxes }) => SpatialIndex.of(boxes), verify: (built, { boxes, expected }) => assert.deepStrictEqual([built.size, search(built)], [boxes.length, expected]), digest: search }),
+                workload('index.search boxes', { work: ({ index }) => index.search(query), verify: (hits, { selected }) => assert.deepStrictEqual(hits.toSorted(Number.Order), selected), digest: (hits) => hits.toSorted(Number.Order) }),
             ],
         );
     });

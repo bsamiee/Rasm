@@ -15,8 +15,7 @@ import { test } from '#/cargo-workspace';
 const WORKSPACE = '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n';
 const ONE = 'pub fn one() -> u32 {\n    1\n}\n';
 const UNWINDING = `#[cfg(panic = "abort")]\ncompile_error!("unwinding required");\n\n${ONE}`;
-const DEPENDS_ON_KIT = '\n[dependencies]\nkit = { path = "../kit", version = "0.1.0" }\n';
-const PACKAGES = { kit: { files: { 'src/lib.rs': ONE } }, app: { manifest: DEPENDS_ON_KIT, files: { 'src/main.rs': 'fn main() {\n    println!("{} {}", kit::one(), if cfg!(panic = "abort") { "abort" } else { "unwind" });\n}\n' } } };
+const PACKAGES = { kit: { files: { 'src/lib.rs': ONE } }, app: { manifest: '\n[dependencies]\nkit = { path = "../kit", version = "0.1.0" }\n', files: { 'src/main.rs': 'fn main() {\n    println!("{} {}", kit::one(), if cfg!(panic = "abort") { "abort" } else { "unwind" });\n}\n' } } };
 const LINTS = { lints: { manifest: 'publish = false\n\n[lib]\ncrate-type = ["cdylib"]\n', files: { 'src/lib.rs': '' } } };
 const LINTED = `${WORKSPACE}\n[workspace.metadata.dylint]\nlibraries = [{ path = "crates/lints" }]\n`;
 const NEXTEST = { '.config/nextest.toml': '[profile.default]\nfail-fast = false\n' };
@@ -233,7 +232,7 @@ describe('nx-release-publish', () => {
         { registry: 'the one private registry of the publish list', manifest: 'publish = ["private"]\n', credential: 'CARGO_REGISTRIES_PRIVATE_TOKEN', index: 'https://registry.example.com/api/index/3/a/app', command: 'publish --package app --registry private --locked' },
     ])('publishes a crate its index lacks to $registry with $credential', async ({ manifest, credential, index, command }, { workspace, crates }) => {
         workspace.install(import.meta.resolve('nx/package.json'));
-        crates({ ...PACKAGES, app: { ...PACKAGES.app, manifest: `${manifest}${DEPENDS_ON_KIT}` } })
+        crates({ ...PACKAGES, app: { ...PACKAGES.app, manifest: manifest + PACKAGES.app.manifest } })
             .write({ '.cargo/config.toml': '[registries.private]\nindex = "sparse+https://registry.example.com/api/index"\n', '.gitignore': '.bin\n*.txt\nnode_modules\n', 'nx.json': '{ "release": { "projects": ["*"], "projectsRelationship": "independent" } }' })
             .committed('app@0.1.0');
         const graph = await workspace.graph(rust);

@@ -14,10 +14,9 @@ import messages from '#/server-messages.json' with { type: 'json' };
 
 const INSTANCE_42 = Schema.decodeSync(Instance.fields.instance)('42@100');
 const INSTANCE_81 = Schema.decodeSync(Instance.fields.instance)('81@300');
-const APP_URL = 'file:///Applications/Canvas.app/';
-const APP = { name: 'Canvas', identifier: 'example.canvas', url: APP_URL, activationPolicy: 'regular' } as const;
+const APP = { name: 'Canvas', identifier: 'example.canvas', url: 'file:///Applications/Canvas.app/', activationPolicy: 'regular' } as const;
 const RUNNING = { _tag: 'running', active: false, status: { _tag: 'responding' }, windows: [] } as const;
-const PROCESS = { instance: INSTANCE_42, identifier: APP.identifier, url: APP_URL, state: RUNNING, listeningPorts: [] } as const;
+const PROCESS = { ...Struct.pick(APP, ['identifier', 'url']), instance: INSTANCE_42, state: RUNNING, listeningPorts: [] } as const;
 const LISTED = { _tag: 'installations', installations: [APP], unreadable: [] } as const;
 const INSTANCES = { _tag: 'instances', read: [PROCESS] } as const;
 const READY = [LISTED, INSTANCES] as const;
@@ -33,7 +32,8 @@ const Request = Schema.TaggedStruct('Request', { id: Schema.Union([Schema.String
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const decodeRequest = Schema.decodeUnknownResult(Request);
-const decodeUnknownArray = Schema.decodeUnknownEffect(Schema.Array(Schema.Unknown));
+const decodeLog = Schema.decodeUnknownEffect(Schema.Array(Schema.Unknown));
+const encodeMessage = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
 
 const rewritten = <S extends Schema.Top & { readonly DecodingServices: never; readonly EncodingServices: never }>(schema: S, message: unknown) => {
     const codec = Schema.toCodecJson(schema);
@@ -43,21 +43,19 @@ const rewritten = <S extends Schema.Top & { readonly DecodingServices: never; re
 const makeServerProcess = Effect.gen(function* () {
     const [requests, output, exit] = yield* Effect.all([Queue.unbounded<typeof Request.Type>(), Queue.unbounded<string, Cause.Done>(), Deferred.make<ChildProcessSpawner.ExitCode>()]);
     const parser = RpcSerialization.ndJsonRpc().makeUnsafe();
-    const send = (message: Schema.Json) => Schema.encodeEffect(Schema.fromJsonString(Schema.Json))(message).pipe(Effect.flatMap((encoded) => Queue.offer(output, `${encoded}\n`)));
+    const send = (message: Schema.Json) => Queue.offer(output, `${encodeMessage(message)}\n`);
     const stdout = Stream.fromQueue(output).pipe(Stream.encodeText);
-    const close = Deferred.succeed(exit, ChildProcessSpawner.ExitCode(1)).pipe(Effect.andThen(Queue.end(output)), Effect.asVoid);
+    const exitCode = Deferred.await(exit);
+    const close = exit.pipe(Deferred.succeed(ChildProcessSpawner.ExitCode(1)), Effect.andThen(Queue.end(output)));
     const handle = ChildProcessSpawner.makeHandle({
         pid: ChildProcessSpawner.ProcessId(1),
-        exitCode: Deferred.await(exit),
-        exitStatus: exit.pipe(
-            Deferred.await,
-            Effect.map((code) => ({ _tag: 'Exited', code })),
-        ),
+        exitCode,
+        exitStatus: Effect.map(exitCode, (code) => ({ _tag: 'Exited', code })),
         isRunning: exit.pipe(
             Deferred.isDone,
             Effect.map((done) => !done),
         ),
-        kill: () => close,
+        kill: () => Effect.asVoid(close),
         stdin: Sink.forEach((bytes: Uint8Array) =>
             Queue.offerAll(
                 requests,
@@ -92,7 +90,7 @@ const openClient = Effect.gen(function* () {
     const peer = yield* Queue.take(peers);
     const subscription = yield* peer.take;
     assert.strictEqual(subscription.tag, 'subscribe');
-    return { started, ended, peer, subscription: subscription.id, reconnect: Queue.take(peers), log: Queue.take(logs) };
+    return { started, ended, peer, subscription: subscription.id, peers, log: Queue.take(logs) };
 });
 
 const connectedClient = Effect.gen(function* () {
@@ -105,7 +103,7 @@ const connectedClient = Effect.gen(function* () {
 const launched = Effect.fnUntraced(function* (...events: readonly Schema.Json[]) {
     const { client, peer } = yield* connectedClient;
     const notified = yield* Ref.make<readonly string[]>([]);
-    const launch = yield* client.launch({ url: new URL(APP_URL) }, ({ instance }) => Ref.update(notified, Array.append(instance))).pipe(Effect.result, Effect.forkChild({ startImmediately: true }));
+    const launch = yield* client.launch({ url: new URL(APP.url) }, ({ instance }) => Ref.update(notified, Array.append(instance))).pipe(Effect.result, Effect.forkChild({ startImmediately: true }));
     const request = yield* peer.take;
     yield* Effect.forEach(events, (event) => peer.push(request.id, event), { discard: true });
     yield* peer.finish(request.id);
@@ -143,7 +141,7 @@ describe('AutomationClient.Rpcs', () => {
 describe('AutomationClient subscription', () => {
     it.effect.each([
         { first: LISTED, newer: { ...LISTED, installations: [{ ...APP, name: 'Canvas 2' }] }, second: INSTANCES, names: ['Canvas 2'], instances: ['42@100'] },
-        { first: INSTANCES, newer: { ...INSTANCES, read: [{ ...PROCESS, instance: '81@300' }] }, second: LISTED, names: ['Canvas'], instances: ['81@300'] },
+        { first: INSTANCES, newer: { ...INSTANCES, read: [{ ...PROCESS, instance: INSTANCE_81 }] }, second: LISTED, names: ['Canvas'], instances: ['81@300'] },
     ])(
         'starts on the newest of each snapshot when $first._tag arrive first',
         Effect.fnUntraced(function* ({ first, newer, second, names, instances }) {
@@ -173,7 +171,7 @@ describe('AutomationClient subscription', () => {
             yield* peer.push(subscription, LISTED, { _tag: 'instances', read: { $error: FAILURE } });
             const diagnosed = yield* log;
             assert.strictEqual(diagnosed.logLevel, 'Warn');
-            assert.include(yield* decodeUnknownArray(diagnosed.message), 'instances read failed');
+            assert.include(yield* decodeLog(diagnosed.message), 'instances read failed');
             assertUndefined(started.pollUnsafe());
             yield* peer.push(subscription, INSTANCES);
             const client = yield* Fiber.join(started);
@@ -199,9 +197,9 @@ describe('AutomationClient subscription', () => {
             const undecoded = yield* log;
             const failed = yield* log;
             assert.strictEqual(undecoded.logLevel, 'Error');
-            assert.include(yield* decodeUnknownArray(undecoded.message), 'server push decode failed');
+            assert.include(yield* decodeLog(undecoded.message), 'server push decode failed');
             assert.strictEqual(failed.logLevel, 'Warn');
-            assert.include(yield* decodeUnknownArray(failed.message), 'session read failed');
+            assert.include(yield* decodeLog(failed.message), 'session read failed');
             assert.deepStrictEqual((yield* SubscriptionRef.get(client.running)).map(Struct.get('instance')), ['42@100']);
             assert.deepStrictEqual(yield* client.session, Option.some({ onConsole: true, locked: true, asleep: false, secureInput: false }));
         }),
@@ -210,13 +208,14 @@ describe('AutomationClient subscription', () => {
     it.effect(
         'subscribes again after the server ends, publishing through the same references',
         Effect.fnUntraced(function* () {
-            const { client, peer, reconnect, log } = yield* connectedClient;
+            const { client, peer, peers, log } = yield* connectedClient;
             const connections = yield* client.connected.pipe(Stream.take(2), Stream.runCollect, Effect.forkChild({ startImmediately: true }));
             yield* peer.close;
             const diagnosed = yield* log;
-            assert.include(yield* decodeUnknownArray(diagnosed.message), 'server connection ended, resubscribing');
+            assert.include(yield* decodeLog(diagnosed.message), 'server connection ended, resubscribing');
+            assert.strictEqual(yield* Queue.size(peers), 0);
             yield* TestClock.adjust('5 seconds');
-            const next = yield* reconnect;
+            const next = yield* Queue.take(peers);
             const request = yield* next.take;
             assert.strictEqual(request.tag, 'subscribe');
             yield* next.push(request.id, { ...LISTED, installations: [{ ...APP, name: 'Canvas Restored' }] });
@@ -234,11 +233,11 @@ describe('AutomationClient subscription', () => {
     it.effect(
         'ends once a restarted server exits before answering',
         Effect.fnUntraced(function* () {
-            const { peer, reconnect, ended } = yield* connectedClient;
+            const { peer, peers, ended } = yield* connectedClient;
             const watching = yield* ended.pipe(Effect.flip, Effect.forkChild({ startImmediately: true }));
             yield* peer.close;
             yield* TestClock.adjust('5 seconds');
-            const next = yield* reconnect;
+            const next = yield* Queue.take(peers);
             yield* next.take;
             yield* next.close;
             const failure = yield* Fiber.join(watching);
@@ -250,10 +249,11 @@ describe('AutomationClient subscription', () => {
 
 describe('AutomationClient.launch', () => {
     it.effect(
-        'asks for a plain launch of a lone URL',
+        'launches a lone URL with empty options and receives the instance alone',
         Effect.fnUntraced(function* () {
-            const { request } = yield* launched(LAUNCHED);
-            assert.deepStrictEqual({ tag: request.tag, payload: request.payload }, { tag: 'launch', payload: { url: APP_URL, documents: [], arguments: [], environment: {}, new: false, opening: {} } });
+            const { request, result } = yield* launched(LAUNCHED);
+            assert.deepStrictEqual({ tag: request.tag, payload: request.payload }, { tag: 'launch', payload: { url: APP.url, documents: [], arguments: [], environment: {}, new: false, opening: {} } });
+            assert.deepStrictEqual(yield* Effect.fromResult(result), { ...LAUNCHED, opened: Option.none(), state: Option.none(), failed: [] });
         }),
     );
 
@@ -277,16 +277,8 @@ describe('AutomationClient.launch', () => {
         }),
     );
 
-    it.effect(
-        'returns neither state nor reply when the server sends none',
-        Effect.fnUntraced(function* () {
-            const { result } = yield* launched(LAUNCHED);
-            assert.deepStrictEqual(yield* Effect.fromResult(result), { ...LAUNCHED, opened: Option.none(), state: Option.none(), failed: [] });
-        }),
-    );
-
     it.effect.each([
-        { name: 'is cancelled when the server launches nothing', events: [], expected: { _tag: 'AutomationError', reason: 'cancelled', values: [], message: `launch ${APP_URL} cancelled` } },
+        { name: 'is cancelled when the server launches nothing', events: [], expected: { _tag: 'AutomationError', reason: 'cancelled', values: [], message: `launch ${APP.url} cancelled` } },
         { name: 'fails with its only failure', events: [{ _tag: 'failed', failure: FAILURE }], expected: FAILURE },
         {
             name: 'fails with its first failure, listing the messages of the rest',

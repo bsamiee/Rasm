@@ -85,7 +85,6 @@ type ImportResult = PackageClosure & { readonly files: readonly string[]; readon
 const NON_FORWARDING_VERBS = new Set(['build', 'codegen', 'typegen']);
 const RELEASE_PUBLISH = 'nx-release-publish';
 const TOOL_SEPARATOR = '--';
-const DIGEST_CACHE_KEY = '__plugin_digest__';
 const PROJECT_MANIFESTS = ['project.json', 'package.json'] as const;
 const SCOPED_EXECUTORS = new Set(['run', 'clean', 'upgrade'].map((n) => `${NxWorkspace.library.name}:${n}`));
 const SPREAD_OPTION_KEYS = new Set(['commands', 'directories', 'folders', 'patterns', 'cacheCommands', 'cacheFolders', 'cachePatterns', 'channels']);
@@ -492,9 +491,11 @@ const Plugin = Object.assign(
                     const digestCache = new PluginCache<typeof DigestEntry.Encoded>(`${cachePrefix}-digest.hash`);
                     const manifest = NxWorkspace.findManifest(url);
                     const portable = (at: string) => Option.getOrElse(Option.liftPredicate(NxWorkspace.relativize(workspaceRoot, at), NxWorkspace.isWorkspacePath), () => at);
+                    const source = fileURLToPath(url);
+                    const entry = portable(source);
                     const manifestPortable = UndefinedOr.map(manifest, portable);
                     const manifestHash = manifest === undefined ? '' : (hashFileMemo(manifest) ?? '');
-                    return decodeDigestCache(digestCache.get(DIGEST_CACHE_KEY)).pipe(
+                    return decodeDigestCache(digestCache.get(entry)).pipe(
                         Option.filter((e) => e.manifest === manifestPortable && e.manifestHash === manifestHash && e.files.every((f, i) => hashFileMemo(isAbsolute(f) ? f : join(workspaceRoot, f)) === e.hashes[i])),
                         Option.match({
                             onSome: Struct.get('code'),
@@ -503,13 +504,13 @@ const Plugin = Object.assign(
                                 const read = Array.dedupe(
                                     imports({
                                         workspaceRoot,
-                                        files: [fileURLToPath(url), ...Array.fromNullishOr(UndefinedOr.liftThrowable(createRequire(url).resolve)('#/worker')), import.meta.filename],
+                                        files: [source, ...Array.fromNullishOr(UndefinedOr.liftThrowable(createRequire(url).resolve)('#/worker')), import.meta.filename],
                                         follow: (at: string) => !realpathMemo(at).split(sep).includes('node_modules') || (owner !== undefined && NxWorkspace.isContained(relative(owner, at))),
                                     }).files,
                                 ).filter((at) => !at.endsWith('/**/*'));
                                 const hashes = read.map(hashFileMemo);
                                 const code = hashArray([pluginName, NxWorkspace.library.version ?? '', manifestHash, ...hashes.map((h) => h ?? '')]);
-                                digestCache.set(DIGEST_CACHE_KEY, { files: read.map(portable), hashes, ...(manifestPortable !== undefined && { manifest: manifestPortable }), manifestHash, code });
+                                digestCache.set(entry, { files: read.map(portable), hashes, ...(manifestPortable !== undefined && { manifest: manifestPortable }), manifestHash, code });
                                 (getDaemonClientEnvGeneration() === envGen ? [digestCache] : []).forEach((h) => h.writeToDisk());
                                 return code;
                             },

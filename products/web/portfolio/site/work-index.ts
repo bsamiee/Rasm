@@ -1,14 +1,9 @@
 import { SectionNav } from '@rasm/web-ui/navigation/section-nav';
-import { Array, Option, Schema } from 'effect';
+import { Array, Option } from 'effect';
 import type { Html } from 'effect/ui/html';
 import { Labels } from '#/model/labels';
 import type { Portfolio } from '#/model/portfolio';
 import { SiteNavigation } from '#/site/navigation';
-
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-const encodeAnchor = Schema.encodeSync(SiteNavigation.Anchor);
-const decodeAnchor = Schema.decodeUnknownOption(SiteNavigation.Anchor);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
@@ -23,7 +18,8 @@ const WorkIndex = <Msg>(
                 h.a.class('eyebrow', 'hint').attr('href', SiteNavigation.workAnchor.href).children('Index'),
                 Array.match(options.entries, {
                     onEmpty: () => h.a.class('quiet-link').attr('href', SiteNavigation.workAnchor.href).children('Selected work'),
-                    onNonEmpty: (listed) => SectionNav(h, { key: 'sections', props: { sections: Array.map(listed, (entry) => ({ id: encodeAnchor(entry.id), label: Labels.entryTitle(entry) })), orientation: 'vertical' }, onEmit: { Navigated: ({ id }) => options.onRested(Option.flatMap(id, decodeAnchor)) } }),
+                    onNonEmpty: (listed) =>
+                        SectionNav(h, { key: 'sections', props: { sections: Array.map(listed, (entry) => ({ id: SiteNavigation.encodeAnchor(entry.id), label: Labels.entryTitle(entry) })), orientation: 'vertical' }, onEmit: { Navigated: ({ id }) => options.onRested(Option.flatMap(id, SiteNavigation.decodeAnchor)) } }),
                 }),
             ),
         Array.isReadonlyArrayNonEmpty(options.entries)

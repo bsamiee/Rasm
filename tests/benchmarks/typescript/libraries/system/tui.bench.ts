@@ -9,7 +9,7 @@ import { assert, describe, it } from 'vitest';
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ROWS = 20;
-const QUERY = 'cobalt glass';
+const queryMessage = { _tag: 'Queried', query: 'cobalt glass' } as const;
 const MATERIALS = ['amber', 'bronze', 'cobalt', 'copper', 'granite', 'jade', 'marble', 'onyx', 'quartz', 'slate'];
 const FINISHES = ['stone', 'clay', 'glass', 'plate', 'tile', 'panel'];
 
@@ -29,21 +29,21 @@ describe('@rasm/tui', () => {
                             root.root.send(message);
                             return root.expect(Locator.text(label)).toHaveCount(rows);
                         }).pipe(Effect.andThen(Effect.sync(() => root.root.model())));
-                    const first = Array.getUnsafe(items, 0).label;
+                    const [{ label: first }] = items;
                     yield* show({ _tag: 'Resized', height: ROWS }, first);
                     return [
                         count,
                         {
                             count,
-                            search: show({ _tag: 'Queried', query: QUERY }, QUERY, Math.min(ROWS, items.filter(({ label }) => label.startsWith(QUERY)).length)).pipe(Effect.tap(show({ _tag: 'Queried', query: '' }, first))),
-                            travel: show({ _tag: 'Last' }, Array.getUnsafe(items, count - 1).label).pipe(Effect.tap(show({ _tag: 'First' }, first))),
+                            search: show(queryMessage, queryMessage.query, Math.min(ROWS, items.filter(({ label }) => label.startsWith(queryMessage.query)).length)).pipe(Effect.tap(show({ ...queryMessage, query: '' }, first))),
+                            travel: show({ _tag: 'Last' }, Array.lastNonEmpty(items).label).pipe(Effect.tap(show({ _tag: 'First' }, first))),
                         },
                     ] as const;
                 }),
             );
             yield* Effect.promise(() =>
                 Workload.measure(bench, inputs, (workload) => [
-                    workload('list.Queried+cleared items', { work: ({ search }) => run(search), verify: (model) => assert.deepStrictEqual([model?.query, model?.cursor, model?.viewport.offset], [QUERY, 0, 0]) }),
+                    workload('list.Queried+cleared items', { work: ({ search }) => run(search), verify: (model) => assert.deepStrictEqual([model?.query, model?.cursor, model?.viewport.offset], [queryMessage.query, 0, 0]) }),
                     workload('list.Last+First items', { work: ({ travel }) => run(travel), verify: (model, { count }) => assert.deepStrictEqual([model?.cursor, model?.viewport.offset], [count - 1, count - ROWS]) }),
                 ]),
             );

@@ -40,7 +40,7 @@ const spawner = Effect.fnUntraced(function* (channels: readonly (typeof Channel.
     const [fs, inherited] = yield* Effect.all([FileSystem.FileSystem, ChildProcessSpawner.ChildProcessSpawner]);
     const tmp = yield* fs.makeTempDirectoryScoped();
     const home = join(tmp, 'home');
-    yield* fs.makeDirectory(home);
+    yield* Effect.forEach(platform === 'darwin' ? ['Library/Application Support', 'Documents', 'Downloads'] : ['.'], (folder) => fs.makeDirectory(join(home, folder), { recursive: true }), { discard: true });
     const excluded = Record.collect(CHANNELS, (channel, pattern) => (channels.includes(channel) ? [] : [pattern])).flat();
     const allowed = (name: string) => !PRIVATE.test(name) && !excluded.some((pattern) => pattern.test(name));
     const owner = platform === 'darwin' && channels.includes('profile') ? userInfo().homedir : undefined;

@@ -3,7 +3,7 @@ import { create, createFileRegistry, fromBinary, fromJson, type MessageInitShape
 import { DurationSchema, FieldDescriptorProto_Label, FieldDescriptorProto_Type, FieldOptionsSchema, file_google_protobuf_duration, file_google_protobuf_timestamp, FileDescriptorProtoSchema, FileDescriptorSetSchema, TimestampSchema } from '@bufbuild/protobuf/wkt';
 import { createValidator } from '@bufbuild/protovalidate';
 import { field, FieldRulesSchema, file_buf_validate_validate } from '@bufbuild/protovalidate/gen/buf/validate/validate_pb.js';
-import { PROTOBUF_TYPE, ProtobufDeserializer, SchemaId, SerdeType, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
+import { PROTOBUF_TYPE, ProtobufDeserializer, SerdeType, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
 import { assert, expect, it, layer } from '@effect/vitest';
 import { SchemaRegistry } from '@rasm/schema-registry/client';
 import { ProtobufFormat } from '@rasm/schema-registry/formats/protobuf';
@@ -145,7 +145,7 @@ it('describes a file for the registry as one base64 FileDescriptorProto', () => 
     assert.deepStrictEqual(fromBinary(FileDescriptorProtoSchema, Buffer.from(info.schema, 'base64')), file_google_protobuf_timestamp.proto);
 });
 
-layer(memoryRegistry, { buildPerTest: true })('ProtobufFormat.codec', (methods) => {
+layer(memoryRegistry.layer, { buildPerTest: true })('ProtobufFormat.codec', (methods) => {
     methods.effect(
         'registers its schema and writes a message that the Confluent deserializer reads',
         Effect.fnUntraced(function* () {
@@ -161,11 +161,9 @@ layer(memoryRegistry, { buildPerTest: true })('ProtobufFormat.codec', (methods) 
     methods.effect(
         'reads a message framed with its message index',
         Effect.fnUntraced(function* () {
-            const { call } = yield* SchemaRegistry;
-            const info = yield* Effect.fromResult(ProtobufFormat.toSchemaInfo(file_google_protobuf_timestamp));
-            const id = yield* call('timers-value', (client) => client.register('timers-value', info, false));
+            const info = { schemaType: PROTOBUF_TYPE, schema: toBinary(FileDescriptorProtoSchema, file_google_protobuf_timestamp.proto).toBase64() };
+            const framed = yield* memoryRegistry.frame('timers', info, Uint8Array.fromHex('08131080e59a77'), [0]);
             const codec = yield* ProtobufFormat.codec(TimestampSchema, { subjectNameStrategyType: SubjectNameStrategyType.TOPIC });
-            const framed = Buffer.concat([new SchemaId(PROTOBUF_TYPE, id, undefined, [0]).idToBytes(), Buffer.from('08131080e59a77', 'hex')]);
             assert.deepStrictEqual(yield* codec.decode('timers', framed), create(TimestampSchema, { seconds: 19n, nanos: 250_000_000 }));
         }),
     );

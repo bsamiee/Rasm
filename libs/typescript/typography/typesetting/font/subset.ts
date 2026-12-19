@@ -7,6 +7,7 @@ import { woff2Encode } from 'woff-lib/woff2/encode';
 import { TypographyError } from '#/errors';
 import type { Face } from '#/font/face';
 import { Tag } from '#/font/tag';
+import { initial } from '#/style/initial';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -19,10 +20,10 @@ const SHARED = new Set([Script.Common, Script.Inherited]);
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-const Codepoints = Schema.Array(Schema.Finite.check(Schema.isUint32())).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([])));
+const Codepoints = Schema.Array(Schema.Finite.check(Schema.isUint32())).pipe(initial(Effect.succeed([])));
 const Unicodes = Schema.TaggedUnion({ All: {}, Text: { text: Schema.String }, Set: { codePoints: Codepoints } });
 const Axis = Schema.TaggedUnion({ Pinned: { value: Schema.Finite }, Range: Struct.Record(['min', 'default', 'max'], Schema.OptionFromOptionalKey(Schema.Finite)) });
-const Features = Schema.TaggedUnion({ Default: { added: Schema.Array(Tag).pipe(Schema.withDecodingDefaultKey(Effect.succeed([])), Schema.withConstructorDefault(Effect.succeed([]))) }, Retain: {}, Only: { tags: Schema.Array(Tag) } });
+const Features = Schema.TaggedUnion({ Default: { added: Schema.Array(Tag).pipe(initial(Effect.succeed([]))) }, Retain: {}, Only: { tags: Schema.Array(Tag) } });
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -30,9 +31,9 @@ class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
     static readonly Plan = Schema.Struct({
         unicodes: Unicodes,
         glyphs: Codepoints,
-        glyphIds: Schema.Literals(Record.keys(GLYPH_IDS)).pipe(Schema.withDecodingDefaultKey(Effect.succeed('renumber' as const)), Schema.withConstructorDefault(Effect.succeed('renumber' as const))),
-        axes: Schema.Record(Tag, Axis).pipe(Schema.withDecodingDefaultKey(Effect.succeed({})), Schema.withConstructorDefault(Effect.succeed({}))),
-        features: Features.pipe(Schema.withDecodingDefaultKey(Effect.succeed(Features.cases.Default.make({}))), Schema.withConstructorDefault(Effect.succeed(Features.cases.Default.make({})))),
+        glyphIds: Schema.Literals(Record.keys(GLYPH_IDS)).pipe(initial(Effect.succeed('renumber'))),
+        axes: Schema.Record(Tag, Axis).pipe(initial(Effect.succeed({}))),
+        features: Features.pipe(initial(Effect.succeed(Features.cases.Default.make({})))),
         container: Schema.Literals(Record.keys(CONTAINERS)),
     });
     static readonly file = Effect.fn('Subset.file')(function* (face: Face, plan: typeof Subset.Plan.Type) {
@@ -49,19 +50,8 @@ class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
                 const drops = input.set(SubsetSets.DROP_TABLE_TAG);
                 const kept = Record.map(SHAPED, (tags) => tags.filter((tag) => tables.has(tag)));
                 const passed = Record.values(kept).flat();
-                const whole = () => {
-                    if (kept.substitution.length > 0) {
-                        glyphs.clear();
-                        glyphs.invert();
-                        drops.clear();
-                        drops.add('DSIG');
-                    }
-                };
                 Unicodes.match(plan.unicodes, {
-                    All: () => {
-                        unicodes.invert();
-                        whole();
-                    },
+                    All: () => unicodes.invert(),
                     Text: ({ text }) => {
                         const buffer = new Buffer();
                         buffer.addText(text);
@@ -73,11 +63,16 @@ class Subset extends Context.Service<Subset>()('@rasm/typography/font/subset', {
                         );
                         add(glyphs, buffer.getGlyphInfos().map(Struct.get('codepoint')));
                     },
-                    Set: ({ codePoints }) => {
-                        add(unicodes, codePoints);
-                        whole();
-                    },
+                    Set: ({ codePoints }) => add(unicodes, codePoints),
                 });
+                yield* Array.isArrayNonEmpty(kept.substitution) && !Unicodes.guards.Text(plan.unicodes)
+                    ? Effect.sync(() => {
+                          glyphs.clear();
+                          glyphs.invert();
+                          drops.clear();
+                          drops.add('DSIG');
+                      })
+                    : Effect.void;
                 add(glyphs, plan.glyphs);
                 Features.match(plan.features, {
                     Default: ({ added }) => add(features, added),

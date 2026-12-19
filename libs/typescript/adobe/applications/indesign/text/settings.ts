@@ -191,7 +191,11 @@ const hostSettings = {
 };
 class TextSettings extends Schema.Class<TextSettings, { readonly brand: unique symbol }>('Settings')({
     paragraph: Schema.Struct(Struct.pick(ParagraphStyle.fields, ['direction', 'alignment', 'spacing', 'kashida', 'space'])),
-    character: Schema.Struct(Struct.pick(CharacterStyle.fields, ['size', 'smallCapScale', 'direction', 'numberingSystem', 'features', 'marks', 'leading'])),
+    character: Schema.Struct({
+        size: CharacterStyle.fields.size.annotate({ description: 'Output units per em. Use 1 for em units' }),
+        smallCapScale: CharacterStyle.fields.smallCapScale.annotate({ description: 'Size of synthesized small capitals relative to the character size, from InDesign Small Cap. Chrome uses 0.7' }),
+        ...Struct.pick(CharacterStyle.fields, ['direction', 'numberingSystem', 'features', 'marks', 'leading']),
+    }),
 }) {
     static readonly kashidaWidths = kashidaWidths;
     static readonly thousandths = thousandths;

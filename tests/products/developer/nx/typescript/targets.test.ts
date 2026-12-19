@@ -13,13 +13,12 @@ const { it } = Workspace;
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const ROOT = { 'package.json': '{ "name": "root", "workspaces": ["libs/*", "libs/*/*"] }', 'package-lock.json': '' };
-const LIB = { ...ROOT, 'libs/lib/package.json': '{ "name": "lib" }', 'libs/lib/index.ts': 'export const value = 1;' };
-const CHECKED = '{ "files": ["index.ts"], "compilerOptions": { "noEmit": true } }';
-const EMITTING = '{ "files": ["index.ts"], "compilerOptions": { "outDir": "dist" } }';
+const ROOT = { 'package.json': Formatter.formatJson({ name: 'root', type: 'module', workspaces: ['libs/*', 'libs/*/*'] }), 'package-lock.json': '' };
 const OXLINT_PLUGIN_MANIFEST = NxWorkspace.findManifest('@nx/oxlint', join(workspaceRoot, 'package.json'));
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+const program = (outDir?: string) => Formatter.formatJson({ files: ['index.ts'], compilerOptions: outDir === undefined ? { noEmit: true } : { outDir } });
 
 const oxlintPlugin = () => {
     assert(OXLINT_PLUGIN_MANIFEST !== undefined);
@@ -79,11 +78,11 @@ it('builds an emitting project beside a vite config through build--tsc, and type
         .write({
             ...ROOT,
             'libs/hybrid/package.json': '{ "name": "hybrid" }',
-            'libs/hybrid/tsconfig.json': EMITTING,
+            'libs/hybrid/tsconfig.json': program('dist'),
             'libs/hybrid/vite.config.ts': 'export default {};\n',
             'libs/hybrid/index.ts': 'export const value = 1;',
             'libs/consumer/package.json': '{ "name": "consumer", "nx": { "implicitDependencies": ["hybrid"] } }',
-            'libs/consumer/tsconfig.json': CHECKED,
+            'libs/consumer/tsconfig.json': program(),
             'libs/consumer/index.ts': 'export {};',
         })
         .graph(plugin);
@@ -100,12 +99,12 @@ it('checks and fixes each project with the checkers its files call for, leaving 
             'libs/stylelint-plugin/package.json': '{ "name": "@test/stylelint-plugin", "type": "module", "exports": { ".": "./plugin.ts" } }',
             'libs/stylelint-plugin/plugin.ts': 'export const Stylelint = { plugins: [] };\n',
             'libs/ui/package.json': '{ "name": "@test/ui", "version": "1.0.0", "type": "module", "exports": { "./theme": "./theme.ts" } }',
-            'libs/ui/tsconfig.json': EMITTING,
+            'libs/ui/tsconfig.json': program('dist'),
             'libs/ui/index.ts': 'export {};',
             'libs/ui/theme.ts': 'export const Theme = {};\n',
             'libs/ui/styles.css': '@layer components { .box { display: block; } }\n',
             'libs/app/package.json': '{ "name": "@test/app", "type": "module", "dependencies": { "@test/ui": "workspace:*" } }',
-            'libs/app/tsconfig.json': CHECKED,
+            'libs/app/tsconfig.json': program(),
             'libs/app/index.ts': 'export {};',
             'libs/app/page.css': '@layer app { .page { display: block; } }\n',
             'libs/app/child/package.json': '{ "name": "@test/child", "type": "module" }',
@@ -113,7 +112,7 @@ it('checks and fixes each project with the checkers its files call for, leaving 
             'libs/styles-only/package.json': '{ "name": "@test/styles-only", "version": "1.0.0", "type": "module" }',
             'libs/styles-only/tokens.css': '@layer tokens { :root { --a: 1; } }\n',
             'libs/plain/package.json': '{ "name": "@test/plain", "type": "module" }',
-            'libs/plain/tsconfig.json': CHECKED,
+            'libs/plain/tsconfig.json': program(),
             'libs/plain/index.ts': 'export {};',
             '.config/stylelint.config.ts': "import { Stylelint } from '@test/stylelint-plugin';\n\nexport default { plugins: [...Stylelint.plugins], rules: {} };\n",
         })
@@ -133,7 +132,7 @@ it('checks and fixes each project with the checkers its files call for, leaving 
 it('fixes with oxlint the scripts of the workspace root that no project owns', async ({ workspace }) => {
     const graph = await workspace
         .install(Workspace.typescript, import.meta.resolve('oxlint/package.json'))
-        .write({ 'package.json': '{ "name": "root", "type": "module" }', 'pnpm-lock.yaml': '', 'pnpm-workspace.yaml': 'packages:\n    - libs/*\n', 'root.ts': 'export const root = 1;\n', 'libs/lib/package.json': '{ "name": "lib" }', 'libs/lib/tsconfig.json': CHECKED, 'libs/lib/index.ts': 'export {};\n' })
+        .write({ 'package.json': '{ "name": "root", "type": "module" }', 'pnpm-lock.yaml': '', 'pnpm-workspace.yaml': 'packages:\n    - libs/*\n', 'root.ts': 'export const root = 1;\n', 'libs/lib/package.json': '{ "name": "lib" }', 'libs/lib/tsconfig.json': program(), 'libs/lib/index.ts': 'export {};\n' })
         .graph(plugin);
 
     expect(graph.nodes['root']?.data.targets?.['fix']).toMatchObject({ options: { fix: true, lintFilePatterns: ['root.ts'] } });
@@ -145,7 +144,7 @@ it.for([
 ])('fails check--oxlint on a warning the configuration raises only where its options deny warnings: $success', async ({ options, success }, { workspace }) => {
     workspace
         .install(Workspace.typescript, import.meta.resolve('oxlint/package.json'), oxlintPlugin())
-        .write({ ...LIB, 'libs/lib/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}', 'libs/lib/index.ts': 'debugger;\nexport const value = 1;', '.oxlintrc.json': Formatter.formatJson({ rules: { 'no-debugger': 'warn' }, options }) });
+        .write({ ...ROOT, 'libs/lib/package.json': '{ "name": "lib" }', 'libs/lib/tsconfig.json': program(), 'libs/lib/index.ts': 'debugger;\nexport const value = 1;', '.oxlintrc.json': Formatter.formatJson({ rules: { 'no-debugger': 'warn' }, options }) });
     const graph = await workspace.graph(plugin);
 
     await expect(workspace.execute(oxlintExecutor(workspace).single, { graph, project: 'lib', target: 'check--oxlint' })).resolves.toMatchObject({ success });
@@ -159,7 +158,7 @@ it('uses the nearest Oxlint warning policy even when an ancestor config has a lo
             'package-lock.json': '',
             'oxlint.config.mts': 'export default { options: { denyWarnings: false } };',
             'a/package.json': '{"name":"a"}',
-            'a/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
+            'a/tsconfig.json': program(),
             'a/index.ts': 'debugger;',
             'a/.oxlintrc.json': '{"options":{"denyWarnings":true},"rules":{"no-debugger":"warn"}}',
         })
@@ -177,13 +176,13 @@ it('runs Oxlint across multiple projects in one native batch alongside isolated 
             'package-lock.json': '',
             '.config/oxlintrc.json': Formatter.formatJson({ rules: { 'no-debugger': 'error' }, options: { denyWarnings: true } }),
             'libs/clean/package.json': '{"name":"clean","private":true}',
-            'libs/clean/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
+            'libs/clean/tsconfig.json': program(),
             'libs/clean/index.ts': 'export const ok: number = 1;\n',
             'libs/lint-bad/package.json': '{"name":"lint-bad"}',
-            'libs/lint-bad/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
+            'libs/lint-bad/tsconfig.json': program(),
             'libs/lint-bad/index.ts': 'debugger;\nexport const value = 1;\n',
             'libs/type-bad/package.json': '{"name":"type-bad"}',
-            'libs/type-bad/tsconfig.json': '{"files":["index.ts"],"compilerOptions":{"noEmit":true}}',
+            'libs/type-bad/tsconfig.json': program(),
             'libs/type-bad/index.ts': "export const value: number = 'bad';\n",
         });
     const graph = await workspace.graph(plugin, { oxlintConfig: '.config/oxlintrc.json' });

@@ -2,7 +2,7 @@ import { availableParallelism, cpus } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 import { arch, platform } from 'node:process';
 import { run } from '@rasm/process/child/run';
-import { Array, Console, DateTime, Effect, FileSystem, Formatter, Function, Number, pipe, Record, Schema, Struct, UndefinedOr } from 'effect';
+import { Array, Console, DateTime, Effect, FileSystem, Formatter, Function, Iterable, Number, pipe, Record, Schema, Struct, UndefinedOr } from 'effect';
 import { BenchmarkError } from '#/errors';
 import { Policy } from '#/policy';
 import { Suite } from '#/suite';
@@ -30,16 +30,15 @@ const BenchGate = {
         const fs = yield* FileSystem.FileSystem;
         const sha = (yield* run(['git', 'merge-base', '--', 'HEAD', ref], { cwd: root })).stdout.trim();
         const held = yield* fs.makeTempDirectoryScoped({ prefix: 'bench-base-' });
-        const tree = join(held, 'tree');
-        yield* fs.makeDirectory(tree);
-        yield* run(['git', '-c', 'core.splitIndex=false', `--work-tree=${tree}`, 'read-tree', '-m', '-u', '--no-sparse-checkout', '--no-recurse-submodules', sha], { cwd: root, env: { GIT_INDEX_FILE: join(held, 'index') } });
+        const tree = join(yield* fs.realPath(held), 'tree');
+        yield* run(['git', 'clone', '--quiet', '--shared', '--no-tags', '--revision', sha, '--', root, tree], { cwd: root });
         yield* UndefinedOr.match(prepare, { onUndefined: () => Effect.void, onDefined: (step) => Effect.asVoid(step(tree)) });
         return { sha, tree };
     }),
     paired: Effect.fnUntraced(function* <E, R>({ base, head, required, baseCommit }: Readonly<Record<'base' | 'head', (index: number) => Effect.Effect<Suite, E, R>>> & { readonly required: (round: Suite) => number; readonly baseCommit?: string | undefined }) {
         const measure = (pair: number) => (pair % 2 === 0 ? Effect.all([base(pair), head(pair)]) : Effect.map(Effect.all([head(pair), base(pair)]), ([right, left]) => [left, right] as const));
         const first = yield* measure(0);
-        const rest = first.every((round) => round.erroredEntries().length === 0) ? yield* Effect.forEach(Array.makeBy(required(first[1]), Function.identity).slice(1), measure) : [];
+        const rest = first.every((round) => round.erroredEntries().length === 0) ? yield* Effect.forEach(Iterable.drop(Iterable.makeBy(Function.identity, { length: required(first[1]) }), 1), measure) : [];
         const [baseRounds, headRounds] = Array.unzip(Array.make(first, ...rest));
         const [mergedBase, mergedHead] = yield* Effect.all([Suite.merge(baseRounds), Suite.merge(headRounds)]);
         return { base: baseCommit === undefined ? mergedBase : new Suite({ ...mergedBase, host: { platform, arch, ...mergedBase.host, commit: baseCommit } }), head: mergedHead };
@@ -47,6 +46,7 @@ const BenchGate = {
     open: Effect.fnUntraced(function* (spec: { readonly ecosystem: string; readonly suite: string } & Partial<Record<'gpu' | 'toolchain' | 'artifact', string | undefined>> & ConstructorParameters<typeof Policy>[0]) {
         const { ecosystem, suite, gpu, toolchain, artifact, ...thresholds } = spec;
         const policy = yield* Policy.makeEffect(thresholds).pipe(Effect.mapError(BenchmarkError.from({ _tag: 'Refused', detail: 'benchmark thresholds fall outside their bounds' }, suite)));
+        const required = (round: Suite) => policy.required(round);
         const stated = { ...(gpu !== undefined && { gpu }), ...(toolchain !== undefined && { toolchain }) };
         const validate = Effect.fnUntraced(function* (measured: Suite) {
             const cpuModel = cpus()[0]?.model;
@@ -58,18 +58,18 @@ const BenchGate = {
             ];
             return yield* Array.isReadonlyArrayNonEmpty(findings) ? Effect.fail(BenchmarkError.of({ _tag: 'Refused', detail: 'benchmarks errored, skipped or recorded no metrics', findings }, suite)) : Effect.succeed(stamped);
         });
-        const report = UndefinedOr.match(artifact, {
-            onUndefined: () => (_: typeof Report.Type) => Effect.void,
-            onDefined: (file) =>
-                Effect.fnUntraced(function* (contents: typeof Report.Type) {
-                    const fs = yield* FileSystem.FileSystem;
-                    const folder = dirname(file);
-                    yield* fs.makeDirectory(folder, { recursive: true });
-                    const staged = join(yield* fs.makeTempDirectoryScoped({ directory: folder, prefix: `.${basename(file)}-` }), basename(file));
-                    yield* fs.writeFileString(staged, `${Formatter.formatJson(encodeReport(contents), { space: 4 })}\n`);
-                    yield* fs.rename(staged, file);
-                }, Effect.scoped),
-        });
+        const report = (contents: typeof Report.Type) =>
+            artifact === undefined
+                ? Effect.void
+                : Effect.gen(function* () {
+                      const fs = yield* FileSystem.FileSystem;
+                      const folder = dirname(artifact);
+                      const name = basename(artifact);
+                      yield* fs.makeDirectory(folder, { recursive: true });
+                      const staged = join(yield* fs.makeTempDirectoryScoped({ directory: folder, prefix: `.${name}-` }), name);
+                      yield* fs.writeFileString(staged, `${Formatter.formatJson(encodeReport(contents), { space: 4 })}\n`);
+                      yield* fs.rename(staged, artifact);
+                  }).pipe(Effect.scoped);
         const compare = Effect.fnUntraced(function* (baseline: Suite, measured: Suite) {
             const [base, head] = yield* Effect.all([validate(baseline), validate(measured)]);
             const evaluation = policy.evaluateSuite(base, head);
@@ -79,11 +79,11 @@ const BenchGate = {
             return yield* Policy.accept(evaluation, suite);
         });
         return {
-            required: (round: Suite) => policy.required(round),
+            required,
             compare,
             publish: (measured: Suite) => Effect.tap(validate(measured), (head) => report({ head })),
             paired: <E, R>({ minimum, ...sides }: Omit<Parameters<typeof BenchGate.paired<E, R>>[0], 'required'> & { readonly minimum?: number | undefined }) =>
-                BenchGate.paired({ ...sides, required: (round) => UndefinedOr.match(minimum, { onUndefined: () => policy.required(round), onDefined: Number.max(policy.required(round)) }) }).pipe(Effect.flatMap(({ base, head }) => compare(base, head))),
+                BenchGate.paired({ ...sides, required: minimum === undefined ? required : (round) => Number.max(minimum, required(round)) }).pipe(Effect.flatMap(({ base, head }) => compare(base, head))),
         };
     }),
 };

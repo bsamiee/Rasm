@@ -35,25 +35,11 @@ const fail = ObjectStorageError.classify(
     {
         NoSuchBucket: 'Unavailable',
         KeyTooLongError: 'InvalidKey',
-        NotFound: 'NotFound',
-        NoSuchKey: 'NotFound',
-        NoSuchUpload: 'NotFound',
-        PreconditionFailed: 'PreconditionFailed',
-        ConditionalRequestConflict: 'PreconditionFailed',
         InvalidRange: 'RangeNotSatisfiable',
-        AccessDenied: 'AccessDenied',
-        AccountProblem: 'AccessDenied',
-        AllAccessDisabled: 'AccessDenied',
-        ExpiredToken: 'AccessDenied',
-        InvalidAccessKeyId: 'AccessDenied',
-        SignatureDoesNotMatch: 'AccessDenied',
-        ProvisionedThroughputExceededException: 'Throttled',
-        RequestThrottled: 'Throttled',
-        RequestThrottledException: 'Throttled',
-        SlowDown: 'Throttled',
-        ThrottlingException: 'Throttled',
-        TooManyRequests: 'Throttled',
-        TooManyRequestsException: 'Throttled',
+        ...Struct.Record(['NotFound', 'NoSuchKey', 'NoSuchUpload'], 'NotFound' as const),
+        ...Struct.Record(['PreconditionFailed', 'ConditionalRequestConflict'], 'PreconditionFailed' as const),
+        ...Struct.Record(['AccessDenied', 'AccountProblem', 'AllAccessDisabled', 'ExpiredToken', 'InvalidAccessKeyId', 'SignatureDoesNotMatch'], 'AccessDenied' as const),
+        ...Struct.Record(['ProvisionedThroughputExceededException', 'RequestThrottled', 'RequestThrottledException', 'SlowDown', 'ThrottlingException', 'TooManyRequests', 'TooManyRequestsException'], 'Throttled' as const),
     },
     (cause) => (cause instanceof S3ServiceException ? { status: cause.$metadata.httpStatusCode, code: cause.name, headers: cause.$response?.headers } : { code: Predicate.hasProperty(cause, 'Code') && Predicate.isString(cause.Code) ? cause.Code : undefined }),
 );
@@ -94,17 +80,13 @@ const layers = Provider.layers(
         );
         const send = <Input extends ServiceInputTypes, Output extends ServiceOutputTypes>(operation: ObjectStorageError['operation'], command: $Command<Input, Output, S3ClientResolvedConfig, ServiceInputTypes, ServiceOutputTypes>, key?: string) =>
             Effect.tryPromise({ try: (abortSignal) => client.send(command, { abortSignal }), catch: fail(operation, key) });
-        const head = (key: string) =>
-            send('head', new HeadObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED' }), key).pipe(
-                Effect.map((result) => Option.some(objectInfo(key, result))),
-                Effect.catchReason('ObjectStorageError', 'NotFound', () => Effect.succeedNone),
-            );
+        const head = (key: string) => Provider.ifFound(send('head', new HeadObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED' }), key), (result) => objectInfo(key, result));
         return yield* ObjectStorage.make({
             objects: s3Store({ client, bucket, reservedPrefix: '' }),
             ...SigV4.make(bucket, config),
             head,
             get: (key, { range, ifMatch }) =>
-                send('get', new GetObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED', Range: UndefinedOr.map(range, ({ start, end }) => `bytes=${start}-${end ?? ''}`), IfMatch: ifMatch }), key).pipe(
+                send('get', new GetObjectCommand({ Bucket: bucket, Key: key, ChecksumMode: 'ENABLED', Range: UndefinedOr.map(range, Provider.rangeHeader), IfMatch: ifMatch }), key).pipe(
                     Effect.filterOrFail(
                         (sent) => sent.Body !== undefined || (sent.ContentLength ?? 0) <= 0,
                         () => ObjectStorageError.of({ _tag: 'Unavailable' }, 'get', key)(),

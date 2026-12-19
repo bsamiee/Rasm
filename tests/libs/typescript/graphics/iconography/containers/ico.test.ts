@@ -7,16 +7,16 @@ import { decode, encode } from 'fast-png';
 
 const solid = (width: number) => encode({ width, height: width, channels: 4, data: new Uint8Array(4 * width ** 2).fill(0xff) });
 
-const int32 = (...values: readonly number[]) => new Uint8Array(Int32Array.from(values).buffer);
+const littleEndian = (...words: readonly number[]) => words.flatMap((word) => [word & 0xff, (word >>> 8) & 0xff, (word >>> 16) & 0xff, word >>> 24]);
 
 const bitmap = ({ width, height, rawHeight = 2 * height, bpp, compression = 0, colors = 0 }: { readonly width: number; readonly height: number; readonly rawHeight?: number; readonly bpp: number; readonly compression?: number; readonly colors?: number }, ...body: readonly number[]) =>
-    Uint8Array.from([0, 0, 1, 0, 1, 0, width, height, 0, 0, 1, 0, bpp, 0, ...int32(40 + body.length, 22, 40, width, rawHeight), 1, 0, bpp, 0, ...int32(compression, 0, 0, 0, colors, 0), ...body]);
+    Uint8Array.from([0, 0, 1, 0, 1, 0, width, height, 0, 0, 1, 0, bpp, 0, ...littleEndian(40 + body.length, 22, 40, width, rawHeight), 1, 0, bpp, 0, ...littleEndian(compression, 0, 0, 0, colors, 0), ...body]);
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SMALL = solid(16);
 const LARGE = solid(256);
-const FILE = Uint8Array.from([0, 0, 1, 0, 2, 0, 16, 16, 0, 0, 1, 0, 32, 0, ...int32(SMALL.length, 38), 0, 0, 0, 0, 1, 0, 32, 0, ...int32(LARGE.length, 38 + SMALL.length), ...SMALL, ...LARGE]);
+const FILE = Uint8Array.from([0, 0, 1, 0, 2, 0, 16, 16, 0, 0, 1, 0, 32, 0, ...littleEndian(SMALL.length, 38), 0, 0, 0, 0, 1, 0, 32, 0, ...littleEndian(LARGE.length, 38 + SMALL.length), ...SMALL, ...LARGE]);
 const RED_BLUE = [255, 0, 0, 255, 0, 0, 255, 255];
 const PALETTE = [0, 0, 255, 0, 255, 0, 0, 0];
 
@@ -56,8 +56,8 @@ describe('Ico', () => {
         Effect.fnUntraced(function* ({ header, body, pixels }) {
             const images = yield* Ico.decode(bitmap(header, ...body));
             assert.deepStrictEqual(
-                images.map(({ png }) => [...decode(png).data]),
-                [pixels],
+                images.map(({ width, height, png }) => [width, height, ...decode(png, { checkCrc: true }).data]),
+                [[header.width, header.height, ...pixels]],
             );
         }),
     );

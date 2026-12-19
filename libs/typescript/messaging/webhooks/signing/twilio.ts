@@ -3,7 +3,7 @@ import { Content } from '@rasm/http/message/content';
 import { Array, Cause, Data, Effect, Equivalence, Option, Order, Predicate, type Redacted, Result, String } from 'effect';
 import { Digest, Mac } from 'effect/crypto';
 import { Base64, Hex } from 'effect/encoding';
-import { Headers, HttpClientRequest, HttpServerRequest } from 'effect/http';
+import { Headers, HttpBody, HttpClientRequest, HttpServerRequest, UrlParams } from 'effect/http';
 import { MIMEType } from 'whatwg-mimetype';
 import { Scheme } from '#/signing/scheme';
 
@@ -14,7 +14,8 @@ type LoadedKey = Effect.Success<ReturnType<TwilioSignature['loadKey']>>;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const encoder = new TextEncoder();
-const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+const decoder = new TextDecoder(undefined, { fatal: true, ignoreBOM: true });
+const formContentType = HttpBody.urlParams(UrlParams.empty).contentType;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -59,13 +60,13 @@ class TwilioSignature extends Data.Class<{ readonly algorithm: Mac.Algorithm }> 
                 Result.flatMap((header) => Result.mapError(Base64.decode(header), () => HttpSecurityError.of({ _tag: 'Mismatch' }, TwilioSignature.signatureHeader))),
                 Effect.fromResult,
             );
-            const [url, body] = yield* Effect.all([Effect.fromOption(HttpServerRequest.toURL(request.modify({ url: request.originalUrl })), () => HttpSecurityError.of({ _tag: 'Unsigned' }, 'url')), request.arrayBuffer]);
-            const { data, digest } = yield* Effect.fromResult(prepareMessage({ method: request.method, url, headers: request.headers, body: new Uint8Array(body) }));
+            const [url, body] = yield* Effect.all([Effect.fromOption(HttpServerRequest.toURL(request.modify({ url: request.originalUrl })), () => HttpSecurityError.of({ _tag: 'Unsigned' }, 'url')), Effect.map(request.arrayBuffer, (bytes) => new Uint8Array(bytes))]);
+            const { data, digest } = yield* Effect.fromResult(prepareMessage({ method: request.method, url, headers: request.headers, body }));
             yield* Effect.flatMap(
                 Effect.findFirst(keys, (key) => key.verify(signature, data)),
                 Effect.fromOption(() => HttpSecurityError.of({ _tag: 'Mismatch' }, TwilioSignature.signatureHeader)),
             );
-            yield* verifyBodyDigest(keys[0], new Uint8Array(body), digest);
+            yield* verifyBodyDigest(keys[0], body, digest);
             return { parameters: {} };
         });
     }
@@ -76,7 +77,7 @@ class TwilioSignature extends Data.Class<{ readonly algorithm: Mac.Algorithm }> 
 const prepareMessage = ({ method, url, headers, body }: { readonly method: string; readonly url: URL; readonly headers: Headers.Headers; readonly body: Uint8Array }): Result.Result<{ readonly data: Uint8Array; readonly digest: Option.Option<Uint8Array> }, HttpSecurityError> =>
     Headers.get(headers, 'content-type').pipe(
         Option.flatMapNullishOr((value) => MIMEType.parse(value)?.essence),
-        Option.contains('application/x-www-form-urlencoded'),
+        Option.contains(formContentType),
     )
         ? Result.try({
               try: () => {

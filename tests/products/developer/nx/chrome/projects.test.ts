@@ -23,7 +23,9 @@ it.for([
 ])('makes a released project of a Manifest V3 extension $folder, delivered to the Web Store', async ({ files, project }, { workspace }) => {
     const graph = await workspace.write({ ...files, 'clipper/manifest.json': '{ "manifest_version": 3, "name": "Clipper", "version": "1.2.3" }', 'clipper/store.json': '{ "draft": true }' }).graph(chrome);
 
-    expect(Record.map(graph.nodes, ({ data }) => ({ root: data.root, tags: data.tags, targets: Record.keys(data.targets ?? {}).toSorted() }))).toStrictEqual({ [project]: { root: 'clipper', tags: ['release'], targets: ['attach', 'clean', 'deploy', 'dry-run', 'install', 'nx-release-publish', 'pack'] } });
+    expect(Record.map(graph.nodes, ({ data }) => ({ root: data.root, tags: data.tags, targets: Record.keys(data.targets ?? {}).toSorted() }))).toStrictEqual({
+        [project]: { root: 'clipper', tags: ['release', ...('clipper/package.json' in files ? ['npm:private'] : [])], targets: ['attach', 'clean', 'deploy', 'dry-run', 'install', 'nx-release-publish', 'pack'] },
+    });
 });
 
 it('reports an invalid extension manifest', async ({ workspace }) => {

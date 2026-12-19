@@ -33,11 +33,8 @@ const waitActivated = (worker: Worker) =>
         }),
     );
 
-const attached = (context: BrowserContext, page: Page) =>
-    Effect.acquireRelease(
-        Effect.promise(() => context.newCDPSession(page)),
-        (session) => Effect.ignoreCause(Effect.promise(() => session.detach())),
-    );
+const attached = (context: BrowserContext, page?: Page) =>
+    Effect.acquireRelease(page === undefined ? Effect.fromNullishOr(context.browser()).pipe(Effect.flatMap((browser) => Effect.promise(() => browser.newBrowserCDPSession()))) : Effect.promise(() => context.newCDPSession(page)), (session) => Effect.ignoreCause(Effect.promise(() => session.detach())));
 
 const loadUnpacked = (context: BrowserContext, browser: CDPSession, unpacked: { readonly path: string; readonly enableInIncognito?: boolean }) =>
     Effect.promise((signal) => {
@@ -82,23 +79,16 @@ class ServiceWorkers {
             idle()
                 ? Effect.void
                 : Effect.callback<void>((resume) => {
-                      const onUpdated = (): void => {
-                          if (idle()) {
-                              this.#session.off('ServiceWorker.workerVersionUpdated', onUpdated);
-                              resume(Effect.void);
-                          }
-                      };
+                      const detach = Effect.sync(() => this.#session.off('ServiceWorker.workerVersionUpdated', onUpdated)).pipe(Effect.asVoid);
+                      const onUpdated = () => (idle() ? resume(detach) : undefined);
                       this.#session.on('ServiceWorker.workerVersionUpdated', onUpdated);
-                      return Effect.sync(() => this.#session.off('ServiceWorker.workerVersionUpdated', onUpdated));
+                      return detach;
                   }),
         );
     }
 
     #under(scope: string) {
-        return this.#versions
-            .values()
-            .filter(({ scriptURL }) => scriptURL.startsWith(scope))
-            .toArray();
+        return this.#versions.values().filter(({ scriptURL }) => scriptURL.startsWith(scope));
     }
 }
 
@@ -161,7 +151,7 @@ class ChromeExtension {
             const [reloaded] = yield* Effect.promise((signal) =>
                 Promise.all([
                     this.#context.waitForEvent('serviceworker', { predicate: (candidate) => new URL(candidate.url()).host === this.id, signal }),
-                    settings.evaluate(`chrome.developerPrivate.updateExtensionConfiguration(${Formatter.formatJson({ extensionId: this.id, fileAccess })})`).then(() => settings.evaluate((id) => browser.management.setEnabled(id, true), this.id)),
+                    settings.evaluate(`chrome.developerPrivate.updateExtensionConfiguration(${Formatter.formatJson({ extensionId: this.id, fileAccess })})`).then(() => settings.evaluate(`chrome.management.setEnabled(${Formatter.formatJson(this.id)}, true)`)),
                 ]),
             );
             this.#worker = reloaded;
@@ -331,32 +321,22 @@ class ChromeExtension {
         ],
         context: ({ launched }, use) =>
             Effect.gen(function* () {
-                const browser = yield* Effect.acquireRelease(
-                    Effect.flatMap(Effect.fromNullishOr(launched.browser()), (held) => Effect.promise(() => held.newBrowserCDPSession())),
-                    (session) => Effect.ignoreCause(Effect.promise(() => session.detach())),
-                );
+                const browser = yield* attached(launched);
                 const tabs = Effect.promise(() => browser.send('Target.getTargets', { filter: [{ type: 'tab' }] })).pipe(Effect.map(({ targetInfos }) => new Set(targetInfos.map(({ targetId }) => targetId))));
                 const open = yield* tabs;
                 const pages = new Set(launched.pages());
-                yield* Effect.addFinalizer(() => Effect.promise(() => launched.unrouteAll({ behavior: 'ignoreErrors' })));
+
                 yield* Effect.addFinalizer(() => Effect.flatMap(tabs, (left) => Effect.forEach(left.difference(open), (targetId) => Effect.ignoreCause(Effect.promise(() => browser.send('Target.closeTarget', { targetId }))), { discard: true })));
                 yield* Effect.addFinalizer(() => Effect.forEach(new Set(launched.pages()).difference(pages), (page) => Effect.ignoreCause(Effect.promise(() => page.close())), { discard: true }));
+                yield* Effect.addFinalizer(() => Effect.promise(() => launched.unrouteAll({ behavior: 'ignoreErrors' })));
                 yield* Effect.promise(() => use(launched));
             }).pipe(Effect.scoped, Effect.runPromise),
         extension: ({ context, built: { folder } }, use) =>
             Effect.gen(function* () {
-                const browser = yield* Effect.acquireRelease(
-                    Effect.flatMap(Effect.fromNullishOr(context.browser()), (held) => Effect.promise(() => held.newBrowserCDPSession())),
-                    (session) => Effect.ignoreCause(Effect.promise(() => session.detach())),
-                );
+                const browser = yield* attached(context);
                 const serviceWorkers = yield* Array.head(context.pages()).pipe(
                     Effect.fromOption(() => new Cause.UnknownError(context, 'The launched browser holds no page whose session reports service worker versions')),
-                    Effect.flatMap((anchor) =>
-                        Effect.acquireRelease(
-                            Effect.promise(() => context.newCDPSession(anchor)),
-                            (session) => Effect.ignoreCause(Effect.promise(() => session.detach())),
-                        ),
-                    ),
+                    Effect.flatMap((anchor) => attached(context, anchor)),
                     Effect.flatMap(ServiceWorkers.observe),
                 );
                 const [worker] = yield* Effect.acquireRelease(loadUnpacked(context, browser, { path: folder }), ([loaded, { id }]) =>
@@ -372,9 +352,10 @@ class ChromeExtension {
                     errors.add({ page: error.page()?.url(), pageerror: error.error().message });
                 };
                 const onConsole = (message: ConsoleMessage) => {
-                    if (message.type() === 'error') {
-                        errors.add(`console.error: ${message.text()}`);
-                    }
+                    Option.map(
+                        Option.liftPredicate(message, (entry) => entry.type() === 'error'),
+                        (entry) => errors.add(`console.error: ${entry.text()}`),
+                    );
                 };
                 context.on('weberror', onWebError);
                 context.on('console', onConsole);

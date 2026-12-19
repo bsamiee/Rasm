@@ -7,10 +7,6 @@ import { run } from '@rasm/process/child/run';
 import { Array, Console, Effect, FileSystem, Path, Schema, String } from 'effect';
 import { Manifest } from '#/manifest';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const SESSIONS = '.in_use';
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Installed = Schema.decodeEffect(Schema.fromJsonString(Schema.Struct({ pluginId: Schema.String, scope: Schema.Literals(['user', 'project', 'local']) })));
@@ -34,8 +30,8 @@ const install = executor(
         const target = yield* held?.readFromFolder === undefined
             ? Effect.fromNullishOr(held?.installPath).pipe(Effect.mapError(NxError.from({ _tag: 'Missing', expected: 'installPath' }, pluginId)))
             : NxError.of({ _tag: 'Refused', detail: `Claude Code loads this plugin in place from ${held.readFromFolder}` }, pluginId);
-        const sessions = path.join(target, SESSIONS);
-        yield* deliver([[staged, target]], (at) => Effect.when(fs.copy(sessions, path.join(at, SESSIONS)), fs.exists(sessions)));
+        const sessions = path.join(target, '.in_use');
+        yield* deliver([[staged, target]], (at) => Effect.when(fs.copy(sessions, path.join(at, path.relative(target, sessions))), fs.exists(sessions)));
         yield* Console.log(`installed: ${folder} as ${pluginId} in ${target}`);
     },
 );

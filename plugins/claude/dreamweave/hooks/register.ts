@@ -1,6 +1,6 @@
 import { mount } from '@rasm/claude-harness/mount';
 import type { Element } from '@rasm/claude-harness/session/element';
-import type { On, PluginOptions } from 'claude-code';
+import type { AgentReportResult, On, PluginOptions } from 'claude-code';
 import { Array, Effect, HashMap, Layer, Option, Predicate, Stream, Struct } from 'effect';
 import { dreamPass } from '#/hooks/dream/pass';
 import { indexGuard } from '#/hooks/index-guard';
@@ -44,28 +44,27 @@ function register(on: On, options?: PluginOptions) {
                             ),
                         ),
                     ),
-                'agent.report': Effect.fnUntraced(function* (e, next) {
-                    const memories = yield* Memories;
-                    return yield* Option.match(memories.roleOf(e.subagentType), { onNone: () => next(e), onSome: () => Effect.as(memories.unregisterAgent(e.agentId), { consumed: e.subagentType }) });
-                }),
-                'turn.complete': Effect.fnUntraced(function* (e, next) {
-                    const answer = yield* next(e);
-                    const answered = Effect.gen(function* () {
-                        const memories = yield* Memories;
-                        const ownerPrompt = yield* memories.consumeOwnerPrompt;
-                        yield* indexGuard.syncDirty;
-                        yield* Option.map(
-                            yield* memories.resolveRoot,
-                            Effect.fnUntraced(function* (folder) {
-                                yield* (yield* memories.hasChanged) ? dreamPass.recordSession(folder) : Effect.void;
-                                yield* (yield* dreamPass.shouldAutoDream(folder)) ? dreamPass.runAutoDream(folder) : memoryFork.maybeRun(folder, ownerPrompt);
-                            }),
-                        ).pipe(Effect.transposeOption);
-                    });
-                    const ended = e.reason === 'answer' ? answered : Memories.use((memories) => memories.consumeOwnerPrompt);
-                    yield* e.agentId === undefined ? ended : Effect.void;
-                    return answer;
-                }),
+                'agent.report': (e, next) => Memories.use((memories) => Option.match(memories.roleOf(e.subagentType), { onNone: () => next(e), onSome: () => memories.unregisterAgent(e.agentId).pipe(Effect.as<AgentReportResult>({ consumed: e.subagentType })) })),
+                'turn.complete': (e, next) =>
+                    Effect.tap(
+                        next(e),
+                        e.agentId === undefined
+                            ? Effect.gen(function* () {
+                                  const memories = yield* Memories;
+                                  const prompt = yield* memories.consumeOwnerPrompt;
+                                  const root = yield* e.reason === 'answer' ? indexGuard.syncDirty.pipe(Effect.andThen(memories.resolveRoot)) : Effect.succeedNone;
+                                  yield* root.pipe(
+                                      Option.map(
+                                          Effect.fnUntraced(function* (folder) {
+                                              yield* dreamPass.recordSession(folder).pipe(Effect.when(memories.hasChanged));
+                                              yield* (yield* dreamPass.shouldAutoDream(folder)) ? dreamPass.runAutoDream(folder) : memoryFork(folder, prompt);
+                                          }),
+                                      ),
+                                      Effect.transposeOption,
+                                  );
+                              })
+                            : Effect.void,
+                    ),
             },
         },
         promptRecall,

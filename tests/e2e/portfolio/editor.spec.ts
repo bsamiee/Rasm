@@ -1,6 +1,5 @@
-import { AxeBuilder } from '@axe-core/playwright';
 import { expect, type Page } from '@playwright/test';
-import { Accessibility } from '@rasm/testing/web/accessibility';
+import { accessibilityViolations } from '@rasm/testing/playwright/accessibility';
 import { portfolio } from '#/portfolio';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -8,15 +7,6 @@ import { portfolio } from '#/portfolio';
 const EDITING = '/?edit=true';
 const UNREVISED = { 'if-match': '"0"' } as const;
 const SPARE = { id: 'c3d4e5f6-a7b8-4c9d-8e0f-2a3b4c5d6e7f', name: 'spare-section.png' } as const;
-const TWO = {
-    files: [],
-    portfolio: {
-        entries: [
-            { id: '7f1c2a4e-3b5d-4c6e-8f90-1a2b3c4d5e6f', kind: 'project', title: 'Harbour Library' },
-            { id: '0a9b8c7d-6e5f-4a3b-9c2d-1e0f9a8b7c6d', kind: 'study', title: 'Timber Joints' },
-        ],
-    },
-} as const;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -26,23 +16,23 @@ const entries = (owner: Page) => editing(owner).getByRole('list', { name: 'Proje
 
 const chapters = (page: Page) => page.getByRole('heading', { level: 3 });
 
-const offered = async (shown: Page) => [await shown.getByRole('link', { name: 'Owner sign-in' }).count(), await shown.getByRole('link', { name: 'Sign out' }).count(), await shown.getByRole('button', { name: 'Edit portfolio' }).count()];
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const blank = portfolio.extend<{ readonly blank: void }>({ blank: [({ site: { reset } }, use) => reset().then(use), { auto: true }] });
 
-blank('offers a visitor the owner sign-in, a signed-in guest only sign-out, and the owner the editor', async ({ page, owner, browser, baseURL, site }) => {
-    await using signed = await browser.newContext({ extraHTTPHeaders: site.headers.guest, ...(baseURL !== undefined && { baseURL }) });
+blank('offers each identity its own action and opens the editor when the owner follows the visitor sign-in', async ({ page, owner, browser, site }) => {
+    await using signed = await browser.newContext({ extraHTTPHeaders: site.headers.guest, baseURL: site.origin });
     const guest = await signed.newPage();
-    await page.goto('/');
-    await guest.goto('/');
-    await owner.goto('/');
-    expect({ visitor: await offered(page), guest: await offered(guest), owner: await offered(owner) }).toStrictEqual({ visitor: [1, 0, 0], guest: [0, 1, 0], owner: [0, 0, 1] });
-});
-
-blank('opens the editor for the owner who follows the sign-in link a visitor is offered', async ({ page, owner }) => {
-    await page.goto('/');
+    await Promise.all([page, guest, owner].map((visitor) => visitor.goto('/')));
+    await Promise.all(
+        (
+            [
+                [page, 'Owner sign-in'],
+                [guest, 'Sign out'],
+                [owner, 'Edit portfolio'],
+            ] as const
+        ).map(([visitor, label]) => expect(visitor.getByRole('link', { name: /^(?:Owner sign-in|Sign out)$/v }).or(visitor.getByRole('button', { name: 'Edit portfolio' }))).toHaveText([label])),
+    );
     await owner.goto(await page.getByRole('link', { name: 'Owner sign-in' }).evaluate((link: HTMLAnchorElement) => link.href));
     await expect(editing(owner)).toBeVisible();
 });
@@ -113,19 +103,19 @@ blank('serves the published site with its landmarks and no WCAG A or AA violatio
     await expect(page.getByRole('heading', { level: 2, name: 'Projects and studies' })).toBeVisible();
     await expect(page.getByRole('banner')).toBeVisible();
     await expect(page.getByRole('contentinfo')).toBeVisible();
-    const { violations } = await new AxeBuilder({ page }).withTags([...Accessibility.tags]).analyze();
-    expect(violations.map(({ id, nodes }) => ({ id, targets: nodes.map(({ target }) => target) }))).toStrictEqual([]);
+    expect(await accessibilityViolations(page)).toStrictEqual([]);
 });
 
 blank('removes an entry from the published page once its removal is published', async ({ page, owner, site }) => {
-    await site.publish(TWO);
+    const [kept, removed] = site.content.portfolio.entries;
+    await site.publish({ files: [], portfolio: { entries: [kept, removed].map(({ id, kind, title }) => ({ id, kind, title })) } });
     await owner.goto(EDITING);
-    await entries(owner).getByRole('listitem').filter({ hasText: 'Timber Joints' }).getByRole('button', { name: 'Remove entry' }).click();
+    await entries(owner).getByRole('listitem').filter({ hasText: removed.title }).getByRole('button', { name: 'Remove entry' }).click();
     await owner.getByRole('alertdialog').getByRole('button', { name: 'Remove entry' }).click();
     await editing(owner).getByRole('button', { name: 'Publish', exact: true }).click();
     await expect(editing(owner).getByText('Draft saved and published')).toBeVisible();
     await page.goto('/');
-    await expect(chapters(page)).toHaveText(['Harbour Library']);
+    await expect(chapters(page)).toHaveText([kept.title]);
 });
 
 blank('keeps edits when another tab saved a newer draft, and saves them over it on request', async ({ owner, request, site: { headers } }) => {
@@ -139,7 +129,9 @@ blank('keeps edits when another tab saved a newer draft, and saves them over it 
     await editing(owner).getByRole('button', { name: 'Replace newer draft' }).click();
     await owner.getByRole('alertdialog').getByRole('button', { name: 'Replace newer draft' }).click();
     await expect(editing(owner).getByText('Draft saved. Published work unchanged')).toBeVisible();
-    const stored: unknown = await request.get('/api/draft', { headers: headers.owner }).then((response) => response.json());
+    const refreshed = await request.get('/api/draft', { headers: headers.owner });
+    expect(refreshed.headers()['draft-etag']).toBe('"2"');
+    const stored: unknown = await refreshed.json();
     expect(stored).toMatchObject({ portfolio: { entries: [{ title: 'Harbour Library' }] } });
     expect(stored).not.toHaveProperty('portfolio.name');
 });

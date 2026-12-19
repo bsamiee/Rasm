@@ -1,7 +1,7 @@
 import colorSpace from 'color-space';
 import { type IccOptions, profile } from 'color-space/icc';
 import { ColorSpace, type PlainColorObject, RGBColorSpace, deltaEOK, spaces, to } from 'colorjs.io/fn';
-import { Array, Function, Match, Option, Predicate, Record, Result, Schema, String, Struct, UndefinedOr } from 'effect';
+import { Array, Function, Iterable, Match, Option, Predicate, Record, Result, Schema, String, Struct } from 'effect';
 import jsColorEngine from 'jscolorengine';
 import { embeddedContainerType, extractEmbeddedProfile, findProfileInBytes } from 'jscolorengine/src/embeddedProfile.js';
 import { Color } from '#/color';
@@ -80,42 +80,37 @@ class IccProfile extends Schema.Class<IccProfile, { readonly brand: unique symbo
         return Result.gen(this, function* () {
             const engine = yield* this.engine();
             const channels = engine.outputChannels;
-            const grid = yield* UndefinedOr.match(resolution, {
-                onDefined: Result.succeed,
-                onUndefined: () =>
-                    Result.try({
-                        try: () => {
-                            const { lutGridPoints3D, lutGridPoints4D } = new jsColorEngine.Transform().getOptions();
-                            return Match.value(channels).pipe(
-                                Match.when(
-                                    (count) => count <= 3,
-                                    () => lutGridPoints3D,
-                                ),
-                                Match.when(4, () => lutGridPoints4D),
-                                Match.orElse(jsColorEngine.Profile.gridFor),
-                            );
-                        },
-                        catch: ColorError.from({ _tag: 'Profile' }, engine.name),
-                    }).pipe(Result.flatMap((points) => Result.mapError(decodeResolution(points), ColorError.from({ _tag: 'Profile' }, engine.name)))),
-            });
+            const fail = ColorError.from({ _tag: 'Profile' }, engine.name);
+            const grid =
+                resolution ??
+                (yield* Result.try({
+                    try: () => {
+                        const { lutGridPoints3D, lutGridPoints4D } = new jsColorEngine.Transform().getOptions();
+                        return Match.value(channels).pipe(
+                            Match.when(
+                                (count) => count <= 3,
+                                () => lutGridPoints3D,
+                            ),
+                            Match.when(4, () => lutGridPoints4D),
+                            Match.orElse(jsColorEngine.Profile.gridFor),
+                        );
+                    },
+                    catch: fail,
+                }).pipe(Result.flatMap((points) => Result.mapError(decodeResolution(points), fail))));
             const levels = Array.makeBy(grid, (step) => step / (grid - 1));
-            const cube = Array.makeBy(channels, Function.constant(levels)).reduce<Array.NonEmptyReadonlyArray<readonly number[]>>((faces, axis) => Array.flatMap(faces, (point) => Array.map(axis, (level) => [...point, level])), [[]]);
-            const surface = yield* Array.match(
-                Array.filter(cube, (point) => point.some((level) => level === 0 || level === 1)),
-                { onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: channels }, engine.name)), onNonEmpty: Result.succeed },
-            );
+            const faces = (remaining: number, onSurface: boolean, coordinates: readonly number[]): Iterable<readonly number[]> =>
+                remaining === 1 ? Iterable.map(onSurface ? levels : [Array.headNonEmpty(levels), Array.lastNonEmpty(levels)], (level) => [...coordinates, level]) : Iterable.flatMap(levels, (level) => faces(remaining - 1, onSurface || level === 0 || level === 1, [...coordinates, level]));
+            const surface = yield* Array.match(channels > 0 ? Array.fromIterable(faces(channels, false, [])) : [], { onEmpty: () => Result.fail(ColorError.of({ _tag: 'Range', expected: 1, received: channels }, engine.name)), onNonEmpty: Result.succeed });
             return GamutBoundary.fromSurface(yield* measure(engine, surface), grid);
         });
     }
 }
 
-const Facts = Schema.Struct(Struct.pick(IccProfile.fields, ['header', 'version']));
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 const load = Function.memoize((source: IccProfile['source']) => {
-    const subject = source._tag === 'Builtin' ? source.name : 'ICC profile';
-    return Result.try({ try: () => new jsColorEngine.Profile(Source.match(source, { Builtin: ({ name }) => name, Bytes: ({ bytes }) => bytes })), catch: ColorError.from({ _tag: 'Profile' }, subject) }).pipe(
+    const { input, subject } = Source.match(source, { Builtin: ({ name }) => ({ input: name, subject: name }), Bytes: ({ bytes }) => ({ input: bytes, subject: 'ICC profile' }) });
+    return Result.try({ try: () => new jsColorEngine.Profile(input), catch: ColorError.from({ _tag: 'Profile' }, subject) }).pipe(
         Result.filterOrFail(
             ({ loaded }) => loaded,
             ({ lastError }) => ColorError.of({ _tag: 'Profile' }, subject, lastError),
@@ -165,7 +160,7 @@ const measure = (engine: jsColorEngine.Profile, points: Array.NonEmptyReadonlyAr
     });
 
 const decodeResolution = Schema.decodeUnknownResult(GamutBoundary.Resolution);
-const decodeFacts = Schema.decodeUnknownResult(Facts);
+const decodeFacts = Schema.decodeUnknownResult(Schema.Struct(Struct.pick(IccProfile.fields, ['header', 'version'])));
 
 // --- [EXPORTS] -------------------------------------------------------------------------
 

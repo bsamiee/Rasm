@@ -1,18 +1,17 @@
 import { expect, it } from '@effect/vitest';
 import { Site } from '@rasm/portfolio/site/page';
 import { SiteCases } from '@rasm/portfolio/site/page.cases';
-import type { SiteState } from '@rasm/portfolio/site/state';
 import { validateHtml } from '@rasm/testing/web/validate-html';
-import { Effect, Option } from 'effect';
+import { Effect } from 'effect';
 import { AtomRegistry } from 'effect/reactivity';
 import { HtmlServer } from 'effect/ui/html';
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.effect.each([SiteCases.visitor, SiteCases.signedIn, SiteCases.empty, SiteCases.storedBlanks, SiteCases.storedPlacements, SiteCases.carouselControls])(
-    'server-renders case %# into a valid HTML document without render failures',
+    'server-renders $name into a valid HTML document without render failures',
     Effect.fnUntraced(function* ({ props }) {
-        const bootstrap = yield* Effect.fromOption(Option.liftPredicate(props, (value): value is typeof SiteState.Bootstrap.Type => !Effect.isEffect(value)));
+        const bootstrap = yield* Effect.fromNullishOr(Effect.isEffect(props) ? undefined : props);
         const rendered = yield* HtmlServer.renderToHtml(Site, bootstrap, { includeProps: true }).pipe(Effect.provide(AtomRegistry.layer));
 
         expect(rendered.failures).toStrictEqual([]);

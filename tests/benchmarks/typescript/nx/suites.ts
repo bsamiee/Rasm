@@ -24,12 +24,12 @@ type Context = Parameters<typeof openNxSession>[1] & { readonly nxJson: NxJsonCo
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const SHOW = ['show', 'projects', '--json'];
-const TARGETS = '--targets=build,check,test';
 const CACHED = /instead of running the command for (?<count>\d+) out of \k<count> tasks/v;
 const EDIT_SCRIPT = 'fs.writeFileSync(process.argv[1], `${fs.readFileSync(process.argv[2], "utf8")}\n${process.argv[3].replace("{nonce}", `${Date.now()}-${process.pid}`)}\n`)';
 const RM_SCRIPT = 'fs.rmSync(process.argv[1], { recursive: true, force: true })';
 const CLONE_EXCLUDES = ['!**/{.git,.artifacts,.build,.cache,.nx,.venv,.swiftpm,.vscode,node_modules,target,dist,bin,obj}/**'];
 const BATCHED = { '@rasm/nx-rust:cargo': { target: 'check', limit: 20 }, '@rasm/nx-dotnet:build': { target: 'build', limit: 20 }, '@rasm/nx-vitest:test': { target: 'test', limit: 12 } } as const;
+const TARGETS = `--targets=${Record.values(BATCHED).map(Struct.get('target')).toSorted(Order.String).join(',')}`;
 const SOURCES = {
     typescript: { ext: 'ts', comment: '// bench-edit:{nonce}' },
     rust: { ext: 'rs', comment: '// bench-edit:{nonce}' },
@@ -60,10 +60,10 @@ const HkRun = Schema.fromJsonString(Schema.Struct({ status: Schema.Literals(['pa
 const verifyFileHash = (fs: FileSystem.FileSystem, dataDirectory: string, clone: string, project: string, file: string, name: string) =>
     fs.readFileString(join(dataDirectory, 'file-map.json')).pipe(
         Effect.flatMap(Schema.decodeEffect(FileMap)),
-        Effect.map(({ fileMap }) => Array.findFirst(fileMap.projectFileMap[project] ?? [], (entry) => entry.file === file)),
+        Effect.map(({ fileMap }) => ({ expected: hashFile(join(clone, file)), actual: Array.findFirst(fileMap.projectFileMap[project] ?? [], (entry) => entry.file === file).pipe(Option.map(Struct.get('hash'))) })),
         Effect.filterOrFail(
-            (entry) => Option.exists(entry, ({ hash }) => hash === hashFile(join(clone, file))),
-            (entry) => NxError.of({ _tag: 'Mismatch', field: `file map hash of ${file}`, expected: hashFile(join(clone, file)) ?? 'native file hash', actual: Option.match(entry, { onNone: () => 'absent', onSome: Struct.get('hash') }) }, name),
+            ({ expected, actual }) => Option.contains(actual, expected),
+            ({ expected, actual }) => NxError.of({ _tag: 'Mismatch', field: `file map hash of ${file}`, expected: expected ?? 'native file hash', actual: Option.getOrElse(actual, () => 'absent') }, name),
         ),
     );
 
@@ -157,7 +157,6 @@ const suites = {
             }, Effect.scoped),
         ).pipe(Effect.map(Array.flatten));
         const clone = yield* cloneWorkspace(context.workspace);
-        const backupDir = yield* fs.makeTempDirectoryScoped({ prefix: 'nx-bench-originals-' });
         const edits = [{ ext: 'md', comment: '<!-- bench-edit:{nonce} -->', ...readme }, ...Struct.keys(SOURCES).flatMap((ecosystem) => Option.toArray(findLeaf(loaded, ecosystem)).map(({ project, file }) => ({ ...SOURCES[ecosystem], project, file })))];
         const editedBenchmarks = yield* Effect.gen(function* () {
             const session = yield* openNxSession('false', { ...context, workspace: clone });
@@ -166,11 +165,9 @@ const suites = {
                 edits,
                 Effect.fnUntraced(function* ({ ext, comment, file, project }) {
                     const target = join(clone, file);
-                    const snapshot = join(backupDir, `${ext}-${posix.basename(file)}`);
-                    const original = yield* fs.readFileString(target);
-                    yield* fs.writeFileString(snapshot, original);
+                    const source = join(context.workspace, file);
                     const name = `graph:edited:${ext}`;
-                    const measured = yield* session.measure({ name, args: SHOW, runs: 5, prepare: [execPath, '--eval', EDIT_SCRIPT, target, snapshot, comment] }).pipe(
+                    const measured = yield* session.measure({ name, args: SHOW, runs: 5, prepare: [execPath, '--eval', EDIT_SCRIPT, target, source, comment] }).pipe(
                         Effect.tap(listed),
                         Effect.tap(() => verifyFileHash(fs, session.dataDirectory, clone, project, file, name)),
                     );
@@ -182,7 +179,7 @@ const suites = {
                         Match.when({ matched: true }, () => Effect.void),
                         Match.orElse(() => Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'edited affected tasks', expected: `tasks of ${project}`, actual: `${taskCount} tasks without them` }, name))),
                     );
-                    yield* fs.writeFileString(target, original);
+                    yield* fs.copyFile(source, target);
                     return measured.benchmark;
                 }),
             );
@@ -190,15 +187,12 @@ const suites = {
         const daemonEdited = yield* Effect.gen(function* () {
             const session = yield* openNxSession('true', { ...context, workspace: clone });
             const target = join(clone, tsLeaf.file);
-            const snapshot = join(backupDir, 'daemon-ts-edit');
-            const original = yield* fs.readFileString(target);
-            yield* fs.writeFileString(snapshot, original);
+            const source = join(context.workspace, tsLeaf.file);
             yield* session.run(SHOW);
-            const state = yield* session.measure({ name: 'graph:daemon:edited:ts', args: SHOW, runs: 5, prepare: [execPath, '--eval', EDIT_SCRIPT, target, snapshot, SOURCES.typescript.comment] }).pipe(
+            const state = yield* session.measure({ name: 'graph:daemon:edited:ts', args: SHOW, runs: 5, prepare: [execPath, '--eval', EDIT_SCRIPT, target, source, SOURCES.typescript.comment] }).pipe(
                 Effect.tap(listed),
                 Effect.tap(() => verifyFileHash(fs, session.dataDirectory, clone, tsLeaf.project, tsLeaf.file, 'graph:daemon:edited:ts')),
             );
-            yield* fs.writeFileString(target, original);
             return yield* verifySingleDaemon('true', [state], 'graph:daemon:edited');
         }).pipe(Effect.scoped);
         return [...baseStates, ...editedBenchmarks, ...daemonEdited];
@@ -294,9 +288,10 @@ const suites = {
             const args = ['run', `${project}:${target}`];
             const server = yield* serveRemoteCache('40 millis');
             const clearLocalCache = [execPath, '--eval', RM_SCRIPT, session.cacheDirectory] as const;
-            const store = yield* session.measure({ name: 'cache:remote:store', args, runs: 3, prepare: clearLocalCache, variables: server.variables, profileTasks: true });
+            const clearBoth = [execPath, '--input-type=module', '--eval', `import fs from 'node:fs'; ${RM_SCRIPT}; await fetch(process.argv[2], { method: 'DELETE' })`, session.cacheDirectory, server.reset] as const;
+            const store = yield* session.measure({ name: 'cache:remote:store', args, runs: 3, prepare: clearBoth, variables: server.variables, profileTasks: true });
             const afterStore = yield* server.transfers;
-            yield* afterStore.stored.length > 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'stored remote cache entries', expected: 'at least 1', actual: '0' }, 'cache:remote:store'));
+            yield* afterStore.stored.length > 0 && afterStore.served.length === 0 ? Effect.void : Effect.fail(NxError.of({ _tag: 'Mismatch', field: 'remote cache store', expected: 'writes and zero hits', actual: `${afterStore.stored.length} writes, ${afterStore.served.length} hits` }, store.benchmark.name));
             const hit = yield* session.measure({ name: 'cache:remote:hit', args, runs: 5, prepare: clearLocalCache, variables: server.variables, profileTasks: true });
             const afterHit = yield* server.transfers;
             yield* CACHED.test(hit.output) && afterHit.served.length > 0

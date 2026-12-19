@@ -21,8 +21,10 @@ it('names its native player and preloads metadata once revealed', () => {
 });
 
 it.each([
+    { time: -1, played: [] },
     { time: 0, played: [] },
-    { time: 2, played: ['M0.5 127.5L1.5 0L1.5 255L0.5 127.5Z'] },
+    { time: 1.499, played: ['M0.5 127.5L0.5 127.5Z'] },
+    { time: 1.5, played: ['M0.5 127.5L1.5 0L1.5 255L0.5 127.5Z'] },
     { time: 15, played: ['M0.5 127.5L1.5 0L2.5 63.5L3.5 127.5L3.5 127.5L2.5 191.5L1.5 255L0.5 127.5Z'] },
 ])('overlays what has played of a 4 second waveform at $time seconds', ({ time, played }) => {
     const scene = HtmlScene.start(AudioPlayer, props).given(Story.start(AudioPlayer, props).send({ _tag: 'Progressed', time }).current.model);

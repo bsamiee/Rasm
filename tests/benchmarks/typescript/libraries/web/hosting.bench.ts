@@ -25,7 +25,10 @@ describe('@rasm/web-hosting', () => {
                             work: (items) => run(Renderer.render(Sheets, { label: 'Drawing sheets', items }).pipe(Effect.flatMap((response) => Effect.promise(() => HttpServerResponse.toWeb(response).text())))),
                             verify: (html, items) => {
                                 assert.strictEqual(html.match(/\brole="option"/gv)?.length, items.length);
-                                assert.isTrue(items.every((_, index) => html.includes(`Sheet &lt;${index}&gt;`)));
+                                assert.deepStrictEqual(
+                                    Array.fromIterable(html.matchAll(/>Sheet &lt;(?<index>\d+)&gt;</gv)).map(({ groups }) => groups?.['index']),
+                                    items.map((_, index) => String(index)),
+                                );
                                 assert.notInclude(html, '<!--app-html-->');
                             },
                         }),

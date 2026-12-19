@@ -60,11 +60,11 @@ describe(Pigment, () => {
     it('adds absorption and scattering by concentration', () => {
         const mixed = Pigment.mix(
             Pigment.Mixture.make([
-                [pigment([1], [1]), 2],
-                [pigment([3], [2]), 1],
+                [pigment([1, 4], [2, 3]), 2],
+                [pigment([3, 0.5], [1, 5]), 1],
             ]),
         );
-        assert.deepStrictEqual(mixed, pigment([5], [4]));
+        assert.deepStrictEqual(mixed, pigment([5, 8.5], [5, 11]));
     });
 
     it.each([

@@ -27,15 +27,23 @@ const config = ConfigProvider.layer(ConfigProvider.fromUnknown({ customTeams: { 
 it.effect(
     'derives Teams Connector and token-service egress from the configured cloud and prefix',
     Effect.fnUntraced(function* () {
-        const requests = yield* Ref.make<readonly { readonly method: string; readonly url: string }[]>([]);
-        const http = HttpClient.make((request) => Ref.update(requests, Array.append({ method: request.method, url: request.url })).pipe(Effect.as(HttpClientResponse.fromWeb(request, Response.json(request.url.includes('/oauth2/') ? { access_token: 'teams-token', expires_in: 3600 } : { id: 'document' })))));
+        const requests = yield* Ref.make<readonly (readonly [string, string, string | undefined])[]>([]);
+        const replies = new Map<string, unknown>([
+            ['https://login.contoso.example/tenant-id/oauth2/v2.0/token', { access_token: 'teams-token', expires_in: 3600 }],
+            ['https://connector.contoso.example/teams/v3/conversations/one', { id: 'central-document' }],
+            ['https://regional.contoso.example/teams/v3/conversations/two', { id: 'regional-document' }],
+        ]);
+        const http = HttpClient.make((request) => {
+            const reply = replies.get(request.url);
+            return Ref.update(requests, Array.append([request.method, request.url, request.headers['authorization']] as const)).pipe(Effect.map(() => HttpClientResponse.fromWeb(request, reply === undefined ? new Response(null, { status: 404 }) : Response.json(reply))));
+        });
         const teamsLayer = Teams.layerFromConfig({ prefix: 'customTeams', cloud }).pipe(Layer.provide(Layer.mergeAll(Chat.layer, crypto, Layer.succeed(HttpClient.HttpClient, http), config)));
         const result = yield* TeamsChat.TeamsChat.use((teams) => Effect.all([teams.call('GET', '/v3/conversations/one'), teams.call('GET', '/v3/conversations/two', undefined, { serviceUrl: 'https://regional.contoso.example/teams' })], { concurrency: 1 })).pipe(Effect.provide(teamsLayer));
-        assert.deepStrictEqual(result, [{ id: 'document' }, { id: 'document' }]);
+        assert.deepStrictEqual(result, [{ id: 'central-document' }, { id: 'regional-document' }]);
         assert.deepStrictEqual(yield* Ref.get(requests), [
-            { method: 'POST', url: 'https://login.contoso.example/tenant-id/oauth2/v2.0/token' },
-            { method: 'GET', url: 'https://connector.contoso.example/teams/v3/conversations/one' },
-            { method: 'GET', url: 'https://regional.contoso.example/teams/v3/conversations/two' },
+            ['POST', 'https://login.contoso.example/tenant-id/oauth2/v2.0/token', undefined],
+            ['GET', 'https://connector.contoso.example/teams/v3/conversations/one', 'Bearer teams-token'],
+            ['GET', 'https://regional.contoso.example/teams/v3/conversations/two', 'Bearer teams-token'],
         ]);
     }),
 );

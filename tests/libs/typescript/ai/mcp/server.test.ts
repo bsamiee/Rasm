@@ -40,8 +40,8 @@ const Problem = Schema.Struct({ type: Schema.Literal('about:blank'), status: Sch
 const OriginRefused = Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Null, error: Schema.Struct({ code: Schema.Literal(-32_600), message: Schema.String }) });
 const ProgressTool = Toolkit.make(Tool.make('calculation', { success: Schema.String }));
 const Toggled = Toolkit.make(Tool.make('toggled', { success: Schema.String }));
-const Answered = Schema.Struct({ id: Schema.String, result: Schema.Struct({ content: Schema.NonEmptyArray(Schema.Unknown) }) });
-const Progress = Schema.Struct({ method: Schema.Literal('notifications/progress'), params: Schema.Struct({ progressToken: Schema.Union([Schema.String, Schema.Finite]), progress: Schema.Finite, total: Schema.optionalKey(Schema.Finite) }) });
+const readAnswer = Schema.decodeUnknownEffect(Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.String, result: McpSchema.CallToolResult }));
+const Progress = Schema.Struct({ method: Schema.Literal(McpSchema.ProgressNotification._tag), params: McpSchema.ProgressNotification.payloadSchema.mapFields(Struct.pick(['progressToken', 'progress', 'total'])) });
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -262,14 +262,21 @@ describe('notices delivered through handle results', () => {
 });
 
 describe('DNS-rebinding gate of an endpoint bound to 192.0.2.10:7000 allowing mcp.example', () => {
-    it.live.each(['127.0.0.1:9', '[::1]:7000', 'mcp.example:8080', '192.0.2.10:7000'] as const)(
-        'accepts a request addressed to allowed Host %s',
-        Effect.fnUntraced(function* (host) {
+    it.live.each([
+        ['host', '127.0.0.1:9'],
+        ['host', '[::1]:7000'],
+        ['host', 'mcp.example:8080'],
+        ['host', '192.0.2.10:7000'],
+        ['origin', 'http://localhost:7000'],
+        ['origin', 'https://mcp.example'],
+        ['origin', 'http://192.0.2.10:7000'],
+    ] as const)(
+        'initializes with allowed request headers %j',
+        Effect.fnUntraced(function* ([header, value]) {
             const { post, messages } = yield* SampleServer.open(McpProtocol.v2025_11_25, { handshake: false });
-            const response = yield* post(INITIALIZE, { headers: { host } });
-            assert.strictEqual(response.status, 200);
-            const [message] = yield* messages(response);
-            yield* Schema.decodeUnknownEffect(Instructed)(message);
+            const frames = yield* post(INITIALIZE, { headers: { [header]: value } }).pipe(Effect.flatMap(messages));
+            const decoded = yield* Schema.decodeUnknownEffect(Schema.Tuple([Schema.Struct({ jsonrpc: Schema.Literal('2.0'), id: Schema.Literal(1), result: McpSchema.InitializeResult })]))(frames);
+            assert.strictEqual(decoded[0].result.protocolVersion, '2025-11-25');
         }),
     );
 
@@ -281,17 +288,6 @@ describe('DNS-rebinding gate of an endpoint bound to 192.0.2.10:7000 allowing mc
             assert.strictEqual(response.status, 403);
             assert.include(response.headers.get('content-type') ?? '', 'application/problem+json');
             assert.deepStrictEqual(yield* Schema.decodeUnknownEffect(Problem)(yield* Effect.promise(() => response.json())), { type: 'about:blank', status: 403, title: 'Forbidden' });
-        }),
-    );
-
-    it.live.each(['http://localhost:7000', 'https://mcp.example', 'http://192.0.2.10:7000'] as const)(
-        'accepts a request from allowed Origin %s',
-        Effect.fnUntraced(function* (origin) {
-            const { post, messages } = yield* SampleServer.open(McpProtocol.v2025_11_25, { handshake: false });
-            const response = yield* post(INITIALIZE, { headers: { origin } });
-            assert.strictEqual(response.status, 200);
-            const [message] = yield* messages(response);
-            yield* Schema.decodeUnknownEffect(Instructed)(message);
         }),
     );
 
@@ -326,9 +322,16 @@ describe('session of a stateful client', () => {
             const { call } = yield* SampleServer.open(McpProtocol.v2025_11_25);
             const tokened = yield* call('tools/call', { name: 'test_tool_with_progress', arguments: {}, _meta: { progressToken: 'progress-1' } }, 'tokened');
             const plain = yield* call('tools/call', { name: 'test_tool_with_progress', arguments: {} }, 'plain');
+            const answered = yield* Effect.forEach([tokened.at(-1), ...plain], (message) => readAnswer(message));
             assert.deepStrictEqual(
-                { before: Array.map(tokened.slice(0, -1), (message) => Schema.decodeUnknownOption(Progress)(message)), answered: Array.map([tokened.at(-1), ...plain], (message) => Option.map(Schema.decodeUnknownOption(Answered)(message), Struct.get('id'))) },
-                { before: [0, 50, 100].map((progress) => Option.some({ method: 'notifications/progress', params: { progressToken: 'progress-1', progress, total: 100 } })), answered: [Option.some('tokened'), Option.some('plain')] },
+                [yield* Effect.forEach(tokened.slice(0, -1), (message) => Schema.decodeUnknownEffect(Progress)(message)), answered.map(({ id, result }) => [id, result.isError, SampleServer.lines(result).at(-1)])],
+                [
+                    [0, 50, 100].map((progress) => ({ method: 'notifications/progress', params: { progressToken: 'progress-1', progress, total: 100 } })),
+                    [
+                        ['tokened', false, 'done'],
+                        ['plain', false, 'done'],
+                    ],
+                ],
             );
         }),
     );
@@ -385,7 +388,12 @@ describe('server name', () => {
         }),
     );
 
-    it.effect.each(['', '1abc', 'bad_name', 'has space', 'a:b'] as const)('refuses %j, no RFC 3986 scheme', (candidate) => Server.scheme(candidate).pipe(Effect.flip, Effect.asVoid));
+    it.effect.each(['', '1abc', 'bad_name', 'has space', 'a:b'] as const)('refuses %j, no RFC 3986 scheme', (candidate) =>
+        Server.scheme(candidate).pipe(
+            Effect.flip,
+            Effect.map(({ message }) => assert.include(message, 'Expected a string matching the RegExp')),
+        ),
+    );
 });
 
 describe('endpoint whose application fails to start', () => {

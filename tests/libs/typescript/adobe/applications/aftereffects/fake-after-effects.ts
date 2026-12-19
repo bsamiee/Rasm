@@ -8,13 +8,15 @@ import { vi } from 'vitest';
 class CompItem {
     readonly id: number;
     readonly layers: { readonly 1: { readonly id: number; readonly containingComp: CompItem }; readonly length: 1 };
-    readonly time = 7.5;
+    readonly time: number;
     readonly frames: { readonly time: number; readonly path: string; readonly resolution: readonly number[] }[] = [];
-    resolutionFactor: readonly [number, number] = [2, 4];
+    resolutionFactor: readonly [number, number];
 
-    constructor(id: number, layer: number) {
+    constructor(id: number, layer: number, preview: { readonly time: number; readonly resolution: readonly [number, number] }) {
         this.id = id;
         this.layers = { 1: { id: layer, containingComp: this }, length: 1 };
+        this.time = preview.time;
+        this.resolutionFactor = preview.resolution;
     }
 
     saveFrameToPng(time: number, path: string) {
@@ -32,8 +34,8 @@ class FootageItem {
 
 class FakeAfterEffects extends Context.Service<FakeAfterEffects>()('@rasm/test-aftereffects/fake-after-effects/FakeAfterEffects', {
     make: Effect.sync(() => {
-        const comp = new CompItem(17, 25);
-        const other = new CompItem(31, 49);
+        const comp = new CompItem(17, 25, { time: 7.5, resolution: [2, 4] });
+        const other = new CompItem(31, 49, { time: 13.25, resolution: [3, 5] });
         const folder = new FolderItem();
         const footage = new FootageItem();
         const app = {

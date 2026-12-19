@@ -32,17 +32,17 @@ describe(PathMeasure, () => {
             Path.fromPolygons(
                 [
                     [Point.zero, Point.of(10, 0)],
-                    [Point.of(0, 10), Point.of(10, 10)],
+                    [Point.of(0, 10), Point.of(0, 37)],
                 ],
                 false,
             ),
         );
-        const { contour, point } = Option.getOrThrow(measure.at(15));
-        assert.strictEqual(measure.length, 20);
-        assert.deepStrictEqual({ contour, point }, { contour: 1, point: Point.of(5, 10) });
+        const { contour, point, tangent } = Option.getOrThrow(measure.at(15));
+        assert.strictEqual(measure.length, 37);
+        assert.deepStrictEqual({ contour, point, tangent }, { contour: 1, point: Point.of(0, 15), tangent: Option.some(Point.of(0, 1)) });
         assert.deepStrictEqual(measure.slice([5, 15]).toPolygons(), [
             [Point.of(5, 0), Point.of(10, 0)],
-            [Point.of(0, 10), Point.of(5, 10)],
+            [Point.of(0, 10), Point.of(0, 15)],
         ]);
     });
 });

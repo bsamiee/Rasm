@@ -13,7 +13,6 @@ import type { runCargo } from '#/executors/cargo/executor';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-const MANIFEST = 'Cargo.toml';
 const COMPILER_FLAGS = ['--locked', '--keep-going', '--message-format', 'json-diagnostic-rendered-ansi'] as const;
 const FEATURES = ['--all-features'] as const;
 const SOURCES = ['default', '^default'];
@@ -121,7 +120,7 @@ const extractDependencies = (manifest: typeof CargoManifest.Type, root: string, 
 
 const plugin = Plugin({
     module: import.meta.url,
-    glob: `**/${MANIFEST}`,
+    glob: '**/Cargo.toml',
     options: Schema.Struct({ benchOutputPath: Schema.optionalKey(Schema.NonEmptyString) }),
     technology: 'rust',
     versionActions: true,
@@ -131,11 +130,12 @@ const plugin = Plugin({
         const { bench } = yield* Effect.promise(() => import('#/executors/bench/executor'));
         const decodeHarness = Schema.decodeUnknownOption(bench.Harness);
         const normalizedAll = configFiles.map(NxWorkspace.normalizeRoot);
-        const allManifests = new Set(normalizedAll);
+        const manifestsByRoot = new Map(normalizedAll.map((file) => [NxWorkspace.normalizeRoot(posix.dirname(file)), file] as const));
         const manifestCache = yield* Cache.make({ capacity: normalizedAll.length + 16, lookup: (file: string) => NxWorkspace.decodeFile(CargoManifest, file, { root: workspaceRoot, parse: Toml.parse }) });
 
         const evaluateWorkspace = Effect.fnUntraced(function* (manifest: string) {
             const cwd = NxWorkspace.normalizeRoot(posix.dirname(manifest));
+            const manifestName = posix.basename(manifest);
             const directory = resolve(workspaceRoot, cwd);
             const [rootManifest, config] = yield* Effect.all([Cache.get(manifestCache, manifest), CargoConfig.load(workspaceRoot, cwd, (at) => NxWorkspace.read(join(workspaceRoot, at)), context.env)], { concurrency: 'unbounded' });
             const { workspace, profile = {} } = rootManifest;
@@ -159,9 +159,9 @@ const plugin = Plugin({
                         : Array.dedupe(
                               decoded.flatMap(([at, m]) =>
                                   extractDependencies(m, NxWorkspace.normalizeRoot(posix.dirname(at)), cwd, workspace.dependencies).flatMap(({ path }) => {
-                                      const depManifest = UndefinedOr.map(path, (p) => posix.join(p, MANIFEST));
+                                      const depManifest = UndefinedOr.map(path, (p) => manifestsByRoot.get(p));
                                       const rel = UndefinedOr.map(path, (p) => NxWorkspace.normalizeRoot(posix.relative(cwd, p)));
-                                      return depManifest !== undefined && rel !== undefined && !nextSeen.has(depManifest) && allManifests.has(depManifest) && NxWorkspace.isContained(rel) && !isExcluded(rel, excludes) ? [depManifest] : [];
+                                      return depManifest !== undefined && rel !== undefined && !nextSeen.has(depManifest) && NxWorkspace.isContained(rel) && !isExcluded(rel, excludes) ? [depManifest] : [];
                                   }),
                               ),
                           );
@@ -252,7 +252,7 @@ const plugin = Plugin({
                 const inputs: NonNullable<TargetConfiguration['inputs']> = member === undefined ? [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`] : [{ input: 'default', projects: [context.readProjectName(folder, String.kebabToSnake(member.name))] }];
                 const extName =
                     member === undefined
-                        ? yield* Cache.get(manifestCache, posix.join(folder, MANIFEST)).pipe(
+                        ? yield* Cache.get(manifestCache, posix.join(folder, manifestName)).pipe(
                               Effect.map((m) => m.package?.name),
                               Effect.orElseSucceed(() => undefined),
                           )
@@ -331,7 +331,7 @@ const plugin = Plugin({
                     help: 'cargo upgrade --help',
                 }),
             ];
-            const manifestRoots = [...normalizedAll.map((at) => NxWorkspace.normalizeRoot(posix.dirname(at))), ...roots];
+            const manifestRoots = [...manifestsByRoot.keys(), ...roots];
             const projects = Record.fromIterableWith(crates, (crate): readonly [string, Plugin['ProjectDefinition']] => {
                 const { name, root, version, versioned, installable, folders } = crate;
                 const uplifted = crate.targets.filter(Struct.get('uplifted'));
@@ -447,7 +447,8 @@ const plugin = Plugin({
                     ...(root === cwd ? workspaceTargets(true) : []),
                 ];
                 const baseDefault =
-                    getNamedInputs(join(workspaceRoot, root), context)['default'] ?? (folders.includes(root) ? ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'] : [posix.join('{projectRoot}', MANIFEST), ...folders.flatMap((folder) => [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`])]);
+                    getNamedInputs(join(workspaceRoot, root), context)['default'] ??
+                    (folders.includes(root) ? ['{projectRoot}/**/*', '!{projectRoot}/**/*.md'] : [posix.join('{projectRoot}', manifestName), ...folders.flatMap((folder) => [NxWorkspace.fileset(folder, '**/*'), `!${NxWorkspace.fileset(folder, '**/*.md')}`])]);
                 const rowMap = Record.fromIterableWith(rows, (row) => [row.verb === undefined ? row.name : targetName(row.verb, row.tool), row]);
                 const mergedTargets = Record.values(
                     Record.union(
@@ -479,8 +480,8 @@ const plugin = Plugin({
             });
 
             const listingDirs = workspace?.members === undefined ? roots.map(escapeGlob) : [...(rootManifest.package === undefined ? [] : [escapeGlob(cwd)]), ...workspace.members.map((member) => posix.join(escapeGlob(cwd), member))];
-            const staticSources = [manifest, posix.join(cwd, 'project.json'), posix.join(cwd, 'package.json'), ...crates.map(Struct.get('manifestPath')), ...lintFolders.map((folder) => posix.join(folder, MANIFEST))].map(escapeGlob);
-            const sources = Array.dedupe([...staticSources, ...(workspace?.members ?? []).map((pattern) => posix.join(escapeGlob(cwd), pattern, MANIFEST)), ...candidates]);
+            const staticSources = [manifest, posix.join(cwd, 'project.json'), posix.join(cwd, NxWorkspace.MANIFESTS[0]), ...crates.map(Struct.get('manifestPath')), ...lintFolders.map((folder) => posix.join(folder, manifestName))].map(escapeGlob);
+            const sources = Array.dedupe([...staticSources, ...(workspace?.members ?? []).map((pattern) => posix.join(escapeGlob(cwd), pattern, manifestName)), ...candidates]);
             const listings = Array.dedupe(listingDirs.map((dir) => posix.join(dir, '{src/main.rs,src/lib.rs,src/bin/*.rs,src/bin/*/main.rs,examples/*.rs,examples/*/main.rs,tests/*.rs,tests/*/main.rs,benches/*.rs,benches/*/main.rs,build.rs}')));
             const foreignEdges = crates.flatMap(({ root, metadata }) => (metadata?.nx?.implicitDependencies ?? []).flatMap((target) => (isForeignProject(target) ? [{ source: root, target, type: DependencyType.implicit } satisfies RawProjectGraphDependency] : [])));
             return { manifest, manifests: [manifest, ...crates.map(Struct.get('manifestPath'))], result: { projects: { ...(isProject(cwd) && !roots.includes(cwd) && { [cwd]: { clean, targets: workspaceTargets(false) } }), ...projects }, edges: foreignEdges, sources, listings, environment: CargoConfig.envVars } };
@@ -489,12 +490,9 @@ const plugin = Plugin({
         const findOwner = Effect.fnUntraced(function* (file: string) {
             const dir = NxWorkspace.normalizeRoot(posix.dirname(file));
             const self = yield* Cache.get(manifestCache, file).pipe(Effect.option);
-            const explicit = Option.flatMap(self, (m) => (m.workspace === undefined ? Option.map(Option.fromUndefinedOr(m.package?.workspace), (ws) => NxWorkspace.normalizeRoot(posix.join(dir, ws, MANIFEST))) : Option.some(file)));
+            const explicit = Option.flatMap(self, (m) => (m.workspace === undefined ? Option.map(Option.fromUndefinedOr(m.package?.workspace), (ws) => NxWorkspace.normalizeRoot(posix.join(dir, ws, posix.basename(file)))) : Option.some(file)));
             const findAncestor = Effect.fnUntraced(function* () {
-                const ancestorPaths = NxWorkspace.ancestors(dir).flatMap((anc) => {
-                    const at = posix.join(anc, MANIFEST);
-                    return allManifests.has(at) ? [{ anc, at }] : [];
-                });
+                const ancestorPaths = NxWorkspace.ancestors(dir).flatMap((anc) => Array.fromNullishOr(manifestsByRoot.get(anc)).map((at) => ({ anc, at })));
                 const ancestors = Array.getSomes(
                     yield* Effect.forEach(
                         ancestorPaths,

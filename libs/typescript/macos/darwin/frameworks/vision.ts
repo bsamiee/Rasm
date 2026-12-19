@@ -10,10 +10,6 @@ import { CoreFoundation } from '#/frameworks/core-foundation';
 import { Notifications } from '#/notifications';
 import { sdk } from '#/sdk';
 
-// --- [CONSTANTS] -----------------------------------------------------------------------
-
-const MODULE = '@rasm/darwin/frameworks/vision';
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 const Pair = Schema.Tuple([Schema.Finite, Schema.Finite]);
@@ -91,36 +87,36 @@ const TextRequest = Schema.fromJsonString(Schema.Struct({ ...RequestFields, mini
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-class Vision extends Context.Service<Vision>()(MODULE, {
+class Vision extends Context.Service<Vision>()('@rasm/darwin/frameworks/vision', {
     make: Effect.gen(function* () {
         const [{ ffi, functions, symbols }, cf, notifications, admission, random] = yield* Effect.all([Ffi, CoreFoundation, Notifications, Semaphore.make(1), SecureRandom.SecureRandom]);
+        const module: string = Vision.key;
         const { darwin_vision_status_pending, darwin_vision_status_ready, darwin_vision_status_failed } = sdk.enumerations.darwin_vision_status;
         const recognize = <Success, Input>({ method, start, requestSchema, successSchema }: { readonly method: string; readonly start: Ffi['Service']['functions']['darwin_vision_text_start']; readonly requestSchema: Schema.Codec<Input, string>; readonly successSchema: Schema.Codec<Success, unknown> }) => {
             const encodeRequest = Schema.encodeEffect(requestSchema);
             const decodeSuccess = Schema.decodeUnknownEffect(successSchema);
             return Effect.fn(`Vision.${method}`)(
                 function* (image: { readonly data: Uint8ClampedArray; readonly width: number; readonly height: number }, options: Input & { readonly timeout?: Duration.Input }) {
-                    const call = (syscall: string) => ({ module: MODULE, method, syscall });
-                    const invalid = (description: string, cause?: unknown) => PlatformError.systemError({ _tag: 'InvalidData', ...call(start.name), description, cause });
+                    const call = ({ name: syscall }: { readonly name: string }) => ({ module, method, syscall });
+                    const invalid = (description: string, cause?: unknown): PlatformError.PlatformError => PlatformError.systemError({ _tag: 'InvalidData', ...call(start), description, cause });
                     const stack = yield* Ffi.scopedStack;
-                    const space = yield* cf.adoptOrFail(stack, functions.CGColorSpaceCreateWithName(ffi.getUint64(symbols.kCGColorSpaceSRGB())), call('CGColorSpaceCreateWithName'));
+                    const space = yield* cf.adoptOrFail(stack, functions.CGColorSpaceCreateWithName(ffi.getUint64(symbols.kCGColorSpaceSRGB())), call(functions.CGColorSpaceCreateWithName));
                     const channels = Number(functions.CGColorSpaceGetNumberOfComponents(space)) + 1;
                     const bits = sdk.constants.CHAR_BIT * image.data.BYTES_PER_ELEMENT;
                     yield* Effect.fromResult(
                         Result.liftPredicate(
                             image,
                             ({ width, height, data }) => Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0 && data.length === width * height * channels,
-                            ({ width, height, data }) => PlatformError.badArgument({ module: MODULE, method, description: `${data.length} samples hold no ${width}x${height} image of ${channels} channels` }),
+                            ({ width, height, data }) => PlatformError.badArgument({ module, method, description: `${data.length} samples hold no ${width}x${height} image of ${channels} channels` }),
                         ),
                     );
-                    const bytes = yield* cf.adoptOrFail(stack, functions.CFDataCreate(null, image.data, image.data.byteLength), call('CFDataCreate'));
-                    const provider = yield* cf.adoptOrFail(stack, functions.CGDataProviderCreateWithCFData(bytes), call('CGDataProviderCreateWithCFData'));
-                    const cgImage = yield* cf.adoptOrFail(stack, functions.CGImageCreate(image.width, image.height, bits, bits * channels, image.data.byteLength / image.height, space, sdk.constants.kCGImageAlphaLast, provider, null, 0, sdk.constants.kCGRenderingIntentDefault), call('CGImageCreate'));
-                    const request = yield* encodeRequest(options).pipe(Effect.mapError((cause) => PlatformError.badArgument({ module: MODULE, method, cause })));
-                    const payload = Buffer.from(request, 'utf-8');
-                    const name = `${MODULE}/${yield* random.uuidV7()}`;
+                    const bytes = yield* cf.adoptOrFail(stack, functions.CFDataCreate(null, image.data, image.data.byteLength), call(functions.CFDataCreate));
+                    const provider = yield* cf.adoptOrFail(stack, functions.CGDataProviderCreateWithCFData(bytes), call(functions.CGDataProviderCreateWithCFData));
+                    const cgImage = yield* cf.adoptOrFail(stack, functions.CGImageCreate(image.width, image.height, bits, bits * channels, image.data.byteLength / image.height, space, sdk.constants.kCGImageAlphaLast, provider, null, 0, sdk.constants.kCGRenderingIntentDefault), call(functions.CGImageCreate));
+                    const payload = Buffer.from(yield* encodeRequest(options).pipe(Effect.mapError((cause) => PlatformError.badArgument({ module, method, cause }))));
+                    const name = `${module}/${yield* random.uuidV7()}`;
                     const events = yield* notifications.watch([name]);
-                    const job = yield* Effect.acquireRelease(Effect.sync(() => start(cgImage, payload, payload.byteLength, name)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => PlatformError.systemError({ _tag: 'BadResource', ...call(start.name), description: 'could not start recognition' }))), (held) =>
+                    const job = yield* Effect.acquireRelease(Effect.sync(() => start(cgImage, payload, payload.byteLength, name)).pipe(Effect.filterOrFail(Predicate.isTruthy, () => PlatformError.systemError({ _tag: 'BadResource', ...call(start), description: 'could not start recognition' }))), (held) =>
                         Effect.sync(() => functions.darwin_vision_request_close(held)),
                     );
                     const result = new BigUint64Array(1);
@@ -129,7 +125,7 @@ class Vision extends Context.Service<Vision>()(MODULE, {
                         Stream.filter((read) => read.status !== darwin_vision_status_pending),
                         Stream.runHead,
                         Effect.flatMap(Effect.fromOption(() => invalid('recognition notification stream ended'))),
-                        Effect.timeoutOrElse({ duration: options.timeout ?? '1 minute', orElse: () => Effect.fail(PlatformError.systemError({ _tag: 'TimedOut', ...call(start.name), description: 'recognition deadline elapsed' })) }),
+                        Effect.timeoutOrElse({ duration: options.timeout ?? '1 minute', orElse: () => Effect.fail(PlatformError.systemError({ _tag: 'TimedOut', ...call(start), description: 'recognition deadline elapsed' })) }),
                     );
                     const text = yield* Match.value(status).pipe(
                         Match.when(darwin_vision_status_ready, () =>
@@ -145,10 +141,10 @@ class Vision extends Context.Service<Vision>()(MODULE, {
                     return yield* Match.value(parsed).pipe(
                         Match.when(isFailure, ({ $error }) =>
                             Match.value($error.reason).pipe(
-                                Match.when('unsupported', () => Effect.fail(PlatformError.badArgument({ module: MODULE, method, description: $error.message, cause: $error }))),
+                                Match.when('unsupported', () => Effect.fail(PlatformError.badArgument({ module, method, description: $error.message, cause: $error }))),
                                 Match.when('cancelled', () => Effect.interrupt),
                                 Match.whenOr('malformed', 'encoding', () => Effect.fail(invalid($error.message, $error))),
-                                Match.when('vision', () => Effect.fail(PlatformError.systemError({ _tag: 'Unknown', ...call(start.name), description: $error.message, cause: $error }))),
+                                Match.when('vision', () => Effect.fail(PlatformError.systemError({ _tag: 'Unknown', ...call(start), description: $error.message, cause: $error }))),
                                 Match.exhaustive,
                             ),
                         ),

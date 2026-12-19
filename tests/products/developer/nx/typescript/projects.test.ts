@@ -1,10 +1,11 @@
 import { rmSync } from 'node:fs';
+import { posix } from 'node:path';
 import type { ProjectGraph } from '@nx/devkit';
 import plugin from '@rasm/nx-typescript';
 import { NxWorkspace } from '@rasm/nx/workspace';
 import { matchError } from '@rasm/testing-nx/match-error';
 import { Workspace } from '@rasm/testing-nx/workspace';
-import { Record } from 'effect';
+import { Formatter, Record } from 'effect';
 import { expect } from 'vitest';
 
 const { it } = Workspace;
@@ -12,7 +13,6 @@ const { it } = Workspace;
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const ROOT = { 'package.json': '{ "name": "root", "workspaces": ["libs/*", "libs/*/*"] }', 'package-lock.json': '' };
-const CHECKED = '{ "files": ["index.ts"], "compilerOptions": { "noEmit": true } }';
 const WORKSPACE = {
     'package.json': '{"name":"root","workspaces":["libs/*","apps/*"]}',
     'package-lock.json': '',
@@ -37,18 +37,19 @@ const targets = ({ nodes }: ProjectGraph) => Record.map(nodes, ({ data }) => dat
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 it.for([
-    { place: 'beside a package.json the root workspaces cover', files: { 'libs/lib/package.json': '{ "name": "lib" }', 'libs/lib/tsconfig.json': CHECKED, 'libs/lib/index.ts': 'export {};' }, checked: ['lib'] },
-    { place: 'beside a project.json', files: { 'apps/app/project.json': '{ "name": "app" }', 'apps/app/tsconfig.json': CHECKED, 'apps/app/index.ts': 'export {};' }, checked: ['app'] },
-    { place: 'beside a package.json outside the root workspaces', files: { 'tools/tool/package.json': '{ "name": "tool" }', 'tools/tool/tsconfig.json': CHECKED, 'tools/tool/index.ts': 'export {};' }, checked: [] },
-    {
-        place: 'at the workspace root, as a solution referencing the programs of other projects alone',
-        files: { 'tsconfig.json': '{ "files": [], "references": [{ "path": "./libs/lib" }] }', 'libs/lib/package.json': '{ "name": "lib" }', 'libs/lib/tsconfig.json': CHECKED, 'libs/lib/index.ts': 'export {};' },
-        checked: ['lib'],
-    },
-])('type-checks $checked for a tsconfig.json $place', async ({ files, checked }, { workspace }) => {
+    { place: 'beside a package.json the root workspaces cover', root: 'libs/lib', manifest: 'package.json', checked: ['lib'] },
+    { place: 'beside a project.json', root: 'apps/app', manifest: 'project.json', checked: ['app'] },
+    { place: 'beside a package.json outside the root workspaces', root: 'tools/tool', manifest: 'package.json', checked: [] },
+    { place: 'at the workspace root, as a solution referencing the programs of other projects alone', root: 'libs/lib', manifest: 'package.json', solution: true, checked: ['lib'] },
+])('type-checks $checked for a tsconfig.json $place', async ({ root, manifest, solution, checked }, { workspace }) => {
+    const sources = { 'index.ts': 'export {};' };
     const graph = await workspace
         .install(Workspace.typescript)
-        .write({ ...ROOT, ...files })
+        .write({
+            ...ROOT,
+            ...Record.mapEntries({ ...sources, [manifest]: Formatter.formatJson({ name: posix.basename(root) }), 'tsconfig.json': Formatter.formatJson({ files: Record.keys(sources), compilerOptions: { noEmit: true } }) }, (text, name) => [posix.join(root, name), text]),
+            ...(solution && { 'tsconfig.json': Formatter.formatJson({ files: [], references: [{ path: `./${root}` }] }) }),
+        })
         .graph(plugin);
 
     expect(Record.keys(Record.filter(graph.nodes, ({ data }) => 'check--tsc' in (data.targets ?? {})))).toStrictEqual(checked);
@@ -68,14 +69,13 @@ it.for([
 it.for([
     { manifests: { 'libs/lib/package.json': '{ "name": "lib", "os": ["darwin"] }' }, constraint: 'names one system', platforms: ['darwin'] },
     { manifests: { 'libs/lib/package.json': '{ "name": "lib", "os": ["!win32"] }' }, constraint: 'excludes one system', platforms: ['darwin', 'linux'] },
-    { manifests: { 'libs/lib/package.json': '{ "name": "lib" }' }, constraint: 'is absent', platforms: ['darwin', 'linux', 'win32'] },
+    { manifests: { 'libs/lib/package.json': '{ "name": "lib" }' }, constraint: 'is absent', platforms: undefined },
     { manifests: { 'libs/lib/package.json': '{ "name": "lib", "dependencies": { "mac": "*" } }', 'libs/mac/package.json': '{ "name": "mac", "os": ["darwin"] }' }, constraint: 'is absent while a workspace dependency names one system', platforms: ['darwin'] },
     { manifests: { 'libs/lib/package.json': '{ "name": "lib", "os": ["linux"], "devDependencies": { "mac": "*" } }', 'libs/mac/package.json': '{ "name": "mac", "os": ["darwin"] }' }, constraint: 'names a system a dependency excludes', platforms: [] },
 ])('runs a package on $platforms where its os field $constraint', async ({ manifests, platforms }, { workspace }) => {
     const graph = await workspace.write({ ...ROOT, ...manifests }).graph(plugin);
-    const { metadata: { platforms: declared = [] } = {} } = graph.nodes['lib']?.data ?? {};
 
-    expect(declared).toStrictEqual(platforms);
+    expect(graph.nodes['lib']?.data.metadata?.['platforms']).toStrictEqual(platforms);
 });
 
 it.for([

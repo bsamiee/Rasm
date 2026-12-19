@@ -19,8 +19,6 @@ const HEX = (CODES - 1).toString(16).length;
 const UNIT = 1;
 const SYMBOLIC = 2 ** 2;
 const PERCENT = 100;
-const DIGITS = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 5 });
-const SPACE = ' ';
 const RESOURCE = 'GlyphLess';
 const COMPONENT = /^(?:uni(?<sequence>(?:[\dA-F]{4})+)|u(?<single>[\dA-F]{4,6}))$/v;
 
@@ -60,7 +58,7 @@ const decodeOptions = Schema.decodeEffect(Options);
 const decodeGlyphName = Schema.decodeOption(GlyphName);
 const encodeGlyphName = Schema.encodeEffect(GlyphName);
 
-const number = (value: number): string => DIGITS.format(value);
+const number = new Intl.NumberFormat('en-US', { useGrouping: false, maximumFractionDigits: 5 }).format;
 
 const nested = (holder: PDFObject, key: string): PDFObject =>
     Option.getOrElse(
@@ -92,9 +90,9 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
                     : Array.match(Array.sortWith(Recognition.graphemes(text), Struct.get('slot'), Order.Number).map(Struct.get('text')), { onEmpty: () => [], onNonEmpty: (glyphs) => [{ glyphs, corners: Record.map(corners, ({ x, y }) => Point.of(a * x + c * y + e, b * x + d * y + f)) }] });
             }),
         )
-        .filter(Array.isReadonlyArrayNonEmpty);
-    const words = lines.flat().length;
-    const wanted = new Set(lines.flatMap((line) => [...line.flatMap(Struct.get('glyphs')), ...(line.length > 1 ? [SPACE] : [])]));
+        .map((line) => line.map((word, at) => ({ ...word, gap: Option.map(Array.get(line, at + 1), ({ corners }) => ({ start: corners.lowerLeft, glyphs: [' '] as const })) })));
+    const placed = lines.flat();
+    const wanted = new Set(lines.flatMap((line) => [...line.flatMap(Struct.get('glyphs')), ...line.flatMap(({ gap }) => Option.match(gap, { onNone: Array.empty<string>, onSome: Struct.get('glyphs') }))]));
     const fonts = Array.dedupeWith(
         Document.indices(document).flatMap((at) => PdfObject.entries(document.findPage(at).getInheritable('Resources').get('Font')).map(([, font]) => font)),
         same,
@@ -221,29 +219,28 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
             Effect.orDie,
             Effect.map((resolved) => Array.groupWith(resolved, (next, head) => next.resource === head.resource).map((group) => `/${Array.headNonEmpty(group).resource} ${number(size)} Tf <${group.map(({ code }) => code.toString(16).padStart(HEX, '0')).join('')}> Tj`)),
         );
-    const content = yield* Effect.forEach(
-        lines.flatMap((line) => line.map((placed, at) => ({ ...placed, next: Array.get(line, at + 1) }))),
-        ({ glyphs: texts, corners, next }) => {
-            const width = Point.distance(corners.lowerLeft, corners.lowerRight);
-            const size = Point.distance(corners.lowerLeft, corners.upperLeft);
-            const along = Point.scale(Point.subtract(corners.lowerRight, corners.lowerLeft), 1 / width);
-            const gap = Option.map(next, (following) => Math.max(Point.dot(Point.subtract(following.corners.lowerLeft, corners.lowerRight), along), 0));
-            return Effect.all({
-                shown: run(texts, size),
-                space: gap.pipe(
-                    Option.map((distance) => Effect.map(run([SPACE], size), (spaced) => [`${number((PERCENT * distance) / size)} Tz`, ...spaced])),
-                    Effect.transposeOption,
-                ),
-            }).pipe(
-                Effect.map(({ shown, space }) => [
-                    `${[...Point.toTuple(along), ...Point.toTuple(Point.scale(Point.subtract(corners.upperLeft, corners.lowerLeft), 1 / size)), ...Point.toTuple(corners.lowerLeft)].map(number).join(' ')} Tm`,
-                    `${number((PERCENT * width) / (texts.length * size))} Tz`,
-                    ...shown,
-                    ...Option.getOrElse(space, () => []),
-                ]),
-            );
-        },
-    );
+    const content = yield* Effect.forEach(placed, ({ glyphs: texts, corners, gap }) => {
+        const width = Point.distance(corners.lowerLeft, corners.lowerRight);
+        const size = Point.distance(corners.lowerLeft, corners.upperLeft);
+        const along = Point.scale(Point.subtract(corners.lowerRight, corners.lowerLeft), 1 / width);
+        return Effect.all({
+            shown: run(texts, size),
+            space: gap.pipe(
+                Option.map((spacing) => {
+                    const distance = Math.max(Point.dot(Point.subtract(spacing.start, corners.lowerRight), along), 0);
+                    return Effect.map(run(spacing.glyphs, size), (spaced) => [`${number((PERCENT * distance) / size)} Tz`, ...spaced]);
+                }),
+                Effect.transposeOption,
+            ),
+        }).pipe(
+            Effect.map(({ shown, space }) => [
+                `${[...Point.toTuple(along), ...Point.toTuple(Point.scale(Point.subtract(corners.upperLeft, corners.lowerLeft), 1 / size)), ...Point.toTuple(corners.lowerLeft)].map(number).join(' ')} Tm`,
+                `${number((PERCENT * width) / (texts.length * size))} Tz`,
+                ...shown,
+                ...Option.getOrElse(space, () => []),
+            ]),
+        );
+    });
     yield* Effect.try({
         try: () => {
             [content.flat()].filter(Array.isReadonlyArrayNonEmpty).forEach((operators) => {
@@ -252,7 +249,7 @@ const write = Effect.fn('TextLayer.write')(function* (document: PDFDocument, ind
         },
         catch: PdfError.from(ENGINE, `page ${index + 1} text layer`),
     });
-    return { words };
+    return { words: placed.length };
 }, Effect.scoped);
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

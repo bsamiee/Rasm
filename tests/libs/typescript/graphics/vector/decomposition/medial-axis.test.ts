@@ -4,7 +4,7 @@ import { Path } from '@rasm/vector/path';
 import { Point } from '@rasm/vector/primitives/point';
 import { PathMeasure } from '@rasm/vector/queries/path-measure';
 import { Region } from '@rasm/vector/region';
-import { Option, Result, Schema } from 'effect';
+import { Number, Option, Result, Schema } from 'effect';
 
 // --- [TESTS] ---------------------------------------------------------------------------
 
@@ -26,9 +26,12 @@ describe(MedialAxis, () => {
         );
     });
 
-    it('keeps an axis whole through JSON', () => {
+    it('writes an axis as numeric disks that survive JSON transport', () => {
         const json = MedialAxis.pipe(Schema.toCodecJson, Schema.fromJsonString);
-        assert.deepStrictEqual(Schema.decodeSync(json)(Schema.encodeSync(json)(axis)), axis);
+        const wire = Schema.encodeSync(json)(axis);
+        const { disks } = Schema.decodeSync(Schema.fromJsonString(Schema.Struct({ disks: Schema.Array(Schema.Struct({ center: Point, radius: Schema.Finite })) })))(wire);
+        assert.closeTo(Number.ReducerMax.combineAll(disks.map(({ radius }) => radius)), 5, 0.05);
+        assert.deepStrictEqual(Schema.decodeSync(json)(wire), axis);
     });
 
     it('finds no disks in an empty region', () => {
@@ -37,6 +40,6 @@ describe(MedialAxis, () => {
     });
 
     it('refuses a scale that is not a number', () => {
-        assert.strictEqual(MedialAxis.of(Region.empty, { satScale: Number.NaN }).pipe(Result.flip, Result.getOrThrow).reason._tag, 'Refused');
+        assert.strictEqual(MedialAxis.of(Region.empty, { satScale: Number.Number.NaN }).pipe(Result.flip, Result.getOrThrow).reason._tag, 'Refused');
     });
 });

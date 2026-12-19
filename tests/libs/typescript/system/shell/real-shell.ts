@@ -19,11 +19,11 @@ class RealShell extends Context.Service<RealShell>()('@rasm/test-shell/real-shel
         yield* Effect.forEach(['a.txt', 'b.txt', '.dot.txt', 'dir/c.txt', 'space name.txt', 'ab'], (name) => fs.writeFileString(path.join(workspace, name), ''), { concurrency: 'unbounded' });
         yield* Effect.forEach(
             [
-                ['rec', `#!/bin/sh\nt=$(/usr/bin/mktemp) || exit 1\n{ printf '%s\\0' "$#" "$PWD" "\${0##*/}" "$@"; /bin/cat; printf '\\0'; } > "$t"\n/bin/cat "$t" >> "$RECORD"\n/bin/rm -f "$t"\n`],
+                ['rec', `#!/bin/sh\nt=$(/usr/bin/mktemp "$RECORD.XXXXXXXX") || exit 1\n{ printf '%s\\0' "$#" "$PWD" "\${0##*/}" "$@"; /bin/cat; printf '\\0'; } > "$t"\n/bin/cat "$t" >> "$RECORD"\n`],
                 ['ssh', '#!/bin/sh\nshift\nexec /bin/sh -c "$*"\n'],
             ] as const,
             ([name, body]) => Effect.andThen(fs.writeFileString(path.join(bin, name), body), fs.chmod(path.join(bin, name), 0o755)),
-            { concurrency: 'unbounded' },
+            { concurrency: 'unbounded', discard: true },
         );
         const write = Effect.fnUntraced(function* (name: string, body: string) {
             const file = path.join(yield* fs.makeTempDirectoryScoped(), name);
@@ -42,8 +42,10 @@ class RealShell extends Context.Service<RealShell>()('@rasm/test-shell/real-shel
             const record = path.join(scratch, 'record');
             const head = Array.headNonEmpty(argv);
             const exit = yield* spawner.exitCode(ChildProcess.make(Redacted.isRedacted(head) ? Redacted.value(head) : head, Array.tailNonEmpty(argv), { cwd: cwd ?? scratch, env: { ...environment, HOME: scratch, RECORD: record, ...given }, extendEnv: false, stdin: 'ignore', stdout: 'ignore', stderr: 'ignore' }));
-            const output = yield* fs.readFileString(record).pipe(Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('')));
-            const fields = output.split('\0');
+            const fields = yield* fs.readFileString(record).pipe(
+                Effect.catchReason('PlatformError', 'NotFound', () => Effect.succeed('')),
+                Effect.map(String.split('\0')),
+            );
             return {
                 exit,
                 records: Array.unfold(0, (at) =>

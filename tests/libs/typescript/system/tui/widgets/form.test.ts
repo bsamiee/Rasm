@@ -60,6 +60,9 @@ describe('Form', () => {
             yield* press('return');
             yield* root.expect(field('Access token')).toBeFocused();
             yield* type('private-key');
+            const secret = root.root.get(field('Access token'));
+            assertTrue(secret._tag === 'Element');
+            assert.strictEqual(secret.props['selectable'], false);
             yield* press('return');
             yield* root.expect(field('Optional limit')).toBeFocused();
             yield* press('return');
@@ -69,16 +72,6 @@ describe('Form', () => {
             const { quantity, token, limit } = submitted.values;
             assert.deepStrictEqual({ quantity, limit }, { quantity: 17, limit: Option.none() });
             assert.strictEqual(Redacted.value(token), 'private-key');
-        }),
-    );
-
-    it.effect(
-        'keeps a secret out of terminal selection',
-        Effect.fnUntraced(function* () {
-            const { root } = yield* TuiHarness.play(EditorForm, SUBMIT, STAGE);
-            const secret = root.root.get(field('Access token'));
-            assertTrue(secret._tag === 'Element');
-            assert.strictEqual(secret.props['selectable'], false);
         }),
     );
 
@@ -97,13 +90,13 @@ describe('Form', () => {
     );
 
     it.effect(
-        'decodes an optional field that is filled',
+        'submits a supplied zero as a value in an optional field',
         Effect.fnUntraced(function* () {
-            const { root } = yield* TuiHarness.play(EditorForm, { ...SUBMIT, initial: { quantity: '5', token: 'supplied', limit: '42' } }, STAGE);
+            const { root } = yield* TuiHarness.play(EditorForm, { ...SUBMIT, initial: { quantity: '5', token: 'supplied', limit: '0' } }, STAGE);
             yield* root.click('Apply settings');
-            const [submitted] = root.root.emitted;
+            const [submitted, ...rest] = root.root.emitted;
             assertTrue(Predicate.isTagged(submitted, 'Submitted'));
-            assert.deepStrictEqual(submitted.values.limit, Option.some(42));
+            assert.deepStrictEqual([submitted.values.limit, rest], [Option.some(0), []]);
         }),
     );
 

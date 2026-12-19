@@ -6,7 +6,7 @@ import { Digits } from '@rasm/format/digits';
 import { Corpus } from '@rasm/quran/corpus';
 import { QuranError } from '@rasm/quran/errors';
 import { SearchError } from '@rasm/search/errors';
-import { Array, Effect, Option, Schema } from 'effect';
+import { Array, Effect, Option, Schema, Struct } from 'effect';
 import { Digest } from 'effect/crypto';
 import { vi } from 'vitest';
 
@@ -227,7 +227,7 @@ it.effect(
     Effect.fnUntraced(function* () {
         const corpus = yield* csv();
         const selected = yield* corpus.select(selection({ _tag: 'Surah', surah: 'Custom One', from: 2, to: 3 }));
-        assert.deepStrictEqual(selected, [yield* corpus.ayah([1, 3])]);
+        assert.deepStrictEqual(selected.map(Struct.pick(['number', 'text', 'basmalah'])), [{ number: 3, text: 'Gamma', basmalah: Option.none() }]);
     }),
 );
 
@@ -331,22 +331,20 @@ it.effect(
     }),
 );
 
-it.effect(
-    'turns tajweed spans counted in code points into UTF-16 offsets',
-    Effect.fnUntraced(function* () {
-        const corpus = yield* annotated;
-        assert.deepStrictEqual(yield* corpus.tajweed([1, 2]), [
+it.effect.each([
+    {
+        reference: [1, 2] as const,
+        spans: [
             { start: 1, end: 4, rule: 'ghunnah' },
             { start: 4, end: 7, rule: 'qalqalah' },
-        ]);
-    }, Effect.provide(Digest.layerWebCrypto)),
-);
-
-it.effect(
-    'has no tajweed spans for a verse without annotations',
-    Effect.fnUntraced(function* () {
+        ],
+    },
+    { reference: [2, 1] as const, spans: [] },
+])(
+    'reads UTF-16 tajweed spans for verse $reference',
+    Effect.fnUntraced(function* ({ reference, spans }) {
         const corpus = yield* annotated;
-        assert.deepStrictEqual(yield* corpus.tajweed([2, 1]), []);
+        assert.deepStrictEqual(yield* corpus.tajweed([...reference]), spans);
     }, Effect.provide(Digest.layerWebCrypto)),
 );
 

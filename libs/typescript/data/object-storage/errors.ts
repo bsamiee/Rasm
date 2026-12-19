@@ -31,13 +31,13 @@ class ObjectStorageError extends Schema.TaggedError<ObjectStorageError, { readon
                 ].join(' '),
             });
     static readonly classify = (codes: Record.ReadonlyRecord<string, ObjectStorageError['reason']['_tag']>, read: (cause: unknown) => { readonly status?: number | undefined; readonly code?: string | undefined; readonly headers?: Headers.Input | undefined }) => {
-        const reasons: Record.ReadonlyRecord<string, ObjectStorageError['reason']['_tag']> = { 401: 'AccessDenied', 403: 'AccessDenied', 404: 'NotFound', 412: 'PreconditionFailed', 416: 'RangeNotSatisfiable', 429: 'Throttled', 503: 'Throttled', ...codes };
+        const reasons = new Map(Record.toEntries<string, ObjectStorageError['reason']['_tag']>({ 401: 'AccessDenied', 403: 'AccessDenied', 404: 'NotFound', 412: 'PreconditionFailed', 416: 'RangeNotSatisfiable', 429: 'Throttled', 503: 'Throttled', ...codes }));
         return (operation: ObjectStorageError['operation'], key?: string) =>
             (cause: unknown): ObjectStorageError =>
-                Option.liftPredicate(cause, Schema.is(ObjectStorageError)).pipe(
+                Option.liftPredicate(cause, ObjectStorageError.#is).pipe(
                     Option.getOrElse(() => {
                         const { status, code, headers } = read(cause);
-                        const tag = Option.firstSomeOf([code, status].map((value) => Option.flatMapNullishOr(Option.fromUndefinedOr(value), (found) => reasons[found]))).pipe(Option.getOrElse(() => 'Unavailable' as const));
+                        const tag = (code === undefined ? undefined : reasons.get(code)) ?? (status === undefined ? undefined : reasons.get(`${status}`)) ?? 'Unavailable';
                         return ObjectStorageError.of(tag === 'Throttled' ? { _tag: tag, retryAfter: Headers.get(Headers.fromInput(headers), 'retry-after').pipe(Option.flatMap((value) => Result.getSuccess(Headers.parseRetryAfter(value)))) } : { _tag: tag }, operation, key)(cause);
                     }),
                 );
@@ -45,6 +45,7 @@ class ObjectStorageError extends Schema.TaggedError<ObjectStorageError, { readon
 
     // --- [REPORTING]
 
+    static readonly #is = Schema.is(ObjectStorageError);
     static readonly #severity = { NotFound: 'Info', PreconditionFailed: 'Info', RangeNotSatisfiable: 'Info', InvalidKey: 'Warn', ExpiryOutOfRange: 'Warn', Unsupported: 'Warn', Throttled: 'Warn', AccessDenied: 'Error', Unavailable: 'Error' } as const satisfies Record<
         ObjectStorageError['reason']['_tag'],
         LogLevel.Severity

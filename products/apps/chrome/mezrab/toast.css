@@ -6,7 +6,7 @@
         --shadow-key: oklch(from var(--shade) l c h / 0.2);
         --shadow-ambient: oklch(from var(--shade) l c h / 0.1);
         --fill: light-dark(oklch(32.06% 0.121 260.2deg), oklch(96.21% 0.017 259.4deg));
-        --ink: light-dark(oklch(96.12% 0 0deg), oklch(23.93% 0 0deg));
+        --ink: light-dark(oklch(96.12% 0 0deg), oklch(22.17% 0.0084 264.39deg));
         --ring: light-dark(oklch(82.48% 0.08 260.3deg), oklch(49.49% 0.199 260.6deg));
         --action-hover: color-mix(in oklab, currentcolor 12.8%, transparent);
         --action-active: color-mix(in oklab, currentcolor 17.5%, transparent);

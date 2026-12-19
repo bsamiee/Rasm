@@ -19,7 +19,6 @@ type Line = Parameters<typeof Activity.plain>[0];
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 const AGENTS = { fork: 'capture', dream: 'dream' } as const;
-const SKILL_CACHE_KEY = 'dreamweave:skills';
 const INDEX_NAME = 'MEMORY.md';
 const VALID_STEM = /^[0-9a-z]+(?:-[0-9a-z]+)*$/v;
 const LOADED_AS = { memory: 'AutoMem', user_instruction: 'User', project_instruction: 'Project' } as const;
@@ -29,18 +28,7 @@ const SAME_SNAPSHOT = Record.makeEquivalence(Equivalence.strictEqual<string>());
 const CUE_REELIGIBLE = { turns: 6, scoreRatio: 1.5 } as const;
 const EMPTY_SURFACED = { turn: 0, loaded: HashMap.empty<string, Fingerprint>(), cued: HashMap.empty<string, Fingerprint & { readonly turn: number; readonly score: number }>() };
 const COUNTS = { insertions: { sign: '+', color: 'diffAdded' }, deletions: { sign: '-', color: 'diffRemoved' } } as const;
-const CHANGE_FORMS = {
-    added: { verb: 'new', detail: ({ bytes }: { readonly bytes: number }): Line => [ByteSize.format(ByteSize.bytes(bytes))] },
-    modified: {
-        verb: 'edited',
-        detail: (counts: Record.ReadonlyRecord<keyof typeof COUNTS, number>): Line =>
-            Array.intersperse(
-                Struct.keys(COUNTS).map((key) => ({ text: `${COUNTS[key].sign}${counts[key]}`, color: COUNTS[key].color })),
-                ' ',
-            ),
-    },
-    deleted: { verb: 'removed', detail: ({ bytes }: { readonly bytes: number }): Line => [ByteSize.format(ByteSize.bytes(bytes))] },
-} as const;
+const CHANGE_LABELS = { added: 'new', modified: 'edited', deleted: 'removed' };
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -49,16 +37,15 @@ const SkillCache = Schema.Array(SkillEntry);
 
 const IndexRow = Schema.TaggedUnion({
     Finding: { severity: Schema.Literals(['error', 'warning']), path: Schema.String, line: Schema.Finite, message: Schema.String },
-    Change: { path: Schema.String, stem: Schema.String, status: Schema.Literals(Struct.keys(CHANGE_FORMS)), insertions: Schema.Finite, deletions: Schema.Finite, bytes: Schema.Finite, held: Schema.Boolean },
+    Change: { path: Schema.String, stem: Schema.String, status: Schema.Literals(Struct.keys(CHANGE_LABELS)), insertions: Schema.Finite, deletions: Schema.Finite, bytes: Schema.Finite, held: Schema.Boolean },
     Head: { commit: Schema.String },
     Reverted: { commit: Schema.String },
     Refusal: { message: Schema.String },
 });
 const decodeRows = Schema.decodeUnknownEffect(Schema.Array(Schema.fromJsonString(IndexRow)));
-const lineOf = IndexRow.match({ Finding: ({ severity, path, line, message }) => [`${severity}: ${path}:${line}: ${message}`], Refusal: ({ message }) => [message], Change: Function.constant([]), Head: Function.constant([]), Reverted: Function.constant([]) });
+const lineOf = IndexRow.matchOrElse({ Finding: ({ severity, path, line, message }) => [`${severity}: ${path}:${line}: ${message}`], Refusal: ({ message }) => [message] }, Array.empty<string>);
 const fails = IndexRow.matchOrElse({ Finding: ({ severity }) => severity === 'error', Refusal: Function.constTrue }, Function.constFalse);
 const stands = IndexRow.matchOrElse({ Finding: Function.constTrue, Refusal: Function.constTrue, Change: ({ held }) => held }, Function.constFalse);
-const joined = (parts: readonly string[], separator: string) => Array.match(parts, { onEmpty: Option.none<string>, onNonEmpty: (held) => Option.some(held.join(separator)) });
 
 class IndexStamp extends Schema.Opaque<IndexStamp>()(Schema.Struct({ entries: Schema.Record(Schema.String, Schema.String), script: Schema.String, head: Schema.optionalKey(Schema.String), rows: IndexRow.pipe(Schema.Array, Schema.optionalKey) })) {}
 
@@ -70,16 +57,39 @@ const byteLength = (text: string) => ENCODER.encode(text).byteLength;
 const sameFingerprint = (a: Fingerprint, b: Fingerprint): boolean => a.size === b.size && a.mtimeMs === b.mtimeMs;
 const stampOf = ({ realPath, size, mtimeMs, version }: FsStat) => [realPath, size, mtimeMs, version].join(':');
 const isTopicFile = (name: string): boolean => !name.startsWith('.') && name.endsWith('.md') && name !== INDEX_NAME;
-const changesOf = ({ rows }: IndexOutcome) =>
-    rows.filter(IndexRow.guards.Change).map((change) => {
-        const reasons = rows.filter(IndexRow.guards.Finding).flatMap(({ severity, path, message }) => (severity === 'error' && path === change.path ? [message] : []));
-        const blocked = change.held ? [['not committed', ...Option.toArray(joined(reasons, '; '))].join(': ')] : [];
-        const line: Line = [`${CHANGE_FORMS[change.status].verb} ${change.stem} (`, ...Array.intersperse([CHANGE_FORMS[change.status].detail(change), ...blocked.map(Array.of)], [', ']).flat(), ')'];
+const changesOf = ({ rows }: IndexOutcome) => {
+    const reasons = Array.groupBy(
+        rows.filter(IndexRow.guards.Finding).filter(({ severity }) => severity === 'error'),
+        Struct.get('path'),
+    );
+    return rows.filter(IndexRow.guards.Change).map((change) => {
+        const details: Line =
+            change.status === 'modified'
+                ? Array.intersperse(
+                      Struct.keys(COUNTS).map((key) => ({ text: `${COUNTS[key].sign}${change[key]}`, color: COUNTS[key].color })),
+                      ' ',
+                  )
+                : [ByteSize.format(ByteSize.bytes(change.bytes))];
+        const blocked = change.held
+            ? [
+                  ', ',
+                  [
+                      'not committed',
+                      ...Record.get(reasons, change.path).pipe(
+                          Option.map((findings) => findings.map(Struct.get('message')).join('; ')),
+                          Option.toArray,
+                      ),
+                  ].join(': '),
+              ]
+            : [];
+        const line: Line = [`${CHANGE_LABELS[change.status]} ${change.stem} (`, ...details, ...blocked, ')'];
         return { held: change.held, line, text: Activity.plain(line) };
     });
+};
 
 const make = Effect.gen(function* () {
     const [engine, store, activity, fs, path, spawner] = yield* Effect.all([Engine, Store, Activity, FileSystem.FileSystem, Path.Path, ChildProcessSpawner.ChildProcessSpawner]);
+    const skillCacheKey = `${engine.plugin.name}:skills`;
     const [lock, rootRef, snapshotRef, activeAgents, inFlight, touchedRef, changedRef, ownerPromptRef, announcedRef, surfacedRef] = yield* Effect.all([
         Semaphore.make(1),
         Ref.make(Option.none<string>()),
@@ -266,7 +276,7 @@ const make = Effect.gen(function* () {
         saveSkill: (name: string, text: string) =>
             (name !== '' && byteLength(text) <= SKILL_LIMITS.bytes
                 ? store
-                      .update(SKILL_CACHE_KEY, SkillCache, (current) => {
+                      .update(skillCacheKey, SkillCache, (current) => {
                           const added = SkillEntry.make({ name, text });
                           const [, kept] = Array.mapAccum(
                               Array.prepend(
@@ -286,7 +296,7 @@ const make = Effect.gen(function* () {
                 : Effect.void
             ).pipe(Effect.asVoid),
         getSkills: (names: readonly string[]) =>
-            store.get(SKILL_CACHE_KEY, SkillCache).pipe(
+            store.get(skillCacheKey, SkillCache).pipe(
                 Effect.tapError((error) => Effect.logWarning('skill cache unread', Cause.fail(error))),
                 Effect.orElseSucceed(Option.none),
                 Effect.map((cached) => {
@@ -391,7 +401,7 @@ class Memories extends Context.Service<Memories>()('@rasm/dreamweave/hooks/state
     static readonly indexName = INDEX_NAME;
     static readonly agents = AGENTS;
     static readonly isTopicFile = isTopicFile;
-    static readonly report = ({ rows }: IndexOutcome): Option.Option<string> => joined(rows.flatMap(lineOf), '\n');
+    static readonly report = ({ rows }: IndexOutcome): Option.Option<string> => Array.match(rows.flatMap(lineOf), { onEmpty: Option.none<string>, onNonEmpty: (parts) => Option.some(parts.join('\n')) });
     static readonly describe = (outcome: IndexOutcome): Option.Option<Line> => Activity.join(changesOf(outcome).map(Struct.get('line')), ', ');
     static readonly reverted = ({ rows }: IndexOutcome): Option.Option<string> => Array.findFirst(rows, IndexRow.guards.Reverted).pipe(Option.map(Struct.get('commit')));
 }

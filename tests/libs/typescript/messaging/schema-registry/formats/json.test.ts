@@ -1,5 +1,4 @@
-import { Buffer } from 'node:buffer';
-import { JSON_TYPE, JsonDeserializer, SchemaId, SerdeType, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
+import { JSON_TYPE, JsonDeserializer, SerdeType, SubjectNameStrategyType } from '@confluentinc/schemaregistry';
 import { assert, expect, it, layer } from '@effect/vitest';
 import { assertInstanceOf } from '@effect/vitest/utils';
 import { SchemaRegistry } from '@rasm/schema-registry/client';
@@ -38,15 +37,16 @@ it.each([
 
 it('writes the chosen dialect into the registry schema text', () => {
     const info = Result.getOrThrow(JsonFormat.toSchemaInfo(JsonWire, { dialect: 'draft-07' }));
-    assert.deepStrictEqual(Schema.decodeSync(Schema.fromJsonString(Schema.Unknown))(info.schema), JsonFormat.toJsonSchema(JsonWire, { dialect: 'draft-07' }));
+    const document = Schema.decodeSync(Schema.fromJsonString(Schema.JsonObject))(info.schema);
+
+    expect({ schemaType: info.schemaType, ...document }).toMatchObject({ schemaType: JSON_TYPE, $schema: 'http://json-schema.org/draft-07/schema#', type: 'object', required: ['sku', 'quantity'], properties: { sku: { type: 'string' }, quantity: { type: 'string' } } });
 });
 
-layer(memoryRegistry, { buildPerTest: true })('JsonFormat.codec', (methods) => {
+layer(memoryRegistry.layer, { buildPerTest: true })('JsonFormat.codec', (methods) => {
     const receive = Effect.fnUntraced(function* (body: string) {
-        const { call } = yield* SchemaRegistry;
-        const id = yield* call('orders-value', (client) => client.register('orders-value', { schemaType: JSON_TYPE, schema: '{"type":"object","properties":{"sku":{"type":"string"},"quantity":{"type":"string"}},"required":["sku","quantity"]}' }, false));
+        const wire = yield* memoryRegistry.frame('orders', { schemaType: JSON_TYPE, schema: '{"type":"object","properties":{"sku":{"type":"string"},"quantity":{"type":"string"}},"required":["sku","quantity"]}' }, new TextEncoder().encode(body));
         const codec = yield* JsonFormat.codec(JsonWire, { subjectNameStrategyType: SubjectNameStrategyType.TOPIC });
-        return yield* codec.decode('orders', Buffer.concat([new SchemaId(JSON_TYPE, id).idToBytes(), Buffer.from(body)]));
+        return yield* codec.decode('orders', wire);
     });
 
     methods.effect(

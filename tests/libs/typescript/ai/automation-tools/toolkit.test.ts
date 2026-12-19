@@ -1,7 +1,8 @@
 import { assert, it } from '@effect/vitest';
 import { AutomationTools } from '@rasm/automation-tools/toolkit';
 import { Installation } from '@rasm/macos-automation/application/installation';
-import { Array, Deferred, Effect, Fiber, Option, Record, Result, Schema, Struct, SubscriptionRef } from 'effect';
+import { Deferred, Effect, Fiber, Option, Record, Result, Schema, Struct, SubscriptionRef } from 'effect';
+import { McpSchema } from 'effect/ai';
 import { SyntheticApplication } from '#/synthetic-application';
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
@@ -18,6 +19,7 @@ const Dictionary = {
 const decodeHandle = Schema.decodeUnknownEffect(Schema.Struct({ handle: Schema.String }));
 const decodeEarly = Schema.decodeUnknownEffect(Schema.Struct({ early: Schema.Struct({ tool: Schema.String, ended: Schema.JsonObject }) }));
 const decodeSubject = Schema.decodeUnknownEffect(Schema.Struct({ of: Schema.Struct({ description: Schema.String }) }));
+const isImage = Schema.is(McpSchema.ImageContent);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -60,27 +62,25 @@ it.effect.each([
 
 it.effect('shows the object a renderer draws under its title and scaled size', () =>
     Effect.gen(function* () {
-        const { call } = yield* targeted({ install: AutomationTools.layer({ render: (_, id) => Effect.succeed({ image: Uint8Array.of(137, 80, 78, 71), title: `Layer ${id}` }) }), client: { scale: ({ image }) => Effect.succeed({ png: image, width: 100, height: 50 }) } });
+        const { call } = yield* targeted({ install: AutomationTools.layer({ render: ({ name }, id) => Effect.succeed({ image: Uint8Array.of(137, 80, 78, 71), title: `${name} · ${id}` }) }), client: { scale: ({ image }) => Effect.succeed({ png: image.toReversed(), width: 117, height: 43 }) } });
         const { structuredContent, content } = yield* call('view', { of: 'object', id: 'rectangle' });
-        assert.deepInclude(structuredContent, { object: { title: 'Layer rectangle', width: 100, height: 50 } });
+        assert.deepInclude(structuredContent, { object: { title: 'Sketchbook · rectangle', width: 117, height: 43 } });
         assert.deepStrictEqual(
-            Array.filter(content, ({ type }) => type === 'image').map((block) => (block.type === 'image' ? block.data : undefined)),
-            [Uint8Array.of(137, 80, 78, 71)],
+            content.filter(isImage).map(({ data, mimeType }) => [data, mimeType]),
+            [[Uint8Array.of(71, 78, 80, 137), 'image/png']],
         );
     }),
 );
 
-it.effect('runs code through the script given in place of the script command of the target', () =>
+it.effect.each([
+    { from: 'the configured override', options: { install: AutomationTools.layer({ script: { description: 'Evaluates Sketchbook JavaScript', run: ({ row }, code) => Effect.succeed({ result: Option.some(`${row.name}: ${code}`), written: Result.succeed([]) }) } }) }, result: 'Sketchbook: opacity("layer 3")' },
+    { from: 'the target dictionary', options: { install: AutomationTools.layer(), client: { dictionary: () => Effect.succeed(Dictionary.present), execute: ({ arguments: given }) => Effect.succeed({ reply: given, written: Result.succeed([]) }) } }, result: { direct: 'opacity("layer 3")' } },
+] satisfies readonly { readonly from: string; readonly options: NonNullable<Parameters<typeof open>[0]>; readonly result: Schema.Json }[])('passes code unchanged to the script selected from $from', ({ options, result }) =>
     Effect.gen(function* () {
-        const { call } = yield* targeted({ install: AutomationTools.layer({ script: { description: 'Evaluates Sketchbook JavaScript', run: ({ row }, code) => Effect.succeed({ result: Option.some(`${row.name}: ${code}`), written: Result.succeed([]) }) } }) });
-        assert.deepInclude((yield* call('execute_script', { code: '1 + 1' })).structuredContent, { result: 'Sketchbook: 1 + 1' });
-    }),
-);
-
-it.effect('hands code to the script command of the target as its direct parameter', () =>
-    Effect.gen(function* () {
-        const { call } = yield* targeted({ install: AutomationTools.layer(), client: { dictionary: () => Effect.succeed(Dictionary.present), execute: ({ arguments: given }) => Effect.succeed({ reply: given, written: Result.succeed([]) }) } });
-        assert.deepInclude((yield* call('execute_script', { code: '1 + 1' })).structuredContent, { result: { direct: '1 + 1' } });
+        const { call } = yield* targeted(options);
+        const answered = yield* call('execute_script', { code: 'opacity("layer 3")' });
+        assert.isFalse(answered.isError);
+        assert.deepInclude(answered.structuredContent, { result });
     }),
 );
 

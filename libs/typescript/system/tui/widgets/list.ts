@@ -2,7 +2,7 @@ import { OpenTui } from '@effect/ui-opentui';
 import { ColorScheme } from '@rasm/color/theme/scheme';
 import { Format } from '@rasm/format/format';
 import { Query } from '@rasm/search/query';
-import { Array, Cause, Function, Match, Number, Option, Schema, Struct, UndefinedOr, pipe } from 'effect';
+import { Array, Cause, Function, MutableRef, Number, Option, Schema, Struct, UndefinedOr, pipe } from 'effect';
 import { AsyncResult } from 'effect/reactivity';
 import { Mount, UiSchema, Virtualizer } from 'effect/ui';
 import { KeyMap } from '#/keymap';
@@ -38,24 +38,31 @@ const Event = UiSchema.TaggedEnum({ Highlighted: { item: Item, index: Schema.Int
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-const ranked = Function.memoize((items: readonly Item[]) => Query.default.fields(items, { fields: { label: { value: Struct.get('label'), weight: 3 }, detail: { value: (item) => item.detail ?? '', weight: 1.5 }, cells: { value: (item) => item.cells ?? [], weight: 1 } } }));
+const rank = Function.memoize((items: readonly Item[]) => {
+    const evaluate = Query.default.fields(items, { fields: { label: { value: Struct.get('label'), weight: 3 }, detail: { value: (item) => item.detail ?? '', weight: 1.5 }, cells: { value: (item) => item.cells ?? [], weight: 1 } } });
+    const latest = MutableRef.make<{ readonly query: string; readonly results: ReturnType<typeof evaluate> } | undefined>(undefined);
+    return (query: string) => {
+        const cached = MutableRef.get(latest);
+        const next = cached?.query === query ? cached : { query, results: evaluate(query) };
+        MutableRef.set(latest, next);
+        return next.results;
+    };
+});
 
-const queryItems = <A>(items: AsyncResult.AsyncResult<readonly Item[], string>, read: (index: ReturnType<typeof ranked>) => readonly A[]): readonly A[] => items.pipe(AsyncResult.value, Option.match({ onNone: Array.empty, onSome: (all) => read(ranked(all)) }));
+const emptyResult = rank([])('');
 
-const visibleItems = (items: AsyncResult.AsyncResult<readonly Item[], string>, query: string): readonly Item[] => queryItems(items, (index) => index.rank(query));
-
-const resolveRowStyle = Match.type<{ readonly disabled: boolean; readonly marked: boolean }>().pipe(
-    Match.when({ disabled: true }, () => (styles: { readonly disabled: OpenTui.TagStyleMap['text']; readonly marked: OpenTui.TagStyleMap['text']; readonly text: OpenTui.TagStyleMap['text'] }) => styles.disabled),
-    Match.when({ marked: true }, () => (styles: { readonly disabled: OpenTui.TagStyleMap['text']; readonly marked: OpenTui.TagStyleMap['text']; readonly text: OpenTui.TagStyleMap['text'] }) => styles.marked),
-    Match.orElse(() => (styles: { readonly disabled: OpenTui.TagStyleMap['text']; readonly marked: OpenTui.TagStyleMap['text']; readonly text: OpenTui.TagStyleMap['text'] }) => styles.text),
-);
+const results = (items: AsyncResult.AsyncResult<readonly Item[], string>, query: string) =>
+    AsyncResult.value(items).pipe(
+        Option.map((all) => rank(all)(query)),
+        Option.getOrElse(() => emptyResult),
+    );
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-const moveCursor = <R>($: { readonly model: State; readonly props: { readonly items: AsyncResult.AsyncResult<readonly Item[], string> }; readonly evolve: (patch: Partial<State>) => R & { readonly emit: (event: typeof Event.Type) => R } }, target: (items: readonly Item[]) => number): R => {
-    const items = visibleItems($.props.items, $.model.query);
-    const next = State.place($.model, { length: items.length, cursor: target(items) });
-    return (next.cursor === $.model.cursor ? Option.none() : Array.get(items, next.cursor)).pipe(Option.match({ onNone: () => $.evolve(next), onSome: (item) => $.evolve(next).emit(Event.Highlighted({ item, index: next.cursor })) }));
+const moveCursor = <R>($: { readonly model: State; readonly props: { readonly items: AsyncResult.AsyncResult<readonly Item[], string> }; readonly evolve: (patch: Partial<State>) => R & { readonly emit: (event: typeof Event.Type) => R } }, target: (count: number) => number): R => {
+    const items = results($.props.items, $.model.query);
+    const next = State.place($.model, { length: items.length, cursor: target(items.length) });
+    return (next.cursor === $.model.cursor ? Option.none() : items.get(next.cursor)).pipe(Option.match({ onNone: () => $.evolve(next), onSome: (item) => $.evolve(next).emit(Event.Highlighted({ item, index: next.cursor })) }));
 };
 
 const component = OpenTui.component({
@@ -77,27 +84,29 @@ const component = OpenTui.component({
 }).make({
     init: () => ({ cursor: 0, query: '', marked: [], viewport: Virtualizer.init(State.props(0)) }),
     update: {
-        Queried: ($, { query }) => $.evolve({ query, ...State.place($.model, { length: visibleItems($.props.items, query).length, cursor: 0 }) }),
+        Queried: ($, { query }) => $.evolve({ query, ...State.place($.model, { length: results($.props.items, query).length, cursor: 0 }) }),
         Moved: ($, { by }) => moveCursor($, () => $.model.cursor + by),
         Paged: ($, { by }) => moveCursor($, () => $.model.cursor + by * Number.max(1, $.model.viewport.height)),
         First: ($) => moveCursor($, () => 0),
-        Last: ($) => moveCursor($, (items) => items.length - 1),
+        Last: ($) => moveCursor($, (count) => count - 1),
         Picked: ($, { index }) => moveCursor($, () => index),
         Activated: ($) =>
-            Array.get(visibleItems($.props.items, $.model.query), $.model.cursor).pipe(
-                Option.filter((item) => item.disabled !== true),
-                Option.match({ onNone: () => $.model, onSome: (item) => $.emit(Event.Activated({ item, index: $.model.cursor })) }),
-            ),
+            results($.props.items, $.model.query)
+                .get($.model.cursor)
+                .pipe(
+                    Option.filter((item) => item.disabled !== true),
+                    Option.match({ onNone: () => $.model, onSome: (item) => $.emit(Event.Activated({ item, index: $.model.cursor })) }),
+                ),
         Toggled: ($) =>
-            Option.match(Array.get(visibleItems($.props.items, $.model.query), $.model.cursor), {
+            Option.match(results($.props.items, $.model.query).get($.model.cursor), {
                 onNone: () => $.model,
                 onSome: ({ id }) => {
                     const marked = Array.contains($.model.marked, id) ? $.model.marked.filter((held) => held !== id) : Array.append($.model.marked, id);
                     return $.evolve({ marked }).emit(Event.Marked({ ids: marked }));
                 },
             }),
-        Resized: ($, { height }) => $.evolve(State.place($.model, { length: visibleItems($.props.items, $.model.query).length, cursor: $.model.cursor, height })),
-        Scrolled: ($, { start }) => $.evolve({ viewport: State.scroll($.model.viewport, { length: visibleItems($.props.items, $.model.query).length, start }) }),
+        Resized: ($, { height }) => $.evolve(State.place($.model, { length: results($.props.items, $.model.query).length, cursor: $.model.cursor, height })),
+        Scrolled: ($, { start }) => $.evolve({ viewport: State.scroll($.model.viewport, { length: results($.props.items, $.model.query).length, start }) }),
     },
     subscriptions: ({ props, model }) => [
         props.focused !== false &&
@@ -116,7 +125,7 @@ const component = OpenTui.component({
                     on: 'accept',
                     message: Message.Activated(),
                     desc: pipe(
-                        Array.get(visibleItems(props.items, model.query), model.cursor),
+                        results(props.items, model.query).get(model.cursor),
                         Option.filter((item) => item.disabled !== true),
                         Option.map(Struct.get('label')),
                         Option.getOrUndefined,
@@ -129,7 +138,7 @@ const component = OpenTui.component({
         const { theme } = h.reads;
         const { items, ground, empty, filter, columns } = h.props;
         const focused = h.props.focused !== false;
-        const shown = queryItems(items, (index) => index.matches(model.query));
+        const shown = results(items, model.query);
         const { offset, height } = model.viewport;
         const marked = new Set(model.marked);
         const line = { ...theme.stack('row', 'item'), paddingX: theme.space('inset').x, flexShrink: 0 };
@@ -140,9 +149,10 @@ const component = OpenTui.component({
         const position = Option.liftPredicate(shown.length, (count) => count > 0).pipe(Option.map((count) => `${format.number(model.cursor + 1)}/${format.number(count)}`));
         const highlighted = (content: string, ranges: readonly (readonly [number, number])[], style: OpenTui.TagStyleMap['text']) =>
             h.text.style({ ...style, wrapMode: 'none', truncate: true }).children(...Query.segments(content, ranges).map((segment) => (segment.matched ? h.span.style(matchStyle).children(segment.text) : segment.text)));
-        const rows = shown.slice(offset, offset + height).map((entry, at) => {
+        const rows = shown.matches({ offset, limit: height }).map((entry, at) => {
             const { box, text } = theme.row({ ground, selected: offset + at === model.cursor, focused });
-            const style = resolveRowStyle({ disabled: entry.item.disabled === true, marked: marked.has(entry.item.id) })({ disabled: disabledStyle, marked: markedStyle, text });
+            const enabled = marked.has(entry.item.id) ? markedStyle : text;
+            const style = entry.item.disabled === true ? disabledStyle : enabled;
             return h.box
                 .key(entry.item.id)
                 .style({ ...box, ...line })
@@ -185,7 +195,7 @@ const component = OpenTui.component({
                 Option.map((cause) => h.text.style({ ...theme.text('danger', { ground, emphasis: { bold: true } }), flexShrink: 0 }).children(Cause.pretty(cause))),
                 Option.toArray,
             ),
-            ...(Array.isReadonlyArrayEmpty(shown)
+            ...(shown.length === 0
                 ? Array.fromNullishOr(UndefinedOr.map(empty, (text) => h.text.style({ ...mutedStyle, flexShrink: 0 }).children(text)))
                 : [
                       h.box.style({ flexDirection: 'row', flexBasis: shown.length }).children(

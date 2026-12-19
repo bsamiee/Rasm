@@ -42,13 +42,12 @@ describe('syntax tree', () => {
     it('returns sibling statements within their own list and none inside a binary command', () => {
         const source = 'echo before; { echo red; echo blue; }; echo a && echo b';
         const tree = index(source);
-        const first = Option.getOrThrow(Array.head(tree.syntax.stmts));
-        const red = Option.getOrThrow(Array.findFirst(tree.nodes('Stmt'), (node) => source.slice(tree.start(node), tree.body(node)) === 'echo red'));
-        const blue = Option.getOrThrow(Array.findFirst(tree.nodes('Stmt'), (node) => source.slice(tree.start(node), tree.body(node)) === 'echo blue'));
-        const left = Option.getOrThrow(Array.findFirst(tree.nodes('Stmt'), (node) => source.slice(tree.start(node), tree.body(node)) === 'echo a'));
-        assert.deepStrictEqual(tree.siblings(red), Option.some([red, blue]));
-        assert.deepStrictEqual(tree.siblings(first), Option.some(tree.syntax.stmts));
-        assert.deepStrictEqual(tree.siblings(left), Option.none());
+        const body = (node: (typeof tree.syntax.stmts)[number]) => source.slice(tree.start(node), tree.body(node));
+        const statements = new Map(tree.nodes('Stmt').map((node) => [body(node), node]));
+        assert.deepStrictEqual(
+            ['echo red', 'echo blue', 'echo before', 'echo a', 'echo b'].map((text) => Option.map(tree.siblings(Option.getOrThrow(Option.fromUndefinedOr(statements.get(text)))), Array.map(body))),
+            [Option.some(['echo red', 'echo blue']), Option.some(['echo red', 'echo blue']), Option.some(['echo before', '{ echo red; echo blue; }', 'echo a && echo b']), Option.none(), Option.none()],
+        );
     });
 
     it.each([
