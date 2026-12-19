@@ -159,6 +159,15 @@ typedef struct shader_concrete {
     float tie_depth;
     float board_angle;
     float stain_scale;
+    float removal_depth;
+    float aggregate_cover;
+    float paste_relief;
+    float wash;
+    float fracture;
+    float pore_aspect;
+    float pore_clustering;
+    MATERIAL_FLOAT4 aggregate_light;
+    MATERIAL_FLOAT4 aggregate_dark;
 } shader_concrete;
 
 typedef struct shader_masonry_course {
@@ -181,6 +190,10 @@ typedef struct shader_masonry {
     float spall;
     float mortar_crown;
     float mortar_roughness;
+    float face_relief;
+    float face_pitch;
+    float face_angle;
+    float face_stretch;
 } shader_masonry;
 
 typedef struct shader_fabric {
@@ -242,6 +255,11 @@ typedef struct shader_ceramic {
     float pool_reach;
     float crackle_depth;
     float mortar_roughness;
+    float spall;
+    float arris;
+    float body_roughness;
+    float glaze_roughness;
+    MATERIAL_FLOAT4 body;
 } shader_ceramic;
 
 typedef struct shader_terrazzo {
@@ -324,13 +342,13 @@ static_assert(sizeof(shader_paper_fold) == 16U && alignof(shader_paper_fold) == 
 static_assert(sizeof(shader_paper) == 208U && alignof(shader_paper) == 16U);
 static_assert(sizeof(shader_timber) == 288U && alignof(shader_timber) == 16U);
 static_assert(sizeof(shader_stone) == 288U && alignof(shader_stone) == 16U);
-static_assert(sizeof(shader_concrete) == 320U && alignof(shader_concrete) == 16U);
+static_assert(sizeof(shader_concrete) == 368U && alignof(shader_concrete) == 16U);
 static_assert(sizeof(shader_masonry_course) == 8U && alignof(shader_masonry_course) == 4U);
-static_assert(sizeof(shader_masonry) == 256U && alignof(shader_masonry) == 16U);
+static_assert(sizeof(shader_masonry) == 272U && alignof(shader_masonry) == 16U);
 static_assert(sizeof(shader_fabric) == 272U && alignof(shader_fabric) == 16U);
 static_assert(sizeof(shader_liquid_metal) == 224U && alignof(shader_liquid_metal) == 16U);
 static_assert(sizeof(shader_metal_flake) == 256U && alignof(shader_metal_flake) == 16U);
-static_assert(sizeof(shader_ceramic) == 256U && alignof(shader_ceramic) == 16U);
+static_assert(sizeof(shader_ceramic) == 288U && alignof(shader_ceramic) == 16U);
 static_assert(sizeof(shader_terrazzo) == 224U && alignof(shader_terrazzo) == 16U);
 static_assert(sizeof(shader_machined) == 224U && alignof(shader_machined) == 16U);
 static_assert(sizeof(shader_lit) == 192U && alignof(shader_lit) == 16U);

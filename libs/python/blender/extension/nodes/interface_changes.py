@@ -1,188 +1,167 @@
-"""Native edits to the managed items of a node tree interface."""
+"""Apply ordered native node tree interfaces."""
 
-from collections import Counter
-from collections.abc import Iterable
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack
 from functools import partial
-from typing import Literal
+from itertools import groupby
 
 import bpy
 from expression import Error, Ok
 
-from rasm.records.faults import Fault, Outcome
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
 
 from ..data.lifecycle.identity import Key
-from ..data.rna.descriptors import Value, written
-from ..data.rna.paths import rna_definition, RnaPath, Struct
+from ..data.rna.descriptors import Descriptor, differing, Value, written
+from ..data.rna.paths import rna_definition, RnaPath
 from ..errors import HostReason
 from .addressing import InterfaceItem, InterfaceKeys
-from .interface import DesiredItem, Interface, InterfacePanel, Socket
+from .content import applied_changes, written_member
+from .interface import DesiredItem, Interface, InterfacePanel
 from .sockets import interface_of
+
+_SHAPE: tuple[RnaPath, ...] = (("dimensions",), ("subtype",), ("structure_type",))
 
 
 class InterfaceEdit:
-    """Native interface items retained by key, with removals deferred until the graph is ready."""
+    """Matches interface items by key and delays removal until graph writes succeed."""
 
-    def __init__(self, keys: InterfaceKeys, desired: Interface | None, rollback: ExitStack, /) -> None:
-        """Keep compatible items and their stable identifiers through a tree edit."""
+    def __init__(self, keys: InterfaceKeys, desired: Interface, rollback: ExitStack, watch_users: Callable[[], None], /) -> None:
+        """Resolve retained ports against the existing interface before editing it."""
         self.keys = keys
         self.interface = interface_of(keys.tree)
-        self.rows = tuple(desired.walked()) if desired is not None else ()
-        self.items = keys.kept({key: entry for key, entry, _, _ in self.rows}) if desired is not None else keys.resolved
+        self.rows = tuple((key, entry, parent.to_optional()) for key, entry, parent, _ in desired.addressed())
+        self.items = keys.kept({key: entry for key, entry, _ in self.rows})
+        self.obsolete = set(keys.resolved.values()) - set(self.items.values())
         self.rollback = rollback
-        retained = frozenset(self.items.values())
-        self.obsolete = [item for item in reversed(tuple(keys.resolved.values())) if item not in retained]
-        self.refused = partial(Fault.of, HostReason.REFUSED, self.interface)
+        self.watch_users = watch_users
 
-    def _socket(
-        self, name: str, kind: type[bpy.types.NodeSocket], /, *, description: str = "", side: Literal["INPUT", "OUTPUT"] = "INPUT", parent: bpy.types.NodeTreeInterfacePanel | None = None
-    ) -> bpy.types.NodeTreeInterfaceSocket:
-        socket = self.interface.new_socket(name, description=description, in_out=side, socket_type=rna_definition(kind).identifier, parent=parent)  # ty: ignore[invalid-argument-type]
-        self.rollback.callback(self.interface.remove, socket)
-        return socket
-
-    def _added(self, entry: DesiredItem, parent: bpy.types.NodeTreeInterfacePanel, /) -> InterfaceItem:
+    def _add(self, entry: DesiredItem, parent: bpy.types.NodeTreeInterfacePanel, /) -> InterfaceItem:
         match entry:
             case InterfacePanel():
-                panel = self.interface.new_panel(entry.title, description=entry.description, default_closed=entry.closed)
-                self.rollback.callback(self.interface.remove, panel)
-                return panel
+                item = self.interface.new_panel(entry.title, description=entry.description, default_closed=entry.closed)
             case socket, side:
-                return self._socket(socket.title, socket.base, description=socket.description, side=side, parent=parent)
+                item = self.interface.new_socket(socket.title, description=socket.description, in_out=side, parent=parent)
+        self.rollback.callback(self.interface.remove, item)
+        return item
 
     def _parent(self, key: Key | None, /) -> bpy.types.NodeTreeInterfacePanel:
-        match self.items.get(key) if key is not None else None:
-            case bpy.types.NodeTreeInterfacePanel() as panel:
-                return panel
-            case _:
-                return self.interface.root_panel
+        item = self.items.get(key) if key is not None else None
+        return item if isinstance(item, bpy.types.NodeTreeInterfacePanel) else self.interface.root_panel
 
-    def _move(self, item: InterfaceItem, parent: bpy.types.NodeTreeInterfacePanel, position: int, /) -> bool:
-        previous, index = item.parent, item.position
-        if (previous, index) == (parent, position):
+    def _place(self, item: bpy.types.NodeTreeInterfaceItem, parent: bpy.types.NodeTreeInterfacePanel | None, position: int, /) -> None:
+        self.interface.move_to_parent(item, parent, position + int(item.parent == parent and item.position < position))
+
+    def _move(self, item: bpy.types.NodeTreeInterfaceItem, parent: bpy.types.NodeTreeInterfacePanel, position: int, /) -> bool:
+        previous = (item.parent, item.position)
+        if previous == (parent, position):
             return False
-        self.interface.move_to_parent(item, parent, position)
-        self.rollback.callback(self.interface.move_to_parent, item, previous, index)
-        return True
+        self._place(item, parent, position)
+        self.rollback.callback(self._place, item, *previous)
+        return (item.parent, item.position) != previous
 
-    def _write(self, item: InterfaceItem, path: RnaPath, /, *, value: Value) -> Outcome[bool]:
-        def hold(prior: Value | Struct) -> None:
-            self.rollback.callback(lambda: written(item.type_recast(), path, prior))
+    def _shape(self, item: InterfaceItem, members: Mapping[RnaPath, Value], /) -> Outcome[bool]:
+        paths = (*_SHAPE, ("min_value",), ("max_value",), ("default_value",))
+        live = item.type_recast()
+        if not differing(live, members):
+            return Ok(False)
+        if item in self.keys.resolved.values():
+            self.watch_users()
+        previous = {path: descriptor.read(owner) for path in paths for owner, descriptor in Descriptor.located(live, path).to_option().to_list()}
 
-        return written(item.type_recast(), path, value).map(lambda prior: prior.map(hold).is_some())
+        self.rollback.callback(lambda: accumulated(written(item.type_recast(), path, value) for path, value in previous.items()))
+        return self._write(item, members)
 
-    def _refine(self, key: Key, item: InterfaceItem, entry: DesiredItem, /) -> Outcome[bool]:
+    def _write(self, item: InterfaceItem, members: Mapping[RnaPath, Value], /) -> Outcome[bool]:
+        return applied_changes(written_member(self.rollback, lambda: Ok(item.type_recast()), path, value) for path, value in members.items())
+
+    def _refine(self, item: InterfaceItem, entry: DesiredItem, /) -> Outcome[bool]:
         match entry, item:
-            case InterfacePanel(toggle=toggle), bpy.types.NodeTreeInterfacePanel() as panel:
-                existing = InterfaceKeys.toggle(panel)
-                match toggle.is_some(), existing.to_optional():
+            case InterfacePanel(toggle=toggle), bpy.types.NodeTreeInterfacePanel():
+                live = InterfaceKeys.toggle(item).to_optional()
+                match toggle.is_some(), live:
                     case True, None:
-                        declared_toggle = self._socket(panel.name, bpy.types.NodeSocketBool, parent=panel)
-                        return self._write(declared_toggle, ("is_panel_toggle",), value=True)
-                    case False, bpy.types.NodeTreeInterfaceSocket() as old_toggle:
-                        self.obsolete.insert(0, old_toggle)
-                        return Ok(False)
+                        socket = self.interface.new_socket(item.name, parent=item)
+                        self.rollback.callback(self.interface.remove, socket)
+                        return self._write(socket, {("socket_type",): bpy.types.NodeSocketBool.bl_rna.identifier, ("is_panel_toggle",): True})
+                    case False, bpy.types.NodeTreeInterfaceSocket():
+                        self.obsolete.add(live)
+                        return self._write(live, {("is_panel_toggle",): False})
                     case _:
                         return Ok(False)
-            case (Socket() as socket, _), bpy.types.NodeTreeInterfaceSocket() as held:
-                dimensions = socket.members
-                return self._write_members(
-                    held, ((("socket_type",), rna_definition(socket.base).identifier), *((path, dimensions[path]) for path in (("dimensions",), ("subtype",)) if path in dimensions))
-                )
+            case (socket, _), bpy.types.NodeTreeInterfaceSocket():
+                members = socket.members
+                return self._shape(item, {("socket_type",): rna_definition(socket.base).identifier, **{path: members[path] for path in _SHAPE if path in members}})
             case _:
-                raise TypeError(key, entry, item)
+                return Error(Fault.of(Reason.INVALID, item.name, member="interface item kind"))
 
     def prepare(self) -> Outcome[bool]:
-        """Creates and places needed items before nodes resolve their ports."""
-        original = self.keys.stored
-        changed = False
-        try:
-            for key, entry, parent_key, _ in self.rows:
-                parent = self._parent(parent_key.to_optional())
+        """Reconciles the ports before any node sockets are addressed."""
+
+        def realized() -> Iterator[Outcome[bool]]:
+            for key, entry, parent_key in self.rows:
+                parent = self._parent(parent_key)
                 if key not in self.items:
-                    self.items[key] = self._added(entry, parent)
-                    changed = True
+                    self.items[key] = self._add(entry, parent)
+                    yield Ok(True)
                 item = self.items[key]
                 if item.parent != parent:
-                    changed |= self._move(item, parent, len(parent.interface_items))
-                match self._refine(key, item, entry):
-                    case Ok(wrote):
-                        changed |= wrote
-                    case Error(faults):
-                        return Error(faults)
+                    yield Ok(self._move(item, parent, len(parent.interface_items)))
+                yield self._refine(item, entry)
 
-            counts = {panel: Counter(map(_rank, panel.interface_items)) for panel in dict.fromkeys(self._parent(parent.to_optional()) for _, _, parent, _ in self.rows)}
-            positions: Counter[tuple[bpy.types.NodeTreeInterfacePanel, int]] = Counter()
-            for key, _, parent_key, _ in self.rows:
-                item = self.items[key]
-                parent = self._parent(parent_key.to_optional())
-                rank = _rank(item)
-                position = sum(count for band, count in counts[parent].items() if band < rank) + positions[parent, rank]
-                changed |= self._move(item, parent, position)
-                positions[parent, rank] += 1
+            def parent_key(row: tuple[Key, DesiredItem, Key | None]) -> str:
+                return row[2] or ""
+
+            for _, rows in groupby(sorted(self.rows, key=parent_key), key=parent_key):
+                entries = tuple(rows)
+                parent = self._parent(entries[0][2])
+                desired = tuple(self.items[key] for key, _, _ in entries)
+                kept = frozenset(desired)
+                current = tuple(item for item in parent.interface_items if item not in kept)
+                for position, item in enumerate(sorted((*desired, *current), key=_rank)):
+                    if item in kept:
+                        yield Ok(self._move(item, parent, position))
 
             stored = {key: item.identifier for key, item in self.items.items()}
-            if stored != original:
-                self.rollback.callback(self.keys.store, original)
+            if stored != self.keys.stored:
+                has_slot = self.keys.tree.get(self.keys.slot) is not None
+                restore = partial(self.keys.store, self.keys.stored) if has_slot else partial(self.keys.tree.__delitem__, self.keys.slot)
                 self.keys.store(stored)
-                changed = True
-        except (RuntimeError, TypeError, ValueError, ReferenceError) as error:
-            return Error(self.refused(error))
-        return Ok(changed)
+                self.rollback.callback(restore)
+                yield Ok(True)
 
-    def _write_members(self, item: InterfaceItem, members: Iterable[tuple[RnaPath, Value]], /) -> Outcome[bool]:
-        changed = False
-        for path, value in members:
-            match self._write(item, path, value=value):
-                case Ok(wrote):
-                    changed |= wrote
-                case Error(faults):
-                    return Error(faults)
-        return Ok(changed)
+        try:
+            return applied_changes(realized())
+        except (RuntimeError, TypeError, ValueError, ReferenceError) as error:
+            return Error(Fault.of(HostReason.REFUSED, self.interface, error))
 
     def restate(self) -> Outcome[bool]:
-        """Sets editor controls after links supply the possible choices of menu sockets."""
-        changed = False
-        for key, entry, _, _ in self.rows:
+        """Sets controls after links establish any menu choices."""
+
+        def members(key: Key, entry: DesiredItem, /) -> Iterator[Outcome[bool]]:
             held = self.items[key]
             match entry:
                 case InterfacePanel():
-                    members: dict[RnaPath, Value] = {("name",): entry.title, ("description",): entry.description, ("default_closed",): entry.closed}
-                    toggle = ((socket, value) for value in entry.toggle.to_list() for socket in InterfaceKeys.toggle(held).to_list())
+                    yield self._write(held, {("name",): entry.title, ("description",): entry.description, ("default_closed",): entry.closed})
+                    for value in entry.toggle.to_list():
+                        for socket in InterfaceKeys.toggle(held).to_list():
+                            yield self._write(socket, {("default_value",): value})
                 case socket, _:
-                    members = {("name",): socket.title, ("description",): socket.description, **{path: value for path, value in socket.members.items() if path not in {("dimensions",), ("subtype",)}}}
-                    toggle = ()
-            match self._write_members(held, members.items()):
-                case Ok(wrote):
-                    changed |= wrote
-                case Error(faults):
-                    return Error(faults)
-            for socket, value in toggle:
-                match self._write(socket, ("default_value",), value=value):
-                    case Ok(wrote):
-                        changed |= wrote
-                    case Error(faults):
-                        return Error(faults)
-        return Ok(changed)
+                    yield self._write(held, {("name",): socket.title, ("description",): socket.description, **{path: value for path, value in socket.members.items() if path not in _SHAPE}})
+
+        return applied_changes(step for key, entry, _ in self.rows for step in members(key, entry))
 
     def prune(self) -> None:
-        """Retires managed items after all fallible graph changes finish."""
-        for item in self.obsolete:
-            for toggle in InterfaceKeys.toggle(item).to_list():
-                self.interface.remove(toggle)
+        """Removes obsolete ports before their panels."""
+        for item in sorted(self.retiring, key=lambda item: item.index, reverse=True):
             self.interface.remove(item)
+
+    @property
+    def retiring(self) -> set[InterfaceItem]:
+        """All items to remove, including toggles of retired panels."""
+        return self.obsolete | {toggle for item in self.obsolete for toggle in InterfaceKeys.toggle(item).to_list()}
 
 
 def _rank(item: bpy.types.NodeTreeInterfaceItem, /) -> int:
-    match item:
-        case bpy.types.NodeTreeInterfaceSocket(is_panel_toggle=True):
-            return 0
-        case bpy.types.NodeTreeInterfaceSocket(in_out="OUTPUT"):
-            return 1
-        case bpy.types.NodeTreeInterfaceSocket():
-            return 2
-        case _:
-            return 3
-
-
-__all__ = ["InterfaceEdit"]
+    if isinstance(item, bpy.types.NodeTreeInterfaceSocket):
+        return (1 + int(item.in_out == "INPUT")) * int(not item.is_panel_toggle)
+    return 3

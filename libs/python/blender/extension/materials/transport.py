@@ -2,44 +2,29 @@
 
 from collections.abc import Mapping
 from functools import reduce
-from typing import Annotated
+from typing import Annotated, Literal
 
 import bpy
 from msgspec import Meta
 
 from ..nodes.groups import grouped
 from ..nodes.sampling import at_index, POSITION, stored, STORED_ATTRIBUTES
-from ..nodes.terms import boolean_math, capture, compare, Expr, float_to_int, math, repeat_zone, Scalar, switched, Term, vector, xyz
-
-# --- [FIELDS] ---------------------------------------------------------------------------------
+from ..nodes.terms import boolean_math, capture, compare, Expr, float_to_int, integer_math, math, repeat_zone, Scalar, switched, Term, vector, xyz
 
 
-def face_of_corner(corner: Expr) -> Expr:
-    return Expr(kind=bpy.types.GeometryNodeFaceOfCorner, inputs=(("Corner Index", corner),), socket="Face Index", socket_type=bpy.types.NodeSocketInt)
+def positive(value: Scalar) -> Expr:
+    return math("MAXIMUM", value, 0.0)
 
 
-def sum_by_face(value: Expr, face: Expr, first_corner: Expr, /) -> Expr:
-    totals = Expr(
-        kind=bpy.types.GeometryNodeAccumulateField,
-        inputs=(("Value", value), ("Group Index", face)),
-        members={"domain": "CORNER", "data_type": STORED_ATTRIBUTES[value.socket_type][0]},
-        socket="Total",
-        socket_type=value.socket_type,
-    )
-    return at_index(totals, "CORNER", first_corner)
-
-
-def published(geometry: Expr, prefix: Term, fields: Mapping[str, Expr], /) -> Expr:
+def published(geometry: Expr, prefix: Term, fields: Mapping[str, Expr], /, *, domain: Literal["FACE", "EDGE"]) -> Expr:
     def store(mesh: Expr, field: tuple[str, Expr]) -> Expr:
         suffix, value = field
-        word = Expr(kind=bpy.types.FunctionNodeInputString, members={"string": suffix}, socket="String", socket_type=bpy.types.NodeSocketString)
-        name = Expr(kind=bpy.types.GeometryNodeStringJoin, inputs=(("Delimiter", "_"), ("Strings", prefix), ("Strings", word)), socket="String", socket_type=bpy.types.NodeSocketString)
-        return stored(mesh, name, value, domain="FACE")
+        string = bpy.types.NodeSocketString
+        word = Expr(kind=bpy.types.FunctionNodeInputString, members={"string": suffix}, socket="String", socket_type=string)
+        name = Expr(kind=bpy.types.GeometryNodeStringJoin, inputs=(("Delimiter", "_"), ("Strings", prefix), ("Strings", word)), socket="String", socket_type=string)
+        return stored(mesh, name, value, domain=domain)
 
     return reduce(store, fields.items(), geometry)
-
-
-# --- [TRANSPORT] ------------------------------------------------------------------------------
 
 
 @grouped(
@@ -47,130 +32,207 @@ def published(geometry: Expr, prefix: Term, fields: Mapping[str, Expr], /) -> Ex
     members={"is_modifier": True},
     panels={
         "exposure": ("wet_time", "dry_time", "time_step", "evaporation"),
-        "flow": ("gravity", "meters_per_unit", "viscosity", "permeability", "edge_conductivity"),
+        "flow": ("gravity", "meters_per_unit", "viscosity", "permeability", "edge_conductivity", "chart", "outlet"),
         "retention": ("pinning_depth", "pore_capacity", "uptake_rate", "pore_drying"),
-        "solute": ("concentration", "solubility"),
+        "solute": ("concentration", "solubility", "dissolution_rate"),
     },
 )
 def transport(
     geometry: Annotated[Expr, bpy.types.NodeSocketGeometry],
     supply: Annotated[Scalar, Meta(description="Film input per unit area in meters per second. Evaluated on faces.")],
     *,
-    attribute: Annotated[Term, bpy.types.NodeSocketString, Meta(description="Prefix for film, pinned, absorbed and residue attributes.")] = "water",
+    attribute: Annotated[Term, bpy.types.NodeSocketString, Meta(description="Prefix for the film, pore, deposit and discharge attributes.")] = "water",
     wet_time: Annotated[Scalar, Meta(description="Seconds of continuous supply.")] = 1.0,
     dry_time: Annotated[Scalar, Meta(description="Seconds after supply ends.")] = 0.0,
-    time_step: Annotated[Scalar, Meta(description="Positive maximum step length in seconds.")] = 1.0 / 24.0,
+    time_step: Annotated[Scalar, Meta(description="Maximum step length in seconds. Zero suspends transport.")] = 1.0 / 24.0,
     evaporation: Annotated[Scalar, Meta(description="Exposed film loss in meters per second.")] = 0.0,
-    gravity: Annotated[Term, bpy.types.NodeSocketVector, Meta(description="Gravity in the mesh coordinate frame, in meters per second squared.")] = (0.0, 0.0, -9.80665),
+    gravity: Annotated[Term, bpy.types.NodeSocketVector, Meta(description="Gravity in mesh coordinates, in meters per second squared.")] = (0.0, 0.0, -9.80665),
     meters_per_unit: Annotated[Scalar, Meta(description="Physical length of one mesh coordinate unit in meters.")] = 1.0,
     viscosity: Annotated[Scalar, Meta(description="Kinematic viscosity in square meters per second.")] = 1.0e-6,
-    permeability: Annotated[Scalar, bpy.types.NodeSocketFloatFactor, Meta(description="Relative face mobility. Zero closes shared edges around a face.")] = 1.0,
-    edge_conductivity: Annotated[Scalar, bpy.types.NodeSocketFloatFactor, Meta(description="Relative mobility on shared edges. Zero creates a barrier.")] = 1.0,
+    permeability: Annotated[Scalar, bpy.types.NodeSocketFloatFactor, Meta(description="Relative face mobility. Zero closes flow across its edges.")] = 1.0,
+    edge_conductivity: Annotated[Scalar, bpy.types.NodeSocketFloatFactor, Meta(description="Relative mobility across shared edges. Zero creates a barrier.")] = 1.0,
+    chart: Annotated[int | Expr, bpy.types.NodeSocketInt, Meta(description="Wettable face region. Shared edges connect faces of equal chart ID.")] = 0,
+    outlet: Annotated[Scalar, bpy.types.NodeSocketFloatFactor, Meta(description="Relative discharge mobility on one-face boundary edges. Zero seals the edge.")] = 0.0,
     pinning_depth: Annotated[Scalar, Meta(description="Immobile surface film depth in meters.")] = 0.0,
     pore_capacity: Annotated[Scalar, Meta(description="Pore water capacity as equivalent film depth in meters.")] = 0.0,
     uptake_rate: Annotated[Scalar, Meta(description="Approach rate to pore saturation in inverse seconds.")] = 1.0,
-    pore_drying: Annotated[Scalar, Meta(description="Pore drying rate in inverse seconds.")] = 0.0,
+    pore_drying: Annotated[Scalar, Meta(description="Pore drying rate in inverse seconds. Drying carries solute to the pore mouth.")] = 0.0,
     concentration: Annotated[Scalar, Meta(description="Solute supplied in kilograms per cubic meter of liquid.")] = 0.0,
     solubility: Annotated[Scalar, Meta(description="Maximum dissolved mass in kilograms per cubic meter of film.")] = 1.0,
+    dissolution_rate: Annotated[Scalar, Meta(description="Redissolution rate of wetted surface crystals in inverse seconds.")] = 1.0,
 ) -> Expr:
-    """Replays a wet exposure and drying interval from dry initial conditions.
+    """Replay a wet exposure and drying interval from dry initial conditions.
 
-    Use a mesh with evenly shaped faces at routing scale. Gravity and pressure
-    head drive laminar film flux across edges with two distinct incident faces.
-    Open and nonmanifold edges stop flow. The indicated relief and face normals
-    come from the mesh. Each step debits outgoing volume and dissolved mass
-    before adding the same transfers to neighboring faces. Pinned water remains
-    available to uptake and evaporation. Residue re-dissolves up to solubility.
-
-    Absorbed saturation connects directly to a material. Map film depth and
-    residue loading to the material's response ranges.
+    Use shape-regular faces on the mesh that defines the hydraulic relief.
+    Conormal gravity, two-point pressure and a crest reconstructed from each
+    face drive laminar film flux. Label wettable charts on faces and mark free
+    boundary edges to release liquid. Unmarked boundaries and nonmanifold
+    edges are sealed. Face fields carry film and pinned depth in meters, pore
+    saturation, crystal loading in kilograms per square meter, and a
+    mesh-local tangent flow direction. Edge release and release_solute are
+    discharge rates in cubic meters and kilograms per second during the final step.
 
     Returns:
-        The mesh with face attributes for film and pinned depth in meters,
-        absorbed pore saturation and residue in kilograms per square meter.
+        Mesh carrying the final water, solute and discharge fields.
     """
-    index = Expr(kind=bpy.types.GeometryNodeInputIndex, socket="Index", socket_type=bpy.types.NodeSocketInt)
-    scale = math("MAXIMUM", meters_per_unit, 0.0)
-    area = Expr(kind=bpy.types.GeometryNodeInputMeshFaceArea, socket="Area") * scale**2.0
-    normal = Expr(kind=bpy.types.GeometryNodeInputNormal, socket="Normal", socket_type=bpy.types.NodeSocketVector)
-    pressure_per_depth = math("MAXIMUM", -vector("DOT_PRODUCT", gravity, normal), 0.0)
-    frame, face = capture(geometry, "FACE", {"Area": area, "Pressure": pressure_per_depth, "State": xyz()})
+    integer = bpy.types.NodeSocketInt
+    direction = bpy.types.NodeSocketVector
+    scale = positive(meters_per_unit)
+    area = Expr.of(bpy.types.GeometryNodeInputMeshFaceArea) * scale**2.0
+    normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket_type=direction)
+    pressure = positive(-vector("DOT_PRODUCT", gravity, normal))
+    dry_state = xyz()
+    frame, face = capture(geometry, "FACE", {"Area": area, "Pressure": pressure, "State": dry_state})
 
-    corner = bpy.types.GeometryNodeCornersOfEdge
-    first = Expr(kind=corner, inputs=(("Sort Index", 0),), socket="Corner Index", socket_type=bpy.types.NodeSocketInt)
-    second = Expr(kind=corner, inputs=(("Sort Index", 1),), socket="Corner Index", socket_type=bpy.types.NodeSocketInt)
-    left, right = face_of_corner(first), face_of_corner(second)
-    paired = boolean_math("AND", compare("EQUAL", first.at("Total", bpy.types.NodeSocketInt), 2), compare("NOT_EQUAL", left, right))
-    adjacent_area = math("MINIMUM", at_index(face["Area"], "FACE", left), at_index(face["Area"], "FACE", right))
-    open_edge = boolean_math("AND", paired, adjacent_area > 0.0)
+    def face_of(corner: Expr) -> Expr:
+        return Expr.of(bpy.types.GeometryNodeFaceOfCorner, corner, socket="Face Index", socket_type=integer)
 
-    ends = Expr(kind=bpy.types.GeometryNodeInputMeshEdgeVertices, socket="Position 1", socket_type=bpy.types.NodeSocketVector)
-    span = ends.at("Position 2", bpy.types.NodeSocketVector) - ends
+    first, second = (Expr(kind=bpy.types.GeometryNodeCornersOfEdge, inputs=(("Sort Index", order),), socket="Corner Index", socket_type=integer) for order in (0, 1))
+    count = first.at("Total", integer)
+    left, neighbor = face_of(first), face_of(second)
+    pair = boolean_math("AND", compare("EQUAL", count, 2), compare("NOT_EQUAL", left, neighbor))
+    right = switched(pair, left, neighbor)
+
+    def sides(value: Term) -> tuple[Expr, Expr]:
+        return at_index(value, "FACE", left), at_index(value, "FACE", right)
+
+    left_area, right_area = sides(face["Area"])
+    left_chart, right_chart = sides(chart)
+    shared = boolean_math("AND", pair, compare("EQUAL", left_chart, right_chart))
+    release = compare("EQUAL", count, 1)
+
+    ends = Expr(kind=bpy.types.GeometryNodeInputMeshEdgeVertices, socket="Position 1", socket_type=direction)
+    span = ends.at("Position 2", direction) - ends
     axis = vector("NORMALIZE", span)
-    left_offset, right_offset = (at_index(POSITION, "FACE", face_index) - ends for face_index in (left, right))
-    across_left, across_right = (vector("LENGTH", vector("CROSS_PRODUCT", axis, offset)) for offset in (left_offset, right_offset))
-    across = across_left + across_right
-    offset = right_offset - left_offset
-    along = vector("DOT_PRODUCT", axis, offset)
-    spacing = math("SQRT", across * across + along * along)
-    elevation = vector("DOT_PRODUCT", gravity, offset) * scale
-    mobility = math("MAXIMUM", permeability, 0.0) / math("MAXIMUM", viscosity, 0.0)
-    left_mobility, right_mobility = (at_index(mobility, "FACE", face_index) for face_index in (left, right))
-    shared_mobility = 2.0 * left_mobility * right_mobility / (left_mobility + right_mobility)
-    conductance = shared_mobility * math("MAXIMUM", edge_conductivity, 0.0) * vector("LENGTH", span) / (3.0 * spacing)
-    mesh, edge = capture(frame, "EDGE", {"Left": left, "Right": right, "Elevation": elevation, "Conductance": switched(open_edge, 0.0, conductance)})
+    offsets = (center - ends for center in sides(POSITION))
+    left_offset, right_offset = (offset - vector("SCALE", axis, vector("DOT_PRODUCT", axis, offset)) for offset in offsets)
+    left_crest, right_crest = (vector("DOT_PRODUCT", gravity, offset) * scale for offset in (left_offset, right_offset))
+    left_mobility, right_mobility = sides(positive(permeability) / positive(viscosity))
+    left_resistance, right_resistance = (vector("LENGTH", offset) / mobility for offset, mobility in ((left_offset, left_mobility), (right_offset, right_mobility)))
+    opening = shared * positive(edge_conductivity) + release * positive(outlet)
+    active = math("MINIMUM", math("MINIMUM", left_area, right_area), math("MINIMUM", left_mobility, right_mobility)) > 0.0
+    conductance = active * opening * vector("LENGTH", span) / (3.0 * (left_resistance + pair * right_resistance))
+    mesh, edge = capture(
+        frame,
+        "EDGE",
+        {
+            "Left": left,
+            "Right": right,
+            "Connected": shared,
+            "Release": release,
+            "Elevation": shared * right_crest - left_crest,
+            "Conductance": conductance,
+            "Crests": xyz(positive(left_crest), positive(right_crest)),
+            "Left Outward": vector("NORMALIZE", -left_offset),
+            "Right Outward": vector("NORMALIZE", -right_offset),
+        },
+    )
 
-    corner_face = face_of_corner(index)
-    corner_edge = Expr(kind=bpy.types.GeometryNodeEdgesOfCorner, socket="Next Edge Index", socket_type=bpy.types.NodeSocketInt)
-    face_corner = Expr(kind=bpy.types.GeometryNodeCornersOfFace, inputs=(("Sort Index", 0),), socket="Corner Index", socket_type=bpy.types.NodeSocketInt)
-    orientation = switched(compare("EQUAL", corner_face, at_index(edge["Left"], "EDGE", corner_edge)), -1.0, 1.0)
-    storage = face["Area"] * math("MAXIMUM", pore_capacity, 0.0)
-    pinned = face["Area"] * math("MAXIMUM", pinning_depth, 0.0)
-    soluble = math("MAXIMUM", solubility, 0.0)
-    wet_duration = math("MAXIMUM", wet_time, 0.0)
-    duration = wet_duration + math("MAXIMUM", dry_time, 0.0)
-    iterations = float_to_int(duration / math("MAXIMUM", time_step, 0.0), rounding_mode="CEILING")
+    index = Expr.of(bpy.types.GeometryNodeInputIndex, socket_type=integer)
+    corner_face = face_of(index)
+    corner_edge = Expr.of(bpy.types.GeometryNodeEdgesOfCorner, socket="Next Edge Index", socket_type=integer)
+    face_corner = Expr(kind=bpy.types.GeometryNodeCornersOfFace, inputs=(("Sort Index", 0),), socket="Corner Index", socket_type=integer)
+
+    def incident(value: Expr) -> Expr:
+        return at_index(value, "EDGE", corner_edge)
+
+    on_left = compare("EQUAL", corner_face, incident(edge["Left"]))
+    orientation = switched(on_left, -1.0, 1.0)
+    outward = switched(on_left, incident(edge["Right Outward"]), incident(edge["Left Outward"]))
+
+    def total(value: Expr) -> Expr:
+        corners = Expr(
+            kind=bpy.types.GeometryNodeAccumulateField,
+            inputs=(("Value", value), ("Group Index", corner_face)),
+            members={"domain": "CORNER", "data_type": STORED_ATTRIBUTES[value.socket_type][0]},
+            socket="Total",
+            socket_type=value.socket_type,
+        )
+        return at_index(corners, "CORNER", face_corner)
+
+    cell_area = face["Area"]
+    storage = cell_area * positive(pore_capacity)
+    pinned = cell_area * positive(pinning_depth)
+    pressure_slope = face["Pressure"] / cell_area
+    soluble = positive(solubility)
+    supply_rate = positive(supply) * cell_area
+    drying_rate, uptake, dissolution = (positive(rate) for rate in (pore_drying, uptake_rate, dissolution_rate))
+    exposure, rest, step_size = (positive(interval) for interval in (wet_time, dry_time, time_step))
+    wet_steps, dry_steps = (float_to_int(interval / step_size, rounding_mode="CEILING") for interval in (exposure, rest))
+    iterations = integer_math("ADD", wet_steps, dry_steps)
 
     def step(iteration: Expr, held: Mapping[str, Expr]) -> Mapping[str, Expr]:
-        age = iteration * time_step
-        elapsed = math("MINIMUM", time_step, math("MAXIMUM", duration - age, 0.0))
-        wet = math("MINIMUM", elapsed, math("MAXIMUM", wet_duration - age, 0.0))
-        previous = held["State"]
-        incoming = math("MAXIMUM", supply, 0.0) * face["Area"] * wet
-        absorbed = previous["Y"] * math("EXPONENT", -elapsed * math("MAXIMUM", pore_drying, 0.0))
-        unfilled = math("MAXIMUM", storage - absorbed, 0.0)
-        pore_fill = math("MINIMUM", previous["X"] + incoming, unfilled * (1.0 - math("EXPONENT", -elapsed * math("MAXIMUM", uptake_rate, 0.0))))
-        volume = previous["X"] + incoming - pore_fill
-        solute = previous["Z"] + incoming * math("MAXIMUM", concentration, 0.0)
-        dissolved_concentration = math("MINIMUM", solute / volume, soluble)
+        wet = compare("LESS_THAN", iteration, wet_steps)
+        age = switched(wet, integer_math("SUBTRACT", iteration, wet_steps), iteration) * step_size
+        elapsed = math("MINIMUM", step_size, positive(switched(wet, rest, exposure) - age))
+        incoming = supply_rate * elapsed * wet
+        state, salt = held["State"], held["Solutes"]
+        present = state["X"] + incoming
+        dry_fraction = 1.0 - math("EXPONENT", -elapsed * drying_rate)
+        absorbed = state["Y"] * (1.0 - dry_fraction)
+        pore_fill = math("MINIMUM", present, positive(storage - absorbed) * (1.0 - math("EXPONENT", -elapsed * uptake)))
+        volume = present - pore_fill
 
-        mobile = math("MAXIMUM", volume - pinned, 0.0)
-        pressure = face["Pressure"] * volume / face["Area"]
-        head_difference = edge["Elevation"] + (at_index(pressure, "FACE", edge["Left"]) - at_index(pressure, "FACE", edge["Right"]))
-        donor = switched(head_difference > 0.0, edge["Right"], edge["Left"])
-        requested = elapsed * edge["Conductance"] * head_difference * at_index(mobile / face["Area"], "FACE", donor) ** 3.0
-        leaving = sum_by_face(math("MAXIMUM", orientation * at_index(requested, "EDGE", corner_edge), 0.0), corner_face, face_corner)
-        transferred = requested * at_index(math("MINIMUM", 1.0, mobile / leaving), "FACE", donor)
-        flux = xyz(transferred, transferred * at_index(dissolved_concentration, "FACE", donor))
-        net = sum_by_face(vector("SCALE", at_index(flux, "EDGE", corner_edge), orientation), corner_face, face_corner)
+        offered = state["Z"] + incoming * positive(concentration)
+        soluble_mass = present * soluble
+        dissolved = math("MINIMUM", offered, soluble_mass)
+        redissolved = math("MINIMUM", salt["X"], positive(soluble_mass - offered)) * (1.0 - math("EXPONENT", -elapsed * dissolution))
+        concentration_in_film = (dissolved + redissolved) / present
+        in_pores = pore_fill * concentration_in_film
 
-        film = math("MAXIMUM", volume - net["X"] - elapsed * face["Area"] * math("MAXIMUM", evaporation, 0.0), 0.0)
-        state = xyz(film, absorbed + pore_fill, math("MAXIMUM", solute - net["Y"], 0.0))
-        updated, captured = capture(held["Geometry"], "FACE", {"State": state})
-        return {"Geometry": updated, "State": captured["State"]}
+        left_index, right_index = edge["Left"], edge["Right"]
+        joined = edge["Connected"]
+        left_slope, right_slope = (at_index(pressure_slope, "FACE", cell) for cell in (left_index, right_index))
+        pressure_head = volume * pressure_slope
+        head_left, head_right = (at_index(pressure_head, "FACE", cell) for cell in (left_index, right_index))
+        head = edge["Elevation"] + head_left - joined * head_right
+        driving = switched(joined, positive(head), head)
+        from_left = driving > 0.0
+        donor = switched(from_left, right_index, left_index)
+        crest = switched(from_left, edge["Crests"]["Y"], edge["Crests"]["X"])
+        donor_area = at_index(cell_area, "FACE", donor)
+        donor_pressure = at_index(face["Pressure"], "FACE", donor)
+        mobile_depth = at_index(positive(volume - pinned) / cell_area, "FACE", donor)
+        depth_at_crest = switched(crest > 0.0, mobile_depth, positive(donor_pressure * mobile_depth - crest) / donor_pressure)
+        mobility = edge["Conductance"] * depth_at_crest**3.0
+        demand = mobility * driving
+        stiffness = mobility * (left_slope + joined * right_slope) + 3.0 * abs(demand) / (depth_at_crest * donor_area)
+        work, requested = capture(held["Geometry"], "EDGE", {"Demand": demand, "Stiffness": stiffness})
+        damping = total(incident(requested["Stiffness"]))
+        damping_left, damping_right = (at_index(damping, "FACE", cell) for cell in (left_index, right_index))
+        rate = requested["Demand"] / (1.0 + elapsed * math("MAXIMUM", damping_left, damping_right))
+        discharge = xyz(rate, rate * at_index(concentration_in_film, "FACE", donor))
+        advected = vector("SCALE", incident(discharge), orientation)
+        net = total(advected)
+        flow = vector("NORMALIZE", total(vector("SCALE", outward, advected["X"])))
+        film = positive(volume - elapsed * (net["X"] + cell_area * positive(evaporation)))
+        solute = positive(dissolved + redissolved - in_pores - elapsed * net["Y"])
+        in_solution = math("MINIMUM", solute, film * soluble)
+        drained_salt = salt["Y"] * dry_fraction
+        crystals = (salt["X"] - redissolved) + (offered - dissolved) + (solute - in_solution) + drained_salt
+        retained = xyz(film, absorbed + pore_fill, in_solution)
+        deposits = xyz(crystals, salt["Y"] - drained_salt + in_pores)
 
-    result = repeat_zone(iterations, (("Geometry", bpy.types.NodeSocketGeometry, mesh), ("State", bpy.types.NodeSocketVector, face["State"])), step)
-    state = result["State"]
-    return published(
+        surface, fields = capture(work, "FACE", {"State": retained, "Solutes": deposits, "Direction": flow})
+        updated, outputs = capture(surface, "EDGE", {"Release": vector("SCALE", discharge, edge["Release"])})
+        return {"Geometry": updated, **fields, **outputs}
+
+    initial = {"Geometry": mesh, "State": face["State"], "Solutes": dry_state, "Direction": dry_state, "Release": dry_state}
+    result = repeat_zone(iterations, tuple((name, term.socket_type, term) for name, term in initial.items()), step)
+    state, release_rates = result["State"], result["Release"]
+    fields = published(
         result["Geometry"],
         attribute,
         {
-            "film": state["X"] / face["Area"],
-            "pinned": math("MINIMUM", state["X"], pinned) / face["Area"],
+            "film": state["X"] / cell_area,
+            "pinned": math("MINIMUM", state["X"], pinned) / cell_area,
             "absorbed": state["Y"] / storage,
-            "residue": math("MAXIMUM", state["Z"] - soluble * state["X"], 0.0) / face["Area"],
+            "residue": result["Solutes"]["X"] / cell_area,
+            "direction": result["Direction"],
         },
+        domain="FACE",
     )
+    return published(fields, attribute, {"release": release_rates["X"], "release_solute": release_rates["Y"]}, domain="EDGE")
 
 
 __all__ = ["transport"]

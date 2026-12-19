@@ -1,10 +1,10 @@
 """Projects OpenPBR fields onto a universal USD Preview Surface."""
 
 from collections.abc import Callable, Mapping
-from functools import cache
+from functools import cache, partial
 from importlib import import_module
-from itertools import accumulate, combinations, count, pairwise
-from math import degrees, isclose
+from itertools import accumulate, count, pairwise
+from math import atan2, copysign, cos, degrees, radians, sin
 from operator import add, mul, sub, truediv
 from pathlib import Path, PurePosixPath
 from typing import Literal, Protocol, Self
@@ -20,7 +20,7 @@ import PyOpenColorIO
 
 from rasm.imaging.color.processors import REC709_SCENE, space_processor
 from rasm.imaging.files.formats import Deflate, Storage
-from rasm.imaging.files.images import read_file
+from rasm.imaging.files.images import ImageFile, read_file
 from rasm.records.faults import Outcome
 from rasm.records.trees import reached
 
@@ -63,44 +63,49 @@ class _Source(Struct, frozen=True):
     unsupported: tuple[str, ...]
 
 
+def _sockets(state: SocketOccurrence, /) -> dict[str, SocketOccurrence]:
+    return {inlet.socket.identifier: inlet for inlet in state.inputs()}
+
+
 def _material_source(context: _MaterialExportContext, material: bpy.types.Material, engine: str, /) -> _Source | None:
     tree = material.node_tree
     if not isinstance(tree, bpy.types.ShaderNodeTree):
         return None
-    outputs: dict[str, Literal["CYCLES", "EEVEE"]] = {"CYCLES": "CYCLES", "BLENDER_EEVEE": "EEVEE"}
-    followed = upstream()
+    targets: dict[str, Literal["CYCLES", "EEVEE"]] = {"CYCLES": "CYCLES", "BLENDER_EEVEE": "EEVEE"}
+    follow = upstream()
 
-    def expanded(occurrence: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
-        edges = followed(occurrence)
-        return occurrence.inputs() if edges is None else edges
+    def edges(state: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
+        linked = follow(state)
+        return state.inputs() if linked is None else linked
 
-    def producers(roots: tuple[SocketOccurrence, ...], /, *, descend: bool = False) -> tuple[SocketOccurrence, ...]:
-        return tuple(state for state in reached(roots, expanded if descend else lambda state: followed(state) or ()) if followed(state) is None)
+    def origins(state: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
+        return tuple(held for held in reached((state,), lambda inlet: follow(inlet) or ()) if follow(held) is None)
 
-    def terminals(output: bpy.types.Node | None, /) -> dict[str, SocketOccurrence]:
-        return {socket.identifier: source for socket in output.inputs for source in producers((SocketOccurrence(socket),))} if output is not None else {}
+    def terminals(node: bpy.types.Node | None, /) -> dict[str, SocketOccurrence]:
+        return {inlet.identifier: held for inlet in node.inputs for held in origins(SocketOccurrence(inlet))} if node else {}
 
-    terminals_at = terminals(tree.get_output_node(outputs.get(engine, "ALL")))
-    authored = producers(tuple(terminals_at.values()), descend=True)
-    surface = terminals_at.get("Surface")
-    closure = surface.node if surface is not None else None
-    openpbr = any(isinstance(state.node, bpy.types.ShaderNodeBsdfOpenPBR) for state in authored)
+    active = terminals(tree.get_output_node(targets.get(engine, "ALL")))
+    common = terminals(tree.get_output_node("ALL"))
+    surface = active.get("Surface")
+    closure = surface.node if surface else None
+    nodes = dict.fromkeys(state.node for state in reached(active.values(), edges))
+    openpbr = any(isinstance(node, bpy.types.ShaderNodeBsdfOpenPBR) for node in nodes)
+    displacement = active.get("Displacement")
     fields = {
-        inlet.socket.identifier.lower().replace(" ", "_"): producer.node
-        for inlet in (surface.inputs() if isinstance(closure, bpy.types.ShaderNodeBsdfOpenPBR) and surface is not None else ())
-        for producer in producers((inlet,))
+        name.lower().replace(" ", "_"): producer.node
+        for name, inlet in (_sockets(surface).items() if surface and isinstance(closure, bpy.types.ShaderNodeBsdfOpenPBR) else ())
+        for producer in origins(inlet)
     }
-    images = dict.fromkeys(node.image for state in authored if isinstance(node := state.node, bpy.types.ShaderNodeTexImage) and node.image is not None)
-    assets = {image: asset for image in images if (asset := context.export_texture(image))} if openpbr or "Displacement" in terminals_at else {}
+    images = dict.fromkeys(node.image for node in nodes if isinstance(node, bpy.types.ShaderNodeTexImage) and node.image is not None)
+    assets = {image: asset for image in images if (asset := context.export_texture(image))} if openpbr or displacement else {}
     spaces = {
         PurePosixPath(asset): PyOpenColorIO.ROLE_DATA if tag.ok.is_data else tag.ok.interop_id or tag.ok.colorspace for image, asset in assets.items() if isinstance(tag := ImageTag.of(image), Ok)
     }
-    common = terminals(tree.get_output_node("ALL"))
-    unsupported = (
-        *(name for name, state in terminals_at.items() if name == "Volume" or common.get(name) != state),
-        *(state.node.bl_idname for state in authored if isinstance(state.node, bpy.types.ShaderNodeTexNoise | bpy.types.ShaderNodeTexVoronoi)),
-    )
-    return _Source(closure, openpbr, fields, assets, spaces, terminals_at.get("Displacement"), material.displacement_method, tuple(dict.fromkeys(unsupported)))
+    unsupported = dict.fromkeys((
+        *(name for name, state in active.items() if name == "Volume" or common.get(name) != state),
+        *(node.bl_idname for node in nodes if isinstance(node, bpy.types.ShaderNodeTexNoise | bpy.types.ShaderNodeTexVoronoi)),
+    ))
+    return _Source(closure, openpbr, fields, assets, spaces, displacement, material.displacement_method, tuple(unsupported))
 
 
 class _SceneExportContext(Protocol):
@@ -111,22 +116,22 @@ class _SceneExportContext(Protocol):
 
 class _Coordinates(Struct, frozen=True):
     chart: str
-    scale: tuple[float, float] = (1.0, 1.0)
-    offset: tuple[float, float] = (0.0, 0.0)
-    rotation: float = 0.0
-    previous: "_Coordinates | None" = None
+    matrix: tuple[float, ...] = (1.0, 0.0, 0.0, 1.0)
+    offset: tuple[float, ...] = (0.0, 0.0)
 
-    def affine(self, sx: float, sy: float, tx: float = 0.0, ty: float = 0.0, /) -> Self:
-        if self.rotation and (sx, sy) != (1.0, 1.0):
-            return type(self)(self.chart, (sx, sy), (tx, ty), previous=self)
-        return replace(self, scale=(self.scale[0] * sx, self.scale[1] * sy), offset=(self.offset[0] * sx + tx, self.offset[1] * sy + ty))
+    def transformed(self, /, *, scale: tuple[float, float] = (1.0, 1.0), angle: float = 0.0, offset: tuple[float, float] = (0.0, 0.0)) -> Self:
+        c, s = cos(radians(angle)), sin(radians(angle))
+        rotation = numpy.array(((c, -s), (s, c))) * scale
+        return replace(self, matrix=_values(rotation @ numpy.reshape(self.matrix, (2, 2))), offset=_values(rotation @ self.offset + offset))
 
-    def rotated(self, angle: float, /) -> Self:
-        if not angle:
-            return self
-        if self.offset != (0.0, 0.0):
-            return type(self)(self.chart, rotation=angle, previous=self)
-        return replace(self, rotation=self.rotation + angle)
+    def linear(self, /) -> tuple[float, float, float] | None:
+        a, b, c, d = self.matrix
+        angle = atan2(c, a) if a or c else atan2(-b, d)
+        ca, sa = cos(angle), sin(angle)
+        sx, sy = a * ca + c * sa, d * ca - b * sa
+        if max(abs(b * ca + d * sa), abs(c * ca - a * sa)) > 1e-8 * max(abs(sx), abs(sy)):
+            return None
+        return (sx, sy, degrees(angle))
 
 
 class _Texture(Struct, frozen=True):
@@ -136,6 +141,7 @@ class _Texture(Struct, frozen=True):
     source_space: str
     wrap: tuple[str, str]
     fallback: tuple[float, ...]
+    guard: tuple[tuple[float, float], ...] = ()
 
 
 class _Sample(Struct, frozen=True):
@@ -154,12 +160,43 @@ class _Sample(Struct, frozen=True):
         )
 
 
-def _shader(container: object, stem: str, identifier: str, /) -> object:
-    stage, parent = usd.Prim.GetStage(container), usd.Prim.GetPath(container)
-    path = next(path for i in count() for path in (parent.AppendChild(f"{stem}_{i}" if i else stem),) if not stage.GetPrimAtPath(path))
+def _definition(registry: object, identifier: str, /) -> object:
+    schema: object = sdr.Registry.GetShaderNodeByIdentifierAndType(registry, identifier, CONTEXT) if identifier.startswith("ND_") else sdr.Registry.GetShaderNodeByIdentifier(registry, identifier)
+    return schema
+
+
+def _type(prop: object, /) -> object:
+    kind: object = sdr.ShaderProperty.GetTypeAsSdfType(prop).GetSdfType()
+    return kind
+
+
+def _connected(port: object, producer: object, /) -> None:
+    connect = shade.Input.ConnectToSource if isinstance(port, shade.Input) else shade.Output.ConnectToSource
+    if not connect(port, producer):
+        raise GraphError(producer)
+
+
+def _shader(registry: object, owner: object, identifier: str, /, **inputs: object) -> object:
+    stage, parent = usd.Prim.GetStage(owner), usd.Prim.GetPath(owner)
+    stem = identifier.removeprefix("Usd").removeprefix("ND_")
+    path = next(path for i in count() if not stage.GetPrimAtPath(path := parent.AppendChild(f"{stem}_{i}" if i else stem)))
     shader: object = shade.Shader.Define(stage, path)
     shade.Shader.CreateIdAttr(shader, identifier)
+    schema = _definition(registry, identifier)
+    for name, value in inputs.items():
+        port = shade.Shader.CreateInput(shader, name, _type(sdr.ShaderNode.GetShaderInput(schema, name)))
+        if isinstance(value, shade.Output):
+            _connected(port, value)
+        elif not port.Set(value):
+            raise GraphError(port.GetAttr().GetPath(), value)
     return shader
+
+
+def _output(registry: object, shader: object, name: str = "", /) -> object:
+    schema = _definition(registry, str(shade.Shader.GetIdAttr(shader).Get()))
+    (port,) = (name,) if name else sdr.ShaderNode.GetShaderOutputNames(schema)
+    result: object = shade.Shader.CreateOutput(shader, port, _type(sdr.ShaderNode.GetShaderOutput(schema, port)))
+    return result
 
 
 def _constant(shader: object, definition: object, name: str, /) -> object:
@@ -175,18 +212,19 @@ def _values(value: object, /) -> tuple[float, ...]:
 
 def _linear(node: object, definition: object, function: str, /) -> tuple[object, tuple[float, ...], tuple[float, ...]]:
     left, right = (input_value(node, definition, name) for name in ("in1", "in2"))
-    first, second = (attr is not None and bool(shade.Output(attr)) for _, attr in (left, right))
-    if first == second or (second and function == "divide"):
-        raise GraphError(shade.Shader.GetPath(node), "unrepresentable texture arithmetic", function)
-    variable, constant = (left, right) if first else (right, left)
-    operands = _values(constant[0])
-    transform = _AFFINE[function]
-
-    def evaluate(x: float) -> tuple[float, ...]:
-        return tuple(transform(x, value) if first else transform(value, x) for value in operands)
-
-    bias = evaluate(0.0)
-    return variable[1], tuple(map(sub, evaluate(1.0), bias)), bias
+    forward = left[0] is None
+    varying, fixed = (left, right) if forward else (right, left)
+    if varying[0] is not None or fixed[0] is None or (not forward and function == "divide"):
+        raise GraphError(shade.Shader.GetPath(node), "unsupported affine operands", function)
+    values = _values(fixed[0])
+    ones, zeros = (1.0,) * len(values), (0.0,) * len(values)
+    scale, bias = {
+        "add": lambda: (ones, values),
+        "subtract": lambda: (ones, tuple(-x for x in values)) if forward else ((-1.0,) * len(values), values),
+        "multiply": lambda: (values, zeros),
+        "divide": lambda: (tuple(1.0 / x for x in values), zeros),
+    }[function]()
+    return varying[1], scale, bias
 
 
 def _coordinates(registry: object, attr: object | None, charts: Mapping[str, str], primary: str, /) -> _Coordinates:
@@ -206,10 +244,10 @@ def _coordinates(registry: object, attr: object | None, charts: Mapping[str, str
         px, py = parameter("pivot")
         tx, ty = parameter("offset")
         (angle,) = parameter("rotate")
-        local = coordinates("texcoord").affine(1.0, 1.0, -px, -py)
+        local = coordinates("texcoord").transformed(offset=(-px, -py))
         if _constant(shader, definition, "operationorder") == 1:
-            return local.affine(1.0, 1.0, -tx, -ty).rotated(-angle).affine(1.0 / sx, 1.0 / sy, px, py)
-        return local.affine(1.0 / sx, 1.0 / sy).rotated(-angle).affine(1.0, 1.0, px - tx, py - ty)
+            return local.transformed(offset=(-tx, -ty)).transformed(angle=-angle).transformed(scale=(1.0 / sx, 1.0 / sy), offset=(px, py))
+        return local.transformed(scale=(1.0 / sx, 1.0 / sy), angle=-angle, offset=(px - tx, py - ty))
 
     function = sdr.ShaderNode.GetFunction(definition)
     match function:
@@ -224,80 +262,113 @@ def _coordinates(registry: object, attr: object | None, charts: Mapping[str, str
             x, y, z = parameter("axis") if function == "rotate3d" else (0.0, 0.0, 1.0)
             if angle and (x or y or not z):
                 raise GraphError(usd.Attribute.GetPath(attr), "nonplanar texture rotation")
-            return coordinates("in").rotated(angle if z < 0.0 else -angle)
+            return coordinates("in").transformed(angle=angle if z < 0.0 else -angle)
         case "place2d":
             return placed()
         case _ if function in _AFFINE:
             upstream, scale, offset = _linear(shader, definition, function)
             uv = _coordinates(registry, upstream, charts, primary)
-            return uv.affine(scale[0], scale[:2][-1], offset[0], offset[:2][-1])
+            return uv.transformed(scale=(scale[0], scale[:2][-1]), offset=(offset[0], offset[:2][-1]))
         case _:
             raise GraphError(usd.Attribute.GetPath(attr), "unresolved Preview chart")
 
 
-def _image(registry: object, node: object, definition: object, kind: object, charts: Mapping[str, str], primary: str, spaces: Mapping[PurePosixPath, str], /) -> _Texture:
-    def read(name: str, /) -> object:
-        return _constant(node, definition, name)
-
-    ignored = {*IMAGE_INPUTS, "default"}
-    if read("filtertype") != "linear" or any(
-        read(name) != sdr.ShaderNode.GetShaderInput(definition, name).GetDefaultValue() for name in sdr.ShaderNode.GetShaderInputNames(definition) if name not in ignored
-    ):
-        raise GraphError(shade.Shader.GetPath(node))
-    asset, attr = input_value(node, definition, "file")
-    coordinates = _coordinates(registry, source(shade.Shader.GetInput(node, "texcoord")), charts, primary)
-    if attr is None or shade.Output(attr) or not isinstance(asset, sdf.AssetPath) or not asset.path or not coordinates.chart:
-        raise GraphError(shade.Shader.GetPath(node), "unresolved image asset or chart", coordinates.chart, asset)
-    declared = read("sourceColorSpace") if sdr.ShaderNode.GetShaderInput(definition, "sourceColorSpace") else ""
-    space = (spaces.get(PurePosixPath(asset.path)) or color_space(attr, explicit=declared if isinstance(declared, str) else "")) if kind in COLORS else PyOpenColorIO.ROLE_DATA
-    stage = usd.Attribute.GetPrim(attr).GetStage()
-    origin = authored_layer(attr)
-    path = sdf.ComputeAssetPathRelativeToLayer(origin, asset.path) if origin != stage.GetEditTarget().GetLayer() else asset.path
-    u, v = map(read, IMAGE_INPUTS[2:4])
-    fallback = read("default")
-    if not isinstance(u, str) or not isinstance(v, str):
-        raise GraphError(u, v)
-    match fallback:
-        case float():
-            components = (fallback,)
-        case gf.Vec2f() | gf.Vec3f() | gf.Vec4f():
-            components = tuple(map(float, fallback))
-        case _:
-            raise GraphError(fallback)
-    if "constant" in {u, v} and any(components):
-        raise GraphError(shade.Shader.GetPath(node), "nonblack image border")
-    fallback = (components[0], 0.0, 0.0, components[1]) if len(components) == 2 else (*components, *((0.0,) * (3 - len(components))), 1.0)[:4]
-    return _Texture(path, coordinates, "raw", space, (_ADDRESS[u], _ADDRESS[v]), fallback)
-
-
 def _sampling(registry: object, charts: Mapping[str, str], primary: str, spaces: Mapping[PurePosixPath, str], /) -> Callable[[object], _Sample]:
+    def texture(node: object, definition: object, kind: object, /) -> _Texture:
+        read = partial(_constant, node, definition)
+        unsupported = tuple(
+            name
+            for name in sdr.ShaderNode.GetShaderInputNames(definition)
+            if name not in {*IMAGE_INPUTS, "default", "sourceColorSpace"} and read(name) != sdr.ShaderNode.GetShaderInput(definition, name).GetDefaultValue()
+        )
+        asset, attr = input_value(node, definition, "file")
+        uv = _coordinates(registry, source(shade.Shader.GetInput(node, "texcoord")), charts, primary)
+        if unsupported or read("filtertype") != "linear" or attr is None or not isinstance(asset, sdf.AssetPath) or not asset.path or not uv.chart:
+            raise GraphError(shade.Shader.GetPath(node), "unsupported image sampling", asset, uv.chart, unsupported)
+        tag = read("sourceColorSpace") if sdr.ShaderNode.GetShaderInput(definition, "sourceColorSpace") else ""
+        space = (spaces.get(PurePosixPath(asset.path)) or color_space(attr, explicit=str(tag))) if kind in COLORS else PyOpenColorIO.ROLE_DATA
+        origin = authored_layer(attr)
+        stage = usd.Attribute.GetPrim(attr).GetStage()
+        path = sdf.ComputeAssetPathRelativeToLayer(origin, asset.path) if origin != stage.GetEditTarget().GetLayer() else asset.path
+        wrap = tuple(_ADDRESS[str(read(name))] for name in IMAGE_INPUTS[2:4])
+        values = _values(read("default"))
+        if "black" in wrap and any(values):
+            raise GraphError(shade.Shader.GetPath(node), "nonblack image border")
+        rgba = (values[0], 0.0, 0.0, values[1]) if len(values) == 2 else (*values, *((0.0,) * (3 - len(values))), 1.0)[:4]
+        u, v = wrap
+        return _Texture(path, uv, "raw", space, (u, v), rgba)
+
+    def operands(attr: object, function: str, /) -> Callable[[str], tuple[object, object | None]]:
+        if attr is None or not shade.Output(attr):
+            raise GraphError(function)
+        node, schema, _ = operation(registry, attr)
+        if sdr.ShaderNode.GetFunction(schema) != function:
+            raise GraphError(function)
+        return partial(input_value, node, schema)
+
+    def guarded(attr: object, /) -> _Sample | None:
+        try:
+            addends = operands(attr, "add")
+            neutral, _ = addends("in2")
+            if not isinstance(neutral, gf.Vec3f):
+                return None
+            product = operands(addends("in1")[1], "multiply")
+            relative = operands(product("in1")[1], "subtract")
+            gain = operands(product("in2")[1], "multiply")
+            weights, _ = gain("in1")
+            absolute = sampled(relative("in1")[1])
+            if relative("in2")[0] != neutral or not isinstance(weights, gf.Vec3f) or absolute.components != (0, 1, 2):
+                return None
+            comparison = operands(operands(gain("in2")[1], "convert")("in")[1], "ifgreater")
+            if tuple(comparison(port)[0] for port in ("value2", "in1", "in2")) != (0.0, 1.0, 0.0):
+                return None
+            dot = operands(comparison("value1")[1], "dotproduct")
+            if (
+                absolute.texture.guard
+                or any(sampled(dot(port)[1]) != absolute for port in ("in1", "in2"))
+                or absolute.texture.source_space != PyOpenColorIO.ROLE_DATA
+                or "black" in absolute.texture.wrap
+            ):
+                return None
+            guard = tuple((-bias / gain, (value - bias) / gain) for value, gain, bias in zip(neutral, absolute.scale[:3], absolute.bias[:3], strict=True))
+            bias = tuple(float(value * (1.0 - gain)) for value, gain in zip(neutral, weights, strict=True))
+            return replace(absolute, texture=replace(absolute.texture, guard=guard)).affine(tuple(map(float, weights)), bias)
+        except (ValueError, ZeroDivisionError):
+            return None
+
     @cache
     def sampled(attr: object, /) -> _Sample:
+        if attr is None or not shade.Output(attr):
+            raise GraphError("linked texture sample required")
         node, definition, output = operation(registry, attr)
         function = sdr.ShaderNode.GetFunction(definition)
         kind = usd.Attribute.GetTypeName(attr)
         width = 1 if kind == TYPES.Float else WIDTHS.get(kind, 0)
-        match function:
-            case "image" if width:
-                return _Sample(_image(registry, node, definition, kind, charts, primary, spaces), (0, 3) if width == 2 else tuple(range(width)))
-            case _ if function in _AFFINE:
-                upstream, scale, bias = _linear(node, definition, function)
-                image = sampled(upstream)
-                return image.affine(scale[0], bias[0]) if len(scale) == 1 else image.affine(scale, bias)
-            case _:
-                _, upstream = input_value(node, definition, "in")
-                if upstream is None or not shade.Output(upstream):
-                    raise GraphError(usd.Attribute.GetPath(attr), "unsupported Preview sample", function)
-                image = sampled(upstream)
-                index = _constant(node, definition, "index") if function == "extract" else None
-                channel = component(function, output, len(image.components), index=index)
-                match function, channel:
-                    case "convert", _ if 2 <= width <= len(image.components):
-                        return replace(image, components=image.components[:width])
-                    case _, int():
-                        return replace(image, components=(image.components[channel],))
-                    case _:
-                        raise GraphError(usd.Attribute.GetPath(attr), "unsupported Preview sample", function)
+        if function == "image" and width:
+            return _Sample(texture(node, definition, kind), (0, 3) if width == 2 else tuple(range(width)))
+        if function in _AFFINE:
+            if function == "add" and (normal := guarded(attr)) is not None:
+                return normal
+            upstream, scale, bias = _linear(node, definition, function)
+            return sampled(upstream).affine(scale[0], bias[0]) if len(scale) == 1 else sampled(upstream).affine(scale, bias)
+        if function in {"combine2", "combine3", "combine4"}:
+            rows = tuple(sampled(input_value(node, definition, f"in{index}")[1]) for index in range(1, width + 1))
+            if rows and all(len(part.components) == 1 and part.texture == rows[0].texture for part in rows):
+                components = tuple(part.components[0] for part in rows)
+                if len(set(components)) == len(components):
+                    scale, bias = (dict(zip(components, (getattr(row, field)[channel] for row, channel in zip(rows, components, strict=True)), strict=True)) for field in ("scale", "bias"))
+                    return _Sample(rows[0].texture, components, tuple(scale.get(i, 1.0) for i in range(4)), tuple(bias.get(i, 0.0) for i in range(4)))
+            raise GraphError(usd.Attribute.GetPath(attr), "sample combines distinct texture bindings")
+        _, origin = input_value(node, definition, "in")
+        if origin is not None and shade.Output(origin):
+            image = sampled(origin)
+            index = _constant(node, definition, "index") if function == "extract" else None
+            channel = component(function, output, len(image.components), index=index)
+            if function == "convert" and 2 <= width <= len(image.components):
+                return replace(image, components=image.components[:width])
+            if channel is not None:
+                return replace(image, components=(image.components[channel],))
+        raise GraphError(usd.Attribute.GetPath(attr), "unsupported Preview sample", function)
 
     return sampled
 
@@ -310,20 +381,30 @@ def _portable(stage: object, config: PyOpenColorIO.Config, /) -> Callable[[_Text
     names = count()
 
     @cache
-    def transfer(asset: str, source_space: str, /) -> tuple[str, str, str]:
+    def transfer(asset: str, source_space: str, guard: tuple[tuple[float, float], ...], /) -> tuple[str, str, str]:
         encoding, space = {
             "": ("auto", ""),
             **dict.fromkeys(("srgb_texture", "srgb_rec709_scene", "srgb_rec709_display", "sRGB"), ("sRGB", "sRGB")),
             PyOpenColorIO.ROLE_DATA: ("raw", PyOpenColorIO.ROLE_DATA),
             **dict.fromkeys(("lin_rec709", REC709_SCENE), ("raw", "lin_rec709")),
         }.get(source_space, ("", ""))
-        if encoding:
+        if encoding and not guard:
             return asset, encoding, space
-        processor = space_processor(config, source_space, REC709_SCENE)
-        if not isinstance(processor, Ok):
+        processor = space_processor(config, source_space, REC709_SCENE) if not guard else None
+        if processor is not None and not isinstance(processor, Ok):
             raise GraphError(asset, source_space, processor)
-        if processor.ok.isNoOp():
+        if isinstance(processor, Ok) and processor.ok.isNoOp():
             return asset, "raw", "lin_rec709"
+
+        def converted(image: ImageFile, /) -> ImageFile:
+            if isinstance(processor, Ok):
+                return image.transformed(processor.ok, REC709_SCENE, straight=True)
+            trigger, substitute = (numpy.asarray(channel, dtype=numpy.float32) for channel in zip(*guard, strict=True))
+            pixels = image.pixels.copy()
+            rgb = pixels[..., :3]
+            rgb[:] = numpy.where(numpy.all(rgb == trigger, axis=-1, keepdims=True), substitute, rgb)
+            return replace(image, pixels=pixels)
+
         tiles = shade.UdimUtils.ResolveUdimTilePaths(asset, layer) if shade.UdimUtils.IsUdimIdentifier(asset) else ((sdf.ComputeAssetPathRelativeToLayer(layer, asset), None),)
         if not tiles:
             raise GraphError(asset)
@@ -332,25 +413,67 @@ def _portable(stage: object, config: PyOpenColorIO.Config, /) -> Callable[[_Text
             path = Path(layer.realPath).parent / str(relative).replace("<UDIM>", tile or "")
             path.parent.mkdir(parents=True, exist_ok=True)
             written = read_file(Path(source_path), config, colorspace=Some(source_space), options=Some(reader), subimage=None).bind(
-                lambda image: image.transformed(processor.ok, REC709_SCENE, straight=True).written(path, storage, {}, config, straight=True)
+                lambda image: converted(image).written(path, storage, {}, config, straight=True)
             )
             if not isinstance(written, Ok):
                 raise GraphError(asset, source_space, written)
-        return f"./{relative}", "raw", "lin_rec709"
+        return f"./{relative}", "raw", PyOpenColorIO.ROLE_DATA if guard else "lin_rec709"
 
     def portable(image: _Texture, /) -> _Texture:
-        asset, encoding, space = transfer(image.asset, image.source_space)
+        asset, encoding, space = transfer(image.asset, image.source_space, image.guard)
         return replace(image, asset=asset, encoding=encoding, source_space=space)
 
     return portable
 
 
+def _normal(registry: object, attr: object, sample: Callable[[object], _Sample], frame: str, /) -> object:
+    node, definition, _ = operation(registry, attr)
+    if sdr.ShaderNode.GetFunction(definition) != "normalmap" or not frame or any(source(shade.Shader.GetInput(node, name)) is not None for name in ("normal", "tangent", "bitangent")):
+        raise GraphError(usd.Attribute.GetPath(attr), "unsupported Preview normal frame", frame)
+    (x, *rest) = _values(_constant(node, definition, "scale"))
+    y = next(iter(rest), x)
+    value, upstream = input_value(node, definition, "in")
+    if upstream is None or not shade.Output(upstream):
+        encoded = gf.Vec3f(*_values(value))
+        if encoded == gf.Vec3f(0.0) or gf.CompMult(2.0 * encoded - gf.Vec3f(1.0), gf.Vec3f(x, y, 1.0)).GetNormalized() == gf.Vec3f(0.0, 0.0, 1.0):
+            return None
+        raise GraphError(usd.Attribute.GetPath(attr), "Preview requires a texture chart for a nonflat normal")
+    image = sample(upstream)
+    if image.texture.source_space != PyOpenColorIO.ROLE_DATA or "black" in image.texture.wrap or frame != image.texture.coordinates.chart:
+        raise GraphError(usd.Attribute.GetPath(attr), "normal frame or sampling", frame, image.texture.coordinates.chart)
+    a, b, c, d = image.texture.coordinates.matrix
+    if not a or not d or max(abs(b), abs(c)) > 1e-8 * max(abs(a), abs(d)):
+        raise GraphError(usd.Attribute.GetPath(attr), "Preview derivatives change the tangent frame")
+    x, y = x * copysign(1.0, a), y * copysign(1.0, d)
+    fallback = tuple((value - offset) / gain if gain else 0.0 for value, gain, offset in zip((0.5, 0.5, 1.0, 1.0), image.scale, image.bias, strict=True))
+    return replace(image, texture=replace(image.texture, fallback=fallback)).affine((2.0 * x, 2.0 * y, 2.0), (-x, -y, -1.0))
+
+
 def _plan(
     registry: object, material: object, definition: object, charts: Mapping[str, str], primary: str, native: _Source, portable: Callable[[_Texture], _Texture], /
-) -> tuple[dict[str, object | _Sample], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
+) -> tuple[dict[str, object], tuple[str, ...], tuple[str, ...], tuple[str, ...]]:
     sample = _sampling(registry, charts, primary, native.spaces)
     config, working = PyOpenColorIO.GetCurrentConfig(), working_space()
-    inputs = {name: input_value(material, definition, name) for name in sdr.ShaderNode.GetShaderInputNames(definition)}
+    properties = {name: sdr.ShaderNode.GetShaderInput(definition, name) for name in sdr.ShaderNode.GetShaderInputNames(definition)}
+    inputs = {name: input_value(material, definition, name) for name in properties}
+
+    def active(name: str, /) -> bool:
+        value, attr = inputs[name]
+        return bool(value or (attr and shade.Output(attr)))
+
+    def changed(name: str, /) -> bool:
+        value, attr = inputs[name]
+        neutral = 0.0 if name == "coat_darkening" else properties[name].GetDefaultValue()
+        return bool(attr and shade.Output(attr)) or value != neutral
+
+    def scalar(name: str, /) -> float:
+        value, _ = inputs[name]
+        if not isinstance(value, float):
+            raise GraphError(name, "Preview response needs a constant")
+        return value
+
+    def fresnel(ior: float, /) -> float:
+        return ((ior - 1.0) / (ior + 1.0)) ** 2
 
     @cache
     def rec709(space: str, /) -> PyOpenColorIO.CPUProcessor:
@@ -359,151 +482,156 @@ def _plan(
             raise GraphError(space, processor)
         return processor.ok
 
-    def active(name: str, /) -> bool:
+    def projected(name: str, amount: float, /) -> object:
         value, attr = inputs[name]
-        return bool(attr and shade.Output(attr)) or bool(value)
-
-    def gain(name: str, /, *, fallback: float) -> float:
-        value, _ = inputs[name]
-        return value if isinstance(value, float) else fallback
-
-    def fresnel(ior: float, /) -> float:
-        return ((ior - 1.0) / (ior + 1.0)) ** 2
-
-    substrate, coat = (inputs[name][0] for name in ("specular_ior", "coat_ior"))
-    ratio = fresnel(coat) / fresnel(substrate) if isinstance(coat, float) and isinstance(substrate, float) and coat >= 0.0 and substrate > 1.0 else 1.0
-    base_weight = gain("base_weight", fallback=1.0)
-    emission = gain("emission_luminance", fallback=0.0)
-    gains = {"base_color": base_weight, "emission_color": emission, "coat_weight": ratio}
-
-    def projected(original: str, /) -> object | _Sample | None:
-        value, attr = inputs[original]
-        color = sdr.ShaderNode.GetShaderInput(definition, original).GetTypeAsSdfType().GetSdfType() in COLORS
-        amount = gains.get(original, 1.0)
-        normal = original == "geometry_normal"
-        if original in {"coat_weight", "coat_roughness"} and not active("coat_weight"):
-            return None
-        if original == "emission_color" and emission == 0.0:
-            return None
+        color = _type(properties[name]) in COLORS
         if attr is None or not shade.Output(attr):
             if color and isinstance(value, gf.Vec3f):
                 space = color_space(attr) if attr is not None else ""
-                corrected = list(value) if space == PyOpenColorIO.ROLE_DATA else rec709(space).applyRGB(list(value))
-                transformed: object = gf.Vec3f(*corrected) * amount
-                return transformed
-            if original == "coat_weight" and isinstance(value, float):
-                return min(1.0, value * amount)
-            return None if normal else value
-        if normal:
-            node, schema, _ = operation(registry, attr)
-            if sdr.ShaderNode.GetFunction(schema) != "normalmap" or any(source(shade.Shader.GetInput(node, name)) is not None for name in ("normal", "tangent", "bitangent")):
-                raise GraphError(usd.Attribute.GetPath(attr), "unsupported Preview normal")
-            _, attr = input_value(node, schema, "in")
-            magnitude = _constant(node, schema, "scale")
-            match magnitude:
-                case float():
-                    x = y = magnitude
-                case gf.Vec2f():
-                    x, y = map(float, magnitude)
-                case _:
-                    raise GraphError(shade.Shader.GetPath(node), "unsupported normal scale", magnitude)
-            if attr is None or not shade.Output(attr):
-                encoded = gf.Vec3f(*_values(_constant(node, schema, "in")))
-                decoded: object = gf.CompMult(2.0 * encoded - gf.Vec3f(1.0), gf.Vec3f(x, y, 1.0)).GetNormalized()
-                return decoded
-            image = sample(attr)
-            native_normal = native.fields.get(original)
-            frame = charts.get(native_normal.uv_map) if isinstance(native_normal, bpy.types.ShaderNodeNormalMap) and native_normal.uv_map else primary
-            if image.texture.source_space != PyOpenColorIO.ROLE_DATA or "black" in image.texture.wrap or frame != image.texture.coordinates.chart:
-                raise GraphError(usd.Attribute.GetPath(attr), "normal frame or sampling", frame, image.texture.coordinates.chart)
-            fallback = tuple((value - offset) / scale if scale else 0.0 for value, scale, offset in zip((0.5, 0.5, 1.0, 1.0), image.scale, image.bias, strict=True))
-            image = replace(image, texture=replace(image.texture, fallback=fallback)).affine((2.0 * x, 2.0 * y, 2.0), (-x, -y, -1.0))
+                rgb = list(value) if space == PyOpenColorIO.ROLE_DATA else rec709(space).applyRGB(list(value))
+                return gf.Vec3f(*rgb) * amount
+            return value * amount if isinstance(value, float) else None if name == "geometry_normal" else value
+        if name == "geometry_normal":
+            node = native.fields.get(name)
+            frame = charts.get(node.uv_map, "") if isinstance(node, bpy.types.ShaderNodeNormalMap) and node.uv_map else primary
+            result = _normal(registry, attr, sample, frame)
         else:
-            image = sample(attr).affine(amount)
-        if ((color or normal) and image.components != (0, 1, 2)) or (not (color or normal) and len(image.components) != 1):
-            raise GraphError(usd.Attribute.GetPath(attr), "unsupported Preview channels", image.components)
-        return replace(image, texture=portable(image.texture))
+            result = sample(attr).affine(amount)
+        if not isinstance(result, _Sample):
+            return result
+        if ((color or name == "geometry_normal") and result.components != (0, 1, 2)) or (not (color or name == "geometry_normal") and len(result.components) != 1):
+            raise GraphError(usd.Attribute.GetPath(attr), "unsupported Preview channels", result.components)
+        return replace(result, texture=portable(result.texture))
 
-    def projected_field(name: str, /) -> tuple[object | _Sample | None, str]:
+    def lower(read: Callable[[], object], /) -> tuple[object, str]:
         try:
-            return projected(name), ""
+            return read(), ""
         except (ValueError, ZeroDivisionError) as cause:
-            return None, f"{name}: {cause}"
+            return None, str(cause)
 
-    rows = {target: projected_field(original) for original, target in _BINDINGS.items()}
-    consumed = set(_BINDINGS) | {"base_weight", "emission_luminance", "coat_ior"}
-    neutral = {"coat_darkening": 0.0}
-    lobe_weights = {
-        lobe: active(weight)
-        for lobe, weight in (("coat", "coat_weight"), ("transmission", "transmission_weight"), ("subsurface", "subsurface_weight"), ("fuzz", "fuzz_weight"), ("thin_film", "thin_film_weight"))
+    coat = active("coat_weight")
+    base_ior, coat_ior = (inputs[name][0] for name in ("specular_ior", "coat_ior"))
+    tint = tuple(name for name in ("specular_color", "specular_weight") if changed(name))
+    specular, failure = (
+        lower(lambda: projected("specular_color", scalar("specular_weight") * fresnel(scalar("specular_ior"))))
+        if (not active("base_metalness") and (tint or (coat and coat_ior != base_ior)))
+        else (None, "")
+    )
+    fitted_ior = specular is not None and coat and isinstance(coat_ior, float)
+
+    def gain(name: str, /) -> float:
+        if name == "coat_weight" and not fitted_ior:
+            base, coating = map(scalar, ("specular_ior", "coat_ior"))
+            return 1.0 if base == coating else fresnel(coating) / fresnel(base)
+        merged = {"base_color": "base_weight", "emission_color": "emission_luminance"}.get(name)
+        return scalar(merged) if merged else 1.0
+
+    rows = {
+        target: lower(lambda: projected(name, gain(name)))
+        for name, target in _BINDINGS.items()
+        if (not name.startswith("coat_") or coat) and (name != "emission_color" or active("emission_luminance"))
     }
+    values = {name: value for name, (value, _) in rows.items() if value is not None}
+    values |= {"specularColor": specular, "useSpecularWorkflow": 1} if specular is not None else {}
+    values |= {"ior": coat_ior} if fitted_ior else {}
+    clearcoat = values.get("clearcoat")
+    if isinstance(clearcoat, float):
+        values["clearcoat"] = min(1.0, clearcoat)
 
-    def relevant(name: str, /) -> bool:
-        lobe = next((lobe for lobe in lobe_weights if name.startswith((f"{lobe}_", f"geometry_{lobe}_"))), "")
-        return lobe_weights.get(lobe, True)
-
+    consumed = set(_BINDINGS) | {"base_weight", "emission_luminance", "coat_ior"} | (set(tint) if specular is not None else set())
+    inactive = tuple(f"{kind}_" for name in inputs if name.endswith("_weight") and not active(name) for kind in (name.removesuffix("_weight"),))
     unsupported = tuple(
         name
-        for name, (value, attr) in inputs.items()
-        if relevant(name)
-        and name not in consumed
-        and (bool(attr and shade.Output(attr)) or (attr is not None and value != neutral.get(name, sdr.ShaderNode.GetShaderInput(definition, name).GetDefaultValue())))
-    ) + tuple(name for name in ("base_weight", "emission_luminance") if inputs[name][0] is None and active(name))
-    approximated = ("coat_ior",) if active("coat_weight") and (coat != substrate or coat is None) else ()
-    return ({target: value for target, (value, _) in rows.items() if value is not None}, unsupported, approximated, tuple(fault for _, fault in rows.values() if fault))
+        for name in inputs
+        if name not in consumed and changed(name) and not name.removeprefix("geometry_").startswith(inactive) and (name != "geometry_coat_normal" or inputs[name] != inputs["geometry_normal"])
+    )
+    normal = values.get("normal")
+    approximated = (
+        *(tint if specular is not None else ()),
+        *(("coat_ior",) if coat and not fitted_ior and (coat_ior != base_ior or coat_ior is None) else ()),
+        *(("coat_weight",) if isinstance(clearcoat, float) and clearcoat > 1.0 else ()),
+        *(("geometry_normal",) if isinstance(normal, _Sample) and normal.texture.guard else ()),
+    )
+    failures = tuple(f"{name}: {error}" for name, (_, error) in rows.items() if error) + ((f"specularColor: {failure}",) if failure and tint else ())
+    return values, unsupported, approximated, failures
 
 
-def _publish(material: object, definition: object, terminal: object, values: Mapping[str, object | _Sample], /) -> None:
-    container = shade.Material.GetPrim(material)
+def _publish(material: object, registry: object, values: Mapping[str, object], meshes: set[object], /) -> None:
+    owner = shade.Material.GetPrim(material)
+    node = partial(_shader, registry, owner)
+    output = partial(_output, registry)
 
     @cache
     def reader(chart: str, /) -> object:
-        node = _shader(container, "PreviewUV", "UsdPrimvarReader_float2")
-        shade.Shader.CreateInput(node, "varname", TYPES.String).Set(chart)
-        return shade.Shader.CreateOutput(node, "result", TYPES.Float2)
+        return output(node("UsdPrimvarReader_float2", varname=chart), "result")
 
     @cache
     def placed(coordinates: _Coordinates, /) -> object:
-        uv = reader(coordinates.chart) if coordinates.previous is None else placed(coordinates.previous)
-        if coordinates.scale == (1.0, 1.0) and coordinates.offset == (0.0, 0.0) and not coordinates.rotation:
-            return uv
-        node = _shader(container, "PreviewTransform", "UsdTransform2d")
-        shade.Shader.CreateInput(node, "in", TYPES.Float2).ConnectToSource(uv)
-        shade.Shader.CreateInput(node, "scale", TYPES.Float2).Set(gf.Vec2f(*coordinates.scale))
-        shade.Shader.CreateInput(node, "translation", TYPES.Float2).Set(gf.Vec2f(*coordinates.offset))
-        shade.Shader.CreateInput(node, "rotation", TYPES.Float).Set(coordinates.rotation)
-        return shade.Shader.CreateOutput(node, "result", TYPES.Float2)
+        if coordinates == _Coordinates(coordinates.chart):
+            return reader(coordinates.chart)
+        if (srt := coordinates.linear()) is not None:
+            x, y, angle = srt
+            return output(node("UsdTransform2d", **{"in": reader(coordinates.chart), "scale": gf.Vec2f(x, y), "rotation": angle, "translation": gf.Vec2f(*coordinates.offset)}), "result")
+        stage = usd.Prim.GetStage(owner)
+        targets = tuple(geom.PrimvarsAPI(_editable_mesh(stage, path)) for path in meshes)
+        name = next(name for i in count() if not any(target.HasPrimvar(name := f"preview_{coordinates.chart}_{i}") for target in targets)) if targets else ""
+        if not name:
+            raise GraphError(coordinates.chart, "unbound affine texture chart")
+        matrix = numpy.reshape(coordinates.matrix, (2, 2))
+        values = import_module("pxr.Vt").Vec2fArray
+        for target in targets:
+            original = target.FindPrimvarWithInheritance(coordinates.chart)
+            projected = target.CreatePrimvar(name, original.GetTypeName(), original.GetInterpolation())
+            for time in (usd.TimeCode.Default(), *map(usd.TimeCode, original.GetTimeSamples())):
+                if (uv := original.ComputeFlattened(time)) is not None:
+                    projected.Set(values.FromNumpy((numpy.asarray(uv) @ matrix.T + coordinates.offset).astype(numpy.float32)), time)
+        return reader(name)
 
-    @cache
-    def texture(image: _Texture, scale: tuple[float, ...], bias: tuple[float, ...], /) -> object:
-        node = _shader(container, "PreviewTexture", "UsdUVTexture")
-        for name, value in zip(("sourceColorSpace", "wrapS", "wrapT"), (image.encoding, *image.wrap), strict=True):
-            shade.Shader.CreateInput(node, name, TYPES.Token).Set(value)
-        file = shade.Shader.CreateInput(node, "file", TYPES.Asset)
-        file.Set(sdf.AssetPath(image.asset))
+    def texture(image: _Texture, adjustments: Mapping[int, tuple[float, float]], /) -> object:
+        gain, bias = zip(*(adjustments.get(channel, (1.0, 0.0)) for channel in range(4)), strict=True)
+        built = node(
+            "UsdUVTexture",
+            file=sdf.AssetPath(image.asset),
+            sourceColorSpace=image.encoding,
+            wrapS=image.wrap[0],
+            wrapT=image.wrap[1],
+            st=placed(image.coordinates),
+            fallback=gf.Vec4f(*image.fallback),
+            scale=gf.Vec4f(*gain),
+            bias=gf.Vec4f(*bias),
+        )
         if image.source_space:
-            file.GetAttr().SetColorSpace(image.source_space)
-        for name, vector in (("fallback", image.fallback), ("scale", scale), ("bias", bias)):
-            shade.Shader.CreateInput(node, name, TYPES.Float4).Set(gf.Vec4f(*vector))
-        shade.Shader.CreateInput(node, "st", TYPES.Float2).ConnectToSource(placed(image.coordinates))
-        return node
+            shade.Shader.GetInput(built, "file").GetAttr().SetColorSpace(image.source_space)
+        return built
 
-    for name, value in values.items():
-        prop = sdr.ShaderNode.GetShaderInput(definition, name)
-        kind = prop.GetTypeAsSdfType().GetSdfType()
-        if isinstance(value, _Sample):
-            image = texture(value.texture, value.scale, value.bias)
-            channel, width = ("rgb", TYPES.Float3) if len(value.components) == 3 else ("rgba"[value.components[0]], TYPES.Float)
-            output = shade.Shader.CreateOutput(image, channel, width)
-            if not shade.Shader.CreateInput(terminal, name, kind).ConnectToSource(output):
-                raise GraphError(shade.Shader.GetPath(terminal), name)
-        elif value != prop.GetDefaultValue():
-            port = shade.Shader.CreateInput(terminal, name, kind)
-            port.Set(value)
-            if kind in COLORS:
-                port.GetAttr().SetColorSpace(REC709_SCENE)
-    if shade.Shader.GetInput(terminal, "opacity") and sdr.ShaderNode.GetShaderInput(definition, "opacityMode"):
-        shade.Shader.CreateInput(terminal, "opacityMode", TYPES.Token).Set("presence")
+    def channels(row: _Sample, /) -> dict[int, tuple[float, float]]:
+        return {channel: (row.scale[channel], row.bias[channel]) for channel in row.components}
+
+    direct = {name: value for name, value in values.items() if not isinstance(value, _Sample)}
+    groups: dict[_Texture, list[tuple[dict[int, tuple[float, float]], dict[str, str]]]] = {}
+    for name, row in values.items():
+        if not isinstance(row, _Sample):
+            continue
+        variants = groups.setdefault(row.texture, [])
+        used = channels(row)
+        settings, links = next(((settings, links) for settings, links in variants if all(settings.get(key, pair) == pair for key, pair in used.items())), ({}, {}))
+        if not links:
+            variants.append((settings, links))
+        settings.update(used)
+        links[name] = "rgb" if len(row.components) == 3 else "rgba"[row.components[0]]
+    outputs = {name: output(built, channel) for image, variants in groups.items() for settings, links in variants for built in (texture(image, settings),) for name, channel in links.items()}
+
+    identifier = "UsdPreviewSurface"
+    definition = _definition(registry, identifier)
+    inputs = {name: value for name, value in direct.items() if value != sdr.ShaderNode.GetShaderInput(definition, name).GetDefaultValue()}
+    inputs |= {"opacityMode": "presence"} if ("opacity" in inputs or "opacity" in outputs) and sdr.ShaderNode.GetShaderInput(definition, "opacityMode") else {}
+    terminal = node(identifier, **inputs, **outputs)
+    for name in inputs:
+        if _type(sdr.ShaderNode.GetShaderInput(definition, name)) in COLORS:
+            shade.Shader.GetInput(terminal, name).GetAttr().SetColorSpace(REC709_SCENE)
+    _connected(shade.Material.CreateSurfaceOutput(material), output(terminal, "surface"))
+    if "displacement" in values:
+        _connected(shade.Material.CreateDisplacementOutput(material), output(terminal, "displacement"))
 
 
 def _charts(stage: object, prim_map: Mapping[object, list[bpy.types.ID]], /, *, renamed: bool) -> dict[object, tuple[set[tuple[str, str]], set[str], set[object]]]:
@@ -563,44 +691,33 @@ def _strip_materialx(stage: object, material: object, /) -> None:
 
 
 def _materialx(registry: object, owner: object, identifier: str, /, **inputs: object) -> object:
-    definition = sdr.Registry.GetShaderNodeByIdentifierAndType(registry, identifier, CONTEXT)
-    shader = _shader(owner, identifier.removeprefix("ND_"), identifier)
-    for name, value in inputs.items():
-        prop = definition.GetShaderInput(name)
-        port = shade.Shader.CreateInput(shader, name, prop.GetTypeAsSdfType().GetSdfType())
-        if isinstance(value, shade.Output):
-            if not port.ConnectToSource(value):
-                raise GraphError(port.GetAttr().GetPath(), value.GetAttr().GetPath())
-        else:
-            port.Set(value)
-    (output,) = definition.GetShaderOutputNames()
-    return shade.Shader.CreateOutput(shader, output, definition.GetShaderOutput(output).GetTypeAsSdfType().GetSdfType())
+    return _output(registry, _shader(registry, owner, identifier, **inputs))
 
 
-def _tangents(stage: object, path: object, chart: str, /) -> tuple[str, str]:
+def _editable_mesh(stage: object, path: object, /) -> object:
     prim = usd.Stage.GetPrimAtPath(stage, path)
     if usd.Prim.IsInstanceProxy(prim):
         prim = next((held for spec in prim.GetPrimStack() if spec.layer == usd.Stage.GetRootLayer(stage) and (held := usd.Stage.GetPrimAtPath(stage, spec.path)) and not held.IsInstanceProxy()), None)
     if not prim:
-        raise GraphError(path, "USD instance has no editable mesh source", chart)
-    usd_mesh = geom.Mesh(prim)
+        raise GraphError(path, "USD instance has no editable mesh source")
+    return prim
+
+
+def _tangents(prim: object, chart: str, /) -> tuple[str, str]:
+    mesh = geom.Mesh(prim)
     vectors = geom.PrimvarsAPI(prim)
-    texcoord = vectors.FindPrimvarWithInheritance(chart)
-    corners_attr, counts_attr, points_attr, normals_attr = (usd_mesh.GetFaceVertexIndicesAttr(), usd_mesh.GetFaceVertexCountsAttr(), usd_mesh.GetPointsAttr(), usd_mesh.GetNormalsAttr())
-    names = (f"materialx_{chart}_tangent", f"materialx_{chart}_bitangent")
-    if not texcoord or usd_mesh.GetOrientationAttr().Get() != geom.Tokens.rightHanded:
+    uv = vectors.FindPrimvarWithInheritance(chart)
+    path = usd.Prim.GetPath(prim)
+    if not uv or mesh.GetOrientationAttr().Get() != geom.Tokens.rightHanded:
         raise GraphError(path, chart, "unavailable UV tangent basis")
-    if all(vectors.GetPrimvar(name) and vectors.GetPrimvar(name).GetAttr().GetCustomDataByKey("materialx:normalChart") == chart for name in names):
-        return names
-    if any(vectors.HasPrimvar(name) for name in names):
-        raise GraphError(path, names, "tangent primvar already authored")
+    attributes = (mesh.GetFaceVertexIndicesAttr(), mesh.GetFaceVertexCountsAttr(), mesh.GetPointsAttr(), mesh.GetNormalsAttr())
+    fields = ("tangent", "bitangent")
+    names = next(pair for i in count() for pair in (tuple(f"{chart}_{field}_{i}" for field in fields),) if not any(vectors.HasPrimvar(name) for name in pair))
     ports = tuple(vectors.CreatePrimvar(name, TYPES.Vector3fArray, geom.Tokens.faceVarying) for name in names)
-    for port in ports:
-        port.GetAttr().SetCustomDataByKey("materialx:normalChart", chart)
-    vt = import_module("pxr.Vt")
+    arrays = import_module("pxr.Vt").Vec3fArray
 
     def frame(time: object, /) -> None:
-        corners, counts, points, normals = (attr.Get(time) for attr in (corners_attr, counts_attr, points_attr, normals_attr))
+        corners, counts, points, normal = (attr.Get(time) for attr in attributes)
         faces = tuple(tuple(corners[start:end]) for start, end in pairwise(accumulate(counts, initial=0)))
 
         def gathered(values: object, interpolation: str, /) -> NDArray[numpy.float32]:
@@ -618,213 +735,197 @@ def _tangents(stage: object, path: object, chart: str, /) -> tuple[str, str]:
                 case _:
                     raise GraphError(path, chart, "unsupported corner interpolation", interpolation)
 
-        uvs = gathered(texcoord.ComputeFlattened(time), texcoord.GetInterpolation())
-        mesh = bpy.data.meshes.new(chart)
+        native = bpy.data.meshes.new(chart)
         try:
-            mesh.from_pydata(tuple(map(tuple, points)), (), faces, shade_flat=False)
-            uv = mesh.uv_layers.new(name=chart)
-            if uv is None:
+            native.from_pydata(tuple(map(tuple, points)), (), faces, shade_flat=False)
+            layer = native.uv_layers.new(name=chart)
+            if layer is None:
                 raise GraphError(path, chart, "could not generate tangent basis")
-            uv.uv.foreach_set("vector", uvs.ravel())
-            if normals is not None and len(normals):
-                mesh.normals_split_custom_set(gathered(normals, usd_mesh.GetNormalsInterpolation()).tolist())
-            mesh.calc_tangents(uvmap=uv.name)
-            for port, field in zip(ports, ("tangent", "bitangent"), strict=True):
+            layer.uv.foreach_set("vector", gathered(uv.ComputeFlattened(time), uv.GetInterpolation()).ravel())
+            if normal is not None and len(normal):
+                native.normals_split_custom_set(gathered(normal, mesh.GetNormalsInterpolation()).tolist())
+            native.calc_tangents(uvmap=layer.name)
+            for port, field in zip(ports, fields, strict=True):
                 data = numpy.empty((len(corners), 3), dtype=numpy.float32)
-                mesh.loops.foreach_get(field, data.ravel())
-                port.Set(vt.Vec3fArray.FromNumpy(data), time)
+                native.loops.foreach_get(field, data.ravel())
+                port.Set(arrays.FromNumpy(data), time)
         finally:
-            bpy.data.meshes.remove(mesh)
+            bpy.data.meshes.remove(native)
 
-    times = sorted({time for attr in (corners_attr, counts_attr, points_attr, normals_attr, texcoord) for time in attr.GetTimeSamples()})
+    times = sorted({time for attr in (*attributes, uv) for time in attr.GetTimeSamples()})
     for time in map(usd.TimeCode, times) if times else (usd.TimeCode.Default(),):
         frame(time)
+    tangent, bitangent = names
+    return tangent, bitangent
 
-    return names
+
+def _normal_frame(registry: object, node: object, names: tuple[str, str], /) -> None:
+    build = partial(_materialx, registry, shade.Shader.GetPrim(node).GetParent())
+    mapped = tuple(build("ND_transformvector_vector3", **{"in": build("ND_geompropvalue_vector3", geomprop=name), "fromspace": "object", "tospace": "world"}) for name in names)
+    tangent = build("ND_normalize_vector3", **{"in": mapped[0]})
+    cross = build("ND_crossproduct_vector3", in1=build("ND_normal_vector3", space="world"), in2=tangent)
+    sign = build("ND_sign_float", **{"in": build("ND_dotproduct_vector3", in1=cross, in2=mapped[1])})
+    _connected(shade.Shader.CreateInput(node, "tangent", TYPES.Float3), tangent)
+    _connected(shade.Shader.CreateInput(node, "bitangent", TYPES.Float3), build("ND_multiply_vector3FA", in1=cross, in2=sign))
 
 
-def _normal_frame(registry: object, node: object, chart: str, names: tuple[str, str], /) -> None:
-    owner = shade.Shader.GetPrim(node).GetParent()
+def _extent(stage: object, meshes: set[object], material: object, /) -> float:
+    transforms = geom.XformCache()
 
-    def build(identifier: str, /, **inputs: object) -> object:
-        return _materialx(registry, owner, identifier, **inputs)
+    def extent(mesh: object, /) -> float:
+        if any(xform.TransformMightBeTimeVarying() for path in sdf.Path.GetPrefixes(mesh) if (xform := geom.Xformable(usd.Stage.GetPrimAtPath(stage, path)))):
+            raise GraphError(mesh, "animated displacement frame")
+        transform = transforms.GetLocalToWorldTransform(usd.Stage.GetPrimAtPath(stage, mesh))
+        axes = numpy.asarray(transform, dtype=numpy.float64)[:3, :3]
+        metric = axes @ axes.T
+        length = numpy.trace(metric) / 3.0
+        if length <= 0.0 or not numpy.allclose(metric / length, numpy.eye(3), rtol=0.0, atol=1e-6):
+            raise GraphError(mesh, "nonuniform displacement frame")
+        return float(numpy.sqrt(length))
 
-    def vector(name: str, /) -> object:
-        local = build("ND_geompropvalue_vector3", geomprop=name)
-        return build("ND_transformvector_vector3", **{"in": local, "fromspace": "object", "tospace": "world"})
-
-    tangent = build("ND_normalize_vector3", **{"in": vector(names[0])})
-    normal = build("ND_normal_vector3", space="world")
-    cross = build("ND_crossproduct_vector3", in1=normal, in2=tangent)
-    sign = build("ND_sign_float", **{"in": build("ND_dotproduct_vector3", in1=cross, in2=vector(names[1]))})
-    bitangent = build("ND_multiply_vector3FA", in1=cross, in2=sign)
-    for name, output in (("tangent", tangent), ("bitangent", bitangent)):
-        if not shade.Shader.CreateInput(node, name, TYPES.Float3).ConnectToSource(output):
-            raise GraphError(shade.Shader.GetPath(node), chart, name)
+    scales = tuple(map(extent, meshes))
+    if scales and numpy.allclose(scales, scales[0], rtol=1e-6, atol=0.0):
+        return scales[0]
+    raise GraphError(material, "bindings require different displacement scales")
 
 
 def _relief(registry: object, material: object, native: _Source, charts: Mapping[str, str], primary: str, meshes: set[object], scene_scale: float, /) -> tuple[object, object] | None:
     root = native.displacement
     if root is None:
         return None
+    node = root.node
     owner = shade.Material.GetPrim(material)
-    followed = upstream()
+    path = shade.Material.GetPath(material)
+    if not isinstance(node, bpy.types.ShaderNodeDisplacement) or native.displacement_method == "BUMP":
+        raise GraphError(path, "unsupported displacement mode", node.bl_idname, native.displacement_method)
+    follow = upstream()
+    build = partial(_materialx, registry, owner)
 
-    def build(identifier: str, /, **inputs: object) -> object:
-        return _materialx(registry, owner, identifier, **inputs)
+    def origin(state: SocketOccurrence, /) -> SocketOccurrence:
+        (held,) = tuple(held for held in reached((state,), lambda inlet: follow(inlet) or ()) if not follow(held))
+        return held
 
-    def origins(state: SocketOccurrence, /) -> tuple[SocketOccurrence, ...]:
-        return tuple(held for held in reached((state,), lambda item: followed(item) or ()) if followed(held) in {None, ()})
-
-    def inputs(state: SocketOccurrence, /) -> dict[str, SocketOccurrence]:
-        return {held.socket.identifier: held for held in state.inputs()}
+    def arithmetical(function: str, a: object, b: object, /) -> object:
+        if isinstance(a, float) and isinstance(b, float):
+            return _AFFINE[function](a, b)
+        return build(f"ND_{function}_float", in1=a, in2=b)
 
     @cache
     def coordinates(state: SocketOccurrence, /) -> object:
-        (origin,) = origins(state)
-        match origin.node:
-            case bpy.types.ShaderNodeUVMap(uv_map=uv) if origin.socket.is_output:
-                chart = charts.get(uv, "") if uv else primary
-            case bpy.types.ShaderNodeTexCoord() if origin.socket.identifier == "UV":
-                chart = primary
-            case bpy.types.ShaderNodeMapping(vector_type="POINT" | "VECTOR" | "TEXTURE") as node if origin.socket.is_output:
-                parameters = inputs(origin)
+        held = origin(state)
+        match held.node:
+            case bpy.types.ShaderNodeMapping(vector_type="POINT" | "VECTOR" | "TEXTURE" as mode):
+                ports = _sockets(held)
 
-                def parameter(name: str) -> tuple[float, ...]:
-                    (value,) = origins(parameters[name])
-                    socket = value.socket
-                    if socket.is_output or not isinstance(socket, bpy.types.NodeSocketVector):
-                        raise GraphError(shade.Material.GetPath(material), "nonconstant displacement transform", name)
+                def vector(name: str) -> tuple[float, ...]:
+                    socket = origin(ports[name]).socket
+                    if not isinstance(socket, bpy.types.NodeSocketVector) or socket.is_output:
+                        raise GraphError(path, "nonconstant displacement transform", name)
                     return tuple(socket.default_value)
 
-                rx, ry, rz = parameter("Rotation")
+                rx, ry, rz = vector("Rotation")
                 if rx or ry:
-                    raise GraphError(shade.Material.GetPath(material), "nonplanar displacement coordinates")
-                x, y = parameter("Scale")[:2]
-                tx, ty = parameter("Location")[:2] if node.vector_type != "VECTOR" else (0.0, 0.0)
-                uv = coordinates(parameters["Vector"])
-
-                def rotated(value: object, angle: float) -> object:
-                    return build("ND_rotate2d_vector2", **{"in": value, "amount": degrees(angle)}) if angle else value
-
-                def shifted(value: object, dx: float, dy: float) -> object:
-                    return build("ND_add_vector2", in1=value, in2=gf.Vec2f(dx, dy)) if dx or dy else value
-
-                def scaled(value: object, sx: float, sy: float) -> object:
-                    return build("ND_multiply_vector2", in1=value, in2=gf.Vec2f(sx, sy)) if (sx, sy) != (1.0, 1.0) else value
-
-                if node.vector_type == "TEXTURE":
-                    return scaled(rotated(shifted(uv, -tx, -ty), rz), 1.0 / x, 1.0 / y)
-                return shifted(rotated(scaled(uv, x, y), -rz), tx, ty)
-            case _ if not origin.socket.is_output:
-                chart = primary
+                    raise GraphError(path, "nonplanar displacement coordinates")
+                location = vector("Location")[:2] if "Location" in ports else (0.0, 0.0)
+                scale = vector("Scale")[:2]
+                inverse = mode == "TEXTURE"
+                return build(
+                    "ND_place2d_vector2",
+                    texcoord=coordinates(ports["Vector"]),
+                    operationorder=int(inverse),
+                    rotate=degrees(rz) if inverse else -degrees(rz),
+                    scale=gf.Vec2f(*(scale if inverse else tuple(1.0 / value for value in scale))),
+                    offset=gf.Vec2f(*(location if inverse else tuple(-value for value in location))),
+                )
+            case bpy.types.ShaderNodeUVMap(uv_map=chart) if chart:
+                resolved = charts.get(chart, "")
+            case bpy.types.ShaderNodeUVMap() | bpy.types.ShaderNodeTexCoord() if held.socket.identifier == "UV":
+                resolved = primary
+            case _ if not held.socket.is_output:
+                resolved = primary
             case _:
-                raise GraphError(shade.Material.GetPath(material), "unsupported displacement texture coordinates", origin.socket.identifier)
-        if not chart:
-            raise GraphError(shade.Material.GetPath(material), "unresolved displacement texture chart")
-        return build("ND_geompropvalue_vector2", geomprop=chart)
+                raise GraphError(path, "unsupported displacement coordinates", held.node.bl_idname, held.socket.identifier)
+        if not resolved:
+            raise GraphError(path, "unresolved displacement texture chart")
+        return build("ND_geompropvalue_vector2", geomprop=resolved)
 
     @cache
-    def texture(state: SocketOccurrence, /) -> object:
-        node = state.node
-        if not isinstance(node, bpy.types.ShaderNodeTexImage) or node.image is None or node.image not in native.assets or node.projection != "FLAT":
-            raise GraphError(shade.Material.GetPath(material), "unsupported displacement texture", node.bl_idname)
-        asset = native.assets[node.image]
-        wrap = dict(zip(("REPEAT", "EXTEND", "CLIP", "MIRROR"), ("periodic", "clamp", "constant", "mirror"), strict=True))[node.extension]
-        filtertype = {"Linear": "linear", "Closest": "closest", "Cubic": "cubic", "Smart": "cubic"}[node.interpolation]
+    def image(held: SocketOccurrence, /) -> tuple[object, str]:
+        texture = held.node
+        if not isinstance(texture, bpy.types.ShaderNodeTexImage) or texture.projection != "FLAT" or texture.image not in native.assets:
+            raise GraphError(path, "unsupported displacement texture", texture.bl_idname)
+        asset = native.assets[texture.image]
+        wrap = {"REPEAT": "periodic", "EXTEND": "clamp", "CLIP": "constant", "MIRROR": "mirror"}[texture.extension]
+        filtering = {"Linear": "linear", "Closest": "closest", "Cubic": "cubic", "Smart": "cubic"}[texture.interpolation]
         space = native.spaces.get(PurePosixPath(asset), "")
-        raw = space == PyOpenColorIO.ROLE_DATA
-        image = build(
-            "ND_image_vector4" if raw else "ND_image_color4", file=sdf.AssetPath(asset), texcoord=coordinates(inputs(state)["Vector"]), uaddressmode=wrap, vaddressmode=wrap, filtertype=filtertype
-        )
+        kind = "vector4" if space == PyOpenColorIO.ROLE_DATA else "color4"
+        result = build(f"ND_image_{kind}", file=sdf.AssetPath(asset), texcoord=coordinates(_sockets(held)["Vector"]), uaddressmode=wrap, vaddressmode=wrap, filtertype=filtering)
         if space:
-            shade.Shader(usd.Attribute.GetPrim(shade.Output.GetAttr(image))).GetInput("file").GetAttr().SetColorSpace(space)
-        return image
+            shade.Shader(usd.Attribute.GetPrim(shade.Output.GetAttr(result))).GetInput("file").GetAttr().SetColorSpace(space)
+        return result, kind
 
-    def channel(state: SocketOccurrence, index: int, /) -> object:
-        image = texture(state)
-        kind = "color4" if shade.Output.GetTypeName(image) == TYPES.Color4f else "vector4"
-        return build(f"ND_extract_{kind}", **{"in": image, "index": index})
+    def channel(held: SocketOccurrence, index: int, /) -> object:
+        result, kind = image(held)
+        return build(f"ND_extract_{kind}", **{"in": result, "index": index})
 
     @cache
     def scalar(state: SocketOccurrence, /) -> object:
-        (origin,) = origins(state)
-        socket, node = origin.socket, origin.node
-        match node, socket:
-            case _, bpy.types.NodeSocketFloat() if not socket.is_output or isinstance(node, bpy.types.ShaderNodeValue):
+        held = origin(state)
+        socket, producer = held.socket, held.node
+        match producer, socket:
+            case _, bpy.types.NodeSocketFloat() if not socket.is_output or isinstance(producer, bpy.types.ShaderNodeValue):
                 return socket.default_value
             case bpy.types.ShaderNodeTexImage(), _ if socket.identifier == "Alpha":
-                return channel(origin, 3)
+                return channel(held, 3)
             case bpy.types.ShaderNodeTexImage(), _ if socket.identifier == "Color":
-                image = texture(origin)
-                kind = "color4" if shade.Output.GetTypeName(image) == TYPES.Color4f else "vector4"
-                rgb = build(f"ND_convert_{kind}_vector3", **{"in": image})
-                weights = PyOpenColorIO.GetCurrentConfig().getDefaultLumaCoefs()
-                return build("ND_dotproduct_vector3", in1=rgb, in2=gf.Vec3f(*weights))
+                result, kind = image(held)
+                rgb = build(f"ND_convert_{kind}_vector3", **{"in": result})
+                return build("ND_dotproduct_vector3", in1=rgb, in2=gf.Vec3f(*PyOpenColorIO.GetCurrentConfig().getDefaultLumaCoefs()))
             case bpy.types.ShaderNodeSeparateColor(mode="RGB"), _:
-                (source,) = origins(inputs(origin)["Color"])
-                return channel(source, ("Red", "Green", "Blue").index(socket.identifier))
-            case bpy.types.ShaderNodeMath(), _ if node.operation.lower() in _AFFINE:
-                left, right, *_ = origin.inputs()
-                operation = node.operation.lower()
-                result = arithmetic(operation, scalar(left), scalar(right))
-                return build("ND_clamp_float", **{"in": result, "low": 0.0, "high": 1.0}) if node.use_clamp else result
+                return channel(origin(_sockets(held)["Color"]), ("Red", "Green", "Blue").index(socket.identifier))
+            case bpy.types.ShaderNodeMath(), _ if (function := producer.operation.lower()) in _AFFINE:
+                left, right, *_ = held.inputs()
+                result = arithmetical(function, scalar(left), scalar(right))
+                return build("ND_clamp_float", **{"in": result, "low": 0.0, "high": 1.0}) if producer.use_clamp else result
             case _:
-                raise GraphError(shade.Material.GetPath(material), "unsupported displacement operand", node.bl_idname, socket.identifier)
+                raise GraphError(path, "unsupported displacement operand", producer.bl_idname, socket.identifier)
 
-    def arithmetic(operation: str, left: object, right: object, /) -> object:
-        return _AFFINE[operation](left, right) if isinstance(left, float) and isinstance(right, float) else build(f"ND_{operation}_float", in1=left, in2=right)
-
-    def uniform_scale(path: object, /) -> float:
-        stage = usd.Prim.GetStage(owner)
-        prim = usd.Stage.GetPrimAtPath(stage, path)
-        if any(xform.TransformMightBeTimeVarying() for prefix in sdf.Path.GetPrefixes(path) if (xform := geom.Xformable(usd.Stage.GetPrimAtPath(stage, prefix)))):
-            raise GraphError(path, "animated world-space displacement transform")
-        transform = geom.XformCache().GetLocalToWorldTransform(prim)
-        axes = tuple(transform.TransformDir(gf.Vec3d(*axis)) for axis in ((1, 0, 0), (0, 1, 0), (0, 0, 1)))
-        extent: float = axes[0].GetLength()
-        if not extent or any(not isclose(axis.GetLength(), extent, rel_tol=1e-6) for axis in axes) or any(abs(gf.Dot(a, b)) > extent**2 * 1e-6 for a, b in combinations(axes, 2)):
-            raise GraphError(path, "nonuniform world-space displacement transform")
-        stage_scale: float = geom.GetStageMetersPerUnit(stage)
-        return scene_scale / (extent * stage_scale)
-
-    node = root.node
-    if not isinstance(node, bpy.types.ShaderNodeDisplacement) or native.displacement_method == "BUMP":
-        raise GraphError(shade.Material.GetPath(material), "unsupported displacement mode", node.bl_idname, native.displacement_method)
-    ports = inputs(root)
-    (normal,) = origins(ports["Normal"])
-    if normal.socket.is_output:
-        raise GraphError(shade.Material.GetPath(material), "displacement uses an explicit direction")
-    height = arithmetic("subtract", scalar(ports["Height"]), scalar(ports["Midlevel"]))
-    scale = scalar(ports["Scale"])
+    ports = _sockets(root)
+    if origin(ports["Normal"]).socket.is_output:
+        raise GraphError(path, "displacement uses an explicit direction")
+    height = arithmetical("subtract", scalar(ports["Height"]), scalar(ports["Midlevel"]))
+    gain = scalar(ports["Scale"])
     if node.space == "WORLD":
-        scales = tuple(map(uniform_scale, meshes))
-        if not scales or any(not isclose(value, scales[0], rel_tol=1e-6) for value in scales):
-            raise GraphError(shade.Material.GetPath(material), "bindings require different world-space displacement scales")
-        scale = arithmetic("multiply", scale, scales[0])
-    terminal = build("ND_displacement_float", displacement=height, scale=scale)
-    if not shade.Material.CreateDisplacementOutput(material, CONTEXT).ConnectToSource(terminal):
-        raise GraphError(shade.Material.GetPath(material), "displacement output")
-    return height, scale
+        stage = usd.Prim.GetStage(owner)
+        local = scene_scale / (_extent(stage, meshes, path) * geom.GetStageMetersPerUnit(stage))
+        gain = arithmetical("multiply", gain, local)
+
+    _connected(shade.Material.CreateDisplacementOutput(material, CONTEXT), build("ND_displacement_float", displacement=height, scale=gain))
+    return height, gain
 
 
-def _transform(shader: object, definition: object, name: str, function: str, operand: float | tuple[float, float, float], /) -> None:
+def _preview_relief(displacement: tuple[object, object], extent: float, sample: Callable[[object], _Sample], portable: Callable[[_Texture], _Texture], /) -> object:
+    height, gain = displacement
+    if isinstance(height, float) and isinstance(gain, float):
+        return height * gain * extent
+    output, scale = (height, gain) if isinstance(gain, float) else (gain, height)
+    if not isinstance(scale, float):
+        raise GraphError("two linked displacement operands")
+    field = sample(shade.Output.GetAttr(output)).affine(scale * extent)
+    if len(field.components) != 1:
+        raise GraphError("displacement requires one scalar channel")
+    return replace(field, texture=portable(field.texture))
+
+
+def _transform(registry: object, shader: object, definition: object, name: str, function: str, operand: float | tuple[float, ...], /) -> None:
     value, attr = input_value(shader, definition, name)
     port = shade.Shader.GetInput(shader, name)
-    if attr is None or not shade.Output(attr):
-        if attr is not None:
-            result = _AFFINE[function](numpy.asarray(value, dtype=numpy.float64), operand)
-            port.Set(gf.Vec3f(*result) if isinstance(operand, tuple) else float(result))
-        return
-    value_type, constant = ("vector3", gf.Vec3f(*operand)) if isinstance(operand, tuple) else ("float", operand)
-    identifier = f"ND_{function}_{value_type}"
-    node = _shader(shade.Shader.GetPrim(shader).GetParent(), name, identifier)
-    attribute = port.GetAttr()
-    kind = attribute.GetTypeName()
-    shade.Shader.CreateInput(node, "in1", kind).GetAttr().SetConnections(attribute.GetConnections())
-    shade.Shader.CreateInput(node, "in2", kind).Set(constant)
-    if not port.ConnectToSource(shade.Shader.CreateOutput(node, "out", kind)):
-        raise GraphError(attribute.GetPath(), identifier)
+    kind, right = ("vector3", gf.Vec3f(*operand)) if isinstance(operand, tuple) else ("float", operand)
+    if attr is not None and shade.Output(attr):
+        node = _materialx(registry, shade.Shader.GetPrim(shader).GetParent(), f"ND_{function}_{kind}", in1=shade.Output(attr), in2=right)
+        _connected(port, node)
+    else:
+        port.Set(_AFFINE[function](value, right))
 
 
 def _appearance(
@@ -853,44 +954,37 @@ def _appearance(
             if (resolved := charts.get(current)) is not None and resolved != current:
                 chart.Set(resolved)
 
-    repaired: set[object] = set()
+    normals_seen = {}
     for name, producer in native.fields.items():
         _, attr = input_value(shader, definition, name)
-        if isinstance(producer, bpy.types.ShaderNodeRGB | bpy.types.ShaderNodeValue):
-            continue
         if attr is None or not shade.Output(attr):
-            raise GraphError(shade.Shader.GetPath(shader), name, "native MaterialX omitted a linked value", producer.bl_idname)
-        if isinstance(producer, bpy.types.ShaderNodeNormalMap):
-            node, schema, _ = operation(registry, attr)
-            path = shade.Shader.GetPath(node)
-            if path in repaired:
-                continue
-            if sdr.ShaderNode.GetFunction(schema) != "normalmap" or producer.space != "TANGENT":
-                raise GraphError(path, name, "unsupported normal basis", producer.space)
-            chart = charts.get(producer.uv_map) if producer.uv_map else primary
-            if chart is None:
-                raise GraphError(path, name, "unresolved normal basis", producer.uv_map)
-            if chart != primary:
-                if not meshes:
-                    raise GraphError(path, name, "unbound normal basis", producer.uv_map)
-                (basis,) = {normals(mesh, chart) for mesh in meshes}
-                _normal_frame(registry, node, chart, basis)
-            shade.Shader.GetPrim(node).SetCustomDataByKey("blender:normalChart", chart)
-            if producer.convention == "DIRECTX":
-                _transform(node, schema, "in", "add", (0.0, 1.0, 0.0))
-            repaired.add(path)
+            if not isinstance(producer, bpy.types.ShaderNodeRGB | bpy.types.ShaderNodeValue):
+                raise GraphError(shade.Shader.GetPath(shader), name, "native MaterialX omitted a linked value", producer.bl_idname)
+        elif isinstance(producer, bpy.types.ShaderNodeNormalMap):
+            normal, schema, _ = operation(registry, attr)
+            normals_seen[shade.Shader.GetPath(normal)] = (normal, schema, producer)
+
+    for path, (normal, schema, producer) in normals_seen.items():
+        chart = charts.get(producer.uv_map) if producer.uv_map else primary
+        if sdr.ShaderNode.GetFunction(schema) != "normalmap" or producer.space != "TANGENT" or not chart:
+            raise GraphError(path, "unsupported normal basis", producer.space, producer.uv_map)
+        shade.Shader.GetPrim(normal).SetCustomDataByKey("blender:normalChart", chart)
+        if chart != primary:
+            (frame,) = {normals(mesh, chart) for mesh in meshes}
+            _normal_frame(registry, normal, frame)
+        if producer.convention == "DIRECTX":
+            _transform(registry, normal, schema, "in", "add", (0.0, 1.0, 0.0))
 
     for name in ("transmission_depth", "subsurface_radius"):
         port = shade.Shader.GetInput(shader, name)
         if port:
-            _transform(shader, definition, name, "multiply", meters_per_unit * 100.0)
+            _transform(registry, shader, definition, name, "multiply", meters_per_unit * 100.0)
             port.GetAttr().SetCustomDataByKey("unit", "centimeter")
 
 
 def export_hook(*, renamed_uv: bool, retain_materialx: bool, universal: bool, report: Callable[[Outcome[None]], None], engine: str = "CYCLES") -> type[bpy.types.USDHook]:
     """Complete the material's native and universal render contexts before publication."""
     registry = sdr.Registry()
-    preview = registry.GetShaderNodeByIdentifier("UsdPreviewSurface")
     authored: dict[object, _Source] = {}
 
     def remember(context: _MaterialExportContext, material: bpy.types.Material, target: object, /) -> bool:
@@ -913,58 +1007,49 @@ def export_hook(*, renamed_uv: bool, retain_materialx: bool, universal: bool, re
         if scene is None:
             raise GraphError(stage, "missing export scene")
         meters_per_unit = length_scale(scene.unit_settings)
-        normals = cache(lambda mesh, chart: _tangents(stage, mesh, chart))
+        tangents = cache(_tangents)
+
+        def normals(mesh: object, chart: str, /) -> tuple[str, str]:
+            return tangents(_editable_mesh(stage, mesh), chart)
 
         def resolved(material: object, native: _Source, /) -> None:
             path = shade.Material.GetPath(material)
-            original, _, _ = shade.Material.ComputeSurfaceSource(material, CONTEXT)
-            terminal, _, _ = shade.Material.ComputeSurfaceSource(material)
-            rich = original and original != terminal
-            if native.unsupported or (native.surface is not None and not rich and (retain_materialx or not terminal or native.openpbr)):
-                raise GraphError(path, engine, "native USD omitted or changed the active graph", native.unsupported or type(native.surface).__name__)
+            rich, _, _ = shade.Material.ComputeSurfaceSource(material, CONTEXT)
+            basic, _, _ = shade.Material.ComputeSurfaceSource(material)
+            if native.surface is not None and (native.unsupported or not rich or rich == basic):
+                if not retain_materialx and basic and not native.openpbr:
+                    return
+                raise GraphError(path, engine, "native USD changed or omitted the active graph", native.unsupported or type(native.surface).__name__)
             common, active, meshes = bindings.get(path, (set(), set(), set()))
             primary = next(iter(active)) if len(active) == 1 else ""
             charts = dict(common)
-            displacement = _relief(registry, material, native, charts, primary, meshes, meters_per_unit)
             if not native.openpbr:
-                if displacement is not None and universal:
-                    raise GraphError(path, "Preview displacement requires an editable OpenPBR surface")
+                displacement = _relief(registry, material, native, charts, primary, meshes, meters_per_unit)
+                if displacement is not None and universal and not (basic and shade.Shader.GetInput(basic, "displacement")):
+                    raise GraphError(path, "native Preview omitted displacement")
                 return
-            schema = registry.GetShaderNodeByIdentifierAndType(original.GetIdAttr().Get(), CONTEXT) if rich else None
+            schema = sdr.Registry.GetShaderNodeByIdentifierAndType(registry, shade.Shader.GetIdAttr(rich).Get(), CONTEXT)
             if not isinstance(native.surface, bpy.types.ShaderNodeBsdfOpenPBR) or not schema or schema.GetFunction() != SURFACE:
                 raise GraphError(path, engine, "native USD cannot compose the active OpenPBR surface", type(native.surface).__name__)
-            _appearance(registry, original, schema, native, charts, primary, meters_per_unit, normals, meshes)
+            _appearance(registry, rich, schema, native, charts, primary, meters_per_unit, normals, meshes)
+            displacement = _relief(registry, material, native, charts, primary, meshes, meters_per_unit)
             if not universal:
                 return
-            values, unsupported, approximated, failed = _plan(registry, original, schema, charts, primary, native, portable)
+            values, unsupported, approximated, failed = _plan(registry, rich, schema, charts, primary, native, portable)
             if displacement is not None:
                 try:
-                    height, scale = displacement
-                    if isinstance(height, float) and isinstance(scale, float):
-                        values["displacement"] = height * scale
-                    else:
-                        output, gain = (height, scale) if isinstance(scale, float) else (scale, height)
-                        if not isinstance(gain, float):
-                            raise GraphError(path, "USD Preview cannot multiply two linked displacement operands")
-                        image = _sampling(registry, charts, primary, native.spaces)(shade.Output.GetAttr(output))
-                        values["displacement"] = replace(image.affine(gain), texture=portable(image.texture))
+                    extent = _extent(stage, meshes, path)
+                    values["displacement"] = _preview_relief(displacement, extent, _sampling(registry, charts, primary, native.spaces), portable)
                 except (ValueError, ZeroDivisionError) as cause:
                     failed = (*failed, f"displacement: {cause}")
             if failed and not retain_materialx:
                 raise GraphError(path, "USD Preview cannot preserve the active fields", failed)
-            prim = shade.Material.GetPrim(material)
-            fallback = _shader(prim, "PreviewSurface", "UsdPreviewSurface")
-            _publish(material, preview, fallback, values)
-            output = shade.Shader.CreateOutput(fallback, shade.Tokens.surface, TYPES.Token)
-            if not shade.Material.CreateSurfaceOutput(material).ConnectToSource(output):
-                raise GraphError(path)
-            if "displacement" in values and not shade.Material.CreateDisplacementOutput(material).ConnectToSource(shade.Shader.CreateOutput(fallback, "displacement", TYPES.Token)):
-                raise GraphError(path, "Preview displacement output")
-            if terminal and terminal.GetPath().GetParentPath() == path and terminal.GetIdAttr().Get() == "UsdPreviewSurface":
-                usd.Stage.RemovePrim(stage, terminal.GetPath())
+            _publish(material, registry, values, meshes)
+            if basic and basic.GetIdAttr().Get() == "UsdPreviewSurface" and basic.GetPath().GetParentPath() == path:
+                usd.Stage.RemovePrim(stage, basic.GetPath())
             for name, issues in (("previewUnsupportedInputs", (*unsupported, *failed)), ("previewApproximateInputs", approximated)):
                 if issues:
-                    prim.SetCustomDataByKey(name, ", ".join(issues))
+                    shade.Material.GetPrim(material).SetCustomDataByKey(name, ", ".join(issues))
 
         for prim in tuple(prim for prim in usd.Stage.Traverse(stage) if prim.IsA(shade.Material) and not prim.IsInstanceProxy()):
             material = shade.Material(prim)

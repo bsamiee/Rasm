@@ -20,6 +20,7 @@ struct Surface_material {
     float anisotropy_weight;
     float coat_weight;
     float coat_roughness;
+    float coat_height;
 };
 
 struct Material_field {
@@ -51,7 +52,8 @@ struct Material_field {
             finish.sheen,
             anisotropy_weight,
             finish.clear_coat * coat_weight,
-            finish.coat_roughness
+            finish.coat_roughness,
+            height
         };
     }
 };

@@ -17,9 +17,8 @@ from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.imaging.color.processors import REC709_SCENE
 from rasm.imaging.files.multilayer import Layer, Multilayer
-from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.records.faults import accumulated, Fault, Outcome
 from rasm.records.fields import Case, Finite, Unit, words
 from rasm.records.stores import content_hash
 
@@ -197,7 +196,7 @@ def exr_fields(file: Multilayer, bindings: Mapping[str, tuple[Layer, str]], /, *
         fields = {
             channel: term
             for pack, plane in zip(packs, planes, strict=True)
-            for source in (_generated(file.path, " / ".join(name for _, name in pack), plane, DATA_TAG),)
+            for source in (plane_source(f"{file.path.stem} {' / '.join(name for _, name in pack)}", plane),)
             for channel, term in zip(pack, image_fields(source, coordinates=coordinates))
         }
         return {key: fields[channel] for key, channel in keys.items()}
@@ -205,39 +204,9 @@ def exr_fields(file: Multilayer, bindings: Mapping[str, tuple[Layer, str]], /, *
     return file.display_planes(packs).map(sampled)
 
 
-def material_exr(path: Path, /) -> Outcome[tuple[Generated, Generated, Generated, Generated]]:
-    """Reads straight Rec.709 RGB with material opacity and the raw Properties, Direction and Features packs."""
-    base = "BaseColor"
-    color = msgspec.structs.replace(DATA_TAG, space=Some(REC709_SCENE))
-    layout = ((base, ("R", "G", "B", "opacity"), color), *((group, tuple("XYZW"), DATA_TAG) for group in ("Properties", "Direction", "Features")))
-
-    def read(file: Multilayer, /) -> Outcome[tuple[Generated, Generated, Generated, Generated]]:
-        layers = file.layers
-        part_names = {part: spec.get_string_attribute("oiio:subimagename") for part, spec in file.parts.items()}
-
-        def locate(group: str, name: str, /) -> Outcome[tuple[int, str]]:
-            candidates = tuple(layer for layer in layers if name in layer.channels)
-            named = tuple(layer for layer in candidates if layer.name == group or (not layer.name and part_names[layer.part] == group))
-            roots = tuple(layer for layer in candidates if not layer.name and group == base)
-            match named or roots:
-                case (layer,):
-                    return Ok((layer.part, layer.qualified(name)))
-                case ():
-                    return Error(Fault.of(Reason.ABSENT, path, member=f"{group}.{name}"))
-                case competing:
-                    return Error(Fault.of(HostReason.TAKEN, path, tuple(layer.part for layer in competing), member=f"{group}.{name}"))
-
-        def generated(planes: tuple[NDArray[numpy.float32], ...], /) -> tuple[Generated, Generated, Generated, Generated]:
-            base, properties, direction, features = (_generated(path, name, plane, tag) for (name, _, tag), plane in zip(layout, planes, strict=True))
-            return base, properties, direction, features
-
-        return accumulated(accumulated(locate(group, name) for name in names) for group, names, _ in layout).bind(file.display_planes).map(generated)
-
-    return Multilayer.read(path).bind(read)
-
-
-def _generated(path: Path, name: str, plane: NDArray[numpy.float32], tag: Tag, /) -> Generated:
-    return Generated(ownership=FIELDS, content=content_hash(Generated, arrays=(plane,)), name=f"{path.stem} {name}", plane=partial(Ok, Some(plane)), tag=tag)
+def plane_source(name: str, plane: NDArray[numpy.float32], /, *, tag: Tag = DATA_TAG) -> Generated:
+    """Defers packing a top-first floating-point plane until its image is used."""
+    return Generated(ownership=FIELDS, content=content_hash(Generated, arrays=(plane,)), name=name, plane=partial(Ok, Some(plane)), tag=tag)
 
 
 def _placed(setup: Textured, /) -> Callable[[MapKind, str], Expr]:
@@ -301,4 +270,4 @@ def _placed(setup: Textured, /) -> Callable[[MapKind, str], Expr]:
     return box
 
 
-__all__ = ["DisplacementMap", "ImageSource", "MapKind", "TextureProjection", "Textured", "exr_fields", "image_fields", "image_texture", "map_kind", "material_exr"]
+__all__ = ["DisplacementMap", "ImageSource", "MapKind", "TextureProjection", "Textured", "exr_fields", "image_fields", "image_texture", "map_kind", "plane_source"]

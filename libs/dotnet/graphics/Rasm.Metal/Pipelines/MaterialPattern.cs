@@ -18,6 +18,8 @@ namespace Rasm.Metal.Pipelines;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record MaterialPlanes<T>(T BaseColor, T Properties, T Direction, T Features) {
+    public Option<T> Coating { get; init; }
+
     internal Seq<T> Ordered => [BaseColor, Properties, Direction, Features];
 }
 
@@ -127,49 +129,56 @@ public sealed class MaterialPattern {
     public IO<Unit> Bake(
         PassEncoder encoder, MaterialPlanes<IMTLTexture> destinations, Option<IMTLTexture> positionsInMeters = default, Option<IMTLTexture> charts = default,
         Option<IMTLTexture> straightLinearSrgb = default)
-        => from inputs in IO.lift(() => Inputs(encoder.Device, (destinations.BaseColor.Width, destinations.BaseColor.Height), positionsInMeters, charts, straightLinearSrgb))
-           let outputs = destinations.Ordered
+        => from inputs in IO.lift(() => Inputs(encoder.Device, Extent(destinations.BaseColor), positionsInMeters, charts, straightLinearSrgb))
+           let primary = destinations.Ordered
+           let outputs = primary + destinations.Coating.ToSeq()
            let reads = inputs.Choose(identity)
-           from writable in IO.lift(Fault.Unless(outputs.ForAll(texture => FloatRgba(texture) && texture.Supports(encoder.Device, MTLTextureUsage.ShaderWrite)),
-               ImagingReason.Unsupported, destinations))
-           from matched in IO.lift(Fault.Unless(outputs.ForAll(texture => texture.Width == destinations.BaseColor.Width && texture.Height == destinations.BaseColor.Height),
-               MetalReason.Mismatch, destinations))
+           from writable in IO.lift(Fault.Unless(primary.ForAll(FloatRgba) && destinations.Coating.ForAll(static texture => texture.PixelFormat is MTLPixelFormat.RGBA32Float)
+               && outputs.ForAll(texture => texture.Supports(encoder.Device, MTLTextureUsage.ShaderWrite)), ImagingReason.Unsupported, destinations))
+           from matched in IO.lift(Fault.Unless(outputs.ForAll(texture => Extent(texture) == Extent(destinations.BaseColor)), MetalReason.Mismatch, destinations))
            from separate in IO.lift(Fault.Unless(outputs.Map((output, index) =>
                (reads + outputs.Take(index)).ForAll(input => !output.SharesStorage(input))).ForAll(identity), ImagingReason.Unsupported, destinations))
-           from baked in encoder.Dispatch(_dispatch, outputs, inputs)
+           from baked in encoder.Dispatch(_dispatch, primary, inputs.Add(destinations.Coating))
            select baked;
 
-    public IO<MaterialPlanes<PixelFrame>> ReadBack(PassEncoder encoder, PixelExtent extent, Option<IMTLTexture> straightLinearSrgb = default)
-        => ReadBack(encoder, extent, None, None, straightLinearSrgb);
+    public IO<MaterialPlanes<PixelFrame>> ReadBack(
+        PassEncoder encoder, PixelExtent extent, Option<IMTLTexture> straightLinearSrgb = default, bool includeCoating = false)
+        => ReadBack(encoder, extent, None, None, straightLinearSrgb, 0f, includeCoating);
 
     public IO<MaterialPlanes<PixelFrame>> ReadBack(
-        PassEncoder encoder, IMTLTexture positionsInMeters, Option<IMTLTexture> charts = default, Option<IMTLTexture> straightLinearSrgb = default, float gutterPixels = 0f)
+        PassEncoder encoder, IMTLTexture positionsInMeters, Option<IMTLTexture> charts = default, Option<IMTLTexture> straightLinearSrgb = default,
+        float gutterPixels = 0f, bool includeCoating = false)
         => IO.lift(() => PixelExtent.Validated(int.CreateChecked(positionsInMeters.Width), int.CreateChecked(positionsInMeters.Height)))
-            .Bind(extent => ReadBack(encoder, extent, Some(positionsInMeters), charts, straightLinearSrgb, gutterPixels));
+            .Bind(extent => ReadBack(encoder, extent, Some(positionsInMeters), charts, straightLinearSrgb, gutterPixels, includeCoating));
 
     public IO<MaterialPlanes<PixelFrame>> ReadBack(
-        PassEncoder encoder, PixelFrame source, Option<IMTLTexture> positionsInMeters = default, Option<IMTLTexture> charts = default, float gutterPixels = 0f)
+        PassEncoder encoder, PixelFrame source, Option<IMTLTexture> positionsInMeters = default, Option<IMTLTexture> charts = default,
+        float gutterPixels = 0f, bool includeCoating = false)
         => use(IO.lift(() => encoder.Textures.Leased(source, ColorMetadata.LinearSrgb.Encoding)))
-            .Bind(lease => ReadBack(encoder, source.Extent, positionsInMeters, charts, Some(lease.Texture), gutterPixels)).Bracket();
+            .Bind(lease => ReadBack(encoder, source.Extent, positionsInMeters, charts, Some(lease.Texture), gutterPixels, includeCoating)).Bracket();
 
-    public static ImageFile.Exr Master(MaterialPlanes<PixelFrame> planes) => new([
+    public static ImageFile.Exr Master(MaterialPlanes<PixelFrame> planes) => new(Seq<ExrLayer<PixelFrame>>(
         new(None, planes.BaseColor, ExrChannels.RgbOpacity),
         new(nameof(planes.Properties), planes.Properties, ExrChannels.Xyzw),
         new(nameof(planes.Direction), planes.Direction, ExrChannels.Xyzw),
-        new(nameof(planes.Features), planes.Features, ExrChannels.Xyzw),
-    ], OutputDepth.Float32, ExrCompression.Zip, Multipart: false);
+        new(nameof(planes.Features), planes.Features, ExrChannels.Xyzw))
+        + planes.Coating.Map(static coat => new ExrLayer<PixelFrame>(nameof(planes.Coating), coat, ExrChannels.Xyzw)).ToSeq(),
+        OutputDepth.Float32, ExrCompression.Zip, Multipart: false);
 
     private IO<MaterialPlanes<PixelFrame>> ReadBack(
-        PassEncoder encoder, PixelExtent extent, Option<IMTLTexture> positions, Option<IMTLTexture> charts, Option<IMTLTexture> source, float gutterPixels = 0f)
+        PassEncoder encoder, PixelExtent extent, Option<IMTLTexture> positions, Option<IMTLTexture> charts, Option<IMTLTexture> source,
+        float gutterPixels, bool includeCoating)
         => (from bounded in IO.lift(TexturePool.Bounded(extent))
             from gutter in IO.lift(Fault.Unless(float.IsFinite(gutterPixels) && gutterPixels >= 0f, ImagingReason.Range, gutterPixels))
             from inputs in IO.lift(() => Inputs(encoder.Device, ((nuint)bounded.Width, (nuint)bounded.Height), positions, charts, source))
             let shape = new TextureShape(bounded, MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderWrite | MTLTextureUsage.ShaderRead)
+            let allocate = use(IO.lift(() => encoder.Textures.Leased(shape, MTLStorageMode.Shared))).Map(static lease => lease.Texture)
             let data = new PixelContent.Values()
             let color = new PixelContent.Colors(AlphaConvention.Straight, ColorMetadata.LinearSrgb.Encoding)
             from planes in new MaterialPlanes<PixelContent>(color, data, data, data).Ordered
-                .MapM(content => use(IO.lift(() => encoder.Textures.Leased(shape, MTLStorageMode.Shared))).Map(lease => (lease.Texture, Content: content)))
-            from completed in encoder.Dispatch(_dispatch, planes.Map(static plane => plane.Texture), inputs)
+                .MapM(content => allocate.Map(texture => (Texture: texture, Content: content)))
+            from coat in includeCoating ? allocate.Map(Some) : IO.pure(Option<IMTLTexture>.None)
+            from completed in encoder.Dispatch(_dispatch, planes.Map(static plane => plane.Texture), inputs.Add(coat))
             let properties = planes[1]
             from nearest in positions.IsSome && gutterPixels >= 1f ? encoder.AtlasDonors(properties.Texture, bounded, gutterPixels).Map(Some) : IO.pure(Option<IMTLBuffer>.None)
             let donors = nearest.Fold(nint.Zero, static (_, buffer) => buffer.Contents)
@@ -177,7 +186,9 @@ public sealed class MaterialPattern {
                 Read(planes[0], bounded, donors),
                 Read(properties, bounded, donors, preserveCoverage: true),
                 Read(planes[2], bounded, donors),
-                Read(planes[3], bounded, donors))).Bracket();
+                Read(planes[3], bounded, donors)) {
+                Coating = coat.Map(texture => Read((texture, data), bounded, donors)),
+            }).Bracket();
 
     private Fin<Seq<Option<IMTLTexture>>> Inputs(
         IMTLDevice device, (nuint Width, nuint Height) extent, Option<IMTLTexture> positions, Option<IMTLTexture> charts, Option<IMTLTexture> source) {
@@ -192,9 +203,11 @@ public sealed class MaterialPattern {
                    && charts.ForAll(texture => positions.IsSome && texture.PixelFormat is MTLPixelFormat.R32Uint)
                    && source.ForAll(FloatRgba),
                    ImagingReason.Unsupported, (positions, charts, source))
-               from matched in Fault.Unless(supplied.ForAll(texture => (texture.Width, texture.Height) == extent), MetalReason.Mismatch, extent)
+               from matched in Fault.Unless(supplied.ForAll(texture => Extent(texture) == extent), MetalReason.Mismatch, extent)
                select inputs;
     }
+
+    private static (nuint Width, nuint Height) Extent(IMTLTexture texture) => (texture.Width, texture.Height);
 
     private static bool FloatRgba(IMTLTexture texture) => texture.PixelFormat is MTLPixelFormat.RGBA16Float or MTLPixelFormat.RGBA32Float;
 

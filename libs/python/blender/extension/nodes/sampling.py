@@ -26,7 +26,7 @@ from .graph import RESULT
 from .groups import built, modified
 from .interface import Interface, Socket
 from .sockets import base_socket
-from .terms import Expr, group_input, Term
+from .terms import Expr, group_input, Term, widest
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -68,13 +68,11 @@ def column(name: Term, socket_type: type[bpy.types.NodeSocket] = bpy.types.NodeS
     )
 
 
-def at_index(value: Expr, domain: "rna_enums.AttributeDomainItems", index: Expr, /) -> Expr:
+def at_index(value: Term, domain: "rna_enums.AttributeDomainItems", index: Expr, /) -> Expr:
     """Evaluates a field at an element of the current geometry on the given domain."""
+    shape = widest(value)
     return Expr(
-        kind=bpy.types.GeometryNodeFieldAtIndex,
-        inputs=(("Value", value), ("Index", index)),
-        members={"domain": domain, "data_type": STORED_ATTRIBUTES[base_socket(value.socket_type)][0]},
-        socket_type=value.socket_type,
+        kind=bpy.types.GeometryNodeFieldAtIndex, inputs=(("Value", value), ("Index", index)), members={"domain": domain, "data_type": STORED_ATTRIBUTES[base_socket(shape)][0]}, socket_type=shape
     )
 
 

@@ -70,11 +70,12 @@ public struct MaterialEffect: DrawnEffect {
 
     public func bake(
         metersPerTexel: Float, into targets: (base: any MTLTexture, properties: any MTLTexture, direction: any MTLTexture, features: any MTLTexture), source: (any MTLTexture)? = nil,
-        projection: (positions: any MTLTexture, charts: (any MTLTexture)?)? = nil, context: EffectContext = .idle
+        projection: (positions: any MTLTexture, charts: (any MTLTexture)?)? = nil, coating: (any MTLTexture)? = nil, context: EffectContext = .idle
     ) throws(RenderingError) -> Pass {
         try RenderingError.require(source != nil || !pattern.requiresBakeSource, .requiredInput)
         try RenderingError.require(projection != nil || metersPerTexel.isFinite && metersPerTexel > 0, .parameters)
-        let outputs = [targets.base, targets.properties, targets.direction, targets.features]
+        let fields = [targets.base, targets.properties, targets.direction, targets.features]
+        let outputs = fields + [coating].compactMap(\.self)
         let inputs: [(texture: (any MTLTexture)?, formats: [MTLPixelFormat])] = [(projection?.positions, [.rgba32Float]), (projection?.charts, [.r32Uint]), (source, MTLPixelFormat.floatRGBA)]
         let textures = inputs.map(\.texture)
         let reads = textures.compactMap(\.self)
@@ -87,7 +88,8 @@ public struct MaterialEffect: DrawnEffect {
         }
         _ = try outputs.map { texture throws(RenderingError) in try texture.validateWrite(inputs: reads, device: targets.base.device) }
         let material = material(scale: metersPerTexel, illuminated: false, hasSource: source != nil, context: context)
-        return Pass("bake_\(material.function.name)", bindings: Pass.bindings(outputs.map(Optional.some) + textures, buffers: [.bytes(Array(material.record), accesses: [])]), library: .rendering)
+        return Pass(
+            "bake_\(material.function.name)", bindings: Pass.bindings(fields.map(Optional.some) + textures + [coating], buffers: [.bytes(Array(material.record), accesses: [])]), library: .rendering)
     }
 
     public func encode(

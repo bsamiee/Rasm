@@ -1,7 +1,7 @@
 """Editor-owned Blender node content."""
 
 from abc import abstractmethod
-from collections.abc import Mapping
+from collections.abc import Callable, Iterable, Mapping
 from contextlib import ExitStack
 from functools import partial
 from typing import Literal, override, Self
@@ -13,13 +13,14 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.records.faults import Fault, Outcome, Reason
+from rasm.records.faults import completed, Fault, Outcome, Reason
 from rasm.records.fields import Unit
 from rasm.records.stores import content_hash, ContentHash
 
 from ..data.ids.ownership import Mark
 from ..data.lifecycle.identity import Identity
-from ..data.rna.paths import struct_at
+from ..data.rna.descriptors import Descriptor, Value, written
+from ..data.rna.paths import RnaPath, Struct, struct_at
 from ..errors import HostReason
 
 # --- [TYPES] --------------------------------------------------------------------------------
@@ -49,12 +50,18 @@ class Content(msgspec.Struct, frozen=True, kw_only=True):
     def reconcile(self, live: bpy.types.Node, identity: Identity, /, *, scope: Option[ExitStack], rollback: ExitStack) -> Outcome[bool]:
         """Applies a changed declaration, preserving content already in place."""
 
-        def changed() -> Outcome[bool]:
+        def change() -> Outcome[bool]:
             for mark in Mark.read(identity, live).to_list():
                 rollback.callback(mark.write, identity, live)
-            return self.write(live, identity, scope=scope).map(lambda _: True)
+            return self._edit(live, identity, scope, rollback).map(lambda _: True)
 
-        return self.holds(live, identity).bind(lambda held: Ok(False) if held else changed())
+        return self.holds(live, identity).bind(lambda held: Ok(False) if held else change())
+
+    def _edit(self, live: bpy.types.Node, identity: Identity, scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
+        path = ("image",)
+        for holder, descriptor in Descriptor.located(live, path, bpy.types.PointerProperty).to_option().to_list():
+            rollback.callback(written, live, path, descriptor.live(holder))
+        return self.write(live, identity, scope=scope)
 
 
 class ItemContent(Content, frozen=True, kw_only=True):
@@ -91,17 +98,12 @@ class Edited(Content, frozen=True, kw_only=True):
         return self.applied_to(live).bind(lambda _: stamped_mark(identity, live, Some(content_hash(type(self), self))))
 
     @override
-    def reconcile(self, live: bpy.types.Node, identity: Identity, /, *, scope: Option[ExitStack], rollback: ExitStack) -> Outcome[bool]:
-        stamp = Some(content_hash(type(self), self))
-        mark = Mark.read(identity, live)
-
-        def edit(prior: Self) -> Outcome[bool]:
+    def _edit(self, live: bpy.types.Node, identity: Identity, scope: Option[ExitStack], rollback: ExitStack, /) -> Outcome[None]:
+        def restore(prior: Self) -> Outcome[None]:
             rollback.callback(prior.applied_to, live)
-            for current in mark.to_list():
-                rollback.callback(current.write, identity, live)
-            return self.applied_to(live).bind(lambda _: stamped_mark(identity, live, stamp)).map(lambda _: True)
+            return self.write(live, identity, scope=scope)
 
-        return Ok(False) if mark.bind(lambda current: current.content) == stamp else self.read(live).bind(edit)
+        return self.read(live).bind(restore)
 
 
 class Stop(msgspec.Struct, frozen=True, kw_only=True):
@@ -124,12 +126,14 @@ class Ramp(Edited, frozen=True, kw_only=True):
     @override
     def read(cls, live: bpy.types.Node | bpy.types.Texture, /) -> Outcome[Self]:
         """Captures native stops and interpolation from a node or texture."""
-
-        def captured(ramp: bpy.types.ColorRamp, /, *, kind: type[Self]) -> Self:
-            stops = tuple(Stop(position=element.position, color=(red, green, blue), alpha=alpha) for element in ramp.elements for red, green, blue, alpha in (element.color[:],))
-            return kind(stops=stops, interpolation=ramp.interpolation, color_mode=ramp.color_mode, hue_interpolation=ramp.hue_interpolation)
-
-        return _ramp(live).map(partial(captured, kind=cls))
+        return _ramp(live).map(
+            lambda ramp: cls(
+                stops=tuple(Stop(position=element.position, color=(red, green, blue), alpha=alpha) for element in ramp.elements for red, green, blue, alpha in (element.color[:],)),
+                interpolation=ramp.interpolation,
+                color_mode=ramp.color_mode,
+                hue_interpolation=ramp.hue_interpolation,
+            )
+        )
 
     @property
     def table(self) -> NDArray[numpy.float32]:
@@ -247,6 +251,17 @@ class CurvePoints(Edited, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] ---------------------------------------------------------------------------
+
+
+def applied_changes(changes: Iterable[Outcome[bool]], /) -> Outcome[bool]:
+    return completed(changes).map(any)
+
+
+def written_member(rollback: ExitStack, holder: Callable[[], Outcome[Struct]], path: RnaPath, value: Value | Struct, /) -> Outcome[bool]:
+    def retained(previous: Value | Struct) -> None:
+        rollback.callback(lambda: holder().bind(lambda live: written(live, path, previous)))
+
+    return holder().bind(lambda live: written(live, path, value)).map(lambda previous: previous.map(retained).is_some())
 
 
 def _ramp(holder: bpy.types.Node | bpy.types.Texture, /) -> Outcome[bpy.types.ColorRamp]:

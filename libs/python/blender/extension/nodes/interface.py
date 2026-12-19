@@ -1,5 +1,6 @@
 """Declarative node-tree sockets, panels, and conversion between records and interfaces."""
 
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from enum import Enum
 from functools import partial
@@ -114,8 +115,8 @@ class Socket(msgspec.Struct, frozen=True, kw_only=True):
         limited = self.min_value is not None or self.max_value is not None
         match catch(properties.__getitem__, exception=KeyError)("default_value").to_option() if kind is not base or limited else NOTHING:
             case Some(bpy.types.FloatProperty() | bpy.types.IntProperty() as prop):
-                bounded = limited or abs(prop.hard_max) < SINGLE_MAX
-                subtype = None if kind is base or prop.subtype == "NONE" else prop.subtype
+                bounded = limited or prop.hard_min > -SINGLE_MAX or prop.hard_max < SINGLE_MAX
+                subtype = None if kind is base or prop.subtype in {"NONE", "UNSIGNED"} else prop.subtype
                 dimensions = prop.array_length if kind is not base and prop.is_array else None
                 low, high = (prop.hard_min, prop.hard_max) if bounded else (None, None)
             case Some(bpy.types.StringProperty(subtype=value)):
@@ -206,6 +207,19 @@ class Interface(msgspec.Struct, frozen=True, kw_only=True):
         first = int(self.toggle.is_some()) if isinstance(self, InterfacePanel) else 0
         yield from (row for position, item in enumerate(items, first) for row in rows(item, position))
 
+    def addressed(self) -> Iterator[tuple[Key, DesiredItem, Option[Key], int]]:
+        """Keep storage identities distinct for a panel, input and output sharing a display key."""
+        rows = tuple(self.walked())
+        repeated = {key for key, count in Counter(key for key, *_ in rows).items() if count > 1}
+        panels = {key: address("PANEL", key) for key in repeated}
+
+        def stored(key: Key, item: DesiredItem, /) -> Key:
+            if key not in repeated:
+                return key
+            return panels[key] if isinstance(item, InterfacePanel) else address(item[1], key)
+
+        return ((stored(key, item), item, parent.map(lambda panel: panels.get(panel, panel)), index) for key, item, parent, index in rows)
+
     def stocks(self) -> tuple[StockInput, ...]:
         """Collects every distinct `StockInput` declared at any depth in this interface."""
         return tuple(dict.fromkeys(stock for socket in self.socket_items() for stock in socket.stock.to_list()))
@@ -277,6 +291,14 @@ class InterfacePanel(Interface, frozen=True, kw_only=True):
 
 
 # --- [OPERATIONS] ---------------------------------------------------------------------------
+
+
+def address(side: Literal["INPUT", "OUTPUT", "PANEL"], key: Key, /) -> Key:
+    return key if side == "INPUT" else f"{side}:{key}"
+
+
+def logical(address: Key, /) -> Key:
+    return address.rpartition(":")[2]
 
 
 def item_key(*parts: object) -> Key:

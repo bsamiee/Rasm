@@ -3,6 +3,7 @@
 #include <metal_stdlib>
 
 #include "graphics/effects/lighting.h"
+#include "graphics/effects/materials/concrete.h"
 #include "graphics/effects/materials/fibers.h"
 #include "graphics/effects/materials/masonry.h"
 #include "graphics/effects/materials/metals.h"

@@ -268,6 +268,13 @@ Tags:
   - {Name: tie_depth, SwiftName: tieDepth}
   - {Name: board_angle, SwiftName: boardAngle}
   - {Name: stain_scale, SwiftName: stainScale}
+  - {Name: removal_depth, SwiftName: removalDepth}
+  - {Name: aggregate_cover, SwiftName: aggregateCover}
+  - {Name: paste_relief, SwiftName: pasteRelief}
+  - {Name: pore_aspect, SwiftName: poreAspect}
+  - {Name: pore_clustering, SwiftName: poreClustering}
+  - {Name: aggregate_light, SwiftName: aggregateLight}
+  - {Name: aggregate_dark, SwiftName: aggregateDark}
 - Name: shader_masonry_course
   SwiftName: MasonryCourseRecord
   Fields:
@@ -278,6 +285,10 @@ Tags:
   - {Name: mortar_width, SwiftName: mortarWidth}
   - {Name: mortar_crown, SwiftName: mortarCrown}
   - {Name: mortar_roughness, SwiftName: mortarRoughness}
+  - {Name: face_relief, SwiftName: faceRelief}
+  - {Name: face_pitch, SwiftName: facePitch}
+  - {Name: face_angle, SwiftName: faceAngle}
+  - {Name: face_stretch, SwiftName: faceStretch}
 - Name: shader_fabric
   SwiftName: FabricRecord
   Fields:
@@ -309,6 +320,8 @@ Tags:
   - {Name: pool_reach, SwiftName: poolReach}
   - {Name: crackle_depth, SwiftName: crackleDepth}
   - {Name: mortar_roughness, SwiftName: mortarRoughness}
+  - {Name: body_roughness, SwiftName: bodyRoughness}
+  - {Name: glaze_roughness, SwiftName: glazeRoughness}
 - Name: shader_terrazzo
   SwiftName: TerrazzoRecord
   Fields:

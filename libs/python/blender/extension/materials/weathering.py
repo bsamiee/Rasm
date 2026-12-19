@@ -4,7 +4,7 @@ from collections.abc import Callable, Iterable
 from functools import reduce
 from itertools import product, starmap
 from math import hypot, sqrt, tau
-from typing import Annotated
+from typing import Annotated, Literal
 
 import bpy
 from expression import option
@@ -12,9 +12,10 @@ import msgspec
 
 from ..nodes.groups import grouped
 from ..nodes.stock import StockInput
-from ..nodes.terms import Expr, math, mixed, Scalar, Term, vector, xyz
+from ..nodes.terms import Expr, math, mixed, rgba, Scalar, Term, vector, xyz
 from ..nodes.textures import MapRange, Noise, Voronoi, WhiteNoise
-from .surfaces import relief, SurfaceFields
+from .closures import shading_vector
+from .surfaces import Coat, Orientation, relief, SurfaceFields
 
 
 class PeriodicChart(msgspec.Struct, frozen=True, kw_only=True):
@@ -74,6 +75,7 @@ class Pore(msgspec.Struct, frozen=True, kw_only=True):
     bed_increment: Scalar = 0.0
     cluster_pitch_m: Scalar | None = None
     cluster_strength: Scalar = 1.0
+    cluster_growth: Scalar = 0.5
     lip_fraction: Scalar = 0.22
     seed: Scalar | None = None
     shape: Callable[[Expr], Expr] | None = None
@@ -126,17 +128,21 @@ def marked_sites(position_m: Expr | PeriodicChart, pitch_m: tuple[float, float, 
     """
     shift = vector("SCALE", (sqrt(2.0), sqrt(3.0), sqrt(5.0)), seed)
     randomness = math("MULTIPLY", jitter, 1.0, clamp=True)
-    support = 0.5 * (1.0 - randomness)
     displacement = distortion or (0.0, 0.0, 0.0)
     match pitch_m:
         case Expr():
             pitch = pitch_m
         case _:
             pitch = xyz(*pitch_m)
-    x, y, z = pitch["X"], pitch["Y"], pitch["Z"]
+
+    def isolated(center: Expr, midpoint: Scalar, /, *axes: Literal["X", "Y", "Z"]) -> Expr:
+        outermost = strongest(abs(math("FRACT", center[axis]) - midpoint) for axis in axes)
+        return (1.0 - 0.5 * randomness - outermost) * 0.5
+
+    site_m: Expr | PeriodicChart
     match position_m:
-        case PeriodicChart(uv=uv, width_m=width, height_m=height, winding=winding):
-            columns, rows = (math("MAXIMUM", math("ROUND", circumference / cell_pitch), 1.0) for circumference, cell_pitch in ((width, x), (height, z)))
+        case PeriodicChart(uv=uv, width_m=width, height_m=height):
+            columns, rows = (math("MAXIMUM", math("ROUND", circumference / cell_pitch), 1.0) for circumference, cell_pitch in ((width, pitch["X"]), (height, pitch["Z"])))
             counts = xyz(columns, rows, 1.0)
             sample = uv + vector("DIVIDE", displacement, (width, height, 1.0))
             at = xyz(math("FRACT", sample["X"]) * columns, math("FRACT", sample["Y"]) * rows)
@@ -156,27 +162,33 @@ def marked_sites(position_m: Expr | PeriodicChart, pitch_m: tuple[float, float, 
             def nearer(a: tuple[Expr, Expr], b: tuple[Expr, Expr], /) -> tuple[Expr, Expr]:
                 return math("MINIMUM", a[0], b[0]), mixed(b[0] < a[0], a[1], b[1])
 
-            squared, center = reduce(nearer, starmap(candidate, product(range(-2, 3), repeat=2)))
+            neighbors = ((i, j) for i, j in product(range(-2, 3), repeat=2) if abs(i) + abs(j) < 4)
+            squared, center = reduce(nearer, starmap(candidate, neighbors))
             scale = vector("DIVIDE", (width, height, 1.0), counts)
+            site_m = msgspec.structs.replace(position_m, uv=(cell + center) / counts)
             offset = (local - center) * scale
-            return MarkedSite(
-                position=PeriodicChart(uv=(cell + center) / counts, width_m=width, height_m=height, winding=winding),
-                distance=math("SQRT", squared),
-                distance_m=vector("LENGTH", offset),
-                offset_m=offset,
-                support=support,
-                support_m=support * math("MINIMUM", scale["X"], scale["Y"]),
-                marks=WhiteNoise(noise_dimensions="4D").node(address(cell + vector("FLOOR", center)), 1.0, socket="Color", socket_type=bpy.types.NodeSocketColor),
-            )
+            distance = math("SQRT", squared)
+            support = isolated(center, 0.5, "X", "Y")
+            minimum_pitch = math("MINIMUM", scale["X"], scale["Y"])
+            marking = address(cell + vector("FLOOR", center)), 1.0
         case Expr():
             sample = position_m + displacement
             distance = Voronoi(scale=1.0).node(sample / pitch + shift, socket="Distance", linked={Voronoi.randomness: randomness}.get)
             center = distance.at("Position", bpy.types.NodeSocketVector)
             site_m = (center - shift) * pitch
             offset = sample - site_m
-            minimum_pitch = math("MINIMUM", x, math("MINIMUM", y, z))
-            marks = WhiteNoise(noise_dimensions="4D").node(vector("FLOOR", center), math("ADD", seed, 1.0), socket="Color", socket_type=bpy.types.NodeSocketColor)
-            return MarkedSite(position=site_m, distance=distance, distance_m=vector("LENGTH", offset), offset_m=offset, support=support, support_m=support * minimum_pitch, marks=marks)
+            minimum_pitch = math("MINIMUM", pitch["X"], math("MINIMUM", pitch["Y"], pitch["Z"]))
+            support = isolated(center, 0.5 * randomness, "X", "Y", "Z")
+            marking = vector("FLOOR", center), math("ADD", seed, 1.0)
+    return MarkedSite(
+        position=site_m,
+        distance=distance,
+        distance_m=vector("LENGTH", offset),
+        offset_m=offset,
+        support=support,
+        support_m=support * minimum_pitch,
+        marks=WhiteNoise(noise_dimensions="4D").node(*marking, socket="Color", socket_type=bpy.types.NodeSocketColor),
+    )
 
 
 def profile(value: Scalar, transition: tuple[Scalar, Scalar], /) -> Expr:
@@ -230,8 +242,7 @@ def bed_field(bed: Bed, position_m: Expr | PeriodicChart, susceptibility: Expr, 
 
     def seam(index: Expr, /) -> Expr:
         marks = WhiteNoise().node(xyz(address(index), seed), socket="Color", socket_type=bpy.types.NodeSocketColor)
-        offset = WhiteNoise().node(xyz(address(index), seed, 1.0))
-        center = index + (offset - 0.5) * jitter
+        center = index + (marks["Blue"] - 0.5) * jitter
         width = math("MAXIMUM", math("MINIMUM", mixed(marks["Green"], *bed.half_width_m) * cells_per_meter, float(reach)), 0.0)
         presence = transition_above(coverage - marks["Red"], math("MINIMUM", bed.coverage_feather, 1.0 - marks["Red"]))
         return profile(width - abs(at - center), (0.0, width)) * presence
@@ -283,16 +294,16 @@ def geology(
         local = susceptibility_at(site.position)
         weak = strongest(bedding_at(site.position, local))
         probability = mixed(local, *pore.occupancy) * mixed(weak, math("SUBTRACT", 1.0, pore.bed_bias), 1.0) + math("MULTIPLY", weak, pore.bed_increment)
-        clusters = option.of_optional(pore.cluster_pitch_m).map(lambda pitch: profile(metric_noise(site.position, pitch, seed=math("ADD", key, 1.0)), susceptibility_range))
-        birth = site.marks["Red"] < math("MULTIPLY", probability, clusters.map(lambda value: mixed(pore.cluster_strength, 1.0, value)).default_value(1.0))
+        cluster = option.of_optional(pore.cluster_pitch_m).map(lambda pitch: profile(metric_noise(site.position, pitch, seed=math("ADD", key, 1.0)), susceptibility_range)).default_value(1.0)
+        birth = site.marks["Red"] < probability * mixed(pore.cluster_strength, 1.0, cluster)
         shaped = option.of_optional(pore.shape).map(lambda shape: vector("LENGTH", shape(site.offset_m)))
         match pore.radius_m:
             case None:
                 radii, distance, support = pore.radius, shaped.map(lambda length: length / site.support_m * site.support).default_value(site.distance), site.support
             case radii:
                 distance, support = shaped.default_value(site.distance_m), site.support_m
-        marked = math("MAXIMUM", math("MINIMUM", mixed(site.marks["Green"] ** pore.radius_distribution, *radii), support), 0.0)
-        radius = marked * mixed(wear, math("SUBTRACT", 1.0, pore.radius_growth, clamp=True), 1.0)
+        marked = mixed(site.marks["Green"] ** pore.radius_distribution, *radii) * mixed(pore.cluster_growth, 1.0, cluster)
+        radius = math("MINIMUM", math("MAXIMUM", marked, 0.0), support) * mixed(wear, math("SUBTRACT", 1.0, pore.radius_growth, clamp=True), 1.0)
         cell_pitch = math("DIVIDE", site.support_m, site.support)
         turbulence = metric_noise(position_m, cell_pitch * 0.32, seed=math("ADD", key, 2.0), detail=2.0)
         intrusion = radius - distance + (2.0 * turbulence - 1.0) * radius * pore.irregularity
@@ -302,13 +313,14 @@ def geology(
         depth = profile(intrusion, (0.0, radius)) * bounded * mixed(site.marks["Blue"], *pore.depth_m) * wear
         return mouth, depth
 
-    pore_fields = tuple(pit(pore, math("ADD", seed, len(beds) + index + 1.0)) for index, pore in enumerate(pores))
+    pore_fields = tuple(pit(pore, math("SUBTRACT", seed, 3.0 * (index + 2))) for index, pore in enumerate(pores))
     pore_mask = strongest(mouth for mouth, _ in pore_fields)
-    losses = (*((bed.coarse, mask * bed.depth_m * wear) for bed, mask in zip(beds, bed_masks, strict=True)), *((pore.coarse, depth) for pore, (_, depth) in zip(pores, pore_fields, strict=True)))
+    losses = tuple((bed.coarse, mask * bed.depth_m * wear) for bed, mask in zip(beds, bed_masks, strict=True)) + tuple(
+        (pore.coarse, depth) for pore, (_, depth) in zip(pores, pore_fields, strict=True)
+    )
     coarse_loss = strongest(depth for coarse, depth in losses if coarse)
-    fine_loss = strongest(depth for coarse, depth in losses if not coarse)
-    residual_loss = math("MAXIMUM", math("SUBTRACT", fine_loss, coarse_loss), 0.0)
-    remaining_grain = 1.0 - math("MAXIMUM", math("MULTIPLY", bed_mask, wear), pore_mask) * grain_loss
+    residual_loss = math("SUBTRACT", strongest(depth for _, depth in losses), coarse_loss)
+    remaining_grain = 1.0 - math("MULTIPLY", math("MAXIMUM", math("MULTIPLY", bed_mask, wear), pore_mask), grain_loss, clamp=True)
     grain = mixed(remaining_grain, 0.5, metric_noise(position_m, grain_pitch_m, seed=math("ADD", seed, -1.0)))
     texture = metric_noise(position_m, grain_pitch_m, seed=math("ADD", seed, -2.0)) - 0.5
     grain_m = remaining_grain * (texture * grain_height_m + micro_height_m)
@@ -323,137 +335,137 @@ type Color = Annotated[Term, bpy.types.NodeSocketColor]
 @grouped(
     kind=bpy.types.ShaderNodeTree,
     panels={
-        "fields": ("bed_mask", "pore_mask", "grain_pattern", "rock_susceptibility"),
-        "substrate": (
-            "matrix_color",
-            "grain_color",
-            "dense_roughness",
-            "porous_roughness",
-            "diffuse_roughness",
-            "substrate_ior",
-            "matrix_porosity",
-            "bedding_porosity",
-            "pore_porosity",
-            "pore_darkening",
-            "dry_color",
-            "dry_roughness",
-            "dry_fields",
-        ),
-        "deposition": ("deposit", "deposit_color", "deposit_roughness", "deposit_wet_darkening"),
-        "relief": ("erosion_m", "microrelief_m", "micro_height_m", "coarse_bump", "meters_per_unit", "filter_width"),
+        "substrate": ("matrix_color", "grain_color", "grain_pattern", "bed_mask", "pore_mask", "roughness", "pore_roughness", "pore_darkening", "diffuse_roughness", "substrate_ior"),
         "water": (
-            "moisture",
-            "protection",
-            "absorbed",
-            "film",
-            "matrix_uptake",
+            "film_m",
+            "pore_saturation",
+            "film_relief_m",
             "wet_darkening",
             "damp_roughness_shift",
-            "matrix_retention",
-            "coat_start",
-            "coat_full",
-            "wet_coat",
             "coat_roughness",
             "coat_ior",
-            "coat_relief",
+            "flow_direction",
+            "flow_anisotropy",
+            "suspended_kg_m3",
+            "suspended_extinction_m2_kg",
         ),
+        "residue": ("residue_kg_m2", "residue_cover_kg_m2", "residue_density_kg_m3", "residue_color", "residue_roughness", "deposit", "crystal_pitch_m", "seed"),
+        "relief": ("erosion_m", "microrelief_m", "coarse_bump", "meters_per_unit", "filter_width"),
     },
 )
 def porous(
-    bed_mask: Factor,
-    pore_mask: Factor,
-    grain_pattern: Factor,
-    erosion_m: Scalar,
-    microrelief_m: Scalar,
-    rock_susceptibility: Factor,
-    matrix_color: Color,
-    grain_color: Color,
+    position_m: Annotated[Expr, bpy.types.NodeSocketVector],
     *,
-    dense_roughness: Factor = 0.57,
-    porous_roughness: Factor = 0.87,
+    matrix_color: Color = (0.5, 0.5, 0.5, 1.0),
+    grain_color: Color = (0.58, 0.58, 0.58, 1.0),
+    grain_pattern: Factor = 0.5,
+    bed_mask: Factor = 0.0,
+    pore_mask: Factor = 0.0,
+    roughness: Factor = 0.57,
+    pore_roughness: Factor = 0.87,
+    pore_darkening: Factor = 0.09,
     diffuse_roughness: Annotated[Scalar, StockInput(node=bpy.types.ShaderNodeBsdfOpenPBR, input="Base Diffuse Roughness")] = 0.16,
     substrate_ior: Ior = 1.52,
-    matrix_porosity: Factor = 0.25,
-    bedding_porosity: Factor = 0.32,
-    pore_porosity: Factor = 1.0,
-    pore_darkening: Factor = 0.09,
-    dry_color: Color = (0.5, 0.5, 0.5, 1.0),
-    dry_roughness: Factor = 0.57,
-    dry_fields: Factor = 0.0,
-    deposit: Factor = 0.0,
-    deposit_color: Color = (1.0, 1.0, 1.0, 1.0),
-    deposit_roughness: Factor = 0.78,
-    deposit_wet_darkening: Factor = 0.0,
-    micro_height_m: Scalar = 0.0,
-    coarse_bump: Factor = 0.0,
-    meters_per_unit: Scalar = 1.0,
-    filter_width: Annotated[float, StockInput(node=bpy.types.ShaderNodeBump, input="Filter Width")] = 0.1,
-    moisture: Factor = 0.0,
-    protection: Factor = 0.0,
-    absorbed: Scalar = -1.0,
-    film: Scalar = -1.0,
-    matrix_uptake: Factor = 0.34,
+    film_m: Annotated[Scalar, bpy.types.NodeSocketFloatDistance] = 0.0,
+    pore_saturation: Factor = 0.0,
+    film_relief_m: Annotated[Scalar, bpy.types.NodeSocketFloatDistance, msgspec.Meta(ge=0.0)] = 0.000025,
     wet_darkening: Factor = 0.32,
     damp_roughness_shift: Scalar = 0.0,
-    matrix_retention: Factor = 0.8,
-    coat_start: Factor = 0.25,
-    coat_full: Factor = 0.65,
-    wet_coat: Factor = 1.0,
-    coat_roughness: Factor = 0.13,
+    coat_roughness: Factor = 0.11,
     coat_ior: Ior = 1.333,
-    coat_relief: Factor = 0.1,
+    flow_direction: Annotated[Term, bpy.types.NodeSocketVector] = (0.0, 0.0, 0.0),
+    flow_anisotropy: Factor = 0.24,
+    suspended_kg_m3: Annotated[Scalar, msgspec.Meta(ge=0.0)] = 0.0,
+    suspended_extinction_m2_kg: Annotated[Term, bpy.types.NodeSocketVector] = (130.0, 260.0, 520.0),
+    residue_kg_m2: Annotated[Scalar, msgspec.Meta(ge=0.0)] = 0.0,
+    residue_cover_kg_m2: Annotated[Scalar, msgspec.Meta(ge=0.0)] = 0.004,
+    residue_density_kg_m3: Annotated[Scalar, msgspec.Meta(gt=0.0)] = 1200.0,
+    residue_color: Color = (0.93, 0.89, 0.79, 1.0),
+    residue_roughness: Factor = 0.82,
+    deposit: Factor = 0.0,
+    crystal_pitch_m: Annotated[Scalar, bpy.types.NodeSocketFloatDistance, msgspec.Meta(gt=0.0)] = 0.00028,
+    seed: Scalar = 0.0,
+    erosion_m: Annotated[Scalar, bpy.types.NodeSocketFloatDistance] = 0.0,
+    microrelief_m: Annotated[Scalar, bpy.types.NodeSocketFloatDistance] = 0.0,
+    coarse_bump: Factor = 0.0,
+    meters_per_unit: Scalar = 1.0,
+    filter_width: Annotated[Scalar, StockInput(node=bpy.types.ShaderNodeBump, input="Filter Width")] = 0.1,
 ) -> dict[str, Term]:
-    """Binds independent substrate, deposit and liquid responses to native OpenPBR.
+    """Shades porous stock from independently measurable water and residue.
 
-    Dry Fields blends from matrix and grain controls to authored color and
-    roughness. Absorbed saturation and surface film accept normalized values.
-    A negative value derives that quantity from moisture.
-    Coarse Bump partitions signed metric height between bump and displacement.
-    Connect Displacement in Blender's Displacement Only mode.
+    Film depth is in meters, pore saturation is a fraction, and dry residue
+    is mass per surface area. Film relief and residue cover set the depth and
+    areal loading at half coverage. Density converts loading to bulk thickness.
+    Painted deposit adds cover without adding crystal mass. Suspended mass per
+    water volume attenuates the coat using RGB mass extinction. A mesh-local
+    flow tangent orients the coat, with zero producing an isotropic lobe.
 
     Returns:
-        The closure, displacement, independent normals and unlit surface fields.
+        The surface, unlit fields, signed substrate and residue relief, and
+        independently bakeable wet and residue coverage.
     """
-    porosity = math("MULTIPLY_ADD", bed_mask, bedding_porosity, math("MULTIPLY", rock_susceptibility, matrix_porosity), clamp=True)
-    porosity = mixed(math("MULTIPLY", pore_mask, pore_porosity), porosity, 1.0)
-    available = math("MULTIPLY", moisture, math("SUBTRACT", 1.0, protection, clamp=True))
-    uptake = mixed(math("GREATER_THAN", absorbed, -0.5), available * mixed(porosity, matrix_uptake, 1.0), math("MULTIPLY", absorbed, 1.0, clamp=True))
-    retained = mixed(math("GREATER_THAN", film, -0.5), available * mixed(pore_mask, matrix_retention, 1.0), math("MULTIPLY", film, 1.0, clamp=True))
-    coverage = transition_above(retained - coat_start, math("SUBTRACT", coat_full, coat_start))
-    coat_weight = math("MULTIPLY", coverage, wet_coat)
-    matrix = mixed(grain_pattern, matrix_color, grain_color) * (1.0 - math("MULTIPLY", pore_mask, pore_darkening))
-    substrate_color = mixed(dry_fields, matrix, dry_color) * (1.0 - uptake * wet_darkening)
-    deposit_base = math("MULTIPLY", retained, deposit_wet_darkening)
-    base_color = mixed(deposit, substrate_color, deposit_color * (1.0 - deposit_base))
-    substrate_roughness = mixed(dry_fields, mixed(porosity, dense_roughness, porous_roughness), dry_roughness)
-    roughness = mixed(deposit, math("MULTIPLY_ADD", uptake, damp_roughness_shift, substrate_roughness, clamp=True), deposit_roughness)
-    residual = math("ADD", microrelief_m, micro_height_m)
-    coarse_normal = math("MULTIPLY", erosion_m, coarse_bump)
-    normal, displaced = relief(meters_per_unit, bump_m=residual + coarse_normal, displacement_m=math("SUBTRACT", erosion_m, coarse_normal), filter_width=filter_width)
-    coat_normal, _ = relief(meters_per_unit, bump_m=coarse_normal + residual * coat_relief, filter_width=filter_width)
-    shader = SurfaceFields(base_color=base_color, roughness=roughness, substrate_ior=substrate_ior).shader(
-        normal=normal, inputs={"Base Diffuse Roughness": diffuse_roughness, "Coat Weight": coat_weight, "Coat Roughness": coat_roughness, "Coat IOR": coat_ior, "Geometry Coat Normal": coat_normal}
-    )
-    return {
-        "surface": shader,
-        "displacement": displaced,
-        "base_color": base_color,
-        "roughness": roughness,
-        "height_m": residual + erosion_m,
-        "coarse_m": erosion_m,
-        "residual_m": residual,
+    film = math("MAXIMUM", film_m, 0.0)
+    wet_coverage = film / (film + math("MAXIMUM", film_relief_m, 0.0))
+    exposed = 1.0 - wet_coverage
+    crystal_density = 0.5 + metric_noise(position_m, crystal_pitch_m, seed=seed)
+    loading = math("MAXIMUM", residue_kg_m2, 0.0) * crystal_density
+    crystal_m = loading / residue_density_kg_m3
+    crystal_coverage = loading / (loading + math("MAXIMUM", residue_cover_kg_m2, 0.0))
+    residue = mixed(deposit, crystal_coverage, 1.0)
+    saturation = math("MULTIPLY", pore_saturation, 1.0, clamp=True)
+    absorbed_darkening = saturation * wet_darkening
+    substrate = mixed(grain_pattern, matrix_color, grain_color) * (1.0 - math("MULTIPLY", pore_mask, pore_darkening)) * (1.0 - absorbed_darkening)
+    dry_roughness = mixed(math("MAXIMUM", bed_mask, pore_mask), roughness, pore_roughness)
+    damp_roughness = math("MULTIPLY_ADD", saturation, damp_roughness_shift, dry_roughness, clamp=True)
+    base_roughness = mixed(residue, damp_roughness, residue_roughness)
+    optical_depth = vector("SCALE", vector("MAXIMUM", suspended_extinction_m2_kg, 0.0), film * math("MAXIMUM", suspended_kg_m3, 0.0))
+    transmittance = rgba(math("EXPONENT", -optical_depth["X"]), math("EXPONENT", -optical_depth["Y"]), math("EXPONENT", -optical_depth["Z"]))
+    residual = math("ADD", microrelief_m, crystal_m)
+    coat_normal, _ = relief(meters_per_unit, bump_m=residual, strength=exposed, filter_width=filter_width)
+    tangent = shading_vector(flow_direction, vector_type="VECTOR", to="WORLD")
+    directionality = math("MULTIPLY", flow_anisotropy, math("GREATER_THAN", vector("LENGTH", tangent), 0.0))
+    return SurfaceFields(
+        base_color=mixed(residue, substrate, residue_color),
+        roughness=base_roughness,
+        diffuse_roughness=diffuse_roughness,
+        substrate_ior=substrate_ior,
+        height_m=erosion_m,
+        residual_m=residual,
+        coat=Coat(
+            weight=wet_coverage,
+            roughness=mixed(wet_coverage, base_roughness, coat_roughness),
+            ior=coat_ior,
+            height_m=math("ADD", erosion_m, film),
+            normal=coat_normal,
+            color=transmittance,
+            orientation=Orientation.from_tangent(tangent, directionality),
+        ),
+    ).outputs(meters_per_unit, coarse_bump=coarse_bump, filter_width=filter_width) | {
         "bedding": bed_mask,
         "pores": pore_mask,
-        "porosity": porosity,
-        "dry_deposit": deposit,
-        "uptake": uptake,
-        "retention": retained,
-        "wet_coverage": coverage,
-        "coat_weight": coat_weight,
-        "wet_roughness": coat_roughness,
-        "normal": normal,
-        "coat_normal": coat_normal,
+        "absorbed_darkening": absorbed_darkening,
+        "wet_coverage": wet_coverage,
+        "residue_coverage": residue,
+        "residue_height_m": crystal_m,
+        "suspension_transmittance": transmittance,
     }
 
 
-__all__ = ["Bed", "Geology", "MarkedSite", "PeriodicChart", "Pore", "bedding", "geology", "geometry_mask", "marked_sites", "metric_noise", "periodic_coordinates", "porous", "profile"]
+__all__ = [
+    "Bed",
+    "Color",
+    "Factor",
+    "Geology",
+    "Ior",
+    "MarkedSite",
+    "PeriodicChart",
+    "Pore",
+    "bedding",
+    "geology",
+    "geometry_mask",
+    "marked_sites",
+    "metric_noise",
+    "periodic_coordinates",
+    "porous",
+    "profile",
+]

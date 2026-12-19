@@ -2,7 +2,7 @@
 
 __lazy_modules__ = ("expression",)
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Generator, Iterable
 from datetime import date
 from enum import StrEnum
 from functools import singledispatch
@@ -15,7 +15,7 @@ import traceback
 from types import FunctionType
 from typing import Final, overload, override
 
-from expression import Error, Ok, Result
+from expression import effect, Error, Ok, Result
 import msgspec
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -99,6 +99,16 @@ def _references(template: str, name: str, /) -> bool:
         for _, field, spec, _ in Formatter().parse(template)
         if field is not None and spec is not None
     )
+
+
+def completed[T](results: Iterable[Outcome[T]], /) -> Outcome[tuple[T, ...]]:
+    """Consumes ordered operations through the first fault, leaving later effects untouched."""
+
+    @effect.result[tuple[T, ...], Faults]()
+    def collect() -> Generator[tuple[T, ...]]:
+        yield tuple(chain.from_iterable(results))
+
+    return collect()
 
 
 def accumulated[T](results: Iterable[Outcome[T]]) -> Outcome[tuple[T, ...]]:

@@ -1,4 +1,4 @@
-"""Native receiver fields for directional exposure and surface runoff."""
+"""Directional deposition, surface runoff and liquid inlets."""
 
 from collections.abc import Mapping
 from functools import reduce
@@ -7,21 +7,18 @@ from typing import Annotated, Literal, TYPE_CHECKING
 import bpy
 
 from ..nodes.groups import grouped
-from ..nodes.matrices import inverted, transformed
-from ..nodes.sampling import at_index, column, POSITION, stored, STORED_ATTRIBUTES
-from ..nodes.terms import boolean_math, capture, compare, Expr, float_to_int, foreach_zone, integer_math, math, mixed, Scalar, switched, Term, vector, xyz
+from ..nodes.matrices import composed, inverted, transform, transformed
+from ..nodes.sampling import column, POSITION, stored, STORED_ATTRIBUTES
+from ..nodes.terms import boolean_math, capture, compare, Expr, float_to_int, foreach_zone, integer_math, math, mixed, repeat_zone, Scalar, switched, Term, vector, xyz
 from ..nodes.zones import SocketItem
+from .weathering import metric_noise
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
 
-# --- [GEOMETRY] ------------------------------------------------------------------------------
 
-
-def object_info(object_: Term, *, relative: bool = False, instance: bool = False) -> Expr:
-    return Expr.of(
-        bpy.types.GeometryNodeObjectInfo, object_, instance, socket="Geometry", socket_type=bpy.types.NodeSocketGeometry, members={"transform_space": "RELATIVE" if relative else "ORIGINAL"}
-    )
+def object_info(object_: Term, *, instance: bool = False) -> Expr:
+    return Expr.of(bpy.types.GeometryNodeObjectInfo, object_, instance, socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
 
 
 def receiver_transform() -> Expr:
@@ -29,88 +26,107 @@ def receiver_transform() -> Expr:
     return object_info(receiver).at("Transform", bpy.types.NodeSocketMatrix)
 
 
-def placed(geometry: Term, transform: Expr) -> Expr:
-    return Expr(kind=bpy.types.GeometryNodeTransform, inputs=(("Geometry", geometry), ("Mode", "Matrix"), ("Transform", transform)), socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
+def placed(geometry: Term, frame: Expr) -> Expr:
+    return Expr(kind=bpy.types.GeometryNodeTransform, inputs=(("Geometry", geometry), ("Mode", "Matrix"), ("Transform", frame)), socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
 
 
-def realized(geometry: Expr) -> Expr:
-    return Expr.of(bpy.types.GeometryNodeRealizeInstances, geometry, socket_type=bpy.types.NodeSocketGeometry)
+def located(object_: Term, frame: Expr) -> Expr:
+    info = object_info(object_)
+    realized = Expr.of(bpy.types.GeometryNodeRealizeInstances, info, socket_type=bpy.types.NodeSocketGeometry)
+    return placed(realized, composed(frame, info.at("Transform", bpy.types.NodeSocketMatrix)))
 
 
-def world_geometry(info: Expr) -> Expr:
-    return placed(realized(info), info.at("Transform", bpy.types.NodeSocketMatrix))
-
-
-def raycast(geometry: Term, direction: Expr, distance: Expr, *, origin: Expr = POSITION, value: Expr | None = None, interpolation: Literal["Interpolated", "Nearest"] = "Interpolated") -> Expr:
-    attribute = () if value is None else (("Attribute", value),)
+def raycast(geometry: Term, origin: Expr, offset: Expr, value: Expr) -> Expr:
     return Expr(
         kind=bpy.types.GeometryNodeRaycast,
-        inputs=(("Target Geometry", geometry), ("Source Position", origin), ("Ray Direction", direction), ("Ray Length", distance), ("Interpolation", interpolation), *attribute),
-        members={"data_type": STORED_ATTRIBUTES[value.socket_type][0]} if value is not None else {},
+        inputs=(
+            ("Target Geometry", geometry),
+            ("Attribute", value),
+            ("Source Position", origin),
+            ("Ray Direction", offset),
+            ("Ray Length", vector("LENGTH", offset)),
+            ("Interpolation", "Nearest" if value.socket_type is bpy.types.NodeSocketInt else "Interpolated"),
+        ),
+        members={"data_type": STORED_ATTRIBUTES[value.socket_type][0]},
         socket="Is Hit",
         socket_type=bpy.types.NodeSocketBool,
     )
 
 
-def nearest(geometry: Expr, position: Expr, *, element: Literal["POINTS", "FACES"], group: Term = 0, sample_group: Term = 0) -> Expr:
+def index_field(geometry: Expr, field: Expr, index: Expr, *, domain: "rna_enums.AttributeDomainItems" = "POINT") -> Expr:
+    return Expr.of(bpy.types.GeometryNodeSampleIndex, geometry, field, index, members={"data_type": STORED_ATTRIBUTES[field.socket_type][0], "domain": domain}, socket_type=field.socket_type)
+
+
+def closest(surface: Expr, position: Expr, *, chart: Term = 0, sheet: Term = 0) -> Expr:
     return Expr(
         kind=bpy.types.GeometryNodeProximity,
-        inputs=(("Target", geometry), ("Source Position", position), ("Group ID", group), ("Sample Group ID", sample_group)),
-        members={"target_element": element},
+        inputs=(("Target", surface), ("Source Position", position), ("Group ID", chart), ("Sample Group ID", sheet)),
+        members={"target_element": "FACES"},
         socket="Position",
         socket_type=bpy.types.NodeSocketVector,
     )
 
 
-def selected(geometry: Expr, selection: Expr, /, *, domain: "rna_enums.AttributeDomainItems" = "POINT") -> Expr:
-    return Expr.of(bpy.types.GeometryNodeSeparateGeometry, geometry, selection, members={"domain": domain}, socket_type=bpy.types.NodeSocketGeometry)
-
-
-def indexed(geometry: Expr, field: Expr, index: Expr, *, domain: "rna_enums.AttributeDomainItems" = "POINT") -> Expr:
-    return Expr.of(bpy.types.GeometryNodeSampleIndex, geometry, field, index, members={"data_type": STORED_ATTRIBUTES[field.socket_type][0], "domain": domain}, socket_type=field.socket_type)
-
-
-def point_samples(geometry: Expr, position: Expr, *fields: Expr) -> tuple[Expr, ...]:
-    index = Expr.of(bpy.types.GeometryNodeSampleNearest, geometry, position, members={"domain": "POINT"}, socket_type=bpy.types.NodeSocketInt)
-    return tuple(indexed(geometry, field, index) for field in fields)
-
-
-def segment_samples(mesh: Expr, position: Expr, *fields: Expr) -> tuple[Expr, ...]:
-    edge = Expr.of(bpy.types.GeometryNodeSampleNearest, mesh, position, members={"domain": "EDGE"}, socket_type=bpy.types.NodeSocketInt)
-    endpoints = Expr.of(bpy.types.GeometryNodeInputMeshEdgeVertices, socket="Vertex Index 1", socket_type=bpy.types.NodeSocketInt)
-    a, b = (indexed(mesh, vertex, edge, domain="EDGE") for vertex in (endpoints, endpoints.at("Vertex Index 2", bpy.types.NodeSocketInt)))
-    start, end = (indexed(mesh, POSITION, vertex) for vertex in (a, b))
-    step = end - start
-    fraction = unit(vector("DOT_PRODUCT", position - start, step) / vector("DOT_PRODUCT", step, step))
-
-    def interpolated(field: Expr) -> Expr:
-        return mixed(fraction, indexed(mesh, field, a), indexed(mesh, field, b))
-
-    return mixed(fraction, start, end), *map(interpolated, fields)
-
-
-def surface_sample(mesh: Expr, position: Expr, field: Expr, *, group: Term = 0, sample_group: Term = 0) -> Expr:
+def sampled(surface: Expr, position: Expr, field: Expr, *, chart: Term = 0, sheet: Term = 0) -> Expr:
     return Expr(
         kind=bpy.types.GeometryNodeSampleNearestSurface,
-        inputs=(("Mesh", mesh), ("Value", field), ("Sample Position", position), ("Group ID", group), ("Sample Group ID", sample_group)),
+        inputs=(("Mesh", surface), ("Value", field), ("Sample Position", position), ("Group ID", chart), ("Sample Group ID", sheet)),
         members={"data_type": STORED_ATTRIBUTES[field.socket_type][0]},
         socket_type=field.socket_type,
     )
 
 
-def curve_start(curves: Expr, index: Expr) -> Expr:
-    return Expr(kind=bpy.types.GeometryNodeSampleCurve, inputs=(("Curves", curves), ("Factor", 0.0), ("Curve Index", index)), socket="Position", socket_type=bpy.types.NodeSocketVector)
+def selected(geometry: Expr, selection: Expr, *, domain: "rna_enums.AttributeDomainItems" = "POINT") -> Expr:
+    return Expr.of(bpy.types.GeometryNodeSeparateGeometry, geometry, selection, members={"domain": domain}, socket_type=bpy.types.NodeSocketGeometry)
 
 
-def emission(mask: Term) -> Expr:
-    paint = column(mask)
-    return switched(paint.at("Exists", bpy.types.NodeSocketBool), 1.0, paint)
+def points(mesh: Expr, *, selection: Term = True, mode: Literal["VERTICES", "EDGES", "FACES"] = "VERTICES") -> Expr:
+    return Expr(
+        kind=bpy.types.GeometryNodeMeshToPoints,
+        inputs=(("Mesh", mesh), ("Selection", selection), ("Position", POSITION), ("Radius", 0.0)),
+        members={"mode": mode},
+        socket="Points",
+        socket_type=bpy.types.NodeSocketGeometry,
+    )
 
 
-# --- [EXPOSURE] ------------------------------------------------------------------------------
+def together(*geometries: Expr) -> Expr:
+    return Expr(kind=bpy.types.GeometryNodeJoinGeometry, inputs=tuple(("Geometry", geometry) for geometry in geometries), socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
 
 
-@grouped(kind=bpy.types.GeometryNodeTree, members={"is_tool": True, "is_type_mesh": True, "is_mode_object": True, "node_tool_idname": "geometry.deposit"})
+def reposition(geometry: Expr, position: Expr) -> Expr:
+    return Expr(kind=bpy.types.GeometryNodeSetPosition, inputs=(("Geometry", geometry), ("Position", position)), socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
+
+
+def total(geometry: Expr, field: Expr, output: str = "Sum", *, domain: "rna_enums.AttributeDomainItems" = "POINT") -> Expr:
+    return Expr(kind=bpy.types.GeometryNodeAttributeStatistic, inputs=(("Geometry", geometry), ("Attribute", field)), members={"data_type": "FLOAT", "domain": domain}, socket=output)
+
+
+def size(geometry: Expr, component: Literal["MESH", "CURVE", "INSTANCES"], socket: str) -> Expr:
+    return Expr.of(bpy.types.GeometryNodeAttributeDomainSize, geometry, members={"component": component}, socket=socket, socket_type=bpy.types.NodeSocketInt)
+
+
+def unit(value: Term) -> Expr:
+    return math("MULTIPLY", value, 1.0, clamp=True)
+
+
+def profile(distance: Expr) -> Expr:
+    return unit(1.0 - distance * distance) ** 2.0
+
+
+def optional_field(name: Term, default: Term) -> Expr:
+    field = column(name)
+    return switched(field.at("Exists", bpy.types.NodeSocketBool), default, field)
+
+
+def exposed(surface: Expr, blocker: Expr, origin: Expr, offset: Expr, value: Expr, clearance: Term) -> tuple[Expr, Expr, Expr]:
+    hit = raycast(surface, origin, offset, value)
+    shield = raycast(blocker, origin, offset, value)
+    visible = boolean_math("OR", boolean_math("NOT", shield), shield.at("Hit Distance") > hit.at("Hit Distance") - clearance)
+    return hit, boolean_math("AND", hit, visible), shield
+
+
+@grouped(kind=bpy.types.GeometryNodeTree, members={"is_tool": True, "is_modifier": True, "is_type_mesh": True, "is_mode_object": True, "node_tool_idname": "geometry.deposit"})
 def deposition(
     geometry: Annotated[Expr, bpy.types.NodeSocketGeometry],
     source: Annotated[Term, bpy.types.NodeSocketObject],
@@ -121,113 +137,29 @@ def deposition(
     source_mask: Annotated[Term, bpy.types.NodeSocketString] = "",
     amount: Annotated[Scalar, bpy.types.NodeSocketFloatFactor] = 1.0,
     falloff: Annotated[Scalar, bpy.types.NodeSocketFloatFactor] = 0.0,
+    incidence: Annotated[Scalar, bpy.types.NodeSocketFloatFactor] = 0.0,
 ) -> Expr:
-    """Project a source mask along a bounded world-space vector.
-
-    A blocker interrupts rays before their nearest source. Falloff blends uniform
-    and linear attenuation. Coverage fills the unpainted fraction of the
-    receiving point attribute. Use the modifier for previews and the node tool
-    to retain an exposure on the receiver.
-
-    Returns:
-        Receiver geometry with the named float point attribute.
-    """
-    local = transformed(reach, inverted(receiver_transform()), kind=bpy.types.FunctionNodeTransformDirection)
-    extent = vector("LENGTH", local)
-    upstream = vector("SCALE", local, -1.0)
-    hit = raycast(realized(object_info(source, relative=True)), upstream, extent, value=emission(source_mask))
-    distance = hit.at("Hit Distance")
-    shield = raycast(realized(object_info(blocker, relative=True)), upstream, distance)
-    intensity = math("MULTIPLY", amount, hit.at("Attribute"), clamp=True) * (1.0 - falloff * (distance / extent))
-    received = switched(hit, 0.0, switched(shield, intensity, 0.0))
-    return stored(geometry, attribute, mixed(received, column(attribute), 1.0))
+    """Accumulate directional exposure with source masking, occlusion and optional receiving incidence."""
+    receiver = receiver_transform()
+    frame = transform(translation=-transformed((0.0, 0.0, 0.0), receiver))
+    offset = vector("SCALE", reach, -1.0)
+    hit, visible, _ = exposed(located(source, frame), located(blocker, frame), transformed(POSITION, composed(frame, receiver)), offset, optional_field(source_mask, 1.0), 1e-6)
+    normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket="Normal", socket_type=bpy.types.NodeSocketVector)
+    normal_frame = Expr.of(bpy.types.FunctionNodeTransposeMatrix, inverted(receiver), socket_type=bpy.types.NodeSocketMatrix)
+    facing = unit(vector("DOT_PRODUCT", vector("NORMALIZE", transformed(normal, normal_frame, kind=bpy.types.FunctionNodeTransformDirection)), vector("NORMALIZE", offset)))
+    received = unit(amount) * unit(hit.at("Attribute")) * (1.0 - unit(falloff) * hit.at("Hit Distance") / vector("LENGTH", offset))
+    return stored(geometry, attribute, mixed(switched(visible, 0.0, received * mixed(incidence, 1.0, facing)), column(attribute), 1.0))
 
 
-# --- [RUNOFF] --------------------------------------------------------------------------------
-
-
-def accumulate(field: Expr, group: Term = 0) -> Expr:
-    return Expr(
-        kind=bpy.types.GeometryNodeAccumulateField,
-        inputs=(("Value", field), ("Group Index", group)),
-        members={"data_type": STORED_ATTRIBUTES[field.socket_type][0], "domain": "POINT"},
-        socket="Total",
-        socket_type=field.socket_type,
-    )
-
-
-def write_fields(geometry: Expr, fields: tuple[tuple[str, Expr], ...]) -> Expr:
-    return reduce(lambda held, field: stored(held, *field), fields, geometry)
-
-
-def together(*geometries: Expr) -> Expr:
-    return Expr(kind=bpy.types.GeometryNodeJoinGeometry, inputs=tuple(("Geometry", geometry) for geometry in geometries), socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
-
-
-def samples_at_vertices(mesh: Expr, position: Expr = POSITION, *, selection: Term = True) -> Expr:
-    return Expr(
-        kind=bpy.types.GeometryNodeMeshToPoints,
-        inputs=(("Mesh", mesh), ("Selection", selection), ("Position", position), ("Radius", 0.0)),
-        members={"mode": "VERTICES"},
-        socket="Points",
-        socket_type=bpy.types.NodeSocketGeometry,
-    )
-
-
-def placed_points(geometry: Expr, position: Expr) -> Expr:
-    return Expr(kind=bpy.types.GeometryNodeSetPosition, inputs=(("Geometry", geometry), ("Position", position)), socket="Geometry", socket_type=bpy.types.NodeSocketGeometry)
-
-
-def closest_path(mesh: Expr, position: Expr, chart: Expr, sheet: Expr, normal: Expr) -> tuple[Expr, Expr, Expr]:
-    point = nearest(mesh, position, element="FACES", group=chart, sample_group=sheet)
-    return point, vector("NORMALIZE", surface_sample(mesh, position, normal, group=chart, sample_group=sheet)), point.at("Is Valid", bpy.types.NodeSocketBool)
-
-
-def open_chord(surface: Expr, start: Expr, end: Expr, clearance: Expr) -> Expr:
-    offset = end - start
-    extent = math("MAXIMUM", vector("LENGTH", offset) - 2.0 * clearance, 0.0)
-    origin = start + vector("SCALE", vector("NORMALIZE", offset), clearance)
-    return boolean_math("NOT", raycast(surface, offset, extent, origin=origin))
-
-
-def adjacent(surface: Expr, start: Expr, start_normal: Expr, end: Expr, end_normal: Expr, clearance: Expr) -> Expr:
-    return open_chord(surface, start + vector("SCALE", start_normal, clearance), end + vector("SCALE", end_normal, clearance), clearance)
-
-
-def unit(value: Expr) -> Expr:
-    return math("MULTIPLY", value, 1.0, clamp=True)
-
-
-def compact(ratio: Expr) -> Expr:
-    return unit(1.0 - ratio**2.0) ** 2.0
-
-
-def element_count(geometry: Expr, component: Literal["MESH", "CURVE", "INSTANCES"], output: str) -> Expr:
-    return Expr.of(bpy.types.GeometryNodeAttributeDomainSize, geometry, members={"component": component}, socket=output, socket_type=bpy.types.NodeSocketInt)
-
-
-def summed_at_points(representatives: Expr, contributions: Expr, key: Expr, value: Expr) -> tuple[Expr, Expr]:
-    tagged = Expr.of(bpy.types.FunctionNodeInputBool, members={"boolean": True}, socket_type=bpy.types.NodeSocketBool)
-    marked, rows = capture(representatives, "POINT", {"Representative": tagged})
-    combined, sums = capture(together(marked, contributions), "POINT", {"Total": accumulate(value, key)})
-    return selected(combined, rows["Representative"]), sums["Total"]
-
-
-def runoff_feeder(feeder: Term, feeder_release: Term, coverage_name: Expr, intake: Scalar, clearance: Expr) -> Expr:
-    upstream = world_geometry(object_info(feeder))
-    coverage = column(coverage_name)
-    sites = selected(upstream, column(feeder_release, bpy.types.NodeSocketBool))
-    site, site_dose = point_samples(sites, POSITION, POSITION, coverage)
-    site_eligible = boolean_math("AND", vector("DISTANCE", POSITION, site) < intake, open_chord(upstream, POSITION, site, clearance))
-    foot = nearest(upstream, POSITION, element="FACES")
-    surface_eligible = boolean_math("AND", foot.at("Is Valid", bpy.types.NodeSocketBool), foot.at("Distance") < intake)
-    from_surface = switched(surface_eligible, 0.0, surface_sample(upstream, foot, coverage))
-    availability = switched(compare("EQUAL", feeder_release, ""), switched(site_eligible, 0.0, site_dose), from_surface)
-    presence = element_count(object_info(feeder, instance=True), "INSTANCES", "Instance Count")
-    return switched(presence > 0, 1.0, unit(availability))
-
-
-@grouped(kind=bpy.types.GeometryNodeTree, members={"is_tool": True, "is_modifier": True, "is_type_mesh": True, "is_mode_object": True, "node_tool_idname": "geometry.runoff"})
+@grouped(
+    kind=bpy.types.GeometryNodeTree,
+    members={"is_tool": True, "is_modifier": True, "is_type_mesh": True, "is_mode_object": True, "node_tool_idname": "geometry.runoff"},
+    panels={
+        "Release": ("release", "flight_time", "source_mask", "feeder", "feeder_release", "feeder_mask", "blocker"),
+        "Film": ("guides", "intake", "width", "support", "migration", "breakup", "uptake", "uptake_mask", "amount", "receiver_chart", "retained_attribute"),
+        "Transport": ("discharge", "concentration", "feeder_discharge", "feeder_solute", "supply_attribute", "concentration_attribute", "meters_per_unit", "resolution"),
+    },
+)
 def runoff(
     geometry: Annotated[Expr, bpy.types.NodeSocketGeometry],
     source: Annotated[Term, bpy.types.NodeSocketObject],
@@ -249,206 +181,340 @@ def runoff(
     migration: Annotated[Scalar, bpy.types.NodeSocketFloatDistance] = 0.015,
     receiver_chart: Annotated[Term, bpy.types.NodeSocketString] = "",
     retained_attribute: Annotated[Term, bpy.types.NodeSocketString] = "",
+    feeder_mask: Annotated[Term, bpy.types.NodeSocketString] = "",
+    uptake_mask: Annotated[Term, bpy.types.NodeSocketString] = "",
+    flight_time: Annotated[Scalar, bpy.types.NodeSocketFloatTime] = 0.0,
+    meters_per_unit: Annotated[Scalar, bpy.types.NodeSocketFloat] = 1.0,
+    resolution: Annotated[Scalar, bpy.types.NodeSocketFloatDistance] = 0.015,
+    discharge: Annotated[Scalar, bpy.types.NodeSocketFloat] = 0.0,
+    concentration: Annotated[Scalar, bpy.types.NodeSocketFloat] = 0.0,
+    feeder_discharge: Annotated[Term, bpy.types.NodeSocketString] = "",
+    feeder_solute: Annotated[Term, bpy.types.NodeSocketString] = "",
+    supply_attribute: Annotated[Term, bpy.types.NodeSocketString] = "",
+    concentration_attribute: Annotated[Term, bpy.types.NodeSocketString] = "",
 ) -> Expr:
-    """Deposit live film and optional absorbed coverage on a mesh.
+    """Publish live and retained point masks and optional face inputs for film transport.
 
-    Donor vertices divide the source dose before casting the bounded world-space
-    release. Feeders modulate that dose by nearby surface coverage or by coverage
-    sampled at Boolean release sites. Each visible impact divides the available
-    flow among supported guide starts within intake distance.
+    Mesh apertures split discharge by active face area, loose edge length or
+    isolated port weights. A named feeder discharge instead uses the feeder's
+    edge rates in cubic meters per second and optional solute in kilograms per
+    second. Legacy feeder masks modulate nearby visible authored ports.
 
-    Width sets the nominal outer film radius. Support sets guide projection
-    distance and defaults to half width. Migration sets the largest lateral
-    offset in world units. A guide curve radius scales its film width and
-    share of intake. Breakup varies width and lateral position. Uptake sets a
-    nonnegative absorption rate per world unit of travel. Gravity sets travel
-    direction and drainage strength. Receiver Chart can name an integer point
-    attribute assigning distinct IDs to disconnected sheets. The default uses
-    mesh islands.
+    Release describes the bounded displacement in world units. Flight time in
+    seconds bends it under world gravity. Width, intake, support and migration
+    use world scene units. Uptake is attenuation per meter and its optional
+    mask scales the local rate. Resolution is a step length in meters.
 
-    Use a fresh attribute for live film and an optional separate attribute for
-    absorbed coverage. Executing the tool commits coverage on the original mesh.
+    The optional face supply and solute concentration are meters per second
+    and kilograms per cubic meter. Use them as inputs to a transport modifier.
 
     Returns:
-        Receiver geometry with the named point attributes.
+        Receiver geometry carrying deposited masks and the requested face attributes.
     """
-    site_name, sheet_name, normal_name, flow_name = (f".runoff_{name}" for name in ("site", "sheet", "normal", "flow"))
-    sheet, vertex = (column(name, bpy.types.NodeSocketInt) for name in (sheet_name, site_name))
-    facing = column(normal_name, bpy.types.NodeSocketVector)
-    flow = column(flow_name, bpy.types.NodeSocketVector)
-    index = Expr.of(bpy.types.GeometryNodeInputIndex, socket_type=bpy.types.NodeSocketInt)
-    normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=bpy.types.NodeSocketVector)
-    radius = Expr.of(bpy.types.GeometryNodeInputRadius)
-    surface = placed(geometry, receiver_transform())
-    explicit = column(receiver_chart, bpy.types.NodeSocketInt)
-    island = Expr.of(bpy.types.GeometryNodeInputMeshIsland, socket_type=bpy.types.NodeSocketInt)
-    chart = switched(explicit.at("Exists", bpy.types.NodeSocketBool), island, explicit)
-    receivers = samples_at_vertices(write_fields(surface, ((site_name, index), (sheet_name, chart), (normal_name, vector("NORMALIZE", normal)))))
-    pitch = math("MULTIPLY", width, 0.125)
-    clearance = math("MAXIMUM", pitch * 0.02, 1e-6)
-    reach = switched(compare("GREATER_THAN", support, 0.0), pitch * 4.0, support)
-
-    def corridor(start: Expr, end: Expr, sample_sheet: Expr) -> Expr:
-        def attached(fraction: float) -> Expr:
-            position = mixed(fraction, start, end)
-            sample = nearest(surface, position, element="FACES", group=chart, sample_group=sample_sheet)
-            return boolean_math("AND", sample.at("Is Valid", bpy.types.NodeSocketBool), sample.at("Distance") < math("MINIMUM", reach, pitch))
-
-        return reduce(lambda left, right: boolean_math("AND", left, right), map(attached, (0.25, 0.5, 0.75)))
-
-    strength = vector("LENGTH", gravity)
-    down = vector("NORMALIZE", gravity)
+    geometry_socket = bpy.types.NodeSocketGeometry
+    int_socket, bool_socket, vector_socket = bpy.types.NodeSocketInt, bpy.types.NodeSocketBool, bpy.types.NodeSocketVector
+    keys = name_id, name_sheet, name_normal, name_dose, name_ink, name_guide, name_face, name_rate, name_axis = tuple(
+        f".runoff_{part}" for part in ("id", "sheet", "normal", "dose", "ink", "guide", "face", "rate", "axis")
+    )
+    identity, sheet, normal, dose, ink, guide, face, rate, axis = map(
+        column, keys, (int_socket, int_socket, vector_socket, vector_socket, vector_socket, int_socket, int_socket, vector_socket, vector_socket)
+    )
+    index = Expr.of(bpy.types.GeometryNodeInputIndex, socket_type=int_socket)
+    true_normal = Expr.of(bpy.types.GeometryNodeInputNormal, socket="True Normal", socket_type=vector_socket)
+    area = Expr.of(bpy.types.GeometryNodeInputMeshFaceArea, socket="Area")
+    radius_field = Expr.of(bpy.types.GeometryNodeInputRadius)
+    receiver = receiver_transform()
+    scale = math("MAXIMUM", meters_per_unit, 0.0)
+    origin = transformed((0.0, 0.0, 0.0), receiver)
+    frame = composed(transform(scale=scale), transform(translation=-origin))
+    surface, surface_fields = capture(placed(geometry, composed(frame, receiver)), "FACE", {"Face": index})
+    face_id = surface_fields["Face"]
+    obstacles = located(blocker, frame)
+    extent = vector("SCALE", release, scale)
+    radius = math("MAXIMUM", math("MULTIPLY", width, scale), 0.0)
+    pitch = math("MAXIMUM", math("MINIMUM", resolution, radius * 0.25), 1e-5)
+    clearance = pitch * 0.02
+    reach = switched(compare("GREATER_THAN", support, 0.0), radius * 0.5, math("MULTIPLY", support, scale))
+    inlet = math("MAXIMUM", math("MULTIPLY", intake, scale), clearance)
     absorption = math("MAXIMUM", uptake, 0.0)
-    contact_transmission = math("EXPONENT", -absorption * pitch)
+    down = vector("NORMALIZE", gravity)
+    strong = vector("LENGTH", gravity) > 0.0
+    explicit = column(receiver_chart, int_socket)
+    island = Expr.of(bpy.types.GeometryNodeInputMeshIsland, socket_type=int_socket)
+    chart = switched(explicit.at("Exists", bool_socket), island, explicit)
 
-    donor = world_geometry(object_info(source))
-    feeder_mask = switched(compare("EQUAL", source_mask, ""), source_mask, attribute)
-    discharge = unit(emission(source_mask)) * runoff_feeder(feeder, feeder_release, feeder_mask, intake, clearance) / element_count(donor, "MESH", "Point Count")
-    direction = vector("NORMALIZE", release)
-    hit = raycast(surface, direction, vector("LENGTH", release), value=chart, interpolation="Nearest")
-    blocked = raycast(world_geometry(object_info(blocker)), direction, hit.at("Hit Distance"))
-    impact_data = xyz(discharge * contact_transmission, discharge * (1.0 - contact_transmission), math("MULTIPLY", width, 1.0))
-    outlets = write_fields(donor, ((flow_name, impact_data), (normal_name, hit.at("Hit Normal", bpy.types.NodeSocketVector)), (sheet_name, hit.at("Attribute", bpy.types.NodeSocketInt))))
-    wet_hit = boolean_math("AND", hit, boolean_math("NOT", blocked))
-    contacts = samples_at_vertices(outlets, hit.at("Hit Position", bpy.types.NodeSocketVector), selection=boolean_math("AND", wet_hit, flow["X"] > 0.0))
+    def fields(rows: Expr, *values: tuple[str, Expr], domain: "rna_enums.AttributeDomainItems" = "POINT") -> Expr:
+        return reduce(lambda held, item: stored(held, *item, domain=domain), values, rows)
 
-    routes = world_geometry(object_info(guides))
-    opened = boolean_math("NOT", Expr.of(bpy.types.GeometryNodeInputSplineCyclic, socket_type=bpy.types.NodeSocketBool))
-    intervals = float_to_int(Expr.of(bpy.types.GeometryNodeSplineLength, socket="Length") / pitch, rounding_mode="CEILING")
-    paths = Expr(
-        kind=bpy.types.GeometryNodeResampleCurve,
-        inputs=(("Curve", selected(routes, opened, domain="CURVE")), ("Mode", "Count"), ("Count", integer_math("ADD", intervals, 1))),
-        socket="Curve",
-        socket_type=bpy.types.NodeSocketGeometry,
+    def project(position: Expr, group: Expr) -> tuple[Expr, Expr, Expr]:
+        foot = closest(surface, position, chart=chart, sheet=group)
+        facing = sampled(surface, foot, true_normal, chart=chart, sheet=group)
+        return foot, vector("NORMALIZE", facing), boolean_math("AND", foot.at("Is Valid", bool_socket), foot.at("Distance") < reach)
+
+    def corridor(start: Expr, end: Expr, group: Expr, tolerance: Expr) -> Expr:
+        checks = (closest(surface, mixed(fraction, start, end), chart=chart, sheet=group).at("Distance") < tolerance for fraction in (0.25, 0.5, 0.75))
+        return reduce(lambda left, right: boolean_math("AND", left, right), checks)
+
+    upstream = located(feeder, frame)
+    feeder_present = size(object_info(feeder, instance=True), "INSTANCES", "Instance Count") > 0.0
+    inherited_mask = switched(compare("EQUAL", source_mask, ""), source_mask, attribute)
+    feeder_coverage = column(switched(compare("EQUAL", feeder_mask, ""), feeder_mask, inherited_mask))
+    release_sites = points(upstream, selection=column(feeder_release, bool_socket))
+    site_index = Expr.of(bpy.types.GeometryNodeSampleNearest, release_sites, POSITION, members={"domain": "POINT"}, socket_type=int_socket)
+    site = index_field(release_sites, POSITION, site_index)
+    foot = closest(upstream, POSITION)
+    occluders = together(upstream, obstacles)
+
+    def pickup(anchor: Expr, coverage: Expr) -> Expr:
+        aim = anchor - POSITION
+        distance = vector("LENGTH", aim)
+        chord = vector("SCALE", vector("NORMALIZE", aim), math("MAXIMUM", distance - clearance, 0.0))
+        intercepted = raycast(occluders, POSITION, chord, index)
+        visible = boolean_math("AND", distance < inlet, boolean_math("NOT", intercepted))
+        return switched(visible, 0.0, unit(coverage))
+
+    facing = sampled(upstream, foot, true_normal)
+    slope = vector("NORMALIZE", down - vector("PROJECT", down, facing))
+    cross = vector("CROSS_PRODUCT", facing, slope)
+
+    def nearby(direction: Expr) -> Expr:
+        sample = closest(upstream, POSITION + vector("SCALE", direction, inlet * 0.5))
+        return pickup(sample, sampled(upstream, sample, feeder_coverage))
+
+    collar = reduce(lambda current, neighbor: math("MAXIMUM", current, neighbor), map(nearby, (-slope, cross, -cross)), pickup(foot, sampled(upstream, foot, feeder_coverage)))
+    marked = pickup(site, index_field(release_sites, feeder_coverage, site_index))
+    feed = switched(feeder_present, 1.0, switched(compare("NOT_EQUAL", feeder_release, ""), collar, marked))
+    donor = located(source, frame)
+    edges = Expr.of(bpy.types.GeometryNodeInputMeshEdgeNeighbors, socket="Face Count", socket_type=int_socket)
+    neighbors = Expr.of(bpy.types.GeometryNodeInputMeshVertexNeighbors, socket="Vertex Count", socket_type=int_socket)
+    edge = Expr.of(bpy.types.GeometryNodeInputMeshEdgeVertices, socket="Position 1", socket_type=vector_socket)
+    length = vector("DISTANCE", edge, edge.at("Position 2", vector_socket))
+    mask = unit(optional_field(source_mask, 1.0))
+
+    def aperture(measure: Expr) -> Expr:
+        return xyz(mask * measure, switched(mask > 0.0, 0.0, measure))
+
+    sample_area = math("MAXIMUM", resolution, pitch) ** 2.0
+    wide_aperture = area > 4.0 * sample_area
+    scattered = Expr(
+        kind=bpy.types.GeometryNodeDistributePointsOnFaces, inputs=(("Mesh", donor), ("Selection", wide_aperture), ("Density", 1.0 / sample_area)), socket="Points", socket_type=geometry_socket
     )
-    start_sheet = surface_sample(surface, curve_start(paths, index), chart)
-    paths = stored(paths, sheet_name, start_sheet, domain="CURVE")
-    spline = Expr.of(bpy.types.GeometryNodeCurveOfPoint, socket_type=bpy.types.NodeSocketInt)
-    head = curve_start(paths, spline)
-    foot, foot_normal, attached = closest_path(surface, POSITION, chart, sheet, normal)
-    tangent = Expr.of(bpy.types.GeometryNodeInputTangent, socket_type=bpy.types.NodeSocketVector)
-    cross_slope = vector("NORMALIZE", vector("CROSS_PRODUCT", foot_normal, tangent))
-    noise = Expr(kind=bpy.types.ShaderNodeTexNoise, inputs=(("Vector", foot), ("Scale", 1.0 / reach), ("Detail", 1.0)), socket="Fac")
-    lateral = vector("DOT_PRODUCT", down, cross_slope)
-    drift = math("MULTIPLY", migration, 1.0) * unit(vector("DISTANCE", POSITION, head) / reach) * (lateral + (2.0 * noise - 1.0) * breakup * (1.0 - abs(lateral)))
-    displaced = foot + vector("SCALE", cross_slope, drift)
-    shifted, shifted_normal, supported = closest_path(surface, displaced, chart, sheet, normal)
-    can_shift = boolean_math("AND", boolean_math("AND", supported, shifted.at("Distance") < reach), adjacent(surface, foot, foot_normal, shifted, shifted_normal, clearance))
-    center = switched(can_shift, foot, shifted)
-    center_normal = switched(can_shift, foot_normal, shifted_normal)
-    on_sheet = boolean_math("AND", attached, foot.at("Distance") < reach)
-    prior = Expr.of(bpy.types.GeometryNodeOffsetPointInCurve, index, -1, socket="Point Index", socket_type=bpy.types.NodeSocketInt)
-    has_predecessor = prior.at("Is Valid Offset", bpy.types.NodeSocketBool)
-    predecessor = switched(has_predecessor, index, prior)
-
-    def previous(value: Expr) -> Expr:
-        return at_index(value, "POINT", predecessor)
-
-    segment = foot - previous(foot)
-    length = vector("LENGTH", segment)
-    slope = vector("DOT_PRODUCT", down, vector("NORMALIZE", segment))
-    midpoint = nearest(surface, foot - segment * 0.5, element="FACES", group=chart, sample_group=sheet)
-    fall = vector("DOT_PRODUCT", down, foot - nearest(surface, head, element="FACES", group=chart, sample_group=sheet))
-    bridged = midpoint.at("Distance") < math("MAXIMUM", clearance, 0.5 * length)
-    same_side = vector("DOT_PRODUCT", previous(foot_normal), foot_normal) > 0.0
-    connected = boolean_math("AND", fall > -clearance, boolean_math("AND", bridged, same_side))
-    step_supported = boolean_math("OR", boolean_math("NOT", has_predecessor), connected)
-    valid_step = boolean_math("AND", on_sheet, step_supported)
-    failures = accumulate(switched(valid_step, 1, 0), spline).at("Leading", bpy.types.NodeSocketInt)
-    driving = boolean_math("AND", failures < 1.0, strength > 0.0)
-    residence = (2.0 - unit(slope)) / math("SQRT", strength)
-    loss = switched(has_predecessor, 0.0, absorption * length * residence)
-    travel = accumulate(loss, spline).at("Trailing")
-    state_name = ".runoff_travel"
-    state = column(state_name, bpy.types.NodeSocketVector)
-    paths = placed_points(write_fields(paths, ((state_name, xyz(travel, loss, switched(driving, 0.0, 1.0))), (normal_name, center_normal))), center)
-
-    first_point = Expr.of(bpy.types.GeometryNodePointsOfCurve, index, socket="Point Index", socket_type=bpy.types.NodeSocketInt)
-    head_index = indexed(paths, first_point, index, domain="CURVE")
-    point_count = indexed(paths, first_point.at("Total", bpy.types.NodeSocketInt), index, domain="CURVE")
-    head_alive = indexed(paths, state, head_index)["Z"]
-    second_alive = indexed(paths, state, integer_math("ADD", head_index, 1))["Z"]
-    carries = boolean_math("AND", compare("GREATER_THAN", point_count, 1), head_alive * second_alive > 0.0)
-
-    heads = Expr.of(bpy.types.GeometryNodePoints, element_count(paths, "CURVE", "Spline Count"), indexed(paths, POSITION, head_index), socket_type=bpy.types.NodeSocketGeometry)
-    head_rows = write_fields(
-        heads,
-        (
-            (site_name, index),
-            (sheet_name, indexed(paths, sheet, head_index)),
-            (normal_name, indexed(paths, facing, head_index)),
-            (state_name, xyz(switched(carries, 0.0, 1.0), indexed(paths, radius, head_index), 0.0)),
-        ),
+    samples = together(
+        stored(scattered, name_rate, aperture(sample_area)),
+        points(stored(donor, name_rate, aperture(area), domain="FACE"), selection=boolean_math("NOT", wide_aperture), mode="FACES"),
+        points(stored(donor, name_rate, aperture(length * pitch), domain="EDGE"), selection=edges < 1, mode="EDGES"),
+        points(stored(donor, name_rate, aperture(pitch * pitch)), selection=neighbors < 1),
     )
+    share = rate["X"] / total(samples, rate["Y"]) * feed
+    water = rate["X"] / total(samples, rate["X"]) * feed * math("MAXIMUM", discharge, 0.0)
+    manual = stored(samples, name_dose, xyz(share, water, water * math("MAXIMUM", concentration, 0.0)))
+    relay = points(
+        stored(upstream, name_rate, xyz(0.0, math("MAXIMUM", column(feeder_discharge), 0.0), math("MAXIMUM", column(feeder_solute), 0.0)), domain="EDGE"),
+        selection=column(feeder_discharge) > 0.0,
+        mode="EDGES",
+    )
+    relay = stored(relay, name_dose, xyz(rate["Y"] / total(relay, rate["Y"]), rate["Y"], rate["Z"]))
+    emitters = selected(switched(compare("NOT_EQUAL", feeder_discharge, ""), manual, relay), dose["X"] > 0.0)
 
-    def draw(samples: Expr, sample_sheet: Expr, anchor: Expr, land_normal: Expr, ink: Expr) -> Expr:
-        expanded = Expr(kind=bpy.types.GeometryNodeSetPointRadius, inputs=(("Points", samples), ("Radius", flow["Z"] + 2.0 * pitch)), socket="Points", socket_type=bpy.types.NodeSocketGeometry)
-        bounds = Expr(kind=bpy.types.GeometryNodeBoundBox, inputs=(("Geometry", expanded), ("Use Radius", True)), socket_type=bpy.types.NodeSocketGeometry)
-        outside = vector("MAXIMUM", bounds.at("Min", bpy.types.NodeSocketVector) - POSITION, POSITION - bounds.at("Max", bpy.types.NodeSocketVector))
-        eligible = boolean_math("AND", compare("EQUAL", sheet, sample_sheet), vector("LENGTH", vector("MAXIMUM", outside, 0.0)) < clearance)
-        candidates = selected(receivers, eligible)
-        offset = POSITION - anchor
-        across = vector("LENGTH", offset - vector("PROJECT", offset, land_normal))
-        alignment = unit(vector("DOT_PRODUCT", facing, land_normal))
-        depth = abs(vector("DOT_PRODUCT", offset, land_normal))
-        depth_limit = pitch + ink["Z"] * (1.0 - alignment)
-        affinity = unit(1.0 - depth / depth_limit) * alignment
-        visible = adjacent(surface, POSITION, facing, anchor, land_normal, clearance)
-        opacity = switched(visible, 0.0, affinity)
-        film = compact(across / ink["Z"]) * ink["X"] * opacity
-        absorbed = compact(across / (ink["Z"] + pitch * 2.0)) * ink["Y"] * opacity
-        return stored(selected(candidates, film + absorbed > 0.0), flow_name, xyz(film, absorbed, 0.0))
+    travel = math("MAXIMUM", flight_time, 0.0)
+    bend = vector("SCALE", gravity, 0.5 * travel * travel)
+    divisions = float_to_int(math("MAXIMUM", 1.0, math("SQRT", vector("LENGTH", bend) / (4.0 * clearance))), rounding_mode="CEILING")
+    launch = stored(emitters, name_axis, POSITION)
+    empty = selected(launch, compare("LESS_THAN", index, 0))
 
-    geometry_type = bpy.types.NodeSocketGeometry
-    contributions = SocketItem.of("Contributions", geometry_type)
-    intake_rows = SocketItem.of("Intakes", geometry_type)
-    fields = tuple((SocketItem.of(name, term.socket_type), term) for name, term in (("Location", POSITION), ("Normal", facing), ("Sheet", sheet), ("Flux", flow)))
-
-    def land(_: Expr, impact: Expr | None, values: Mapping[str, Expr]) -> tuple[Mapping[str, Term], Mapping[str, Term]]:
-        location, land_normal, sample_sheet, ink = (values[name] for name in ("Location", "Normal", "Sheet", "Flux"))
-        distance = vector("DISTANCE", POSITION, location)
-        alignment = unit(vector("DOT_PRODUCT", facing, land_normal))
-        candidate = boolean_math(
-            "AND", boolean_math("AND", compare("EQUAL", sheet, sample_sheet), state["X"] > 0.0), boolean_math("AND", distance < intake, corridor(location, POSITION, sample_sheet))
+    def flight(step: Expr, held: Mapping[str, Expr]) -> Mapping[str, Expr]:
+        a, b = step / divisions, (step + 1.0) / divisions
+        start = axis + vector("SCALE", extent, a) + vector("SCALE", bend, a * (a - 1.0))
+        offset = vector("SCALE", extent + vector("SCALE", bend, a + b - 1.0), b - a)
+        hit, visible, obstruction = exposed(surface, obstacles, start, offset, face_id, clearance)
+        landed = reposition(selected(held["Air"], visible), hit.at("Hit Position", vector_socket))
+        landed = fields(
+            landed,
+            (name_face, hit.at("Attribute", int_socket)),
+            (name_normal, hit.at("Hit Normal", vector_socket)),
+            (name_sheet, index_field(surface, chart, hit.at("Attribute", int_socket), domain="FACE")),
+            (name_axis, vector("NORMALIZE", offset)),
         )
-        accepted = selected(head_rows, candidate)
-        catchment = compact(distance / math("MULTIPLY", intake, 1.0)) * alignment * math("MAXIMUM", state["Y"], 0.0)
-        caught = Expr(kind=bpy.types.GeometryNodeAttributeStatistic, inputs=(("Geometry", accepted), ("Attribute", catchment)), members={"data_type": "FLOAT", "domain": "POINT"}, socket="Sum")
-        allotted = ink["X"] * catchment / caught
-        received = stored(accepted, flow_name, xyz(allotted, 0.0, 0.0))
-        residual = xyz(switched(caught > 0.0, ink["X"], 0.0), ink["Y"], ink["Z"])
-        return {}, {contributions.name: draw(impact or contacts, sample_sheet, location, land_normal, residual), intake_rows.name: received}
+        return {"Air": selected(held["Air"], boolean_math("NOT", boolean_math("OR", hit, obstruction))), "Land": together(held["Land"], landed)}
 
-    impacts = foreach_zone(contacts, fields, (), (contributions, intake_rows), land).generated
-    supply_name = ".runoff_supply"
-    guide_rows, delivered = summed_at_points(head_rows, impacts[intake_rows.name], vertex, flow)
-    paths = stored(paths, supply_name, indexed(guide_rows, delivered, index)["X"], domain="CURVE")
-    entry = column(supply_name)
-    entering = entry * math("EXPONENT", -state["X"])
-    transmission = math("EXPONENT", -state["Y"])
-    moving = entering * transmission
-    absorbed = entering * (1.0 - transmission)
-    step_length = vector("DISTANCE", POSITION, previous(POSITION))
-    mottling = Expr(kind=bpy.types.ShaderNodeTexNoise, inputs=(("Vector", POSITION), ("Scale", 0.5 / pitch), ("Detail", 2.0)), socket="Fac")
-    spread = math("MULTIPLY", width, 1.0) * math("MAXIMUM", radius, 0.0) * (0.65 + 0.35 * math("SQRT", unit(entering))) * mixed(breakup, 1.0, 0.65 + 0.35 * mottling)
-    film_samples = xyz(moving * state["Z"], absorbed * state["Z"] * pitch / math("MAXIMUM", step_length, clearance), spread)
-    wet = stored(paths, flow_name, film_samples)
+    impacts = repeat_zone(divisions, (("Air", geometry_socket, launch), ("Land", geometry_socket, empty)), flight)["Land"]
+    routes = located(guides, frame)
+    cyclic = Expr.of(bpy.types.GeometryNodeInputSplineCyclic, socket_type=bool_socket)
+    routes = selected(routes, boolean_math("NOT", cyclic), domain="CURVE")
+    curve_length = Expr.of(bpy.types.GeometryNodeSplineLength, socket="Length")
 
-    def trail(_: Expr, curve: Expr | None, values: Mapping[str, Expr]) -> tuple[Mapping[str, Term], Mapping[str, Term]]:
-        wire = Expr.of(bpy.types.GeometryNodeCurveToMesh, curve or wet, socket_type=geometry_type)
-        live = selected(wire, boolean_math("AND", flow["X"] > 0.0, flow["Z"] > 0.0))
-        anchor, orientation, ink = segment_samples(live, POSITION, facing, flow)
-        return {}, {contributions.name: draw(samples_at_vertices(live), values["Sheet"], anchor, vector("NORMALIZE", orientation), ink)}
+    def curve(index_: Expr, at: Term) -> Expr:
+        return Expr(
+            kind=bpy.types.GeometryNodeSampleCurve,
+            inputs=(("Curves", routes), ("Length", at), ("Curve Index", index_), ("Value", radius_field)),
+            members={"mode": "LENGTH"},
+            socket="Position",
+            socket_type=vector_socket,
+        )
 
-    trails = foreach_zone(wet, ((SocketItem.of("Sheet", bpy.types.NodeSocketInt), sheet),), (), (contributions,), trail, domain="CURVE", selection=entry > 0.0).generated[contributions.name]
-    sums, coverage = summed_at_points(receivers, together(impacts[contributions.name], trails), vertex, flow)
-    dose = indexed(sums, coverage, index)
-    live = stored(geometry, attribute, mixed(unit(math("MULTIPLY", amount, dose["X"])), column(attribute), 1.0))
-    retained = stored(live, retained_attribute, mixed(unit(math("MULTIPLY", amount, dose["Y"])), column(retained_attribute), 1.0))
-    distinct_retained = boolean_math("AND", compare("NOT_EQUAL", retained_attribute, ""), compare("NOT_EQUAL", retained_attribute, attribute))
-    return switched(compare("GREATER_THAN", width, 0.0), geometry, switched(distinct_retained, live, retained))
+    start = curve(index, 0.0)
+    start_foot = closest(surface, start)
+    heads = Expr.of(bpy.types.GeometryNodePoints, size(routes, "CURVE", "Spline Count"), start_foot, socket_type=geometry_socket)
+    heads = fields(
+        heads,
+        (name_guide, index),
+        (name_sheet, sampled(surface, start_foot, chart)),
+        (name_normal, sampled(surface, start_foot, true_normal)),
+        (name_rate, xyz(switched(start_foot.at("Distance") < reach, 0.0, math("MAXIMUM", start.at("Value"), 0.0)))),
+    )
+    rows = SocketItem.of("Rows", geometry_socket)
+    marks = SocketItem.of("Marks", geometry_socket)
 
+    def inputs(*items: tuple[str, Expr]) -> tuple[tuple[SocketItem, Expr], ...]:
+        return tuple((SocketItem.of(name, field.socket_type), field) for name, field in items)
 
-# --- [EXPORTS] -------------------------------------------------------------------------------
+    def intake_at(_: Expr, element: Expr | None, values: Mapping[str, Expr]) -> tuple[Mapping[str, Term], Mapping[str, Term]]:
+        spot, facing, group, flux, incoming = (values[name] for name in ("Position", "Normal", "Sheet", "Dose", "Direction"))
+        dist = vector("DISTANCE", POSITION, spot)
+        alignment = unit(vector("DOT_PRODUCT", normal, facing))
+        receiving = boolean_math("AND", compare("EQUAL", sheet, group), boolean_math("AND", dist < inlet, corridor(spot, POSITION, group, reach)))
+        catch = profile(unit((dist / inlet - 0.8) / 0.2)) * alignment * rate["X"]
+        candidates = selected(heads, receiving)
+        captured = unit(total(candidates, catch, "Max"))
+        diverted = stored(candidates, name_dose, xyz(flux["X"] * captured * catch / total(candidates, catch)))
+        incidence = unit(-vector("DOT_PRODUCT", incoming, facing))
+        brush = radius * (1.0 + 0.5 * incidence)
+        soak = 1.0 - math("EXPONENT", -absorption * brush * unit(sampled(surface, spot, optional_field(uptake_mask, 1.0))))
+        residual = flux["X"] * (1.0 - captured) * (1.0 - soak)
+        origin_rows = stored(selected(element or impacts, residual > 0.0), name_guide, integer_math("SUBTRACT", 0, 1))
+        count = switched(compare("GREATER_THAN", breakup, 0.0), 1, 3)
+        fan = Expr(kind=bpy.types.GeometryNodeDuplicateElements, inputs=(("Geometry", origin_rows), ("Amount", count)), members={"domain": "POINT"}, socket="Geometry", socket_type=geometry_socket)
+        lateral = fan.at("Duplicate Index", int_socket) - 0.5 * (count - 1.0)
+        transverse = vector("NORMALIZE", vector("CROSS_PRODUCT", facing, down - vector("PROJECT", down, facing) + incoming - vector("PROJECT", incoming, facing)))
+        displaced = spot + vector("SCALE", transverse, lateral * brush * unit(breakup))
+        location, side, attached = project(displaced, group)
+        spray = selected(fan, attached)
+        bias = profile(lateral * 0.65)
+        local = fields(spray, (name_normal, side), (name_dose, xyz(residual * bias / total(spray, bias))))
+        local = reposition(local, location)
+        contact = stored(element or impacts, name_ink, xyz(flux["X"] * (1.0 - 0.5 * captured) * (1.0 - soak), flux["X"] * soak, brush))
+        return {}, {rows.name: selected(together(diverted, local), dose["X"] > 0.0), marks.name: contact}
+
+    starts = foreach_zone(impacts, inputs(("Position", POSITION), ("Normal", normal), ("Sheet", sheet), ("Dose", dose), ("Direction", axis)), (), (rows, marks), intake_at).generated
+
+    def flow_step(step: Expr, held: Mapping[str, Expr]) -> Mapping[str, Expr]:
+        along = (step + 1.0) * pitch
+        route = curve(guide, along)
+        guided = boolean_math("AND", guide > -1, along < index_field(routes, curve_length, guide, domain="CURVE") + pitch)
+        downhill = down - vector("PROJECT", down, normal)
+        speed = unit(vector("LENGTH", downhill))
+        entry = axis - vector("PROJECT", axis, normal)
+        direction = vector("NORMALIZE", switched(guided, downhill + entry * (1.0 - speed), route - POSITION))
+        cross = vector("NORMALIZE", vector("CROSS_PRODUCT", normal, direction))
+        noise = metric_noise(POSITION, radius * 2.0)
+        variation = unit(breakup) * (2.0 * noise - 1.0)
+        drift = vector("SCALE", cross, math("MAXIMUM", math("MULTIPLY", migration, scale), 0.0) * (variation + vector("DOT_PRODUCT", down, cross)))
+        desired = switched(guided, POSITION + vector("SCALE", direction, pitch) + drift * (pitch / reach), route + drift)
+        landing, facing, supported = project(desired, sheet)
+        advances = vector("DISTANCE", landing, POSITION) > clearance
+        descending = vector("DOT_PRODUCT", down, landing - POSITION) > -clearance
+        adheres = vector("DOT_PRODUCT", facing, down) < 0.5
+        attached = boolean_math("AND", boolean_math("AND", supported, adheres), corridor(POSITION, landing, sheet, pitch * 0.25))
+        intervenes = raycast(obstacles, POSITION + vector("SCALE", normal, clearance), landing - POSITION, face_id)
+        clear = boolean_math("NOT", intervenes)
+        on_surface = boolean_math("AND", boolean_math("AND", attached, advances), boolean_math("AND", descending, clear))
+        leap_start = POSITION + vector("SCALE", vector("NORMALIZE", desired - POSITION), pitch) + vector("SCALE", normal, clearance)
+        leap, recontact, _ = exposed(surface, obstacles, leap_start, vector("SCALE", down, vector("LENGTH", extent)), face_id, clearance)
+        leaves_lip = boolean_math("OR", boolean_math("NOT", attached), boolean_math("AND", boolean_math("NOT", advances), speed > 0.0))
+        arrives = boolean_math("OR", on_surface, boolean_math("AND", recontact, boolean_math("AND", clear, leaves_lip)))
+        next_normal = switched(on_surface, leap.at("Hit Normal", vector_socket), facing)
+        next_location = switched(on_surface, leap.at("Hit Position", vector_socket), landing)
+        next_sheet = switched(on_surface, index_field(surface, chart, leap.at("Attribute", int_socket), domain="FACE"), sheet)
+        uptake_at = optional_field(uptake_mask, 1.0)
+        effective_uptake = absorption * unit(sampled(surface, next_location, uptake_at, chart=chart, sheet=next_sheet))
+        loss = 1.0 - math("EXPONENT", -effective_uptake * pitch * (2.0 - speed))
+        spreading = mixed(guided, 1.0, math("MAXIMUM", route.at("Value"), 0.0))
+        brush = radius * spreading * (1.0 + 0.5 * (1.0 - speed) + 0.5 * variation)
+        load = dose["X"] * unit(15.0 * pitch / (16.0 * brush))
+        water = dose["X"] * (1.0 - loss)
+        state = (
+            (name_normal, next_normal),
+            (name_sheet, next_sheet),
+            (name_guide, switched(on_surface, integer_math("SUBTRACT", 0, 1), guide)),
+            (name_ink, xyz(load * (1.0 - loss), load * loss, brush)),
+            (name_axis, direction),
+            (name_dose, xyz(water)),
+        )
+        prepared, captured = capture(selected(held["Flow"], arrives), "POINT", dict(state) | {"Position": next_location})
+        advancing = reposition(fields(prepared, *((name, captured[name]) for name, _ in state)), captured["Position"])
+        pooling = selected(held["Flow"], boolean_math("AND", boolean_math("NOT", arrives), speed < 1.0))
+        pinned = dose["X"] * (1.0 - speed)
+        pooling_radius = radius * (2.0 - speed)
+        wetting = math("EXPONENT", -absorption * pooling_radius * unit(sampled(surface, POSITION, uptake_at, chart=chart, sheet=sheet)))
+        pooling = fields(pooling, (name_ink, xyz(pinned * wetting, pinned * (1.0 - wetting), pooling_radius)), (name_dose, xyz()))
+        return {"Flow": advancing, "Marks": together(held["Marks"], advancing, pooling)}
+
+    distance = math("MAXIMUM", vector("LENGTH", extent), total(routes, curve_length, "Max", domain="CURVE"))
+    iterations = switched(strong, 0, float_to_int(distance / pitch, rounding_mode="CEILING"))
+    strokes = repeat_zone(iterations, (("Flow", geometry_socket, starts[rows.name]), ("Marks", geometry_socket, starts[marks.name])), flow_step)["Marks"]
+    bearings = points(fields(surface, (name_id, index), (name_normal, true_normal), (name_sheet, chart), (name_rate, xyz())))
+    vertex_count = size(surface, "MESH", "Point Count")
+    face_sites = points(fields(surface, (name_id, integer_math("ADD", index, vertex_count)), (name_normal, true_normal), (name_sheet, chart), (name_rate, xyz(area)), domain="FACE"), mode="FACES")
+    physical = compare("NOT_EQUAL", supply_attribute, "")
+    ordered = Expr(
+        kind=bpy.types.GeometryNodeSortElements,
+        inputs=(("Geometry", together(bearings, face_sites)), ("Sort Weight", identity)),
+        members={"domain": "POINT"},
+        socket="Geometry",
+        socket_type=geometry_socket,
+    )
+    receivers = switched(physical, bearings, ordered)
+
+    def mark(_: Expr, _element: Expr | None, values: Mapping[str, Expr]) -> tuple[Mapping[str, Term], Mapping[str, Term]]:
+        spot, group, facing, direction, brush, flux, contact_face = (values[name] for name in ("Position", "Sheet", "Normal", "Direction", "Ink", "Dose", "Face"))
+        delta = POSITION - spot
+        lift = vector("DOT_PRODUCT", delta, facing)
+        tangent = delta - vector("SCALE", facing, lift)
+        along = vector("DOT_PRODUCT", tangent, vector("NORMALIZE", direction - vector("PROJECT", direction, facing)))
+        alignment = unit(vector("DOT_PRODUCT", normal, facing))
+        exact = compare("EQUAL", identity, integer_math("ADD", contact_face, vertex_count))
+        within = boolean_math("AND", compare("EQUAL", sheet, group), vector("LENGTH", delta) < 2.0 * brush["Z"])
+        candidates = selected(receivers, boolean_math("OR", exact, within))
+        planar = vector("DOT_PRODUCT", tangent, tangent)
+        radial = math("SQRT", math("MAXIMUM", planar - 0.4 * along * along, 0.0)) / brush["Z"]
+        affinity = alignment * unit(1.0 - abs(lift) / (pitch + brush["Z"] * (1.0 - alignment)))
+        footprint = profile(radial) * affinity
+        film = footprint * brush["X"]
+        absorbed = profile(radial / 1.3) * affinity * brush["Y"]
+        weight = switched(exact, footprint, math("MAXIMUM", footprint, 1e-4))
+        measure = total(candidates, weight * rate["X"])
+        delivered = weight / measure
+        artist = switched(rate["X"] > 0.0, xyz(film, absorbed), xyz())
+        physical_rates = switched(rate["X"] > 0.0, xyz(), xyz(flux["Y"] * delivered, flux["Z"] * delivered))
+        return {}, {rows.name: fields(selected(candidates, boolean_math("OR", film + absorbed > 0.0, rate["X"] * flux["Y"] * weight > 0.0)), (name_ink, artist), (name_dose, physical_rates))}
+
+    deposits = foreach_zone(
+        strokes, inputs(("Position", POSITION), ("Sheet", sheet), ("Normal", normal), ("Direction", axis), ("Ink", ink), ("Dose", dose), ("Face", face)), (), (rows,), mark, selection=ink["Z"] > 0.0
+    ).generated[rows.name]
+    flag = Expr.of(bpy.types.FunctionNodeInputBool, members={"boolean": True}, socket_type=bool_socket)
+    representatives, ownership = capture(receivers, "POINT", {"Owner": flag})
+
+    def sum_at_sites(field: Expr) -> Expr:
+        return Expr(
+            kind=bpy.types.GeometryNodeAccumulateField,
+            inputs=(("Value", field), ("Group Index", identity)),
+            members={"data_type": "FLOAT_VECTOR", "domain": "POINT"},
+            socket="Total",
+            socket_type=vector_socket,
+        )
+
+    merged, sums = capture(together(representatives, deposits), "POINT", {"Coverage": sum_at_sites(ink), "Inlet": sum_at_sites(dose)})
+    reduced = selected(merged, ownership["Owner"])
+    coverage = index_field(reduced, sums["Coverage"], index)
+    live = stored(geometry, attribute, mixed(unit(math("MULTIPLY", amount, coverage["X"])), column(attribute), 1.0))
+    retained = stored(live, retained_attribute, mixed(unit(math("MULTIPLY", amount, coverage["Y"])), column(retained_attribute), 1.0))
+    distinct = boolean_math("AND", compare("NOT_EQUAL", retained_attribute, ""), compare("NOT_EQUAL", retained_attribute, attribute))
+    output = switched(distinct, live, retained)
+    supply = index_field(reduced, sums["Inlet"], integer_math("ADD", index, vertex_count))
+    supplied = stored(output, supply_attribute, supply["X"], domain="FACE")
+    solute = stored(supplied, concentration_attribute, supply["Y"] / supply["X"], domain="FACE")
+    metric = switched(compare("NOT_EQUAL", concentration_attribute, ""), supplied, solute)
+    return switched(boolean_math("AND", radius > 0.0, scale > 0.0), geometry, switched(physical, output, metric))
+
 
 __all__ = ["deposition", "runoff"]

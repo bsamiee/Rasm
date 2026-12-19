@@ -17,7 +17,9 @@ from rasm.blender.materials.closures import surface, uv_frame
 from rasm.blender.materials.deposition import deposition, runoff
 from rasm.blender.materials.surfaces import relief, SurfaceFields
 from rasm.blender.materials.textures import Textured
-from rasm.blender.nodes.groups import executed, modified
+from rasm.blender.nodes.addressing import InterfaceKeys
+from rasm.blender.nodes.groups import executed, grouped, modified
+from rasm.blender.nodes.terms import Scalar, Term
 from rasm.blender.nodes.trees import tree_of
 from rasm.blender_host.bench.scenes import digest_node_tree, emission_plane
 from rasm.blender_host.pixels import write_exr
@@ -64,19 +66,30 @@ def test_texture_set_retains_one_tiled_image_and_its_editable_bindings(identity:
     assert any(isinstance(link.to_node, bpy.types.ShaderNodeBsdfOpenPBR) and link.to_socket is not None and link.to_socket.name == "Specular Roughness" for link in tree.links)
 
 
-def test_bake_reads_named_uv_and_restores_shared_material(identity: Identity, scene: bpy.types.Scene) -> None:
-    """A bake on a nonactive UV must leave the artist's shared mesh, material and render engine intact."""
+type Receiver = tuple[bpy.types.Object, bpy.types.Material, bpy.types.MeshUVLoopLayer]
+
+
+@pytest.fixture
+def receiver_uv(scene: bpy.types.Scene) -> Receiver:
+    """A shared material on a quad covering one complete UV tile."""
     receiver, _ = emission_plane(scene, size=2.0, name="Receiver")
+    mesh, material = receiver.data, receiver.active_material
+    assert isinstance(mesh, bpy.types.Mesh)
+    assert material is not None
+    uv = mesh.uv_layers.new(do_init=False)
+    assert uv is not None
+    uv.uv.foreach_set("vector", (0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0))
+    return receiver, material, uv
+
+
+def test_bake_reads_named_uv_and_restores_shared_material(identity: Identity, scene: bpy.types.Scene, receiver_uv: Receiver) -> None:
+    """A bake on a nonactive UV must leave the artist's shared mesh, material and render engine intact."""
+    receiver, material, uv = receiver_uv
     mesh = receiver.data
     assert isinstance(mesh, bpy.types.Mesh)
     original = mesh.uv_layers.new(do_init=False)
-    uv = mesh.uv_layers.new(do_init=False)
-    assert uv is not None
     assert original is not None
-    uv.uv.foreach_set("vector", (0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, 1.0))
     mesh.uv_layers.active = original
-    material = receiver.active_material
-    assert material is not None
     before = digest_node_tree(settled(tree_of(material))), scene.render.engine
     target = bpy.data.images.new("Coordinates", 16, 16, float_buffer=True, is_data=True)
     coordinates, _ = uv_frame(uv.name)
@@ -89,6 +102,23 @@ def test_bake_reads_named_uv_and_restores_shared_material(identity: Identity, sc
     assert receiver.active_material == material
     assert mesh.uv_layers.active == original
     assert (digest_node_tree(settled(tree_of(material))), scene.render.engine) == before
+
+
+def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(identity: Identity, receiver_uv: Receiver) -> None:
+    """The output can share its declaration key with both the input and its enclosing panel."""
+
+    @grouped(kind=bpy.types.ShaderNodeTree, panels={"height_m": ("height_m",)})
+    def cut(height_m: Scalar) -> dict[str, Term]:
+        return SurfaceFields(height_m=height_m).outputs(1.0)
+
+    receiver, material, uv = receiver_uv
+    depth = -0.01425
+    tree = settled(tree_of(settled(surface(material, cut(depth), identity))))
+    group = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeGroup))
+    keys = settled(InterfaceKeys.of_node(group, identity))
+    settled(keys.socket("height_m", side="OUTPUT")).name = "Wear"
+    maps = settled(baked_maps(bpy.context, receiver, {"height_m": Bake(image=(26, 13))}, uv_map=uv.name, identity=identity, groups={material: group}))
+    numpy.testing.assert_allclose(settled(pixels(maps["height_m"]))[..., :3], depth)
 
 
 def test_deposited_mask_stays_on_receiver(identity: Identity, linked: Callable[[bpy.types.Mesh | bpy.types.Curve], bpy.types.Object]) -> None:

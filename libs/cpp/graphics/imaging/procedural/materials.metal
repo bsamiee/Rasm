@@ -1,3 +1,4 @@
+#include "graphics/effects/materials/concrete.h"
 #include "graphics/effects/materials/fibers.h"
 #include "graphics/effects/materials/masonry.h"
 #include "graphics/effects/materials/metals.h"
@@ -15,6 +16,7 @@ template <typename Pattern>
     metal::texture2d<float, metal::access::read> positions [[texture(4)]],
     metal::texture2d<uint, metal::access::read> charts [[texture(5)]],
     metal::texture2d<float, metal::access::read> source [[texture(6)]],
+    metal::texture2d<float, metal::access::write> coating [[texture(7)]],
     const device Pattern& pattern [[buffer(0)]]) {
     const uint2 pixel = grid_position();
     const Material_field field{pattern.record.finish, material_payload(pattern)};
@@ -28,6 +30,9 @@ template <typename Pattern>
     const float2 orientation = projected ? material_orientation(pattern, surface.orientation, surface_axes(place.at)) : surface.orientation;
     direction.write(float4(orientation * float2(1.0F, -1.0F), surface.anisotropy_weight * field.finish.anisotropy, surface.sheen), pixel);
     features.write(surface.features, pixel);
+    each(0U, uint(!metal::is_null_texture(coating)), 1U, [&](const uint) {
+        coating.write(float4(surface.coat_weight, surface.coat_roughness, surface.coat_height, field.finish.dielectric_f0), pixel);
+    });
 }
 
 INSTANTIATE_KERNEL("bake_paper", bake, Paper);

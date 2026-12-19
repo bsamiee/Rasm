@@ -139,10 +139,11 @@ extension MaterialEffect {
             panelSize: SIMD2<Float>, tieGrid: SIMD2<UInt16>, tieRadius: Float, boardWidth: Float, boardRelief: Float, jointWidth: Float, porePitch: Float, poreDensity: Float, stainAngle: Float,
             stainStrength: Float, base: Color, stain: Color, recess: Color, poreRadii: ClosedRange<Float>? = nil, aggregateRadii: ClosedRange<Float>? = nil, poreDepth: Float? = nil,
             aggregatePitch: Float? = nil, aggregateRelief: Float? = nil, aggregateExposure: Float = 0.75, aggregateRoughness: Float? = nil, jointDepth: Float? = nil, tieDepth: Float? = nil,
-            boardAngle: Float = 0, stainScale: Float? = nil)
+            boardAngle: Float = 0, stainScale: Float? = nil, removalDepth: Float = 0, aggregateCover: Float = 0, pasteRelief: Float = 0, wash: Float = 0, fracture: Float = 0, poreAspect: Float = 1,
+            poreClustering: Float = 0, aggregateLight: Color? = nil, aggregateDark: Color? = nil)
         case masonry(
             bond: MasonryBond, module: SIMD2<Float>, origin: SIMD2<Float>, stagger: Float, mortarWidth: Float, depth: Float, light: Color, dark: Color, mortar: Color, arris: Float? = nil,
-            spall: Float = 0, mortarCrown: Float = 0, mortarRoughness: Float = 0.85)
+            spall: Float = 0, mortarCrown: Float = 0, mortarRoughness: Float = 0.85, faceRelief: Float = 0, facePitch: Float? = nil, faceAngle: Float = 0, faceStretch: Float = 1)
         case fabric(weave: Weave, threadsPerMeter: SIMD2<Float>, twist: Float, threadHeight: Float, warp: Color, weft: Color, yarnWidths: SIMD2<Float> = .one, crimp: Float = 0.28)
         case liquidMetal(speed: Float, flowScale: Float, displacement: Float, radius: Float, shape: LiquidShape, tint: Color)
         case metalFlake(
@@ -150,7 +151,8 @@ extension MaterialEffect {
             tintRange: ClosedRange<Float> = 0.42...1, embedDepth: Float? = nil, centerJitter: Float = 0.64, radiusVariation: Float = 0.3)
         case ceramic(
             tileSize: SIMD2<Float>, joint: Float, depth: Float, crackleScale: Float, crackleWidth: Float, pooling: Float, crackle: Float, glaze: Color, absorption: Color, mortar: Color,
-            glazeThickness: Float? = nil, poolReach: Float? = nil, crackleDepth: Float? = nil, mortarRoughness: Float = 0.85)
+            glazeThickness: Float? = nil, poolReach: Float? = nil, crackleDepth: Float? = nil, mortarRoughness: Float = 0.85, body: Color? = nil, spall: Float = 0, arris: Float? = nil,
+            bodyRoughness: Float? = nil, glazeRoughness: Float? = nil)
         case terrazzo(
             chipSize: ClosedRange<Float>, density: Float, chipRelief: Float, binder: Color, chips: [Color], grading: Float = 0.5, angularity: Float = 0.75, chipRoughness: Float? = nil,
             wear: Float = 0.3)
@@ -230,18 +232,23 @@ extension MaterialEffect.Pattern {
             }
         case .concrete(
             let panel, let holes, let tie, let board, let relief, let joint, let pitch, let density, let angle, let strength, let base, let stain, let recess, let poreRadii, let aggregateRadii,
-            let poreDepth, let aggregatePitch, let aggregateRelief, let aggregateExposure, let aggregateRoughness, let jointDepth, let tieDepth, let boardAngle, let stainScale):
+            let poreDepth, let aggregatePitch, let aggregateRelief, let aggregateExposure, let aggregateRoughness, let jointDepth, let tieDepth, let boardAngle, let stainScale, let removalDepth,
+            let aggregateCover, let pasteRelief, let wash, let fracture, let poreAspect, let poreClustering, let aggregateLight, let aggregateDark):
             let aggregate = max(aggregatePitch ?? (0.45 * pitch), least)
-            return MaterialShader(.concrete, colors: [base, stain, recess]) { finish, color, _ in
+            return MaterialShader(.concrete, colors: Set([base, stain, recess, aggregateLight, aggregateDark].compactMap(\.self))) { finish, color, _ in
                 ConcreteRecord(
                     finish: finish, base: color(base), stain: color(stain), recess: color(recess), panel: positive(panel), ties: SIMD2<Float>(holes), tieRadius: max(tie, 0),
                     boardWidth: max(board, least), boardRelief: relief, jointWidth: max(joint, 0), porePitch: max(pitch, least), poreDensity: unit(density), stainAngle: angle,
                     stainStrength: unit(strength), poreSizes: poreRadii.map(limits) ?? SIMD2(0.06, 0.19) * pitch, aggregateSizes: aggregateRadii.map(limits) ?? SIMD2(0.19, 0.43) * aggregate,
                     poreDepth: max(poreDepth ?? (0.08 * pitch), 0), aggregatePitch: aggregate, aggregateRelief: aggregateRelief ?? (0.045 * aggregate), aggregateExposure: unit(aggregateExposure),
-                    aggregateRoughness: unit(aggregateRoughness ?? finish.roughness), jointDepth: max(jointDepth ?? (0.7 * joint), 0), tieDepth: max(tieDepth ?? (0.35 * tie), 0),
-                    boardAngle: boardAngle, stainScale: max(stainScale ?? board, least))
+                    aggregateRoughness: unit(aggregateRoughness ?? finish.roughness), jointDepth: jointDepth ?? (0.7 * joint), tieDepth: max(tieDepth ?? (0.35 * tie), 0), boardAngle: boardAngle,
+                    stainScale: max(stainScale ?? board, least), removalDepth: max(removalDepth, 0), aggregateCover: max(aggregateCover, 0), pasteRelief: pasteRelief, wash: unit(wash),
+                    fracture: unit(fracture), poreAspect: unit(poreAspect), poreClustering: unit(poreClustering), aggregateLight: aggregateLight.map(color) ?? .zero,
+                    aggregateDark: aggregateDark.map(color) ?? .zero)
             }
-        case .masonry(let bond, let size, let origin, let stagger, let mortar, let depth, let light, let dark, let joints, let arris, let spall, let mortarCrown, let mortarRoughness):
+        case .masonry(
+            let bond, let size, let origin, let stagger, let mortar, let depth, let light, let dark, let joints, let arris, let spall, let mortarCrown, let mortarRoughness, let faceRelief,
+            let facePitch, let faceAngle, let faceStretch):
             let (function, courses): (MaterialFunction, [MasonryCourseRecord]) =
                 switch bond {
                 case .patterned(let courses) where !courses.isEmpty: (.patternedBond, courses.map { course in MasonryCourseRecord(offset: course.offset, brickWidth: max(course.brickWidth, 0.1)) })
@@ -254,8 +261,8 @@ extension MaterialEffect.Pattern {
             } record: { finish, color, _ in
                 MasonryRecord(
                     finish: finish, light: color(light), dark: color(dark), mortar: color(joints), module: positive(size), origin: origin, stagger: stagger, mortarWidth: max(mortar, least),
-                    depth: max(depth, 0), courses: UInt32(courses.count), arris: max(arris ?? (0.2 * mortar), 0), spall: max(0, spall), mortarCrown: mortarCrown, mortarRoughness: unit(mortarRoughness)
-                )
+                    depth: max(depth, 0), courses: UInt32(courses.count), arris: max(arris ?? (0.2 * mortar), 0), spall: max(0, spall), mortarCrown: mortarCrown,
+                    mortarRoughness: unit(mortarRoughness), faceRelief: faceRelief, facePitch: max(facePitch ?? mortar, least), faceAngle: faceAngle, faceStretch: max(faceStretch, 1))
             }
         case .fabric(let weave, let counts, let twist, let height, let warp, let weft, let yarnWidths, let crimp):
             let words = (0..<Int(shader_weave_words)).map { word in
@@ -286,12 +293,15 @@ extension MaterialEffect.Pattern {
                     radiusVariation: unit(radiusVariation))
             }
         case .ceramic(
-            let tile, let edge, let depth, let scale, let width, let pool, let crackle, let glaze, let absorption, let mortar, let glazeThickness, let poolReach, let crackleDepth, let mortarRoughness):
-            return MaterialShader(.ceramic, colors: [glaze, absorption, mortar]) { finish, color, _ in
+            let tile, let edge, let depth, let scale, let width, let pool, let crackle, let glaze, let absorption, let mortar, let glazeThickness, let poolReach, let crackleDepth, let mortarRoughness,
+            let body, let spall, let arris, let bodyRoughness, let glazeRoughness):
+            return MaterialShader(.ceramic, colors: [glaze, absorption, mortar, body ?? glaze]) { finish, color, _ in
                 CeramicRecord(
                     finish: finish, glaze: color(glaze), absorption: color(absorption), mortar: color(mortar), tile: positive(tile), joint: max(edge, 0), depth: max(depth, 0),
                     crackleScale: max(scale, least), crackleWidth: max(width, 0), pooling: max(pool, 0), crackle: unit(crackle), glazeThickness: max(glazeThickness ?? (0.1 * depth), 0),
-                    poolReach: max(poolReach ?? depth, 0), crackleDepth: max(crackleDepth ?? width, 0), mortarRoughness: unit(mortarRoughness))
+                    poolReach: max(poolReach ?? depth, 0), crackleDepth: max(crackleDepth ?? width, 0), mortarRoughness: unit(mortarRoughness), spall: max(0, spall),
+                    arris: max(arris ?? (0.2 * edge), 0), bodyRoughness: unit(bodyRoughness ?? finish.roughness), glazeRoughness: unit(glazeRoughness ?? finish.coatRoughness),
+                    body: color(body ?? glaze))
             }
         case .terrazzo(let size, let density, let relief, let binder, let chips, let grading, let angularity, let chipRoughness, let wear):
             let palette = chips.isEmpty ? [binder] : chips
