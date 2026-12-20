@@ -111,12 +111,14 @@ public closed record CanvasExtension {
         public HostEvent<Unit> Changed { get; init; } = HostEvent.Empty<Unit>();
 
         internal IO<Unit> Paint(Canvas canvas)
-            => IO.lift(static () => Atom(Option<WireTrace>.None)).Bind(traced =>
-                CanvasPass.BeforeWires.Within(canvas, (args, document) => {
-                    WireTrace trace = Traced(document, traced.Value);
-                    _ = traced.Swap(_ => Some(trace));
+            => IO.lift(() => {
+                Option<WireTrace> prior = None;
+                return CanvasPass.BeforeWires.Within(canvas, (args, document) => {
+                    WireTrace trace = Traced(document, prior);
+                    prior = Some(trace);
                     Drawn(args, canvas.VisibleFrame, trace);
-                }) >> Changed.PerTurn().Within(_ => IO.lift(canvas.ScheduleRedraw)));
+                }) >> Changed.PerTurn().Within(_ => IO.lift(canvas.ScheduleRedraw));
+            }).Flatten();
 
         private WireTrace Traced(Document document, Option<WireTrace> prior) {
             Type? kind = WireShape.ShapeType;
@@ -210,7 +212,7 @@ public closed record CanvasExtension {
         => from buttons in IO.lift(() => canvas.FloatingButtons)
            from valid in IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(item.Id)
                && (item.Command.Action is CanvasAction.Run or CanvasAction.Edit or CanvasAction.Toggle or CanvasAction.Number
-                   || item.Command.Action is CanvasAction.Picked && item.Placement is FloatingPlacement.Object)
+                   || (item.Command.Action is CanvasAction.Picked && item.Placement is FloatingPlacement.Object))
                && (item.Placement switch {
                    FloatingPlacement.Corner corner => Enum.IsDefined(corner.Position) && corner.Position is not FloatingPosition.Anchored,
                    FloatingPlacement.Anchor anchor => Finite(anchor.ContentPoint),
@@ -232,7 +234,7 @@ public closed record CanvasExtension {
                CanvasAction.Number number => Numeric(canvas, item, created, number),
                CanvasAction.Toggle toggle => toggle.State.Read.Bind(colour) >> toggle.State.Changed(colour)
                    >> CanvasAppearance.Watch(canvas).Within(_ => toggle.State.Read.Bind(colour)),
-               _ => unitIO,
+               CanvasAction.Picked or CanvasAction.Run or CanvasAction.Choice or CanvasAction.Group or CanvasAction.Edit => unitIO,
            }
            from refreshed in refresh >> CanvasEvents.Follow(canvas, refresh)
                >> (item.Changed + HostEvent.Of<ProjectionChangedEventArgs>(handler => canvas.ProjectionChanged += handler,
@@ -262,7 +264,7 @@ public closed record CanvasExtension {
                 .Map(anchor => new FloatingTarget(document, Anchor: Some(anchor))),
             ( { } document, FloatingPlacement.Object item) when item.Query.Find(document) is [var owner]
                 && item.Locate(owner.Attributes) is var anchor && Finite(anchor) => new FloatingTarget(document, owner, Some(anchor)),
-            _ => None,
+            (_, FloatingPlacement.Target or FloatingPlacement.Object) => None,
         };
 
     private static FloatingButton Added(Canvas canvas, Floating item, FloatingButtonCollection buttons) {
@@ -273,13 +275,15 @@ public closed record CanvasExtension {
             pressed = args.Buttons is MouseButtons.Primary ? Target(button).ValueUnsafe() : null;
             return pressed is null ? Response.Ignored : item.MouseDown.Map(relay => relay(button, args)).IfNone(Response.Ignored);
         }
+
         Response Up(FloatingButton button, MouseEventArgs args)
             => Target(button).Exists(target => target.Matches(pressed)) ? item.MouseUp.Map(relay => relay(button, args)).IfNone(Response.Ignored) : Response.Ignored;
         Response Click(FloatingButton button, MouseEventArgs _) {
-            FloatingTarget? prior = Interlocked.Exchange(ref pressed, null);
+            FloatingTarget? prior = Interlocked.Exchange(ref pressed, value: null);
             return Target(button).Filter(target => target.Matches(prior)).Map(target => item.Command.Execute(canvas, target.Pick).Return(Response.Handled))
                 .IfNone(Response.Ignored);
         }
+
         string info = item.Command.Nomen.Info;
         IIcon? icon = item.Command.Icon.ValueUnsafe();
         Color? colour = item.Colour.ToNullable();
@@ -344,7 +348,7 @@ public closed record CanvasExtension {
         guard.KeyDownHook += args => args is { IsChar: true, Key: Keys.Delete or Keys.Backspace }
             && DeletesRestricted(canvas.AllowedActions) && canvas.Document is { } document &&
             !document.Objects.Forwards.Any(static item => item.Attributes is IResponsive { Responder.HasFocus: true })
-                ? Session.Run(DeleteRestricted(document, canvas.AllowedActions)).Return(Response.Handled)
+                ? ignore(Session.Run(DeleteRestricted(document, canvas.AllowedActions))).Return(Response.Handled)
                 : Response.Ignored;
         guard.MouseDownHook += args => args.Buttons is MouseButtons.Primary
             && ((canvas.CursorMode is CursorMode.EditActive && !canvas.AllowedActions.AllowObjectResponse)
@@ -409,7 +413,7 @@ internal static class CanvasEvents {
         => from scope in IO.env
            let subscription = new DocumentSync.Attachment<Document>(attach)
            let open = IO.lift(() => canvas.Document).Bind(subscription.Set).OnMainThread.Scoped(Some(scope))
-           from released in Scopes.Released(subscription.Set(null).OnMainThread)
+           from released in Scopes.Released(subscription.Set(target: null).OnMainThread)
            from changed in DocumentChanged(canvas).Within(_ => open)
            from mounted in open
            select unit;

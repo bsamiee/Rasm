@@ -80,7 +80,7 @@ public sealed record CanvasDrag(Func<CanvasPointer, IO<Unit>> Move, IO<Unit> Res
         Response Update(CanvasPointer sample, bool force = false, bool releasing = false) {
             return phase.Value switch {
                 DragPhase.Idle => Settle(),
-                DragPhase.Held held => Advance(held, sample.ContentLocation != held.Last.ContentLocation || !releasing && sample.Pressure != held.Last.Pressure),
+                DragPhase.Held held => Advance(held, sample.ContentLocation != held.Last.ContentLocation || (!releasing && sample.Pressure != held.Last.Pressure)),
             };
 
             Response Advance(DragPhase.Held held, bool changed)
@@ -96,8 +96,8 @@ public sealed record CanvasDrag(Func<CanvasPointer, IO<Unit>> Move, IO<Unit> Res
             => (phase.Value, args.Buttons) switch {
                 (DragPhase.Held, _) => Response.Handled,
                 (DragPhase.Idle { Pending: true }, _) => Settle(),
-                (_, not MouseButtons.Primary) => Response.Ignored,
-                _ => Grab(CanvasPointer.From(args), Optional(control())),
+                (DragPhase.Idle, MouseButtons.Primary) => Grab(CanvasPointer.From(args), Optional(control())),
+                (DragPhase.Idle, _) => Response.Ignored,
             };
 
         Response Grab(CanvasPointer press, Option<FlexControl> host)
@@ -115,7 +115,7 @@ public sealed record CanvasDrag(Func<CanvasPointer, IO<Unit>> Move, IO<Unit> Res
                     Response.Release => Response.Release,
                     _ => Finish(static drag => drag.Commit | @catch(error => drag.Restore >> IO.fail<Unit>(error))),
                 },
-                _ => Response.Handled,
+                (DragPhase.Held, _) => Response.Handled,
             };
 
         void Projected(object? sender, ProjectionChangedEventArgs args)
@@ -123,7 +123,7 @@ public sealed record CanvasDrag(Func<CanvasPointer, IO<Unit>> Move, IO<Unit> Res
                 DragPhase.Held { Moved: true } held when sender is FlexControl host && Update(held.Last.At(held.Host), force: true) is Response.Release
                     => Enter(new DragPhase.Idle(Pending: responder.HasFocus), () => Optional(host.FocusObject)
                         .Filter(current => ReferenceEquals(current.Responder, responder)).Iter(host.PopFocus).Return(Response.Release)),
-                _ => Response.Ignored,
+                DragPhase.Held or DragPhase.Idle => Response.Ignored,
             };
 
         Response Key(KeyEventArgs args, bool down)
@@ -136,7 +136,13 @@ public sealed record CanvasDrag(Func<CanvasPointer, IO<Unit>> Move, IO<Unit> Res
                             .Return(Update(held.Last.At(held.Host), force: true)),
                         false => Response.Handled,
                     }),
-                (DragPhase.Held held, var key) => (Modifier(key), held.Moved) switch {
+                (DragPhase.Held held, var key) => (key switch {
+                    Keys.LeftShift or Keys.RightShift => Keys.Shift,
+                    Keys.LeftControl or Keys.RightControl => Keys.Control,
+                    Keys.LeftAlt or Keys.RightAlt => Keys.Alt,
+                    Keys.LeftApplication or Keys.RightApplication => Keys.Application,
+                    _ => Keys.None,
+                }, held.Moved) switch {
                     (Keys.None, _) or (_, false) => Response.Handled,
                     (var modifier, true) => Update(held.Last.At(held.Host) with { Modifiers = down ? args.Modifiers | modifier : args.Modifiers & ~modifier }),
                 },
@@ -165,15 +171,6 @@ public sealed record CanvasDrag(Func<CanvasPointer, IO<Unit>> Move, IO<Unit> Res
         }
         );
     }
-
-    private static Keys Modifier(Keys key)
-        => key switch {
-            Keys.LeftShift or Keys.RightShift => Keys.Shift,
-            Keys.LeftControl or Keys.RightControl => Keys.Control,
-            Keys.LeftAlt or Keys.RightAlt => Keys.Alt,
-            Keys.LeftApplication or Keys.RightApplication => Keys.Application,
-            _ => Keys.None,
-        };
 
     // --- [FRAMES]
 
@@ -260,7 +257,7 @@ internal sealed record CanvasSnap(Canvas Canvas, Lazy<SnappingConstraints> Const
 
     internal static IO<Unit> Cleared(Option<FlexControl> host)
         => IO.lift(() => Optional(host.ValueUnsafe() as Canvas).Iter(static canvas => {
-            canvas.SnapXAction = canvas.SnapYAction = null;
+            (canvas.SnapXAction, canvas.SnapYAction) = (null, null);
             canvas.ScheduleRedraw();
         }));
 
@@ -269,7 +266,7 @@ internal sealed record CanvasSnap(Canvas Canvas, Lazy<SnappingConstraints> Const
         Option<SnappingAction> vertical = snap(Orientation.Vertical);
         Canvas.SnapXAction = horizontal.ValueUnsafe();
         Canvas.SnapYAction = vertical.ValueUnsafe();
-        return horizontal.Map(static action => (Orientation.Horizontal, action)).ToSeq() + vertical.Map(static action => (Orientation.Vertical, action)).ToSeq();
+        return [.. horizontal.Map(static action => (Orientation.Horizontal, action)).ToSeq(), .. vertical.Map(static action => (Orientation.Vertical, action)).ToSeq()];
     }
 
     internal Func<Orientation, Option<SnappingAction>> Snaps(RectangleF box, SnappingRule rules) {
@@ -291,7 +288,7 @@ internal sealed record CanvasSnap(Canvas Canvas, Lazy<SnappingConstraints> Const
         RectangleF reach = low
             ? axis.Spanning(bounds, axis.Edge(bounds, 0f), float.Max(axis.Edge(bounds, 1f), axis.Edge(visible, 1f)))
             : axis.Spanning(bounds, float.Min(axis.Edge(bounds, 0f), axis.Edge(visible, 0f)), axis.Edge(bounds, 1f));
-        return (low || high) && (SnappingSettings.Current.Rules & rules) is not 0
+        return (low || high) && (SnappingSettings.Current.Rules & rules) is not SnappingRule.None
             ? Snaps(reach, rules)(axis).Filter(action => float.FusedMultiplyAdd(sign, axis.Delta(action), axis.Span(bounds)) is var span
                 && span >= axis.Extent(frame.MinimumSize) && span <= axis.Extent(frame.MaximumSize))
             : None;

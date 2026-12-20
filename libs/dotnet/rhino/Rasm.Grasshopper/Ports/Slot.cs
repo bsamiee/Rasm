@@ -79,7 +79,6 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
             Nomen = new Nomen(
                 Title.IfNone(() => Naming.Format<T>(access is Access.Item ? GrammarNumber.Singular : GrammarNumber.Plural, GrammarArticle.None, GrammarCasing.Upper)),
                 Help.IfNone(() => Naming.Format<T>(GrammarNumber.Singular, GrammarArticle.None, GrammarCasing.Upper))),
-            Code = key.ToString(),
             Access = access,
             Requirement = requirement,
             Wire = wire,

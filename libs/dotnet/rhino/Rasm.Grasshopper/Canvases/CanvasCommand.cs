@@ -4,6 +4,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Eto.Forms;
 using Grasshopper2.UI;
 using Grasshopper2.UI.Canvas;
+using Grasshopper2.UI.Flex;
 using Grasshopper2.UI.Icon;
 using Grasshopper2.UI.Slider;
 using Grasshopper2.Undo;
@@ -35,25 +36,22 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
             && Action switch {
                 CanvasAction.Picked => pick.IsSome,
                 CanvasAction.Edit => canvas.Document is not null,
-                _ => true,
+                CanvasAction.Run or CanvasAction.Number or CanvasAction.Toggle or CanvasAction.Group or CanvasAction.Choice => true,
             }
-            && pick.ForAll(hit => ReferenceEquals(hit.Document, canvas.Document) && Present(hit) && EnabledAt(hit));
+            && pick.ForAll(hit => ReferenceEquals(hit.Document, canvas.Document) && EnabledAt(hit) && hit.Kind switch {
+                Pick.None => true,
+                Pick.ForegroundObject or Pick.BackgroundObject => hit.Document.Objects.Find(hit.ObjectUnderPick) is not null,
+                Pick.Inlet => hit.Document.Objects.FindParameter(hit.InletUnderPick)?.Attributes is IParameterAttributes { HasInlet: true },
+                Pick.Outlet => hit.Document.Objects.FindParameter(hit.OutletUnderPick)?.Attributes is IParameterAttributes { HasOutlet: true },
+                Pick.Wire => WireRoute.Sockets(hit.Document, hit.WireUnderPick).IsSome,
+                _ => false,
+            });
 
     internal CanvasCommand Under(CanvasCommand parent)
         => this with {
             Requires = parent.Requires + Requires,
             Enabled = canvas => parent.Enabled(canvas) && Enabled(canvas),
             EnabledAt = pick => parent.EnabledAt(pick) && EnabledAt(pick),
-        };
-
-    private static bool Present(SelectionResult hit)
-        => hit.Kind switch {
-            Pick.None => true,
-            Pick.ForegroundObject or Pick.BackgroundObject => hit.Document.Objects.Find(hit.ObjectUnderPick) is not null,
-            Pick.Inlet => hit.Document.Objects.FindParameter(hit.InletUnderPick)?.Attributes is IParameterAttributes { HasInlet: true },
-            Pick.Outlet => hit.Document.Objects.FindParameter(hit.OutletUnderPick)?.Attributes is IParameterAttributes { HasOutlet: true },
-            Pick.Wire => WireRoute.Sockets(hit.Document, hit.WireUnderPick).IsSome,
-            _ => false,
         };
 
     public IO<Unit> Apply(Canvas canvas, Option<SelectionResult> pick = default)
@@ -93,7 +91,15 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
         };
 
     private Unit Ran(Canvas canvas, Option<SelectionResult> pick, Func<IO<Unit>> effect, Option<IO<Unit>> refresh, Keys accelerator) {
-        (Document? document, bool consumed) = (canvas.Document, accelerator is not Keys.None && canvas.ForwardMenuShortcut(accelerator));
+        Document? document = canvas.Document;
+        bool consumed = accelerator is not Keys.None && Optional(document).Bind(current =>
+            Optional(current.Objects.Forwards.Select(static item => item.Attributes).OfType<IResponsive>().FirstOrDefault(static item => item.Responder.HasFocus)))
+            .Exists(target => {
+                KeyEventArgs args = new(accelerator, KeyEventType.KeyDown);
+                Response response = target.Responder.KeyDown(args);
+                _ = Conversions.Present(response is Response.Release, target).Iter(canvas.PopFocus);
+                return args.Handled || response is Response.Handled or Response.Capture;
+            });
         IO<Unit> command = IO.lift(() => !consumed && ReferenceEquals(document, canvas.Document) && Available(canvas, pick))
             .Bind(allowed => when(allowed, IO.lift(effect).Bind(static body => body)).As())
             .Ensuring(refresh.IfNone(unitIO).OnMainThread);

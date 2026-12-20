@@ -38,7 +38,9 @@ public abstract record Port {
 
     public required Name Key { get; init; }
     public required Nomen Nomen { get; init; }
-    public required string Code { get; init; }
+    public string Code { get => SuppliedCode.IfNone(() => Prefix.IfNone(Key.ToString)); init => SuppliedCode = value; }
+    internal Option<string> SuppliedCode { get; private init; }
+    internal Option<string> Prefix { get; init; }
     public required Access Access { get; init; }
     public required Requirement Requirement { get => Access is Access.Item && HasDefault ? Requirement.MayBeMissing : field; init; }
     public required Wire Wire { get; init; }

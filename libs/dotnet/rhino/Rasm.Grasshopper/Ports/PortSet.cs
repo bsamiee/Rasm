@@ -10,6 +10,7 @@ using Rasm.Grasshopper.Components;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Typography;
 
 namespace Rasm.Grasshopper.Ports;
 
@@ -76,8 +77,8 @@ public sealed record PortSet {
         }, ReferenceEqualityComparer.Instance) switch {
             { Count: 0 } => this with { Issues = Issues.Add(Fault.Of(RhinoReason.Missing, subject)) },
             var changed => (this with {
-                Inputs = Inputs.Map(port => changed.GetValueOrDefault(port, port)).Strict(),
-                Outputs = Outputs.Map(port => changed.GetValueOrDefault(port, port)).Strict(),
+                Inputs = Coded(Inputs.Map(port => changed.GetValueOrDefault(port, port))),
+                Outputs = Coded(Outputs.Map(port => changed.GetValueOrDefault(port, port))),
             }).Configured(Signature),
         };
 
@@ -126,23 +127,23 @@ public sealed record PortSet {
                 HasPreview = outlet.HasPreview,
             };
 
-            LanguageExt.Unit SolveAt(Solving at) {
-                TArgumentState arguments = start();
-                TFunction target = (TFunction)(object)function;
-                Fin<TResult> Invoke() => functionShape.IsAsync
-                    ? Session.Run(LanguageExt.IO.liftVAsync(() => invoke(ref target, ref arguments)).Scoped(Some(at.Environment)))
-                    : invoke(ref target, ref arguments).Result;
-                try {
-                    return Try.lift(() => bindings.Traverse(row => row.Input.Read(at).Map(value => {
-                        row.Set(ref arguments, value);
-                        return unit;
-                    })).As()).Run().Match(
-                        Succ: _ => at.Finished(() => Invoke().Bind(value => outlet.Write(at, value))),
-                        Fail: error => at.Rejected(error, MessageLevel.Warning));
-                } finally {
-                    arguments.Return();
-                }
-            }
+            LanguageExt.Unit SolveAt(Solving at)
+                => Try.lift(() => bindings.Traverse(row => row.Input.Read(at).Map(value => (row.Set, Value: value))).As()).Run().Match(
+                    Succ: values => at.Finished(() => {
+                        TArgumentState arguments = start();
+                        try {
+                            foreach (var pair in values)
+                                pair.Set(ref arguments, pair.Value);
+                            TFunction target = (TFunction)(object)function;
+                            Fin<TResult> result = functionShape.IsAsync
+                                ? Session.Run(LanguageExt.IO.liftVAsync(() => invoke(ref target, ref arguments)).Scoped(Some(at.Environment)))
+                                : invoke(ref target, ref arguments).Result;
+                            return result.Bind(value => outlet.Write(at, value));
+                        } finally {
+                            arguments.Return();
+                        }
+                    }),
+                    Fail: error => at.Rejected(error, MessageLevel.Warning));
         }
 
         public override object VisitParameter<TArgumentState, TParameterType>(IParameterShape<TArgumentState, TParameterType> parameterShape, object? state = null) {
@@ -220,12 +221,13 @@ public sealed record PortSet {
                 .Select(group => (Error)Fault.Of(RhinoReason.Repeated, (side, group.Key, toSeq(group.Select(static row => row.Port)).Strict()))));
 
     private static Seq<Port> Coded(Seq<Port> ports) {
-        (int Index, string Name)[] sorted = [.. ports.Map(static (port, index) => (index, Name: port.Nomen.Name.ToUpperInvariant())).OrderBy(static row => row.Name, StringComparer.Ordinal)];
-        Dictionary<int, int> lengths = sorted.Select((row, index) => {
-            int prior = index is 0 ? 0 : row.Name.AsSpan().CommonPrefixLength(sorted[index - 1].Name.AsSpan());
-            int next = index == sorted.Length - 1 ? 0 : row.Name.AsSpan().CommonPrefixLength(sorted[index + 1].Name.AsSpan());
-            return (row.Index, Length: int.Min(row.Name.Length, int.Max(prior, next) + 1));
-        }).ToDictionary(static row => row.Index, static row => row.Length);
-        return ports.Map((port, index) => port with { Code = port.Nomen.Name[..lengths[index]] }).Strict();
+        Seq<(Port Port, Seq<string> Prefixes)> rows = ports.Map(static port => (port, port.SuppliedCode.Match(
+            Some: static code => Seq(code),
+            None: () => Shaping.GraphemeBreaks(port.Nomen.Name).Skip(1).Map(end => port.Nomen.Name[..end]).Strict()))).Strict();
+        var counts = rows.Bind(static row => row.Prefixes).CountBy(static text => text.Normalize(), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(StringComparer.OrdinalIgnoreCase);
+        return rows.Map(row => row.Port.SuppliedCode.IsSome ? row.Port : row.Port with {
+            Prefix = row.Prefixes.Find(text => counts[text.Normalize()] is 1) || row.Prefixes.Last,
+        }).Strict();
     }
 }
