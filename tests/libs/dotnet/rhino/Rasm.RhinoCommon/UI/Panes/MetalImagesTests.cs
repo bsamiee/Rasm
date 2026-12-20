@@ -97,8 +97,9 @@ public sealed class MetalImagesTests {
     public Task AFormatWithoutASkiaEncodingIsRefusedBeforeAnyRead()
         => RhinoHost.RunAsync(RhinoHost.Native((
             from encoder in PassEncoder.Default
-            from size in IO.lift(static () => Imaging.Pixels.PixelExtent.Validated(8, 8))
-            from depth in use(IO.lift(() => encoder.Textures.Leased(new TextureShape(size, MTLPixelFormat.R32Float, MTLTextureUsage.ShaderRead))))
+            from size in IO.lift(Imaging.Pixels.PixelExtent.Validated(8, 8))
+            let shape = new TextureShape(size, MTLPixelFormat.R32Float, MTLTextureUsage.ShaderRead)
+            from depth in use(IO.lift(encoder.Textures.Leased(shape)))
             select Expect.FailedReason(MetalImages.Backed(depth), RhinoReason.Unsupported)).Bracket()));
 
     private static TextureLease Private(PassEncoder encoder, TextureShape shape, byte[] texels) {

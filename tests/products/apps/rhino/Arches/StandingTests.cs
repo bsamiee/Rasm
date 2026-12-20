@@ -19,7 +19,7 @@ public sealed class StandingTests {
     public async Task AForceMarkerResolvesTheSolvedBedOnItsOwnBayAndOwner() {
         Arch arch = Springings.Semicircle with { Ring = new ArchRing(1.4d, 1d) { Count = 13, Keystone = true, KeyWidth = 1.5d } };
         RingSection section = arch.Section.ToFin().ThrowIfFail();
-        Standing solution = (await Solved(arch)).ThrowIfFail();
+        Standing solution = (await SolvedAsync(arch)).ThrowIfFail();
         Guid owner = Guid.NewGuid();
         const int Bay = 2;
         int ordinal = section.Ring.Count / 2;
@@ -45,7 +45,7 @@ public sealed class StandingTests {
         CancellationToken token = TestContext.Current.CancellationToken;
         MasonryRing ring = arch.Section.ToFin().Bind(section => section.Masonry(arch.Above, token)).ThrowIfFail();
         (Option<ThrustLine> least, Option<ThrustLine> greatest) = ring.Range(token, ThrustBand.MiddleThird).ThrowIfFail();
-        Standing standing = (await Solved(arch)).ThrowIfFail();
+        Standing standing = (await SolvedAsync(arch)).ThrowIfFail();
 
         Assert.True(greatest.IsNone);
         Assert.Equal(ThrustBand.MiddleThird, standing.LeastWithin.ToFin().ThrowIfFail());
@@ -63,11 +63,11 @@ public sealed class StandingTests {
         Assert.Equal(0.0568, least.At / arch.Length, 0.0001);
         Arch thin = ArchParameters.Ring.Written(state, 0.0566 * arch.Length).ThrowIfFail().Arch;
         Arch thick = ArchParameters.Ring.Written(state, 0.057 * arch.Length).ThrowIfFail().Arch;
-        Standing departed = (await Solved(thin)).ThrowIfFail();
+        Standing departed = (await SolvedAsync(thin)).ThrowIfFail();
         Assert.False(departed.Stands);
         Assert.NotEmpty(departed.Line.Departures(ThrustBand.Ring));
         Assert.Equal("Cannot stand alone", Standing.Sentence(thin, departed));
-        Standing edge = (await Solved(thick)).ThrowIfFail();
+        Standing edge = (await SolvedAsync(thick)).ThrowIfFail();
         Assert.True(edge.Stands);
         Assert.Equal("Barely stands, line at its edge", Standing.Sentence(thick, edge));
         Assert.Equal(100, edge.Line.Joints.Count);
@@ -83,7 +83,7 @@ public sealed class StandingTests {
         Scale scale = Assert.IsType<Domain<double>.Measured>(ArchParameters.Ring.Domain(state)).Scale;
         Landmark middle = Assert.Single(scale.Landmarks, static mark => mark.Name is "Middle third");
         Arch arch = ArchParameters.Ring.Written(state, middle.At).ThrowIfFail().Arch;
-        Standing standing = (await Solved(arch)).ThrowIfFail();
+        Standing standing = (await SolvedAsync(arch)).ThrowIfFail();
         Assert.Equal("Stands, line in the middle third", Standing.Sentence(arch, standing));
         Assert.Equal(14, standing.Line.Joints.Count);
         Assert.All(standing.Line.Joints, static joint => {
@@ -93,7 +93,7 @@ public sealed class StandingTests {
         });
         Assert.Contains(standing.Line.Joints, static joint => double.Abs(joint.Eccentricity) >= 0.33);
         Arch below = ArchParameters.Ring.Written(state, 0.99 * middle.At).ThrowIfFail().Arch;
-        Assert.NotEmpty((await Solved(below)).ThrowIfFail().Line.Departures(ThrustBand.MiddleThird));
+        Assert.NotEmpty((await SolvedAsync(below)).ThrowIfFail().Line.Departures(ThrustBand.MiddleThird));
     }
 
     [Fact]
@@ -103,8 +103,8 @@ public sealed class StandingTests {
             Arch first = Springings.Semicircle with { Ring = new ArchRing(percent / 10d, 1d) { Count = count } };
             Arch second = first with { Ring = new ArchRing(1.5, 3d) { Count = 2 * count } };
             Standing[] results = await Fixtures.TogetherAsync(
-                async () => (await Solved(first)).ThrowIfFail(),
-                async () => (await Solved(second)).ThrowIfFail());
+                async () => (await SolvedAsync(first)).ThrowIfFail(),
+                async () => (await SolvedAsync(second)).ThrowIfFail());
             Assert.All(results, (solved, index) => {
                 (int stones, double radius) = index is 0 ? (count, 0.5 + percent / 100d) : (2 * count, 0.65);
                 double weight = double.Pi * (radius * radius - 0.25) / 2d;
@@ -139,10 +139,10 @@ public sealed class StandingTests {
         Assert.NotEqual(dry.At, walled.At, 4);
         Arch less = ArchParameters.Ring.Written(loaded, walled.At * 0.99).ThrowIfFail().Arch;
         Arch more = ArchParameters.Ring.Written(loaded, walled.At * 1.01).ThrowIfFail().Arch;
-        Option<Standing> below = (await Solved(less)).ToOption();
+        Option<Standing> below = (await SolvedAsync(less)).ToOption();
         Assert.False(below.Exists(static solution => solution.Stands));
         Assert.Equal("No compression line in the loaded ring", Standing.Sentence(less, below));
-        Assert.Equal("Barely stands, line at its edge", Standing.Sentence(more, (await Solved(more)).ToOption()));
+        Assert.Equal("Barely stands, line at its edge", Standing.Sentence(more, (await SolvedAsync(more)).ToOption()));
     }
 
     [Fact]
@@ -159,8 +159,8 @@ public sealed class StandingTests {
                 Stations = fit.Stations.Map(static station => station with { CrestElevation = station.CrestElevation + 3d }).Strict(),
             })
         };
-        double lower = (await Solved(loaded)).ThrowIfFail().Weight * 100d;
-        double upper = (await Solved(taller)).ThrowIfFail().Weight * 100d;
+        double lower = (await SolvedAsync(loaded)).ThrowIfFail().Weight * 100d;
+        double upper = (await SolvedAsync(taller)).ThrowIfFail().Weight * 100d;
         double missingSectors = 49d * (double.Pi - 40d * double.SinPi(1d / 40d));
         Assert.Equal(14d * 8.5 - double.Pi * 25d / 2d, lower, missingSectors);
         Assert.Equal(14d * 3d, upper - lower, 1e-8);
@@ -169,20 +169,20 @@ public sealed class StandingTests {
     [Fact]
     public async Task AThinHorseshoeCannotAdvertiseSupportInTheMiddleThird() {
         Arch arch = new(ArchShape.First(ArchType.Horseshoe), Springings.Span) { Ring = new ArchRing(10d / 12d, 1d) };
-        Assert.False((await Solved(arch)).ToOption().Exists(static solution => solution.Stands));
+        Assert.False((await SolvedAsync(arch)).ToOption().Exists(static solution => solution.Stands));
         Assert.DoesNotContain(await Standing.Places(new ArchState(arch, [], 1d)).RunAsync(TestContext.Current.CancellationToken), static mark => mark.Name is "Middle third");
     }
 
     [Fact]
     public async Task ATurnedOverArchCannotStandUnderDownwardGravity() {
         Arch hanging = Springings.Semicircle with { Shape = ArchShape.First(ArchType.Semicircular).Risen(-0.5), Ring = new ArchRing(1.5, 2d) };
-        Option<Standing> impossible = (await Solved(hanging)).ToOption();
+        Option<Standing> impossible = (await SolvedAsync(hanging)).ToOption();
         Assert.True(impossible.IsNone);
         Assert.Equal("Cannot stand alone", Standing.Sentence(hanging, impossible));
         Assert.Empty(await Standing.Places(new ArchState(hanging, [], 1d)).RunAsync(TestContext.Current.CancellationToken));
 
         Arch shallow = new(ArchShape.First(ArchType.Segmental).Risen(-0.3), Springings.Span) { Ring = new ArchRing(0.8, 2d) };
-        Standing wedged = (await Solved(shallow)).ThrowIfFail();
+        Standing wedged = (await SolvedAsync(shallow)).ThrowIfFail();
         Assert.False(wedged.Stands);
         Assert.True(wedged.Weight > 0d);
         Assert.NotEmpty(wedged.Line.Departures(ThrustBand.Ring));
@@ -195,14 +195,14 @@ public sealed class StandingTests {
             Ring = new ArchRing(1.5, 2d) { Count = 15 },
             Wall = Some(new ArchWall(12d, 2d)),
         };
-        Standing solved = (await Solved(walled)).ThrowIfFail();
+        Standing solved = (await SolvedAsync(walled)).ThrowIfFail();
         Arch taller = walled with { Wall = Some(new ArchWall(15d, 2d)) };
-        double strip = (await Solved(taller)).ThrowIfFail().Weight - solved.Weight;
+        double strip = (await SolvedAsync(taller)).ThrowIfFail().Weight - solved.Weight;
         double width = 3d * double.Sqrt(0.5) / 2d + 0.3;
         Assert.Equal(0.3 * width, strip, 0.00005);
         Assert.Equal(16, solved.Line.Joints.Count);
         Assert.All(solved.Line.Joints, static joint => Assert.True(joint.Normal > 0d));
     }
 
-    private static Task<Fin<Standing>> Solved(Arch arch) => Expect.RunSafeAsync(Standing.Solve(arch));
+    private static Task<Fin<Standing>> SolvedAsync(Arch arch) => Expect.RunSafeAsync(Standing.Solve(arch));
 }

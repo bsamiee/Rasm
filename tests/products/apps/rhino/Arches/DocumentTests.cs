@@ -117,7 +117,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
             from original in ArchObjects.Definition.Add(doc, pair)
             from copy in ArchObjects.Definition.Add(doc, pair)
             from selected in Calls.Accepted(() => doc.Objects.Select(original) && doc.Objects.Select(copy))
-            from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(copy)), RhinoQuantities.Of(doc)))
+            from store in Scopes.Acquired(Rasm.Skia.Editing.Store.Open(ArchState.Selected(doc, Some(copy)), RhinoQuantities.Of(doc)))
             from opening in store.Now
             let span = ArchParameters.Span.In(opening)
             from begun in span.Write(EditPhase.Begin, 4d)
@@ -139,7 +139,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span)
             from id in ArchObjects.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
-            from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(id)), RhinoQuantities.Of(doc)))
+            from store in Scopes.Acquired(Rasm.Skia.Editing.Store.Open(ArchState.Selected(doc, Some(id)), RhinoQuantities.Of(doc)))
             from opening in store.Now
             let crown = ArchParameters.Rise.In(opening)
             from begun in crown.Write(EditPhase.Begin, 3d)
@@ -174,7 +174,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
             from second in ArchObjects.Definition.Add(doc, circular)
             from picked in Calls.Accepted(() => doc.Objects.Select(second) && doc.Objects.Select(first))
             let format = RhinoQuantities.Of(doc)
-            from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(first)), format))
+            from store in Scopes.Acquired(Rasm.Skia.Editing.Store.Open(ArchState.Selected(doc, Some(first)), format))
             from opening in store.Now
             let crown = ArchParameters.Rise.In(opening)
             from begun in crown.Write(EditPhase.Begin, 2d)

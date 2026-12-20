@@ -246,13 +246,13 @@ public sealed class GeometryTests {
     [Fact]
     public async Task RemovingAndRedrawingTheRingChangesTheObjectKindWithoutMovingTheStiltedSoffit() {
         ArchState state = new(Springings.Semicircle with { Ring = new ArchRing(1d, 2d), Stilt = 2d }, [], 1d);
-        ArchState bare = ArchGuides.Ring.Written(state, 0d).ThrowIfFail();
+        ArchState bare = ArchParameters.Ring.Written(state, 0d).ThrowIfFail();
         using GeometryBase geometry = await RhinoHost.RunAsync(ArchObjects.Definition.Build(ModelGrid.Model, bare.Arch));
         Curve outline = Assert.IsType<Curve>(geometry, exactMatch: false);
         Assert.Equal(4d + 5d * double.Pi, outline.GetLength(), ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new(-5d, 0d, 0d), outline.PointAtStart, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new(5d, 0d, 0d), outline.PointAtEnd, ModelGrid.Model.Absolute);
-        Arch restored = ArchGuides.Ring.Written(bare, 1d).ThrowIfFail().Arch;
+        Arch restored = ArchParameters.Ring.Written(bare, 1d).ThrowIfFail().Arch;
         using GeometryBase rebuilt = await RhinoHost.RunAsync(ArchObjects.Definition.Build(ModelGrid.Model, restored));
         Brep ring = Assert.IsType<Brep>(rebuilt);
         const double Area = 4d + 5.5 * double.Pi;

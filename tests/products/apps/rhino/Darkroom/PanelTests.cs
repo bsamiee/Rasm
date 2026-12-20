@@ -26,7 +26,7 @@ public sealed class PanelTests(Fixtures fixtures) {
             let state = DarkroomState.Of(doc)
             from shown in state.Read
             let actions = ViewRows.Entries.Face(Assert.Single(shown), source).Actions
-            let duplicate = Assert.Single(actions.OfType<Operation<QueuedRender>>(), static action => action.Name == Some("Duplicate"))
+            let duplicate = Assert.Single(actions.OfType<Rasm.Skia.Interfaces.Operation<QueuedRender>>(), static action => action.Name == Some("Duplicate"))
             from copied in IO.lift(duplicate.Effect(source)).Flatten()
             from result in state.Read
             select Assert.Single(result)).OnMainThread);

@@ -157,7 +157,7 @@ public sealed class MotionTests(Fixtures fixtures) {
 
     [Fact]
     public void AStationPinsItsKeyToAFrameAndHoldWaitsOnTheDepartingKeyUntilThen() {
-        CameraKeyframe first = new(Keyed(Point3d.Origin, 0d)) { Departure = CameraPacing.Hold };
+        CameraKeyframe first = new(Keyed(Point3d.Origin, 0d)) { Departure = None };
         CameraKeyframe second = new(Keyed(Point3d.Origin, double.Pi / 2d)) { Station = Some(0.3d) };
         CameraKeyframe third = new(Keyed(Point3d.Origin, double.Pi));
 

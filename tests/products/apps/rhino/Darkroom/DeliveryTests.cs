@@ -25,7 +25,6 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Editing;
-using Rasm.Storage.Documents;
 using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
@@ -49,7 +48,8 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             Option<(string Filename, ReadOnlyMemory<byte> Picture)> high) = await RhinoHost.RunAsync((
             from kept in KeptFrames.At(shot.Id, 0).Map(static found => Assert.Single(found.ToSeq()))
             from lower in KeptFrames.PhonePicture(doc, kept, Grade(-4))
-            from absent in KeptFrames.PhonePicture(doc, kept with { Moment = SequenceNumber.From(1).ThrowIfFail() }, Grade(4))
+            from next in IO.lift(SequenceNumber.From(1))
+            from absent in KeptFrames.PhonePicture(doc, kept with { Moment = next }, Grade(4))
             from higher in KeptFrames.PhonePicture(doc, kept, Grade(4))
             select (lower, absent, higher)).OnMainThread);
 
@@ -190,7 +190,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             let origin = viewport.CameraLocation
             let state = DarkroomState.Of(doc)
             from before in state.Read
-            from inspected in OutputProof.Inspect(Assert.Single(before), file)
+            from inspected in OutputProof.Open(Assert.Single(before), file)
             from during in state.Read
             let opened = Assert.IsType<OutputProof.Read>(Assert.Single(Assert.Single(during).View.OutputProof.ToSeq()))
             from proof in IO.lift(opened.Result)
@@ -226,9 +226,9 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
             select (requested, sent, Assert.Single(reports))).OnMainThread);
 
         Expect.FailedReason(result, DarkroomReason.MissingLook);
-        PlannedFile refused = Assert.Single(plan.Files, file => file.Entry == Some(view.Id) && file.Target == Some(0));
+        PlannedFile refused = Assert.Single(plan.Files, file => file.Entry == Some(view.Id) && file.Target == Some(capture.Targets[0].Recipe));
         Assert.Equal(refused.Destination, Assert.Single(toSeq(report.Refused.Keys)));
-        Assert.Equal(toHashSet(plan.Files.Filter(file => file != refused).Map(static file => file.Destination)), toHashSet(report.Written.Keys));
+        Assert.Equal(toHashSet(plan.Files.Filter(file => file != refused).Map(static file => file.Destination)), toHashSet(Assert.Single(report.Plan.ToSeq()).Files.Filter(static file => file.Receipt.IsSome).Map(static file => file.Destination)));
     }
 
     [Fact]
@@ -304,8 +304,9 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Seq<FilePath> files = await RhinoHost.RunAsync(root.Files([]));
         Assert.Equal(3, files.Count);
         Assert.Equal(toHashSet(files), toHashSet(plan.Files.Map(static file => file.Destination)));
-        Assert.Equal(toHashSet(files), toHashSet(report.Written.Keys));
-        Assert.All(files, path => Assert.Equal(Some(new FileInfo(path.To()).Length), report.Written.Find(path)));
+        Seq<PlannedFile> published = Assert.Single(report.Plan.ToSeq()).Files;
+        Assert.Equal(toHashSet(files), toHashSet(published.Map(static file => file.Destination)));
+        Assert.All(published, static file => Assert.Equal(Some(new FileInfo(file.Destination.To()).Length), file.Receipt.Map(static receipt => receipt.ByteCount)));
         FilePath print = Assert.Single(files, path => path.Extension == png.Extension.ToOption());
         using SKBitmap image = SKBitmap.Decode(print.To());
         Assert.Equal((96, 64), (image.Width, image.Height));
@@ -348,7 +349,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Assert.Equal(refused, Assert.Single(toSeq(report.Refused.Keys)));
         FilePath expected = Assert.Single(plan.Files, file => file.Entry == Some(ready.Id)).Destination;
         Assert.Equal(expected, Assert.Single(await RhinoHost.RunAsync(root.Files([]))));
-        Assert.Equal(expected, Assert.Single(toSeq(report.Written.Keys)));
+        Assert.Equal(expected, Assert.Single(Assert.Single(report.Plan.ToSeq()).Files, static file => file.Receipt.IsSome).Destination);
         Assert.False(report.AllWritten(plan));
         Assert.True(report.Active.IsNone);
         Expect.FailedReason(Fin.Fail<Unit>(Assert.Single(report.Failure.ToSeq())), DarkroomReason.Missing);

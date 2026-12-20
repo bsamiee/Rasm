@@ -143,7 +143,7 @@ public sealed class MorningTests(Fixtures fixtures) {
         FilePath file = FilePath.From(await fixtures.PathAsync("Garden.exr")).ThrowIfFail();
         DarkroomView view = new() {
             Open = [first, last],
-            OutputProof = Some<OutputProof>(new OutputProof.Planned(file)),
+            OutputProof = Some<OutputProof>(new OutputProof.Planned(file, new FileIdentity.Companion(new OutputExport.StMap(), None, None))),
             Naming = Some(LookDraft.Of("Mist", LookPlace.Document, room.Stack)),
             Tool = Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Looks()))),
             Wall = new WallState.Every(None),

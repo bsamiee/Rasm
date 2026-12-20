@@ -7,7 +7,7 @@ using Darkroom.Queue.Planning;
 using Darkroom.Queue.Runs;
 using NodaTime;
 using Rasm.Imaging.Effects;
-using Rasm.Imaging.Pixels;
+using Rasm.RhinoCommon.Render.Frames;
 using Rasm.Imaging.Quantization;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
@@ -106,8 +106,8 @@ public sealed class NightTests(Fixtures fixtures) {
         QueuedRender back = QueuedRender.Of(new RenderView.Active());
 
         Seq<Guid> affected = await RhinoHost.RunAsync(IO.lift(() => {
-            Assert.NotNull(doc.Views.ActiveView);
-            RhinoViewport viewport = doc.Views.ActiveView.ActiveViewport;
+            RhinoView active = Assert.IsType<RhinoView>(doc.Views.ActiveView, exactMatch: false);
+            RhinoViewport viewport = active.ActiveViewport;
             _ = viewport.ChangeToPerspectiveProjection(symmetricFrustum: true, lensLength: 50d);
             Point3d eye = new(0, -20, 5);
             viewport.SetCameraLocations(Point3d.Origin, eye);
@@ -143,7 +143,7 @@ public sealed class NightTests(Fixtures fixtures) {
             from loaded in QueueJob.Read(packed.File)
             from model in IO.lift(loaded.Model.ToFin(Error.New("The job has no model copy")))
             from reopened in new DocumentSource.Read(model).Use(copy =>
-                from night in QueuePlan.Inspect(copy, loaded, new QueueSettings()).Bind(static planned => planned.Materialized)
+                from night in QueuePlan.Inspect(copy, loaded, new QueueSettings())
                 select (Plan: night, ContainsSphere: copy.Objects.FindId(sphere) is not null))
             select (loaded, reopened.Plan, reopened.ContainsSphere)).OnMainThread);
 
@@ -160,8 +160,8 @@ public sealed class NightTests(Fixtures fixtures) {
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         Rectangle outside = await RhinoHost.RunAsync(IO.lift(() => {
             _ = doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5));
-            Assert.NotNull(doc.Views.ActiveView);
-            return new Rectangle(doc.Views.ActiveView.ActiveViewport.Size.Width, 0, 48, 32);
+            RhinoView active = Assert.IsType<RhinoView>(doc.Views.ActiveView, exactMatch: false);
+            return new Rectangle(active.ActiveViewport.Size.Width, 0, 48, 32);
         }).OnMainThread);
         QueuedRender ready = QueuedRender.Of(new RenderView.Active()) with { Size = new RenderSize.Fixed(new Size(64, 48)) };
         QueuedRender cropped = ready with { Id = Guid.NewGuid(), Region = new RenderRegion.Pixels(outside) };
@@ -171,7 +171,7 @@ public sealed class NightTests(Fixtures fixtures) {
         (BatchProgress done, Seq<Guid> kept) = await RhinoHost.RunAsync((
             from disabled in Studio.DisableAutoSave
             from job in QueueJob.Of(doc, new RenderQueue(shots, OutputCapture.Default))
-            from plan in QueuePlan.Inspect(doc, job, new QueueSettings { KeptSide = 32 }).Bind(static planned => planned.Materialized)
+            from plan in QueuePlan.Inspect(doc, job, new QueueSettings { KeptSide = 32 })
             from completed in plan.Batch.Run(doc, change => IO.lift(() => events.Enqueue(change)))
             from index in KeptFrames.ReadIndex([cropped.Id, ready.Id])
             select (completed, toSeq(index.Kept.Keys))).OnMainThread);
@@ -205,8 +205,8 @@ public sealed class NightTests(Fixtures fixtures) {
             from scene in IO.lift(() => {
                 using AnimationProperties animation = doc.AnimationProperties;
                 animation.CaptureType = AnimationProperties.CaptureTypes.Turntable;
-                Assert.NotNull(doc.Views.ActiveView);
-                animation.ViewportName = doc.Views.ActiveView.ActiveViewport.Name;
+                RhinoView active = Assert.IsType<RhinoView>(doc.Views.ActiveView, exactMatch: false);
+                animation.ViewportName = active.ActiveViewport.Name;
                 animation.FrameCount = 36;
                 (animation.StartYear, animation.EndYear, animation.StartMonth, animation.EndMonth) = (2026, 2026, 6, 6);
                 (animation.StartDay, animation.EndDay, animation.StartHour, animation.EndHour) = (21, 21, 12, 12);
@@ -235,7 +235,7 @@ public sealed class NightTests(Fixtures fixtures) {
         Fin<BatchProgress> stopped = await RhinoHost.RunSafeAsync(Studio.DisableAutoSave.Bind(_ => night.Use(opened =>
             from held in RenderQueue.Read(opened)
             from job in QueueJob.Of(opened, held)
-            from plan in QueuePlan.Inspect(opened, job, settings).Bind(static planned => planned.Materialized)
+            from plan in QueuePlan.Inspect(opened, job, settings)
             from batch in plan.Batch.Run(opened, change => change switch {
                 BatchEvent.Progressed { Progress: { Completed: 1 } progress } =>
                     FilePublication.Write(checkpoint, new QueueProgress(started, progress), QueueProgress.Codec)
@@ -252,7 +252,7 @@ public sealed class NightTests(Fixtures fixtures) {
             from saved in IO.lift(read.ToFin(Error.New("The interrupted run has no checkpoint")))
             from held in RenderQueue.Read(reopened)
             from job in QueueJob.Of(reopened, held)
-            from fresh in QueuePlan.Inspect(reopened, job, settings).Bind(static planned => planned.Materialized)
+            from fresh in QueuePlan.Inspect(reopened, job, settings)
             from finished in fresh.Batch.Run(reopened, change => change switch {
                 BatchEvent.Rendering { Moment.Number: var number } => IO.lift(() => rendered.Enqueue(Assert.Single(number.ToSeq()).To())),
                 BatchEvent.Saved or BatchEvent.Deferred or BatchEvent.Skipped or BatchEvent.Progressed => IO.pure(unit),

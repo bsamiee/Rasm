@@ -2,7 +2,6 @@ using System.Numerics;
 using Arches.Modeling.Masonry;
 using Arches.Modeling.Placement;
 using Arches.Modeling.Profiles;
-using Arches.Viewport;
 using Arches.Viewport.Drawing;
 using CsCheck;
 using Rasm.RhinoCommon.Widgets;

@@ -179,7 +179,7 @@ public sealed class PictureTests(Fixtures fixtures) {
         Effect print = EffectSamples.Entry(Posterize.Default);
         EffectChain stack = EffectChain.Validated([masked, light, extra, formation, print]).ThrowIfFail();
         DarkroomState room = Studio.Room(doc) with { Stack = stack };
-        Snapshot<DarkroomState> snapshot = await RhinoHost.RunAsync(use(Store.Open(StateSource.Held(room), new(CultureInfo.InvariantCulture)))
+        Snapshot<DarkroomState> snapshot = await RhinoHost.RunAsync(use(Rasm.Skia.Editing.Store.Open(StateSource.Held(room), new(CultureInfo.InvariantCulture)))
             .Bind(static store => store.Now).Bracket());
         Property<DarkroomState, Seq<Effect>> films = EffectRows.Films(snapshot, new Arrangement.List()).Member;
 
@@ -214,7 +214,7 @@ public sealed class PictureTests(Fixtures fixtures) {
         DarkroomState room = Studio.Room(doc) with { Stack = stack, View = new DarkroomView { Tool = Some<PictureTool>(new PictureTool.Light()) } };
 
         (EffectChain dragged, EffectChain released) = await RhinoHost.RunAsync((
-            from store in use(Store.Open(StateSource.Held(room), new(CultureInfo.InvariantCulture)))
+            from store in use(Rasm.Skia.Editing.Store.Open(StateSource.Held(room), new(CultureInfo.InvariantCulture)))
             from before in store.Now
             let hand = LightPoint.Warmth.In(before)
             from started in hand.Write(EditPhase.Begin, new(3200d))

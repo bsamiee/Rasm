@@ -115,11 +115,12 @@ public sealed class KeptFrameTests(Studio studio) {
         const RenderWindow.StandardChannels Depth = RenderWindow.StandardChannels.DistanceFromCamera;
         const int Feather = 8;
         (Guid id, Memory2D<float> original, Memory2D<float> originalDepth, Memory2D<float> thumbnail, Memory2D<float> thumbnailDepth) = await RhinoHost.RunAsync((
-            from found in KeptFrames.Find(doc, entry.Id, 0, KeptSize.Print)
+            from generation in KeptFrames.At(entry.Id, 0).Map(static found => Assert.Single(found.ToSeq()))
+            from found in KeptFrames.Find(doc, generation, KeptSize.Print)
             from prior in use(IO.lift(found.ToFin(Error.New("No original print"))))
             from printed in prior.Read(RenderWindow.StandardChannels.RGBA)
             from depth in prior.Read(Depth)
-            from small in KeptFrames.Find(doc, entry.Id, 0, KeptSize.Picture)
+            from small in KeptFrames.Find(doc, generation, KeptSize.Picture)
             from proxy in use(IO.lift(small.ToFin(Error.New("No original proxy"))))
             from shrunk in proxy.Read(RenderWindow.StandardChannels.RGBA)
             from shrunkDepth in proxy.Read(Depth)
@@ -130,7 +131,7 @@ public sealed class KeptFrameTests(Studio studio) {
             from channels in tile.Add(prior.Channels)
             from painted in tile.Write(RenderWindow.StandardChannels.RGBA, tileBounds, patch)
             from ranged in tile.Write(Depth, tileBounds, distancePatch)
-            from repaired in use(KeptFrames.Patch(entry.Id, 0, prior, tile, region, 32, Some(stamp), feather: Feather))
+            from repaired in KeptFrames.Patch(generation, prior, tile, region, 32, Some(stamp), feather: Feather)
             select (added, printed, depth, shrunk, shrunkDepth)).OnMainThread);
 
         Seq<(KeptSize Size, Memory2D<float> Earlier, Memory2D<float> Later, Memory2D<float> EarlierDepth, Memory2D<float> LaterDepth,

@@ -160,7 +160,7 @@ internal static partial class RhinoPlatform {
 }
 
 internal static partial class RhinoProcess {
-    private static readonly TaskCompletionSource s_requested = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private static readonly AsyncManualResetEvent s_requested = new();
     private static readonly RhinoStartup s_booted = new(static () => RhinoFaults.Current.Reported(nameof(RhinoApp.LicenseStateChanged),
         new InvalidOperationException("Rhino no longer permits licensed operations.")));
     private static readonly TaskCompletionSource s_shutdownRequested = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -171,7 +171,7 @@ internal static partial class RhinoProcess {
 
     internal static IO<Unit> Boot
         => IO.liftAsync(static environment => {
-            _ = s_requested.TrySetResult();
+            s_requested.Set();
             return s_booted.LicensedAsync(environment.Token);
         });
 
@@ -231,7 +231,7 @@ internal static partial class RhinoProcess {
         try {
             using JoinableTaskContext mainThread = new();
             JoinableTask<int> run = mainThread.Factory.RunAsync(() => Task.Run(() => RunAsync(args, launchDirectory), CancellationToken.None));
-            _ = mainThread.Factory.Run(() => Task.WhenAny(s_requested.Task, run.Task));
+            _ = mainThread.Factory.Run(() => Task.WhenAny(s_requested.WaitAsync(), run.JoinAsync(CancellationToken.None)));
             return run.Task.IsCompleted ? run.Join(CancellationToken.None) : RunHosted(run, launchDirectory);
         } finally {
             release?.Invoke();
@@ -247,7 +247,7 @@ internal static partial class RhinoProcess {
         _ = s_stopped.TrySetResult(native);
 
         Fin<int> runner = stranded ? 1 : Try.lift(() => run.Join(CancellationToken.None)).Run();
-        Fin<Unit> disposed = profile.Match(Succ: static active => active.Restore.RunSafe(), Fail: static _ => Fin.Succ(unit));
+        Fin<Unit> disposed = profile.Match(Succ: static active => active.Restore.RunSafe(), Fail: static _ => unit);
         int status = (runner, native, disposed).Apply(static (code, _, _) => code).As().IfFail(error => {
             Console.Error.WriteLine(error.ToException());
             return runner.IfFail(1) switch { 0 => 1, var code => code };
@@ -281,6 +281,7 @@ internal static partial class RhinoProcess {
         } finally {
             HostUtils.OnExceptionReport -= RhinoFaults.Current.Reported;
         }
+
         Fin<Unit> faults = Try.lift(static () => RhinoFaults.Current.Check(Booted ? "during shutdown" : "during startup", final: true)).Run();
         return (pumped, disposed, faults).Apply(static (_, _, _) => unit).As();
     }

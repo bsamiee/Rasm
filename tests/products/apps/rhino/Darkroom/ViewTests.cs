@@ -106,8 +106,8 @@ public sealed class ViewTests(Fixtures fixtures) {
         ((double low, double high, double near) frustum, KeyPlanSnapshot map, Option<KeyPlanSnapshot> held) = await RhinoHost.RunAsync((
             from bounds in IO.lift(() => {
                 _ = doc.Objects.AddSphere(new Sphere(Point3d.Origin, 3));
-                Assert.NotNull(doc.Views.ActiveView);
-                RhinoViewport viewport = doc.Views.ActiveView.ActiveViewport;
+                RhinoView active = Assert.IsType<RhinoView>(doc.Views.ActiveView, exactMatch: false);
+                RhinoViewport viewport = active.ActiveViewport;
                 _ = viewport.ChangeToPerspectiveProjection(symmetricFrustum: true, lensLength: 50d);
                 viewport.SetCameraLocations(Point3d.Origin, new Point3d(-20, -10, 5));
                 _ = doc.NamedViews.Add(left.View, viewport.Id);
@@ -122,8 +122,8 @@ public sealed class ViewTests(Fixtures fixtures) {
         KeyPlanCamera chosen = Assert.Single(map.Cameras, camera => camera.Entry == west.Id);
         KeyPlanCamera live = Assert.Single(map.Cameras, camera => camera.Entry == east.Id);
         Assert.True(chosen.Position.X < live.Position.X);
-        Assert.Contains(chosen.Position, chosen.Footprint);
-        Assert.Contains(live.Position, live.Footprint);
+        Assert.Contains(chosen.Position, chosen.Field);
+        Assert.Contains(live.Position, live.Field);
         Assert.Equal(Some(map), held);
         Assert.True(live.HorizontalAngle.IsSome);
         Assert.Equal(double.Atan2(frustum.high, frustum.near) - double.Atan2(frustum.low, frustum.near), live.HorizontalAngle.IfNone(0d), 1e-5);
@@ -134,13 +134,13 @@ public sealed class ViewTests(Fixtures fixtures) {
             Pose = new CameraPose(frame, target, live.Camera.Pose.Lens),
             Window = new FrustumWindow(-1d, 4d, -2d, 1d, 1d, 50d),
         };
-        Seq<Point2d> wedge = shifted.Footprint(Plane.WorldXY, new Interval(0d, shifted.TargetDepth)).ThrowIfFail();
+        Seq<Point2d> wedge = shifted.Field(Plane.WorldXY, new Interval(0d, shifted.TargetDepth)).ThrowIfFail();
         Assert.Equal(3, wedge.Count);
         Assert.Contains(new Point2d(-10d, -10d), wedge);
         Assert.Contains(new Point2d(-10d, 40d), wedge);
 
         CameraView parallel = shifted with { Pose = shifted.Pose with { Lens = new CameraLens.Parallel(1.5d) } };
-        Seq<Point2d> field = parallel.Footprint(Plane.WorldXY, new Interval(0d, parallel.TargetDepth)).ThrowIfFail();
+        Seq<Point2d> field = parallel.Field(Plane.WorldXY, new Interval(0d, parallel.TargetDepth)).ThrowIfFail();
         Assert.Equal(4, field.Count);
         Assert.Contains(new Point2d(0d, -1d), field);
         Assert.Contains(new Point2d(0d, 4d), field);

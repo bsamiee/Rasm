@@ -19,6 +19,7 @@ using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Storage.Records;
 using Rasm.Traversals;
+using Rhino.Display;
 using Rhino.PlugIns;
 using Rhino.Render;
 using Rhino;
@@ -54,8 +55,8 @@ public sealed class Studio(Fixtures fixtures) : ICollectionFixture<Studio>, IAsy
             from disabled in DisableAutoSave
             from scene in IO.lift(() => {
                 _ = doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5));
-                Assert.NotNull(doc.Views.ActiveView);
-                doc.Views.ActiveView.ActiveViewport.SetCameraLocations(new Point3d(1, -1, 2), new Point3d(12, -20, 8));
+                RhinoView active = Assert.IsType<RhinoView>(doc.Views.ActiveView, exactMatch: false);
+                active.ActiveViewport.SetCameraLocations(new Point3d(1, -1, 2), new Point3d(12, -20, 8));
                 return new RenderJob {
                     Renderer = new Renderer.Installed(PlugIn.IdFromName("Rhino Render")),
                     Size = Some<RenderSize>(new RenderSize.Fixed(new Size(96, 64))),
