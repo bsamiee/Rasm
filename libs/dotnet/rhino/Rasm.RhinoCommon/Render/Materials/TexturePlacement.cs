@@ -2,7 +2,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Traversals;
-using Rasm.Presentation.Editing.Values;
+using Rasm.Skia.Editing.Values;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.Render;
@@ -75,7 +75,7 @@ public static class ColorRampGradients {
         public static Fin<ColorRamp> Of(ColorGradient gradient)
             => toSeq(gradient.GetColorStops())
                 .Traverse(static stop => Fraction.Validated((float)stop.Position)
-                    .Map(at => new Rasm.Presentation.Media.Stop(new Rasm.Presentation.Media.ColorValue.Fixed(RhinoTheme.ToUnicolour(stop.Color)), at)))
+                    .Map(at => new Rasm.Skia.Media.Stop(new Rasm.Skia.Media.ColorValue.Fixed(RhinoTheme.ToUnicolour(stop.Color)), at)))
                 .As()
                 .Bind(static stops => Fault.Unless(!stops.IsEmpty, RhinoReason.Missing, nameof(ColorGradient.GetColorStops))
                     .Map(ColorRamp (_) => new ColorRamp.Smooth(stops) { Space = Wacton.Unicolour.ColourSpace.Rgb }));

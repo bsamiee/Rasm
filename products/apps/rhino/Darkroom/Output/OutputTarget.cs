@@ -22,7 +22,7 @@ using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
-using Rasm.Presentation.Editing.Properties;
+using Rasm.Skia.Editing.Properties;
 using Rhino;
 using Rhino.PlugIns;
 using UniformTypeIdentifiers;

@@ -10,7 +10,7 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Presentation.Editing;
+using Rasm.Skia.Editing;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Render.Effects;

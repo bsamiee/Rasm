@@ -88,6 +88,6 @@
         <ProjectReference Include="../../../../libs/dotnet/system/Rasm.Hosting/Rasm.Hosting.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
         <ProjectReference Include="../../../../libs/dotnet/observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
-        <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Presentation/Rasm.Presentation.csproj" />
+        <ProjectReference Include="../../../../libs/dotnet/ui/Rasm.Skia/Rasm.Skia.csproj" />
     </ItemGroup>
 </Project>

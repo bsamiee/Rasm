@@ -3,9 +3,9 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
-using Rasm.Presentation.Editing;
-using Rasm.Presentation.Editing.Properties;
-using Rasm.Presentation.Editing.Values;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Values;
 
 namespace Rasm.RhinoCommon.Widgets;
 

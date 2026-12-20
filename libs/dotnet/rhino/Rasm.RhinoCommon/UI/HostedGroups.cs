@@ -4,11 +4,11 @@ using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Traversals;
-using Rasm.Presentation.Editing;
-using Rasm.Presentation.Editing.Properties;
-using Rasm.Presentation.Eto;
-using Rasm.Presentation.Interfaces;
-using Rasm.Presentation.Mounting;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Eto;
+using Rasm.Skia.Interfaces;
+using Rasm.Skia.Mounting;
 
 namespace Rasm.RhinoCommon.UI;
 

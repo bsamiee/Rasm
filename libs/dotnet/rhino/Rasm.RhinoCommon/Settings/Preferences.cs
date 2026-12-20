@@ -8,8 +8,8 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.Traversals;
-using Rasm.Presentation.Editing;
-using Rasm.Presentation.Editing.Properties;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Settings;

@@ -2,7 +2,7 @@ using System.Xml.Linq;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.Testing;
-using Rasm.Presentation.Editing.Properties;
+using Rasm.Skia.Editing.Properties;
 using Xunit;
 
 namespace Rasm.Rhino.Rui.Tests;

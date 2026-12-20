@@ -15,7 +15,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.Traversals;
-using Rasm.Presentation.Editing;
+using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;

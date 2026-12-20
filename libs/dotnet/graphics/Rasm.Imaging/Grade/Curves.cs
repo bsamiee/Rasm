@@ -1,7 +1,7 @@
 using System.Numerics;
 using MathNet.Numerics.Interpolation;
 using Rasm.Imaging.Color;
-using Rasm.Presentation.Editing.Values;
+using Rasm.Skia.Editing.Values;
 
 namespace Rasm.Imaging.Grade;
 

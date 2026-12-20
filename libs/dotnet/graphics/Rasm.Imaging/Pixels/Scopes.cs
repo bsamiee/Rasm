@@ -6,8 +6,8 @@ using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Color.Calibration;
 using Rasm.Imaging.Tone;
-using Rasm.Presentation.Editing.Values;
-using Rasm.Presentation.Layout;
+using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Layout;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Pixels;

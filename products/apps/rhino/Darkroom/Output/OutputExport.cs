@@ -24,9 +24,9 @@ using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Presentation.Editing.Properties;
-using Rasm.Presentation.Editing.Values;
-using Rasm.Presentation.Media;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Media;
 using Rhino;
 using Wacton.Unicolour;
 

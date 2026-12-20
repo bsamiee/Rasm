@@ -8,9 +8,9 @@ using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Warping;
 using Rasm.Testing;
-using Rasm.Presentation;
-using Rasm.Presentation.Editing.Properties;
-using Rasm.Presentation.Editing.Values;
+using Rasm.Skia;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Values;
 using Wacton.Unicolour;
 using Xunit;
 
@@ -150,7 +150,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         Property<Posterize, int> levels = Property.Of(static (Posterize state) => state.Levels);
 
         Assert.True(levels.Written(Posterize.Default, 257).ThrowIfFail().Pass(new PixelPass.Frame(), EffectSamples.Context()).IsSucc);
-        _ = Expect.FailedReason(levels.Written(Posterize.Default, 1), PresentationReason.Range);
+        _ = Expect.FailedReason(levels.Written(Posterize.Default, 1), SkiaReason.Range);
     }
 
     [Fact]
@@ -245,7 +245,7 @@ public sealed class EffectFamilyTests(Fixtures fixtures) {
         const int Most = (1 << ProceduralField.Bolt.Levels) - 1;
 
         Assert.True(branches.Written(Lightning.Default, Most).ThrowIfFail().Pass(new PixelPass.Frame(), EffectSamples.Context()).IsSucc);
-        _ = Expect.FailedReason(branches.Written(Lightning.Default, Most + 1), PresentationReason.Range);
+        _ = Expect.FailedReason(branches.Written(Lightning.Default, Most + 1), SkiaReason.Range);
     }
 
     [Fact]

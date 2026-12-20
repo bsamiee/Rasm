@@ -3,10 +3,10 @@ using System.ComponentModel.DataAnnotations;
 using System.IO.Hashing;
 using System.Runtime.InteropServices;
 using MathNet.Numerics;
-using Rasm.Presentation.Editing;
-using Rasm.Presentation.Editing.Properties;
-using Rasm.Presentation.Editing.Values;
-using Rasm.Presentation.Styling;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Styling;
 
 namespace Rasm.Imaging.Effects;
 

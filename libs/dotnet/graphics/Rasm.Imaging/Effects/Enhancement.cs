@@ -5,7 +5,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
-using Rasm.Presentation.Editing.Properties;
+using Rasm.Skia.Editing.Properties;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;

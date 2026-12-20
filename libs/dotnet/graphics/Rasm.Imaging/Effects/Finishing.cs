@@ -5,8 +5,8 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
-using Rasm.Presentation.Editing.Properties;
-using Rasm.Presentation.Editing.Quantities;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
 using UnitsNet;
 using Wacton.Unicolour;
 

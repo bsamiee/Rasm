@@ -1,6 +1,6 @@
 using System.Numerics;
 using Rasm.Imaging.Pixels;
-using Rasm.Presentation.Editing.Values;
+using Rasm.Skia.Editing.Values;
 using UnitsNet;
 
 namespace Rasm.Imaging.Procedural;

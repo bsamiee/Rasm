@@ -2,8 +2,8 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
-using Rasm.Presentation.Editing.Values;
-using Rasm.Presentation.Media;
+using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Media;
 using UnitsNet;
 using Wacton.Unicolour;
 

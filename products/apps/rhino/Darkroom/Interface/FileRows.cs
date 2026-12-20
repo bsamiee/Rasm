@@ -24,18 +24,18 @@ using Rasm.RhinoCommon.UI.Panes;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
-using Rasm.Presentation;
-using Rasm.Presentation.Accessibility;
-using Rasm.Presentation.Controls;
-using Rasm.Presentation.Editing;
-using Rasm.Presentation.Editing.Properties;
-using Rasm.Presentation.Editing.Values;
-using Rasm.Presentation.Interfaces;
-using Rasm.Presentation.Layout;
-using Rasm.Presentation.Media;
-using Rasm.Presentation.Mounting;
-using Rasm.Presentation.Parts;
-using Rasm.Presentation.Styling;
+using Rasm.Skia;
+using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Interfaces;
+using Rasm.Skia.Layout;
+using Rasm.Skia.Media;
+using Rasm.Skia.Mounting;
+using Rasm.Skia.Parts;
+using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.Render;
 using Rhino.UI;
@@ -488,7 +488,7 @@ internal static class FileRows {
                     Fail: error => Seq(Header(room, proof.Print.Destination, error.Message, delivery: Some(proof.Plan.Key))));
             }).IfNone(Seq<Row<DarkroomState>>());
 
-    private static Row<DarkroomState> Header(DarkroomState room, FilePath path, string detail, Option<Rasm.Presentation.Interfaces.Operation<DarkroomState>> action = default,
+    private static Row<DarkroomState> Header(DarkroomState room, FilePath path, string detail, Option<Rasm.Skia.Interfaces.Operation<DarkroomState>> action = default,
         Option<Guid> delivery = default)
         => Row.Show<DarkroomState>(nameof(OutputProof), _ => new View.Flex(PhysicalAxis.Vertical, [
             new View.Text(Path.GetFileName(path.To())) {
@@ -602,7 +602,7 @@ internal static class FileRows {
     private static string LayerTitle(OutputTarget target, EffectChain stack, LayerKey key, CultureInfo culture)
         => target.SupportsLayers ? key.Title(stack, culture) : DarkroomWords.Write(culture, "Files.Layer.Picture");
 
-    private static IO<Rasm.Presentation.Media.ImageSource> Previewed(DarkroomState room, PlannedFile.Print print, OutputTarget target, EffectChain stack, LayerKey key,
+    private static IO<Rasm.Skia.Media.ImageSource> Previewed(DarkroomState room, PlannedFile.Print print, OutputTarget target, EffectChain stack, LayerKey key,
         SKSizeI size, Option<DifferenceGain> difference = default)
         => PictureCache.Of(room.Document).KeptProxy(room.Document, print.Source, frame => IO.lift(frame.Print)
             .Bind(output => SheetImage(target.Proof(output with { Time = output.Time || print.LegacyTime }, stack, key, difference),
@@ -823,7 +823,7 @@ internal static class FileRows {
             navigation, new View.Text(title) { Role = TypeRole.Heading, MaxLines = 2 }, new View.Text(summary) { Role = TypeRole.Note, MaxLines = 2 },
             .. settings, new LivePicture(picture) {
                 Rules = rules,
-                Presentation = Some<Func<Content<Rasm.Presentation.Media.ImageSource>, View>>(content => content.Drawn(source => new View.Image(source) { Rules = rules }.Grown())),
+                Presentation = Some<Func<Content<Rasm.Skia.Media.ImageSource>, View>>(content => content.Drawn(source => new View.Image(source) { Rules = rules }.Grown())),
                 Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = title },
             }.Grown(),
         ]) { Gap = Gap.Inner }.Grown();
@@ -911,7 +911,7 @@ internal static class FileRows {
     private static Seq<OutputProof.Sheet> Flat(FilePath path) => Seq(new OutputProof.Sheet(DarkroomWords.Write(LocalText.Culture,
         "Files.Layer.AllInFile"), ImageDecoding.Read(path.To())));
 
-    private static IO<Rasm.Presentation.Media.ImageSource> SheetImage(IO<PixelFrame> frame, SKSizeI size, Option<DisplayMapping> mapping = default, float exposure = 0f)
+    private static IO<Rasm.Skia.Media.ImageSource> SheetImage(IO<PixelFrame> frame, SKSizeI size, Option<DisplayMapping> mapping = default, float exposure = 0f)
         => (from opened in frame
             from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
             let display = mapping.IfNone(() => DisplayMapping.For(opened))

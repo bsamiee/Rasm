@@ -26,10 +26,10 @@ using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
-using Rasm.Presentation.Editing;
-using Rasm.Presentation.Editing.Properties;
-using Rasm.Presentation.Interfaces;
-using Rasm.Presentation.Mounting;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Interfaces;
+using Rasm.Skia.Mounting;
 using Rhino;
 
 namespace Darkroom.Output;

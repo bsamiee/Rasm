@@ -13,8 +13,8 @@ using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.Presentation.Editing.Quantities;
-using Rasm.Presentation.Styling;
+using Rasm.Skia.Editing.Quantities;
+using Rasm.Skia.Styling;
 using Xunit;
 
 namespace Rasm.Grasshopper.Tests.Widgets;

@@ -5,7 +5,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Traversals;
-using Rasm.Presentation.Editing;
+using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.UI;
 using Rhino.UI.Forms;

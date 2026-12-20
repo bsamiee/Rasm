@@ -14,17 +14,17 @@ using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Traversals;
-using Rasm.Presentation;
-using Rasm.Presentation.Controls;
-using Rasm.Presentation.Editing;
-using Rasm.Presentation.Editing.Properties;
-using Rasm.Presentation.Editing.Values;
-using Rasm.Presentation.Eto;
-using Rasm.Presentation.Interfaces;
-using Rasm.Presentation.Layout;
-using Rasm.Presentation.Mounting;
-using Rasm.Presentation.Styling;
-using Rasm.Presentation.Typography;
+using Rasm.Skia;
+using Rasm.Skia.Controls;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Values;
+using Rasm.Eto;
+using Rasm.Skia.Interfaces;
+using Rasm.Skia.Layout;
+using Rasm.Skia.Mounting;
+using Rasm.Skia.Styling;
+using Rasm.Skia.Typography;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Runtime;
@@ -229,7 +229,7 @@ public sealed class SkinBody {
         => new(
             PhysicalAxis.Vertical,
             [
-                .. Rasm.Presentation.Media.Icon.Embedded(_assembly, IconResource.Mark).ToOption().Map(static mark => (View)new View.Glyph(mark)).ToSeq(),
+                .. Rasm.Skia.Media.Icon.Embedded(_assembly, IconResource.Mark).ToOption().Map(static mark => (View)new View.Glyph(mark)).ToSeq(),
                 new View.Text(new Span(ApplicationName)) { Role = TypeRole.Heading },
                 detail,
             ]) { Align = UnitPoint.Center };

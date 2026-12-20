@@ -6,7 +6,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.Presentation.Editing;
+using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.UI;
 using Xunit;

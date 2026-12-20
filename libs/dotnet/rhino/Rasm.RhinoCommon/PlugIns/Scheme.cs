@@ -7,7 +7,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.Traversals;
-using Rasm.Presentation.Editing;
+using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.PlugIns;

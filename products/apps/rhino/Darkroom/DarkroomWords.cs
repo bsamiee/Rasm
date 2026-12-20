@@ -10,10 +10,10 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
-using Rasm.Presentation;
-using Rasm.Presentation.Editing.Properties;
-using Rasm.Presentation.Editing.Quantities;
-using Rasm.Presentation.Interfaces;
+using Rasm.Skia;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
+using Rasm.Skia.Interfaces;
 using Rhino;
 
 namespace Darkroom;
@@ -90,7 +90,7 @@ internal static class DarkroomWords {
             Fault<DarkroomReason> { Reason: var reason } when reason == Some(DarkroomReason.NoStudioFolder) => Seq(Write(culture, "Refusal.Look.NoStudio")),
             Fault<DarkroomReason> { Reason: var reason, Subject: Guid look } when reason == Some(DarkroomReason.MissingLook) =>
                 Seq(Write(culture, "Refusal.Look.Missing", ("look", look.ToString("D", culture)))),
-            Fault<PresentationReason> { Reason: var reason, Subject: var subject } when reason == Some(PresentationReason.Unfit) && subject is not null =>
+            Fault<SkiaReason> { Reason: var reason, Subject: var subject } when reason == Some(SkiaReason.Unfit) && subject is not null =>
                 Seq(Write(culture, "Refusal.Drop.Unfit", ("file", string.Create(format.Culture, $"{subject}")))),
             _ => [],
         }).As().Head.IfNone(error.Message);

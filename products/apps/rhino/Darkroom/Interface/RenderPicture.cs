@@ -25,7 +25,7 @@ using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Viewport.Output;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
-using Rasm.Presentation.Editing.Values;
+using Rasm.Skia.Editing.Values;
 using Rhino;
 using Rhino.Display;
 using SkiaSharp;
@@ -306,7 +306,7 @@ internal static class RenderPicture {
                select uploaded)
            select new CameraFrame(texture) { ColorSpace = Some(s_srgb) };
 
-    public static IO<(Rasm.Presentation.Media.ImageSource Image, MeasuredValue.Reach Reach)> Film(PictureCache cache,
+    public static IO<(Rasm.Skia.Media.ImageSource Image, MeasuredValue.Reach Reach)> Film(PictureCache cache,
         DarkroomState room, Effect effect, DifferenceGain gain, bool lightTheme, SKSizeI size)
         => from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
@@ -315,7 +315,7 @@ internal static class RenderPicture {
                static (texture, reach) => IO.lift(() => MetalImages.Backed(texture, s_srgb).Map(image => (image, reach))))
            select film;
 
-    public static IO<Rasm.Presentation.Media.ImageSource> Patch(PictureCache cache, DarkroomState room, Fin<EffectChain> stack, EffectScale scale, UnitPoint spot, SKSizeI size)
+    public static IO<Rasm.Skia.Media.ImageSource> Patch(PictureCache cache, DarkroomState room, Fin<EffectChain> stack, EffectScale scale, UnitPoint spot, SKSizeI size)
         => from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from chain in IO.lift(stack)
@@ -324,7 +324,7 @@ internal static class RenderPicture {
            from image in Backed(cache.GetOrRender(key, () => scale == EffectScale.Fine ? Native(frame, chain, crop, extent) : Proxy(frame, chain, Some(crop), extent)))
            select image;
 
-    internal static IO<Rasm.Presentation.Media.ImageSource> Proof(PictureCache cache, DarkroomState room, Fin<EffectChain> stack, Effect effect, SKSizeI size,
+    internal static IO<Rasm.Skia.Media.ImageSource> Proof(PictureCache cache, DarkroomState room, Fin<EffectChain> stack, Effect effect, SKSizeI size,
         Option<PixelExtent> analysis = default)
         => from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
            from chain in IO.lift(stack)
@@ -336,11 +336,11 @@ internal static class RenderPicture {
            from picture in Patch(cache, room, chain, effect.Kind.Scale, place, size)
            select picture;
 
-    public static IO<Rasm.Presentation.Media.ImageSource> GalleryTile(PictureCache cache, DarkroomState room,
+    public static IO<Rasm.Skia.Media.ImageSource> GalleryTile(PictureCache cache, DarkroomState room,
         Fin<(EffectEdit.Insert Edit, EffectChain Stack)> candidate, SKSizeI size)
         => IO.lift(candidate).Bind(trial => Proof(cache, room, trial.Stack, trial.Edit.Effect, size, PixelExtent.Validated(size.Width, size.Height).ToOption()));
 
-    public static IO<Rasm.Presentation.Media.ImageSource> Frame(PictureCache cache, DarkroomState room, Fin<EffectChain> stack, Option<UnitRect> crop, SKSizeI size)
+    public static IO<Rasm.Skia.Media.ImageSource> Frame(PictureCache cache, DarkroomState room, Fin<EffectChain> stack, Option<UnitRect> crop, SKSizeI size)
         => from frame in IO.lift(room.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame))))
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            from chain in IO.lift(stack)
@@ -348,10 +348,10 @@ internal static class RenderPicture {
            from image in Backed(cache.GetOrRender(key, () => Proxy(frame, chain, crop, extent)))
            select image;
 
-    internal static IO<Rasm.Presentation.Media.ImageSource> Channel(GradedFrame frame, RenderChannel channel, SKSizeI size)
+    internal static IO<Rasm.Skia.Media.ImageSource> Channel(GradedFrame frame, RenderChannel channel, SKSizeI size)
         => IO.lift(PixelExtent.Validated(size.Width, size.Height)).Bind(extent => Backed(frame.Shown(channel, extent, output: Some(ColorEncoding.Srgb))));
 
-    public static IO<Rasm.Presentation.Media.ImageSource> Entry(PictureCache cache, DarkroomState room, QueuedRender entry, Option<EffectChain> overrideStack, SKSizeI size,
+    public static IO<Rasm.Skia.Media.ImageSource> Entry(PictureCache cache, DarkroomState room, QueuedRender entry, Option<EffectChain> overrideStack, SKSizeI size,
         bool allowKept = true, Option<KeptGeneration> print = default)
         => from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
            let moment = room.View.Entry.Filter(id => id == entry.Id).Map(_ => room.View.Moment).IfNone(0)
@@ -368,7 +368,7 @@ internal static class RenderPicture {
                    .Bind(camera => Backed(Model(cache, room, entry.Id, new PictureKind.ModelCapture(camera, DisplayModeDescription.WireframeId), extent))))
            select picture;
 
-    public static IO<Rasm.Presentation.Media.ImageSource> Loupe(DarkroomState room, GradedFrame frame, PictureKind kind, UnitPoint center)
+    public static IO<Rasm.Skia.Media.ImageSource> Loupe(DarkroomState room, GradedFrame frame, PictureKind kind, UnitPoint center)
         => from extent in IO.lift(PixelExtent.Validated(LoupeSide, LoupeSide))
            let area = Pixels(frame.Extent, Window(frame.Extent, center, LoupeSide, LoupeSide))
            from image in Backed(Render(PictureCache.Of(room.Document), room, frame, kind, extent, Some(area)))
@@ -458,7 +458,7 @@ internal static class RenderPicture {
                     OverlayFeatures.Edges | OverlayFeatures.Isocurves | OverlayFeatures.Curves | OverlayFeatures.SectionBoundary, encoder.Textures)
                 select texture));
 
-    private static IO<Rasm.Presentation.Media.ImageSource> Backed(IO<TextureLease> texture) => use(texture).Bind(lease => IO.lift(() => MetalImages.Backed(lease, s_srgb))).Bracket();
+    private static IO<Rasm.Skia.Media.ImageSource> Backed(IO<TextureLease> texture) => use(texture).Bind(lease => IO.lift(() => MetalImages.Backed(lease, s_srgb))).Bracket();
 
     // --- [CROPS]
 

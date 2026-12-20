@@ -9,8 +9,8 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
-using Rasm.Presentation.Editing.Values;
-using Rasm.Presentation.Media;
+using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Media;
 using Rhino;
 using Rhino.Display;
 

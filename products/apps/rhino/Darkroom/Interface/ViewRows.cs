@@ -20,19 +20,19 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
-using Rasm.Presentation;
-using Rasm.Presentation.Accessibility;
-using Rasm.Presentation.Controls;
-using Rasm.Presentation.Editing;
-using Rasm.Presentation.Editing.Properties;
-using Rasm.Presentation.Editing.Quantities;
-using Rasm.Presentation.Editing.Values;
-using Rasm.Presentation.Interfaces;
-using Rasm.Presentation.Layout;
-using Rasm.Presentation.Media;
-using Rasm.Presentation.Parts;
-using Rasm.Presentation.Plotting;
-using Rasm.Presentation.Styling;
+using Rasm.Skia;
+using Rasm.Skia.Accessibility;
+using Rasm.Skia.Controls;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
+using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Interfaces;
+using Rasm.Skia.Layout;
+using Rasm.Skia.Media;
+using Rasm.Skia.Parts;
+using Rasm.Skia.Plotting;
+using Rasm.Skia.Styling;
 using Rhino;
 using SkiaSharp;
 using SuperLinq;
@@ -444,7 +444,7 @@ select unit),
         Seq<T> options = choices.Add(current).Distinct().Strict();
         Bound<T> selected = new(new Key.Named(name), name, Some(current), edit =>
             edit.Phase == EditPhase.Commit ? IO.lift(edit.Change(current)).Bind(update) : unitIO) { Settable = true };
-        return Line(name, options.Count is 1 ? new View.Text(label(current)) : new Rasm.Presentation.Controls.Choice<T>(new Chosen<T>.One(selected)) {
+        return Line(name, options.Count is 1 ? new View.Text(label(current)) : new Rasm.Skia.Controls.Choice<T>(new Chosen<T>.One(selected)) {
             Form = ControlForm.Menu,
             Offered = Some(options),
             Face = value => new Item<T>(label(value)),
@@ -1241,7 +1241,7 @@ select unit),
         }
 
         private static Marker Marked(IconSet set, SKPath outline, float size)
-            => new(new Rasm.Presentation.Media.Icon.Outlined(new Shape.Icon(set, Shape.Outlined.Validated(outline.ToSvgPathData()).ThrowIfFail())), size);
+            => new(new Rasm.Skia.Media.Icon.Outlined(new Shape.Icon(set, Shape.Outlined.Validated(outline.ToSvgPathData()).ThrowIfFail())), size);
 
         private static Pinned Linework(Seq<Vector2> points, float alpha, Seq<PathEffect> patterns = default)
             => new(s_plane.Center, new Mark(new Figure.Path(points)) {
@@ -1330,17 +1330,17 @@ select unit),
             Rgb line = new Unicolour(ColourSpace.Oklab, light, 0d, 0d).Rgb;
             SKImageInfo info = new(size.Width, size.Height, SKColorType.Rgba8888, SKAlphaType.Premul);
             using SKSurface? surface = SKSurface.Create(info);
-            return Optional(surface).ToFin(Fault.Of(PresentationReason.Refused, info)).Bind(canvas => {
+            return Optional(surface).ToFin(Fault.Of(SkiaReason.Refused, info)).Bind(canvas => {
                 canvas.Canvas.Clear(SKColors.Transparent);
                 return snapshot.Lines.Traverse(coverage => {
                     SKImageInfo mask = new(KeyPlanSnapshot.Pixels.Width, KeyPlanSnapshot.Pixels.Height, SKColorType.Alpha8, SKAlphaType.Premul);
                     using SKImage? lines = SKImage.FromPixelCopy(mask, coverage.Span);
-                    return Optional(lines).ToFin(Fault.Of(PresentationReason.Refused, mask)).Map(image => {
+                    return Optional(lines).ToFin(Fault.Of(SkiaReason.Refused, mask)).Map(image => {
                         using SKPaint paint = new() { IsAntialias = true, ColorF = new SKColorF((float)line.R, (float)line.G, (float)line.B, 0.55f) };
                         canvas.Canvas.DrawImage(image, SKRect.Create(size.Width, size.Height), new SKSamplingOptions(SKFilterMode.Linear), paint);
                         return unit;
                     });
-                }).As().Bind(_ => Optional(canvas.Snapshot()).ToFin(Fault.Of(PresentationReason.Refused, info))).Map<ImageSource>(static image => new ImageSource.Still(image));
+                }).As().Bind(_ => Optional(canvas.Snapshot()).ToFin(Fault.Of(SkiaReason.Refused, info))).Map<ImageSource>(static image => new ImageSource.Still(image));
             });
         }
     }

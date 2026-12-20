@@ -154,7 +154,7 @@ public sealed class LookTests(Fixtures fixtures) {
         await File.WriteAllBytesAsync(file.To(), JsonSerializer.SerializeToUtf8Bytes(stack, EffectCatalog.Standard.Info), TestContext.Current.CancellationToken);
         DarkroomState room = Studio.Room(doc);
 
-        Assert.Equal(foreign, Expect.FailedReason(room.Taking([file, foreign]), Rasm.Presentation.PresentationReason.Unfit).Subject);
+        Assert.Equal(foreign, Expect.FailedReason(room.Taking([file, foreign]), Rasm.Skia.SkiaReason.Unfit).Subject);
         (LookLibrary earlier, LookLibrary later) = await RhinoHost.RunAsync((
             from before in LookLibrary.Of(doc).Read
             from drop in IO.lift(room.Taking([file]))

@@ -8,8 +8,8 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.Presentation.Editing;
-using Rasm.Presentation.Editing.Properties;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
 using Rhino;
 using Rhino.DocObjects;
 

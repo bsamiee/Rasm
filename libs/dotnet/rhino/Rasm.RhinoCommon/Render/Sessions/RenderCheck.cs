@@ -11,7 +11,7 @@ using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Traversals;
-using Rasm.Presentation.Editing.Properties;
+using Rasm.Skia.Editing.Properties;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.DocObjects;

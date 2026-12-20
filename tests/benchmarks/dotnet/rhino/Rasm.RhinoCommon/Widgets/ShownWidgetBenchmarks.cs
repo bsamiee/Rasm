@@ -9,7 +9,7 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Traversals;
-using Rasm.Presentation.Editing;
+using Rasm.Skia.Editing;
 using Rhino;
 using Rhino.Display;
 

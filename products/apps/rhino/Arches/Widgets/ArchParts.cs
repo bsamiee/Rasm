@@ -5,12 +5,12 @@ using Arches.Profiles;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.Presentation.Editing;
-using Rasm.Presentation.Editing.Properties;
-using Rasm.Presentation.Editing.Quantities;
-using Rasm.Presentation.Interfaces;
-using Rasm.Presentation.Media;
-using Rasm.Presentation.Styling;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
+using Rasm.Skia.Interfaces;
+using Rasm.Skia.Media;
+using Rasm.Skia.Styling;
 using Rhino.Display;
 using Rhino.DocObjects;
 

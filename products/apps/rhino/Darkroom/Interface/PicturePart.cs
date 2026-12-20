@@ -10,16 +10,16 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.Presentation;
-using Rasm.Presentation.Controls;
-using Rasm.Presentation.Editing;
-using Rasm.Presentation.Editing.Properties;
-using Rasm.Presentation.Editing.Quantities;
-using Rasm.Presentation.Editing.Values;
-using Rasm.Presentation.Interfaces;
-using Rasm.Presentation.Layout;
-using Rasm.Presentation.Plotting;
-using Rasm.Presentation.Styling;
+using Rasm.Skia;
+using Rasm.Skia.Controls;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
+using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Interfaces;
+using Rasm.Skia.Layout;
+using Rasm.Skia.Plotting;
+using Rasm.Skia.Styling;
 using Rhino;
 using Rhino.UI;
 using Wacton.Unicolour;
@@ -377,7 +377,7 @@ internal static class PicturePart {
 
     internal static Fin<Effect> Switched(Effect effect, Key setting, VaryBy mode, Option<UnitsNet.Length> spotDepth, Option<NodaTime.Duration> duration = default)
         => from slots in BoundSettings(effect, setting).ToFin(Fault.Of(DarkroomReason.Missing, setting))
-           from value in Number(slots.Value, effect).ToFin(Fault.Of(PresentationReason.Unfit, setting))
+           from value in Number(slots.Value, effect).ToFin(Fault.Of(SkiaReason.Unfit, setting))
            from next in Transition(effect, slots, mode, value, spotDepth, duration)
            select next;
 
@@ -400,7 +400,7 @@ internal static class PicturePart {
                     LuminanceRamp = true,
                 }),
                 patches: unkeyed => Covered(unkeyed, slots, prior, CoverageSource.Clouds.Default),
-                frames: unkeyed => duration.ToFin(Fault.Of(PresentationReason.Unfit, DarkroomWords.Write(LocalText.Culture, "Refusal.Vary.Single"))).Bind(end => Cleared(unkeyed, slots)
+                frames: unkeyed => duration.ToFin(Fault.Of(SkiaReason.Unfit, DarkroomWords.Write(LocalText.Culture, "Refusal.Vary.Single"))).Bind(end => Cleared(unkeyed, slots)
                     .Map(clear => clear with {
                         Motions = clear.Motions.Add(new Rasm.Imaging.Effects.Motion(key, new MotionCurve.Keys([
                             new MotionKey(NodaTime.Duration.Zero, ends.Map(static pair => pair.First)
@@ -536,7 +536,7 @@ internal static class PicturePart {
     private sealed record Lift<T, TCase>(Property<TCase> Property) : IShapeReader<Property<Effect>>
         where T : class, IEffect<T> where TCase : notnull {
         public Property<Effect> Read<TValue>() where TValue : notnull
-            => Property is Property<TCase, TValue> value ? Lifted<T, TCase, TValue>(value) : Fault.Of(PresentationReason.Derived, Property.Key).Throw<Property<Effect>>();
+            => Property is Property<TCase, TValue> value ? Lifted<T, TCase, TValue>(value) : Fault.Of(SkiaReason.Derived, Property.Key).Throw<Property<Effect>>();
     }
 
     private static Property<Effect, TValue> Lifted<T, TCase, TValue>(Property<TCase, TValue> property)
@@ -545,7 +545,7 @@ internal static class PicturePart {
             static effect => effect is Effect<T> { State: TCase state } ? Some(state) : None,
             static (effect, state) => effect is Effect<T> typed && state is T next
                 ? typed with { State = next }
-                : Fault.Of(PresentationReason.Unfit, effect.Kind));
+                : Fault.Of(SkiaReason.Unfit, effect.Kind));
 
     private static Seq<Property<Effect, float>> ScatterSettings(Effect effect, Key setting) => effect.Read(new ScatterReader(setting));
 
@@ -728,7 +728,7 @@ internal static class PicturePart {
         => EffectValue(id, setting.Under(new Key.Ordinal((uint)index)), index is 0 ? "A" : "B", Scale.Free,
             effect => BoundSettings(effect, setting).Bind(slots => EndValues(effect, slots)).Map(pair => index is 0 ? pair.First : pair.Second),
             (effect, value) => from slots in BoundSettings(effect, setting).ToFin(Fault.Of(DarkroomReason.Missing, setting))
-                               from prior in EndValues(effect, slots).ToFin(Fault.Of(PresentationReason.Unfit, setting))
+                               from prior in EndValues(effect, slots).ToFin(Fault.Of(SkiaReason.Unfit, setting))
                                from next in WrittenEnds(effect, slots, index is 0 ? (value, prior.Second) : (prior.First, value))
                                select next) with {
             Domain = room => new Domain<double>.Measured(room.Stack.Find(id).Bind(effect => BoundSettings(effect, setting)
@@ -777,13 +777,13 @@ internal static class PicturePart {
         bool reversed = double.Abs(start) > double.Abs(end);
         double high = reversed ? start : end;
         float share = high is 0d ? 0f : (float)((reversed ? end : start) / high);
-        return from changed in slots.Value.Changed(effect, _ => high).ToFin(Fault.Of(PresentationReason.Unfit, slots.Value.Key)).Bind(identity)
+        return from changed in slots.Value.Changed(effect, _ => high).ToFin(Fault.Of(SkiaReason.Unfit, slots.Value.Key)).Bind(identity)
                let layers = Layers(changed, slots)
                let invert = layers.Head.Exists(layer => Reversed(layer, slots) != reversed)
                from varied in slots.Least.Match(
                    Some: least => least.Written(changed, share).Bind(next => Put(next, slots,
                        new Coverage(layers.Map(layer => layer with { Inverted = layer.Inverted != invert })))),
-                   None: () => Fault.Unless(share >= 0f, PresentationReason.Range, share)
+                   None: () => Fault.Unless(share >= 0f, SkiaReason.Range, share)
                        .Bind(_ => Curve(share)).Bind(response => Put(changed, slots, new Coverage(layers.Map(layer =>
                            layer with { Response = response, Inverted = reversed })))))
                select varied;

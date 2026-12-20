@@ -16,7 +16,7 @@ using Rasm.Grasshopper.Styling;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
-using Rasm.Presentation.Editing.Properties;
+using Rasm.Skia.Editing.Properties;
 
 namespace Rasm.Grasshopper.Objects;
 

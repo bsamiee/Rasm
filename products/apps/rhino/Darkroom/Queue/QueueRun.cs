@@ -26,9 +26,9 @@ using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Telemetry;
 using Rasm.Traversals;
-using Rasm.Presentation.Editing.Properties;
-using Rasm.Presentation.Interfaces;
-using Rasm.Presentation.Mounting;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Interfaces;
+using Rasm.Skia.Mounting;
 using Rhino;
 
 namespace Darkroom.Queue;
@@ -509,7 +509,7 @@ internal static partial class QueueRun {
            from job in entry.JobFor(doc)
            from selected in entry.PreviewMoment(doc, moment, job.Camera)
            from accepted in Accept(doc, job.ForMoment(selected.Moment, selected.Previous), settings)
-           from added in unless(queue.Entries.Exists(held => held.Id == entry.Id), RenderQueue.Of(doc).Write(new Rasm.Presentation.Editing.Commit<RenderQueue>(
+           from added in unless(queue.Entries.Exists(held => held.Id == entry.Id), RenderQueue.Of(doc).Write(new Rasm.Skia.Editing.Commit<RenderQueue>(
                DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), current => current.Added(entry)))).As()
            from started in Preview(
                from stamp in DocumentEvents.Stamp(doc)

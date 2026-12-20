@@ -1,14 +1,14 @@
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
-using Rasm.Presentation.Editing;
-using Rasm.Presentation.Editing.Values;
-using Rasm.Presentation.Input;
-using Rasm.Presentation.Interfaces;
-using Rasm.Presentation.Layout;
-using Rasm.Presentation.Mounting;
-using Rasm.Presentation.Rendering;
-using Rasm.Presentation.Styling;
+using Rasm.Skia.Editing;
+using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Input;
+using Rasm.Skia.Interfaces;
+using Rasm.Skia.Layout;
+using Rasm.Skia.Mounting;
+using Rasm.Skia.Rendering;
+using Rasm.Skia.Styling;
 using SkiaSharp;
 
 namespace Rasm.RhinoCommon.Widgets.Hosts;
@@ -19,7 +19,7 @@ internal static class Paintings {
     private static readonly Key s_pane = new Key.Named(nameof(Primitive.Painting));
     private sealed record Raster(SolvedTheme Theme, float Width, float Scale, SKSize Size, DisplayImage.Pixels Image, Mount Mount);
 
-    private static readonly ConditionalWeakTable<Rasm.Presentation.View, Atom<Option<Raster>>> s_painted = [];
+    private static readonly ConditionalWeakTable<Rasm.Skia.View, Atom<Option<Raster>>> s_painted = [];
 
     internal static IO<Widget> Mounted(Widget widget, Option<SolvedTheme> theme, Option<SessionView> session)
         => widget.Parts.Exists(static part => part.Primitives.Exists(static primitive => primitive is Primitive.Painting))

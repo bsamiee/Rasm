@@ -10,7 +10,7 @@ using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
-using Rasm.Presentation.Editing.Values;
+using Rasm.Skia.Editing.Values;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;

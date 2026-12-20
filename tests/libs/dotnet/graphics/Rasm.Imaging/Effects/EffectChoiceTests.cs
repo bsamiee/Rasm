@@ -3,8 +3,8 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Testing;
-using Rasm.Presentation;
-using Rasm.Presentation.Editing.Properties;
+using Rasm.Skia;
+using Rasm.Skia.Editing.Properties;
 using Wacton.Unicolour;
 using Xunit;
 
@@ -128,7 +128,7 @@ public sealed class EffectChoiceTests(Fixtures fixtures) {
         Property<EffectLut, int> size = Property.Of(static (EffectLut table) => table.Size);
 
         Assert.Equal((645, 2), (size.Written(new EffectLut(), 645).ThrowIfFail().Size, size.Written(new EffectLut(), 2).ThrowIfFail().Size));
-        _ = Expect.FailedReason(size.Written(new EffectLut(), 646), PresentationReason.Range);
-        _ = Expect.FailedReason(size.Written(new EffectLut(), 1), PresentationReason.Range);
+        _ = Expect.FailedReason(size.Written(new EffectLut(), 646), SkiaReason.Range);
+        _ = Expect.FailedReason(size.Written(new EffectLut(), 1), SkiaReason.Range);
     }
 }
