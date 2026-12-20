@@ -48,9 +48,9 @@ public sealed class WireGraph {
 
     public IReadOnlyDictionary<Guid, int> Ranks { get; }
 
-    public Seq<Guid> Sources => toSeq(Graph.Vertices.Where(vertex => Graph.IsInEdgesEmpty(vertex))).Strict();
+    public Seq<Guid> Sources => toSeq(Graph.Vertices.Where(Graph.IsInEdgesEmpty)).Strict();
 
-    public Seq<Guid> Sinks => toSeq(Graph.Vertices.Where(vertex => Graph.IsOutEdgesEmpty(vertex))).Strict();
+    public Seq<Guid> Sinks => toSeq(Graph.Vertices.Where(Graph.IsOutEdgesEmpty)).Strict();
 
     public static Option<(IParameter Source, IParameter Target)> Endpoints(Document document, WireEnds wire)
         => from source in Optional(document.Objects.FindParameter(wire.Source))
@@ -75,7 +75,8 @@ public sealed class WireGraph {
 
     public Seq<SEquatableEdge<Guid>> Redundant() => _redundant.Value;
 
-    public Option<Seq<SEquatableEdge<Guid>>> Path(Guid upstream, Guid downstream) => Graph.ShortestPath(upstream, downstream);
+    public Option<Seq<SEquatableEdge<Guid>>> Path(Guid upstream, Guid downstream, CancellationToken cancellationToken = default)
+        => Graph.ShortestPath(upstream, downstream, cancellationToken: cancellationToken);
 
     public string Dot()
         => Graph.ToGraphviz(algorithm => {

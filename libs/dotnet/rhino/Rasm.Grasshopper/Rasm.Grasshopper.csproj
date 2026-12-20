@@ -49,6 +49,7 @@
         <PackageReference Include="QuikGraph" />
         <PackageReference Include="QuikGraph.Graphviz" />
         <PackageReference Include="SuperLinq" />
+        <PackageReference Include="System.Numerics.Tensors" />
     </ItemGroup>
 
     <ItemGroup Label="Solvers">

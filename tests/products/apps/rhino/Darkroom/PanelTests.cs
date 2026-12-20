@@ -6,7 +6,6 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.Skia.Editing;
-using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
 using Rhino;
 using Xunit;

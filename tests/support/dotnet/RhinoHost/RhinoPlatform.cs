@@ -231,7 +231,7 @@ internal static partial class RhinoProcess {
         try {
             using JoinableTaskContext mainThread = new();
             JoinableTask<int> run = mainThread.Factory.RunAsync(() => Task.Run(() => RunAsync(args, launchDirectory), CancellationToken.None));
-            _ = mainThread.Factory.Run(() => Task.WhenAny(s_requested.WaitAsync(), run.JoinAsync(CancellationToken.None)));
+            _ = mainThread.Factory.Run(() => Task.WhenAny(s_requested.WaitAsync(CancellationToken.None), run.JoinAsync(CancellationToken.None)));
             return run.Task.IsCompleted ? run.Join(CancellationToken.None) : RunHosted(run, launchDirectory);
         } finally {
             release?.Invoke();

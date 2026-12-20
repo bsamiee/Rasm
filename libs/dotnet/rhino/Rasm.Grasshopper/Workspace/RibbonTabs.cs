@@ -11,8 +11,11 @@ namespace Rasm.Grasshopper.Workspace;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record MenuShortcut(string Menu, Option<string> SubMenu, string Text, Keys Shortcut, MenuItem Item) {
-    public string Key => SubMenu.Match(Some: sub => $"{Menu}/{sub}/{Text}", None: () => $"{Menu}/{Text}");
+public sealed record MenuShortcut(Seq<MenuItem> Parents, MenuItem Item) {
+    public Keys Shortcut => Item.Shortcut;
+    public Option<string> Text => Conversions.Present(Item.Text);
+    public Option<string> Key => Parents.Add(Item).Traverse(static member => Conversions.Present(member.Text))
+        .As().Map(static names => string.Join("/", names));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -107,7 +110,7 @@ public static class RibbonTabs {
 
     public static IO<Unit> DrawMarker(Grasshopper2.UI.TabbedPanel.TabControl tabs, Guid itemId) => IO.lift(() => { tabs.DrawMarker(itemId); }).OnMainThread;
 
-    public static IO<Unit> ClearMarker(Grasshopper2.UI.TabbedPanel.TabControl tabs) => IO.lift(() => { tabs.ClearMarker(); }).OnMainThread;
+    public static IO<Unit> ClearMarker(Grasshopper2.UI.TabbedPanel.TabControl tabs) => IO.lift(tabs.ClearMarker).OnMainThread;
 
     public static IO<Unit> WithMarker(Grasshopper2.UI.TabbedPanel.TabControl tabs, Guid itemId)
         => Scopes.Acquired(DrawMarker(tabs, itemId), _ => ClearMarker(tabs));
@@ -122,32 +125,41 @@ public static class RibbonTabs {
 
     public static IO<Seq<MenuShortcut>> ShortcutItems(EditorMainMenu menu)
         => IO.lift(() => {
-            static Seq<MenuShortcut> Walk(string topMenu, Option<string> subMenu, MenuItemCollection items)
+            static Seq<MenuShortcut> Walk(Seq<MenuItem> parents, MenuItemCollection items)
                 => toSeq(items).Bind(item => item switch {
-                    ISubmenu { Items.Count: > 0 } branch => Walk(
-                        topMenu,
-                        subMenu.Match(Some: parent => Some($"{parent}/{item.Text}"), None: () => Some(item.Text ?? "")),
-                        branch.Items),
-                    SeparatorMenuItem => Seq<MenuShortcut>(),
-                    _ => Seq(new MenuShortcut(topMenu, subMenu, item.Text ?? "", item.Shortcut, item)),
+                    ISubmenu { Items.Count: > 0 } branch => Walk(parents.Add(item), branch.Items),
+                    SeparatorMenuItem => [],
+                    _ => Seq(new MenuShortcut(parents, item)),
                 }).Strict();
 
-            return toSeq(menu.Items).Bind(top => top is ISubmenu branch
-                ? Walk(top.Text ?? "", None, branch.Items)
-                : Seq<MenuShortcut>()).Strict();
+            return Walk([], menu.Items);
         }).OnMainThread;
 
     public static IO<int> SetMenuShortcuts(EditorMainMenu menu, Map<string, Keys> overrides)
-        => Shortcuts(menu, overrides, static (item, shortcut) => IO.lift(() => { item.Shortcut = shortcut; }));
+        => Shortcuts(menu, overrides).Bind(items => SetMenuShortcuts(menu, items));
 
     public static IO<Unit> ApplyMenuShortcuts(EditorMainMenu menu, Map<string, Keys> overrides)
-        => Shortcuts(menu, overrides, static (item, shortcut) => Scopes.Changed(() => item.Shortcut, value => item.Shortcut = value, shortcut)).Map(unit);
+        => Shortcuts(menu, overrides).Bind(items => ApplyMenuShortcuts(menu, items));
+
+    public static IO<int> SetMenuShortcuts(EditorMainMenu menu, HashMap<MenuItem, Keys> overrides)
+        => ShortcutItems(menu).Map(items => items.Filter(entry => overrides.ContainsKey(entry.Item))
+            .Map(entry => entry.Item.Shortcut = overrides[entry.Item]).Strict().Count).OnMainThread;
+
+    public static IO<Unit> ApplyMenuShortcuts(EditorMainMenu menu, HashMap<MenuItem, Keys> overrides)
+        => ShortcutItems(menu).Bind(items => items.Choose(entry => overrides.Find(entry.Item)
+            .Map(shortcut => Scopes.Changed(() => entry.Item.Shortcut, value => entry.Item.Shortcut = value, shortcut)))
+            .IterM(identity)).OnMainThread;
 
     // --- [INTERNAL]
 
-    private static IO<int> Shortcuts(EditorMainMenu menu, Map<string, Keys> overrides, Func<MenuItem, Keys, IO<Unit>> apply)
-        => ShortcutItems(menu).Bind(items => items.Choose(entry => (overrides.Find(entry.Key) || overrides.Find(entry.Text))
-            .Map(shortcut => apply(entry.Item, shortcut))).MapM(identity).Map(static applied => applied.Count).OnMainThread);
+    private static IO<HashMap<MenuItem, Keys>> Shortcuts(EditorMainMenu menu, Map<string, Keys> overrides)
+        => ShortcutItems(menu).Map(items => {
+            HashMap<string, MenuItem> unique = toHashMap(items.Bind(entry => (entry.Key.ToSeq() + entry.Text.ToSeq()).Distinct()
+                .Map(name => (Name: name, entry.Item))).GroupBy(static entry => entry.Name, StringComparer.Ordinal)
+                .Where(static group => group.Count() == 1).Select(static group => (group.Key, group.Single().Item)));
+            return toHashMap(items.Choose(entry => (entry.Key.Filter(name => unique.ContainsKey(name)).Bind(overrides.Find)
+                || entry.Text.Filter(name => unique.ContainsKey(name)).Bind(overrides.Find)).Map(shortcut => (entry.Item, shortcut))));
+        }).OnMainThread;
 
     internal static SettingsFolder ResolveFolder(Grasshopper2.UI.TabbedPanel.TabControl? tabs) => tabs?.SettingsFolder ?? new SettingsFolder("ComponentTabs");
 

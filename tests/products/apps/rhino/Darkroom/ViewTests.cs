@@ -134,13 +134,13 @@ public sealed class ViewTests(Fixtures fixtures) {
             Pose = new CameraPose(frame, target, live.Camera.Pose.Lens),
             Window = new FrustumWindow(-1d, 4d, -2d, 1d, 1d, 50d),
         };
-        Seq<Point2d> wedge = shifted.Field(Plane.WorldXY, new Interval(0d, shifted.TargetDepth)).ThrowIfFail();
+        Seq<Point2d> wedge = shifted.Footprint(Plane.WorldXY, new Interval(0d, shifted.TargetDepth)).ThrowIfFail();
         Assert.Equal(3, wedge.Count);
         Assert.Contains(new Point2d(-10d, -10d), wedge);
         Assert.Contains(new Point2d(-10d, 40d), wedge);
 
         CameraView parallel = shifted with { Pose = shifted.Pose with { Lens = new CameraLens.Parallel(1.5d) } };
-        Seq<Point2d> field = parallel.Field(Plane.WorldXY, new Interval(0d, parallel.TargetDepth)).ThrowIfFail();
+        Seq<Point2d> field = parallel.Footprint(Plane.WorldXY, new Interval(0d, parallel.TargetDepth)).ThrowIfFail();
         Assert.Equal(4, field.Count);
         Assert.Contains(new Point2d(0d, -1d), field);
         Assert.Contains(new Point2d(0d, 4d), field);

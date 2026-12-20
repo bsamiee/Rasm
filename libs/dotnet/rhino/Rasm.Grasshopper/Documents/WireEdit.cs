@@ -1,3 +1,4 @@
+using System.Numerics.Tensors;
 using Eto.Drawing;
 using Grasshopper2.Components;
 using Grasshopper2.Doc;
@@ -139,7 +140,7 @@ public closed record WireEdit {
                         Side.Input => member.Inputs,
                         Side.Output => member.Outputs,
                     })))).Strict()
-                select chain.Filter(member => member.UserName != rename.Name).Iter(member => {
+                select chain.Filter(member => !string.Equals(member.UserName, rename.Name, StringComparison.Ordinal)).Iter(member => {
                     actions.Add(new RenameAction(member));
                     member.UserName = rename.Name;
                 }),
@@ -237,7 +238,7 @@ public closed record SideEdit {
         Fin<Unit> Sort(Order order)
             => Conversions.Known(order.Side).Bind(side => {
                 double[] ranks = [.. (side is Side.Input ? parameters.Inputs : parameters.Outputs).Select(order.Rank)];
-                return Fault.Unless(ranks.All(double.IsFinite), RhinoReason.Invalid, side).Map(_ => {
+                return Fault.Unless(ranks.Length == 0 || TensorPrimitives.IsFiniteAll(ranks), RhinoReason.Invalid, side).Map(_ => {
                     actions.Add(new ParameterOrderAction(component, side));
                     Action<double[]> sort = side is Side.Input ? parameters.SortInputs : parameters.SortOutputs;
                     sort(ranks);

@@ -36,7 +36,7 @@ public static class StandaloneShell {
                 ignore(RunSessionAsync(id, body, ready));
                 return RhinoApp.IsOnMainThread && !ready.Task.IsCompleted
                     ? Session.For(body).Map(static _ => unit)
-                    : IO.liftAsync(() => ready.Task).RunSafe().Flatten().BindFail(error => Session.For(body).Map(static _ => unit).MapFail(_ => error));
+                    : IO.liftAsync(environment => ready.Task.WaitAsync(environment.Token)).RunSafe().Flatten().BindFail(error => Session.For(body).Map(static _ => unit).MapFail(_ => error));
             });
 
     private static async Task RunSessionAsync(Guid id, Assembly body, TaskCompletionSource<Fin<Unit>> ready) {

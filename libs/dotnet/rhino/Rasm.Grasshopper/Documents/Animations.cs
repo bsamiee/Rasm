@@ -18,9 +18,9 @@ namespace Rasm.Grasshopper.Documents;
 
 public sealed record AnimationTimeline {
     private AnimationTimeline(Guid animation, int frameCount, double frameRate, bool cyclic)
-        => (Animation, FrameCount, FrameRate, Cyclic) = (animation, frameCount, frameRate, cyclic);
+        => (Id, FrameCount, FrameRate, Cyclic) = (animation, frameCount, frameRate, cyclic);
 
-    public Guid Animation { get; }
+    public Guid Id { get; }
     public int FrameCount { get; }
     public double FrameRate { get; }
     public bool Cyclic { get; }
@@ -30,9 +30,9 @@ public sealed record AnimationTimeline {
     public static AnimationTimeline Of(Animation animation) => new(animation.Id, animation.FrameCount, animation.FrameRate, animation.Cyclic);
 
     public static Fin<AnimationTimeline> Create(Guid animation, int frameCount, double frameRate, bool cyclic = false)
-        => from count in Fault.Unless(frameCount is >= Grasshopper2.Animation.Animation.MinimumFrameCount and <= Grasshopper2.Animation.Animation.MaximumFrameCount,
+        => from count in Fault.Unless(frameCount is >= Animation.MinimumFrameCount and <= Animation.MaximumFrameCount,
                RhinoReason.OutOfRange, frameCount)
-           from rate in Fault.Unless(double.IsFinite(frameRate) && frameRate is >= Grasshopper2.Animation.Animation.MinimumFrameRate and <= Grasshopper2.Animation.Animation.MaximumFrameRate,
+           from rate in Fault.Unless(double.IsFinite(frameRate) && frameRate is >= Animation.MinimumFrameRate and <= Animation.MaximumFrameRate,
                RhinoReason.OutOfRange, frameRate)
            select new AnimationTimeline(animation, frameCount, frameRate, cyclic);
 
@@ -50,7 +50,7 @@ public sealed record AnimationFrame {
     internal AnimationFrame(AnimationTimeline timeline, int index) => (Timeline, Index) = (timeline, index);
 
     public AnimationTimeline Timeline { get; }
-    public Guid Animation => Timeline.Animation;
+    public Guid Animation => Timeline.Id;
     public int Index { get; }
     public int FrameCount => Timeline.FrameCount;
     public int ImageCount => Timeline.ImageCount;
@@ -111,7 +111,7 @@ public static class Animations {
             }).OnMainThread
             let server = document.Animations
             let authored = setup.Authored
-            let cancel = new Action(() => ignore(ReferenceEquals(server.Running, authored) && fun(server.Cancel)().Return(true)))
+            let cancel = new Action(() => ignore(ReferenceEquals(server.Running, authored) && fun(server.Cancel)().Return(anything: true)))
             from docWatch in HostEvent.Of<DocumentStateEventArgs>(handler => document.StateChanged += handler, handler => document.StateChanged -= handler)
                 .Choose(args => Conversions.Present(args.NewState is DocumentState.Closing or DocumentState.Closed
                     || (authored.CaptureCanvas && args.NewState is not DocumentState.Active), unit))
@@ -207,10 +207,8 @@ public sealed class AnimationEvaluation {
 
     public IO<Unit> Evaluate(IEnumerable<int> indices, Func<AnimationFrame, Document, SolutionReport, IO<Unit>> consume)
         => use(indices.GetEnumerator).Bind(rows => Monad.recur(unit, _ =>
-            from found in IO.lift(rows.MoveNext)
-            from step in found ? Seek(rows.Current, consume).Map(static _ => Next.Loop<Unit, Unit>(unit))
-                : IO.pure(Next.Done<Unit, Unit>(unit))
-            select step).As()).Bracket();
+            IO.lift(rows.MoveNext).Bind(found => found ? Seek(rows.Current, consume).Map(static _ => Next.Loop<Unit, Unit>(unit))
+                : IO.pure(Next.Done<Unit, Unit>(unit)))).As()).Bracket();
 
     public IO<Unit> Scrub(ChannelReader<int> requests, Func<AnimationFrame, Document, SolutionReport, IO<Unit>> present)
         => Monad.recur(unit, state =>
@@ -231,7 +229,7 @@ public sealed class AnimationEvaluation {
             using CancellationTokenSource waiting = new();
             using CancellationTokenSource painting = CancellationTokenSource.CreateLinkedTokenSource(scope.Token);
 
-            async Task<bool> Replaced() {
+            async Task<bool> ReplacedAsync() {
                 try {
                     bool queued = await requests.WaitToReadAsync(waiting.Token).ConfigureAwait(false);
                     await (queued ? painting.CancelAsync() : Task.CompletedTask).ConfigureAwait(false);
@@ -241,16 +239,18 @@ public sealed class AnimationEvaluation {
                 }
             }
 
-            Task<bool> next = Replaced();
+            using EnvIO drawing = EnvIO.New(scope.Resources, painting.Token, painting, scope.SyncContext);
+            Task<bool> next = ReplacedAsync();
             Fin<Unit> drawn;
             bool replaced;
             try {
                 drawn = painting.IsCancellationRequested ? Fin.Succ(unit)
-                    : await IO.liftVAsync(() => present.Scoped(scope.Resources).RunAsync(painting.Token)).RunSafeAsync().ConfigureAwait(false);
+                    : await present.RunSafeAsync(drawing).ConfigureAwait(false);
             } finally {
                 await waiting.CancelAsync().ConfigureAwait(false);
                 replaced = await next.ConfigureAwait(false);
             }
+
             scope.Token.ThrowIfCancellationRequested();
             return replaced && drawn.Match(Succ: static _ => true, Fail: SolveNotice.Cancels)
                 ? Fin.Succ(unit) : drawn.Map(_ => Presented(frame));
@@ -268,12 +268,11 @@ public sealed class AnimationEvaluation {
                from initial in IO.lift(Timeline.At(start))
                from began in IO.lift(clock.GetTimestamp)
                from played in Monad.recur(0L, issued =>
-                   from presented in Seek(Image(issued), (frame, graph, report) => IO.lift(report.Valid).Map(unit) >> present(frame, graph, report))
-                   from next in Timeline.Cyclic || issued < last
+                   Seek(Image(issued), (frame, graph, report) => IO.lift(report.Valid).Map(static _ => unit) >> present(frame, graph, report))
+                   .Bind(_ => Timeline.Cyclic || issued < last
                        ? NextFrame(clock, began, rate, issued + 1L)
                            .Map(elapsed => Next.Loop<long, Unit>(Timeline.Cyclic ? elapsed : long.Min(last, elapsed)))
-                       : IO.pure(Next.Done<long, Unit>(unit))
-                   select next).As()
+                       : IO.pure(Next.Done<long, Unit>(unit)))).As()
                select played;
     }
 

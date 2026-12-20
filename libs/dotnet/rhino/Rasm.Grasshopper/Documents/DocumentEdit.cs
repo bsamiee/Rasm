@@ -122,10 +122,7 @@ public closed record DocumentEdit {
         => Apply(document, name, IO.lift(plan));
 
     public static IO<Applied> Apply(Document document, VerbNoun name, IO<Seq<DocumentEdit>> plan)
-        => Exclusive(document,
-            from edits in plan.OnMainThread
-            from result in IO.env.Bind(environment => Attempted(document, name, edits, environment).Uninterrupted)
-            select result);
+        => Exclusive(document, plan.OnMainThread.Bind(edits => IO.env.Bind(environment => Attempted(document, name, edits, environment).Uninterrupted)));
 
     internal static IO<Option<Applied>> Preview(Document document, VerbNoun name, Option<Applied> prior, Seq<DocumentEdit> edits) {
         History history = document.Undo;
@@ -134,10 +131,8 @@ public closed record DocumentEdit {
                 _ => IO.lift(() => Fault.Unless(held.Node.Exists(node => node == history.FirstRedo), RhinoReason.Mismatched, document.Identity)
                     .Map(_ => fun(history.Redo)())).OnMainThread);
 
-        return Exclusive(document, IO.env.Bind(environment => (
-            from suspended in prior.Traverse(Suspend).As()
-            from changed in Attempted(document, name, edits, environment)
-            select changed).BracketFail().Map(changed => {
+        return Exclusive(document, IO.env.Bind(environment => prior.Traverse(Suspend).As()
+            .Bind(_ => Attempted(document, name, edits, environment)).BracketFail().Map(changed => {
                 _ = prior.Bind(static held => held.Node).Iter(history.Remove);
                 return Some(changed).Filter(static held => held.Node.IsSome);
             }).OnMainThread.Uninterrupted));
@@ -146,7 +141,7 @@ public closed record DocumentEdit {
     internal static IO<T> Exclusive<T>(Document document, IO<T> body)
         => (from entered in Scopes.Acquired(IO.lift(() => {
             SemaphoreSlim gate = s_editing.GetValue(document, static _ => new SemaphoreSlim(1));
-            return Fault.Unless(gate.Wait(0), RhinoReason.Taken, document.Identity).Map(_ => gate);
+            return Fault.Unless(gate.Wait(0, CancellationToken.None), RhinoReason.Taken, document.Identity).Map(_ => gate);
         }), static gate => IO.lift(() => ignore(gate.Release())))
             from ready in IO.lift(() => Fault.Unless(document.State is not (DocumentState.Closing or DocumentState.Closed),
                 RhinoReason.Unavailable, document.Identity)).OnMainThread
@@ -155,15 +150,14 @@ public closed record DocumentEdit {
 
     private static IO<Applied> Attempted(Document document, VerbNoun name, Seq<DocumentEdit> edits, EnvIO environment)
         => IO.lift(static () => ActionList.Empty).Transferring(actions =>
-            from merges in edits.ChooseM(edit => IO.lift(() => edit.Perform(document, actions)).Flatten().OnMainThread).Scoped(Some(environment))
-            from applied in IO.lift(() =>
+            edits.ChooseM(edit => IO.lift(() => edit.Perform(document, actions)).Flatten().OnMainThread).Scoped(Some(environment))
+            .Bind(merges => IO.lift(() =>
                 from active in environment.Token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : unit
                 from record in Try.lift(() => Optional(actions.ToRecord(name))).Run()
                 from published in record.Match(
                     Some: entry => Publish(document, entry, actions),
                     None: static () => new Applied([], None))
-                select published with { Merges = merges, ActionCount = actions.Count }).OnMainThread
-            select applied, actions => Rollback(document, actions));
+                select published with { Merges = merges, ActionCount = actions.Count }).OnMainThread), actions => Rollback(document, actions));
 
     private static IO<Unit> Rollback(Document document, ActionList actions)
         => IO.lift(() => toSeq(actions.Actions.Reverse()).Map(action => Try.lift<Unit>(() =>
@@ -212,17 +206,17 @@ public closed record DocumentEdit {
             : None;
         int change = document.Modifications;
         IO<bool> rewind = IO.lift(() => node is { } committed && history.FirstUndo == committed
-            && ReferenceEquals(committed.Record, record) && document.Modifications == change && fun(history.Undo)().Return(true)).OnMainThread;
+            && ReferenceEquals(committed.Record, record) && document.Modifications == change && fun(history.Undo)().Return(anything: true)).OnMainThread;
         return new Applied(Conversions.Rows(placed.Distinct().Map(document.Objects.Find)), Optional(node)) {
             AutoSaveFailure = autoSaveFailure,
             NotificationFailure = notifications,
             Rewind = rewind,
-            Withdraw = Exclusive(document, rewind.Map(undone => undone && node is { } held && fun(() => history.Remove(held))().Return(true)).OnMainThread),
+            Withdraw = Exclusive(document, rewind.Map(undone => undone && node is { } held && fun(() => history.Remove(held))().Return(anything: true)).OnMainThread),
         };
     }
 
     private static Unit Respond(Document document, ActionList actions, bool modified) {
-        (Effects response, HashMap<Guid, Effects> responses) = toSeq(actions.Actions).Fold((Effects.None, HashMap<Guid, Effects>()),
+        (Effects response, HashMap<Guid, Effects> responses) = toSeq(actions.Actions).Fold((Effects.None, HashMap<Guid, Effects>.Empty),
             static (held, action) => (held.Item1 | action.Response,
                 action is ObjectAction target ? held.Item2.AddOrUpdate(target.Id, held.Item2.Find(target.Id).IfNone(Effects.None) | target.Response) : held.Item2));
         Seq<(IDocumentObject Member, Effects Effects)> touched = toSeq(responses.AsIterable())
@@ -282,8 +276,7 @@ public closed record DocumentEdit {
     }
 
     private static IO<HashMap<Guid, Guid>> MergeFrom(Document document, GrasshopperSource content, PointF point, PasteBehaviour connections, ActionList actions)
-        => (from merged in content.Open(new Opening())
-            from placed in IO.lift(() => {
+        => content.Open(new Opening()).Bind(merged => IO.lift(() => {
                 ObjectList source = merged.Objects;
                 int count = source.Count;
                 HashMap<Guid, Guid> mapping = toHashMap(source.ChangeAllIds().Select(static pair => (pair.Key, pair.Value)));
@@ -295,12 +288,11 @@ public closed record DocumentEdit {
                 toSeq(source.Attributes).Iter(attributes => attributes.Move(offset.X, offset.Y));
                 return Fault.Unless(count > 0 && document.Objects.Absorb(source, connections.HasFlag(PasteBehaviour.ReinstateInputs),
                     connections.HasFlag(PasteBehaviour.ReinstateOutputs), actions) == count, RhinoReason.Declined, content).Map(_ => mapping);
-            }).OnMainThread
-            select placed).Bracket();
+            }).OnMainThread).Bracket();
 
     internal static Fin<Unit> Member(Document document, IDocumentObject member)
         => Fault.Unless(member.Document == document && (ReferenceEquals(document.Objects.Find(member.InstanceId), member)
-                || member is IPin pin && document.Objects.Pins.Any(held => ReferenceEquals(held, pin))),
+                || (member is IPin pin && document.Objects.Pins.Any(held => ReferenceEquals(held, pin)))),
             RhinoReason.Invalid, (document.Identity, member.InstanceId, member.Document?.Identity));
 
     internal static IO<T> Added<T>(Document document, T target) where T : IDocumentObject
@@ -350,10 +342,10 @@ public static class DocumentHistory {
             .Strict()).OnMainThread;
 
     public static IO<bool> Undo(History history)
-        => DocumentEdit.Exclusive(history.Document, IO.lift(() => history.FirstUndo is not null && fun(history.Undo)().Return(true)).OnMainThread);
+        => DocumentEdit.Exclusive(history.Document, IO.lift(() => history.FirstUndo is not null && fun(history.Undo)().Return(anything: true)).OnMainThread);
 
     public static IO<bool> Redo(History history)
-        => DocumentEdit.Exclusive(history.Document, IO.lift(() => history.FirstRedo is not null && fun(history.Redo)().Return(true)).OnMainThread);
+        => DocumentEdit.Exclusive(history.Document, IO.lift(() => history.FirstRedo is not null && fun(history.Redo)().Return(anything: true)).OnMainThread);
 
     public static IO<Unit> Clear(History history)
         => DocumentEdit.Exclusive(history.Document, IO.lift(history.Clear).OnMainThread);

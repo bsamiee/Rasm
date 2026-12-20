@@ -80,7 +80,7 @@ public sealed class SettingsStore : IDisposable {
     private IO<Unit> Change(string key, int version, int minimum, Func<StoredJson, Fin<Option<string>>> edit)
         => Serialized(file => StoredJson.Open(key, version, minimum, name => file.Get(name, ""))
             .Bind(format => format.Changed(edit)).Bind(next => Commit(file,
-                () => Put(file.Node, key, next.Map(static Value (text) => text)).Return(true), key)).Map(static _ => unit));
+                () => Put(file.Node, key, next.Map(static Value (text) => text)).Return(anything: true), key)).Map(static _ => unit));
 
     private static Unit Put(Node node, string key, Option<Value> value)
         => value.Match(Some: item => node.ReplaceItem(new Item(key, item)), None: () => node.RemoveItem(key));
@@ -139,7 +139,7 @@ public sealed class SettingsStore : IDisposable {
     private static bool Loaded(SettingsFile file) {
         Node prior = file.Node;
         return file.TryLoadSettingsFromFile() switch {
-            false when System.IO.File.Exists(file.File) => Restored(prior, file.Node).Return(false),
+            false when System.IO.File.Exists(file.File) => Restored(prior, file.Node).Return(anything: false),
             var loaded => loaded,
         };
     }

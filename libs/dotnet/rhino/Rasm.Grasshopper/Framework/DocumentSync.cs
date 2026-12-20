@@ -124,7 +124,7 @@ public static class DocumentSync {
             let editors = new Attachment<Editor>(editor => EditorEvents(editor, refresh, emit))
             let attach = IO.lift(static () => Editor.Instance is { IsDisposed: false } editor ? editor : null)
                 .Bind(editors.Set).Scoped(Some(scope)).OnMainThread >> refresh
-            from cleanup in Scopes.Released((documents.Set(null) >> editors.Set(null)).OnMainThread)
+            from cleanup in Scopes.Released((documents.Set(target: null) >> editors.Set(target: null)).OnMainThread)
             from activated in DocumentEvents.Activated.Within(_ => state.SwapIO(static held => held with { ClosingSerial = None }).Map(unit) >> attach)
             from closing in DocumentEvents.Closing.Within(args => state.SwapIO(held => held with { ClosingSerial = Some(args.DocumentSerialNumber) }).Map(unit) >> emit)
             from shutdown in HostLifecycle.Closing.Within(_ => state.SwapIO(static held => held with { ShuttingDown = true }).Map(unit) >> emit)

@@ -33,7 +33,9 @@ internal sealed class OptionPorts(Slot slot) : IShapeReader<Inlet> {
             T Make(Seq<Apply<TBuffer>> initialize) {
                 TBuffer buffer = start();
                 try {
-                    _ = initialize.Iter(apply => apply(ref buffer));
+                    foreach (Apply<TBuffer> apply in initialize) {
+                        apply(ref buffer);
+                    }
                     return finish(ref buffer);
                 } finally {
                     release?.Invoke(buffer);
@@ -61,7 +63,7 @@ internal sealed class OptionPorts(Slot slot) : IShapeReader<Inlet> {
                             ? Optional(property.GetSetter())
                             : None
                         : Optional(arguments.OfType<IParameterShape<TBuffer, TPropertyType>>().FirstOrDefault(parameter => parameter.IsPublic
-                            && (parameter.MemberInfo is { } member && member == propertyShape.MemberInfo
+                            && ((parameter.MemberInfo is { } member && member == propertyShape.MemberInfo)
                                 || string.Equals(parameter.Name, propertyShape.Name, StringComparison.OrdinalIgnoreCase))))
                             .Map(static parameter => parameter.GetSetter()))
                     .Map(assign => {

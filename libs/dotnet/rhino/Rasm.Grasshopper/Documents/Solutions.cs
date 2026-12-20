@@ -26,26 +26,6 @@ public sealed record SolutionReport(SolutionId Id, SolutionPhase Phase, NodaTime
                 : Fault.Of(RhinoReason.Unfinished, (Id, Phase), inner: errors.IsEmpty ? None : Some(Error.Many(errors)));
         }
     }
-
-    internal static SolutionReport Of(Solution solution)
-        => new(solution.Id, solution.Phase, solution.Age.ToDuration(), toSeq(
-            from owner in solution.Document.Objects.Forwards
-            from member in owner.EntireFamily
-            let state = member.State
-            where state is not null && state.RelevantId <= solution.Id
-            from message in MessagesAt(state)
-            select (Object: owner, Message: message)).Strict());
-
-    private static IEnumerable<Message> MessagesAt(ObjectSolutionState state)
-        => state.Phase switch {
-            Grasshopper2.Doc.Phase.Completed => NativeMessages(state.Data.Messages),
-            Grasshopper2.Doc.Phase.Faulted => NativeMessages(Grasshopper2.Doc.Messages.FromException(state.FaultException, null)),
-            Grasshopper2.Doc.Phase.Cancelled => [Message.Error(state.Phase.ToString(), state.ProcessId.ToString())],
-            _ => [],
-        };
-
-    private static IEnumerable<Message> NativeMessages(Messages messages)
-        => Enumerable.Range(0, messages.Count).Select(index => messages[index]);
 }
 
 public sealed class DocumentEvaluation {
@@ -88,7 +68,7 @@ public sealed class DocumentEvaluation {
                from outer in report.Valid
                from solved in Conversions.Present(inner is { MostRecentlyCompleted.Phase: SolutionPhase.Completed, CurrentlyRunning: null }, inner.MostRecentlyCompleted)
                    .ToFin(Fault.Of(RhinoReason.Unfinished, (revision, inner.RelevantId, inner.Phase)))
-               let inside = SolutionReport.Of(solved)
+               let inside = Solutions.Report(solved)
                from accepted in (outer with { Messages = (outer.Messages + inside.Messages).Strict() }).Valid
                from rows in _outputs.Traverse(output => output.Parameter.State switch {
                    { Phase: Grasshopper2.Doc.Phase.Completed, CurrentId: var id, Data: var data } when id <= revision && data.Tree() is { } tree
@@ -102,6 +82,26 @@ public sealed class DocumentEvaluation {
 }
 
 public static class Solutions {
+    internal static SolutionReport Report(Solution solution)
+        => new(solution.Id, solution.Phase, solution.Age.ToDuration(), toSeq(
+            from owner in solution.Document.Objects.Forwards
+            from member in owner.EntireFamily
+            let state = member.State
+            where state is not null && state.RelevantId <= solution.Id
+            from message in MessagesAt(state)
+            select (Object: owner, Message: message)).Strict());
+
+    private static IEnumerable<Message> MessagesAt(ObjectSolutionState state)
+        => state.Phase switch {
+            Phase.Completed => NativeMessages(state.Data.Messages),
+            Phase.Faulted => NativeMessages(Messages.FromException(state.FaultException)),
+            Phase.Cancelled => [Message.Error(state.Phase.ToString(), state.ProcessId.ToString())],
+            _ => [],
+        };
+
+    private static IEnumerable<Message> NativeMessages(Messages messages)
+        => Enumerable.Range(0, messages.Count).Select(index => messages[index]);
+
     private static readonly Lock s_gate = new();
     private static readonly Atom<(int Depth, bool Prior, Seq<Document> Documents)> s_pause = Atom((0, true, Seq<Document>()));
     private static readonly ConcurrentDictionary<CancellationToken, (RhinoDoc? Model, AnimationFrame? Frame)> s_context = new();
@@ -160,7 +160,7 @@ public static class Solutions {
             from captured in IO.lift(static () => Atom(Option<SolutionReport>.None))
             from watching in Stopped(document).Choose(args => Conversions.Present(args.Solution.Token == token, args.Solution))
                 .Subscribe(solution => {
-                    SolutionReport report = SolutionReport.Of(solution);
+                    SolutionReport report = Report(solution);
                     ignore(captured.Swap(_ => Some(report)));
                 })
             from started in IO.liftAsync(() => document.Solution.Start(source, valid))
@@ -182,8 +182,8 @@ public static class Solutions {
                 _ when cancelled => Errors.Cancelled,
                 { Phase: SolutionPhase.Cancelled } when errors.IsEmpty => solved.Document.Solution.State.RelevantId == solved.Id ? Errors.Cancelled : stopped,
                 _ when captured.IsNone && solved.Document.Solution.State.RelevantId > solved.Id => Combined(Fault.Of(RhinoReason.Taken, solved.Id)),
-                { Phase: SolutionPhase.Completed } when errors.IsEmpty => captured.IfNone(() => SolutionReport.Of(solved)),
-                _ => captured.IfNone(() => SolutionReport.Of(solved)).Valid.Match<Fin<SolutionReport>>(Succ: _ => Error.Many(errors), Fail: error => Combined(error)),
+                { Phase: SolutionPhase.Completed } when errors.IsEmpty => captured.IfNone(() => Report(solved)),
+                _ => captured.IfNone(() => Report(solved)).Valid.Match<Fin<SolutionReport>>(Succ: _ => Error.Many(errors), Fail: error => Combined(error)),
             });
     }
 
@@ -193,11 +193,9 @@ public static class Solutions {
     public static IO<Unit> EvaluateMany(Document document, IEnumerable<Map<string, ITree>> inputs,
         Func<int, Map<string, ITree>, SolutionReport, IO<Unit>> consume, RhinoDoc? model = null)
         => WithEvaluation(document, evaluation => use(inputs.GetEnumerator).Bind(rows => Monad.recur(0, index =>
-            from next in IO.lift(rows.MoveNext)
-            from result in next ? evaluation.Evaluate(rows.Current, model)
+            IO.lift(rows.MoveNext).Bind(next => next ? evaluation.Evaluate(rows.Current, model)
                 .Bind(frame => consume(index, frame.Outputs, frame.Report))
-                .Map(_ => Next.Loop<int, Unit>(index + 1)) : IO.pure(Next.Done<int, Unit>(unit))
-            select result).As()).Bracket());
+                .Map(_ => Next.Loop<int, Unit>(index + 1)) : IO.pure(Next.Done<int, Unit>(unit)))).As()).Bracket());
 
     public static IO<T> WithEvaluation<T>(Document document, Func<DocumentEvaluation, IO<T>> evaluate) {
         static Fin<Seq<(string Name, IParameter Parameter)>> Ports(IDocumentObject?[] members, Func<int, IParameter> parameter)
@@ -260,11 +258,11 @@ public static class Solutions {
             .Choose(static args => Some(args.Solution.Id));
 
     public static HostEvent<SolutionReport> Finished(Document document)
-        => Stopped(document).Choose(static args => Some(SolutionReport.Of(args.Solution)));
+        => Stopped(document).Choose(static args => Some(Report(args.Solution)));
 
     public static HostEvent<SolutionReport> Completed(Document document)
         => HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionCompleted += handler, handler => document.Solution.SolutionCompleted -= handler)
-            .Choose(static args => Some(SolutionReport.Of(args.Solution)));
+            .Choose(static args => Some(Report(args.Solution)));
 
     public static HostEvent<(SolutionId Id, Error Error)> Faulted(Document document)
         => HostEvent.Of<SolutionExceptionEventArgs>(handler => document.Solution.SolutionFaulted += handler, handler => document.Solution.SolutionFaulted -= handler)

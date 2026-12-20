@@ -21,13 +21,23 @@ public sealed class GrasshopperLogger(string categoryName) : ILogger {
         => _ = Conversions.Present(IsEnabled(logLevel), logLevel).Iter(severity => {
             string rendered = ErrorDiagnostics.Stated(state, exception).IfNone(() => formatter(state, exception));
             string message = string.IsNullOrWhiteSpace(categoryName) ? rendered : $"[{categoryName}] {rendered}";
-            ActivityTagsCollection tags = new() { ["gh2.log.category"] = categoryName };
-            _ = Conversions.Present(eventId.Id is not 0, eventId.Id).Iter(id => tags["gh2.log.event_id"] = id);
-            _ = Conversions.Present(eventId.Name).Iter(name => tags["gh2.log.event_name"] = name);
             ImmutableArray<string>.Builder scopes = ImmutableArray.CreateBuilder<string>();
-            _scopes.ForEachScope(static (scope, held) => held.Add(scope?.ToString() ?? ""), scopes);
-            _ = Conversions.Present(scopes.Count > 0, scopes).Iter(held => tags["gh2.log.scopes"] = held.ToArray());
-            DiagnosticsLog.Publish(DiagnosticsLog.ToGrasshopperLevel(severity), message, exception, Activity.Current, null, tags);
+            _scopes.ForEachScope(static (scope, held) => {
+                if (scope?.ToString() is { Length: > 0 } name) {
+                    held.Add(name);
+                }
+            }, scopes);
+            ActivityTagsCollection tags = new() { ["gh2.log.category"] = categoryName };
+            if (eventId.Id is not 0) {
+                tags["gh2.log.event_id"] = eventId.Id;
+            }
+            if (eventId.Name is { Length: > 0 } eventName) {
+                tags["gh2.log.event_name"] = eventName;
+            }
+            if (scopes.Count > 0) {
+                tags["gh2.log.scopes"] = scopes.ToArray();
+            }
+            DiagnosticsLog.Publish(DiagnosticsLog.ToGrasshopperLevel(severity), message, exception, Activity.Current, logger: null, tags);
         });
 }
 
@@ -60,7 +70,7 @@ public static class DiagnosticsLog {
     public static ILogger CreateLogger(string categoryName = "") => new GrasshopperLogger(categoryName);
 
     public static IO<Unit> Add(Level level, string message, Option<ILogger> logger = default, Option<Activity> activity = default)
-        => IO.lift(() => Publish(level, message, null, activity.ValueUnsafe() ?? Activity.Current, logger.ValueUnsafe(), []));
+        => IO.lift(() => Publish(level, message, exception: null, activity.ValueUnsafe() ?? Activity.Current, logger.ValueUnsafe(), []));
 
     public static IO<Unit> AddException(Exception exception, Option<string> context = default, Option<ILogger> logger = default, Option<Activity> activity = default)
         => IO.lift(() => Publish(Level.Exception, context.IfNone(exception.Message), exception,
@@ -85,17 +95,17 @@ public static class DiagnosticsLog {
     }
 
     public static IO<Unit> ForwardTo(ILogger logger, Seq<Entry> entries)
-        => IO.lift(() => entries.Iter(entry => Forward(logger, entry.Kind, entry.Message ?? "")));
+        => IO.lift(() => entries.Iter(entry => Forward(logger, entry.Kind, entry.Message ?? entry.Kind.ToString())));
 
     private static void Forward(ILogger? logger, Level level, string message) {
         LogLevel severity = ToLogLevel(level);
         _ = Optional(logger).Filter(target => severity is not LogLevel.None && target.IsEnabled(severity))
-            .Iter(target => target.Log(severity, default, message, null, static (text, _) => text));
+            .Iter(target => target.Log(severity, default, message, exception: null, static (text, _) => text));
     }
 
     public static void RecordOnActivity(Activity activity, Entry entry) {
         DateTimeOffset stamp = entry.TimeStamp.Kind is DateTimeKind.Unspecified ? new(entry.TimeStamp, TimeSpan.Zero) : new(entry.TimeStamp);
-        Record(activity, entry.Kind, entry.Message ?? "", new() {
+        Record(activity, entry.Kind, entry.Message ?? entry.Kind.ToString(), new() {
             ["gh2.log.level"] = entry.Kind.ToString(),
             ["gh2.log.timestamp"] = stamp.ToString("O", CultureInfo.InvariantCulture),
         }, stamp);

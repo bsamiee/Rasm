@@ -143,7 +143,7 @@ internal sealed class GripDrag<T>(
                 _latest = next;
                 return true;
             })(),
-            Fail: error => (!error.IsExpected && !error.IsCancellation ? Session.Failed(error) : unit).Return(false));
+            Fail: error => (!error.IsExpected && !error.IsCancellation ? Session.Failed(error) : unit).Return(anything: false));
 
     private Fin<T> ValueAt(Point3d at)
         => Conversions.Required(Optional(_pressed.Pears[site]), subject: site)

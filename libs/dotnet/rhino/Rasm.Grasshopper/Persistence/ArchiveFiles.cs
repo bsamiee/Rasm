@@ -51,7 +51,7 @@ public sealed class LinkScope : IDisposable {
                 return (state.Seen.TryAdd(item.Id, item.Candidate), row.IsConflict ? state.Conflicts.Add(row) : state.Conflicts);
             }).Conflicts;
 
-    public void Dispose() => GrasshopperIO.IO.LinkType -= Interlocked.Exchange(ref _handler, null);
+    public void Dispose() => GrasshopperIO.IO.LinkType -= Interlocked.Exchange(ref _handler, value: null);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
