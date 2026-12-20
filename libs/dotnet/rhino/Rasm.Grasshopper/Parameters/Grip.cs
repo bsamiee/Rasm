@@ -130,6 +130,7 @@ internal interface IGripDrag {
 internal sealed class GripDrag<T>(
     Parameter<T> owner, Tree<T> pressed, Site site, Point3d anchor, GripChange<T> edit) : IGripDrag where T : notnull {
     private readonly Document? _document = owner.Document;
+    private readonly Tree<T> _pressed = pressed;
     private Tree<T> _latest = pressed;
 
     public bool Current => ReferenceEquals(_document, owner.Document) && _document is { State: not (DocumentState.Closing or DocumentState.Closed) }
@@ -145,7 +146,7 @@ internal sealed class GripDrag<T>(
             Fail: error => (!error.IsExpected && !error.IsCancellation ? Session.Failed(error) : unit).Return(false));
 
     private Fin<T> ValueAt(Point3d at)
-        => Conversions.Required(Optional(pressed.Pears[site]), subject: site)
+        => Conversions.Required(Optional(_pressed.Pears[site]), subject: site)
             .Bind(original => at.Equals(anchor) ? original.Item : edit.Move(at));
 
     private Fin<Tree<T>> Proposed(Tree<T> current, Point3d at)
@@ -157,6 +158,6 @@ internal sealed class GripDrag<T>(
     public IO<bool> Edit(RhinoDoc model, Guid viewport)
         => IO.lift(edit.Request).Bind(request => GripTool.Move(model, viewport, anchor, request,
             edit.Preview.Map<Func<PointMove, Widget>>(draw => move => Current ? ValueAt(move.At).Match(Succ: draw, Fail: static _ => Widget.Empty) : Widget.Empty),
-            at => ParameterValue.Apply(owner, current => ReferenceEquals(current, pressed) && Current
+            at => ParameterValue.Apply(owner, current => ReferenceEquals(current, _pressed) && Current
                 ? Proposed(current, at) : Fault.Of(RhinoReason.Declined, (owner.InstanceId, site)), new VerbNoun("Move", owner.Nomen.Name))));
 }

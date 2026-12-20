@@ -80,7 +80,7 @@ public sealed record Wire<T> : Wire where T : notnull {
     public Seq<Preset<T>> Presets { get; init; }
     public Option<Action<AbstractParameter>> Configure { get; init; }
 
-    private Func<Option<Solving>, object, Fin<T>> Decode { get; init; } = static (_, held) => held is T direct
+    private Func<Option<Solving>, object, Fin<T>> Decode { get; init; } = static (context, held) => held is T direct
         ? direct
         : typeof(T) switch {
             var type when type == typeof(Curve) => Brokered(CurveBroker.ToRhinoCurve(held), held),
@@ -150,7 +150,7 @@ public sealed record Wire<T> : Wire where T : notnull {
             || TypeDefinition.Assistant<T>().Map(assistant => assistant.Parameter(port.Nomen, port.Access)))
             .IfNone(() => Try.lift(() => ObjectProxies.TryEmit<AbstractParameter>(StandardIoId(typeof(T)))).Run()
                 .Bind(held => Conversions.Required(held, subject: typeof(T))))
-            .Bind(parameter => Try.lift(() => {
+            .Bind(parameter => Try.lift<AbstractParameter>(() => {
                 _ = Conversions.Present(Carrier.IsNone || Source.IsSome, parameter).Iter(held => ParameterLayout.Describe(port, held, created: true));
                 _ = Optional(parameter as IParameter<T>)
                     .Filter(_ => Carrier.IsNone)
@@ -159,7 +159,7 @@ public sealed record Wire<T> : Wire where T : notnull {
                     .Filter(_ => Carrier.IsNone)
                     .Bind(static typed => typed.Hint)
                     .Iter(hint => ignore(parameter switch {
-                        NumberParameter number => fun(() => number.Hint = hint)(),
+                        NumberParameter number => ignore(number.Hint = hint),
                         IntegerParameter integer => fun(() => {
                             int lower = int.CreateSaturating(decimal.Floor(hint.Lower));
                             int upper = int.Max(lower, int.CreateSaturating(decimal.Ceiling(hint.Upper)));

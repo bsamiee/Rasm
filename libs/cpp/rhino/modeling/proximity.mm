@@ -63,12 +63,12 @@ auto closest(const ON_Mesh& first, const ON_Mesh& second, double limit, bool thr
     return values::require(unbounded || (ON_IsValid(limit) && limit >= 0.0), values::Rhino_error::invalid)
         .and_then([&] { return values::require(first.IsNotEmpty() && second.IsNotEmpty() && first.IsValid() && second.IsValid(), values::Rhino_error::invalid); })
         .and_then([&] {
-            const auto a = first.BoundingBox();
-            const auto b = second.BoundingBox();
+            const auto first_box = first.BoundingBox();
+            const auto second_box = second.BoundingBox();
             const auto widest = std::nextafter(ON_UNSET_POSITIVE_VALUE, 0.0);
-            const auto bound = unbounded ? a.MaximumDistanceTo(b) : limit;
+            const auto bound = unbounded ? first_box.MaximumDistanceTo(second_box) : limit;
             const auto radius = bound < widest ? std::nextafter(bound, widest) : widest;
-            return values::require(unbounded || !a.IsFartherThan(radius, b), values::Rhino_error::declined)
+            return values::require(unbounded || !first_box.IsFartherThan(radius, second_box), values::Rhino_error::declined)
                 .and_then([&] {
                     return values::require(ON_GetMeshMeshClosestPoint(first, second, radius, threaded, &found.a.face, std::data(found.a.weights), &found.b.face, std::data(found.b.weights)),
                         values::Rhino_error::declined);

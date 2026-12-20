@@ -25,7 +25,7 @@ public static class ParameterValue {
             || parameter is IDeclaredParameter { HasActiveModifiers: true };
 
     public static Fin<Unit> Edit<T>(IParameter<T> parameter, Func<Tree<T>, Fin<Tree<T>>> change, VerbNoun name, Guid gesture = default) where T : notnull
-        => Session.Run(Apply(parameter, change, name, gesture)).Map(unit);
+        => Session.Run(Apply(parameter, change, name, gesture)).Map(static _ => unit);
 
     public static Fin<Unit> Edit<T>(IParameter<T> parameter, Tree<T> expected, Site site,
         Func<Option<Pear<T>>, Fin<Option<Pear<T>>>> change, VerbNoun name, Guid gesture = default) where T : notnull

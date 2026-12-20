@@ -10,7 +10,7 @@
 #include <expected>
 #include <functional>
 #include <limits>
-#include <memory>
+#include <memory_resource>
 #include <optional>
 #include <ranges>
 #include <utility>
@@ -26,7 +26,7 @@ namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr int rgba_depth = std::numeric_limits<std::uint32_t>::digits;
+constexpr int rgba_depth = sizeof(Pixel_8888) * CHAR_BIT;
 constexpr int rgb_depth = rgba_depth - std::numeric_limits<Pixel_8>::digits;
 constexpr auto swap_red_blue = std::to_array<Pixel_8>({2, 1, 0, 3});
 
@@ -65,7 +65,7 @@ auto pixel_size(rhino_pixel_format format) noexcept -> std::size_t {
     return 0UZ;
 }
 
-auto storage_of(const BITMAPINFO& info, std::size_t stride, BYTE* _Nullable bits) -> std::expected<Dib_storage, Rhino_error> {
+auto storage_of(const BITMAPINFO& info, std::size_t stride, std::optional<BYTE&> bits) -> std::expected<Dib_storage, Rhino_error> {
     const auto& header = info.bmiHeader;
     const auto height = static_cast<std::size_t>(std::abs(std::int64_t{header.biHeight}));
     const auto depth = header.biBitCount;
@@ -82,7 +82,7 @@ auto storage_of(const BITMAPINFO& info, std::size_t stride, BYTE* _Nullable bits
 }
 
 auto read_storage(const CRhinoDib& dib) -> std::expected<Dib_storage, Rhino_error> {
-    return present(dib.BitmapInfo(), Rhino_error::missing).and_then([&](const BITMAPINFO& info) { return storage_of(info, dib.ScanWidth(), dib.FindDIBBits()); });
+    return present(dib.BitmapInfo(), Rhino_error::missing).and_then([&](const BITMAPINFO& info) { return storage_of(info, dib.ScanWidth(), borrowed(dib.FindDIBBits())); });
 }
 
 auto dib_layout(CRhinoDib::ComponentOrders order) noexcept -> std::optional<rhino_pixel_format> {
@@ -154,9 +154,9 @@ auto copy_pixels(const rhino_pixels& from, const rhino_pixels& into) -> std::exp
         const auto stage = [&] {
             const auto stride = source.bounds.row_bytes;
             const auto length = stride * source.bounds.rows;
-            const auto storage = std::make_unique_for_overwrite<std::byte[]>(length);
+            std::pmr::monotonic_buffer_resource storage;
             const Pixel_buffer snapshot{
-                .bytes = std::views::counted(storage.get(), static_cast<std::ptrdiff_t>(length)),
+                .bytes = std::views::counted(std::pmr::polymorphic_allocator<std::byte>{&storage}.allocate(length), static_cast<std::ptrdiff_t>(length)),
                 .bounds = {.rows = source.bounds.rows, .row_bytes = stride, .stride = stride, .total_bytes = length},
                 .bottom_up = source.bottom_up
             };
@@ -186,7 +186,7 @@ auto write_dib_pixels(CRhinoDib& dib, const std::function<std::expected<void, Rh
             auto deliver = [&](CRhinoDib::Pixel& pixel) {
                 if (!result) {
                     result.emplace(unpooled_catch(outcome_of, [&] {
-                        return storage_of(pixel.bmi, stride, pixel.dib_bits).and_then([&](const Dib_storage& storage) { return write(storage.pixels(native)); });
+                        return storage_of(pixel.bmi, stride, borrowed(pixel.dib_bits)).and_then([&](const Dib_storage& storage) { return write(storage.pixels(native)); });
                     }));
                 }
                 return false;
@@ -208,8 +208,8 @@ auto read_dib_pixels(const CRhinoDib& dib, std::optional<rhino_pixel_format> lay
         const auto converted = [&] {
             const auto stride = source.bytes.width * sizeof(Pixel_8888);
             return product_of(std::array{stride, source.bytes.height}).and_then([&](std::size_t length) {
-                const auto buffer = std::make_unique_for_overwrite<std::byte[]>(length);
-                const Dib_storage target{.bytes = {.data = buffer.get(), .height = source.bytes.height, .width = source.bytes.width, .rowBytes = stride}, .bottom_up = source.bottom_up};
+                std::pmr::monotonic_buffer_resource buffer;
+                const Dib_storage target{.bytes = {.data = buffer.allocate(length), .height = source.bytes.height, .width = source.bytes.width, .rowBytes = stride}, .bottom_up = source.bottom_up};
                 return convert(source.bytes, target.bytes, depth, order, format).and_then([&] { return read(target.pixels(format)); });
             });
         };

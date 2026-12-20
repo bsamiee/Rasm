@@ -59,7 +59,7 @@ public:
                     const auto previous = completed.releases.fetch_add(1U, std::memory_order::relaxed);
                     const auto released = previous == 0U ? std::move(completed.native_owner) : std::shared_ptr<Receipt>{};
                 },
-            .context = receipt.get()
+            .context = receipt.get(), .paint = nullptr
         };
         rhino_handle handle{};
         const auto status = rhino_display_list_add(session.get(), &list, callbacks, &handle, nullptr);

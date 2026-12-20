@@ -42,7 +42,7 @@ auto overlay(const ON_3dmView& view, const CRhinoDoc& doc, const CDisplayPipelin
         })
         .and_then([&](auto rows) -> std::expected<void, values::Rhino_error> {
             const bool composite = format == rhino_overlay_format_combined;
-            const auto clear = [&]() -> std::expected<void, values::Rhino_error> {
+            const auto clear = [&] -> std::expected<void, values::Rhino_error> {
                 std::ranges::for_each(rows, [](std::span<std::byte> row) static { std::ranges::fill(row, std::byte{}); });
                 return {};
             };

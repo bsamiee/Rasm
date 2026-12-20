@@ -946,20 +946,20 @@ typedef struct rhino_display_contact {
 #endif
 
 typedef struct rhino_display_event {
-    const double* _Nullable values;
-    rhino_text text;
-    void* _Nullable* _Nullable replacement;
-    size_t value_count;
-    rhino_xform xform;
-    rhino_point point;
-    rhino_object object;
-    rhino_component_index component;
-    uint32_t edit;
-    rhino_display_event_kind kind;
-    uint32_t held;
-    const uint32_t* _Nullable parts;
-    size_t part_count;
-    double* _Nullable scrubbed;
+    const double* _Nullable values RHINO_EVENT_DEFAULT;
+    rhino_text text RHINO_EVENT_DEFAULT;
+    void* _Nullable* _Nullable replacement RHINO_EVENT_DEFAULT;
+    size_t value_count RHINO_EVENT_DEFAULT;
+    rhino_xform xform RHINO_EVENT_DEFAULT;
+    rhino_point point RHINO_EVENT_DEFAULT;
+    rhino_object object RHINO_EVENT_DEFAULT;
+    rhino_component_index component RHINO_EVENT_DEFAULT;
+    uint32_t edit RHINO_EVENT_DEFAULT;
+    rhino_display_event_kind kind RHINO_EVENT_DEFAULT;
+    uint32_t held RHINO_EVENT_DEFAULT;
+    const uint32_t* _Nullable parts RHINO_EVENT_DEFAULT;
+    size_t part_count RHINO_EVENT_DEFAULT;
+    double* _Nullable scrubbed RHINO_EVENT_DEFAULT;
     rhino_uuid viewport RHINO_EVENT_DEFAULT;
     const rhino_grip_replacement* _Nullable grip_replacement RHINO_EVENT_DEFAULT;
     uint64_t definition RHINO_EVENT_DEFAULT;
@@ -970,9 +970,9 @@ typedef struct rhino_display_event {
 
 typedef struct rhino_display_callbacks {
     rhino_status (*on)(void* _Nullable context, const rhino_display_event* event);
-    void (*_Nullable released)(void* _Nullable context) RHINO_EVENT_DEFAULT;
-    void* _Nullable context RHINO_EVENT_DEFAULT;
-    rhino_status (*_Nullable paint)(void* _Nullable context, uint64_t definition, uint32_t part, uint32_t primitive, uint32_t fill, void* pipeline) RHINO_EVENT_DEFAULT;
+    void (*_Nullable released)(void* _Nullable context);
+    void* _Nullable context;
+    rhino_status (*_Nullable paint)(void* _Nullable context, uint64_t definition, uint32_t part, uint32_t primitive, uint32_t fill, void* pipeline);
 } rhino_display_callbacks;
 
 #undef RHINO_EVENT_DEFAULT

@@ -1,6 +1,5 @@
 #include "rhino/render/contents.h"
 
-#include <boost/scope/unique_resource.hpp>
 
 #include <algorithm>
 #include <bit>
@@ -67,7 +66,7 @@ public:
 
     auto CustomUserDataId() const -> UUID override { return key_.id; }
 
-    auto NewCustomUserData() const -> CRhRdkContent::ICustomUserData* override { return new Content_data{key_}; }
+    auto NewCustomUserData() const -> CRhRdkContent::ICustomUserData* override { return std::make_unique<Content_data>(key_).release(); }
 
 private:
     Data_key key_;
@@ -206,10 +205,10 @@ extern "C" rhino_status rhino_content_data_write(const void* content, rhino_cont
             return with_data(target, key, [&](const Data_key& asked, auto) {
                 return values::build_from(
                     [&](int size, std::span<const std::uint8_t> text) {
-                        boost::scope::unique_resource supplied{new Content_data{asked, text.empty() ? ON_wString{} : ON_wString{text.data(), size}}, std::default_delete<Content_data>{}};
+                        auto supplied = std::make_unique<Content_data>(asked, text.empty() ? ON_wString{} : ON_wString{text.data(), size});
                         const CRhRdkContent::Change<CRhRdkContent> edited{target, RhRdkChangeContext::Program};
                         return values::require(edited().AttachCustomUserData(supplied.get()), values::Rhino_error::declined).transform([&] {
-                            supplied.release();
+                            static_cast<void>(supplied.release());
                             edited().Changed();
                         });
                     },

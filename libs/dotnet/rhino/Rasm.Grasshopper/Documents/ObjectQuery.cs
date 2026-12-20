@@ -126,8 +126,8 @@ public closed record ObjectQuery {
                         SelectionMode.Inverse => (Verb: "Toggle", Info: "Toggles in the selection"),
                     }
                     let direct = toSeq(Relationship.Items).Map(relation => (Name: relation.Noun, Relation: relation, Depth: 1))
-                    let connected = Seq(("All Upstream Objects", Relationship.Inputs, int.MaxValue), ("All Downstream Objects", Relationship.Outputs, int.MaxValue))
-                    let commands = (direct + connected).Map(item => new CanvasCommand(
+                    let connected = Seq((Name: "All Upstream Objects", Relation: Relationship.Inputs, Depth: int.MaxValue), (Name: "All Downstream Objects", Relation: Relationship.Outputs, Depth: int.MaxValue))
+                    let commands = direct.Concat(connected).Map(item => new CanvasCommand(
                         new Nomen($"{phrase.Verb} {item.Name}", $"{phrase.Info} the {item.Name} of the selected objects"),
                         new CanvasAction.Run(canvas => new Related(new Selected(), item.Relation, item.Depth).Select(canvas.Document, mode).Map(unit))))
                     select new CanvasCommand(new Nomen($"{phrase.Verb} Related Objects", $"{phrase.Info} objects related to the selection"), new CanvasAction.Group(commands)) {

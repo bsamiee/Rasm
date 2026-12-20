@@ -132,7 +132,7 @@ public static class Solutions {
 
     private static bool Deferred(Document document) {
         lock (s_gate)
-            return s_pause.Swap(state => state.Depth is 0 || state.Documents.Contains(document)
+            return s_pause.Swap(state => state.Depth is 0 || state.Documents.Exists(held => ReferenceEquals(held, document))
                 ? state
                 : state with { Documents = state.Documents.Add(document) }).Depth > 0;
     }
@@ -152,7 +152,7 @@ public static class Solutions {
             let token = source.Token
             from bound in when(model is not null || frame is not null || valid is SolutionMode.Headless, Scopes.Acquired(
                 IO.lift(() => Fault.Unless(s_context.TryAdd(token, (model, frame)), RhinoReason.Taken, document.Identity)).Map(_ => token),
-                static key => IO.lift(() => ignore(s_context.TryRemove(key, out _))))).As()
+                static key => IO.lift(() => ignore(s_context.TryRemove(key, out _)))).Map(unit)).As()
             from faults in IO.lift(static () => new ConcurrentQueue<Error>())
             from watched in HostEvent.Of<SolutionExceptionEventArgs>(handler => document.Solution.SolutionFaulted += handler, handler => document.Solution.SolutionFaulted -= handler)
                 .Choose(args => Conversions.Present(args.Solution.Token == token, Error.New(args.Exception)))
@@ -161,7 +161,7 @@ public static class Solutions {
             from watching in Stopped(document).Choose(args => Conversions.Present(args.Solution.Token == token, args.Solution))
                 .Subscribe(solution => {
                     SolutionReport report = SolutionReport.Of(solution);
-                    _ = captured.Swap(_ => Some(report));
+                    ignore(captured.Swap(_ => Some(report)));
                 })
             from started in IO.liftAsync(() => document.Solution.Start(source, valid))
                 .Map(static solution => Optional(solution))
@@ -231,7 +231,7 @@ public static class Solutions {
             GrasshopperSource.Close);
 
     public static IO<T> Paused<T>(Seq<Document> documents, IO<T> body)
-        => (from tracked in IO.lift(() => documents.Distinct().Strict())
+        => (from tracked in IO.lift(Seq<Document> () => documents.Distinct().Strict())
             from paused in Scopes.Acquired(
                 IO.lift(() => {
                     lock (s_gate) {
@@ -241,19 +241,19 @@ public static class Solutions {
                         return Enabled(value: false);
                     }
                 }),
-                static _ => IO.lift(static Seq<Document> () => {
+                static paused => IO.lift(static Seq<Document> () => {
                     lock (s_gate) {
                         (int depth, bool prior, Seq<Document> held) = s_pause.Value;
                         _ = s_pause.Swap(static state => state.Depth > 1 ? state with { Depth = state.Depth - 1 } : (0, true, []));
                         return depth > 1 ? [] : Enabled(prior).Return(prior ? held.Distinct().Strict() : []);
                     }
-                }).Bind(static held => Calls.Each(held.Map(static document => IO.lift(() => Schedule(document)))).Map(unit)))
+                }).Bind(static held => Calls.Each(held.Map(static document => IO.lift(() => { Schedule(document); }))).Map(unit)))
             from stopped in IO.lift(() => tracked.Iter(static document => document.Solution.Stop()))
             from value in body
             select value).Bracket();
 
     private static Unit Enabled(bool value)
-        => Try.lift(() => SolutionServer.EnableSolutions = value).Run().Map(unit).IfFail(static error => Session.Failed(error));
+        => Try.lift(() => SolutionServer.EnableSolutions = value).Run().Map(static _ => unit).IfFail(static error => Session.Failed(error));
 
     public static HostEvent<SolutionId> Started(Document document)
         => HostEvent.Of<SolutionEventArgs>(handler => document.Solution.SolutionStarted += handler, handler => document.Solution.SolutionStarted -= handler)

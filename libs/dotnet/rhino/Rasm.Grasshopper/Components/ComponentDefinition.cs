@@ -35,7 +35,7 @@ public sealed record ComponentDefinition(Guid Id, Delegate Solve) : ObjectDefini
 
     public Fin<PortSet> Layout
         => s_layouts.GetValue(this, static definition => new(() =>
-            (definition._declared is { } declared && declared.Solve == definition.Solve
+            (definition._declared is { } declared && declared.Solve.Equals(definition.Solve)
                 ? Try.lift(() => definition.Ports(declared)).Run()
                 : PortSet.Of(definition.Solve, definition.Ports, definition.Expansion))
                 .MapFail(error => Fault.Of(RhinoReason.Invalid, definition.Id, inner: error)))).Value;

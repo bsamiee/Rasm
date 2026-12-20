@@ -184,7 +184,7 @@ public closed record ObjectPlacement {
 
     private static float Alignment(Align align, Seq<(PointF Pivot, RectangleF Bounds)> boxes) {
         Seq<float> edges = boxes.Map(box => align.Axis.Edge(box.Bounds, align.Edge)).Strict();
-        return float.Lerp(edges.Min(), edges.Max(), align.Edge);
+        return float.Lerp(Enumerable.Min(edges), Enumerable.Max(edges), align.Edge);
     }
 
     private static Seq<PointF> Aligned(Align align, Seq<(PointF Pivot, RectangleF Bounds)> boxes) {
@@ -352,7 +352,7 @@ public closed record ObjectPlacement {
                     (float low, float high) = (across.Edge(box, 0f), across.Edge(box, 1f));
                     Seq<int> At(float edge) => state.Horizon.FindExactOrPredecessor(edge).Map(static row => row.Value).IfNone([]);
                     Seq<(float Start, Seq<int> Owners)> covered = low < high
-                        ? toSeq(state.Horizon.FindRangePairs(low, high)).Filter(row => row.Key > low && row.Key < high).Cons((low, At(low))).Strict()
+                        ? (low, At(low)).Cons(toSeq(state.Horizon.FindRangePairs(low, high)).Filter(row => row.Key > low && row.Key < high)).Strict()
                         : [];
                     Seq<int> blockers = covered.Bind(static row => row.Owners).Distinct().Filter(owner => separates(placed[owner].Bounds, box)).Strict();
                     HashSet<int> blocked = toHashSet(blockers);

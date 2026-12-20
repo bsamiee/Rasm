@@ -223,7 +223,7 @@ auto install_object(const CRhinoObject& original, std::unique_ptr<CRhinoObject> 
     if (enable_history_copy) {
         original.SetCopyHistoryOnReplace(true);
     }
-    const auto installed = [&]() -> std::optional<const CRhinoObject&> {
+    const auto installed = [&] -> std::optional<const CRhinoObject&> {
         const auto* const accepted = staged.release();
         const auto* const live = CRhinoObject::FromRuntimeSerialNumber(document, serial);
         return values::borrowed(live == accepted && !live->IsDeleted() ? live : nullptr);

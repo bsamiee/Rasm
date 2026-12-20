@@ -64,7 +64,8 @@ public closed record GrasshopperSource {
             HashSet<Guid> selected = toHashSet((roots + descendants).Map(static member => member.InstanceId));
             return Fault.Unless(!selected.IsEmpty, RhinoReason.Missing, objects).Map(_ => {
                 Node root = Node.Create(nameof(Document));
-                document.Objects.Store(root.CreateWriter(nameof(Document.Objects)), member => selected.Contains(member.InstanceId));
+                IWriter writer = root;
+                document.Objects.Store(writer.CreateWriter(nameof(Document.Objects)), member => selected.Contains(member.InstanceId));
                 string? pathHint = document.File.Path;
                 return new Fragment(GrasshopperIO.IO.WriteNodeToByteArray(root, pathHint), pathHint);
             });
@@ -251,7 +252,7 @@ public closed record GrasshopperTarget {
 
         return this switch {
             File file => Written(io => io.Save(file.Path.To(), contents)),
-            Copy copy => IO.lift(() => Conversions.Known(copy.Backup))
+            Copy copy => IO.lift(() => Conversions.Known(copy.Backup)).Map(unit)
                 >> Written(io => io.SaveCopy(copy.Path.To(), contents, copy.Backup, copy.Stamp.ValueUnsafe())),
             Export export => Written(io => io.Export(export.Path.To(), contents)),
             Content { Stream: var stream } => ((

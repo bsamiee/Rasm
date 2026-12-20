@@ -49,14 +49,20 @@ auto queue_timeout(const Authority& authority) -> void {
     if (!source) {
         return;
     }
+    const auto found = source->captures.find(authority.contact.hold);
+    if (found == source->captures.end()) {
+        return;
+    }
     const auto generation = authority.getter_generation;
-    const auto weak = source->captures.at(authority.contact.hold);
+    const auto weak = found->second;
     values::post([weak, generation] {
         const auto held = weak.lock();
         const bool owned = held && held->revoked && !held->finished && held->getter_generation == generation && held->getter;
         const auto* const document = owned ? CRhinoDoc::FromRuntimeSerialNumber(held->document) : nullptr;
         auto* const current = document != nullptr ? document->InGet() : nullptr;
-        std::ranges::for_each(values::borrowed(current != nullptr && current == &*held->getter ? current : nullptr), &CRhinoGet::SetImmediateTimeout);
+        if (current != nullptr && current == &*held->getter) {
+            current->SetImmediateTimeout();
+        }
     });
 }
 
@@ -73,8 +79,8 @@ auto writable_columns(const Holding& held) {
 }
 
 auto held_for(const scene::List& list, const Event& event, std::optional<const rhino_display_contact&> contact) -> std::optional<std::uint32_t> {
-    const auto part = [&, index = contact ? (contact->part == no_part ? std::nullopt : std::optional{contact->part}) : event.part] {
-        const auto current = contact ? index : index.or_else([&] { return list.interaction.held(); });
+    const auto part = [&] {
+        const auto current = contact.transform([](const rhino_display_contact& held) static { return held.part; }).or_else([&] { return event.part.or_else([&] { return list.interaction.held(); }); });
         return current.and_then([&](std::uint32_t ordinal) { return ordinal < list.rows->parts.size() ? step_of(list, ordinal) : std::nullopt; });
     };
     switch (event.kind) {
@@ -144,7 +150,7 @@ auto sample_of(const scene::List& list, std::ranges::input_range auto&& columns)
 auto terminal(const Holding& held, rhino_display_event_kind kind, std::optional<void*&> replacement = {}) -> Event {
     auto contact = contact_of(held);
     std::ranges::for_each(contact, [&](rhino_display_contact& ended) {
-        std::ranges::for_each(held.accepted ? held.accepted->contact : std::nullopt, [&](const rhino_display_contact& sample) { ended.sampled = sample.sampled; });
+        ended.sampled = held.accepted.and_then(&Edit_sample::contact).transform([](const rhino_display_contact& sample) static { return sample.sampled; }).value_or(ended.sampled);
     });
     return {
         .replacement = replacement,
@@ -164,10 +170,11 @@ auto release(Holding& held, scene::Clock::time_point now) -> void {
     held.lowering.stop();
     const auto pressed = held.list->interaction.held(held.authority ? held.authority->contact.hold : 0U);
     const bool same = part && pressed == part && (!held.authority || !held.authority->superseded_press);
-    std::ranges::for_each(same ? std::optional{held.list->interaction} : std::nullopt, [&](scene::Interaction& next) {
+    if (same) {
+        auto next = held.list->interaction;
         next.pressed.reset();
         scene::enter(*held.list, next, now);
-    });
+    }
 }
 
 auto restore(scene::List& list, std::span<const std::uint32_t> columns) -> void {
@@ -225,11 +232,11 @@ auto pointer_contact(std::optional<const CRhinoViewport&> viewport,
     };
     return {
         .viewport = std::bit_cast<rhino_uuid>(viewport.transform(&CRhinoViewport::ViewportId).value_or(ON_nil_uuid)),
-        .device = local.transform([](ON_2dPoint point) { return rhino_vector2d{point.x, point.y}; }).value_or(rhino_vector2d{}),
+        .device = local.transform([](ON_2dPoint point) { return rhino_vector2d{.x = point.x, .y = point.y}; }).value_or(rhino_vector2d{}),
         .dpi = known_scale ? *scale : 0.0,
         .world = known_world ? std::bit_cast<rhino_point>(*world) : rhino_point{},
         .ray = known_ray ? rhino_line{.from = std::bit_cast<rhino_point>(ray->from), .to = std::bit_cast<rhino_point>(ray->to)} : rhino_line{},
-        .source = known_source ? rhino_vector2d{source->x, source->y} : rhino_vector2d{},
+        .source = known_source ? rhino_vector2d{.x = source->x, .y = source->y} : rhino_vector2d{},
         .snap = snap ? std::bit_cast<rhino_point>(snap->point) : rhino_point{},
         .pressure = known_pressure ? *pressure : 0.0,
         .viewport_serial = viewport ? viewport->RuntimeSerialNumber() : 0U,
@@ -276,14 +283,18 @@ auto Authority::announce() -> void {
 
 auto Authority::claim(std::span<const std::uint32_t> columns) -> void {
     const auto source = list.lock();
+    if (!source) {
+        revoke();
+        return;
+    }
     claimed.assign_range(columns | std::views::filter([&](std::uint32_t column) { return !scene::is_locked(*source->rows, column); }));
     std::ranges::for_each(older(*source, contact.hold), [&](const std::shared_ptr<Authority>& prior) {
         auto overlap = claimed | std::views::filter([&](std::uint32_t column) { return std::ranges::binary_search(prior->claimed, column); });
-        std::ranges::for_each(values::borrowed(overlap.empty() ? nullptr : prior.get()), [&](Authority& previous) {
-            previous.superseded_columns.insert_range(overlap);
-            previous.superseded_press |= overlaps_part(previous, *this);
-            previous.revoke();
-        });
+        if (!overlap.empty()) {
+            prior->superseded_columns.insert_range(overlap);
+            prior->superseded_press |= overlaps_part(*prior, *this);
+            prior->revoke();
+        }
     });
 }
 
@@ -293,8 +304,9 @@ auto Authority::finish() noexcept -> bool {
 }
 
 auto Authority::revoke() -> void {
-    const bool interrupted = !std::exchange(revoked, true) && !finished && getter;
-    std::ranges::for_each(values::borrowed(interrupted ? this : nullptr), queue_timeout);
+    if (!std::exchange(revoked, true) && !finished && getter) {
+        queue_timeout(*this);
+    }
 }
 
 auto acquire(const std::shared_ptr<scene::List>& list, std::optional<std::uint32_t> part, std::uint32_t document, scene::Clock::time_point now, rhino_display_pointer origin)
@@ -323,26 +335,28 @@ auto authority_for(const std::shared_ptr<scene::List>& list, std::uint64_t hold)
 }
 
 auto bind_getter(const std::shared_ptr<Authority>& authority, CRhinoGet& getter) -> boost::scope::scope_exit<Unbind_getter> {
-    std::ranges::for_each(values::borrowed(authority && !authority->finished ? authority.get() : nullptr), [&getter](Authority& held) {
-        held.getter = getter;
-        ++held.getter_generation;
-        std::ranges::for_each(values::borrowed(held.revoked ? &held : nullptr), queue_timeout);
-    });
+    if (authority && !authority->finished) {
+        authority->getter = getter;
+        ++authority->getter_generation;
+        if (authority->revoked) {
+            queue_timeout(*authority);
+        }
+    }
     return boost::scope::scope_exit{Unbind_getter{.authority = authority, .getter = getter}};
 }
 
 auto record(Holding& held, const CRhinoViewport& viewport, const Pointer& pointer) -> void {
     std::ranges::for_each(values::borrowed(held.authority.get()), [&](Authority& authority) {
         authority.at = pointer.at;
-        const auto supplied = held.observation && held.observation->at == pointer.at ? std::optional{held.observation->pointer} : std::nullopt;
         auto sampled = pointer_contact(viewport, pointer, pointer.device, pointer.dpi);
-        std::ranges::for_each(supplied, [&](const rhino_display_pointer& observation) {
+        if (held.observation && held.observation->at == pointer.at) {
+            const auto& observation = held.observation->pointer;
             constexpr auto properties = rhino_display_pointer_flags_device | rhino_display_pointer_flags_dpi | rhino_display_pointer_flags_source;
             sampled.device = observation.device;
             sampled.dpi = observation.dpi;
             sampled.source = observation.source;
             sampled.flags = static_cast<rhino_display_pointer_flags>((sampled.flags & ~static_cast<std::uint32_t>(properties)) | (observation.flags & properties));
-        });
+        }
         const bool image = (authority.contact.origin.flags & rhino_display_pointer_flags_source) != 0U;
         const auto omitted = image ? rhino_display_pointer_flags_world : rhino_display_pointer_flags_none;
         sampled.flags = static_cast<rhino_display_pointer_flags>(sampled.flags & ~std::to_underlying(omitted));

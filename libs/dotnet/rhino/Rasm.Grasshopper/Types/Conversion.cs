@@ -22,7 +22,7 @@ public abstract record Conversion(Merit Merit) {
 
 public sealed record Conversion<TSource, TTarget>(Merit Merit, Func<TSource, Fin<TTarget>> Convert) : Conversion(Merit)
     where TSource : notnull where TTarget : notnull {
-    private static Func<TSource, Fin<TTarget>>? s_converter;
+    private static readonly Ref<Option<Func<TSource, Fin<TTarget>>>> s_converter = Ref(Option<Func<TSource, Fin<TTarget>>>.None);
 
     internal override (Type Source, Type Target) Route => (typeof(TSource), typeof(TTarget));
 
@@ -37,10 +37,10 @@ public sealed record Conversion<TSource, TTarget>(Merit Merit, Func<TSource, Fin
         };
 
     private Fin<Unit> Attach(ConversionDelegate<TSource, TTarget> method)
-        => Interlocked.CompareExchange(ref s_converter, Convert, null) is not null
+        => atomic(() => (Prior: s_converter.Value, Current: s_converter.Swap(held => held.IsSome ? held : Some(Convert))).Prior.IsSome)
             ? Fault.Of(RhinoReason.Taken, Route)
             : Try.lift(() => Fault.Unless(ConversionServer.TryAddConversion(method.Method), RhinoReason.Declined, (Route, Merit))).Run()
-                .MapFail(error => ignore(Interlocked.CompareExchange(ref s_converter, null, Convert)).Return(error));
+                .MapFail(error => ignore(atomic(() => s_converter.Swap(static _ => None))).Return(error));
 
     // --- [MERITS]
 
@@ -60,7 +60,7 @@ public sealed record Conversion<TSource, TTarget>(Merit Merit, Func<TSource, Fin
     private static void Weird(TSource source, out TTarget target) => target = Converted(source);
 
     private static TTarget Converted(TSource source)
-        => Optional(Volatile.Read(ref s_converter)).ToFin(Fault.Of(RhinoReason.Missing, (typeof(TSource), typeof(TTarget))))
+        => s_converter.Value.ToFin(Fault.Of(RhinoReason.Missing, (typeof(TSource), typeof(TTarget))))
             .Bind(convert => convert(source))
             .IfFail(static TTarget (error) => throw ConversionRepository.CustomError(typeof(TSource), typeof(TTarget), "{0}", nameA: error.Message));
 }
@@ -99,8 +99,9 @@ internal static class DerivedConversions {
             StateShape.Choice or StateShape.Value or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => [],
         };
 
-    private static Fin<int> Placed<T>(Seq<Preset<T>> presets, T value) where T : notnull
-        => Conversions.Present(presets.Map(static preset => preset.Value).IndexOf(value)).ToFin(Fault.Of(RhinoReason.Missing, value));
+    internal static Fin<int> Placed<T>(Seq<Preset<T>> presets, T value) where T : notnull
+        => presets.Map((preset, index) => (preset.Value, Index: index)).Find(row => EqualityComparer<T>.Default.Equals(row.Value, value))
+            .Map(static row => row.Index).ToFin(Fault.Of(RhinoReason.Missing, value));
 
     private static Seq<Conversion> Projected<T, TGeometry>(Option<Func<T, TGeometry>> project) where T : notnull where TGeometry : GeometryBase
         => project

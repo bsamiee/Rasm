@@ -170,15 +170,15 @@ internal sealed class ParameterLayout {
         values.Set(ModularComponent.__HideByDefault, option.Hidden);
         values.Set(ModularComponent.__Category, option.Category);
         values.Set(ModularComponent.__Colour, option.Colour.IfNone(OpenColor.Gray6));
-        return option.Icon.Match(Some: icon => fun(() => values.Set(ModularComponent.__Icon, icon))(), None: () => fun(values.Delete)(ModularComponent.__Icon));
+        return option.Icon.Match(Some: icon => fun(() => values.Set(ModularComponent.__Icon, icon))(), None: () => fun(() => { values.Delete(ModularComponent.__Icon); })());
     }
 
     private static Seq<(Port, Option<IParameter>)> Repeated(Port port, Placement.Repeated repeat, Seq<(IParameter Parameter, Name Key)> existing) {
         FrozenSet<int> keys = existing.Select(static row => row.Key.Index).ToFrozenSet();
         int missing = Math.Max(0, repeat.Minimum - existing.Count);
         return existing.Map(row => (port.RepeatedItem(row.Key.Index), Optional(row.Parameter)))
-            + toSeq(Enumerable.Range(0, keys.Count + missing)).Filter(index => !keys.Contains(index)).Take(missing)
-                .Map(index => (port.RepeatedItem(index), Option<IParameter>.None));
+            .Concat(toSeq(Enumerable.Range(0, keys.Count + missing)).Filter(index => !keys.Contains(index)).Take(missing)
+                .Map(index => (port.RepeatedItem(index), Option<IParameter>.None)));
     }
 
     // --- [VISIBILITY]

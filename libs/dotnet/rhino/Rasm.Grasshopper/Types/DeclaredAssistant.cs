@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Collections.Generic;
 using Grasshopper2;
 using Grasshopper2.Data;
@@ -20,7 +21,7 @@ namespace Rasm.Grasshopper.Types;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<TextForm<T>> text, Seq<string> constructors,
+internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<TextForm<T>> syntax, Seq<string> constructors,
     Func<Nomen, Access, AbstractParameter> create)
     : TypeAssistant<T>(Naming.Format<T>(casing: Prose.GrammarCasing.Lower)), ITypeAssistant where T : notnull {
 
@@ -41,7 +42,9 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
             .IfNone(() => definition.Geometry.Map(role => role.Copied(instance)).IfNone(() => DerivedDefaults<T>.Copied(instance)));
 
     public override int Sort(T a, T b) => (a, b) switch {
-        (null, _) or (_, null) => base.Sort(a, b),
+        (null, null) => 0,
+        (null, _) => -1,
+        (_, null) => 1,
         _ => definition.Sort.Map(sort => sort(a, b)).IfNone(() => StringComparer.Ordinal.Compare(Format(a), Format(b))),
     };
 
@@ -57,25 +60,28 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
 
     // --- [TEXT]
 
-    public override string Format(T instance) => text.Map(form => form.Format(instance)).IfNone(() => base.Format(instance));
+    public override string Format(T instance) => syntax.Map(form => form.Format(instance)).IfNone(() => base.Format(instance));
 
-    public override Result<T> Parse(string constructor, string input, Pear<T> existing)
-        => text.Match(
-            Some: form => form.Parse(constructor, input, Optional(existing).Map(static pear => pear.Item)).Bind(value => Test(value, out string reason)
-                ? value : TextForm.Refused(RhinoReason.Invalid, input, 0, input.Length, Error.New(reason))).Match(
-                Succ: value => Result<T>.Succeed(value, input, 0, input.Length),
-                Fail: error => TextForm<T>.Failed(error, input)),
-            None: () => base.Parse(constructor, input, existing));
+    public override Result<T> Parse(string constructor, string text, Pear<T> existing)
+        => syntax.Match(
+            Some: form => form.Parse(constructor, text, Optional(existing).Map(static pear => pear.Item)).Bind<T>(value => Test(value, out string reason)
+                ? value : TextForm.Refused(RhinoReason.Invalid, text, 0, text.Length, Error.New(reason))).Match(
+                Succ: value => Result<T>.Succeed(value, text, 0, text.Length),
+                Fail: error => TextForm<T>.Failed(error, text)),
+            None: () => base.Parse(constructor, text, existing));
 
     // --- [PERSISTENCE]
 
     public override bool Write(IWriter writer, Name location, T instance)
         => definition.Storage.Write(writer, location, instance).Match(Succ: static _ => true, Fail: static error => Session.Failed(error).Return(anything: false));
 
-    public override bool Read(IReader reader, Name location, out T instance)
-        => Answered(definition.Storage.Read(reader, location).Match(
+    public override bool Read(IReader reader, Name location, [MaybeNullWhen(false)] out T instance) {
+        Option<T> stored = definition.Storage.Read(reader, location).Match(
             Succ: static held => Some(held),
-            Fail: static error => Session.Failed(error).Return(Option<T>.None)), default!, out instance);
+            Fail: static error => Session.Failed(error).Return(Option<T>.None));
+        instance = stored.ValueUnsafe();
+        return stored.IsSome;
+    }
 
     // --- [HOST]
 
@@ -151,7 +157,7 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
 
     bool ITypeAssistant.ZupportsReadWrite => true;
 
-    bool ITypeAssistant.ZupportsRoundTripping => text.IsSome;
+    bool ITypeAssistant.ZupportsRoundTripping => syntax.IsSome;
 
     bool ITypeAssistant.ZupportsDeform => definition.Geometry.IsSome;
 
@@ -190,15 +196,12 @@ internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<
             .Map(static hit => hit.Point);
 
     private bool Centroid(Metric metric, T instance, out double size, out Point3d centroid) {
-        bool measured = Answered(Measured(metric, instance), (0d, Point3d.Origin), out (double Size, Point3d Centroid) held);
+        bool measured = Answered(Some(metric).Filter(definition.Measures).Map(_ => definition.Parts(instance))
+            .Filter(parts => metric != Metric.Volume || definition.Geometry.IsSome || parts.ForAll(static part => part is Brep { IsSolid: true }))
+            .Bind(metric.Measured), (0d, Point3d.Origin), out (double Size, Point3d Centroid) held);
         (size, centroid) = held;
         return measured;
     }
-
-    private Option<(double Size, Point3d Centroid)> Measured(Metric metric, T instance)
-        => Some(metric).Filter(definition.Measures).Map(_ => definition.Parts(instance))
-            .Filter(parts => metric != Metric.Volume || definition.Geometry.IsSome || parts.ForAll(static part => part is Brep { IsSolid: true }))
-            .Bind(metric.Measured);
 
     private static bool Answered<TValue>(Option<TValue> found, TValue absent, out TValue value) => Answered((found.IsSome, found.IfNone(absent)), out value);
 

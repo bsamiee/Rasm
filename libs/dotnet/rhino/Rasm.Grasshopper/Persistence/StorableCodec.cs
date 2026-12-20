@@ -28,7 +28,7 @@ public sealed record OpaqueNode(string Name, ReadOnlyMemory<byte> Serialised) {
 
     public Fin<Node> Materialise(Option<string> pathHint = default)
         => Fault.Unless(!Serialised.IsEmpty, RhinoReason.Invalid, Name)
-            .Bind(_ => Try.lift(() => GrasshopperIO.IO.ReadNodeFromByteArray(Serialised.ToArray(), pathHint.ValueUnsafe())).Run()
+            .Bind(_ => Try.lift(() => Conversions.Cast<Node>(GrasshopperIO.IO.ReadNodeFromByteArray(Serialised.ToArray(), pathHint.ValueUnsafe()), Name)).Run()
                 .MapFail(error => Fault.Of(RhinoReason.Unreadable, Name, inner: error)));
 }
 

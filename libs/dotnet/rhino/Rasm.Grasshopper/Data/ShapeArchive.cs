@@ -41,10 +41,10 @@ public static class ShapeArchive {
     // --- [WRITES]
 
     private static Fin<Unit> Staged(IWriter writer, Name name, StateShape shape, object value, Option<ITypeAssistant> assistant) {
-        Node staged = GrasshopperIO.DataBase.Node.Create(writer.Name);
+        Node staged = Node.Create(writer.Name);
         return Written(staged, name, shape, value, assistant).Map(_ => {
-            staged.Items.Iter(writer.AddItem);
-            staged.Nodes.Iter(writer.AddNode);
+            toSeq(staged.Items).Iter(writer.AddItem);
+            toSeq(staged.Nodes).Iter(writer.AddNode);
             return unit;
         });
     }
@@ -114,14 +114,14 @@ public static class ShapeArchive {
                     Some: form => Restored(reader, name, StateShape.Of(form.KeyType), Optional(TypeAssistantServer.FindByType(form.KeyType))).Bind(form.FromKey),
                     None: Fin<object> () => FormatOf(shape).Members.IsEmpty
                         ? Fault.Of(RhinoReason.Unsupported, shape.Type)
-                        : Node(reader, name).Bind(node => shape.Read(new Building(node))))),
-            StateShape.Record => Node(reader, name).Bind(node => shape.Read(new Building(node))),
+                        : Child(reader, name).Bind(node => shape.Read(new Building(node))))),
+            StateShape.Record => Child(reader, name).Bind(node => shape.Read(new Building(node))),
             StateShape.Choice { Items: var items } =>
                 from text in Field(reader, name, DataType.String, reader.String)
                 from item in items.Find(held => string.Equals(held.Identifier, text, StringComparison.Ordinal)).ToFin(Fault.Of(RhinoReason.Unreadable, text))
                 select item.Item,
             StateShape.Cases cases =>
-                from node in Node(reader, name)
+                from node in Child(reader, name)
                 from matched in cases.Source is PolyType.Abstractions.IUnionTypeShape union
                     ? Field(node, s_case, DataType.String, node.String).Bind(identifier => toSeq(union.UnionCases)
                         .Find(held => string.Equals(held.Name, identifier, StringComparison.Ordinal))
@@ -134,14 +134,14 @@ public static class ShapeArchive {
                 from made in cases.Marshal(matched.Index, payload).ToFin(Fault.Of(RhinoReason.Unreadable, matched.Index))
                 select made,
             StateShape.Sequence { Element: var element } =>
-                from node in Node(reader, name)
+                from node in Child(reader, name)
                 from indices in Indices(node)
                 let values = Assistant(element)
                 from items in indices.FoldM(Seq<object>(), (items, index) => Restored(node, s_item.WithIndex(index), element, values).Map(items.Add)).As()
                 from made in shape.Read(new Collecting(element, items))
                 select made,
             StateShape.Mapping map =>
-                from node in Node(reader, name)
+                from node in Child(reader, name)
                 from indices in Indices(node)
                 let keys = Assistant(map.Index)
                 let values = Assistant(map.Element)
@@ -152,14 +152,14 @@ public static class ShapeArchive {
                 from made in map.Indexed.FromEntries(entries)
                 select made,
             StateShape.Maybe { Inner: var inner } =>
-                from node in Node(reader, name)
+                from node in Child(reader, name)
                 from present in Field(node, s_present, DataType.Boolean, node.Boolean)
                 let form = FormatOf(inner)
                 from value in present ? Restored(node, s_item, inner, Assistant(inner)).Map(form.Wrapped) : Fin.Succ(form.Absent)
                 select value,
         };
 
-    private static Fin<IReader> Node(IReader reader, Name name) => Optional(reader.FindReader(name)).ToFin(Fault.Of(reader.HasItem(name) ? RhinoReason.Unreadable : RhinoReason.Missing, name));
+    private static Fin<IReader> Child(IReader reader, Name name) => Optional(reader.FindReader(name)).ToFin(Fault.Of(reader.HasItem(name) ? RhinoReason.Unreadable : RhinoReason.Missing, name));
 
     private static Fin<T> Field<T>(IReader reader, Name name, DataType type, Func<Name, T> read)
         => reader.HasItem(name, type) ? read(name) : Fault.Of(reader.HasItemOrNode(name) ? RhinoReason.Unreadable : RhinoReason.Missing, (name, type));

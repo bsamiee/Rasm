@@ -169,8 +169,8 @@ struct Pointer_drag {
     ON_2dVector offset{ON_2dVector::ZeroVector};
     std::optional<ON_3dPoint> grabbed{};
     std::optional<scene::Aperture_map> aperture{};
-    Pointer_position down;
     std::optional<Accepted_pointer> accepted{};
+    Pointer_position down;
     bool moved{};
     bool sampling{};
 
@@ -249,7 +249,8 @@ auto stops_of(const Overlay& overlay, const ON_UUID& viewport) -> std::vector<Pa
 template <std::ranges::bidirectional_range Stops, typename Projection = std::identity>
     requires std::ranges::common_range<Stops>
 auto next_of(
-    Stops&& stops, std::optional<std::iter_value_t<std::projected<std::ranges::iterator_t<Stops>, Projection>>> current, Direction direction, Projection projection = {}, bool wrap = false) {
+    Stops&& source, std::optional<std::iter_value_t<std::projected<std::ranges::iterator_t<Stops>, Projection>>> current, Direction direction, Projection projection = {}, bool wrap = false) {
+    auto stops = std::views::all(std::forward<Stops>(source));
     const auto first = std::ranges::begin(stops);
     const auto last = std::ranges::end(stops);
     const auto step = [&](const auto& at) { return direction == Direction::forward ? (at == last ? first : std::ranges::next(at)) : (at == first ? last : std::ranges::prev(at)); };
@@ -270,7 +271,7 @@ auto viewport_for(const Overlay& overlay, unsigned int document) -> std::optiona
 
 auto mouse_at(const Overlay& overlay, unsigned int document) -> std::optional<CRhinoMouseEventArgs>;
 
-auto commit(Overlay& overlay, gestures::Hold held, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+auto commit(const Overlay& overlay, gestures::Hold held, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error>;
 
 auto stage_of(const Gesture& gesture) -> Stage;
 

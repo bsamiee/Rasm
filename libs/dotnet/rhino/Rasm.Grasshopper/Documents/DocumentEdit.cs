@@ -168,7 +168,7 @@ public closed record DocumentEdit {
     private static IO<Unit> Rollback(Document document, ActionList actions)
         => IO.lift(() => toSeq(actions.Actions.Reverse()).Map(action => Try.lift<Unit>(() =>
                 Fault.Unless(action.PrepareUndo(document) && action.PerformUndo(document), RhinoReason.Unfinished, action))
-                .Run()).Strict().Traverse(identity).As().Map(unit))
+                .Run()).Strict().Traverse(identity).As().Map(static _ => unit))
             .Ensuring(IO.lift(() => Respond(document, actions, modified: false)))
             .OnMainThread;
 

@@ -186,7 +186,7 @@ inline auto with_registered_list(benchmark::State& state, const Display_list& fi
 
 inline auto with_scene_list(benchmark::State& state, const Display_list& fixture, std::invocable<rhino::interactive::scene::List&> auto work) -> void {
     with_geometry_kernel(state, [&] {
-        const rhino_display_callbacks callbacks{.on = [](void*, const rhino_display_event*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr};
+        const rhino_display_callbacks callbacks{.on = [](void*, const rhino_display_event*) static { return rhino_status_done; }, .released = [](void*) static {}, .context = nullptr, .paint = nullptr};
         constexpr unsigned first_pool = 1U;
         constexpr auto list_pool = first_pool + rhino::viewport::Displays::pool_count;
         const auto scene = std::make_shared<rhino::interactive::scene::Scene>(std::make_shared<rhino::viewport::Displays>(first_pool), list_pool, list_pool + 1U);

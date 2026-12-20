@@ -51,11 +51,11 @@ auto geometry_copies(std::span<const ON_Geometry* const> sources) {
 // --- [READS]
 
 struct Value_slot {
-    const CRhinoHistoryRecord& record;
+    std::reference_wrapper<const CRhinoHistoryRecord> record;
     int id;
     std::string_view label;
 
-    auto document() const -> std::uint32_t { return record.Document().RuntimeSerialNumber(); }
+    auto document() const -> std::uint32_t { return record.get().Document().RuntimeSerialNumber(); }
 };
 
 auto record_at(std::int32_t index, const CRhinoDoc& doc) -> std::expected<std::reference_wrapper<const CRhinoHistoryRecord>, values::Rhino_error> {
@@ -102,7 +102,7 @@ private:
 
 template <typename Source, typename Found>
 auto values_at(const Value_slot& slot, int (Source::*get)(int, Found&) const) -> std::expected<Found, values::Rhino_error> {
-    const CRhinoHistoryRecord& record = slot.record;
+    const auto& record = slot.record.get();
     Found found{};
     const int count = std::invoke(get, std::get<const Source&>(std::tie(record, record.m_hr)), slot.id, found);
     const auto report = [&] {

@@ -57,26 +57,12 @@ struct Unordered_digest {
     std::uint32_t sum_hash{};
 };
 
-struct User_data_identity {
-    const ON_UUID& data;
-    const ON_UUID& application;
-    const ON_Xform& transform;
-
-    friend auto operator==(const User_data_identity& lhs, const User_data_identity& rhs) -> bool {
-        return lhs.data == rhs.data && lhs.application == rhs.application && lhs.transform == rhs.transform;
-    }
-};
-
 constexpr auto line_profile = std::tuple{&ON_Linetype::LineCapStyle, &ON_Linetype::LineJoinStyle, &ON_Linetype::Width, &ON_Linetype::WidthUnits, &ON_Linetype::AlwaysModelDistances};
 
 auto taper_of(const ON_Linetype& line [[clang::lifetimebound]]) -> std::span<const ON_2dPoint> {
     return values::borrowed(line.TaperPoints())
         .transform([](const ON_SimpleArray<ON_2dPoint>& points) static -> std::span<const ON_2dPoint> { return points; })
         .value_or(std::span<const ON_2dPoint>{});
-}
-
-auto userdata_identity(const ON_UserData& entry [[clang::lifetimebound]]) -> User_data_identity {
-    return {.data = entry.m_userdata_uuid, .application = entry.m_application_uuid, .transform = entry.m_userdata_xform};
 }
 
 auto line_shapes(const ON_Linetype& line) -> ON_SimpleArray<const ON_LinetypeShape*> {
@@ -148,7 +134,7 @@ struct Digest {
         return held ? *this << true << *held : *this << false;
     }
 
-    auto operator<<(const User_data_identity& held) const -> Digest { return *this << held.data << held.application << held.transform; }
+    auto operator<<(const ON_UserData& held) const -> Digest { return *this << held.m_userdata_uuid << held.m_application_uuid << held.m_userdata_xform; }
 
     auto operator<<(const Unordered_digest& held) const -> Digest { return *this << held.count << held.xor_hash << held.sum_hash; }
 
@@ -248,7 +234,8 @@ auto user_data_entry_same(const ON_UserData& lhs, const ON_UserData& rhs) -> boo
         },
         []<typename Left, typename Right>(std::reference_wrapper<Left>, std::reference_wrapper<Right>) static { return false; }
     };
-    return userdata_identity(lhs) == userdata_identity(rhs) && std::visit(same_payload, payload_of(lhs), payload_of(rhs));
+    return lhs.m_userdata_uuid == rhs.m_userdata_uuid && lhs.m_application_uuid == rhs.m_application_uuid && lhs.m_userdata_xform == rhs.m_userdata_xform
+           && std::visit(same_payload, payload_of(lhs), payload_of(rhs));
 }
 
 auto user_content_same(const ON_Object& lhs, const ON_Object& rhs) -> bool {
@@ -296,7 +283,7 @@ auto attributes_match(const ON_3dmObjectAttributes& lhs, const ON_3dmObjectAttri
 }
 
 auto user_data_digest(const ON_UserData& entry) -> Digest {
-    const Digest head = Digest{} << userdata_identity(entry);
+    const Digest head = Digest{} << entry;
     return payload_of(entry).visit(values::Overloaded{
         [head](std::reference_wrapper<const ON_XMLUserData> xml) { return Digest{xml.get().XMLRootForRead().DataCRC(head.crc, true)}; },
         [head](

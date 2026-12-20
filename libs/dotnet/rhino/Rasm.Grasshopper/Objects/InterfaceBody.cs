@@ -295,7 +295,7 @@ public static class InterfaceBody {
                 HostEvent.Of<ObjectEventArgs>(handler => owner.Expired += handler, handler => owner.Expired -= handler).Signal()
                     + HostEvent.Of<ObjectEventArgs>(handler => owner.DisplayChanged += handler, handler => owner.DisplayChanged -= handler).Signal(),
                 static (signals, stopped) => signals + stopped)
-            .PerTurn().Feed;
+            .PerTurn().Signal().Feed;
 
     // --- [SERVICES]
 
@@ -345,14 +345,14 @@ public static class InterfaceBody {
         }
 
         public IO<Unit> Apply(Seq<PaneChange> changes)
-            => IO.lift(() => _ledger.Apply(changes, static _ => true)).Bind(step => {
+            => IO.lift(() => _ledger.Apply(changes, static _ => true)).Bind((HostStep step) => {
                 _ledger = step.Next;
                 _pressed = _pressed.Filter(held => _ledger.Owns(held.Ticket));
                 _hovered = _hovered.Filter(_ledger.Owns);
                 _drag = _drag.Filter(held => _ledger.Owns(held.Source));
                 _dirty |= step.Redraw;
                 _drawn = _dirty ? _drawn : _ledger;
-                _ = step.Actions.Iter(Platform);
+                step.Actions.Iter(action => Platform(action));
                 return when(_dirty, Redrawn).As();
             });
 

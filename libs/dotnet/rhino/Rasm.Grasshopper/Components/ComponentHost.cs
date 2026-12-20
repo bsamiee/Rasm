@@ -21,6 +21,7 @@ using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using Rasm.Skia.Editing;
 using Rhino;
@@ -143,7 +144,7 @@ internal sealed class ComponentHost {
 
     internal SolutionData Compute(Solution solution, CallStack stack, Func<Solution, CallStack, SolutionData> compute, Action<string> label) {
         using EnvIO environment = EnvIO.New(token: solution.Token);
-        ComponentRun run = Opened(solution, environment);
+        ComponentRun run = Application.Instance.Invoke(() => Opened(solution, environment));
         _runs.Add(solution, run);
         try {
             SolutionData computed = compute(solution, stack);
@@ -159,9 +160,10 @@ internal sealed class ComponentHost {
         (Option<AnimationFrame> frame, Option<RhinoDoc> model) = Solutions.TryContext(solution, out (RhinoDoc? Model, AnimationFrame? Frame) context)
             ? (Optional(context.Frame), Optional(context.Model))
             : Animations.NativeFrame(solution.Document).Match(
-                Some: static sample => (Some(sample.Frame), sample.Model.Bind(static serial => Application.Instance.Invoke(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))))),
-                None: () => (Option<AnimationFrame>.None, solution.Mode is SolutionMode.Headless ? Option<RhinoDoc>.None : Application.Instance.Invoke(static () => Optional(RhinoDoc.ActiveDoc))));
+                Some: static sample => (Some(sample.Frame), sample.Model.Bind(static serial => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)))),
+                None: () => (Option<AnimationFrame>.None, solution.Mode is SolutionMode.Headless ? Option<RhinoDoc>.None : Optional(RhinoDoc.ActiveDoc)));
         return new(solution, environment, model, Owner, Ports) {
+            Units = model.Map(static doc => (doc.ModelUnits, doc.ModelAbsoluteTolerance, doc.ModelRelativeTolerance, doc.ModelAngleToleranceRadians)),
             Frame = pose,
             Animation = frame || pose.Bind(static sample => Optional(sample.Frame)),
         };

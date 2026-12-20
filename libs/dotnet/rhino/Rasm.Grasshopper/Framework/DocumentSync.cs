@@ -170,7 +170,7 @@ public static class DocumentSync {
     private static DocumentLink ReadLink(bool shuttingDown, Option<uint> closingSerial) {
         Editor? editor = Editor.Instance;
         bool Opened(RhinoDoc document) => !closingSerial.Exists(serial => serial == document.RuntimeSerialNumber);
-        Option<RhinoDoc> rhino = Optional(RhinoDoc.ActiveDoc).Filter(Opened) || Optional(editor?.CurrentDocument).Filter(Opened);
+        Option<RhinoDoc> rhino = Optional(RhinoDoc.ActiveDoc).Filter(Opened);
         Option<Document> grasshopper = ActiveDocument(editor);
         EditorVisibility visibility = (shuttingDown, editor) switch {
             (true, _) => EditorVisibility.ShuttingDown,

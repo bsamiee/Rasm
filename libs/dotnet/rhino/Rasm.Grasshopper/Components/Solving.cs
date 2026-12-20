@@ -71,8 +71,6 @@ internal sealed class IterationWrites {
 }
 
 internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<RhinoDoc> document, Component owner, PortSet ports) {
-    private readonly Lazy<Option<(LengthUnit Units, double Absolute, double Relative, double Angle)>> _units = new(() => document.Map(static model =>
-        (model.ModelUnits, model.ModelAbsoluteTolerance, model.ModelRelativeTolerance, model.ModelAngleToleranceRadians)));
     private readonly Lazy<ParameterLayout> _layout = new(() => new(owner, ports));
     private Seq<Action>[] _pending = [];
     private volatile Fin<Unit> _status = unit;
@@ -83,7 +81,7 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
 
     internal EnvIO Environment { get; } = environment;
     internal Option<RhinoDoc> Document { get; } = document;
-    internal Option<(LengthUnit Units, double Absolute, double Relative, double Angle)> Units => _units.Value;
+    internal Option<(LengthUnit Units, double Absolute, double Relative, double Angle)> Units { get; init; }
     internal Option<Widgets.PoseFrame> Frame { get; init; }
     internal Option<AnimationFrame> Animation { get; init; }
     internal bool Ready => _status.IsSucc;
@@ -105,7 +103,7 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
         Fin<Unit> status = _status;
         SolutionData result = status.Match(Succ: _ => Accepted(computed), Fail: error => Discarded(computed, error));
         _ = Document.Iter(model => result.CustomData.Set(nameof(ComponentRun), model.RuntimeSerialNumber));
-        _ = Conversions.Present(owner.State.RelevantId == solution.Id, status).Iter(outcome => label(outcome.IsFail ? string.Empty
+        _ = Conversions.Present(owner.State.RelevantId == solution.Id, status).Iter(outcome => label(outcome.IsFail ? ""
             : string.Join(", ", _labels.OrderBy(static entry => entry.Iteration).Select(static entry => entry.Text).Distinct(StringComparer.Ordinal))));
         return result;
     }
@@ -121,7 +119,7 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
         SolutionData result = SolutionData.Empty(solution.Id);
         result.Duration = computed.Duration;
         result.AddMessages(computed.Messages);
-        result.CustomData.Set(nameof(Ready), false);
+        result.CustomData.Set(nameof(Ready), value: false);
         _ = Layout.Inputs.Iter(input => result.SetTree(input.InstanceId, computed.Tree(input.InstanceId)));
         _ = Layout.Outputs.Iter(output => result.SetTree(output.InstanceId,
             computed.Tree(output.InstanceId) is { } tree ? tree.WithoutPaths(tree.Paths) : Garden.ITreeEmpty()));
@@ -290,14 +288,11 @@ public sealed class Solving : IProgress<double> {
 
     internal IProgress<double> Progress => this;
 
-    private Action<int> Progressed
-        => Iterations.IsEmpty ? percent => Access.SetProgress(percent) : percent => _host.Owner.SetProgressPercentage(percent);
-
     void IProgress<double>.Report(double value)
         => _ = Conversions.Present(value)
             .Filter(_ => !Token.IsCancellationRequested)
             .Map(static fraction => (int)double.Round(double.Clamp(fraction, 0d, 1d) * 100d, MidpointRounding.ToEven))
-            .Iter(Progressed);
+            .Iter(Iterations.IsEmpty ? Access.SetProgress : _host.Owner.SetProgressPercentage);
 
     // --- [EFFECTS]
 

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <bit>
 #include <cstddef>
+#include <concepts>
 #include <cstdint>
 #include <expected>
 #include <functional>
@@ -82,29 +83,34 @@ auto Event_text::from(const ON_wString& first, const ON_wString& second) -> std:
 }
 
 auto Event::encode(rhino_event_kind kind) const noexcept -> rhino_event {
-    const auto objects = values::borrowed(std::get_if<Event_objects>(&rows));
-    const auto text = values::borrowed(std::get_if<Event_text>(&rows));
-    const auto ids = objects.transform([](const Event_objects& held) static noexcept { return std::span{held.ids}; }).value_or(std::span<const rhino_uuid>{});
-    const auto serials = objects.transform([](const Event_objects& held) static noexcept { return std::span{held.serials}; }).value_or(std::span<const std::uint32_t>{});
-    return {
-        .ids = ids.data(),
-        .numbers = serials.data(),
-        .layers = nullptr,
-        .id_count = ids.size(),
-        .number_count = serials.size(),
-        .layer_count = 0UZ,
-        .split = text ? text->split : objects.transform(&Event_objects::split).value_or(0UZ),
-        .text = text ? rhino_text{.units = text->units.data(), .count = text->units.size()} : rhino_text{},
-        .id = id,
-        .kind = kind,
-        .document = reported_document.value_or(document.serial),
-        .serial = serial,
-        .value = value,
-        .previous = previous,
-        .index = index,
-        .flag = flag,
-        .reserved = {}
+    const auto build = [&](std::span<const rhino_uuid> ids, std::span<const std::uint32_t> serials, std::span<const std::uint16_t> units, std::size_t split) noexcept {
+        return rhino_event{
+            .ids = ids.data(),
+            .numbers = serials.data(),
+            .layers = nullptr,
+            .id_count = ids.size(),
+            .number_count = serials.size(),
+            .layer_count = 0UZ,
+            .split = split,
+            .text = {.units = units.data(), .count = units.size()},
+            .id = id,
+            .kind = kind,
+            .document = reported_document.value_or(document.serial),
+            .serial = serial,
+            .value = value,
+            .previous = previous,
+            .index = index,
+            .flag = flag,
+            .reserved = {}
+        };
     };
+    return rows.visit([&build]<typename Payload>(const Payload& payload) noexcept {
+        if constexpr (std::same_as<Payload, Event_objects>) {
+            return build(payload.ids, payload.serials, {}, payload.split);
+        } else {
+            return build({}, {}, payload.units, payload.split);
+        }
+    });
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
@@ -202,7 +208,7 @@ struct Watcher::Notice {
     auto recipients(this const Notice& self [[clang::lifetimebound]], bool inline_observation, bool headless_document) {
         const auto origin = origin_of(self.headless_application, headless_document);
         const bool phase = (phase_kinds & bit_for(self.kind)) != 0U;
-        return self.listeners->rows | std::views::filter([&self, inline_observation, origin, phase](const auto& row) {
+        return self.listeners->rows | std::views::filter([&self, origin, phase, inline_observation](const auto& row) {
             return row->accepts(self.kind, origin, self.event) && row->inline_observation(phase, self.main) == inline_observation;
         });
     }
@@ -352,13 +358,13 @@ auto Watcher::vote(const CRhinoDoc& document, std::span<std::int32_t> layers, bo
             return result;
         });
         return retained.transform([&](const auto& kept) {
-            enum class Layer_decision { deny, allow, partial };
+            enum class Layer_decision : std::uint8_t { deny, allow, partial };
             const auto count = std::ranges::count_if(kept, [](std::int32_t layer) static { return layer >= 0; });
             const auto decision = count == 0 ? Layer_decision::deny : count == std::ranges::ssize(kept) ? Layer_decision::allow : Layer_decision::partial;
             if (decision == Layer_decision::partial) {
                 std::ranges::copy(kept, layers.begin());
             }
-            return std::to_underlying(decision);
+            return static_cast<int>(decision);
         });
     });
 }

@@ -209,7 +209,7 @@ auto solve(Pointer_drag& solving, const CRhinoViewport& viewport, const CRhinoMo
         const auto source = solving.aperture && position.viewport == solving.down.viewport
                                 ? captured.and_then([&](ON_2dPoint pixel) { return solving.aperture->at(pixel); }) : std::nullopt;
         std::ranges::for_each(source, [&](ON_2dPoint uv) {
-            observation.source = {uv.x, uv.y};
+            observation.source = {.x = uv.x, .y = uv.y};
             observation.flags = static_cast<rhino_display_pointer_flags>(observation.flags | rhino_display_pointer_flags_source);
         });
         const auto remap = [&](const ON_3dPoint& grabbed) -> std::optional<ON_2dVector> {
@@ -227,7 +227,7 @@ auto solve(Pointer_drag& solving, const CRhinoViewport& viewport, const CRhinoMo
         return read.and_then([&](const gestures::Pointer& sample) -> std::expected<ON_Xform, values::Rhino_error> {
             const auto previous = solving.accepted;
             const bool same = previous && previous->viewport == position.viewport && previous->pointer.same_input(sample);
-            const auto apply = [&]() -> std::expected<ON_Xform, values::Rhino_error> {
+            const auto apply = [&] -> std::expected<ON_Xform, values::Rhino_error> {
                 held.observation = gestures::Pointer_observation{.at = now, .pointer = observation};
                 const auto restore_observation = boost::scope::make_scope_exit([&held] noexcept { held.observation.reset(); });
                 return gestures::apply_move(held, viewport, sample).and_then([&](const ON_Xform& transform) {
@@ -567,7 +567,7 @@ auto mouse_at(const Overlay& overlay, unsigned int document) -> std::optional<CR
     });
 }
 
-auto commit(Overlay& overlay, gestures::Hold held, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error> {
+auto commit(const Overlay& overlay, gestures::Hold held, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error> {
     return values::require(stage_of(overlay.gesture) == Stage::idle && held->authority->active(), values::Rhino_error::declined).and_then([&] {
         const auto document = values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(held->document));
         const auto viewport = gestures::contact_of(*held).transform([](const rhino_display_contact& contact) { return contact.sampled.viewport_serial; }).value_or(0U);
@@ -818,7 +818,7 @@ auto handle_mouse_down(
                     [&](Canvas& current) { current.RunCommand(mouse); });
             });
         };
-        const auto begin = [&]() -> std::expected<void, values::Rhino_error> {
+        const auto begin = [&] -> std::expected<void, values::Rhino_error> {
             switch (part.input.kind) {
             case rhino_input_kind_passive:
                 return {};
@@ -890,7 +890,7 @@ auto handle_mouse_move(Overlay& overlay, Hover_state& hovered, const CRhinoMouse
         const auto frame = same_view && part ? focus_view(*list, *view) : std::nullopt;
         const bool armed = same_view && part && eligible(*list, *part) && pressed.authority->active();
         const ON_2dVector travel = ON_2dPoint{pointer.device} - ON_2dPoint{pressed.position.device};
-        const auto choose = [&]() -> std::optional<std::uint32_t> {
+        const auto choose = [&] -> std::optional<std::uint32_t> {
             const rhino_part& row = list->rows->parts[*part];
             const ON_Xform model = frame->screen * frame->placements[*part].frame.sized;
             const ON_2dPoint origin{model * ON_3dPoint::Origin};
@@ -1157,7 +1157,7 @@ auto handle_key(Overlay& overlay, CRhinoDoc& document, const CRhinoMouseEventArg
     const auto menu = origin.and_then([&](const CRhinoViewport& view) { return dismissal_of(overlay, view.ViewportId()); });
     const auto stops = stops_in(overlay, origin, menu);
     const auto focused = overlay.focused();
-    const auto pointed = [&]() -> std::optional<Part> {
+    const auto pointed = [&] -> std::optional<Part> {
         const auto& interaction = menu->list->interaction;
         return interaction.hover_viewport == origin->RuntimeSerialNumber()
                    ? interaction.hovered.transform([&](std::uint32_t index) { return Part{.list = menu->list->handle, .part = index}; })

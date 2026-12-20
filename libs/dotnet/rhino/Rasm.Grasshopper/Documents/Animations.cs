@@ -221,7 +221,7 @@ public sealed class AnimationEvaluation {
                 : Option<int>.None)
             from next in index.Match(
                 Some: target => Sample(target, (frame, graph, report) => Latest(requests, frame,
-                        IO.lift(report.Valid) >> IO.lift(() => present(frame, graph, report)).Flatten()))
+                        IO.lift(report.Valid).Map(unit) >> IO.lift(() => present(frame, graph, report)).Flatten()))
                     .Map(static _ => Next.Loop<Unit, Unit>(unit)),
                 None: () => IO.pure(ready ? Next.Loop<Unit, Unit>(state) : Next.Done<Unit, Unit>(state)))
             select next).As();
@@ -268,7 +268,7 @@ public sealed class AnimationEvaluation {
                from initial in IO.lift(Timeline.At(start))
                from began in IO.lift(clock.GetTimestamp)
                from played in Monad.recur(0L, issued =>
-                   from presented in Seek(Image(issued), (frame, graph, report) => IO.lift(report.Valid) >> present(frame, graph, report))
+                   from presented in Seek(Image(issued), (frame, graph, report) => IO.lift(report.Valid).Map(unit) >> present(frame, graph, report))
                    from next in Timeline.Cyclic || issued < last
                        ? NextFrame(clock, began, rate, issued + 1L)
                            .Map(elapsed => Next.Loop<long, Unit>(Timeline.Cyclic ? elapsed : long.Min(last, elapsed)))
@@ -310,7 +310,7 @@ public sealed class AnimationEvaluation {
             return from original in Conversions.Required(rawOriginal, subject: binding.ObjectId)
                    from leading in explicitKeys.Head.Exists(static key => key.Index is 0)
                        ? Fin.Succ(explicitKeys)
-                       : Conversions.Required(binding.Start ?? low, subject: binding.ObjectId).Map(start => (0, start).Cons(explicitKeys))
+                       : Conversions.Required(binding.Start ?? low, subject: binding.ObjectId).Map(start => (Index: 0, State: start).Cons(explicitKeys))
                    from ordered in leading.Last.Exists(key => key.Index == last)
                        ? leading
                        : Conversions.Required(binding.End ?? high, subject: binding.ObjectId).Map(end => leading.Add((last, end)))

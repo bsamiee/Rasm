@@ -5,7 +5,6 @@ using Grasshopper2.Types.Colour;
 using Grasshopper2.Types.Fields;
 using Grasshopper2.Types.Functions;
 using Grasshopper2.Types.Shapes;
-using Rasm.Geometry.Fields;
 using Rasm.Geometry.Splines;
 using Rasm.Grasshopper.Ports;
 using Rasm.RhinoCommon.Documents;
@@ -108,7 +107,7 @@ internal static class HostValues {
     private static Fin<PlanarRegion> ReadRegion(Grasshopper2.Types.Shapes.Region region, int index)
         => region.ToCurves(index) switch {
             [var boundary, .. var holes] curves => PlanarRegion.Validated(boundary, toSeq(holes))
-                .MapFail(error => curves.Iter(static curve => curve.Dispose()).Return(error)),
+                .MapFail(error => Calls.Disposed(toSeq(curves)).Return(error)),
             _ => Fault.Of(RhinoReason.Missing, region, index),
         };
 
@@ -116,7 +115,7 @@ internal static class HostValues {
         => from supported in Fault.Unless(planar.Points.IsEmpty && planar.Curves.IsEmpty, RhinoReason.Unsupported, planar)
            from valid in Fault.Unless(planar.Plane.IsValid, RhinoReason.Invalid, planar.Plane)
            let local = Transform.PlaneToPlane(planar.Plane, Plane.WorldXY)
-           from coplanar in planar.Regions.Traverse((PlanarRegion region) => (Seq(region.Boundary) + region.Holes)
+           from coplanar in planar.Regions.Traverse(region => (Seq(region.Boundary) + region.Holes)
                .Traverse(curve => Coplanar(curve, local, tolerance)).As()).As()
            from region in planar.Regions.IsEmpty ? Grasshopper2.Types.Shapes.Region.Empty(planar.Plane) : CheckedRegion(Grasshopper2.Types.Shapes.Region.CreateFromCurves(planar.Plane,
                [.. planar.Regions.Map(static row => row.Boundary)], [.. planar.Regions.Map(static row => row.Holes.ToArray())]),

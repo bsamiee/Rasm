@@ -156,7 +156,7 @@ extern "C" rhino_status rhino_block_keep(uint32_t document, rhino_uuid definitio
 }
 
 extern "C" rhino_status rhino_block_copy_linked_reference(uint32_t document, rhino_uuid definition, const rhino_text* _Nullable name, bool update, rhino_uuid* copied_id) noexcept {
-    return values::boundary(values::borrowed(copied_id), [=] {
+    return values::boundary(values::borrowed(copied_id), [name, definition, document, update] {
         return edit_definition(document, definition, values::borrowed(name), [document, update](CRhinoInstanceDefinitionTable& table, int index, const std::optional<ON_wString>& copied_name) {
             const int created = table.CopyLinkedReferenceStyleBlockDefinition(index, copied_name ? copied_name->Array() : nullptr, update);
             return values::require(created >= 0, values::Rhino_error::declined).and_then([&] { return document_at(document); }).and_then([created](const CRhinoDoc& live) {

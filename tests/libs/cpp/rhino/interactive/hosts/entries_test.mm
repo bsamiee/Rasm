@@ -63,7 +63,7 @@ TEST_CASE("A typed percentage is a share of the stated whole, else a point in th
                 return rhino_status_done;
             },
         .released = [](void*) static noexcept {},
-        .context = &cancellations
+        .context = &cancellations, .paint = nullptr
     };
     constexpr unsigned list_pool = 1U + viewport::Displays::pool_count;
     const auto state = std::make_shared<scene::Scene>(std::make_shared<viewport::Displays>(1U), list_pool, list_pool + 1U);

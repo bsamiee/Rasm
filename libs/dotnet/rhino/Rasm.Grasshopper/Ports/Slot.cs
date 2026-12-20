@@ -110,10 +110,9 @@ internal sealed record Slot(Option<Name> Key = default, Option<string> Title = d
 
     internal Wire<T> Selected<T>() where T : notnull {
         Seq<Preset<T>> presets = DerivedDefaults<T>.Presets;
-        Seq<T> choices = presets.Map(static preset => preset.Value).Strict();
         return Wire.Choices(presets.Map(static preset => (preset.Name, preset.Info))).Map(
-            index => Conversions.Within(index, choices.Count).Map(_ => choices[index]),
-            value => Conversions.Present(choices.IndexOf(value)).ToFin(Fault.Of(RhinoReason.Missing, (Named(typeof(T)), value)))) with { Presets = presets };
+            index => Conversions.Within(index, presets.Count).Map(_ => presets[index].Value),
+            value => DerivedConversions.Placed(presets, value)) with { Presets = presets };
     }
 }
 

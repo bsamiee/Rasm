@@ -59,7 +59,7 @@ public sealed class WireGraph {
 
     public static Seq<WireEnds> WiresOf(Document document, SEquatableEdge<Guid> pair)
         => Optional(document.Objects.Find(pair.Target)).ToSeq()
-            .Bind(static target => target.Cons(target is IPinCushion cushion ? toSeq(cushion.Pins.AboveAndBelow).Map<IDocumentObject>(static pin => pin) : []))
+            .Bind(static target => target.Cons(target is IPinCushion cushion ? toSeq(cushion.Pins.AboveAndBelow.OfType<IDocumentObject>()) : []))
             .Bind(static member => toSeq(member.EntireFamily.OfType<IParameter>()))
             .Bind(parameter => toSeq(parameter.Inputs.Forwards)
                 .Filter(source => Connectivity.GetConnectiveId(document, source) == pair.Source)

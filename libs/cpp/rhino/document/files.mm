@@ -83,7 +83,7 @@ auto write_facts(const CRhinoFileWriteOptions& options, values::Text_rows& texts
                 };
             },
             texts.try_view(values::borrowed(located ? &path : nullptr)),
-            texts.try_view(description));
+            texts.try_view(values::borrowed(description)));
     });
 }
 

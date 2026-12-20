@@ -109,7 +109,9 @@ auto with_indices(const rhino_object& owner, std::span<const std::int32_t> indic
         return values::each(indices, [&](std::int32_t index) {
             return grip_at(grips, index).transform([&](const CRhinoGripObject& grip) {
                 const auto serial = grip.RuntimeSerialNumber();
-                std::ranges::for_each(values::borrowed(seen.insert(serial).second ? &serial : nullptr), [&](std::uint32_t added) { serials.push_back(added); });
+                if (seen.insert(serial).second) {
+                    serials.push_back(serial);
+                }
             });
         }).and_then([&] { return std::invoke(use, serials); });
     });

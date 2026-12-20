@@ -111,7 +111,7 @@ internal sealed class ParameterHost<TMarker, T> : BakeAwareParameter<T>, Grassho
                 _ = Session.Run(
                     from model in IO.lift(() => Conversions.Required(RhinoDoc.ActiveDoc, subject: InstanceId))
                     from edited in GripTool.Edit(model, this)
-                    select edited).Map(unit).IfFail(static error => error.IsCancellation || error.Is(Errors.Cancelled) ? unit : Session.Failed(error))) {
+                    select unit).IfFail(static error => error.IsCancellation || error.Is(Errors.Cancelled) ? unit : Session.Failed(error))) {
             CloseOnActivate = true,
             Enabled = CanDrag,
         }).ToSeq();

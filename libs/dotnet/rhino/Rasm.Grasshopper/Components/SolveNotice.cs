@@ -41,7 +41,7 @@ public sealed record SolveNotice(MessageLevel Level, string Text) {
             leaf.Message) { Details = leaf.Inner.Map(static cause => cause.Message) });
 
     internal static Unit Reported(IDataAccess access, Error error, MessageLevel absent = MessageLevel.Error)
-        => (when(Cancels(error), IO.lift(() => { access.Solution.Cancel(); })).As()
+        => (when(Cancels(error), IO.lift(access.Solution.Cancel)).As()
             >> error.FoldM(leaf => Notice(leaf, absent).Map(notice => (Leaf: leaf, Notice: notice)).ToSeq()).As()
                 .Iter(row => when(row.Leaf.IsExceptional, IO.lift(() => Session.Failed(row.Leaf))).As() >> IO.lift(() => row.Notice.Sent(access)))
                 .As())
@@ -57,8 +57,8 @@ public sealed record SolveNotice(MessageLevel Level, string Text) {
             MessageLevel.Remark => Create(Message.Remark, solution),
         };
 
-    private Message Create(Func<string, string, MessageAction[], Message> create, SolutionId solution)
-        => create(Text, Details.IfNone(string.Empty), Remedies.IsEmpty ? [] : [.. Remedies.Map(remedy => remedy.Action(solution))]);
+    private Message Create(Func<string, string?, MessageAction[], Message> create, SolutionId solution)
+        => create(Text, Details.ValueUnsafe(), [.. Remedies.Map(remedy => remedy.Action(solution))]);
 }
 
 public sealed record Reported<T>(T Value, params Seq<SolveNotice> Notices) where T : notnull;

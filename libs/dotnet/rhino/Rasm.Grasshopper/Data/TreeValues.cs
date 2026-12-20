@@ -58,7 +58,7 @@ public static class TreeValues {
                select (Selected(tree, branches, RemovalMethod.RemoveWhenFalse), Selected(tree, branches, RemovalMethod.RemoveWhenTrue));
 
         public IO<Tree<TOut>> Each<TOut>(Func<T, IO<TOut>> body) where TOut : notnull
-            => tree.Each<TOut>((_, pear) => body(pear.Item).Map(value => Garden.Pear(value, pear.Meta)));
+            => tree.Each((Site _, Pear<T> pear) => body(pear.Item).Map(value => Garden.Pear(value, pear.Meta)));
 
         public IO<Tree<TOut>> Each<TOut>(Func<Site, Pear<T>, IO<Pear<TOut>>> body) where TOut : notnull {
             IO<Twig<TOut>> Branch(Grasshopper2.Data.Path path, Twig<T> twig)
@@ -95,7 +95,7 @@ public static class TreeValues {
         internal ITwig WithValues(ITwig values, bool compact)
             => compact && twig.NullCount > 0 && values.NullCount is 0
                 ? Garden.ITwigFromPears(toSeq(twig.Pears).Scan((Next: 0, Pear: (IPear?)null), (row, prior) => prior is null
-                    ? (Next: row.Next, Pear: (IPear?)null)
+                    ? (row.Next, Pear: null)
                     : (Next: row.Next + 1, Pear: row.Next < values.LeafCount ? prior.WithItem(values.ItemAt(row.Next)) : null))
                     .Tail.Map(static row => row.Pear).Concat(values.Pears.Skip(twig.ItemCount)))
                 : twig.LeafCount == values.LeafCount ? values.MergeMetaData(twig, MergeBehaviour.Keep)
@@ -144,7 +144,7 @@ public static class TreeValues {
                     ? Fin.Succ(moved)
                     : Fault.Of(RhinoReason.Declined, (site, pear.Type))).Run(), cancellationToken));
 
-        public Fin<Tree<T>> Converted<T>(CancellationToken cancellationToken = default, Merit maximum = Merit.Weird) where T : notnull
+        public Fin<Tree<T>> Converted<T>(Merit maximum = Merit.Weird, CancellationToken cancellationToken = default) where T : notnull
             => cancellationToken.IsCancellationRequested ? Errors.Cancelled
                 : tree is Tree<T> typed ? typed : tree.MapPears((site, pear) => pear.Converted<T>(site, maximum), cancellationToken);
     }
@@ -160,7 +160,7 @@ public static class TreeValues {
 
     private static ITree UpsertPear(ITree tree, Site site, IPear pear) {
         ITwig twig = tree.Paths.Exists(site.Path) ? tree.Twigs[site.Path] : Garden.ITwigEmpty();
-        IEnumerable<IPear?> leaves = twig.Pears.Concat(Enumerable.Repeat<IPear?>(null, site.Item - twig.LeafCount)).Append(pear);
+        IEnumerable<IPear?> leaves = twig.Pears.Concat(Enumerable.Repeat<IPear?>(element: null, site.Item - twig.LeafCount)).Append(pear);
         return tree.WithBranch(site.Path, Garden.ITwigFromPears(leaves), preserve: false);
     }
 
@@ -168,15 +168,15 @@ public static class TreeValues {
         => (count - paths.Count) switch {
             0 => paths,
             < 0 => new Paths(paths.Take(count)),
-            var add when paths.Last.LastElement <= int.MaxValue - add =>
-                new Paths(paths.Concat(Paths.CreateConsecutive(add, paths.Last.ReplaceLastElement(paths.Last.LastElement + 1), paths.Last.Length - 1))),
-            var add => new Paths(paths.Concat(Paths.CreateConsecutive(add, paths.Last.AppendElement(0), paths.Last.Length))),
+            var add when paths[^1].LastElement <= int.MaxValue - add =>
+                new Paths(paths.Concat(Paths.CreateConsecutive(add, paths[^1].ReplaceLastElement(paths[^1].LastElement + 1), paths[^1].Length - 1))),
+            var add => new Paths(paths.Concat(Paths.CreateConsecutive(add, paths[^1].AppendElement(0), paths[^1].Length))),
         };
 
     private static IEnumerable<(Grasshopper2.Data.Path Path, Twig<T> Twig, bool Whole, bool[]? Pattern)> Selection<T>(Tree<T> tree, Seq<SiteRule> rules)
         where T : notnull
         => tree.Paths.Zip(tree.AllTwigs, (path, twig) => {
-            SiteRule[] matches = rules.Where(rule => rule.IsMatch(path)).ToArray();
+            SiteRule[] matches = [.. rules.Where(rule => rule.IsMatch(path))];
             bool whole = matches.Any(static rule => !rule.HasItemRule);
             return (path, twig, whole, whole || matches.Length is 0 ? null
                 : Enumerable.Range(0, twig.LeafCount).Select(index => matches.Any(rule => rule.IsMatch(index))).ToArray());

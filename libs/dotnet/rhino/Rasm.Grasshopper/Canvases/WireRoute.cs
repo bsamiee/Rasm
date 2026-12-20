@@ -44,7 +44,7 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
         => [source.To3d(), source.Move(stub, 0f).To3d(), new(source.X + stub, track, 0d), new(target.X - stub, track, 0d), target.Move(-stub, 0f).To3d(), target.To3d()];
 
     private static float Measured(float value, string parameter)
-        => value is >= 0f and < float.PositiveInfinity ? value : throw new ArgumentOutOfRangeException(parameter, value, null);
+        => value is >= 0f and < float.PositiveInfinity ? value : throw new ArgumentOutOfRangeException(parameter, value, message: null);
 
     // --- [SHAPES]
 
@@ -114,7 +114,7 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
                 .Where(static group => group.Count() is 1).ToDictionary(static group => group.Key, static group => group.Single());
 
         internal Option<(IParameter Source, IParameter Target)> Find(PointF source, PointF target)
-            => Thread.CurrentThread == _thread && ReferenceEquals(canvas.Document, document) && _pairs.TryGetValue((source, target), out var pair)
+            => Thread.CurrentThread == _thread && ReferenceEquals(canvas.Document, document) && _pairs.TryGetValue((source, target), out (IParameter Source, IParameter Target) pair)
                 ? Some(pair) : None;
     }
 
@@ -122,7 +122,7 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
         => Scopes.Acquired(
                 IO.lift(() => Fault.Unless(WireShape.ShapeType is null && s_installed.Value.IsNone, RhinoReason.Taken, Optional(WireShape.ShapeType).IfNone(typeof(RoutedWire))))
                 >> IO.lift(() => s_installed.Swap(_ => Some(this)))
-                >> IO.lift(static () => WireShape.ShapeType = typeof(RoutedWire)),
+                >> IO.lift(static () => ignore(WireShape.ShapeType = typeof(RoutedWire))),
                 _ => (when(WireShape.ShapeType == typeof(RoutedWire), IO.lift(static () => ignore(WireShape.ShapeType = null))).As()
                     >> IO.lift(() => s_installed.Swap(held => held.Filter(route => !ReferenceEquals(route, this))))).Map(unit).OnMainThread
                     >> Redrawn)

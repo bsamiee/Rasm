@@ -171,42 +171,40 @@ auto apply_rendering(CDisplayPipelineAttributes& attributes, const rhino_mode_re
 
 struct Runtime_appearance {
     explicit Runtime_appearance(const CDisplayPipelineAttributes& attributes)
-        : iso{attributes.IsoDrawEffectSettings()}, ssao_radius{attributes.GetSSAORadiusMultiplier()}, dither{attributes.GetDitherTransparencyEffectAmount()},
-          custom_meshes{attributes.SupportsCustomRenderMeshes()}, post_gamma{attributes.m_customLinearWorkflowSettings.PostProcessGammaOn()} {
-        attributes.GetColorFadeEffect(fade_color, fade_amount);
-        attributes.GetDiagonalHatchEffect(hatch_strength, hatch_width);
+        : iso_{attributes.IsoDrawEffectSettings()}, ssao_radius_{attributes.GetSSAORadiusMultiplier()}, dither_{attributes.GetDitherTransparencyEffectAmount()},
+          custom_meshes_{attributes.SupportsCustomRenderMeshes()}, post_gamma_{attributes.m_customLinearWorkflowSettings.PostProcessGammaOn()} {
+        attributes.GetColorFadeEffect(fade_color_, fade_amount_);
+        attributes.GetDiagonalHatchEffect(hatch_strength_, hatch_width_);
     }
 
     auto operator==(const Runtime_appearance& other) const -> bool {
-        return values() == other.values() && (iso == other.iso || (iso && other.iso && *iso == *other.iso));
+        return custom_meshes_ == other.custom_meshes_ && post_gamma_ == other.post_gamma_ && fade_color_ == other.fade_color_
+               && std::strong_order(ssao_radius_, other.ssao_radius_) == 0 && std::strong_order(fade_amount_, other.fade_amount_) == 0
+               && std::strong_order(dither_, other.dither_) == 0 && std::strong_order(hatch_strength_, other.hatch_strength_) == 0
+               && std::strong_order(hatch_width_, other.hatch_width_) == 0 && (iso_ == other.iso_ || (iso_ && other.iso_ && *iso_ == *other.iso_));
     }
 
     auto apply(CDisplayPipelineAttributes& attributes) const -> void {
-        auto settings = iso;
+        auto settings = iso_;
         attributes.SetIsoDrawEffectSettings(settings);
-        attributes.SetSSAORadiusMultiplier(ssao_radius);
-        attributes.SetSupportsCustomRenderMeshes(custom_meshes);
-        attributes.m_customLinearWorkflowSettings.SetPostProcessGammaOn(post_gamma);
-        attributes.SetColorFadeEffect(fade_color, fade_amount);
-        attributes.SetDitherTransparencyEffect(dither);
-        attributes.SetDiagonalHatchEffect(hatch_strength, hatch_width);
+        attributes.SetSSAORadiusMultiplier(ssao_radius_);
+        attributes.SetSupportsCustomRenderMeshes(custom_meshes_);
+        attributes.m_customLinearWorkflowSettings.SetPostProcessGammaOn(post_gamma_);
+        attributes.SetColorFadeEffect(fade_color_, fade_amount_);
+        attributes.SetDitherTransparencyEffect(dither_);
+        attributes.SetDiagonalHatchEffect(hatch_strength_, hatch_width_);
     }
 
 private:
-    auto values() const -> std::tuple<std::uint64_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, std::uint32_t, bool, bool> {
-        return {std::bit_cast<std::uint64_t>(ssao_radius), static_cast<std::uint32_t>(fade_color), std::bit_cast<std::uint32_t>(fade_amount),
-            std::bit_cast<std::uint32_t>(dither), std::bit_cast<std::uint32_t>(hatch_strength), std::bit_cast<std::uint32_t>(hatch_width), custom_meshes, post_gamma};
-    }
-
-    std::shared_ptr<const CRhinoIsoDrawEffect> iso;
-    double ssao_radius;
-    ON_Color fade_color;
-    float fade_amount{};
-    float dither;
-    float hatch_strength{};
-    float hatch_width{};
-    bool custom_meshes;
-    bool post_gamma;
+    std::shared_ptr<const CRhinoIsoDrawEffect> iso_;
+    double ssao_radius_;
+    ON_Color fade_color_;
+    float fade_amount_{};
+    float dither_;
+    float hatch_strength_{};
+    float hatch_width_{};
+    bool custom_meshes_;
+    bool post_gamma_;
 };
 
 auto equal_light(const ON_Light& current, const ON_Light& target) -> std::expected<bool, values::Rhino_error> {

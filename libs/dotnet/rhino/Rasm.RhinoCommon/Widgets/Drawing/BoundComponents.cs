@@ -97,8 +97,9 @@ internal sealed record ComponentSchema<T>(
                 static values => new Point3d(values[0], values[1], values[2])),
             var vector when vector == typeof(Vector3d) => Spatial<Vector3d>(3, static value => Seq(value.X, value.Y, value.Z),
                 static values => new Vector3d(values[0], values[1], values[2])),
-            var plane when plane == typeof(Plane) => Spatial<Plane>(9, static value => Seq(value.Origin.X, value.Origin.Y, value.Origin.Z,
-                value.XAxis.X, value.XAxis.Y, value.XAxis.Z, value.YAxis.X, value.YAxis.Y, value.YAxis.Z),
+            var plane when plane == typeof(Plane) => Components<Plane>(
+                [s_length, s_length, s_length, .. Enumerable.Repeat(Stated(Scale.Free.Within(-1d, 1d)), 6)],
+                static value => Seq(value.Origin.X, value.Origin.Y, value.Origin.Z, value.XAxis.X, value.XAxis.Y, value.XAxis.Z, value.YAxis.X, value.YAxis.Y, value.YAxis.Z),
                 static values => new Plane(new Point3d(values[0], values[1], values[2]), new Vector3d(values[3], values[4], values[5]), new Vector3d(values[6], values[7], values[8]))),
             var color when color == typeof(Unicolour) => Components<Unicolour>([s_turn, s_unit, s_unit, s_unit],
                 static value => Seq(double.DegreesToRadians(value.Hsb.H), value.Hsb.S, value.Hsb.B, value.Alpha.A),

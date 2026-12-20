@@ -384,7 +384,7 @@ auto path_mesh(CGPathRef path, unsigned int units, double scale, double toleranc
 auto run_font(std::list<Glyph_run_font>& cached, CTFontRef font, CGAffineTransform matrix) -> Glyph_run_font& {
     const auto same_matrix = [matrix](const Glyph_run_font& held) { return CGAffineTransformEqualToTransform(held.matrix, matrix); };
     const auto direct = std::ranges::find_if(cached, [&](const Glyph_run_font& held) { return held.font.get() == font && same_matrix(held); });
-    const auto resolve = [&]() -> Glyph_run_font& {
+    const auto resolve = [&] -> Glyph_run_font& {
         auto variation = owned_cf(CTFontCopyVariation(font));
         const auto matching = std::ranges::find_if(cached, [&](const Glyph_run_font& held) {
             return same_matrix(held) && CFEqual(held.font.get(), font)
@@ -471,7 +471,7 @@ auto shaped_mesh(const ON_Font& font, rhino_text source, const rhino_text_mesh_p
                 });
             };
             return values::all(values::positive(scale), values::require(static_cast<bool>(typesetter), values::Rhino_error::declined)).and_then([&] {
-                NSString* const string = (__bridge NSString*)text.get();
+                auto* const string = (__bridge NSString*)text.get();
                 __block double baseline{};
                 __block std::expected<void, values::Rhino_error> result;
                 [string enumerateSubstringsInRange:NSMakeRange(0, string.length)
@@ -650,7 +650,7 @@ auto text_run_record(const ON_TextRun& run, values::Text_rows& texts) -> std::ex
     const auto from_face = [&face]<typename Read>(Read read) { return face.transform(read).value_or(std::invoke_result_t<Read&, const ON_Font&>{}); };
     const auto from_stack = [&](auto part) {
         const auto run_part = stack.and_then([part](const ON_StackedText& held) { return values::borrowed(std::invoke(part, held)); });
-        return texts.try_view(run_part ? run_part->TextString() : nullptr);
+        return texts.try_view(values::borrowed(run_part ? run_part->TextString() : nullptr));
     };
     return values::build_from(
         [&](rhino_text text, rhino_text display, rhino_text family, rhino_text postscript, rhino_text top, rhino_text bottom) {
@@ -685,8 +685,8 @@ auto text_run_record(const ON_TextRun& run, values::Text_rows& texts) -> std::ex
                 .has_font = face.has_value()
             };
         },
-        texts.try_view(run.TextString()),
-        texts.try_view(run.DisplayString()),
+        texts.try_view(values::borrowed(run.TextString())),
+        texts.try_view(values::borrowed(run.DisplayString())),
         texts.try_view(face, [](const ON_Font& held) static { return held.FamilyName(); }),
         texts.try_view(face, [](const ON_Font& held) static { return held.PostScriptName(); }),
         from_stack(&ON_StackedText::m_top_run),

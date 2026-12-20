@@ -80,7 +80,7 @@ public sealed class SettingsStore : IDisposable {
     private IO<Unit> Change(string key, int version, int minimum, Func<StoredJson, Fin<Option<string>>> edit)
         => Serialized(file => StoredJson.Open(key, version, minimum, name => file.Get(name, ""))
             .Bind(format => format.Changed(edit)).Bind(next => Commit(file,
-                () => Put(file.Node, key, next.Map(static Value (text) => text)).Return(true), key)).Map(unit));
+                () => Put(file.Node, key, next.Map(static Value (text) => text)).Return(true), key)).Map(static _ => unit));
 
     private static Unit Put(Node node, string key, Option<Value> value)
         => value.Match(Some: item => node.ReplaceItem(new Item(key, item)), None: () => node.RemoveItem(key));
@@ -108,7 +108,7 @@ public sealed class SettingsStore : IDisposable {
     public IO<Unit> Clear() => Serialized(static file => Commit(file, () => {
         file.Clear();
         return true;
-    }).Map(unit));
+    }).Map(static _ => unit));
 
     public IO<bool> Rename(string oldName, string newName)
         => Serialized(file => (GrasshopperIO.Name)oldName == (GrasshopperIO.Name)newName
@@ -147,7 +147,7 @@ public sealed class SettingsStore : IDisposable {
     private static IO<Unit> All(Func<SettingsFile, Fin<Unit>> action)
         => IO.lift(static () => toSeq(s_open.GroupBy(static pair => pair.Value, static pair => pair.Key)).Strict())
             .Bind(groups => Calls.Each(groups.Map(handles => IO.lift(() => handles.Key.Use(file =>
-                handles.Any(static handle => s_open.TryGetValue(handle, out _)) ? action(file) : unit)))).Map(unit));
+                handles.Any(static handle => s_open.TryGetValue(handle, out _)) ? action(file) : unit)))).Map(static _ => unit));
 
     private sealed class SharedFile(string path, SettingsFile file) {
         private readonly Lock _gate = new();

@@ -18,7 +18,7 @@ public static class StandaloneShell {
         Assembly body = typeof(TDefinition).Assembly;
         Seq<Hosted.Plugin> plugins = Seq(new Hosted.Plugin(typeof(TDefinition), static () => TDefinition.Definition))
             + hosted.Choose(static item => Optional(item as Hosted.Plugin).Filter(static plugin => plugin.Marker != typeof(TDefinition)));
-        return PluginShell.Members(host, body, hosted, plugins, () => Session.For(body).Map(unit).BindFail(_ => Started(host, body)));
+        return PluginShell.Members(host, body, hosted, plugins, () => Session.For(body).Map(static _ => unit).BindFail(_ => Started(host, body)));
     }
 
     // --- [SESSION]
@@ -35,8 +35,8 @@ public static class StandaloneShell {
                 TaskCompletionSource<Fin<Unit>> ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
                 ignore(RunSessionAsync(id, body, ready));
                 return RhinoApp.IsOnMainThread && !ready.Task.IsCompleted
-                    ? Session.For(body).Map(unit)
-                    : IO.liftAsync(() => ready.Task).RunSafe().Flatten().BindFail(error => Session.For(body).Map(unit).MapFail(_ => error));
+                    ? Session.For(body).Map(static _ => unit)
+                    : IO.liftAsync(() => ready.Task).RunSafe().Flatten().BindFail(error => Session.For(body).Map(static _ => unit).MapFail(_ => error));
             });
 
     private static async Task RunSessionAsync(Guid id, Assembly body, TaskCompletionSource<Fin<Unit>> ready) {

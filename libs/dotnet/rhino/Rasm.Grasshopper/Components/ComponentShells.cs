@@ -81,8 +81,8 @@ internal sealed class ModularHost<TDefinition> : ModularComponent, ICustomIoId, 
 
     public override BoundingBox DisplayBounds() => Host.Bounds(base.DisplayBounds());
 
-    public override void UpdateDisplay(SolutionData result, DisplayRules rules, CancellationToken token)
-        => _ = Host.Cache(result, rules, base.UpdateDisplay, token);
+    public override void UpdateDisplay(SolutionData data, DisplayRules rules, CancellationToken token)
+        => _ = Host.Cache(data, rules, base.UpdateDisplay, token);
 
     protected override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) => _ = Host.Displayed(result, bag, base.PopulateDisplay, token);
 
@@ -153,8 +153,8 @@ internal sealed class VariableHost<TDefinition> : Component, ICustomIoId, IPinCu
 
     public override BoundingBox DisplayBounds() => Host.Bounds(base.DisplayBounds());
 
-    public override void UpdateDisplay(SolutionData result, DisplayRules rules, CancellationToken token)
-        => _ = Host.Cache(result, rules, base.UpdateDisplay, token);
+    public override void UpdateDisplay(SolutionData data, DisplayRules rules, CancellationToken token)
+        => _ = Host.Cache(data, rules, base.UpdateDisplay, token);
 
     protected override void PopulateDisplay(SolutionData result, DisplayBag bag, CancellationToken token) => _ = Host.Displayed(result, bag, base.PopulateDisplay, token);
 

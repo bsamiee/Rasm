@@ -150,13 +150,13 @@ struct Configured final : ON_SpaceMorph {
             return valid_prefix(output);
         };
         const auto serial = [&] {
-            const auto indices = std::views::indices(points.size());
-            const auto refused = std::ranges::find_if_not(indices, [&](std::size_t index) {
-                const auto placed = place(points[index]);
-                output[index] = placed;
-                return std::bit_cast<ON_3dPoint>(placed).IsValid();
-            });
-            return static_cast<std::size_t>(refused - indices.begin());
+            for (const auto index : std::views::indices(points.size())) {
+                output[index] = place(points[index]);
+                if (!std::bit_cast<ON_3dPoint>(output[index]).IsValid()) {
+                    return index;
+                }
+            }
+            return points.size();
         };
         return points.size() > 1U && std::ranges::all_of(steps, &Step::independent) ? parallel() : serial();
     }

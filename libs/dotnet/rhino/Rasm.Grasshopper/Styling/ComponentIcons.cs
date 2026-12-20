@@ -46,7 +46,7 @@ public closed record IconTreatment : Monoid<IconTreatment> {
             (_, Identity) => this,
             (Sequence left, Sequence right) => new Sequence(left.Steps + right.Steps),
             (Sequence left, _) => new Sequence(left.Steps.Add(other)),
-            (_, Sequence right) => new Sequence(right.Steps.Cons(this)),
+            (_, Sequence right) => new Sequence(this.Cons(right.Steps)),
             _ => new Sequence([this, other]),
         };
 
@@ -87,8 +87,7 @@ public static class ComponentIcons {
                 (var stream, null) => Optional(AbstractIcon.FromStream(stream)).ToFin(Fault.Of(RhinoReason.Invalid, resource)),
             };
         }).Run()
-            .MapFail(error => Fault.Of(RhinoReason.Invalid, resource, inner: error))
-            .Bind(identity);
+            .MapFail(error => Fault.Of(RhinoReason.Invalid, resource, inner: error));
 
     public static Fin<VectorIcon> Svg(string xml)
         => Fault.Unless(!string.IsNullOrWhiteSpace(xml), RhinoReason.Invalid, nameof(xml))

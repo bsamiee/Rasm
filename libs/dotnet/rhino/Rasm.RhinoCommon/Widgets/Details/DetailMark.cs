@@ -70,16 +70,16 @@ public closed record DetailMark {
             double gap = style.Map(held => double.Min(reach, double.Max(held.ExtensionOffset * height,
                 held.FixedExtension.Map(fixedLength => reach - fixedLength * height).IfNone(0d)))).IfNone(Witness.Gap);
             double overrun = style.Map(held => held.ExtensionOverrun * height).IfNone(Witness.Overrun);
-            double arrow = style.Map(held => double.Min(length / 3d, held.ArrowLength * height)).IfNone(0d);
-            bool first = !style.Exists(static held => held.SuppressLine1);
-            bool last = !style.Exists(static held => held.SuppressLine2);
+            Option<double> arrow = style.Map(held => double.Min(length / 3d, held.ArrowLength * height));
+            bool first = !drafting.Exists(static held => held.SuppressLine1);
+            bool last = !drafting.Exists(static held => held.SuppressLine2);
             Seq<DetailMark> rule = first || last ? [new Path([first ? From + shift : middle, last ? To + shift : middle], Ink, Width) { Dash = Dash }] : [];
-            return rule + Seq((Point: From, Hidden: style.Exists(static held => held.SuppressExtension1)),
-                    (Point: To, Hidden: style.Exists(static held => held.SuppressExtension2)))
+            return rule + Seq((Point: From, Hidden: drafting.Exists(static held => held.SuppressExtension1)),
+                    (Point: To, Hidden: drafting.Exists(static held => held.SuppressExtension2)))
                 .Filter(end => !end.Hidden && reach > 0d && Witness.Weight > 0d && reach + overrun > gap)
                 .Map<DetailMark>(end => new Path([end.Point + outward * gap, end.Point + shift + outward * overrun], Witness.Ink.IfNone(Ink), Width * Witness.Weight))
-                + (first ? Arrow(From, tangent, Start, StartTerminator, style.Bind(static held => held.Start), Ink) : [])
-                + (last ? Arrow(To, -tangent, End, EndTerminator, style.Bind(static held => held.End), Accent) : [])
+                + (first ? Arrow(From, tangent, Start, StartTerminator, drafting.Bind(static held => held.Start), Ink) : [])
+                + (last ? Arrow(To, -tangent, End, EndTerminator, drafting.Bind(static held => held.End), Accent) : [])
                 + Caption.Map<DetailMark>(words => new Label(middle + outward * CaptionGap.IfNone(
                     () => style.Map(held => (0.5d + held.TextGap) * height).IfNone(height)), words.Text, CaptionInk.IfNone(Ink), words.Size) {
                     Angle = CaptionAngle.IfNone(() => double.Atan2(tangent.Y, tangent.X)), Face = CaptionFace,
@@ -88,7 +88,7 @@ public closed record DetailMark {
             Seq<DetailMark> Arrow(Point2d at, Vector2d direction, (double Length, double Weight, Option<ColorBinding> Ink) end,
                 Option<Terminator> authored, Option<TerminatorShape> standard, ColorBinding ink) {
                 (double extent, TerminatorShape shape) = authored.Map(form => (end.Length, form.Shape))
-                    .IfNone(() => standard.Map(form => (arrow, form)).IfNone((end.Length, s_tick)));
+                    .IfNone(() => standard.Map(form => (arrow.IfNone(end.Length), form)).IfNone((end.Length, s_tick)));
                 return Terminated(at + shift, direction, extent, end.Weight * Width, end.Ink.IfNone(ink), shape);
             }
         }
@@ -216,7 +216,7 @@ public sealed record DetailDimensionStyle(
     private static readonly TerminatorShape.Blank s_blank = new();
     private static readonly Lazy<HashMap<DimensionStyle.ArrowType, TerminatorShape>> s_arrows = new(static () => toHashMap(toSeq(Enum.GetValues<DimensionStyle.ArrowType>())
         .Choose(static type => Arrowhead.GetPoints(type) is { Length: > 0 } points
-            ? Some((type, (TerminatorShape)new TerminatorShape.Path(toSeq(points).Map(static point => (Along: -point.X, Across: point.Y)).Strict(), Filled: true)))
+            ? Some((type, (TerminatorShape)new TerminatorShape.Path(toSeq(points).Map(static point => (Along: -point.X, Across: point.Y)).Strict(), Filled: type is not DimensionStyle.ArrowType.OpenArrow)))
             : None)));
 
     public bool SuppressExtension1 { get; init; }

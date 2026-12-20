@@ -68,7 +68,7 @@ public sealed class CanvasObjectScope<TState> where TState : notnull {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomIoId, IStateHost
+internal sealed class CanvasObjectHost<TMarker, TState> : DocumentObject, ICustomIoId, IStateHost
     where TMarker : IDefined<ObjectDefinition> where TState : notnull {
 
     // --- [STATE]
