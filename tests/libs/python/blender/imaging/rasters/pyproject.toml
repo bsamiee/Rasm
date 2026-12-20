@@ -1,0 +1,23 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-rasters-tests"
+version = "0.1.0"
+
+dependencies = [
+    "colour-science",
+    "expression",
+    "flip-evaluator",
+    "hypothesis",
+    "numpy",
+    "opencolorio",
+    "openexr",
+    "openimageio",
+    "psdtags",
+    "pytest",
+    "rasm-rasters",
+    "rasm-records",
+    "rasm-testing[arrays,bench,ocio]",
+    "scipy",
+    "tifffile",
+]

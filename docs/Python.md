@@ -47,7 +47,7 @@ Placement rules:
 - Root `[dependency-groups]` field groups (`core`, `arrays`, `typography`) list every third-party package of root members, stubs beside runtimes
 - Blender members name third-party packages directly, and Blender `dev` lists their stubs
 - Locks hold every version, and a member states a lower bound only for a release whose API it uses, the reason in the row comment
-- Blender-specific source projects sit below a category-level `blender*` folder, the segment the uv, Ruff, and ty globs match
+- Blender libraries live in `libs/python/blender/<category>/<package>/`. The `blender` directory selects the workspace and interpreter for uv, Ruff and ty
 - Shared distributions use syntax and dependencies supported by both interpreters
 - Root `[tool.tombi]` formats and checks every TOML file of the repository, Python or not
 - Use `docs/architecture/Python.md` for categories and distribution boundaries
@@ -150,6 +150,14 @@ Distribution rules:
 - Native stub builds use `hatch_build.py` to read bindings installed for the build interpreter and package their `-stubs` import directories
 - `imaging-stubs` is a workspace member in the root and a noneditable path source in Blender. Its wheel tag identifies the interpreter used to generate it
 
+Blender workspace members
+
+- The [Blender categories](architecture/Python.md#01-categories) each contribute one member glob to `libs/python/blender/pyproject.toml`
+- The `authoring/nodes` project builds `rasm-nodes` and installs `rasm.nodes`. Both its editable link and its wheel expose the same import path
+- `rasm-blend-files[pack]` traces file dependencies. `rasm-blend-files[usd]` connects the USD hooks to shader translation. Blender supplies its own USD and MaterialX bindings
+- `rasm-textures[materialx]` reads standalone MaterialX documents. The `metal` extra enables macOS rendering. `rasm-rasters[denoise]` supplies Open Image Denoise
+- `rasm-image-data[commands]` adds registration for installing and restoring color configurations
+
 Blender extension manifests:
 - `blender_manifest.toml` beside a virtual `pyproject.toml` declares a Python-backed extension
 - `blender_manifest.toml` holds `version` and `license`, and the extension's `pyproject.toml` holds `version = "0.0.0"`, which nothing reads
@@ -188,7 +196,7 @@ Settings in force that depart from tool defaults, root meaning `pyproject.toml`,
 |  [18]   | `num_workers = "auto"`, `plugins = ["pydantic.mypy"]`        | Root `[tool.mypy]`     | Parallel mypy, typed pydantic signatures         |
 |  [19]   | `enable_all`, `mypy_args = ["-n0"]`                          | Root `[tool.refurb]`   | Every FURB check over a serial mypy build        |
 |  [20]   | `preview`, `select = ["ALL"]`                                | Root `[tool.ruff]`     | Every rule, preview rules included               |
-|  [21]   | `per-file-target-version`                                    | Root `[tool.ruff]`     | Blender's minor under category-level `blender*`  |
+|  [21]   | `per-file-target-version`                                    | Root `[tool.ruff]`     | Blender's minor under `blender*` directories     |
 |  [22]   | `flake8-tidy-imports` `require-lazy`, `ban-lazy`             | Root `[tool.ruff]`     | PEP 810 `lazy import` of heavy packages          |
 |  [23]   | `cache-dir`, `src`                                           | Root `[tool.ruff]`     | Cache in `.cache/.build/ruff`, first-party roots |
 |  [24]   | `rules.all = "error"`, one run per `environments` platform   | Both roots `[tool.ty]` | Every rule at error on every platform            |
@@ -309,8 +317,8 @@ Each sequence leaves the tree correct.
 
 Add a library:
 1. Create `libs/python/<category>/<name>/` holding `pyproject.toml` from the `[03]-[MANIFESTS]` template, `__init__.py`, and `py.typed`
-2. Use category `blender` when Blender's interpreter loads it, which places it in the Blender root
-3. Run `mkdir -p .config/python/rasm-<name>/rasm` and `ln -s ../../../../libs/python/<category>/<name> .config/python/rasm-<name>/rasm/<leaf>`
+2. For a Blender package, use `libs/python/blender/<category>/<name>/` and extend the root Ruff configuration from that depth
+3. Link `.config/python/rasm-<name>/rasm/<leaf>` to the package directory by relative path, for example `../../../../libs/python/blender/authoring/nodes` for `rasm.nodes`
 4. Add `rasm-<name> = { workspace = true }` to its root's `[tool.uv.sources]`
 5. For a distribution both roots install, declare `requires-python`, `[tool.ruff] extend`, and the Blender root `{ workspace = "../../.." }` row
 6. Run `uv lock` in each root it joins, then `dev-setup uv` or `dev-setup blender`, and commit manifests, link, and locks

@@ -14,37 +14,47 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.commands.invocations import Save
-from rasm.blender.commands.operators import Answer, Call, Done, Operator, Unchanged
-from rasm.blender.data.ids.images import Tag
-from rasm.blender.data.ids.ownership import Ownership, Saved
-from rasm.blender.data.lifecycle.identity import Key
-from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.data.rna.paths import rooted
-from rasm.blender.data.rna.snapshots import Snapshot
-from rasm.blender.nodes.expressions import EXPRESSIONS
-from rasm.blender.nodes.images import Generated
-from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, Socket
-from rasm.blender.nodes.items import MenuItem, MenuItems
-from rasm.blender.nodes.terms import Component, Expr, math, mixed, rgba, switched, vector, where
-from rasm.blender.render.compositor.color_ops import with_alpha
-from rasm.blender.render.compositor.coordinates import Border, BORDERS, extended, shorter
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, depth_precise, Mix
-from rasm.blender.render.compositor.entries import Named
-from rasm.blender.render.compositor.filters import convolve_psf
-from rasm.blender.render.compositor.holds import Holds
-from rasm.blender.render.compositor.inputs import captured, chosen, entered, FRAME_METERS, GraphInputs, path_key, value, valued
-from rasm.blender.render.compositor.masks import BOX_ITEM, edge, ELLIPSE_ITEM, SHAPE
-from rasm.blender.render.compositor.optics import chief_ray, confusion, IRIS, iris, radial
-from rasm.blender.render.compositor.shapes import box, ellipse, turned
-from rasm.blender.render.outputs.framing import FrameSize, Whole
-from rasm.imaging.files.formats import Storage
-from rasm.imaging.files.images import ImageFile
-from rasm.imaging.geometry.frames import Raster, StMap
-from rasm.imaging.geometry.lenses import Aperture, Radial
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.file_browser import Save
+from rasm.addons.commands.operators import Operator
+from rasm.addons.commands.results import Answer, Done, Unchanged
+from rasm.compositing.color.transforms import with_alpha
+from rasm.compositing.effects.camera_inputs import FRAME_METERS
+from rasm.compositing.effects.entries import Named
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.holds import Holds
+from rasm.compositing.effects.inputs import captured, chosen, entered, path_key, value, valued
+from rasm.compositing.effects.installation import CompositorEffect, depth_precise
+from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.operations.coordinates import Border, BORDERS, extended, shorter
+from rasm.compositing.operations.filters import convolve_psf
+from rasm.compositing.operations.masks import BOX_ITEM, edge, ELLIPSE_ITEM, SHAPE
+from rasm.compositing.operations.optics import chief_ray, confusion, IRIS, iris, radial
+from rasm.compositing.operations.shapes import box, ellipse, turned
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.ids.ownership import Ownership, Saved
+from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.snapshots.records import Snapshot
+from rasm.image_data.sources.tags import Tag
+from rasm.nodes.controls.images import Generated
+from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.choices import switched, where
+from rasm.nodes.expressions.terms import Component, Expr, math, mixed, rgba, vector
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.records import item_key
+from rasm.rasters.files.formats import Storage
+from rasm.rasters.files.images import ImageFile
+from rasm.rasters.geometry.apertures import Aperture
+from rasm.rasters.geometry.frames import Raster, StMap
+from rasm.rasters.geometry.lenses import Radial
 from rasm.records.faults import Fault, joined, Outcome, paired, Reason
 from rasm.records.fields import NonNegative
 from rasm.records.stores import content_hash
+from rasm.render_outputs.framing.overscan import FrameSize
+from rasm.render_outputs.framing.regions import Whole
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

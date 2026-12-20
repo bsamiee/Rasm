@@ -1,0 +1,39 @@
+"""Demand and scheduling shared by native Image Editor scopes."""
+
+from collections.abc import Callable
+from functools import partial
+from operator import eq
+
+import bpy
+
+from rasm.datablocks.rna.paths import root_in
+from rasm.editors.drawing.charts import Chart
+from rasm.editors.drawing.handlers import Signal
+from rasm.editors.screens.areas import AreaQuery, AreaRef, Located
+from rasm.records.faults import accumulated, Outcome
+from rasm.render_sessions.previews.cache import PreviewCache
+from rasm.render_sessions.previews.pending import PreviewJob, PreviewPriority
+
+
+def visible_editors(context: bpy.types.Context, editors: AreaQuery, enabled: Callable[[bpy.types.Screen], Outcome[bool]], /) -> Outcome[tuple[Located, ...]]:
+    """Locates matching editors on screens with the scope enabled."""
+    windows = (window for manager in root_in(bpy.types.WindowManager, context).to_list() for window in manager.windows)
+    located = editors.located(windows)
+    screens = tuple(dict.fromkeys(at.window.screen for at in located))
+
+    def selected(shown: tuple[bool, ...]) -> tuple[Located, ...]:
+        active = dict(zip(screens, shown, strict=True))
+        return tuple(at for at in located if active[at.window.screen])
+
+    return accumulated(map(enabled, screens)).map(selected)
+
+
+def scheduled[K: int | AreaRef, R](
+    latest: PreviewCache[K, R, Chart], signal: Signal, slot: K, request: R, run: Callable[[object], Outcome[None]], *, same: Callable[[R, R], bool] = eq
+) -> Outcome[tuple[PreviewJob, ...]]:
+    """Requests one chart and schedules the generation only while its plot is missing."""
+    changed, token, value = latest.wanting(slot, request, same=same)
+    return signal.fired(changed=changed).map(lambda _: () if value.is_some() else (PreviewJob(place=slot, key=token, rank=PreviewPriority.SHOWN, run=partial(run, token)),))
+
+
+__all__ = ()

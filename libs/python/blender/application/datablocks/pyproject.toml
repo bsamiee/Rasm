@@ -1,0 +1,35 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-datablocks"
+version           = "0.1.0"
+description       = "Blender ID and RNA access, ownership, evaluation, animation and snapshots"
+classifiers       = ["Private :: Do Not Upload"]
+import-names      = ["rasm.datablocks"]
+import-namespaces = ["rasm"]
+requires-python   = "==3.13.*"
+
+dependencies = [
+    "expression>=7.0",
+    "msgspec>=0.23.0",
+    "numpy",
+    "rasm-records",
+    "typing-extensions",
+]
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-datablocks"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/datablocks" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../../pyproject.toml"

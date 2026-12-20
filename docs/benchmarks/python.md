@@ -21,7 +21,7 @@ tests/
 ├── benchmarks/python/
 │   ├── libraries/<category>/  # rasm-bench-<category>, library interpreter
 │   └── blender/               # Blender uv root and interpreter
-│       ├── libraries/         # rasm-bench-blender-libraries, headless
+│       ├── libraries/<package>/  # rasm-bench-blender-libraries, headless
 │       ├── extension/         # rasm-bench-extension, inside Blender
 │       └── <product>/         # rasm-bench-<product>, inside Blender
 └── support/python/
@@ -87,35 +87,34 @@ Each row names the production change that turns its cases red and the metric tha
 - `bench_cli_invocations` `test_invoked_cold`: `--version` importing telemetry, settings, or arrays at start (`wall_ns`, `resident_peak_bytes`)
 - `bench_telemetry_entries` `test_logger_disabled`: disabled entry merging context or formatting before its level check (`wall_ns`)
 - `bench_telemetry_entries` `test_handler_formatted`, `test_relayed`: per-key redaction walks, or relay decoding before splitting (`wall_ns`)
-- `bench_imaging_buffers`: depth coding or the OpenImageIO crossing copying the plate once per channel (`wall_ns`, `peak_bytes`)
-- `bench_imaging_calibration`: patch means read pixel by pixel, or the matrix fit solving every outlier pass from scratch (`wall_ns`)
-- `bench_imaging_comparison`: `Comparison.of` copying a strided view, or forming the display image per measure (`wall_ns`, `instructions`)
-- `bench_imaging_documents`: layer data or the composite encoded twice per write (`wall_ns`)
-- `bench_imaging_film`: `Film.developed` working in `float64` over the whole plate, or the bake developing node by node (`wall_ns`, `instructions`)
-- `bench_imaging_images`: eXR writes or reads passing through a `float64` copy of the plate (`wall_ns`, `written_bytes`)
-- `bench_imaging_integration`: footprint or population integration supersampling in place of the exact per-pixel mean (`wall_ns`)
-- `bench_imaging_lenses`: undistortion solving each position alone in place of one vectorized pass (`wall_ns`)
-- `bench_imaging_lighting`: lighting read passing over the plate once per light (`wall_ns`)
-- `bench_imaging_luts`: cube bake or split applying the pipeline node by node in place of one batched apply (`wall_ns`)
-- `bench_imaging_metering`: metering, histograms, or the chromaticity scope converting the plate once per channel or bin (`wall_ns`, `instructions`)
-- `bench_imaging_multilayer`: pass read decoding every part, or the fingerprint hashing pixels row by row (`wall_ns`)
-- `bench_imaging_panoramas`: mapping building a rotation per pixel (`wall_ns`)
-- `bench_imaging_processors`: equal conversions missing the config's processor cache, or a cold build reading the config again (`wall_ns`)
-- `bench_imaging_tiles`: grain filtered spatially in place of by frequency, or the pupil transformed per wavelength (`wall_ns`, `peak_bytes`)
-- `bench_rendering_queue`: queue decode, step expansion, or a progress poll scanning every job per render (`wall_ns`)
-- `bench_rendering_references`: reference rasterizing pixel by pixel (`wall_ns`)
-- `bench_rendering_solar`: sun positions evaluated minute by minute in place of vectorized, or day events stepped in place of solved (`wall_ns`)
-- `bench_extension_canvas`: overlay drawing one batch per label (`wall_ns`)
-- `bench_extension_compositor`: layer rows joined by scanning the stack group, or a placed grade rewriting every node of the stack (`wall_ns`)
-- `bench_extension_evaluation`: update handlers walking every object per depsgraph update, or a warm raycast rebuilding its BVH (`wall_ns`)
-- `bench_extension_images`: pixels moved through Python sequences in place of `foreach_get` and `foreach_set` buffers (`wall_ns`, `peak_bytes`)
-- `bench_extension_nodes`: reconciliation rebuilding groups it finds unchanged, or reading unowned groups past their mark (`wall_ns`)
-- `bench_extension_routing`: routing reconciliation recreating passes and File Output nodes already in place (`wall_ns`)
-- `bench_extension_snapshots`: capture, projection, or restore touching owners whose state is unchanged (`wall_ns`)
-- `bench_extension_undo`: extension handlers writing datablocks on undo push, step, save, or load (`wall_ns`)
-- `bench_darkroom_capture`: darkroom render rebuilding the scene or its kernels per capture (`wall_ns`, `render_ns`)
-- `bench_darkroom_compositor`, `bench_darkroom_stacks`: regime or stack rebuild recreating compositor nodes it could keep (`wall_ns`)
-- `bench_darkroom_eevee`: eEVEE renders or viewport redraws compiling shaders again past warmup (`wall_ns`)
-- `bench_darkroom_previews`: tiles rendered through a scene rebuilt per tile (`wall_ns`)
-- `bench_darkroom_queue`: supervisor polling or writing progress per frame in place of per render (`wall_ns`)
-- `bench_darkroom_temporal`: temporal blend copying each neighbor frame before mixing (`wall_ns`, `peak_bytes`)
+
+### [05.1]-[BLENDER]
+
+The library suite measures operations that can run outside Blender. Each package owns its cases under `libraries/`. Fixture setup, reference calculations and output inspection stay outside the timed operation.
+
+| [MODULE] | [REGRESSION THE CASE EXPOSES] |
+| :------- | :---------------------------- |
+| `bench_lighting_solar` | Annual sun paths compute individual samples repeatedly or mishandle leap years |
+| `bench_rasters_apertures` | A clipped pixel forces the entire diffraction pupil to refine its area estimate |
+| `bench_rasters_calibration` | Sampling a perspective color chart scans the full plate for every patch |
+| `bench_rasters_comparison` | A review applies the display transform again for each difference metric |
+| `bench_rasters_documents` | Layered TIFF and linear DNG delivery make redundant copies during encoding |
+| `bench_rasters_film` | Film transforms evaluate each lattice point separately |
+| `bench_rasters_images` | ZIP EXR delivery or a warm read converts the frame more than once |
+| `bench_rasters_luts` | Splitting a grade into a transform and a cube processes each sample separately |
+| `bench_rasters_metering` | Exposure and before-and-after histograms rescan a plate for individual channels or bins |
+| `bench_rasters_multilayer` | Reading selected passes decodes unused parts, or a fingerprint processes individual pixels in Python |
+| `bench_rasters_panoramas` | A perspective view constructs a new rotation at each sample |
+| `bench_rasters_temporal` | Reconstructing a frame copies both neighbors before motion compensation |
+| `bench_render_jobs_queue` | Polling a live queue revisits each job for every frame in its forecast |
+
+The installed suites use Blender data and the host graphics context. The viewport cases time draw submission. Framebuffer readback runs after the draw.
+
+| [MODULE] | [OPERATION] |
+| :------- | :---------- |
+| `bench_extension_images` | Read a 4K floating-point image into a fresh array |
+| `bench_extension_routing` | Split one view layer into separate EXR files while retaining the other layers’ nodes |
+| `bench_extension_canvas` | Redraw a vectorscope in a live viewport |
+| `bench_darkroom_stacks` | Remove a middle grade from a populated compositor stack |
+| `bench_darkroom_previews` | Reopen a look browser with a partially populated preview cache |
+| `bench_darkroom_loupe` | Move the image loupe between two regions of the plate |

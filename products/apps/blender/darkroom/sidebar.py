@@ -14,34 +14,42 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 
-from rasm.blender.commands.keymaps import Chord, Keymap
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
-from rasm.blender.commands.placements import Placement
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.lifecycle.registration import acquired_rows, Declaration
-from rasm.blender.data.rna.conditions import Condition, Setting
-from rasm.blender.data.rna.descriptors import Descriptor, Scalar
-from rasm.blender.data.rna.enums import enum_choices
-from rasm.blender.data.rna.paths import rna_definition, root_in, rooted, Struct
-from rasm.blender.data.rna.snapshots import assigned
-from rasm.blender.materials.shading import Materials, texture_setup
-from rasm.blender.render.compositor.effects import Entry
-from rasm.blender.render.compositor.entries import Enabled
-from rasm.blender.render.outputs.framing import camera_border, Framed, FrameSize, selection_border
-from rasm.blender.render.outputs.paths import ScenePaths
-from rasm.blender.scene.lights.sun import SceneSun
-from rasm.blender.settings.attachments import Attachment
-from rasm.blender.ui.elements.menus import Append
-from rasm.blender.ui.elements.panels import Panel, PanelCopy, Sidebar
-from rasm.blender.ui.images.slices import SliceView
-from rasm.blender.ui.images.views import RESULT
-from rasm.blender.ui.layout.members import bound, LocatedMembers, Member
-from rasm.blender.ui.layout.rows import aligned, Collapsible, Keywords, Layout, native_row, OperatorButton, Property, realized, RowContent, RowDraw
-from rasm.blender.ui.layout.sections import Section
-from rasm.blender.ui.layout.text import Label
-from rasm.blender.ui.resources.icons import Icon
-from rasm.blender.ui.screens.areas import Arrangement, Editor, EditorState, Located
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.operators import Empty, Operator
+from rasm.addons.commands.placements import Placement
+from rasm.addons.commands.results import Answer, Done, Unchanged
+from rasm.addons.input.keymaps import Chord, Keymap
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.registration.declarations import acquired_rows, Declaration
+from rasm.addons.settings.attachments import Attachment
+from rasm.compositing.effects.entries import Enabled
+from rasm.compositing.effects.records import Entry
+from rasm.datablocks.rna.conditions import Condition, Setting
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.edits import assigned
+from rasm.datablocks.rna.enums import enum_choices
+from rasm.datablocks.rna.paths import rna_definition, root_in, rooted, Struct
+from rasm.datablocks.rna.values import Scalar
+from rasm.editors.elements.menus import Append
+from rasm.editors.elements.panels import Panel, PanelCopy, Sidebar
+from rasm.editors.images.views import RESULT
+from rasm.editors.layout.buttons import OperatorButton
+from rasm.editors.layout.containers import aligned
+from rasm.editors.layout.controls import Collapsible, Property
+from rasm.editors.layout.members import bound, LocatedMembers, Member
+from rasm.editors.layout.rows import Keywords, Layout, native_row, realized, RowContent, RowDraw
+from rasm.editors.layout.sections import Section
+from rasm.editors.layout.text import Label
+from rasm.editors.resources.icons import Icon
+from rasm.editors.screens.areas import Located
+from rasm.editors.screens.arrangements import Arrangement, Editor, EditorState
+from rasm.materials.shading.commands import import_texture_set
+from rasm.materials.shading.registration import MaterialRegistration
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.render_outputs.framing.overscan import camera_border, Framed, FrameSize, selection_border
+from rasm.render_outputs.paths.templates import ScenePaths
+from rasm.scene_editing.lights.sun import SceneSun
+from rasm.scene_editing.viewport.comparison import SliceView
 
 from .catalog import CATEGORY, effect_chain
 from .color.looks import film_controls
@@ -86,7 +94,7 @@ class WorkflowSlot(Enum):
 VIEW_SPACE: Final = Setting(descriptor=Descriptor.of(bpy.types.SpaceView3D, ("type",), bpy.types.EnumProperty), accepted=(VIEW3D_HT_header.bl_space_type,))
 COMPOSITOR_SPACE: Final = Setting(descriptor=Descriptor.of(bpy.types.SpaceNodeEditor, ("tree_type",), bpy.types.EnumProperty), accepted=(rna_definition(bpy.types.CompositorNodeTree).identifier,))
 BORDER_ENABLED: Final = Setting(descriptor=Descriptor.of(bpy.types.Scene, ("render", "use_border"), bpy.types.BoolProperty))
-EFFECT_MENU: Final = effect_chain.rows.menu
+EFFECT_MENU: Final = effect_chain.rows.commands.menu
 daylight: Final = SceneSun()
 SIDEBAR_TAB: Final = EditorState.of(bpy.types.Region, {("active_panel_category",): CATEGORY}, Some("UI"))
 
@@ -262,12 +270,12 @@ def strip_pages(extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]], /) ->
         )
 
     return {
-        StripMode.LOOKS: (comparison(proof, "Compare Looks", "ARROW_LEFTRIGHT"), effect_chain.stacks.look, film_controls),
+        StripMode.LOOKS: (comparison(proof, "Compare Looks", "ARROW_LEFTRIGHT"), effect_chain.stack_editor.look, film_controls),
         StripMode.STYLES: (
             Layout(
-                rows=(styles, OperatorButton(target=texture_setup, keywords={"text": "Import Texture Set"}), *extensions.get(WorkflowSlot.STYLE_SLICES, ())),
+                rows=(styles, OperatorButton(target=import_texture_set, keywords={"text": "Import Texture Set"}), *extensions.get(WorkflowSlot.STYLE_SLICES, ())),
                 visible=Some(VIEW_SPACE),
-                prerequisites=(Materials(),),
+                prerequisites=(MaterialRegistration(),),
             ),
         ),
         StripMode.TEST_STRIP: (
@@ -371,7 +379,7 @@ def workflow_panel(*, extensions: Mapping[WorkflowSlot, tuple[RowContent, ...]] 
                             container=Some(aligned),
                         ),
                         effect_chain.editor.stack,
-                        effect_chain.stacks.section(),
+                        effect_chain.stack_editor.section(),
                         meter,
                         *extensions.get(WorkflowSlot.LIGHT_EYEDROPPER, ()),
                     ),

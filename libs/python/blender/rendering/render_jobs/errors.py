@@ -1,0 +1,14 @@
+"""Queue ownership and worker failures."""
+
+from enum import StrEnum
+
+
+class JobReason(StrEnum):
+    """Queue ownership and worker failures."""
+
+    LOCKED = "{subject} is locked by another {member}"
+    CANCELLED = "{subject} was cancelled ({member})"
+    UNREACHABLE = "{subject} cannot reach {member}"
+
+
+__all__ = ["JobReason"]

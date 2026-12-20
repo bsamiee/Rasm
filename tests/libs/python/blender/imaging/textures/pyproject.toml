@@ -1,0 +1,15 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name    = "rasm-textures-tests"
+version = "0.1.0"
+
+dependencies = [
+    "expression",
+    "materialx",
+    "numpy",
+    "pytest",
+    "rasm-rasters",
+    "rasm-testing",
+    "rasm-textures[materialx,metal]",
+]

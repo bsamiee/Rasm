@@ -15,28 +15,31 @@ from cycles.presets import AddPresetIntegrator, AddPresetPerformance, AddPresetS
 from cycles.ui import CYCLES_RENDER_PT_bake, CYCLES_RENDER_PT_passes
 from expression import snd, Some
 
-from rasm.blender.commands.placements import Placement, PopupKind, PopupTarget
-from rasm.blender.render.layers.freestyle import FREESTYLE
-from rasm.blender.render.layers.mattes import ids_export
-from rasm.blender.render.layers.routing import RoutingRow
-from rasm.blender.render.layers.view_layers import COLLECTIONS, LAYERS, OVERRIDES
-from rasm.blender.render.outputs.exports import Export
-from rasm.blender.render.outputs.formats import format_listing
-from rasm.blender.render.outputs.framing import camera_border, FrameSize, Framing, selection_border
-from rasm.blender.render.outputs.paths import output_replace, output_version, ScenePaths
-from rasm.blender.render.outputs.results import Finishing, rewrite
-from rasm.blender.render.review.history import RenderHistory
-from rasm.blender.render.sessions.dispatch import QueueRun
-from rasm.blender.render.sessions.execution import RenderSlots
-from rasm.blender.render.sessions.members import Category
-from rasm.blender.render.sessions.preflight import Preflight
-from rasm.blender.render.sessions.sets import RenderSet
-from rasm.blender.render.sessions.setups import EffectSetups
-from rasm.blender.ui.elements.menus import Append, PresetMenu
-from rasm.blender.ui.elements.panels import Beside, Child, Panel, PanelCopy
-from rasm.blender.ui.images.views import RESULT
-from rasm.blender.ui.layout.rows import Opens, OperatorButton
-from rasm.blender.ui.layout.sections import Section
+from rasm.addons.commands.placements import Placement, PopupKind, PopupTarget
+from rasm.compositing.render_layers.routing import RoutingRow
+from rasm.editors.elements.menus import Append, PresetMenu
+from rasm.editors.elements.panels import Beside, Child, Panel, PanelCopy
+from rasm.editors.images.views import RESULT
+from rasm.editors.layout.buttons import Opens, OperatorButton
+from rasm.editors.layout.sections import Section
+from rasm.render_outputs.formats.images import format_listing
+from rasm.render_outputs.framing.overscan import camera_border, FrameSize, selection_border
+from rasm.render_outputs.framing.regions import Framing
+from rasm.render_outputs.paths.edits import output_replace, output_version
+from rasm.render_outputs.paths.templates import ScenePaths
+from rasm.render_outputs.view_layers.collections import COLLECTIONS
+from rasm.render_outputs.view_layers.freestyle import FREESTYLE
+from rasm.render_sessions.capture.results import Finishing, rewrite
+from rasm.render_sessions.delivery.exports import Export
+from rasm.render_sessions.delivery.mattes import ids_export, matte_layering
+from rasm.render_sessions.editors.view_layers import LAYERS, OVERRIDES
+from rasm.render_sessions.execution.preflight import Preflight
+from rasm.render_sessions.execution.slots import RenderSlots
+from rasm.render_sessions.queues.dispatch import QueueRun
+from rasm.render_sessions.review.history import RenderHistory
+from rasm.render_sessions.setups.effects import EffectSetups
+from rasm.render_sessions.setups.members import Category
+from rasm.render_sessions.setups.sets import RenderSet
 
 from ..catalog import effect_chain
 from ..effects.finish.dither import diffuse
@@ -45,7 +48,7 @@ from .temporal import temporal_denoise
 # --- [COMPOSITION] ----------------------------------------------------------------------
 
 _passes: Final = RoutingRow()
-_export: Final = Export(selected=lambda identity, context: RenderHistory.selected(identity, context).map(snd), layering=(effect_chain.stacks.layering, _passes.layering))
+_export: Final = Export(selected=lambda identity, context: RenderHistory.selected(identity, context).map(snd), layering=(effect_chain.stack_editor.layering, matte_layering))
 _render_members: Final = bpy.types.RenderSettings.bl_rna.properties
 _render_sets: Final = RenderSet(
     capture=EffectSetups(effects=effect_chain.rows, tile=Some(effect_chain.tiles.icon)),

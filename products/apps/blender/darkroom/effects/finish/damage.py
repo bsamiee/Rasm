@@ -12,18 +12,21 @@ from numpy.typing import NDArray
 import OpenImageIO
 from scipy.interpolate import PPoly
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.nodes.interface import decoded, Interface, InterfacePanel
-from rasm.blender.nodes.sampling import column, POSITION, sampled, W
-from rasm.blender.nodes.textures import Noise, Voronoi
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise, Prepared, Stage
-from rasm.blender.render.compositor.inputs import path_key, toggled, value
-from rasm.blender.render.compositor.motion import CLOCK, Clock, SEED
-from rasm.imaging.files.buffers import checked, located, pixels
-from rasm.imaging.geometry.arithmetic import smoothstep
-from rasm.imaging.geometry.frames import Raster
-from rasm.imaging.sampling.integration import Estimate, footprints, Population, Precision
-from rasm.imaging.sampling.tiles import Seed, stream, uniforms
+from rasm.addons.lifecycle.identity import Identity
+from rasm.compositing.effects.inputs import path_key, toggled, value
+from rasm.compositing.effects.installation import CompositorEffect, precise
+from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
+from rasm.compositing.operations.motion import CLOCK, Clock, SEED
+from rasm.nodes.expressions.textures import Noise, Voronoi
+from rasm.nodes.geometry.fields import column, POSITION, W
+from rasm.nodes.geometry.sampling import sampled
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.records import decoded
+from rasm.rasters.files.buffers import checked, located, pixels
+from rasm.rasters.geometry.arithmetic import smoothstep
+from rasm.rasters.geometry.frames import Raster
+from rasm.rasters.sampling.integration import Estimate, footprints, Population, Precision
+from rasm.rasters.sampling.noise import Seed, stream, uniforms
 from rasm.records.faults import accumulated, joined, Outcome, paired
 from rasm.records.fields import AtLeastOne, NonNegative, Positive, Unit
 from rasm.records.stores import content_hash
@@ -123,13 +126,13 @@ class Hairs(msgspec.Struct, frozen=True, kw_only=True):
                 return numpy.column_stack((coverage, coverage * (color[:, 1] < self.white))).astype(numpy.float64)
 
             return sampled(
-                identity,
+                identity.manifest.id,
                 at,
                 Voronoi(voronoi_dimensions="4D", feature="DISTANCE_TO_EDGE", scale=1.0).node(POSITION, W),
                 Voronoi(voronoi_dimensions="4D", scale=1.0).node(POSITION, W, socket="Color", socket_type=bpy.types.NodeSocketColor),
             ).map(covered)
 
-        return sampled(identity, planes, *(bend.node(column(name, bpy.types.NodeSocketVector)) for name in planes)).bind(edged)
+        return sampled(identity.manifest.id, planes, *(bend.node(column(name, bpy.types.NodeSocketVector)) for name in planes)).bind(edged)
 
 
 class Weave(msgspec.Struct, frozen=True, kw_only=True):
@@ -141,7 +144,7 @@ class Weave(msgspec.Struct, frozen=True, kw_only=True):
     def shifted(self, identity: Identity, clock: float, *, seed: int) -> Outcome[NDArray[numpy.float64]]:
         """Returns independently drawn horizontal and vertical displayed displacement of the film at the held clock."""
         at = numpy.array([(clock * self.rate, stream(Weave.amplitude, axis, seed), 0.0) for axis in range(2)], dtype=numpy.float64)
-        return sampled(identity, {"position": at}, Noise(noise_dimensions="2D", scale=1.0, detail=0.0).node(POSITION)).map(
+        return sampled(identity.manifest.id, {"position": at}, Noise(noise_dimensions="2D", scale=1.0, detail=0.0).node(POSITION)).map(
             lambda found: numpy.asarray(self.amplitude) * (2.0 * found[0].astype(numpy.float64) - 1.0)
         )
 
@@ -173,12 +176,12 @@ class Gate(msgspec.Struct, frozen=True, kw_only=True):
 
         if self.roughness == 0.0:
             return Ok(covered(distance))
-        return sampled(identity, {"position": numpy.column_stack((points, numpy.full(len(points), stream(Gate, seed))))}, self.edge.node(POSITION)).map(
+        return sampled(identity.manifest.id, {"position": numpy.column_stack((points, numpy.full(len(points), stream(Gate, seed))))}, self.edge.node(POSITION)).map(
             lambda found: covered(distance + self.roughness * (2.0 * found[0].astype(numpy.float64) - 1.0))
         )
 
 
-class Damage(CompositorRecord, frozen=True, kw_only=True):
+class Damage(StagedEffect, frozen=True, kw_only=True):
     """Film marks and weave behind a stationary projector aperture, rendered on the CPU before the graph reads them."""
 
     @override

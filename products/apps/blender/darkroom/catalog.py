@@ -7,24 +7,23 @@ from bl_ui.space_node import NODE_HT_header
 from expression import Some
 import msgspec
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.lifecycle.registration import Declaration
-from rasm.blender.render.compositor.catalog import OfferedEffects, Phase, StageBorder
-from rasm.blender.render.compositor.effects import CompositorEffect
-from rasm.blender.render.compositor.entries import Enabled, Pinned, StackEnd
-from rasm.blender.render.compositor.layers import PINNED
-from rasm.blender.render.compositor.stack_editor import LayerStackExtension
-from rasm.blender.render.compositor.stacks import LayerStackService
-from rasm.blender.render.compositor.strips import Strips
-from rasm.blender.render.compositor.workspace import EntryEditor
-from rasm.blender.render.layers.routing import RoutingRow
-from rasm.blender.render.previews.runtime import PreviewScene
-from rasm.blender.render.previews.thumbnails import NodePreview
-from rasm.blender.render.previews.tiles import EffectTiles, EntryTile
-from rasm.blender.render.sessions.locks import ENTRY_LOCKS, EntryLocks, WHOLE
-from rasm.blender.render.sessions.staging import StagedRender
-from rasm.blender.ui.elements.panels import Beside, Panel, Sidebar
-from rasm.records.faults import Outcome
+from rasm.addons.registration.declarations import Declaration
+from rasm.compositing.effects.entries import Enabled, Pinned, StackEnd
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.order import Phase, StageBorder
+from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.render_layers.routing import RoutingRow
+from rasm.compositing.sequencer.strips import Strips
+from rasm.compositing.stacks.layers import PINNED
+from rasm.compositing.stacks.registration import LayerStacks
+from rasm.editors.elements.panels import Beside, Panel, Sidebar
+from rasm.render_sessions.editors.effects import EntryEditor
+from rasm.render_sessions.editors.layer_stack import LayerStackEditor
+from rasm.render_sessions.previews.runtime import PreviewScene
+from rasm.render_sessions.setups.locks import ENTRY_LOCKS, EntryLocks
+from rasm.render_sessions.staging.render import StagedRender
+from rasm.render_sessions.thumbnails.preview import NodePreview
+from rasm.render_sessions.tiles.previews import EffectTiles
 
 from .color.stock import looks
 from .effects.finish.damage import damage
@@ -57,10 +56,11 @@ from .effects.optics.warps import projection, transform
 class EffectChain(msgspec.Struct, frozen=True, kw_only=True):
     """Effect catalog and its registered services."""
 
-    rows: OfferedEffects
+    rows: SceneEffects
     render: StagedRender
     tiles: EffectTiles
-    stacks: LayerStackExtension
+    stacks: LayerStacks
+    stack_editor: LayerStackEditor
     editor: EntryEditor
     declarations: tuple[Declaration, ...]
 
@@ -68,36 +68,36 @@ class EffectChain(msgspec.Struct, frozen=True, kw_only=True):
 def composed(leading: tuple[Phase, ...], trailing: tuple[Phase, ...], closing: CompositorEffect, /) -> EffectChain:
     """Registers placement, stacks, staging, and previews against one phase order."""
     before, after = (frozenset(effect.kind for phase in phases for rank in phase.ranked for effect in rank) for phases in (leading, trailing))
-    rows = OfferedEffects(
+    rows = SceneEffects(
         phases=(*leading, *trailing),
         pinned=(PINNED, Pinned(ownership=RoutingRow.ownership, edge=StackEnd.TAIL, enables=frozenset({Enabled.RENDER}))),
         borders=(StageBorder(leading=before, trailing=after, description="Scene-linear effects stay ahead of image formation"),),
     )
 
-    def bound(identity: Identity) -> Outcome[LayerStackService]:
-        return stacks.bound(identity)
-
-    stack_service = Some(bound)
+    stacks = LayerStacks(rows=rows, filtering=Some(filtering))
+    stack_service = Some(stacks.bound)
     render = StagedRender(rows=rows, stacks=stack_service)
     tiles = EffectTiles(rows=rows, closing=Some(closing), preview=PreviewScene(render=render), stacks=stack_service)
-    stacks = LayerStackExtension(rows=rows, before=Some(closing), looks=looks, filtering=Some(filtering), view=formed_view, tile=Some(tiles.icon))
-    editor = EntryEditor(rows=rows, header=(ENTRY_LOCKS.row(WHOLE),), leading=(EntryTile(tiles=tiles),), trailing=(EntryLocks(),))
+    stack_editor = LayerStackEditor(stacks=stacks, before=Some(closing), looks=looks, view=formed_view, tile=Some(tiles.icon))
+    editor = EntryEditor(rows=rows, header=(ENTRY_LOCKS.row(()),), leading=(tiles,), trailing=(EntryLocks(),))
     nodes = NodePreview()
     return EffectChain(
         rows=rows,
         render=render,
         tiles=tiles,
         stacks=stacks,
+        stack_editor=stack_editor,
         editor=editor,
         declarations=(
             rows,
             stacks,
+            stack_editor,
             render,
             tiles,
             Strips(rows=rows),
             nodes,
             editor,
-            Panel(section=stacks.section(), at=Beside(SCENE_PT_compositor_effects)),
+            Panel(section=stack_editor.section(), at=Beside(SCENE_PT_compositor_effects)),
             Panel(section=nodes.section(), at=Sidebar(space=NODE_HT_header.bl_space_type, category=CATEGORY, icon="IMAGE_DATA"), condition=Some(nodes.condition)),
         ),
     )

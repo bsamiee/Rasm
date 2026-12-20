@@ -8,16 +8,21 @@ import bpy
 from expression import NOTHING, Ok, Option, option, Some
 from expression.collections import seq
 
-from rasm.blender.commands.invocations import Open
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
-from rasm.blender.data.rna.paths import PropertyRows, rooted, Struct
-from rasm.blender.settings.attachments import Attachment
-from rasm.blender.ui.layout.lists import ItemList
-from rasm.blender.ui.layout.members import Member
-from rasm.blender.ui.layout.rows import aligned, Collapsible, Layout, OperatorButton
-from rasm.blender.ui.layout.text import Label
-from rasm.blender.ui.layout.widgets import FilePath
-from rasm.imaging.files.documents import Document
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.file_browser import Open
+from rasm.addons.commands.operators import Empty, Operator
+from rasm.addons.commands.results import Answer, Done, Unchanged
+from rasm.addons.settings.attachments import Attachment
+from rasm.datablocks.rna.paths import PropertyRows, rooted, Struct
+from rasm.editors.layout.buttons import OperatorButton
+from rasm.editors.layout.containers import aligned
+from rasm.editors.layout.controls import Collapsible
+from rasm.editors.layout.lists.items import ItemList
+from rasm.editors.layout.members import Member
+from rasm.editors.layout.rows import Layout
+from rasm.editors.layout.text import Label
+from rasm.editors.layout.widgets import FilePath
+from rasm.rasters.files.documents import Document
 from rasm.records.faults import Fault, Outcome, Reason
 
 from .review.viewer import IMAGE_SPACE

@@ -1,0 +1,152 @@
+"""Live node links, native sibling order, and reversible socket addresses."""
+
+from collections.abc import Callable
+from contextlib import ExitStack
+from functools import cache, partial, reduce
+from itertools import groupby
+
+import bpy
+from expression import Error, Ok, option
+from expression.extra.result import catch
+import msgspec
+
+from rasm.datablocks.errors import HostReason
+from rasm.datablocks.rna.edits import restored
+from rasm.datablocks.rna.writes import written
+from rasm.nodes.interfaces.collections import matched_items
+from rasm.nodes.trees.editing import removed
+from rasm.records.faults import completed, Fault, joined, Outcome, paired, Reason
+
+
+def links_of(socket: bpy.types.NodeSocket) -> tuple[bpy.types.NodeLink, ...]:
+    """Returns the links of one socket, an input's links top first."""
+    links = tuple(option.of_optional(socket.links).default_value(()))
+    return tuple(sorted(links, key=lambda link: link.multi_input_sort_id, reverse=True)) if socket.is_multi_input else links
+
+
+def linked_sockets(
+    tree: bpy.types.NodeTree, source: bpy.types.NodeSocket, target: bpy.types.NodeSocket, *, verify_limits: bool = True, handle_dynamic_sockets: bool = False
+) -> Outcome[bpy.types.NodeLink]:
+    """Create a native link. Dynamic insertion may replace its endpoint sockets."""
+    ports = (source.identifier, target.identifier)
+
+    def answered(link: bpy.types.NodeLink | None) -> Outcome[bpy.types.NodeLink]:
+        match link:
+            case bpy.types.NodeLink(is_valid=True):
+                return Ok(link)
+            case bpy.types.NodeLink():
+                tree.links.remove(link)
+                return Error(Fault.of(HostReason.REFUSED, tree.links, ValueError(f"Invalid link between {ports[0]!r} and {ports[1]!r}")))
+            case None:
+                return Error(Fault.of(Reason.ABSENT, tree.links, member=ports))
+
+    linked: Outcome[bpy.types.NodeLink | None] = catch(tree.links.new, exception=RuntimeError)(source, target, verify_limits=verify_limits, handle_dynamic_sockets=handle_dynamic_sockets).map_error(
+        partial(Fault.of, HostReason.REFUSED, tree.links)
+    )
+    return linked.bind(answered)
+
+
+def ordered(desired: tuple[bpy.types.NodeLink, ...]) -> Outcome[None]:
+    """Orders multi-input links top to bottom within their slots by sort ID swaps."""
+    live = sorted(desired, key=lambda link: link.multi_input_sort_id, reverse=True)
+    positions = {link: index for index, link in enumerate(live)}
+
+    def swap(index: int, wanted: bpy.types.NodeLink, /) -> tuple[bpy.types.NodeLink, bpy.types.NodeLink]:
+        held, position = live[index], positions[wanted]
+        live[index], live[position] = wanted, held
+        positions[held], positions[wanted] = position, index
+        return held, wanted
+
+    swaps = tuple(swap(index, wanted) for index, wanted in enumerate(desired) if live[index] != wanted)
+    return reduce(
+        lambda done, pair: done.bind(lambda _: catch(pair[0].swap_multi_input_sort_id, exception=RuntimeError)(pair[1]).map_error(partial(Fault.of, HostReason.REFUSED, pair[0]))), swaps, Ok(None)
+    )
+
+
+def endpoints(link: bpy.types.NodeLink, /) -> tuple[bpy.types.Node, bpy.types.NodeSocket, bpy.types.Node, bpy.types.NodeSocket]:
+    """Returns the nodes and sockets at both ends of a link, source node and socket first."""
+    match link:
+        case bpy.types.NodeLink(from_node=bpy.types.Node() as source, from_socket=bpy.types.NodeSocket() as output, to_node=bpy.types.Node() as target, to_socket=bpy.types.NodeSocket() as entry):
+            return source, output, target, entry
+        case _:
+            raise TypeError(link)
+
+
+class SocketAddress(msgspec.Struct, frozen=True, kw_only=True):
+    """Socket identifier and direction scoped to a live node."""
+
+    node: bpy.types.Node
+    identifier: str
+    output: bool
+
+    @classmethod
+    def of(cls, socket: bpy.types.NodeSocket, /) -> "SocketAddress":
+        """Capture a socket by its owning node, direction and identifier."""
+        if (node := socket.node) is None:
+            raise ReferenceError(socket.identifier)
+        return cls(node=node, identifier=socket.identifier, output=socket.is_output)
+
+    def socket(self) -> Outcome[bpy.types.NodeSocket]:
+        """Find the live socket again after the interface changes."""
+        sockets = self.node.outputs if self.output else self.node.inputs
+        return option.of_optional(next((socket for socket in sockets if socket.identifier == self.identifier), None)).to_result_with(
+            partial(Fault.of, Reason.ABSENT, self.node, member=self.identifier)
+        )
+
+
+def top_first(tree: bpy.types.NodeTree, /) -> tuple[bpy.types.NodeLink, ...]:
+    """Read links in descending native sibling order."""
+    return tuple(sorted(tree.links, key=lambda link: link.multi_input_sort_id, reverse=True))
+
+
+def preserve_links(tree: bpy.types.NodeTree, rollback: ExitStack, /) -> None:
+    """Keep socket identities, mute flags and sibling order until a graph edit commits."""
+    before = tuple((SocketAddress.of(source), SocketAddress.of(target), link.is_muted) for link in top_first(tree) for _, source, _, target in (endpoints(link),))
+
+    @rollback.callback
+    def restore() -> None:
+        socket = cache(SocketAddress.socket)
+        rows = completed(paired(socket(out), socket(inlet), Ok(muted)) for out, inlet, muted in before)
+        restored(rows.bind(lambda links: reconcile_links(tree, links, top_first(tree), lambda _: True, restore=True)))
+
+
+def reconcile_links(
+    tree: bpy.types.NodeTree,
+    wanted: tuple[tuple[bpy.types.NodeSocket, bpy.types.NodeSocket, bool | None], ...],
+    candidates: tuple[bpy.types.NodeLink, ...],
+    prune: Callable[[bpy.types.NodeLink], bool],
+    /,
+    *,
+    restore: bool = False,
+    handle_dynamic_sockets: bool = False,
+) -> Outcome[tuple[tuple[bpy.types.NodeLink, ...], bool]]:
+    """Match by endpoint occurrence and reorder only the links owned by this edit."""
+    matched = matched_items((((link.from_socket, link.to_socket), link) for link in candidates), ((source, target) for source, target, _ in wanted))
+    rows = tuple(
+        (SocketAddress.of(source), SocketAddress.of(target), muted, link)
+        for (source, target, muted), link in zip(wanted, matched, strict=True)
+        if link is not None or restore or (source.enabled and target.enabled)
+    )
+    kept = frozenset(link for *_, link in rows)
+    obsolete = tuple(link for link in candidates if link not in kept and prune(link))
+
+    def connect(row: tuple[SocketAddress, SocketAddress, bool | None, bpy.types.NodeLink | None], /) -> Outcome[tuple[bpy.types.NodeLink, bool]]:
+        source, target, muted, held = row
+        wire = joined(partial(linked_sockets, tree, verify_limits=False, handle_dynamic_sockets=handle_dynamic_sockets), source.socket(), target.socket()) if held is None else Ok(held)
+        return wire.bind(lambda link: written(link, ("is_muted",), muted).map(lambda prior: (link, held is None or prior.is_some())) if muted is not None else Ok((link, held is None)))
+
+    def sort(additions: tuple[tuple[bpy.types.NodeLink, bool], ...], /) -> Outcome[tuple[tuple[bpy.types.NodeLink, ...], bool]]:
+        def socket_key(link: bpy.types.NodeLink) -> int:
+            _, _, _, socket = endpoints(link)
+            return socket.as_pointer()
+
+        connected = tuple(link for link, _ in reversed(additions))
+        multi = (link for link in connected if link.to_socket is not None and link.to_socket.is_multi_input)
+        groups = (tuple(items) for _, items in groupby(sorted(multi, key=socket_key), key=socket_key))
+        moved = completed(ordered(group) for group in groups if group != tuple(sorted(group, key=lambda link: link.multi_input_sort_id, reverse=True)))
+        return moved.map(lambda changed: (connected, bool(obsolete or changed) or any(wrote for _, wrote in additions)))
+
+    return completed(removed(tree, link) for link in obsolete).bind(lambda _: completed(map(connect, reversed(rows)))).bind(sort)
+
+
+__all__ = ["SocketAddress", "endpoints", "linked_sockets", "links_of", "ordered", "preserve_links", "reconcile_links", "top_first"]

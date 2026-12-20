@@ -6,9 +6,9 @@ import bpy
 import numpy
 from numpy.typing import NDArray
 
-from rasm.blender.render.sessions.planning import FollowUp, FollowUpSettings
-from rasm.imaging.analysis import temporal
+from rasm.rasters.analysis import temporal
 from rasm.records.faults import Outcome
+from rasm.render_sessions.queues.follow_up import FollowUp, FollowUpSettings
 
 # --- [MODELS] ---------------------------------------------------------------------------
 

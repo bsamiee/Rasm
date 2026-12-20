@@ -1,0 +1,47 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-textures"
+version           = "0.1.0"
+description       = "Texture synthesis, material maps, MaterialX documents and Metal rendering"
+classifiers       = ["Private :: Do Not Upload"]
+import-names      = ["rasm.textures"]
+import-namespaces = ["rasm"]
+requires-python   = "==3.13.*"
+
+dependencies = [
+    "expression>=7.0",
+    "msgspec>=0.23.0",
+    "numpy",
+    "opencolorio",
+    "openimageio",
+    "rasm-rasters",
+    "rasm-records",
+    "scipy",
+]
+
+[project.optional-dependencies]
+materialx = ["materialx>=1.39.6"]
+metal     = [
+    "materialx>=1.39.6; sys_platform == 'darwin'",
+    "pyobjc-core>=13.1; sys_platform == 'darwin'",
+    "pyobjc-framework-Cocoa>=13.1; sys_platform == 'darwin'",
+    "pyobjc-framework-Metal>=13.1; sys_platform == 'darwin'",
+]
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-textures"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/textures" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../../pyproject.toml"

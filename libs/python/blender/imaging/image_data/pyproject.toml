@@ -1,0 +1,41 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-image-data"
+version           = "0.1.0"
+description       = "Blender image datablocks, color settings, pixel transfer and proxy sources"
+classifiers       = ["Private :: Do Not Upload"]
+import-names      = ["rasm.image_data"]
+import-namespaces = ["rasm"]
+requires-python   = "==3.13.*"
+
+dependencies = [
+    "expression>=7.0",
+    "msgspec>=0.23.0",
+    "numpy",
+    "opencolorio",
+    "openimageio",
+    "rasm-datablocks",
+    "rasm-rasters",
+    "rasm-records",
+]
+
+[project.optional-dependencies]
+commands = ["rasm-addons"]
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-image-data"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/image_data" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../../pyproject.toml"

@@ -1,103 +1,77 @@
-"""View layer pass routing of `rasm.blender.render`: the routing group reconciled into Render Layers and File Output nodes across view layers, finding it in place or widening it from diffuse to every pass."""
+"""Edit one layer's EXR delivery in a shot with separate render layers."""
 
-from collections.abc import Callable
 import datetime
 from pathlib import Path
 
 import bpy
 from expression import Ok, Some
-import pytest
 
-from rasm.blender.data.rna.descriptors import written
-from rasm.blender.render.layers.pass_files import FileSplit
-from rasm.blender.render.layers.passes import Derived, Family
-from rasm.blender.render.layers.routing import RoutingRow
-from rasm.blender.render.outputs.paths import OutputPath, ScenePaths
-from rasm.blender_host.bench.scenes import digest_node_tree
 from rasm.blender_host.plugin import Registered
-from rasm.blender_host.telemetry import datablock_counts
-from rasm.testing.bench import BenchmarkFixture, counted
+from rasm.blender_host.telemetry import no_datablock_leaks
+from rasm.compositing.render_layers.pass_files import FileSplit
+from rasm.compositing.render_layers.routing import RoutingRow
+from rasm.render_outputs.files.nodes import FileItems
+from rasm.render_outputs.paths.templates import OutputPath, ScenePaths
+from rasm.render_outputs.view_layers.passes import Derived, Family
+from rasm.testing.bench import BenchmarkFixture, digest_bytes
 from rasm.testing.outcomes import settled
 
-# --- [CONSTANTS] ------------------------------------------------------------------------
 
-pytestmark = pytest.mark.parametrize("layers", [pytest.param(1, id="layers=1"), pytest.param(8, id="layers=8")])
+def test_view_layer_split_edited(benchmark: BenchmarkFixture, registered: Registered, scene: bpy.types.Scene, render_output_dir: Path) -> None:
+    """Time pass routing when one delivery changes from layered to separate EXRs."""
+    identity = registered((ScenePaths(), RoutingRow()))
+    routing = settled(RoutingRow.bound(identity))
+    scene.render.engine = "CYCLES"
+    subject = scene.view_layers[0]
+    subject.name = "Hero"
+    for name in ("Characters", "Set", "Atmosphere", "Holdouts", "Reflections"):
+        scene.view_layers.new(name)
+    for layer in scene.view_layers:
+        chosen = routing.routing.struct(layer)
+        chosen.split = FileSplit.CLASSES.name
+        chosen.totals = {Family.DIFFUSE.name}
+        chosen.derived = {Derived.DEPTH_MAP.name}
 
-_DIFFUSE = ({Family.DIFFUSE.name}, {Derived.DEPTH_MAP.name})
-_EVERY = (set(Family.__members__), set(Derived.__members__))
-
-# --- [OPERATIONS] -----------------------------------------------------------------------
-
-
-@pytest.fixture
-def placed(registered: Registered, scene: bpy.types.Scene, render_output_dir: Path, layers: int) -> tuple[Callable[[tuple[set[str], set[str]]], None], Callable[[], bool], bpy.types.NodeTree]:
-    """Binds routing, adds view layers up to `layers`, routes them, and places the scene's render path, which builds the routing group."""
-    routing = settled(RoutingRow.bound(registered((ScenePaths(), RoutingRow()))))
-    settled(written(scene.render, ("engine",), "CYCLES"))
     outputs = routing.pathed.attached.struct(scene)
     outputs.template = "{layer}/{pass}/{frame:4}"
-    root = render_output_dir
-    path = settled(OutputPath.of(outputs, scene, (root.as_posix(), root), Some(root / "shot_01.blend"), datetime.date(2026, 5, 1)))
-    for index in range(1, layers):
-        scene.view_layers.new(f"Layer {index:02d}")
+    folder = render_output_dir
+    path = settled(OutputPath.of(outputs, scene, (str(folder), folder), Some(folder / "Shot.blend"), datetime.date(2026, 5, 1)))
+    settled(routing.placed(scene, path))
+    tree = routing.held(scene).value
+    edited = routing.routing.struct(subject)
 
-    def select(passes: tuple[set[str], set[str]], /) -> None:
-        totals, derived = passes
-        for layer in scene.view_layers:
-            held = routing.routing.struct(layer)
-            held.split = FileSplit.CLASSES.name
-            held.totals = totals
-            held.derived = derived
+    def outputs_by_layer() -> dict[bpy.types.CompositorNodeOutputFile, tuple[str, tuple[str, ...]]]:
+        return {
+            node: (labels.layer, tuple(name for _, name in items))
+            for node in tree.nodes
+            if isinstance(node, bpy.types.CompositorNodeOutputFile)
+            for labels, items in (settled(FileItems.read(node, identity.manifest.id)),)
+            if labels is not None
+        }
 
     def reconcile() -> bool:
-        return settled(routing.reconciled(scene, bpy.context, outcome))
+        return settled(routing.reconciled(scene, bpy.context, Ok(path)))
 
-    outcome = Ok(path)
-    select(_DIFFUSE)
-    settled(routing.placed(scene, path))
-    return select, reconcile, routing.held(scene).value
-
-
-# --- [BENCHMARKS] -----------------------------------------------------------------------
-
-
-@pytest.mark.parametrize("passes", [pytest.param(_DIFFUSE, id="passes=diffuse"), pytest.param(_EVERY, id="passes=every")])
-def test_view_layer_routed(
-    benchmark: BenchmarkFixture,
-    scene: bpy.types.Scene,
-    placed: tuple[Callable[[tuple[set[str], set[str]]], None], Callable[[], bool], bpy.types.NodeTree],
-    layers: int,
-    passes: tuple[set[str], set[str]],
-) -> None:
-    """Measures the reconciliation of a built routing group finding every view layer's passes and File Output nodes in place."""
-    select, reconcile, tree = placed
-    select(passes)
-    reconcile()
-    built, before = digest_node_tree(tree), datablock_counts()
-
-    benchmark(reconcile)
-    assert sum(isinstance(node, bpy.types.CompositorNodeRLayers) for node in tree.nodes) == layers
-    assert sum(isinstance(node, bpy.types.CompositorNodeOutputFile) for node in tree.nodes) >= layers
-    assert all(layer.use_pass_z and layer.use_pass_diffuse_direct for layer in scene.view_layers)
-    assert (digest_node_tree(tree), datablock_counts()) == (built, before)
-    benchmark.extra_info |= {"digest": built, **counted(reconcile, calls=4)}
-
-
-def test_view_layer_rerouted(benchmark: BenchmarkFixture, scene: bpy.types.Scene, placed: tuple[Callable[[tuple[set[str], set[str]]], None], Callable[[], bool], bpy.types.NodeTree]) -> None:
-    """Measures the reconciliation widening every view layer's routing from diffuse to every pass, the diffuse routing reconciled again in setup."""
-    select, reconcile, tree = placed
-    narrow, before = digest_node_tree(tree), datablock_counts()
-
-    def narrowed() -> None:
-        select(_DIFFUSE)
+    def split_delivery() -> None:
+        edited.split = FileSplit.CLASSES.name
         reconcile()
-        select(_EVERY)
+        edited.split = FileSplit.PASSES.name
 
-    benchmark.pedantic(reconcile, setup=narrowed, rounds=30, warmup_rounds=1)
-    wide = digest_node_tree(tree)
-    assert wide != narrow
-    assert all(layer.use_pass_z and layer.use_pass_diffuse_direct and layer.use_pass_glossy_direct for layer in scene.view_layers)
-    select(_DIFFUSE)
-    reconcile()
-    assert (digest_node_tree(tree), datablock_counts()) == (narrow, before)
-    benchmark.extra_info["digest"] = wide
+    unchanged = {node.as_pointer(): data for node, data in outputs_by_layer().items() if data[0] != subject.name}
+    with no_datablock_leaks(label="view-layer split"):
+        changed = benchmark.pedantic(reconcile, setup=split_delivery, rounds=30, warmup_rounds=2)
+    assert changed
+    scheduled = outputs_by_layer()
+    assert {node.as_pointer(): data for node, data in scheduled.items() if data[0] != subject.name} == unchanged
+    assert {node.layer for node in tree.nodes if isinstance(node, bpy.types.CompositorNodeRLayers)} == set(scene.view_layers.keys())
+    hero = tuple((node.format.file_format, names) for node, (layer, names) in scheduled.items() if layer == subject.name)
+    assert hero
+    assert {file_format for file_format, _ in hero} == {"OPEN_EXR"}
+    assert {"Image", Family.DIFFUSE.total, Derived.DEPTH_MAP.label} <= {name for _, names in hero for name in names}
+    assert any(
+        link.is_valid and source.layer == subject.name and socket.name == "Image" and scheduled[target][0] == subject.name
+        for link in tree.links
+        for source, socket, target in ((link.from_node, link.from_socket, link.to_node),)
+        if isinstance(source, bpy.types.CompositorNodeRLayers) and socket is not None and isinstance(target, bpy.types.CompositorNodeOutputFile) and target in scheduled
+    )
+    benchmark.extra_info["digest"] = digest_bytes(repr(sorted(scheduled.values())).encode())

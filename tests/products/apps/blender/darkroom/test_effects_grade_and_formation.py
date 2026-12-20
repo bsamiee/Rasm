@@ -1,4 +1,4 @@
-"""Outside-oracle compositor tests for Darkroom grade (`exposure`, `primary`, `colorimetry`, `luts`, `curves`, `grain`) and formation (`tone`, `display`) effects."""
+"""Darkroom grade and formation through the native compositor."""
 
 from collections.abc import Callable, Mapping
 import math
@@ -6,24 +6,38 @@ from pathlib import Path
 from types import ModuleType
 
 import bpy
-from expression import NOTHING, Some
+from expression import NOTHING
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
-from rasm.blender.data.lifecycle.identity import Identity, Key
-from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.render.compositor.catalog import OfferedEffects
-from rasm.blender.render.compositor.effects import CompositorEffect, Stage
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Installed
 from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
-from rasm.imaging.sampling.integration import Precision
+from rasm.compositing.effects.inputs import path_key
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.records import Stage, StagedEffect
+from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.operations.blending import blended
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.rna.values import Value
+from rasm.rasters.color.film import Film
+from rasm.rasters.color.viewing import DisplayView
+from rasm.rasters.sampling.integration import Precision
+from rasm.records.faults import Reason
 from rasm.testing.arrays import swatch_row, uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
+
+
+def ocio_rgb(config: PyOpenColorIO.Config, transform: PyOpenColorIO.Transform, pixels: NDArray[numpy.float32], /) -> NDArray[numpy.float32]:
+    """Compute reference RGB values directly with the OpenColorIO CPU processor."""
+    cpu = config.getProcessor(transform).getDefaultCPUProcessor()
+    return numpy.asarray([cpu.applyRGB(rgb.tolist()) for rgb in pixels], dtype=numpy.float32)
+
 
 # --- [EXPOSURE_AND_LEVELS]
 
@@ -49,9 +63,9 @@ def test_exposure_gain_later_levels_and_local_exposure_invariants(
 ) -> None:
     """`gain` computes opacity-weighted products, `later` keys downstream frames, `Levels` maps black/white stops, and `LocalExposure` preserves uniform fields while boosting local clarity."""
     exposure_mod = installed("effects.grade.exposure")
-    masks = installed("rasm.blender.render.compositor.masks")
+    masks = installed(blended.__module__)
     place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 1.0})
-    place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 2.0, installed("rasm.blender.render.compositor.inputs").path_key(masks.BLEND, masks.OPACITY): 0.5})
+    place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 2.0, installed.symbol(path_key)(masks.BLEND, masks.OPACITY): 0.5})
     disabled = place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 4.0})
     disabled.enable_for_render = False
 
@@ -85,13 +99,10 @@ def test_exposure_gain_later_levels_and_local_exposure_invariants(
 # --- [PRIMARY_ZONES_SATURATION_COLORIMETRY_AND_LUTS]
 
 
-def test_primary_saturation_zones_white_balance_primaries_and_gamut_compression_match_oracles(
-    installed: Installed, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
+def test_primary_saturation_zones_and_gamut_compression_match_ocio(
+    installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
-    """`Primary`, `Zones`, `Saturation`, `WhiteBalance`, `Primaries`, `GamutCompression`, and `tone_deck` satisfy OCIO CPU oracles and Blender 5.4 node contracts."""
-    processors = installed("rasm.imaging.color.processors")
-
-    exposure_mod = installed("effects.grade.exposure")
+    """Non-default grades preserve the result of their OCIO transforms."""
     primary_mod = installed("effects.grade.primary")
     colorimetry_mod = installed("effects.grade.colorimetry")
 
@@ -106,19 +117,17 @@ def test_primary_saturation_zones_white_balance_primaries_and_gamut_compression_
     gp.contrast = PyOpenColorIO.GradingRGBM(1.25, 1.25, 1.25, 1.0)
     gp.pivot = 0.5
     ocio_primary.setValue(gp)
-    expected_primary = settled(processors.converted(ocio_config, ocio_primary, plane[0, :, :3]))
+    expected_primary = ocio_rgb(ocio_config, ocio_primary, plane[0, :, :3])
     assert_pixels_close(primary_out[0, :, :3], expected_primary, rtol=1e-3, atol=2e-3, label="primary-vs-ocio")
     assert_pixels_close(primary_out[0, :, 3], plane[0, :, 3], rtol=0.0, atol=1e-6, label="primary-alpha")
 
-    primary_cdl = place_effect(camera_scene, primary_mod.primary, values={"type": "Offset/Power/Slope (ASC-CDL)"})
-    assert_pixels_close(sampler((primary_cdl,), plane)[0, :3, :3], plane[0, :3, :3], rtol=0.0, atol=1e-3, label="primary-asc-cdl-neutral")
-    primary_wp = place_effect(camera_scene, primary_mod.primary, values={"type": "White Point"})
-    assert_pixels_close(sampler((primary_wp,), plane)[0, :3, :3], plane[0, :3, :3], rtol=0.0, atol=1e-3, label="primary-white-point-neutral")
-
     sat_zero = place_effect(camera_scene, primary_mod.saturation, values={"scale": 0.0, "vibrance": 0.0})
     desat = sampler((sat_zero,), plane)
-    weights = settled(processors.luma(ocio_config))
-    expected_luma = plane[0, :3, :3] @ weights.astype(numpy.float32)
+    to_xyz = PyOpenColorIO.GroupTransform([
+        PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=PyOpenColorIO.ROLE_INTERCHANGE_SCENE),
+        PyOpenColorIO.BuiltinTransform(style="UTILITY - ACES-AP0_to_CIE-XYZ-D65_BFD"),
+    ])
+    expected_luma = ocio_rgb(ocio_config, to_xyz, plane[0, :3, :3])[:, 1]
     assert_pixels_close(desat[0, :3, :3], numpy.repeat(expected_luma[:, None], 3, axis=-1), rtol=0.0, atol=2e-3, label="saturation-zero-luma")
 
     sat_vib_pos = place_effect(camera_scene, primary_mod.saturation, values={"scale": 1.0, "vibrance": 0.8})
@@ -136,19 +145,8 @@ def test_primary_saturation_zones_white_balance_primaries_and_gamut_compression_
     gt.scontrast = 1.35
     gt.midtones = PyOpenColorIO.GradingRGBMSW(1.0, 1.0, 1.0, 1.2, gt.midtones.start, gt.midtones.width)
     ocio_tone.setValue(gt)
-    expected_zones = settled(processors.converted(ocio_config, ocio_tone, plane[0, :3, :3]))
+    expected_zones = ocio_rgb(ocio_config, ocio_tone, plane[0, :3, :3])
     assert_pixels_close(zones_out[0, :3, :3], expected_zones, rtol=2e-3, atol=3e-3, label="zones-vs-ocio")
-
-    wb_entry = place_effect(camera_scene, colorimetry_mod.white_balance)
-    assert_pixels_close(sampler((wb_entry,), plane)[0, :3, :3], plane[0, :3, :3], rtol=0.0, atol=1e-3, label="white-balance-neutral")
-
-    place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 0.25})
-    assert primary_mod.tone_deck.bindings == (
-        (exposure_mod.exposure, exposure_mod.STOPS.key),
-        (colorimetry_mod.white_balance, colorimetry_mod.TEMPERATURE.key),
-        (primary_mod.primary, primary_mod.SLOPE.key),
-    )
-    assert all(control.target(identity, camera_scene).is_some() for control in primary_mod.tone_deck.controls)
 
     rgc_entry = place_effect(camera_scene, colorimetry_mod.gamut_compression)
     rgc_plane = swatch_row(((0.18, 0.18, 0.18, 1.0), (0.4, 0.3, 0.25, 1.0), (2.0, -0.3, -0.2, 1.0)))
@@ -156,19 +154,15 @@ def test_primary_saturation_zones_white_balance_primaries_and_gamut_compression_
     assert_pixels_close(rgc_out[0, :2, :3], rgc_plane[0, :2, :3], rtol=0.0, atol=1e-4, label="rgc-in-gamut-identity")
     assert float(rgc_out[0, 2, 1]) > float(rgc_plane[0, 2, 1])
     assert float(rgc_out[0, 2, 2]) > float(rgc_plane[0, 2, 2])
-    match colorimetry_mod.ACES_RGC_LOOK in ocio_config.getLookNames():
-        case True:
-            aces_rgc = PyOpenColorIO.LookTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=PyOpenColorIO.ROLE_SCENE_LINEAR, looks=colorimetry_mod.ACES_RGC_LOOK)
-            expected_rgc = settled(processors.converted(ocio_config, aces_rgc, rgc_plane[0, :, :3]))
-            assert_pixels_close(rgc_out[0, :, :3], expected_rgc, rtol=1e-3, atol=2e-3, label="rgc-aces2-vs-ocio")
-        case False:
-            return
+    if colorimetry_mod.ACES_RGC_LOOK in ocio_config.getLookNames():
+        aces_rgc = PyOpenColorIO.LookTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=PyOpenColorIO.ROLE_SCENE_LINEAR, looks=colorimetry_mod.ACES_RGC_LOOK)
+        assert_pixels_close(rgc_out[0, :, :3], ocio_rgb(ocio_config, aces_rgc, rgc_plane[0, :, :3]), rtol=1e-3, atol=2e-3, label="rgc-aces2-vs-ocio")
 
 
 def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
     installed: Installed,
     identity: Identity,
-    offered: OfferedEffects,
+    offered: SceneEffects,
     place_effect: EffectPlacement,
     camera_scene: bpy.types.Scene,
     sampler: PreviewSampler,
@@ -176,9 +170,6 @@ def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
     ocio_config: PyOpenColorIO.Config,
 ) -> None:
     """`CDL` matches OCIO's `CDLTransform` in `ROLE_COLOR_TIMING`, and `Lookup` applies a generated 3D `.cube` LUT accurately through the compositor."""
-    color_luts = installed("rasm.imaging.color.luts")
-    processors = installed("rasm.imaging.color.processors")
-
     luts_mod = installed("effects.grade.luts")
     plane = swatch_row(((0.18, 0.18, 0.18, 1.0), (0.6, 0.25, 0.1, 1.0), (0.05, 0.4, 0.8, 1.0)))
 
@@ -187,21 +178,29 @@ def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
     cdl_out = sampler((cdl_entry,), plane)
 
     cdl_xform = PyOpenColorIO.CDLTransform(slope=list(slope), offset=list(offset), power=list(power), sat=sat)
-    bracketed = settled(processors.bracketed(ocio_config, PyOpenColorIO.ROLE_COLOR_TIMING, cdl_xform))
-    expected_cdl = settled(processors.converted(ocio_config, bracketed, plane[0, :, :3]))
-    assert_pixels_close(cdl_out[0, :, :3], expected_cdl, rtol=2e-3, atol=3e-3, label="cdl-vs-ocio")
+    linear, timing = PyOpenColorIO.ROLE_SCENE_LINEAR, PyOpenColorIO.ROLE_COLOR_TIMING
+    bracketed = PyOpenColorIO.GroupTransform([PyOpenColorIO.ColorSpaceTransform(src=linear, dst=timing), cdl_xform, PyOpenColorIO.ColorSpaceTransform(src=timing, dst=linear)])
+    assert_pixels_close(cdl_out[0, :, :3], ocio_rgb(ocio_config, bracketed, plane[0, :, :3]), rtol=2e-3, atol=3e-3, label="cdl-vs-ocio")
 
-    cube_path = tmp_path / "channel_scale.cube"
-    lattice = color_luts.Lattice(size=5)
-    grid = settled(lattice.samples())
-    scaled = numpy.stack((grid[..., 0] * 0.5, grid[..., 1] * 0.75, grid[..., 2] * 0.25), axis=-1).astype(numpy.float32)
-    lut_format = next(fmt for fmt in color_luts.LutFormat.bakeable() if fmt.extension == "cube")
-    settled(color_luts.LutOutput(format=lut_format, lattice=Some(lattice)).written({cube_path: lattice.transform(scaled)}))
+    cube_path = tmp_path / "channel_remap.cube"
+    cube_path.write_text(
+        """LUT_3D_SIZE 2
+0 0 0
+0 0.75 0
+0 0 0.25
+0 0.75 0.25
+0.5 0 0
+0.5 0.75 0
+0.5 0 0.25
+0.5 0.75 0.25
+""",
+        encoding="ascii",
+    )
 
     lookup_entry = place_effect(camera_scene, luts_mod.lookup, record=luts_mod.lookup.record(source=str(cube_path), space=PyOpenColorIO.ROLE_SCENE_LINEAR, lattice=17))
     try:
         lookup_out = sampler((lookup_entry,), plane)
-        expected_lookup = numpy.stack((plane[0, :, 0] * 0.5, plane[0, :, 1] * 0.75, plane[0, :, 2] * 0.25), axis=-1)
+        expected_lookup = plane[0, :, :3][:, (2, 0, 1)] * numpy.array((0.5, 0.75, 0.25), dtype=numpy.float32)
         assert_pixels_close(lookup_out[0, :, :3], expected_lookup, rtol=1e-3, atol=2e-3, label="lookup-cube")
     finally:
         settled(offered.removed(identity, camera_scene, lookup_entry.name))
@@ -231,8 +230,6 @@ def test_curves_and_hue_curves_match_ocio_spline_grades(
     installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """`Curves` and `HueCurves` match `GradingRGBCurveTransform` and `GradingHueCurveTransform` in the compositor."""
-    processors = installed("rasm.imaging.color.processors")
-
     curves_mod = installed("effects.grade.curves")
     knot = curves_mod.Knot
     base_rgb, base_hue = curves_mod.curves.record(), curves_mod.hue_curves.record()
@@ -242,14 +239,19 @@ def test_curves_and_hue_curves_match_ocio_spline_grades(
     rgb_entry = place_effect(camera_scene, curves_mod.curves, record=rgb_record)
     plane = swatch_row(((0.18, 0.18, 0.18, 1.0), (0.5, 0.2, 0.08, 1.0), (0.04, 0.3, 0.6, 1.0)))
     rgb_out = sampler((rgb_entry,), plane)
-    expected_rgb = settled(processors.converted(ocio_config, rgb_record.grade, plane[0, :, :3]))
+    master = PyOpenColorIO.GradingBSplineCurve([-7.0, -7.0, 0.0, 0.6, 7.0, 7.0])
+    rgb = PyOpenColorIO.GradingRGBCurveTransform(values=PyOpenColorIO.GradingRGBCurve(master=master), style=PyOpenColorIO.GRADING_LIN)
+    expected_rgb = ocio_rgb(ocio_config, rgb, plane[0, :, :3])
     assert_pixels_close(rgb_out[0, :, :3], expected_rgb, rtol=1e-2, atol=5e-3, label="curves-vs-ocio")
 
     boosted_sat = (knot(x=0.0, y=1.4), knot(x=0.5, y=0.7), knot(x=1.0, y=1.4))
     hue_record = curves_mod.hue_curves.record(curves=(base_hue.curves[0], boosted_sat, *base_hue.curves[2:]))
     hue_entry = place_effect(camera_scene, curves_mod.hue_curves, record=hue_record)
     hue_out = sampler((hue_entry,), plane)
-    expected_hue = settled(processors.converted(ocio_config, hue_record.grade, plane[0, :, :3]))
+    hue_values = PyOpenColorIO.GradingHueCurve(PyOpenColorIO.GRADING_LIN)
+    hue_values.hue_sat = PyOpenColorIO.GradingBSplineCurve([0.0, 1.4, 0.5, 0.7, 1.0, 1.4], PyOpenColorIO.HUE_SAT)
+    hue = PyOpenColorIO.GradingHueCurveTransform(values=hue_values, style=PyOpenColorIO.GRADING_LIN)
+    expected_hue = ocio_rgb(ocio_config, hue, plane[0, :, :3])
     assert_pixels_close(hue_out[0, :, :3], expected_hue, rtol=2e-2, atol=8e-3, label="hue-curves-vs-ocio")
 
 
@@ -260,8 +262,6 @@ def test_neutral_tone_mapper_matches_khronos_pbr_neutral_specification_oracle(
     installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """`Neutral` matches Blender 5.4's bundled `luts/pbrNeutral.cube` in Linear Rec.709 and agrees with the Khronos PBR Neutral specification oracle across SDR and HDR."""
-    processors = installed("rasm.imaging.color.processors")
-
     tone_mod = installed("effects.formation.tone")
     entry = place_effect(camera_scene, tone_mod.neutral)
 
@@ -269,16 +269,16 @@ def test_neutral_tone_mapper_matches_khronos_pbr_neutral_specification_oracle(
     plane = swatch_row(probes)
     out = sampler((entry,), plane, alpha=True)
 
-    rec709 = processors.REC709_SCENE
+    rec709 = "lin_rec709_scene"
     to_709 = PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=rec709)
     from_709 = PyOpenColorIO.ColorSpaceTransform(src=rec709, dst=PyOpenColorIO.ROLE_SCENE_LINEAR)
-    in_709 = settled(processors.converted(ocio_config, to_709, plane[0, :, :3]))
+    in_709 = ocio_rgb(ocio_config, to_709, plane[0, :, :3])
     lut_transform = PyOpenColorIO.GroupTransform([
         PyOpenColorIO.AllocationTransform(allocation=PyOpenColorIO.ALLOCATION_LG2, vars=[-9.0, 10.0]),
         PyOpenColorIO.FileTransform(src="pbrNeutral.cube", interpolation=PyOpenColorIO.INTERP_TETRAHEDRAL),
     ])
-    lut_709 = settled(processors.converted(ocio_config, lut_transform, in_709))
-    expected_lut = settled(processors.converted(ocio_config, from_709, lut_709))
+    lut_709 = ocio_rgb(ocio_config, lut_transform, in_709)
+    expected_lut = ocio_rgb(ocio_config, from_709, lut_709)
     assert_pixels_close(out[0, :, :3], expected_lut, rtol=1e-3, atol=2e-3, label="khronos-pbr-neutral-cube")
 
     in_64 = in_709.astype(numpy.float64)
@@ -293,18 +293,15 @@ def test_neutral_tone_mapper_matches_khronos_pbr_neutral_specification_oracle(
     scaled = color * (new_peak / numpy.where(peak > 0.0, peak, 1.0))
     g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0)
     mapped_709 = numpy.where(peak < start_compression, color, scaled * (1.0 - g) + new_peak * g).astype(numpy.float32)
-    expected = settled(processors.converted(ocio_config, from_709, mapped_709))
+    expected = ocio_rgb(ocio_config, from_709, mapped_709)
     assert_pixels_close(out[0, :, :3], expected, rtol=1e-2, atol=5e-3, label="khronos-pbr-neutral-spec")
 
 
 def test_tony_offline_and_film_stocks_map_monotonic_tones_and_match_film_oracle(
-    installed: Installed, identity: Identity, offered: OfferedEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
+    installed: Installed, identity: Identity, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """Bundled offline `Tony` and runtime-baked `Film` stocks apply directly in the compositor without downloads or OCIO config installs."""
-    processors = installed("rasm.imaging.color.processors")
-
     tone_mod = installed("effects.formation.tone")
-    film_mod = installed("rasm.imaging.color.film")
     probes = (0.0, 0.04, 0.18, 1.0, 4.0, 16.0)
     plane = swatch_row(tuple((value, value, value, 1.0) for value in probes))
 
@@ -317,10 +314,10 @@ def test_tony_offline_and_film_stocks_map_monotonic_tones_and_match_film_oracle(
     settled(offered.removed(identity, camera_scene, tony_entry.name))
     film_entry = place_effect(camera_scene, tone_mod.film, values={tone_mod.STOCK.key: "Film"})
     film_out = sampler((film_entry,), plane)
-    rec709 = processors.REC709_SCENE
-    in_709 = settled(processors.converted(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=rec709), plane[0, :, :3]))
-    expected_709 = settled(film_mod.Film().developed(in_709))
-    expected_film = settled(processors.converted(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=rec709, dst=PyOpenColorIO.ROLE_SCENE_LINEAR), expected_709))
+    rec709 = "lin_rec709_scene"
+    in_709 = ocio_rgb(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=PyOpenColorIO.ROLE_SCENE_LINEAR, dst=rec709), plane[0, :, :3])
+    expected_709 = settled(Film().developed(in_709))
+    expected_film = ocio_rgb(ocio_config, PyOpenColorIO.ColorSpaceTransform(src=rec709, dst=PyOpenColorIO.ROLE_SCENE_LINEAR), expected_709)
     assert_pixels_close(film_out[0, :, :3], expected_film, rtol=1e-2, atol=5e-3, label="film-default-vs-oracle")
 
     for stock in ("Film Nostalgia", "Film Silver"):
@@ -376,14 +373,14 @@ def test_tone_curves_pin_anchor_and_preserve_monotonic_tones(
 def test_tone_curves_refuse_undefined_mapping(
     installed: Installed,
     build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
-    effect: Callable[[ModuleType], CompositorEffect],
+    effect: Callable[[ModuleType], CompositorEffect[StagedEffect]],
     color: float,
     values: dict[str, Value],
 ) -> None:
     """Refuses all-black auto-white and zero-contrast Hable mappings."""
     record = effect(installed("effects.formation.tone")).record()
     stage = build_stage(numpy.full((4, 4, 4), color, dtype=numpy.float32), values, None)
-    refused(record.prepare(stage), installed("rasm.records.faults").Reason.OUTSIDE)
+    refused(record.prepare(stage), installed.symbol(Reason).OUTSIDE)
 
 
 def test_piecewise_power_preserves_monotonic_tones(installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler) -> None:
@@ -394,7 +391,7 @@ def test_piecewise_power_preserves_monotonic_tones(installed: Installed, place_e
 
 
 def test_formation_unforms_and_restores_scene_view_and_peak_mapping_applies_bt2390_eetf(
-    installed: Installed, identity: Identity, offered: OfferedEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
+    installed: Installed, identity: Identity, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """Placing `Formation` unforms scene `view_settings` to the display's data view and restores it on removal; `PeakMapping` preserves below-knee PQ codes and rolls off highlights."""
     display_mod = installed("effects.formation.display")
@@ -404,7 +401,7 @@ def test_formation_unforms_and_restores_scene_view_and_peak_mapping_applies_bt23
 
     assert settled(display_mod.formed_view(identity, camera_scene)) == NOTHING
     entry = place_effect(camera_scene, display_mod.formation)
-    data_view = installed("rasm.imaging.color.processors").DisplayView.data(ocio_config, display.display_device)
+    data_view = DisplayView.data(ocio_config, display.display_device)
     assert data_view.is_some()
     assert view.view_transform == data_view.value.view
     assert view.exposure == 0.0

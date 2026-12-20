@@ -6,27 +6,33 @@ Use [File organization](../FileOrganization.md) for rules every language shares,
 
 ## [01]-[CATEGORIES]
 
-Library paths read `libs/python/<category>/<package>/[<domain>/]<module>.py`, and host categories hold packages calling the host application's own API (`bpy`, `gpu`):
-- Host categories hold the uv root and lock of the host's embedded interpreter, as one lock resolves every member against one `requires-python`
+Most library paths read `libs/python/<category>/<package>/[<domain>/]<module>.py`. Blender embeds its own Python interpreter. Its workspace adds one level at `libs/python/blender/<category>/<package>/`.
+
+- Each Blender category groups projects. Only packages own modules, manifests and import names
+- The workspace keeps one lock for code that runs inside Blender and portable code that processes the same data outside it
 - A generated stub distribution can own related native bindings and select build inputs by interpreter
 
-| [INDEX] | [SMELL]                                                  | [REBUILD]                                       |
-| :-----: | :------------------------------------------------------- | :---------------------------------------------- |
-|  [01]   | Package in a host category calling no host API           | Package joins its field category                |
-|  [02]   | Host API imported by a package outside its host category | Host calls move to a package of that category   |
-|  [03]   | Separate uv root opened for no separate interpreter      | Root workspace member, extras confining imports |
+| [INDEX] | [BLENDER CATEGORY] | [PACKAGES]                                            | [RESPONSIBILITY]                                                     |
+| :-----: | :----------------- | :---------------------------------------------------- | :------------------------------------------------------------------- |
+|  [01]   | `application`      | `datablocks`, `addons`, `editors`, `blend_files`       | IDs and RNA, registration, editor controls, assets and file lifetimes |
+|  [02]   | `scenes`           | `lighting`, `scene_editing`                            | Lighting calculations and edits to live objects, cameras and worlds   |
+|  [03]   | `authoring`        | `nodes`, `materials`, `compositing`                    | Node trees, shader networks and compositor effects                    |
+|  [04]   | `imaging`          | `rasters`, `image_data`, `textures`                    | Raster processing, Blender images and texture synthesis               |
+|  [05]   | `rendering`        | `render_jobs`, `render_outputs`, `render_sessions`      | Portable queues, native output settings and render execution          |
+
+Run `lighting`, `rasters`, `textures` and `render_jobs` in ordinary Python. A script editing a live data-block imports the native package for that operation. For example, `rasm.nodes` owns graph reconciliation for shader, geometry and compositor trees. An add-on can register editing controls for those trees through `rasm.editors`.
 
 ## [02]-[PACKAGES]
 
 A library member owns its distribution, manifest, and import package. The manifest records the installed import path.
 
 - Optional dependencies take an extra that only the modules reading them import
-- Packages split at the host boundary: a field's model sits in its field package, and calls of the host API on it sit in a host package importing it
+- Portable packages own their calculations and data formats. Native packages import them and own the host objects they edit
 - Programs (`[project.scripts]`) sit in products and tools, and a library declares none
 - Member folders hold no nested member
 
 Failures take one shape across packages:
-- Packages whose operations fail declare one `<Concept>Reason` enum in root `errors.py`, `<Concept>` naming the package's concern
+- A package defines its own failure reasons in a single `<Concept>Reason` enum in its root `errors.py`. Operations that propagate another package’s reasons use them directly
 - `Fault`, `Faults`, and result accumulation sit once in the record model package every package builds on, `Fault.reason` taking any package enum
 
 | [INDEX] | [SMELL]                                                             | [REBUILD]                                                  |

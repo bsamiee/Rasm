@@ -1,0 +1,160 @@
+"""Menu Switch items and their native socket identifiers."""
+
+from collections.abc import Iterable, Mapping
+from contextlib import ExitStack
+from enum import Enum
+import inspect
+from itertools import chain, islice
+from typing import ClassVar, get_args, override, Self, TypeAliasType
+
+import bpy
+from expression import Error, NOTHING, Option, option, try_downcast
+import msgspec.structs
+
+from rasm.datablocks.errors import HostReason
+from rasm.datablocks.ids.marks import identifier, Key
+from rasm.datablocks.rna.enums import titled
+from rasm.datablocks.rna.writes import differing, written
+from rasm.nodes.graphs.content import ItemContent
+from rasm.nodes.interfaces.collections import matched_items, reconciled_items
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
+
+type Choice = Enum | type[msgspec.Struct]
+
+
+class MenuItem(msgspec.Struct, frozen=True, kw_only=True):
+    """Menu Switch item."""
+
+    name: str
+    description: str = ""
+
+    @classmethod
+    def of(cls, choice: Choice, /) -> Self:
+        """Builds the item an enum member or union case class selects, a member named by its name in words, a case by its class name in `titled` words and described by its own docstring."""
+        match choice:
+            case Enum(name=name):
+                return cls(name=bpy.path.display_name(name.lower()))
+            case _:
+                return cls(name=titled(choice), description=option.of_optional(choice.__doc__).map(inspect.cleandoc).default_value(""))
+
+    @staticmethod
+    def member[C: Choice](choices: Iterable[C], name: str, /) -> Option[C]:
+        """Returns the enum member or case class whose item `of` names `name`, the inverse of `of` over an enum class or a union alias's `get_args(alias.__value__)`."""
+        return option.of_optional(next((choice for choice in choices if MenuItem.of(choice).name == name), None))
+
+
+class MenuItems(ItemContent, frozen=True, kw_only=True):
+    """Ordered Menu Switch items, the content a Menu Switch node holds, an absent selection keeping a native one that names an item and taking the first item otherwise."""
+
+    items: tuple[MenuItem, ...]
+    selected: MenuItem | None = None
+    slot: ClassVar[Key] = "menu_items"
+
+    @staticmethod
+    def bound(live: bpy.types.GeometryNodeMenuSwitch, namespace: str, /) -> tuple[Mapping[str, Mapping[str, str]], dict[str, bpy.types.NodeEnumItem], bpy.types.NodeInputs, bpy.types.NodeOutputs]:
+        """Stored names, native items, and socket collections."""
+        bindings = msgspec.convert(live.get(identifier(namespace, MenuItems.slot), {}), dict[str, dict[str, str]])
+        match live:
+            case bpy.types.GeometryNodeMenuSwitch(inputs=bpy.types.bpy_prop_collection() as inputs, outputs=bpy.types.bpy_prop_collection() as outputs):
+                return bindings, {socket.identifier: item for item, socket in zip(live.enum_items, islice(outputs, 1, None))}, inputs, outputs
+            case _:
+                raise TypeError(live)
+
+    @classmethod
+    def of(cls, source: bpy.types.EnumProperty | Iterable[Choice] | TypeAliasType, /) -> Self:
+        """Builds items from the RNA enum the menu matches, from enum members or case classes, or from a union alias's cases, each item named and described as `MenuItem.of` states it."""
+        match source:
+            case bpy.types.EnumProperty(enum_items=items):
+                return cls(items=tuple(MenuItem(name=item.name, description=item.description) for item in items))
+            case TypeAliasType():
+                return cls.of(get_args(source.__value__))
+            case _:
+                return cls(items=tuple(map(MenuItem.of, source)))
+
+    @override
+    def holds(self, live: bpy.types.Node, namespace: str, /) -> Outcome[bool]:
+        def matched(switch: bpy.types.GeometryNodeMenuSwitch) -> bool:
+            bindings, inventory, inputs, _ = self.bound(switch, namespace)
+            selection = None if self.selected is None else next((native.name for native, wanted in zip(inventory.values(), self.items) if wanted == self.selected), self.selected.name)
+            return (
+                len(inventory) == len(self.items)
+                and tuple(bindings[identifier]["request"] for identifier in inventory if identifier in bindings) == tuple(item.name for item in self.items)
+                and all(native.name == bindings[identifier]["name"] and native.description == wanted.description for (identifier, native), wanted in zip(inventory.items(), self.items))
+                and (selection is None or not differing(inputs["Menu"], {("default_value",): selection}))
+            )
+
+        return menu_switch(live).map(matched)
+
+    @override
+    def write(self, live: bpy.types.Node, namespace: str, /, *, scope: Option[ExitStack] = NOTHING) -> Outcome[None]:
+        def written_switch(switch: bpy.types.GeometryNodeMenuSwitch) -> Outcome[None]:
+            bindings, inventory, inputs, outputs = self.bound(switch, namespace)
+            entries = tuple(inventory)
+            matched = matched_items(((bindings[identifier]["request"], index) for index, identifier in enumerate(entries) if identifier in bindings), (item.name for item in self.items))
+            retained_positions = {old: current for current, old in enumerate(sorted(position for position in matched if position is not None))}
+            items = switch.enum_items
+
+            def place(index: int, retained: int | None, /) -> str:
+                wanted = self.items[index]
+                match retained:
+                    case None:
+                        items.new(wanted.name)
+                        return outputs[len(items)].identifier
+                    case position:
+                        identifier = entries[position]
+                        item = items[retained_positions[position]]
+                        if item.name != bindings[identifier]["name"]:
+                            item.name = wanted.name
+                        return identifier
+
+            try:
+                allocated = reconciled_items(len(entries), matched, lambda index: items.remove(items[index]), place, items.move)
+                names = tuple(item.name for item in items)
+                target = inputs["Menu"]
+                match self.selected:
+                    case MenuItem() as selected:
+                        chosen = next((name for name, item in zip(names, self.items, strict=True) if item == selected), selected.name)
+                    case None if getattr(target, "default_value", None) not in names:
+                        chosen = next(iter(names), None)
+                    case None:
+                        chosen = None
+                writes = accumulated(
+                    chain(
+                        (written(item, ("description",), wanted.description) for item, wanted in zip(items, self.items, strict=True)),
+                        (written(target, ("default_value",), name) for name in option.of_optional(chosen).to_list()),
+                    )
+                )
+                kept = {socket: {"request": item.name, "name": name} for socket, item, name in zip(allocated, self.items, names, strict=True)}
+                return writes.map(lambda _: switch.__setitem__(identifier(namespace, self.slot), kept))
+            except (KeyError, RuntimeError, TypeError, ValueError) as error:
+                return Error(Fault.of(HostReason.REFUSED, switch, error))
+
+        return menu_switch(live).bind(written_switch)
+
+    @override
+    def sockets(self, live: bpy.types.Node, namespace: str, /) -> Mapping[str, str]:
+        sides = self.directed_sockets(live, namespace)
+        return {**sides[True], **sides[False]}
+
+    @override
+    def directed_sockets(self, live: bpy.types.Node, namespace: str, /) -> Mapping[bool, Mapping[str, str]]:
+        match live:
+            case bpy.types.GeometryNodeMenuSwitch() as switch:
+                bindings, inventory, inputs, outputs = self.bound(switch, namespace)
+            case _:
+                return {False: {}, True: {}}
+        names = tuple(chain(((bindings[identifier]["request"], identifier) for identifier in inventory if identifier in bindings), ((item.name, identifier) for identifier, item in inventory.items())))
+        aliases = dict(reversed(names))
+        return {
+            output: {name: identifier for name, identifier in aliases.items() if name not in fixed}
+            for output, sockets in ((False, inputs), (True, outputs))
+            for fixed in ({socket.identifier for socket in sockets},)
+        }
+
+
+def menu_switch(live: bpy.types.Node) -> Outcome[bpy.types.GeometryNodeMenuSwitch]:
+    """Node as Menu Switch, else `absent` fault naming its items."""
+    return option.of_optional(try_downcast(bpy.types.GeometryNodeMenuSwitch, live)).to_result_with(lambda: Fault.of(Reason.ABSENT, live, member="enum_items"))
+
+
+__all__ = ["Choice", "MenuItem", "MenuItems"]

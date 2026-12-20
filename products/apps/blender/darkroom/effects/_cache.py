@@ -9,8 +9,8 @@ from expression.extra.result import catch
 import numpy
 from numpy.typing import NDArray
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.lifecycle.registration import Resource
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.registration.resources import Resource
 from rasm.records.faults import Outcome
 from rasm.records.stores import ContentHash
 

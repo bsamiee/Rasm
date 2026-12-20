@@ -1,0 +1,38 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-lighting"
+version           = "0.1.0"
+description       = "Solar studies, reference distributions and photometric lighting rigs"
+classifiers       = ["Private :: Do Not Upload"]
+import-names      = ["rasm.lighting"]
+import-namespaces = ["rasm"]
+requires-python   = "==3.13.*"
+
+dependencies = [
+    "expression>=7.0",
+    "msgspec>=0.23.0",
+    "numpy",
+    "opencolorio",
+    "pvlib",
+    "rasm-rasters",
+    "rasm-records",
+    "tzdata",
+]
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-lighting"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/lighting" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../../pyproject.toml"

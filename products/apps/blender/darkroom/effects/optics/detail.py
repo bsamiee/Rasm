@@ -7,24 +7,31 @@ from typing import Final, override
 import bpy
 from expression import NOTHING, Option, Some
 
-from rasm.blender.data.lifecycle.identity import Key
-from rasm.blender.data.rna.snapshots import Snapshot
-from rasm.blender.nodes.groups import built, placed
-from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, Socket
-from rasm.blender.nodes.items import MenuItem
-from rasm.blender.nodes.reconcile import NodeGroup
-from rasm.blender.nodes.stock import StockInput
-from rasm.blender.nodes.terms import Expr, group_input, math, menu, mixed, Scalar, switched, Term, vector, where
-from rasm.blender.render.compositor.color_ops import COLOR_INPUT, COLOR_RESULT
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, ResultOverBase
-from rasm.blender.render.compositor.filters import denoised, filtered, ranked
-from rasm.blender.render.compositor.holds import Holds
-from rasm.blender.render.compositor.inputs import GraphInputs, path_key
-from rasm.blender.render.compositor.masks import BLEND, LUMINANCE, luminance, luminance_group, OPACITY
-from rasm.blender.render.compositor.stack_graph import TermFiltering
-from rasm.blender.render.layers.passes import denoising_guides, Family, PassRequest
-from rasm.blender.render.layers.recombination import LightGroups, Lobes, Recombined, TermFilter, TERMS
+from rasm.compositing.color.transforms import COLOR_INPUT, COLOR_RESULT
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.holds import Holds
+from rasm.compositing.effects.inputs import path_key
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.records import CompositorRecord, EffectScale, ResultOverBase
+from rasm.compositing.operations.blending import BLEND, OPACITY
+from rasm.compositing.operations.filters import denoised, filtered, ranked
+from rasm.compositing.operations.masks import LUMINANCE, luminance, luminance_group
+from rasm.compositing.render_layers.recombination import LightGroups, Lobes, Recombined, TermFilter, TERMS
+from rasm.compositing.stacks.graph import TermFiltering
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.snapshots.records import Snapshot
+from rasm.nodes.expressions.choices import menu, switched, where
+from rasm.nodes.expressions.placement import group_input, place_group
+from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector
+from rasm.nodes.graphs.groups import build_group
+from rasm.nodes.graphs.topology import NodeGroup
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.stock import StockInput
 from rasm.records.faults import Outcome
+from rasm.render_outputs.view_layers.passes import denoising_guides, Family, PassRequest
 
 from ..grade.exposure import LATER, later
 
@@ -122,7 +129,7 @@ def denoiser(luminance: NodeGroup) -> Outcome[NodeGroup]:
         Group with filtered and firefly-cleaned outputs, or graph faults.
     """
     image = group_input(COLOR_INPUT.key, bpy.types.NodeSocketColor)
-    level = placed(luminance, {COLOR_INPUT.key: image}, LUMINANCE.key)
+    level = place_group(luminance, {COLOR_INPUT.key: image}, LUMINANCE.key)
     rank, lit = 4, 0.0001
     fourth, valid = ranked(level, RING, rank)
     marked = (level > fourth * group_input(path_key(FIREFLIES, THRESHOLD))) * (1.0 - (level < lit)) * (1.0 - (valid < float(rank)))
@@ -132,7 +139,7 @@ def denoiser(luminance: NodeGroup) -> Outcome[NodeGroup]:
     normal = switched(albedo.at(FULLY_GUIDED.name), (0.0, 0.0, 0.0), group_input(NORMAL.key, bpy.types.NodeSocketVector))
     interface = Interface(outputs=(COLOR_RESULT, NOISY), inputs=(COLOR_INPUT, ALBEDO, NORMAL, *FILTER.inputs), panels=(FIREFLIES,))
     result = denoised(cleaned, albedo=albedo, normal=normal, hdr=group_input(HDR.key, bpy.types.NodeSocketBool), prefilter=group_input(PREFILTER.key), quality=group_input(QUALITY.key))
-    return built("denoiser", interface, {COLOR_RESULT.key: result, NOISY.key: cleaned}, bpy.types.CompositorNodeTree)
+    return build_group("denoiser", interface, {COLOR_RESULT.key: result, NOISY.key: cleaned}, bpy.types.CompositorNodeTree)
 
 
 def guide_passes(render: Expr, outputs: Mapping[str, str], family: Option[Family] = NOTHING) -> tuple[Term, Term]:
@@ -145,7 +152,7 @@ def placed_filter(group: NodeGroup, read: Callable[[Key], Scalar], filter_at: Ke
     """Places the denoiser group over a source, its filter controls read under `filter_at` and the firefly controls at the record root."""
     albedo, normal = guides
     controls = {socket.key: read(item_key(filter_at, socket.key)) for socket in FILTER.inputs} | {key: read(key) for key, _, _, _ in Interface(panels=(FIREFLIES,)).walked()}
-    return placed(group, {COLOR_INPUT.key: source, ALBEDO.key: albedo, NORMAL.key: normal} | controls, COLOR_RESULT.key)
+    return place_group(group, {COLOR_INPUT.key: source, ALBEDO.key: albedo, NORMAL.key: normal} | controls, COLOR_RESULT.key)
 
 
 # --- [LAYERS]

@@ -11,26 +11,33 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.commands.operators import Answer, Call, Done, Operator, Unchanged
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.rna.paths import rooted
-from rasm.blender.data.rna.snapshots import Snapshot
-from rasm.blender.nodes.interface import Interface, Socket
-from rasm.blender.nodes.terms import Expr
-from rasm.blender.render.color import spaces
-from rasm.blender.render.color.spaces import DISPLAY_NODE, DisplayFollowing, viewed
-from rasm.blender.render.compositor.color_ops import convert_to_display, eetf
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix
-from rasm.blender.render.compositor.entries import Named
-from rasm.blender.render.compositor.holds import Holds
-from rasm.blender.render.compositor.inputs import entered, GraphInputs
-from rasm.blender.render.compositor.viewers import READ
-from rasm.imaging.analysis.metering import pq_peak
-from rasm.imaging.color.colorimetry import ST2084_CONSTANTS
-from rasm.imaging.color.processors import color_space, converted, DisplayView, pq
-from rasm.imaging.files.buffers import unassociated
-from rasm.imaging.files.images import ImageFile
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.operators import Operator
+from rasm.addons.commands.results import Answer, Done, Unchanged
+from rasm.addons.lifecycle.identity import Identity
+from rasm.compositing.color.displays import DISPLAY_NODE, display_nodes, DisplayFollowing, scene_view
+from rasm.compositing.color.transforms import convert_to_display, eetf
+from rasm.compositing.effects.entries import Named
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.holds import Holds
+from rasm.compositing.effects.inputs import entered
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.snapshots.records import Snapshot
+from rasm.image_data.color import views
+from rasm.image_data.color.views import viewed
+from rasm.nodes.expressions.terms import Expr
+from rasm.nodes.interfaces.declarations import Interface
+from rasm.nodes.interfaces.ports import Socket
+from rasm.rasters.analysis.metering import pq_peak
+from rasm.rasters.color.colorimetry import ST2084_CONSTANTS
+from rasm.rasters.color.processors import color_space, converted, pq
+from rasm.rasters.color.viewing import DisplayView
+from rasm.rasters.files.buffers import unassociated
+from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import combined, Fault, Outcome, Reason
+from rasm.render_sessions.editors.viewers import READ
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -75,7 +82,7 @@ def unformed(scene: bpy.types.Scene) -> Outcome[Snapshot]:
 
 
 def view_snapshot(view: DisplayView) -> Snapshot:
-    return Snapshot.of(bpy.types.Scene, {path: setting for path, setting in spaces.view_members(view).items() if path[0] == "view_settings"})
+    return Snapshot.of(bpy.types.Scene, {path: setting for path, setting in views.view_members(view).items() if path[0] == "view_settings"})
 
 
 def store_followed(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCompositorEffect, _node: bpy.types.CompositorNodeConvertToDisplay, view: DisplayView) -> Outcome[bool]:
@@ -85,7 +92,7 @@ def store_followed(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.
 
 def displays(identity: Identity, scene: bpy.types.Scene) -> tuple[tuple[bpy.types.SceneCompositorEffect, bpy.types.CompositorNodeConvertToDisplay], ...]:
     """Returns the scene's formation entries in stack order, each with the Convert to Display node its group owns."""
-    return spaces.displays(identity, scene, entries=formation.entries(identity, scene))
+    return display_nodes(identity, scene, entries=formation.entries(identity, scene))
 
 
 def formed_view(identity: Identity, scene: bpy.types.Scene) -> Outcome[Option[DisplayView]]:
@@ -95,7 +102,7 @@ def formed_view(identity: Identity, scene: bpy.types.Scene) -> Outcome[Option[Di
 
 def current_view(identity: Identity, scene: bpy.types.Scene) -> Outcome[DisplayView]:
     """Returns the earliest formation entry's view, else the scene's."""
-    return spaces.current_view(identity, scene, reader=formed_view)
+    return scene_view(identity, scene, reader=formed_view)
 
 
 def displayed_frame(identity: Identity, scene: bpy.types.Scene, plane: NDArray[numpy.float32], source: str, config: PyOpenColorIO.Config) -> Outcome[ImageFile]:

@@ -1,0 +1,12 @@
+"""Render session failures."""
+
+from enum import StrEnum
+
+
+class SessionReason(StrEnum):
+    """Render session failures."""
+
+    INVALID_OCIO_CONFIG = "{subject} has invalid OpenColorIO configuration ({member})"
+
+
+__all__ = ["SessionReason"]

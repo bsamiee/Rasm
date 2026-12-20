@@ -11,30 +11,37 @@ import bpy
 from expression import Ok, Option, Some
 import msgspec
 
-from rasm.blender.data.lifecycle.identity import Identity, Key
-from rasm.blender.data.rna.conditions import Present
-from rasm.blender.data.rna.descriptors import Descriptor
-from rasm.blender.nodes.content import Ramp, Stop
-from rasm.blender.nodes.expressions import EXPRESSIONS
-from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
-from rasm.blender.nodes.items import MenuItem, MenuItems
-from rasm.blender.nodes.stock import StockInput
-from rasm.blender.nodes.terms import Expr, math, mixed, repeat_zone, Scalar, switched, Term, vector, xyz
-from rasm.blender.nodes.textures import Noise
-from rasm.blender.render.compositor.coordinates import dimensions
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, depth_precise
-from rasm.blender.render.compositor.emission import Emission, emission, emitted, emitter, Gradient, Tint
-from rasm.blender.render.compositor.filters import glare, highlight, HIGHLIGHTS
-from rasm.blender.render.compositor.inputs import captured, chosen, entry_input, GraphInputs, path_key, valued
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, hashed, SEED
-from rasm.blender.render.compositor.optics import Sighted
-from rasm.blender.render.compositor.procedural import bases, Basis, Perlin, textured
-from rasm.blender.render.compositor.shapes import coverage, rotated
-from rasm.blender.render.layers.passes import PassRequest
-from rasm.blender.scene.cameras import camera_type
-from rasm.imaging.geometry.lenses import Aperture, fringed
-from rasm.imaging.sampling.tiles import stream
+from rasm.addons.lifecycle.identity import Identity
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import captured, chosen, entry_input, path_key, valued
+from rasm.compositing.effects.installation import CompositorEffect, depth_precise
+from rasm.compositing.effects.records import CompositorRecord
+from rasm.compositing.operations.coordinates import dimensions
+from rasm.compositing.operations.emission import Emission, emission, emitted, emitter, Gradient, Tint
+from rasm.compositing.operations.filters import glare, highlight, HIGHLIGHTS
+from rasm.compositing.operations.motion import CLOCK, Clock, clocked, hashed, SEED
+from rasm.compositing.operations.optics import Sighted
+from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
+from rasm.compositing.operations.shapes import coverage, rotated
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.rna.conditions import Present
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.nodes.controls.ramps import Ramp, Stop
+from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.regions import repeat_zone
+from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.textures import Noise
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.stock import StockInput
+from rasm.rasters.geometry.apertures import Aperture
+from rasm.rasters.geometry.lenses import fringed
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import accumulated, combined, Outcome, paired
+from rasm.render_outputs.view_layers.passes import PassRequest
+from rasm.scene_editing.cameras.settings import camera_type
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

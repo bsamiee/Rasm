@@ -4,18 +4,18 @@ from functools import cache, partial
 from importlib import resources
 from pathlib import Path
 
-import bpy
 from expression import option
 import msgspec
 import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.nodes.terms import Expr, vector
-from rasm.blender.render.compositor.luts import tabled
-from rasm.imaging.color.luts import cube_split, Lattice, Logarithmic
-from rasm.imaging.color.processors import called, color_space, processor, staged
-from rasm.imaging.files.buffers import applied
+from rasm.compositing.color.luts import tabled
+from rasm.image_data.color.configuration import bundled_config
+from rasm.nodes.expressions.terms import Expr, vector
+from rasm.rasters.color.lattices import cube_split, Lattice, Logarithmic
+from rasm.rasters.color.processors import called, color_space, processor, staged
+from rasm.rasters.files.buffers import applied
 from rasm.records.faults import Fault, joined, Outcome, Reason
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -23,14 +23,6 @@ from rasm.records.faults import Fault, joined, Outcome, Reason
 
 def required_stage[T: PyOpenColorIO.Transform](name: str, kind: type[T], transform: PyOpenColorIO.Transform, /) -> Outcome[T]:
     return staged(kind, transform).to_result_with(partial(Fault.of, Reason.ABSENT, name, member=kind))
-
-
-def bundled_colormanagement() -> Outcome[Path]:
-    """Locates the OCIO config of Blender's bundled color management."""
-    name = PyOpenColorIO.OCIO_CONFIG_DEFAULT_NAME + PyOpenColorIO.OCIO_CONFIG_DEFAULT_FILE_EXT
-    return option.of_optional(
-        next((candidate for kind in ("LOCAL", "SYSTEM") if (candidate := Path(bpy.utils.resource_path(kind)) / "datafiles" / "colormanagement" / name).is_file()), None)
-    ).to_result_with(partial(Fault.of, Reason.ABSENT, "Blender colormanagement", member=name))
 
 
 @cache
@@ -67,7 +59,7 @@ def neutral_table(key: str, color: Expr, config: PyOpenColorIO.Config) -> Outcom
         lattice, plane, shift = held
         return tabled(key, "Khronos PBR Neutral", lattice, plane, vector("ADD", color, (shift,) * 3), config)
 
-    return bundled_colormanagement().bind(neutral_lut).bind(rendered)
+    return bundled_config().bind(neutral_lut).bind(rendered)
 
 
 @cache

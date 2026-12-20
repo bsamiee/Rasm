@@ -13,29 +13,34 @@ from expression import Ok, Some
 import msgspec
 import PyOpenColorIO
 
-from rasm.blender.data.ids.images import Tag
-from rasm.blender.nodes.expressions import EXPRESSIONS
-from rasm.blender.nodes.images import Loaded
-from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
-from rasm.blender.nodes.items import MenuItem, MenuItems
-from rasm.blender.nodes.stock import StockInput
-from rasm.blender.nodes.terms import Expr, math, mixed, repeat_zone, Scalar, switched, Term, vector, where, xyz
-from rasm.blender.nodes.textures import Noise
-from rasm.blender.render.compositor.color_ops import with_alpha
-from rasm.blender.render.compositor.coordinates import Border, dimensions, extended, FrameSpace, uv_mapped
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, precise
-from rasm.blender.render.compositor.filters import blurred
-from rasm.blender.render.compositor.inputs import GraphInputs, path_key
-from rasm.blender.render.compositor.masks import luminance
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, hashed, origin, SEED
-from rasm.blender.render.compositor.procedural import bases, Basis, Perlin, textured
-from rasm.blender.render.compositor.shapes import PROFILE, profiled, rotated
-from rasm.blender.render.compositor.workspace import FilePath
-from rasm.imaging.color.processors import GRAY
-from rasm.imaging.geometry.arithmetic import smoothstep
-from rasm.imaging.sampling.integration import placement, Population
-from rasm.imaging.sampling.tiles import stream
+from rasm.compositing.color.transforms import with_alpha
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import path_key
+from rasm.compositing.effects.installation import CompositorEffect, precise
+from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.operations.coordinates import Border, dimensions, extended, FrameSpace, uv_mapped
+from rasm.compositing.operations.filters import blurred
+from rasm.compositing.operations.masks import luminance
+from rasm.compositing.operations.motion import CLOCK, Clock, clocked, hashed, origin, SEED
+from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
+from rasm.compositing.operations.shapes import PROFILE, profiled, rotated
+from rasm.image_data.sources.tags import Tag
+from rasm.nodes.controls.images import Loaded
+from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.choices import switched, where
+from rasm.nodes.expressions.regions import repeat_zone
+from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.textures import Noise
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.stock import StockInput
+from rasm.rasters.color.processors import GRAY
+from rasm.rasters.geometry.arithmetic import smoothstep
+from rasm.rasters.sampling.integration import placement, Population
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import combined, Outcome
+from rasm.render_sessions.editors.fields import FilePath
 
 from ..grade.exposure import LATER, later
 

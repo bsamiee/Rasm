@@ -13,30 +13,37 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import scipy
 
-from rasm.blender.commands.modal import Travel
-from rasm.blender.data.ids.images import Tag
-from rasm.blender.data.ids.ownership import Ownership, Saved
-from rasm.blender.data.ids.references import Handle
-from rasm.blender.data.lifecycle.identity import Identity, Key
-from rasm.blender.data.lifecycle.registration import Acquisitions
-from rasm.blender.data.rna.conditions import Setting
-from rasm.blender.data.rna.descriptors import Descriptor
-from rasm.blender.data.rna.paths import rna_definition, root_in
-from rasm.blender.nodes.images import Generated
-from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
-from rasm.blender.nodes.stock import StockInput
-from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, vector, xyz
-from rasm.blender.render.color.spaces import working_space
-from rasm.blender.render.compositor import filters
-from rasm.blender.render.compositor.coordinates import dimensions, shorter, uv_mapped
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Prepared, Stage
-from rasm.blender.render.compositor.filters import blurred, convolved, highlight, HIGHLIGHTS
-from rasm.blender.render.compositor.inputs import entered, entry_value, GraphInputs, path_key
-from rasm.blender.ui.drawing.canvas import Rect
-from rasm.blender.ui.elements.gizmos import Drag, Gizmo, GizmoGroup, Shape
-from rasm.blender.ui.images.views import framed
-from rasm.imaging.geometry.frames import Raster
-from rasm.imaging.sampling.tiles import Pupil, Specks
+from rasm.addons.input.gestures import Travel
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.registration.declarations import Acquisitions
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import entered, entry_value, path_key
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.records import CompositorRecord, Prepared, Stage, StagedEffect
+from rasm.compositing.operations import filters
+from rasm.compositing.operations.coordinates import dimensions, shorter, uv_mapped
+from rasm.compositing.operations.filters import blurred, convolved, highlight, HIGHLIGHTS
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.ids.ownership import Ownership, Saved
+from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.rna.conditions import Setting
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.paths import rna_definition, root_in
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.elements.gizmos.groups import Gizmo, GizmoGroup
+from rasm.editors.elements.gizmos.shapes import Drag, Shape
+from rasm.editors.images.views import framed
+from rasm.image_data.color.views import working_space
+from rasm.image_data.sources.tags import Tag
+from rasm.nodes.controls.images import Generated
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector, xyz
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.stock import StockInput
+from rasm.rasters.geometry.apertures import Pupil
+from rasm.rasters.geometry.frames import Raster
+from rasm.rasters.sampling.noise import Specks
 from rasm.records.faults import Outcome, typed
 from rasm.records.stores import content_hash
 
@@ -110,7 +117,7 @@ class BloomRingGizmoGroup(msgspec.Struct, frozen=True, kw_only=True):
         return (GizmoGroup(key=self.key, space="IMAGE_EDITOR", gizmos=(handle,), read=partial(read_bloom_ring, identity), condition=Some(ACTIVE_NODE_GIZMO)),)
 
 
-class Glare(CompositorRecord, frozen=True, kw_only=True):
+class Glare(StagedEffect, frozen=True, kw_only=True):
     """Whole-frame point spread from photopic veiling glare and 31-band aperture diffraction."""
 
     pupil: Annotated[Pupil, msgspec.Meta(description="Iris spectral diffraction")] = Pupil()
@@ -128,7 +135,7 @@ class Glare(CompositorRecord, frozen=True, kw_only=True):
         return Ok(Some(stage.rasters))
 
 
-class StarGlare(CompositorRecord, frozen=True, kw_only=True):
+class StarGlare(StagedEffect, frozen=True, kw_only=True):
     """Diffraction stars around bright highlights."""
 
     pupil: Annotated[Pupil, msgspec.Meta(description="Iris spectral diffraction")] = Pupil()

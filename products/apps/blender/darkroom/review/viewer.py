@@ -13,20 +13,32 @@ from expression.collections import seq
 import gpu
 import msgspec
 
-from rasm.blender.commands.modal import Modal, Travel
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
-from rasm.blender.data.ids.references import Handle
-from rasm.blender.data.lifecycle.registration import Resource
-from rasm.blender.data.rna.conditions import Setting
-from rasm.blender.data.rna.descriptors import Descriptor, Value, written
-from rasm.blender.data.rna.paths import RnaPath, rooted
-from rasm.blender.data.rna.snapshots import assigned, Snapshot
-from rasm.blender.render.color.spaces import NO_LOOK
-from rasm.blender.render.outputs.results import active_render_slot
-from rasm.blender.ui.drawing.canvas import Align, Canvas, ColorTransfer, draw_batch, FontStyle, quad_batch, quad_info, Rect
-from rasm.blender.ui.resources.theme import Color
-from rasm.blender.ui.screens.areas import AreaRef, Located, reached, render_viewer_image
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.operators import Empty, Operator
+from rasm.addons.commands.results import Answer, Done
+from rasm.addons.input.gestures import Travel
+from rasm.addons.input.modal import Modal
+from rasm.addons.registration.resources import Resource
+from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.rna.conditions import Setting
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.edits import assigned
+from rasm.datablocks.rna.paths import RnaPath, rooted
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import written
+from rasm.datablocks.snapshots.records import Snapshot
+from rasm.editors.drawing.canvas import Canvas
+from rasm.editors.drawing.fonts import Align, FontStyle
+from rasm.editors.drawing.image_transfer import ColorTransfer
+from rasm.editors.drawing.programs import quad_batch, quad_info
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.drawing.state import draw_batch
+from rasm.editors.images.render_viewer import render_viewer_image
+from rasm.editors.resources.theme import Color
+from rasm.editors.screens.areas import AreaRef, Located, reached
+from rasm.image_data.color.views import NO_LOOK
 from rasm.records.faults import Fault, joined, Outcome, Reason
+from rasm.render_sessions.capture.results import active_render_slot
 
 if TYPE_CHECKING:
     from bpy.stub_internal import rna_enums
@@ -76,12 +88,10 @@ class LoupeState(msgspec.Struct, frozen=True, kw_only=True, eq=False):
     def drawn(self, canvas: Canvas) -> None:
         """Magnifies image pixels under the cursor."""
         diameter = min(canvas.metrics.unit * 8.0, 0.75 * min(canvas.extent.width, canvas.extent.height))
-        match canvas.pointer:
-            case Some((x, y)) if canvas.extent.contains(x, y) and diameter > 4.0:
-                view = canvas.region.view2d.region_to_view(x, y)
-                u, v = float(view[0]), float(view[1])
-                if 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0:
-                    canvas.clipped(canvas.extent, partial(self.draw_sample, canvas, (x, y), (u, v), diameter))
+        for x, y in canvas.pointer.filter(lambda point: diameter > 4.0 and canvas.extent.contains(*point)).to_list():
+            u, v = canvas.region.view2d.region_to_view(x, y)
+            if 0.0 <= u <= 1.0 and 0.0 <= v <= 1.0:
+                canvas.clipped(canvas.extent, partial(self.draw_sample, canvas, (x, y), (u, v), diameter))
 
     def draw_sample(self, canvas: Canvas, center: tuple[float, float], uv: tuple[float, float], diameter: float, /) -> None:
         """Composites the magnifier and its caption at a visible image coordinate."""

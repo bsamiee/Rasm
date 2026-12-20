@@ -5,23 +5,28 @@ from typing import Final, override
 import bpy
 from expression import Ok, Some
 
-from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
-from rasm.blender.nodes.terms import Expr, math, mixed, switched, vector, where, xyz
-from rasm.blender.nodes.textures import MapRange, Noise
-from rasm.blender.render.compositor.color_ops import with_alpha
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, depth_precise, Mix, precise
-from rasm.blender.render.compositor.emission import Emission, emission, emitted, Incandescence
-from rasm.blender.render.compositor.filters import blurred
-from rasm.blender.render.compositor.inputs import FRAME_METERS, GraphInputs, path_key
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, SEED
-from rasm.blender.render.compositor.optics import chief_ray
-from rasm.blender.render.compositor.procedural import bases, Basis, Perlin, textured
-from rasm.blender.render.compositor.shapes import turned
-from rasm.blender.scene.cameras import camera_type
-from rasm.imaging.color.colorimetry import srgb_eotf
-from rasm.imaging.color.processors import GRAY
-from rasm.imaging.sampling.tiles import stream
+from rasm.compositing.color.transforms import with_alpha
+from rasm.compositing.effects.camera_inputs import FRAME_METERS
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import path_key
+from rasm.compositing.effects.installation import CompositorEffect, depth_precise, precise
+from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.operations.emission import Emission, emission, emitted, Incandescence
+from rasm.compositing.operations.filters import blurred
+from rasm.compositing.operations.motion import CLOCK, Clock, clocked, SEED
+from rasm.compositing.operations.optics import chief_ray
+from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
+from rasm.compositing.operations.shapes import turned
+from rasm.nodes.expressions.choices import switched, where
+from rasm.nodes.expressions.terms import Expr, math, mixed, vector, xyz
+from rasm.nodes.expressions.textures import MapRange, Noise
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.ports import Socket
+from rasm.rasters.color.colorimetry import srgb_eotf
+from rasm.rasters.color.processors import GRAY
+from rasm.rasters.sampling.noise import stream
 from rasm.records.faults import Outcome
+from rasm.scene_editing.cameras.settings import camera_type
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

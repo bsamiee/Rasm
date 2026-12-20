@@ -1,0 +1,49 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-compositing"
+version           = "0.1.0"
+description       = "Compositor effects, layer stacks, render pass graphs and sequencer strips"
+classifiers       = ["Private :: Do Not Upload"]
+import-names      = ["rasm.compositing"]
+import-namespaces = ["rasm"]
+requires-python   = "==3.13.*"
+
+dependencies = [
+    "expression>=7.0",
+    "msgspec>=0.23.0",
+    "numpy",
+    "opencolorio",
+    "openimageio",
+    "psdtags",
+    "rasm-addons",
+    "rasm-blend-files",
+    "rasm-datablocks",
+    "rasm-editors",
+    "rasm-image-data",
+    "rasm-materials",
+    "rasm-nodes",
+    "rasm-rasters",
+    "rasm-records",
+    "rasm-render-jobs",
+    "rasm-render-outputs",
+    "rasm-scene-editing",
+    "typing-extensions",
+]
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-compositing"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/compositing" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../../pyproject.toml"

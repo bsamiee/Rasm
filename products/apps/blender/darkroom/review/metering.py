@@ -18,51 +18,67 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.commands.keymaps import Button, Chord
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
-from rasm.blender.commands.placements import Placement
-from rasm.blender.data.ids.references import Handle
-from rasm.blender.data.lifecycle.events import updated
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.lifecycle.registration import Acquisitions, Declaration, DepsgraphHandler, FileHandlerHook, Resource, SceneHandler, Subscription
-from rasm.blender.data.lifecycle.scheduler import Scheduler
-from rasm.blender.data.rna.conditions import Job, Setting
-from rasm.blender.data.rna.descriptors import converted_value, Descriptor
-from rasm.blender.data.rna.paths import root_in, rooted
-from rasm.blender.data.rna.snapshots import assigned
-from rasm.blender.render.color.spaces import viewed, working_space
-from rasm.blender.render.compositor.effects import CompositorEffect
-from rasm.blender.render.compositor.entries import Enabled
-from rasm.blender.render.compositor.inputs import entered, entry_value, path_key
-from rasm.blender.render.compositor.viewers import READ
-from rasm.blender.render.outputs.results import INTERMEDIATES
-from rasm.blender.render.previews import queue
-from rasm.blender.render.previews.fingerprints import HotFingerprint, REVISIONS
-from rasm.blender.render.previews.queue import Latest, PreviewFeed, PreviewQueue, Rank
-from rasm.blender.render.previews.runtime import PreviewScene, Sampling
-from rasm.blender.scene.cameras import CameraProjection, matrix_rows
-from rasm.blender.settings.attachments import Attachment
-from rasm.blender.ui.drawing.canvas import Canvas, Control, draw_batch, FontStyle, programs, Rect
-from rasm.blender.ui.drawing.handlers import Overlay, Signal
-from rasm.blender.ui.drawing.offscreen import DEFAULT_FALLBACK_SIDE, LUMINANCE_REDUCERS, LuminanceHistogram, Offscreen, OFFSCREENS
-from rasm.blender.ui.elements.panels import Child, Panel
-from rasm.blender.ui.elements.tools import Tool, Tools
-from rasm.blender.ui.images.regions import FrameRegion, Picked, picking, QuadEdit
-from rasm.blender.ui.layout.rows import Layout, OperatorButton
-from rasm.blender.ui.layout.sections import Section
-from rasm.blender.ui.layout.stores import Store
-from rasm.blender.ui.layout.text import Label
-from rasm.blender.ui.resources.theme import display_color, Metrics, Spacing
-from rasm.blender.ui.screens.areas import AreaQuery, AreaRef, Located
-from rasm.blender.ui.screens.projection import capture_projection
-from rasm.imaging.analysis.metering import Meter, Samples
-from rasm.imaging.color.colorimetry import bradford_matrix
-from rasm.imaging.color.luts import Lattice, Logarithmic
-from rasm.imaging.color.processors import basis, DisplayView, GRAY, processor, WorkingSpace
-from rasm.imaging.files.buffers import applied
-from rasm.imaging.files.images import ImageFile
-from rasm.imaging.geometry.frames import Quad, Region
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.operators import Empty, Operator
+from rasm.addons.commands.placements import Placement
+from rasm.addons.commands.results import Answer, Done
+from rasm.addons.input.keymaps import Button, Chord
+from rasm.addons.lifecycle.callbacks import DepsgraphHandler, FileHandlerHook, SceneHandler, Subscription
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.lifecycle.scheduler import Scheduler
+from rasm.addons.registration.declarations import Acquisitions, Declaration
+from rasm.addons.registration.resources import Resource
+from rasm.addons.settings.attachments import Attachment
+from rasm.compositing.effects.entries import Enabled
+from rasm.compositing.effects.inputs import entered, entry_value, path_key
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.datablocks.evaluation.transforms import matrix_rows
+from rasm.datablocks.evaluation.updates import updated
+from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.rna.conditions import Job, Setting
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.edits import assigned
+from rasm.datablocks.rna.paths import root_in, rooted
+from rasm.datablocks.rna.values import converted_value
+from rasm.editors.drawing.canvas import Canvas
+from rasm.editors.drawing.controls import Control
+from rasm.editors.drawing.fonts import FontStyle
+from rasm.editors.drawing.handlers import Overlay, Signal
+from rasm.editors.drawing.luminance import DEFAULT_FALLBACK_SIDE, LUMINANCE_REDUCERS, LuminanceHistogram
+from rasm.editors.drawing.offscreen import Offscreen, OFFSCREENS
+from rasm.editors.drawing.programs import programs
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.drawing.state import draw_batch
+from rasm.editors.elements.panels import Child, Panel
+from rasm.editors.elements.tools import Tool, Tools
+from rasm.editors.images.regions import FrameRegion, Picked, picking, QuadEdit
+from rasm.editors.layout.buttons import OperatorButton
+from rasm.editors.layout.rows import Layout
+from rasm.editors.layout.sections import Section
+from rasm.editors.layout.stores import Store
+from rasm.editors.layout.text import Label
+from rasm.editors.resources.theme import display_color, Metrics, Spacing
+from rasm.editors.screens.areas import AreaQuery, AreaRef, Located
+from rasm.image_data.color.views import viewed, working_space
+from rasm.rasters.analysis.metering import Meter, Samples
+from rasm.rasters.color.colorimetry import bradford_matrix
+from rasm.rasters.color.lattices import Lattice, Logarithmic
+from rasm.rasters.color.processors import basis, GRAY, processor, WorkingSpace
+from rasm.rasters.color.viewing import DisplayView
+from rasm.rasters.files.buffers import applied
+from rasm.rasters.files.images import ImageFile
+from rasm.rasters.geometry.frames import Quad, Region
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason, typed
+from rasm.render_sessions.capture.results import INTERMEDIATES
+from rasm.render_sessions.editors.viewers import READ
+from rasm.render_sessions.previews.cache import PreviewCache
+from rasm.render_sessions.previews.pending import PreviewJob, PreviewPriority
+from rasm.render_sessions.previews.revisions import PreviewState, REVISIONS
+from rasm.render_sessions.previews.runtime import PreviewScene
+from rasm.render_sessions.previews.sampling import Sampling
+from rasm.render_sessions.previews.scheduling import PreviewFeed, PreviewQueue
+from rasm.scene_editing.cameras.projection import CameraProjection
+from rasm.scene_editing.viewport.capture import capture_projection, viewport_texture
 
 from ..catalog import effect_chain
 from ..effects.grade.exposure import exposure, gain, STOPS
@@ -114,7 +130,7 @@ class Metering(bpy.types.PropertyGroup):
 class ViewportDigest(msgspec.Struct, frozen=True, kw_only=True):
     """Scene revision, camera matrices, shading mode, and meter settings."""
 
-    fingerprint: HotFingerprint
+    fingerprint: PreviewState
     layer: int
     shading: str
     compositor: str
@@ -177,7 +193,7 @@ class Viewport(msgspec.Struct, frozen=True, kw_only=True):
 
 
 class Reading(msgspec.Struct, frozen=True):
-    """Latest visible measurement and generation eligible for agreement."""
+    """PreviewCache visible measurement and generation eligible for agreement."""
 
     stops: float
     token: object | None
@@ -204,7 +220,7 @@ class Observation(msgspec.Struct, frozen=True, eq=False):
 
 # --- [STATE] ----------------------------------------------------------------------------
 
-INVERSES: Final = Resource[Latest[int, Sampling, PyOpenColorIO.CPUProcessor]](made=lambda _identity: nullcontext(Latest()))
+INVERSES: Final = Resource[PreviewCache[int, Sampling, PyOpenColorIO.CPUProcessor]](made=lambda _identity: nullcontext(PreviewCache()))
 READINGS: Final = Resource[dict[Handle[bpy.types.Scene], Reading]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _readings: {}))
 SIGNAL: Final = Resource[Signal](made=lambda _identity: nullcontext(Signal()))
 DIGESTS: Final = Resource[dict[tuple[int, tuple[AreaRef, int]], ViewportDigest]](made=lambda _identity: nullcontext({}), renewed=Some(lambda _held: {}))
@@ -405,15 +421,15 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
         )
 
     @staticmethod
-    def jobs(identity: Identity, context: bpy.types.Context) -> Outcome[tuple[queue.Job, ...]]:
+    def jobs(identity: Identity, context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
         """Returns lattice sampling per followed window scene whose formation inverse is absent."""
         inverses, config = INVERSES[identity], PyOpenColorIO.GetCurrentConfig()
 
-        def queued(request: Sampling) -> tuple[queue.Job, ...]:
+        def queued(request: Sampling) -> tuple[PreviewJob, ...]:
             _, token, cached = inverses.wanting(request.scene.uid, request, same=lambda prior, wanted: prior == wanted and wanted.cached)
-            return () if cached.is_some() else (queue.Job(place=request.scene.uid, key=token, rank=Rank.SHOWN, run=partial(AutoExposure.inverted, identity, request, token)),)
+            return () if cached.is_some() else (PreviewJob(place=request.scene.uid, key=token, rank=PreviewPriority.SHOWN, run=partial(AutoExposure.inverted, identity, request, token)),)
 
-        def wanted(viewports: tuple[Viewport, ...]) -> Outcome[tuple[queue.Job, ...]]:
+        def wanted(viewports: tuple[Viewport, ...]) -> Outcome[tuple[PreviewJob, ...]]:
             live = {(view.at.window.scene.session_uid, view.target) for view in viewports}
             for samples in (DIGESTS[identity], PENDING[identity]):
                 seq.iter(samples.__delitem__)(samples.keys() - live)
@@ -424,7 +440,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
             active = {scene: entries for scene in sources if (entries := AutoExposure.viewport_entries(identity, scene))}
             sampled = {Handle.of(scene) for scene in active}
 
-            def planned(_: None) -> Outcome[tuple[queue.Job, ...]]:
+            def planned(_: None) -> Outcome[tuple[PreviewJob, ...]]:
                 requests = (Sampling.of(config, scene, entries, Some(viewed(scene))).map(queued) for scene, entries in active.items())
                 return accumulated(requests).map(lambda batches: tuple(chain.from_iterable(batches)))
 
@@ -456,7 +472,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
             reduce = partial(reducer.reduce, luma_weights=weights, middle=middle)
 
             def captured(projection: CameraProjection) -> Outcome[LuminanceHistogram]:
-                return OFFSCREENS[identity].viewport_texture(surface, at, projection, reduce, do_color_management=managed)
+                return viewport_texture(OFFSCREENS[identity], surface, at, projection, reduce, do_color_management=managed)
 
             def score(histogram: LuminanceHistogram) -> Outcome[Option[float]]:
                 return log_luminance(histogram, view=view, inverse=inverse, compensation=compensation, weights=weights).map(partial(histogram_stops, histogram, meter))
@@ -519,10 +535,12 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
             key, digest = observation.key, observation.digest
             pending = PENDING[identity]
             match request:
-                case Observation() if pending.get(key) is not request:
-                    return Ok(None)
-                case Handle() if not observation.needed(identity):
-                    return Ok(None)
+                case Observation():
+                    needed = pending.get(key) is request
+                case Handle():
+                    needed = observation.needed(identity)
+            if not needed:
+                return Ok(None)
             pending[key] = observation
 
             try:
@@ -629,7 +647,7 @@ class AutoExposure(msgspec.Struct, frozen=True, kw_only=True):
         with (
             identity.scheduler.deferred(partial(self.stepped, identity)) as step,
             Scheduler(identity.telemetry.logged, min_interval=0.12) as meter_scheduler,
-            Latest.invalidating(identity, INVERSES, lambda request, _scene: not request.cached, SIGNAL[identity].fired) as lifecycle,
+            PreviewCache.invalidating(identity, INVERSES, lambda request, _scene: not request.cached, SIGNAL[identity].fired) as lifecycle,
             meter_scheduler.deferred(measure, abandon=partial(discard_meter_demand, identity)) as schedule_viewport,
         ):
 

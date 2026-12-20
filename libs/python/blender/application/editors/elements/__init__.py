@@ -1,0 +1,1 @@
+"""Native Blender editor declarations."""

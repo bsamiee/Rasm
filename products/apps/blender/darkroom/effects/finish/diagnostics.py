@@ -11,24 +11,30 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 from scipy.ndimage import affine_transform
 
-from rasm.blender.data.ids.images import loaded, Tag
-from rasm.blender.nodes.groups import placed
-from rasm.blender.nodes.images import Loaded
-from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
-from rasm.blender.nodes.items import MenuItem
-from rasm.blender.nodes.reconcile import NodeGroup
-from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, vector, xyz
-from rasm.blender.render.color.buffers import normalized
-from rasm.blender.render.color.spaces import working_space
-from rasm.blender.render.compositor.color_ops import COLOR_INPUT, extreme, with_alpha
-from rasm.blender.render.compositor.coordinates import PixelGrid, uv_mapped
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, precise, Prepared, Stage
-from rasm.blender.render.compositor.inputs import FRAME_ASPECT, FRAME_SCALE, GraphInputs, path_key, toggled, value
-from rasm.blender.render.compositor.masks import ASPECT_SOCKET, centered_stroke, KEY, KEYING, luminance, relayed, SCALE_SOCKET
-from rasm.imaging.analysis.metering import Reach, Samples
-from rasm.imaging.color.processors import converted, GRAY
-from rasm.imaging.files.buffers import pixels
-from rasm.imaging.files.images import ImageFile
+from rasm.compositing.color.transforms import COLOR_INPUT, extreme, with_alpha
+from rasm.compositing.effects.camera_inputs import FRAME_ASPECT, FRAME_SCALE
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import path_key, toggled, value
+from rasm.compositing.effects.installation import CompositorEffect, precise
+from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, Stage, StagedEffect
+from rasm.compositing.operations.coordinates import PixelGrid, uv_mapped
+from rasm.compositing.operations.masks import ASPECT_SOCKET, centered_stroke, KEY, KEYING, luminance, relayed, SCALE_SOCKET
+from rasm.image_data.color.views import working_space
+from rasm.image_data.pixels.conversion import normalized
+from rasm.image_data.sources.files import loaded
+from rasm.image_data.sources.tags import Tag
+from rasm.nodes.controls.images import Loaded
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.placement import place_group
+from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, vector, xyz
+from rasm.nodes.graphs.topology import NodeGroup
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.ports import Socket
+from rasm.rasters.analysis.metering import Reach, Samples
+from rasm.rasters.color.processors import converted, GRAY
+from rasm.rasters.files.buffers import pixels
+from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, joined, Outcome
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
@@ -131,14 +137,14 @@ class Isolation(CompositorRecord, frozen=True, kw_only=True):
             return with_alpha(mixed(outline, mixed(outside, source, exterior), shell.input(OUTLINE_COLOR)), 1.0)
 
         def placed_key(panel: InterfacePanel, group: NodeGroup) -> Expr:
-            return placed(group, relayed(lambda key: frame[key] if key in frame else shell.input(panel, key), group.interface), KEY.key)
+            return place_group(group, relayed(lambda key: frame[key] if key in frame else shell.input(panel, key), group.interface), KEY.key)
 
         return accumulated(build(shell.config).map(partial(placed_key, panel)) for panel, (_, _, build) in zip(KEY_PANELS, KEYING, strict=True)).map(built)
 
     requested = staticmethod(precise)
 
 
-class Difference(CompositorRecord, frozen=True, kw_only=True):
+class Difference(StagedEffect, frozen=True, kw_only=True):
     """Displays unchanged RGB at half intensity and shows the sign and magnitude of changes."""
 
     prepared_when: ClassVar[Socket | None] = AUTO_GAIN

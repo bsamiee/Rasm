@@ -350,6 +350,13 @@ def _install_archive(source: Path, profile: Path, log: Path, environment: Mappin
             raise RuntimeError("\n".join(fault.message for fault in faults))
 
 
+def extension_environment(profile: Path, archive: Path, blender_bin: str, /) -> Mapping[str, str]:
+    """Install an extension in a separate profile for processes that modify add-on preferences."""
+    environment = _profile_environment(profile)
+    _install_archive(archive, profile, profile / "install.log", environment, (blender_bin, "--offline-mode", "--factory-startup"))
+    return environment
+
+
 def run_blender_pytest(
     pytest_args: Sequence[str] = (),
     /,
@@ -485,4 +492,4 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 # --- [EXPORTS] --------------------------------------------------------------------------
 
-__all__ = ["GpuBackend", "RunMode", "SessionResult", "SessionVerdict", "collect_profile_faults", "main", "run_blender_pytest"]
+__all__ = ["GpuBackend", "RunMode", "SessionResult", "SessionVerdict", "collect_profile_faults", "extension_environment", "main", "run_blender_pytest"]

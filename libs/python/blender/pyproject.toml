@@ -24,10 +24,10 @@ dev   = [
     "imaging-stubs",
     "materialx>=1.39.6",                                    # Host module for the generated MaterialX submodule stubs
     "scipy-stubs",
-    "types-networkx",
+    "types-defusedxml",
     "types-psutil",
 ]
-test  = ["rasm-testing"]
+test  = ["defusedxml", "rasm-testing"]
 bench = [{ include-group = "test" }, "rasm-testing[bench]"]
 
 # --- [UV] -------------------------------------------------------------------------------
@@ -79,25 +79,44 @@ required-environments   = [
 
 [tool.uv.workspace]
 members = [
-    "*",
+    "application/*",
+    "authoring/*",
+    "imaging/*",
+    "rendering/*",
+    "scenes/*",
     "../../../products/apps/blender/*",
     "../../../tests/benchmarks/python/blender/*",
-    "../../../tests/libs/python/blender/*",
+    "../../../tests/libs/python/blender/extension",
+    "../../../tests/libs/python/blender/imaging/*",
+    "../../../tests/libs/python/blender/rendering/*",
+    "../../../tests/libs/python/blender/scenes/*",
     "../../../tests/libs/python/stubs/imaging-stubs",
     "../../../tests/products/apps/blender/*",
     "../../../tests/support/python/blender_host",
 ]
 
 [tool.uv.sources]
-imaging-stubs     = { path = "../stubs/imaging-stubs", editable = false }
-rasm-blender-host = { workspace = true }
-rasm-extension    = { workspace = true }
-rasm-imaging      = { workspace = true }
-rasm-records      = { workspace = "../../.." }
-rasm-rendering    = { workspace = true }
-rasm-telemetry    = { workspace = "../../.." }
-rasm-testing      = { workspace = "../../.." }
-refurb-taraz      = { workspace = "../../.." }
+imaging-stubs        = { path = "../stubs/imaging-stubs", editable = false }
+rasm-addons          = { workspace = true }
+rasm-blend-files     = { workspace = true }
+rasm-blender-host    = { workspace = true }
+rasm-compositing     = { workspace = true }
+rasm-datablocks      = { workspace = true }
+rasm-editors         = { workspace = true }
+rasm-image-data      = { workspace = true }
+rasm-lighting        = { workspace = true }
+rasm-materials       = { workspace = true }
+rasm-nodes           = { workspace = true }
+rasm-rasters         = { workspace = true }
+rasm-records         = { workspace = "../../.." }
+rasm-render-jobs     = { workspace = true }
+rasm-render-outputs  = { workspace = true }
+rasm-render-sessions = { workspace = true }
+rasm-scene-editing   = { workspace = true }
+rasm-telemetry       = { workspace = "../../.." }
+rasm-testing         = { workspace = "../../.." }
+rasm-textures        = { workspace = true }
+refurb-taraz         = { workspace = "../../.." }
 
 # --- [TY] -------------------------------------------------------------------------------
 

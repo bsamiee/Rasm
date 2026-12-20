@@ -15,27 +15,34 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.data.lifecycle.identity import Identity, Key
-from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.nodes.graph import RESULT
-from rasm.blender.nodes.groups import grouped, placed
-from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, Socket
-from rasm.blender.nodes.items import MenuItem
-from rasm.blender.nodes.matrices import composed, inverted, matrix, transformed
-from rasm.blender.nodes.stock import StockInput
-from rasm.blender.nodes.terms import Expr, math, mixed, vector, where, xyz
-from rasm.blender.render.color.spaces import ColorSpace, EXPOSURE
-from rasm.blender.render.compositor.color_ops import AXES, nonnegative, preserved, spanned
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, Prepared, Stage
-from rasm.blender.render.compositor.inputs import captured, entered, GraphInputs, value, valued
-from rasm.blender.render.compositor.luts import tabled, TILES
-from rasm.blender.render.compositor.viewers import READ
-from rasm.imaging.analysis.metering import Extent, Samples
-from rasm.imaging.color.film import Film
-from rasm.imaging.color.processors import GRAY, REC709_SCENE, rendering_basis
-from rasm.imaging.files.buffers import pixels
-from rasm.imaging.files.images import ImageFile
+from rasm.addons.lifecycle.identity import Identity
+from rasm.compositing.color.luts import tabled, TILES
+from rasm.compositing.color.transforms import AXES, nonnegative, preserved, spanned
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import captured, entered, value, valued
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, Stage, StagedEffect
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.rna.values import Value
+from rasm.image_data.color.views import ColorSpace, EXPOSURE
+from rasm.nodes.expressions.choices import where
+from rasm.nodes.expressions.placement import place_group
+from rasm.nodes.expressions.terms import Expr, math, mixed, vector, xyz
+from rasm.nodes.geometry.matrices import composed, inverted, matrix, transformed
+from rasm.nodes.graphs.groups import grouped
+from rasm.nodes.graphs.topology import RESULT
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.interfaces.stock import StockInput
+from rasm.rasters.analysis.metering import Extent, Samples
+from rasm.rasters.color.film import Film
+from rasm.rasters.color.processors import GRAY, REC709_SCENE, rendering_basis
+from rasm.rasters.files.buffers import pixels
+from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.render_sessions.editors.viewers import READ
 
 from .tables import neutral_table, tony_lut
 
@@ -119,7 +126,7 @@ STOCK: Final = Socket(key="stock", kind=bpy.types.NodeSocketMenu, description="N
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class ToneCurve(CompositorRecord, frozen=True, kw_only=True):
+class ToneCurve(StagedEffect, frozen=True, kw_only=True):
     """Scene-linear to display-linear curve applied per rendering channel, its rendering primaries moving from a base colorspace."""
 
     space: ColorSpace = PyOpenColorIO.ROLE_SCENE_LINEAR
@@ -135,7 +142,7 @@ class ToneCurve(CompositorRecord, frozen=True, kw_only=True):
         return white_panel(stage.values).bind(lambda found: found.map(partial(read_white, stage)).default_value(Ok(NOTHING)))
 
 
-class Hable(CompositorRecord, frozen=True, kw_only=True):
+class Hable(StagedEffect, frozen=True, kw_only=True):
     """Hable's Uncharted 2 response with independent coefficients and a scene white in stops."""
 
     @override
@@ -255,7 +262,7 @@ def curved(shell: GraphInputs, basis: NDArray[numpy.float64], /) -> Expr:
     shaped = shell.menu(
         CURVE,
         cases={
-            panel.item: xyz(*(placed(group.group, {level.key: rendering[axis], **inputs}, RESULT) for axis in AXES))
+            panel.item: xyz(*(place_group(group.group, {level.key: rendering[axis], **inputs}, RESULT) for axis in AXES))
             for group, panel in CASES
             for level, *parameters in (group.group.interface.inputs,)
             for inputs in ({socket.key: shell.input(panel, socket) for socket in parameters},)
