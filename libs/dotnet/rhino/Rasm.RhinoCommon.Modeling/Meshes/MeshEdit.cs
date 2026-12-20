@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Deformation;
-using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Geometry.MeshRefinements;

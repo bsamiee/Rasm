@@ -15,19 +15,19 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.UI;
-using Rasm.UI.Accessibility;
-using Rasm.UI.Controls;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Editing.Values;
-using Rasm.UI.Interfaces;
-using Rasm.UI.Layout;
-using Rasm.UI.Media;
-using Rasm.UI.Parts;
-using Rasm.UI.Plotting;
-using Rasm.UI.Styling;
+using Rasm.Presentation;
+using Rasm.Presentation.Accessibility;
+using Rasm.Presentation.Controls;
+using Rasm.Presentation.Editing;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Editing.Quantities;
+using Rasm.Presentation.Editing.Values;
+using Rasm.Presentation.Interfaces;
+using Rasm.Presentation.Layout;
+using Rasm.Presentation.Media;
+using Rasm.Presentation.Parts;
+using Rasm.Presentation.Plotting;
+using Rasm.Presentation.Styling;
 using Rhino;
 using SkiaSharp;
 using UnitsNet.Units;
@@ -904,7 +904,7 @@ internal static class EffectRows {
                         : new View.Flex(PhysicalAxis.Horizontal, Caption.Stretched(PhysicalAxis.Horizontal),
                             new Reading<T>(bound) { Style = new(None) { Opacity = Ink } }) { Gap = Gap.Row }),
                 }
-                : Fault.Of(UIReason.Derived, Property.Key).Throw<Field<Effect>>();
+                : Fault.Of(PresentationReason.Derived, Property.Key).Throw<Field<Effect>>();
     }
 
     private sealed record Parameter(DarkroomState Room, Property<Effect> Property, Effect Effect, Field<Effect> Field, bool Proof) : IShapeReader<Field<Effect>> {
@@ -1138,7 +1138,7 @@ internal static class EffectRows {
     private static EffectEdit.Insert Insertion(EffectChain stack, Effect effect) {
         HashSet<Guid> used = toHashSet(stack.Effects.Map(static effect => effect.Id) + stack.Unread.Map(static effect => effect.Id));
         Guid id = Enumerable.InfiniteSequence(0, 1)
-            .Select(at => Rasm.Data.ContentKeys.Of(nameof(EffectEdit.Insert), hash => hash.Id(effect.Kind.Id).Integer(at)).Id)
+            .Select(at => Rasm.Storage.ContentKeys.Of(nameof(EffectEdit.Insert), hash => hash.Id(effect.Kind.Id).Integer(at)).Id)
             .First(candidate => candidate != Guid.Empty && !used.Contains(candidate));
         return new(effect with { Id = id });
     }
@@ -1262,7 +1262,7 @@ internal static class EffectRows {
 
     public static Func<RhinoDoc, StateSource<EffectChain>, HostView.Section> Section { get; } = static (_, source) => new HostView.Section {
         Identity = typeof(DarkroomEffect),
-        Presentation = new Presentation(nameof(Darkroom)),
+        Presentation = new CommandPresentation(nameof(Darkroom)),
         Children = [Seq(new Group<EffectChain>(
             new Items<EffectChain, Effect>(Property.Of(static (EffectChain stack) => stack.Effects) with {
                 Write = Some<Func<EffectChain, Seq<Effect>, Fin<EffectChain>>>(static (stack, effects) => Edited(stack, stack.Effects, effects)),

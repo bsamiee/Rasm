@@ -5,8 +5,8 @@ using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
 using Rasm.Geometry;
-using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Interfaces;
+using Rasm.Presentation.Editing.Quantities;
+using Rasm.Presentation.Interfaces;
 
 namespace Arches.Profiles;
 

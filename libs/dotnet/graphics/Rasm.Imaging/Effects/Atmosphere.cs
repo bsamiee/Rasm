@@ -9,9 +9,9 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Editing.Values;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Editing.Quantities;
+using Rasm.Presentation.Editing.Values;
 using UnitsNet;
 using Wacton.Unicolour;
 

@@ -4,9 +4,8 @@ using System.Text;
 using Darkroom.Looks;
 using Darkroom.Output;
 using NodaTime;
-using Rasm.Data;
-using Rasm.Data.Files;
-using Rasm.Data.Records;
+using Rasm.Storage.Files;
+using Rasm.Storage.Records;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Quantization;
@@ -19,7 +18,7 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.UI;
 using Rasm.Traversals;
-using Rasm.UI.Interfaces;
+using Rasm.Presentation.Interfaces;
 using Rhino;
 
 namespace Darkroom.Queue;
@@ -314,7 +313,7 @@ internal static class KeptFrames {
                            frame.Keep(DarkroomPlugIn.Clock, staging[KeptSize.Picture.File, s_layers], side, stamp)).As()
                        from kept in FilePublication.Serialized(folder, EntryName(entry), (from last in IO.lift(() =>
                                Rows(folder, entry, Some(number.To())).Select(static row => row.Generation).DefaultIfEmpty().Max())
-                                                                                          from available in IO.lift(Fault.Unless(last < long.MaxValue, DataReason.Invalid, (entry, number, last)))
+                                                                                          from available in IO.lift(Fault.Unless(last < long.MaxValue, StorageReason.Invalid, (entry, number, last)))
                                                                                           let generation = long.Max(last + 1, DarkroomPlugIn.Clock.GetUtcNow().UtcTicks)
                                                                                           from target in IO.lift(FolderPath.From(Path.Combine(MomentFolder(folder, entry, number.To()), Suffix(generation))))
                                                                                           from parent in IO.lift(() => Directory.CreateDirectory(MomentFolder(folder, entry, number.To())))

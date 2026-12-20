@@ -1,5 +1,4 @@
-using Rasm.Data;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Commands;
@@ -9,8 +8,8 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
+using Rasm.Presentation.Editing;
+using Rasm.Presentation.Editing.Properties;
 using Rhino;
 using Rhino.DocObjects;
 

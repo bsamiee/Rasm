@@ -17,7 +17,7 @@ using Rasm.RhinoCommon.Render.Views;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
-using Rasm.UI.Editing;
+using Rasm.Presentation.Editing;
 using Rhino;
 using Rhino.Display;
 using Rhino.Render;

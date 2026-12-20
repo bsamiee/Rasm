@@ -8,8 +8,8 @@ using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
-using Rasm.UI.Hosting;
-using Rasm.UI.Media;
+using Rasm.Presentation.Hosting;
+using Rasm.Presentation.Media;
 using Rhino.ApplicationSettings;
 using Wacton.Unicolour;
 
@@ -60,7 +60,7 @@ internal sealed class StyleEnvironment(
     private static readonly Func<bool, Unicolour> s_grounds =
         memoUnsafe<bool, Unicolour>(static dark => RhinoTheme.ToUnicolour(AppearanceSettings.GetDefaultState(dark).ViewportBackgroundColor));
 
-    internal static IO<StyleEnvironment> Of(Option<Rasm.UI.Styling.SolvedTheme> theme, Option<StyleEnvironment> prior) {
+    internal static IO<StyleEnvironment> Of(Option<Rasm.Presentation.Styling.SolvedTheme> theme, Option<StyleEnvironment> prior) {
         LanguageExt.HashSet<DisplayChoice> choices = theme.Map(static held => held.Host.Choices).IfNone(HashSet<DisplayChoice>());
         return IO.lift(() => (Face: WidgetStyle.DefaultFace(theme), Culture: theme.Map(static held => held.Host.Format.Culture)
             .IfNone(static () => CultureInfo.GetCultureInfo(AppearanceSettings.LanguageIdentifier)))).Bind(text =>

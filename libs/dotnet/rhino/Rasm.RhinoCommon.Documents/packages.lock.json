@@ -234,26 +234,13 @@
         "resolved": "11.0.0-beta02",
         "contentHash": "H7tOPLuTPmkP8THymqTT3vZtXFBYQ3EG0i3WpPQh9nFPLDX9OkI6qihiUXV106ceg4nRPa1QytJaz3mh00ChfA=="
       },
-      "rasm.data": {
+      "rasm.diagnostics": {
         "type": "Project",
         "dependencies": {
-          "BitFaster.Caching": "[2.6.1, )",
-          "CommunityToolkit.HighPerformance": "[8.4.2, )",
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
-          "LanguageExt.Parsec": "[5.0.0-beta-78, )",
-          "LanguageExt.Streaming": "[5.0.0-beta-78, )",
-          "Nerdbank.MessagePack": "[1.5.70-alpha, )",
-          "NodaTime": "[3.3.7, )",
-          "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
-          "PolyType": "[2.0.0-rc.4, )",
-          "Rasm.Telemetry.Api": "[0.1.0, )",
-          "Rasm.Traversals": "[0.1.0, )",
-          "System.Formats.Cbor": "[11.0.1, )",
-          "System.IO.Hashing": "[11.0.1, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
-          "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
-          "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
-          "linq2db": "[6.6.0, )"
+          "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
+          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
       },
       "rasm.drafting": {
@@ -268,23 +255,7 @@
           "UnitsNet": "[6.0.0-pre021, )"
         }
       },
-      "rasm.telemetry.api": {
-        "type": "Project",
-        "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78.2, )",
-          "Microsoft.Extensions.Logging.Abstractions": "[10.0.16, )",
-          "Microsoft.Extensions.Telemetry.Abstractions": "[11.1.0, )",
-          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
-        }
-      },
-      "rasm.traversals": {
-        "type": "Project",
-        "dependencies": {
-          "LanguageExt.Core": "[5.0.0-beta-78.2, )",
-          "QuikGraph": "[2.5.0, )"
-        }
-      },
-      "rasm.ui": {
+      "rasm.presentation": {
         "type": "Project",
         "dependencies": {
           "BitFaster.Caching": "[2.6.1, )",
@@ -306,7 +277,7 @@
           "PolyType": "[2.0.0-rc.4, )",
           "ProjNET": "[2.1.0, )",
           "QuikGraph": "[2.5.0, )",
-          "Rasm.Telemetry.Api": "[0.1.0, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Singulink.Collections.Weak": "[3.0.3, )",
           "SkiaSharp": "[4.159.0, )",
@@ -326,6 +297,35 @@
           "UnitsNet": "[6.0.0-pre021, )",
           "Wacton.Unicolour": "[8.0.0, )",
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
+        }
+      },
+      "rasm.storage": {
+        "type": "Project",
+        "dependencies": {
+          "BitFaster.Caching": "[2.6.1, )",
+          "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "LanguageExt.Core": "[5.0.0-beta-78.2, )",
+          "LanguageExt.Parsec": "[5.0.0-beta-78, )",
+          "LanguageExt.Streaming": "[5.0.0-beta-78, )",
+          "Nerdbank.MessagePack": "[1.5.70-alpha, )",
+          "NodaTime": "[3.3.7, )",
+          "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
+          "PolyType": "[2.0.0-rc.4, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
+          "Rasm.Traversals": "[0.1.0, )",
+          "System.Formats.Cbor": "[11.0.1, )",
+          "System.IO.Hashing": "[11.0.1, )",
+          "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
+          "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
+          "UnitsNet.Serialization.SystemTextJson": "[6.0.0-pre021, )",
+          "linq2db": "[6.6.0, )"
+        }
+      },
+      "rasm.traversals": {
+        "type": "Project",
+        "dependencies": {
+          "LanguageExt.Core": "[5.0.0-beta-78.2, )",
+          "QuikGraph": "[2.5.0, )"
         }
       },
       "BitFaster.Caching": {

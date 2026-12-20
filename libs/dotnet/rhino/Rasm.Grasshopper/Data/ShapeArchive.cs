@@ -4,7 +4,7 @@ using Grasshopper2.Types.Assistant;
 using GrasshopperIO;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.UI.Editing.Properties;
+using Rasm.Presentation.Editing.Properties;
 
 namespace Rasm.Grasshopper.Data;
 

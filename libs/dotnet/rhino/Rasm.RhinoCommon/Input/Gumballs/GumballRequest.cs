@@ -7,7 +7,7 @@ using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Traversals;
-using Rasm.UI.Editing;
+using Rasm.Presentation.Editing;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;

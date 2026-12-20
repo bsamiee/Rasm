@@ -36,12 +36,12 @@
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../../../../libs/dotnet/collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/graphics/Rasm.Metal/Rasm.Metal.csproj" />
         <ProjectReference Include="../../../../../libs/dotnet/rhino/Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI.Eto/Rasm.UI.Eto.csproj" />
-        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.UI/Rasm.UI.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Presentation.Eto/Rasm.Presentation.Eto.csproj" />
+        <ProjectReference Include="../../../../../libs/dotnet/ui/Rasm.Presentation/Rasm.Presentation.csproj" />
     </ItemGroup>
 </Project>

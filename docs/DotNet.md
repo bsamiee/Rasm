@@ -45,10 +45,10 @@ Files of the .NET workspace and the change each owns:
 |  [35]   | `libs/typescript/developer/nx/msbuild/`                    | `MsbuildAnalyzer`, run by `@rasm/nx/msbuild` for both plugins              |
 |  [36]   | `products/developer/nx/dotnet/`                            | `@rasm/nx-dotnet` plugin and executors                                     |
 |  [37]   | `products/developer/nx/rhino/`                             | `@rasm/nx-rhino` plugin: Yak pack, install, push, registry versions        |
-|  [38]   | `libs/dotnet/data/Rasm.Data/`                              | Storage operations, codecs, memory, folders and remote stores              |
-|  [39]   | `libs/dotnet/data/Rasm.Data.Sqlite/`                       | SQLite files and in-memory databases, full-text and vector search          |
-|  [40]   | `libs/dotnet/data/Rasm.Data.S3/`                           | Bucket objects, conditional writes and staged file sets                    |
-|  [41]   | `libs/dotnet/data/Rasm.Data.Server/`                       | PostgreSQL, ClickHouse, Valkey and tiered caches                           |
+|  [38]   | `libs/dotnet/data/Rasm.Storage/`                           | Storage operations, codecs, memory, folders and remote stores              |
+|  [39]   | `libs/dotnet/data/Rasm.Sqlite/`                            | SQLite files and in-memory databases, full-text and vector search          |
+|  [40]   | `libs/dotnet/data/Rasm.S3/`                                | Bucket objects, conditional writes and staged file sets                    |
+|  [41]   | `libs/dotnet/data/Rasm.Databases/`                         | PostgreSQL, ClickHouse, Valkey and tiered caches                           |
 |  [42]   | `libs/dotnet/rhino/Rasm.RhinoCommon.Documents/`            | Document sessions, edits, undo, archives and Rhino store addresses         |
 
 Storage and document lifetimes:

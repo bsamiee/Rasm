@@ -4,7 +4,6 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
-using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.DocObjects;

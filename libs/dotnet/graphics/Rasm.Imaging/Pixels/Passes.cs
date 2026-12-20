@@ -12,7 +12,7 @@ using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
-using Rasm.UI.Editing.Values;
+using Rasm.Presentation.Editing.Values;
 using UnitsNet;
 
 namespace Rasm.Imaging.Pixels;

@@ -43,7 +43,7 @@ public closed record ToolbarPlacement {
     }
 }
 
-public sealed record ToolbarDefinition(Presentation Presentation, Seq<Seq<CommandItem<Macro>>> Groups) {
+public sealed record ToolbarDefinition(CommandPresentation Presentation, Seq<Seq<CommandItem<Macro>>> Groups) {
     public Guid Id(Guid file) => Uuid.NewNameBased(file, $"tool_bar/{Presentation.Name}");
 }
 
@@ -56,7 +56,7 @@ public sealed record ToolbarTab(ToolbarDefinition Toolbar) {
         => Identity.IfNone(() => RuiFile.ItemId(container, "tool_bar_group_item", index));
 }
 
-public sealed record ToolbarContainer(Presentation Presentation, IterableNE<ToolbarTab> Tabs) {
+public sealed record ToolbarContainer(CommandPresentation Presentation, IterableNE<ToolbarTab> Tabs) {
     public ToolbarPlacement Placement { get; init; } = new ToolbarPlacement.Docked(DockSide.Top);
     public bool Visible { get; init; } = true;
     public bool HidesSingleTab { get; init; }

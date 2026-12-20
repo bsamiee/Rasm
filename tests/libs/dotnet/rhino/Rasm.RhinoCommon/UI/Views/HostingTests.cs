@@ -6,7 +6,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.UI.Editing;
+using Rasm.Presentation.Editing;
 using Rhino;
 using Rhino.UI;
 using Xunit;
@@ -17,7 +17,7 @@ namespace Rasm.RhinoCommon.Tests.UI.Views;
 public sealed class CountPanel(RhinoDoc document) : DefinedPanel<CountPanel>(document), IDefined<HostView.Panel> {
     public static HostView.Panel Definition { get; } = new() {
         Identity = typeof(CountPanel),
-        Presentation = new Presentation(nameof(CountPanel)),
+        Presentation = new CommandPresentation(nameof(CountPanel)),
         Children = [new Counter()],
     };
 
@@ -95,7 +95,7 @@ public sealed class HostingTests {
         Preference<int> preference = Preference.Of(value.ValueIO, next => value.SwapIO(_ => next).Map(unit));
         HostView.Page definition = new() {
             Identity = typeof(CountPanel),
-            Presentation = new Presentation(nameof(Defaults)),
+            Presentation = new CommandPresentation(nameof(Defaults)),
             Kind = PageDialog.DocumentProperties,
             Commit = static held => new CommitMode.Deferred(held),
             Children = [new Defaults(preference.State)],

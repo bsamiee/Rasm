@@ -2,7 +2,6 @@ using System.Collections.Specialized;
 using System.Drawing;
 using System.IO.Hashing;
 using System.Runtime.CompilerServices;
-using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;

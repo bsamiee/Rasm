@@ -1,7 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Drawing;
 using Microsoft.VisualStudio.Threading;
-using Rasm.Data;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;

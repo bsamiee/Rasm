@@ -3,9 +3,9 @@ using Metal;
 using Rasm.Metal;
 using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Documents;
-using Rasm.UI.Eto.Panes;
-using Rasm.UI.Media;
-using Rasm.UI.Rendering;
+using Rasm.Presentation.Eto.Panes;
+using Rasm.Presentation.Media;
+using Rasm.Presentation.Rendering;
 using SkiaSharp;
 
 namespace Rasm.RhinoCommon.UI.Panes;

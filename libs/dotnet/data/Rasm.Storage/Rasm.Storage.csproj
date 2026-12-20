@@ -1,0 +1,71 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- [PROPERTIES] ──────────────────────────────────────────────────────────────── -->
+
+    <PropertyGroup Label="Package Metadata">
+        <Version>0.1.0</Version>
+        <Description>Composable storage operations for documents, records, blobs, staged files, and caches</Description>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Target Framework">
+        <TargetFramework />
+        <TargetFrameworks>$(RepoTargetFramework);$(ToolTargetFramework)</TargetFrameworks>
+    </PropertyGroup>
+
+    <PropertyGroup Label="Compiler">
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+
+    <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
+
+    <ItemGroup Label="Compiler">
+        <PackageReference Include="PolySharp" />
+    </ItemGroup>
+
+    <ItemGroup Label="Functional Programming">
+        <PackageReference Include="LanguageExt.Core" />
+        <PackageReference Include="LanguageExt.Parsec" />
+        <PackageReference Include="LanguageExt.Streaming" />
+    </ItemGroup>
+
+    <ItemGroup Label="Domain Modeling">
+        <PackageReference Include="PolyType" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions" />
+        <PackageReference Include="Thinktecture.Runtime.Extensions.Json" />
+    </ItemGroup>
+
+    <ItemGroup Label="Time">
+        <PackageReference Include="NodaTime" />
+        <PackageReference Include="NodaTime.Serialization.SystemTextJson" />
+    </ItemGroup>
+
+    <ItemGroup Label="Identifiers and Hashing">
+        <PackageReference Include="System.IO.Hashing" />
+    </ItemGroup>
+
+    <ItemGroup Label="Memory and Concurrency">
+        <PackageReference Include="CommunityToolkit.HighPerformance" />
+    </ItemGroup>
+
+    <ItemGroup Label="Quantities">
+        <PackageReference Include="UnitsNet.Serialization.SystemTextJson" />
+    </ItemGroup>
+
+    <ItemGroup Label="Algorithms and Data Structures">
+        <PackageReference Include="BitFaster.Caching" />
+    </ItemGroup>
+
+    <ItemGroup Label="Serialization">
+        <PackageReference Include="Nerdbank.MessagePack" />
+        <PackageReference Include="System.Formats.Cbor" />
+    </ItemGroup>
+
+    <ItemGroup Label="Data Storage">
+        <PackageReference Include="linq2db" />
+    </ItemGroup>
+
+    <ItemGroup Label="Workspace Projects">
+        <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
+        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+    </ItemGroup>
+</Project>

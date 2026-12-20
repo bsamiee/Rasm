@@ -9,7 +9,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
-using Rasm.UI.Editing;
+using Rasm.Presentation.Editing;
 using Rhino.ApplicationSettings;
 using Rhino.UI;
 using Rhino.UI.Theme;

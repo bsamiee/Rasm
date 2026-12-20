@@ -4,7 +4,7 @@ using NodaTime;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Testing;
-using Rasm.UI.Editing;
+using Rasm.Presentation.Editing;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Settings;

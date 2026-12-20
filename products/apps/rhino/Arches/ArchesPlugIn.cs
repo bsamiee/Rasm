@@ -16,7 +16,7 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.UI.Editing.Values;
+using Rasm.Presentation.Editing.Values;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
@@ -98,7 +98,7 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
 
     // --- [PLUG_IN]
 
-    private static readonly Presentation s_title = new(nameof(Arches));
+    private static readonly CommandPresentation s_title = new(nameof(Arches));
 
     private static readonly Seq<CommandDefinition> s_actions = [ArchEditing.Edit, ArchEditing.Thrust, WallOpening.Definition, ArchEditing.Stones];
 

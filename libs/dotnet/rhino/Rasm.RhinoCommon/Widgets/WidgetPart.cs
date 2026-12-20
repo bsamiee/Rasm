@@ -1,7 +1,7 @@
 using Rasm.RhinoCommon.Input;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Styling;
+using Rasm.Presentation.Editing;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Styling;
 using Rhino;
 using Rhino.DocObjects;
 

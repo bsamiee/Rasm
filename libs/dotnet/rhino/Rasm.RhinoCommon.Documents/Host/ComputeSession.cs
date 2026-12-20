@@ -9,7 +9,6 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime;
-using Rasm.Telemetry;
 using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Documents.Host;

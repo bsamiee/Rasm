@@ -18,7 +18,7 @@ using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
-using Rasm.UI.Editing.Properties;
+using Rasm.Presentation.Editing.Properties;
 using Rhino;
 using Rhino.DocObjects;
 using SuperLinq;

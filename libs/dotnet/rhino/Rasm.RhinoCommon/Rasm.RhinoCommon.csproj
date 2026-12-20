@@ -114,14 +114,14 @@
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Include="../../data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Imaging/Rasm.Imaging.csproj" />
         <ProjectReference Include="../../graphics/Rasm.Metal/Rasm.Metal.csproj" />
-        <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
-        <ProjectReference Include="../../runtime/Rasm.Telemetry/Rasm.Telemetry.csproj" />
-        <ProjectReference Include="../../ui/Rasm.UI.Eto/Rasm.UI.Eto.csproj" />
-        <ProjectReference Include="../../ui/Rasm.UI/Rasm.UI.csproj" />
+        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../observability/Rasm.Telemetry/Rasm.Telemetry.csproj" />
+        <ProjectReference Include="../../ui/Rasm.Presentation.Eto/Rasm.Presentation.Eto.csproj" />
+        <ProjectReference Include="../../ui/Rasm.Presentation/Rasm.Presentation.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
     </ItemGroup>
 

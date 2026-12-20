@@ -7,7 +7,7 @@ using System.Text;
 using System.Xml;
 using System.Xml.Linq;
 using LanguageExt.ClassInstances;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -55,7 +55,7 @@ internal sealed record Translations(Seq<(XName Locale, HashMap<EqStringOrdinal, 
         ]);
 }
 
-internal sealed record RuiScript(Guid Id, Option<string> Text, Option<Macro> Macro, Presentation Presentation);
+internal sealed record RuiScript(Guid Id, Option<string> Text, Option<Macro> Macro, CommandPresentation Presentation);
 
 internal sealed record RuiElement(XElement Element, Seq<RuiScript> Scripts, Seq<IconResource> Art);
 
@@ -65,7 +65,7 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
 
     public Guid ToolbarId(ToolbarDefinition toolbar, HostPlatforms scope) => scope == toolbar.Presentation.Platforms ? toolbar.Id(Id) : Uuid.NewNameBased(toolbar.Id(Id), scope.Key);
 
-    public Fin<RuiScript> Script(Option<Macro> macro, Presentation presentation)
+    public Fin<RuiScript> Script(Option<Macro> macro, CommandPresentation presentation)
         => macro.Traverse(static held => held.Text).As().Map(text => new RuiScript(
             Uuid.NewNameBased(Id, "macro_item/" + string.Concat(
                 Seq<Option<string>>(presentation.Name, text, presentation.Caption, presentation.Help.Map(static help => "/" + help),

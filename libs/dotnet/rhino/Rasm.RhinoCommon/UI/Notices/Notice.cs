@@ -41,7 +41,7 @@ public closed record Notice {
 
     public sealed record TextWindow(LocalizeStringPair Title, string Text) : Notice;
 
-    public sealed record Tray(Presentation Presentation, Seq<Seq<CommandItem<IO<Unit>>>> Groups) : Notice {
+    public sealed record Tray(CommandPresentation Presentation, Seq<Seq<CommandItem<IO<Unit>>>> Groups) : Notice {
         public Option<CommandItem<IO<Unit>>.Run> Primary { get; init; }
     }
 

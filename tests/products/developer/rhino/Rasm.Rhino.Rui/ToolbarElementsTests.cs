@@ -4,7 +4,7 @@ using System.Xml.Linq;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.Testing;
-using Rasm.UI.Editing.Properties;
+using Rasm.Presentation.Editing.Properties;
 using Rhino;
 using Xunit;
 
@@ -61,7 +61,7 @@ public sealed class ToolbarElementsTests {
         ToolbarDefinition tools = new("Tools", [[item]]);
         Guid sidebarTab = Guid.NewGuid();
         ToolbarContainer sidebar = new("Side", IterableNE.create(new ToolbarTab(output) { Identity = Some(sidebarTab) }, new ToolbarTab(queue)));
-        ToolbarContainer owner = new(new Presentation("Layout") { Platforms = HostPlatforms.Mac }, IterableNE.create(new ToolbarTab(tools) { Sidebar = Some(sidebar) }));
+        ToolbarContainer owner = new(new CommandPresentation("Layout") { Platforms = HostPlatforms.Mac }, IterableNE.create(new ToolbarTab(tools) { Sidebar = Some(sidebar) }));
 
         XDocument document = RuiDocument.Of(typeof(ToolbarElementsTests).Assembly, new RuiFile { Containers = [owner] }, []).ThrowIfFail();
 
@@ -78,7 +78,7 @@ public sealed class ToolbarElementsTests {
 
     [Fact]
     public void EachPlatformOpensTheSameFlyoutButRunsItsFirstAvailableCommand() {
-        CommandItem<Macro>.Run windows = new(new Presentation("Print") { Platforms = HostPlatforms.Windows }, new Macro("Print", []));
+        CommandItem<Macro>.Run windows = new(new CommandPresentation("Print") { Platforms = HostPlatforms.Windows }, new Macro("Print", []));
         CommandItem<Macro>.Run both = new("Preview", new Macro("PrintDisplay", []));
         CommandItem<Macro>.Choice choice = new("Output", [windows, both]);
         RuiFile file = new() { Toolbars = [new("Layout", [[choice]])] };
@@ -105,7 +105,7 @@ public sealed class ToolbarElementsTests {
         ToolbarDefinition bar = new("Days", (PropertyItems.Of(command, day) with {
             Stops = [DayOfWeek.Monday],
             Alternate = [centered.To(value: true)],
-            Presented = static value => new Presentation(value.ToString()) { Help = "Monday, at its start" },
+            Presented = static value => new CommandPresentation(value.ToString()) { Help = "Monday, at its start" },
         }).Groups);
 
         XDocument document = RuiDocument.Of(typeof(ToolbarElementsTests).Assembly, new RuiFile { Toolbars = [bar] }, [command]).ThrowIfFail();

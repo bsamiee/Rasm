@@ -6,7 +6,6 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using NodaTime;
-using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Collections;
@@ -108,9 +107,9 @@ internal sealed class DictionaryInterpreter(
             Some: data => (owner.HasUserData ? owner.UserData.Find(data.GetType()) : null) switch {
                 AttachedDocuments held => (held.Documents, Some(held)),
                 null when !_transferred.Value && owner.UserData.Add(data) => ignore(_transferred.Swap(static _ => true)).Return((data.Documents, Some(data))),
-                _ => Fault.Of(DataReason.AccessDenied, (Owner: owner.GetType(), Slot: name)),
+                _ => Fault.Of(StorageReason.AccessDenied, (Owner: owner.GetType(), Slot: name)),
             },
-            None: () => Optional(owner.UserDictionary).ToFin(Fault.Of(DataReason.AccessDenied, (Owner: owner.GetType(), Slot: name)))
+            None: () => Optional(owner.UserDictionary).ToFin(Fault.Of(StorageReason.AccessDenied, (Owner: owner.GetType(), Slot: name)))
                 .Map(static dictionary => (dictionary, Option<AttachedDocuments>.None)));
 
     // --- [DOCUMENTS]
@@ -122,22 +121,22 @@ internal sealed class DictionaryInterpreter(
             .Map(static found => IO.pure(found));
 
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => from supported in Fault.Unless(when.IsNone, DataReason.Unsupported, (name, collection, key, when))
-           from valid in Fault.Unless(name.Length > 0 && collection.Length > 0 && key.Length > 0, DataReason.Invalid, (name, collection, key))
+        => from supported in Fault.Unless(when.IsNone, StorageReason.Unsupported, (name, collection, key, when))
+           from valid in Fault.Unless(name.Length > 0 && collection.Length > 0 && key.Length > 0, StorageReason.Invalid, (name, collection, key))
            select Hosted(Now.Bind(at => IO.lift(() =>
                    from entry in content.Dictionary
                    from stamped in Fault.Unless(entry.Set(AtKey, at.ToUnixTimeTicks()) && version.ForAll(schema => entry.Set(SchemaKey, schema)),
-                       DataReason.AccessDenied, (name, collection, key))
+                       StorageReason.AccessDenied, (name, collection, key))
                    from root in Writable
                    from slot in root.Dictionary.Child(name)
                    from bucket in slot.Child(collection)
-                   from stored in Fault.Unless(bucket.Set(key, entry), DataReason.AccessDenied, (name, collection, key))
+                   from stored in Fault.Unless(bucket.Set(key, entry), StorageReason.AccessDenied, (name, collection, key))
                    select ignore(root.Document.Iter(static held => held.MarkChanged())).Return(content.Digest)))
                .Bind(revision => commit.Traverse(write => write(owner)).As().Map(_ => revision)))
                .Map(static revision => IO.pure(revision));
 
     protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
-        => Fault.Unless(when.IsNone, DataReason.Unsupported, (name, collection, key, when))
+        => Fault.Unless(when.IsNone, StorageReason.Unsupported, (name, collection, key, when))
             .Map(_ => Hosted(IO.lift(() => Bucket(collection).Map(bucket => bucket.Exists(held => {
                 bool removed = held.Dictionary.Remove(key);
                 if (removed) _ = held.Document.Iter(static document => document.MarkChanged());
@@ -170,7 +169,7 @@ internal sealed class DictionaryInterpreter(
     private static Fin<Stored<EncodedBytes>> Entry(string key, ArchivableDictionary entry)
         => from content in entry.Encoded
            from ticks in entry.Required<long>(AtKey)
-           from at in Try.lift(() => Instant.FromUnixTimeTicks(ticks)).Run().MapFail(error => Fault.Of(DataReason.Unreadable, (key, ticks), inner: error))
+           from at in Try.lift(() => Instant.FromUnixTimeTicks(ticks)).Run().MapFail(error => Fault.Of(StorageReason.Unreadable, (key, ticks), inner: error))
            from schema in entry.Find<int>(SchemaKey)
            select content.Stored(key, at, schema);
 }
@@ -250,7 +249,7 @@ public static class ArchivableDictionaries {
                 .ToArray() switch {
                     [var content] => content,
                     [] => Fault.Of(RhinoReason.Missing, (dictionary.Name, dictionary.Keys)),
-                    _ => Fault.Of(DataReason.Unreadable, (dictionary.Name, dictionary.Keys)),
+                    _ => Fault.Of(StorageReason.Unreadable, (dictionary.Name, dictionary.Keys)),
                 };
 
         internal Fin<ArchivableDictionary> Child(string key)
@@ -258,7 +257,7 @@ public static class ArchivableDictionaries {
                 Some: static held => held,
                 None: () => new ArchivableDictionary() is var child && dictionary.Set(key, child)
                     ? child
-                    : Fault.Of(DataReason.AccessDenied, (dictionary.Name, key))));
+                    : Fault.Of(StorageReason.AccessDenied, (dictionary.Name, key))));
 
         // --- [VALUES]
 

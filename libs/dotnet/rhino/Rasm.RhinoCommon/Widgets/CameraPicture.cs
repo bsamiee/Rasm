@@ -14,10 +14,9 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Telemetry;
 using Rasm.Traversals;
-using Rasm.UI.Editing.Values;
-using Rasm.UI.Layout;
+using Rasm.Presentation.Editing.Values;
+using Rasm.Presentation.Layout;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -56,7 +55,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
     public Option<(string Loading, string Failed)> Unavailable { get; init; }
     public Option<UnitLine> Side { get; init; }
     public Option<UnitRect> Clip { get; init; }
-    public Option<(TimeProvider Clock, Rasm.UI.Styling.TimingCurve Curve)> Transition { get; init; }
+    public Option<(TimeProvider Clock, Rasm.Presentation.Styling.TimingCurve Curve)> Transition { get; init; }
     public Schedule Retry { get; init; } = Schedule.Never;
     public float Opacity { get; init; } = 1f;
 
@@ -288,7 +287,7 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         Func<SlotKey, IO<Unit>, IO<Unit>> progressed) {
         private readonly Ref<HashMap<SlotKey, Page>> _pages = Ref(HashMap<SlotKey, Page>());
         private readonly Atom<HashMap<nint, ViewportPresenter>> _presenters = Atom(HashMap<nint, ViewportPresenter>());
-        private readonly Atom<HashMap<(uint View, Track Track), Rasm.UI.Mounting.Morph<UnitRect>>> _clips = Atom(HashMap<(uint, Track), Rasm.UI.Mounting.Morph<UnitRect>>());
+        private readonly Atom<HashMap<(uint View, Track Track), Rasm.Presentation.Mounting.Morph<UnitRect>>> _clips = Atom(HashMap<(uint, Track), Rasm.Presentation.Mounting.Morph<UnitRect>>());
         private readonly Atom<HashMap<(uint View, FrameStage Stage), CameraSample>> _sampled = Atom(HashMap<(uint, FrameStage), CameraSample>());
 
         internal IO<Unit> Enabled
@@ -399,13 +398,13 @@ public sealed record CameraPicture(CameraView Camera, object Identity, object Co
         private IO<CameraPicture> Eased(RhinoView view, CameraPicture picture)
             => picture.Transition.Match(Some: transition => Morphed(view, picture, transition), None: () => IO.pure(picture));
 
-        private IO<CameraPicture> Morphed(RhinoView view, CameraPicture picture, (TimeProvider Clock, Rasm.UI.Styling.TimingCurve Curve) transition)
+        private IO<CameraPicture> Morphed(RhinoView view, CameraPicture picture, (TimeProvider Clock, Rasm.Presentation.Styling.TimingCurve Curve) transition)
             => from now in IO.lift(() => NodaTime.Duration.FromTimeSpan(transition.Clock.GetElapsedTime(0L)))
                let key = (view.RuntimeSerialNumber, picture.Frame.Track)
                let target = picture.Clip.IfNone(s_whole)
                from morph in _clips.SwapIO(held => held.AddOrUpdate(key, held.Find(key)
                    .Map(prior => prior.Retargeted(target, now, transition.Curve))
-                   .IfNone(() => new Rasm.UI.Mounting.Morph<UnitRect>(target, target, now, transition.Curve)))).Map(held => held[key])
+                   .IfNone(() => new Rasm.Presentation.Mounting.Morph<UnitRect>(target, target, now, transition.Curve)))).Map(held => held[key])
                from requested in unless(morph.Settled(now), MainLoop.Post(RedrawFor(view, picture.Projection))).As()
                select picture with { Clip = Some(morph.At(now)) };
 

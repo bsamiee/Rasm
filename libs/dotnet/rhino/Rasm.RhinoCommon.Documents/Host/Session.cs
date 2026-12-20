@@ -5,7 +5,6 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using Eto.Forms;
 using Microsoft.VisualStudio.Threading;
-using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.PlugIns;

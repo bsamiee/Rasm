@@ -1,7 +1,7 @@
 using System.Drawing;
 using Rasm.RhinoCommon.Display.Analysis;
-using Rasm.UI.Editing.Values;
-using Rasm.UI.Media;
+using Rasm.Presentation.Editing.Values;
+using Rasm.Presentation.Media;
 using Wacton.Unicolour.Datasets;
 using Xunit;
 

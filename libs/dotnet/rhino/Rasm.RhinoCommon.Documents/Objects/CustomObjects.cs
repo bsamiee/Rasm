@@ -6,7 +6,7 @@ using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
-using Rasm.UI.Editing;
+using Rasm.Presentation.Editing;
 using Rhino;
 using Rhino.Collections;
 using Rhino.Display;

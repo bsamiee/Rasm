@@ -8,9 +8,9 @@ using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Traversals;
-using Rasm.UI.Editing;
-using Rasm.UI.Interfaces;
-using Rasm.UI.Mounting;
+using Rasm.Presentation.Editing;
+using Rasm.Presentation.Interfaces;
+using Rasm.Presentation.Mounting;
 using Rhino;
 using Rhino.Display;
 
@@ -31,7 +31,7 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
     public HostView.Panel Panel
         => new() {
             Identity = Identity,
-            Presentation = new Presentation(Named) {
+            Presentation = new CommandPresentation(Named) {
                 Caption = Interface.Messages.Write(LocalText.Culture, Named),
                 Icon = IconResource.PlugIn(Identity.Assembly),
             },

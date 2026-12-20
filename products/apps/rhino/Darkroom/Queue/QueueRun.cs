@@ -5,10 +5,9 @@ using System.Threading.Channels;
 using Darkroom.Interface;
 using Darkroom.Looks;
 using NodaTime;
-using Rasm.Data;
-using Rasm.Data.Files;
-using Rasm.Data.Records;
-using Rasm.Data.Sqlite;
+using Rasm.Storage.Files;
+using Rasm.Storage.Records;
+using Rasm.Sqlite;
 using Rasm.Hosting;
 using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Commands;
@@ -27,9 +26,9 @@ using Rasm.RhinoCommon.UI.Notices;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Telemetry;
 using Rasm.Traversals;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Interfaces;
-using Rasm.UI.Mounting;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Interfaces;
+using Rasm.Presentation.Mounting;
 using Rhino;
 
 namespace Darkroom.Queue;
@@ -222,13 +221,13 @@ internal static partial class QueueRun {
            from found in QueueChecks.Find(plan, job, queue.Target, settings)
            select found;
 
-    private static Rasm.Data.Operation<Seq<WorkItem<QueueJob, QueueProgress>>> Items(WorkFilter? filter = null) => Work.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec, Optional(filter));
+    private static Rasm.Storage.Operation<Seq<WorkItem<QueueJob, QueueProgress>>> Items(WorkFilter? filter = null) => Work.Inspect(Renders, QueueJob.Codec, QueueProgress.Codec, Optional(filter));
 
-    private static Rasm.Data.Operation<Seq<WorkSummary>> Summaries(WorkFilter? filter = null) => Work.Inspect(Renders, Optional(filter));
+    private static Rasm.Storage.Operation<Seq<WorkSummary>> Summaries(WorkFilter? filter = null) => Work.Inspect(Renders, Optional(filter));
 
     private static string RetryQueue(WorkId batch) => $"{Renders}/{batch.To():N}";
 
-    private static Rasm.Data.Operation<Seq<WorkItem<Guid, Guid>>> RetryRequests(WorkId batch)
+    private static Rasm.Storage.Operation<Seq<WorkItem<Guid, Guid>>> RetryRequests(WorkId batch)
         => Work.Inspect(RetryQueue(batch), DictionaryCodec.Info<Guid>(), DictionaryCodec.Info<Guid>(), new WorkFilter(Status: Some(WorkStatus.Ready)));
 
     private static IO<Unit> Release(QueueSettings settings, WorkId id, ReleaseAction action) => Stored(settings, store => store.Run(Work.Release(Renders, id, action))).Map(unit);
@@ -353,7 +352,7 @@ internal static partial class QueueRun {
             .Map(static alive => alive.IfNone(noneValue: false));
 
     private static IO<bool> Alive(WorkerId owner)
-        => owner.IsLocalAlive() | @catch(static error => error.IsType<Fault<DataReason>>(), static _ => IO.pure(value: false));
+        => owner.IsLocalAlive() | @catch(static error => error.IsType<Fault<StorageReason>>(), static _ => IO.pure(value: false));
 
     // --- [ACTS]
 
@@ -510,7 +509,7 @@ internal static partial class QueueRun {
            from job in entry.JobFor(doc)
            from selected in entry.PreviewMoment(doc, moment, job.Camera)
            from accepted in Accept(doc, job.ForMoment(selected.Moment, selected.Previous), settings)
-           from added in unless(queue.Entries.Exists(held => held.Id == entry.Id), RenderQueue.Of(doc).Write(new Rasm.UI.Editing.Commit<RenderQueue>(
+           from added in unless(queue.Entries.Exists(held => held.Id == entry.Id), RenderQueue.Of(doc).Write(new Rasm.Presentation.Editing.Commit<RenderQueue>(
                DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), current => current.Added(entry)))).As()
            from started in Preview(
                from stamp in DocumentEvents.Stamp(doc)
@@ -655,7 +654,7 @@ internal static partial class QueueRun {
                              count: 1, partition: Some(partition), maxActive: Some(1)))
                      select claimed)
                 select found)).Map(Some)
-            | @catch(DataReason.Contended.IsCauseOf, static _ => IO.pure(Option<Seq<Lease<QueueJob, QueueProgress>>>.None)))
+            | @catch(StorageReason.Contended.IsCauseOf, static _ => IO.pure(Option<Seq<Lease<QueueJob, QueueProgress>>>.None)))
             .Bind(claimed => claimed.Match(
                 None: () => Backoff(delay, settings),
                 Some: found => found.Head.Match(
@@ -717,7 +716,7 @@ internal static partial class QueueRun {
                        },
                        LeaseRunOutcome.Cancelled => CancelledNotice(store, lease, settings, held, origin),
                        LeaseRunOutcome.Lost { Cause: var cause } => NoticeSender.Default.Notify(settings.Notices,
-                           new QueueNotice.Failed(cause.IfNone(() => Fault.Of(DataReason.Fenced, lease.Id))), document: origin),
+                           new QueueNotice.Failed(cause.IfNone(() => Fault.Of(StorageReason.Fenced, lease.Id))), document: origin),
                    }
                select ended;
     }
@@ -731,7 +730,7 @@ internal static partial class QueueRun {
     private static IO<Unit> DeadLetterNotice(Store store, Lease<QueueJob, QueueProgress> lease, QueueSettings settings, Option<string> detail, Option<RhinoDoc> origin)
         => store.Run(Summaries(new WorkFilter(Id: Some(lease.Id), Statuses: [WorkStatus.DeadLettered])))
             .Bind(dead => dead.Head.Traverse(item => NoticeSender.Default.Notify(settings.Notices,
-                new QueueNotice.RetriesExhausted(lease.Attempt, (detail || item.Detail).IfNone(() => Fault.Of(DataReason.Unavailable, lease.Id).Message)),
+                new QueueNotice.RetriesExhausted(lease.Attempt, (detail || item.Detail).IfNone(() => Fault.Of(StorageReason.Unavailable, lease.Id).Message)),
                 ResumeAction(Some(item), settings), origin)).As().Map(unit));
 
     private static Option<(string Caption, IO<Unit> Run)> ResumeAction(Option<WorkSummary> work, QueueSettings settings)
@@ -865,7 +864,7 @@ internal static partial class QueueRun {
                from accepted in result.Outcome switch {
                    LeaseOutcome.Applied => unitIO,
                    LeaseOutcome.Cancelled => IO.fail<Unit>(Errors.Cancelled),
-                   LeaseOutcome.Lost or LeaseOutcome.Busy => IO.fail<Unit>(Fault.Of(DataReason.Fenced, result.Outcome)),
+                   LeaseOutcome.Lost or LeaseOutcome.Busy => IO.fail<Unit>(Fault.Of(StorageReason.Fenced, result.Outcome)),
                }
                from stored in held.SwapIO(_ => result.Progress).Bind(updated => s_beats.SwapIO(static count => count + 1).Map(_ => updated)).Uninterrupted
                select stored;
@@ -1038,7 +1037,7 @@ internal static partial class QueueRun {
 
     private static IO<string> Location => IO.lift(static () => Session.PlugIn.Map(static plugin => Path.Join(plugin.SettingsDirectory, "queue.db")));
 
-    private static Rasm.Data.Operation<WriteOutcome<WorkId>> Enqueued(QueueJob job, string partition, QueueSettings settings, Instant now)
+    private static Rasm.Storage.Operation<WriteOutcome<WorkId>> Enqueued(QueueJob job, string partition, QueueSettings settings, Instant now)
         => Work.Enqueue(Renders, partition, job, QueueJob.Codec, settings.Retries + 1, job.Priority,
             Delay(job.Starts, now),
             Some(new Dedupe(partition)));

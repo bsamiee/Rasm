@@ -1,6 +1,6 @@
 using CsCheck;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.UI.Styling;
+using Rasm.Presentation.Styling;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Widgets;

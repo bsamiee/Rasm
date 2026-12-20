@@ -24,7 +24,7 @@ public sealed class BuildDiagnostics;
 
 internal abstract class PlotPlugIn : IDefined<PlugInDefinition> {
     private static readonly CommandItem<Macro>.Run s_open = new(
-        new Presentation("Open") { Icon = Some<IconResource>(new IconResource.Embedded(typeof(IconResource).Assembly, "presets.svg")) },
+        new CommandPresentation("Open") { Icon = Some<IconResource>(new IconResource.Embedded(typeof(IconResource).Assembly, "presets.svg")) },
         new Macro("Open", []));
 
     static PlugInDefinition IDefined<PlugInDefinition>.Definition { get; } = new() {

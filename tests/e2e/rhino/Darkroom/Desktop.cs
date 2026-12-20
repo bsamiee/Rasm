@@ -6,10 +6,9 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using System.Threading.Channels;
-using Rasm.Data;
-using Rasm.Data.Files;
-using Rasm.Data.Records;
-using Rasm.Data.Sqlite;
+using Rasm.Storage.Files;
+using Rasm.Storage.Records;
+using Rasm.Sqlite;
 using Rasm.RhinoCommon.Host;
 using Xunit;
 

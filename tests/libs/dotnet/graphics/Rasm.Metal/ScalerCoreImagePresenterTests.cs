@@ -9,7 +9,7 @@ using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
 using Rasm.Metal.Frames;
 using Rasm.Testing;
-using Rasm.UI.Editing.Values;
+using Rasm.Presentation.Editing.Values;
 using Xunit;
 
 namespace Rasm.Metal.Tests;

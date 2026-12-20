@@ -135,7 +135,7 @@ public sealed record CommandMenu<TAction>(
            }
            select unit;
 
-    private static IO<Unit> Decorated(MenuItem item, Presentation presentation)
+    private static IO<Unit> Decorated(MenuItem item, CommandPresentation presentation)
         => IO.lift(() => ignore(item.Text = presentation.Text))
             .Bind(_ => presentation.Help.Traverse(help => IO.lift(() => ignore(item.ToolTip = LocalText.Of(help).Local))).As())
             .Bind(_ => item switch {

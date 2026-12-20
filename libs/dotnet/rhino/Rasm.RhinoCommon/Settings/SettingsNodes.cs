@@ -7,12 +7,11 @@ using System.Text.Json;
 using LanguageExt.ClassInstances;
 using Microsoft.Extensions.Configuration;
 using NodaTime;
-using Rasm.Data;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.UI.Editing;
+using Rasm.Presentation.Editing;
 using Rhino;
 using Rhino.Commands;
 using Rhino.PlugIns;
@@ -230,19 +229,19 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
     protected override Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => (when, expiry, value.Kind == CodecKind.Json) switch {
             ( { IsSome: true }, _, _) or (_, { IsSome: true }, _) or (_, _, false)
-                => Fault.Of(DataReason.Unsupported, (address, Keyspace: keyspace, Key: key, When: when, Expiry: expiry, Content: value.Kind)),
+                => Fault.Of(StorageReason.Unsupported, (address, Keyspace: keyspace, Key: key, When: when, Expiry: expiry, Content: value.Kind)),
             (_, _, true) => Written(keyspace, key, Encoding.UTF8.GetString(value.Bytes.Span)).OnMainThread
                 .Map(_ => IO.pure(Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, value.Bytes.Span)))),
         };
 
     protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when)
         => when.Match<Fin<IO<IO<bool>>>>(
-            Some: held => Fault.Of(DataReason.Unsupported, (address, Keyspace: keyspace, Key: key, Precondition: held)),
+            Some: held => Fault.Of(StorageReason.Unsupported, (address, Keyspace: keyspace, Key: key, Precondition: held)),
             None: () => IO.lift(() => SettingsNode.Find(address.Settings, Segments(keyspace)).Filter(node => node.TryGetSettingType(key, out _)))
                 .Bind(found => found.Traverse(node =>
                     from writable in Writable(node, keyspace, key)
                     from deleted in IO.lift(() => node.DeleteItem(key))
-                    from absent in IO.lift(() => Fault.Unless(!node.TryGetSettingType(key, out _), DataReason.AccessDenied, (address, keyspace, key)))
+                    from absent in IO.lift(() => Fault.Unless(!node.TryGetSettingType(key, out _), StorageReason.AccessDenied, (address, keyspace, key)))
                     select unit).As())
                 .OnMainThread
                 .Map(static removed => IO.pure(removed.IsSome)));
@@ -253,14 +252,14 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
             .Map(static keys => IO.pure(keys));
 
     private IO<Unit> Writable(PersistentSettings node, string keyspace, string key)
-        => IO.lift(() => Fault.Unless(!SettingsNode.ReadOnly(node, key), DataReason.AccessDenied, (address, keyspace, key)));
+        => IO.lift(() => Fault.Unless(!SettingsNode.ReadOnly(node, key), StorageReason.AccessDenied, (address, keyspace, key)));
 
     private IO<Unit> Written(string keyspace, string key, string text)
         => from node in IO.lift(() => SettingsNode.Create(address.Settings, Segments(keyspace)))
            from writable in Writable(node, keyspace, key)
            from written in IO.lift(() => node.SetString(key, text))
            from landed in IO.lift(() => Fault.Unless(
-               node.TryGetString(key, out string held) && string.Equals(held, text, StringComparison.Ordinal), DataReason.Invalid, (address, keyspace, key)))
+               node.TryGetString(key, out string held) && string.Equals(held, text, StringComparison.Ordinal), StorageReason.Invalid, (address, keyspace, key)))
            select landed;
 
     private static Seq<string> Segments(string keyspace) => toSeq(keyspace.Split(SettingsNode.ScopeSeparator, StringSplitOptions.RemoveEmptyEntries));
@@ -272,7 +271,7 @@ internal sealed class SettingsInterpreter(IO<Instant> now, SettingsAddress addre
             Some: plugIn => WatchSubscription.FromSource(channel, prefix, SettingsAddress.Saves(plugIn).OpenFeed().Map(feed =>
                 feed.Bind(_ => MonadIO.liftIO<Source, Instant>(Now).Map(at => new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at)))))
                 .Map(IO.pure),
-            None: () => Fault.Of(DataReason.Unsupported, (address, Channel: channel)));
+            None: () => Fault.Of(StorageReason.Unsupported, (address, Channel: channel)));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

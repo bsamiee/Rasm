@@ -1,11 +1,9 @@
 using MathNet.Numerics;
 using NodaTime;
-using Rasm.Data;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
-using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rhino.UI;
 
@@ -52,7 +50,7 @@ public closed record PresetTier {
         internal IO<Preset> Put(Store store, PresetName name, ValueSet values, Precondition condition)
             => store.Run(Document.Put(Collection, name, values, ValueSetContext.Default.ValueSet, Some(condition)))
                 .Map(revision => new Preset(name, values) { Tier = Some(this), Revision = Some(revision) })
-                .MapFail(error => DataReason.Taken.IsCauseOf(error) ? Fault.Of(RhinoReason.Taken, name, inner: error) : error);
+                .MapFail(error => StorageReason.Taken.IsCauseOf(error) ? Fault.Of(RhinoReason.Taken, name, inner: error) : error);
 
         internal IO<Unit> Remove(Store store, Preset preset)
             => store.Run(Document.Delete(Collection, preset.Name, Some(preset.Condition)))

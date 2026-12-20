@@ -96,7 +96,7 @@ internal static class MenuElements {
     // --- [MACROS]
 
     public static XElement MacroItem(RuiDocument document, RuiScript script) {
-        Presentation presentation = script.Presentation;
+        CommandPresentation presentation = script.Presentation;
         return new XElement("macro_item",
             new XAttribute("guid", script.Id),
             ToolbarElements.Bitmap(document, presentation.Icon).ToSeq(),

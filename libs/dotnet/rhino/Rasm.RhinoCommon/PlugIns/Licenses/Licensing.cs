@@ -2,7 +2,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.Telemetry;
 using Rhino;
 using Rhino.PlugIns;
 using Rhino.Runtime;

@@ -1,9 +1,9 @@
 using NodaTime;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Settings;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
+using Rasm.Presentation.Editing;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Editing.Quantities;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;

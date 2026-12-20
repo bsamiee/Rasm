@@ -2,7 +2,7 @@ using System.Numerics;
 using MathNet.Numerics;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
-using Rasm.UI.Editing.Values;
+using Rasm.Presentation.Editing.Values;
 
 namespace Rasm.Imaging.Grade;
 

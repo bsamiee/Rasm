@@ -20,11 +20,11 @@ public sealed record NodeKey(Guid Type, string Id);
 
 public sealed record NodeDrop(ObjectManagerNodeDropTarget.ObjectManagerNodeDropTargets Target, Guid Id, uint Document);
 
-public sealed record NodeParameter(Guid Id, string Name, Presentation Presentation, IO<object> Read) {
+public sealed record NodeParameter(Guid Id, string Name, CommandPresentation Presentation, IO<object> Read) {
     public Option<Func<object, IO<Unit>>> Write { get; init; }
 }
 
-public sealed record NodeDefinition(NodeKey Key, Presentation Presentation) {
+public sealed record NodeDefinition(NodeKey Key, CommandPresentation Presentation) {
     public Option<Func<Size, IO<Bitmap>>> Preview { get; init; }
     public Seq<NodeParameter> Parameters { get; init; }
     public Option<CommandItem<Func<Seq<NodeKey>, IO<Unit>>>.Run> Default { get; init; }
@@ -42,7 +42,7 @@ public sealed record NodeDefinition(NodeKey Key, Presentation Presentation) {
             "command");
 }
 
-public sealed record ObjectManagerDefinition(Presentation Presentation, Func<Option<NodeKey>, IO<Seq<NodeDefinition>>> Children) {
+public sealed record ObjectManagerDefinition(CommandPresentation Presentation, Func<Option<NodeKey>, IO<Seq<NodeDefinition>>> Children) {
     public Func<NodeKey, IO<Option<NodeDefinition>>> Find { get; init; } = static _ => IO.pure(Option<NodeDefinition>.None);
 
     internal IO<Unit> Registered
@@ -231,7 +231,7 @@ internal sealed class HostedCommand(HostedNode node, MenuEntry<Func<Seq<NodeKey>
     private static IO<Option<RhinoDoc>> Document
         => new DocumentSource.Modeless().Use(static doc => IO.pure(Some(doc))) | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), static _ => IO.pure(Option<RhinoDoc>.None));
 
-    private Option<Presentation> Presentation
+    private Option<CommandPresentation> Presentation
         => Entry switch {
             MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Item { Run.Presentation: var presentation } => Some(presentation),
             MenuEntry<Func<Seq<NodeKey>, IO<Unit>>>.Submenu { Menu.Presentation: var presentation } => Some(presentation),

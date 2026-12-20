@@ -2,8 +2,8 @@ using System.Runtime.CompilerServices;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.UI.Mounting;
-using Rasm.UI.Styling;
+using Rasm.Presentation.Mounting;
+using Rasm.Presentation.Styling;
 using Rhino;
 using SkiaSharp;
 

@@ -12,7 +12,7 @@ using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.Testing;
-using Rasm.UI.Editing.Values;
+using Rasm.Presentation.Editing.Values;
 using Xunit;
 
 namespace Rasm.Metal.Tests;

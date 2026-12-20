@@ -1,9 +1,9 @@
 using CsCheck;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Values;
+using Rasm.Presentation.Editing;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Editing.Values;
 using Rhino;
 using Xunit;
 

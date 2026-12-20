@@ -5,7 +5,7 @@ using AppKit;
 using Eto.Drawing;
 using Eto.Forms;
 using Foundation;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
@@ -14,17 +14,17 @@ using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Traversals;
-using Rasm.UI;
-using Rasm.UI.Controls;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Values;
-using Rasm.UI.Eto;
-using Rasm.UI.Interfaces;
-using Rasm.UI.Layout;
-using Rasm.UI.Mounting;
-using Rasm.UI.Styling;
-using Rasm.UI.Typography;
+using Rasm.Presentation;
+using Rasm.Presentation.Controls;
+using Rasm.Presentation.Editing;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Editing.Values;
+using Rasm.Presentation.Eto;
+using Rasm.Presentation.Interfaces;
+using Rasm.Presentation.Layout;
+using Rasm.Presentation.Mounting;
+using Rasm.Presentation.Styling;
+using Rasm.Presentation.Typography;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Runtime;
@@ -229,7 +229,7 @@ public sealed class SkinBody {
         => new(
             PhysicalAxis.Vertical,
             [
-                .. Rasm.UI.Media.Icon.Embedded(_assembly, IconResource.Mark).ToOption().Map(static mark => (View)new View.Glyph(mark)).ToSeq(),
+                .. Rasm.Presentation.Media.Icon.Embedded(_assembly, IconResource.Mark).ToOption().Map(static mark => (View)new View.Glyph(mark)).ToSeq(),
                 new View.Text(new Span(ApplicationName)) { Role = TypeRole.Heading },
                 detail,
             ]) { Align = UnitPoint.Center };

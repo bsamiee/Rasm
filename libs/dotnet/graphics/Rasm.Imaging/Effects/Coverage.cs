@@ -10,7 +10,7 @@ using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
-using Rasm.UI.Editing.Values;
+using Rasm.Presentation.Editing.Values;
 using UnitsNet;
 
 namespace Rasm.Imaging.Effects;

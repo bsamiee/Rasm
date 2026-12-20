@@ -9,8 +9,8 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Editing.Quantities;
 
 namespace Rasm.Imaging.Effects;
 

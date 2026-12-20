@@ -8,10 +8,10 @@ using Rasm.Imaging.Files;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Tone;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Editing.Values;
-using Rasm.UI.Media;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Editing.Quantities;
+using Rasm.Presentation.Editing.Values;
+using Rasm.Presentation.Media;
 using Wacton.Unicolour;
 
 namespace Rasm.Imaging.Effects;

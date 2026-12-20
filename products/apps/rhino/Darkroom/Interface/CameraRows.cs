@@ -15,17 +15,17 @@ using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
-using Rasm.UI;
-using Rasm.UI.Accessibility;
-using Rasm.UI.Controls;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Interfaces;
-using Rasm.UI.Layout;
-using Rasm.UI.Parts;
-using Rasm.UI.Plotting;
-using Rasm.UI.Styling;
+using Rasm.Presentation;
+using Rasm.Presentation.Accessibility;
+using Rasm.Presentation.Controls;
+using Rasm.Presentation.Editing;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Editing.Quantities;
+using Rasm.Presentation.Interfaces;
+using Rasm.Presentation.Layout;
+using Rasm.Presentation.Parts;
+using Rasm.Presentation.Plotting;
+using Rasm.Presentation.Styling;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
@@ -638,7 +638,7 @@ internal static class CameraRows {
     internal static IO<Unit> Timed(DarkroomState room, QueuedRender entry, Queue.Series series)
         => Start(room.Document, "Camera.Timing",
             Answer(room.Document, new Question<Timing>(Word("Camera.Timing"), new Timing(series.Count, series.Rate),
-                Rasm.UI.Interfaces.Group.Derived<Timing>()) { Accept = Some(Word("Views.Apply")) })
+                Rasm.Presentation.Interfaces.Group.Derived<Timing>()) { Accept = Some(Word("Views.Apply")) })
                 .Bind(timing => ChangedMotion(room, entry, series with {
                     Rate = timing.Rate,
                     Sequence = series.Sequence with { Frames = timing.Frames },

@@ -14,8 +14,8 @@ using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.Metal.Pipelines;
 using Rasm.Traversals;
-using Rasm.UI.Editing.Values;
-using Rasm.UI.Layout;
+using Rasm.Presentation.Editing.Values;
+using Rasm.Presentation.Layout;
 
 namespace Rasm.Metal.Passes;
 

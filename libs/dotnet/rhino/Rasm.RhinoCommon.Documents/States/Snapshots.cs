@@ -5,8 +5,7 @@ using System.Drawing.Imaging;
 using System.Runtime.CompilerServices;
 using LanguageExt.ClassInstances;
 using NodaTime;
-using Rasm.Data;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -78,7 +77,7 @@ public sealed record SnapshotAddress(TableSource Source, SnapshotName Name) : St
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => Source switch {
             RhinoDoc doc => IO.lift(StoreInterpreter () => new SnapshotInterpreter(now, doc, Name)),
-            File3dm => IO.fail<StoreInterpreter>(Fault.Of(DataReason.Unsupported, (Address: this, Source: typeof(File3dm)))),
+            File3dm => IO.fail<StoreInterpreter>(Fault.Of(StorageReason.Unsupported, (Address: this, Source: typeof(File3dm)))),
         };
 }
 
@@ -373,9 +372,9 @@ file sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, SnapshotNam
         => Addressed(collection, key).Map(client => Chunk(client).Map(static found => IO.pure(found)));
 
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => from supported in Fault.Unless(when.IsNone, DataReason.Unsupported, (Address: name, Precondition: when))
+        => from supported in Fault.Unless(when.IsNone, StorageReason.Unsupported, (Address: name, Precondition: when))
            from client in Addressed(collection, key)
-           from schema in Fault.Unless(version.ForAll(static number => number >= 0), DataReason.Invalid, (Address: name, Schema: version))
+           from schema in Fault.Unless(version.ForAll(static number => number >= 0), StorageReason.Invalid, (Address: name, Schema: version))
            let codec = content.Kind.Switch(json: static () => (byte)'J', msgPack: static () => (byte)'M', cbor: static () => (byte)'C')
            select (from at in Now
                    let bytes = Encoded(content.Bytes, version, at, codec)
@@ -383,7 +382,7 @@ file sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, SnapshotNam
                    select IO.pure(Digest(content.Bytes.Span)));
 
     protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
-        => from supported in Fault.Unless(when.IsNone, DataReason.Unsupported, (Address: name, Precondition: when))
+        => from supported in Fault.Unless(when.IsNone, StorageReason.Unsupported, (Address: name, Precondition: when))
            from client in Addressed(collection, key)
            select (Snapshots.Data(doc, name, client).Map(Some)
                    | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<ReadOnlyMemory<byte>>.None)))
@@ -402,10 +401,10 @@ file sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, SnapshotNam
 
     private static Revision Digest(ReadOnlySpan<byte> bytes) => Revision.Of(ContentDigest.Compute(DigestKind.Xxh128, bytes));
 
-    private Fin<Guid> Client(string collection) => parseGuid(collection).ToFin(Fault.Of(DataReason.Invalid, (Address: name, Collection: collection)));
+    private Fin<Guid> Client(string collection) => parseGuid(collection).ToFin(Fault.Of(StorageReason.Invalid, (Address: name, Collection: collection)));
 
     private Fin<Guid> Addressed(string collection, string key)
-        => (Client(collection), Fault.Unless(Snapshots.Table.Comparer.Equals(name, key), DataReason.Invalid, (Address: name, Key: key)))
+        => (Client(collection), Fault.Unless(Snapshots.Table.Comparer.Equals(name, key), StorageReason.Invalid, (Address: name, Key: key)))
             .Apply(static (client, _) => client).As();
 
     private IO<Option<Stored<EncodedBytes>>> Chunk(Guid client)
@@ -415,7 +414,7 @@ file sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, SnapshotNam
             .Bind(found => IO.lift(() => found.Filter(static bytes => !bytes.IsEmpty).Traverse(bytes => Decoded(client, bytes)).As()));
 
     private Fin<Stored<EncodedBytes>> Decoded(Guid client, ReadOnlyMemory<byte> bytes)
-        => from header in Fault.Unless(bytes.Length >= HeaderLength, DataReason.Unreadable, (Address: name, Client: client, bytes.Length))
+        => from header in Fault.Unless(bytes.Length >= HeaderLength, StorageReason.Unreadable, (Address: name, Client: client, bytes.Length))
            let schema = BinaryPrimitives.ReadInt32LittleEndian(bytes.Span)
            let ticks = BinaryPrimitives.ReadInt64LittleEndian(bytes.Span[sizeof(int)..])
            let tag = bytes.Span[HeaderLength - 1]
@@ -424,9 +423,9 @@ file sealed class SnapshotInterpreter(IO<Instant> now, RhinoDoc doc, SnapshotNam
                (byte)'M' or 1 => Some(CodecKind.MsgPack),
                (byte)'C' or 2 => Some(CodecKind.Cbor),
                _ => Option<CodecKind>.None,
-           }).ToFin(Fault.Of(DataReason.Unreadable, (Address: name, Client: client, Schema: schema, Ticks: ticks, Codec: tag)))
+           }).ToFin(Fault.Of(StorageReason.Unreadable, (Address: name, Client: client, Schema: schema, Ticks: ticks, Codec: tag)))
            from valid in Fault.Unless(schema >= -1 && ticks >= Instant.MinValue.ToUnixTimeTicks() && ticks <= Instant.MaxValue.ToUnixTimeTicks(),
-               DataReason.Unreadable, (Address: name, Client: client, Schema: schema, Ticks: ticks, Codec: tag))
+               StorageReason.Unreadable, (Address: name, Client: client, Schema: schema, Ticks: ticks, Codec: tag))
            let content = bytes[HeaderLength..]
            select new Stored<EncodedBytes>(name, new EncodedBytes(codec, content),
                Digest(content.Span), Instant.FromUnixTimeTicks(ticks), content.Length, Conversions.Present(schema));

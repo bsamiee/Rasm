@@ -7,8 +7,7 @@ using Darkroom.Interface;
 using Darkroom.Looks;
 using Darkroom.Output;
 using Darkroom.Queue;
-using Rasm.Data;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Files;
@@ -23,7 +22,7 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
-using Rasm.UI.Editing;
+using Rasm.Presentation.Editing;
 using Rhino;
 using SkiaSharp;
 using TinyEXR;
@@ -374,7 +373,7 @@ public sealed class DeliveryTests(Studio studio, Fixtures fixtures) {
         Assert.Equal(3 * 5 * 5 * 5, cube.Lattice.Data.Length);
         Expect.Close(Assert.Single(clean.Steps.OfType<ColorTransform.Cube>()).Lattice.Data, cube.Lattice.Data, 0f);
 
-        _ = await Expect.FailReasonAsync(table.WriteTo(doc, EffectChain.Empty, file, FileWriteMode.CreateNew).OnMainThread, DataReason.Taken);
+        _ = await Expect.FailReasonAsync(table.WriteTo(doc, EffectChain.Empty, file, FileWriteMode.CreateNew).OnMainThread, StorageReason.Taken);
         Assert.Equal(saved, await File.ReadAllBytesAsync(file.To(), TestContext.Current.CancellationToken));
     }
 

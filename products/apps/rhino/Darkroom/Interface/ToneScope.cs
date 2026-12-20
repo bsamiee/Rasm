@@ -4,19 +4,19 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI;
-using Rasm.UI;
-using Rasm.UI.Accessibility;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Editing.Values;
-using Rasm.UI.Input;
-using Rasm.UI.Interfaces;
-using Rasm.UI.Layout;
-using Rasm.UI.Media;
-using Rasm.UI.Parts;
-using Rasm.UI.Plotting;
-using Rasm.UI.Styling;
+using Rasm.Presentation;
+using Rasm.Presentation.Accessibility;
+using Rasm.Presentation.Editing;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Editing.Quantities;
+using Rasm.Presentation.Editing.Values;
+using Rasm.Presentation.Input;
+using Rasm.Presentation.Interfaces;
+using Rasm.Presentation.Layout;
+using Rasm.Presentation.Media;
+using Rasm.Presentation.Parts;
+using Rasm.Presentation.Plotting;
+using Rasm.Presentation.Styling;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -70,7 +70,7 @@ internal static class ToneScope {
         }).Strict()) { Closed = true })).IfFail([]));
     private static readonly StyleSheet s_styles = new([
         (s_plot, ViewStyle.Unpainted with {
-            Clip = Rasm.UI.Styling.Clipping.Content,
+            Clip = Rasm.Presentation.Styling.Clipping.Content,
             Within = [
                 (StyleRole.Grid, Line(0.16f, 0.75f)),
                 (StyleRole.GridFine, Line(0.08f, 0.65f)),

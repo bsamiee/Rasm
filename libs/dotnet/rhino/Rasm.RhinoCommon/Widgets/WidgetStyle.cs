@@ -2,9 +2,9 @@ using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Settings;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Media;
-using Rasm.UI.Typography;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Media;
+using Rasm.Presentation.Typography;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -232,7 +232,7 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
     public Option<double> Tracking { get; init; }
     public Option<bool> Uppercase { get; init; }
 
-    internal static string DefaultFace(Option<Rasm.UI.Styling.SolvedTheme> theme)
+    internal static string DefaultFace(Option<Rasm.Presentation.Styling.SolvedTheme> theme)
         => theme.Bind(static held => held.Host.Face.Family).IfNone(static () => AppearanceSettings.DefaultFontFaceName);
 
     internal TextFace Typeface(string family)
@@ -246,8 +246,8 @@ public sealed record WidgetStyle : Monoid<WidgetStyle> {
 
     // --- [STATES]
 
-    public Option<Rasm.UI.Styling.TimingCurve> Transition { get; init; }
-    public Option<Rasm.UI.Styling.TimingCurve> Leave { get; init; }
+    public Option<Rasm.Presentation.Styling.TimingCurve> Transition { get; init; }
+    public Option<Rasm.Presentation.Styling.TimingCurve> Leave { get; init; }
     public HashMap<WidgetStyleState, WidgetStyle> States { get; init; }
 
     // --- [COMPOSITION]
@@ -341,7 +341,7 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
 
     // --- [STATES]
 
-    internal static Rasm.UI.Styling.TimingCurve ValueTransition { get; } = Over(150d);
+    internal static Rasm.Presentation.Styling.TimingCurve ValueTransition { get; } = Over(150d);
 
     private static readonly Option<WidgetPaint> s_dimmed = Toward(Ground, 0.7d);
 
@@ -397,7 +397,7 @@ public sealed record WidgetStyleSheet(HashMap<(WidgetRole Role, Option<uint> Ser
             OccludedOpacity = 1d,
         });
 
-    private static Rasm.UI.Styling.TimingCurve.Eased Over(double milliseconds) => new(NodaTime.Duration.FromMilliseconds(milliseconds), Rasm.UI.Styling.Easing.EaseOut);
+    private static Rasm.Presentation.Styling.TimingCurve.Eased Over(double milliseconds) => new(NodaTime.Duration.FromMilliseconds(milliseconds), Rasm.Presentation.Styling.Easing.EaseOut);
 
     internal static Option<WidgetPaint> Toward(ColorBinding target, double amount) => Some<WidgetPaint>(new WidgetPaint.Shifted(new ColorModifier.Mix(target, amount)));
 

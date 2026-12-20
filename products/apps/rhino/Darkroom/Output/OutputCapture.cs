@@ -9,9 +9,8 @@ using Darkroom.Looks;
 using Darkroom.Queue;
 using NodaTime;
 using NodaTime.Text;
-using Rasm.Data;
-using Rasm.Data.Files;
-using Rasm.Data.Records;
+using Rasm.Storage.Files;
+using Rasm.Storage.Records;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Commands;
@@ -26,12 +25,11 @@ using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport.Cameras;
-using Rasm.Telemetry;
 using Rasm.Traversals;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Interfaces;
-using Rasm.UI.Mounting;
+using Rasm.Presentation.Editing;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Interfaces;
+using Rasm.Presentation.Mounting;
 using Rhino;
 
 namespace Darkroom.Output;
@@ -311,7 +309,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
         string relative = Path.GetRelativePath(folder.To(), path.To()).Replace(Path.DirectorySeparatorChar, '/').Replace(Path.AltDirectorySeparatorChar, '/');
         return from segments in FolderPath.RelativeSegments(relative)
                from resolved in folder.File(segments)
-               from contained in Fault.Unless(resolved == path, DataReason.Invalid, (Folder: folder, Path: path))
+               from contained in Fault.Unless(resolved == path, StorageReason.Invalid, (Folder: folder, Path: path))
                select string.Join('/', segments.Map(static part => part.To()));
     }
 
@@ -401,7 +399,7 @@ internal sealed record DeliveryPlan(Seq<PlannedFile> Files, long FreeBytes, Fold
     private static IO<Seq<FilePath>> Paths(FolderPath folder, FileOutput output, Seq<(NamePart Stem, OutputName Name)> names, Option<DeliveryReceipt> stored)
         => stored.Match(
             Some: receipt => IO.lift(Fault.Unless(receipt.Paths.Count == names.Count && receipt.Paths.ForAll(path => RelativeKey(folder, path).IsSucc),
-                DataReason.Corrupt, receipt.Paths).Map(_ => receipt.Paths)),
+                StorageReason.Corrupt, receipt.Paths).Map(_ => receipt.Paths)),
             None: () => OutputName.Plan(folder, names, output.Convention, output.Mode).Map(static rows => rows.Map(static row => row.Path).Strict()));
 
     internal static IO<long> Space(FolderPath folder)
@@ -431,7 +429,7 @@ internal sealed record DeliveryReceipt(Seq<FilePath> Paths, Seq<FileReceipt> Wri
            | @catch(static error => error.IsExpected && !error.IsCancellation && !error.Is(Errors.Cancelled),
                static error => IO.lift(() => Session.Failed(error)).Map(static _ => Option<DeliveryReceipt>.None));
 
-    internal IO<Seq<FileReceipt>> Confirmed(Rasm.Data.Store store, Seq<FileReceipt> recovered = default)
+    internal IO<Seq<FileReceipt>> Confirmed(Rasm.Storage.Store store, Seq<FileReceipt> recovered = default)
         => (recovered + Written).Distinct()
             .MapM(receipt => store.Run(receipt.Confirm()).Map(found => Conversions.Present(found, receipt)))
             .Map(static rows => toSeq(rows.Somes().DistinctBy(static receipt => receipt.Key, StringComparer.Ordinal)).Strict());
@@ -631,7 +629,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Has
                               select files).Bracket()
            select delivered;
 
-    private static IO<DeliveryPlan> Sending(RhinoDoc doc, Rasm.Data.Store store, FilePath journal, DeliveryPlan plan,
+    private static IO<DeliveryPlan> Sending(RhinoDoc doc, Rasm.Storage.Store store, FilePath journal, DeliveryPlan plan,
         Option<DeliveryReceipt> previous, Option<Func<FilePath, long, IO<Unit>>> onWritten) {
         string stage = plan.Key.ToString("N");
         Option<Precondition> condition = plan.Capture.Overwrite ? None : Some<Precondition>(new Precondition.Absent());
@@ -703,7 +701,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Has
                }))
                select (current, state.Failures.Add(error));
 
-        static bool Recoverable(Error error) => !error.Is(Errors.Cancelled) && !error.IsCancellation && !DataReason.Fenced.IsCauseOf(error);
+        static bool Recoverable(Error error) => !error.Is(Errors.Cancelled) && !error.IsCancellation && !StorageReason.Fenced.IsCauseOf(error);
 
         IO<(DeliveryReceipt Progress, Seq<Error> Failures)> Write((DeliveryReceipt Progress, Seq<Error> Failures) state,
             FilePath path, IO<StagedSource> prepare)
@@ -714,7 +712,7 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Has
                 from committed in StagedSet.Publish(store, Guid.CreateVersion7(), stage, [new StagedItem(key, key, source)], DigestKind.Xxh128,
                     Some<Func<StageManifest, IO<Unit>>>(manifest => FilePublication.Write(journal, held with { Pending = Some(manifest) }, DeliveryReceipt.Codec)),
                     condition)
-                from bytes in IO.lift(committed.Receipts.Head.Map(static receipt => receipt.ByteCount).ToFin(Fault.Of(DataReason.Corrupt, path)))
+                from bytes in IO.lift(committed.Receipts.Head.Map(static receipt => receipt.ByteCount).ToFin(Fault.Of(StorageReason.Corrupt, path)))
                 let updated = toHashSet(committed.Receipts.Map(static receipt => receipt.Key))
                 let next = held with { Pending = None, Written = held.Written.Filter(receipt => !updated.Contains(receipt.Key)) + committed.Receipts }
                 from saved in FilePublication.Write(journal, next, DeliveryReceipt.Codec)

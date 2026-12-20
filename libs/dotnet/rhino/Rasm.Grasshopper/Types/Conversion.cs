@@ -5,7 +5,7 @@ using Grasshopper2.Types.Conversion;
 using Grasshopper2.Types.ConversionMethods;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.UI.Editing.Properties;
+using Rasm.Presentation.Editing.Properties;
 
 namespace Rasm.Grasshopper.Types;
 

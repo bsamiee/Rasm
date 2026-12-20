@@ -9,7 +9,6 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Passes;
 using Rasm.Metal.Pipelines;
-using Rasm.Telemetry;
 using Rasm.Traversals;
 using TinyEXR;
 

@@ -1,4 +1,4 @@
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Blocks;
@@ -11,7 +11,7 @@ using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Traversals;
-using Rasm.UI.Editing.Properties;
+using Rasm.Presentation.Editing.Properties;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.DocObjects;

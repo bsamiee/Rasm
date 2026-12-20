@@ -4,9 +4,9 @@ using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Settings;
-using Rasm.UI.Editing;
-using Rasm.UI.Interfaces;
-using Rasm.UI.Mounting;
+using Rasm.Presentation.Editing;
+using Rasm.Presentation.Interfaces;
+using Rasm.Presentation.Mounting;
 using Rhino;
 using Xunit;
 

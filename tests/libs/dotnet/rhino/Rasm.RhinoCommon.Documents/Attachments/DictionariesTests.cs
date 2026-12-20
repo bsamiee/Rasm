@@ -1,7 +1,6 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using NodaTime;
-using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
@@ -149,7 +148,7 @@ public sealed class DictionariesTests(Fixtures fixtures) {
         IO<Unit> edit = new AttachmentAddress.Entries(point, "Schedules").Use(s_now, store => delete
             ? store.Run(Document.Delete("Doors", "West", new Precondition.Exists())).Map(unit)
             : store.Run(Document.Put("Doors", "West", 37, s_integer, new Precondition.Absent())).Map(unit));
-        _ = await Expect.FailReasonAsync(edit, DataReason.Unsupported);
+        _ = await Expect.FailReasonAsync(edit, StorageReason.Unsupported);
         Assert.Equal(0, point.UserData.Count);
     }
 
@@ -167,6 +166,6 @@ public sealed class DictionariesTests(Fixtures fixtures) {
         Assert.True(point.UserDictionary.Set("Schedules", schedules));
 
         await Expect.FailReasonAsync(new AttachmentAddress.Entries(point, "Schedules").Use(s_now,
-            static store => store.Run(Document.Get("Doors", "West", s_integer))), DataReason.Unreadable);
+            static store => store.Run(Document.Get("Doors", "West", s_integer))), StorageReason.Unreadable);
     }
 }

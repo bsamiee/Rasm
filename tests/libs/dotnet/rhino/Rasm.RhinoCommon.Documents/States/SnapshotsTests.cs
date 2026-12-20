@@ -1,5 +1,4 @@
 using NodaTime;
-using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.States;
 using Rhino;
@@ -9,7 +8,7 @@ using System.Buffers.Binary;
 using System.Runtime.Versioning;
 using LanguageExt.ClassInstances;
 using System.Text.Json;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino.DocObjects.SnapShots;
@@ -30,7 +29,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         SnapshotAddress address = new(file, SnapshotName.Validated("North").ThrowIfFail());
         StoreCodec<int> codec = DictionaryCodec.Info<int>();
         await Expect.FailReasonAsync(address.Use(IO.pure(Instant.MinValue), store =>
-            store.Run(Document.Put(Guid.NewGuid().ToString(), address.Name, 2, codec))), DataReason.Unsupported);
+            store.Run(Document.Put(Guid.NewGuid().ToString(), address.Name, 2, codec))), StorageReason.Unsupported);
     }
 
     [Theory]
@@ -43,7 +42,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
         Fin<Unit> planned = await RhinoHost.RunAsync(new SnapshotAddress(doc, name).Use(IO.pure(Instant.MinValue),
             store => IO.pure(store.Check(Document.Put(invalidClient ? "unassigned" : Guid.NewGuid().ToString(), invalidClient ? "North" : "South", 2, codec)))));
 
-        Expect.FailedReason(planned, DataReason.Invalid);
+        Expect.FailedReason(planned, StorageReason.Invalid);
     }
 
 #if !WINDOWS
@@ -82,7 +81,7 @@ public sealed class SnapshotsTests(Fixtures fixtures) {
             from read in new SnapshotAddress(doc, name).Use(IO.pure(Instant.MinValue),
                 store => store.Run(Document.Get(client.Client.ToString(), name, codec))).Try().Run().As()
             select read));
-        Expect.FailedReason(result, DataReason.Unreadable);
+        Expect.FailedReason(result, StorageReason.Unreadable);
     }
 
     [Fact]

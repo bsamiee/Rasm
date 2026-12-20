@@ -7,7 +7,7 @@ using Rasm.Imaging;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pipelines;
-using Rasm.UI.Editing.Values;
+using Rasm.Presentation.Editing.Values;
 
 namespace Rasm.Metal.Frames;
 
@@ -48,7 +48,7 @@ public sealed class ViewportPresenter(IMTLDevice device) : IDisposable {
         IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source,
         float opacity = 1f, bool flipY = false, Option<HalfPlane> halfPlane = default, Option<UnitRect> clip = default,
         Option<(ColorEncoding Source, ColorEncoding Destination)> color = default)
-        => Submit(encoder, target, source, Presentation(source, opacity, flipY, halfPlane, clip), 3, color);
+        => Submit(encoder, target, source, CommandPresentation(source, opacity, flipY, halfPlane, clip), 3, color);
 
     public Fin<Unit> DrawProjected(
         IMTLRenderCommandEncoder encoder, PresentTarget target, IMTLTexture source,

@@ -61,11 +61,11 @@
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Include="../../data/Rasm.Data/Rasm.Data.csproj" />
-        <ProjectReference Include="../../geometry/Rasm.Geometry/Rasm.Geometry.csproj" />
-        <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
-        <ProjectReference Include="../../ui/Rasm.UI.Eto/Rasm.UI.Eto.csproj" />
-        <ProjectReference Include="../../ui/Rasm.UI/Rasm.UI.csproj" />
+        <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
+        <ProjectReference Include="../../mathematics/Rasm.Geometry/Rasm.Geometry.csproj" />
+        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../ui/Rasm.Presentation.Eto/Rasm.Presentation.Eto.csproj" />
+        <ProjectReference Include="../../ui/Rasm.Presentation/Rasm.Presentation.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" PrivateAssets="none" /> <!-- Plug-ins referencing this package alone still receive the build files and plug-in shell generator of Rasm.RhinoCommon -->

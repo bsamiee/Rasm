@@ -3,8 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Threading.Channels;
 using NodaTime;
-using Rasm.Data;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.Imaging;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Tone;
@@ -20,9 +19,8 @@ using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
-using Rasm.Telemetry;
 using Rasm.Traversals;
-using Rasm.UI.Editing;
+using Rasm.Presentation.Editing;
 using Rhino;
 using Rhino.Render;
 
@@ -449,7 +447,7 @@ internal sealed record LookLibrary {
     private static IO<Claims> Claim(Claims wanted)
         => Scopes.Acquired(
             s_writing.Exchange(held => held.Overlaps(wanted) ? held : held.Add(wanted))
-                .Bind(prior => IO.lift(Fault.Unless(!prior.Overlaps(wanted), DataReason.Contended, wanted))).Map(_ => wanted),
+                .Bind(prior => IO.lift(Fault.Unless(!prior.Overlaps(wanted), StorageReason.Contended, wanted))).Map(_ => wanted),
             static claimed => s_writing.Exchange(held => new Claims(held.Ids.Except(claimed.Ids), held.Names.Except(claimed.Names))).Map(unit));
 
     private static Fin<Seq<FileChange>> FilesToChange(Seq<TierLooks> baseline, Seq<TierLooks> latest,
@@ -459,14 +457,14 @@ internal sealed record LookLibrary {
             return changes.Filter(change => change.Affects(row.Place)).Traverse(change =>
                     from same in Fault.Unless(Version(row.Files, change.Id) ==
                             Version(original, change.Id),
-                        DataReason.Conflict, change.Id)
+                        StorageReason.Conflict, change.Id)
                     let target = change.In(row.Place)
                     let held = row.Files.Filter(file => file.Look.Id == change.Id).Strict()
                     from unique in Fault.Unless(held.Count <= 1, DarkroomReason.Duplicate, change.Id)
                     let before = held.Head
                     from permitted in Fault.Unless(before.IsNone || target.Before.IsSome ||
                             pending.Find((serial, change.Id)).Exists(move => move.Tier == row.Tier && Some(move.Source.Revision) == before.Map(static file => file.Revision)),
-                        DataReason.Conflict, change.Id)
+                        StorageReason.Conflict, change.Id)
                     from named in target.After.Traverse(look => Fault.Unless(!row.Files.Exists(file => file.Look.Id != look.Id
                             && string.Equals(file.Look.Name, look.Name, StringComparison.Ordinal)
                             && !changes.Exists(change => change.Id == file.Look.Id && change.In(row.Place).After
@@ -487,7 +485,7 @@ internal sealed record LookLibrary {
                 [] => Option<FileChange>.None,
                 [var row] when row.Revision == move.Source.Revision && string.Equals(row.Key, move.Source.Key, StringComparison.Ordinal) =>
                     Some(new FileChange(move.Tier, move.Source.Key, Some(row), None)),
-                _ => Fault.Of(DataReason.Conflict, move.Source.Look.Id),
+                _ => Fault.Of(StorageReason.Conflict, move.Source.Look.Id),
             };
 
     private static IO<Seq<IO<Unit>>> Publish(Seq<FileChange> changes)
@@ -515,7 +513,7 @@ internal sealed record LookLibrary {
 
     private static IO<Unit> Delete(PresetTier.Stored tier, string key, Revision revision)
         => tier.Address.Use(Now, store => store.Run(Document.Delete(tier.Collection, key, Some<Precondition>(new Precondition.Matching(revision)))))
-            .Bind(removed => IO.lift(Fault.Unless(removed, DataReason.NotFound, key)));
+            .Bind(removed => IO.lift(Fault.Unless(removed, StorageReason.NotFound, key)));
 
     private static IO<bool> WriteDocument(RhinoDoc doc, uint serial, string name, Option<Look.Stack> kept, Seq<LookChange> changes, Seq<TierLooks> files)
         => (from open in OpenDocument(doc)
@@ -546,7 +544,7 @@ internal sealed record LookLibrary {
 
     private static Fin<Seq<StoredLook>> UpdatedDocument(Seq<Look> current, Seq<LookChange> changes)
         => from applicable in changes.Traverse(change => Fault.Unless(
-               Equivalent(current.Find(look => look.Id == change.Id), change.Before), DataReason.Conflict, change.Id)).As()
+               Equivalent(current.Find(look => look.Id == change.Id), change.Before), StorageReason.Conflict, change.Id)).As()
            let byId = toHashMap(changes.Map(static change => (change.Id, change)))
            let next = current.Choose(look => byId.Find(look.Id).Match(Some: static change => change.After, None: () => Some(look)))
                + changes.Filter(static change => change.Before.IsNone).Choose(static change => change.After)
@@ -619,8 +617,8 @@ internal sealed record LookLibrary {
             from pending in s_moving.ValueIO.Map(moves => moves.Find(key) == Some(move))
             from retired in when(pending,
                 from completed in Serialized(Delete(move.Tier, move.Source.Key, move.Source.Revision)
-                    | @catch(static error => DataReason.NotFound.IsCauseOf(error), static _ => unitIO)
-                    | @catch(static error => DataReason.Conflict.IsCauseOf(error), SessionFailure))
+                    | @catch(static error => StorageReason.NotFound.IsCauseOf(error), static _ => unitIO)
+                    | @catch(static error => StorageReason.Conflict.IsCauseOf(error), SessionFailure))
                 from refreshed in Refreshed(Seq((move.Source.Look.Place, move.Tier)), claimed.Ids, signal: true)
                 from removed in s_moving.SwapIO(held => held.Remove(key))
                 select unit).As()
@@ -718,7 +716,7 @@ internal sealed record LookLibrary {
             => Single switch {
                 true when Effects is { Effects: [var effect], Unread.IsEmpty: true } => new Look.Single(Id, Name, place, effect),
                 true when Effects.Effects.IsEmpty => Fault.Of(DarkroomReason.Missing, Id),
-                true => Fault.Of(DataReason.Invalid, Id),
+                true => Fault.Of(StorageReason.Invalid, Id),
                 false => new Look.Stack(Id, Name, place, Effects),
             };
     }

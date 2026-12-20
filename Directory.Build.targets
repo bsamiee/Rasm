@@ -52,7 +52,8 @@
     </ItemGroup>
 
     <ItemGroup Label="Workspace Usings">
-        <Using Include="Rasm.Telemetry.Api" Condition="@(ProjectReference->AnyHaveMetadataValue('Filename', 'Rasm.Telemetry.Api'))" />
+        <Using Include="Rasm.Diagnostics" Condition="@(ProjectReference->AnyHaveMetadataValue('Filename', 'Rasm.Diagnostics'))" />
+        <Using Include="Rasm.Storage" Condition="@(ProjectReference->AnyHaveMetadataValue('Filename', 'Rasm.Storage'))" />
     </ItemGroup>
 
     <ItemGroup Label="Test Access" Condition="!$(AssemblyName.EndsWith('.Tests')) and !$(AssemblyName.EndsWith('.Benchmarks'))">
@@ -205,7 +206,7 @@
 
     <!-- [IMPORTS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Import Project="libs/dotnet/data/Rasm.Data.Sqlite/buildTransitive/Rasm.Data.Sqlite.targets" Condition="'$(_SqliteNativeTargetsImported)' != 'true'" />
+    <Import Project="libs/dotnet/data/Rasm.Sqlite/buildTransitive/Rasm.Sqlite.targets" Condition="'$(_SqliteNativeTargetsImported)' != 'true'" />
     <Import Project="libs/dotnet/graphics/Rasm.Metal/buildTransitive/Rasm.Metal.targets" Condition="'$(EmbedMetalLibrary)' == 'true'" />
     <Import Project="libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/Rasm.RhinoCommon.props" Condition="'$(RhinoHost)' == 'true'" />
     <Import Project="libs/dotnet/rhino/Rasm.RhinoCommon/buildTransitive/Rasm.RhinoCommon.targets" Condition="'$(RhinoHost)' == 'true'" />

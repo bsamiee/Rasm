@@ -4,11 +4,11 @@ using Rasm.Imaging.Color;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Editing.Values;
-using Rasm.UI.Media;
-using Rasm.UI.Styling;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Editing.Quantities;
+using Rasm.Presentation.Editing.Values;
+using Rasm.Presentation.Media;
+using Rasm.Presentation.Styling;
 using UnitsNet;
 using Wacton.Unicolour;
 

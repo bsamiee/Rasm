@@ -4,7 +4,7 @@ using Eto.Drawing;
 using Eto.Forms;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.UI.Editing;
+using Rasm.Presentation.Editing;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Runtime;

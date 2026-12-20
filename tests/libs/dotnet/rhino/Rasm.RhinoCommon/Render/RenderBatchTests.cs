@@ -1,6 +1,5 @@
 using NodaTime;
-using Rasm.Data;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
@@ -100,7 +99,7 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
         bool enabled = await RhinoHost.RunAsync(IO.lift(() => doc.Views.RedrawEnabled).OnMainThread);
 
         Error stop = lostAccess
-            ? Fault.Of(RhinoReason.Unwritable, output, inner: Fault.Of(DataReason.Fenced, folder.FullName))
+            ? Fault.Of(RhinoReason.Unwritable, output, inner: Fault.Of(StorageReason.Fenced, folder.FullName))
             : Errors.Cancelled;
         Error failure = await batch.Run(doc, notice =>
             notices.SwapIO(held => held.Add(notice)).Bind(_ => notice is BatchEvent.Rendering ? IO.fail<Unit>(stop) : unitIO))

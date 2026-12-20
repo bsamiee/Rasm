@@ -9,11 +9,11 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Traversals;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Hosting;
-using Rasm.UI.Media;
+using Rasm.Presentation.Editing;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Editing.Quantities;
+using Rasm.Presentation.Hosting;
+using Rasm.Presentation.Media;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -175,7 +175,7 @@ internal sealed unsafe class DisplayList {
     internal Option<Key> Hovered(uint part)
         => part < _laid.Count ? _laid[(int)part].Part.HoverKey : None;
 
-    internal Fin<double> Scrubbed(uint index, Point3d motion, Option<Rasm.UI.Styling.SolvedTheme> theme)
+    internal Fin<double> Scrubbed(uint index, Point3d motion, Option<Rasm.Presentation.Styling.SolvedTheme> theme)
         => index < _laid.Count && _laid[(int)index].Part.Input is PartInput.Hold hold
             ? hold.Drag.Scrubbed(motion, theme)
             : Fault.Of(RhinoReason.OutOfRange, index);

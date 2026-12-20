@@ -3,8 +3,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AppKit;
 using Foundation;
-using Rasm.Data;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
@@ -14,7 +13,7 @@ namespace Rasm.RhinoCommon.Documents.Files;
 // --- [MODELS] --------------------------------------------------------------------------
 
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
-[ValidationError<Fault<DataReason>>]
+[ValidationError<Fault<StorageReason>>]
 public closed partial record OutputFolder : IConvertible<string> {
     private const string DocumentMark = "//";
 
@@ -31,8 +30,8 @@ public closed partial record OutputFolder : IConvertible<string> {
                 .Map<OutputFolder>(static segments => new BesideDocument(segments))
             : FolderPath.From(value).Map<OutputFolder>(static folder => new Absolute(folder));
 
-    public static Fault<DataReason>? Validate(string? value, IFormatProvider? provider, out OutputFolder? item) {
-        (Fault<DataReason>? rejection, item) = Fault.Validate(value, Validated, DataReason.Invalid);
+    public static Fault<StorageReason>? Validate(string? value, IFormatProvider? provider, out OutputFolder? item) {
+        (Fault<StorageReason>? rejection, item) = Fault.Validate(value, Validated, StorageReason.Invalid);
         return rejection;
     }
 
@@ -52,7 +51,7 @@ public closed partial record OutputFolder : IConvertible<string> {
 }
 
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
-[ValidationError<Fault<DataReason>>]
+[ValidationError<Fault<StorageReason>>]
 public closed partial record Stem : IConvertible<string> {
     public sealed record DocumentName : Stem {
         public bool FallbackToTitle { get; init; }
@@ -66,8 +65,8 @@ public closed partial record Stem : IConvertible<string> {
             Some: static named => NamePart.From(named).Map<Stem>(static part => new Literal(part)),
             None: static () => new DocumentName());
 
-    public static Fault<DataReason>? Validate(string? value, IFormatProvider? provider, out Stem? item) {
-        (Fault<DataReason>? rejection, item) = Fault.Validate(value, Validated, DataReason.Invalid);
+    public static Fault<StorageReason>? Validate(string? value, IFormatProvider? provider, out Stem? item) {
+        (Fault<StorageReason>? rejection, item) = Fault.Validate(value, Validated, StorageReason.Invalid);
         return rejection;
     }
 

@@ -63,10 +63,10 @@
 
     <ItemGroup Label="Workspace Projects">
         <ProjectReference Include="../../collections/Rasm.Traversals/Rasm.Traversals.csproj" />
-        <ProjectReference Include="../../data/Rasm.Data/Rasm.Data.csproj" />
+        <ProjectReference Include="../../data/Rasm.Storage/Rasm.Storage.csproj" />
         <ProjectReference Include="../../drawing/Rasm.Drafting/Rasm.Drafting.csproj" />
-        <ProjectReference Include="../../runtime/Rasm.Telemetry.Api/Rasm.Telemetry.Api.csproj" />
-        <ProjectReference Include="../../ui/Rasm.UI/Rasm.UI.csproj" />
+        <ProjectReference Include="../../observability/Rasm.Diagnostics/Rasm.Diagnostics.csproj" />
+        <ProjectReference Include="../../ui/Rasm.Presentation/Rasm.Presentation.csproj" />
     </ItemGroup>
 
     <ItemGroup Label="Native Library">

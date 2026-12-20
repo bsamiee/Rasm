@@ -4,8 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using NodaTime;
-using Rasm.Data;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -128,7 +127,7 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
             .Traverse(text => Opened(key, text)).As()).Map(static found => IO.pure(found)));
 
     protected override Fin<IO<IO<Revision>>> PutDocument(string collection, string key, EncodedBytes content, Option<int> version, Option<Precondition> when)
-        => from supported in Fault.Unless(!_readOnly && when.IsNone && content.Kind == CodecKind.Json, DataReason.Unsupported, (_path, collection, key, when, content.Kind))
+        => from supported in Fault.Unless(!_readOnly && when.IsNone && content.Kind == CodecKind.Json, StorageReason.Unsupported, (_path, collection, key, when, content.Kind))
            from section in KeyName.Validated(collection)
            from valid in ValidateJson(content.Bytes, _path, collection, key)
            let revision = content.Digest
@@ -138,7 +137,7 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
                    select IO.pure(revision));
 
     protected override Fin<IO<IO<bool>>> DeleteDocument(string collection, string key, Option<Precondition> when)
-        => _readOnly ? Fault.Of(DataReason.Unsupported, (_path, collection, key)) : RemoveValue(collection, key, when);
+        => _readOnly ? Fault.Of(StorageReason.Unsupported, (_path, collection, key)) : RemoveValue(collection, key, when);
 
     protected override Fin<IO<IO<Seq<Stored<Unit>>>>> ListDocuments(string collection, Page page)
         => KeyName.Validated(collection).Map(section => UserText.Read(_model, Some(section))
@@ -151,10 +150,10 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
     // --- [VALUES]
 
     protected override Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
-        => _readOnly ? Fault.Of(DataReason.Unsupported, (_path, keyspace, key)) : base.SetValue(keyspace, key, value, when, expiry);
+        => _readOnly ? Fault.Of(StorageReason.Unsupported, (_path, keyspace, key)) : base.SetValue(keyspace, key, value, when, expiry);
 
     protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when)
-        => _readOnly ? Fault.Of(DataReason.Unsupported, (_path, keyspace, key)) : base.RemoveValue(keyspace, key, when);
+        => _readOnly ? Fault.Of(StorageReason.Unsupported, (_path, keyspace, key)) : base.RemoveValue(keyspace, key, when);
 
     // --- [LIFECYCLE]
 
@@ -173,7 +172,7 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
         => Try.lift(() => {
             using (JsonDocument.Parse(bytes))
                 return unit;
-        }).Run().MapFail(error => Fault.Of(DataReason.Unreadable, (path, collection, key), inner: error));
+        }).Run().MapFail(error => Fault.Of(StorageReason.Unreadable, (path, collection, key), inner: error));
 
     private static string Envelope(long at, Option<int> version, ReadOnlySpan<byte> payload) {
         ArrayBufferWriter<byte> buffer = new();
@@ -196,7 +195,7 @@ internal sealed class ArchiveInterpreter : UserTextInterpreter {
             EncodedBytes content = new(CodecKind.Json, Encoding.UTF8.GetBytes(root.GetProperty("content").GetRawText()));
             return content.Stored(key, Instant.FromUnixTimeTicks(root.GetProperty("at").GetInt64()),
                 root.TryGetProperty("schema", out JsonElement schema) ? Some(schema.GetInt32()) : None);
-        }).Run().MapFail(error => Fault.Of(DataReason.Unreadable, (_path, key), inner: error));
+        }).Run().MapFail(error => Fault.Of(StorageReason.Unreadable, (_path, key), inner: error));
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

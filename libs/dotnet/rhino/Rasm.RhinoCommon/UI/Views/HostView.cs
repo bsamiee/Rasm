@@ -9,8 +9,8 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Views;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Traversals;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
+using Rasm.Presentation.Editing;
+using Rasm.Presentation.Editing.Properties;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
@@ -43,7 +43,7 @@ public sealed partial class HelpTopic {
 
 public closed record HostView {
     public required Type Identity { get; init; }
-    public required Presentation Presentation { get; init; }
+    public required CommandPresentation Presentation { get; init; }
     public Option<HelpTopic> Help { get; init; }
     public Option<Condition<RowScope>> Enabled { get; init; }
     public Option<Condition<RowScope>> Visible { get; init; }

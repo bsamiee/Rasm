@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Parameters.Special;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
@@ -36,16 +36,16 @@ public static class DocumentValues {
     public static IO<Option<T>> Read<T>(Document document, DocumentValueKey<T> key) where T : notnull
         => ReadEnvelope(document, key).Map(static envelope => envelope.Present);
 
-    public static IO<Rasm.Data.Envelope<T, JsonNode>> ReadEnvelope<T>(Document document, DocumentValueKey<T> key) where T : notnull
+    public static IO<Rasm.Storage.Envelope<T, JsonNode>> ReadEnvelope<T>(Document document, DocumentValueKey<T> key) where T : notnull
         => IO.lift(() =>
             from valid in Validated(key)
             let address = key.FullKey
             let values = document.CustomValues
             from envelope in !values.IsDefined(address) || values.Get(address, "") is not { Length: > 0 } raw
-                ? new Rasm.Data.Envelope<T, JsonNode>.Absent()
+                ? new Rasm.Storage.Envelope<T, JsonNode>.Absent()
                 : from parsed in ParseEnvelope(address, raw)
                   from payload in Optional(parsed.Object[DataField]).ToFin(Fault.Of(RhinoReason.Unreadable, (address, Field: DataField)))
-                  from decoded in Rasm.Data.Document.Decode(
+                  from decoded in Rasm.Storage.Document.Decode(
                       payload,
                       node => {
                           int needed = key.Version - parsed.Version;
@@ -111,7 +111,7 @@ public static class DocumentValues {
                   from payload in Optional(parsed.Object[BytesField])
                       .Bind(static node => node is JsonValue value && value.TryGetValue(out string? text) ? Some(text) : None)
                       .ToFin(Fault.Of(RhinoReason.Unreadable, (address, Field: BytesField)))
-                  from decoded in Rasm.Data.Document.Decode(
+                  from decoded in Rasm.Storage.Document.Decode(
                       payload,
                       encoded => Try.lift(() => (ReadOnlyMemory<byte>)Convert.FromBase64String(encoded)).Run()
                           .MapFail(error => Fault.Of(RhinoReason.Unreadable, address, inner: error)),

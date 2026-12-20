@@ -10,7 +10,7 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Modeling.Booleans;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.Traversals;
-using Rasm.UI.Editing.Properties;
+using Rasm.Presentation.Editing.Properties;
 using Rhino;
 using Rhino.Collections;
 using Rhino.DocObjects;

@@ -3,8 +3,8 @@ using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Settings;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Values;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Editing.Values;
 using Rhino.DocObjects;
 using Rhino.UI;
 using SkiaSharp;
@@ -252,7 +252,7 @@ public closed record Primitive {
         }
     }
 
-    public sealed record Painting(Rasm.UI.View View, ScalarPoint At, Scalar Width) : Primitive;
+    public sealed record Painting(Rasm.Presentation.View View, ScalarPoint At, Scalar Width) : Primitive;
 
     public sealed record Image(DisplayImage Of, ScalarPoint At, Scalar Width, Scalar Height) : Primitive;
 

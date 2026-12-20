@@ -1,7 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
-using Rasm.Data;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
@@ -173,7 +172,7 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
 
         IO<TakeProgress> Attempt(TakeProgress prior, int retry)
             => IO.lift(() => new TakeJournal(prior with { Attempts = checked(prior.Attempts + 1), FinishedAt = None }, Record))
-                .Bind(current => Process(current) | @catch(static error => !error.Is(Errors.Cancelled) && !DataReason.Fenced.IsCauseOf(error),
+                .Bind(current => Process(current) | @catch(static error => !error.Is(Errors.Cancelled) && !StorageReason.Fenced.IsCauseOf(error),
                     error => current.Read.Bind(held => Failed(held with { PriorFailure = Some(error.Message) }, held.Last == prior.Last ? retry : 0, error))));
 
         IO<TakeProgress> Process(TakeJournal current)

@@ -56,8 +56,8 @@ Packages hold one whole concern of their field as an SDK an outside project coul
 - Build-time tools a library's package ships (a generator, a file writer its build files run) sit beside that library
 
 Storage packages in `libs/dotnet/data/` separate operations from dependencies each engine loads:
-- `Rasm.Data` owns `Operation<T>`, `StoreAddress` and `StoreInterpreter`. Add shared operations beside the values they read and write
-- Keep each driver with its address and interpreter in `Rasm.Data.Sqlite`, `Rasm.Data.S3` or an engine folder of `Rasm.Data.Server`
+- `Rasm.Storage` owns `Operation<T>`, `StoreAddress` and `StoreInterpreter`. Add shared operations beside the values they read and write
+- Keep each driver with its address and interpreter in `Rasm.Sqlite`, `Rasm.S3` or an engine folder of `Rasm.Databases`
 - Override `Connect` on the address. Declare `Capabilities` on its interpreter and implement the matching operations and scopes
 - Keep Rhino bindings in `libs/dotnet/rhino/Rasm.RhinoCommon.Documents/` beside their owners in `Attachments/`, `Files/` and `States/`
 

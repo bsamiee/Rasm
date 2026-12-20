@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using Grasshopper2;
 using Grasshopper2.Doc;
 using Grasshopper2.UI;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
@@ -59,7 +59,7 @@ public sealed class SettingsStore : IDisposable {
         Seq<Func<JsonNode, Fin<JsonNode>>> migrations = default) where T : notnull
         => ReadEnvelope<T>(key, version, minimumVersion, migrations).Map(static envelope => envelope.Present);
 
-    public IO<Rasm.Data.Envelope<T, JsonNode>> ReadEnvelope<T>(
+    public IO<Rasm.Storage.Envelope<T, JsonNode>> ReadEnvelope<T>(
         string key,
         int version = 0,
         int minimumVersion = 0,
@@ -68,10 +68,10 @@ public sealed class SettingsStore : IDisposable {
             from valid in Validated(key, version, minimumVersion)
             let raw = _file.Get(key, "")
             from envelope in string.IsNullOrEmpty(raw)
-                ? new Rasm.Data.Envelope<T, JsonNode>.Absent()
+                ? new Rasm.Storage.Envelope<T, JsonNode>.Absent()
                 : from parsed in ParseEnvelope(key, raw)
                   from payload in Optional(parsed.Object[DataField]).ToFin(Fault.Of(RhinoReason.Unreadable, (key, Field: DataField)))
-                  from decoded in Rasm.Data.Document.Decode(
+                  from decoded in Rasm.Storage.Document.Decode(
                       payload,
                       node => StorableCodec.Migrate(key, node, parsed.Version, version, migrations)
                           .Bind(migrated => DictionaryCodec.Decoded(key, () => JsonSerializer.Deserialize(migrated, DictionaryCodec.Info<T>()))),

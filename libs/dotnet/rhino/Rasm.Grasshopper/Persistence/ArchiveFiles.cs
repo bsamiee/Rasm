@@ -5,8 +5,7 @@ using Grasshopper2.Doc;
 using Grasshopper2.Framework;
 using GrasshopperIO;
 using GrasshopperIO.DataBase;
-using Rasm.Data;
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
@@ -51,7 +50,7 @@ public sealed record OpaqueNode(string Name, ReadOnlyMemory<byte> Serialised) {
 public sealed record StorableCodec<T>(
     string Name,
     int Version,
-    Rasm.Data.StoreCodec<T> Codec,
+    Rasm.Storage.StoreCodec<T> Codec,
     int MinimumVersion = 0,
     Seq<Func<JsonNode, Fin<JsonNode>>> Migrations = default) where T : notnull {
     public Fin<Unit> Write(IWriter writer, T value)
@@ -65,16 +64,16 @@ public sealed record StorableCodec<T>(
            }).Run().MapFail(error => Fault.Of(RhinoReason.Unwritable, Name, inner: error))
            select written;
 
-    public Fin<Unit> WriteEnvelope(Node parent, Rasm.Data.Envelope<T, OpaqueNode> envelope)
+    public Fin<Unit> WriteEnvelope(Node parent, Rasm.Storage.Envelope<T, OpaqueNode> envelope)
         => envelope switch {
-            Rasm.Data.Envelope<T, OpaqueNode>.Decoded { Value: var value } => Write(parent, value),
-            Rasm.Data.Envelope<T, OpaqueNode>.Absent => unit,
-            Rasm.Data.Envelope<T, OpaqueNode>.Newer { Raw: var raw } => raw.AttachTo(parent),
+            Rasm.Storage.Envelope<T, OpaqueNode>.Decoded { Value: var value } => Write(parent, value),
+            Rasm.Storage.Envelope<T, OpaqueNode>.Absent => unit,
+            Rasm.Storage.Envelope<T, OpaqueNode>.Newer { Raw: var raw } => raw.AttachTo(parent),
         };
 
-    public Fin<Rasm.Data.Envelope<T, OpaqueNode>> Read(IReader reader)
+    public Fin<Rasm.Storage.Envelope<T, OpaqueNode>> Read(IReader reader)
         => Validated().Bind(_ => Optional(reader.FindReader(Name)).Match(
-            None: static () => new Rasm.Data.Envelope<T, OpaqueNode>.Absent(),
+            None: static () => new Rasm.Storage.Envelope<T, OpaqueNode>.Absent(),
             Some: child => Try.lift(() => (
                     Version: child.Integer32(StorableCodec.VersionItem),
                     Kind: child.String(StorableCodec.KindItem),
@@ -83,23 +82,23 @@ public sealed record StorableCodec<T>(
                 .MapFail(error => Fault.Of(RhinoReason.Unreadable, Name, inner: error))
                 .Bind(raw => raw.Version switch {
                     var stored when stored > Version => child is Node childNode
-                        ? OpaqueNode.Capture(childNode).Map<Rasm.Data.Envelope<T, OpaqueNode>>(static opaque => new Rasm.Data.Envelope<T, OpaqueNode>.Newer(opaque))
+                        ? OpaqueNode.Capture(childNode).Map<Rasm.Storage.Envelope<T, OpaqueNode>>(static opaque => new Rasm.Storage.Envelope<T, OpaqueNode>.Newer(opaque))
                         : Fault.Of(RhinoReason.Unsupported, (Name, Stored: stored, Current: Version)),
-                    var stored when stored < MinimumVersion => new Rasm.Data.Envelope<T, OpaqueNode>.Absent(),
-                    var stored => (Rasm.Data.CodecKind.TryGet(raw.Kind, out Rasm.Data.CodecKind? kind)
+                    var stored when stored < MinimumVersion => new Rasm.Storage.Envelope<T, OpaqueNode>.Absent(),
+                    var stored => (Rasm.Storage.CodecKind.TryGet(raw.Kind, out Rasm.Storage.CodecKind? kind)
                             ? Fin.Succ(kind)
                             : Fault.Of(RhinoReason.Unreadable, (Name, Kind: raw.Kind)))
                         .Bind(resolved => stored == Version
-                            ? Codec.Decode(new Rasm.Data.EncodedBytes(resolved, raw.Bytes))
-                            : resolved == Rasm.Data.CodecKind.Json
+                            ? Codec.Decode(new Rasm.Storage.EncodedBytes(resolved, raw.Bytes))
+                            : resolved == Rasm.Storage.CodecKind.Json
                                 ? from root in DictionaryCodec.Decoded(Name, () => JsonNode.Parse(raw.Bytes))
                                   from migrated in StorableCodec.Migrate(Name, root, stored, Version, Migrations)
-                                  from decoded in Codec.Decode(new Rasm.Data.EncodedBytes(
-                                      Rasm.Data.CodecKind.Json,
+                                  from decoded in Codec.Decode(new Rasm.Storage.EncodedBytes(
+                                      Rasm.Storage.CodecKind.Json,
                                       JsonSerializer.SerializeToUtf8Bytes(migrated, DictionaryCodec.Options)))
                                   select decoded
                                 : Fault.Of(RhinoReason.Unsupported, (Name, Stored: stored, Current: Version, Kind: raw.Kind)))
-                        .Map<Rasm.Data.Envelope<T, OpaqueNode>>(static value => new Rasm.Data.Envelope<T, OpaqueNode>.Decoded(value)),
+                        .Map<Rasm.Storage.Envelope<T, OpaqueNode>>(static value => new Rasm.Storage.Envelope<T, OpaqueNode>.Decoded(value)),
                 })));
 
     private Fin<Unit> Validated()

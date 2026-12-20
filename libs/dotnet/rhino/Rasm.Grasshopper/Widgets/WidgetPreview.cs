@@ -7,8 +7,8 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.UI.Eto.Styling;
-using Rasm.UI.Styling;
+using Rasm.Presentation.Eto.Styling;
+using Rasm.Presentation.Styling;
 using Rhino;
 using Rhino.Display;
 

@@ -10,7 +10,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.UI.Editing.Quantities;
+using Rasm.Presentation.Editing.Quantities;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Commands;

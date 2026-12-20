@@ -1,4 +1,4 @@
-using Rasm.Data.Files;
+using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
@@ -68,7 +68,7 @@ public sealed record PlugInDefinition {
 
     // --- [CONTENTS]
 
-    public Option<Presentation> Presentation { get; init; }
+    public Option<CommandPresentation> Presentation { get; init; }
     public Option<PlugInLoadTime> LoadTime { get; init; }
     public Option<LicenseDefinition> License { get; init; }
     public Seq<PlugInReference> Dependencies { get; init; }

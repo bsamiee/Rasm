@@ -3,7 +3,6 @@ using System.Collections.Specialized;
 using System.Text;
 using LanguageExt.ClassInstances;
 using NodaTime;
-using Rasm.Data;
 using Rasm.RhinoCommon.Documents.Annotation.Styles;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -61,12 +60,12 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
 
     protected override Fin<IO<IO<Revision>>> SetValue(string keyspace, string key, EncodedBytes value, Option<Precondition> when, Option<NodaTime.Duration> expiry)
         => from supported in Fault.Unless(when.IsNone && expiry.IsNone && value.Kind == CodecKind.Json,
-               DataReason.Unsupported, (owner, keyspace, key, when, expiry, value.Kind))
+               StorageReason.Unsupported, (owner, keyspace, key, when, expiry, value.Kind))
            from place in Placed(keyspace, key)
            select Written(place.Section, place.Entry, Some(Encoding.UTF8.GetString(value.Bytes.Span))).Map(_ => IO.pure(value.Digest));
 
     protected override Fin<IO<IO<bool>>> RemoveValue(string keyspace, string key, Option<Precondition> when)
-        => from supported in Fault.Unless(when.IsNone, DataReason.Unsupported, (owner, keyspace, key, when))
+        => from supported in Fault.Unless(when.IsNone, StorageReason.Unsupported, (owner, keyspace, key, when))
            from place in Placed(keyspace, key)
            select Written(place.Section, place.Entry, None).Map(static removed => IO.pure(removed));
 
@@ -94,7 +93,7 @@ internal class UserTextInterpreter(IO<Instant> now, TextOwner owner, Option<KeyN
                     : None),
                 File3dm or ObjectAttributes or GeometryBase or RhinoViewport or Layer or Group or PageViewGroup or DimensionStyle or HatchPattern or Linetype or Material
                     or InstanceDefinitionGeometry or File3dmNamedSnapshot or SnapshotText
-                    => Fault.Of(DataReason.Unsupported, (owner, Channel: channel)),
+                    => Fault.Of(StorageReason.Unsupported, (owner, Channel: channel)),
             };
             return changes.Map(source => WatchSubscription.FromSource(channel, prefix,
                 source.OpenFeed().Map(feed => feed.Bind(rows => MonadIO.liftIO<Source, Instant>(Now).Bind(at =>

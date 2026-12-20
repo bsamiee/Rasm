@@ -4,7 +4,6 @@ using System.Globalization;
 using System.IO.Compression;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using Rasm.Data;
 using Rhino.FileIO;
 using Rhino.Runtime;
 

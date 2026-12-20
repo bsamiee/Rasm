@@ -158,7 +158,7 @@
           "xunit.v3.runner.common": "[4.0.4]"
         }
       },
-      "rasm.telemetry.api": {
+      "rasm.diagnostics": {
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
@@ -171,7 +171,7 @@
         "type": "Project",
         "dependencies": {
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
-          "Rasm.Telemetry.Api": "[0.1.0, )",
+          "Rasm.Diagnostics": "[0.1.0, )",
           "xunit.v3.assert": "[4.0.4, )",
           "xunit.v3.extensibility.core": "[4.0.4, )"
         }

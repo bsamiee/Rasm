@@ -6,7 +6,7 @@ using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.UI.Editing.Quantities;
+using Rasm.Presentation.Editing.Quantities;
 using SuperLinq;
 
 namespace Arches.Masonry;
@@ -169,7 +169,7 @@ internal sealed class Standing {
         => arch.Ring.IsNone ? "Add stones to calculate thrust"
             : Complex.Abs(Gravity(arch)) <= ArchProfile.Tolerance ? ArchReason.GravityOutsideSection.Message
             : UnsupportedWall(arch) ? ArchReason.WallGravityOutsideSection.Message
-            : error.IsType<GeometryError.Unstable<int>>() ? "No compression-only line at the beds"
+            : error.IsType<GeometryReason.Unstable<int>>() ? "No compression-only line at the beds"
             : "Joint forces unavailable";
 
     public static string Sentence(Arch arch, Option<Standing> standing)

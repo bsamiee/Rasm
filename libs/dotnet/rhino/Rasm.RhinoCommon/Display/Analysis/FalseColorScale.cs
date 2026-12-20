@@ -2,11 +2,11 @@ using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Editing.Values;
-using Rasm.UI.Media;
-using Rasm.UI.Plotting;
+using Rasm.Presentation.Editing;
+using Rasm.Presentation.Editing.Quantities;
+using Rasm.Presentation.Editing.Values;
+using Rasm.Presentation.Media;
+using Rasm.Presentation.Plotting;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Display.Analysis;

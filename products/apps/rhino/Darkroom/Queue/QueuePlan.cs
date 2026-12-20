@@ -5,9 +5,8 @@ using Darkroom.Looks;
 using Darkroom.Output;
 using NodaTime;
 using NodaTime.Text;
-using Rasm.Data;
-using Rasm.Data.Files;
-using Rasm.Data.Records;
+using Rasm.Storage.Files;
+using Rasm.Storage.Records;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
@@ -17,7 +16,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
-using Rasm.Telemetry;
 using Rasm.Traversals;
 using Rhino;
 
@@ -260,7 +258,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
     internal sealed record Refused(Error Cause);
 
     internal static IO<Either<Refused, T>> Capture<T>(IO<T> work)
-        => work.Map(static value => Right<Refused, T>(value)) | @catch(static error => !(error.Is(Errors.Cancelled) || error.IsCancellation || DataReason.Fenced.IsCauseOf(error)
+        => work.Map(static value => Right<Refused, T>(value)) | @catch(static error => !(error.Is(Errors.Cancelled) || error.IsCancellation || StorageReason.Fenced.IsCauseOf(error)
             || error.Only(RhinoReason.Exited) || error.HasException<ObjectDisposedException>() || error.HasException<OutOfMemoryException>()),
             static error => IO.pure(Left<Refused, T>(new(error))));
 

@@ -8,10 +8,10 @@ using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
-using Rasm.UI.Editing;
-using Rasm.UI.Editing.Properties;
-using Rasm.UI.Editing.Quantities;
-using Rasm.UI.Interfaces;
+using Rasm.Presentation.Editing;
+using Rasm.Presentation.Editing.Properties;
+using Rasm.Presentation.Editing.Quantities;
+using Rasm.Presentation.Interfaces;
 using Rhino;
 using Rhino.Collections;
 using Rhino.Commands;
@@ -90,7 +90,7 @@ public closed record OptionGrammar {
 public sealed record CommandOption(Key Property, string Label, LocalizeStringPair Word, OptionGrammar Grammar);
 
 public sealed record CommandDefinition(string EnglishName, CommandInput Input) {
-    public Presentation Presentation {
+    public CommandPresentation Presentation {
         get => field ?? new(EnglishName);
         init;
     }

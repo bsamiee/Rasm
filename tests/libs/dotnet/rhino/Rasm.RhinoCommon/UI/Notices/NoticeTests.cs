@@ -12,7 +12,7 @@ public sealed class NoticeTests {
         Atom<HashSet<HostPlatforms>> checkedPlatforms = Atom(HashSet<HostPlatforms>());
         Seq<CommandItem<IO<Unit>>> links = Seq(HostPlatforms.Windows, HostPlatforms.Mac).Map<CommandItem<IO<Unit>>>(platform =>
             new CommandItem<IO<Unit>>.Link(platform.PlatformName, Guid.NewGuid(), Guid.NewGuid()) {
-                Primary = Some(new CommandItem<IO<Unit>>.Run(new Presentation(platform.PlatformName) { Platforms = platform }, unitIO) {
+                Primary = Some(new CommandItem<IO<Unit>>.Run(new CommandPresentation(platform.PlatformName) { Platforms = platform }, unitIO) {
                     Enabled = Some(new Condition<Option<RhinoDoc>>(_ => checkedPlatforms.SwapIO(held => held.TryAdd(platform)).Map(static _ => true))),
                 }),
             });
