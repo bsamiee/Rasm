@@ -88,11 +88,8 @@ extension ProcessInstance {
     }
 
     private func requireLive() throws(Errno) {
-        let outcome: Result<Void, Errno> =
-            switch try presence() {
-            case .living: .success(())
-            case .zombie, .gone, .replaced: .failure(.noSuchProcess)
-            }
+        let record = try unsafe Self.entry(of: pid)
+        let outcome: Result<Void, Errno> = unsafe Self(record) == self && record.kp_proc.p_flag & P_WEXIT == 0 ? .success(()) : .failure(.noSuchProcess)
         try outcome.get()
     }
 
@@ -276,7 +273,7 @@ extension ProcessInstance {
         let limit = sysconf(_SC_ARG_MAX)
         let capacity =
             switch limit {
-            case 1...: limit + Int(getpagesize()) + MemoryLayout<Int32>.size
+            case 1...: limit + MemoryLayout<Int32>.size
             default: throw Errno(rawValue: errno)
             }
         var size = capacity
