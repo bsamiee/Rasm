@@ -140,8 +140,9 @@ internal sealed record DeliveryReading(Option<(int Done, int Total)> Active, Opt
            from folders in session.FolderRequests.Post(unit)
            select unit;
 
-    public bool AllWritten(DeliveryPlan plan) => Plan.Exists(current => current.Key == plan.Key) && !plan.Files.IsEmpty
-        && plan.Files.ForAll(static file => file.Receipt.IsSome);
+    public bool AllWritten(DeliveryPlan plan) => !plan.Files.IsEmpty && Plan.Exists(current => current.Key == plan.Key
+        && current.Files.Count == plan.Files.Count && current.Files.Zip(plan.Files).ForAll(static pair => pair.First.Receipt.IsSome
+            && pair.First.Destination == pair.Second.Destination && pair.First.Identity == pair.Second.Identity));
 
     internal static IO<DarkroomState> Displayed(DarkroomState room) {
         DeliverySession live = s_sessions.GetOrCreateValue(room.Document);
