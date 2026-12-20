@@ -1,5 +1,5 @@
 using CsCheck;
-using Rasm.Geometry;
+using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Curves;
 using Rhino;

@@ -156,17 +156,6 @@
           "SkiaSharp": "4.159.0"
         }
       },
-      "Svg.Animation": {
-        "type": "Transitive",
-        "resolved": "5.2.5",
-        "contentHash": "tIcTpRk9syRdhMrD8+W+qemEDFH54+W5wN2EBWA5w0h67cvYHSnU4C4AIMH3SvDn00rvFsLN4uzyXAgaGsZLCg==",
-        "dependencies": {
-          "ShimSkiaSharp": "5.2.5",
-          "SkiaSharp": "4.151.1",
-          "Svg.Custom": "5.2.5",
-          "Svg.Model": "5.2.5"
-        }
-      },
       "Svg.SceneGraph": {
         "type": "Transitive",
         "resolved": "5.2.5",
@@ -209,7 +198,7 @@
           "NodaTime.Serialization.SystemTextJson": "[1.4.0, )",
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
-          "Rasm.Presentation": "[0.1.0, )",
+          "Rasm.Skia": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
           "Sep": "[0.19.0, )",
           "SixLabors.ImageSharp": "[4.1.4, )",
@@ -224,7 +213,7 @@
           "Wacton.Unicolour.Datasets": "[5.0.0, )"
         }
       },
-      "rasm.presentation": {
+      "rasm.skia": {
         "type": "Project",
         "dependencies": {
           "BitFaster.Caching": "[2.6.1, )",
@@ -240,6 +229,7 @@
           "MathNet.Numerics": "[6.0.0-beta2, )",
           "MessageFormat": "[8.0.0, )",
           "Meziantou.Framework.Unicode": "[2.0.19, )",
+          "Microsoft.VisualStudio.Threading.Only": "[18.13.4, )",
           "NCalc.Core": "[7.7.0, )",
           "NetTopologySuite": "[2.6.0, )",
           "NodaTime": "[3.3.7, )",
@@ -255,10 +245,12 @@
           "SkiaSharp.Resources": "[4.159.0, )",
           "SkiaSharp.Skottie": "[4.159.0, )",
           "SuperLinq": "[6.5.0, )",
+          "Svg.Animation": "[5.2.5, )",
           "Svg.Custom": "[5.2.5, )",
           "Svg.Model": "[5.2.5, )",
           "Svg.Skia": "[5.2.5, )",
           "System.Numerics.Tensors": "[11.0.1, )",
+          "System.Reactive": "[8.0.0-preview.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
           "Topten.RichTextKit": "[0.7.178, )",
@@ -452,6 +444,21 @@
           "Microsoft.Extensions.Options": "10.0.16"
         }
       },
+      "Microsoft.VisualStudio.Threading.Only": {
+        "type": "CentralTransitive",
+        "requested": "[18.13.4, )",
+        "resolved": "18.13.4",
+        "contentHash": "2SKrtrRZ45LeztBA2xmIJ7IVo3/vz7ULDjKniCMv0O+SVyNdpGJMapOD8BtHDEPQTyqx8kGmT5cDmk4SANQ2yg==",
+        "dependencies": {
+          "Microsoft.VisualStudio.Validation": "17.13.22"
+        }
+      },
+      "Microsoft.VisualStudio.Validation": {
+        "type": "CentralTransitive",
+        "requested": "[18.7.19, )",
+        "resolved": "18.7.19",
+        "contentHash": "ZaICLLwt3batBvLfAkoko8/7GHQz8AiZfArOkAWPzmK7F3KcWhiycfgt8/61KYgRp1DlMuu8O+gjj7JhPwqK/A=="
+      },
       "NCalc.Core": {
         "type": "CentralTransitive",
         "requested": "[7.7.0, )",
@@ -586,6 +593,18 @@
         "resolved": "6.5.0",
         "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA+hOE+zJkFHA=="
       },
+      "Svg.Animation": {
+        "type": "CentralTransitive",
+        "requested": "[5.2.5, )",
+        "resolved": "5.2.5",
+        "contentHash": "tIcTpRk9syRdhMrD8+W+qemEDFH54+W5wN2EBWA5w0h67cvYHSnU4C4AIMH3SvDn00rvFsLN4uzyXAgaGsZLCg==",
+        "dependencies": {
+          "ShimSkiaSharp": "5.2.5",
+          "SkiaSharp": "4.151.1",
+          "Svg.Custom": "5.2.5",
+          "Svg.Model": "5.2.5"
+        }
+      },
       "Svg.Custom": {
         "type": "CentralTransitive",
         "requested": "[5.2.5, )",
@@ -627,6 +646,12 @@
         "requested": "[5.0.0, )",
         "resolved": "5.0.0",
         "contentHash": "dMkqfy2el8A8/I76n2Hi1oBFEbG1SfxD2l5nhwXV3XjlnOmwxJlQbYpJH4W51odnU9sARCSAgv7S3CyAFMkpYg=="
+      },
+      "System.Reactive": {
+        "type": "CentralTransitive",
+        "requested": "[8.0.0-preview.1, )",
+        "resolved": "8.0.0-preview.1",
+        "contentHash": "yIeyZm5QzKLRvODIhnay9XAKwbHj5sEhrEdCxNyy7I6oqu+ga4gWv5sVp+uMMuJyVW6ENnFMEXRHdoCdEP/MDg=="
       },
       "Thinktecture.Runtime.Extensions.Json": {
         "type": "CentralTransitive",

@@ -119,6 +119,15 @@
         "resolved": "18.13.4",
         "contentHash": "R/EkzNp9FRxDC5m81PVtytvlXgy04CKEv6YL4gvcooK1/UcfFfMyN6dec27O4kcmRc7dhooZZ2jkRsE2Ajv9uw=="
       },
+      "Microsoft.VisualStudio.Threading.Only": {
+        "type": "Direct",
+        "requested": "[18.13.4, )",
+        "resolved": "18.13.4",
+        "contentHash": "2SKrtrRZ45LeztBA2xmIJ7IVo3/vz7ULDjKniCMv0O+SVyNdpGJMapOD8BtHDEPQTyqx8kGmT5cDmk4SANQ2yg==",
+        "dependencies": {
+          "Microsoft.VisualStudio.Validation": "17.13.22"
+        }
+      },
       "NCalc.Core": {
         "type": "Direct",
         "requested": "[7.7.0, )",
@@ -229,6 +238,18 @@
         "resolved": "6.5.0",
         "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA+hOE+zJkFHA=="
       },
+      "Svg.Animation": {
+        "type": "Direct",
+        "requested": "[5.2.5, )",
+        "resolved": "5.2.5",
+        "contentHash": "tIcTpRk9syRdhMrD8+W+qemEDFH54+W5wN2EBWA5w0h67cvYHSnU4C4AIMH3SvDn00rvFsLN4uzyXAgaGsZLCg==",
+        "dependencies": {
+          "ShimSkiaSharp": "5.2.5",
+          "SkiaSharp": "4.151.1",
+          "Svg.Custom": "5.2.5",
+          "Svg.Model": "5.2.5"
+        }
+      },
       "Svg.Custom": {
         "type": "Direct",
         "requested": "[5.2.5, )",
@@ -270,6 +291,12 @@
         "requested": "[11.0.1, )",
         "resolved": "11.0.1",
         "contentHash": "uPSmX+cg54OfWRVcMgadiGC7UaZ4GE06YraiR0AFKbwafCq95qCJq+apW7BU2cgN3CDp4jJhKNCStTukRSeX9Q=="
+      },
+      "System.Reactive": {
+        "type": "Direct",
+        "requested": "[8.0.0-preview.1, )",
+        "resolved": "8.0.0-preview.1",
+        "contentHash": "yIeyZm5QzKLRvODIhnay9XAKwbHj5sEhrEdCxNyy7I6oqu+ga4gWv5sVp+uMMuJyVW6ENnFMEXRHdoCdEP/MDg=="
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "Direct",
@@ -372,17 +399,6 @@
         "contentHash": "kfQ37ql34uLjlbuD5sCRjAtCVOrL2rRay+Vh7LhlZX52A+nIAwT0lfiTOOPDLp1YEV6X2rGGANc3xOEqxD41lw==",
         "dependencies": {
           "SkiaSharp": "4.159.0"
-        }
-      },
-      "Svg.Animation": {
-        "type": "Transitive",
-        "resolved": "5.2.5",
-        "contentHash": "tIcTpRk9syRdhMrD8+W+qemEDFH54+W5wN2EBWA5w0h67cvYHSnU4C4AIMH3SvDn00rvFsLN4uzyXAgaGsZLCg==",
-        "dependencies": {
-          "ShimSkiaSharp": "5.2.5",
-          "SkiaSharp": "4.151.1",
-          "Svg.Custom": "5.2.5",
-          "Svg.Model": "5.2.5"
         }
       },
       "Svg.SceneGraph": {
@@ -513,6 +529,12 @@
           "Microsoft.Extensions.ObjectPool": "10.0.16",
           "Microsoft.Extensions.Options": "10.0.16"
         }
+      },
+      "Microsoft.VisualStudio.Validation": {
+        "type": "CentralTransitive",
+        "requested": "[18.7.19, )",
+        "resolved": "18.7.19",
+        "contentHash": "ZaICLLwt3batBvLfAkoko8/7GHQz8AiZfArOkAWPzmK7F3KcWhiycfgt8/61KYgRp1DlMuu8O+gjj7JhPwqK/A=="
       },
       "SkiaSharp.NativeAssets.macOS": {
         "type": "CentralTransitive",

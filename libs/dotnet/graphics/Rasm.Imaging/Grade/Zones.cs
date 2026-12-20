@@ -34,8 +34,8 @@ public sealed record GradingRgbmsw(float Red, float Green, float Blue, float Mas
 public closed record ZoneCurve {
     public abstract float Evaluate(float t);
 
-    private static (int Left, double Curvature) Segment(CurveKnots knots, ImmutableArray<float> axis, float t) {
-        int found = axis.BinarySearch(t) switch { >= 0 and var knot => knot, var after => ~after - 1 };
+    private static (int Left, double Curvature) Segment(CurveKnots knots, Arr<float> axis, float t) {
+        int found = axis.AsSpan().BinarySearch(t) switch { >= 0 and var knot => knot, var after => ~after - 1 };
         (int left, int right) = (int.Max(found, 0), int.Min(found + 1, knots.X.Length - 1));
         double curvature = left == right ? 0d : 0.5d * (knots.Slopes[right] - knots.Slopes[left]) / (knots.X[right] - knots.X[left]);
         return (left, curvature);
@@ -58,9 +58,9 @@ public closed record ZoneCurve {
             (int left, double curvature) = Segment(Knots, Knots.Y, at);
             double delta = (double)at - Knots.Y[left];
             double slope = Knots.Slopes[left];
-            double x = curvature is 0d ? delta / slope
-                : slope is 0d ? FindRoots.Quadratic(-delta, 0d, curvature).Item1.Real
-                : FindRoots.Quadratic(-delta, slope, curvature).Item2.Real;
+            double root = double.Sqrt(double.Max(0d, double.FusedMultiplyAdd(4d * curvature, delta, slope * slope)));
+            double divisor = slope + root;
+            double x = divisor is 0d ? 0d : 2d * delta / divisor;
             return (float)((Knots.X[left] + x - Anchor) / Gain + Anchor);
         }
     }
@@ -74,6 +74,7 @@ public sealed record ToneZone(ZoneCurve Red, ZoneCurve Green, ZoneCurve Blue, Zo
 
 public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, GradingRgbmsw Midtones, GradingRgbmsw Highlights, GradingRgbmsw Whites, float SContrast = 1f) {
     private static readonly ZoneCurve s_identity = new ZoneCurve.Identity();
+    private static readonly ToneZone s_neutral = new(s_identity, s_identity, s_identity, s_identity);
 
     public static GradingTone Neutral(GradingStyle style)
         => style.Switch(
@@ -82,19 +83,13 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
             video: static () => new GradingTone(new(0.4f, 0.4f), new(0.6f, 0f), new(0.4f, 0.7f), new(0.2f, 1f), new(0.5f, 0.5f)));
 
     public Option<ColorTransform> Graded(GradingStyle style) {
-        ToneZone highlights = Zone(Highlights, value => {
-            CurveKnots knots = FauxCubic(float.Min(Highlights.Start, Highlights.Width - 0.01f), Highlights.Width, 1f, Slope(value));
-            return value >= 1f ? new ZoneCurve.Forward(knots) : new ZoneCurve.Inverse(knots, 0f, 1f);
-        });
-        ToneZone shadows = Zone(Shadows, value => {
-            CurveKnots knots = FauxCubic(Shadows.Width, float.Max(Shadows.Start, Shadows.Width + 0.01f), Slope(value), 1f);
-            return value <= 1f ? new ZoneCurve.Forward(knots) : new ZoneCurve.Inverse(knots, 0f, 1f);
-        });
+        ToneZone highlights = Bend(Highlights, towardsWhite: true);
+        ToneZone shadows = Bend(Shadows, towardsWhite: false);
         float white0 = highlights.Master.Evaluate(Whites.Start);
-        float white1 = highlights.Master.Evaluate(Whites.Start + Whites.Width);
-        float black0 = shadows.Master.Evaluate(Blacks.Start - Blacks.Width);
+        float white1 = highlights.Master.Evaluate(Whites.Start + Width(Whites.Width));
+        float black0 = shadows.Master.Evaluate(Blacks.Start - Width(Blacks.Width));
         float black1 = shadows.Master.Evaluate(Blacks.Start);
-        float width = float.Clamp(Midtones.Width, 0.01f, (style.Top - style.Bottom) * 0.95f);
+        float width = float.Min(Width(Midtones.Width), (style.Top - style.Bottom) * 0.95f);
         float center = float.Clamp(Midtones.Start, style.Bottom + width * 0.51f, style.Top - width * 0.51f);
         float balance = (center - width * 0.25f - style.Bottom) / (style.Top - center - width * 0.25f);
         float contrast = SContrast > 1f ? 1f / (1.8125f - 0.8125f * float.Min(SContrast, 1.99f)) : 0.28125f + 0.71875f * float.Max(SContrast, 0.01f);
@@ -124,7 +119,7 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
             }),
             new(s_identity, s_identity, s_identity, SContrast is 1f ? s_identity : Forward(Knots((style.Pivot - belowPivot * far, style.Pivot - belowPivot * (1f - end * (1f - far)), end), [
                 (style.Pivot - belowPivot * near, contrast), (style.Pivot + abovePivot * near, contrast), (style.Pivot + abovePivot * far, end)])))];
-        return zones.Filter(static zone => zone is not { Red: ZoneCurve.Identity, Green: ZoneCurve.Identity, Blue: ZoneCurve.Identity, Master: ZoneCurve.Identity }) switch {
+        return zones.Filter(static zone => zone != s_neutral) switch {
             [] => None,
             var active => Some(ColorTransform.Of([new ColorTransform.Tone(style, active), new ColorTransform.Range(None, Some(((float)Half.MaxValue, (float)Half.MaxValue)))])),
         };
@@ -138,15 +133,19 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
         }
     }
 
-    private static ToneZone Zone(GradingRgbmsw zone, Func<float, ZoneCurve> curve) {
-        return (zone.Red, zone.Green, zone.Blue, zone.Master) switch {
-            (1f, 1f, 1f, 1f) => new(s_identity, s_identity, s_identity, s_identity),
-            _ => Channels(),
-        };
+    private static ToneZone Bend(GradingRgbmsw zone, bool towardsWhite)
+        => Zone(zone, value => {
+            float slope = Slope(value);
+            CurveKnots knots = towardsWhite ? FauxCubic(float.Min(zone.Start, zone.Width - 0.01f), zone.Width, 1f, slope)
+                : FauxCubic(zone.Width, float.Max(zone.Start, zone.Width + 0.01f), slope, 1f);
+            return (towardsWhite ? value >= 1f : value <= 1f) ? new ZoneCurve.Forward(knots) : new ZoneCurve.Inverse(knots, 0f, 1f);
+        });
 
-        ToneZone Channels() {
-            HashMap<float, ZoneCurve> curves = toHashMap(
-                Seq(zone.Red, zone.Green, zone.Blue, zone.Master).Distinct().Map(value => (value, value is 1f ? s_identity : curve(value))));
+    private static ToneZone Zone(GradingRgbmsw zone, Func<float, ZoneCurve> curve) {
+        return (zone.Red, zone.Green, zone.Blue, zone.Master) is (1f, 1f, 1f, 1f) ? s_neutral : Build();
+
+        ToneZone Build() {
+            HashMap<float, ZoneCurve> curves = toHashMap(Seq(zone.Red, zone.Green, zone.Blue, zone.Master).Distinct().Map(value => (value, value is 1f ? s_identity : curve(value))));
             return new(curves[zone.Red], curves[zone.Green], curves[zone.Blue], curves[zone.Master]);
         }
     }
@@ -154,6 +153,8 @@ public sealed record GradingTone(GradingRgbmsw Blacks, GradingRgbmsw Shadows, Gr
     private static ZoneCurve Forward(CurveKnots knots) => knots.Slopes.All(static slope => slope is 1f) ? s_identity : new ZoneCurve.Forward(knots);
 
     private static float Slope(float value) => float.Max(float.Min(value, 2f - value), 0.01f);
+
+    private static float Width(float value) => float.Max(value, 0.01f);
 
     private static CurveKnots FauxCubic(float low, float high, float lowSlope, float highSlope)
         => Knots((low, low, lowSlope), [(float.Lerp(low, high, 0.5f), 2f - (lowSlope + highSlope) * 0.5f), (high, highSlope)]);

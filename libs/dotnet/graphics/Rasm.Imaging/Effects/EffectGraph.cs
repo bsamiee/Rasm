@@ -1,0 +1,82 @@
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Pixels;
+
+namespace Rasm.Imaging.Effects;
+
+public sealed record EffectStep(Effect Effect, PixelPass Input, EffectResult Result, PixelPass Mixed, EffectContext Context) {
+    internal Option<ColorTransform> PointColor
+        => Effect.Plain && Result is EffectResult.Picture { Pass: PixelPass.Point point } && ReferenceEquals(point.Input, Input) && point.Transform.Statistics.IsEmpty
+            ? Some(point.Transform)
+            : None;
+
+    public Option<ColorTransform> Color => PointColor.Map(color => Effect.Exposure is 0f ? color : ColorTransform.Of([color, PixelPass.Exposure(Effect.Exposure)]));
+}
+
+public sealed record EffectGraph(EffectContext Start, Seq<EffectStep> Steps, PixelPass Root, EffectContext Context) {
+    public EffectStage Through { get; init; } = EffectStage.Display;
+
+    internal Seq<Effect> Chain { get; init; }
+
+    public Seq<(ColorTransform Color, float Mix)> Colors => Steps.Filter(IsWithin).Choose(static step => step.Color.Map(color => (Color: color, Mix: step.Effect.Mixed)));
+
+    public Seq<Effect> Omitted {
+        get {
+            FrozenSet<Guid> included = Steps.Filter(IsWithin).Filter(static step => step.PointColor.IsSome).Map(static step => step.Effect.Id).ToFrozenSet();
+            return All.Filter(effect => effect.Runs && !included.Contains(effect.Id));
+        }
+    }
+
+    public PixelPass Colored(PixelPass input) => Colors.Fold(input, static (held, step) => held.Graded(step.Color, step.Mix));
+
+    public Fin<EffectGraph> Until(Guid effect) {
+        Seq<Effect> all = All;
+        return IndexOf(all, held => held.Id == effect).ToFin(Fault.Of(ImagingReason.Missing, effect)).Map(index => {
+            Seq<Effect> kept = all.Take(index + 1).Strict();
+            ImmutableHashSet<Guid> ids = [.. kept.Map(static item => item.Id)];
+            return Prefix(Steps.TakeWhile(step => ids.Contains(step.Effect.Id)).Strict(), kept);
+        });
+    }
+
+    public Fin<EffectGraph> AtStage(EffectStage stage) {
+        Seq<Effect> kept = All.Filter(effect => effect.Kind.Stage == stage).Strict();
+        return Steps.ForAll(step => step.Effect.Kind.Stage == stage)
+            ? this with { Chain = kept }
+            : stage == EffectStage.Display && !Start.Formed
+                ? Stepped(Prefix([], kept), All.Filter(static effect => effect.Kind.Stage == EffectStage.Formation)).Bind(prior => {
+                    EffectContext formed = prior.Context with { Depth = Start.Depth };
+                    return Stepped(new EffectGraph(formed, [], prior.Root, formed) { Chain = kept }, kept);
+                })
+                : Stepped(Prefix([], kept), kept);
+    }
+
+    public Fin<EffectGraph> Without(Guid effect) {
+        Seq<Effect> all = All;
+        return IndexOf(all, held => held.Id == effect).ToFin(Fault.Of(ImagingReason.Missing, effect)).Bind(index => {
+            Seq<Effect> remaining = (all.Take(index) + all.Skip(index + 1)).Strict();
+            return IndexOf(Steps, step => step.Effect.Id == effect).Match(
+                Some: at => Stepped(Prefix(Steps.Take(at).Strict(), remaining), all.Skip(index + 1)),
+                None: () => this with { Chain = remaining });
+        });
+    }
+
+    internal static Fin<EffectGraph> Stepped(EffectGraph initial, Seq<Effect> effects)
+        => effects.Filter(static effect => effect.Runs)
+            .FoldM(initial, static (graph, effect) => effect.Stepped(graph.Root, graph.Context with { Depth = graph.Context.Formed ? graph.Start.Depth : None })
+                .Map(found => found.Map(step => graph with { Steps = graph.Steps.Add(step), Root = step.Mixed, Context = step.Context }).IfNone(graph)))
+            .As()
+            .Map(static graph => graph with { Through = StageOf(graph.Context) });
+
+    private Seq<Effect> All => Chain.IsEmpty ? Steps.Map(static step => step.Effect) : Chain;
+
+    private bool IsWithin(EffectStep step) => step.Effect.Kind.Stage <= Through;
+
+    private EffectGraph Prefix(Seq<EffectStep> steps, Seq<Effect> chain)
+        => steps.Last.Match(
+            Some: last => this with { Steps = steps, Root = last.Mixed, Context = last.Context, Through = StageOf(last.Context), Chain = chain },
+            None: () => this with { Steps = [], Root = Steps.Head.Map(static step => step.Input).IfNone(Root), Context = Start, Through = StageOf(Start), Chain = chain });
+
+    private static EffectStage StageOf(EffectContext context) => context.Formed ? EffectStage.Display : EffectStage.SceneLight;
+
+    private static Option<int> IndexOf<T>(Seq<T> items, Func<T, bool> match)
+        => items.Map(static (item, index) => (Item: item, Index: index)).Find(entry => match(entry.Item)).Map(static entry => entry.Index);
+}

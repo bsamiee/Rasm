@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.ErrorIdentity;
 
-public sealed class ErrorMessageTemplateTests : CodeFixVerifier<ErrorMessageTemplateRule, CSharpCodeFix, CSharpCodeFixTest<ErrorMessageTemplateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ErrorMessageTemplateTests : CSharpRuleTest<ErrorMessageTemplateRule> {
     [Fact]
     public Task AnErrorConstructorDoesNotInterpolateANamedHoleOrItsFormat()
         => VerifyAnalyzerAsync(

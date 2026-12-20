@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Drawing;
 using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
@@ -106,11 +107,14 @@ public class ShownWidgetBenchmarks {
 
     private static unsafe ulong CaptureDigest(BitmapData rows, Size size) {
         int count = checked(size.Width * size.Height);
-        if (rows.Stride == checked(size.Width * sizeof(int)))
-            return DigestValidator.HashSpan(new ReadOnlySpan<int>((void*)rows.Scan0, count));
+        return rows.Stride == checked(size.Width * sizeof(int))
+            ? DigestValidator.HashSpan(new ReadOnlySpan<int>((void*)rows.Scan0, count))
+            : Pitched();
 
-        int[] actual = GC.AllocateUninitializedArray<int>(count);
-        toSeq(Range(0, size.Height)).Iter(y => Marshal.Copy(rows.Scan0 + checked((nint)y * rows.Stride), actual, y * size.Width, size.Width));
-        return DigestValidator.HashSpan(actual);
+        ulong Pitched() {
+            int[] actual = GC.AllocateUninitializedArray<int>(count);
+            toSeq(Range(0, size.Height)).Iter(y => Marshal.Copy(rows.Scan0 + checked((nint)y * rows.Stride), actual, y * size.Width, size.Width));
+            return DigestValidator.HashSpan(actual);
+        }
     }
 }

@@ -1,5 +1,6 @@
+using Darkroom.Interface.Views;
 using Darkroom.Interface;
-using Darkroom.Queue;
+using Darkroom.Queue.Planning;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;

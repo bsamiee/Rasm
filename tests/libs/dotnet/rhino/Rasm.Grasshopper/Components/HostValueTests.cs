@@ -1,7 +1,7 @@
 using Grasshopper2.Data;
 using Grasshopper2.Doc;
 using Grasshopper2.Types.Shapes;
-using Rasm.Geometry;
+using Rasm.Geometry.Splines;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Objects;

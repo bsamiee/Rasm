@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.MutableState;
 
-public sealed class CapturedWriteTests : CodeFixVerifier<CapturedWriteRule, CSharpCodeFix, CSharpCodeFixTest<CapturedWriteRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class CapturedWriteTests : CSharpRuleTest<CapturedWriteRule> {
     [Fact]
     public Task ReportsARangeVariableMutatedByOneClauseAndReadByALaterOne()
         => VerifyAnalyzerAsync(

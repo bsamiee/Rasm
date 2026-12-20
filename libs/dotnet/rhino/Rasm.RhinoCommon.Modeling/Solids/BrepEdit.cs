@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Surfaces;
+using Rasm.Traversals;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Solids;
@@ -65,28 +66,27 @@ public closed record BrepEdit : GeometryEdit<Brep> {
                 Findings = made.Deviation.Map(static Finding (line) => new Finding.Deviation(line.Length) { Between = line }).ToSeq(),
             });
 
-        internal IO<(Brep Piece, Option<Line> Deviation)> Fit(Conditions conditions, Brep brep)
+        private IO<(Brep Piece, Option<Line> Deviation)> Fit(Conditions conditions, Brep brep)
             => Calls.OnGeometry([brep],
-                from bounded in IO.lift(() => (brep.Within(ComponentIndexType.BrepFace, [Face]), brep.Within(ComponentIndexType.BrepEdge, [Edge]))
+                (from bounded in IO.lift(() => (brep.Within(ComponentIndexType.BrepFace, [Face]), brep.Within(ComponentIndexType.BrepEdge, [Edge]))
                     .Apply(static (_, _) => unit).As())
                 from degree in IO.lift(Fault.Unless(Degree >= 0, RhinoReason.OutOfRange, Degree))
                 from knots in IO.lift(Calls.Each(Knots, static (knot, index) => Fault.Unless(knot is >= 0d and <= 1d, RhinoReason.OutOfRange, knot, index)))
-                from answer in IO.lift(() => (
+                from answer in Shapes.Captured(() => (
                     Refit: brep.Faces[Face].RefitTrim(brep.Edges[Edge], Knots, Degree, BezierSections,
                         conditions.Tolerances.Absolute, out Line deviation, out RefitTrimFailure failure),
-                    Deviation: Conversions.Present(deviation),
-                    Failure: failure))
+                    Deviation: deviation, Failure: failure), static result => [result.Refit])
                 from fitted in Calls.Maybe(() => answer.Refit)
                 from piece in IO.lift(fitted.ToFin(Fault.Of(RhinoReason.Declined, Seq<Finding>(new Finding.Code(answer.Failure)))))
-                select (piece, answer.Deviation));
+                select (piece, Conversions.Present(answer.Deviation))).BracketFail());
 
-        internal IO<Brep> Rejoined(Conditions conditions, Brep brep, (Brep Piece, Option<Line> Deviation) fit)
+        internal IO<Brep> Rejoined(Conditions conditions, Brep brep)
             => brep.Faces.Count is 1
-                ? IO.pure(fit.Piece)
-                : (from held in Scopes.Acquired(IO.pure(fit.Piece))
+                ? Fit(conditions, brep).Map(static fit => fit.Piece)
+                : (from fit in Shapes.Captured(Fit(conditions, brep), static fit => [fit.Piece])
                    let tolerance = conditions.Tolerances.Absolute + fit.Deviation.Map(static line => line.Length).IfNone(0d)
                    from joined in Scopes.Transfer(() => brep.DuplicateSubBrep(Enumerable.Range(0, brep.Faces.Count).Where(other => other != Face)), rest =>
-                       from appended in IO.lift(() => rest.Append(held))
+                       from appended in IO.lift(() => rest.Append(fit.Piece))
                        from count in IO.lift(() => rest.JoinNakedEdges(tolerance))
                        from accepted in IO.lift(Fault.Unless(count >= 0, RhinoReason.Declined, Face))
                        select rest)
@@ -212,7 +212,7 @@ public closed record BrepEdit : GeometryEdit<Brep> {
                 .Bind(faces => EditStage.InPlace<Brep>().Apply(brep, faces.Map(face => Step.Then<Brep>(current => Calls.Of(() => trim.KeepHoles
                     ? current.UntrimOuterLoop(face)
                     : current.UntrimFace(face, conditions.Tolerances.Absolute)))).Strict()))),
-            RefitTrim refit => Step.Then<Brep>(brep => refit.Fit(conditions, brep).Bind(fit => refit.Rejoined(conditions, brep, fit))),
+            RefitTrim refit => Step.Then<Brep>(brep => refit.Rejoined(conditions, brep)),
             RemoveHoles { Loops: var loops } => loops
                 .Map(held => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepLoop, held)
                         .Bind(inner => Calls.Each(inner, (loop, at) => brep.Loops[loop].LoopType switch {
@@ -265,9 +265,9 @@ public closed record BrepEdit : GeometryEdit<Brep> {
             JoinNaked => Step.Count<Brep>(brep => brep.JoinNakedEdges(conditions.Tolerances.Absolute), static joined => joined >= 0),
             RemoveMicroEdges => Step.Count<Brep>(brep => brep.Edges.RemoveNakedMicroEdges(conditions.Tolerances.Absolute, cleanUp: true), static removed => removed >= 0),
             Combine combine => Step.Then<Brep>(brep =>
-                from bounded in IO.lift(() => Fault.Unless(combine.Vertices.Count == brep.Vertices.Count && combine.Edges.Count == brep.Edges.Count, RhinoReason.Mismatched,
+                (from bounded in IO.lift(() => Fault.Unless(combine.Vertices.Count == brep.Vertices.Count && combine.Edges.Count == brep.Edges.Count, RhinoReason.Mismatched,
                     (Vertices: (combine.Vertices.Count, brep.Vertices.Count), Edges: (combine.Edges.Count, brep.Edges.Count))))
-                from made in IO.lift(() => Native.Value<(nint, bool)>(combine, output => {
+                from made in Shapes.Captured(IO.lift(() => Native.Value<(nint, bool)>(combine, output => {
                     fixed (int* vertices = combine.Vertices.AsSpan(), edges = combine.Edges.AsSpan()) {
                         rhino_brep_edit edit = new() {
                             kind = rhino_brep_edit_kind.combine,
@@ -280,12 +280,11 @@ public closed record BrepEdit : GeometryEdit<Brep> {
                         };
                         return ModelingNative.rhino_brep_edit_apply((void*)Interop.NativeGeometryConstPointer(brep), &edit, (void**)&output->Item1, &output->Item2);
                     }
-                }, brep))
-                from accepted in Scopes.Transfer(
-                    Calls.Of(() => made.Item1 is 0 ? null : Interop.CreateFromNativePointer(made.Item1)),
-                    piece => IO.lift(Conversions.Cast<Brep>(piece, combine)
-                        .Bind(solid => Fault.Unless(made.Item2 || !combine.Complete, RhinoReason.Declined, (combine.Vertices, combine.Edges)).Map(_ => solid))))
-                select accepted),
+                }, brep).Map(static output => (Piece: output.Item1 is 0 ? null : Interop.CreateFromNativePointer(output.Item1), Complete: output.Item2))), static output => [output.Piece])
+                from piece in Calls.Of(() => made.Piece)
+                from solid in IO.lift(Conversions.Cast<Brep>(piece, combine))
+                from accepted in IO.lift(Fault.Unless(made.Complete || !combine.Complete, RhinoReason.Declined, (combine.Vertices, combine.Edges)))
+                select solid).BracketFail()),
             CollapseEdge collapse => Step.Then<Brep>(brep => IO.lift(() => (brep.Within(ComponentIndexType.BrepEdge, [collapse.Edge]),
                 brep.Within(ComponentIndexType.BrepVertex, collapse.Vertex.ToSeq()))
                     .Apply(static (_, _) => unit).As())
@@ -309,7 +308,7 @@ public closed record BrepEdit : GeometryEdit<Brep> {
                 .Bind(held => Calls.Accepted(() => brep.TransformComponent(
                     held, move.By, conditions.Tolerances.Absolute, move.TimeLimit.Map(static span => span.TotalSeconds).IfNone(0d), move.MultipleThreads)))),
             Extrude extrusion => Step.Then<Brep>(brep => Calls.OnGeometry([extrusion.Path], Calls.Of(() => brep.CreateExtrusion(extrusion.Path, extrusion.Capped)).Bind(Outward))),
-            Cap => Step.Then<Brep>(brep => Calls.Of(() => brep.CapPlanarHoles(conditions.Tolerances.Absolute)).Bind(Outward)),
+            Cap => Step.Then<Brep>(brep => Capped(brep, conditions.Tolerances.Absolute)),
             Flip => Step.Write<Brep>(static brep => IO.lift(brep.Flip)),
             Repair => Step.Of<Brep>(brep => brep.Repair(conditions.Tolerances.Absolute)),
             Standardize => Step.Write<Brep>(static brep => IO.lift(brep.Standardize).Bind(_ => IO.lift(brep.Compact))),
@@ -322,6 +321,17 @@ public closed record BrepEdit : GeometryEdit<Brep> {
         };
 
     internal static IO<Brep> Outward(Brep made) => when(made.SolidOrientation is BrepSolidOrientation.Inward, IO.lift(made.Flip)).As().Map(_ => made);
+
+    internal static IO<Seq<Brep>> Outward(IO<Seq<Brep>> make, Option<double> cap, bool requireSolid = false)
+        => Shapes.Captured(make, static pieces => pieces.AsEnumerable()).Bind(pieces => pieces.MapM(piece => cap.Filter(_ => !piece.IsSolid).Match(
+            Some: tolerance =>
+                from capped in Scopes.Acquired(Capped(piece, tolerance))
+                from released in IO.lift(piece.Dispose)
+                from closed in IO.lift(Fault.Unless(!requireSolid || capped.IsSolid, RhinoReason.Declined, nameof(Brep.IsSolid)))
+                select capped,
+            None: () => Outward(piece)))).BracketFail();
+
+    private static IO<Brep> Capped(Brep brep, double tolerance) => Scopes.Transfer(Calls.Of(() => brep.CapPlanarHoles(tolerance)), Outward);
 
     private static Step<Brep> Faced(int face, Func<Brep, BrepFace, Brep?> made)
         => Step.Then<Brep>(brep => IO.lift(() => brep.Within(ComponentIndexType.BrepFace, [face])).Bind(_ => Calls.Of(() => made(brep, brep.Faces[face]))));

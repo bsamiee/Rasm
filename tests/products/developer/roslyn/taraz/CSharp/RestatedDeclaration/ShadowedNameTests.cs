@@ -1,11 +1,10 @@
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
-public sealed class ShadowedNameTests : CodeFixVerifier<ShadowedNameRule, CSharpCodeFix, CSharpCodeFixTest<ShadowedNameRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ShadowedNameTests : CSharpRuleTest<ShadowedNameRule> {
     [Fact]
     public Task ReportsAPackageNameAParameterLocalOrProjectTypeHides()
         => VerifyAnalyzerAsync(

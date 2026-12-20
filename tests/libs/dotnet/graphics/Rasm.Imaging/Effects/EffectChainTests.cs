@@ -2,6 +2,8 @@ using System.Text.Json;
 using CsCheck;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Effects.Atmosphere;
+using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
@@ -376,6 +378,10 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         PixelPass.Quantized output = Assert.IsType<PixelPass.Quantized>(Assert.IsType<PixelPass.Retained>(graph.Root).Input);
         QuantizationScheme.Uniform dither = Assert.IsType<QuantizationScheme.Uniform>(output.Scheme);
         Assert.Equal(1023f, dither.Levels.MaxCode);
+
+        EffectGraph display = graph.AtStage(EffectStage.Display).ThrowIfFail();
+        Assert.Equal(graph.Steps[^1].Effect.Id, Assert.Single(display.Steps).Effect.Id);
+        Assert.Equal(graph.Context.Encoding, display.Context.Encoding);
     }
 
     [Theory]
@@ -402,7 +408,10 @@ public sealed class EffectChainTests(Fixtures fixtures) {
         ]).ThrowIfFail();
         PixelPass input = new PixelPass.Frame();
 
-        EffectGraph graph = chain.Graph(input, EffectSamples.Context(Some(integerDepth ? OutputDepth.UInt8 : OutputDepth.Float16)), EffectFiles.Create()).Run();
+        EffectContext context = EffectSamples.Context(Some(integerDepth ? OutputDepth.UInt8 : OutputDepth.Float16)) with {
+            Signal = formed ? new Transfer.Linear() : new Transfer.AcesCc(),
+        };
+        EffectGraph graph = chain.Graph(input, context, EffectFiles.Create()).Run();
 
         Assert.DoesNotContain(graph.Steps, static step => step.Effect.Kind.Stage == EffectStage.Display);
         Assert.Equal(formed, graph.Context.Formed);

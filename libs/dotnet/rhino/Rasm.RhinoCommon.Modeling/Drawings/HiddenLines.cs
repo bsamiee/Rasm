@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Host;
@@ -74,10 +73,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
     private IO<HiddenLineShapes> Draw(Conditions conditions, Seq<DrawingSubject> subjects, Option<Plane> projection) {
         IO<Seq<GeometryBase>> Lowered(GeometryBase geometry, int index)
             => geometry switch {
-                SubD subd => Scopes.Acquired(new BrepConversion().Run(conditions, subd))
-                    .Map(static converted => converted.Geometry),
-                BrepFace face => BrepForm(() => face.DuplicateFace(duplicateMeshes: false)),
-                Surface surface => BrepForm(surface.ToBrep),
+                SubD or Surface => BrepConversion.Scoped(geometry).Map(static brep => Seq<GeometryBase>(brep)),
                 TextDot dot => Scopes.Acquired(Calls.Of<GeometryBase>(() => new Point(dot.Point))).Map(static point => Seq(point)),
                 TextEntity text => Scopes.Acquired(Calls.Many<GeometryBase>(text.Explode)),
                 Dimension dimension => Scopes.Acquired(Calls.Many(dimension.Explode))
@@ -89,7 +85,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
 
         return Calls.OnGeometry(subjects.Map(static subject => subject.Geometry),
             (from token in cancelToken
-             from started in DrawingProgress.Active(token)
+             from started in token.Active
              from present in IO.lift(Fault.Unless(!subjects.IsEmpty, RhinoReason.Missing, nameof(DrawingSubject)))
              from transforms in IO.lift(() => Calls.Each(subjects, static (subject, index) => Fault.Unless(
                  subject.Xform.IsAffine && subject.Xform.TryGetInverse(out _), RhinoReason.Invalid, subject.Xform, index)))
@@ -98,7 +94,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
              from valid in IO.lift(() => Calls.Each(clips, static (clip, index) => Fault.Unless(clip.IsValid, RhinoReason.Invalid, clip, index)))
              let selective = clips.Count > global.Count
              from lowered in subjects.Map(static (subject, index) => (Subject: subject, Index: index)).MapM(row =>
-                 from active in DrawingProgress.Active(token)
+                 from active in token.Active
                  from pieces in Lowered(row.Subject.Geometry, row.Index)
                  let local = selective ? (global + row.Subject.Clips).Distinct().ToList() : null
                  select (row.Subject, row.Index, Pieces: pieces, Clips: local))
@@ -119,26 +115,22 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
              let perspective = camera.IsPerspectiveProjection
              from viewed in IO.lift(() => parameters.SetViewport(camera))
              from clipped in IO.lift(() => clips.Iter(parameters.AddClippingPlane))
-             from added in IO.lift(() => Calls.Each(lowered, (row, _) => Calls.Each(row.Pieces, (piece, _) => Fault.Unless(
-                 Added(parameters, piece, row.Subject.Xform, row.Index, OccludingSections || row.Subject.OccludingSections, row.Clips),
-                 RhinoReason.Unsupported, piece.ObjectType, row.Index))))
-             from ready in DrawingProgress.Active(token)
+             from added in IO.lift(() => Calls.Each(lowered, (row, _) => {
+                 bool occluding = OccludingSections || row.Subject.OccludingSections;
+                 return Calls.Each(row.Pieces, (piece, _) => Fault.Unless(row.Clips is null
+                     ? parameters.AddGeometry(piece, row.Subject.Xform, row.Index, occluding)
+                     : parameters.AddGeometryAndPlanes(piece, row.Subject.Xform, row.Index, occluding, row.Clips), RhinoReason.Unsupported, piece.ObjectType, row.Index));
+             }))
+             from ready in token.Active
              from drawing in Scopes.Acquired(IO.lift(Fin<HiddenLineDrawing> () =>
                  HiddenLineDrawing.Compute(parameters, Threaded, conditions.Progress.ValueUnsafe(), token) is { } computed
                      ? computed
                      : token.IsCancellationRequested ? Errors.Cancelled : Fault.Of(RhinoReason.Declined, nameof(HiddenLines))))
-             from completed in DrawingProgress.Active(token)
+             from completed in token.Active
              from rejoined in when(Rejoined, IO.lift(drawing.RejoinCompatibleVisible)).As()
              from result in Read(drawing, clips, perspective, projection)
              select result).Bracket());
     }
-
-    private static IO<Seq<GeometryBase>> BrepForm(Func<Brep> convert)
-        => Scopes.Acquired(Calls.Of(convert)).Map(static brep => Seq<GeometryBase>(brep));
-
-    private static bool Added(HiddenLineDrawingParameters parameters, GeometryBase geometry, Transform placement, int index, bool occluding, List<Plane>? clips)
-        => clips is null ? parameters.AddGeometry(geometry, placement, index, occluding)
-            : parameters.AddGeometryAndPlanes(geometry, placement, index, occluding, clips);
 
     private static IO<HiddenLineShapes> Read(HiddenLineDrawing drawing, Seq<Plane> clips, bool perspective, Option<Plane> projection)
         => (from token in cancelToken
@@ -167,7 +159,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                     toSeq(row.Segment.CurveSideFills).Strict());
             }).Strict()
             from curves in rows.MapM(row =>
-                from active in DrawingProgress.Active(token)
+                from active in token.Active
                 from copy in Scopes.Acquired(Calls.Of(row.Segment.CurveGeometry.DuplicateCurve))
                 from placed in unless(placement.IsIdentity, Calls.Accepted(() => copy.Transform(placement))).As()
                 select copy)
@@ -175,7 +167,7 @@ public sealed record HiddenLines(ViewportInfo View) : IOperation<Seq<DrawingSubj
                 ? (Visible: drawing.BoundingBox(includeHidden: false), All: drawing.BoundingBox(includeHidden: true))
                 : ProjectedBounds(curves.Zip(lines).Map(static row => (row.First.GetBoundingBox(accurate: true), row.Second.Visibility is HiddenLineDrawingSegment.Visibility.Visible))
                     + points.Map(static point => (new BoundingBox(point.At, point.At), point.Visibility is HiddenLineDrawingPoint.Visibility.Visible)))
-            from ready in DrawingProgress.Active(token)
+            from ready in token.Active
             select new HiddenLineShapes(curves) {
                 Lines = lines,
                 Sources = lines.Map(static line => line.Subject.ToSeq()).Strict(),

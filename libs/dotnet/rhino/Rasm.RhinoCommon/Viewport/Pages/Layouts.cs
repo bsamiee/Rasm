@@ -1,6 +1,8 @@
 using System.IO.Hashing;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
-using Rasm.Drafting;
+using Rasm.Drafting.Sheets;
+using Rasm.Drafting.Linework;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Blocks;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -75,16 +77,17 @@ public static class Layouts {
                 from framed in sheet.Frame.Traverse(style => Frame(doc, written, sheet.Sheet, style)).As()
                 select written,
             LayoutSource.Copy { Page: var page, Name: var name, Geometry: var geometry } => Found(doc, name,
-                from local in IO.lift(() => Fault.Unless(Conversions.Serial(page.Document) == Some(doc.RuntimeSerialNumber), RhinoReason.Unsupported, page.RuntimeSerialNumber))
-                from copy in Calls.Of(() => page.Duplicate(geometry))
-                from named in IO.lift(() => ignore(copy.PageName = name))
-                select copy),
+                IO.lift(() => Fault.Unless(Conversions.Serial(page.Document) == Some(doc.RuntimeSerialNumber), RhinoReason.Unsupported, page.RuntimeSerialNumber))
+                >> Calls.Of(() => page.Duplicate(geometry)).Transferring(copy => IO.lift(() => {
+                    copy.PageName = name;
+                    return Fault.Unless(name == copy.PageName, RhinoReason.Declined, name).Map(_ => copy);
+                }), static copy => Calls.Accepted(copy.Close))),
             LayoutSource.Imported { File: var file, Page: var page, Name: var name } => Found(doc, name,
-                IO.lift(() => toHashSet(doc.Views.GetPageViews().Select(static held => held.RuntimeSerialNumber))).Bind(before =>
-                    (Calls.Accepted(() => doc.Views.ImportPageView(file.To(), page, name))
-                        >> IO.lift(() => Conversions.Required(Find(doc, name), subject: name)))
-                    | @catch(error => IO.lift(() => toSeq(doc.Views.GetPageViews()).Filter(held => !before.Contains(held.RuntimeSerialNumber)).Iter(static stray => stray.Close()))
-                        >> IO.fail<RhinoPageView>(error)))),
+                IO.lift(() => toHashSet(doc.Views.GetPageViews().Select(static held => held.RuntimeSerialNumber))).Transferring(
+                    _ => Calls.Accepted(() => doc.Views.ImportPageView(file.To(), page, name))
+                        >> IO.lift(() => Conversions.Required(Find(doc, name), subject: name)),
+                    before => IO.lift(() => toSeq(doc.Views.GetPageViews()).Filter(held => !before.Contains(held.RuntimeSerialNumber)).Strict())
+                        .Bind(strays => Calls.Each(strays.Map(static stray => Calls.Accepted(stray.Close))).Map(unit)))),
         }).OnMainThread;
 
     public static IO<Option<Sheet>> SheetOf(RhinoDoc doc, RhinoPageView page, Seq<SheetSize> sizes)
@@ -128,7 +131,7 @@ public static class Layouts {
 
     private static IO<Unit> Positioned(RhinoDoc doc, Seq<Guid> layouts)
         => from pages in IO.lift(() => layouts.Traverse(id => Optional(doc.Views.Find(id) as RhinoPageView).ToFin(Fault.Of(RhinoReason.Missing, id))).As())
-           from moved in pages.Map((page, index) => (Page: page, Index: index)).MapM(row =>
+           from moved in pages.Map((page, index) => (Page: page, Index: index)).IterM(row =>
                unless(row.Page.PageNumber == row.Index, IO.lift(() => { row.Page.PageNumber = row.Index; })).As())
            from ordered in IO.lift(() => Fault.Unless(Order(doc).Take(layouts.Count) == layouts, RhinoReason.Declined, layouts))
            select ordered;
@@ -140,7 +143,7 @@ public static class Layouts {
     // --- [GROUPS]
 
     public static IO<PageViewGroup> Ensure(RhinoDoc doc, LayoutGroup layout)
-        => from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()).ToLookup(static page => page.PageName, StringComparer.OrdinalIgnoreCase))
+        => (from pages in IO.lift(() => Viewports.Pages(doc.Views.GetPageViews()).ToLookup(static page => page.PageName, StringComparer.OrdinalIgnoreCase))
            from members in IO.lift(() => (Conversions.Unique(layout.Members, identity),
                    layout.Members.Traverse(name => Optional(pages[name].FirstOrDefault()).ToFin(Fault.Of(RhinoReason.Missing, name))).As())
                .Apply(static (_, found) => found).As())
@@ -148,7 +151,7 @@ public static class Layouts {
                layout.Description.Map(static text => Step.Set<PageViewGroup, string>(static held => held.Description,
                    static (held, value) => held.Description = value, text)).ToSeq())
            from assigned in PageViewGroups.Assign(doc, new ComponentRef<PageViewGroup>.ById(row.Id), members)
-           select row;
+           select row).OnMainThread;
 
     // --- [FRAMES]
 

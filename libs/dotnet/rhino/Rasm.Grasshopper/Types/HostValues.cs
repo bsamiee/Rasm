@@ -4,7 +4,8 @@ using Grasshopper2.Types.Colour;
 using Grasshopper2.Types.Fields;
 using Grasshopper2.Types.Functions;
 using Grasshopper2.Types.Shapes;
-using Rasm.Geometry;
+using Rasm.Geometry.Fields;
+using Rasm.Geometry.Splines;
 using Rasm.Grasshopper.Components;
 using Rasm.Grasshopper.Ports;
 using Rasm.RhinoCommon.Documents;
@@ -82,8 +83,8 @@ internal static class HostValues {
         (typeof(Func<Point3d, double>), Reading<Field, Func<Point3d, double>>(static (_, field) => Capable(field, FieldType.Scalar).Map(static held => new Func<Point3d, double>(held.ScalarAt)))),
         (typeof(Func<Point3d, Vector3d>),
             Reading<Field, Func<Point3d, Vector3d>>(static (_, field) => Capable(field, FieldType.Vector).Map(static held => new Func<Point3d, Vector3d>(held.VectorAt)))),
-        (typeof(Geometry.ScalarField), Reading<Field, Geometry.ScalarField>(static (_, field) => Capable(field, FieldType.Scalar)
-            .Map(static Geometry.ScalarField (held) => new Geometry.ScalarField.Measured(point => held.ScalarAt(point.ToPoint3d()), None)))),
+        (typeof(ScalarField), Reading<Field, ScalarField>(static (_, field) => Capable(field, FieldType.Scalar)
+            .Map(static ScalarField (held) => new ScalarField.Measured(point => held.ScalarAt(point.ToPoint3d()), None)))),
         (typeof(SpaceMorph), Reading<Deform, SpaceMorph>(static (_, deform) => Morphed(deform))),
         (typeof(Func<Point3d, Point3d>), Reading<Deform, Func<Point3d, Point3d>>(static (_, deform) => Morphed(deform).Map(static morph => new Func<Point3d, Point3d>(morph.MorphPoint)))),
         (typeof(RhinoCommon.Modeling.Deformation.Morph), Reading<Deform, RhinoCommon.Modeling.Deformation.Morph>(static (_, deform) => Morphed(deform)

@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Traversals;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
@@ -35,9 +36,8 @@ public sealed record RhinoInterface<TState>(Type Identity, Interface<TState> Int
                 Caption = Interface.Messages.Write(LocalText.Culture, Named),
                 Icon = IconResource.PlugIn(Identity.Assembly),
             },
-            Children = [Child.Hosted(scope => scope.DocumentIO.Bind(doc => Show(doc)).Map(static Eto.Forms.Control (shown) => shown.Control))],
-            Closing = (doc, close) => Present(doc).Bind(present => present.Traverse(shown =>
-                IO.lift(() => shown.Control.Detach()) >> when(close == PanelClose.Panel, shown.Dock.Closed).As()).As().Map(unit)),
+            Children = [scope => scope.DocumentIO.Bind(doc => Show(doc)).Map(static shown => new Mounted(shown.Control) { Fills = true })],
+            Closing = (doc, close) => when(close == PanelClose.Panel, Present(doc).Bind(static present => present.Traverse(static shown => shown.Dock.Closed).As().Map(unit))).As(),
         };
 
     public IO<Unit> Follow(Func<RhinoDoc, ShownInterface<TState>, IO<Unit>>? observe = null)

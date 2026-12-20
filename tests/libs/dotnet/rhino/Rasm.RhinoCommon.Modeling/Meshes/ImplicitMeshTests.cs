@@ -1,5 +1,5 @@
 using CsCheck;
-using Rasm.Geometry;
+using Rasm.Geometry.Fields;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Modeling.Meshes;
 using Rasm.RhinoCommon.Modeling.Placement;

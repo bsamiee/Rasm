@@ -22,9 +22,9 @@ internal readonly record struct ForkHandle<T>(IO<T> Await, IO<T> Join);
 
 public sealed class HostSession {
     internal HostSession(
-        SessionSlot slot, Option<Either<Skin, PlugIn>> host, Assembly assembly, ActivitySource activities, ILogger logger,
+        SessionRegistration slot, Option<Either<Skin, PlugIn>> host, Assembly assembly, ActivitySource activities, ILogger logger,
         EnvIO scope, JoinableTaskCollection pending, IDisposable hangNotifications, Fin<Guid> product, Fin<NativeSession> native) {
-        Slot = slot;
+        Registration = slot;
         Host = host;
         Assembly = assembly;
         Activities = activities;
@@ -37,7 +37,7 @@ public sealed class HostSession {
         Native = native;
     }
 
-    internal SessionSlot Slot { get; }
+    internal SessionRegistration Registration { get; }
 
     internal EnvIO Scope { get; }
 
@@ -71,79 +71,16 @@ public sealed class HostSession {
 
     public IO<Unit> Close => Session.Release(this);
 
+    public Fin<Unit> Shutdown() => Session.Joined(Close);
+
+    public Fin<T> Shutdown<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "")
+        => (Run(work, operation), Shutdown()).Apply(static (result, _) => result).As();
+
     public Fin<T> Run<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default)
         => Session.RunIn(this, work, operation, link);
 
     public Task<Fin<T>> StartAsync<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default)
         => Session.StartInAsync(this, work, operation, link);
-}
-
-internal enum SessionSlotKind { PlugIn, Skin, Anonymous }
-
-internal sealed class SessionSlot(SessionSlotKind kind, Option<Either<Skin, PlugIn>> host, Assembly assembly, Fin<Guid> product) {
-    private closed record Lifecycle {
-        internal sealed record Opening(bool Cancelled) : Lifecycle;
-        internal sealed record Live(HostSession Owner) : Lifecycle;
-        internal sealed record Closing(Lazy<JoinableTask<Fin<Unit>>> Completion) : Lifecycle;
-        internal sealed record Closed : Lifecycle;
-    }
-
-    private static readonly Lifecycle s_closed = new Lifecycle.Closed();
-    private Lifecycle _state = new Lifecycle.Opening(Cancelled: false);
-    private int _enqueuing;
-    private readonly AsyncManualResetEvent _drained = new(initialState: true);
-
-    internal SessionSlotKind Kind { get; } = kind;
-
-    internal Option<Either<Skin, PlugIn>> Host { get; } = host;
-
-    internal Assembly Assembly { get; } = assembly;
-
-    internal Fin<Guid> Product { get; } = product;
-
-    internal bool IsLive => _state is Lifecycle.Live;
-
-    internal bool IsClosingOrOpening => _state is Lifecycle.Opening or Lifecycle.Closing;
-
-    internal HostSession? LiveSession => (_state as Lifecycle.Live)?.Owner;
-
-    internal bool TryPublish(HostSession session)
-        => (_state = _state switch {
-            Lifecycle.Opening { Cancelled: false } => new Lifecycle.Live(session),
-            Lifecycle.Opening => s_closed,
-            Lifecycle.Live or Lifecycle.Closing or Lifecycle.Closed => _state,
-        }) is Lifecycle.Live { Owner: var published } && ReferenceEquals(published, session);
-
-    internal bool AbortOpening() {
-        bool opening = _state is Lifecycle.Opening;
-        _state = opening ? s_closed : _state;
-        return opening;
-    }
-
-    internal Option<Lazy<JoinableTask<Fin<Unit>>>> BeginClosing(Func<SessionSlot, HostSession, JoinableTask<Fin<Unit>>> start) {
-        _state = _state switch {
-            Lifecycle.Opening { Cancelled: false } => new Lifecycle.Opening(Cancelled: true),
-            Lifecycle.Live { Owner: var owner } => new Lifecycle.Closing(new(() => start(this, owner))),
-            Lifecycle.Opening or Lifecycle.Closing or Lifecycle.Closed => _state,
-        };
-        return Optional((_state as Lifecycle.Closing)?.Completion);
-    }
-
-    internal void MarkClosed() => _state = s_closed;
-
-    internal Option<HostSession> BeginStart()
-        => Optional(LiveSession).Map(owner => {
-            _enqueuing++;
-            _drained.Reset();
-            return owner;
-        });
-
-    internal void EndStart() {
-        _enqueuing--;
-        Conversions.Present(_enqueuing is 0, _drained).Iter(static signal => signal.Set());
-    }
-
-    internal Task WaitForEnqueuingAsync() => _drained.WaitAsync(CancellationToken.None);
 }
 
 public static class Session {
@@ -152,18 +89,20 @@ public static class Session {
 
     private static readonly Lazy<JoinableTaskContext> s_threading = new(static () => new JoinableTaskContext());
     private static readonly Lock s_gate = new();
-    private static readonly List<SessionSlot> s_slots = [];
+    private static readonly List<SessionRegistration> s_registrations = [];
     private static readonly System.Threading.AsyncLocal<HostSession?> s_ambient = new();
+    private static readonly System.Threading.AsyncLocal<ActiveRun?> s_active = new();
     private static readonly ThreadLocal<int> s_blockingDepth = new(static () => 0);
     private static readonly AsyncSemaphore s_headlessGate = new(1);
 
     private static Option<HostSession> ResolvePrimary() {
-        lock (s_gate) return LiveLocked(s_ambient.Value);
+        lock (s_gate) return s_ambient.Value is { } bound && IsExecuting(bound.Registration) ? Some(bound) : LiveLocked(s_ambient.Value);
     }
 
     private static Option<HostSession> LiveLocked(HostSession? ambient)
-        => Optional(ambient).Filter(static bound => bound.Slot.IsLive)
-           || Optional(s_slots.Where(static slot => slot.IsLive).MinBy(static slot => slot.Kind)?.LiveSession);
+        => ambient is not null
+            ? Conversions.Present(ambient.Registration.IsLive, ambient)
+            : Optional(s_registrations.Where(static slot => slot.IsLive).MinBy(static slot => slot.Priority)?.LiveSession);
 
     private static IO<JoinableTaskContext> Threading
         => IO.liftVAsync(static environment => s_threading.IsValueCreated || RhinoApp.IsOnMainThread
@@ -180,7 +119,7 @@ public static class Session {
         return (await ready.Task.WaitAsync(cancellation).ConfigureAwait(false)).ThrowIfFail();
     }
 
-    internal static Fin<HostSession> Current => ResolvePrimary().ToFin(Fault.Of(RhinoReason.Unavailable, typeof(Session)));
+    public static Fin<HostSession> Current => ResolvePrimary().ToFin(Fault.Of(RhinoReason.Unavailable, typeof(Session)));
 
     public static Fin<PlugIn> PlugIn => Current.Bind(static session => session.PlugIn);
 
@@ -199,7 +138,7 @@ public static class Session {
     // --- [LIFECYCLE]
 
     public static Fin<HostSession> For(Assembly assembly) {
-        lock (s_gate) return Optional(s_slots.Find(slot => slot.IsLive && ReferenceEquals(slot.Assembly, assembly))?.LiveSession)
+        lock (s_gate) return Optional(s_registrations.Find(slot => slot.IsLive && ReferenceEquals(slot.Assembly, assembly))?.LiveSession)
             .ToFin(Fault.Of(RhinoReason.Unavailable, assembly));
     }
 
@@ -216,7 +155,6 @@ public static class Session {
 
     public static IO<HostSession> Open(Either<Skin, PlugIn> host, Assembly assembly, ILogger log)
         => OpenCore(
-            host.IsLeft ? SessionSlotKind.Skin : SessionSlotKind.PlugIn,
             Some(host),
             Conversions.Identified(host.Match(Left: static skin => skin.GetType(), Right: static plugIn => plugIn.GetType()).Assembly),
             assembly,
@@ -226,18 +164,18 @@ public static class Session {
 
     public static IO<T> Use<T>(Guid product, Assembly assembly, ILogger log, IO<T> work)
         => (from identity in IO.lift(Fault.Unless(product != Guid.Empty, RhinoReason.Invalid, product).Map(_ => product))
-            from session in Scopes.Acquired(OpenCore(SessionSlotKind.Anonymous, None, identity, assembly, log), Release)
+            from session in Scopes.Acquired(OpenCore(None, identity, assembly, log), Release)
             from result in With(session, work)
             select result).Bracket();
 
-    private static IO<HostSession> OpenCore(SessionSlotKind kind, Option<Either<Skin, PlugIn>> host, Fin<Guid> product, Assembly assembly, ILogger log) {
+    private static IO<HostSession> OpenCore(Option<Either<Skin, PlugIn>> host, Fin<Guid> product, Assembly assembly, ILogger log) {
         return Threading.Bind(OpenOnMainThread);
 
         IO<HostSession> OpenOnMainThread(JoinableTaskContext threading)
             => (from identity in IO.lift(assembly.GetName)
                 from name in IO.lift(Conversions.Required(identity.Name))
                 from slot in Scopes.Acquired(IO.lift(Reserved), static slot => IO.lift(() => {
-                    lock (s_gate) return ignore(slot.AbortOpening() && s_slots.Remove(slot));
+                    lock (s_gate) return ignore(slot.AbortOpening() && s_registrations.Remove(slot));
                 }))
                 from activities in use(() => new ActivitySource(name, identity.Version?.ToString()))
                 from scope in use(static () => EnvIO.New(token: CancellationToken.None))
@@ -248,57 +186,53 @@ public static class Session {
                 from published in IO.lift(() => Published(slot, created))
                 select published).BracketFail().OnMainThread;
 
-        Fin<SessionSlot> Reserved() {
+        Fin<SessionRegistration> Reserved() {
             lock (s_gate) {
-                SessionSlot candidate = new(kind, host, assembly, product);
-                return s_slots.Exists(existing => (kind is SessionSlotKind.Skin && existing.Kind is SessionSlotKind.Skin)
+                SessionRegistration candidate = new(host, assembly, product);
+                return s_registrations.Exists(existing => (candidate.IsSkin && existing.IsSkin)
                         || ReferenceEquals(existing.Assembly, assembly)
                         || (product.IsSucc && existing.Product.IsSucc && (Guid)product == (Guid)existing.Product))
-                    ? Fault.Of(RhinoReason.Taken, assembly) : fun(() => s_slots.Add(candidate))().Return(candidate);
+                    ? Fault.Of(RhinoReason.Taken, assembly) : fun(() => s_registrations.Add(candidate))().Return(candidate);
             }
         }
 
-        Fin<HostSession> Published(SessionSlot slot, HostSession created) {
-            lock (s_gate) return slot.TryPublish(created) ? created : ignore(s_slots.Remove(slot)).Return(Fault.Of(RhinoReason.Unavailable, assembly));
+        Fin<HostSession> Published(SessionRegistration slot, HostSession created) {
+            lock (s_gate) return slot.TryPublish(created) ? created : ignore(s_registrations.Remove(slot)).Return(Fault.Of(RhinoReason.Unavailable, assembly));
         }
     }
 
     public static IO<Unit> Close
-        => IO.lift(static () => {
-            HostSession? ambient = s_ambient.Value;
-            lock (s_gate) {
-                return ambient is not null && (ambient.Slot.IsLive || ambient.Slot.IsClosingOrOpening)
-                    ? ambient.Slot.BeginClosing(StartReleaseAsync).ToSeq()
-                    : toSeq(s_slots).Choose(static slot => slot.BeginClosing(StartReleaseAsync)).Strict();
-            }
-        }).Bind(JoinClosing).Uninterrupted;
+        => IO.lift(static () => s_ambient.Value)
+            .Bind(static ambient => ambient is not null ? Release(ambient) : CloseRegistered(static _ => true)).Uninterrupted;
 
-    public static IO<Unit> Release(HostSession session)
-        => IO.lift(() => {
-            lock (s_gate) return session.Slot.BeginClosing(StartReleaseAsync).ToSeq();
-        }).Bind(JoinClosing).Uninterrupted;
+    public static IO<Unit> Release(HostSession session) => CloseRegistered(slot => ReferenceEquals(session.Registration, slot));
 
-    public static IO<Unit> Release(Assembly assembly)
-        => IO.lift(() => {
-            lock (s_gate) return Optional(s_slots.Find(slot => ReferenceEquals(slot.Assembly, assembly)))
-                .Bind(static slot => slot.BeginClosing(StartReleaseAsync)).ToSeq();
-        }).Bind(JoinClosing).Uninterrupted;
+    public static IO<Unit> Release(Assembly assembly) => CloseRegistered(slot => ReferenceEquals(slot.Assembly, assembly));
 
-    private static IO<Unit> JoinClosing(Seq<Lazy<JoinableTask<Fin<Unit>>>> tasks)
-        => tasks.IsEmpty
-            ? unitIO
-            : Calls.Each(tasks.Map(static task => IO.liftAsync(() => task.Value.JoinAsync(CancellationToken.None)).Bind(static outcome => IO.lift(outcome)))).Map(unit);
+    private static IO<Unit> CloseRegistered(Func<SessionRegistration, bool> matches) {
+        return IO.lift(Closing).Bind(tasks => Calls.Each(tasks.Map(Complete)).Map(unit)).Uninterrupted;
 
-    private static JoinableTask<Fin<Unit>> StartReleaseAsync(SessionSlot slot, HostSession session)
+        Seq<(SessionRegistration Registration, Lazy<JoinableTask<Fin<Unit>>> Task)> Closing() {
+            lock (s_gate) return toSeq(s_registrations).Filter(matches).Choose(static slot =>
+                slot.BeginClosing(StartReleaseAsync).Map(task => (slot, task))).Strict();
+        }
+
+        static IO<Unit> Complete((SessionRegistration Registration, Lazy<JoinableTask<Fin<Unit>>> Task) closing)
+            => IO.lift(() => closing.Task.Value).Bind(task => IsExecuting(closing.Registration)
+                ? unitIO
+                : IO.liftAsync(() => task.JoinAsync(CancellationToken.None)).Bind(static outcome => IO.lift(outcome)));
+    }
+
+    private static JoinableTask<Fin<Unit>> StartReleaseAsync(SessionRegistration slot, HostSession session)
         => session.Pending.Context.Factory.RunAsync(() => RanAsync(
             ReleaseCore(slot, session).Ensuring(IO.lift(() => {
                 lock (s_gate) {
-                    s_slots.Remove(slot);
+                    s_registrations.Remove(slot);
                     slot.MarkClosed();
                 }
             })), CancellationToken.None));
 
-    private static IO<Unit> ReleaseCore(SessionSlot slot, HostSession bound)
+    private static IO<Unit> ReleaseCore(SessionRegistration slot, HostSession bound)
         => (Calls.Each(Seq(
                 IO.liftAsync(() => bound.Scope.Source.CancelAsync().ToUnit()),
                 IO.liftAsync(() => slot.WaitForEnqueuingAsync().ToUnit()),
@@ -315,51 +249,83 @@ public static class Session {
     // --- [EXECUTION]
 
     public static Fin<T> Run<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default)
-        => ResolvePrimary().Match(Some: bound => Joined(With(bound, Traced(bound, operation, link, Reported(bound, operation, work)))), None: () => Joined(work));
+        => RunCore(work, operation, link, null);
 
-    internal static Fin<T> RunIn<T>(HostSession session, IO<T> work, string operation, Option<TraceLink> link) {
-        Fin<Unit> live;
-        lock (s_gate) live = Fault.Unless(session.Slot.IsLive, RhinoReason.Unavailable, operation);
-        return live.Bind(_ => Joined(With(session, Traced(session, operation, link, Reported(session, operation, work)))));
+    internal static Fin<T> RunIn<T>(HostSession session, IO<T> work, string operation, Option<TraceLink> link)
+        => RunCore(work, operation, link, session);
+
+    private static Fin<T> RunCore<T>(IO<T> work, string operation, Option<TraceLink> link, HostSession? requested) {
+        return Joined(IO.lift(() => Reserve(operation, requested)).Bind(held => held.Map(Tracked).IfNone(work)));
+
+        IO<T> Tracked(HostSession owner)
+            => IO.liftAsync(environment => EnqueueAsync(owner, () => RanAsync(Owned(owner, work, operation, link), environment), defer: false)
+                    .JoinAsync(CancellationToken.None))
+                .Bind(static outcome => IO.lift(outcome));
     }
 
-    private static Fin<Option<HostSession>> Reserve(string operation) {
+    private static Fin<Option<HostSession>> Reserve(string operation, HostSession? requested = null) {
         lock (s_gate) {
-            HostSession? ambient = s_ambient.Value;
-            return ambient is { Slot.IsClosingOrOpening: true }
-                ? Fault.Of(RhinoReason.Unavailable, operation)
-                : LiveLocked(ambient).Match(
-                    Some: bound => bound.Slot.BeginStart().ToFin(Fault.Of(RhinoReason.Unavailable, operation)).Map(static started => Some(started)),
-                    None: () => s_slots.Exists(static slot => slot.IsClosingOrOpening)
-                        ? Fault.Of(RhinoReason.Unavailable, operation) : Option<HostSession>.None);
+            HostSession? ambient = requested ?? s_ambient.Value;
+            return LiveLocked(ambient).Match(
+                Some: bound => bound.Registration.BeginStart().ToFin(Fault.Of(RhinoReason.Unavailable, operation)).Map(Some),
+                None: () => ambient is not null || s_registrations.Exists(static slot => slot.IsClosingOrOpening)
+                    ? Fault.Of(RhinoReason.Unavailable, operation) : Option<HostSession>.None);
         }
     }
 
     public static Task<Fin<T>> StartAsync<T>(IO<T> work, [CallerArgumentExpression(nameof(work))] string operation = "", Option<TraceLink> link = default)
-        => Reserve(operation).Match(
-            Succ: held => held.Match(Some: bound => StartedAsync(bound, work, operation, link).Task, None: () => Task.Run(() => RanAsync(work, CancellationToken.None))),
+        => StartCore(work, operation, link, null);
+
+    internal static Task<Fin<T>> StartInAsync<T>(HostSession session, IO<T> work, string operation, Option<TraceLink> link)
+        => StartCore(work, operation, link, session);
+
+    private static Task<Fin<T>> StartCore<T>(IO<T> work, string operation, Option<TraceLink> link, HostSession? requested)
+        => Reserve(operation, requested).Match(
+            Succ: held => held.Match(
+                Some: bound => StartedAsync(bound, work, operation, link).Task,
+                None: () => Task.Run(() => RanAsync(work, CancellationToken.None))),
             Fail: static error => Task.FromResult<Fin<T>>(error));
 
-    internal static Task<Fin<T>> StartInAsync<T>(HostSession session, IO<T> work, string operation, Option<TraceLink> link) {
-        Option<HostSession> reserved;
-        lock (s_gate) reserved = session.Slot.BeginStart();
-        return reserved.Match(
-            Some: bound => StartedAsync(bound, work, operation, link).Task,
-            None: () => Task.FromResult<Fin<T>>(Fault.Of(RhinoReason.Unavailable, operation)));
+    private static JoinableTask<Fin<T>> StartedAsync<T>(HostSession bound, IO<T> work, string operation, Option<TraceLink> link)
+        => EnqueueAsync(bound, () => RanAsync(Owned(bound, work, operation, link), bound.Scope.Token));
+
+    private static JoinableTask<Fin<T>> EnqueueAsync<T>(HostSession owner, Func<Task<Fin<T>>> run, bool defer = true) {
+        try {
+            return owner.Starting.RunAsync(defer ? Deferred : run);
+        } finally {
+            lock (s_gate) owner.Registration.EndStart();
+        }
+
+        async Task<Fin<T>> Deferred() {
+            await Task.Yield().ConfigureAwait(false);
+            return await run().ConfigureAwait(false);
+        }
     }
 
-    private static JoinableTask<Fin<T>> StartedAsync<T>(HostSession bound, IO<T> work, string operation, Option<TraceLink> link)
-        => EnqueueAsync(bound, () => RanAsync(With(bound, Traced(bound, operation, link, Reported(bound, operation, work))), bound.Scope.Token));
+    private static bool IsExecuting(SessionRegistration slot) => s_active.Value?.Contains(slot) is true;
 
-    private static JoinableTask<Fin<T>> EnqueueAsync<T>(HostSession owner, Func<Task<Fin<T>>> run) {
-        try {
-            return owner.Starting.RunAsync(async () => {
-                await Task.Yield().ConfigureAwait(false);
-                return await run().ConfigureAwait(false);
-            });
-        } finally {
-            lock (s_gate) owner.Slot.EndStart();
-        }
+    private static IO<T> Owned<T>(HostSession owner, IO<T> work, string operation, Option<TraceLink> link)
+        => Tracking(owner, Traced(owner, operation, link, Reported(owner, operation, work)));
+
+    private static IO<T> Tracking<T>(HostSession owner, IO<T> work)
+        => IO.liftVAsync(async environment => {
+            ActiveRun? previous = s_active.Value;
+            ActiveRun current = new(owner.Registration, previous);
+            s_active.Value = current;
+            try {
+                return await With(owner, work).RunAsync(environment).ConfigureAwait(false);
+            } finally {
+                current.Complete();
+                s_active.Value = previous;
+            }
+        });
+
+    private sealed class ActiveRun(SessionRegistration slot, ActiveRun? parent) {
+        private volatile bool _completed;
+
+        internal bool Contains(SessionRegistration target) => (!_completed && ReferenceEquals(slot, target)) || parent?.Contains(target) is true;
+
+        internal void Complete() => _completed = true;
     }
 
     public static Unit Failed(Error error, [CallerMemberName] string operation = "") => ResolvePrimary().Iter(bound => bound.Logger.Failed(error, operation));
@@ -377,21 +343,21 @@ public static class Session {
            select DetachedAsync(work, environment.Token);
 
     private static Task<Fin<T>> DetachedAsync<T>(IO<T> work, CancellationToken token) {
-        Option<HostSession> reserved;
-        lock (s_gate) reserved = LiveLocked(s_ambient.Value).Bind(static bound => bound.Slot.BeginStart());
-        return reserved.Match(
-            Some: owner => EnqueueAsync(owner, () => RunLinkedAsync(owner.Scope.Token)).Task,
-            None: () => Task.Run(() => RunCoreAsync(token), CancellationToken.None));
+        return Reserve(nameof(Detached)).Match(
+            Succ: held => held.Match(
+                Some: owner => EnqueueAsync(owner, () => RunLinkedAsync(owner)).Task,
+                None: () => Task.Run(() => RunCoreAsync(work, token), CancellationToken.None)),
+            Fail: static error => Task.FromResult<Fin<T>>(error));
 
-        async Task<Fin<T>> RunLinkedAsync(CancellationToken owner) {
-            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, owner);
-            return await RunCoreAsync(linked.Token).ConfigureAwait(false);
+        async Task<Fin<T>> RunLinkedAsync(HostSession owner) {
+            using CancellationTokenSource linked = CancellationTokenSource.CreateLinkedTokenSource(token, owner.Scope.Token);
+            return await RunCoreAsync(Tracking(owner, work), linked.Token).ConfigureAwait(false);
         }
 
-        async Task<Fin<T>> RunCoreAsync(CancellationToken effective) {
+        static async Task<Fin<T>> RunCoreAsync(IO<T> body, CancellationToken effective) {
             try {
                 using JoinableTaskContext.RevertRelevance relevance = s_threading.IsValueCreated ? s_threading.Value.SuppressRelevance() : default;
-                return await RanAsync(work, effective).ConfigureAwait(false);
+                return await RanAsync(body, effective).ConfigureAwait(false);
             } catch (OperationCanceledException) {
                 return Fin.Fail<T>(Errors.Cancelled);
             }
@@ -413,23 +379,22 @@ public static class Session {
             Fail: _ => previous);
     }
 
-    internal static IO<ForkHandle<T>> StartFork<T>(IO<T> body, EnvIO scope)
-        => IO.lift(() => s_threading.IsValueCreated ? JoinedFork(body, scope) : Forked(Task.Run(() => RanAsync(body, scope)).WaitAsync));
+    internal static IO<ForkHandle<T>> StartFork<T>(IO<T> body, EnvIO scope) {
+        return IO.lift(() => Reserve(nameof(StartFork)).Map(held => held.Match(
+            Some: owner => Forked(EnqueueAsync(owner, () => RanAsync(Tracking(owner, body), scope)).JoinAsync),
+            None: () => s_threading.IsValueCreated
+                ? Forked(s_threading.Value.Factory.RunAsync(Deferred).JoinAsync)
+                : Forked(Task.Run(() => RanAsync(body, scope)).WaitAsync))));
 
-    private static ForkHandle<T> JoinedFork<T>(IO<T> body, EnvIO scope) {
-        JoinableTaskFactory factory = ResolvePrimary().Match(Some: static bound => bound.Starting, None: static () => s_threading.Value.Factory);
-        JoinableTask<Fin<T>> joined = factory.RunAsync(async () => {
+        async Task<Fin<T>> Deferred() {
             await Task.Yield().ConfigureAwait(false);
             return await RanAsync(body, scope).ConfigureAwait(false);
-        });
-        return Forked(joined.JoinAsync);
+        }
     }
 
     private static ForkHandle<T> Forked<T>(Func<CancellationToken, Task<Fin<T>>> wait)
         => new(IO.liftAsync(env => wait(env.Token)).Bind(static outcome => IO.lift(outcome)),
             IO.liftAsync(() => wait(CancellationToken.None)).Bind(static outcome => IO.lift(outcome)));
-
-    internal static IO<Unit> PostHeadless(IO<Unit> work) => IO.liftVAsync(environment => HeadlessAsync(work, environment));
 
     private static async ValueTask<T> HeadlessAsync<T>(IO<T> work, EnvIO environment) {
         using AsyncSemaphore.Releaser held = await s_headlessGate.EnterAsync(environment.Token).ConfigureAwait(false);

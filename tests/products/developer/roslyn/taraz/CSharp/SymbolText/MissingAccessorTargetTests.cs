@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.SymbolText;
 
-public sealed class MissingAccessorTargetTests : CodeFixVerifier<MissingAccessorTargetRule, CSharpCodeFix, CSharpCodeFixTest<MissingAccessorTargetRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class MissingAccessorTargetTests : CSharpRuleTest<MissingAccessorTargetRule> {
     [Fact]
     public Task ReportsAccessorsWhoseNameKindParametersOrResultMatchNoMember()
         => VerifyAnalyzerAsync(

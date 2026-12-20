@@ -48,10 +48,10 @@ public sealed class CurveCrossingTests {
         Point3d query = new(5, 1, 0);
         _ = Expect.FailedReason(events.Nearest(query, Some(new Interval(7, 10))), RhinoReason.Missing);
         CurveEvent.Overlap span = Assert.IsType<CurveEvent.Overlap>(events.Nearest(query, Some(new Interval(16, 18))).ThrowIfFail());
-        CurveEventOther.OnCurve other = Assert.IsType<CurveEventOther.OnCurve>(Assert.Single(span.Other.ToSeq()));
+        Interval other = Assert.IsType<Interval>(Assert.Single(span.Other.ToSeq()).Value);
         Assert.Equal(11d, span.Domain.T0, ModelGrid.Model.Absolute);
         Assert.Equal(23d, span.Domain.T1, ModelGrid.Model.Absolute);
-        Assert.Equal(-9d, other.Domain.T0, ModelGrid.Model.Absolute);
-        Assert.Equal(-3d, other.Domain.T1, ModelGrid.Model.Absolute);
+        Assert.Equal(-9d, other.T0, ModelGrid.Model.Absolute);
+        Assert.Equal(-3d, other.T1, ModelGrid.Model.Absolute);
     }
 }

@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Globalization;
 using System.Reflection;
 using LanguageExt.Traits.Domain;
+using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Files;
 
@@ -128,6 +129,12 @@ public sealed partial class FolderPath : DomainType<FolderPath, string> {
             : From(Path.Join([_value, .. segments.Map(static part => part.To())]));
 
     public static Fin<Seq<NamePart>> RelativeSegments(string relative) => toSeq(relative.Split('/')).Traverse(NamePart.Exact).As();
+
+    public Fin<string> RelativeKey(FilePath path)
+        => from inside in Fault.Unless(IsWithin(_value, path.To()), StorageReason.Invalid, (Folder: this, Path: path))
+           let relative = Path.GetRelativePath(_value, path.To()).Replace(Path.DirectorySeparatorChar, '/').Replace(Path.AltDirectorySeparatorChar, '/')
+           from parts in FolderAddress.Parts(relative)
+           select relative;
 
     public IO<Seq<FilePath>> Files(Seq<FileExtension> extensions, SearchOption scope = SearchOption.TopDirectoryOnly) {
         FrozenSet<string> suffixes = extensions.Map(static extension => extension.To()).ToFrozenSet(StringComparer.OrdinalIgnoreCase);

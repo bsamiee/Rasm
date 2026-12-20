@@ -67,19 +67,19 @@ internal static class DisplayBenchHarness {
             }), static frames => IO.lift(() => DisplayPipeline.DrawOverlay -= frames.Painted).OnMainThread).OnMainThread;
 
         internal IO<Unit> Redrawn(Point3d target, Func<Point3d, Point3d> locate, TimeSpan timeout)
-            => (from viewport in IO.lift(() => _view.MainViewport).OnMainThread
+            => (from viewport in IO.lift(() => _view.MainViewport)
                 from request in Scopes.Acquired(IO.lift(() => {
                     Request next = new(new TaskCompletionSource<Unit>(TaskCreationOptions.RunContinuationsAsynchronously), locate(viewport.CameraLocation));
                     return Interlocked.CompareExchange(ref _pending, next, comparand: null) is null
                         ? next
                         : throw new InvalidOperationException($"Viewport '{_viewport}' already has a pending overlay redraw.");
-                }).OnMainThread, held => IO.lift(() => ignore(Interlocked.CompareExchange(ref _pending, value: null, comparand: held))).OnMainThread)
+                }), held => IO.lift(() => ignore(Interlocked.CompareExchange(ref _pending, value: null, comparand: held))).OnMainThread)
                 from redraw in IO.lift(() => {
                     viewport.SetCameraLocations(target, request.Camera);
                     _view.Redraw();
-                }).OnMainThread
-                from painted in Session.Waited(cancellation => request.Completed.Task.WaitAsync(timeout, TimeProvider.System, cancellation), nameof(DisplayPipeline.DrawOverlay))
-                select painted).Bracket();
+                })
+                select request.Completed.Task).OnMainThread
+                .Bind(painted => Session.Waited(cancellation => painted.WaitAsync(timeout, TimeProvider.System, cancellation), nameof(DisplayPipeline.DrawOverlay))).Bracket();
 
         private void Painted(object? sender, DrawEventArgs args)
             => ignore(Volatile.Read(ref _pending) is { } request

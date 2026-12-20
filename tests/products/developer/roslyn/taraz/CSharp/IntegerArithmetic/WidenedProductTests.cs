@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.IntegerArithmetic;
 
-public sealed class WidenedProductTests : CodeFixVerifier<WidenedProductRule, CSharpCodeFix, CSharpCodeFixTest<WidenedProductRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class WidenedProductTests : CSharpRuleTest<WidenedProductRule> {
     [Fact]
     public Task MovesAWrittenCastOntoTheLeftOperand()
         => VerifyCodeFixAsync(
@@ -23,8 +22,8 @@ public sealed class WidenedProductTests : CodeFixVerifier<WidenedProductRule, CS
 
     [Fact]
     public Task ReportsAnImplicitWideningAndACastThatWouldChangeTheTypeWithoutAFix()
-        => new CSharpCodeFixTest<WidenedProductRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyUnfixedAsync(
+            """
         using System;
 
         internal static class Sizes {
@@ -38,9 +37,7 @@ public sealed class WidenedProductTests : CodeFixVerifier<WidenedProductRule, CS
             internal static long Width(ushort columns, ushort rows) => {|TRZ3039:columns * rows|};
             internal static Int128 Wide(long left, long right) => {|TRZ3039:left * right|};
         }
-        """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """);
 
     [Fact]
     public Task OnlyAProductThatCanLeaveItsTypeIsWidenedTooLate()

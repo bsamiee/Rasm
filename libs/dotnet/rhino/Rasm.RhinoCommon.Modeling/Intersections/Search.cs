@@ -49,15 +49,17 @@ public sealed record Duplicates(Plane Plane) {
             select result);
 
     private IO<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>> Managed(Tolerances tolerances, Seq<GeometryBase> objects)
-        => (from answer in IO.lift(() => (
+        => (from answer in Shapes.Captured(() => (
                 Indices: GeometryBase.GetOverlaps(objects, Plane, tolerances.Absolute, Extent is DuplicateExtent.WholeCurves, Locked, LockedExclusive,
                     out bool[] entire, out ComponentIndex[][] removed, out Curve[] replacements),
-                Entire: entire, Removed: removed, Replacements: replacements))
-            from replacements in Calls.Each(toSeq(answer.Replacements).Map(static curve => Scopes.Acquired(Calls.Maybe(() => curve))))
+                Entire: entire, Removed: removed, Replacements: replacements), static made => made.Replacements ?? [])
+            from replacements in Calls.Each(toSeq(answer.Replacements ?? []).Map(static curve => Calls.Maybe(() => curve)))
             from indices in IO.lift(Conversions.Required(answer.Indices, subject: nameof(GeometryBase.GetOverlaps)))
-            from paired in IO.lift(Fault.Unless(indices.Length == answer.Entire.Length && indices.Length == answer.Removed.Length && indices.Length == replacements.Count,
-                RhinoReason.Mismatched, (indices.Length, answer.Entire.Length, answer.Removed.Length, replacements.Count)))
-            select replacements.Map((replacement, at) => (indices[at], answer.Entire[at], Conversions.Rows(answer.Removed[at]), replacement)).Strict()).BracketFail();
+            from entire in IO.lift(Conversions.Required(answer.Entire))
+            from removed in IO.lift(Conversions.Required(answer.Removed))
+            from paired in IO.lift(Fault.Unless(indices.Length == entire.Length && indices.Length == removed.Length && indices.Length == replacements.Count,
+                RhinoReason.Mismatched, (indices.Length, entire.Length, removed.Length, replacements.Count)))
+            select replacements.Map((replacement, at) => (indices[at], entire[at], Conversions.Rows(removed[at]), replacement)).Strict()).BracketFail();
 
     private unsafe Fin<Seq<(int Object, bool Entire, Seq<ComponentIndex> Removed, Option<Curve> Replacement)>> Read(
         Tolerances tolerances, Seq<GeometryBase> objects, CancellationToken token) {

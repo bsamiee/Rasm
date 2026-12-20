@@ -54,9 +54,7 @@ public closed record ImageFilter {
     public sealed record Canny(float Low = 0.05f, float High = 0.1f, Option<float> Sigma = default, Option<int> HysteresisPasses = default, bool Perceptual = false) : ImageFilter;
     public sealed record Lines(
         float Threshold, VaryingNumber Width, SignalLight Line, SignalLight Under, float Floor, float WidthByStrength = 0f,
-        Option<PixelPass> Strength = default) : ImageFilter {
-        public Option<PixelPass> Underlay { get; init; }
-    }
+        Option<PixelPass> Strength = default, Option<PixelPass> Underlay = default) : ImageFilter;
     public sealed record Outlines(PixelPass Depth, Seq<ContourLine> Strokes, SignalLight Paper) : ImageFilter;
     public sealed record Guided(PixelPass Guide, int Diameter, float Epsilon, Option<PixelPass> Weights = default) : ImageFilter;
 }
@@ -82,9 +80,12 @@ public closed record PointSpread {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Gaussian {
-    internal static double Reach(VaryingNumber radius) => double.Abs(radius.Value) * double.Max(1d, double.Abs(radius.Least));
-
     public static Fin<int> Taps(double radius) => Fault.Unless(radius >= 0d && radius <= (System.Array.MaxLength - 1) / 2, ImagingReason.Range, radius).Map(_ => 2 * (int)double.Ceiling(radius) + 1);
+
+    public static Fin<PixelPass> Blurred(PixelPass input, double sigmaX, double sigmaY, WrapMode border)
+        => from across in Taps(4d * sigmaX)
+           from down in Taps(4d * sigmaY)
+           select (across, down) is (1, 1) ? input : new PixelPass.Filtered(input, new ImageFilter.Gaussian(sigmaX, sigmaY, border));
 
     public static Fin<ImmutableArray<double>> Kernel(double sigma, double norm = 1d)
         => (Taps(4d * sigma), Fault.Unless(norm > 0d, ImagingReason.Range, norm)).Apply((taps, _) => {
@@ -111,61 +112,50 @@ public static class Glare {
 }
 
 public static class Kuwahara {
+    public static Fin<int> SectorWidth(VaryingNumber radius, float eccentricity) {
+        double stretch = 1d + eccentricity;
+        return stretch is > 0d and < double.PositiveInfinity
+            ? Gaussian.Taps(radius.Magnitude * double.Max(stretch, 1d / stretch))
+            : Fault.Of(ImagingReason.Range, eccentricity);
+    }
+
     public static PixelPass Quadrants(PixelPass input, VaryingNumber radius, Option<KuwaharaFinish> finish = default)
-        => Gaussian.Reach(radius) < 1d && finish.ForAll(static paper => paper.Relief is 0f)
+        => radius.Magnitude < 1f && finish.ForAll(static paper => paper.Relief is 0f)
             ? input
             : input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaQuadrants(radius, finish)));
 
     public static Fin<PixelPass> Sectors(
-        PixelPass input, VaryingNumber radius, double uniformity, float sharpness, float eccentricity, float impasto, Option<KuwaharaFinish> finish = default) {
-        double stretch = 1d + eccentricity;
-        return (Gaussian.Taps(Gaussian.Reach(radius) * double.Max(stretch, 1d / stretch)),
-                Fault.Unless(uniformity is >= 0d and < double.PositiveInfinity && float.IsFinite(sharpness)
-                    && stretch is > 0d and < double.PositiveInfinity && impasto is >= 0f and <= 4f,
-                    ImagingReason.Range, (uniformity, sharpness, eccentricity, impasto)))
-            .Apply((span, _) => span is 1 && impasto is 0f && finish.ForAll(static paper => paper.Relief is 0f)
-                ? input
-                : input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaSectors(radius, uniformity, sharpness, eccentricity, impasto, finish)))).As();
-    }
+        PixelPass input, VaryingNumber radius, double uniformity, float sharpness, float eccentricity, float impasto, Option<KuwaharaFinish> finish = default)
+        => from span in SectorWidth(radius, eccentricity)
+           from valid in Fault.Unless(uniformity is >= 0d and < double.PositiveInfinity && float.IsFinite(sharpness) && impasto is >= 0f and <= 4f,
+               ImagingReason.Range, (uniformity, sharpness, impasto))
+           select span is 1 && impasto is 0f && finish.ForAll(static paper => paper.Relief is 0f)
+               ? input
+               : input.Recolored(new PixelPass.Filtered(input.Straight, new ImageFilter.KuwaharaSectors(radius, uniformity, sharpness, eccentricity, impasto, finish)));
 }
 
-public sealed record CanvasWeave {
-    public Angle Rotation { get; init; } = Angle.Zero;
-
-    [Description("Spacing of weft yarns relative to warp yarns")]
-    public float PitchRatio { get; init; } = 1f;
-
-    [Range(0d, 1d)]
-    public float RaisedYarn { get; init; } = 0.35f;
-
-    [Range(0d, 1d)]
-    public float RecessedYarn { get; init; } = 0.1225f;
-
-    [Description("Variation in the thickness of a yarn")]
-    [Range(0d, 1d)]
-    public float Slub { get; init; } = 0.25f;
-
-    [Description("Fine surface irregularity between yarns")]
-    [Range(0d, 1d)]
-    public float Tooth { get; init; } = 0.18f;
-
-    public int Seed { get; init; }
-
+public sealed record CanvasWeave(
+    Angle Rotation = default,
+    [property: Description("Spacing of weft yarns relative to warp yarns")] float PitchRatio = 1f,
+    [property: Range(0d, 1d)] float RaisedYarn = 0.35f,
+    [property: Range(0d, 1d)] float RecessedYarn = 0.1225f,
+    [property: Description("Variation in the thickness of a yarn")][property: Range(0d, 1d)] float Slub = 0.25f,
+    [property: Description("Fine surface irregularity between yarns")][property: Range(0d, 1d)] float Tooth = 0.18f,
+    int Seed = 0) {
     internal bool IsValid(float pitch)
-        => double.IsFinite((double)Rotation.Radians) && PitchRatio is > 0f and < float.PositiveInfinity && float.IsFinite(pitch * PitchRatio)
+        => float.IsFinite((float)Rotation.Radians) && pitch * PitchRatio is > 0f and < float.PositiveInfinity
             && RaisedYarn is >= 0f and <= 1f && RecessedYarn is >= 0f and <= 1f && Slub is >= 0f and <= 1f && Tooth is >= 0f and <= 1f;
 }
 
-public sealed record KuwaharaFinish {
-    private KuwaharaFinish(float hold, LevelRange band, float relief, float pitch, CanvasWeave weave)
-        => (Hold, Band, Relief, Pitch, Weave) = (hold, band, relief, pitch, weave);
-
+[ComplexValueObject(SkipFactoryMethods = true)]
+public sealed partial class KuwaharaFinish {
     public float Hold { get; }
     public LevelRange Band { get; }
     public float Relief { get; }
     public float Pitch { get; }
     public CanvasWeave Weave { get; }
 
+    [MethodShape]
     public static Fin<KuwaharaFinish> Validated(float hold, LevelRange band, float relief, float pitch, CanvasWeave weave)
         => Fault.Unless(
                 hold is >= 0f and <= 1f && band.Low >= 0f && band.High >= band.Low && float.IsFinite(band.High)

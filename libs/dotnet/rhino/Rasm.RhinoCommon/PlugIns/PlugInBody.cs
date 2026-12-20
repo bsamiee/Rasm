@@ -32,7 +32,7 @@ public sealed class PlugInBody {
 
     // --- [STATE]
 
-    private readonly Atom<(bool Stopped, bool Claimed)> _stopping = Atom((Stopped: false, Claimed: false));
+    private readonly ShutdownGuard _shutdown = new();
     private readonly HostMembers _members;
     private readonly PlugInDefinition _definition;
     private readonly Seq<Registration> _registered;
@@ -43,8 +43,7 @@ public sealed class PlugInBody {
         (_members, _definition, _registered) = (members, definition, registered);
         Owner = Telemetry.Open(host, assembly, definition.Instrumentation, owner =>
             Licensing.Held(owner, members, definition.License)
-            >> HostLifecycle.Closing.Within(_ => IO.lift(() => Stop(owner)))
-            >> IO.lift(() => new ShutdownGuard(() => Stop(owner))).Bind(HostLifecycle.RegisterShutdownGuard)).ThrowIfFail();
+            >> _shutdown.Register(() => owner.Shutdown(Calls.Each(definition.Stopping).Map(unit), $"{nameof(PlugIn)}.{nameof(OnShutdown)}"))).ThrowIfFail();
     }
 
     // --- [IDENTITY]
@@ -56,14 +55,12 @@ public sealed class PlugInBody {
     public bool AddToHelpMenu => _definition.Help.IsSome || _definition.HelpWindow.IsSome;
 
     public PlugInLoadTime LoadTime
-        => _definition.LoadTime.IfNone(() => (
-                Startup: _definition.Modes.IsSome || !_definition.Themes.IsEmpty || !_definition.Started.IsEmpty || !_definition.Documents.IsEmpty || !_definition.Endpoints.IsEmpty,
-                _definition.Views) switch {
-                { Startup: true } => PlugInLoadTime.AtStartup,
-                { Views: var views } when views.Exists(static view => view is HostView.Panel) => PlugInLoadTime.WhenNeededOrTabbedDockBar,
-                { Views: var views } when views.Exists(static view => view is HostView.Page) => PlugInLoadTime.WhenNeededOrOptionsDialog,
-                    _ => PlugInLoadTime.WhenNeeded,
-                });
+        => _definition.LoadTime.IfNone(() => _definition switch {
+            var host when host.Modes.IsSome || !host.Themes.IsEmpty || !host.Started.IsEmpty || !host.Documents.IsEmpty || !host.Endpoints.IsEmpty => PlugInLoadTime.AtStartup,
+            { Views: var views } when views.Exists(static view => view is HostView.Panel) => PlugInLoadTime.WhenNeededOrTabbedDockBar,
+            { Views: var views } when views.Exists(static view => view is HostView.Page) => PlugInLoadTime.WhenNeededOrOptionsDialog,
+            _ => PlugInLoadTime.WhenNeeded,
+        });
 
     public static void CreateCommands() { }
 
@@ -120,20 +117,24 @@ public sealed class PlugInBody {
                 select unit,
                 $"{nameof(PlugIn)}.{nameof(OnLoad)}", parent.TraceId != default ? Some(new TraceLink(parent)) : None))).Match(
             Succ: static _ => (LoadReturnCode.Success, ""),
-            Fail: error => Stop(Owner).Match(
+            Fail: error => _shutdown.Stop().Match(
                 Succ: _ => error.IsCancellation ? (LoadReturnCode.ErrorNoDialog, "") : (LoadReturnCode.ErrorShowDialog, error.Messages()),
                 Fail: cleanup => (LoadReturnCode.ErrorShowDialog, (error + cleanup).Messages())));
 
-    public void OnShutdown() => ignore(Stop(Owner));
+    public void OnShutdown() => _shutdown.Dispose();
 
-    private Fin<Unit> Stop(HostSession owner)
-        => _stopping.Swap(static state => (true, !state.Stopped)).Claimed
-            ? owner.Run(Calls.Each(_definition.Stopping).Map(unit).Ensuring(owner.Close), $"{nameof(PlugIn)}.{nameof(OnShutdown)}")
-            : unit;
-}
+    private sealed class ShutdownGuard : IDisposable {
+        private Func<Fin<Unit>>? _stop;
 
-file sealed class ShutdownGuard(Func<Fin<Unit>> stop) : IDisposable {
-    public void Dispose() => ignore(stop());
+        internal IO<Unit> Register(Func<Fin<Unit>> stop)
+            => IO.lift(() => ignore(_stop = stop))
+                >> HostLifecycle.Closing.Subscribe(_ => Dispose())
+                >> HostLifecycle.RegisterShutdownGuard(this);
+
+        internal Fin<Unit> Stop() => Interlocked.Exchange(ref _stop, null)?.Invoke() ?? unit;
+
+        public void Dispose() => ignore(Stop());
+    }
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

@@ -17,7 +17,8 @@ constexpr constant metal::float3x3 lms_to_rgb(
 
 static inline auto rgb_to_oklab(const float3 rgb) -> float3 {
     const float3 lms = rgb_to_lms * rgb;
-    return lms_to_lab * (metal::copysign(metal::fast::powr(metal::abs(lms), float3(1.0F / 3.0F)), lms));
+    const float3 root = metal::copysign(metal::precise::powr(metal::abs(lms), float3(1.0F / 3.0F)), lms);
+    return metal::all(rgb == rgb.r) ? float3(root.x, 0.0F, 0.0F) : lms_to_lab * root;
 }
 
 static inline auto oklab_to_rgb(const float3 lab) -> float3 {
@@ -27,22 +28,23 @@ static inline auto oklab_to_rgb(const float3 lab) -> float3 {
 
 static inline auto polar_lab(const float3 lab, const float reference) -> float3 {
     const float chroma = metal::fast::length(lab.yz);
-    const float anchor = chroma > 0.0F ? metal::precise::atan2(lab.z, lab.y) : reference;
-    const float delta = anchor - reference;
-    return float3(lab.x, chroma, delta - math_tau * metal::round(delta / math_tau));
+    const float delta = chroma > 0.0F ? metal::precise::atan2(lab.z, lab.y) - reference : 0.0F;
+    return float3(lab.x, chroma, metal::fma(-math_tau, metal::round(delta / math_tau), delta));
 }
 
 static inline auto perceptual_mix(const float4 from, const float4 to, const float amount, const bool preserve_negatives = false) -> float4 {
     const auto mixed = [&] {
         const float3 start = rgb_to_oklab(from.rgb);
         const float3 end = rgb_to_oklab(to.rgb);
-        const float2 chroma = metal::fast::sqrt(float2(metal::length_squared(start.yz), metal::length_squared(end.yz)));
+        const float2 chroma(metal::length(start.yz), metal::length(end.yz));
         const float reach = metal::mix(chroma.x, chroma.y, amount);
+        const float2 first = safe_div(start.yz, float2(chroma.x));
+        const float2 last = safe_div(end.yz, float2(chroma.y));
         const auto hue = [&] {
-            const float sweep = metal::precise::atan2(start.y * end.z - start.z * end.y, metal::dot(start.yz, end.yz));
-            return rotation(sweep * safe_div(amount * chroma.y, reach)) * (start.yz / chroma.x);
+            const float sweep = metal::precise::atan2(metal::fma(first.x, last.y, -first.y * last.x), metal::dot(first, last));
+            return rotation(sweep * safe_div(amount * chroma.y, reach)) * first;
         };
-        const float2 axis = chroma.x == 0.0F ? safe_normalize(end.yz) : chroma.y == 0.0F ? start.yz / chroma.x : hue();
+        const float2 axis = chroma.x == 0.0F ? last : chroma.y == 0.0F ? first : hue();
         const float3 rgb = oklab_to_rgb(float3(metal::mix(start.x, end.x, amount), reach * axis));
         return float4(preserve_negatives ? rgb : metal::max(rgb, 0.0F), metal::mix(from.a, to.a, amount));
     };

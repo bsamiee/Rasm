@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.CallResult;
 
-public sealed class DroppedTreeEditTests : CodeFixVerifier<DroppedTreeEditRule, RhinoCodeFix, CSharpCodeFixTest<DroppedTreeEditRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class DroppedTreeEditTests : CodeFixVerifier<CallResultRule, RhinoCodeFix, CSharpCodeFixTest<CallResultRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task OnlyTheLastEditOfADiscardedChainLosesItsResult()
         => VerifyAnalyzerAsync("""
@@ -26,6 +26,6 @@ public sealed class DroppedTreeEditTests : CodeFixVerifier<DroppedTreeEditRule, 
             internal static void Drop(Modifiers settings) => settings.{|#1:WithSorting()|};
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Insert", "Twig<double>"),
-        Diagnostic().WithLocation(1).WithArguments("WithSorting", "Modifiers"));
+        Diagnostic("TRZ2303").WithLocation(0).WithArguments("Insert", "Twig<double>"),
+        Diagnostic("TRZ2303").WithLocation(1).WithArguments("WithSorting", "Modifiers"));
 }

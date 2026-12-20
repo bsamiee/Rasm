@@ -15,7 +15,7 @@ internal sealed record TensorImage(PixelExtent Extent, int Channels = 4) {
     internal int[] Shape => [1, Extent.Height, Extent.Width, Channels];
 
     internal bool Holds(MPSImage image)
-        => ((int)image.Width, (int)image.Height, (int)image.FeatureChannels, image.PixelFormat) == (Extent.Width, Extent.Height, Channels, Channels is 1 ? MTLPixelFormat.R32Float : MTLPixelFormat.RGBA32Float);
+        => ((int)image.Width, (int)image.Height, (int)image.FeatureChannels, image.FeatureChannelFormat) == (Extent.Width, Extent.Height, Channels, MPSImageFeatureChannelFormat.Float32);
 }
 
 internal abstract record GraphPass(Seq<TensorImage> Feeds, Seq<TensorImage> Targets) {

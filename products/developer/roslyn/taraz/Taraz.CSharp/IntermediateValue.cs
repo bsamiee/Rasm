@@ -39,7 +39,8 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
                 && Usages(call) is { IsEmpty: false } reads
                 && reads.All(read => AccessedProperty(read) is { } part && OverriddenMembersAndSelf(part.Property).Any(member => IsOneOf(member, spectrum)))
                     ? (NameLocation(call), call.TargetMethod.Name, $"pass `{choice.Name}: false`",
-                        argument.ArgumentKind is ArgumentKind.Explicit ? [Edits.Replace(vectors.Syntax, $"false")] : [])
+                        argument.ArgumentKind is ArgumentKind.Explicit ? [Edits.Replace(vectors.Syntax, $"false")]
+                            : call.Syntax is InvocationExpressionSyntax invocation ? [Edits.Replace(invocation.ArgumentList, $"({choice}: false)")] : [])
                     : null);
     }
 
@@ -125,10 +126,8 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
             => read.Parent switch {
                 IImplicitIndexerReferenceOperation { Argument: IRangeOperation range } slice => (slice, range.LeftOperand, range.RightOperand),
                 IArrayElementReferenceOperation { Indices: [IRangeOperation range] } slice => (slice, range.LeftOperand, range.RightOperand),
-                _ => FirstAncestor<IInvocationOperation>(read, call => IsOneOf(call.TargetMethod, runtime.Spans)) is { Arguments.Length: 3 } span
-                    && Receiver(span) is { } array && SkipConversions(array) == read
-                    && Iterate(span.Parent, static ancestor => ancestor.Parent).FirstOrDefault(static ancestor => ancestor is not IConversionOperation { IsImplicit: true })
-                        is IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation hash }
+                _ => ExplicitParent(read) is IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation { Arguments.Length: 3 } span }
+                    && IsOneOf(span.TargetMethod, runtime.Spans) && ExplicitParent(span) is IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation hash }
                     && IsOneOf(hash.TargetMethod, hashes)
                         ? (span, Argument(span, ordinal: 1), Argument(span, ordinal: 2))
                         : null,
@@ -146,11 +145,11 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
         bool IsWhole(IInvocationOperation buffer, ISymbol stream, IOperation read, DataFlow flow)
             => Slice(read) is (var slice, var start, { } end)
             && (start is null || Origin(start, flow)?.ConstantValue.Value is 0)
-            && Origin(end, flow) is IPropertyReferenceOperation { Instance: { } measured } length && IsOneOf(length.Property, lengths) && IsSame(ReadOnlyVariable(measured), stream)
+            && Origin(end, flow) is IPropertyReferenceOperation { Instance: { } measured } length && IsOneOf(length.Property, lengths) && IsSame(SourceOperations.ReadOnlyVariable(measured), stream)
             && ((read == buffer && end.Syntax.Span.Contains(length.Syntax.Span)) || IsUnchanged(stream, slice, [buffer, length], flow));
 
         return PartialReads(host, buffers, (operation, analysis)
-            => operation is IInvocationOperation { Instance: { } instance } buffer && ReadOnlyVariable(instance) is { } stream
+            => operation is IInvocationOperation { Instance: { } instance } buffer && SourceOperations.ReadOnlyVariable(instance) is { } stream
                 && Usages(buffer) is [var first, ..] reads && Slice(first) is (var slice, _, { } end)
                 && host.Flow(buffer, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                 && reads.All(read => IsWhole(buffer, stream, read, flow))
@@ -161,17 +160,6 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
                             : [])
                     : null);
     }
-
-    private static ISymbol? ReadOnlyVariable(IOperation instance)
-        => SkipConversions(instance) switch {
-            ILocalReferenceOperation { Local.RefKind: RefKind.None } local => local.Local,
-            IParameterReferenceOperation { Parameter.RefKind: RefKind.None } parameter => parameter.Parameter,
-            IFieldReferenceOperation {
-                Field: { IsReadOnly: true, RefKind: RefKind.None } field,
-                Instance: null or IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance },
-            } => field,
-            _ => null,
-        };
 
     private static AnalyzerAction.MemberReference? Rasters(CompilationStart host) {
         if (host.Members(MemberRole.ImageEncoder) is not { IsEmpty: false } encoders
@@ -233,37 +221,38 @@ public sealed class IntermediateValueRule() : CompilationStartAnalyzer(Descripto
             from pair in new[] {
                 (Owner: host.Type("T:UnitsNet.QuantityExtensions"), Convert: "ToUnit", Read: "As"),
                 (Owner: host.Type("T:UnitsNet.UnitConverter"), Convert: "ConvertToUnit", Read: "ConvertValue"),
-            }.Concat(
-                from type in value.ContainingNamespace.GetTypeMembers()
-                where type is { IsReadOnly: true, IsValueType: true } && InAssemblyOf(type, value.ContainingType)
-                select (Owner: (INamedTypeSymbol?)type, Convert: "ToUnit", Read: "As"))
+            }
             from convert in GetMethods(pair.Owner, pair.Convert)
-            where convert.ReturnType is ITypeParameterSymbol { Ordinal: 0, DeclaringMethod: not null } || IsSame(convert.ReturnType, pair.Owner)
+            where convert.ReturnType is ITypeParameterSymbol { Ordinal: 0, DeclaringMethod: not null } && InAssemblyOf(convert, value.ContainingType)
             from read in GetMethods(pair.Owner, pair.Read)
             where read.IsStatic == convert.IsStatic && read.Arity == convert.Arity && read.Parameters.Length == convert.Parameters.Length
-                && (read.IsGenericMethod ? read.Construct([.. convert.TypeArguments]) : read).Parameters.Zip(convert.Parameters, static (left, right)
-                    => left.RefKind == right.RefKind && SymbolEqualityComparer.Default.Equals(left.Type, right.Type)).All(static matches => matches)
+                && SymbolEqualityComparer.Default.Equals(read.ReturnType, value.Type)
+                && read.Construct(convert.TypeArguments, convert.TypeArgumentNullableAnnotations).Parameters.Zip(convert.Parameters, static (left, right)
+                    => left.RefKind == right.RefKind && SymbolEqualityComparer.IncludeNullability.Equals(left.Type, right.Type)).All(static matches => matches)
             select (Convert: (ISymbol)convert, Read: read))
             .ToImmutableDictionary(static row => row.Convert, static row => row.Read, SymbolEqualityComparer.Default);
-        bool IsScalar(IPropertyReferenceOperation? part)
-            => part is { Property: { ContainingType: { IsReadOnly: true, IsValueType: true } quantity } property }
-            && InAssemblyOf(quantity, value.ContainingType) && string.Equals(property.Name, value.Name, StringComparison.Ordinal);
-        bool Accepts(IMethodSymbol method, ImmutableArray<IArgumentOperation> arguments, int offset)
-            => !method.IsStatic && method.Parameters.Length == arguments.Length
-            && arguments.All(argument => argument.Parameter is { Ordinal: var ordinal } && ordinal >= offset && ordinal - offset < method.Parameters.Length
-                && SymbolEqualityComparer.Default.Equals(method.Parameters[ordinal - offset].Type, argument.Value.Type));
+        bool IsScalar(IOperation read)
+            => AccessedProperty(read) is { Property: { ContainingType: { IsReadOnly: true, IsValueType: true } quantity } property }
+            && InAssemblyOf(quantity, value.ContainingType) && IsSame(quantity.FindImplementationForInterfaceMember(value), property);
+
+        static ImmutableArray<Edit> Project(IInvocationOperation call, IPropertyReferenceOperation part, IMethodSymbol projection)
+            => call.Syntax is InvocationExpressionSyntax invocation && (invocation.Expression switch {
+                MemberAccessExpressionSyntax access => access.Name,
+                MemberBindingExpressionSyntax binding => binding.Name,
+                SimpleNameSyntax simple => simple,
+                _ => null,
+            }) is { } name ? [
+                Edits.Replace(part.Syntax, $"{call}") with { Rebound = [.. projection.Parameters] },
+                name is GenericNameSyntax generic ? Edits.Replace(name, $"{projection}{generic.TypeArgumentList}") : Edits.Replace(name, $"{projection}"),
+            ] : [];
 
         return PartialReads(host, [.. projections.Keys], (operation, _)
-            => operation is IInvocationOperation call && Receiver(call) is { } receiver
-                && (call.Instance is null || IsSame(SkipConversions(receiver).Type, call.TargetMethod.ContainingType))
+            => operation is IInvocationOperation call
+                && (call.Instance is null || IsSame(SkipConversions(call.Instance).Type, call.TargetMethod.ContainingType))
                 && projections.TryGetValue(OriginalDeclaration(call.TargetMethod), out IMethodSymbol? projection)
-                && Usages(call) is [var first, ..] reads && reads.All(read => IsScalar(AccessedProperty(read))) && AccessedProperty(first) is { Property: var scalar } part
-                && call.Arguments.Where(argument => argument.Value != receiver && argument.ArgumentKind is ArgumentKind.Explicit).ToImmutableArray() is var arguments
-                && (GetMethods(scalar.ContainingType, projection.Name).FirstOrDefault(method => SymbolEqualityComparer.Default.Equals(method.ReturnType, scalar.Type)
-                    && Accepts(method, arguments, call.Instance is null ? 1 : 0)) ?? projection) is var member
-                && SymbolEqualityComparer.Default.Equals(member.ReturnType, scalar.Type)
-                    ? (first == call ? part.Syntax.GetLocation() : NameLocation(call), call.TargetMethod.Name, $"read the number with `{member.Name}`",
-                        first == call ? [Edits.Replace(part.Syntax, $"{receiver}.{member}({arguments:,})")] : [])
+                && Usages(call) is [var first, ..] reads && reads.All(IsScalar) && AccessedProperty(first) is { } part
+                    ? (first == call ? part.Syntax.GetLocation() : NameLocation(call), call.TargetMethod.Name, $"read the number with `{projection.Name}`",
+                        first == call ? Project(call, part, projection) : [])
                     : null);
     }
 

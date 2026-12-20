@@ -9,13 +9,6 @@ using Rasm.Imaging.Quantization;
 
 namespace Rasm.Imaging.Benchmarks.Files;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum DocumentDepth {
-    UInt16,
-    Float32,
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public class DocumentBenchmarks : CodecBenchmarks<ImageFile.Document, ImageFile.Document> {
@@ -28,23 +21,22 @@ public class DocumentBenchmarks : CodecBenchmarks<ImageFile.Document, ImageFile.
     [Params(2, 8)]
     public int Layers { get; init; }
 
-    [ParamsAllValues]
-    public DocumentDepth Depth { get; init; }
+    [ParamsSource(nameof(Depths))]
+    public OutputDepth Depth { get; init; } = OutputDepth.UInt16;
+
+    public static Seq<OutputDepth> Depths => ImageFile.Document.Depths.Filter(static depth => depth.Bits > OutputDepth.UInt8.Bits);
 
     private protected override ImageFile.Document Image {
         get {
             PixelExtent extent = Plates.Extent(Size);
-            (OutputDepth depth, ColorEncoding encoding) = Depth switch {
-                DocumentDepth.UInt16 => (OutputDepth.UInt16, ColorEncoding.Srgb),
-                DocumentDepth.Float32 => (OutputDepth.Float32, new ColorEncoding(Gamut.Acescg, new Transfer.Linear())),
-            };
+            ColorEncoding encoding = Depth.Levels.IsSome ? ColorEncoding.Srgb : ColorMetadata.Acescg.Encoding;
             PixelContent.Colors content = new(AlphaConvention.Straight, encoding);
             Seq<PixelFrame> plates = toSeq(Range(0, Layers)).Map(index => Plates.Hdr(extent, content, DeterministicLcg.DefaultSeed + (uint)index)).Strict();
             Seq<DocumentLayer> layers = plates.Map(DocumentLayer (plate, index) => new DocumentLayer.Raster(
                 string.Create(CultureInfo.InvariantCulture, $"layer-{index:D2}"), plate, BlendingMode.Normal, Opacity: 1f, Visible: index is 0) {
                 Mask = index > 0 ? Some(plates[index - 1]) : None,
             }).Strict();
-            return ImageFile.Document.From(depth, layers, (_, _) => IO.pure(plates[0])).Run();
+            return ImageFile.Document.From(Depth, layers, (_, _) => IO.pure(plates[0])).Run();
         }
     }
 

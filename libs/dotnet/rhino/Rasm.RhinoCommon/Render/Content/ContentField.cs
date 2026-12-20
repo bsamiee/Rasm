@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
@@ -44,20 +43,21 @@ public closed record ParameterOwner {
     // --- [PARAMETERS]
 
     public IO<Option<T>> Read<T>(string name) where T : notnull
-        => (from held in Calls.Maybe(() => this switch {
-            Content { Value: var content, Requirement: var requirement } => requirement.Match(
-                Some: extra => content.GetExtraRequirementParameter(name, extra),
-                None: () => content.GetParameter(name)),
-            Meshes { Value: var owner, Provider: var provider } => owner.GetCustomRenderMeshParameter(provider, name),
-            Effect { Value: var data } => data.GetParameter(name),
-        })
-            from lent in Scopes.Acquired(IO.pure(held.Bind(static found => Optional(found as IDisposable))))
-            from value in IO.lift(held.Bind(static found => Optional(found switch {
-                Variant variant => variant.AsObject(),
+        => IO.lift(() => {
+            object? held = this switch {
+                Content { Value: var content, Requirement: var requirement } => requirement.Match(
+                    Some: extra => content.GetExtraRequirementParameter(name, extra),
+                    None: () => content.GetParameter(name)),
+                Meshes { Value: var owner, Provider: var provider } => owner.GetCustomRenderMeshParameter(provider, name),
+                Effect { Value: var data } => data.GetParameter(name),
+            };
+            using Variant? variant = held as Variant;
+            return Optional(held switch {
+                Variant found => found.AsObject(),
                 Field field => field.ValueAsObject(),
-                _ => found,
-            })).Traverse(found => Conversions.Cast<T>(found, name)).As())
-            select value).Bracket();
+                _ => held,
+            }).Traverse(found => Conversions.Cast<T>(found, name)).As();
+        });
 
     public IO<Unit> Write(string name, object value)
         => this switch {
@@ -76,66 +76,14 @@ public closed record ParameterOwner {
 
 public static class ContentField {
 
-    // --- [KINDS]
-
-    private sealed record FieldKind(
-        Func<FieldDictionary, string, object, string, int, Field> Add, Option<Func<FieldDictionary, string, object, string, bool, int, Field>> Textured, Func<Field, object> Read);
-
-    private static readonly FrozenDictionary<Type, FieldKind> s_kinds = new[] {
-        Row<string>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
-            static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        Row<bool>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
-            static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        Row<int>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
-            static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        Row<float>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
-            static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        Row<double>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
-            static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        Row(static (fields, key, value, prompt, section) => fields.Add(key, new Color4f(value), prompt, section),
-            static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, new Color4f(value), prompt, linear, section),
-            Some<Func<Field, Color>>(static field => field is Color4fField color ? color.SystemColorValue : field.GetValue<Color>())),
-        Row<Color4f>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
-            static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        Row<Vector2d>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
-            static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        Row<Vector3d>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
-            static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        Row<Point2d>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
-            static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        Row<Point3d>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
-            static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        Row<Point4d>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
-            static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        Row<Guid>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
-            static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        Row<Transform>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
-            static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        Row<DateTime>(static (fields, key, value, prompt, section) => fields.Add(key, value, prompt, section),
-            static (fields, key, value, prompt, linear, section) => fields.AddTextured(key, value, prompt, linear, section)),
-        KeyValuePair.Create(typeof(byte[]), new FieldKind(static (fields, key, value, _, _) => fields.Add(key, (byte[])value), None, static field => field.GetValue<byte[]>())),
-    }.ToFrozenDictionary();
-
-    private static KeyValuePair<Type, FieldKind> Row<T>(
-        Func<FieldDictionary, string, T, string, int, Field> add, Func<FieldDictionary, string, T, string, bool, int, Field> textured, Option<Func<Field, T>> read = default)
-        where T : notnull
-        => KeyValuePair.Create(typeof(T), new FieldKind(
-            (fields, key, value, prompt, section) => add(fields, key, (T)value, prompt, section),
-            Some(new Func<FieldDictionary, string, object, string, bool, int, Field>(
-                (fields, key, value, prompt, linear, section) => textured(fields, key, (T)value, prompt, linear, section))),
-            read.Map(static reads => new Func<Field, object>(field => reads(field))).IfNone(static () => static field => field.GetValue<T>())));
-
-    // --- [FIELDS]
-
-    public static ContentField<TState> Of<TState, T>(string key, Lens<TState, T> value, FieldTexture texture = FieldTexture.None) where TState : notnull where T : notnull {
-        Fin<FieldKind> kind = Kind(key, typeof(T));
-        return new(
+    public static ContentField<TState> Of<TState, T>(string key, Lens<TState, T> value, FieldTexture texture = FieldTexture.None) where TState : notnull where T : notnull
+        => new(
             key,
-            (row, content, prompt, state) => kind.Bind(found => Bound(row, content, prompt, value.Get(state), typeof(T), found, texture)),
-            (field, state) => kind.Bind(found => Conversions.Cast<T>(found.Read(field), key)).Map(read => value.Set(read, state)),
+            (row, content, prompt, state) => Bound(row, content, prompt, value.Get(state), texture),
+            (field, state) => Conversions.Cast<T>(field is Color4fField color && color.SystemColorValue is T system ? system : field.GetValue<T>(), key)
+                .Map(read => value.Set(read, state)),
             state => value.Get(state),
             file: false);
-    }
 
     public static ContentField<TState> File<TState>(string key, Lens<TState, string> path) where TState : notnull
         => new(
@@ -149,22 +97,40 @@ public static class ContentField {
 
     // --- [BINDING]
 
-    private static Fin<FieldKind> Kind(string key, Type type) => s_kinds.TryGetValue(type, out FieldKind? kind) ? kind : Fault.Of(RhinoReason.Unsupported, (key, type));
+    private static Fin<Field> Bound<TState, T>(ContentField<TState> row, RenderContent content, string prompt, T value, FieldTexture texture)
+        where TState : notnull where T : notnull {
+        FieldDictionary fields = content.Fields;
+        return value switch {
+            string text => Add(text, fields.Add, fields.AddTextured),
+            bool flag => Add(flag, fields.Add, fields.AddTextured),
+            int number => Add(number, fields.Add, fields.AddTextured),
+            float number => Add(number, fields.Add, fields.AddTextured),
+            double number => Add(number, fields.Add, fields.AddTextured),
+            Color color => Add(new Color4f(color), fields.Add, fields.AddTextured),
+            Color4f color => Add(color, fields.Add, fields.AddTextured),
+            Vector2d vector => Add(vector, fields.Add, fields.AddTextured),
+            Vector3d vector => Add(vector, fields.Add, fields.AddTextured),
+            Point2d point => Add(point, fields.Add, fields.AddTextured),
+            Point3d point => Add(point, fields.Add, fields.AddTextured),
+            Point4d point => Add(point, fields.Add, fields.AddTextured),
+            Guid id => Add(id, fields.Add, fields.AddTextured),
+            Transform matrix => Add(matrix, fields.Add, fields.AddTextured),
+            DateTime date => Add(date, fields.Add, fields.AddTextured),
+            byte[] bytes when texture is FieldTexture.None => row.Limits.Match(Some: Limited, None: () => Conversions.Required<Field>(fields.Add(row.Key, bytes), subject: row.Key)),
+            _ => Fault.Of(RhinoReason.Unsupported, (row.Key, value.GetType(), texture)),
+        };
 
-    private static Fin<Field> Bound<TState>(ContentField<TState> row, RenderContent content, string prompt, object value, Type type, FieldKind kind, FieldTexture texture)
-        where TState : notnull
-        => row.Limits.Match(
-            Some: Fin<Field> (limits) => (texture, type.IsInstanceOfType(limits.Least) && type.IsInstanceOfType(limits.Most)) switch {
-                (FieldTexture.None, true) => content.CreateDynamicField(row.Key, prompt, Conversions.Unset(row.Prompt), value, limits.Least, limits.Most, row.Section)
-                    ? Conversions.Required(content.Fields.GetField(row.Key), subject: row.Key)
-                    : Fault.Of(RhinoReason.Declined, row.Key),
-                (FieldTexture.None, false) => Fault.Of(RhinoReason.Unsupported, (row.Key, type, limits)),
-                (FieldTexture.Encoded or FieldTexture.Linear, _) => Fault.Of(RhinoReason.Unsupported, (row.Key, texture, limits)),
-            },
-            None: () => texture switch {
-                FieldTexture.None => Conversions.Required(kind.Add(content.Fields, row.Key, value, prompt, row.Section), subject: row.Key),
-                FieldTexture.Encoded or FieldTexture.Linear => kind.Textured
-                    .ToFin(Fault.Of(RhinoReason.Unsupported, (row.Key, type, texture)))
-                    .Bind(add => Conversions.Required(add(content.Fields, row.Key, value, prompt, texture is FieldTexture.Linear, row.Section), subject: row.Key)),
-            });
+        Fin<Field> Add<TValue>(TValue initial, Func<string, TValue, string, int, Field> plain, Func<string, TValue, string, bool, int, Field> textured)
+            => row.Limits.Match(Some: Limited, None: () => Conversions.Required(texture switch {
+                FieldTexture.None => plain(row.Key, initial, prompt, row.Section),
+                FieldTexture.Encoded or FieldTexture.Linear => textured(row.Key, initial, prompt, texture is FieldTexture.Linear, row.Section),
+            }, subject: row.Key));
+
+        Fin<Field> Limited((object Least, object Most) limits)
+            => texture is FieldTexture.None && limits is (T, T)
+                ? content.CreateDynamicField(row.Key, prompt, Conversions.Unset(row.Prompt), value, limits.Least, limits.Most, row.Section)
+                    ? Conversions.Required(fields.GetField(row.Key), subject: row.Key)
+                    : Fault.Of(RhinoReason.Declined, row.Key)
+                : Fault.Of(RhinoReason.Unsupported, (row.Key, texture, limits));
+    }
 }

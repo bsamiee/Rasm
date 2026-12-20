@@ -41,12 +41,6 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
             _ => false,
         };
 
-    private static IEnumerable<(IOperation Resource, ISymbol? Variable, SyntaxNode Scope)> DeclaredResources(IVariableDeclarationGroupOperation declarations, SyntaxNode scope)
-        => from declaration in declarations.Declarations
-           from declarator in declaration.Declarators
-           from value in declarator.Initializer is { Value: var value } ? [value] : ImmutableArray<IOperation>.Empty
-           select (value, (ISymbol?)declarator.Symbol, scope);
-
     // --- [TABLES]
 
     private sealed class Lifetimes(CompilationStart host) {
@@ -76,27 +70,37 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
             .. host.Table(static start => new LanguageExtSymbols(start)).Lifts,
         ];
 
-        internal IEnumerable<Diagnostic> Escapes(IOperation operation, OperationAnalysisContext analysis)
-            => from value in new[] { (operation as IReturnOperation)?.ReturnedValue ?? (operation as ISimpleAssignmentOperation)?.Value }.OfType<IOperation>()
-               let resources = Resources(operation).ToImmutableArray()
-               where !resources.IsEmpty
-               let flow = host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken)
-               let released = resources.RemoveAll(resource => !Outlives(operation, resource.Scope, flow))
-               where !released.IsEmpty && ViewsReleased(value, released, flow)
-               select Diagnostic.Create(Descriptors.BorrowedMemoryEscape, value.Syntax.GetLocation(), value.Syntax);
+        internal IEnumerable<Diagnostic> Escapes(IOperation operation, OperationAnalysisContext analysis) {
+            IOperation? value = operation switch {
+                IReturnOperation result => result.ReturnedValue,
+                ISimpleAssignmentOperation write => write.Value,
+                _ => null,
+            };
+            if (value is null || Resources(operation).ToArray() is not [_, ..] resources) return [];
 
-        private bool ViewsReleased(IOperation value, ImmutableArray<(IOperation Resource, ISymbol? Variable, SyntaxNode Scope)> resources, DataFlow flow)
+            DataFlow flow = host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken);
+            ImmutableArray<(IOperation Resource, ISymbol? Variable)> released = [
+                .. from resource in resources
+                   where Outlives(operation, resource.Scope, flow)
+                   select (resource.Resource, resource.Variable),
+            ];
+            return !released.IsEmpty && ViewsReleased(value, released, flow, analysis.CancellationToken)
+                ? [Diagnostic.Create(Descriptors.BorrowedMemoryEscape, value.Syntax.GetLocation(), value.Syntax)]
+                : [];
+        }
+
+        private bool ViewsReleased(IOperation value, ImmutableArray<(IOperation Resource, ISymbol? Variable)> resources, DataFlow flow, CancellationToken token)
             => SkipConversions(value) is IConditionalOperation { Condition: var condition, WhenTrue: var whenTrue, WhenFalse: { } whenFalse }
                 && resources.Any(resource => ChoiceOn(resource.Resource, condition) is not null)
-                ? ViewsReleased(whenTrue, [.. resources.Select(resource => ChoiceOn(resource.Resource, condition)?.WhenTrue is { } arm ? resource with { Resource = arm } : resource)], flow)
-                    && ViewsReleased(whenFalse, [.. resources.Select(resource => ChoiceOn(resource.Resource, condition)?.WhenFalse is { } arm ? resource with { Resource = arm } : resource)], flow)
+                ? ViewsReleased(whenTrue, [.. resources.Select(resource => ChoiceOn(resource.Resource, condition)?.WhenTrue is { } arm ? resource with { Resource = arm } : resource)], flow, token)
+                    && ViewsReleased(whenFalse, [.. resources.Select(resource => ChoiceOn(resource.Resource, condition)?.WhenFalse is { } arm ? resource with { Resource = arm } : resource)], flow, token)
                 : CopiesVariable(value, resources, flow) || (flow.ReachingDefinitions(value, view => Views.Source(view, _slices)) is { IsEmpty: false } origins
                     && resources.Select(resource => flow.ReachingDefinitions(resource.Resource)).Where(static definitions => definitions.Length is 1)
                         .SelectMany(static definitions => definitions).ToImmutableArray() is var released
                     && origins.All(origin => IsReleased(origin, released)
                         || (Owner(origin) is { } owner && (CopiesVariable(owner, resources, flow)
                             || (flow.ReachingDefinitions(owner) is { IsEmpty: false } sources && sources.All(source => IsReleased(source, released)))))
-                        || DeferredFunctions(origin, flow).Any(function => function.Descendants().Any(read => Variable(read) is { } variable
+                        || DeferredFunctions(origin, flow, token).Any(function => function.Descendants().Any(read => Variable(read) is { } variable
                             && resources.Any(resource => IsSame(resource.Variable, variable))))));
 
         private static bool IsReleased(IOperation origin, ImmutableArray<IOperation> released)
@@ -106,7 +110,7 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
         private static IConditionalOperation? ChoiceOn(IOperation resource, IOperation condition)
             => SkipConversions(resource) is IConditionalOperation choice && IsSameValue(SkipConversions(choice.Condition), SkipConversions(condition)) ? choice : null;
 
-        private static bool CopiesVariable(IOperation value, ImmutableArray<(IOperation Resource, ISymbol? Variable, SyntaxNode Scope)> resources, DataFlow flow)
+        private static bool CopiesVariable(IOperation value, ImmutableArray<(IOperation Resource, ISymbol? Variable)> resources, DataFlow flow)
             => TraverseBreadthFirst([SkipConversions(value)], copy => flow.Definitions(copy) is [var write] ? write switch {
                 IVariableDeclaratorOperation { Initializer.Value: var source } => [SkipConversions(source)],
                 ISimpleAssignmentOperation { Value: var source } => [SkipConversions(source)],
@@ -118,10 +122,9 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
         private IEnumerable<(IOperation Resource, ISymbol? Variable, SyntaxNode Scope)> Resources(IOperation operation)
             => Iterate(operation.Parent, static ancestor => ancestor.Parent).TakeWhile(static ancestor => ancestor is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
                 .SelectMany(ancestor => ancestor switch {
-                    IUsingOperation { Resources: IVariableDeclarationGroupOperation group } => DeclaredResources(group, ancestor.Syntax),
-                    IUsingOperation { Resources: var resource } => [(resource, Variable(SkipConversions(resource)), ancestor.Syntax)],
+                    IUsingOperation => SourceOperations.UsingResources(ancestor).Select(item => (item.Resource, item.Variable, ancestor.Syntax)),
                     IBlockOperation { Operations: var steps } => steps.TakeWhile(step => step.Syntax.SpanStart < operation.Syntax.SpanStart).OfType<IUsingDeclarationOperation>()
-                        .SelectMany(step => DeclaredResources(step.DeclarationGroup, ancestor.Syntax)),
+                        .SelectMany(SourceOperations.UsingResources).Select(item => (item.Resource, item.Variable, ancestor.Syntax)),
                     ITryOperation { Finally: { Operations: var steps } cleanup } when !cleanup.Syntax.Span.Contains(operation.Syntax.Span)
                         => steps.Select(DisposedResource).OfType<IOperation>().Select(resource => (resource, Variable(SkipConversions(resource)), ancestor.Syntax)),
                     _ => [],
@@ -152,14 +155,13 @@ public sealed class BorrowedMemoryEscapeRule() : CompilationStartAnalyzer(Descri
             || (!IsInSource(member) && (IsOneOf(view, _ownerViews)
                 || (IsOneOf(view, _views) && (IsOneOf(owner, _owners) || owner.AllInterfaces.Any(contract => IsOneOf(contract, _owners))))));
 
-        private IEnumerable<IOperation> DeferredFunctions(IOperation origin, DataFlow flow)
+        private IEnumerable<IOperation> DeferredFunctions(IOperation origin, DataFlow flow, CancellationToken token)
             => TraverseBreadthFirst([SkipConversions(origin)], value => SkipConversions(value) switch {
                 IDelegateCreationOperation { Target: var target } => [target],
                 IInvocationOperation { TargetMethod: var method, Arguments: var arguments } when IsOneOf(method, _deferredCalls)
                     => arguments.Select(static argument => SkipConversions(argument.Value)),
                 ILocalReferenceOperation local => flow.ReachingDefinitions(local).Select(SkipConversions),
-                IMethodReferenceOperation { Method: { MethodKind: MethodKind.LocalFunction } local }
-                    => Root(origin).Descendants().OfType<ILocalFunctionOperation>().Where(function => IsSame(function.Symbol, local)),
+                IMethodReferenceOperation when host.Callback(value, token) is { } callback => [callback],
                 _ => [],
             }).Where(static node => node is IAnonymousFunctionOperation or ILocalFunctionOperation);
     }

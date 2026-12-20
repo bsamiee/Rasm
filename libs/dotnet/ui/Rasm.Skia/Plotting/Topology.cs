@@ -1,14 +1,16 @@
+using System.Collections.Generic;
 using System.Numerics;
 using System.Numerics.Tensors;
 using CommunityToolkit.HighPerformance;
 using GraphShape.Algorithms;
+using GraphShape.Algorithms.Layout;
 using MathNet.Numerics;
 using MathNet.Numerics.LinearAlgebra;
 using MathNet.Numerics.Random;
 using NetTopologySuite.Algorithm;
-using NetTopologySuite.Algorithm.Locate;
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Operation.OverlayNG;
+using NetTopologySuite.Operation.Polygonize;
 using NetTopologySuite.Triangulate;
 using QuikGraph;
 using Rasm.Skia.Editing;
@@ -22,12 +24,17 @@ namespace Rasm.Skia.Plotting;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record Arranged(Key Key, Vector2 At, float Weight, Figure Figure) {
-    internal static Option<Arranged> Rectangle(PlotFrame frame, Key key, float weight, SKRect rect)
-        => from low in frame.Valued(new SKPoint(rect.Left, rect.Bottom))
-           from high in frame.Valued(new SKPoint(rect.Right, rect.Top))
-           from region in Figure.Region.Spanning(low.X, high.X, low.Y, high.Y)
-           from at in frame.Valued(new SKPoint(rect.MidX, rect.MidY))
-           select new Arranged(key, at, weight, region);
+    internal static Option<Arranged> Rectangle(PlotFrame frame, Key key, float weight, SKRect rect) {
+        SKPoint center = new(rect.MidX, rect.MidY);
+        return frame.Plane.Separable ? from low in frame.Valued(new SKPoint(rect.Left, rect.Bottom))
+                                       from high in frame.Valued(new SKPoint(rect.Right, rect.Top))
+                                       from region in Figure.Region.Spanning(low.X, high.X, low.Y, high.Y)
+                                       from at in frame.Valued(center)
+                                       select new Arranged(key, at, weight, region)
+            : Outlined(frame, key, weight, center, new Figure.Path([rect.Location, new(rect.Right, rect.Top), new(rect.Right, rect.Bottom), new(rect.Left, rect.Bottom)]) {
+                Closed = true,
+            });
+    }
 
     internal static Option<Arranged> Outlined(PlotFrame frame, Key key, float weight, SKPoint center, Figure.Path outline)
         => from at in frame.Valued(center)
@@ -139,7 +146,7 @@ public static class Distributions {
     }
 }
 
-file sealed class Relief(PlotPlane plane, Figure.Field field) {
+file sealed class Contours(PlotPlane plane, Figure.Field field) {
     private const int Corners = 4;
 
     private static readonly (int From, int To)[][] s_parted = [.. Enumerable.Range(0, 1 << Corners).Select(static shape => Cuts(shape, Corners - 1))];
@@ -151,32 +158,20 @@ file sealed class Relief(PlotPlane plane, Figure.Field field) {
     private readonly long[] _edges = [0L, 3L, 2L * (field.Columns + 2), 1L];
 
     internal Seq<(Figure.Path Path, float Threshold)> Islands(float threshold) {
-        Seq<(long From, long To)> cuts = toSeq(from node in Enumerable.Range(0, _heights.Length - _width - 1)
-                                               let shape = Inside(node, threshold) | (Inside(node + 1, threshold) << 1)
-                                                   | (Inside(node + _width + 1, threshold) << 2) | (Inside(node + _width, threshold) << 3)
-                                               where shape is > 0 and < (1 << Corners) - 1
-                                               from cut in Cut(node, shape, threshold)
-                                               select (From: 2L * node + _edges[cut.From], To: 2L * node + _edges[cut.To])).Strict();
-        HashMap<long, long> next = toHashMap(cuts);
-        (SKPoint[] Ring, Coordinate[] Closed, double Area)[] rings = [.. cuts
-            .Fold((Seen: HashSet<long>(), Rings: Seq<Seq<long>>()), (held, cut) => held.Seen.Contains(cut.From) ? held : Traced(held, cut.From, next))
-            .Rings
-            .Map(ring => ring.Map(edge => Crossed(edge, threshold)).ToArray())
-            .Map(static ring => (Ring: ring, Closed: (Coordinate[])[.. ring.Append(ring[0]).Select(static at => at.Coordinate)]))
-            .Map(static held => (held.Ring, held.Closed, Area: -NetTopologySuite.Algorithm.Area.OfRingSigned(held.Closed)))
-            .Filter(static held => held.Area is not 0d)];
-        (SKPoint[] Ring, IndexedPointInAreaLocator Within)[] outers = [.. rings.Where(static held => held.Area > 0d).OrderBy(static held => held.Area)
-            .Select(static held => (held.Ring, new IndexedPointInAreaLocator(GeometryFactory.Default.CreateLinearRing(held.Closed))))];
-        ILookup<int, SKPoint[]> holes = rings.Where(static held => held.Area < 0d)
-            .ToLookup(held => System.Array.FindIndex(outers, outer => System.Array.Exists(held.Ring,
-                at => outer.Within.Locate(at.Coordinate) is Location.Interior)), static held => held.Ring);
-        return toSeq(outers)
-            .Map((outer, index) => (Path: new Figure.Path(Placed(outer.Ring)) { Closed = true, Holes = toSeq(holes[index]).Map(Placed).Strict() }, Threshold: threshold));
-    }
-
-    private static (HashSet<long> Seen, Seq<Seq<long>> Rings) Traced((HashSet<long> Seen, Seq<Seq<long>> Rings) held, long start, HashMap<long, long> next) {
-        Seq<long> ring = toSeq(LanguageExt.List.unfold(start, edge => next.Find(edge).Filter(following => following != start && !held.Seen.Contains(following)))).Strict();
-        return (held.Seen.TryAddRange(ring), held.Rings.Add(ring));
+        Polygonizer polygons = new(extractOnlyPolygonal: true);
+        GeometryFactory geometry = GeometryFactory.Default;
+        polygons.Add([.. from row in Enumerable.Range(0, _field.Rows + 1)
+                      from column in Enumerable.Range(0, _field.Columns + 1)
+                      let node = row * _width + column
+                      let shape = Inside(node, threshold) | (Inside(node + 1, threshold) << 1)
+                          | (Inside(node + _width + 1, threshold) << 2) | (Inside(node + _width, threshold) << 3)
+                      from cut in Cut(node, shape, threshold)
+                      let start = Crossed(2L * node + _edges[cut.From], threshold)
+                      let end = Crossed(2L * node + _edges[cut.To], threshold)
+                      where start != end
+                      select geometry.CreateLineString([start.Coordinate, end.Coordinate])]);
+        return toSeq(polygons.GetPolygons().OrderBy(static polygon => polygon.Area)).Bind(static polygon => polygon.Paths)
+            .Map(path => (path with { Vertices = Placed(path.Vertices), Holes = path.Holes.Map(Placed).Strict() }, threshold));
     }
 
     private static float[] Padded(Figure.Field field) {
@@ -193,10 +188,11 @@ file sealed class Relief(PlotPlane plane, Figure.Field field) {
 
     private static bool Corner(int shape, int corner) => ((shape >> (corner % Corners)) & 1) is 1;
 
-    private int Inside(int node, float threshold) => _heights[node] >= threshold ? 1 : 0;
+    private int Inside(int node, float threshold) => _heights[node] is > float.NegativeInfinity and < float.PositiveInfinity && _heights[node] >= threshold ? 1 : 0;
 
     private (int From, int To)[] Cut(int node, int shape, float threshold)
-        => (shape is 5 or 10 && (_heights[node] + _heights[node + 1] + _heights[node + _width] + _heights[node + _width + 1]) / Corners >= threshold ? s_joined : s_parted)[shape];
+        => (shape is 5 or 10 && ((double)_heights[node] + _heights[node + 1] + _heights[node + _width] + _heights[node + _width + 1]) >= (double)threshold * Corners
+            ? s_joined : s_parted)[shape];
 
     private SKPoint Crossed(long edge, float threshold) {
         int low = (int)(edge / 2L);
@@ -204,20 +200,20 @@ file sealed class Relief(PlotPlane plane, Figure.Field field) {
         return Vector2.Lerp(Center(low), Center(high), (float.IsFinite(_heights[low]), float.IsFinite(_heights[high])) switch {
             (false, _) => 1f,
             (_, false) => 0f,
-            _ => (threshold - _heights[low]) / (_heights[high] - _heights[low]),
+            _ => (float)(((double)threshold - _heights[low]) / ((double)_heights[high] - _heights[low])),
         });
     }
 
     private Vector2 Center(int node) => new((node % _width - 0.5f) / _field.Columns, (node / _width - 0.5f) / _field.Rows);
 
-    private Seq<Vector2> Placed(SKPoint[] ring) => plane.Valued([.. ring.DistinctUntilChanged().Select(static at => (Vector2)at)]);
+    private Seq<Vector2> Placed(Seq<Vector2> ring) => plane.Valued([.. ring]);
 }
 
 public static class Densities {
     private static readonly Vector2 s_half = new(0.5f);
 
     public static Seq<Arranged> Contours(PlotPlane plane, Figure.Field field, Seq<float> thresholds)
-        => thresholds.Bind(new Relief(plane, field).Islands).Map(static (held, index) =>
+        => thresholds.Bind(new Contours(plane, field).Islands).Map(static (held, index) =>
             new Arranged(new Key.Ordinal((uint)index), held.Path.Vertices[0], held.Threshold, held.Path)).Strict();
 
     public static Seq<Arranged> Hexbins(PlotFrame frame, Seq<Vector2> points, Factor radius) {
@@ -382,47 +378,33 @@ public static class Hierarchies {
         });
 
     public static Network Tree(PlotFrame frame, Hierarchy root) {
-        Branch trunk = Branch.Of(root);
+        Seq<(Hierarchy Node, Key.Path Path, Option<Key.Path> Parent)> nodes = toSeq(SuperEnumerable.TraverseDepthFirst(
+            (Node: root, Path: new Key.Path([]), Parent: Option<Key.Path>.None), static held => held.Node.Members.Map((child, index) => (
+                child, new Key.Path(held.Path.Segments.Add(new Key.Ordinal((uint)index))), Some(held.Path))))).Strict();
+        ILookup<Key.Path, SEquatableEdge<Key.Path>> links = nodes.Choose(node => node.Parent.Map(parent => new SEquatableEdge<Key.Path>(parent, node.Path)))
+            .ToLookup(static link => link.Source);
+        BidirectionalGraph<Key.Path, SEquatableEdge<Key.Path>> graph = nodes.Map(static node => node.Path).ToBidirectionalGraph(path => links[path], allowParallelEdges: false);
+        SimpleTreeLayoutAlgorithm<Key.Path, SEquatableEdge<Key.Path>, BidirectionalGraph<Key.Path, SEquatableEdge<Key.Path>>> layout = new(
+            graph, nodes.ToDictionary(static node => node.Path, static _ => new GraphShape.Size()), new SimpleTreeLayoutParameters {
+                Direction = LayoutDirection.TopToBottom,
+                LayerGap = 1d,
+                VertexGap = 1d,
+                SpanningTreeGeneration = SpanningTreeGeneration.BFS,
+            });
+        layout.Compute();
+        IDictionary<Key.Path, GraphShape.Point> positions = layout.VerticesPositions;
         SKRect box = frame.Box;
-        (float low, float high, int deepest) = (trunk.Contour.Min(static depth => depth.Left) + trunk.Drift,
-            trunk.Contour.Max(static depth => depth.Right) + trunk.Drift, trunk.Contour.Count - 1);
-        SKPoint Placed(Vector2 at) => new(box.Left + (high > low ? (at.X - low) / (high - low) : 0.5f) * box.Width, box.Top + (deepest > 0 ? at.Y / deepest : 0f) * box.Height);
-        Seq<(Hierarchy Node, Vector2 At, Option<Vector2> From)> spots =
-            toSeq(SuperEnumerable.TraverseDepthFirst((Branch: trunk, At: Vector2.Zero, From: Option<Vector2>.None), static held =>
-            held.Branch.Members.Map(member => (member.Branch, held.At + new Vector2(member.Offset, 1f), Some(held.At)))))
-                .Map(static held => (held.Branch.Node, held.At, held.From)).Strict();
+        (double left, double right, double top, double bottom) = (positions.Values.Min(static at => at.X), positions.Values.Max(static at => at.X),
+            positions.Values.Min(static at => at.Y), positions.Values.Max(static at => at.Y));
+        HashMap<Key.Path, Vector2> plotted = toHashMap(toSeq(positions).Choose(held => frame.Valued(new SKPoint(
+            right > left ? (float)double.Lerp(box.Left, box.Right, (held.Value.X - left) / (right - left)) : box.MidX,
+            bottom > top ? (float)double.Lerp(box.Top, box.Bottom, (held.Value.Y - top) / (bottom - top)) : box.Top))
+            .Map(at => (held.Key, at))));
         return new Network(
-            spots.Choose(spot => frame.Valued(Placed(spot.At)).Map(at => new Arranged(spot.Node.Key, at, spot.Node.Weight, new Figure.Points([at])))),
-            spots.Choose(spot => spot.From.Bind(from => frame.Valued([Placed(from), Placed(spot.At)]))
-                .Map(link => new Arranged(spot.Node.Key, link[1], spot.Node.Weight, new Figure.Path(link) { Interpolation = Interpolation.BumpY }))));
-    }
-
-    private sealed record Branch(Hierarchy Node, Seq<(Branch Branch, float Offset)> Members, float Drift, Seq<(float Left, float Right)> Contour) {
-        internal static Branch Of(Hierarchy root)
-            => toSeq(SuperEnumerable.TraverseDepthFirst(root, static node => node.Members).Reverse())
-                .Fold(Seq<Branch>(), static (built, node) => Trunk(node, built.Take(node.Members.Count)).Cons(built.Skip(node.Members.Count)))[0];
-
-        private static Branch Trunk(Hierarchy node, Seq<Branch> grown) {
-            Branch joined = grown.Fold(new Branch(node, [], 0f, []), static (held, branch) => held.Beside(branch));
-            float shift = -joined.Members.Last.Map(static last => last.Offset).IfNone(0f) / 2f;
-            float drift = joined.Drift + shift;
-            return new Branch(node, joined.Members.Map(member => (member.Branch, member.Offset + shift)).Strict(), drift, (Left: -drift, Right: -drift).Cons(joined.Contour));
-        }
-
-        private Branch Beside(Branch branch) {
-            float between = branch.Drift - Drift;
-            float offset = Contour.Zip(branch.Contour, (one, two) => one.Right - two.Left - between + 1f).DefaultIfEmpty(0f).Max();
-            return this with {
-                Members = Members.Add((branch, offset)),
-                Drift = Contour.IsEmpty ? branch.Drift : Drift,
-                Contour = Contour.IsEmpty ? branch.Contour : Joined(Contour, branch.Contour, between + offset),
-            };
-        }
-
-        private static Seq<(float Left, float Right)> Joined(Seq<(float Left, float Right)> one, Seq<(float Left, float Right)> two, float by)
-            => (toSeq(one.Zip(two, (left, right) => (Left: float.Min(left.Left, right.Left + by), Right: float.Max(left.Right, right.Right + by))))
-                + one.Skip(two.Count)
-                + two.Skip(one.Count).Map(depth => (Left: depth.Left + by, Right: depth.Right + by))).Strict();
+            nodes.Choose(node => plotted.Find(node.Path).Map(at => new Arranged(node.Node.Key, at, node.Node.Weight, new Figure.Points([at])))),
+            nodes.Choose(node => from parent in node.Parent.Bind(plotted.Find)
+                                 from at in plotted.Find(node.Path)
+                                 select new Arranged(node.Node.Key, at, node.Node.Weight, new Figure.Path([parent, at]) { Interpolation = Interpolation.BumpY })));
     }
 
     private static Seq<(Hierarchy Node, SKRect Rect)> Squarified(Hierarchy[] items, SKRect rect) {
@@ -479,11 +461,12 @@ public static class Meshes {
         VoronoiDiagramBuilder diagram = new() { ClipEnvelope = extent };
         diagram.SetSites(placed);
         return toSeq(diagram.GetSubdivision().GetVoronoiDiagram(GeometryFactory.Default).Geometries.OfType<Polygon>())
-            .Choose(cell => from owner in cell.UserData is Coordinate at ? owners.Find(at) : None
-                            let ring = clipper.Clip(cell.Shell.Coordinates)
-                            where ring.Length > 3
-                            from formed in Celled(frame, (uint)owner, GeometryFactory.Default.CreatePolygon(ring))
-                            select formed).Strict();
+            .Choose(cell => cell.UserData is Coordinate at
+                ? owners.Find(at).Bind(owner => clipper.Clip(cell.Shell.Coordinates) switch {
+                    [_, _, _, _, ..] ring => Celled(frame, (uint)owner, cell.Factory.CreatePolygon(ring)),
+                    _ => None,
+                })
+                : None).Strict();
     }
 
     private static Seq<(Coordinate At, int Index)> Sited(PlotFrame frame, Seq<Vector2> sites)

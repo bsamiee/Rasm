@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Runtime;
@@ -48,8 +47,7 @@ public static class Accounts {
                 None: () => RhinoAccountsManager.TryGetAuthTokens(clientId, key))).Map(static pair => pair.ToValueTuple())));
 
     public static IO<(IOpenIDConnectToken OpenId, IOAuth2Token OAuth)> GetAuthTokens(string clientId, string clientSecret, Option<Authorization> request = default)
-        => when(request.Exists(static options => options.ShowUI),
-                HostLifecycle.Unattended.Bind(static unattended => IO.lift(guard(!unattended, Errors.Cancelled).ToFin()))).As()
+        => when(request.Exists(static options => options.ShowUI), HostLifecycle.Interactive).As()
             >> IO.lift(request.Match(Some: static options => options.Seconds, None: static () => Option<int>.None))
                 .Bind(seconds => Protected((key, token) => request.Match(
                     Some: options => RhinoAccountsManager.GetAuthTokensAsync(clientId, clientSecret, options.Scope, options.Prompt.ValueUnsafe(),
@@ -65,7 +63,6 @@ public static class Accounts {
     private static IO<T> Protected<T>(Func<SecretKey, CancellationToken, Task<T>> call)
         => Calls.Captured<T>(answer => IO.liftAsync(environment =>
             RhinoAccountsManager.ExecuteProtectedCodeAsync(async key => answer(await call(key, environment.Token).ConfigureAwait(false)))
-                .WaitAsync(environment.Token)
                 .ToUnit()));
 
     // --- [ENTITLEMENT]
@@ -74,11 +71,8 @@ public static class Accounts {
         => IO.lift(CloudHostUtils.CheckEntitlement)
             >> IO.lift(static Entitlement () => CloudHostUtils.AppliesToThisInstance switch {
                 false => new Entitlement.NotApplicable(),
-                true when StartupDenied(owner: null, out string reason) => new Entitlement.Denied(Conversions.Present(reason)),
+                true when CloudHostUtils.IsStartupDenied(out string reason) => new Entitlement.Denied(Conversions.Present(reason)),
                 true when CloudHostUtils.IsEntitled => new Entitlement.Entitled(Conversions.Present(CloudHostUtils.Signature)),
                 true => new Entitlement.TransientFailure(Conversions.Present(CloudHostUtils.DenyReason)),
             });
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "IsStartupDenied")]
-    private static extern bool StartupDenied([UnsafeAccessorType("Rhino.Runtime.CloudHostUtils, RhinoCommon")] object? owner, out string reason);
 }

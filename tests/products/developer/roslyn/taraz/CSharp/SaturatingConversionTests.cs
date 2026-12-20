@@ -1,10 +1,10 @@
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.Testing;
+using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
-public sealed class SaturatingConversionTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSharpCodeFixTest<TemplateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class SaturatingConversionTests : CSharpRuleTest<SaturatingConversionRule> {
     private static readonly ImmutableArray<(SyntaxKind Type, decimal Minimum, decimal Maximum)> s_ranges = [
         (SyntaxKind.SByteKeyword, sbyte.MinValue, sbyte.MaxValue),
         (SyntaxKind.ByteKeyword, byte.MinValue, byte.MaxValue),

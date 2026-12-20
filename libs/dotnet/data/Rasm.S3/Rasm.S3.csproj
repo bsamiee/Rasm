@@ -28,6 +28,7 @@
 
     <ItemGroup Label="Memory and Concurrency">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
+        <PackageReference Include="DotNext.IO" />
     </ItemGroup>
 
     <ItemGroup Label="Data Storage">

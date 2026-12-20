@@ -1,6 +1,7 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Placement;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
@@ -57,18 +58,15 @@ public static class CurvePoints {
                     from global in Conversions.Required(Conversions.Present(polycurve.PolyCurveParameter(segment, local)))
                     select global,
                 CurveAddress.OnSegment => Fault.Of(RhinoReason.Mismatched, curve.ObjectType),
-                CurveAddress.Nearest nearest =>
-                    from valid in Fault.Unless(nearest.To.IsValid, RhinoReason.Invalid, nearest.To)
-                    from bounded in Fault.Unless(nearest.MaximumDistance.ForAll(static distance => distance is > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, nearest)
-                    from found in Fault.Unless(curve.ClosestPoint(nearest.To, out double t, nearest.MaximumDistance.IfNone(0d)), RhinoReason.Declined, nearest.To).Map(_ => t)
-                    select found,
+                CurveAddress.Nearest nearest => Closest.Foot(curve, nearest.To, nearest.MaximumDistance)
+                    .Bind(found => found.Bind(static point => point.Parameters.Head).ToFin(Fault.Of(RhinoReason.Declined, nearest.To))),
             };
 
         public Fin<double> LengthAt(CurveAddress at) => curve.Parameter(at).Bind(t => Spacing.Measured(curve, curve.Domain.T0, t));
 
         public Fin<CurvePoint> At(CurveAddress at, int order = 2, CurveEvaluationSide side = CurveEvaluationSide.Default)
             => from t in curve.Parameter(at)
-               from supported in Fault.Unless(order >= 0, RhinoReason.OutOfRange, order)
+               from supported in Fault.Unless(order >= 0 && order < System.Array.MaxLength, RhinoReason.OutOfRange, order)
                from direction in Conversions.Known(side)
                let domain = curve.Domain
                from station in direction is not CurveEvaluationSide.Default && domain.IncludesParameter(t, strict: true)

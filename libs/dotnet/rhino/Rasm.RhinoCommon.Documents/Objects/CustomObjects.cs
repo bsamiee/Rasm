@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.Traversals;
 using Rasm.Skia.Editing;
+using Rasm.Storage.Digests;
 using Rhino;
 using Rhino.Collections;
 using Rhino.Display;
@@ -18,14 +19,20 @@ namespace Rasm.RhinoCommon.Documents.Objects;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record CustomObjectDefinition<T>(
-    DictionaryCodec<T> Codec, Func<Conditions, T, IO<GeometryBase>> Build, Func<T, Transform, Fin<T>> Transformed) where T : notnull {
+public sealed class CustomObjectDefinition<T>(
+    DictionaryCodec<T> codec, Func<Conditions, T, IO<GeometryBase>> build, Func<T, Transform, Fin<T>> transformed) where T : notnull {
 
     private sealed record CachedState(uint SerialNumber, uint UserDictSerial, uint StoredSerial, int GeometryStamp, T Value);
 
     private readonly ConditionalWeakTable<RhinoObject, CachedState> _cache = [];
 
     // --- [DEFINITION]
+
+    public DictionaryCodec<T> Codec { get; } = codec;
+
+    public Func<Conditions, T, IO<GeometryBase>> Build { get; } = build;
+
+    public Func<T, Transform, Fin<T>> Transformed { get; } = transformed;
 
     public required Func<GeometryBase, Fin<RhinoObject>> Shell { get; init; }
 
@@ -87,18 +94,58 @@ public sealed record CustomObjectDefinition<T>(
                 .Choose(owner => State(owner).ToOption().Map(state => (Owner: owner, State: state))).Strict())
             .OnMainThread;
 
+    public IO<Unit> Observe(RhinoDoc doc) => Index.In(doc).Map(unit);
+
+    public StateReading<Seq<(RhinoObject Owner, T State)>> States(RhinoDoc doc) {
+        StateReading<HashMap<Guid, T>> indexed = Index.State(doc);
+        return new(indexed.Read.Map(rows => toSeq(rows.AsIterable()).Choose(row =>
+            CurrentOwner(doc, row.Key).Map(owner => (Owner: owner, State: row.Value))).Strict()).OnMainThread, indexed.Changed);
+    }
+
+    private ReadModel<HashMap<Guid, T>> Index
+        => field ??= new ReadModel<HashMap<Guid, T>>(HostEvent.Empty<uint>(),
+            doc => FindAll(doc).Map(static rows => toHashMap(rows.Map(static row => (row.Owner.Id, row.State))))) {
+            Updates = IndexUpdates,
+        };
+
+    private HostEvent<Func<HashMap<Guid, T>, IO<HashMap<Guid, T>>>> IndexUpdates(RhinoDoc doc) {
+        HostEvent<RhinoObjectEventArgs> lifecycle = Seq(DocumentEvents.ObjectAdded, DocumentEvents.ObjectDeleted,
+            DocumentEvents.ObjectUndeleted, DocumentEvents.ObjectPurged)
+            .Fold(HostEvent.Empty<RhinoObjectEventArgs>(), (events, change) => events + change.WithHeadless().In(doc));
+        HostEvent<Seq<Guid>> changed = lifecycle.Choose(args => Some(Affected(args.TheObject).Add(args.ObjectId)))
+            + DocumentEvents.ObjectReplacing.WithHeadless().In(doc).Choose(args => Some(Affected(args.OldRhinoObject) + Affected(args.NewRhinoObject)))
+            + DocumentEvents.ObjectReplaced.WithHeadless().In(doc).Choose(static args => Some(Seq(args.Deleted.Id, args.Added.Id)))
+            + DocumentEvents.UserDataTransformed.WithHeadless().In(doc).Choose(args => Some(Affected(args.Owner)))
+            + DocumentEvents.GroupsChanged.In(doc).Choose(args => Some(Seq(args.OldState?.Name, args.NewState?.Name).Choose(GroupOwner)));
+        return changed.Choose(ids => Some((HashMap<Guid, T> state) => IO.lift(() => ids.Filter(static id => id != Guid.Empty).Distinct().Fold(state, Refresh))));
+
+        Seq<Guid> Affected(RhinoObject? owner)
+            => Optional(owner).Map(held => OwnerOf(held).Map(static root => root.Id).ToSeq().Add(held.Id)).IfNone(Seq<Guid>());
+
+        HashMap<Guid, T> Refresh(HashMap<Guid, T> state, Guid id)
+            => CurrentOwner(doc, id).Filter(HasState).Bind(owner => State(owner).ToOption()).Match(
+                Some: value => state.AddOrUpdate(id, value),
+                None: () => state.Remove(id));
+    }
+
+    private static Option<RhinoObject> CurrentOwner(RhinoDoc doc, Guid id)
+        => Optional(doc.Objects.FindId(id)).Filter(static owner => !owner.IsDeleted && !owner.IsInstanceDefinitionGeometry);
+
     public Seq<Guid> ObjectIds(RhinoObject owner)
         => Stored(owner.Geometry).Exists(static stored => Count(stored) > 1) && owner.Document is { } doc
             ? owner.Id.Cons(Companions(Members(doc, owner.Id), owner.Id).Map(static part => part.Member.Id)).Strict() : Seq(owner.Id);
 
     public Option<RhinoObject> OwnerOf(RhinoObject member)
         => Stored(member.Geometry).Bind(stored => Count(stored) > 0 ? Some(member)
-            : member.Document is { } doc ? toSeq(member.GetGroupList() ?? []).Choose(index => {
-                string prefix = $"{Codec.Name} ";
-                string? name = doc.Groups.FindIndex(index)?.Name;
-                return name?.StartsWith(prefix, StringComparison.Ordinal) is true && Guid.TryParseExact(name.AsSpan(prefix.Length), "N", out Guid id)
-                    ? Optional(doc.Objects.FindId(id)).Filter(HasState) : None;
-            }).Head : None);
+            : member.Document is { } doc
+                ? Conversions.Rows(member.GetGroupList()).Choose(index => GroupOwner(doc.Groups.FindIndex(index)?.Name))
+                    .Choose(id => CurrentOwner(doc, id).Filter(HasState)).Head
+                : None);
+
+    private Option<Guid> GroupOwner(string? name) {
+        string prefix = $"{Codec.Name} ";
+        return name?.StartsWith(prefix, StringComparison.Ordinal) is true && Guid.TryParseExact(name.AsSpan(prefix.Length), "N", out Guid id) ? Some(id) : None;
+    }
 
     public StateSource<T> Selected(RhinoDoc doc, Option<Guid> first = default) => Sourced(doc, first, static (_, state) => state, static held => held);
 
@@ -144,10 +191,7 @@ public sealed record CustomObjectDefinition<T>(
 
     private static int Stamp(GeometryBase geometry)
         => geometry is Point point
-            ? HashCode.Combine(
-                BitConverter.DoubleToInt64Bits(point.Location.X),
-                BitConverter.DoubleToInt64Bits(point.Location.Y),
-                BitConverter.DoubleToInt64Bits(point.Location.Z))
+            ? unchecked((int)ContentKeys.Of(nameof(Point), hash => hash.Number(point.Location.X).Number(point.Location.Y).Number(point.Location.Z)))
             : unchecked((int)geometry.DataCRC(0));
 
     private static bool Current(GeometryBase geometry, ArchivableDictionary stored) => Current(Stamp(geometry), stored);
@@ -322,8 +366,7 @@ public sealed record CustomObjectDefinition<T>(
 
     internal void Draw(RhinoObject owner, DrawEventArgs args, Action drawn) {
         drawn();
-        if (Drawn.IsNone) return;
-        Drawn.Iter(draw => ignore(Session.Run(IO.lift(() => State(owner)).Bind(state => draw(state, args)))));
+        _ = Drawn.Iter(draw => ignore(Session.Run(IO.lift(() => State(owner)).Bind(state => draw(state, args)))));
     }
 
     internal IEnumerable<ObjRef> Pick(RhinoObject owner, PickContext context, Func<IEnumerable<ObjRef>> picked)
@@ -355,129 +398,4 @@ public sealed record CustomObjectDefinition<T>(
         updated();
         SelectionChanged.Iter(onChanged => ignore(Session.Run(onChanged(owner))));
     }
-}
-
-public sealed record FrameChange(Plane Frame, Vector3d Scale) {
-    public static Fin<FrameChange> Of(Plane frame, Transform motion) => (motion.IsValid, motion.IsAffine) switch {
-        (true, true) => Moved(frame, motion * frame.Origin, axis => motion * axis),
-        (true, false) => Fault.Of(RhinoReason.Unsupported, motion),
-        _ => Fault.Of(RhinoReason.Invalid, motion),
-    };
-
-    public static Fin<FrameChange> Of(Plane frame, SpaceMorph morph, double tolerance)
-        => Fault.Unless(tolerance is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, tolerance)
-            .Bind(_ => Moved(frame, morph.MorphPoint(frame.Origin),
-                axis => (morph.MorphPoint(frame.Origin + axis * tolerance) - morph.MorphPoint(frame.Origin - axis * tolerance)) / (2d * tolerance)));
-
-    private static Fin<FrameChange> Moved(Plane frame, Point3d origin, Func<Vector3d, Vector3d> move)
-        => (move(frame.XAxis), move(frame.YAxis), move(frame.ZAxis)) switch {
-            (var x, var y, var z) when x.IsValid && y.IsValid && z.IsValid && !(x.IsTiny() || y.IsTiny() || z.IsTiny()) &&
-                new Plane(origin, x, y) is { IsValid: true } placed =>
-                x.IsPerpendicularTo(y, RhinoMath.ZeroTolerance) && x.IsPerpendicularTo(z, RhinoMath.ZeroTolerance) && y.IsPerpendicularTo(z, RhinoMath.ZeroTolerance)
-                    ? new FrameChange(placed, new Vector3d(x * placed.XAxis, y * placed.YAxis, z * placed.ZAxis))
-                    : Fault.Of(RhinoReason.Unsupported, (frame, Axes: (x, y, z))),
-            var axes => Fault.Of(RhinoReason.Invalid, (frame, Axes: axes)),
-        };
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-public abstract class DefinedCurveObject<TSelf, T> : CustomCurveObject
-    where TSelf : DefinedCurveObject<TSelf, T>, IDefined<CustomObjectDefinition<T>>, new() where T : notnull {
-    protected DefinedCurveObject() { }
-
-    protected DefinedCurveObject(Curve curve) : base(curve) { }
-
-    protected sealed override void OnTransform(Transform transform) => _ = TSelf.Definition.Moved(this, transform);
-
-    protected sealed override void OnSpaceMorph(SpaceMorph morph) => _ = TSelf.Definition.Moved(this, morph);
-
-    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural);
-
-    protected sealed override void OnDraw(DrawEventArgs e) => TSelf.Definition.Draw(this, e, () => base.OnDraw(e));
-
-    protected sealed override IEnumerable<ObjRef> OnPick(PickContext context) => TSelf.Definition.Pick(this, context, () => base.OnPick(context));
-
-    protected sealed override void OnDuplicate(RhinoObject source) => TSelf.Definition.Duplicated(this, source);
-
-    protected sealed override void OnAddToDocument(RhinoDoc doc) => TSelf.Definition.AddedToDocument(this, doc, () => base.OnAddToDocument(doc));
-
-    protected sealed override void OnDeleteFromDocument(RhinoDoc doc) => TSelf.Definition.DeletedFromDocument(this, doc, () => base.OnDeleteFromDocument(doc));
-
-    protected sealed override void OnSelectionChanged() => TSelf.Definition.SelectionUpdated(this, base.OnSelectionChanged);
-}
-
-public abstract class DefinedMeshObject<TSelf, T> : CustomMeshObject
-    where TSelf : DefinedMeshObject<TSelf, T>, IDefined<CustomObjectDefinition<T>>, new() where T : notnull {
-    protected DefinedMeshObject() { }
-
-    protected DefinedMeshObject(Mesh mesh) : base(mesh) { }
-
-    protected sealed override void OnTransform(Transform transform) => _ = TSelf.Definition.Moved(this, transform);
-
-    protected sealed override void OnSpaceMorph(SpaceMorph morph) => _ = TSelf.Definition.Moved(this, morph);
-
-    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural);
-
-    protected sealed override void OnDraw(DrawEventArgs e) => TSelf.Definition.Draw(this, e, () => base.OnDraw(e));
-
-    protected sealed override IEnumerable<ObjRef> OnPick(PickContext context) => TSelf.Definition.Pick(this, context, () => base.OnPick(context));
-
-    protected sealed override void OnDuplicate(RhinoObject source) => TSelf.Definition.Duplicated(this, source);
-
-    protected sealed override void OnAddToDocument(RhinoDoc doc) => TSelf.Definition.AddedToDocument(this, doc, () => base.OnAddToDocument(doc));
-
-    protected sealed override void OnDeleteFromDocument(RhinoDoc doc) => TSelf.Definition.DeletedFromDocument(this, doc, () => base.OnDeleteFromDocument(doc));
-
-    protected sealed override void OnSelectionChanged() => TSelf.Definition.SelectionUpdated(this, base.OnSelectionChanged);
-}
-
-public abstract class DefinedBrepObject<TSelf, T> : CustomBrepObject
-    where TSelf : DefinedBrepObject<TSelf, T>, IDefined<CustomObjectDefinition<T>>, new() where T : notnull {
-    protected DefinedBrepObject() { }
-
-    protected DefinedBrepObject(Brep brep) : base(brep) { }
-
-    protected sealed override void OnTransform(Transform transform) => _ = TSelf.Definition.Moved(this, transform);
-
-    protected sealed override void OnSpaceMorph(SpaceMorph morph) => _ = TSelf.Definition.Moved(this, morph);
-
-    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural);
-
-    protected sealed override void OnDraw(DrawEventArgs e) => TSelf.Definition.Draw(this, e, () => base.OnDraw(e));
-
-    protected sealed override IEnumerable<ObjRef> OnPick(PickContext context) => TSelf.Definition.Pick(this, context, () => base.OnPick(context));
-
-    protected sealed override void OnDuplicate(RhinoObject source) => TSelf.Definition.Duplicated(this, source);
-
-    protected sealed override void OnAddToDocument(RhinoDoc doc) => TSelf.Definition.AddedToDocument(this, doc, () => base.OnAddToDocument(doc));
-
-    protected sealed override void OnDeleteFromDocument(RhinoDoc doc) => TSelf.Definition.DeletedFromDocument(this, doc, () => base.OnDeleteFromDocument(doc));
-
-    protected sealed override void OnSelectionChanged() => TSelf.Definition.SelectionUpdated(this, base.OnSelectionChanged);
-}
-
-public abstract class DefinedPointObject<TSelf, T> : CustomPointObject
-    where TSelf : DefinedPointObject<TSelf, T>, IDefined<CustomObjectDefinition<T>>, new() where T : notnull {
-    protected DefinedPointObject() { }
-
-    protected DefinedPointObject(Point point) : base(point) { }
-
-    protected sealed override void OnTransform(Transform transform) => _ = TSelf.Definition.Moved(this, transform);
-
-    protected sealed override void OnSpaceMorph(SpaceMorph morph) => _ = TSelf.Definition.Moved(this, morph);
-
-    public sealed override string ShortDescription(bool plural) => TSelf.Definition.Named(plural);
-
-    protected sealed override void OnDraw(DrawEventArgs e) => TSelf.Definition.Draw(this, e, () => base.OnDraw(e));
-
-    protected sealed override IEnumerable<ObjRef> OnPick(PickContext context) => TSelf.Definition.Pick(this, context, () => base.OnPick(context));
-
-    protected sealed override void OnDuplicate(RhinoObject source) => TSelf.Definition.Duplicated(this, source);
-
-    protected sealed override void OnAddToDocument(RhinoDoc doc) => TSelf.Definition.AddedToDocument(this, doc, () => base.OnAddToDocument(doc));
-
-    protected sealed override void OnDeleteFromDocument(RhinoDoc doc) => TSelf.Definition.DeletedFromDocument(this, doc, () => base.OnDeleteFromDocument(doc));
-
-    protected sealed override void OnSelectionChanged() => TSelf.Definition.SelectionUpdated(this, base.OnSelectionChanged);
 }

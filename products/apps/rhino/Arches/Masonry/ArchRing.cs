@@ -4,9 +4,10 @@ using System.Text.Json.Serialization;
 using Arches.Profiles;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
-using MathNet.Numerics.Integration;
 using MathNet.Numerics.RootFinding;
-using Rasm.Geometry;
+using Rasm.Geometry.Curves;
+using Rasm.Geometry.Sections;
+using Rasm.Geometry.Statics;
 
 namespace Arches.Masonry;
 
@@ -108,7 +109,7 @@ internal closed record WallFill {
 internal sealed class RingSection {
     private readonly Lazy<Option<(double Inner, double Outer)>> _crownCut;
     private readonly Lazy<(Seq<double> Stations, Seq<Joint> Joints)> _sections;
-    private readonly Lazy<Seq<(double InsideStart, double InsideEnd, double OutsideStart, double OutsideEnd)>> _stoneLimits;
+    private readonly Lazy<Seq<((double Inner, double Outer) Start, (double Inner, double Outer) End)>> _stoneLimits;
     private readonly Lazy<Seq<(Seq<Complex> Inner, Seq<Complex> Outer)>> _stoneOutlines;
     private readonly Lazy<Seq<Seq<Complex>>> _stoneFaces;
     private readonly Lazy<(Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks)> _extrados;
@@ -116,13 +117,11 @@ internal sealed class RingSection {
 
     public RingSection(ArchShape shape, ArchRing ring) {
         (Shape, Profile, Aim) = (shape, shape.Profile, shape.Type.Focus.Map(focus => focus(ring.Slope)));
-        (int side, int middle) = int.DivRem(ring.Count, 2);
-        double half = (ring.Count + ring.BeddingAdjustment) / 2d;
-        Seq<double> left = toSeq(Range(0, side + 1)).Map(stone => stone / half).Strict();
+        int count = ring.Count;
         double gap = ring.Joint / Length;
-        Beds = (left + (middle is 0 ? left.Init : left).Rev().Map(static along => 2d - along)).Strict();
-        Stones = Beds.Zip(Beds.Tail).Map((pair, stone) => (From: pair.First + (stone is 0 ? 0d : gap), To: pair.Second - (stone == ring.Count - 1 ? 0d : gap))).Strict();
-        Middle = middle is 0 ? None : Some(side);
+        Beds = toSeq(Range(0, count + 1)).Map(bed => Station(bed <= count / 2, 2d * int.Min(bed, count - bed) / (count + ring.BeddingAdjustment))).Strict();
+        Stones = Beds.Zip(Beds.Tail).Map((pair, stone) => (From: pair.First + (stone is 0 ? 0d : gap), To: pair.Second - (stone == count - 1 ? 0d : gap))).Strict();
+        Middle = Conversions.Present(int.IsOddInteger(count), count / 2);
         KeystoneLimit = Middle.Map(stone => Profile.ThickestFrom(Stones[stone].From)).IfNone(double.PositiveInfinity);
         Ring = ring.Keystone && ring.Crown > 0d && ring.Crown + ring.KeyProjection > KeystoneLimit
             ? ring with { Projection = double.Max(0d, KeystoneLimit / ring.Crown - 1d) }
@@ -134,9 +133,7 @@ internal sealed class RingSection {
         _crownCut = new(ResolveCrownCut);
         _stoneLimits = new(() => Stones.Map((range, index) => Limits(range, index)).Strict());
         _sections = new(() => {
-            Seq<double> stations = toSeq(Generate.LinearSpaced(145, 0d, 2d).Concat(Beds)
-                .Concat(Profile.Bedding.Stations.SelectMany(static station => Seq(station, 2d - station)))
-                .Distinct().Order()).Strict();
+            Seq<double> stations = toSeq((ProfileLine.Sampling(0d, 2d, Profile.Bedding) + Beds).Distinct().Order()).Strict();
             return (stations, stations.Map(Across).Strict());
         });
         _stoneOutlines = new(() => toSeq(Range(0, Ring.Count)).Map(OutlineAt).Strict());
@@ -149,7 +146,7 @@ internal sealed class RingSection {
         return station => station is 0d or 1d or 2d ? station : cache.GetOrAdd(station, along => {
             double share = double.Min(along, 2d - along);
             (Complex point, Complex outward) = Bed(share);
-            double nearest = arcs.Crossings(point, outward).DefaultIfEmpty(share).MinBy(crossing => Complex.Abs(arcs.At(crossing).Point - point));
+            double nearest = arcs.NearestCrossing(point, outward, point).Map(static hit => hit.Station).IfNone(share);
             return along > 1d ? 2d - nearest : nearest;
         });
     }
@@ -182,7 +179,9 @@ internal sealed class RingSection {
 
     public double Raised(int stone) => Middle == Some(stone) ? Ring.KeyProjection : 0d;
 
-    private (double InsideStart, double InsideEnd, double OutsideStart, double OutsideEnd) Limits((double From, double To) range, int stone) {
+    internal ((double Inner, double Outer) Start, (double Inner, double Outer) End) StoneStations(int stone) => _stoneLimits.Value[stone];
+
+    private ((double Inner, double Outer) Start, (double Inner, double Outer) End) Limits((double From, double To) range, int stone) {
         (double from, double to) = range;
         double raised = Raised(stone);
         double end = Rim(raised).End;
@@ -190,16 +189,14 @@ internal sealed class RingSection {
         double stop = RimStation(to, raised);
         int side = stone - Ring.Count / 2;
         return _crownCut.Value.Filter(_ => side is -1 or 0).Match(
-            Some: cut => side is -1
-                ? (Cut(from), cut.Inner, start, cut.Outer)
-                : (2d - cut.Inner, Cut(to), end - cut.Outer, stop),
-            None: () => (Cut(from), Cut(to), start, stop));
+            Some: cut => side is -1 ? ((Cut(from), start), cut) : ((2d - cut.Inner, end - cut.Outer), (Cut(to), stop)),
+            None: () => ((Cut(from), start), (Cut(to), stop)));
     }
 
     public (Joint Start, Joint End) StoneEnds(int stone) {
-        (double from, double to, double start, double stop) = _stoneLimits.Value[stone];
+        ((double Inner, double Outer) start, (double Inner, double Outer) end) = StoneStations(stone);
         Func<double, Complex> at = Rim(Raised(stone)).At;
-        return (new Joint(Profile.Line.At(from), at(start)), new Joint(Profile.Line.At(to), at(stop)));
+        return (new Joint(Profile.Line.At(start.Inner), at(start.Outer)), new Joint(Profile.Line.At(end.Inner), at(end.Outer)));
     }
 
     // --- [BEDS]
@@ -208,6 +205,15 @@ internal sealed class RingSection {
         (Complex point, Complex outward, _) = Profile.Bedding.Bed(along);
         return (point, Aim.Map(aim => (point - aim) / Complex.Abs(point - aim)).IfNone(outward));
     }
+
+    public (Func<double, double> AtCount, Func<double, double> CountAt) Bedding(int bed) {
+        bool left = bed <= Ring.Count / 2;
+        double divisions = 2d * int.Min(bed, Ring.Count - bed);
+        double adjustment = Ring.BeddingAdjustment;
+        return (count => Station(left, divisions / (count + adjustment)), along => divisions / Station(left, along) - adjustment);
+    }
+
+    private static double Station(bool left, double towardCrown) => left ? towardCrown : 2d - towardCrown;
 
     public Option<(Complex At, int Arc)> Center(double along)
         => Profile.Bedding.Bed(along).Arc.Map(index => (along > 1d ? -Complex.Conjugate(Profile.Arcs[index].Center) : Profile.Arcs[index].Center, index));
@@ -227,11 +233,9 @@ internal sealed class RingSection {
             : arcs.Match(Some: chain => {
                 (Complex origin, Complex normal) = Bed(along);
                 Complex target = origin + normal * Thickness(along, raised);
-                bool left = along < 1d;
+                Option<ParameterSpan> half = along < 1d ? ParameterSpan.Validated(0d, 0.5d).ToOption() : ParameterSpan.Validated(0.5d, 1d).ToOption();
                 return (chain.ParametersAt(target).Head ||
-                    toSeq(chain.Crossings(origin, normal)
-                        .Where(parameter => left ? parameter <= 0.5 : parameter >= 0.5)
-                        .OrderBy(parameter => Complex.Abs(chain.At(parameter).Point - target))).Head)
+                    chain.NearestCrossing(origin, normal, target, half).Map(static hit => hit.Station))
                     .Map(static parameter => 2d * parameter).IfNone(along);
             }, None: () => along < 1d ? along : end - (2d - along));
     }
@@ -273,17 +277,16 @@ internal sealed class RingSection {
     private (Option<ArcChain> Arcs, Func<double, Complex> At, double End, Seq<double> Breaks) TracedRim(double raised, double height, ArcCorner corner) {
         Option<(Func<double, Complex> At, Seq<double> Breaks)> adjusted = TaperedHaunch(raised, corner);
         Seq<double> joins = adjusted.Map(static half => half.Breaks).IfNone(Profile.Bedding.Stations);
-        Complex Edge(double along) {
+        return Profile.Pointed && Aim.IsNone ? Capped() : Reflected(1d, Edge, joins);
+
+        Complex Edge(double along) => adjusted.Match(Some: half => half.At(along), None: () => OffsetAt(along));
+
+        Complex OffsetAt(double along) {
             (Complex at, Complex outward) = Bed(along);
-            return adjusted.Match(
-                Some: half => along <= 1d ? half.At(along) : -Complex.Conjugate(half.At(2d - along)),
-                None: () => at + outward * (Aim.IsSome ? (height - at.Imaginary) / outward.Imaginary : Thickness(along, raised)));
+            return at + outward * (Aim.IsSome ? (height - at.Imaginary) / outward.Imaginary : Thickness(along, raised));
         }
 
-        return Profile.Pointed && Aim.IsNone ? Rounded()
-            : (None, Edge, 2d, (joins.Add(1d) + joins.Rev().Map(static join => 2d - join)).Strict());
-
-        (Option<ArcChain>, Func<double, Complex>, double, Seq<double>) Rounded() {
+        (Option<ArcChain>, Func<double, Complex>, double, Seq<double>) Capped() {
             Complex eave = Edge(1d);
             Complex crown = Profile.Bedding.At(1d);
             Option<ArcChain> crownPair = Profile.Bedding is ProfileLine.Struck { Half.Arcs: [.., var last], TangentEnd.IsNone: true }
@@ -294,13 +297,12 @@ internal sealed class RingSection {
                 .Map(static chain => chain.Arcs[chain.Arcs.Count / 2 - 1].Center).IfNone(crown);
             Complex apex = crownPair.Map(static chain => chain.At(0.5).Point).IfNone(crown + Complex.ImaginaryOne * height);
             CircularArc cap = new(center, eave, ((apex - center) / (eave - center)).Phase);
-            return (None, along => along switch {
-                <= 1d => Edge(along),
-                <= 2d => cap.At(along - 1d),
-                <= 3d => -Complex.Conjugate(cap.At(3d - along)),
-                _ => Edge(along - 2d),
-            }, 4d, (joins + Seq(1d, 2d, 3d) + joins.Rev().Map(static join => 4d - join)).Strict());
+            return Reflected(2d, along => along <= 1d ? Edge(along) : cap.At(along - 1d), joins.Add(1d));
         }
+
+        static (Option<ArcChain>, Func<double, Complex>, double, Seq<double>) Reflected(double crown, Func<double, Complex> half, Seq<double> breaks)
+            => (None, along => along <= crown ? half(along) : -Complex.Conjugate(half(2d * crown - along)),
+                2d * crown, (breaks.Add(crown) + breaks.Rev().Map(join => 2d * crown - join)).Strict());
     }
 
     private Option<(double Inner, double Outer)> ResolveCrownCut() {
@@ -334,8 +336,7 @@ internal sealed class RingSection {
 
     private Seq<Complex> ExtradosBetween(double start, double end, double raised) {
         (_, Func<double, Complex> point, double extent, Seq<double> breaks) = Rim(raised);
-        Seq<double> stops = start.Cons(breaks.Filter(at => start < at && at < end)).Add(end).Strict();
-        return stops.Zip(stops.Tail).Bind(pair => {
+        return Panels(start, end, breaks).Bind(pair => {
             double distance = pair.Second - pair.First;
             int divisions = extent > 2d && pair.First is >= 1d and < 3d
                 ? 12
@@ -344,25 +345,28 @@ internal sealed class RingSection {
         }).Add(end).Map(point).Strict();
     }
 
+    private static Seq<(double First, double Second)> Panels(double first, double last, Seq<double> breaks) {
+        Seq<double> stations = first.Cons(breaks.Filter(at => first < at && at < last)).Add(last).Strict();
+        return stations.Zip(stations.Tail);
+    }
+
     public Seq<(Seq<Complex> Inner, Seq<Complex> Outer)> StoneOutlines => _stoneOutlines.Value;
 
     public (Seq<Complex> Inner, Seq<Complex> Outer) StoneOutline(int stone) => StoneOutlines[stone];
 
     private (Seq<Complex> Inner, Seq<Complex> Outer) OutlineAt(int stone) {
-        (double from, double to, double start, double end) = _stoneLimits.Value[stone];
-        return (Profile.Line.Sampled(from, to), ExtradosBetween(start, end, Raised(stone)));
+        ((double Inner, double Outer) start, (double Inner, double Outer) end) = StoneStations(stone);
+        return (Profile.Line.Sampled(start.Inner, end.Inner), ExtradosBetween(start.Outer, end.Outer, Raised(stone)));
     }
 
     public (double Inner, double Outer) EdgeLengths(int stone) {
-        (double from, double to, double start, double end) = _stoneLimits.Value[stone];
+        ((double Inner, double Outer) first, (double Inner, double Outer) last) = StoneStations(stone);
+        (double start, double end) = (first.Outer, last.Outer);
         (Option<ArcChain> arcs, Func<double, Complex> at, _, Seq<double> breaks) = Rim(Raised(stone));
-        double inside = double.Abs(to - from) * Profile.Line.Length;
+        double inside = double.Abs(last.Inner - first.Inner) * Profile.Line.Length;
         double outside = Aim.IsSome ? Complex.Abs(at(end) - at(start)) :
             arcs.Map(chain => double.Abs(end - start) * chain.Length / 2d)
-                .IfNone(() => {
-                    Seq<double> stops = start.Cons(breaks.Filter(knot => start < knot && knot < end)).Add(end).Strict();
-                    return Enumerable.Sum(stops.Zip(stops.Tail, LengthOfPanel));
-                });
+                .IfNone(() => Panels(start, end, breaks).Sum(panel => LengthOfPanel(panel.First, panel.Second)));
         return (inside, outside);
 
         double LengthOfPanel(double first, double last)
@@ -433,94 +437,20 @@ internal sealed class RingSection {
 
     private HashMap<int, Load> WallLoads(Complex rise, WallFill fill) {
         Complex horizontal = Complex.Conjugate(rise);
-        Seq<WallPanel> panels = toSeq(StoneOutlines.SelectMany((outline, stone) => {
-            Seq<Complex> before = stone > 0 ? [(StoneOutlines[stone - 1].Outer[^1] + outline.Outer[0]) / 2d] : [];
-            Seq<Complex> after = stone + 1 < Ring.Count ? [(outline.Outer[^1] + StoneOutlines[stone + 1].Outer[0]) / 2d] : [];
-            Seq<Complex> roof = before + outline.Outer + after;
-            return roof.Zip(roof.Tail, (first, last) => new WallPanel(stone, horizontal * first, horizontal * last));
-        }).Where(static panel => panel.Start.Real < panel.End.Real)).Strict();
-        Seq<(double At, Seq<(WallPanel Panel, bool Enter)> Edges)> events = toSeq(panels
-            .SelectMany(static panel => new[] { (At: panel.Start.Real, Panel: panel, Enter: true), (At: panel.End.Real, Panel: panel, Enter: false) })
-            .GroupBy(static edge => edge.At).OrderBy(static sweep => sweep.Key)
-            .Select(static sweep => (sweep.Key, toSeq(sweep.Select(static edge => (edge.Panel, edge.Enter))).Strict()))).Strict();
-        Seq<(double At, HashSet<WallPanel> Active)> spans = events
-            .Scan((At: 0d, Active: HashSet<WallPanel>()), static (prior, station) => (station.At,
-                station.Edges.Fold(prior.Active, static (active, edge) => edge.Enter ? active.Add(edge.Panel) : active.Remove(edge.Panel))))
-            .Tail.Strict();
-        Seq<WallPanel> roof = spans.Zip(spans.Tail)
-            .Bind(pair => TopPanels(pair.First.Active, pair.First.At, pair.Second.At)).Strict();
-        Seq<(int Stone, double Volume, Complex Moment)> strips = fill switch {
-            WallFill.Uniform uniform => roof.Choose(panel => WallStrip(panel, new WallSurface(
-                (panel.Start.Real, uniform.Height, uniform.Depth), (panel.End.Real, uniform.Height, uniform.Depth)))),
-            WallFill.Profile profile => ProfileStrips(roof, profile),
+        Seq<(int Owner, SectionSegment Edge)> roofs = StoneOutlines.Map((outline, stone) => {
+            Seq<Complex> outer = outline.Outer;
+            Seq<Complex> roof = StoneOutlines.At(stone - 1).Map(before => (before.Outer[^1] + outer[0]) / 2d).ToSeq()
+                + outer + StoneOutlines.At(stone + 1).Map(after => (outer[^1] + after.Outer[0]) / 2d).ToSeq();
+            return roof.Zip(roof.Tail, (first, last) => (Owner: stone, Edge: new SectionSegment(horizontal * first, horizontal * last)))
+                .Filter(static row => row.Edge.Start.Real < row.Edge.End.Real);
+        }).Flatten().Strict();
+        Seq<(int Owner, SectionSegment Edge)> exposed = SectionLoads.UpperEnvelope(roofs);
+        Seq<SectionCover> cover = fill switch {
+            WallFill.Uniform uniform => exposed.Head.Bind(first => exposed.Last.Map(last =>
+                new SectionCover((first.Edge.Start.Real, uniform.Height, uniform.Depth), (last.Edge.End.Real, uniform.Height, uniform.Depth)))).ToSeq(),
+            WallFill.Profile profile => profile.Stations.Zip(profile.Stations.Tail, static (start, end) => new SectionCover(start, end)).Strict(),
         };
-        return toHashMap(strips
-            .GroupBy(static strip => strip.Stone)
-            .Select(group => {
-                double volume = group.Sum(static part => part.Volume);
-                Complex center = group.Select(static part => part.Moment).Aggregate(static (sum, part) => sum + part) / volume;
-                return (group.Key, new Load(rise * center, new Complex(0d, -volume)));
-            }));
-    }
-
-    private static Seq<(int Stone, double Volume, Complex Moment)> ProfileStrips(Seq<WallPanel> roof, WallFill.Profile profile) {
-        Seq<WallSurface> surfaces = profile.Stations.Zip(profile.Stations.Tail, static (start, end) => new WallSurface(start, end)).Strict();
-        return roof.Bind(panel => toSeq(surfaces.SkipWhile(surface => surface.End.At <= panel.Start.Real)
-            .TakeWhile(surface => surface.Start.At < panel.End.Real)).Choose(surface => WallStrip(panel, surface)));
-    }
-
-    private readonly record struct WallSurface((double At, double Height, double Depth) Start, (double At, double Height, double Depth) End) {
-        internal (double Height, double Depth) At(double position) {
-            double share = (position - Start.At) / (End.At - Start.At);
-            return (double.Lerp(Start.Height, End.Height, share), double.Lerp(Start.Depth, End.Depth, share));
-        }
-    }
-
-    private readonly record struct WallPanel(int Stone, Complex Start, Complex End) {
-        public double Height(double at) => double.Lerp(Start.Imaginary, End.Imaginary, (at - Start.Real) / (End.Real - Start.Real));
-    }
-
-    private static Seq<WallPanel> TopPanels(HashSet<WallPanel> active, double start, double end) {
-        Seq<WallPanel> panels = toSeq(active).Strict();
-        Seq<double> cuts = toSeq(panels.SelectMany((first, index) => panels.Skip(index + 1).Choose(second => {
-            double low = first.Height(start) - second.Height(start);
-            double high = first.Height(end) - second.Height(end);
-            return low * high < 0d ? Some(double.Lerp(start, end, low / (low - high))) : None;
-        })).Append(start).Append(end).Distinct().Order()).Strict();
-        return panels.IsEmpty ? [] : cuts.Zip(cuts.Tail, (first, last) => {
-            WallPanel panel = panels.MaxBy(candidate => (candidate.Height(double.Lerp(first, last, 0.5d)), -candidate.Stone));
-            return new WallPanel(panel.Stone, new Complex(first, panel.Height(first)), new Complex(last, panel.Height(last)));
-        }).Strict();
-    }
-
-    private static readonly GaussLegendreRule s_strip = new(0d, 1d, 2);
-
-    private static Option<(int Stone, double Volume, Complex Moment)> WallStrip(WallPanel panel, WallSurface surface) {
-        double from = double.Max(panel.Start.Real, surface.Start.At);
-        double to = double.Min(panel.End.Real, surface.End.At);
-        double h0 = surface.At(from).Height - panel.Height(from);
-        double h1 = surface.At(to).Height - panel.Height(to);
-        double Crossing() => double.Lerp(from, to, h0 / (h0 - h1));
-        return (h0, h1) switch {
-            ( <= 0d, <= 0d) => None,
-            ( < 0d, > 0d) => Filled(Crossing(), to),
-            ( > 0d, < 0d) => Filled(from, Crossing()),
-            _ => Filled(from, to),
-        };
-
-        Option<(int Stone, double Volume, Complex Moment)> Filled(double start, double end) {
-            (double first, Complex a) = Sample(0);
-            (double second, Complex b) = Sample(1);
-            double volume = first + second;
-            return volume is > 0d and < double.PositiveInfinity ? Some((panel.Stone, volume, a + b)) : None;
-
-            (double Volume, Complex Moment) Sample(int sample) {
-                double at = double.Lerp(start, end, s_strip.GetAbscissa(sample));
-                (double crest, double depth) = surface.At(at);
-                double baseHeight = panel.Height(at);
-                double weight = (end - start) * (crest - baseHeight) * depth * s_strip.GetWeight(sample);
-                return (weight, weight * new Complex(at, double.Lerp(baseHeight, crest, 0.5d)));
-            }
-        }
+        return toHashMap(SectionLoads.Covered(exposed, cover).Map(row =>
+            (row.Owner, new Load(rise * row.FirstMoment / row.Volume, new Complex(0d, -row.Volume)))));
     }
 }

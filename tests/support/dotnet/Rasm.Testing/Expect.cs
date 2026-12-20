@@ -11,12 +11,12 @@ namespace Rasm.Testing;
 public static class Expect {
     public static Fault<TReason> FailedReason<TReason, T>(Fin<T> result, TReason expected) where TReason : IFaultReason
         => (result is Fin<T>.Fail { Error: var failure }
-                ? FailureLeaves<Fault<TReason>>(failure).FirstOrDefault(fault => fault.Reason.Exists(reason => EqualityComparer<TReason>.Default.Equals(reason, expected)))
+                ? FailureLeaves<Fault<TReason>>(failure).FirstOrDefault(fault => fault.Reason == Some(expected))
                 : null)
             ?? throw FailException.ForFailure($"expected {typeof(TReason).Name}.{expected}, the result gave {result}");
 
     public static Fault<TReason> FailedReason<TReason>(bool created, Fault<TReason>? fault, TReason expected) where TReason : IFaultReason
-        => !created && fault is { } refused && refused.Reason.Exists(reason => EqualityComparer<TReason>.Default.Equals(reason, expected))
+        => !created && fault is { } refused && refused.Reason == Some(expected)
             ? refused
             : throw FailException.ForFailure($"expected {typeof(TReason).Name}.{expected}, creation gave {created} with {fault}");
 
@@ -31,8 +31,8 @@ public static class Expect {
     public static void Close<T>(T expected, T actual, double tolerance, Func<T, T, double> distance, [CallerArgumentExpression(nameof(actual))] string context = "") {
         RequireTolerance(tolerance);
         double error = distance(expected, actual);
-        if (!(error >= 0d && error <= tolerance))
-            Assert.Fail(string.Create(CultureInfo.InvariantCulture, $"{context} expected {expected}, got {actual}, distance {error}, tolerance {tolerance}"));
+        _ = error >= 0d && error <= tolerance ? unit : throw FailException.ForFailure(
+            string.Create(CultureInfo.InvariantCulture, $"{context} expected {expected}, got {actual}, distance {error}, tolerance {tolerance}"));
     }
 
     public static void Close(Complex expected, Complex actual, double tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
@@ -50,28 +50,24 @@ public static class Expect {
             double.Hypot(double.Hypot((double)left.X - right.X, (double)left.Y - right.Y), double.Hypot((double)left.Z - right.Z, (double)left.W - right.W)), context);
 
     public static void Close(ReadOnlySpan<Vector4> expected, ReadOnlySpan<Vector4> actual, float tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
-        => CloseChannels(MemoryMarshal.Cast<Vector4, float>(expected), MemoryMarshal.Cast<Vector4, float>(actual), tolerance, Unsafe.SizeOf<Vector4>() / sizeof(float), context);
+        => CloseChannels(MemoryMarshal.Cast<Vector4, float>(expected), MemoryMarshal.Cast<Vector4, float>(actual), tolerance, PixelSamples.Channels, context);
 
     public static void Close(ReadOnlySpan<float> expected, ReadOnlySpan<float> actual, float tolerance, [CallerArgumentExpression(nameof(actual))] string context = "")
         => CloseChannels(expected, actual, tolerance, 1, context);
 
     private static void CloseChannels(ReadOnlySpan<float> expected, ReadOnlySpan<float> actual, float tolerance, int channels, string context) {
         RequireTolerance(tolerance);
-        if (expected.Length != actual.Length)
-            Assert.Fail(string.Create(CultureInfo.InvariantCulture, $"{context} expected {expected.Length / channels} elements, got {actual.Length / channels}"));
-
-        int index = expected.CommonPrefixLength(actual, EqualityComparer<float>.Create((left, right) => WithinTolerance(left, right, tolerance)));
-        if (index < expected.Length)
-            Assert.Fail(string.Create(CultureInfo.InvariantCulture,
-                $"{context}[{index / channels}]{(channels is 1 ? "" : string.Create(CultureInfo.InvariantCulture, $"[{index % channels}]"))} expected {expected[index]}, got {actual[index]}, tolerance {tolerance}"));
+        int index = expected.Length == actual.Length
+            ? expected.CommonPrefixLength(actual, EqualityComparer<float>.Create((left, right) => WithinTolerance(left, right, tolerance)))
+            : throw FailException.ForFailure(string.Create(CultureInfo.InvariantCulture, $"{context} expected {expected.Length / channels} elements, got {actual.Length / channels}"));
+        _ = index == expected.Length ? unit : throw FailException.ForFailure(string.Create(CultureInfo.InvariantCulture,
+            $"{context}[{index / channels}]{(channels is 1 ? "" : $"[{index % channels}]")} expected {expected[index]}, got {actual[index]}, tolerance {tolerance}"));
     }
 
     private static bool WithinTolerance(float left, float right, double tolerance) {
         double distance = double.Abs((double)left - right);
-        return distance < tolerance || (distance.CompareTo(tolerance) is 0 && (distance is 0d || AtMost(double.Min(left, right), double.Max(left, right), tolerance)));
-
-        static bool AtMost(double smaller, double larger, double limit)
-            => larger - limit <= smaller && smaller + limit >= larger;
+        (double smaller, double larger) = left < right ? (left, right) : (right, left);
+        return distance < tolerance || (distance.CompareTo(tolerance) is 0 && larger - tolerance <= smaller && smaller + tolerance >= larger);
     }
 
     private static void RequireTolerance<T>(T tolerance) where T : IFloatingPointIeee754<T> {
@@ -100,6 +96,5 @@ public static class Expect {
     }
 
     private static Seq<TError> FailureLeaves<TError>(Error failure) where TError : Error
-        => failure.FoldM(static error => error.Filter<TError>() is TError { IsEmpty: false } matched
-            ? Seq(matched) : Seq<TError>()).As();
+        => failure.FoldM(static error => error is TError { IsEmpty: false } matched ? Seq(matched) : Seq<TError>()).As();
 }

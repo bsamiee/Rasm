@@ -2,7 +2,6 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using Grasshopper2.Diagnostics;
-using Microsoft.Extensions.Logging;
 using Rasm.Storage.Files;
 using Rasm.Grasshopper.Persistence;
 using Rasm.RhinoCommon.Documents;

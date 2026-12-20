@@ -1,12 +1,11 @@
 using System.Numerics;
-using System.Numerics.Tensors;
 using System.Runtime.InteropServices;
-using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Input;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Typography;
 using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.Skia.Plotting;
 
@@ -43,18 +42,16 @@ public sealed record PlotFrame {
                select (Seq<Figure>)[.. lines, new Figure.Label(lines[0], text)];
     }
 
-    public SKPoint Point(Vector2 value) {
-        Span<Vector2> point = [value];
-        Plane.Wrapped(point);
-        Mapped(point, Matrix);
-        return point[0];
-    }
+    public SKPoint Point(Vector2 value) => Map(value, wrap: true);
 
     public Seq<SKPoint> Points(Seq<Vector2> values) => toSeq(Placed(values));
 
     public Option<Vector2> At(SKPoint local) => Valued(local).Map(Plane.Constrained);
 
-    public float Pixels(PhysicalAxis along) => MathF.Abs(along.Of(Scale)) * Plane.Length(along);
+    public float Pixels(PhysicalAxis along) => Pixels(along, SKMatrix.Identity);
+
+    internal float Pixels(PhysicalAxis along, SKMatrix device)
+        => device.MapVector(Matrix.MapVector(along.With(Vector2.Zero, 1f))).Length * Plane.Length(along);
 
     public SKPoint Clamped(SKPoint local) {
         SKRect box = Box.Standardized;
@@ -64,24 +61,22 @@ public sealed record PlotFrame {
     public SKRect Clamped(SKRect rect) {
         SKRect box = Box.Standardized;
         SKRect item = rect.Standardized;
-        float width = float.Min(item.Width, box.Width);
-        float height = float.Min(item.Height, box.Height);
-        float left = float.Clamp(item.Left, box.Left, float.Max(box.Left, box.Right - width));
-        float top = float.Clamp(item.Top, box.Top, float.Max(box.Top, box.Bottom - height));
-        return SKRect.Create(left, top, width, height);
+        Vector2 size = Vector2.Min(new Vector2(item.Width, item.Height), new Vector2(box.Width, box.Height));
+        Vector2 low = box.Location;
+        Vector2 high = Vector2.Max(low, new Vector2(box.Right, box.Bottom) - size);
+        return SKRect.Create(Vector2.Clamp(item.Location, low, high), new SKSize(size.X, size.Y));
     }
 
-    public bool IsIsotropicLinear {
-        get {
-            if (Plane is not PlotPlane.Cartesian { X: Axis.Linear x, Y: Axis.Linear y }
-                || x.Exponent != Factor.Unit || y.Exponent != Factor.Unit
-                || Matrix is not { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f })
-                return false;
-            float sx = MathF.Abs(Matrix.ScaleX / x.Domain.Span);
-            float sy = MathF.Abs(Matrix.ScaleY / y.Domain.Span);
-            float upper = float.Max(sx, sy);
-            return upper is > 0f and < float.PositiveInfinity && MathF.Abs(sx - sy) <= 1e-4f * upper;
-        }
+    public bool IsIsotropicLinear
+        => (Plane, Matrix) switch {
+            (PlotPlane.Cartesian { X: Axis.Linear x, Y: Axis.Linear y }, { SkewX: 0f, SkewY: 0f, Persp0: 0f, Persp1: 0f, Persp2: 1f })
+                when x.Exponent == Factor.Unit && y.Exponent == Factor.Unit => Isotropic(float.Abs(Matrix.ScaleX / x.Domain.Span), float.Abs(Matrix.ScaleY / y.Domain.Span)),
+            (PlotPlane.Cartesian or PlotPlane.Mapped or PlotPlane.Polar or PlotPlane.Track, _) => false,
+        };
+
+    private static bool Isotropic(float across, float up) {
+        float upper = float.Max(across, up);
+        return upper is > 0f and < float.PositiveInfinity && float.Abs(across - up) <= 1e-4f * upper;
     }
 
     internal SKRect Box => Matrix.MapRect(SKRect.Create(1f, 1f));
@@ -102,27 +97,12 @@ public sealed record PlotFrame {
 
     internal Vector2 Ended(Vector2 held, PhysicalAxis along, int sign) => Free(along).Map(free => free.Along.With(held, sign > 0 ? free.Axis.Domain.To : free.Axis.Domain.From)).IfNone(held);
 
-    internal Option<int> Nearest(Vector2 raw, Seq<Vector2> detents, float reach) => Closest(detents.AsSpan(), Point(raw), None).Filter(held => held.Apart <= reach).Map(static held => held.Index);
-
-    internal Option<(int Index, float Apart)> Closest(ReadOnlySpan<Vector2> values, SKPoint local, Option<PhysicalAxis> along) {
-        if (values.IsEmpty) return None;
-        int count = values.Length;
-        Vector2 measured = along.Map(static axis => axis.With(Vector2.Zero, 1f)).IfNone(Vector2.One);
-        using SpanOwner<Vector2> placed = SpanOwner<Vector2>.Allocate(count);
-        using SpanOwner<float> lanes = SpanOwner<float>.Allocate(2 * count);
-        Span<float> apart = lanes.Span[..count];
-        Span<float> up = lanes.Span[count..];
-        values.CopyTo(placed.Span);
-        Plane.Wrapped(placed.Span);
-        Mapped(placed.Span, Matrix.PostConcat(SKMatrix.CreateTranslation(-local.X, -local.Y)).PostConcat(SKMatrix.CreateScale(measured.X, measured.Y)));
-        PlotPlane.Lane(placed.Span, PhysicalAxis.Horizontal).CopyTo(apart);
-        PlotPlane.Lane(placed.Span, PhysicalAxis.Vertical).CopyTo(up);
-        TensorPrimitives.Hypot(apart, up, apart);
-        TensorPrimitives.MinNumber(apart, float.PositiveInfinity, apart);
-        return TensorPrimitives.IndexOfMin<float>(apart) switch {
-            >= 0 and var index when float.IsFinite(apart[index]) => (index, apart[index]),
-            _ => None,
-        };
+    internal Option<int> Nearest(Vector2 raw, Seq<Vector2> detents, float reach) {
+        SKPoint position = Point(raw);
+        return toSeq(Points(detents)
+            .Map((at, index) => (Index: index, Distance: double.Hypot((double)at.X - position.X, (double)at.Y - position.Y)))
+            .Filter(detent => double.IsFinite(detent.Distance) && detent.Distance <= reach)
+            .MinItemsBy(static detent => detent.Distance)).Head.Map(static detent => detent.Index);
     }
 
     internal PlotFrame Translated(SKPoint by) => this with { Matrix = Matrix.PostConcat(SKMatrix.CreateTranslation(by.X, by.Y)) };
@@ -136,8 +116,11 @@ public sealed record PlotFrame {
         return placed;
     }
 
-    internal SKPoint Projected(Vector2 fractions) {
-        Span<Vector2> point = [fractions];
+    internal SKPoint Projected(Vector2 fractions) => Map(fractions, wrap: false);
+
+    private SKPoint Map(Vector2 value, bool wrap) {
+        Span<Vector2> point = [value];
+        if (wrap) Plane.Wrapped(point);
         Mapped(point, Matrix);
         return point[0];
     }
@@ -184,6 +167,7 @@ public sealed record PlotFrame {
         => _inverse.Map(held => local with {
             Vertices = Unplaced(held, MemoryMarshal.Cast<Vector2, SKPoint>(local.Vertices.AsSpan())),
             Holes = local.Holes.Map(hole => Unplaced(held, MemoryMarshal.Cast<Vector2, SKPoint>(hole.AsSpan()))).Strict(),
+            Space = PathSpace.Screen,
         });
 
     internal bool Contains(SKPoint local, Option<AxisRange> across, Option<AxisRange> up)

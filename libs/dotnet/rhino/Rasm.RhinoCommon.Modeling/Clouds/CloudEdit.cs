@@ -1,9 +1,11 @@
 using QuikGraph;
 using QuikGraph.Algorithms;
+using QuikGraph.Collections;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using SuperLinq;
 
@@ -70,12 +72,14 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
     // --- [NORMALS]
 
     private static Vector3d[] Oriented(Seq<Vector3d> normals, Point3d[] locations, Seq<Seq<int>> near, CancellationToken token) {
-        ILookup<int, (int To, double Sign)> tree = near
+        STaggedUndirectedEdge<int, double>[] forest = [.. near
             .SelectMany(static (indices, at) => indices.Where(index => index != at).Select(index => (Low: int.Min(at, index), High: int.Max(at, index))))
             .Distinct()
             .Select(pair => new STaggedUndirectedEdge<int, double>(pair.Low, pair.High, normals[pair.Low] * normals[pair.High]))
             .ToUndirectedGraph<int, STaggedUndirectedEdge<int, double>>()
-            .MinimumSpanningTreeKruskal(static edge => 1d - double.Abs(edge.Tag))
+            .MinimumSpanningTreeKruskal(static edge => 1d - double.Abs(edge.Tag))];
+        ForestDisjointSet<int> components = TopologyGraph.Partition(Enumerable.Range(0, locations.Length), forest.Select(static edge => (edge.Source, edge.Target)));
+        ILookup<int, (int To, double Sign)> tree = forest
             .SelectMany(static edge => Seq((From: edge.Source, To: edge.Target, edge.Tag), (From: edge.Target, To: edge.Source, edge.Tag)))
             .ToLookup(static step => step.From, static step => (step.To, double.CopySign(1d, step.Tag)));
 
@@ -90,12 +94,7 @@ public closed record CloudEdit : GeometryEdit<PointCloud> {
             return normal * (locations[at] - center) < 0d ? patch.Map(static row => (row.At, -row.Normal)) : patch;
         }
 
-        return toSeq(Enumerable.Range(0, locations.Length))
-            .Fold((Seen: HashSet<int>(), Patches: Seq<Seq<(int At, Vector3d Normal)>>()), (forest, root) => {
-                Seq<(int At, Vector3d Normal)> patch = forest.Seen.Contains(root) ? [] : Patch(root);
-                return patch.IsEmpty ? forest : (forest.Seen.TryAddRange(patch.Map(static row => row.At)), forest.Patches.Add(patch));
-            })
-            .Patches.SelectMany(static patch => patch)
+        return Enumerable.Range(0, locations.Length).DistinctBy(components.FindSet).SelectMany(root => Patch(root))
             .ToArrayByIndex(locations.Length, static row => row.At, static row => row.Normal);
     }
 }

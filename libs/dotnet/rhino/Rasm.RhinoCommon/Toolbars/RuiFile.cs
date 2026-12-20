@@ -88,45 +88,40 @@ public sealed record RuiFile {
 
     // --- [REGISTRATION]
 
-    private sealed record ActiveFile(Guid Lease, bool Closed, HashMap<(Guid Menu, Guid Item), MenuEntry<Macro>.Item> Items);
+    private sealed class ActiveFile(HostSession owner, FrozenDictionary<(Guid Menu, Guid Item), MenuEntry<Macro>.Item> items) {
+        internal bool Closed { get; set; }
 
-    private static readonly ConcurrentDictionary<(Guid File, Guid Menu, Guid Item), Unit> s_registered = [];
-    private static readonly Atom<HashMap<Guid, ActiveFile>> s_active = Atom(HashMap<Guid, ActiveFile>());
+        internal Unit Update(RuiUpdateUi ui)
+            => !Closed && items.TryGetValue((ui.MenuId, ui.MenuItemId), out MenuEntry<Macro>.Item? item)
+                ? owner.Run(CommandMenu.ActiveDocument.Bind(item.Run.Read), item.Run.Presentation.Name).Match(
+                    Succ: state => ignore((ui.Text = item.Run.Presentation.Text, ui.Enabled = state.Enabled, state.Marked.Iter(held => item.Mark.Apply(ui, held)))),
+                    Fail: _ => ignore((ui.Enabled = false, item.Run.Marked.Iter(_ => item.Mark.Apply(ui, false)))))
+                : ignore(ui.Enabled = false);
+    }
+
+    private static readonly System.Collections.Generic.HashSet<(Guid File, Guid Menu, Guid Item)> s_registered = [];
+    private static readonly ConcurrentDictionary<Guid, ActiveFile> s_active = [];
 
     public IO<Unit> Register
         => unless(IO.lift(static () => RhinoApp.IsRunningHeadless), Scopes.Owned(
-            from file in IO.lift(static () => Session.Product)
+            from owner in IO.lift(static () => Session.Current)
+            from file in IO.lift(owner.Product)
             let items = (Extensions.Filter(static extension => extension.Platforms.IsCurrent).Bind(extension => MenuEntry.Of(file, extension))
                         + Menus.Filter(static menu => menu.Presentation.Platforms.IsCurrent).Bind(menu => MenuEntry.Of(file, menu)))
                     .Bind(static entry => entry.Items)
                     .Filter(static item => item.Run.Enabled.IsSome || item.Run.Marked.IsSome)
                     .Strict()
             from unique in IO.lift(Conversions.Unique(items, static item => (item.Menu, item.Id)))
-            let lease = Guid.NewGuid()
-            let table = toHashMap(unique.Map(static item => ((item.Menu, item.Id), item)))
+            let active = new ActiveFile(owner, unique.ToFrozenDictionary(static item => (item.Menu, item.Id)))
             from activated in Scopes.Acquired(
-                IO.lift(() => Fault.Unless(s_active.Swap(held => held.TryAdd(file, new ActiveFile(lease, Closed: false, table)))
-                    .Find(file).Exists(entry => entry.Lease == lease), RhinoReason.Taken, file)),
-                _ => IO.lift(() => ignore(s_active.Swap(held => held.Find(file).Exists(entry => entry.Lease == lease) ? held.Remove(file) : held))).OnMainThread)
+                IO.lift(() => Fault.Unless(s_active.TryAdd(file, active), RhinoReason.Taken, file)),
+                _ => IO.lift(() => ignore(s_active.TryRemove(new System.Collections.Generic.KeyValuePair<Guid, ActiveFile>(file, active)))).OnMainThread)
             from registered in IO.lift(() => Calls.Each(unique, (item, index) =>
                 Fault.Unless(Registered((file, item.Menu, item.Id)), RhinoReason.Declined, item.Id, index)))
-            from synced in RuiFileEvent.For(file).Within(raised => IO.lift(() => raised switch {
-                RuiFileEvent.Closed => ignore(s_active.Swap(held => held.Find(file).Filter(entry => entry.Lease == lease)
-                    .Match(Some: entry => held.AddOrUpdate(file, entry with { Closed = true }), None: () => held))),
-                RuiFileEvent.Opened or RuiFileEvent.MacroAdded or RuiFileEvent.MacroDeleted or RuiFileEvent.MacroModified => ignore((
-                    s_active.Swap(held => held.Find(file).Filter(entry => entry.Lease == lease)
-                        .Match(Some: entry => held.AddOrUpdate(file, entry with { Closed = false }), None: () => held)),
-                    unique.Iter(item => ignore(Registered((file, item.Menu, item.Id)))))),
-            }).OnMainThread, Delivery.Posted)
+            from synced in RuiFileEvent.For(file).Within(raised => IO.lift(() => ignore(active.Closed = raised is RuiFileEvent.Closed)))
             select unit).Map(unit)).As().OnMainThread.Scoped();
 
     private static bool Registered((Guid File, Guid Menu, Guid Item) key)
-        => s_registered.ContainsKey(key) || (RuiUpdateUi.RegisterMenuItem(key.File, key.Menu, key.Item, static (_, ui) =>
-            ignore(s_active.Value.Find(ui.FileId).Filter(static entry => !entry.Closed).Bind(entry => entry.Items.Find((ui.MenuId, ui.MenuItemId))).Match(
-                Some: item => Session.Run(
-                    IO.lift(static () => Optional(RhinoDoc.ActiveDoc).Filter(static open => !open.IsClosing && !open.IsHeadless)).Bind(item.Run.Read),
-                    item.Run.Presentation.Name).Match(
-                        Succ: state => ignore((ui.Text = item.Run.Presentation.Text, ui.Enabled = state.Enabled, state.Marked.Iter(held => item.Mark.Apply(ui, held)))),
-                        Fail: _ => ignore((ui.Enabled = false, item.Run.Marked.Iter(_ => item.Mark.Apply(ui, false))))),
-                None: () => ignore(ui.Enabled = false)))) && s_registered.TryAdd(key, unit));
+        => s_registered.Contains(key) || RuiUpdateUi.RegisterMenuItem(key.File, key.Menu, key.Item, static (_, ui) =>
+            ignore(s_active.TryGetValue(ui.FileId, out ActiveFile? file) ? file.Update(ui) : ignore(ui.Enabled = false))) && s_registered.Add(key);
 }

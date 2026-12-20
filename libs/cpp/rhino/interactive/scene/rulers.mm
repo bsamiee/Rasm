@@ -242,7 +242,7 @@ auto lettered(const Ruler_context& context, const rhino_graduation& graduation, 
 
     std::optional<std::function<ON_wString(const Major&)>> prepared;
     const auto written = [&](const Major& major) {
-        const auto& write = prepared ? *prepared : prepared.emplace(tick_writer_of(rows, graduation, context.view.get().document));
+        const auto& write = prepared ? *prepared : prepared.emplace(tick_writer_of(rows, graduation, document_of(context.view)));
         return measure(std::array{Word{.text = write(major), .font = context.font, .tabular = true}}, rows, context.lettering, context.size, context.dpi);
     };
     std::ranges::for_each(majors, [&](Major& major) {

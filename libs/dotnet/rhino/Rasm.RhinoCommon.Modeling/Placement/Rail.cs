@@ -43,7 +43,7 @@ public closed record Alignment {
         Seq<double> loop = skip is 0 ? at : domain.T0.Cons(at);
         return from frames in Railed(path, at[^1] < domain.T1 ? loop.Add(domain.T1) : loop, None)
                let residual = Turn(frames[^1], frames[0])
-               select at.Map((parameter, index) => Spun(frames[index + skip], residual * (parameter - domain.T0) / domain.Length)).Strict();
+               select at.Map((parameter, index) => Spun(frames[index + skip], residual * domain.NormalizedParameterAt(parameter))).Strict();
     }
 
     private static Fin<Seq<Plane>> Railed(Curve path, Seq<double> at, Option<Vector3d> up) {
@@ -58,7 +58,7 @@ public closed record Alignment {
 
     // --- [TURNS]
 
-    internal static double Turn(Plane from, Plane to) => Math.Atan2(to.ZAxis * Vector3d.CrossProduct(from.XAxis, to.XAxis), from.XAxis * to.XAxis);
+    internal static double Turn(Plane from, Plane to) => double.Atan2(to.ZAxis * Vector3d.CrossProduct(from.XAxis, to.XAxis), from.XAxis * to.XAxis);
 
     internal static Plane Spun(Plane frame, double angle) => frame.Rotate(angle, frame.ZAxis) ? frame : Plane.Unset;
 }
@@ -66,10 +66,15 @@ public closed record Alignment {
 public sealed record Rail(Curve Path) {
     public Alignment Alignment { get; init; } = new Alignment.Freeform();
 
-    internal Seq<GeometryBase> Guides
+    internal Seq<GeometryBase> Guides => Alignment is Alignment.Surface surface ? [Path, surface.Trim] : [Path];
+
+    internal Fin<(Curve Path, SweepFrame Frame, Vector3d Up)> ForSweep
         => Alignment switch {
-            Alignment.Surface { Trim: var trim } => [Path, trim],
-            Alignment.Freeform or Alignment.Frenet or Alignment.Roadlike => [Path],
+            Alignment.Freeform => (Path, SweepFrame.Freeform, Vector3d.Unset),
+            Alignment.Roadlike { Up: var up } => Fault.Unless(up.IsValid && !up.IsZero, RhinoReason.Invalid, up).Map(_ => (Path, SweepFrame.Roadlike, up)),
+            Alignment.Surface { Trim.Edge: null } surface => Fault.Of(RhinoReason.Mismatched, surface.Trim.TrimIndex),
+            Alignment.Surface { Trim: var trim } => (trim, SweepFrame.AlignWithSurface, Vector3d.Unset),
+            Alignment.Frenet => Fault.Of(RhinoReason.Unsupported, Alignment),
         };
 
     public static Fin<Rail> Along(BrepEdge edge) => Conversions.Required(toSeq(edge.TrimIndices()).Head, subject: edge.ComponentIndex()).Bind(trim => Along(edge.Brep.Trims[trim]));

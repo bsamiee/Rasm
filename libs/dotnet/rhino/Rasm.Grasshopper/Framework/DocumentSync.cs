@@ -12,6 +12,7 @@ using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.FileIO;
 
@@ -55,113 +56,98 @@ public sealed record SynchronizedFrame<T>(ArchiveFrame<T> RhinoFrame, DocumentVa
 
     public IO<Unit> Follow(RhinoDoc rhino, Document grasshopper, HostEvent<Unit> rhinoChanged)
         => Scopes.Owned(
-            from syncing in atomIO((Active: false, Entered: false))
-            from alive in atomIO(value: true)
-            from rhinoClosed in DocumentEvents.Closing.WithHeadless().In(rhino).Subscribe(_ => ignore(alive.Swap(static _ => false)))
+            from changes in Scopes.Acquired(IO.lift(() => new Updates(grasshopper)), static updates => IO.lift(updates.Close))
+            from rhinoClosed in DocumentEvents.Closing.WithHeadless().In(rhino).Subscribe(_ => changes.Close())
             from grasshopperClosed in HostEvent.Of<DocumentStateEventArgs>(
-                    handler => grasshopper.StateChanged += handler,
-                    handler => grasshopper.StateChanged -= handler)
-                .Subscribe(args => ignore(args.NewState is DocumentState.Closing or DocumentState.Closed && alive.Swap(static _ => false)))
-            from push in rhinoChanged.Within(_ => Guarded(syncing, alive, grasshopper, PushToGrasshopper(rhino, grasshopper)))
-            from pull in DocumentValues.Changed(grasshopper, GrasshopperKey)
-                .Within(_ => Guarded(syncing, alive, grasshopper, PullFromGrasshopper(rhino, grasshopper)))
+                handler => grasshopper.StateChanged += handler, handler => grasshopper.StateChanged -= handler)
+                .Choose(static args => Conversions.Present(args.NewState is DocumentState.Closing or DocumentState.Closed, unit)).Subscribe(_ => changes.Close())
+            from push in rhinoChanged.Within(_ => changes.Queue(PushToGrasshopper(rhino, grasshopper)))
+            from pull in DocumentValues.Changed(grasshopper, GrasshopperKey).Within(_ => changes.Queue(PullFromGrasshopper(rhino, grasshopper)))
             select unit).Map(unit);
 
     private IO<T> ReadRhino(RhinoDoc rhino)
         => use(static () => new FileWriteOptions()).Bind(options => RhinoFrame.Held(rhino, options)).Bracket().OnMainThread;
 
-    private static IO<Unit> Guarded(Atom<(bool Active, bool Entered)> syncing, Atom<bool> alive, Document grasshopper, IO<Unit> sync)
-        => Scopes.Acquired(
-                IO.lift(() => alive.Value
-                    && grasshopper.State is not (DocumentState.Closing or DocumentState.Closed)
-                    && syncing.Swap(static held => held.Active ? (true, false) : (true, true)).Entered),
-                entered => when(entered, syncing.SwapIO(static _ => (false, false)).Map(unit)).As())
-            .Bind(entered => when(entered, sync).As())
-            .Bracket();
+    private sealed class Updates(Document document) {
+        private readonly Ref<Option<Seq<IO<Unit>>>> _pending = Ref(Option<Seq<IO<Unit>>>.None);
+        private readonly Atom<bool> _alive = Atom(value: true);
+
+        internal void Close() => ignore(_alive.Swap(static _ => false));
+
+        internal IO<Unit> Queue(IO<Unit> work)
+            => _pending.Exchange(queue => Some(queue.IfNone([]).Add(work))).Bind(prior => prior.IsSome ? unitIO : Drain).Uninterrupted;
+
+        private IO<Unit> Drain
+            => _pending.Exchange(static state => state.Filter(static queue => !queue.IsEmpty).Map(static queue => queue.Tail))
+                .Bind(prior => prior.Bind(static queue => queue.Head).Match(
+                    Some: work => IO.lift(() => _alive.Value && document.State is not (DocumentState.Closing or DocumentState.Closed))
+                        .Bind(active => active ? work : unitIO).Ensuring(Drain),
+                    None: static () => unitIO));
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DocumentSync {
-
-    // --- [STATE]
-
-    public static IO<DocumentLink> Current
-        => IO.lift(static () => ReadLink(shuttingDown: false, closingSerial: None)).OnMainThread;
+    public static IO<DocumentLink> Current => IO.lift(static () => ReadLink(shuttingDown: false, closingSerial: None)).OnMainThread;
 
     public static IO<Option<DocumentBag>> Bag => IO.lift(static () => Optional(Editor.Instance?.Documents)).OnMainThread;
 
-    // --- [STREAMS]
+    public static HostEvent<DocumentLink> Links { get; } = new HostEvent<DocumentLink>(nameof(Links), Observe)
+        .Distinct(static _ => unit, static link => (link.Rhino.Map(static doc => doc.RuntimeSerialNumber), link.Grasshopper.Map(static doc => doc.Identity), link.Visibility));
 
-    public static HostEvent<DocumentLink> Links { get; } = new(nameof(Links), static deliver => Scopes.Owned(
-        from state in atomIO((ShuttingDown: false, ClosingSerial: Option<uint>.None))
-        from last in atomIO((Key: Option<(Option<uint> Rhino, Option<Guid> Grasshopper, EditorVisibility Visibility)>.None, Fresh: false))
-        from editorRef in atomIO((Held: Option<Editor>.None, Changed: false))
-        from documentRef in atomIO((Held: Option<Guid>.None, Changed: false))
-        from editorSlot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-        from documentSlot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-        from cleanup in Scopes.Released(Scopes.Clear(documentSlot) >> Scopes.Clear(editorSlot))
-        let emit = IO.lift(() => {
-            (bool shuttingDown, Option<uint> closingSerial) = state.Value;
-            DocumentLink link = ReadLink(shuttingDown, closingSerial);
-            (Option<uint> Rhino, Option<Guid> Grasshopper, EditorVisibility Visibility) key = (
-                link.Rhino.Map(static doc => doc.RuntimeSerialNumber),
-                link.Grasshopper.Map(static doc => doc.Identity),
-                link.Visibility);
-            return Conversions.Present(last.Swap(held => held.Key == Some(key) ? (held.Key, false) : (Some(key), true)).Fresh, link).Iter(deliver);
-        }).OnMainThread
-        let attachDocument = IO.lift(static () => Editor.Instance is { Documents: { Count: > 0 } bag } ? Optional(bag.Current) : Option<Document>.None)
-            .Bind(active => active.Match(
-                Some: doc => documentRef.Swap(held => held.Held == Some(doc.Identity) ? (held.Held, false) : (Some(doc.Identity), true)).Changed
-                    ? Scopes.Replace(
-                        documentSlot,
-                        HostEvent.Of<DocumentStateEventArgs>(handler => doc.StateChanged += handler, handler => doc.StateChanged -= handler)
-                            .Within(_ => emit))
-                    : unitIO,
-                None: () => documentRef.Swap(static held => held.Held.IsSome ? (Option<Guid>.None, true) : (Option<Guid>.None, false)).Changed
-                    ? Scopes.Clear(documentSlot)
-                    : unitIO)).OnMainThread
-        let attachEditor = IO.lift(static () => Optional(Editor.Instance).Filter(static editor => !editor.IsDisposed))
-            .Bind(current => current.Match(
-                Some: editor => editorRef.Swap(held => held.Held.Exists(existing => ReferenceEquals(existing, editor)) ? (held.Held, false) : (Some(editor), true)).Changed
-                    ? Scopes.Replace(
-                        editorSlot,
-                        from shown in HostEvent.Of<EventArgs>(handler => editor.Shown += handler, handler => editor.Shown -= handler)
-                            .Within(_ => attachDocument >> emit)
-                        from focused in HostEvent.Of<EventArgs>(handler => editor.GotFocus += handler, handler => editor.GotFocus -= handler)
-                            .Within(_ => emit)
-                        from closing in HostEvent.Of<CancelEventArgs>(handler => editor.Closing += handler, handler => editor.Closing -= handler)
-                            .Within(_ => emit, Delivery.Posted)
-                        from closed in HostEvent.Of<EventArgs>(handler => editor.Closed += handler, handler => editor.Closed -= handler)
-                            .Within(_ => documentRef.SwapIO(static _ => (Option<Guid>.None, false)).Map(unit) >> Scopes.Clear(documentSlot) >> emit, Delivery.Posted)
-                        from resized in HostEvent.Of<EventArgs>(handler => editor.WindowStateChanged += handler, handler => editor.WindowStateChanged -= handler)
-                            .Within(_ => emit)
-                        from canvasDoc in HostEvent.Of<EventHandler, Unit>(
-                                handler => editor.Canvas.DocumentChanged += handler,
-                                handler => editor.Canvas.DocumentChanged -= handler,
-                                static next => (_, _) => next(unit))
-                            .Within(_ => attachDocument >> emit)
-                        from bagChanged in DocumentBags.Changed(editor.Documents).Within(_ => attachDocument >> emit)
-                        from bagModified in DocumentBags.DocumentModified(editor.Documents).Within(_ => emit)
-                        select unit) >> attachDocument
-                    : attachDocument,
-                None: () => editorRef.Swap(static held => held.Held.IsSome ? (Option<Editor>.None, true) : (Option<Editor>.None, false)).Changed
-                    ? Scopes.Clear(documentSlot) >> Scopes.Clear(editorSlot)
-                    : unitIO)).OnMainThread
-        from activated in DocumentEvents.Activated.Within(_ => IO.lift(() => ignore(state.Swap(static held => held with { ClosingSerial = None }))) >> attachEditor >> emit)
-        from rhinoClosing in DocumentEvents.Closing.Within(args => IO.lift(() => ignore(state.Swap(held => held with { ClosingSerial = Some(args.DocumentSerialNumber) }))) >> emit)
-        from appClosing in HostLifecycle.Closing.Within(_ => IO.lift(() => ignore(state.Swap(static held => held with { ShuttingDown = true }))) >> emit)
-        from editorReady in Readiness.Changed.Within(stage => when(stage >= LoadState.Editor, attachEditor >> emit).As())
-        from attached in attachEditor >> emit
-        select unit).Map(unit));
+    private static IO<Unit> Observe(Action<DocumentLink> deliver)
+        => Scopes.Owned(
+            from scope in IO.env
+            from state in atomIO((ShuttingDown: false, ClosingSerial: Option<uint>.None))
+            from editors in IO.lift(static () => Ref(Option<Owned<Editor>>.None))
+            from documents in IO.lift(static () => Ref(Option<Owned<Document>>.None))
+            from cleanup in Scopes.Released(Scopes.Clear(documents) >> Scopes.Clear(editors))
+            let emit = IO.lift(() => {
+                (bool shuttingDown, Option<uint> closingSerial) = state.Value;
+                deliver(ReadLink(shuttingDown, closingSerial));
+            }).OnMainThread
+            let refresh = IO.lift(static () => ActiveDocument(Editor.Instance))
+                .Bind(active => Watch(documents, active, document =>
+                    HostEvent.Of<DocumentStateEventArgs>(handler => document.StateChanged += handler, handler => document.StateChanged -= handler).Within(_ => emit)))
+                .Scoped(Some(scope)).OnMainThread >> emit
+            let attach = IO.lift(static () => Optional(Editor.Instance).Filter(static editor => !editor.IsDisposed))
+                .Bind(current => Watch(editors, current, editor => EditorEvents(editor, refresh, emit))).Scoped(Some(scope)).OnMainThread >> refresh
+            from activated in DocumentEvents.Activated.Within(_ => state.SwapIO(static held => held with { ClosingSerial = None }).Map(unit) >> attach)
+            from closing in DocumentEvents.Closing.Within(args => state.SwapIO(held => held with { ClosingSerial = Some(args.DocumentSerialNumber) }).Map(unit) >> emit)
+            from shutdown in HostLifecycle.Closing.Within(_ => state.SwapIO(static held => held with { ShuttingDown = true }).Map(unit) >> emit)
+            from ready in Readiness.Changed.Within(stage => when(stage >= LoadState.Editor, attach).As())
+            from attached in attach
+            select unit).Map(unit);
+
+    private static IO<Unit> Watch<T>(Ref<Option<Owned<T>>> slot, Option<T> target, Func<T, IO<Unit>> listen) where T : class
+        => target.Match(
+            Some: current => slot.Value.Exists(held => ReferenceEquals(held.Value, current))
+                ? unitIO : Scopes.Replace(slot, listen(current).Map(_ => current)).Map(unit),
+            None: () => Scopes.Clear(slot));
+
+    private static IO<Unit> EditorEvents(Editor editor, IO<Unit> refresh, IO<Unit> emit)
+        => from shown in HostEvent.Of<EventArgs>(handler => editor.Shown += handler, handler => editor.Shown -= handler).Within(_ => refresh)
+           from focused in HostEvent.Of<EventArgs>(handler => editor.GotFocus += handler, handler => editor.GotFocus -= handler).Within(_ => emit)
+           from closing in HostEvent.Of<CancelEventArgs>(handler => editor.Closing += handler, handler => editor.Closing -= handler).Within(_ => emit, Delivery.Posted)
+           from closed in HostEvent.Of<EventArgs>(handler => editor.Closed += handler, handler => editor.Closed -= handler).Within(_ => refresh, Delivery.Posted)
+           from resized in HostEvent.Of<EventArgs>(handler => editor.WindowStateChanged += handler, handler => editor.WindowStateChanged -= handler).Within(_ => emit)
+           from canvas in HostEvent.Of<EventHandler, Unit>(handler => editor.Canvas.DocumentChanged += handler, handler => editor.Canvas.DocumentChanged -= handler,
+               static next => (_, _) => next(unit)).Within(_ => refresh)
+           from changed in DocumentBags.Changed(editor.Documents).Within(_ => refresh)
+           from modified in DocumentBags.DocumentModified(editor.Documents).Within(_ => emit)
+           select unit;
+
+    private static Option<Document> ActiveDocument(Editor? editor)
+        => editor is { IsDisposed: false, Documents: { Count: > 0 } bag }
+            ? Optional(bag.Current).Filter(static doc => doc.State is not (DocumentState.Closing or DocumentState.Closed))
+            : None;
 
     private static DocumentLink ReadLink(bool shuttingDown, Option<uint> closingSerial) {
         Editor? editor = Editor.Instance;
         bool Opened(RhinoDoc document) => !closingSerial.Exists(serial => serial == document.RuntimeSerialNumber);
         Option<RhinoDoc> rhino = Optional(RhinoDoc.ActiveDoc).Filter(Opened) || Optional(editor?.CurrentDocument).Filter(Opened);
-        Option<Document> grasshopper = editor is { IsDisposed: false, Documents: { Count: > 0 } bag }
-            ? Optional(bag.Current).Filter(static doc => doc.State is not (DocumentState.Closing or DocumentState.Closed))
-            : None;
+        Option<Document> grasshopper = ActiveDocument(editor);
         EditorVisibility visibility = (shuttingDown, editor) switch {
             (true, _) => EditorVisibility.ShuttingDown,
             (_, null or { IsDisposed: true }) => EditorVisibility.Closed,

@@ -32,13 +32,13 @@ public static class ContainerImages {
                 : throw new InvalidDataException($"{ManifestName} {ImagePath}.{image.Name} must specify an image with a SHA-256 digest."),
             StringComparer.Ordinal);
 
-        static bool HasDigest(string reference) {
+        static bool HasDigest(ReadOnlySpan<char> reference) {
             const string Algorithm = "@sha256:";
-            int separator = reference.IndexOf('@', StringComparison.Ordinal);
-            ReadOnlySpan<char> suffix = separator > 0 ? reference.AsSpan(separator) : [];
-            return suffix.Length == Algorithm.Length + SHA256.HashSizeInBytes * 2 &&
-                suffix.StartsWith(Algorithm, StringComparison.Ordinal) &&
-                !suffix[Algorithm.Length..].ContainsAnyExcept(s_hex);
+            int separator = reference.IndexOf('@');
+            int digest = separator + Algorithm.Length;
+            return separator > 0 && reference.Length - digest == SHA256.HashSizeInBytes * 2
+                && reference[separator..].StartsWith(Algorithm, StringComparison.Ordinal)
+                && !reference[digest..].ContainsAnyExcept(s_hex);
         }
     }
 }

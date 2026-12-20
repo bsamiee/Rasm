@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ClosedDispatch;
 
-public sealed class ClosedFallbackTests : CodeFixVerifier<CatchAllArmRule, CSharpCodeFix, CSharpCodeFixTest<CatchAllArmRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ClosedFallbackTests : CSharpRuleTest<CatchAllArmRule> {
     [Fact]
     public Task ReportsCatchAllWhenGeneratedSwitchCoversTheCases()
         => new CSharpCodeFixTest<CatchAllArmRule, CSharpCodeFix> {
@@ -282,8 +281,8 @@ public sealed class ClosedFallbackTests : CodeFixVerifier<CatchAllArmRule, CShar
 
     [Fact]
     public Task NamesTheCasesATypedCatchAllHidesWithoutAFix()
-        => new CSharpCodeFixTest<CatchAllArmRule, CSharpCodeFix> {
-            TestCode = $$"""
+        => VerifyUnfixedAsync(
+            $$"""
         {{Closed}}
         internal static class Switches {
             internal static double Typed(Work work) => work switch { Work.Frame => 1d, Work.Data => 2d, {|#0:Work => 0d|} };
@@ -293,11 +292,7 @@ public sealed class ClosedFallbackTests : CodeFixVerifier<CatchAllArmRule, CShar
             private static double Measured(Work work) => work is Work.Data ? 1d : 0d;
         }
         """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-            ExpectedDiagnostics = {
-                Diagnostic("TRZ3004").WithLocation(0).WithArguments("Catch-all arm", "Work", "name `Work.Guide` in an arm of its own"),
-            },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            Diagnostic("TRZ3004").WithLocation(0).WithArguments("Catch-all arm", "Work", "name `Work.Guide` in an arm of its own"));
 
     [Fact]
     public Task AsksForASwitchExpressionWhereTheCompilerChecksNoCoverage()

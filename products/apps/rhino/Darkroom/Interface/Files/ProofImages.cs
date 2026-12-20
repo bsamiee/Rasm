@@ -1,0 +1,140 @@
+using Rasm.Skia.Controls.Images;
+using Darkroom.Interface.Picture;
+using Darkroom.Output;
+using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
+using Rasm.Imaging.Files;
+using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Quantization;
+using Rasm.Imaging.Tone;
+using Rasm.Imaging;
+using Rasm.Metal.Frames;
+using Rasm.Metal;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.UI.Panes;
+using Rasm.RhinoCommon.Viewport.Cameras;
+using Rasm.Skia.Accessibility;
+using Rasm.Skia.Interfaces;
+using Rasm.Skia.Media;
+using Rasm.Storage.Files;
+using Rhino.Render;
+using Rhino;
+using SkiaSharp;
+using System.Globalization;
+using System.Numerics;
+
+namespace Darkroom.Interface.Files;
+
+internal static class ProofImages {
+    private static readonly ColorEncoding s_linear = ColorEncoding.Srgb with { Transfer = new Transfer.Linear() };
+    private static readonly DisplayMapping.Coordinates s_coordinates = new(Some((Vector3.Zero, Vector3.One))) { UseAlpha = true };
+
+    private static readonly LevelRange s_unit = new(0f, 1f);
+    private static readonly SKColorSpace s_srgb = SKColorSpace.CreateSrgb();
+    private static readonly FileExtension s_tif = FileExtension.Create(".tif");
+    private static readonly FileExtension s_tiff = FileExtension.Create(".tiff");
+    internal static ItemPicture.Live Print(RhinoDoc doc, PlannedFile.Print print, OutputTarget target, EffectChain stack, LayerKey layer,
+        Option<DifferenceGain> difference = default, float exposure = 0f)
+        => new((print.Source, print.LegacyTime, stack, target, layer, difference, exposure), size => PictureCache.Of(doc).KeptProxy(doc, print.Source,
+            frame => IO.lift(frame.Print).Bind(output => Mapped(target.Proof(output with { Time = output.Time || print.LegacyTime }, stack, layer, difference),
+                size, difference.IsSome ? None : Mapping(target, layer), exposure))));
+
+    internal static LivePicture Displayed(ItemPicture.Live picture, string title, Option<DisplayMapping> mapping)
+        => new(picture) {
+            Rules = new() { Fit = ImageFit.Contain, Rendering = mapping.ForAll(static display => display is DisplayMapping.Color) ? ImageRendering.Auto : ImageRendering.CrispEdges },
+            Spoken = Accessible.Derived with { Role = AccessRole.Image, Label = title },
+        };
+
+    internal static LivePicture CoordinatePreview(DeliveryPlan plan, PlannedFile.Auxiliary file)
+        => Displayed(new ItemPicture.Live((plan.Key, file), size => Mapped(
+            from camera in IO.lift(file.Camera.ToFin(Fault.Of(DarkroomReason.Missing, nameof(CameraView))))
+            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+            from grade in IO.lift(file.LensFrame.Map(frame => plan.Grade(frame.Entry)).IfNone(() => plan.Stack))
+            from pixels in OutputExport.Coordinates(camera, grade, extent, file.Region)
+            select pixels, size, s_coordinates)), file.DisplayName, s_coordinates);
+
+    internal static Option<DisplayMapping> Mapping(OutputTarget target, LayerKey key) => key switch {
+        LayerKey.InverseDepth => Some<DisplayMapping>(new DisplayMapping.Distance(Reciprocal: true)),
+        LayerKey.Position => Some<DisplayMapping>(new DisplayMapping.Coordinates { UseAlpha = true }),
+        LayerKey.Channel { Source: RenderChannel.Standard { Channel: var channel } } => channel switch {
+            RenderWindow.StandardChannels.DistanceFromCamera => Some<DisplayMapping>(new DisplayMapping.Distance()),
+            RenderWindow.StandardChannels.NormalXYZ => Some<DisplayMapping>(new DisplayMapping.Normal()),
+            RenderWindow.StandardChannels.ObjectIds or RenderWindow.StandardChannels.MaterialIds => Some<DisplayMapping>(new DisplayMapping.Identifiers()),
+            _ => Some<DisplayMapping>(new DisplayMapping.Color(None)),
+        },
+        LayerKey.Matte => Some<DisplayMapping>(new DisplayMapping.Color(None)),
+        LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage when target.BitDepth.Levels.IsNone
+            || (target is OutputTarget.Heic { Depth: var depth } && depth == OutputDepth.UInt10) || target is OutputTarget.GainMap
+            => Some<DisplayMapping>(new DisplayMapping.Color(Some(ViewTransform.PbrNeutral)) { Unstated = Some(s_linear) }),
+        LayerKey.Beauty or LayerKey.Raw or LayerKey.Effect or LayerKey.Stage or LayerKey.Channel => None,
+    };
+
+    internal static IO<Seq<OutputProof.Sheet>> Read(FilePath path, bool coordinates, CultureInfo culture)
+        => path.Extension switch {
+            var format when format == Some(OutputTarget.Exr.Suffix) => ImageFile.ExrPlanes(path.To()).Bind(planes => {
+                bool multipart = planes.Head.Exists(first => planes.Exists(other => first.Part != other.Part));
+                return IO.lift(Fault.Unless(!planes.IsEmpty, ImagingReason.NoSamples, path))
+                    .Map(_ => planes.Map(plane => ExrSheet(path, plane, multipart, coordinates, culture)).Strict());
+            }),
+            var format when format == Some(s_tif) || format == Some(s_tiff) => ImageFile.Document.Sources(path).Map(layers => layers.IsEmpty
+                ? Flat(path, culture)
+                : new OutputProof.Sheet(DarkroomWords.Write(culture, "Files.Layer.Composite"), ImageFile.Read(path.To())).Cons(layers.Bind(source => {
+                    string label = string.Join(" / ", source.Path);
+                    return Seq(new OutputProof.Sheet(label, source.Pixels)) + source.Mask.Map(mask =>
+                        new OutputProof.Sheet(DarkroomWords.Write(culture, "Files.Layer.Mask", ("layer", label)), mask,
+                            Some<DisplayMapping>(new DisplayMapping.Scalar(ChannelSource.InputAlpha, Some(s_unit))))).ToSeq();
+                })).Strict()),
+            _ => IO.pure(Flat(path, culture)),
+        };
+
+    private static OutputProof.Sheet ExrSheet(FilePath path, ExrPlane plane, bool multipart, bool coordinates, CultureInfo culture) {
+        Option<string> name = plane.Name;
+        string label = string.Join(" / ", (Conversions.Present(multipart,
+            DarkroomWords.Write(culture, "Files.Proof.Part", ("part", plane.Part + 1))).ToSeq()
+            + plane.PartName.Filter(part => plane.Layer.Exists(layer => !string.Equals(part, layer, StringComparison.Ordinal))).ToSeq())
+            .Add(name.IfNone(() => plane.Channels is [var only] ? only : DarkroomWords.Write(culture, "Files.Layer.Picture"))));
+        DisplayMapping mapping = coordinates && plane.Components is { Count: 4 } components
+            && components.ToHashSet(StringComparer.Ordinal).SetEquals(["R", "G", "B", "A"]) ? s_coordinates : DisplayMapping.For(plane);
+        IO<PixelFrame> ReadChannel(Option<string> channel) => ImageFile.ReadPlane(path.To(), plane, channel);
+        return new OutputProof.Sheet(label, ReadChannel(plane.DefaultSample), mapping) {
+            Deep = plane.Deep,
+            Extent = plane.DisplayExtent,
+            Components = (plane.Channels.Count < 2 ? Seq<string>() : plane.Channels)
+                .Map(channel => (channel, ReadChannel(Some(channel)))).Strict(),
+        };
+    }
+
+    internal static string SheetNote(OutputProof.Sheet sheet, CultureInfo culture, Option<DisplayMapping> mapping = default)
+        => string.Join(" · ", sheet.Extent.Map(size => DarkroomWords.Write(culture, "Frame.Pixels", ("w", size.Width), ("h", size.Height))).ToSeq()
+            .Add(sheet.Deep ? DarkroomWords.Write(culture, "Files.Proof.Deep") : MappingNote(mapping || sheet.Mapping, culture)));
+
+    internal static string MappingNote(Option<DisplayMapping> mapping, CultureInfo culture)
+        => DarkroomWords.Write(culture, mapping.Map(static display => display switch {
+            DisplayMapping.Distance { Reciprocal: true } => "Files.Proof.InverseDistance",
+            DisplayMapping.Distance => "Files.Proof.Distance",
+            DisplayMapping.Normal => "Files.Proof.Normal",
+            DisplayMapping.Coordinates { Interval.IsSome: true } => "Files.Proof.Coordinates",
+            DisplayMapping.Coordinates => "Files.Proof.Position",
+            DisplayMapping.Identifiers => "Files.Proof.Identifiers",
+            DisplayMapping.Scalar { Interval.IsSome: true } => "Files.Proof.Mask",
+            DisplayMapping.Scalar => "Files.Proof.Scalar",
+            DisplayMapping.Color { Formation.IsSome: true } => "Files.Proof.ToneMapped",
+            DisplayMapping.Color => "Files.Proof.Display",
+        }).IfNone("Files.Proof.Display"));
+
+    private static Seq<OutputProof.Sheet> Flat(FilePath path, CultureInfo culture) => Seq(new OutputProof.Sheet(DarkroomWords.Write(culture, "Files.Layer.AllInFile"), ImageDecoding.Read(path.To())));
+
+    internal static IO<Rasm.Skia.Media.ImageSource> Mapped(IO<PixelFrame> frame, SKSizeI size, Option<DisplayMapping> mapping = default, float exposure = 0f)
+        => (from opened in frame
+            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
+            let display = mapping.IfNone(() => DisplayMapping.For(opened))
+            let mode = display is DisplayMapping.Color color ? color with { Exposure = exposure } : display
+            from pass in mode.Preview(opened, extent)
+            from encoder in PassEncoder.Default
+            from pixels in pass is PixelPass.Image { Source: Rasm.Imaging.Pixels.ImageSource.Frame direct } ? IO.pure(direct.Data) : encoder.ReadBack(pass)
+            from lease in use(IO.lift(encoder.Textures.Leased(pixels)))
+            from source in IO.lift(MetalImages.Backed(lease, s_srgb))
+            select source).Bracket();
+
+}

@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ThrowingForm;
 
-public sealed class BypassedFactoryTests : CodeFixVerifier<BypassedFactoryRule, CSharpCodeFix, CSharpCodeFixTest<BypassedFactoryRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class BypassedFactoryTests : CSharpRuleTest<BypassedFactoryRule> {
     [Fact]
     public Task RequiresAFactoryThatTestsWhatTheConstructorTakes()
         => VerifyAnalyzerAsync(

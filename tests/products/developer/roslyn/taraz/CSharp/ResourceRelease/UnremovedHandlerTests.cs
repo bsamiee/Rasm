@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
 
-public sealed class UnremovedHandlerTests : CodeFixVerifier<UnremovedHandlerRule, CSharpCodeFix, CSharpCodeFixTest<UnremovedHandlerRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class UnremovedHandlerTests : CSharpRuleTest<UnremovedHandlerRule> {
     [Fact]
     public Task ReplacingAFieldBeforeDisposalLeavesItsOriginalDelegateSubscribed()
         => VerifyAnalyzerAsync("""

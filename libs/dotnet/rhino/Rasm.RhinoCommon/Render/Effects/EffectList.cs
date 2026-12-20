@@ -45,7 +45,7 @@ public closed record ListEdit {
     public sealed record CopiedFrom(RenderSettings Settings) : ListEdit;
 
     public static Fin<ListEdit> State<TEffect, TState>(TState state)
-        where TEffect : DefinedEffect<TEffect, TState>, IDefinesEffect<TState>, new() where TState : notnull
+        where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
         => from effect in Conversions.Required(typeof(TEffect).GetCustomAttribute<CustomPostEffectAttribute>(), subject: typeof(TEffect))
            from definition in DefinedEffect<TEffect, TState>.PreparedDefinition()
            from encoded in Try.lift(() => EffectList.Encoded(state, definition.Codec)).Run()
@@ -83,7 +83,7 @@ public static class EffectList {
         };
 
     public static IO<TState> State<TEffect, TState>(EffectListSource source)
-        where TEffect : DefinedEffect<TEffect, TState>, IDefinesEffect<TState>, new() where TState : notnull
+        where TEffect : DefinedEffect<TEffect, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull
         => from definition in IO.lift(DefinedEffect<TEffect, TState>.PreparedDefinition)
            from found in Parameter(source, typeof(TEffect).GUID, StateParameter)
            from state in IO.lift(found.Map(value => Conversions.Cast<string>(value, typeof(TEffect)).Bind(text => Decoded(text, definition.Codec)))
@@ -113,24 +113,35 @@ public static class EffectList {
         => RenderSettingsSource.Part(static held => held.PostEffects, edits.Map(Stepped));
 
     private static Step<PostEffectCollection> Stepped(ListEdit edit)
-        => edit switch {
-            ListEdit.Switched { Effect: var id, On: var on, Shown: var shown } => Step.Write<PostEffectCollection>(effects =>
-                Data(effects, id).Bind(data => IO.lift(() => ignore((data.On, data.Shown) = (on, shown))))),
-            ListEdit.Selected { ToneMapper: var id } => Step.Write<PostEffectCollection>(effects =>
+        => Step.Write<PostEffectCollection>(effects => edit switch {
+            ListEdit.Switched { Effect: var id, On: var on, Shown: var shown } =>
+                Data(effects, id).Bind(data => IO.lift(() => ignore((data.On, data.Shown) = (on, shown)))),
+            ListEdit.Selected { ToneMapper: var id } =>
                 from data in Data(effects, id)
                 let stage = data.Type
                 from valid in IO.lift(Fault.Unless(stage is PostEffectType.ToneMapping, RhinoReason.Mismatched, (id, stage)))
                 from selected in IO.lift(() => effects.SetSelectedPostEffect(ToneMappingStage, id))
-                select unit),
-            ListEdit.Ordered { Effects: var ids } => Step.Write<PostEffectCollection>(effects => Ordered(effects, ids)),
-            ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Step.Write<PostEffectCollection>(effects =>
-                Data(effects, id).Bind(data => new ParameterOwner.Effect(data).Write(name, value))),
-            ListEdit.StateParameter state => Step.Write<PostEffectCollection>(effects => Stated(effects, state)),
-            ListEdit.CopiedFrom { Settings: var other } => Step.Write<PostEffectCollection>(effects =>
-                Collected(other, copied => IO.lift(() => effects.CopyFrom(copied)) >> OrderedLike(effects, copied))),
-        };
+                select unit,
+            ListEdit.Ordered { Effects: var ids } => Ordered(effects, ids),
+            ListEdit.Parameter { Effect: var id, Name: var name, Value: var value } => Data(effects, id).Bind(data => new ParameterOwner.Effect(data).Write(name, value)),
+            ListEdit.StateParameter state => Stated(effects, state),
+            ListEdit.CopiedFrom { Settings: var other } => Collected(other, copied => IO.lift(() => effects.CopyFrom(copied)) >> OrderedLike(effects, copied)),
+        });
 
     internal static IO<Unit> OrderedLike(RenderSettings target, RenderSettings source) => Collected(source, prior => Collected(target, effects => OrderedLike(effects, prior)));
+
+    internal static IO<Unit> Restore(RenderSettings prior, RenderSettings applied, RenderSettings current) {
+        static IO<Seq<(Guid Id, uint State, bool Selected)>> States(RenderSettings settings) => Collected(settings, effects =>
+            from data in Scopes.Acquired(Calls.Many(() => effects, minimum: 0))
+            let selected = Selected(effects)
+            select data.Map(row => (row.Id, row.DataCRC(0u), row.Id == selected)).Strict());
+
+        return from before in States(prior)
+               from written in States(applied)
+               from restored in before == written ? unitIO : States(current).Bind(live => live == written
+                   ? Staged(new ListEdit.CopiedFrom(prior)).Run(current).Map(unit) : unitIO)
+               select unit;
+    }
 
     private static IO<Unit> OrderedLike(PostEffectCollection target, PostEffectCollection source)
         => Order(source).Bind(expected => Order(target).Bind(actual => expected == actual ? unitIO : Ordered(target, expected)));

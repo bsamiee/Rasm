@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.CallResult;
 
-public sealed class LoadedPlugInIdTests : CodeFixVerifier<LoadedPlugInIdRule, RhinoCodeFix, CSharpCodeFixTest<LoadedPlugInIdRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class LoadedPlugInIdTests : CodeFixVerifier<CallResultRule, RhinoCodeFix, CSharpCodeFixTest<CallResultRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task ASecondLoadNeedsItsOwnNonemptyIdentity()
         => VerifyAnalyzerAsync("""
@@ -31,7 +31,7 @@ public sealed class LoadedPlugInIdTests : CodeFixVerifier<LoadedPlugInIdRule, Rh
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("selected"));
+        Diagnostic("TRZ2026").WithLocation(0).WithArguments("selected"));
 
     [Fact]
     public Task OnlyAGuardOnTheReturnedIdMakesTheSuccessArmSafe()
@@ -49,5 +49,5 @@ public sealed class LoadedPlugInIdTests : CodeFixVerifier<LoadedPlugInIdRule, Rh
             };
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("id"));
+        Diagnostic("TRZ2026").WithLocation(0).WithArguments("id"));
 }

@@ -25,19 +25,22 @@ inline auto gamut_check_applied(const float3 color) -> float3 {
 inline auto gamut_compression_applied(const float3 color, const Gamut_compression_parameters parameters) -> float3 {
     const float achromatic = metal::max3(color.r, color.g, color.b);
     const float reach = metal::abs(achromatic);
-    const float3 threshold = float3(parameters.threshold);
-    const float3 distance = reach > 0.0F ? metal::copysign(1.0F, achromatic) - color / reach : float3(0.0F);
-    const bool3 in_gamut = distance <= threshold;
-    const auto compressed = [&] {
+    const auto mapped = [&] {
+        const float3 threshold = float3(parameters.threshold);
         const float3 scale = float3(parameters.scale);
-        const bool inverted = parameters.inverted != 0U;
+        const bool inverse = parameters.inverted != 0U;
+        const float3 distance = metal::copysign(1.0F, achromatic) - color / reach;
         const float3 over = metal::max((distance - threshold) / scale, 0.0F);
-        const float3 bounded = metal::min(over, 1.0F);
-        const float3 raised = metal::fast::powr(inverted ? bounded : 1.0F / metal::max(over, 1.0F) * bounded, parameters.power);
-        const float3 base = inverted ? metal::select(1.0F - raised, float3(1.0F), over >= 1.0F) : 1.0F + raised;
-        const float3 fraction = bounded * metal::fast::powr(base, -1.0F / parameters.power);
-        return metal::select(metal::fma(metal::fma(scale, fraction, threshold), float3(-reach), float3(achromatic)), color, in_gamut || (inverted && over >= 1.0F));
+        const bool3 active = distance > threshold && (!inverse || over < 1.0F);
+        const auto bent = [&] {
+            const float3 unit = metal::min(over, 1.0F);
+            const float3 base = inverse ? metal::select(float3(0.0F), unit, active) : unit / metal::max(over, 1.0F);
+            const float3 denominator = 1.0F + (inverse ? -1.0F : 1.0F) * metal::powr(base, parameters.power);
+            const float3 shaped = unit * metal::powr(denominator, -1.0F / parameters.power);
+            return metal::select(color, metal::fma(metal::fma(scale, shaped, threshold), float3(-reach), float3(achromatic)), active);
+        };
+        return metal::any(active) ? bent() : color;
     };
-    return reach == 0.0F ? float3(0.0F) : metal::all(in_gamut) ? color : compressed();
+    return reach > 0.0F ? mapped() : float3(0.0F);
 }
 #endif

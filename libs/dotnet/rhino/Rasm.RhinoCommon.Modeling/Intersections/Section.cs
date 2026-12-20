@@ -54,11 +54,6 @@ public sealed record Section(FrameArray Planes) : IOperation<SectionSubject, Sec
 
     public IO<SectionShapes> Run(Conditions conditions, SectionSubject subject) {
         Tolerances tolerances = conditions.Tolerances;
-        Seq<GeometryBase> guides = Planes switch {
-            FrameArray.Along along => [.. along.Rail.Guides, subject.Source],
-            FrameArray.OnSurface on => [on.Surface, subject.Source],
-            FrameArray.Through or FrameArray.Linear or FrameArray.Grid or FrameArray.Polar => [subject.Source],
-        };
         IO<SectionShapes> sections =
             from valid in IO.lift(() => Fault.Unless(subject is not SectionSubject.Shape { Geometry: PointCloud or InstanceReferenceGeometry },
                 RhinoReason.Mismatched, subject.Source.ObjectType))
@@ -67,12 +62,12 @@ public sealed record Section(FrameArray Planes) : IOperation<SectionSubject, Sec
             from token in cancelToken
             from intersect in Prepared(subject, tolerances.Absolute, token)
             from cuts in stations.Map(static (station, index) => (station.Frame, Index: index)).MapM(row =>
-                from cut in IO.lift(() => intersect(row.Frame))
-                from curves in Scopes.Acquired(Calls.Many(() => cut.Curves, minimum: 0))
+                from cut in Shapes.Captured(() => intersect(row.Frame), static result => result.Curves ?? [])
                 from accepted in IO.lift(token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(cut.Accepted, RhinoReason.Declined, row.Frame, row.Index))
+                from curves in Calls.Many(() => cut.Curves, minimum: 0)
                 select (Plane: row.Frame, Curves: curves, Points: Conversions.Rows(cut.Points))).BracketFail()
             select new SectionShapes(cuts);
-        return subject is SectionSubject.Instance ? sections.Bracket().OnMainThread : Calls.OnGeometry(guides, sections.Bracket());
+        return subject is SectionSubject.Instance ? sections.Bracket().OnMainThread : Calls.OnGeometry(Planes.Guides.Add(subject.Source), sections.Bracket());
     }
 
     private IO<Func<Plane, (bool Accepted, Curve[] Curves, Point3d[] Points)>> Prepared(SectionSubject subject, double tolerance, CancellationToken token)

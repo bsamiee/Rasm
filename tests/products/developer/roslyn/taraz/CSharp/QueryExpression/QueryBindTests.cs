@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.QueryExpression;
 
-public sealed class QueryBindTests : CodeFixVerifier<QueryBindRule, CSharpCodeFix, CSharpCodeFixTest<QueryBindRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class QueryBindTests : CSharpRuleTest<QueryBindRule> {
     [Fact]
     public Task KeepsTheReceiverWithTheContinuationAndItsEnclosingScope()
         => VerifyCodeFixAsync(

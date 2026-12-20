@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
-public sealed class StaticAppKitStateTests : CodeFixVerifier<StaticAppKitStateRule, CSharpCodeFix, CSharpCodeFixTest<StaticAppKitStateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class StaticAppKitStateTests : CSharpRuleTest<StaticAppKitStateRule> {
     [Fact]
     public Task AStaticInitializerTouchesAppKitOnlyWhenItEvaluatesTheColor()
         => VerifyAnalyzerAsync(

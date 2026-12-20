@@ -1,5 +1,6 @@
 #include <metal_stdlib>
 
+#include "graphics/effects/lighting.h"
 #include "graphics/shading/geometry.h"
 #include "materials/scattering.h"
 #include "materials/surface_words.h"
@@ -67,19 +68,20 @@ static inline auto studio_radiance(const device shader_finish_studio& studio, co
         const auto emitter = [&](const uint slot, const float3 flux) {
             const shader_finish_light light = lights[slot];
             const float3 axis = light.direction.xyz;
+            const float radius = 2.0F * metal::sin(0.5F * light.direction.w);
+            const float cap = radius * radius;
             const auto extended = [&] {
-                const float radius = 2.0F * metal::sin(0.5F * light.direction.w);
-                const float cap = radius * radius;
                 const float area = M_PI_F * cap;
                 const float2 rotation = unit_draws(pcg(uint3(studio.sample_seed, slot + 1U, 0U))).xy;
                 const float2 sample = shading::progressive_sample(ordinal, rotation);
                 const float3 ray = shading::cone_offset(shading::basis(axis), 0.5F * cap * sample.y, sample.x);
-                const float3 direct = evaluate(ray) / (1.0F + area * openpbr::openpbr_pdf(lobes, ray));
+                const float3 direct = evaluate(ray) / metal::fma(area, openpbr::openpbr_pdf(lobes, ray), 1.0F);
                 const bool inside = visible && metal::length_squared(axis - direction) <= cap;
-                const float measure = (lobe & openpbr::OpenPBR_BsdfLobeTypeSpecular) == 0U ? safe_div(1.0F, density) : 0.0F;
-                return direct + (inside ? throughput / (measure + area) : float3(0.0F));
+                const bool delta = (lobe & openpbr::OpenPBR_BsdfLobeTypeSpecular) != 0U;
+                const float inverse_measure = delta ? 1.0F / area : density / metal::fma(area, density, 1.0F);
+                return direct + (inside ? throughput * inverse_measure : float3(0.0F));
             };
-            return flux + light.color.rgb * (light.direction.w > 0.0F ? extended() : evaluate(axis));
+            return flux + light.color.rgb * (cap > 0.0F ? extended() : evaluate(axis));
         };
         return total + fold(0U, studio.lights, 1U, throughput * sky, emitter);
     };
@@ -94,31 +96,27 @@ static inline auto studio_radiance(const device shader_finish_studio& studio, co
     const auto size = metal::length(moment);
     const float2 axis = metal::select(float2(moment.y, size - moment.x), float2(size + moment.x, moment.y), moment.x >= 0.0F);
     const float3 tangent = relief.frame * float3(safe_normalize(axis), 0.0F);
-    const auto frame = [&](const float3 perturbed) {
+    const auto frame = [&](const float3 perturbed, const float3 heading) {
         const float projected = metal::dot(perturbed, horizon);
         const float3 tilt = metal::fma(-projected, horizon, perturbed);
         const float front = metal::max(FLT_EPSILON, metal::dot(horizon, studio.view.xyz));
         const float facing = metal::dot(tilt, studio.view.xyz);
         const float limit = metal::sqrt(facing * facing + front * front * metal::length_squared(tilt)) - facing;
         const float3 normal = safe_normalize(front * tilt + metal::max(projected * front, limit) * horizon);
-        return metal::length_squared(metal::cross(normal, tangent)) > FLT_EPSILON ? openpbr::openpbr_make_basis(normal, tangent, 1.0F) : openpbr::openpbr_make_basis(normal);
+        return metal::length_squared(metal::cross(normal, heading)) > FLT_EPSILON ? openpbr::openpbr_make_basis(normal, heading, 1.0F) : openpbr::openpbr_make_basis(normal);
     };
     const float aspect = 1.0F - 0.9F * metal::saturate(size);
-    const float alpha = sample.roughness * sample.roughness;
-    const float2 width = metal::min(alpha * alpha * float2(1.0F / aspect, aspect), 1.0F);
-    const float root = metal::sqrt(metal::saturate(finish.dielectric_f0));
-    const float index = safe_div(1.0F + root, 1.0F - root, FLT_MAX);
+    const float2 width = metal::min(roughness_variance(sample.roughness) * float2(1.0F / aspect, aspect), 1.0F);
     auto inputs = openpbr::openpbr_make_default_resolved_inputs();
     inputs.base_color = sample.color.rgb;
     inputs.base_metalness = sample.metalness;
     inputs.base_diffuse_roughness = finish.diffuse_roughness;
-    inputs.specular_ior = index;
+    inputs.specular_ior = dielectric_index(finish.dielectric_f0);
     inputs.specular_color = studio.specular.rgb;
-    inputs.specular_roughness = metal::sqrt(metal::sqrt(0.5F * (width.x + width.y)));
+    inputs.specular_roughness = variance_roughness(0.5F * (width.x + width.y));
     inputs.specular_roughness_anisotropy = 1.0F - metal::sqrt(safe_div(width.y, width.x, 1.0F));
-    inputs.coat_weight = sample.coat_weight;
-    inputs.coat_color = sample.coat_transmission.rgb * studio.coat.rgb;
-    inputs.coat_roughness = sample.coat_roughness;
+    inputs.coat_color = sample.coat.transmittance * studio.coat.rgb;
+    inputs.coat_roughness = sample.coat.roughness;
     inputs.coat_roughness_anisotropy = studio.coat.w;
     inputs.coat_anisotropy_rotation_cos_sin = studio.coat_rotation;
     inputs.coat_ior = finish.coat_ior;
@@ -129,8 +127,13 @@ static inline auto studio_radiance(const device shader_finish_studio& studio, co
     inputs.thin_film_weight = finish.film.strength;
     inputs.thin_film_ior = finish.film.refractive_index;
     inputs.thin_film_thickness = finish.film.thickness;
-    inputs.geometry_basis = frame(relief.substrate);
-    inputs.geometry_coat_basis = frame(relief.coat);
-    const auto lobes = openpbr::openpbr_prepare(inputs, float3(1.0F), openpbr::OpenPBR_BaseRgbWavelengths_nm, studio.specular.w, studio.view.xyz);
-    return studio_radiance(studio, lobes, field.lights(), horizon);
+    inputs.geometry_basis = frame(relief.substrate, tangent);
+    inputs.geometry_coat_basis = frame(relief.coat, relief.frame[0]);
+    const auto radiance = [&](const float covered) {
+        auto optics = inputs;
+        optics.coat_weight = covered;
+        const auto lobes = openpbr::openpbr_prepare(optics, float3(1.0F), openpbr::OpenPBR_BaseRgbWavelengths_nm, studio.specular.w, studio.view.xyz);
+        return studio_radiance(studio, lobes, field.lights(), horizon);
+    };
+    return crossfade(metal::saturate(sample.coat.weight), [&] { return radiance(1.0F); }, [&] { return radiance(0.0F); });
 }

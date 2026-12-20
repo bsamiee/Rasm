@@ -1,4 +1,5 @@
 using NodaTime;
+using Rasm.Storage.Digests;
 using Rasm.Traversals;
 
 namespace Rasm.Storage.Files;
@@ -189,6 +190,9 @@ internal sealed partial class FolderInterpreter {
                 from stream in use(path.OpenFlushable)
                 from before in FilePublication.Identity(stream.SafeFileHandle, path)
                 from identity in IO.lift(before.ToFin(Fault.Of(StorageReason.Invalid, path)))
+                from sidecar in IO.lift(Beside(path, FolderAddress.Meta)).Bind(static meta => FilePublication.Read(meta, Sidecar.Codec))
+                from metadata in sidecar.Traverse(held => held.Match(
+                    stream, RandomAccess.GetLength(stream.SafeFileHandle), File.GetLastWriteTimeUtc(stream.SafeFileHandle).Ticks, before)).As()
                 from hashed in HashedStream(stream, digest)
                 from flushed in FilePublication.FlushHandle(stream.SafeFileHandle, path, owner._address.Durability)
                 from after in FilePublication.Identity(path, follow: false)
@@ -197,7 +201,9 @@ internal sealed partial class FolderInterpreter {
                     StorageReason.Corrupt,
                     path))
                 from stamp in owner.Now
-                select new FileReceipt(entry.DestinationKey, hashed.ByteCount, hashed.Digest, identity, Revision.Next(stamp))).Bracket();
+                select new FileReceipt(entry.DestinationKey, hashed.ByteCount, hashed.Digest, identity, Revision.Next(stamp)) {
+                    Headers = metadata.Bind(static matched => matched.Map(static held => held.Headers)),
+                }).Bracket();
 
         protected override IO<Seq<(StageEntry Entry, FileReceipt Receipt)>> VerifyEntries(StageManifest manifest, Seq<FileReceipt> receipts, Option<Precondition> when)
             => from stage in IO.lift(owner.Stage(manifest.StageId, manifest.StagePrefix))
@@ -212,9 +218,10 @@ internal sealed partial class FolderInterpreter {
                select result;
 
         private IO<Option<(StageEntry Entry, FileReceipt Receipt)>> Pending(StageEntry entry, FileReceipt receipt, FilePath staged, FilePath destination, Option<Precondition> when)
-            => from current in owner.Entry(destination)
-               from ready in Owns(receipt, staged)
-               from valid in IO.lift((Tested(when, current, destination), Fault.Unless(ready, StorageReason.Corrupt, staged)).Apply(static (_, _) => unit).As())
+            => from ready in Owns(receipt, staged)
+               from valid in guard<Error>(ready, () => Fault.Of(StorageReason.Corrupt, staged))
+               from condition in when.Traverse(stated => owner.Entry(destination)
+                   .Bind(current => IO.lift(stated.Met(current.Map(static held => held.Revision), destination)))).As()
                select Some((Entry: entry, Receipt: receipt));
 
         private IO<bool> Owns(FileReceipt receipt, FilePath path)
@@ -278,6 +285,7 @@ internal sealed partial class FolderInterpreter {
         => from staged in IO.lift(stage.PathOf(entry))
            from destination in IO.lift(_address.ResolvedFile(entry.DestinationKey))
            from confined in IO.lift(() => _address.Confined(destination))
-           from placed in Placed((staged, receipt.Digest, receipt.ByteCount), destination, Probed(Seq(destination), identity), when, None, new BlobHeaders(), Some(receipt))
+           from placed in Placed((staged, receipt.Digest, receipt.ByteCount), destination, Probed(Seq(destination), identity), when, None,
+               receipt.Headers.IfNone(static () => new BlobHeaders()), Some(receipt))
            select placed;
 }

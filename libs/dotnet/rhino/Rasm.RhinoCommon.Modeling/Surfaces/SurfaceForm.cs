@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
-using Rasm.Geometry;
+using Rasm.Geometry.Curves;
+using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -70,7 +71,7 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
     // --- [RUN]
 
     public IO<Shapes<Surface>> Run(Conditions conditions, Plane frame)
-        => (this switch {
+        => Shapes<Surface>.Framed(frame, () => this switch {
             Flat { U: var u, V: var v, Control: var control } => control.Match(
                 Some: held => IO.lift(SurfaceFit.Degrees(held.UDegree, held.VDegree, held.UPoints, held.VPoints))
                     .Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromPlane(frame, u, v, held.UDegree, held.VDegree, held.UPoints, held.VPoints))),
@@ -81,8 +82,7 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                 Seq<Point3d> points => PlaneSurface.CreatePseudoInfinitePlane(frame, points, padding),
             }),
             Spherical { Radius: var radius } => Radii(radius).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromSphere(new Sphere(frame, radius)))),
-            Cylindrical { Radius: var radius, Height: var height } => Radii(radius).Bind(_ => Calls.Of<Surface>(() =>
-                NurbsSurface.CreateFromCylinder(new Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 }))),
+            Cylindrical cylinder => CylinderOn(frame, cylinder.Radius, cylinder.Height).Bind(shape => Calls.Of<Surface>(() => NurbsSurface.CreateFromCylinder(shape))),
             Conical { Radius: var radius, Height: var height } => Radii(radius).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromCone(new Cone(frame, height, radius)))),
             Toroidal { Major: var major, Minor: var minor } => Radii(major, minor).Bind(_ => Calls.Of<Surface>(() => NurbsSurface.CreateFromTorus(new Torus(frame, major, minor)))),
             Hyperboloid { Waist: not (> 0d and < double.PositiveInfinity) } hyperboloid => IO.fail<Surface>(Fault.Of(RhinoReason.OutOfRange, hyperboloid.Waist)),
@@ -141,10 +141,15 @@ public closed record SurfaceForm : IOperation<Plane, Shapes<Surface>> {
                      from spanned in Calls.Accepted(() => traced.SetDomain(SurfaceDirection.U.Index, u) && traced.SetDomain(SurfaceDirection.V.Index, v))
                      select (Surface)traced).BracketFail()
                  select surface).Bracket(),
-        }).Map(static surface => new Shapes<Surface>(surface));
+        });
 
     internal static IO<Unit> Radii(params Seq<double> radii)
         => IO.lift(Calls.Each(radii, static (radius, index) => Fault.Unless(radius is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, radius, index))).Map(unit);
+
+    internal static IO<Cylinder> CylinderOn(Plane frame, double radius, Interval height)
+        => from size in Radii(radius)
+           from finite in IO.lift(Fault.Unless(height.IsValid && !height.IsSingleton, RhinoReason.OutOfRange, height))
+           select new Cylinder(new Circle(frame, radius)) { Height1 = height.T0, Height2 = height.T1 };
 
     // --- [PLACEMENT]
 

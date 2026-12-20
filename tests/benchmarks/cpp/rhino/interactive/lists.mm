@@ -199,7 +199,8 @@ auto values_case_of(std::uint32_t count, Program_kind kind, Deterministic_lcg& l
         }));
         const auto original = bounds_of(session, list);
         const auto defined = measure_batch(state, 2, [&] {
-            return rhino_display_list_define(session.get(), list, &specs.base) == rhino_status_done && rhino_display_list_define(session.get(), list, &specs.moved) == rhino_status_done;
+            return rhino_display_list_define(session.get(), list, &specs.base, nullptr) == rhino_status_done
+                   && rhino_display_list_define(session.get(), list, &specs.moved, nullptr) == rhino_status_done;
         });
         const auto current = bounds_of(session, list);
         const double tolerance = ON_SQRT_EPSILON * (original.Diagonal().Length() + lift + 1.0);
@@ -221,7 +222,7 @@ auto values_case_of(std::uint32_t count, Program_kind kind, Deterministic_lcg& l
         const auto warmed = bounds_of(session, list);
         verify_oracle(state, warmed.IsValid(), "could not evaluate initial display-list bounds");
         const auto frame = [&](const std::vector<double>& values) {
-            const bool changed = rhino_display_list_values_set(session.get(), list, 0U, values.data(), values.size(), {}) == rhino_status_done;
+            const bool changed = rhino_display_list_values_set(session.get(), list, 0U, values.data(), values.size(), {}, nullptr) == rhino_status_done;
             return changed ? bounds_of(session, list) : ON_BoundingBox::EmptyBoundingBox;
         };
         const Bounds_pair last = measure_batch(state, 2, [&] { return Bounds_pair{.updated = frame(scenario.targets), .restored = frame(scenario.fixture.values)}; });

@@ -219,8 +219,8 @@ internal static partial class ProcessLists {
                 * columns ? Some((int)columns) : None).ToFin(Malformed(node))
             from _ in Fault.Unless(Attribute(node, HueAdjust).ForAll(static held => held is HueRestore), ImagingReason.Unsupported, node.Name.LocalName, Line(node))
             from linear in Fault.Unless(Attribute(node, Interpolation).ForAll(static held => held is "linear"), ImagingReason.Unsupported, node.Name.LocalName, Line(node))
-            from curve in LutFormat.Curve(LutFormat.Rows(entries.Length / width, (row, channel) => entries[row * width + channel % width] / scales.Out),
-                LutFormat.s_unitDomain, modes.Half, Attribute(node, HueAdjust).IsSome)
+            let samples = (width, scales.Out) is (3, 1f) ? entries : LutFormat.Rows(entries.Length / width, (row, channel) => entries[row * width + channel % width] / scales.Out)
+            from curve in LutFormat.Curve(samples, LutFormat.s_unitDomain, modes.Half, Attribute(node, HueAdjust).IsSome)
             from indexed in Indexed(node, scales.In, entries.Length / width, curve)
             from table in direction(indexed)
             select table;
@@ -360,12 +360,11 @@ internal static partial class ProcessLists {
 
     private static Option<Seq<XElement>> Nodes(ColorTransform step, Dialect dialect)
         => step switch {
-            ColorTransform.Cube cube => s_interpolations.Of(Interpolation, cube.Interpolation).Map(interpolation => {
-                int size = cube.Lattice.Size;
-                float[] values = LutFormat.Transposed(cube.Lattice.Data.ToArray(), size, 1f);
-                return Normalized(cube.Lattice.DomainMinimum, cube.Lattice.DomainMaximum).Add(Node(ClfNode.Lut3D.Key, interpolation, Grid([size, size, size, 3], at
-                    => values[at])));
-            }),
+            ColorTransform.Cube cube =>
+                from interpolation in s_interpolations.Of(Interpolation, cube.Interpolation)
+                let edge = cube.Lattice.Size
+                select Normalized(cube.Lattice.DomainMinimum, cube.Lattice.DomainMaximum).Add(Node(ClfNode.Lut3D.Key, interpolation,
+                    Grid([edge, edge, edge, 3], at => cube.Lattice.Data[LutFormat.TransposedIndex(at, edge)]))),
             ColorTransform.ChannelCurve curve => (curve.Inversion.IsSome, dialect == Dialect.Ctf) switch {
                 _ when !TensorPrimitives.IsFiniteAll(curve.Table.Data) => None,
                 (false, _) when curve.HueAdjust && !LutFormat.Uniform(curve.Table.DomainMinimum, curve.Table.DomainMaximum) => None,

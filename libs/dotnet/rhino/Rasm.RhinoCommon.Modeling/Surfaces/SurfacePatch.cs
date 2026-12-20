@@ -36,6 +36,22 @@ public closed record BlendCenter {
     public sealed record Position(Point3d Point) : BlendCenter;
 
     public sealed record Oriented(Point3d Point, Vector3d Normal) : BlendCenter;
+
+    public sealed record Refined(Point3d Point, Vector3d Normal, (double Relative, double Zero) Curvature, int MaxRefinements) : BlendCenter;
+
+    internal rhino_multi_blend Parameters => this switch {
+        Automatic => new() { kind = rhino_multi_blend_center_kind.automatic },
+        Position position => new() { kind = rhino_multi_blend_center_kind.center, center = position.Point },
+        Oriented oriented => new() { kind = rhino_multi_blend_center_kind.center_and_normal, center = oriented.Point, normal = oriented.Normal },
+        Refined refined => new() {
+            kind = rhino_multi_blend_center_kind.refined,
+            center = refined.Point,
+            normal = refined.Normal,
+            curvature_relative_tolerance = refined.Curvature.Relative,
+            curvature_zero_tolerance = refined.Curvature.Zero,
+            max_refinements = refined.MaxRefinements,
+        },
+    };
 }
 
 public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> {
@@ -94,26 +110,24 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
             Variational patch => [.. patch.Inner, .. patch.Initial.ToSeq()],
             Planar or Edges or Blend => Seq<GeometryBase>(),
         }], this switch {
-            Planar => IO.lift(() => Curves(boundary))
-                .Bind(curves => Calls.Many(() => (Brep.CreatePlanarBrepsWithIndexMap(curves, conditions.Tolerances.Absolute, out int[][] sources), sources))
-                    .Map(static made => new Shapes<Brep>(made.Values) { Sources = toSeq(made.Out).Map(static row => toSeq(row)).Strict() })
+            Planar => IO.lift(() => Shapes<Curve>.Typed(boundary))
+                .Bind(curves => Shapes<Brep>.Mapped(() => (Brep.CreatePlanarBrepsWithIndexMap(curves, conditions.Tolerances.Absolute, out int[][] sources), sources), minimum: 1)
                     .Map(made => made with { Findings = made.Unused(curves.Count) })),
-            Edges => IO.lift(() => Curves(boundary)).Bind(curves => curves.Count switch {
+            Edges => IO.lift(() => Shapes<Curve>.Typed(boundary)).Bind(curves => curves.Count switch {
                 >= 2 and <= 4 => Calls.Of(() => Brep.CreateEdgeSurface(curves)).Map(static brep => new Shapes<Brep>(brep)),
                 var count => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Mismatched, (nameof(Edges), count))),
             }),
             Network { Continuity: var continuity, Crossing: var crossing, Interior: var interior } =>
-                (from curves in IO.lift(() => Curves(boundary))
+                (from curves in IO.lift(() => Shapes<Curve>.Typed(boundary))
                  let accuracy = interior.IfNone(conditions.Tolerances.Absolute)
-                 from made in IO.lift(() => crossing.Match(
+                 from made in Shapes.Captured(() => crossing.Match(
                      Some: across => (Surface: NurbsSurface.CreateNetworkSurface(
                          curves, across.UEnds.Start, across.UEnds.End, across.V, across.VEnds.Start, across.VEnds.End,
                          conditions.Tolerances.Absolute, accuracy, conditions.Tolerances.Angle, out int error), Failure: (NetworkFailure)error),
                      None: () => (Surface: NurbsSurface.CreateNetworkSurface(
-                         curves, continuity, conditions.Tolerances.Absolute, accuracy, conditions.Tolerances.Angle, out int error), Failure: (NetworkFailure)error)))
-                 from surface in Scopes.Acquired(IO.pure(Optional(made.Surface)))
+                         curves, continuity, conditions.Tolerances.Absolute, accuracy, conditions.Tolerances.Angle, out int error), Failure: (NetworkFailure)error)), static answer => [answer.Surface])
                  from held in IO.lift(made.Failure switch {
-                     NetworkFailure.None => surface.ToFin(Fault.Of(RhinoReason.Missing, nameof(NurbsSurface.CreateNetworkSurface))),
+                     NetworkFailure.None => Conversions.Required(made.Surface, subject: nameof(NurbsSurface.CreateNetworkSurface)),
                      var failure => Fault.Of(RhinoReason.Declined, Seq<Finding>(new Finding.Code(failure))),
                  })
                  from valid in Calls.Of(() => held)
@@ -128,16 +142,16 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
                         start.Map(static held => held.Pull).IfNone(0d), [.. s_sides.Map(side => fixedSides.Exists(held => held == side))], conditions.Tolerances.Absolute))
                     .Map(static brep => new Shapes<Brep>(brep)),
             Variational variational =>
-                (from curves in IO.lift(() => Curves(boundary))
+                (from curves in IO.lift(() => Shapes<Curve>.Typed(boundary))
                  from bounded in IO.lift(Calls.Each(toSeq(variational.EdgeContinuity.Keys), (index, _) => Conversions.Within(index, curves.Count)))
                  from domain in IO.lift(variational.Domain.Traverse(static mode => Conversions.Known(mode)).As())
                  from settings in IO.lift(() => {
                      Brep.VariationalPatchSettings options = new() {
                          Tolerance = conditions.Tolerances.Absolute,
+                         InternalTolerance = variational.InternalTolerance.IfNone(conditions.Tolerances.Absolute),
                          AngleToleranceRadians = conditions.Tolerances.Angle,
                          PreserveEdges = variational.PreserveEdges,
                      };
-                     variational.InternalTolerance.Iter(value => options.InternalTolerance = value);
                      variational.Curvature.Iter(value => (options.CurvatureRelativeTolerance, options.CurvatureZeroTolerance) = value);
                      variational.Degree.Iter(value => (options.DegreeU, options.DegreeV) = value);
                      variational.Spans.Iter(value => (options.SpanCountU, options.SpanCountV) = value);
@@ -149,13 +163,13 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
                      return options;
                  })
                  from environment in IO.env
-                 from patched in IO.lift(() => (Patch: Brep.CreateVariationalPatch(
+                 from patched in Shapes.Captured(() => (Patch: Brep.CreateVariationalPatch(
                      curves.Map((curve, index) => variational.EdgeContinuity.Find(index)
                          .Map(kind => new Brep.CurveConstraint(curve, kind)).IfNone(() => new Brep.CurveConstraint(curve))),
                      variational.Inner.Map(static inner => new Brep.CurveConstraint(inner)),
                      variational.Points.Map(static point => new Brep.PointConstraint(point)),
-                     settings, variational.Threaded, environment.Token, conditions.Progress.ValueUnsafe(), out Brep.VariationalPatchResult result), Result: result))
-                 from held in Scopes.Acquired(Calls.Maybe(() => patched.Patch))
+                     settings, variational.Threaded, environment.Token, conditions.Progress.ValueUnsafe(), out Brep.VariationalPatchResult result), Result: result), static made => [made.Patch])
+                 from held in Calls.Maybe(() => patched.Patch)
                  from made in IO.lift(environment.Token.IsCancellationRequested
                      ? Errors.Cancelled
                      : Conversions.Unreported(held.IsNone ? patched.Result.Error : null).Bind(_ => Conversions.Required(held)))
@@ -169,24 +183,18 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
             Blend { Continuity: not (BlendContinuity.Position or BlendContinuity.Tangency or BlendContinuity.Curvature) } blend
                 => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Unsupported, (nameof(Blend), blend.Continuity))),
             Blend { Spans: var spans, Continuity: var continuity, Center: var center } =>
-                (from curves in IO.lift(() => Curves(boundary))
+                (from curves in IO.lift(() => Shapes<Curve>.Typed(boundary))
                  from profile in use(() => new SimpleArrayCurvePointer(curves))
                  from surfaces in use(static () => new SimpleArrayGeometryPointer())
-                 from made in IO.lift(() => Native.Value<byte>(nameof(Blend), _ => {
-                     rhino_multi_blend options = center switch {
-                         BlendCenter.Automatic => new rhino_multi_blend { kind = rhino_multi_blend_center_kind.automatic },
-                         BlendCenter.Position { Point: var point } => new rhino_multi_blend { kind = rhino_multi_blend_center_kind.center, center = point },
-                         BlendCenter.Oriented { Point: var point, Normal: var normal } => new rhino_multi_blend {
-                             kind = rhino_multi_blend_center_kind.center_and_normal, center = point, normal = normal,
-                         },
-                     } with { tolerance = conditions.Tolerances.Absolute, angle_tolerance = conditions.Tolerances.Angle, spans = spans, continuity = (int)continuity };
+                 from faces in Scopes.Acquired(Shapes<Surface>.Created(() => Native.Value<byte>(nameof(Blend), _ => {
+                     rhino_multi_blend options = center.Parameters with {
+                         tolerance = conditions.Tolerances.Absolute,
+                         angle_tolerance = conditions.Tolerances.Angle,
+                         spans = spans,
+                         continuity = (int)continuity,
+                     };
                      return ModelingNative.rhino_multi_blend_create((void*)profile.ConstPointer(), &options, (void*)surfaces.NonConstPointer());
-                 }, [.. curves]))
-                 from patches in Scopes.Acquired(Calls.Many(surfaces.ToNonConstArray))
-                 from faces in IO.lift(Calls.Each(patches, static (piece, index) => piece switch {
-                     Surface face => Fin.Succ(face),
-                     var other => Fault.Of(RhinoReason.Mismatched, other.ObjectType, index),
-                 }))
+                 }, [.. curves]), surfaces.ToNonConstArray))
                  from breps in Scopes.Transfer(faces.Map(static face => Calls.Of(() => Brep.CreateFromSurface(face))))
                  select new Shapes<Brep>(breps)).Bracket(),
         });
@@ -195,10 +203,4 @@ public closed record SurfacePatch : IOperation<Seq<GeometryBase>, Shapes<Brep>> 
 
     private static readonly Seq<IsoStatus> s_sides = [IsoStatus.West, IsoStatus.South, IsoStatus.East, IsoStatus.North];
 
-    private static Fin<Seq<Curve>> Curves(Seq<GeometryBase> boundary)
-        => Calls.Each(boundary, static (item, index) => item switch {
-            Curve curve => Fin.Succ(curve),
-            null => Fault.Of(RhinoReason.Mismatched, typeof(Curve), index),
-            var other => Fault.Of(RhinoReason.Mismatched, other.ObjectType, index),
-        });
 }

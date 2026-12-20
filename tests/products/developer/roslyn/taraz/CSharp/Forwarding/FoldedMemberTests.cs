@@ -1,11 +1,10 @@
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Forwarding;
 
-public sealed class FoldedMemberTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix, CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class FoldedMemberTests : CSharpRuleTest<SingleReaderRule> {
     [Fact]
     public Task FoldingAcrossFilesRemovesOnlyTheDeclarationWhoseLastReadWasReplaced()
         => new CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix> {

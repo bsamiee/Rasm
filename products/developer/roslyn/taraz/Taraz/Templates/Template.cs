@@ -3,10 +3,8 @@ namespace Taraz.Templates;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal readonly struct Template(Delegate replacement, params Delegate[] patterns) {
-    public Delegate Replacement { get; } = replacement;
-
-    public Delegate[] Patterns { get; } = patterns;
+internal readonly struct Template {
+    public Template(Delegate replacement, params Delegate[] patterns) { }
 }
 
 [AttributeUsage(AttributeTargets.Method)]

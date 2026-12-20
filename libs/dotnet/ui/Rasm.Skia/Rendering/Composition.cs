@@ -70,7 +70,7 @@ public sealed record Composition {
             return Optional(document).ToFin(Fault.Of(SkiaReason.Refused, Size)).Bind(owned => {
                 Fin<Unit> PaintPage()
                     => Optional(owned.BeginPage(Size.Width, Size.Height)).ToFin(Fault.Of(SkiaReason.Refused, Size))
-                        .Bind(page => Composed(Format(s_document, scale), (cache, pane) => Placed(page, cache, pane)));
+                        .Bind(page => Composed(Format(s_document, scale), (cache, resources, pane) => Placed(page, cache, resources, pane)));
 
                 Fin<Unit> painted = Try.lift(PaintPage).Run();
                 return painted.BiMap(
@@ -91,14 +91,14 @@ public sealed record Composition {
             SKRect bounds = SKRect.Create(Size);
             using SKCanvas canvas = SKSvgCanvas.Create(bounds, stream);
             SKImageInfo info = Format(s_document, scale);
-            return Composed(info, (cache, pane) => pane.Opacity < 1f || pane.Painting.Blends || !pane.Painting.Backed.IsEmpty
+            return Composed(info, (cache, resources, pane) => pane.Opacity < 1f || pane.Painting.Blends || !pane.Painting.Backed.IsEmpty
                 || pane.Painting.Roots.Exists(static root => root.Preorder.Exists(static node =>
                     node.Alpha < 1f || (node.View.Style.Role.IsSome && !node.Style.Filters.IsEmpty)
                     || node.View is View.Mark { Figure: Figure.Field } or View.Image { Rules.Scale.IsSome: true }
                     || ((node.HasBackground || node.View is View.Mark) && node.Style.Fills.Exists(static fill =>
                         fill is Material.Drawn or Material.Noise or Material.Art or Material.Gradient { Shape: GradientShape.Sweep }))))
                 ? (this with { Panes = [pane] }).Imaged(info, scale).Map(flat => flat.Using(held => fun(() => canvas.DrawImage(held, bounds, s_sampling))()))
-                : Placed(canvas, cache, pane));
+                : Placed(canvas, cache, resources, pane));
         });
 
     // --- [DRAWING]
@@ -111,24 +111,23 @@ public sealed record Composition {
     private Fin<Unit> Scaled(SKCanvas canvas, float scale, SKImageInfo info, Option<SKPath> clip = default) {
         canvas.Scale(scale);
         clip.Iter(path => canvas.ClipPath(path, SKClipOperation.Intersect, antialias: true));
-        return Composed(info, (cache, pane) => Placed(canvas, cache, pane));
+        return Composed(info, (cache, resources, pane) => Placed(canvas, cache, resources, pane));
     }
 
-    private Fin<Unit> Composed(SKImageInfo info, Func<PaintCache, CompositionPane, Fin<Unit>> place) {
+    private Fin<Unit> Composed(SKImageInfo info, Func<PaintCache, ResourceLease, CompositionPane, Fin<Unit>> place) {
         using PaintCache cache = new(new PaintDevice.Raster(), info, s_scaled);
         using ResourceLease lease = new();
-        using IDisposable binding = lease.Scope();
         return Panes.Filter(static pane => pane.Opacity > 0f && pane.Clip.ForAll(static clip => clip is { Width: > 0f, Height: > 0f }))
-            .FoldM(unit, (_, pane) => place(cache, pane)).As();
+            .FoldM(unit, (_, pane) => place(cache, lease, pane)).As();
     }
 
-    private Fin<Unit> Placed(SKCanvas canvas, PaintCache cache, CompositionPane pane) {
+    private Fin<Unit> Placed(SKCanvas canvas, PaintCache cache, ResourceLease resources, CompositionPane pane) {
         using SKAutoCanvasRestore placed = new(canvas);
         pane.Clip.Iter(clip => canvas.ClipRect(clip, antialias: true));
         canvas.Translate(pane.Frame.Location);
         cache.ConfigureHeadroom(pane.Painting.Root.Cascade.Theme.Host.Headroom);
-        cache.Group(canvas, pane.Painting.Bounds, pane.Opacity, isolate: pane.Painting.Blends);
-        return Painter.Painted(canvas, cache, pane.Painting, Some((Behind, SKRect.Create(SKPoint.Empty - pane.Frame.Location, Size))));
+        cache.Group(resources, canvas, pane.Painting.Bounds, pane.Opacity, isolate: pane.Painting.Blends);
+        return Painter.Painted(canvas, cache, resources, pane.Painting, Some((Behind, SKRect.Create(SKPoint.Empty - pane.Frame.Location, Size))));
     }
 
     private static SKRect Offset(SKRect frame, SKPoint origin) => SKRect.Create(frame.Location - origin, frame.Size);

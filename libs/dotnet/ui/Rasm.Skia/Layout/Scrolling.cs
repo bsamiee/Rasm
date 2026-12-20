@@ -2,6 +2,7 @@ using Rasm.Skia.Editing;
 using Rasm.Skia.Input;
 using Rasm.Skia.Styling;
 using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.Skia.Layout;
 
@@ -86,29 +87,19 @@ internal sealed record Scroller(Seq<Key> Owner, Seq<Key> Stored, PhysicalAxis Ax
 
     internal static Seq<Key> KeyOf(LayoutNode scroll, View.Scroll node) => node.Follows.IfNone(scroll.Path);
 
-    internal static HashMap<Seq<Key>, float> Anchored(Option<LayoutNode> priorRoot, LayoutNode nextRoot, HashMap<Seq<Key>, float> offsets)
-        => priorRoot.Filter(_ => nextRoot.HasTrait(NodeTrait.Listing) && nextRoot.HasTrait(NodeTrait.Scrolling))
-            .Map(prior => {
-                HashMap<Seq<Key>, LayoutNode> priorIndex = toHashMap(prior.Preorder.Map(static node => (node.Path, node)));
-                HashMap<Seq<Key>, LayoutNode> nextIndex = toHashMap(nextRoot.Preorder.Map(static node => (node.Path, node)));
-                return nextRoot.Bearing(NodeTrait.Listing).Fold(offsets, (held, listPath) => (
-                    from nextList in nextIndex.Find(listPath)
-                    from nextView in nextList.View.Case<View.List>()
-                    where nextView.UsesVariableExtent
-                    from nextVirtual in nextList.Virtual
-                    from priorList in priorIndex.Find(listPath)
-                    from priorVirtual in priorList.Virtual
-                    from scrollPath in listPath.Inits.Rev().Tail.Find(prefix => nextIndex.Find(prefix).Exists(static node => node.View is View.Scroll))
-                    from scrollNode in nextIndex.Find(scrollPath)
-                    from scrollView in scrollNode.View.Case<View.Scroll>()
-                    where scrollView.Axis == nextView.Axis
-                    let stored = KeyOf(scrollNode, scrollView)
-                    from current in held.Find(stored)
-                    where float.IsFinite(current) && current > 0f
-                    let delta = nextVirtual.AnchorDelta(priorVirtual, current, nextView.Anchor)
-                    where delta.CompareTo(0f) is not 0
-                    select held.AddOrUpdate(stored, float.Max(0f, current + delta))).IfNone(held));
-            }).IfNone(offsets);
+    internal static HashMap<Seq<Key>, float> Anchored(HashMap<Seq<Key>, LayoutNode> prior, LayoutNode root, HashMap<Seq<Key>, float> offsets)
+        => offsets.IsEmpty || !root.HasTrait(NodeTrait.Listing) || !root.HasTrait(NodeTrait.Scrolling) ? offsets
+            : toSeq(SuperEnumerable.TraverseDepthFirst((Node: root, Scroll: Option<(PhysicalAxis Axis, Seq<Key> Stored)>.None),
+                static item => item.Node.Children.Filter(static child => child.HasTrait(NodeTrait.Listing)).Map(child => (child,
+                    item.Node.View.Case<View.Scroll>().Map(scroll => (scroll.Axis, Stored: KeyOf(item.Node, scroll))) || item.Scroll))))
+                .Fold(offsets, (held, item) => (from view in item.Node.View.Case<View.List>().Filter(static list => list.UsesVariableExtent)
+                                                from scroll in item.Scroll.Filter(scroll => scroll.Axis == view.Axis)
+                                                from before in prior.Find(item.Node.Path).Bind(static node => node.Virtual)
+                                                from after in item.Node.Virtual
+                                                from current in held.Find(scroll.Stored).Filter(static value => float.IsFinite(value) && value > 0f)
+                                                let delta = after.AnchorDelta(before, current, view.Anchor)
+                                                where delta.CompareTo(0f) is not 0
+                                                select held.SetItem(scroll.Stored, float.Max(0f, current + delta))).IfNone(held));
 
     // --- [ARRANGEMENT]
 

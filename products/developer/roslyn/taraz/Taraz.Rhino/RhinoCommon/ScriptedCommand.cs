@@ -16,18 +16,25 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
 
     private static readonly char[] s_pathSeparators = ['/', '\\'];
 
-    private static readonly Regex s_word = new("(?:\"[^\"]*\"|[^\\s\"])+", RegexOptions.Compiled | RegexOptions.CultureInvariant);
+    private static readonly Regex s_word = new("\\G\\s*(?<word>(?:\"[^\"]*\"|[^\\s\"])+)", RegexOptions.Compiled | RegexOptions.CultureInvariant | RegexOptions.ExplicitCapture);
 
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
-        if (sdk.Scripts.IsEmpty) return [];
+        if (sdk.Edits.Scripts.IsEmpty) return [];
 
-        ImmutableDictionary<string, (string Members, bool ReadsFile, bool Prompts)> commands = sdk.ScriptedCommands
-            .Where(static row => !row.Value.IsEmpty)
-            .ToImmutableDictionary(static row => row.Key, static row => (
-                string.Join("` or `", row.Value.Select(DisplayName).Distinct(StringComparer.Ordinal)),
-                row.Value.Any(static member => member is IMethodSymbol { Parameters: [{ Type.SpecialType: SpecialType.System_String }, ..] }),
-                row.Value.All(static member => member is IMethodSymbol { Parameters.IsEmpty: false })), sdk.ScriptedCommands.KeyComparer);
+        INamedTypeSymbol? viewport = host.Type("T:Rhino.Display.RhinoViewport");
+        ImmutableArray<(string Name, ImmutableArray<IMethodSymbol> Members)> replacements = [
+            .. ImmutableArray.Create("Import", "Save", "SaveAs", "Purge", "Undo", "Redo").Select(name => (name, GetMethods(sdk.Document, name))),
+            ("Export", GetMethods(sdk.Document, "ExportSelected", "Export")),
+            ("SelNone", GetMethods(host.Type("T:Rhino.DocObjects.Tables.ObjectTable"), "UnselectAll")),
+            ("Zoom Extents", GetMethods(viewport, "ZoomExtents")),
+            ("Zoom Selected", GetMethods(viewport, "ZoomExtentsSelected")),
+        ];
+        ImmutableDictionary<string, (string Members, bool ReadsFile, bool Prompts)> commands = replacements.Where(static row => !row.Members.IsEmpty)
+            .ToImmutableDictionary(static row => row.Name, static row => (
+                string.Join("` or `", row.Members.Select(DisplayName).Distinct(StringComparer.Ordinal)),
+                row.Members.Any(static member => member.Parameters is [{ Type.SpecialType: SpecialType.System_String }, ..]),
+                row.Members.All(static member => !member.Parameters.IsEmpty)), StringComparer.OrdinalIgnoreCase);
         int longest = commands.Keys.Select(static name => name.Count(char.IsWhiteSpace) + 1).DefaultIfEmpty().Max();
 
         (string? Name, string? Members) ReplacedCommand(ImmutableArray<string> words)
@@ -43,14 +50,16 @@ public sealed class ScriptedMemberRule() : CompilationStartAnalyzer(Descriptors.
                 .FirstOrDefault(static match => match.Name is not null);
 
         return commands.IsEmpty ? [] : [
-            new AnalyzerAction.MemberReference(sdk.Scripts, (operation, _)
+            new AnalyzerAction.MemberReference(sdk.Edits.Scripts, (operation, _)
                 => operation is IInvocationOperation call
                     && call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_Boolean)
                         is { Value.ConstantValue: { HasValue: true, Value: false } }
                     && call.Arguments.Where(static argument => argument.Parameter?.Type.SpecialType is SpecialType.System_String)
                         .OrderBy(static argument => argument.Parameter?.Ordinal).ToImmutableArray() is [{ Value: var script }, .. var history]
                     && history.All(static argument => argument.Value.ConstantValue is { HasValue: true, Value: "" or null })
-                    && ReplacedCommand([.. s_word.Matches(string.Concat(TextParts(script))).Cast<Match>().Select(static match => match.Value)]) is ({ } name, { } members)
+                    && string.Concat(TextParts(script)).TrimEnd() is var text && s_word.Matches(text) is { Count: > 0 } matches
+                    && matches[^1] is var last && last.Index + last.Length == text.Length
+                    && ReplacedCommand([.. matches.Cast<Match>().Select(static match => match.Groups["word"].Value)]) is ({ } name, { } members)
                     ? [Diagnostic.Create(Descriptors.ScriptedMember, script.Syntax.GetLocation(), DisplayName(call.TargetMethod), name, members)]
                     : []),
         ];

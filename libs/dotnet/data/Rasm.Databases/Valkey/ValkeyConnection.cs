@@ -1,9 +1,8 @@
-using System.Collections.Generic;
-using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Nerdbank.MessagePack;
 using NodaTime;
 using OpenTelemetry.Instrumentation.StackExchangeRedis;
+using Rasm.Storage.Watching;
 using Rasm.Traversals;
 using StackExchange.Redis;
 using StackExchange.Redis.Availability;
@@ -46,58 +45,28 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
 
     internal IDatabase Database { get; }
 
+    internal ConfigurationOptions ConnectionOptions => _parsedOptions.Clone();
+
     internal ValkeyPubSubMode PubSub { get; }
 
     internal long ConnectionEpoch => Volatile.Read(ref _connectionEpoch);
 
-    internal static ConfigurationOptions BuildOptions(
-        string configuration,
-        Option<ValkeyConnectionOptions> connectionOptions,
-        Action<ConfigurationOptions> configure,
-        Option<ILoggerFactory> loggers) {
-        ConfigurationOptions options = ConfigurationOptions.Parse(configuration);
-        _ = connectionOptions.Iter(stated => {
-            _ = stated.User.Iter(value => options.User = value);
-            _ = stated.Password.Iter(value => options.Password = value);
-            _ = stated.Protocol.Iter(value => options.Protocol = value);
-            _ = stated.Ssl.Iter(value => options.Ssl = value);
-            _ = stated.SslHost.Iter(value => options.SslHost = value);
-            _ = stated.SslClientAuthenticationOptions.Iter(value => options.SslClientAuthenticationOptions = value);
-            _ = stated.BeforeSocketConnect.Iter(value => options.BeforeSocketConnect = value);
-            _ = stated.ConnectTimeout.Iter(span => options.ConnectTimeout = Milliseconds(span));
-            _ = stated.CommandTimeout.Iter(span => {
-                int timeout = Milliseconds(span);
-                options.SyncTimeout = timeout;
-                options.AsyncTimeout = timeout;
-            });
-            _ = stated.KeepAlive.Iter(span => options.KeepAlive = (int)Math.Clamp(span.TotalSeconds, 1d, int.MaxValue));
-            _ = stated.ClientName.Iter(value => options.ClientName = value);
-        });
-        _ = (connectionOptions.Bind(static stated => stated.Loggers) || loggers).Iter(factory => options.LoggerFactory = factory);
-        configure(options);
-        return options;
-
-        static int Milliseconds(NodaTime.Duration span) => (int)Math.Clamp(span.TotalMilliseconds, 1d, int.MaxValue);
-    }
-
     internal static IO<ValkeyConnection> Open(
         string configuration,
-        Option<ValkeyConnectionOptions> connectionOptions,
-        Action<ConfigurationOptions> configure,
+        Option<Action<ConfigurationOptions>> configure,
         Option<ILoggerFactory> loggers,
         Option<StackExchangeRedisInstrumentation> tracing,
         string keyPrefix = "",
         ValkeyPubSubMode pubSub = ValkeyPubSubMode.Global)
-        => from valid in IO.lift(connectionOptions.Traverse(static stated => stated.Validated()).As())
-           from options in IO.lift(() => BuildOptions(configuration, connectionOptions, configure, loggers))
-           from opened in IO.liftAsync(() => ConnectionMultiplexer.ConnectAsync(options))
-               .Transferring(connection => IO.lift(() => new ValkeyConnection(
-                   connection,
-                   options,
-                   tracing.Map(stated => stated.AddConnection(connection)),
-                   keyPrefix,
-                   pubSub)))
-           select opened;
+        => IO.lift(() => {
+            ConfigurationOptions options = ConfigurationOptions.Parse(configuration);
+            _ = loggers.Iter(factory => options.LoggerFactory = factory);
+            _ = configure.Iter(apply => apply(options));
+            return options;
+        })
+            .Bind(options => IO.liftAsync(() => ConnectionMultiplexer.ConnectAsync(options))
+                .Transferring(connection => IO.lift(() => new ValkeyConnection(
+                    connection, options, tracing.Map(stated => stated.AddConnection(connection)), keyPrefix, pubSub))));
 
     public async ValueTask DisposeAsync() {
         if (Interlocked.Exchange(ref _disposed, 1) is not 0)
@@ -240,107 +209,48 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
             .Map(static sent => IO.liftAsync(env => sent.WaitAsync(env.Token)).Map(static count => Some(count)).MapFail(Faulted));
     }
 
-    internal Fin<IO<IO<WatchSubscription>>> OpenWatch(IO<Instant> now, string channel, Option<string> prefix)
-        => WatchSubscription.Start(channel, prefix, sink => IO.liftVAsync(async env => {
-            const int QueueLimit = 256;
-            RedisChannel wire = NoticeChannel(channel, prefixed: true);
-            Lock queueGate = new();
-            Queue<Option<string>> pending = new();
-            Channel<Unit> signal = Channel.CreateBounded<Unit>(new BoundedChannelOptions(1) {
-                SingleReader = true,
-                FullMode = BoundedChannelFullMode.DropWrite,
-            });
-            CancellationTokenSource stopping = new();
-            bool closed = false;
+    internal IO<IO<WatchSubscription>> OpenWatch(IO<Instant> now, string channel, Option<string> prefix) {
+        RedisChannel wire = NoticeChannel(channel, prefixed: true);
+        return WatchSubscription.FromEvents<string>(channel, prefix,
+                enqueue => IO.lift(() => {
+                    EventHandler<ConnectionFailedEventArgs> restored = (_, _) => enqueue(None);
+                    Multiplexer.ConnectionRestored += restored;
+                    return restored;
+                })
+                    .Transferring(
+                        restored => IO.liftAsync(env => AwaitRegistrationAsync(RegisterAsync, env.Token))
+                            .Transferring(queue => IO.lift(() => {
+                                enqueue(None);
+                                queue.OnMessage(message => enqueue(Some(message.Message.ToString())));
+                                return Detach(restored).Ensuring(Unsubscribe(queue));
+                            }), Unsubscribe),
+                        Detach)
+                    .MapFail(Faulted),
+                item => now.Map(at => NoticePayload.Decoded(channel, item, at)))
+            .Map(IO.pure);
 
-            void Enqueue(Option<string> payload) {
-                lock (queueGate) {
-                    if (closed)
-                        return;
-                    if (payload.IsNone || pending.Count >= QueueLimit) {
-                        pending.Clear();
-                        pending.Enqueue(None);
-                    } else {
-                        pending.Enqueue(payload);
-                    }
+        Task<ChannelMessageQueue> RegisterAsync() => Multiplexer.GetSubscriber().SubscribeAsync(wire);
+    }
 
-                    _ = signal.Writer.TryWrite(unit);
-                }
-            }
+    private static async Task<ChannelMessageQueue> AwaitRegistrationAsync(Func<Task<ChannelMessageQueue>> register, CancellationToken token) {
+        Task<ChannelMessageQueue> pending = register();
+        try {
+            return await pending.WaitAsync(token).ConfigureAwait(false);
+        } catch (OperationCanceledException) when (token.IsCancellationRequested) {
+            _ = pending.ContinueWith(static completed => {
+                _ = completed.Exception;
+                _ = Optional(completed is { IsCompletedSuccessfully: true, Result: { } queue } ? queue : null)
+                    .Iter(static queue => Try.lift(() => queue.Unsubscribe(CommandFlags.FireAndForget)).Run());
+            }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            throw;
+        }
+    }
 
-            EventHandler<ConnectionFailedEventArgs> restored = (_, _) => Enqueue(None);
-            ChannelMessageQueue? queue = null;
-            Microsoft.VisualStudio.Threading.AsyncManualResetEvent completed = new();
-            try {
-                Multiplexer.ConnectionRestored += restored;
-                queue = await Multiplexer.GetSubscriber().SubscribeAsync(wire).WaitAsync(env.Token).ConfigureAwait(false);
-                Instant startedAt = await now.RunAsync(env).ConfigureAwait(false);
-                sink.Invalidate(startedAt);
-                queue.OnMessage(message => Enqueue(Some(message.Message.ToString())));
-                _ = Task.Run(() => FinishPumpAsync(completed), CancellationToken.None);
-            } catch {
-                completed.Set();
-                await StopAsync().ConfigureAwait(false);
-                throw;
-            }
+    private IO<Unit> Detach(EventHandler<ConnectionFailedEventArgs> restored) => IO.lift(() => Multiplexer.ConnectionRestored -= restored);
 
-            return IO.liftAsync(() => StopAsync().ToUnit());
-
-            async Task FinishPumpAsync(Microsoft.VisualStudio.Threading.AsyncManualResetEvent finished) {
-                try {
-                    IO<Unit> pumping = IO.liftAsync(() => PumpAsync().ToUnit())
-                        .MapFail(Faulted)
-                        .IfFail(error => IO.lift(() => sink.Fail(error)));
-                    _ = await pumping.RunAsync(CancellationToken.None).ConfigureAwait(false);
-                } finally {
-                    sink.Complete();
-                    finished.Set();
-                }
-            }
-
-            async Task PumpAsync() {
-                List<Option<string>> batch = [];
-                try {
-                    while (await signal.Reader.WaitToReadAsync(stopping.Token).ConfigureAwait(false)) {
-                        _ = signal.Reader.TryRead(out _);
-                        batch.Clear();
-                        lock (queueGate) {
-                            while (pending.Count > 0)
-                                batch.Add(pending.Dequeue());
-                        }
-
-                        foreach (Option<string> item in batch) {
-                            Instant at = await now.RunAsync(stopping.Token).ConfigureAwait(false);
-                            item.Match(
-                                Some: payload => sink.Publish(NoticePayload.Decoded(channel, payload, at)),
-                                None: () => sink.Invalidate(at));
-                        }
-                    }
-                } catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
-            }
-
-            async Task StopAsync() {
-                Multiplexer.ConnectionRestored -= restored;
-                lock (queueGate) {
-                    closed = true;
-                    pending.Clear();
-                    _ = signal.Writer.TryComplete();
-                }
-
-                try {
-                    await stopping.CancelAsync().ConfigureAwait(false);
-                } finally {
-                    if (queue is not null) {
-                        try {
-                            await queue.UnsubscribeAsync().ConfigureAwait(false);
-                        } catch (RedisException) { }
-                    }
-
-                    await completed.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-                    stopping.Dispose();
-                }
-            }
-        })).MapFail(Faulted).Map(IO.pure);
+    private static IO<Unit> Unsubscribe(ChannelMessageQueue queue)
+        => IO.liftAsync(() => queue.UnsubscribeAsync().ToUnit())
+            .IfFail(static error => error.HasException<RedisException>() ? unitIO : IO.fail<Unit>(error));
 
     // --- [FAULTS]
 

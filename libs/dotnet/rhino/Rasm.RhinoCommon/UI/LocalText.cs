@@ -11,21 +11,14 @@ namespace Rasm.RhinoCommon.UI;
 public static class LocalText {
     private const int Context = 0;
 
-    public static CultureInfo Culture {
-        get {
-            try {
-                return CultureInfo.GetCultureInfo(Localization.CurrentLanguageId);
-            } catch (CultureNotFoundException) {
-                return CultureInfo.CurrentUICulture;
-            }
-        }
-    }
+    public static CultureInfo Culture => Try.lift(static () => CultureInfo.GetCultureInfo(Localization.CurrentLanguageId)).Run().IfFail(static _ => CultureInfo.CurrentUICulture);
 
     public static Comparison<string> Order { get; } = Localization.LogicalSort;
 
     public static LocalizeStringPair Of([StringSyntax(StringSyntaxAttribute.CompositeFormat)] string english, params ReadOnlySpan<object?> arguments) {
         string local = Session.Assembly.Map(assembly => Localization.LocalizeString(english, assembly, Context)).IfFail(english);
-        return arguments.IsEmpty ? new LocalizeStringPair(english, local) : Formatted(english, local, arguments);
+        string invariant = arguments.IsEmpty ? english : string.Format(CultureInfo.InvariantCulture, english, arguments);
+        return new LocalizeStringPair(invariant, arguments.IsEmpty ? local : Formatted(english, local, arguments));
     }
 
     public static LocalizeStringPair Option(string english) => Localized(english, Localization.LocalizeCommandOptionName);
@@ -35,13 +28,12 @@ public static class LocalText {
     private static LocalizeStringPair Localized(string english, Func<string, Assembly, int, LocalizeStringPair> localize)
         => Session.Assembly.Map(assembly => localize(english, assembly, Context)).IfFail(_ => new LocalizeStringPair(english, english));
 
-    private static LocalizeStringPair Formatted(string english, string local, ReadOnlySpan<object?> arguments) {
-        string invariant = string.Format(CultureInfo.InvariantCulture, english, arguments);
+    private static string Formatted(string english, string local, ReadOnlySpan<object?> arguments) {
         CultureInfo culture = Culture;
         try {
-            return new LocalizeStringPair(invariant, string.Format(culture, local, arguments));
+            return string.Format(culture, local, arguments);
         } catch (FormatException) when (!string.Equals(local, english, StringComparison.Ordinal)) {
-            return new LocalizeStringPair(invariant, string.Format(culture, english, arguments));
+            return string.Format(culture, english, arguments);
         }
     }
 }

@@ -85,10 +85,11 @@ auto sample_values(List& list, Evaluation& evaluation, Clock::time_point now) ->
     std::ranges::copy_n(evaluation.components.begin(), evaluation.complete ? 0 : std::ssize(list.values), (list.values | std::views::transform(&Value::current)).begin());
 }
 
-auto build_ghost(const List& list, Evaluation& evaluation, std::uint32_t held) -> void {
+auto build_ghost(const List& list, Evaluation& evaluation, const View& view, std::uint32_t held) -> void {
     const Reader ghost{list, evaluation, held, Source::initial};
     const rhino_range ghosted = style_of(ghost, ghost.row().style).ghosted_opacity > 0.0 ? ghost.row().primitives : rhino_range{};
     evaluation.ghosted.resize(ghosted.count);
+    evaluation.ghost = ghosted.count == 0U ? Part_frame{} : part_frame_of(ghost, view);
     std::ranges::for_each(indices_of(ghosted), [&ghost](std::uint32_t primitive) { build(ghost, primitive); });
 }
 
@@ -100,34 +101,31 @@ auto resolve(const List& list, Evaluation& evaluation, const View& view, const R
     crowd(list, evaluation, view, now);
     std::ranges::for_each(due.presences, [&](std::uint32_t part) { show(reader_at(part), view, now); });
     std::ranges::for_each(due.primitives, [&](std::uint32_t primitive) { build(reader_at(rows.owners[primitive]), primitive); });
-    std::ranges::for_each(list.interaction.held(), std::bind_front(build_ghost, std::cref(list), std::ref(evaluation)));
+    std::ranges::for_each(list.interaction.held(), std::bind_front(build_ghost, std::cref(list), std::ref(evaluation), std::cref(view)));
     evaluation.at = now;
     return evaluation;
 }
 
 auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_point now) -> Evaluation& {
     const Rows& rows = *list.rows;
+    const bool viewed = !evaluation.view.matches(view);
+    const bool different_view = evaluation.view.id != view.id || evaluation.view.document != view.document;
+    evaluation.view = view;
     evaluation.dpi = view.dpi * rows.scale;
-    evaluation.point_size = view.point_size;
     evaluation.dark = view.dark;
-    evaluation.port = view.port;
     evaluation.unproject =
         view.local
         * ON_Xform::TranslationTransformation(ON_3dVector{static_cast<double>(std::min(view.port.left, view.port.right)), static_cast<double>(std::min(view.port.top, view.port.bottom)), 0.0})
         * ON_Xform::DiagonalTransformation(std::abs(view.port.Width()), std::abs(view.port.Height()), 1.0);
     evaluation.screen = ON_Xform::DiagonalTransformation(1.0 / evaluation.dpi, 1.0 / evaluation.dpi, 1.0) * view.device;
-    const Refresh_key key{
-        .values =
-            {.lettering = {.defined = list.defined, .formatting = formatting_of(view.document), .dark = view.dark},
-                .revision = list.revision,
-                .tick = !evaluation.complete && is_animating(list, evaluation, now) ? now.time_since_epoch().count() : Clock::rep{},
-                .sizes = {evaluation.dpi, view.point_size}},
-        .view = view.projection,
-        .port = view.port,
-        .id = view.id
+    const Values_key key{
+        .lettering = {.defined = list.defined, .formatting = formatting_of(document_of(view)), .dark = view.dark},
+        .revision = list.revision,
+        .tick = !evaluation.complete && is_animating(list, evaluation, now) ? now.time_since_epoch().count() : Clock::rep{},
+        .sizes = {evaluation.dpi, view.point_size}
     };
-    const std::optional<Refresh_key> prior = std::exchange(evaluation.refreshed, key);
-    const bool redefined = !prior || prior->values.lettering.defined != list.defined || prior->id != key.id;
+    const auto prior = std::exchange(evaluation.refreshed, key);
+    const bool redefined = !prior || prior->lettering.defined != list.defined || different_view;
     const auto resolved = [&](const Refresh_rows& due) -> Evaluation& {
         evaluation.revision += 1U;
         std::ranges::for_each(due.frames, [&](std::uint32_t part) {
@@ -157,12 +155,19 @@ auto refresh(List& list, Evaluation& evaluation, const View& view, Clock::time_p
         std::erase_if(evaluation.taken, [&](const auto& place) { return !rows.places.contains(place); });
         return revalued(rows.defined);
     };
-    return redefined ? defined() : prior->values != key.values ? revalued(rows.valued) : prior->port != key.port || prior->view != key.view ? resolved(rows.viewed) : evaluation;
+    return redefined ? defined() : *prior != key ? revalued(rows.valued) : viewed ? resolved(rows.viewed) : evaluation;
 }
 
 }
 
 // --- [EVALUATIONS]
+
+auto View::matches(const View& other) const -> bool {
+    return id == other.id && document == other.document && projection == other.projection && device == other.device && port == other.port && dark == other.dark
+           && identical(std::array{dpi, point_size}, std::array{other.dpi, other.point_size});
+}
+
+auto document_of(const View& view) -> std::optional<const CRhinoDoc&> { return values::borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(view.document)); }
 
 auto evaluation_for(List& list, unsigned int viewport, bool complete) -> Evaluation& {
     const Rows& rows = *list.rows;
@@ -192,15 +197,11 @@ auto prepare_frame(List& list, const CRhinoDisplayPipeline& pipeline, Clock::tim
     return view_of(pipeline).and_then([&](const View& view) -> std::optional<Evaluation&> {
         Evaluation& evaluation = evaluation_for(list, view.serial, pipeline.RequiresCompleteDraw());
         const unsigned int serial = CRhinoDisplayPipeline::DrawFrameBufferSerialNumber();
-        const auto alike = [&view, serial](const Frame& held) {
-            return held.serial == serial && held.view.id == view.id && held.view.projection == view.projection && held.view.port == view.port && held.view.dark == view.dark
-                   && identical(std::array{held.view.dpi, held.view.point_size}, std::array{view.dpi, view.point_size});
-        };
-        const bool same_frame = evaluation.frame.transform(alike).value_or(false);
+        const bool same_frame = evaluation.frame && evaluation.frame->serial == serial && evaluation.view.matches(view);
         const Clock::time_point at = same_frame ? evaluation.frame->at : now;
-        const bool stale = !same_frame || evaluation.frame->list_revision != list.revision;
+        const bool stale = !same_frame || evaluation.refreshed->revision != list.revision;
         const auto advanced = [&] -> Evaluation& {
-            refresh(list, evaluation, view, at).frame = Frame{.view = view, .at = at, .list_revision = list.revision, .serial = serial};
+            refresh(list, evaluation, view, at).frame = Frame{.at = at, .serial = serial};
             evaluation.sighted.reset();
             return evaluation;
         };
@@ -238,7 +239,7 @@ auto sight(const List& list, Evaluation& evaluation, CRhinoDisplayPipeline& pipe
     };
     const auto changed =
         evaluation.frame.and_then([&](const Frame& frame) { return evaluation.complete || std::exchange(evaluation.sighted, frame.serial) == frame.serial ? std::nullopt : measured(frame); });
-    std::ranges::for_each(changed, [&](const Frame& frame) { resolve(list, evaluation, frame.view, rows.sighting, frame.at); });
+    std::ranges::for_each(changed, [&](const Frame& frame) { resolve(list, evaluation, evaluation.view, rows.sighting, frame.at); });
 }
 
 auto evaluation_of(List& list, const CRhinoDisplayPipeline& pipeline, Clock::time_point now) -> Evaluation& {
@@ -247,14 +248,7 @@ auto evaluation_of(List& list, const CRhinoDisplayPipeline& pipeline, Clock::tim
 }
 
 auto viewless(List& list, Clock::time_point now) -> Evaluation& {
-    return prepare(list,
-        View{
-            .projection = {.camera = ON_Xform::IdentityTransformation, .device = {}, .clip = ON_Xform::IdentityTransformation},
-            .device = ON_Xform::IdentityTransformation,
-            .local = ON_Xform::IdentityTransformation,
-            .dpi = 1.0
-        },
-        now);
+    return prepare(list, View{.projection = {.camera = ON_Xform::IdentityTransformation}, .device = ON_Xform::IdentityTransformation, .local = ON_Xform::IdentityTransformation, .dpi = 1.0}, now);
 }
 
 }

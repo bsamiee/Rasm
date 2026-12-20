@@ -54,11 +54,14 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
             .Map(WireShape (_) => new RoutedWire(this, source.Outlet, target.Inlet, Some((source.Owner, target.Owner))));
 
     public Option<WireShape> Shape(Document document, WireEnds wire)
+        => Sockets(document, wire).Map<WireShape>(sockets => new RoutedWire(this, sockets.Source.Outlet, sockets.Target.Inlet,
+            Some((sockets.Source.Owner, sockets.Target.Owner))));
+
+    internal static Option<(IParameterAttributes Source, IParameterAttributes Target)> Sockets(Document document, WireEnds wire)
         => from source in Optional(document.Objects.FindParameter(wire.Source)?.Attributes as IParameterAttributes)
            from target in Optional(document.Objects.FindParameter(wire.Target)?.Attributes as IParameterAttributes)
-           where WireData.TryCreate(source.Owner, target.Owner, out _)
-           from shape in Shape(source, target).ToOption()
-           select shape;
+           where source.HasOutlet && target.HasInlet && WireData.TryCreate(source.Owner, target.Owner, out _)
+           select (source, target);
 
     internal (Polyline Path, float Opacity) Resolve(PointF source, PointF target, Option<(IParameter Source, IParameter Target)> endpoints) {
         Point3d first = source.To3d();
@@ -100,7 +103,7 @@ public sealed record WireRoute(Func<PointF, PointF, Polyline> Path) {
             .OnMainThread >> Redrawn;
 
     private static IO<Unit> Redrawn
-        => IO.lift(static () => Optional(Editor.Instance)).Bind(static editor => editor.Traverse(static held => IO.lift(held.Canvas.ScheduleRedraw)).As()).Map(unit).OnMainThread;
+        => IO.lift(static () => Editor.Instance?.Canvas.ScheduleRedraw()).OnMainThread;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

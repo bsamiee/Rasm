@@ -1,11 +1,10 @@
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
-public sealed class ValidationRoundTripTests : CodeFixVerifier<ValidationRoundTripRule, CSharpCodeFix, CSharpCodeFixTest<ValidationRoundTripRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ValidationRoundTripTests : CSharpRuleTest<ValidationRoundTripRule> {
     [Fact]
     public Task NestedConversionsKeepTheChosenBranchAndEvaluateItOnce()
         => VerifyCodeFixAsync(

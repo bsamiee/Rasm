@@ -56,7 +56,7 @@ auto draw_caption(const Lens& lens, const Rows& rows, const std::optional<double
             const ON_wString text = format(rows,
                 rhino_format{.factor = 1.0, .items = {}, .pieces = {}, .suffix = {}, .unset = {}, .digits = -1, .dimension = 1, .kind = rhino_format_kind_length, .angle = {}, .reserved = {}},
                 length,
-                view.document);
+                document_of(view));
             return measure(std::array{Word{.text = text, .font = style.font}}, rows, style, look.font_size, look.dpi);
         };
         return look.font_size > 0.0 ? std::optional{measure_length()} : std::nullopt;

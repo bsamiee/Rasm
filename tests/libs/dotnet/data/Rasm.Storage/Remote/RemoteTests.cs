@@ -3,10 +3,12 @@ using System.IO.Pipelines;
 using System.Net;
 using System.Security.Cryptography;
 using System.Text;
+using Rasm.Storage.Caching;
 using Rasm.Storage.Files;
 using Rasm.Storage.Remote;
 using Rasm.Storage.Tests.Contracts;
 using Rasm.Storage.Tests.Files;
+using Rasm.Storage.Watching;
 using Rasm.Testing;
 using Xunit;
 

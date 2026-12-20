@@ -1,5 +1,5 @@
 using CsCheck;
-using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Styling;
 using Xunit;
 

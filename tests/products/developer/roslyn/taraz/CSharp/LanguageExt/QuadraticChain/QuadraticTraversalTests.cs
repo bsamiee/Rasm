@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.QuadraticChain;
 
-public sealed class QuadraticTraversalTests : CodeFixVerifier<QuadraticTraversalRule, CSharpCodeFix, CSharpCodeFixTest<QuadraticTraversalRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class QuadraticTraversalTests : CSharpRuleTest<QuadraticTraversalRule> {
     [Fact]
     public Task OnlyMonadicTraversalOfASequenceUnderIORepeatsWork()
         => VerifyAnalyzerAsync(

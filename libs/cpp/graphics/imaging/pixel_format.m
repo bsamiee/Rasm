@@ -26,12 +26,12 @@
         TEXEL(Int, int32_t, Count); \
     case MTLPixelFormat##Format##32##Float: \
         TEXEL(Float, float, Count)
-#define ENCODED(Format, Bytes) \
+#define COMPRESSED(Format, Bytes) \
     case MTLPixelFormat##Format: \
         BLOCK(Bytes, 4, 4); \
     case MTLPixelFormat##Format##_sRGB: \
         BLOCK(Bytes, 4, 4, true)
-#define SIGNED(Format, Bytes) \
+#define COMPRESSED_NORMALIZED(Format, Bytes) \
     case MTLPixelFormat##Format##Unorm: \
     case MTLPixelFormat##Format##Snorm: \
         BLOCK(Bytes, 4, 4)
@@ -43,11 +43,9 @@
         BLOCK(16, Width, Height)
 
 pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
-    const bool combined = format == MTLPixelFormatDepth32Float_Stencil8;
-    const NSUInteger plane = options == MTLBlitOptionNone                                  ? format
-                             : combined && options == MTLBlitOptionDepthFromDepthStencil   ? MTLPixelFormatDepth32Float
-                             : combined && options == MTLBlitOptionStencilFromDepthStencil ? MTLPixelFormatStencil8
-                                                                                           : MTLPixelFormatInvalid;
+    const NSUInteger plane = options == MTLBlitOptionNone ? format : format == MTLPixelFormatDepth32Float_Stencil8
+        ? options == MTLBlitOptionDepthFromDepthStencil ? MTLPixelFormatDepth32Float : options == MTLBlitOptionStencilFromDepthStencil ? MTLPixelFormatStencil8 : MTLPixelFormatInvalid
+        : MTLPixelFormatInvalid;
     switch (plane) {
         CHANNELS(R, 1);
         CHANNELS(RG, 2);
@@ -90,20 +88,20 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
     case MTLPixelFormatGBGR422:
     case MTLPixelFormatBGRG422:
         BLOCK(4, 2, 1);
-        ENCODED(BC1_RGBA, 8);
-        ENCODED(BC2_RGBA, 16);
-        ENCODED(BC3_RGBA, 16);
-        ENCODED(BC7_RGBAUnorm, 16);
-        ENCODED(ETC2_RGB8, 8);
-        ENCODED(ETC2_RGB8A1, 8);
-        ENCODED(EAC_RGBA8, 16);
-        SIGNED(BC5_RG, 16);
-        SIGNED(BC4_R, 8);
+        COMPRESSED(BC1_RGBA, 8);
+        COMPRESSED(BC2_RGBA, 16);
+        COMPRESSED(BC3_RGBA, 16);
+        COMPRESSED(BC7_RGBAUnorm, 16);
+        COMPRESSED(ETC2_RGB8, 8);
+        COMPRESSED(ETC2_RGB8A1, 8);
+        COMPRESSED(EAC_RGBA8, 16);
+        COMPRESSED_NORMALIZED(BC5_RG, 16);
+        COMPRESSED_NORMALIZED(BC4_R, 8);
     case MTLPixelFormatBC6H_RGBFloat:
     case MTLPixelFormatBC6H_RGBUfloat:
         BLOCK(16, 4, 4);
-        SIGNED(EAC_R11, 8);
-        SIGNED(EAC_RG11, 16);
+        COMPRESSED_NORMALIZED(EAC_R11, 8);
+        COMPRESSED_NORMALIZED(EAC_RG11, 16);
         ASTC(4, 4);
         ASTC(5, 4);
         ASTC(5, 5);
@@ -124,14 +122,18 @@ pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options) {
 }
 
 #undef ASTC
-#undef SIGNED
-#undef ENCODED
+#undef COMPRESSED_NORMALIZED
+#undef COMPRESSED
 #undef CHANNELS
 #undef NORMAL
 #undef BLOCK
 #undef TEXEL
 
-size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType texture_type, pixel_block block) {
-    const size_t width = texture_type == MTLTextureType3D ? 2048U : [device supportsFamily:MTLGPUFamilyApple10] ? 32768U : 16384U;
-    return texture_type == MTLTextureTypeTextureBuffer ? (block.bytes == 0U ? 0U : MIN(device.maxBufferLength / block.bytes, 1UL << 28U)) : (block.width == 0U ? 0U : 1U + (width - 1U) / block.width);
+size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType type, pixel_block block) {
+    const bool apple2 = [device supportsFamily:MTLGPUFamilyApple2] && ![device supportsFamily:MTLGPUFamilyApple3];
+    const size_t width = type == MTLTextureTypeTextureBuffer ? (size_t)1U << (apple2 ? 26U : 28U)
+                         : type == MTLTextureType3D          ? 2048U
+                         : [device supportsFamily:MTLGPUFamilyApple10] ? 32768U
+                         : apple2 ? 8192U : 16384U;
+    return block.width != 0U && block.bytes != 0U ? MIN(1U + (width - 1U) / block.width, device.maxBufferLength / block.bytes) : 0U;
 }

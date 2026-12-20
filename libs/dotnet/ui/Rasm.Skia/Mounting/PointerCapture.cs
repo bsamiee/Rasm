@@ -165,13 +165,13 @@ internal closed record PointerCapture {
         return (pointer.Phase == EditPhase.Commit) switch {
             false => (mount with { Pointers = mount.Pointers with { Capture = moved } }).Arranged(now).IfFail(mount).Handled,
             true => (from key in moved.Owner.Head
-                     from content in laid.Asked.Find(key)
+                     from content in laid.Content(key)
                      from floating in Optional(content.Place as Place.Floating)
                      let kept = content with {
                          Place = floating with { At = moved.At },
                          Width = moved.Width.Map(static width => (Sizing)new Sizing.Fixed(new Metric.Points(width))).IfNone(content.Width),
                      }
-                     select (mount with { Laid = laid with { Contents = laid.Contents.Map(held => held.Pane == key ? kept : held), Asked = laid.Asked.SetItem(key, kept) } })
+                     select (mount with { Laid = laid.Resized(kept) })
                          .WithEffects([content.Relaid(layout => layout with {
                              Moved = layout.Moved.AddOrUpdate(key, moved.At),
                              Sized = moved.Width.Fold(layout.Sized, (sized, width) => sized.AddOrUpdate(key, width)),

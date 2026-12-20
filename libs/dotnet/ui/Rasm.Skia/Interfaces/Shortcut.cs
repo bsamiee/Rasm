@@ -42,7 +42,7 @@ public closed record Shortcut(KeyName Key) {
             Held => [(Typed, Modifiers)],
         };
 
-    internal bool Struck(KeyName key, KeyModifiers modifiers) => modifiers == Modifiers && Canonical(key) == Typed;
+    public bool Struck(KeyName key, KeyModifiers modifiers) => modifiers == Modifiers && Canonical(key) == Typed;
 
     internal static KeyName Canonical(KeyName key)
         => key switch {

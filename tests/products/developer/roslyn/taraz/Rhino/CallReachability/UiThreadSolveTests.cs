@@ -1,10 +1,10 @@
 using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
+using Taraz.Rhino.CallReachability;
 using Xunit;
 
 namespace Taraz.Tests.Rhino.CallReachability;
 
-public sealed class UiThreadSolveTests : CodeFixVerifier<UiThreadSolveRule, RhinoCodeFix, CSharpCodeFixTest<UiThreadSolveRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class UiThreadSolveTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task AWorkerMayWaitUntilItDispatchesBackToTheUiThread()
         => VerifyAnalyzerAsync("""
@@ -22,7 +22,7 @@ public sealed class UiThreadSolveTests : CodeFixVerifier<UiThreadSolveRule, Rhin
             };
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("SolutionServer.StartWait", "PanelActions.Wire"));
+        Diagnostic("TRZ2302").WithLocation(0).WithArguments("SolutionServer.StartWait", "PanelActions.Wire"));
 
     [Fact]
     public Task SynchronousSolvesRemainOnTheCommandThreadAcrossCalls()
@@ -44,5 +44,5 @@ public sealed class UiThreadSolveTests : CodeFixVerifier<UiThreadSolveRule, Rhin
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("SolutionServer.StartWait", "Refresh.RunCommand"));
+        Diagnostic("TRZ2302").WithLocation(0).WithArguments("SolutionServer.StartWait", "Refresh.RunCommand"));
 }

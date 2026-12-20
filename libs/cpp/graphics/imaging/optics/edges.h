@@ -41,9 +41,9 @@ static_assert(__builtin_offsetof(Lines_parameters, width_by_strength) == 20U);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-template <typename Pixel, typename Response>
-static inline auto edge_folded(const Pixel held, const Pixel response, const Response parameters) -> Pixel {
-    return parameters.strongest != 0U ? metal::max(held, metal::abs(response)) : metal::fma(response, response, held);
+template <typename Pixel>
+static inline auto edge_folded(const Pixel held, const Pixel response, const uint strongest) -> Pixel {
+    return strongest != 0U ? metal::max(held, metal::abs(response)) : metal::fma(response, response, held);
 }
 
 static inline auto edge_resolved(const float3 folded, const Edge_response_parameters parameters) -> float4 {

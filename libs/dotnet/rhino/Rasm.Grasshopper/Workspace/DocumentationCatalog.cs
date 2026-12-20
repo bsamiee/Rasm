@@ -14,19 +14,6 @@ using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Workspace;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum FileChangeKind {
-    Changed,
-    Created,
-    Deleted,
-    Renamed,
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
-
-public sealed record FileWatchEvent(FileChangeKind Kind, string Path);
-
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class DocumentationCatalog {
@@ -44,25 +31,20 @@ public static class DocumentationCatalog {
 
     public static IO<Unit> RegisterCustomFolder(FolderPath folder, bool enabled = true) {
         string path = folder.To();
-        return Scopes.Acquired(
-                IO.lift(() => {
-                    Folders.AddCustomDocumentationFolder(path, enabled);
-                    return path;
-                }).OnMainThread,
-                static registered => IO.lift(() => { Folders.RemoveCustomDocumentationFolder(registered); }).OnMainThread >> UpdateDatabase())
-            .Bind(_ => UpdateDatabase());
+        return Scopes.Changed(
+            () => toSeq(Folders.DocumentationCustomFolderSet).Find(entry => StringComparer.InvariantCultureIgnoreCase.Equals(entry.folder, path)),
+            selected => {
+                selected.Match(Some: prior => Folders.AddCustomDocumentationFolder(prior.folder, prior.enabled), None: () => Folders.RemoveCustomDocumentationFolder(path));
+                Docs.UpdateDatabase();
+            }, Some((folder: path, enabled)));
     }
 
-    public static HostEvent<FileWatchEvent> WatchedFile(FilePath path)
-        => new(
-            path.To(),
-            deliver => Scopes.Acquired(IO.lift(() => Folders.WatchFile(
-                    path.To(),
-                    changed => deliver(new FileWatchEvent(FileChangeKind.Changed, changed)),
-                    created => deliver(new FileWatchEvent(FileChangeKind.Created, created)),
-                    deleted => deliver(new FileWatchEvent(FileChangeKind.Deleted, deleted)),
-                    renamed => deliver(new FileWatchEvent(FileChangeKind.Renamed, renamed)))))
-                .Map(unit));
+    public static HostEvent<(WatcherChangeTypes Kind, string Path)> WatchedFile(FilePath path)
+        => new(path.To(), deliver => Scopes.Acquired(IO.lift(() => Conversions.Required(Folders.WatchFile(path.To(),
+            changed => deliver((WatcherChangeTypes.Changed, changed)),
+            created => deliver((WatcherChangeTypes.Created, created)),
+            deleted => deliver((WatcherChangeTypes.Deleted, deleted)),
+            renamed => deliver((WatcherChangeTypes.Renamed, renamed))), subject: path))).Map(unit));
 
     public static IO<Unit> WatchForSoftReload(FilePath path, SoftReloadStep step)
         => PlugInReload.RegisterSoft(step) >> WatchedFile(path).Within(_ => step.Refresh, Delivery.Posted);
@@ -107,30 +89,18 @@ public static class DocumentationCatalog {
         => IO.lift(static () => { Docs.ShowExportWindow(); }).OnMainThread;
 
     public static IO<Unit> OnImageRequest(Func<string, Option<Bitmap>> render)
-        => Scopes.Acquired(
-                IO.lift(() => {
-                    EventHandler<ImageRequestEventArgs> handler = (_, args)
-                        => Optional(args.Name).Filter(static name => name.Length > 0).Bind(render).Iter(args.Fulfill);
-                    Docs.ImageRequest += handler;
-                    return handler;
-                }).OnMainThread,
-                static handler => IO.lift(() => { Docs.ImageRequest -= handler; }).OnMainThread)
-            .Map(unit);
+        => HostEvent.Of<ImageRequestEventArgs>(static handler => Docs.ImageRequest += handler, static handler => Docs.ImageRequest -= handler)
+            .Subscribe(args => Optional(args.Name).Filter(static name => name.Length > 0).Bind(render).Iter(args.Fulfill)).OnMainThread;
 
     public static IO<Seq<ObjectProxy>> UnspecifiedObjects()
-        => IO.lift(static () => {
-            FrozenSet<Guid> specified = Seq(Folders.DocumentationFolder, Folders.DocumentationAuthoringFolder)
-                .Concat(Folders.DocumentationCustomFolders)
-                .Where(Directory.Exists)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .SelectMany(static root => Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
-                .Select(static file => Guid.TryParse(Path.GetFileNameWithoutExtension(file), out Guid id) ? Some(id) : None)
-                .Somes()
-                .ToFrozenSet();
-            return toSeq(ObjectProxies.Proxies)
-                .Filter(proxy => !proxy.Obsolete && !specified.Contains(proxy.Id))
-                .Strict();
-        }).OnMainThread;
+        => from roots in IO.lift(static () => Seq(Folders.DocumentationFolder, Folders.DocumentationAuthoringFolder)
+               .Concat(Folders.DocumentationCustomFolders).Distinct(StringComparer.OrdinalIgnoreCase).ToArray()).OnMainThread
+           from specified in IO.liftAsync(env => Task.Run(() => roots.Where(Directory.Exists)
+               .SelectMany(static root => Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories))
+               .Select(static file => Guid.TryParse(Path.GetFileNameWithoutExtension(file), out Guid id) ? Some(id) : None)
+               .Somes().ToFrozenSet(), env.Token))
+           from objects in IO.lift(() => toSeq(ObjectProxies.Proxies).Filter(proxy => !proxy.Obsolete && !specified.Contains(proxy.Id)).Strict()).OnMainThread
+           select objects;
 
     // --- [LOCALISATION]
 

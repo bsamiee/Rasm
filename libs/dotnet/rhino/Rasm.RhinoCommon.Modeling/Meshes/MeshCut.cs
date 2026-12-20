@@ -40,7 +40,7 @@ public sealed record MeshPieces(params Seq<Mesh> Values) : Shapes<Mesh>(Values) 
 
     public Seq<Point3d> OpenCutEnds { get; init; }
 
-    public override Seq<GeometryBase> Geometry => base.Geometry + Remaining.Map(static GeometryBase (mesh) => mesh).ToSeq();
+    public override Seq<GeometryBase> Geometry => [.. Values, .. Remaining.ToSeq()];
 }
 
 public sealed record WalledMeshes(params Seq<Mesh> Values) : Shapes<Mesh>(Values) {
@@ -158,11 +158,11 @@ public closed record MeshThickening : IOperation<Mesh, WalledMeshes> {
                      modes.Parameters.Iter(mode => extruder.SurfaceParameterMode = mode);
                      modes.Direction.Iter(mode => extruder.FaceDirectionMode = mode);
                  })
-                 from result in IO.lift(() => (Accepted: extruder.ExtrudedMesh(out Mesh moved, out List<ComponentIndex> map), Mesh: moved, Map: map))
-                 from walled in Scopes.Transfer(IO.pure(result.Mesh), moved =>
-                     IO.lift(Fault.Unless(result.Accepted, RhinoReason.Declined, extruded.Components))
-                         .Bind(_ => Calls.Of(() => moved))
-                         .Map(valid => new WalledMeshes(valid) { Moved = toSeq(result.Map).Strict(), Walls = toSeq(extruder.GetWallFaces()).Strict() }))
+                 from walled in (from result in Shapes.Captured(() => (Accepted: extruder.ExtrudedMesh(out Mesh moved, out List<ComponentIndex> map), Mesh: moved, Map: map),
+                                     static answer => [answer.Mesh])
+                                 from accepted in IO.lift(Fault.Unless(result.Accepted, RhinoReason.Declined, extruded.Components))
+                                 from moved in Calls.Of(() => result.Mesh)
+                                 select new WalledMeshes(moved) { Moved = Conversions.Rows(result.Map), Walls = Conversions.Rows(extruder.GetWallFaces()) }).BracketFail()
                  select walled).Bracket(),
         });
 }

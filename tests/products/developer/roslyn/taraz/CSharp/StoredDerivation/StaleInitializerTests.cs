@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.StoredDerivation;
 
-public sealed class StaleInitializerTests : CodeFixVerifier<StaleInitializerRule, CSharpCodeFix, CSharpCodeFixTest<StaleInitializerRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class StaleInitializerTests : CSharpRuleTest<StaleInitializerRule> {
     [Fact]
     public Task RenamingACopyRecomputesDerivedMembersFromItsNewValues()
         => VerifyCodeFixAsync(
@@ -33,8 +32,8 @@ public sealed class StaleInitializerTests : CodeFixVerifier<StaleInitializerRule
 
     [Fact]
     public Task ReportsStoredObjectsWithoutAFixAndKeepsIndependentMembers()
-        => new CSharpCodeFixTest<StaleInitializerRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyUnfixedAsync(
+            """
         using System;
         using System.Collections.Generic;
         using System.Linq;
@@ -70,7 +69,5 @@ public sealed class StaleInitializerTests : CodeFixVerifier<StaleInitializerRule
         public sealed class Span(int count) {
             public int Twice { get; } = 2 * count;
         }
-        """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """);
 }

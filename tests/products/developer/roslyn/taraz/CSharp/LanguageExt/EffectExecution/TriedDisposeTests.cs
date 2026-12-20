@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
-public sealed class TriedDisposeTests : CodeFixVerifier<TriedDisposeRule, CSharpCodeFix, CSharpCodeFixTest<TriedDisposeRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class TriedDisposeTests : CSharpRuleTest<EffectReleaseRule> {
     [Fact]
     public Task OnlyAnImmediatelyRunUnconditionalReleaseCanMoveToTheResourceScope()
         => VerifyAnalyzerAsync(

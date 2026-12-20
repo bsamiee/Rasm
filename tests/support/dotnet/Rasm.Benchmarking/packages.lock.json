@@ -70,6 +70,15 @@
         "resolved": "18.13.4",
         "contentHash": "R/EkzNp9FRxDC5m81PVtytvlXgy04CKEv6YL4gvcooK1/UcfFfMyN6dec27O4kcmRc7dhooZZ2jkRsE2Ajv9uw=="
       },
+      "Perfolizer": {
+        "type": "Direct",
+        "requested": "[0.7.5, )",
+        "resolved": "0.7.5",
+        "contentHash": "UQArE0sehmPulzxUVePEOZFvUwzAC0MLEOy6N1Ihb3ElMRPqBMLolnuYAkVUbldWJjtLjSnGAs/vc9gkORA+kQ==",
+        "dependencies": {
+          "Pragmastat": "14.0.1"
+        }
+      },
       "Roslynator.Analyzers": {
         "type": "Direct",
         "requested": "[5.1.0, )",
@@ -161,14 +170,6 @@
         "type": "Transitive",
         "resolved": "1.0.0",
         "contentHash": "V0AJQt8FC5HXkvFhBqB0WgMADVL+vG+qiMK9p39OHdqfNwYOh1durk8j9rKPklWasBxpk8ifVdzoJmEgUWVoeg=="
-      },
-      "Perfolizer": {
-        "type": "Transitive",
-        "resolved": "0.7.5",
-        "contentHash": "UQArE0sehmPulzxUVePEOZFvUwzAC0MLEOy6N1Ihb3ElMRPqBMLolnuYAkVUbldWJjtLjSnGAs/vc9gkORA+kQ==",
-        "dependencies": {
-          "Pragmastat": "14.0.1"
-        }
       },
       "Pragmastat": {
         "type": "Transitive",

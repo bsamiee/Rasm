@@ -28,6 +28,10 @@
     </ItemGroup>
 
     <ItemGroup Label="Rhino SDK Internals">
+        <Publicize Include="RhinoCommon:Rhino.DocObjects.Custom.ClassIdAttribute.GetGuid" />
+        <Publicize Include="RhinoCommon:Rhino.DocObjects.Custom.UserData.RegisterType" />
+        <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveReader..ctor" />
+        <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveWriter.NonConstPointer" />
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManager" />
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerExtension" />
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNode" />
@@ -35,9 +39,14 @@
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNodeQuickAccessProperty" />
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerNodeDropTarget" />
         <Publicize Include="RhinoCommon:Rhino.ObjectManager.ObjectManagerImageUsage" />
+        <Publicize Include="RhinoCommon:Rhino.PersistentSettings.GetValue" />
+        <Publicize Include="RhinoCommon:Rhino.PersistentSettings.TryGetSettingsValue" />
+        <Publicize Include="RhinoCommon:Rhino.PlugIns.PlugIn.RegisterCommand" />
         <Publicize Include="RhinoCommon:Rhino.Render.Variant" />
-        <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveReader..ctor" />
-        <Publicize Include="RhinoCommon:Rhino.FileIO.BinaryArchiveWriter.NonConstPointer" />
+        <Publicize Include="RhinoCommon:Rhino.RhinoApp.add_SettingsSaved" />
+        <Publicize Include="RhinoCommon:Rhino.RhinoApp.remove_SettingsSaved" />
+        <Publicize Include="RhinoCommon:Rhino.Runtime.CloudHostUtils.IsStartupDenied" />
+        <Publicize Include="RhinoCommon:Rhino.SettingValue" />
     </ItemGroup>
 
     <ItemGroup Label="Platform References">

@@ -26,8 +26,8 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
     const uint2 position = grid_position();
     const float2 scale = float2(texture_extent(finer)) / float2(texture_extent(output));
     const float2 center = (float2(position) + 0.5F) * scale;
-    const auto tap = [&](const float2 at, const float weight) __attribute__((always_inline)) { return metal::float2x4(float4(finer.sample(linear_clamp, at).rgb, 1.0F) * weight, float4(weight)); };
-    const auto response = [weighted = parameters.weighted != 0U](const float4 color) { return weighted ? 1.0F / (1.0F + metal::max(0.0F, metal::max3(color.r, color.g, color.b))) : 1.0F; };
+    const auto tap = [&](const float2 at, const float weight) { return weight * metal::float2x4(finer.sample(linear_clamp, at), float4(1.0F)); };
+    const auto response = [&](const float4 color) { return parameters.weighted != 0U ? 1.0F / (1.0F + metal::max(0.0F, metal::max3(color.r, color.g, color.b))) : 1.0F; };
     const float3 glow = blur_karis(tap, center, scale * 0.5F, response).rgb;
     output.write(float4(glow, 0.0F), position);
 }
@@ -39,7 +39,8 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
     const uint2 position = grid_position();
     const auto expanded = [&] {
         const float2 uv = (float2(position) + 0.5F) / float2(texture_extent(output));
-        const float3 glow = float3(parameters.tint) * cubic_bspline(coarse, uv).rgb;
+        const float2 extent = float2(texture_extent(coarse));
+        const float3 glow = float3(parameters.tint) * cubic_bspline_pixel(coarse, uv * extent, texture_extent(coarse) != texture_extent(output)).rgb;
         return parameters.weight == 1.0F ? glow : metal::mix(fine.read(position).rgb, glow, parameters.weight);
     };
     output.write(float4(parameters.weight == 0.0F ? fine.read(position).rgb : expanded(), 0.0F), position);
@@ -75,13 +76,13 @@ constexpr metal::sampler linear_zero(metal::coord::pixel, metal::filter::linear,
 
 [[kernel]] void spread_veiling(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Spread_veiling_parameters& parameters [[buffer(0)]]) {
     const uint2 position = grid_position();
-    const int2 at = int2(position) + int2(parameters.block.left, parameters.block.top);
-    const int2 size = int2(parameters.block.width, parameters.block.height);
-    const auto spencer = [&] {
-        const float degrees = parameters.degrees_per_pixel * metal::fast::length(pixel_offset(uint2(at), float2(size)));
+    const int2 at = spread_position(parameters.block, position);
+    const int2 size = spread_extent(parameters.block);
+    const auto spencer = [&](const float2 offset) {
+        const float degrees = parameters.degrees_per_pixel * metal::length(offset);
         const float core = degrees / 0.02F;
         const float halo = 1.0F / (degrees + 0.02F);
         return 0.384F * 2.61e6F * metal::fast::exp(-core * core) + (0.478F * 20.91F * halo + 0.138F * 72.37F) * halo * halo;
     };
-    output.write(float4(metal::all(at >= 0 && at < size) ? spencer() : 0.0F), position);
+    output.write(float4(metal::all(at >= 0 && at < size) ? spencer(float2(at - spread_center(size))) : 0.0F), position);
 }

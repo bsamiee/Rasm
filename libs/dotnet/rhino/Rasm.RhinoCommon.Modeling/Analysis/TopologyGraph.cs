@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using QuikGraph;
 using QuikGraph.Algorithms;
 using QuikGraph.Collections;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Intersections;
@@ -58,19 +59,23 @@ public sealed record TopologyGraph(IUndirectedGraph<int, TaggedUndirectedEdge<in
                 IO.lift(() => curves.Bind(static curve => Seq(curve.PointAtStart, curve.PointAtEnd)).Strict())
                     .Bind(ends => Search.Neighbors(ends, ends, new Proximity.Radius(conditions.Tolerances.Absolute)))
                     .Map(near => Network(curves, near, dual))),
+            null => IO.fail<TopologyGraph>(Fault.Of(RhinoReason.Missing, nameof(TopologySource))),
         };
+
+    internal static ForestDisjointSet<int> Partition(IEnumerable<int> elements, IEnumerable<(int First, int Second)> pairs) {
+        ForestDisjointSet<int> components = new();
+        toSeq(elements).Iter(components.MakeSet);
+        toSeq(pairs).Iter(pair => ignore(components.Union(pair.First, pair.Second)));
+        return components;
+    }
 
     // --- [CURVES]
 
     private static TopologyGraph Network(Seq<Curve> curves, Seq<Seq<int>> near, bool dual) {
-        ForestDisjointSet<int> ends = new(near.Count);
-        toSeq(Enumerable.Range(0, near.Count)).Iter(ends.MakeSet);
-        toSeq(near.SelectMany(static (found, end) => found.Filter(other => other > end).Map(other => (End: end, Other: other))))
-            .Iter(pair => _ = ends.Union(pair.End, pair.Other));
+        ForestDisjointSet<int> ends = Partition(Enumerable.Range(0, near.Count),
+            near.SelectMany(static (found, end) => found.Filter(other => other > end).Map(other => (end, other))));
         int[] roots = [.. Enumerable.Range(0, near.Count).Select(ends.FindSet)];
-        FrozenDictionary<int, int> labels = roots.Distinct()
-            .Select(static (root, index) => (Root: root, Index: index))
-            .ToFrozenDictionary(static row => row.Root, static row => row.Index);
+        FrozenDictionary<int, int> labels = roots.Distinct().Index().ToFrozenDictionary(static row => row.Item, static row => row.Index);
         Seq<(int Start, int End)> spans = curves.Map((_, curve) => (Start: labels[roots[2 * curve]], End: labels[roots[2 * curve + 1]])).Strict();
         Func<int, double> length = memoUnsafe((int curve) => Passable(curves[curve].GetLength()));
         return dual

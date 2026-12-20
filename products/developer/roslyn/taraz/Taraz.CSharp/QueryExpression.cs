@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -10,7 +9,7 @@ namespace Taraz.CSharp;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record SelectorCall(ExpressionSyntax Source, SyntaxToken Parameter, ExpressionSyntax Body) {
+internal sealed record SelectorCall(ExpressionSyntax Source, ExpressionSyntax Body, SyntaxToken Parameter = default) {
     internal IMethodSymbol? Bind(SemanticModel model, int position, string method)
         => model.GetSpeculativeSymbolInfo(
             position,
@@ -18,8 +17,8 @@ internal sealed record SelectorCall(ExpressionSyntax Source, SyntaxToken Paramet
                 SyntaxFactory.MemberAccessExpression(
                     SyntaxKind.SimpleMemberAccessExpression, SyntaxFactory.ParenthesizedExpression(Source.WithoutTrivia()), SyntaxFactory.IdentifierName(method)),
                 SyntaxFactory.ArgumentList(SyntaxFactory.SingletonSeparatedList(SyntaxFactory.Argument(
-                    SyntaxFactory.SimpleLambdaExpression(SyntaxFactory.Parameter(Parameter.WithoutTrivia()), Body.WithoutTrivia()))))),
-            SpeculativeBindingOption.BindAsExpression).Symbol as IMethodSymbol;
+                    Parameter.RawKind is 0 ? Body.WithoutTrivia() : SyntaxFactory.SimpleLambdaExpression(SyntaxFactory.Parameter(Parameter.WithoutTrivia()), Body.WithoutTrivia()))))),
+            SpeculativeBindingOption.BindAsExpression).Symbol is IMethodSymbol bound ? bound : null;
 
     internal Edit Replace(SemanticModel model, SyntaxNode target, IMethodSymbol method, ISymbol? parameter) {
         bool IsInBody(ISymbol symbol)
@@ -54,13 +53,13 @@ public sealed class QueryBindRule() : CompilationStartAnalyzer(Descriptors.Query
                         is ITranslatedQueryOperation { Operation: IInvocationOperation { TargetMethod: var query, Type: { } result } } translated
                     && !IsCapturedAsSyntax(translated, host)
                     && (IsSame(query.ContainingAssembly, effects) ? "Bind" : IsSame(query.ContainingType, enumerable) ? nameof(Enumerable.SelectMany) : null) is { } name
-                    && new SelectorCall(first.Expression, first.Identifier, second.Expression) is var call
+                    && new SelectorCall(first.Expression, second.Expression, first.Identifier) is var call
                     && call.Bind(model, node.SpanStart, name) is { } method
                     && IsSame(query.ContainingAssembly, method.ContainingAssembly) && SymbolEqualityComparer.Default.Equals(method.ReturnType, result)
                         ? [
                             Descriptors.QueryBind.With(
                                 node.GetLocation(), model,
-                                [call.Replace(model, node.Parent as ParenthesizedExpressionSyntax ?? node, method, model.GetDeclaredSymbol(first, analysis.CancellationToken))],
+                                [call.Replace(model, node.Parent is ParenthesizedExpressionSyntax outer ? outer : node, method, model.GetDeclaredSymbol(first, analysis.CancellationToken))],
                                 analysis.CancellationToken, second, selected, first.Expression, name, first.Identifier.ValueText, second.Expression),
                         ]
                         : []),
@@ -72,14 +71,15 @@ public sealed class QueryBindRule() : CompilationStartAnalyzer(Descriptors.Query
 public sealed class FoldedSumRule() : CompilationStartAnalyzer(Descriptors.FoldedSum) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
-        ImmutableArray<ISymbol> folds = [
-            .. host.Members($"O:{typeof(Enumerable).FullName}.{nameof(Enumerable.Aggregate)}").OfType<IMethodSymbol>()
-                .Concat(host.Table(static start => new LanguageExtSymbols(start)).Methods("Fold"))
-                .Where(static method => method.Parameters.Length == (method.IsExtensionMethod ? 3 : 2)),
-        ];
+        LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
         return [
-            new AnalyzerAction.MemberReference(folds, (operation, analysis)
-                => operation is IInvocationOperation { Syntax: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access }, SemanticModel: { } model } fold
+            new AnalyzerAction.Operation([OperationKind.Invocation], (operation, analysis)
+                => operation is IInvocationOperation {
+                    Syntax: InvocationExpressionSyntax { Expression: MemberAccessExpressionSyntax access }, SemanticModel: { } model,
+                    TargetMethod: { Name: nameof(Enumerable.Aggregate) or "Fold" } target,
+                } fold
+                    && (target.Name is nameof(Enumerable.Aggregate) ? IsSame(target.ContainingType, enumerable) : InAssemblyOf(target, package.Prelude))
+                    && target.Parameters.Length == (target.IsExtensionMethod ? 3 : 2)
                     && !IsCapturedAsSyntax(fold, host) && Receiver(fold)?.Syntax == access.Expression
                     && fold.Arguments.FirstOrDefault(static argument => Lambda(argument.Value) is not null) is {
                         Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod: { Parameters: [var left, var right], ReturnType: var state } },
@@ -117,7 +117,7 @@ public sealed class FoldedSumRule() : CompilationStartAnalyzer(Descriptors.Folde
                             or ICompoundAssignmentOperation or IIncrementOrDecrementOperation))
                     && item.DeclaringSyntaxReferences is [var reference] && reference.GetSyntax(analysis.CancellationToken) is ParameterSyntax parameter
                     && IsSame(model.GetTypeInfo(body, analysis.CancellationToken).Type, total)
-                    && new SelectorCall(access.Expression, parameter.Identifier, body) is var call
+                    && new SelectorCall(access.Expression, body, parameter.Identifier) is var call
                     && call.Bind(model, fold.Syntax.SpanStart, nameof(Enumerable.Sum)) is {
                         Parameters: [{ Type: INamedTypeSymbol { DelegateInvokeMethod.Parameters: [{ Type: var element }] } }], ReturnType: var result,
                     } method

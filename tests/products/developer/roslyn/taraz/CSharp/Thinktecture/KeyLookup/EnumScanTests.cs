@@ -3,11 +3,12 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Thinktecture.KeyLookup;
 
-public sealed class EnumScanTests {
+public sealed class EnumScanTests : CSharpRuleTest<EnumScanRule> {
     [Fact]
     public Task ReportsLookupsOnlyWithTheGeneratedKeyEquality()
-        => new CSharpCodeFixTest<EnumScanRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyGeneratedAsync(
+            MetadataReferences.Generators,
+            """
         using System;
         using System.Collections.Generic;
         using System.Linq;
@@ -66,16 +67,13 @@ public sealed class EnumScanTests {
             internal static Number? Defaulted(int key) => Number.Items.Where(item => item.Key == key).FirstOrDefault(Number.One);
             internal static bool DistinctScan(int key) => Number.Items.Where(item => item.Key == key).Distinct().Any();
         }
-        """,
-            Generators = MetadataReferences.Generators,
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """);
 
     [Fact]
     public Task TheRequiredLookupAndTheMembershipTestKeepDifferentFailureBehavior()
-        => new CSharpCodeFixTest<EnumScanRule, CSharpCodeFix> {
-            Generators = MetadataReferences.Generators,
-            TestCode =
-                """
+        => VerifyGeneratedAsync(
+            MetadataReferences.Generators,
+            """
             using System.Linq;
             using Thinktecture;
 
@@ -90,8 +88,7 @@ public sealed class EnumScanTests {
                 internal static bool Known(int key) => {|TRZ1108:Number.Items.Any(item => item.Key == key)|};
             }
             """,
-            FixedCode =
-                """
+            """
             using System.Linq;
             using Thinktecture;
 
@@ -105,6 +102,5 @@ public sealed class EnumScanTests {
                 internal static Number Required(int key) => Number.Get(key);
                 internal static bool Known(int key) => Number.TryGet(key, out _);
             }
-            """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 }

@@ -1,6 +1,6 @@
 # [TRZ3007]
 
-Type test on a type parameter, declare a static virtual member.
+A test for a concrete subtype ties a generic operation to one implementation of its constraint. Dispatch through the constraint when both types belong to the source assembly.
 
 External interfaces and overrides can require runtime type dispatch, and their exemption covers patterns, casts, and type equality.
 

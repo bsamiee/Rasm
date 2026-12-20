@@ -1,3 +1,4 @@
+using Eto.Forms;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
@@ -20,7 +21,7 @@ public sealed partial class PageDialog {
     private string Command { get; }
 
     [UseDelegateFromConstructor]
-    public partial Eto.Forms.Window? WindowForPage(OptionsDialogPage page);
+    public partial Window? WindowForPage(OptionsDialogPage page);
 
     public IO<Unit> Open(RhinoDoc doc, string englishTitle)
         => IO.lift(() => ScriptValue.Word(englishTitle))
@@ -66,7 +67,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 
     public override void OnHelp() => ignore(Session.Run(HelpTopic.Shown(_page.Help)));
 
-    public override bool OnApply() => Session.Run(Settled(_held.Accept)).Map(static _ => true).IfFail(alternative: false);
+    public override bool OnApply() => Session.Run(Settled(_held.Accept)).IsSucc;
 
     public override void OnCancel() => ignore(Session.Run(Settled(_held.Discard)));
 
@@ -78,7 +79,7 @@ internal sealed class DefinedOptionsPage : OptionsDialogPage, IDisposable {
 
     // --- [MOUNTING]
 
-    private IO<Unit> Settled(IO<Unit> settle) => settle >> IO.lift(() => Modified = false).Map(static _ => unit);
+    private IO<Unit> Settled(IO<Unit> settle) => settle >> IO.lift(() => { Modified = false; });
 
     private IO<Mounted> Mounting(RowScope scope)
         => from mounted in HostedView.Opened(_page, scope)

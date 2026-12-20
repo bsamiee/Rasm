@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
-public sealed class FinInEffectTests : CodeFixVerifier<FinInEffectRule, CSharpCodeFix, CSharpCodeFixTest<FinInEffectRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class FinInEffectTests : CSharpRuleTest<FinInEffectRule> {
     [Fact]
     public Task OnlyAnErrorAlternativeDuplicatesTheFailureChannel()
         => VerifyAnalyzerAsync(

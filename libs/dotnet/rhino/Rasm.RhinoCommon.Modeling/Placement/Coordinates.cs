@@ -1,4 +1,6 @@
 using Rasm.Geometry;
+using Rasm.Geometry.Curves;
+using Rasm.Geometry.Fields;
 using Rasm.RhinoCommon.Documents;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
@@ -21,18 +23,19 @@ public static class Coordinates {
     }
 
     extension(Interval interval) {
-        public Fin<ParameterSpan> ToSpan() => ParameterSpan.Validated(interval.T0, interval.T1);
+        public Fin<ParameterSpan> ToSpan() => ParameterSpan.Validated(interval.T0, interval.T1).MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, interval));
     }
 
     extension(Transform xform) {
         public Fin<AffineMap> ToAffine()
-            => Fault.Unless(xform.DecomposeAffine(out Vector3d offset, out Transform linear), RhinoReason.Unsupported, xform)
-                .Bind(_ => AffineMap.Validated((linear * Vector3d.XAxis).ToVector3D(), (linear * Vector3d.YAxis).ToVector3D(),
-                    (linear * Vector3d.ZAxis).ToVector3D(), offset.ToVector3D()));
+            => xform.IsAffine
+                ? AffineMap.Validated((xform * Vector3d.XAxis).ToVector3D(), (xform * Vector3d.YAxis).ToVector3D(), (xform * Vector3d.ZAxis).ToVector3D(), (xform * Point3d.Origin).ToVector3D())
+                    .MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, xform))
+                : Fault.Of(RhinoReason.Unsupported, xform);
     }
 
     extension(BoundingBox box) {
-        public Fin<Bounds> ToBounds() => Bounds.Validated(box.Min.ToVector3D(), box.Max.ToVector3D());
+        public Fin<Bounds> ToBounds() => Bounds.Validated(box.Min.ToVector3D(), box.Max.ToVector3D()).MapFail(error => Fault.Contextualize(error, RhinoReason.Invalid, box));
     }
 
     extension(Bounds bounds) {

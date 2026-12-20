@@ -2,17 +2,15 @@
 
 #ifdef __METAL_VERSION__
 #include <metal_stdlib>
+#define MATERIAL_FLOAT2 float2
+#define MATERIAL_FLOAT4 float4
 #elif __STDC_HOSTED__
 #include <simd/vector_types.h>
 #include <stdint.h>
-#else
-#include "../shading/primitives.h"
-#endif
-
-#if defined(__METAL_VERSION__) || __STDC_HOSTED__
 #define MATERIAL_FLOAT2 simd_float2
 #define MATERIAL_FLOAT4 simd_float4
 #else
+#include "../shading/primitives.h"
 #define MATERIAL_FLOAT2 alignas(sizeof(packed_float2)) packed_float2
 #define MATERIAL_FLOAT4 alignas(sizeof(packed_float4)) packed_float4
 #endif

@@ -1,6 +1,6 @@
 # [TRZ3045]
 
-Switch with one arm that always matches, inline or declare the value.
+Inline a single unconditional switch arm when its result reads the subject first and once. Keep the binding when the arm repeats, delays, mutates or captures the value.
 
 Callers capturing their argument as text observe the whole switch with each name its arm introduces.
 

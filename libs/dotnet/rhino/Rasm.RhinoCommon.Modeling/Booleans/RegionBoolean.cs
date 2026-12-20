@@ -52,7 +52,5 @@ public closed record RegionBoolean : IOperation<Operands<Curve>, RegionShapes> {
         });
 
     private static IO<Shapes<Curve>> United(double tolerance, Seq<Curve> curves)
-        => from united in Calls.Many(() => (Curve.CreateBooleanUnion(curves, tolerance, out int[] key), key), minimum: 0)
-           let owners = united.Out.Select(static (owner, input) => (Owner: owner, Input: input)).ToLookup(static entry => entry.Owner, static entry => entry.Input)
-           select new Shapes<Curve>(united.Values) { Sources = united.Values.Map((_, index) => toSeq(owners[index]).Strict()).Strict() };
+        => Shapes<Curve>.Mapped(curves.Count, () => (Curve.CreateBooleanUnion(curves, tolerance, out int[] key), key));
 }

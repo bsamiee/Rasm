@@ -83,23 +83,21 @@ public abstract class DefinedLightManager<TSelf> : LightManagerSupport where TSe
             select unit));
 
     public sealed override bool DeleteLight(RhinoDoc doc, Light light, bool bUndelete)
-        => Session.Run(
-                (bUndelete
-                    ? TSelf.Definition.Restore.Traverse(restore => restore(doc, light.Id).Bind(_ => Changed(doc, LightMangerSupportCustomEvent.light_undeleted)))
-                    : TSelf.Definition.Delete.Traverse(delete => delete(doc, light.Id).Bind(_ => Changed(doc, LightMangerSupportCustomEvent.light_deleted)))).As()
-                .Map(static edited => edited.IsSome))
-            .IfFail(alternative: false);
+        => Session.Run((bUndelete ? TSelf.Definition.Restore : TSelf.Definition.Delete)
+            .Traverse(edit => edit(doc, light.Id).Bind(_ => Changed(doc, bUndelete ? LightMangerSupportCustomEvent.light_undeleted : LightMangerSupportCustomEvent.light_deleted)))
+            .As().Map(static edited => edited.IsSome)).IfFail(alternative: false);
 
-    public sealed override bool OnEditLight(RhinoDoc doc, ref LightArray light_array)
-        => Session.Run(Requested(light_array, TSelf.Definition.Edit.Map(edit => par(edit, doc)))).IfFail(alternative: false);
+    public sealed override bool OnEditLight(RhinoDoc doc, ref LightArray light_array) => Requested(doc, light_array, TSelf.Definition.Edit);
 
-    public sealed override void GroupLights(RhinoDoc doc, ref LightArray light_array) => ignore(Session.Run(Requested(light_array, TSelf.Definition.Group.Map(group => par(group, doc)))));
+    public sealed override void GroupLights(RhinoDoc doc, ref LightArray light_array) => ignore(Requested(doc, light_array, TSelf.Definition.Group));
 
-    public sealed override void UnGroup(RhinoDoc doc, ref LightArray light_array) => ignore(Session.Run(Requested(light_array, TSelf.Definition.Ungroup.Map(ungroup => par(ungroup, doc)))));
+    public sealed override void UnGroup(RhinoDoc doc, ref LightArray light_array) => ignore(Requested(doc, light_array, TSelf.Definition.Ungroup));
 
-    private static IO<bool> Requested(LightArray lights, Option<Func<Seq<Guid>, IO<Unit>>> request)
-        => request.Traverse(apply => IO.lift(() => toSeq(Range(0, lights.Count())).Map(index => lights.ElementAt(index).Id).Strict()).Bind(apply)).As()
-            .Map(static applied => applied.IsSome);
+    private static bool Requested(RhinoDoc doc, LightArray lights, Option<Func<RhinoDoc, Seq<Guid>, IO<Unit>>> request)
+        => Session.Run(request.Traverse(apply => IO.lift(() => toSeq(Range(0, lights.Count())).Map(index => {
+            using Light light = lights.ElementAt(index);
+            return light.Id;
+        }).Strict()).Bind(ids => apply(doc, ids))).As().Map(static applied => applied.IsSome)).IfFail(alternative: false);
 
     // --- [SOLO]
 

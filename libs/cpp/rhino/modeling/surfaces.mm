@@ -185,13 +185,30 @@ auto blend(const ON_SimpleArray<const ON_Curve*>& boundaries, const rhino_multi_
             const auto make = [&](const auto&... center) {
                 return values::require(RhinoMakeMultiBlend(edges, center..., options.tolerance, options.spans, options.continuity, patches), values::Rhino_error::declined);
             };
+            const auto oriented = [&](auto generate) {
+                const auto normal = std::bit_cast<ON_3dVector>(options.normal).UnitVector();
+                return values::build_from(generate, values::point_of(options.center), values::require(normal.IsUnitVector(), values::Rhino_error::invalid).transform([&] { return normal; }));
+            };
             return values::visit_enumerator(options.kind,
                 values::Overloaded{
                     [&](magic_enum::enum_constant<rhino_multi_blend_center_kind_automatic>) { return make(); },
                     [&](magic_enum::enum_constant<rhino_multi_blend_center_kind_center>) { return values::point_of(options.center).and_then(make); },
-                    [&](magic_enum::enum_constant<rhino_multi_blend_center_kind_center_and_normal>) {
-                        const auto normal = std::bit_cast<ON_3dVector>(options.normal).UnitVector();
-                        return values::build_from(make, values::point_of(options.center), values::require(normal.IsUnitVector(), values::Rhino_error::invalid).transform([&] { return normal; }));
+                    [&](magic_enum::enum_constant<rhino_multi_blend_center_kind_center_and_normal>) { return oriented(make); },
+                    [&](magic_enum::enum_constant<rhino_multi_blend_center_kind_refined>) {
+                        return oriented([&](ON_3dPoint center, ON_3dVector normal) {
+                            return values::require(RhinoMakeMultiBlend(edges,
+                                                       center,
+                                                       normal,
+                                                       options.tolerance,
+                                                       options.angle_tolerance,
+                                                       options.curvature_relative_tolerance,
+                                                       options.curvature_zero_tolerance,
+                                                       options.spans,
+                                                       options.max_refinements,
+                                                       options.continuity,
+                                                       patches),
+                                values::Rhino_error::declined);
+                        });
                     }
                 });
         })

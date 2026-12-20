@@ -44,7 +44,8 @@ public sealed partial record Gamut : IConvertible<string> {
 
     public Vector4 Linear(Unicolour color) {
         Unicolour held = color.ConvertToConfiguration(Configuration);
-        return new((float)held.RgbLinear.R, (float)held.RgbLinear.G, (float)held.RgbLinear.B, (float)held.Alpha.A);
+        (double red, double green, double blue) = held.RgbLinear.Tuple;
+        return new((float)red, (float)green, (float)blue, (float)held.Alpha.A);
     }
 
     public bool Equals([NotNullWhen(true)] Gamut? other) => other is not null && _primaries == other._primaries;
@@ -143,10 +144,7 @@ public sealed partial record Gamut : IConvertible<string> {
 
     // --- [CONVERSION]
 
-    private static readonly Func<(Gamut Source, Gamut Target), Matrix4x4> s_conversions = memo(static ((Gamut Source, Gamut Target) pair) =>
-        Columns(pair.Source.Configuration, ColourSpace.RgbLinear, pair.Target.Configuration, ColourSpace.RgbLinear));
-
-    internal Matrix4x4 MatrixTo(Gamut target) => this == target ? Matrix4x4.Identity : s_conversions((this, target));
+    internal Matrix4x4 MatrixTo(Gamut target) => this == target ? Matrix4x4.Identity : ToXyz * target.FromXyz;
 
     public Matrix4x4 Adapting(WhitePoint source, Option<WhitePoint> destination = default, Option<ChromaticAdaptation> transform = default)
         => ToXyz
@@ -181,7 +179,7 @@ public sealed partial class GamutCompression {
     public float Power { get; }
 
     public ColorTransform Within(Gamut working, Gamut target)
-        => LutSpace.Of(new ColorEncoding(target, new Transfer.Linear())).Around(new ColorEncoding(working, new Transfer.Linear()), new ColorTransform.GamutCompression(this));
+        => LutSpace.Of(ColorEncoding.Linear(target)).Around(ColorEncoding.Linear(working), new ColorTransform.GamutCompression(this));
 
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref Vector3 threshold, ref Vector3 limit, ref float power)
         => validationError =

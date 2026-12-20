@@ -1,10 +1,10 @@
 using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
+using Taraz.Rhino.CallReachability;
 using Xunit;
 
 namespace Taraz.Tests.Rhino.CallReachability;
 
-public sealed class UnbudgetedParallelTests : CodeFixVerifier<UnbudgetedParallelRule, RhinoCodeFix, CSharpCodeFixTest<UnbudgetedParallelRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class UnbudgetedParallelTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task OnlyParallelWorkReachedFromProcessMustShareTheSolutionBudget()
         => VerifyAnalyzerAsync("""
@@ -31,6 +31,6 @@ public sealed class UnbudgetedParallelTests : CodeFixVerifier<UnbudgetedParallel
             internal static int Outside(int[] input) => input.AsParallel().Count();
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Parallel.For"),
-        Diagnostic().WithLocation(1).WithArguments("ParallelEnumerable.AsParallel"));
+        Diagnostic("TRZ2305").WithLocation(0).WithArguments("Parallel.For"),
+        Diagnostic("TRZ2305").WithLocation(1).WithArguments("ParallelEnumerable.AsParallel"));
 }

@@ -26,17 +26,12 @@ public sealed class EditTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix,
         }
         """);
 
-    public static TheoryData<string, string> RepeatedOperands
-        => new() {
-            { "(int)2L", "int" },
-            { "(1 + 1)", "int" },
-            { "Units.Pair", "int" },
-            { "Units<int>.Pair", "System.Int32" },
-            { "default(\n            int)", "int" },
-        };
-
     [Theory]
-    [MemberData(nameof(RepeatedOperands))]
+    [InlineData("(int)2L", "int")]
+    [InlineData("(1 + 1)", "int")]
+    [InlineData("Units.Pair", "int")]
+    [InlineData("Units<int>.Pair", "System.Int32")]
+    [InlineData("default(\n            int)", "int")]
     public Task FoldingAConstantCannotIncreaseAnyIndividualCost(string operand, string type)
         => VerifyAnalyzerAsync(
             $$"""
@@ -153,9 +148,7 @@ public sealed class EditTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix,
             private static int Fee(int amount) => amount > 0 ? amount : 0;
         }
         """);
-}
 
-public sealed class NestedEditTests {
     [Fact]
     public Task FixAllRetainsBothNestedEditsInEvaluationOrderInOnePass()
         => new CSharpCodeFixTest<MapFlattenRule, CSharpCodeFix> {

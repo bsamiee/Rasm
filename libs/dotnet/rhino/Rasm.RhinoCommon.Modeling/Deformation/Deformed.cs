@@ -21,8 +21,7 @@ public sealed record Deformed<T>(Morph Morph) : GeometryEdit<T> where T : Geomet
                  select face).Bracket(),
             Curve curve and not NurbsCurve when !Morph.PreserveStructure =>
                 Scopes.Transfer(Calls.Of(curve.ToNurbsCurve), nurbs => Moved(conditions, nurbs).Bind(moved => IO.lift(Conversions.Cast<T>(moved, moved.ObjectType)))),
-            _ => Step.Deformable<T>().Run(copy).Bind(staged => Moved(conditions, staged).BracketFail()
-                | @catch(error => when(!ReferenceEquals(staged, copy), IO.lift(staged.Dispose)).As() >> IO.fail<T>(error))),
+            _ => Scopes.Retained(copy, Step.Deformable<T>().Run(copy)).Bind(staged => Moved(conditions, staged)).BracketFail(),
         });
 
     private IO<TStaged> Moved<TStaged>(Conditions conditions, TStaged staged) where TStaged : GeometryBase
@@ -34,6 +33,14 @@ public sealed record Deformed<T>(Morph Morph) : GeometryEdit<T> where T : Geomet
 
 public sealed record Transformed<T>(Transform By) : GeometryEdit<T> where T : GeometryBase {
     public override Step<T> Stepped(Conditions conditions) => Step.Transformed<T>(By);
+
+    public static Fin<(Transformed<T> Edit, Conditions Conditions)> BetweenUnits(Conditions conditions, LengthUnit source, LengthUnit target)
+        => from known in Fault.Unless(!LengthUnit.IsUnset(in source) && !LengthUnit.IsUnset(in target), RhinoReason.Invalid, (source, target))
+           from compatible in Fault.Unless(LengthUnit.IsNone(in source) == LengthUnit.IsNone(in target), RhinoReason.Mismatched, (source, target))
+           let factor = LengthUnit.Scale(in source, in target)
+           let tolerance = conditions.Tolerances
+           from scaled in Tolerances.Validated(tolerance.Absolute * factor, tolerance.Relative, tolerance.Angle)
+           select (new Transformed<T>(new Transform(factor)), conditions with { Tolerances = scaled });
 }
 
 public sealed record Smoothing(double Factor) {

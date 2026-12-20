@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rhino.Runtime;
@@ -6,49 +7,39 @@ namespace Rasm.RhinoCommon.Modeling.Surfaces;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public readonly union BendTarget(Curve, Surface);
+public readonly union FaceBendConstraint(
+    (int Trim, Curve Target), (int Trim, Surface Target), (IsoStatus Side, Curve Target), (IsoStatus Side, Surface Target),
+    (Point2d At, Point3d Target), (IsoStatus Side, Point3d Target), FaceBendConstraint.Closed, FaceBendConstraint.Seam) {
 
-public closed record FaceBendConstraint {
+    public sealed record Closed(IsoStatus Side);
+    public sealed record Seam(IsoStatus Side);
 
-    // --- [CASES]
+    internal Fin<(rhino_bend_constraint Row, Option<GeometryBase> Target)> Lowered(int index) {
+        static (rhino_bend_constraint, Option<GeometryBase>) Match(rhino_bend_constraint_kind kind, int at, GeometryBase? target = null)
+            => (new() { kind = kind, trim_or_side = at }, Optional(target));
 
-    public sealed record Trim(int Index, BendTarget Target) : FaceBendConstraint;
-
-    public sealed record Boundary(IsoStatus Side, BendTarget Target) : FaceBendConstraint;
-
-    public sealed record Point(Point2d At, Point3d Target) : FaceBendConstraint;
-
-    public sealed record Singularity(IsoStatus Side, Point3d Target) : FaceBendConstraint;
-
-    public sealed record Closed(IsoStatus Side) : FaceBendConstraint;
-
-    public sealed record Seam(IsoStatus Side) : FaceBendConstraint;
-
-    // --- [LOWERING]
-
-    internal (rhino_bend_constraint Row, Option<GeometryBase> Target) Lowered
-        => this switch {
-            Trim { Index: var trim, Target: var target } => target switch {
-                Curve curve => (new() { kind = rhino_bend_constraint_kind.trim_curve, trim_or_side = trim }, curve),
-                Surface surface => (new() { kind = rhino_bend_constraint_kind.trim_surface, trim_or_side = trim }, surface),
-            },
-            Boundary { Side: var side, Target: var target } => target switch {
-                Curve curve => (new() { kind = rhino_bend_constraint_kind.side_curve, trim_or_side = (int)side }, curve),
-                Surface surface => (new() { kind = rhino_bend_constraint_kind.side_surface, trim_or_side = (int)side }, surface),
-            },
-            Point { At: var at, Target: var target } => (new() { kind = rhino_bend_constraint_kind.point, uv = new Vector2d(at.X, at.Y), point = target }, None),
-            Singularity { Side: var side, Target: var target } => (new() { kind = rhino_bend_constraint_kind.singular_side, trim_or_side = (int)side, point = target }, None),
-            Closed { Side: var side } => (new() { kind = rhino_bend_constraint_kind.closed_side, trim_or_side = (int)side }, None),
-            Seam { Side: var side } => (new() { kind = rhino_bend_constraint_kind.seam, trim_or_side = (int)side }, None),
+        return this switch {
+            ValueTuple<int, Curve>(var trim, var curve) => Match(rhino_bend_constraint_kind.trim_curve, trim, curve),
+            ValueTuple<int, Surface>(var trim, var surface) => Match(rhino_bend_constraint_kind.trim_surface, trim, surface),
+            ValueTuple<IsoStatus, Curve>(var side, var curve) => Match(rhino_bend_constraint_kind.side_curve, (int)side, curve),
+            ValueTuple<IsoStatus, Surface>(var side, var surface) => Match(rhino_bend_constraint_kind.side_surface, (int)side, surface),
+            ValueTuple<Point2d, Point3d>(var at, var target) =>
+                (new rhino_bend_constraint { kind = rhino_bend_constraint_kind.point, uv = new Vector2d(at.X, at.Y), point = target }, Option<GeometryBase>.None),
+            ValueTuple<IsoStatus, Point3d>(var side, var target) =>
+                (new rhino_bend_constraint { kind = rhino_bend_constraint_kind.singular_side, trim_or_side = (int)side, point = target }, Option<GeometryBase>.None),
+            Closed closed => Match(rhino_bend_constraint_kind.closed_side, (int)closed.Side),
+            Seam seam => Match(rhino_bend_constraint_kind.seam, (int)seam.Side),
+            null => Fault.Of(RhinoReason.Missing, nameof(FaceBendConstraint), index),
         };
+    }
 }
 
 public sealed record FaceBend(params Seq<FaceBendConstraint> Constraints) : IOperation<BrepFace, Shapes<NurbsSurface>> {
     public Option<NodaTime.Duration> TimeLimit { get; init; }
 
     public unsafe IO<Shapes<NurbsSurface>> Run(Conditions conditions, BrepFace face)
-        => IO.lift(() => Constraints.Map(static constraint => constraint.Lowered).Strict()).Bind(lowered =>
-            Calls.OnGeometry([face.Brep, .. lowered.Choose(static row => row.Target)], IO.lift(() => Native.Geometry<NurbsSurface>(this, made => {
+        => IO.lift(() => Calls.Each(Constraints, static (constraint, index) => constraint.Lowered(index))).Bind(lowered =>
+            Calls.OnGeometry([face, .. lowered.Choose(static row => row.Target)], IO.lift(() => Native.Geometry<NurbsSurface>(this, made => {
                 rhino_bend_constraint[] rows = [.. lowered.Map(static row => row.Row with { geometry = (void*)row.Target.Map(Interop.NativeGeometryConstPointer).IfNone(nint.Zero) })];
                 fixed (rhino_bend_constraint* first = rows) {
                     rhino_brep_edit edit = new() {

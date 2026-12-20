@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.QuadraticChain;
 
-public sealed class SeqSpreadTests : CodeFixVerifier<SeqSpreadRule, CSharpCodeFix, CSharpCodeFixTest<SeqSpreadRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class SeqSpreadTests : CSharpRuleTest<SeqSpreadRule> {
     [Fact]
     public Task AppendingPreservesSourceOrderAndPrependingPlacesTheItemFirst()
         => VerifyCodeFixAsync(
@@ -43,8 +42,8 @@ public sealed class SeqSpreadTests : CodeFixVerifier<SeqSpreadRule, CSharpCodeFi
 
     [Fact]
     public Task ReportsWithoutAFixASpreadHoldingACommentSeveralPrependedItemsOrAnArray()
-        => new CSharpCodeFixTest<SeqSpreadRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyUnfixedAsync(
+            """
         using LanguageExt;
         using static LanguageExt.Prelude;
 
@@ -58,9 +57,7 @@ public sealed class SeqSpreadTests : CodeFixVerifier<SeqSpreadRule, CSharpCodeFi
                 return copied;
             }
         }
-        """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """);
 
     [Fact]
     public Task KeepsSpreadsOfSeedsAndOtherSequences()

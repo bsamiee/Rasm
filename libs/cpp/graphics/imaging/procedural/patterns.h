@@ -6,9 +6,9 @@
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-typedef enum Gradient_kind_code { gradient_kind_code_linear, gradient_kind_code_radial, gradient_kind_code_angular, gradient_kind_code_box } Gradient_kind_code;
+typedef enum Gradient_kind_code : uint32_t { gradient_kind_code_linear, gradient_kind_code_radial, gradient_kind_code_angular, gradient_kind_code_box } Gradient_kind_code;
 
-typedef enum Grid_pattern_code {
+typedef enum Grid_pattern_code : uint32_t {
     grid_pattern_code_lines,
     grid_pattern_code_checker,
     grid_pattern_code_brick,
@@ -81,27 +81,16 @@ static inline auto color_field_shade(const float2 uv, const float2 aspect, const
     const auto sum = [=](const uint index, const metal::float2x4 held) {
         const float4 polar = color(index);
         const float distance = metal::length_squared((uv - site(index)) * aspect);
-        const float closest = metal::min(held[1].z, distance);
-        const float2 weight = metal::fast::exp(-falloff * (float2(held[1].z, distance) - closest));
+        const float closest = metal::min(held[1].y, distance);
+        const float2 weight = metal::fast::exp(-falloff * (float2(held[1].y, distance) - closest));
         const float opacity = weight.y * polar.w;
-        const float4 moments = held[0] * weight.x + float4(opacity * polar.x, opacity * polar.y, opacity, weight.y);
-        const float2 direction = held[1].xy * weight.x + opacity * polar.y * bearing(polar.z);
-        return metal::float2x4(moments, float4(direction, closest, 0.0F));
+        return metal::float2x4(held[0] * weight.x + opacity * float4(polar.x, polar.y * bearing(polar.z), 1.0F), float4(held[1].x * weight.x + weight.y, closest, 0.0F, 0.0F));
     };
-    const auto held = fold(0U, count, 1U, metal::float2x4(float4(0.0F), float4(0.0F, 0.0F, MAXFLOAT, 0.0F)), sum);
+    const auto held = fold(0U, count, 1U, metal::float2x4(float4(0.0F), float4(0.0F, MAXFLOAT, 0.0F, 0.0F)), sum);
     const float4 moments = held[0];
-    const float2 direction = held[1].xy;
-    const auto painted = [&] {
-        const float2 average = moments.xy / moments.z;
-        const float angle = hue + (metal::any(direction != 0.0F) ? metal::precise::atan2(direction.y, direction.x) : 0.0F);
-        return float4(metal::max(oklab_to_rgb(float3(average.x, average.y * bearing(angle))) + grain, 0.0F), moments.z / moments.w);
-    };
-    return moments.z > 0.0F ? painted() : float4(0.0F);
-}
-
-static inline auto corner_shade(const float2 uv, const float ease, const float4 top_left, const float4 top_right, const float4 bottom_right, const float4 bottom_left) -> float4 {
-    const float2 share = metal::mix(uv, smootherstep(uv), ease);
-    return metal::mix(metal::mix(premultiply(top_left), premultiply(top_right), share.x), metal::mix(premultiply(bottom_left), premultiply(bottom_right), share.x), share.y);
+    return moments.w > 0.0F
+               ? float4(metal::max(oklab_to_rgb(float3(moments.x, rotation(hue) * moments.yz) / moments.w) + grain, 0.0F), moments.w / held[1].x)
+               : float4(0.0F);
 }
 
 static inline auto grid_shade(const Grid_layer parameters, const float4 line, const float4 primary, const float4 alternate, const float2 point) -> float4 {
@@ -118,12 +107,13 @@ static inline auto grid_shade(const Grid_layer parameters, const float4 line, co
     const float2 before = local * float2(span, parameters.row_height);
     const float2 after = (1.0F - local) * float2(span, parameters.row_height);
     const float2 gap = metal::min(before, after);
-    const float side = metal::min(gap.x, gap.y);
-    const auto shaded = [&](const float distance, const float draw) {
-        const float4 base = metal::mix(premultiply(primary), premultiply(alternate), draw);
-        return metal::mix(base, premultiply(line), field_stroke(distance, parameters.mortar_size, parameters.band));
-    };
-    const auto random = [&](const int2 index, const int side_index) { return unit_draws(int4(index, side_index, 0), seeded(parameters.seed)).x * parameters.color_spread; };
+    const float4 ink = premultiply(line);
+    const float4 base = premultiply(primary);
+    const float4 variation = premultiply(alternate) - base;
+    const auto stroke = [&](const float distance) { return field_stroke(distance, parameters.mortar_size, parameters.band); };
+    const auto shaded = [&](const float coverage, const float draw) { return metal::mix(metal::fma(variation, float4(draw), base), ink, coverage); };
+    const uint seed = seeded(parameters.seed);
+    const auto random = [&](const int2 index, const int side_index) { return unit_draws(int4(index, side_index, 0), seed).x * parameters.color_spread; };
     const auto polygon = [&] {
         constexpr float root = 1.7320508075688772F;
         const float2 at = point / parameters.row_height;
@@ -144,24 +134,33 @@ static inline auto grid_shade(const Grid_layer parameters, const float4 line, co
         const float distance = (hexagonal ? 0.5F * root - metal::max3(hex_abs.x, hex_abs.y, hex_abs.z) : 0.5F * root * metal::min3(p.x, p.y, diag)) * parameters.row_height;
         const float own = random(int2(id), int(flip));
         const float neighbor = random(int2(id) + (hexagonal ? hex_step : tri_step), hexagonal ? 0 : int(!flip));
-        return shaded(distance, metal::mix(neighbor, own, 1.0F - field_coverage(distance, parameters.band)));
+        return shaded(stroke(distance), metal::mix(neighbor, own, 1.0F - field_coverage(distance, parameters.band)));
     };
-    const auto brick = [&] {
-        const int2 adjacent = cell + metal::select(int2(1), int2(-1), before <= after);
-        const int2 beside = gap.x <= gap.y ? int2(adjacent.x, cell.y) : int2(int(metal::floor(course(adjacent.y).x)), adjacent.y);
-        return shaded(side, metal::mix(random(beside, 0), random(cell, 0), 1.0F - field_coverage(side, parameters.band)));
+    const float across = stroke(gap.x);
+    const float mortar = metal::fma(1.0F - across, stroke(gap.y), across);
+    const auto tiles = [&, along = along, span = span](const auto draw) {
+        const int2 step = metal::select(int2(1), int2(-1), before <= after);
+        const auto row = [&](const float x, const float pitch, const int y) {
+            const int column = int(metal::floor(x));
+            const float fraction = metal::fract(x);
+            const float blend = field_coverage(metal::min(fraction, 1.0F - fraction) * pitch, parameters.band);
+            return metal::mix(draw(int2(column, y)), draw(int2(column + (fraction <= 0.5F ? -1 : 1), y)), blend);
+        };
+        const float vertical = field_coverage(gap.y, parameters.band);
+        const float here = row(along, span, cell.y);
+        const int y = cell.y + step.y;
+        const auto [x, pitch] = course(y);
+        return shaded(mortar, vertical > 0.0F ? metal::mix(here, row(x, pitch, y), vertical) : here);
     };
     switch (parameters.pattern) {
     case grid_pattern_code_lines:
-        return premultiply(line) * field_stroke(side, parameters.mortar_size, parameters.band);
-    case grid_pattern_code_checker: {
-        const float own = float((cell.x ^ cell.y) & 1);
-        return shaded(side, metal::mix(own, 1.0F - own, field_coverage(side, parameters.band)));
-    }
+        return ink * mortar;
+    case grid_pattern_code_checker:
+        return tiles([](const int2 index) { return float((index.x ^ index.y) & 1); });
     case grid_pattern_code_brick:
-        return brick();
+        return tiles([&](const int2 index) { return random(index, 0); });
     case grid_pattern_code_dots:
-        return premultiply(line) * field_coverage(metal::length((local - 0.5F) * float2(span, parameters.row_height)) - parameters.mortar_size, parameters.band);
+        return ink * field_coverage(metal::length((local - 0.5F) * float2(span, parameters.row_height)) - parameters.mortar_size, parameters.band);
     case grid_pattern_code_hexagon:
     case grid_pattern_code_triangle:
         return polygon();

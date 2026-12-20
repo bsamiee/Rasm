@@ -305,7 +305,8 @@ typedef enum rhino_display_pool : uint32_t {
     rhino_display_pool_characters,
     rhino_display_pool_geometries,
     rhino_display_pool_inset_layers,
-    rhino_display_pool_inset_geometry
+    rhino_display_pool_inset_geometry,
+    rhino_display_pool_dashes
 } rhino_display_pool;
 
 typedef enum rhino_display_event_kind : uint32_t {
@@ -374,6 +375,7 @@ typedef struct rhino_component {
     rhino_range high_refusal;
     uint32_t format;
     rhino_component_flags flags;
+    uint64_t id;
 } rhino_component;
 
 typedef struct rhino_join {
@@ -529,8 +531,7 @@ typedef struct rhino_state_style {
     uint32_t reserved;
     rhino_transition transition;
     double halo_width;
-    double dash_on;
-    double dash_off;
+    rhino_range dash;
 } rhino_state_style;
 
 typedef struct rhino_shadow {
@@ -552,7 +553,7 @@ typedef struct rhino_style {
     double gap;
     double pickbox_radius;
     double occluded_opacity;
-    rhino_interval occluded_dash;
+    rhino_range occluded_dash;
     double inactive_opacity;
     double inactive_width;
     double ghosted_opacity;
@@ -822,6 +823,7 @@ typedef struct rhino_part {
     uint32_t rank;
     rhino_frame_kind frame_kind;
     rhino_part_flags flags;
+    uint64_t id;
 } rhino_part;
 
 typedef struct rhino_span {
@@ -830,7 +832,7 @@ typedef struct rhino_span {
 } rhino_span;
 
 typedef struct rhino_display_list {
-    rhino_span pools[rhino_display_pool_inset_geometry + 1];
+    rhino_span pools[rhino_display_pool_dashes + 1];
     double scale;
     rhino_range singular;
     rhino_range plural;
@@ -838,6 +840,19 @@ typedef struct rhino_display_list {
     rhino_presence_flags presence;
     uint32_t alternate;
 } rhino_display_list;
+
+typedef enum rhino_value_sample_kind : uint32_t { rhino_value_sample_kind_initial, rhino_value_sample_kind_requested, rhino_value_sample_kind_released } rhino_value_sample_kind;
+
+typedef struct rhino_value_sample {
+    uint64_t component;
+    double value;
+} rhino_value_sample;
+
+typedef struct rhino_value_samples {
+    const rhino_value_sample* _Nullable rows;
+    uint32_t count;
+    rhino_value_sample_kind kind;
+} rhino_value_samples;
 
 typedef struct rhino_refused_row {
     rhino_status status;

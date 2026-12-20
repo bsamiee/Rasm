@@ -1,19 +1,12 @@
-using System.Text;
-using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.Storage.Files;
 using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.PlugIns;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-public closed record ReloadTier {
-    public sealed record Restart : ReloadTier;
-
-    public sealed record SoftAssets : ReloadTier;
-}
 
 public sealed record SoftReloadStep(string Name, IO<Unit> Refresh);
 
@@ -30,17 +23,9 @@ public static class PlugInReload {
     // --- [SOFT]
 
     public static IO<Unit> RegisterSoft(SoftReloadStep step)
-        => IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(step.Name), RhinoReason.Invalid, step))
-            .Bind(_ => Scopes.Acquired(
-                IO.lift(() => {
-                    s_steps.AddOrUpdate(step.Name, step);
-                    return new object();
-                }),
-                _ => IO.lift(() => {
-                    s_steps.SwapKey(step.Name, current => current.Filter(held => !ReferenceEquals(held, step)));
-                })))
-            .Map(unit)
-            .Scoped();
+        => (IO.lift(Fault.Unless(!string.IsNullOrWhiteSpace(step.Name), RhinoReason.Invalid, step))
+            >> Scopes.Released(() => s_steps.SwapKey(step.Name, current => current.Filter(held => !ReferenceEquals(held, step))))
+            >> IO.lift(() => s_steps.AddOrUpdate(step.Name, step))).Scoped();
 
     public static IO<Seq<(string Name, Fin<Unit> Outcome)>> RefreshAssets
         => IO.lift(static () => Seq(new SoftReloadStep(nameof(Icons), Icons.ClearCache))
@@ -52,25 +37,17 @@ public static class PlugInReload {
 
     public static IO<Unit> EvictGrasshopperComplianceCache(FilePath rhpPath)
         => IO.lift(() => {
-            string settings = OperatingSystem.IsMacOS()
-                ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support", "Grasshopper2", "Settings")
-                : Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Grasshopper2", "Settings");
+            string profile = OperatingSystem.IsMacOS()
+                ? Path.Join(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Application Support")
+                : Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             string target = rhpPath.To();
-            string prefix = $"{target} (";
-            UTF8Encoding encoding = new(encoderShouldEmitUTF8Identifier: false);
-            s_complianceFiles.Iter(fileName => {
-                string listPath = Path.Join(settings, fileName);
-                if (!File.Exists(listPath))
-                    return;
-
-                string[] lines = File.ReadAllLines(listPath);
-                string[] kept = [.. lines.Where(line => !line.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))];
-                if (kept.Length != lines.Length)
-                    File.WriteAllLines(listPath, kept, encoding);
-            });
-            if (File.Exists(target))
-                File.SetLastWriteTimeUtc(target, File.GetLastWriteTimeUtc(target).AddSeconds(1));
-        });
+            return s_complianceFiles.Map(name => Path.Join(profile, "Grasshopper2", "Settings", name)).Filter(File.Exists)
+                .IterM(path => IO.lift(() => File.ReadAllLines(path)).Bind(lines => {
+                    string[] kept = [.. lines.Where(line => !line.StartsWith($"{target} (", StringComparison.OrdinalIgnoreCase))];
+                    return when(kept.Length != lines.Length, IO.lift(() => File.WriteAllLines(path, kept))).As();
+                }))
+                >> when(File.Exists(target), IO.lift(() => File.SetLastWriteTimeUtc(target, File.GetLastWriteTimeUtc(target).AddSeconds(1)))).As();
+        }).Flatten();
 
     public static IO<Unit> DevRestart(Seq<FolderPath> packageDirs, Option<IO<Unit>> beforeQuit = default, Option<RhinoStart> start = default)
         => from discovered in packageDirs.MapM(static folder => folder.Files([s_plugInExtension], SearchOption.AllDirectories))

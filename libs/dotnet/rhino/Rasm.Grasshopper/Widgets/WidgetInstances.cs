@@ -14,6 +14,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Traversals;
 using Rasm.Skia.Editing;
 using Rhino;
@@ -29,7 +30,7 @@ internal readonly record struct WidgetAddress(Site Site) {
 
 internal readonly record struct WidgetBinding(AbstractParameter Parameter, Option<Site> Site, ITree Persistent, bool Driven, Option<MetaData> Meta);
 
-internal sealed record Instance<TState>(WidgetInstances<TState> Source, WidgetAddress At, TState State, Option<MetaData> Meta) where TState : notnull {
+internal sealed record Instance<TState>(WidgetAddress At, TState State, Option<MetaData> Meta) where TState : notnull {
     internal required Site SourceSite { get; init; }
     internal required IParameter Origin { get; init; }
     internal required ITree OriginData { get; init; }
@@ -134,23 +135,23 @@ internal sealed class WidgetInstances<TState>(
         => from origin in Located(solving)
            from site in Conversions.Required(widget.Address(state.Item, origin.Site), subject: port.Key)
            from read in _links.FoldM((State: state.Item, Bindings: HashMap<Key, WidgetBinding>()), (current, link) =>
-               from index in solving.Located(link.Port, Side.Input)
-               from parameter in Conversions.Cast<AbstractParameter>(owner.Parameters.Input(index), link.Link.Key)
+               from index in solving.Layout.Located(link.Port, Side.Input)
+               from parameter in Conversions.Cast<AbstractParameter>(solving.Layout.Inputs[index], link.Link.Key)
                from result in link.Link.Read(solving.Access, index, parameter, site, current.State)
                select (result.State, Bindings: current.Bindings.Add(link.Link.Key, result.Binding))).As()
            let access = solving.Access
-           let row = new Instance<TState>(this, new WidgetAddress(site), read.State, Optional(state.Meta)) {
+           let row = new Instance<TState>(new WidgetAddress(site), read.State, Optional(state.Meta)) {
                SourceSite = origin.Site, Origin = origin.Parameter, OriginData = origin.Parameter.PersistentDataWeak,
                Ordinal = access.CountOut > 0 && access.AccessOut(0) is Access.Item ? access.CoverageOut(0) : Coverage.CreateItemCoverage(0, access.Index),
                Revision = access.Solution.Id, Playback = solving.Playback, Bindings = read.Bindings,
            }
            from positioned in solving.Frame.Map(sample => Moved(row, sample, widget.Eased(sample.Progress))).IfNone(() => Fin.Succ(row.State))
-           select solving.Publish(Equals(positioned, row.State) ? row : row with { State = positioned }).Return(positioned);
+           select solving.Publish(this, Equals(positioned, row.State) ? row : row with { State = positioned }).Return(positioned);
 
     private Fin<(IParameter Parameter, Site Site)> Located(Solving solving)
-        => from index in solving.Located(port, Side.Input)
+        => from index in solving.Layout.Located(port, Side.Input)
            let coverage = solving.Access.CoverageIn(index)
-           let parameter = owner.Parameters.Input(index)
+           let parameter = solving.Layout.Inputs[index]
            let tree = parameter.State.Data?.Tree()
            let site = tree is not null && Coverage.IsValidCoverage(coverage, tree)
                ? new Site(tree.Paths[coverage.TwigIndex], coverage.ItemIndex)
@@ -233,8 +234,8 @@ internal sealed class WidgetInstances<TState>(
     private Seq<Instance<TState>> SolvedRows(SolutionData? result)
         => _solved.Value switch {
             var (held, rows) when ReferenceEquals(held, result) => rows,
-            _ => _solved.Swap(_ => (result, toSeq((result?.CustomData.BagContents.OfType<Instance<TState>>() ?? [])
-                    .Where(row => ReferenceEquals(row.Source, this)).GroupBy(static row => row.At))
+            _ => _solved.Swap(_ => (result, toSeq((result is not null && result.CustomData.Get(nameof(WidgetInstances), out HashMap<WidgetInstances, Seq<object>> index)
+                    ? index.Find(this).IfNone([]) : []).OfType<Instance<TState>>().GroupBy(static row => row.At))
                 .Choose(static rows => Optional(rows.MinBy(static row => (row.Ordinal.TwigIndex, row.Ordinal.ItemIndex)))
                     .Filter(first => rows.All(row => row.SourceSite == first.SourceSite)))
                 .Strict())).Rows,

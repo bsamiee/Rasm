@@ -28,17 +28,17 @@ public static class GrasshopperHost {
          })).OnMainThread;
 
     internal static Fin<Unit> Startup(Fin<Unit> loaded, Plugins plugins, LoadState stage, Fin<Seq<Fin<Type>>> registered) {
-        Seq<Error> failures = loaded.Match(Succ: static _ => Seq<Error>(), Fail: static error => Seq(error))
-            + toSeq(plugins.Failures).Map(static Error (failure) => Fault.Of(RhinoReason.Failed, (failure.location, failure.info.Kind),
+        Seq<Error> failures = [
+            .. loaded.FailSpan(),
+            .. plugins.Failures.Select(static Error (failure) => Fault.Of(RhinoReason.Failed, (failure.location, failure.info.Kind),
                 inner: failure.info.Exception is { } cause
                     ? Error.New(failure.info.Reason, Error.New(cause.Message, cause))
-                    : Error.New(failure.info.Reason)))
-            + toSeq(plugins.ScopedLocations).Map(static Error (location) => Fault.Of(RhinoReason.Unfinished, location))
-            + (stage < LoadState.Plugins && plugins is { FailedCount: 0, ScopedCount: 0 }
-                ? Seq<Error>(Fault.Of(RhinoReason.Unfinished, (stage, LoadState.Plugins))) : [])
-            + registered.Match(
-                Succ: static rows => toSeq(rows.OfType<Fin<Type>.Fail>().Select(static row => row.Error)),
-                Fail: static error => Seq(error));
+                    : Error.New(failure.info.Reason))),
+            .. plugins.ScopedLocations.Select(static location => Fault.Of(RhinoReason.Unfinished, location)),
+            .. stage < LoadState.Plugins && plugins is { FailedCount: 0, ScopedCount: 0 }
+                ? Seq<Error>(Fault.Of(RhinoReason.Unfinished, (stage, LoadState.Plugins))) : [],
+            .. registered.Match(Succ: static rows => rows.Partition().Fails, Fail: static error => Seq(error)),
+        ];
         return failures.IsEmpty ? unit : Error.New(new InvalidOperationException(
             $"{nameof(Grasshopper2)} plug-in startup failed.", StartupException(Error.Many(failures))));
     }

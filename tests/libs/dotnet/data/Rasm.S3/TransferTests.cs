@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using Amazon.S3;
 using Amazon.S3.Model;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Testing;
 using Xunit;
@@ -12,7 +13,9 @@ public sealed class TransferTests(RustFs server) {
     [Fact(Timeout = 30_000)]
     public async Task CancellationInsideTheEncoderCannotPublishAPartialReplacement() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        S3Address address = await server.BucketAsync(token);
+        byte[] partial = "partial"u8.ToArray();
+        byte[] completed = "completed"u8.ToArray();
+        S3Address address = (await server.BucketAsync(token)) with { WriterSpillBytes = partial.Length - 1 };
         using AmazonS3Client raw = server.CreateClient();
         BlobTarget.Named target = new("frame");
         PutObjectResponse original = await raw.PutObjectAsync(new PutObjectRequest {
@@ -21,7 +24,7 @@ public sealed class TransferTests(RustFs server) {
         await using Store store = await address.Open(RustFs.Now).RunAsync(token);
         using CancellationTokenSource stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         BlobSource.Writer interrupted = new(output => IO.liftAsync(async env => {
-            await output.WriteAsync("partial"u8.ToArray(), env.Token);
+            await output.WriteAsync(partial, env.Token);
             await stop.CancelAsync();
             env.Token.ThrowIfCancellationRequested();
             return unit;
@@ -30,6 +33,14 @@ public sealed class TransferTests(RustFs server) {
         Assert.True(stop.IsCancellationRequested);
         Assert.Equal(original.ETag, (await raw.GetObjectMetadataAsync(address.Bucket, target.Key, token)).ETag);
         Assert.Empty((await raw.ListMultipartUploadsAsync(new ListMultipartUploadsRequest { BucketName = address.Bucket }, token)).MultipartUploads ?? []);
+        BlobSource.Writer retried = new(output => IO.liftVAsync(async env => {
+            await output.WriteAsync(completed, env.Token);
+            return unit;
+        }));
+        WriteOutcome<FileReceipt> replacement = await store.Run(Blob.Write(target, retried)).RunAsync(token);
+        Assert.Equal(ContentDigest.Compute(replacement.Value.Digest.Kind, completed), replacement.Value.Digest);
+        using GetObjectResponse persisted = await raw.GetObjectAsync(address.Bucket, target.Key, token);
+        Assert.Equal(completed.Length, persisted.ContentLength);
     }
 
     [Fact]

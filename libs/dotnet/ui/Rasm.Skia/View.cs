@@ -58,16 +58,6 @@ public closed record View {
 
     internal bool InheritsStates => Style.Role.IsNone || this is Text or Glyph;
 
-    internal bool Animated
-        => this switch {
-            Glyph { Icon: Icon.Art { Animated: true } } => true,
-            Image image => image.Source switch {
-                ImageSource.Encoded encoded => encoded.FrameCount > 1,
-                ImageSource.Still or ImageSource.Backed => false,
-            },
-            Flex or Grid or List or Scroll or Layers or Fitted or Overflowing or Opening or Plotted or Mark or Text or Glyph or Native or Component => false,
-        };
-
     internal bool Hovers => Behavior.Help.IsSome || this is Mark { Key.IsSome: true } or Plotted { Hovered.IsSome: true };
 
     internal Option<Text> Written
@@ -189,90 +179,6 @@ public closed record View {
 public sealed record Pinned(Vector2 At, View View) {
     public Option<Vector2> Span { get; init; }
     public UnitPoint Align { get; init; }
-}
-
-public sealed record ImageRules {
-    public ImageFit Fit { get; init; } = ImageFit.Stretch;
-    public Factor Density { get; init; } = Factor.Unit;
-    public ImageRendering Rendering { get; init; } = ImageRendering.Auto;
-    public Option<ColorRamp> Scale { get; init; }
-    public Option<SKRect> Source { get; init; }
-    public Option<SKSize> Footprint { get; init; }
-    public FootprintPolicy FootprintPolicy { get; init; } = new FootprintPolicy.Exact();
-}
-
-public closed record FootprintPolicy {
-    public Option<SKSizeI> IntrinsicLimit { get; init; }
-    public Option<SKSizeI> Budget { get; init; }
-    public float Overshoot { get; init; } = 1f;
-
-    public sealed record Exact : FootprintPolicy;
-
-    public sealed record Bucketed(int Step = 64) : FootprintPolicy {
-        public float GrowthFactor { get; init; } = 1.25f;
-    }
-
-    public SKSizeI ResolvePixels(SKSize targetPoints, float scale, Option<ImageFit> fit = default, Option<SKSizeI> sourcePixels = default) {
-        if (!float.IsFinite(targetPoints.Width) || !float.IsFinite(targetPoints.Height) || targetPoints.Width <= 0f || targetPoints.Height <= 0f)
-            return SKSizeI.Empty;
-        double effectiveScale = double.Max(float.IsFinite(scale) && scale > 0f ? scale : 1f, 1e-4d);
-        double overshoot = float.IsFinite(Overshoot) && Overshoot > 1f ? Overshoot : 1d;
-        double targetW = targetPoints.Width * effectiveScale * overshoot;
-        double targetH = targetPoints.Height * effectiveScale * overshoot;
-
-        Option<SKSizeI> reference = sourcePixels.Filter(static size => size is { Width: > 0, Height: > 0 })
-            | IntrinsicLimit.Filter(static size => size is { Width: > 0, Height: > 0 });
-        ImageFit effectiveFit = fit.IfNone(ImageFit.Stretch);
-        (double rawW, double rawH) = reference.Match(
-            Some: src => effectiveFit == ImageFit.Stretch
-                ? (targetW, targetH)
-                : Fitted(targetW, targetH, src.Width / (double)src.Height, effectiveFit == ImageFit.Cover),
-            None: () => (targetW, targetH));
-
-        (double quantizedW, double quantizedH) = this switch {
-            Bucketed bucketed => Bucket(rawW, rawH, int.Max(1, bucketed.Step), float.IsFinite(bucketed.GrowthFactor) && bucketed.GrowthFactor > 1f ? bucketed.GrowthFactor : 1.25f),
-            Exact => (rawW, rawH),
-        };
-
-        (double cappedW, double cappedH) = Cap(Cap((quantizedW, quantizedH), IntrinsicLimit), Budget);
-        return new SKSizeI(int.Max(1, int.CreateSaturating(double.Ceiling(cappedW))), int.Max(1, int.CreateSaturating(double.Ceiling(cappedH))));
-    }
-
-    public SKSize LogicalFootprint(SKSize targetPoints, float scale, Option<ImageFit> fit = default, Option<SKSizeI> sourcePixels = default) {
-        SKSizeI pixels = ResolvePixels(targetPoints, scale, fit, sourcePixels);
-        float safeScale = float.IsFinite(scale) && scale > 0f ? scale : 1f;
-        return pixels is { Width: > 0, Height: > 0 } ? new SKSize(pixels.Width / safeScale, pixels.Height / safeScale) : SKSize.Empty;
-    }
-
-    private static (double Width, double Height) Fitted(double targetW, double targetH, double aspect, bool cover) {
-        if (!double.IsFinite(aspect) || aspect <= 0d) return (targetW, targetH);
-        double byWidthH = targetW / aspect;
-        double byHeightW = targetH * aspect;
-        return cover
-            ? byWidthH >= targetH ? (targetW, byWidthH) : (byHeightW, targetH)
-            : byWidthH <= targetH ? (targetW, byWidthH) : (byHeightW, targetH);
-    }
-
-    private static (double Width, double Height) Bucket(double width, double height, int step, float growth) {
-        double major = double.Max(width, height);
-        if (major <= 0d) return (width, height);
-        double bucket = step;
-        while (bucket < major) {
-            double next = double.Ceiling(bucket * growth / step) * step;
-            bucket = next > bucket ? next : bucket + step;
-        }
-
-        double factor = bucket / major;
-        return (width * factor, height * factor);
-    }
-
-    private static (double Width, double Height) Cap((double Width, double Height) size, Option<SKSizeI> limit)
-        => limit.Filter(static bound => bound is { Width: > 0, Height: > 0 }).Match(
-            Some: bound => {
-                double scale = double.Min(1d, double.Min(bound.Width / size.Width, bound.Height / size.Height));
-                return (size.Width * scale, size.Height * scale);
-            },
-            None: () => size);
 }
 
 public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, QuantityFormat Format, float Width) {

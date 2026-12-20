@@ -27,35 +27,45 @@ public closed record RenderSettingsSource {
 
     // --- [REPLAY]
 
-    private static readonly Ref<HashMap<uint, RenderSettings>> s_replay = Ref(HashMap<uint, RenderSettings>());
+    private static readonly Ref<HashMap<uint, (RenderSettings Original, RenderSettings Desired)>> s_replay = Ref(HashMap<uint, (RenderSettings, RenderSettings)>());
 
-    private static IO<Unit> Enqueued(uint serial, RenderSettings settings)
-        => Scopes.Transfer(Copied(settings), replay => s_replay.Exchange(held => held.AddOrUpdate(serial, replay))
-            .Bind(_ => MainLoop.Post(ApplyReplay(serial, replay)))).Uninterrupted;
+    private static IO<Unit> Enqueued(RhinoDoc doc, RenderSettings prior, RenderSettings applied)
+        => (from original in use(Opened(doc, Copied))
+            from desired in use(Snapshot(doc))
+            from restored in RenderOverrides.Restore(prior, applied, desired)
+            let serial = doc.RuntimeSerialNumber
+            from queued in s_replay.Exchange(held => held.AddOrUpdate(serial, (original, desired)))
+            from posted in MainLoop.Post(ApplyReplay(serial, original, desired))
+                | @catch(error => s_replay.Exchange(held => Current(held, serial, desired)
+                    ? queued.Find(serial).Match(Some: earlier => held.SetItem(serial, earlier), None: () => held.Remove(serial)) : held)
+                    .Bind(_ => IO.fail<Unit>(error)))
+            select unit).BracketFail().Uninterrupted;
 
-    private static bool IsCurrent(uint serial, RenderSettings replay) => s_replay.Value.Find(serial).Exists(held => ReferenceEquals(held, replay));
+    private static bool Current(HashMap<uint, (RenderSettings Original, RenderSettings Desired)> map, uint serial, RenderSettings desired)
+        => map.Find(serial).Exists(held => ReferenceEquals(held.Desired, desired));
 
-    private static IO<Unit> ApplyReplay(uint serial, RenderSettings replay)
-        => IO.lift(() => IsCurrent(serial, replay) ? Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(static doc => !doc.IsClosing) : None)
-            .Bind(open => open.Traverse(doc => Assigned(doc, replay, () => IsCurrent(serial, replay))).As().Map(unit))
-            .Ensuring(s_replay.Exchange(held => held.Find(serial).Exists(row => ReferenceEquals(row, replay)) ? held.Remove(serial) : held)
-                .Bind(_ => IO.lift(replay.Dispose)))
+    private static IO<Unit> ApplyReplay(uint serial, RenderSettings original, RenderSettings desired) {
+        bool Pending() => Current(s_replay.Value, serial, desired);
+        return IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(doc => !doc.IsClosing && Pending()))
+            .Bind(open => open.Traverse(doc => Read(doc, merged => Pending() ? Assigned(doc, merged, Pending) : unitIO)).As().Map(unit))
+            .Ensuring(s_replay.Exchange(held => Current(held, serial, desired) ? held.Remove(serial) : held)
+                .Bind(_ => IO.lift(original.Dispose).Ensuring(IO.lift(desired.Dispose))))
             .OnMainThread;
+    }
 
     // --- [READS]
 
     public static IO<T> Read<T>(RenderSettingsSource source, Func<RenderSettings, IO<T>> read)
         => source switch {
-            Live { Document: var document } => IO.lift(() => s_replay.Value.Find(document.RuntimeSerialNumber))
-                .Bind(pending => pending.Match(Some: replay => use(Copied(replay)).Bind(read).Bracket(), None: () => Opened(document, read))).OnMainThread,
+            Live { Document: var document } => Opened(document, live => s_replay.Value.Find(document.RuntimeSerialNumber).Match(
+                Some: replay => use(Copied(live)).Bind(merged => RenderOverrides.Restore(replay.Desired, replay.Original, merged).Bind(_ => read(merged))).Bracket(),
+                None: () => read(live))).OnMainThread,
             Section { Host: var host } => SectionModels.Read(host, Provider.RhinoSettings, data => use(Calls.Of(data.GetRenderSettings)).Bind(read).Bracket()),
             Archive { File: var file } => IO.lift(() => file.Settings.RenderSettings).Bind(read),
             Detached { Settings: var settings } => read(settings),
         };
 
-    public static IO<RenderSettings> Snapshot(RhinoDoc doc)
-        => IO.lift(() => s_replay.Value.Find(doc.RuntimeSerialNumber))
-            .Bind(pending => pending.Match(Some: Copied, None: () => Opened(doc, Copied))).OnMainThread;
+    public static IO<RenderSettings> Snapshot(RhinoDoc doc) => Read(doc, Copied);
 
     private static IO<RenderSettings> Copied(RenderSettings settings) => Scopes.Transfer(settings.Duplicate, copy => EffectList.OrderedLike(copy, settings).Map(copy));
 
@@ -68,11 +78,7 @@ public closed record RenderSettingsSource {
             Live { Document: var document } => (
                 from staged in use(Snapshot(document))
                 from edited in EditStage.InPlace<RenderSettings>().Apply(staged, steps)
-                let recording = document.UndoRecordingIsActive
-                from written in iff(
-                    recording,
-                    Recorded(document, edited),
-                    Written(document, edited)).As()
+                from written in document.UndoRecordingIsActive ? Recorded(document, edited) : Written(document, edited)
                 select unit).Bracket().OnMainThread,
             Section { Host: var host } => SectionModels.Write(host, Provider.RhinoSettings, data => (
                 from lent in use(Calls.Of(data.GetRenderSettings))
@@ -87,11 +93,18 @@ public closed record RenderSettingsSource {
         => steps.IsEmpty ? body
             : (from prior in use(Snapshot(doc))
                from staged in use(Copied(prior).OnMainThread)
-               from edited in EditStage.InPlace<RenderSettings>().Apply(staged, steps)
-               from value in (Written(doc, edited) >> body).Ensuring(
-                   IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(doc.RuntimeSerialNumber)).Filter(static open => !open.IsClosing))
-                       .Bind(found => found.Traverse(open => Written(open, prior)).As().Map(unit)).OnMainThread)
+               from edited in EditStage.InPlace<RenderSettings>().Apply(staged, steps).OnMainThread
+               let serial = doc.RuntimeSerialNumber
+               from value in (Written(doc, edited) >> body).Ensuring(Restore(serial, prior, edited))
                select value).Bracket();
+
+    private static IO<Unit> Restore(uint serial, RenderSettings prior, RenderSettings applied)
+        => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Filter(static open => !open.IsClosing))
+            .Bind(found => found.Traverse(doc => (
+                from latest in use(Snapshot(doc))
+                from restored in RenderOverrides.Restore(prior, applied, latest)
+                from written in Written(doc, latest)
+                select unit).Bracket()).As().Map(unit)).OnMainThread;
 
     public static Step<RenderSettings> Part<T>(Func<RenderSettings, T> part, params Seq<Step<T>> steps) where T : class, IDisposable
         => Step.Then<RenderSettings>(settings => use(() => part(settings)).Bind(held => EditStage.InPlace<T>().Apply(held, steps)).Map(_ => settings).Bracket());
@@ -100,8 +113,7 @@ public closed record RenderSettingsSource {
         => Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), scope => (
             from prior in use(Snapshot(doc))
             from next in use(Copied(edited))
-            let serial = doc.RuntimeSerialNumber
-            from registered in UndoRecords.Register(doc, nameof(RhinoDoc.RenderSettings), _ => Enqueued(serial, prior), _ => Enqueued(serial, next), payload: Some<IDisposable>(scope))
+            from registered in UndoRecords.Register(doc, nameof(RhinoDoc.RenderSettings), _ => Enqueued(doc, prior, next), _ => Enqueued(doc, next, prior), payload: Some<IDisposable>(scope))
             select unit).Scoped(Some(scope))) >> Written(doc, edited);
 
     private static IO<Unit> Written(RhinoDoc doc, RenderSettings settings)
@@ -114,6 +126,6 @@ public closed record RenderSettingsSource {
     // --- [DICTIONARY]
 
     public static DictionaryOwner Dictionary(RenderSettingsSource source)
-        => new(Read(source, static settings => IO.lift(() => settings.UserDictionary.Clone())),
+        => new(Read(source, static settings => IO.lift(() => settings.AttachedDictionary.Clone())),
             edit => Edit(source, Step.Write<RenderSettings>(settings => IO.lift(() => edit(settings.UserDictionary)))));
 }

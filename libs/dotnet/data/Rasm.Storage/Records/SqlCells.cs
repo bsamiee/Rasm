@@ -4,6 +4,8 @@ using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
 using NodaTime;
+using Rasm.Storage.Documents;
+using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Records;
 
@@ -125,19 +127,16 @@ public abstract partial class SqlInterpreter {
                        : IO.pure(value: true)))
            select plan;
 
-    private static IO<T> Unmet<TCell, T>(DataConnection db, string scope, string key, Instant at, Option<Precondition> when, IO<T> unconditioned)
+    private static IO<TResult> Unmet<TCell, TResult>(DataConnection db, string scope, string key, Instant at, Option<Precondition> when, IO<TResult> unconditioned)
         => when.Match(
-            Some: rule => Violation<TCell>(db, scope, key, at, rule).Bind(reason => IO.fail<T>(Fault.Of(reason, (Scope: scope, Key: key, When: when)))),
+            Some: rule => (rule switch {
+                Precondition.Absent => IO.pure(StorageReason.Taken),
+                Precondition.Exists => IO.pure(StorageReason.NotFound),
+                Precondition.AtVersion => IO.pure(StorageReason.Unsupported),
+                Precondition.Matching => IO.liftAsync(env => Cells<TCell>(db, scope, at).AnyAsync(row => row.Key == key, env.Token))
+                    .Map(static present => present ? StorageReason.Conflict : StorageReason.NotFound),
+            }).Bind(reason => IO.fail<TResult>(Fault.Of(reason, (Scope: scope, Key: key, When: when)))),
             None: () => unconditioned);
-
-    private static IO<StorageReason> Violation<TCell>(DataConnection db, string scope, string key, Instant at, Precondition rule)
-        => rule switch {
-            Precondition.Absent => IO.pure(StorageReason.Taken),
-            Precondition.Exists => IO.pure(StorageReason.NotFound),
-            Precondition.AtVersion => IO.pure(StorageReason.Unsupported),
-            Precondition.Matching => IO.liftAsync(env => Cells<TCell>(db, scope, at).AnyAsync(row => row.Key == key, env.Token))
-                .Map(static present => present ? StorageReason.Conflict : StorageReason.NotFound),
-        };
 
     private static Fin<Option<Revision>> Pinned(Option<Precondition> when)
         => Precondition.Revisioned(when).Map(_ => when.Bind(static rule => rule is Precondition.Matching match ? Some(match.Revision) : None));
@@ -153,22 +152,28 @@ public abstract partial class SqlInterpreter {
             db.GetTable<CellRow<TCell>>().TagQuery(operation).Where(row => row.Scope == scope && (row.ExpiresAt == null || row.ExpiresAt > at)),
             static (rows, revision) => rows.Where(row => row.Revision == revision));
 
-    private static IQueryable<CellRow<TCell>> Paged<TCell>(DataConnection db, string scope, Instant at, Page page, [CallerMemberName] string operation = "")
-        => page.Limit.Fold(
-            page.After
-                .Fold(
-                    page.Prefix.Fold(Cells<TCell>(db, scope, at, operation: operation), static (rows, prefix) => {
-                        Seq<Rune> kept = toSeq(prefix.EnumerateRunes().Reverse().SkipWhile(static rune => rune.Value is 0x10FFFF).Reverse());
-                        return kept.Last
-                            .Map(last => string.Concat(kept.Init.Add(new Rune(last.Value is 0xD7FF ? 0xE000 : last.Value + 1)).Map(static rune => rune.ToString())))
-                            .Fold(
-                                rows.Where(row => string.CompareOrdinal(row.Key, prefix) >= 0),
-                                static (bounded, upper) => bounded.Where(row => string.CompareOrdinal(row.Key, upper) < 0));
-                    }),
-                    static (rows, after) => rows.Where(row => string.CompareOrdinal(row.Key, after) > 0))
-                .OrderBy(static row => row.Key)
-                .AsQueryable(),
-            static (rows, count) => rows.Take(count));
+    private static IQueryable<CellRow<TCell>> Paged<TCell>(DataConnection db, string scope, Instant at, Page page, [CallerMemberName] string operation = "") {
+        IQueryable<CellRow<TCell>> prefixed = page.Prefix.Fold(
+            Cells<TCell>(db, scope, at, operation: operation),
+            static (rows, prefix) => UpperBound(prefix).Fold(
+                rows.Where(row => string.CompareOrdinal(row.Key, prefix) >= 0),
+                static (bounded, upper) => bounded.Where(row => string.CompareOrdinal(row.Key, upper) < 0)));
+        IQueryable<CellRow<TCell>> ordered = page.After.Fold(prefixed, static (rows, after) => rows.Where(row => string.CompareOrdinal(row.Key, after) > 0))
+            .OrderBy(static row => row.Key);
+        return page.Limit.Fold(ordered, static (rows, count) => rows.Take(count));
+
+        static Option<string> UpperBound(string prefix) {
+            ReadOnlySpan<char> remaining = prefix.AsSpan();
+            while (!remaining.IsEmpty) {
+                _ = Rune.DecodeLastFromUtf16(remaining, out Rune last, out int width);
+                remaining = remaining[..^width];
+                if (last.Value < 0x10FFFF)
+                    return string.Concat(remaining, new Rune(last.Value is 0xD7FF ? 0xE000 : last.Value + 1).ToString().AsSpan());
+            }
+
+            return None;
+        }
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

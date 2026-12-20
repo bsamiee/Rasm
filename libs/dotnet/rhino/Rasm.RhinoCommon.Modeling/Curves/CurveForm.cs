@@ -1,10 +1,12 @@
-using Rasm.Geometry;
+using Rasm.Geometry.Curves;
+using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Placement;
+using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Curves;
 
@@ -147,8 +149,7 @@ public closed record CurveForm : IOperation<Plane, Shapes<Curve>> {
             [] => IO.fail<NurbsCurve>(Fault.Of(RhinoReason.Missing, nameof(pieces))),
             [var only] => only,
             _ => Scopes.Transfer(pieces[0], first =>
-                (from rest in Scopes.Acquired(Scopes.Transfer(pieces.Tail))
-                 from appended in Calls.Accepted(() => rest.ForAll(first.Append))
+                (from appended in pieces.Tail.IterM(next => Scopes.Acquired(next).Bind(piece => Calls.Accepted(() => first.Append(piece))).Bracket())
                  from valid in IO.lift(first.IsValidWithLog(out string log) ? Fin.Succ(unit) : Fault.Of(RhinoReason.Invalid, first.ObjectType, inner: Error.New(log)))
                  select first).Bracket()),
         };

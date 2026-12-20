@@ -1,10 +1,7 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 
@@ -53,7 +50,7 @@ public sealed class DuplicateBodyRule() : CompilationStartAnalyzer(Descriptors.D
                 && method.GetAttributes().IsEmpty && method.GetReturnTypeAttributes().IsEmpty
                 && method.Parameters.All(static parameter
                     => parameter is { RefKind: RefKind.None, ScopedKind: ScopedKind.None, IsParams: false, IsOptional: false } && parameter.GetAttributes().IsEmpty)
-                && block.OperationBlocks is [var operation] && Ownership.Block(operation) is { } root
+                && block.OperationBlocks is [var operation] && SourceOperations.Block(operation) is { } root
                 && root.DescendantsAndSelf().ToImmutableArray() is var operations
                 && operations.Where(static part => part is IBinaryOperation or IUnaryOperation or IInvocationOperation or IObjectCreationOperation or IConditionalOperation
                     or ISwitchExpressionOperation or IAssignmentOperation or IWithOperation or IInterpolationOperation).Skip(1).Any()
@@ -94,7 +91,7 @@ public sealed class ValueFactoryOverloadRule() : CompilationStartAnalyzer(Descri
             new AnalyzerAction.Symbol([SymbolKind.NamedType], static (type, _)
                 => from overloads in ((INamedTypeSymbol)type).GetMembers().OfType<IMethodSymbol>()
                        .Where(static method => !method.IsImplicitlyDeclared && !method.IsOverride && method.ExplicitInterfaceImplementations.IsEmpty)
-                       .GroupBy(static method => method.Name, StringComparer.Ordinal)
+                       .GroupBy(static method => (method.Name, method.Arity, method.Parameters.Length, method.IsStatic, method.RefKind))
                    where overloads.Skip(1).Any()
                    let methods = overloads.Where(static method => !ImplementsInterfaceMember(method)).ToImmutableArray()
                    from method in methods
@@ -102,49 +99,27 @@ public sealed class ValueFactoryOverloadRule() : CompilationStartAnalyzer(Descri
                        from value in method.Parameters
                        where value is { RefKind: RefKind.None or RefKind.In, Type: ITypeParameterSymbol } && TakesDelegateOver(method, value)
                        from other in methods
-                       where method.Arity == other.Arity && method.Parameters.Length == other.Parameters.Length
-                       let factory = other.Parameters[value.Ordinal]
-                       where IsFactoryOf(factory, value) && TakesDelegateOver(other, factory) && method.IsStatic == other.IsStatic && method.RefKind == other.RefKind
-                           && IsSameInSlots(method.ReturnType, other.ReturnType)
-                           && method.Parameters.Zip(other.Parameters, (left, right) => left.Ordinal == value.Ordinal
-                               || (HasSamePassing(left, right) && left.IsParams == right.IsParams && left.HasExplicitDefaultValue == right.HasExplicitDefaultValue
-                                   && (!left.HasExplicitDefaultValue || Equals(left.ExplicitDefaultValue, right.ExplicitDefaultValue))
-                                   && IsSameInSlots(left.Type, right.Type))).All(static same => same)
-                       select (Value: value, Factory: factory)).Take(1)
+                       where other.Parameters[value.Ordinal].Type is INamedTypeSymbol { DelegateInvokeMethod: { Parameters.IsEmpty: true, RefKind: RefKind.None } }
+                       let bound = other.Arity is 0 ? other : other.Construct(method.TypeArguments, method.TypeArgumentNullableAnnotations)
+                       where SymbolEqualityComparer.IncludeNullability.Equals(method.ReturnType, bound.ReturnType) && method.ReturnNullableAnnotation == bound.ReturnNullableAnnotation
+                           && method.Parameters.Zip(bound.Parameters, (left, right) => Matches(left, right, value.Ordinal)).All(static same => same)
+                       select (Value: value, Factory: other.Parameters[value.Ordinal])).Take(1)
                    select Diagnostic.Create(
                        Descriptors.ValueFactoryOverload, method.Locations[0], [pair.Factory.ContainingSymbol.Locations[0]], DisplayName(method), pair.Value.Name, pair.Factory.Name)),
         ];
 
-    private static bool IsFactoryOf(IParameterSymbol factory, IParameterSymbol value)
-        => FactoryResult(factory) is { } result && value.Type is ITypeParameterSymbol type && IsSameSlot(type, result) && type.NullableAnnotation == result.NullableAnnotation
-        && HasSamePassing(value, factory);
-
-    private static ITypeParameterSymbol? FactoryResult(IParameterSymbol parameter)
-        => parameter.Type is INamedTypeSymbol {
-            DelegateInvokeMethod: { Parameters.IsEmpty: true, ReturnsByRef: false, ReturnsByRefReadonly: false, ReturnType: ITypeParameterSymbol result },
-        } ? result : null;
+    private static bool Matches(IParameterSymbol input, IParameterSymbol candidate, int ordinal)
+        => input.RefKind == candidate.RefKind && input.ScopedKind == candidate.ScopedKind && input.IsOptional == candidate.IsOptional
+        && input.IsParams == candidate.IsParams && input.HasExplicitDefaultValue == candidate.HasExplicitDefaultValue
+        && (!input.HasExplicitDefaultValue || Equals(input.ExplicitDefaultValue, candidate.ExplicitDefaultValue))
+        && (input.Ordinal == ordinal
+            ? candidate.Type is INamedTypeSymbol { DelegateInvokeMethod: { } invoke } && input.NullableAnnotation == invoke.ReturnNullableAnnotation
+                && SymbolEqualityComparer.IncludeNullability.Equals(input.Type, invoke.ReturnType)
+            : input.NullableAnnotation == candidate.NullableAnnotation && SymbolEqualityComparer.IncludeNullability.Equals(input.Type, candidate.Type));
 
     private static bool TakesDelegateOver(IMethodSymbol method, IParameterSymbol input)
-        => (input.Type as ITypeParameterSymbol ?? FactoryResult(input)) is { } type
-        && method.Parameters.Any(parameter => parameter.Ordinal != input.Ordinal && parameter.Type is INamedTypeSymbol { DelegateInvokeMethod: { } invoke }
+        => input.Type is ITypeParameterSymbol type && method.Parameters.Any(parameter => parameter.Type is INamedTypeSymbol { DelegateInvokeMethod: { } invoke }
             && (ContainsTypeParameter(invoke.ReturnType, type) || invoke.Parameters.Any(argument => ContainsTypeParameter(argument.Type, type))));
-
-    private static bool HasSamePassing(IParameterSymbol left, IParameterSymbol right) => left.RefKind == right.RefKind && left.ScopedKind == right.ScopedKind && left.IsOptional == right.IsOptional;
-
-    private static bool IsSameSlot(ITypeParameterSymbol left, ITypeParameterSymbol right)
-        => SymbolEqualityComparer.Default.Equals(left, right)
-        || (left.TypeParameterKind is TypeParameterKind.Method && right.TypeParameterKind is TypeParameterKind.Method && left.Ordinal == right.Ordinal);
-
-    private static bool IsSameInSlots(ITypeSymbol left, ITypeSymbol right)
-        => left.NullableAnnotation == right.NullableAnnotation && (left, right) switch {
-            (ITypeParameterSymbol first, ITypeParameterSymbol second) => IsSameSlot(first, second),
-            (IArrayTypeSymbol first, IArrayTypeSymbol second) => first.Rank == second.Rank && IsSameInSlots(first.ElementType, second.ElementType),
-            (IPointerTypeSymbol first, IPointerTypeSymbol second) => IsSameInSlots(first.PointedAtType, second.PointedAtType),
-            (INamedTypeSymbol first, INamedTypeSymbol second) when IsSame(first, second)
-                => (first.ContainingType is null || (second.ContainingType is { } owner && IsSameInSlots(first.ContainingType, owner)))
-                && first.TypeArguments.Zip(second.TypeArguments, IsSameInSlots).All(static same => same),
-            _ => SymbolEqualityComparer.IncludeNullability.Equals(left, right),
-        };
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -358,95 +333,4 @@ public sealed class SameNameEnumMappingRule() : CompilationStartAnalyzer(Descrip
             => SkipConversions(value) switch { ITypeOfOperation { TypeOperand: var type } => type, var operand => operand.Type } is { } candidate
                 && (candidate.TypeKind is TypeKind.Enum || candidate.SpecialType is SpecialType.System_Enum) ? candidate : null;
     }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ShadowedNameRule() : CompilationStartAnalyzer(Descriptors.ShadowedName) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        ConcurrentDictionary<SyntaxTree, ImmutableHashSet<string>> namesByTree = new();
-        ConcurrentDictionary<string, bool> isMemberName = new(StringComparer.Ordinal);
-        bool IsDeclared(SyntaxTree tree, string name, CancellationToken cancellation)
-            => namesByTree.GetOrAdd(tree, source => [
-                    with(StringComparer.Ordinal),
-                    .. source.GetRoot(cancellation).DescendantTokens()
-                        .Where(static identifier => identifier.IsKind(SyntaxKind.IdentifierToken) && identifier.Parent is not SimpleNameSyntax).Select(static identifier => identifier.ValueText),
-                ]).Contains(name)
-            || isMemberName.GetOrAdd(name, member => host.Compilation.ContainsSymbolsWithName(member, SymbolFilter.TypeAndMember, cancellation));
-
-        return [
-            new AnalyzerAction.Syntax([SyntaxKind.QualifiedName, SyntaxKind.SimpleMemberAccessExpression, SyntaxKind.AliasQualifiedName], (node, analysis)
-                => node is ExpressionSyntax use && Split(use) is (var qualifier, { } name) && IsDeclared(use.SyntaxTree, name.Identifier.ValueText, analysis.CancellationToken)
-                    && !use.AncestorsAndSelf().Any(static part => part is UsingDirectiveSyntax || (part.Parent is BaseNamespaceDeclarationSyntax declaration && declaration.Name == part))
-                    && HidingSymbol(use, qualifier, name, analysis.SemanticModel, analysis.CancellationToken) is { } symbol
-                        ? [Diagnostic.Create(Descriptors.ShadowedName, use.GetLocation(), use, symbol.ToDisplayString(SymbolDisplayFormat.MinimallyQualifiedFormat))]
-                        : []),
-        ];
-    }
-
-    private static (ExpressionSyntax? Qualifier, SimpleNameSyntax? Name) Split(ExpressionSyntax use)
-        => use switch {
-            QualifiedNameSyntax name => (name.Left, name.Right),
-            MemberAccessExpressionSyntax access => (access.Expression, access.Name),
-            AliasQualifiedNameSyntax { Alias.Identifier.RawKind: (int)SyntaxKind.GlobalKeyword } name => (null, name.Name),
-            _ => (null, null),
-        };
-
-    private static ISymbol? HidingSymbol(ExpressionSyntax use, ExpressionSyntax? qualifier, SimpleNameSyntax name, SemanticModel model, CancellationToken token)
-        => model.GetSymbolInfo(name, token).Symbol is { } target && !IsInSource(target)
-        && (qualifier is null ? target : model.GetSymbolInfo(qualifier, token).Symbol) is INamespaceOrTypeSymbol owner
-        && (qualifier is null || (target is not INamespaceSymbol
-            && (model.GetImportScopes(use.SpanStart, token).Any(scope => scope.Imports.Any(import => IsSame(import.NamespaceOrType, owner)))
-                || (owner is INamespaceSymbol && ContainingSymbols(model.GetEnclosingSymbol(use.SpanStart, token)).Any(container => IsSame(container, owner))))))
-        && Iterate(qualifier, static part => Split(part).Qualifier).LastOrDefault() switch {
-            AliasQualifiedNameSyntax { Alias.Identifier.RawKind: not (int)SyntaxKind.GlobalKeyword } => false,
-            IdentifierNameSyntax root => model.GetAliasInfo(root, token) is null,
-            _ => true,
-        }
-            ? (SyntaxFacts.IsInNamespaceOrTypeContext(use)
-                ? model.LookupNamespacesAndTypes(use.SpanStart, name: name.Identifier.ValueText)
-                : model.LookupSymbols(use.SpanStart, name: name.Identifier.ValueText))
-                .FirstOrDefault(symbol => IsSame(symbol.ContainingAssembly, model.Compilation.Assembly) && symbol is not (INamespaceSymbol or IAliasSymbol) && !IsSame(symbol, target)
-                    && (symbol is IMethodSymbol || !IsSame(MemberType(symbol), target))
-                    && (symbol is not INamedTypeSymbol type || type.Arity == name.Arity) && !HasExternalName(symbol))
-            : null;
-
-    private static bool HasExternalName(ISymbol symbol)
-        => symbol is IParameterSymbol { ContainingSymbol: { } owner } parameter
-            ? OverriddenOrImplementedMembers(owner).Any(contract => !IsInSource(contract)
-                && (contract switch { IMethodSymbol method => method.Parameters, IPropertySymbol property => property.Parameters, _ => [] })
-                    .ElementAtOrDefault(parameter.Ordinal) is { } original && string.Equals(original.Name, parameter.Name, StringComparison.Ordinal))
-            : OverriddenOrImplementedMembers(symbol).Any(static contract => !IsInSource(contract));
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class AliasDeclarationRule() : CompilationStartAnalyzer(Descriptors.AliasDeclaration) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        ImmutableHashSet<string> aliases = [
-            with(StringComparer.Ordinal),
-            .. host.Compilation.SyntaxTrees
-                .SelectMany(tree => tree.GetRoot(token).DescendantNodes(static node => node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax))
-                .OfType<UsingDirectiveSyntax>().Select(static directive => directive.Alias).OfType<NameEqualsSyntax>().Select(static alias => alias.Name.Identifier.ValueText),
-        ];
-        bool SeparatesSameNames(INamedTypeSymbol target, UsingDirectiveSyntax directive, CancellationToken cancellation)
-            => (from tree in directive.GlobalKeyword.IsKind(SyntaxKind.GlobalKeyword) ? host.Compilation.SyntaxTrees : [directive.SyntaxTree]
-                from name in tree.GetRoot(cancellation).DescendantNodes(static node => node is not UsingDirectiveSyntax).OfType<SimpleNameSyntax>()
-                where name.Parent is not (NameColonSyntax or NameEqualsSyntax)
-                let text = name.Identifier.ValueText
-                where aliases.Contains(text) || string.Equals(text, target.Name, StringComparison.Ordinal) || string.Equals($"{text}Attribute", target.Name, StringComparison.Ordinal)
-                select ReferencedType(host.Model(tree).GetSymbolInfo(name, cancellation).Symbol)).OfType<INamedTypeSymbol>().ToImmutableArray() is var types
-            && types.Any(type => IsSame(type, target))
-            && types.Any(type => !IsSame(type, target) && type.Arity == target.Arity && string.Equals(type.Name, target.Name, StringComparison.Ordinal));
-        return aliases.IsEmpty ? [] : [
-            new AnalyzerAction.Syntax([SyntaxKind.UsingDirective], (node, analysis)
-                => node is UsingDirectiveSyntax { Alias.Name.Identifier: { IsMissing: false } alias } directive
-                    && analysis.SemanticModel.GetDeclaredSymbol(directive, analysis.CancellationToken) is { Target: var target }
-                    && !(ReferencedType(target) is { } type && SeparatesSameNames(type, directive, analysis.CancellationToken))
-                        ? [Diagnostic.Create(Descriptors.AliasDeclaration, alias.GetLocation(), alias.ValueText)]
-                        : []),
-        ];
-    }
-
-    private static INamedTypeSymbol? ReferencedType(ISymbol? symbol)
-        => (symbol is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var created } ? created : symbol) is INamedTypeSymbol { ContainingType: null } type
-            && !IsInSource(type) ? type : null;
 }

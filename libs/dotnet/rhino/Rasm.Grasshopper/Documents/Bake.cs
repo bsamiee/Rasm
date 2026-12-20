@@ -161,10 +161,16 @@ public readonly union BakeTarget(RhinoDoc, File3dm) {
     internal IO<Unit> Deleted(Seq<Guid> ids)
         => this switch {
             RhinoDoc document => ObjectEdits.Remove(document, new ObjectTarget.Ids(ids), Prune.Delete, Some(ObjectModes.Ignored)).Map(unit),
-            File3dm file => IO.lift(Fin<Unit> () =>
-                from present in ids.Traverse(id => Conversions.Required(file.Objects.FindId(id), subject: id)).As()
-                from deleted in Fault.Unless(file.Objects.Delete(ids) == ids.Count, RhinoReason.Declined, ids)
-                select unit),
+            File3dm file => (from originals in ids.MapM(id =>
+                    from held in IO.lift(() => Conversions.Required(file.Objects.FindId(id), subject: id))
+                    from geometry in Scopes.Acquired(IO.lift(() => Conversions.Required(held.Geometry.Duplicate(), subject: id)))
+                    from attributes in Scopes.Acquired(IO.lift(() => Conversions.Required(held.Attributes.Duplicate(), subject: id)))
+                    select (Id: id, Geometry: geometry, Attributes: attributes))
+                from removed in originals.IterM(row => Scopes.Acquired(
+                    IO.lift(() => Fault.Unless(file.Objects.Delete(row.Id), RhinoReason.Declined, row.Id)),
+                    _ => IO.lift(() => Fault.Unless(file.Objects.Add(row.Geometry, row.Attributes) == row.Id, RhinoReason.Declined, row.Id)))
+                ).BracketFail()
+                select unit).Bracket(),
         };
 
     internal IO<Unit> Severed(Guid id, EnvIO staging) {

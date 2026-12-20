@@ -27,9 +27,7 @@ static_assert(std::cmp_equal(std::to_underlying(rhino_snap_curve_extent_segment)
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 auto snap_all(std::ranges::input_range auto&& items, auto submit) -> bool {
-    bool changed = false;
-    std::ranges::for_each(std::forward<decltype(items)>(items), [&](const auto& item) { changed = submit(item) || changed; });
-    return changed;
+    return std::ranges::fold_left(items, false, [&](bool changed, const auto& item) { return submit(item) || changed; });
 }
 
 auto bezier_spans(const ON_NurbsCurve& curve) { return std::views::indices(std::max(curve.CVCount() - curve.Degree(), 0)); }
@@ -85,10 +83,9 @@ auto snap_primitive(const Reader& reader, std::uint32_t primitive, const CRhinoO
     const auto edges = [&](const ON_NurbsCurve& curve) { return local.SnapToBBox(curve.BoundingBox()) && traced(curve); };
     const auto placed = [&] {
         return reader.rows().primitives[primitive].shape.visit(values::Overloaded{
-            [&](const rhino_place& point) {
-                const ON_3dPoint at = place_of(reader, point);
-                return (local.m_snap_mode & CRhinoAppSettings::os_point) != 0U && local.SnapToPoint(at, local.m_bCheckVisibility)
-                       && event.CompareAndUpdate(snap_event_at(object, local, at, CRhinoAppSettings::os_point));
+            [&](const rhino_place&) {
+                return (local.m_snap_mode & CRhinoAppSettings::os_point) != 0U && local.SnapToPoint(built.anchor, local.m_bCheckVisibility)
+                       && event.CompareAndUpdate(snap_event_at(object, local, built.anchor, CRhinoAppSettings::os_point));
             },
             [&](const rhino_shape& shape) {
                 CRhinoSnapEvent candidate;
@@ -106,7 +103,7 @@ auto snap_primitive(const Reader& reader, std::uint32_t primitive, const CRhinoO
 }
 
 auto snap_copy(const Reader& reader, const CRhinoObject& object, const CRhinoSnapContext& context, CRhinoSnapEvent& event, std::uint32_t copy) -> bool {
-    const ON_Xform placed = reader.placement().frame.sized * copy_of(reader.placement(), copy);
+    const ON_Xform placed = reader.placement().frame.placed(copy);
     const auto checked = [&](const CRhinoSnapContext& local) {
         CRhinoSnapEvent candidate;
         const auto nearby = [&](std::uint32_t primitive) { return local.SnapToBBox(bounds_of(reader, primitive)) && snap_primitive(reader, primitive, object, local, context, candidate); };

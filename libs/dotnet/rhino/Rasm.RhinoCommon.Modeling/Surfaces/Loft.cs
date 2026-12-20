@@ -85,14 +85,6 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
         public bool SplitsAtTangents { get; init; } = true;
 
         internal bool Managed => Held.IsEmpty && SplitsAtTangents && Start.Managed && End.Managed && (!Solid || !Native.Available);
-
-        internal IO<Seq<Brep>> Finished(Conditions conditions, Seq<Brep> pieces)
-            => Solid
-                ? Scopes.Transfer(pieces.Map(piece => piece.IsSolid
-                    ? BrepEdit.Outward(piece)
-                    : Scopes.Transfer(Scopes.Acquired(IO.pure(piece)).Bind(new BrepEdit.Cap().Stepped(conditions).Run).Bracket(),
-                        static capped => Calls.Accepted(() => (capped.IsSolid, capped)))))
-                : IO.pure(pieces);
     }
 
     public sealed record Ruled : Loft;
@@ -115,17 +107,16 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                     let end = ends[1]
                     let first = loft.Start.Apex
                     let last = loft.End.Apex
-                    from made in (loft.Managed, start.IsSome || end.IsSome, loft.Fit) switch {
+                    let make = (loft.Managed, start.IsSome || end.IsSome, loft.Fit) switch {
                         (true, true, CurveRebuild.AsIs) when !Native.Available => Calls.Many(() => Brep.CreateFromLoft(
                             sections, first, last, start.IsSome, end.IsSome, start.ValueUnsafe(), end.ValueUnsafe(), loft.Type, loft.Closed)),
-                        (true, false, CurveRebuild.AsIs) => Calls.Many(() => Brep.CreateFromLoft(sections, first, last, loft.Type, loft.Closed, conditions.Tolerances.Angle)),
-                        (true, false, CurveRebuild.Points points) => Calls.Many(() =>
-                            Brep.CreateFromLoftRebuild(sections, first, last, loft.Type, loft.Closed, conditions.Tolerances.Angle, points.Count)),
-                        (true, false, CurveRebuild.Refit refit) => Calls.Many(() =>
-                            Brep.CreateFromLoftRefit(sections, first, last, loft.Type, loft.Closed, conditions.Tolerances.Angle, refit.Accuracy)),
+                        (true, false, var fit) => Calls.Many(() => fit.Match(
+                            () => Brep.CreateFromLoft(sections, first, last, loft.Type, loft.Closed, conditions.Tolerances.Angle),
+                            points => Brep.CreateFromLoftRebuild(sections, first, last, loft.Type, loft.Closed, conditions.Tolerances.Angle, points),
+                            accuracy => Brep.CreateFromLoftRefit(sections, first, last, loft.Type, loft.Closed, conditions.Tolerances.Angle, accuracy))),
                         (true, true, _) or (false, _, _) => Lofted(conditions, loft, sections, start, end),
                     }
-                    from finished in loft.Finished(conditions, made)
+                    from finished in loft.Solid ? BrepEdit.Outward(make, conditions.Tolerances.Absolute, requireSolid: true) : make
                     select finished,
                 (Ruled, [var first, var second]) => Scopes.Acquired(Calls.Of(() => NurbsSurface.CreateRuledSurface(first, second)))
                     .Bind(static surface => Calls.Of(() => Brep.CreateFromSurface(surface))).Map(static brep => Seq(brep)).Bracket(),
@@ -176,7 +167,7 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
             }))
             let fit = lofted.Fit.Settings
             from array in use(static () => new SimpleArrayGeometryPointer())
-            from made in IO.lift(() => Native.Value<byte>(nameof(Sections), _ => {
+            from breps in Shapes<Brep>.Created(() => Native.Value<byte>(nameof(Sections), _ => {
                 rhino_loft loft = new() {
                     start = lofted.Start.Lowered,
                     end = lofted.End.Lowered,
@@ -185,11 +176,7 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                     refit_tolerance = fit.Accuracy,
                     rebuild_points = fit.Points,
                     kind = kind,
-                    simplification = lofted.Fit switch {
-                        CurveRebuild.AsIs => rhino_loft_simplification.none,
-                        CurveRebuild.Points => rhino_loft_simplification.rebuild,
-                        CurveRebuild.Refit => rhino_loft_simplification.refit,
-                    },
+                    simplification = (rhino_loft_simplification)fit.Mode,
                     closed = lofted.Closed,
                     solid = lofted.Solid,
                     splits_at_tangents = lofted.SplitsAtTangents,
@@ -197,12 +184,6 @@ public closed record Loft : IOperation<Seq<Curve>, Shapes<Brep>> {
                 fixed (rhino_loft_section* first = rows.AsSpan())
                     return ModelingNative.rhino_loft_create(&loft, first, (nuint)rows.Count, (void*)array.NonConstPointer());
             }, [.. sections, .. toSeq(lofted.Held.Values).Choose(static row => row.Along).Map(static trim => trim.Brep),
-                .. (start.ToSeq() + end.ToSeq()).Map(static trim => trim.Brep)]))
-            from breps in Scopes.Acquired(Calls.Many(array.ToNonConstArray))
-                .Bind(pieces => IO.lift(Calls.Each(pieces, static (piece, index) => piece switch {
-                    Brep brep => Fin.Succ(brep),
-                    var other => Fault.Of(RhinoReason.Mismatched, other.ObjectType, index),
-                })))
-                .BracketFail()
+                .. (start.ToSeq() + end.ToSeq()).Map(static trim => trim.Brep)]), array.ToNonConstArray)
             select breps).Bracket();
 }

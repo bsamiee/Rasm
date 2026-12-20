@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
-public sealed class OptionHandlerPassedTests : CodeFixVerifier<OptionHandlerRule, CSharpCodeFix, CSharpCodeFixTest<OptionHandlerRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class OptionHandlerPassedTests : CSharpRuleTest<OptionHandlerRule> {
     [Fact]
     public Task EliminatingAnIdentityHandlerPreservesWhenTheFallbackRuns()
         => VerifyCodeFixAsync(

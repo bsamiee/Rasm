@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Microsoft.VisualStudio.Threading;
 using Rasm.Traversals;
@@ -60,16 +59,16 @@ public static class Scopes {
     public static IO<Seq<T>> Acquired<T>(IO<Seq<T>> acquire) where T : IDisposable
         => IO.env.Bind(environment =>
             (from rows in acquire.Scoped(Some(environment))
-             from registered in Released(Calls.Each(toSeq(rows.DistinctBy(static row => row, ReferenceEqualityComparer.Instance))
-                 .Map(static row => IO.lift(row.Dispose))).Map(unit))
+             from registered in Released(IO.lift(() => Calls.Disposed(rows)))
              select rows).Uninterrupted);
 
     public static IO<Owned<T>> Owned<T>(IO<T> body)
-        => IO.env.Bind(parent => Acquired(
+        => IO.env.Bind(parent =>
             (from scope in IO.env
              from value in body
-             select new Owned<T>(value, scope, parent.Resources)).BracketFail(),
-            static held => IO.lift(held.Scope.Dispose)));
+             let held = new Owned<T>(value, scope, parent.Resources)
+             select parent.Resources.Acquire(held, static owned => IO.lift(owned.Scope.DisposeResources)
+                 .Ensuring(IO.lift(owned.Scope.DisposeNonResources))).Return(held)).BracketFail());
 
     internal static IO<T> Attached<T>(IO<T> body) => IO.env.Bind(parent => body.Bind(value => IO.lift(scope => parent.Resources.Acquire(scope).Return(value))).BracketFail());
 
@@ -126,10 +125,20 @@ public static class Scopes {
 
     public static IO<Seq<Seq<T>>> Transfer<T>(Seq<IO<Seq<T>>> values) where T : IDisposable => Transferred(values, static rows => rows);
 
-    private static IO<Seq<TItem>> Transferred<TItem, T>(Seq<IO<TItem>> values, Func<TItem, Seq<T>> owned) where T : IDisposable
-        => values.MapM(static value => value.Try().runFin.As())
-            .Bind(outcomes => IO.lift(outcomes.Traverse(identity).As()
-                .MapFail(error => Calls.Disposed(outcomes.Choose(static outcome => outcome.ToOption()).Bind(owned)).Return(error))));
+    private static IO<Seq<TItem>> Transferred<TItem, T>(Seq<IO<TItem>> values, Func<TItem, Seq<T>> owned) where T : IDisposable {
+        return atomIO(Seq<T>()).Bind(TransferAll);
+
+        IO<Seq<TItem>> TransferAll(Atom<Seq<T>> acquired) {
+            return values.MapM(TransferOne)
+                .Bind(static outcomes => IO.lift(outcomes.Traverse(identity).As()))
+                .Ensuring(result => when(result.IsFail, IO.lift(() => Calls.Disposed(acquired.Value))).As());
+
+            IO<Fin<TItem>> TransferOne(IO<TItem> acquire)
+                => IO.env.Bind(scope => IO.liftVAsync(() => acquire.RunAsync(scope))
+                    .Bind(item => acquired.SwapIO(held => held + owned(item)).Map(_ => item))
+                    .Try().runFin.As().Uninterrupted);
+        }
+    }
 
     public static IO<T> Replace<T>(Ref<Option<Owned<T>>> slot, IO<T> body) => Replaced(body, owned => slot.Exchange(_ => Some(owned)));
 

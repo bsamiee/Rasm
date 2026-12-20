@@ -22,7 +22,7 @@ public static class RhinoBenchHost {
         internal IO<Unit> Released => IO.lift(_environment.DisposeResources).OnMainThread.Ensuring(IO.lift(_environment.DisposeNonResources));
 
         private async ValueTask<T> RanAsync<T>(IO<T> work) {
-            using EnvIO environment = EnvIO.New(token: Token, source: _environment.Source);
+            using EnvIO environment = _environment.LocalResources;
             return await work.RunAsync(environment).ConfigureAwait(false);
         }
     }
@@ -34,21 +34,12 @@ public static class RhinoBenchHost {
 
     internal static (T Value, Scope Scope) OpenSession<T>(IO<T> setup, Action<T, CancellationToken>? validate = null, CancellationToken cancellationToken = default) {
         Scope scope = new(cancellationToken);
-        try {
-            T value = Session.Run(scope.Within(setup.OnMainThread)).ThrowIfFail();
+        return Session.Run(scope.Within(setup.OnMainThread)).Bind(value => Try.lift(() => {
             scope.Token.ThrowIfCancellationRequested();
             validate?.Invoke(value, scope.Token);
             scope.Token.ThrowIfCancellationRequested();
             return (value, scope);
-        } catch (Exception setupFailure) {
-            try {
-                _ = Session.Run(scope.Released).ThrowIfFail();
-            } catch (Exception releaseFailure) {
-                throw new AggregateException(setupFailure, releaseFailure);
-            }
-
-            throw;
-        }
+        }).Run()).MapFail(failure => Session.Run(scope.Released).Match(Succ: _ => failure, Fail: release => failure + release)).ThrowIfFail();
     }
 
     internal static void CloseSession(ref Scope? scope, IO<Unit>? verify = null)

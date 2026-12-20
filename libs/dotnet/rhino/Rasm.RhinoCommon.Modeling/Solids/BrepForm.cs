@@ -42,16 +42,16 @@ public closed record BrepForm : IOperation<Plane, Shapes<Brep>> {
     public sealed record TrimmedPlane(Seq<Curve> Boundary) : BrepForm;
 
     public IO<Shapes<Brep>> Run(Conditions conditions, Plane frame)
-        => (this switch {
+        => Shapes<Brep>.Framed(frame, () => this switch {
             Cuboid box => Calls.Of(() => Brep.CreateFromBox(new Box(frame, box.X, box.Y, box.Z))),
             Spherical sphere => SurfaceForm.Radii(sphere.Radius)
                 .Bind(_ => Calls.Of(() => sphere.Seams.Made(new Sphere(frame, sphere.Radius), conditions.Tolerances.Absolute))),
-            Cylindrical cylinder => SurfaceForm.Radii(cylinder.Radius).Bind(_ => Calls.Of(() => Brep.CreateFromCylinder(
-                new Cylinder(new Circle(frame, cylinder.Radius)) { Height1 = cylinder.Height.T0, Height2 = cylinder.Height.T1 }, cylinder.Caps.Bottom, cylinder.Caps.Top))),
+            Cylindrical cylinder => SurfaceForm.CylinderOn(frame, cylinder.Radius, cylinder.Height)
+                .Bind(shape => Calls.Of(() => Brep.CreateFromCylinder(shape, cylinder.Caps.Bottom, cylinder.Caps.Top))),
             Conical cone => SurfaceForm.Radii(cone.Radius).Bind(_ => Calls.Of(() => Brep.CreateFromCone(new Cone(frame, cone.Height, cone.Radius), cone.Cap))),
             Toroidal torus => SurfaceForm.Radii(torus.Major, torus.Minor).Bind(_ => Calls.Of(() => Brep.CreateFromTorus(new Torus(frame, torus.Major, torus.Minor)))),
             TrimmedPlane { Boundary: var boundary } => Calls.OnGeometry([.. boundary], Calls.Of(() => Brep.CreateTrimmedPlane(frame, boundary))),
-        }).Map(static made => new Shapes<Brep>(made));
+        });
 }
 
 public sealed record BrepConversion : IOperation<GeometryBase, Shapes<Brep>> {
@@ -63,16 +63,23 @@ public sealed record BrepConversion : IOperation<GeometryBase, Shapes<Brep>> {
 
     public Option<SubDToBrepOptions.ExtraordinaryVertexProcessOption> ExtraordinaryVertices { get; init; }
 
-    public IO<Shapes<Brep>> Run(Conditions conditions, GeometryBase subject)
+    public IO<Shapes<Brep>> Run(Conditions conditions, GeometryBase subject) => Converted(subject).Map(static made => new Shapes<Brep>(made));
+
+    internal static IO<Brep> Scoped(GeometryBase source) => source is Brep brep ? IO.pure(brep) : Scopes.Acquired(new BrepConversion().Converted(source));
+
+    private IO<Brep> Converted(GeometryBase subject)
         => Calls.OnGeometry([subject], subject switch {
             Brep brep => Calls.Of(brep.DuplicateBrep),
+            BrepFace face => Calls.Of(() => face.DuplicateFace(duplicateMeshes: false)),
             Extrusion extrusion => Calls.Of(() => extrusion.ToBrep(SplitKinkyFaces)),
+            Surface surface => Calls.Of(surface.ToBrep),
             Mesh mesh => Calls.Of(() => Brep.CreateFromMesh(mesh, TrimMeshTriangles)),
-            SubD subd => use(() => ExtraordinaryVertices.Map(process => new SubDToBrepOptions(PackFaces, process)).IfNone(() => new SubDToBrepOptions { PackFaces = PackFaces }))
+            SubD subd => use(() => ExtraordinaryVertices.Map(process => new SubDToBrepOptions(PackFaces, process))
+                    .IfNone(() => PackFaces ? SubDToBrepOptions.DefaultPacked : SubDToBrepOptions.DefaultUnpacked))
                 .Bind(options => Calls.Of(() => subd.ToBrep(options)))
                 .Bracket(),
             _ => Calls.Of(() => Brep.TryConvertBrep(subject)),
-        }).Map(static made => new Shapes<Brep>(made));
+        });
 }
 
 public sealed record ProfileExtrusion(Plane Plane, double Height) : IOperation<Seq<Curve>, Shapes<Extrusion>> {
@@ -82,8 +89,7 @@ public sealed record ProfileExtrusion(Plane Plane, double Height) : IOperation<S
 
     public IO<Shapes<Extrusion>> Run(Conditions conditions, Seq<Curve> profiles)
         => Calls.OnGeometry([.. profiles], (Nested, profiles) switch {
-            (false, _) => Scopes.Transfer(profiles.Map(profile => Calls.Of(() => Extrusion.Create(profile, Plane, Height, Cap))))
-                .Map(static made => new Shapes<Extrusion>(made) { Sources = made.Map(static (_, index) => Seq(index)).Strict() }),
+            (false, _) => Shapes<Extrusion>.Converted(profiles, profile => Extrusion.Create(profile, Plane, Height, Cap), minimum: 0),
             (true, []) => IO.fail<Shapes<Extrusion>>(Fault.Of(RhinoReason.Mismatched, (nameof(Nested), profiles.Count))),
             (true, _) =>
                 (from made in use(static () => new Extrusion())
@@ -111,7 +117,7 @@ public closed record FaceExtrusion : IOperation<BrepFace, Shapes<Brep>> {
     public sealed record ToPoint(Point3d Apex) : FaceExtrusion;
 
     public IO<Shapes<Brep>> Run(Conditions conditions, BrepFace face)
-        => Calls.OnGeometry(this is Along along ? [face.Brep, along.Path] : [face.Brep], this switch {
+        => Calls.OnGeometry(this is Along along ? [face, along.Path] : [face], this switch {
             Along { Path: var path, Cap: var cap, Loop: var loop } => loop.Match(
                 Some: index =>
                     from held in IO.lift(() => face.Brep.Within(ComponentIndexType.BrepLoop, [index]))

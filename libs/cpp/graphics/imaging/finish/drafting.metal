@@ -1,9 +1,7 @@
 #include <metal_stdlib>
 
-#include "graphics/effects/viewport_operations.h"
 #include "graphics/imaging/finish/drafting.h"
 #include "graphics/imaging/grid.h"
-#include "graphics/shading/lines.h"
 #include "graphics/shading/sampling.h"
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -14,10 +12,9 @@
     const metal::texture2d<float, metal::access::read> shade [[texture(3)]],
     const constant Surface_print& settings [[buffer(0)]]) {
     const uint2 p = grid_position();
-    const auto light = [&] { return metal::dot(unpremultiply(shade.read(p)).rgb, float3(settings.luminance)); };
-    const auto mark = settings.dots != 0U ? metal_surface_mark_code_dots : metal_surface_mark_code_hatch;
+    const auto light = [&] { return metal::dot(unpremultiply_translucent(shade.read(p)).rgb, float3(settings.luminance)); };
     output.write(shading::surface_print<metal_hatch_filter_code_area>(
-                     positions, normals, p, light, settings.has_normals != 0U, mark, settings.style, settings.cross, settings.paper, settings.ink, settings.projection),
+                     positions, normals, p, light, settings.has_normals != 0U, settings.mark(), settings.style, settings.cross, settings.paper, settings.ink, settings.projection),
         p);
 }
 
@@ -32,6 +29,11 @@
         const float4 sample = texel(scalar, int2(p) + offset, outside, outside);
         return float2(sample[settings.channel], sample.a);
     };
-    const auto gap = [&] { return clamped(labels, int2(p)).r; };
+    const auto gap = [&] {
+        constexpr metal_wrap_mode_code edge = metal_wrap_mode_code_clamp;
+        const uint2 frame = texture_extent(output);
+        const uint2 mask = texture_extent(labels);
+        return metal::all(frame == mask) ? labels.read(p).r : bilinear(labels, (float2(p) + 0.5F) * (float2(mask) / float2(frame)), edge, edge).r;
+    };
     output.write(shading::isoline_band(at, ramp, settings.style, settings.range, settings.origin, settings.index_width, settings.ink, gap), p);
 }

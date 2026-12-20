@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.RhinoCommon.HostRegistration;
 
-public sealed class ConstructedPlugInTests : CodeFixVerifier<ConstructedPlugInRule, RhinoCodeFix, CSharpCodeFixTest<ConstructedPlugInRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class ConstructedPlugInTests : CodeFixVerifier<HostRegistrationRule, RhinoCodeFix, CSharpCodeFixTest<HostRegistrationRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task GenericFactoriesStillEnterTheHostOwnedConstructor()
         => VerifyAnalyzerAsync("""
@@ -29,5 +29,5 @@ public sealed class ConstructedPlugInTests : CodeFixVerifier<ConstructedPlugInRu
             internal static Lazy<PlugIn?> Deferred(Guid id) => new(() => PlugIn.Find(id));
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("new()"));
+        Diagnostic("TRZ2047").WithLocation(0).WithArguments("new()"));
 }

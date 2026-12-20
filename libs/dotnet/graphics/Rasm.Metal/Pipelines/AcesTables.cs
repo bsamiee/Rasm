@@ -14,13 +14,6 @@ internal static class AcesTables {
     private const float ReferenceLuminance = 100f;
     private const float TonescaleContrast = 1.15f;
     private const float TonescaleFlare = 0.04f;
-    private const float ChromaCompress = 2.4f;
-    private const float ChromaExpand = 1.3f;
-    private const float FocusDistance = 1.35f;
-    private const float Field = 5f * ReferenceLuminance;
-    private const float C = 4f * ReferenceLuminance * 43f * 0.9f;
-    private const float Adapted = (Field + 1f) * (Field + 1f);
-    private const float K4 = 1f / (Adapted * Adapted);
 
     private static readonly PixelExtent s_extent = PixelExtent.Validated(Hues + 1, 2).ThrowIfFail();
     private static readonly ConditionalWeakTable<AcesRendering, StrongBox<(Aces_rendering Record, PixelPass Texture)>> s_rendering = [];
@@ -38,17 +31,23 @@ internal static class AcesTables {
     }
 
     private static Aces_rendering Coefficients(AcesRendering rendering) {
+        const float Field = 5f * ReferenceLuminance;
+        const float Adapted = (Field + 1f) * (Field + 1f);
+        const float K4 = 1f / (Adapted * Adapted);
+        const float C = 4f * ReferenceLuminance * 43f * 0.9f;
         const float Background = 20f;
         const float SurroundC = 0.59f;
-        const float SceneGray = 0.18f;
         const float GrayLuminance = 10.013f;
         const float GrayShift = 0.14f;
         const float RoofLow = 128f;
         const float RoofHigh = 896f;
         const float St2084Peak = 10000f;
+        const float ChromaCompress = 2.4f;
+        const float ChromaExpand = 1.3f;
         const float ChromaCompressFactor = 3.3f;
         const float ChromaExpandFactor = 0.69f;
         const float ChromaExpandThreshold = 0.5f;
+        const float FocusDistance = 1.35f;
         const float FocusScaling = 1.75f;
 
         float adaptation = 0.2f * K4 * Field + 0.1f * (1f - K4) * (1f - K4) * float.Cbrt(Field);
@@ -67,11 +66,13 @@ internal static class AcesTables {
         float peak = (float)rendering.Peak.Nits;
         float ceiling = peak / ReferenceLuminance;
         float hit = float.Lerp(RoofLow, RoofHigh, float.Log(ceiling) / float.Log(St2084Peak / ReferenceLuminance));
-        float m1 = 0.5f * (ceiling + float.Sqrt(ceiling * (ceiling + 4f * TonescaleFlare)));
+        static float Unflared(float value) => 0.5f * (value + float.Sqrt(value * (value + 4f * TonescaleFlare)));
+        float m1 = Unflared(ceiling);
+        float reach = hit / m1;
         float gray = GrayLuminance / ReferenceLuminance * (1f + float.Log2(ceiling) * GrayShift);
-        float lifted = float.Pow(0.5f * (gray + float.Sqrt(gray * (gray + 4f * TonescaleFlare))) / (m1 / float.Pow(hit / m1 / (hit / m1 + 1f), TonescaleContrast)), 1f / TonescaleContrast);
-        float weight = SceneGray / (-(m1 * lifted) / (lifted - 1f));
-        float u2 = float.Pow(hit / m1 / (hit / m1 + weight), TonescaleContrast);
+        float lifted = float.Pow(Unflared(gray) / (m1 / float.Pow(reach / (reach + 1f), TonescaleContrast)), 1f / TonescaleContrast);
+        float weight = Metering.MiddleGray / (m1 * lifted / (1f - lifted));
+        float u2 = float.Pow(reach / (reach + weight), TonescaleContrast);
         float logPeak = float.Log10(ceiling);
         float limitJ = Lightness(peak);
         float forwardLimit = 8f * hit;
@@ -86,7 +87,7 @@ internal static class AcesTables {
         float HueOf(Matrix4x4 toCone, Vector3 rgb)
             => Opponent(toCone, rgb) switch {
                 { X: <= 0f } => 0f,
-                var aab => float.RadiansToDegrees(float.Atan2(aab.Z, aab.Y)) switch { < 0f and var hue => hue + Hues, var hue => hue },
+                var aab => (float.Atan2Pi(aab.Z, aab.Y) * (Hues / 2f)) switch { < 0f and var hue => (hue + Hues) % Hues, var hue => hue },
             };
 
         float achromatic = float.Pow(limitJ / ReferenceLuminance, 1f / gamma);
@@ -97,13 +98,8 @@ internal static class AcesTables {
             HueOf(reachToCone, Reached(corner)),
             HueOf(limitToCone, corner * ceiling),
         }).Distinct().Order()];
-        int first = sorted[0] is 0f ? 0 : 1;
-        Seq<int> counts = toSeq(sorted).Fold((Counts: Seq<int>(), Last: -1), (held, hue) =>
-            int.Min(int.Max(int.CreateSaturating(float.Round(hue, MidpointRounding.AwayFromZero)), held.Last is -1 ? first : held.Last), Hues - 1) switch {
-                var nearest when nearest != held.Last => (held.Counts.Add(nearest), nearest),
-                var nearest when held.Counts.Count >= 2 && held.Counts[^2] != held.Counts[^1] - 1 => (held.Counts.Init.Add(held.Counts[^1] - 1).Add(nearest), nearest),
-                var nearest => (held.Counts.Add(int.Min(nearest + 1, Hues - 1)), nearest + 1),
-            }).Counts;
+        Seq<int> counts = toSeq(sorted).Fold(Seq<int>(), (held, hue) => held.Add(int.Clamp(
+            (int)float.Round(hue, MidpointRounding.AwayFromZero), held.IsEmpty ? hue is 0f ? 0 : 1 : held[^1] + 1, Hues - sorted.Length + held.Count)));
 
         Aces_rendering result = new() {
             aab_from_cone = Packed(aabFromCone),
@@ -131,7 +127,7 @@ internal static class AcesTables {
             nominal_length = (uint)sorted.Length,
         };
         sorted.CopyTo(result.nominal_hues);
-        ((ReadOnlySpan<int>)[.. counts]).CopyTo(result.nominal_counts);
+        counts.AsSpan().CopyTo(result.nominal_counts);
         return result;
     }
 

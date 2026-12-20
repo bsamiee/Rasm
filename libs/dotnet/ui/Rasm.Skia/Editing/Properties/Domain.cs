@@ -24,6 +24,8 @@ public closed record Domain<T> where T : notnull {
 
     // --- [NUMBERS]
 
+    private static readonly bool s_exact = !typeof(T).IsEnum && Type.GetTypeCode(typeof(T)) is (>= TypeCode.SByte and <= TypeCode.UInt64) or TypeCode.Decimal;
+
     private static readonly Notation s_quantity = StateShape.Of<T>() switch {
         StateShape.Value { Notation: var quantity } => quantity.IfNone(Scale.Free.Notation),
         StateShape.Choice or StateShape.Record or StateShape.Cases or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe => Scale.Free.Notation,
@@ -50,6 +52,19 @@ public closed record Domain<T> where T : notnull {
     internal static Option<double> Number(T value) => Crossed.Map(number => number.Read(value));
 
     internal static Option<Fin<T>> Numbered(Option<T> current, double number) => Crossed.Map(crossing => crossing.Written(current, number));
+
+    internal static Option<Fin<T>> Literal(Notation notation, CultureInfo culture, string text)
+        => s_exact && notation is Notation.Number number
+            && decimal.TryParse(number.Bare(text.Trim()), NumberStyles.Number | NumberStyles.AllowExponent, culture, out decimal exact)
+            ? Some(Try.lift(() => Typed(Convert.ChangeType(exact, typeof(T), culture))).Run()
+                .MapFail(error => Fault.Of(SkiaReason.Range, text, inner: error)))
+            : None;
+
+    internal static Option<string> WrittenLiteral(Notation notation, CultureInfo culture, T value)
+        => s_exact && notation is Notation.Number number && value is IConvertible convertible
+            ? Some(string.Concat(number.Signed && convertible.ToDecimal(culture) > 0m ? culture.NumberFormat.PositiveSign : "",
+                convertible.ToString(culture), number.Suffix))
+            : None;
 
     private static Fin<T> Guarded(double given, Func<Fin<T>> made) => Try.lift(made).Run().MapFail(_ => Fault.Of(SkiaReason.Range, given));
 

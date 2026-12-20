@@ -1,0 +1,73 @@
+using System.Runtime.CompilerServices;
+using Darkroom.Interface;
+using Darkroom.Looks;
+using Darkroom.Queue.Runs;
+using Rasm.RhinoCommon.Documents.Events;
+using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Render.Content;
+using Rasm.RhinoCommon.Render.Sessions;
+using Rasm.RhinoCommon.UI;
+using Rasm.Skia.Interfaces;
+using Rasm.Skia.Mounting;
+using Rhino;
+
+namespace Darkroom.Queue.Planning;
+
+internal static class QueueInspection {
+
+    private sealed record Reading(QueueJob Job, QueueTarget Target, QueueSettings Settings, bool OtherBusy, RenderFindings Findings, long Bytes);
+    private sealed record Observation(bool Visible = false, long Revision = 0, Option<Reading> Measured = default) {
+        internal Observation Invalidated => this with { Revision = Revision + 1, Measured = None };
+    }
+
+    private static readonly ConditionalWeakTable<RhinoDoc, Atom<Observation>> s_readings = [];
+    private static readonly Atom<(uint Serial, long Revision)> s_changed = Atom((0u, 0L));
+
+    private static Atom<Observation> Of(RhinoDoc doc) => s_readings.GetValue(doc, static _ => Atom(new Observation()));
+
+    internal static HostEvent<uint> Changed { get; } = (RenderQueue.Marks + ContentEvent.Family.Of<ContentEvent>().Marks()
+        + DocumentEvents.BlocksChanged.Marks() + DocumentEvents.MaterialsChanged.Marks()
+        + DocumentEvents.PropertiesChanged.Marks() + DocumentEvents.Saved.Marks()).Choose(serial =>
+            Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Map(doc => {
+                _ = Of(doc).Swap(static state => state.Invalidated);
+                return serial;
+            })) + HostEvent.Of(s_changed).Choose(static mark => Some(mark.Serial));
+
+    internal static IO<bool> Visible(RhinoDoc doc) => Of(doc).ValueIO.Map(static state => state.Visible);
+
+    internal static IO<Unit> Observe(RhinoDoc doc, ShownInterface<DarkroomState> panel) {
+        Atom<Observation> cache = Of(doc);
+        static bool Demanded(SessionState state) => !state.Hidden && state.Layout.Tool == DarkroomInterface.Views
+            && state.Layout.Panel is not PanelState.Closed and not PanelState.Collapsed;
+
+        IO<Unit> Update(SessionState state)
+            => cache.ValueIO.Bind(prior => when(prior.Visible != Demanded(state),
+                cache.SwapIO(current => current.Invalidated with { Visible = Demanded(state) }).Map(unit) >> Signal(doc)).As());
+
+        return HostEvent.Of(panel.Session.Changed).Distinct(static _ => unit, Demanded).Within(Update)
+            >> HostEvent.Of(LookLibrary.Of(doc).Changed).PerTurn().Within(_ => cache.ValueIO.Bind(state => state.Visible ? Refresh(doc) : unitIO))
+            >> panel.Session.Shown.Bind(Update);
+    }
+
+    internal static IO<Unit> Refresh(RhinoDoc doc)
+        => Of(doc).SwapIO(static state => state.Invalidated).Map(unit) >> Signal(doc);
+
+    private static IO<Unit> Signal(RhinoDoc doc)
+        => s_changed.SwapIO(mark => (doc.RuntimeSerialNumber, mark.Revision + 1)).Map(unit);
+
+    internal static IO<(RenderFindings Findings, long RequiredBytes)> Measure(RhinoDoc doc, QueueJob job, QueueTarget target, QueueSettings settings, bool otherBusy) {
+        Atom<Observation> rows = Of(doc);
+        return from prior in rows.ValueIO
+               from measured in prior.Measured.Filter(held => held.Job == job && held.Target == target && held.Settings == settings && held.OtherBusy == otherBusy)
+                   .Match(Some: IO.pure, None: () =>
+                       (from plan in QueuePlan.Inspect(doc, job, settings)
+                        from found in QueueChecks.Measured(plan, job, target, settings, otherBusy ? Seq(StandardCheck.RhinoIdle) : [])
+                        select new Reading(job, target, settings, otherBusy, found.Findings, found.RequiredBytes))
+                       | @catch(static error => error.IsExpected && !error.Is(Errors.Cancelled), error => IO.pure(new Reading(job, target, settings, otherBusy,
+                           new RenderFindings([new RenderFinding(CheckGrade.Refusal, error) { Job = error is Fault<DarkroomReason> fault ? fault.Index : None }]), 0L))))
+               from stored in rows.SwapMaybeIO(current => Conversions.Present(current == prior && prior.Measured != Some(measured),
+                   prior with { Measured = Some(measured) }))
+               select (measured.Findings, measured.Bytes);
+    }
+}

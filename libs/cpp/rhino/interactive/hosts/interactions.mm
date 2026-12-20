@@ -89,12 +89,13 @@ auto extract(Gesture& gesture, Gesture next = {}) -> std::optional<Case> {
     });
 }
 
-auto release(const Overlay& overlay, const Pressing& pressing, scene::Clock::time_point now) -> void {
-    overlay.with_list(pressing.part.list, [&](scene::List& shown) {
-        gestures::interact(shown, now, [&](scene::Interaction& next) {
-            next.pressed = next.pressed.and_then([&](scene::Press held) { return held.part == pressing.part.part ? std::nullopt : std::optional{held}; });
-        });
-    });
+auto release(const Pressing& pressing, scene::Clock::time_point now) -> void {
+    std::ranges::for_each(pressing.current(), [&](std::uint32_t) { gestures::interact(*pressing.list, now, [](scene::Interaction& next) { next.pressed.reset(); }); });
+}
+
+auto cancel_press(const Pressing& pressing, scene::Clock::time_point now) -> void {
+    release(pressing, now);
+    scene::settle(*pressing.list, now);
 }
 
 auto commit_steps(Overlay& overlay, Stepping stepping, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error> {
@@ -226,7 +227,7 @@ auto vacate(Overlay& overlay, scene::Clock::time_point now) -> std::expected<voi
         .visit<std::expected<void, values::Rhino_error>>(values::Overloaded{
             [&](Stepping stepping) { return commit_steps(overlay, std::move(stepping), now); },
             [&](const Pressing& pressing) {
-                release(overlay, pressing, now);
+                cancel_press(pressing, now);
                 return std::expected<void, values::Rhino_error>{};
             },
             [](const values::One_of<std::monostate, Waiting, Running, Solving> auto&) { return std::expected<void, values::Rhino_error>{}; }
@@ -246,7 +247,7 @@ auto apply_change(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Change ch
     const auto defined = found ? found->defined : 0U;
     return values::require(found && viewport != nullptr && document != nullptr, values::Rhino_error::declined)
         .and_then([&] { return vacate(overlay, now); })
-        .and_then([&] { return values::require(found->current(defined), values::Rhino_error::declined); })
+        .and_then([&] { return values::require(found->defined == defined, values::Rhino_error::declined); })
         .and_then([&] { return gestures::press(found, change.target.part, gestures::pointer_of(mouse, mouse.MousePosition3d(), now), document->RuntimeSerialNumber(), *viewport); })
         .and_then([&](gestures::Hold held) { return gestures::apply_move(*held, change.component, change.value, now).and_then([&] { return commit(overlay, std::move(held), now); }); })
         .or_else([&](values::Rhino_error refusal) -> std::expected<void, values::Rhino_error> {
@@ -258,7 +259,7 @@ auto apply_change(Overlay& overlay, const CRhinoMouseEventArgs& mouse, Change ch
 auto raise(Overlay& overlay, const Raised& raised, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error> {
     return vacate(overlay, now).and_then([&] {
         const auto source = overlay.list_of(raised.list);
-        return values::require(source && source->current(raised.defined), values::Rhino_error::declined).and_then([&] {
+        return values::require(source && source->defined == raised.defined, values::Rhino_error::declined).and_then([&] {
             return gestures::raise(*source, {.point = raised.point, .edit = raised.edit, .kind = rhino_display_event_kind_ran});
         });
     });
@@ -361,7 +362,8 @@ auto stage_of(const Gesture& gesture) -> Stage {
 auto held_of(const Gesture& gesture) -> std::optional<Part> {
     const auto of = [](const gestures::Hold& held) { return held ? held->part().transform([&held](std::uint32_t part) { return Part{.list = held->list->handle, .part = part}; }) : std::nullopt; };
     return gesture.visit(values::Overloaded{
-        [](const values::One_of<Waiting, Pressing> auto& active) { return std::optional{active.part}; },
+        [](const Waiting& active) { return std::optional{active.part}; },
+        [](const Pressing& active) { return std::optional{active.target.at}; },
         [&of](const values::One_of<Solving, Stepping> auto& active) { return of(active.held); },
         [](const values::One_of<std::monostate, Running> auto&) { return std::optional<Part>{}; }
     });
@@ -371,7 +373,7 @@ auto Gesture::release(bool interrupted) -> Gesture { return interrupted && !held
 
 auto abandon(Overlay& overlay, scene::Clock::time_point now, bool interrupted) -> void {
     overlay.gesture.release(interrupted)
-        .visit(values::Overloaded{[&](const Pressing& pressing) { release(overlay, pressing, now); }, [](const values::One_of<std::monostate, Waiting, Running, Solving, Stepping> auto&) {}});
+        .visit(values::Overloaded{[&](const Pressing& pressing) { cancel_press(pressing, now); }, [](const values::One_of<std::monostate, Waiting, Running, Solving, Stepping> auto&) {}});
 }
 
 auto viewport_for(const Overlay& overlay, unsigned int document) -> std::optional<CRhinoViewport&> {
@@ -415,14 +417,14 @@ auto waits(const Overlay& overlay, const scene::List& list, const CRhinoViewport
 
 auto locate_in(const Overlay& overlay, const CRhinoViewport& viewport, ON_2dPoint pixel, scene::Clock::time_point now) -> std::optional<Pointer_hit> {
     struct Located : scene::Hit {
-        rhino_handle list;
-        std::uint64_t defined;
+        Part_reference target;
     };
 
     return scene::nearest_of(overlay.lists(), [&](const std::shared_ptr<scene::List>& list) {
         const auto picked = waits(overlay, *list, viewport) ? std::nullopt : scene::pick(*list, viewport, pixel, {.responsive = true}, now);
-        return picked.transform([&list](const scene::Hit& hit) { return Located{hit, list->handle, list->defined}; });
-    }).transform([](const Located& located) { return Pointer_hit{.target = {.list = located.list, .part = located.part}, .defined = located.defined, .station = located.selection_point}; });
+        return picked.transform(
+            [&list](const scene::Hit& hit) { return Located{hit, {.at = {.list = list->handle, .part = hit.part}, .defined = list->defined, .id = list->rows->parts[hit.part].id}}; });
+    }).transform([](const Located& located) { return Pointer_hit{.target = located.target, .station = located.selection_point, .surface = located.surface}; });
 }
 
 auto approach(const Overlay& overlay, const Pointer_position& pointer, scene::Clock::time_point now) -> void {
@@ -452,10 +454,10 @@ auto hover_in(Overlay& overlay, Hover_state& hovered, std::optional<Pointer_hit>
     const auto active_serial = overlay.pointer.transform(&Pointer_position::viewport).value_or(0U);
     const auto former = hovered.target;
     std::ranges::for_each(overlay.lists(), [&](const std::shared_ptr<scene::List>& list) {
-        const auto part = hit && hit->target.list == list->handle && hit->defined == list->defined ? std::optional{hit->target.part} : std::nullopt;
+        const auto part = hit && hit->part().list == list->handle ? hit->target.index_in(*list) : std::nullopt;
         const auto resumed = part.and_then([&](std::uint32_t index) {
-            const bool readopted = former && former->part == hit->target && former->defined != hit->defined && list->interaction.hovered == index
-                                   && magic_enum::enum_flags_test(list->rows->presence, rhino_presence_flags_observe);
+            const bool readopted = former && former->target.at.list == list->handle && former->target.defined != list->defined && former->target.index_in(*list) == index
+                                   && list->interaction.hovered == index && magic_enum::enum_flags_test(list->rows->presence, rhino_presence_flags_observe);
             return readopted ? std::optional{gestures::Event{.kind = rhino_display_event_kind_hovered}} : std::nullopt;
         });
         const auto station = part.and_then([&](std::uint32_t index) {
@@ -463,7 +465,7 @@ auto hover_in(Overlay& overlay, Hover_state& hovered, std::optional<Pointer_hit>
             return std::ranges::contains(motions, rhino_motion_kind_outward, &rhino_motion::kind) ? std::optional{hit->station} : std::nullopt;
         });
         gestures::interact(*list, now, [&](scene::Interaction& next) {
-            const bool owns = next.hover_viewport == active_serial || (former && former->part.list == list->handle && former->viewport == next.hover_viewport);
+            const bool owns = next.hover_viewport == active_serial || (former && former->target.at.list == list->handle && former->viewport == next.hover_viewport);
             const bool enters = part || owns || !next.hovered;
             next = scene::Interaction{
                 .pointer = enters && !overlay.pointer ? std::nullopt : next.pointer,
@@ -477,41 +479,34 @@ auto hover_in(Overlay& overlay, Hover_state& hovered, std::optional<Pointer_hit>
         });
         std::ranges::for_each(resumed, [&](const gestures::Event& event) { gestures::notify(*list, event); });
     });
-    const auto found = hit.and_then([&overlay](const Pointer_hit& at) {
-        return overlay.part_of(at.target).and_then([&](Held_part row) -> std::optional<Held_part> { return row.list->defined == at.defined ? std::optional{std::move(row)} : std::nullopt; });
-    });
-    const auto target =
-        found.transform([&](const Held_part& row) { return Hover_target{.part = hit->target, .defined = hit->defined, .viewport = active_serial, .adjustable = row.row().step.count != 0U}; });
+    const auto found = hit.and_then([&overlay](const Pointer_hit& at) { return overlay.part_of(at.target); });
+    const auto target = found.transform([&](const Held_part& row) { return Hover_target{.target = row.reference(), .viewport = active_serial, .adjustable = row.row().step.count != 0U}; });
     const auto previous = std::exchange(hovered.target, target);
-    const auto look = [&] {
-        const rhino_part part = found ? found->row() : rhino_part{};
-        const auto cursor = [&] -> NSCursor* {
-            switch (part.input.kind) {
-            case rhino_input_kind_passive:
-                return nil;
-            case rhino_input_kind_press:
-            case rhino_input_kind_choose:
-                return NSCursor.pointingHandCursor;
-            case rhino_input_kind_hold:
-                return sliding(found->list->evaluation(active_serial)
-                        .transform([&](scene::Evaluation& evaluation) { return scene::pull_of(scene::Reader{*found->list, evaluation, found->index}); })
-                        .value_or(ON_2dVector::ZeroVector));
-            case rhino_input_kind_enclose:
-                return NSCursor.crosshairCursor;
-            case rhino_input_kind_carry:
-                return NSCursor.dragCopyCursor;
-            }
-            __builtin_verbose_trap("hosts", "input kind outside rhino_input_kind");
-        };
-        return Hover{.cursor = cursor(), .tooltip = part.tooltip.count != 0U ? scene::text_of(*found->rows, part.tooltip) : ON_wString::EmptyString};
+    const auto look = [&](const Held_part& row) {
+        const rhino_part& part = row.row();
+        NSCursor* const cursor = magic_enum::enum_switch(
+            values::Overloaded{
+                [](magic_enum::enum_constant<rhino_input_kind_passive>) -> NSCursor* { return nil; },
+                [](values::One_of<magic_enum::enum_constant<rhino_input_kind_press>, magic_enum::enum_constant<rhino_input_kind_choose>> auto) { return NSCursor.pointingHandCursor; },
+                [&](magic_enum::enum_constant<rhino_input_kind_hold>) {
+                    return sliding(row.list->evaluation(active_serial)
+                            .transform([&](scene::Evaluation& evaluation) { return scene::pull_of(scene::Reader{*row.list, evaluation, row.index}); })
+                            .value_or(ON_2dVector::ZeroVector));
+                },
+                [](magic_enum::enum_constant<rhino_input_kind_enclose>) { return NSCursor.crosshairCursor; },
+                [](magic_enum::enum_constant<rhino_input_kind_carry>) { return NSCursor.dragCopyCursor; }
+            },
+            part.input.kind,
+            static_cast<NSCursor*>(nil));
+        return Hover{.cursor = cursor, .tooltip = part.tooltip.count != 0U ? scene::text_of(*row.rows, part.tooltip) : ON_wString::EmptyString};
     };
-    const auto focus_of = [](const Hover_target& selected) static { return std::tuple{selected.part, selected.viewport, selected.adjustable}; };
+    const auto focus_of = [](const Hover_target& selected) static { return std::tuple{selected.target.at, selected.viewport, selected.adjustable}; };
     const auto typed_at = [&](CRhinoDoc& document) {
         const std::shared_ptr<const Overlays> shown = overlay.siblings.lock();
         const bool resting = document.InCommand() == 0 && document.InGet() == nullptr && stage_of(overlay.gesture) == Stage::idle && (shown == nullptr || !shown->typing()) && !overlay.navigated();
         const auto taken = resting && target && target->adjustable ? target : std::nullopt;
         const auto given_back = resting && !taken && !dismissal_of(overlay, active_viewport(document)) ? values::borrowed(overlay.canvas.get()) : std::nullopt;
-        std::ranges::for_each(taken, [&](const Hover_target& stepped) { take_focus(overlay, document, stepped.part, CRhinoUserInterfaceObject::FocusReason::Pointer, now); });
+        std::ranges::for_each(taken, [&](const Hover_target& stepped) { take_focus(overlay, document, stepped.target.at, CRhinoUserInterfaceObject::FocusReason::Pointer, now); });
         std::ranges::for_each(given_back, [&document](Canvas& canvas) { canvas.release_keyboard_focus(document); });
     };
     const auto changed_focus = previous.transform(focus_of) != target.transform(focus_of) ? target.or_else([&] { return previous; }) : std::nullopt;
@@ -519,20 +514,21 @@ auto hover_in(Overlay& overlay, Hover_state& hovered, std::optional<Pointer_hit>
         return values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(viewport.DocumentRuntimeSerialNumber()));
     });
     std::ranges::for_each(document, typed_at);
-    const auto changed = previous != target ? std::optional{look()} : std::nullopt;
+    const auto changed = previous != target ? std::optional{found.transform(look).value_or(Hover{})} : std::nullopt;
     return changed.and_then([&hovered](Hover next) { return std::exchange(hovered.appearance, next) == next ? std::nullopt : std::optional{std::move(next)}; });
 }
 
 auto take_focus(Overlay& overlay, CRhinoDoc& document, Part part, CRhinoUserInterfaceObject::FocusReason reason, scene::Clock::time_point now) -> void {
     const bool navigated = reason != CRhinoUserInterfaceObject::FocusReason::Pointer;
     overlay.focus_document = document.RuntimeSerialNumber();
-    std::ranges::for_each(overlay.lists(), [&](const std::shared_ptr<scene::List>& shown) {
-        gestures::interact(*shown, now, [&](scene::Interaction& next) { next.focused = navigated && shown->handle == part.list ? std::optional{part.part} : std::nullopt; });
-    });
-    overlay.focus = part;
+    overlay.focus = overlay.part_of(part).transform(&Held_part::reference);
     std::ranges::for_each(values::borrowed(overlay.canvas.get()) | std::views::filter([](const Canvas& canvas) { return !canvas.HasKeyboardFocus(); }),
         [&](Canvas& canvas) { canvas.take_keyboard_focus(document, reason); });
-    announce(navigated ? readout_of(overlay.list_of(part.list), part.part, document, now) : std::nullopt);
+    const auto reached = overlay.focused();
+    std::ranges::for_each(overlay.lists(), [&](const std::shared_ptr<scene::List>& shown) {
+        gestures::interact(*shown, now, [&](scene::Interaction& next) { next.focused = navigated && reached && shown->handle == reached->list ? std::optional{reached->part} : std::nullopt; });
+    });
+    announce(navigated && reached ? readout_of(overlay.list_of(reached->list), reached->part, document, now) : std::nullopt);
 }
 
 auto handle_mouse_down(Overlay& overlay,
@@ -554,7 +550,7 @@ auto handle_mouse_down(Overlay& overlay,
                 .value_or(std::expected<void, values::Rhino_error>{});
         };
         const auto press = [&] -> std::expected<void, values::Rhino_error> {
-            overlay.gesture = Pressing{.part = target, .defined = list.defined, .viewport = pointer.viewport, .down = gestures::pointer_of(mouse, mouse.MousePosition3d(), now)};
+            overlay.gesture = Pressing{.list = held.list, .target = held.reference(), .viewport = pointer.viewport, .down = gestures::pointer_of(mouse, mouse.MousePosition3d(), now)};
             gestures::interact(list, now, [&](scene::Interaction& next) { next.pressed = scene::Press{.part = target.part, .faulted = false}; });
             std::ranges::for_each(values::borrowed(overlay.canvas.get()), [&](Canvas& canvas) { canvas.capture_mouse(document); });
             return {};
@@ -597,7 +593,7 @@ auto handle_mouse_down(Overlay& overlay,
             case rhino_input_kind_hold:
                 return magic_enum::enum_flags_test(part.flags, rhino_part_flags_transverse) ? press()
                        : axis                                                               ? solve()
-                       : away()                                                             ? enter_value(overlay, document, target, std::nullopt, now)
+                       : away()                                                             ? enter_value(overlay, document, target, std::nullopt, now, std::nullopt, pointer.viewport)
                        : document.InGet() != nullptr                                        ? solve()
                                                                                             : drag();
             case rhino_input_kind_enclose:
@@ -610,19 +606,19 @@ auto handle_mouse_down(Overlay& overlay,
             return part.secondary.count == 0U ? std::expected<void, values::Rhino_error>{} : raise(overlay, {.defined = list.defined, .list = target.list, .edit = part.secondary.first}, now);
         };
         const auto primary = [&] {
-            auto fields = overlay.fields(target);
+            auto fields = overlay.fields(target, pointer.viewport);
             const ON_3dPoint at{ON_2dPoint{pointer.at}};
-            const auto field = std::ranges::find_if(fields, [&](const Indexed_field& value) { return value.field.box.IsPointIn(at); });
-            return field == fields.end() ? begin() : enter_value(overlay, document, target, std::nullopt, now, *field);
+            const auto field = std::ranges::find_if(fields, [&](const scene::Field& value) { return value.box.IsPointIn(at); });
+            return field == fields.end() ? begin() : enter_value(overlay, document, target, std::nullopt, now, *field, pointer.viewport);
         };
         return secondary ? raise_secondary() : resets ? reset() : primary();
     };
-    const auto pressed = acceptable && vacate(overlay, now) && hit ? overlay.part_of(hit->target) : std::nullopt;
+    const auto pressed = acceptable && vacate(overlay, now) && hit ? overlay.part_of(hit->part()) : std::nullopt;
     std::ranges::for_each(pressed, [&](const Held_part& held) {
-        const Part part = hit->target;
-        return values::require(held.list->current(hit->defined), values::Rhino_error::declined).and_then([&] {
+        const Part part = hit->part();
+        return values::require(held.list->current(hit->target.defined), values::Rhino_error::declined).and_then([&] {
             take_focus(overlay, document, part, CRhinoUserInterfaceObject::FocusReason::Pointer, now);
-            const bool unchanged = overlay.list_of(part.list) == held.list && held.list->current(hit->defined);
+            const bool unchanged = overlay.list_of(part.list) == held.list && held.list->current(hit->target.defined);
             return values::require(unchanged, values::Rhino_error::declined).and_then([&] { return act(part, held); });
         });
     });
@@ -633,27 +629,27 @@ auto handle_mouse_move(Overlay& overlay, Hover_state& hovered, const CRhinoMouse
     const auto left = overlay.gesture.held<Pressing>().and_then([&](const Pressing& held) { return values::borrowed(held.viewport != pointer.viewport ? &overlay : nullptr); });
     std::ranges::for_each(left, [now](Overlay& holding) { abandon(holding, now); });
     const auto directed = [&](const Pressing& held) -> std::optional<Solving> {
-        const auto list = overlay.list_of(held.part.list);
+        const auto& list = held.list;
+        const auto part = held.current();
         const auto* viewport = mouse.Viewport();
-        const auto frame = viewport && mouse.Document() && list && held.current(*list) ? list->evaluation(pointer.viewport) : std::nullopt;
+        const auto frame = viewport && mouse.Document() && part ? scene::shown_in(*list, *viewport, now) : std::nullopt;
         const ON_2dVector travel = ON_2dPoint{pointer.device} - held.down.screen;
-        const bool transverse = frame && magic_enum::enum_flags_test(list->rows->parts[held.part.part].flags, rhino_part_flags_transverse);
+        const bool transverse = frame && magic_enum::enum_flags_test(list->rows->parts[*part].flags, rhino_part_flags_transverse);
         const double threshold = frame.transform([](const scene::Evaluation& view) { return RhinoApp().AppSettings().MouseSettings().m_mouse_move_grip_tol * view.dpi; }).value_or(0.0);
         const auto begin = [&] -> std::optional<Solving> {
-            const rhino_part& row = list->rows->parts[held.part.part];
-            const ON_Xform model = frame->screen * frame->placements[held.part.part].frame.sized;
+            const rhino_part& row = list->rows->parts[*part];
+            const ON_Xform model = frame->screen * frame->placements[*part].frame.sized;
             const ON_2dPoint origin{model * ON_3dPoint::Origin};
             const auto projection = [&](const ON_3dVector& axis) { return travel * (ON_2dPoint{model * (ON_3dPoint::Origin + axis)} - origin).UnitVector(); };
             const double along = projection(ON_3dVector::YAxis);
-            const std::uint32_t target = std::fabs(along) > std::fabs(projection(ON_3dVector::XAxis)) ? (along < 0.0 ? row.negative_y : row.positive_y) : held.part.part;
+            const std::uint32_t target = std::fabs(along) > std::fabs(projection(ON_3dVector::XAxis)) ? (along < 0.0 ? row.negative_y : row.positive_y) : *part;
             const ON_3dPoint anchor = frame->placements[target].frame.origin;
-            const auto start = target == held.part.part ? std::expected<gestures::Pointer, values::Rhino_error>{held.down} : gestures::pointer_at(*viewport, anchor, std::nullopt, now);
+            const auto start = target == *part ? std::expected<gestures::Pointer, values::Rhino_error>{held.down} : gestures::pointer_at(*viewport, anchor, std::nullopt, now);
             return start
                 .and_then([&](const gestures::Pointer& place) {
                     return start_solving(list, target, *viewport, place, pointer, mouse.Document()->RuntimeSerialNumber()).transform([&](Solving solving) {
-                        solving.defined = held.defined;
                         solving.offset = place.screen - held.down.screen;
-                        solving.grabbed = target == held.part.part ? std::nullopt : std::optional{held.down.point};
+                        solving.grabbed = target == *part ? std::nullopt : std::optional{held.down.point};
                         solving.progress = Solving::Progress::moved;
                         return std::optional{std::move(solving)};
                     });
@@ -698,34 +694,22 @@ auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, const 
             const Part part{.list = list->handle, .part = solving.held->drag->part};
             solving.solver.reset();
             gestures::dismiss(std::move(solving.held), now);
-            const bool still_hit = hit && hit->target == part && hit->defined == solving.defined && list->current(solving.defined);
+            const bool still_hit = hit && hit->part() == part && hit->target.defined == solving.defined && list->current(solving.defined);
             return values::require(still_hit, values::Rhino_error::declined).and_then([&] { return click(overlay, part, values::borrowed(mouse.Document()), Activation::invoke, now); });
         };
         return solving.moving(pointer) ? keep() : release_in_place();
     });
     std::ranges::for_each(pressed, [&](const Pressing& held) {
-        const auto list = overlay.list_of(held.part.list);
-        const bool armed = list && held.current(*list);
-        release(overlay, held, now);
-        const bool released = armed && list->current(held.defined) && pointer.viewport == held.viewport && hit && hit->target == held.part && hit->defined == held.defined;
-        const auto station = [&] {
-            const auto primitives = list->rows->parts[held.part.part].primitives;
-            const auto image = primitives.count == 1U ? scene::as<rhino_image>(list->rows->primitives[primitives.first]) : std::nullopt;
-            const auto point = image.and_then([&](const rhino_image& shown) {
-                return list->evaluation(pointer.viewport).transform([&](scene::Evaluation& frame) {
-                    const scene::Reader reader{*list, frame, held.part.part};
-                    const ON_Xform transform = ON_Xform::DiagonalTransformation(frame.dpi, frame.dpi, 1.0) * frame.screen * reader.placement().frame.sized;
-                    const auto box = scene::image_box_of(reader, shown, transform);
-                    return ON_3dPoint{
-                        ON_Interval{box.m_min.x, box.m_max.x}.NormalizedParameterAt(double{pointer.device.x}),
-                        ON_Interval{box.m_min.y, box.m_max.y}.NormalizedParameterAt(double{pointer.device.y}),
-                        0.0
-                    };
-                });
-            });
-            return image ? point.value_or(ON_3dPoint::Origin) : hit->station;
-        };
-        return values::require(released, values::Rhino_error::declined).and_then([&] { return activate(overlay, mouse, *list, held.part, Activation::invoke, now, station); });
+        const auto target = overlay.part_of(held.target);
+        const auto armed = target && held.current() ? target : std::nullopt;
+        std::ranges::for_each(armed, [&](const Held_part& row) {
+            scene::List& list = *row.list;
+            const auto settle = boost::scope::make_scope_exit([&] noexcept { values::contain([&] { scene::settle(list, now); }); });
+            release(held, now);
+            const bool released = pointer.viewport == held.viewport && hit && hit->part() == row.part() && hit->target.defined == row.defined && list.defined == row.defined;
+            const auto station = [&] { return hit->surface.transform([](const ON_2dPoint& at) { return ON_3dPoint{at}; }).value_or(hit->station); };
+            return values::require(released, values::Rhino_error::declined).and_then([&] { return activate(overlay, mouse, list, row.part(), Activation::invoke, now, station); });
+        });
     });
 }
 
@@ -800,10 +784,16 @@ auto step_scroll(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::optio
 
 auto handle_run_command(Overlay& overlay, scene::Scene& display, CRhinoDoc& document, const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now) -> std::optional<CRhinoCommand::result> {
     return extract<Waiting>(overlay.gesture, Running{}).transform([&](Waiting waiting) {
-        const auto finish = boost::scope::make_scope_exit([&overlay] noexcept { overlay.gesture = std::monostate{}; });
         const auto list = overlay.list_of(waiting.part.list);
-        const auto dragged = list && list->current(waiting.defined) ? gestures::drag(display, list, waiting.part.part, document, mouse, now) : std::optional{CRhinoCommand::nothing};
-        return dragged ? *dragged : gestures::result_of(click(overlay, waiting.part, document, Activation::invoke, now));
+        const auto drag = [&] {
+            const auto finish = boost::scope::make_scope_exit([&overlay] noexcept { overlay.gesture = std::monostate{}; });
+            const auto* const viewport = mouse.Viewport();
+            const bool owned = viewport != nullptr && overlay.shows(*viewport) && mouse.Document() == &document;
+            return owned && list && list->current(waiting.defined) ? gestures::drag(display, list, waiting.part.part, document, mouse, now) : std::optional{CRhinoCommand::nothing};
+        };
+        const auto dragged = drag();
+        const bool fallback = !dragged && overlay.list_of(waiting.part.list) == list && list->current(waiting.defined);
+        return fallback ? gestures::result_of(click(overlay, waiting.part, document, Activation::invoke, now)) : dragged.value_or(CRhinoCommand::nothing);
     });
 }
 
@@ -813,7 +803,8 @@ auto handle_key(Overlay& overlay, CRhinoDoc& document, const CRhinoMouseEventArg
     const auto menu = stops | std::views::filter([&](Part part) {
         return overlay.part_of(part).transform([](const Held_part& held) { return magic_enum::enum_flags_test(held.row().flags, rhino_part_flags_menu); }).value_or(false);
     }) | std::ranges::to<std::vector>();
-    const auto focus = menu.empty() || (overlay.focus && std::ranges::contains(menu, *overlay.focus)) ? overlay.focus : std::nullopt;
+    const auto focused = overlay.focused();
+    const auto focus = menu.empty() || (focused && std::ranges::contains(menu, *focused)) ? focused : std::nullopt;
     const auto navigate = [&](Part part) { take_focus(overlay, document, part, CRhinoUserInterfaceObject::FocusReason::Navigation, now); };
     const auto release = [&] {
         overlay.canvas->release_keyboard_focus(document);

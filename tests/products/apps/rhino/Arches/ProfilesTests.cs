@@ -1,9 +1,10 @@
 using System.Numerics;
 using Arches.Masonry;
+using Arches.Placement;
 using Arches.Profiles;
-using Arches.Widgets;
+using Arches.Viewport;
 using CsCheck;
-using Rasm.Geometry;
+using Rasm.Geometry.Curves;
 using Xunit;
 
 namespace Arches.Tests;
@@ -160,7 +161,7 @@ public sealed class ProfilesTests {
     [Fact]
     public async Task AnEvenLobedHorseshoeKeepsTheCrownGripOnTheCuspInsteadOfItsEnclosingCircle() {
         ArchState state = new(new Arch(ArchShape.First(ArchType.LobedHorseshoe), Springings.Span), [], 1d);
-        Arch even = ArchGuides.Lobes.Written(state, 6).ThrowIfFail().Arch;
+        Arch even = ArchParameters.Lobes.Written(state, 6).ThrowIfFail().Arch;
         using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, even));
         Curve line = Assert.IsType<Curve>(geometry, exactMatch: false);
         Point3d cusp = line.PointAtNormalizedLength(0.5);

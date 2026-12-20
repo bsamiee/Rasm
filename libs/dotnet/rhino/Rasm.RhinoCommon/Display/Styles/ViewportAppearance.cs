@@ -8,6 +8,9 @@ using Rhino.DocObjects;
 namespace Rasm.RhinoCommon.Display.Styles;
 
 public sealed record ViewportMaterial(Color Diffuse) {
+    public Color Emission { get; init; } = Color.Black;
+    public Option<int> Luminosity { get; init; }
+    public bool DisableLighting { get; init; }
     public double Shine { get; init; }
     public Option<int> ShineIntensity { get; init; }
     public double Reflectivity { get; init; }
@@ -16,25 +19,21 @@ public sealed record ViewportMaterial(Color Diffuse) {
     public bool FlatShaded { get; init; }
 
     public Step<DisplayModeDescription> Override => Step.Write<DisplayModeDescription>(mode =>
-        IO.lift(() => Fault.Unless(Diffuse is { IsEmpty: false, A: byte.MaxValue } && Shine >= 0d && Shine <= Material.MaxShine
+        IO.lift(() => Fault.Unless(Diffuse is { IsEmpty: false, A: byte.MaxValue } && Emission is { IsEmpty: false, A: byte.MaxValue }
+            && Shine >= 0d && Shine <= Material.MaxShine
             && ShineIntensity.ForAll(static intensity => intensity is >= 0 and <= 100)
             && Transparency is >= 0d and <= 1d && Reflectivity is >= 0d and <= 1d && IndexOfRefraction is > 0d and < double.PositiveInfinity,
             RhinoReason.OutOfRange, this)).Bind(_ => IO.lift(() => {
                 DisplayPipelineAttributes attributes = mode.DisplayAttributes;
-                attributes.ShadingEnabled = true;
-                attributes.UseAssignedObjectMaterial = false;
-                attributes.UseCustomObjectColor = false;
-                attributes.UseCustomObjectMaterial = true;
-                attributes.DisableTransparency = Transparency is 0d;
-                attributes.ShadeVertexColors = false;
-                attributes.BackfaceDisplayStyle = DisplayPipelineAttributes.BackfaceStyle.UseFrontFaceSettings;
-
+                ViewportAppearance.Shade(attributes, Transparency > 0d, custom: true);
                 DisplayAttributeMaterial material = attributes.FrontMaterial;
                 material.OverrideObjectColor = false;
                 material.OverrideObjectTransparency = false;
                 material.OverrideObjectReflectivity = false;
                 material.Diffuse = Diffuse;
-                material.Emission = Color.Black;
+                material.Emission = Emission;
+                material.DisableLighting = DisableLighting;
+                Luminosity.Iter(value => material.Luminosity = value);
                 material.Shine = Shine;
                 ShineIntensity.Iter(intensity => material.ShineIntensity = intensity);
                 material.Transparency = Transparency;
@@ -48,7 +47,6 @@ public sealed record ViewportStroke(Color Color, int Pixels) {
     internal bool IsValid => Color is { IsEmpty: false, A: byte.MaxValue } && Pixels > 0;
 }
 
-/// <summary>Fixed strokes for independent geometry edge families. An omitted family is hidden.</summary>
 public sealed record ViewportEdges {
     public Option<ViewportStroke> Surface { get; init; }
     public Option<ViewportStroke> NakedSurface { get; init; }
@@ -102,21 +100,25 @@ public sealed record ViewportEdges {
         attributes.ShowSubDNonmanifoldEdges = NonmanifoldSubD.IsSome;
         SmoothSubD.Iter(stroke => {
             attributes.SubDSmoothInteriorEdgeColorUsage = DisplayPipelineAttributes.SubDEdgeColorUse.SingleColorForAll;
+            attributes.SubDSmoothInteriorColorReduction = 0;
             attributes.SubDSmoothInteriorThicknessUsage = DisplayPipelineAttributes.SubDThicknessUse.Pixels;
             (attributes.SubDSmoothInteriorEdgeColor, attributes.SubDSmoothInteriorEdgeThickness) = (stroke.Color, stroke.Pixels);
         });
         CreaseSubD.Iter(stroke => {
             attributes.SubDCreaseInteriorEdgeColorUsage = DisplayPipelineAttributes.SubDEdgeColorUse.SingleColorForAll;
+            attributes.SubDCreaseInteriorColorReduction = 0;
             attributes.SubDCreaseInteriorThicknessUsage = DisplayPipelineAttributes.SubDThicknessUse.Pixels;
             (attributes.SubDCreaseInteriorEdgeColor, attributes.SubDCreaseInteriorEdgeThickness) = (stroke.Color, stroke.Pixels);
         });
         BoundarySubD.Iter(stroke => {
             attributes.SubDBoundaryEdgeColorUsage = DisplayPipelineAttributes.SubDEdgeColorUse.SingleColorForAll;
+            attributes.SubDBoundaryColorReduction = 0;
             attributes.SubDBoundaryThicknessUsage = DisplayPipelineAttributes.SubDThicknessUse.Pixels;
             (attributes.SubDBoundaryEdgeColor, attributes.SubDBoundaryEdgeThickness) = (stroke.Color, stroke.Pixels);
         });
         NonmanifoldSubD.Iter(stroke => {
             attributes.SubDNonManifoldEdgeColorUsage = DisplayPipelineAttributes.SubDEdgeColorUse.SingleColorForAll;
+            attributes.SubDNonManifoldColorReduction = 0;
             attributes.SubDNonManifoldThicknessUsage = DisplayPipelineAttributes.SubDThicknessUse.Pixels;
             (attributes.SubDNonManifoldEdgeColor, attributes.SubDNonManifoldEdgeThickness) = (stroke.Color, stroke.Pixels);
         });
@@ -128,6 +130,9 @@ public static class ViewportAppearance {
         => DisplayModes.Attributes(attributes => bottom.Match(
             Some: color => attributes.SetFill(top, color),
             None: () => attributes.SetFill(top)));
+
+    public static Step<DisplayModeDescription> Background(Color topLeft, Color bottomLeft, Color topRight, Color bottomRight)
+        => DisplayModes.Attributes(attributes => attributes.SetFill(topLeft, bottomLeft, topRight, bottomRight));
 
     public static Step<DisplayModeDescription> Lighting(DisplayPipelineAttributes.LightingSchema scheme, Option<Color> ambient = default,
         Option<bool> lightColors = default, Option<bool> perPixel = default)
@@ -155,7 +160,6 @@ public static class ViewportAppearance {
                 transparencyTolerance.Iter(tolerance => attributes.ShadowTransparencyTolerance = tolerance);
             })));
 
-    /// <summary>Sets a shadow-only ground at the scene minimum or an explicit elevation in document units.</summary>
     public static Step<DisplayModeDescription> ShadowGround(bool visible, Option<double> altitude = default)
         => DisplayModes.Attributes(attributes => {
             attributes.GroundPlaneUsage = DisplayPipelineAttributes.GroundPlaneUsages.Custom;
@@ -166,29 +170,22 @@ public static class ViewportAppearance {
         });
 
     public static Step<DisplayModeDescription> SurfaceColor(Color color)
-        => DisplayModes.Attributes(attributes => {
-            attributes.ShadingEnabled = true;
-            attributes.UseAssignedObjectMaterial = false;
-            attributes.UseCustomObjectMaterial = false;
-            attributes.UseCustomObjectColor = true;
-            attributes.ObjectColor = color;
-            attributes.ShadeVertexColors = false;
-            attributes.DisableTransparency = true;
-            attributes.BackfaceDisplayStyle = DisplayPipelineAttributes.BackfaceStyle.UseFrontFaceSettings;
-        });
+        => DisplayModes.Attributes(attributes => Shade(attributes, transparent: false, color: color));
 
     public static Step<DisplayModeDescription> ObjectColors(bool transparent = false)
-        => DisplayModes.Attributes(attributes => {
-            attributes.ShadingEnabled = true;
-            attributes.UseAssignedObjectMaterial = false;
-            attributes.UseCustomObjectMaterial = false;
-            attributes.UseCustomObjectColor = false;
-            attributes.ShadeVertexColors = false;
-            attributes.DisableTransparency = !transparent;
-            attributes.BackfaceDisplayStyle = DisplayPipelineAttributes.BackfaceStyle.UseFrontFaceSettings;
-        });
+        => DisplayModes.Attributes(attributes => Shade(attributes, transparent));
 
-    /// <summary>Shows authored curves at their document widths, or with one fixed viewport stroke.</summary>
+    internal static void Shade(DisplayPipelineAttributes attributes, bool transparent, bool custom = false, Option<Color> color = default) {
+        attributes.ShadingEnabled = true;
+        attributes.UseAssignedObjectMaterial = false;
+        attributes.UseCustomObjectMaterial = custom;
+        attributes.UseCustomObjectColor = color.IsSome;
+        color.Iter(value => attributes.ObjectColor = value);
+        attributes.ShadeVertexColors = false;
+        attributes.DisableTransparency = !transparent;
+        attributes.BackfaceDisplayStyle = DisplayPipelineAttributes.BackfaceStyle.UseFrontFaceSettings;
+    }
+
     public static Step<DisplayModeDescription> Curves(Option<(Color Color, int Width)> stroke = default)
         => DisplayModes.Attributes(attributes => {
             attributes.ShowCurves = true;
@@ -201,7 +198,6 @@ public static class ViewportAppearance {
             });
         });
 
-    /// <summary>Shows model boundaries across surface, mesh and SubD geometry.</summary>
     public static Step<DisplayModeDescription> Edges(Color color, int width = 1, bool meshEdges = true) {
         ViewportStroke stroke = new(color, width);
         return new ViewportEdges {
@@ -213,7 +209,6 @@ public static class ViewportAppearance {
         }.Appearance;
     }
 
-    /// <summary>Draws the document's isocurves with independently colored surface directions.</summary>
     public static Step<DisplayModeDescription> Isocurves(Color u, Color v, int width = 1, bool includePlanar = false)
         => DisplayModes.Attributes(attributes => {
             attributes.ShowIsoCurves = true;
@@ -226,7 +221,6 @@ public static class ViewportAppearance {
             attributes.SurfaceIsoVThickness = width;
         });
 
-    /// <summary>Uses viewport colors for clipping edges and fills. Each can be shown independently.</summary>
     public static Step<DisplayModeDescription> Section(Option<(Color Color, int Pixels)> edge = default, Option<Color> fill = default)
         => Step.Write<DisplayModeDescription>(mode => IO.lift(() => Fault.Unless(edge.ForAll(static stroke => stroke.Pixels is > 0 and <= byte.MaxValue),
             RhinoReason.OutOfRange, edge)).Bind(_ => IO.lift(() => {

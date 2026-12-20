@@ -1,4 +1,6 @@
 #if !WINDOWS
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Globalization;
 using System.Runtime.Versioning;
 using Rasm.RhinoCommon.Documents;

@@ -1,6 +1,7 @@
 using System.Collections.Generic;
 using System.Diagnostics.CodeAnalysis;
 using System.Reflection;
+using System.Runtime.Loader;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.Diagnostics;
@@ -41,7 +42,13 @@ public sealed class ShellFixture {
         EmitResult emitted = body.WithOptions(body.Options.WithOutputKind(OutputKind.ConsoleApplication))
             .Emit(image, cancellationToken: TestContext.Current.CancellationToken);
         Assert.True(emitted.Success, string.Join(Environment.NewLine, emitted.Diagnostics));
-        Assert.IsType<MethodInfo>(Assembly.Load(image.ToArray()).EntryPoint, exactMatch: false).CreateDelegate<Action>()();
+        AssemblyLoadContext context = new(body.AssemblyName, isCollectible: true);
+        try {
+            image.Position = 0;
+            Assert.IsType<MethodInfo>(context.LoadFromStream(image).EntryPoint, exactMatch: false).CreateDelegate<Action>()();
+        } finally {
+            context.Unload();
+        }
     }
 
     public (Compilation Output, ImmutableArray<Diagnostic> Diagnostics) Generate(
@@ -143,19 +150,22 @@ public sealed class PlugInShellsTests(ShellFixture fixture) : IClassFixture<Shel
                 public abstract class Effect;
                 public abstract class Stack<T> : Effect where T : Stack<T>, new();
                 public enum Kind { Ordinary, Layered }
-                public sealed record Row(Kind Kind, Type Type);
+                public static class Catalog { public sealed record Row(Type Type); }
+                public static class Display { public sealed record Row(Kind Kind, Type Type); }
                 public static class Rows {
-                    public static Row Ordinary<T>() where T : Effect => new(Kind.Ordinary, typeof(T));
-                    public static Row Layered<T>() where T : Stack<T>, new() => new(Kind.Layered, typeof(T));
+                    public static Catalog.Row EffectType<T>() where T : Effect => new(typeof(T));
+                    public static Display.Row Ordinary<T>() where T : Effect => new(Kind.Ordinary, typeof(T));
+                    public static Display.Row Layered<T>() where T : Stack<T>, new() => new(Kind.Layered, typeof(T));
                 }
                 public static class Binding {
-                    public static Func<Row[]> Bind<T>(Host host, IEnumerable<Row> entries) where T : IDefinition => () => entries.ToArray();
+                    public static Func<Display.Row[]> Bind<T>(Host host, IEnumerable<Display.Row> entries, IEnumerable<Catalog.Row> catalog) where T : IDefinition
+                        => () => (from entry in entries join effect in catalog on entry.Type equals effect.Type select entry).ToArray();
                 }
                 internal sealed class Owner : Host, IDefinition {
                     internal sealed class Contrast : Stack<Contrast>;
                     public static void Main() {
-                        Row[] rows = PlugInEntry.Owner(new Owner())();
-                        Xunit.Assert.Equal(new Row[] {
+                        Display.Row[] rows = PlugInEntry.Owner(new Owner())();
+                        Xunit.Assert.Equal(new Display.Row[] {
                             new(Kind.Ordinary, typeof(Grain)), new(Kind.Layered, typeof(Contrast))
                         }, rows.OrderBy(row => row.Kind));
                     }

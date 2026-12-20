@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
-public sealed class OptionalFailureFieldTests : CodeFixVerifier<OptionalFailureFieldRule, CSharpCodeFix, CSharpCodeFixTest<OptionalFailureFieldRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class OptionalFailureFieldTests : CSharpRuleTest<OptionalFailureFieldRule> {
     [Fact]
     public Task OnlyAFlagThatTracksTheSameImmutableOutcomeIsRedundant()
         => VerifyAnalyzerAsync(

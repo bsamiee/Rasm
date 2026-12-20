@@ -11,12 +11,12 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Analyzer Dependency">
-        <ProjectReference Include="../Taraz.CSharp/Taraz.CSharp.csproj" ExcludeAssets="compile;runtime;contentFiles;native" PrivateAssets="none" Private="false" /> <!-- The package depends on Taraz.CSharp, which brings banned members and the analyzers reading Rhino rows -->
+        <ProjectReference Include="../Taraz.CSharp/Taraz.CSharp.csproj" ExcludeAssets="compile;runtime;contentFiles;native" PrivateAssets="none" Private="false" />
     </ItemGroup>
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="ExcludeAnalyzerDependencyAssembly" BeforeTargets="AssignProjectConfiguration"> <!-- Both assemblies compile the shared engine, so NuGet records the package dependency while the compiler skips the duplicate assembly -->
+    <Target Name="ExcludeAnalyzerDependencyAssembly" BeforeTargets="AssignProjectConfiguration">
         <ItemGroup>
             <ProjectReference Condition="'%(ProjectReference.Filename)' == 'Taraz.CSharp'">
                 <ReferenceOutputAssembly>false</ReferenceOutputAssembly>

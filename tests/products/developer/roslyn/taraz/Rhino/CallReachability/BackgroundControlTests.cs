@@ -1,10 +1,10 @@
 using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
+using Taraz.Rhino.CallReachability;
 using Xunit;
 
 namespace Taraz.Tests.Rhino.CallReachability;
 
-public sealed class BackgroundControlTests : CodeFixVerifier<BackgroundControlRule, RhinoCodeFix, CSharpCodeFixTest<BackgroundControlRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class BackgroundControlTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task DispatchProtectsOnlyWorkThatStaysOnTheUiThread()
         => VerifyAnalyzerAsync("""
@@ -37,10 +37,10 @@ public sealed class BackgroundControlTests : CodeFixVerifier<BackgroundControlRu
                     null, Timeout.Infinite, executeOnlyOnce: true);
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("label.Text", "ThreadPool.QueueUserWorkItem"),
-        Diagnostic().WithLocation(1).WithArguments("core.DoEvents()", "Task.Run"),
-        Diagnostic().WithLocation(2).WithArguments("Application.Instance.RunIteration()", "Task.Run"),
-        Diagnostic().WithLocation(3).WithArguments("OpenNewDocument(string.Empty)", "ThreadPool.RegisterWaitForSingleObject"));
+        Diagnostic("TRZ2202").WithLocation(0).WithArguments("label.Text", "ThreadPool.QueueUserWorkItem"),
+        Diagnostic("TRZ2202").WithLocation(1).WithArguments("core.DoEvents()", "Task.Run"),
+        Diagnostic("TRZ2202").WithLocation(2).WithArguments("Application.Instance.RunIteration()", "Task.Run"),
+        Diagnostic("TRZ2202").WithLocation(3).WithArguments("OpenNewDocument(string.Empty)", "ThreadPool.RegisterWaitForSingleObject"));
 
     [Fact]
     public Task AWatcherMustDispatchTheDocumentWriteEvenWhenTheUiUpdateIsDispatched()
@@ -69,7 +69,7 @@ public sealed class BackgroundControlTests : CodeFixVerifier<BackgroundControlRu
             private static void Mark(RhinoDoc doc) => {|#0:doc.Objects.AddPoint(Point3d.Origin)|};
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("doc.Objects.AddPoint(Point3d.Origin)", "EventWatcher.DeleteRhinoObject"));
+        Diagnostic("TRZ2202").WithLocation(0).WithArguments("doc.Objects.AddPoint(Point3d.Origin)", "EventWatcher.DeleteRhinoObject"));
 
     [Fact]
     public Task TheDefaultSchedulerNeedsAThreadGuardInsideTheCallback()

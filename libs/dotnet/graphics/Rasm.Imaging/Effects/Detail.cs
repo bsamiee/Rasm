@@ -28,7 +28,7 @@ public sealed record Denoise(DenoiseQuality Quality = DenoiseQuality.High) : IEf
         Resolution = PixelExtent.Validated(PixelExtent.Reference.Width / 6, PixelExtent.Reference.Height / 6).ThrowIfFail(),
     };
 
-    public EffectNeeds Needs => new() { Guides = Guides.Roles };
+    public EffectNeeds Needs => new() { OptionalGuides = Guides.Roles };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context) {
         PixelExtent size = Resolution.Map(context.Extent.Fitted).IfNone(context.Extent);
@@ -151,7 +151,7 @@ public closed record Painterly : IEffect<Painterly>, IDomains<Painterly> {
         new("Canvas", Default with { StrokeHold = 0.25f, CanvasRelief = 0.12f }),
     ];
 
-    public EffectNeeds Needs => (float)Size.Value is 0f ? EffectNeeds.None : Size.Needs;
+    public EffectNeeds Needs => Size.Needs;
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from radius in context.Varied(input, Size)

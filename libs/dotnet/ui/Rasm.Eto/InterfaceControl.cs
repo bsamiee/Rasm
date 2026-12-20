@@ -8,6 +8,7 @@ using Eto.Drawing;
 using Eto.Forms;
 using Foundation;
 using Rasm.Traversals;
+using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Values;
@@ -15,6 +16,7 @@ using Rasm.Eto.Panes;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Mounting;
+using Rasm.Skia.Rendering;
 using SkiaSharp;
 
 namespace Rasm.Eto;
@@ -81,6 +83,25 @@ public closed record PaneHost {
     internal static Unit Observed(Fin<Unit> result, string operation, Option<Action<Error>> faulted)
         => result.IfFail(error => Recorded(operation, error, faulted));
 
+    internal static void Prefetch(Painter painter, Painting painting, float scale, Action invalidate, Action<Error> faulted, CancellationToken token) {
+        ResourceLease lease = painting.Retain();
+        EnvIO scope = EnvIO.New(token: token);
+        painter.Prefetch(painting, scale, Some(invalidate))
+            .Try().Run().As()
+            .Map(result => Observed(result, nameof(Painter.Prefetch), Some(faulted)))
+            .Ensuring(IO.lift(Released))
+            .Fork().RunSafe(scope)
+            .IfFail(error => {
+                Released();
+                _ = Recorded(nameof(Painter.Prefetch), error, Some(faulted));
+            });
+
+        void Released() {
+            lease.Dispose();
+            scope.Dispose();
+        }
+    }
+
     internal static T OnUi<T>(Func<T> action)
         => Application.Instance is { IsUIThread: false } app ? app.Invoke(action) : action();
 
@@ -114,7 +135,12 @@ public sealed class InterfaceControl : Panel {
     // --- [STATE]
 
     private readonly TimeProvider _clock;
+    private readonly Lock _sessionGate = new();
+    private readonly CancellationTokenSource _stopping = new();
+    private Task _opening = Task.CompletedTask;
     private Option<IDisposable> _shown;
+    private volatile bool _closed;
+    private bool _detached;
 
     public InterfaceControl(TimeProvider clock, Option<Func<KeyGuardContext, bool>> interceptsKey = default) {
         _clock = clock;
@@ -137,20 +163,90 @@ public sealed class InterfaceControl : Panel {
     // --- [SESSIONS]
 
     public IO<InterfaceSession<TState>> Show<TState>(Store<TState> store, StateSource<SessionLayout> layout, Interface<TState> declared) where TState : notnull
-        => from closed in Closed
-           from opened in declared.Open(Host.Hosted, store, layout, _clock)
-           from kept in IO.lift(() => PaneHost.OnUi(() => ignore(_shown = Some<IDisposable>(opened))))
-           select opened;
+        => IO.liftVAsync(environment => ShowAsync(declared.Open(Host.Hosted, store, layout, _clock), environment))
+            .Bind(static result => IO.lift(result));
 
-    private IO<Unit> Closed
-        => IO.lift(() => PaneHost.OnUi(() => {
-            Option<IDisposable> prior = _shown;
-            _shown = None;
-            prior.Iter(static held => held.Dispose());
-        }));
+    private async ValueTask<Fin<InterfaceSession<TState>>> ShowAsync<TState>(IO<InterfaceSession<TState>> open, EnvIO environment) where TState : notnull {
+        TaskCompletionSource turn = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task predecessor;
+        lock (_sessionGate) {
+            if (_closed) return Fault.Of(SkiaReason.Refused, nameof(InterfaceControl));
+            (predecessor, _opening) = (_opening, turn.Task);
+        }
+
+        try {
+            await predecessor.ConfigureAwait(false);
+            using CancellationTokenSource stopping = CancellationTokenSource.CreateLinkedTokenSource(environment.Token, _stopping.Token);
+            using EnvIO scope = EnvIO.New(environment.Resources, stopping.Token, stopping, environment.SyncContext);
+            IO<InterfaceSession<TState>> showing = IO.lift<Unit>(Started).Bind(_ => open.Transferring(Adopt, Abandon));
+            return await PaneHost.OnUi(() => showing.RunSafeAsync(scope).AsTask()).ConfigureAwait(false);
+        } finally {
+            bool release;
+            lock (_sessionGate) {
+                turn.SetResult();
+                release = _detached && ReferenceEquals(_opening, turn.Task);
+            }
+
+            if (release) _ = PaneHost.OnUi(Released);
+        }
+
+        Fin<Unit> Started() => Fault.Unless(!_closed, SkiaReason.Refused, nameof(InterfaceControl)).Map(_ => Closed());
+
+        IO<InterfaceSession<TState>> Adopt(InterfaceSession<TState> session)
+            => IO.lift<InterfaceSession<TState>>(() => PaneHost.OnUi(() => Adopted(session)));
+
+        static IO<Unit> Abandon(InterfaceSession<TState> session) => IO.lift(() => PaneHost.OnUi(session.Dispose));
+
+        Fin<InterfaceSession<TState>> Adopted(InterfaceSession<TState> session)
+            => Fault.Unless(!_closed, SkiaReason.Refused, nameof(InterfaceControl)).Map(_ => {
+                _shown = Some<IDisposable>(session);
+                return session;
+            });
+    }
+
+    private Unit Closed() {
+        Option<IDisposable> prior = _shown;
+        _shown = None;
+        return prior.Iter(static held => held.Dispose());
+    }
+
+    private Unit Released() {
+        try {
+            return Closed();
+        } finally {
+            _stopping.Dispose();
+            Host.Hosted.Dispose();
+        }
+    }
 
     // --- [RELEASE]
 
-    protected override void Dispose(bool disposing)
-        => when(!IsDisposed, when(disposing, Closed.Ensuring(IO.lift(Host.Hosted.Dispose))).As().Ensuring(IO.lift(() => base.Dispose(disposing)))).As().Run();
+    protected override void Dispose(bool disposing) {
+        if (!disposing) {
+            base.Dispose(disposing);
+            return;
+        }
+
+        lock (_sessionGate) {
+            if (_closed) return;
+            _closed = true;
+        }
+
+        try {
+            _stopping.Cancel();
+            Content = null;
+        } finally {
+            bool release;
+            lock (_sessionGate) {
+                _detached = true;
+                release = _opening.IsCompleted;
+            }
+
+            try {
+                if (release) _ = Released();
+            } finally {
+                base.Dispose(disposing);
+            }
+        }
+    }
 }

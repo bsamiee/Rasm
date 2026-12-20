@@ -309,7 +309,7 @@ public static unsafe class AttributeSteps {
         static bool SameAfterRemove(ObjectAttributes original, ObjectAttributes copy, Guid viewportId) {
             using ObjectAttributes held = copy;
             held.RemoveDisplayModeOverride(viewportId);
-            return EditStage.Same(original, held);
+            return ComponentContent.Same(original, held);
         }
     }
 

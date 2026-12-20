@@ -180,8 +180,7 @@ public closed record EditorExtension {
                IO.lift(() => host.Items.Insert(Conversions.Present(host.Items.IndexOf(host.Help)).IfNone(host.Items.Count), menu)),
                _ => IO.lift(() => host.Items.Remove(menu)).Map(unit))
            let publish = changed.SwapIO(static before => !before).Map(unit)
-           from switched in CanvasEvents.DocumentChanged(canvas).Within(_ => publish)
-           from watched in CanvasEvents.InDocument(canvas, document => CanvasEvents.ModelChanged(canvas, document).PerTurn().Within(_ => publish))
+           from watched in CanvasEvents.Follow(canvas, publish)
            select unit;
 
     private static IO<Unit> Contextual(Canvas canvas, Seq<CanvasCommand> commands, PopulateContextMenuEventArgs args)

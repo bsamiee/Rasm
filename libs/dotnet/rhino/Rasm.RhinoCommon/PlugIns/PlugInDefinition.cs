@@ -1,4 +1,3 @@
-using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
@@ -11,6 +10,7 @@ using Rasm.RhinoCommon.Render.Effects;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.PlugIns;
@@ -36,32 +36,29 @@ public sealed record ComputeEndpoint(string Path, Type Type) {
 public sealed record DocumentBinding(HeadlessSources Sources, Func<RhinoDoc, IO<Unit>> Attach);
 
 public sealed record DocumentSlot<T>(Guid Key) where T : notnull {
-    private (Type Type, Guid Key) Entry => (typeof(T), Key);
+    private sealed record Stored(T Value);
 
     public IO<Option<T>> Read(RhinoDoc doc)
-        => IO.lift(() => doc.RuntimeData.TryGetValue(Entry, out object? held) && held is T typed ? Some(typed) : Option<T>.None).OnMainThread;
+        => IO.lift(() => Optional(doc.RuntimeData.TryGetValue<Stored>(this)).Map(static entry => entry.Value)).OnMainThread;
 
-    public IO<Unit> Write(RhinoDoc doc, T value) => IO.lift(() => { doc.RuntimeData[Entry] = value; }).OnMainThread;
+    public IO<Unit> Write(RhinoDoc doc, T value) => IO.lift(() => ignore(doc.RuntimeData[this] = new Stored(value))).OnMainThread;
 
-    public IO<bool> Remove(RhinoDoc doc) => IO.lift(() => doc.RuntimeData.Remove(Entry)).OnMainThread;
+    public IO<bool> Remove(RhinoDoc doc) => IO.lift(() => doc.RuntimeData.Remove(this)).OnMainThread;
 
     public IO<T> GetOrAdd(RhinoDoc doc, IO<T> create)
         => Read(doc).Bind(found => found.Match(
             Some: IO.pure,
-            None: () => create.Bind(created => Write(doc, created).Map(_ => created)))).OnMainThread;
+            None: () => create.Bind(value => IO.lift(() => doc.RuntimeData.GetValue(this, _ => new Stored(value)).Value)))).OnMainThread;
 
     public IO<T> Hold(RhinoDoc doc, IO<T> create)
-        => (from value in create
-            from held in Scopes.Acquired(
-                IO.lift(() => {
-                    doc.RuntimeData[Entry] = value;
-                    return new object();
-                }),
-                _ => IO.lift(() => {
-                    if (doc.RuntimeData.TryGetValue(Entry, out object? current) && Equals(current, value))
-                        _ = doc.RuntimeData.Remove(Entry);
-                }).OnMainThread)
-            select value).OnMainThread;
+        => create.Bind(value => Scopes.Acquired(
+            IO.lift(() => {
+                Stored entry = new(value);
+                doc.RuntimeData[this] = entry;
+                return entry;
+            }).OnMainThread,
+            held => IO.lift(() => ignore(ReferenceEquals(doc.RuntimeData.TryGetValue<Stored>(this), held) && doc.RuntimeData.Remove(this))).OnMainThread)
+            .Map(static entry => entry.Value)).OnMainThread;
 }
 
 public sealed record PlugInDefinition {
@@ -97,9 +94,10 @@ public sealed record PlugInDefinition {
 
     public IO<Unit> Apply(Seq<Registration> registered)
         => from valid in IO.lift(() => Fault.Unless(Frames.IsEmpty || Chunks.IsEmpty, RhinoReason.Invalid, nameof(Chunks)))
-           from plugIn in IO.lift(static () => Session.PlugIn)
-           from body in IO.lift(static () => Session.Assembly)
-           from dependencies in toSeq(Dependencies.Distinct()).MapM(static reference => InstalledPlugIns.Load(reference, new LoadOptions()))
+           from session in IO.lift(static () => Session.Current)
+           from plugIn in IO.lift(session.PlugIn)
+           let body = session.Assembly
+           from dependencies in InstalledPlugIns.Load(Dependencies)
            let root = HostLifecycle.PackageFolder().ToOption() || FilePath.From(body.Location).ToOption().Map(static file => file.Folder)
            from folders in AssemblyFolders.MapM(folder => IO.lift<FolderPath>(folder switch {
                OutputFolder.Absolute { Folder: var absolute } => absolute,
@@ -108,9 +106,9 @@ public sealed record PlugInDefinition {
                    .Bind(baseFolder => FolderPath.From(Path.Join([baseFolder.To(), .. segments.Map(static segment => segment.To())]))),
            }))
            from searched in IO.lift(() => toSeq(folders.Distinct()).Iter(static folder => AssemblyResolver.AddSearchFolder(folder.To())))
-           from scanned in Registrations.Register(plugIn, body, registered)
+           from scanned in Registrations.Register(plugIn, registered)
            from endpoints in ComputeEndpoint.Register(Endpoints)
-           from commands in Calls.Each(Commands.Map((command, index) => command.Register(plugIn, index)))
+           from commands in CommandDefinition.Register(session, plugIn, Commands)
            from views in ViewCatalog.Load(new ViewCatalog(Views) { Help = Help })
            from toolbars in Toolbars.Filter(static file => !file.Menus.IsEmpty || !file.Extensions.IsEmpty).Traverse(static file => file.Register).As()
            from effects in when(registered.Exists(static registration => registration is Registration.Scan { Scanner: var scanner } && scanner == Scanner.Effects), EffectList.Following).As()

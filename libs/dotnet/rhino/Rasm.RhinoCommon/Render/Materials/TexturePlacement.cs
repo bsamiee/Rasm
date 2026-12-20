@@ -40,13 +40,17 @@ public sealed record TexturePlacement(int Channel, TextureMapping Mapping) {
         });
 
     public IO<Seq<(Point3d Texture, int Side)>> Evaluate(Seq<(Point3d Point, Vector3d Normal)> samples)
-        => from local in Local.Traverse(static local => Calls.Accepted(() => (local.TryGetInverse(out Transform points), (Points: points, Normals: local.Transpose())))).As()
-           let evaluate = local.Match<Func<Point3d, Vector3d, (int Side, Point3d Texture)>>(
-               Some: held => (point, normal) => (Mapping.Evaluate(point, normal, out Point3d texture, held.Points, held.Normals), texture),
-               None: () => (point, normal) => (Mapping.Evaluate(point, normal, out Point3d texture), texture))
-           from evaluated in IO.lift(() => Calls.Each(samples, Fin<(Point3d Texture, int Side)> (sample, index) =>
-               evaluate(sample.Point, sample.Normal) is { Side: not 0 } hit ? (hit.Texture, hit.Side) : Fault.Of(RhinoReason.Declined, sample.Point, index)))
-           select evaluated;
+        => IO.lift(() => {
+            Transform local = Local.IfNone(Transform.Identity);
+            Transform normals = local.Transpose();
+            return local.TryGetInverse(out Transform points)
+                ? Calls.Each(samples, Fin<(Point3d Texture, int Side)> (sample, index) =>
+                    Mapping.Evaluate(sample.Point, sample.Normal, out Point3d texture, points, normals) switch {
+                        0 => Fault.Of(RhinoReason.Declined, sample.Point, index),
+                        var side => (texture, side),
+                    })
+                : Fault.Of(RhinoReason.Declined, local);
+        });
 
     // --- [COORDINATES]
 

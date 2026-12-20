@@ -5,14 +5,12 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Mapperly;
 
-public sealed class RedundantMemberMappingTests {
+public sealed class RedundantMemberMappingTests : CSharpRuleTest<MappingDeclarationRule> {
     [Fact]
     public Task FixAllRemovesOnlyInferredMappingsBesideAnExplicitConversionAndARename()
-        => new CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix> {
-            Generators = [typeof(MapperGenerator)],
-            NumberOfFixAllIterations = 1,
-            TestCode =
-                """
+        => VerifyGeneratedAsync(
+            [typeof(MapperGenerator)],
+            """
             using Riok.Mapperly.Abstractions;
 
             internal sealed record Category(int Id, string Name, string ThreadHash, int ParentId);
@@ -35,8 +33,7 @@ public sealed class RedundantMemberMappingTests {
                 private static string Normalize(string hash) => hash.ToLowerInvariant();
             }
             """,
-            FixedCode =
-                """
+            """
             using Riok.Mapperly.Abstractions;
 
             internal sealed record Category(int Id, string Name, string ThreadHash, int ParentId);
@@ -57,14 +54,13 @@ public sealed class RedundantMemberMappingTests {
                 private static string Normalize(string hash) => hash.ToLowerInvariant();
             }
             """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            fixAllIterations: 1);
 
     [Fact]
     public Task UsesTheEffectiveNamingStrategy()
-        => new CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix> {
-            Generators = [typeof(MapperGenerator)],
-            TestCode =
-                """
+        => VerifyGeneratedAsync(
+            [typeof(MapperGenerator)],
+            """
             using Riok.Mapperly.Abstractions;
 
             [assembly: MapperDefaults(PropertyNameMappingStrategy = PropertyNameMappingStrategy.CaseInsensitive)]
@@ -83,8 +79,7 @@ public sealed class RedundantMemberMappingTests {
                 [MapProperty(nameof(Counter.Value), nameof(CounterRow.value))]
                 internal static partial CounterRow Map(Counter source);
             }
-            """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 
     public static TheoryData<PropertyNameMappingStrategy, string, string, string, string> Strategies
         => new() {
@@ -95,9 +90,8 @@ public sealed class RedundantMemberMappingTests {
     [Theory]
     [MemberData(nameof(Strategies))]
     public Task PreservesAPreferredNestedSnakeCaseSource(PropertyNameMappingStrategy strategy, string field, string container, string member, string width)
-        => new CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix> {
-            Generators = [typeof(MapperGenerator)],
-            TestCode =
+        => VerifyGeneratedAsync(
+            [typeof(MapperGenerator)],
             $$"""
             using Riok.Mapperly.Abstractions;
 
@@ -116,6 +110,5 @@ public sealed class RedundantMemberMappingTests {
                 [{|TRZ1303:MapProperty(nameof(Film.Width), nameof(FilmParameters.{{width}}))|}]
                 internal static partial FilmParameters Map(Film source);
             }
-            """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 }

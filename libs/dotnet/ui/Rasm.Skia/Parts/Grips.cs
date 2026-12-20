@@ -113,7 +113,7 @@ public static class Grips {
     public static Grips<UnitRect> Rect(Option<Factor> aspect)
         => Fixed(s_anchors.Map(anchor => Lens<UnitRect, Vector2>.New(
             rect => Vector2.Lerp(rect.Low.Vector, rect.High.Vector, anchor),
-            to => rect => Bounded(Locked(Resized(new SKRect(rect.Low.X, rect.Low.Y, rect.High.X, rect.High.Y),
+            to => rect => anchor == s_middle ? rect.Centered(Unit(to)) : Bounded(Locked(Resized(new SKRect(rect.Low.X, rect.Low.Y, rect.High.X, rect.High.Y),
                 anchor, Vector2.Clamp(to, Vector2.Zero, Vector2.One)), anchor, aspect).Standardized).IfNone(rect)))) with {
             Placed = Grips<UnitRect>.s_fixedPlacement,
         };
@@ -137,44 +137,35 @@ public static class Grips {
         static (curve, at) => Fraction.Validated(at.X).ToOption().Map(input => new UnitPoint(input, curve.At(input))),
         Some<Comparison<UnitPoint>>(static (left, right) => left.X.CompareTo(right.X)));
 
-    public static Grips<Seq<Factor>> Divisions(PhysicalAxis along) => Divisions(along, 0.02f);
-
-    public static Grips<Seq<Factor>> Divisions(PhysicalAxis along, float minShare) {
-        float floor = float.Clamp(minShare, 0.001f, 0.45f);
-        return new Grips<Seq<Factor>>(
-            weights => Numbered(TrackPartition.FromWidths(weights.Map(static weight => (float)weight)).Edges.Tail.Init.Map(edge => along.With(s_middle, edge))),
+    public static Grips<Seq<Factor>> Divisions(PhysicalAxis along, float minShare = 0.02f)
+        => new(
+            weights => Numbered(DivisionEdges(weights).Map(edge => along.With(s_middle, edge))),
             (weights, targets, _) => {
-                Seq<float> edges = TrackPartition.FromWidths(weights.Map(static weight => (float)weight)).Edges.Tail.Init.Strict();
-                if (edges.IsEmpty) return (weights, []);
-                float bound = float.Min(floor, 1f / (weights.Count + 1));
-                HashMap<Key, float> moved = toHashMap(targets.Map(target => (target.Key, float.Clamp(along.Of(target.At), bound, 1f - bound))));
-                Seq<float> updated = edges.Map((edge, index) => moved.Find(Keyed(index)).Match(
-                    Some: wanted => {
-                        float low = index > 0 ? edges[index - 1] + bound : bound;
-                        float high = index + 1 < edges.Count ? edges[index + 1] - bound : 1f - bound;
-                        return low <= high ? float.Clamp(wanted, low, high) : edge;
-                    },
-                    None: () => edge)).Strict();
-                return (Weighed(updated, weights.Sum(static weight => (double)(float)weight)).IfNone(weights), []);
+                HashMap<Key, float> moved = toHashMap(targets.Map(target => (target.Key, along.Of(target.At))));
+                return (Divided(weights, minShare, (index, _) => moved.Find(Keyed(index))).IfNone(weights), []);
             }) {
             Placed = Grips<Seq<Factor>>.s_fixedPlacement,
             Removed = Grips<Seq<Factor>>.s_fixedRemoval,
             DraggedOut = false,
-            Incremented = Some<Func<Seq<Factor>, Key, int, Gear, Option<Seq<Factor>>>>((weights, key, steps, gear) => {
-                Seq<float> edges = TrackPartition.FromWidths(weights.Map(static weight => (float)weight)).Edges.Tail.Init.Strict();
-                float bound = float.Min(floor, 1f / float.Max(2f, weights.Count + 1));
-                float delta = steps * (float)gear.Factor * 0.02f;
-                return key switch {
-                    Key.Ordinal { Index: var raw } when (int)raw < edges.Count => ((int)raw) is var index
-                        ? Weighed(edges.Map((edge, at) => at == index
-                            ? float.Clamp(edge + delta, index > 0 ? edges[index - 1] + bound : bound,
-                                index + 1 < edges.Count ? edges[index + 1] - bound : 1f - bound)
-                            : edge), weights.Sum(static weight => (double)(float)weight))
-                        : None,
-                    Key.Ordinal or Key.Named or Key.Position or Key.Slot or Key.Path => None,
-                };
+            Incremented = Some<Func<Seq<Factor>, Key, int, Gear, Option<Seq<Factor>>>>((weights, key, steps, gear) => key switch {
+                Key.Ordinal { Index: var index } when index < weights.Count - 1 => Divided(weights, minShare,
+                    (position, edge) => position == index ? Some(edge + steps * (float)gear.Factor * minShare) : None),
+                Key.Ordinal or Key.Named or Key.Position or Key.Slot or Key.Path => None,
             }),
         };
+
+    private static Seq<float> DivisionEdges(Seq<Factor> weights)
+        => TrackPartition.FromWidths(weights.Map(static weight => (float)weight)).Edges.Tail.Init.Strict();
+
+    private static Option<Seq<Factor>> Divided(Seq<Factor> weights, float minShare, Func<int, float, Option<float>> place) {
+        Seq<float> edges = DivisionEdges(weights);
+        float floor = float.Clamp(minShare, 0f, 1f / (weights.Count + 1));
+        Seq<float> updated = edges.Map((edge, index) => place(index, edge).Map(wanted => {
+            float low = edges.At(index - 1).IfNone(0f) + floor;
+            float high = edges.At(index + 1).IfNone(1f) - floor;
+            return low <= high ? float.Clamp(wanted, low, high) : edge;
+        }).IfNone(edge)).Strict();
+        return updated == edges ? None : Weighed(updated, weights.Sum(static weight => (double)(float)weight));
     }
 
     // --- [KEYS]
@@ -193,10 +184,7 @@ public static class Grips {
     }
 
     private static SKRect Resized(SKRect bounds, Vector2 anchor, Vector2 at)
-        => anchor == s_middle
-            ? SKRect.Create(float.Clamp(at.X - bounds.Width / 2f, 0f, 1f - bounds.Width),
-                float.Clamp(at.Y - bounds.Height / 2f, 0f, 1f - bounds.Height), bounds.Width, bounds.Height)
-            : new SKRect(anchor.X is 0f ? at.X : bounds.Left, anchor.Y is 0f ? at.Y : bounds.Top, anchor.X is 1f ? at.X : bounds.Right, anchor.Y is 1f ? at.Y : bounds.Bottom);
+        => new(anchor.X is 0f ? at.X : bounds.Left, anchor.Y is 0f ? at.Y : bounds.Top, anchor.X is 1f ? at.X : bounds.Right, anchor.Y is 1f ? at.Y : bounds.Bottom);
 
     private static SKRect Locked(SKRect moved, Vector2 anchor, Option<Factor> aspect)
         => aspect.Map(static wide => (float)wide).Map(wide => anchor switch {

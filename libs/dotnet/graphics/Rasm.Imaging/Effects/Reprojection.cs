@@ -103,7 +103,8 @@ public sealed record DepthRelight : IEffect<DepthRelight>, IDomains<DepthRelight
 
     public EffectNeeds Needs
         => new() {
-            Guides = [GuideRole.Depth, GuideRole.Normal, GuideRole.Albedo],
+            Guides = [GuideRole.Depth],
+            OptionalGuides = [GuideRole.Normal, GuideRole.Albedo],
             Lights = Light.Cons(AdditionalLights).Choose(static light => light is RelightSource.Document document ? Some(document.Light) : None).Distinct(),
         };
 
@@ -116,7 +117,7 @@ public sealed record DepthRelight : IEffect<DepthRelight>, IDomains<DepthRelight
                && Roughness is >= 0f and <= 1f && PriorIllumination is > 0f and < float.PositiveInfinity, ImagingReason.Range, this)
            from lights in Light.Cons(AdditionalLights).Traverse(light => light.Table(context, camera)).As()
            from table in PixelTable.Validated([.. lights.Bind(static row => row)], lights.Head.Map(static row => row.Count).IfNone(0))
-           select Some(context.Layer(new Reprojection.Relight(
+           select Some(context.Picture(new Reprojection.Relight(
                input, depth, context.Guide(GuideRole.Normal), context.Guide(GuideRole.Albedo), camera, table, discontinuity, bias, Roughness, PriorIllumination)));
 }
 
@@ -166,6 +167,6 @@ public sealed record CameraMotionBlur : IEffect<CameraMotionBlur>, IDomains<Came
               from effect in camera == previous
                   ? Option<EffectResult>.None
                   : context.Required(GuideRole.Depth).Map(depth =>
-                      Some(context.Layer(new Reprojection.Blur(input, depth, camera, previous, discontinuity, shutter, radius, Taps, Tile))))
+                      Some(context.Picture(new Reprojection.Blur(input, depth, camera, previous, discontinuity, shutter, radius, Taps, Tile))))
               select effect;
 }

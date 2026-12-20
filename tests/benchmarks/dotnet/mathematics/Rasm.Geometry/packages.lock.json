@@ -144,14 +144,6 @@
         "resolved": "1.0.0",
         "contentHash": "V0AJQt8FC5HXkvFhBqB0WgMADVL+vG+qiMK9p39OHdqfNwYOh1durk8j9rKPklWasBxpk8ifVdzoJmEgUWVoeg=="
       },
-      "Perfolizer": {
-        "type": "Transitive",
-        "resolved": "0.7.5",
-        "contentHash": "UQArE0sehmPulzxUVePEOZFvUwzAC0MLEOy6N1Ihb3ElMRPqBMLolnuYAkVUbldWJjtLjSnGAs/vc9gkORA+kQ==",
-        "dependencies": {
-          "Pragmastat": "14.0.1"
-        }
-      },
       "Pragmastat": {
         "type": "Transitive",
         "resolved": "14.0.1",
@@ -203,6 +195,7 @@
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "Microsoft.Diagnostics.NETCore.Client": "[0.2.750501, )",
           "Microsoft.Diagnostics.Tracing.TraceEvent": "[4.0.2, )",
+          "Perfolizer": "[0.7.5, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )"
         }
@@ -371,6 +364,15 @@
         "requested": "[2.6.0, )",
         "resolved": "2.6.0",
         "contentHash": "1B1OTacTd4QtFyBeuIOcThwSSLUdRZU3bSFIwM8vk36XiZlBMi3K36u74e4OqwwHRHUuJC1PhbDx4hyI266X1Q=="
+      },
+      "Perfolizer": {
+        "type": "CentralTransitive",
+        "requested": "[0.7.5, )",
+        "resolved": "0.7.5",
+        "contentHash": "UQArE0sehmPulzxUVePEOZFvUwzAC0MLEOy6N1Ihb3ElMRPqBMLolnuYAkVUbldWJjtLjSnGAs/vc9gkORA+kQ==",
+        "dependencies": {
+          "Pragmastat": "14.0.1"
+        }
       },
       "PolyType": {
         "type": "CentralTransitive",

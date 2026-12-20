@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.RhinoCommon.InvalidatedValue;
 
-public sealed class LocationBeforeTwoPointTests : CodeFixVerifier<LocationBeforeTwoPointRule, RhinoCodeFix, CSharpCodeFixTest<LocationBeforeTwoPointRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class LocationBeforeTwoPointTests : CodeFixVerifier<InvalidatedValueRule, RhinoCodeFix, CSharpCodeFixTest<InvalidatedValueRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task EverySuccessfulProjectionMustRestoreTheAffectedCamera()
         => VerifyAnalyzerAsync("""
@@ -42,8 +42,8 @@ public sealed class LocationBeforeTwoPointTests : CodeFixVerifier<LocationBefore
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("camera"),
-        Diagnostic().WithLocation(1).WithArguments("view.MainViewport"));
+        Diagnostic("TRZ2018").WithLocation(0).WithArguments("camera"),
+        Diagnostic("TRZ2018").WithLocation(1).WithArguments("view.MainViewport"));
 
     [Fact]
     public Task OnlyPathsThatMoveAndReprojectTheSameCameraNeedRestoration()

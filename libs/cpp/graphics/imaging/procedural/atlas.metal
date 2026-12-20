@@ -13,12 +13,13 @@
     const uint2 extent(properties.get_width(), properties.get_height());
     const Edt_line<1U> held{offsets, sites, extent, column, true};
     held.nearest([&](const uint row, const int2 displacement, const uint slot) {
-        const auto donor = [&]() {
-            const int2 at = int2(uint2(column, row)) - displacement;
-            return uint(at.y) * extent.x + uint(at.x);
+        const auto donor = [&] {
+            const uint2 offset = uint2(metal::abs(displacement));
+            const uint distance = offset.x * offset.x + offset.y * offset.y;
+            const uint2 at = uint2(int2(uint2(column, row)) - displacement);
+            return distance <= squared_radius ? at.y * extent.x + at.x : ~0U;
         };
-        const bool within = displacement.y != INT_MAX && uint(displacement.x * displacement.x + displacement.y * displacement.y) <= squared_radius;
-        donors[row * extent.x + column] = within ? donor() : ~0U;
+        donors[row * extent.x + column] = displacement.y == INT_MAX ? ~0U : donor();
         return slot;
     });
 }

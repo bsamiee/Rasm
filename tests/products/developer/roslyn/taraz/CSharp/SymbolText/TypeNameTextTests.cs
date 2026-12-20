@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.SymbolText;
 
-public sealed class TypeNameTextTests : CodeFixVerifier<TypeNameTextRule, CSharpCodeFix, CSharpCodeFixTest<TypeNameTextRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class TypeNameTextTests : CSharpRuleTest<TypeNameTextRule> {
     [Fact]
     public Task ReportsTypeNameStoredAsDataButNotTextRenderedForAPerson()
         => VerifyAnalyzerAsync(

@@ -170,11 +170,11 @@ auto render_pass_of(Scene& state, CRhinoDisplayPipeline& pipeline) -> std::optio
     return ready ? std::optional{begin()} : std::nullopt;
 }
 
-auto bind_rows(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes) -> std::optional<id<MTLRenderCommandEncoder>> {
+auto bind_rows(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes, NSUInteger index) -> std::optional<id<MTLRenderCommandEncoder>> {
     const bool inlined = bytes.size() <= inline_buffer_limit;
     const id<MTLBuffer> buffer = inlined ? nil : [encoder.device newBufferWithBytes:bytes.data() length:bytes.size() options:MTLResourceStorageModeShared];
     const auto bind = [&] {
-        inlined && !bytes.empty() ? [encoder setFragmentBytes:bytes.data() length:bytes.size() atIndex:1U] : [encoder setFragmentBuffer:buffer offset:0U atIndex:1U];
+        inlined && !bytes.empty() ? [encoder setFragmentBytes:bytes.data() length:bytes.size() atIndex:index] : [encoder setFragmentBuffer:buffer offset:0U atIndex:index];
         return encoder;
     };
     return inlined || buffer != nil ? std::optional{bind()} : std::nullopt;
@@ -192,11 +192,6 @@ auto packed(const ON_3dPoint& point) -> packed_float3 { return {.x = static_cast
 auto rgba(const ON_Color& color) -> simd_float4 {
     const CColorVec channels{color};
     return simd_float4{channels.x, channels.y, channels.z, 1.0F} * channels.w;
-}
-
-auto clip_xform_of(const View& view) -> std::optional<ON_Xform> {
-    ON_Xform clip;
-    return view.viewport && view.viewport->GetXform(ON::world_cs, ON::clip_cs, clip) ? std::optional{clip} : std::nullopt;
 }
 
 auto clipped(const ON_4dPoint& transformed) -> simd_float4 {

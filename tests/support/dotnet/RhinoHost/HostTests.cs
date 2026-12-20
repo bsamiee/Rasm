@@ -66,16 +66,16 @@ public sealed class HostTests(Fixtures fixtures) {
         const string First = "Rhino refused an alert.";
         const string Continued = "Échec du rendu.";
         byte[] alerts = Encoding.UTF8.GetBytes($"{First}\n{Continued}\n");
-        int split = Encoding.UTF8.GetByteCount($"{First}\n") + 1;
-        await File.WriteAllBytesAsync(path, alerts.AsMemory(0, split), TestContext.Current.CancellationToken);
+        int split = alerts.AsSpan().IndexOf((byte)'\n') + 2;
+        CancellationToken cancellation = TestContext.Current.CancellationToken;
+        await File.WriteAllBytesAsync(path, alerts.AsMemory(0, split), cancellation);
 
         InvalidOperationException first = Assert.Throws<InvalidOperationException>(() => _ = faults.Check("before the rest was written"));
         Assert.Equal(First, Assert.Single(Assert.IsType<AggregateException>(first.InnerException).InnerExceptions).Message);
         Assert.True(faults.Pending);
         _ = faults.Check("while the next record is incomplete");
 
-        await using (FileStream append = new(path, FileMode.Append, FileAccess.Write, FileShare.Read))
-            await append.WriteAsync(alerts.AsMemory(split), TestContext.Current.CancellationToken);
+        await File.AppendAllBytesAsync(path, alerts.AsMemory(split), cancellation);
 
         InvalidOperationException second = Assert.Throws<InvalidOperationException>(() => _ = faults.Check("after the rest was written"));
         Assert.Equal(Continued, Assert.Single(Assert.IsType<AggregateException>(second.InnerException).InnerExceptions).Message);

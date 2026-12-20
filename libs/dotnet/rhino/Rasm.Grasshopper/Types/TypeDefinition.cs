@@ -17,7 +17,6 @@ using Rasm.Grasshopper.Data;
 using Rasm.Grasshopper.Parameters;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.Traversals;
 using Rasm.Skia.Editing.Properties;
 using Rhino;
 using Rhino.DocObjects;
@@ -48,17 +47,13 @@ public sealed partial class Metric {
 }
 
 public abstract record TypeDefinition(Guid Id) {
-    private protected static readonly AtomHashMap<Type, (TypeDefinition Definition, Func<Nomen, Access, AbstractParameter> Parameter)> s_entries =
-        AtomHashMap<Type, (TypeDefinition Definition, Func<Nomen, Access, AbstractParameter> Parameter)>();
+    private protected static readonly Lock Registration = new();
 
     internal abstract IO<Type> Registered<TMarker>() where TMarker : IDefined<TypeDefinition>;
 
-    internal static Option<Fin<AbstractParameter>> Constructed<T>(Nomen nomen, Access access) where T : notnull
-        => s_entries.Find(typeof(T)).Map(entry => Try.lift(() => entry.Parameter(nomen, access)).Run());
+    internal static Option<DeclaredAssistant<T>> Assistant<T>() where T : notnull => Optional(TypeAssistantServer.Find<T>() as DeclaredAssistant<T>);
 
-    internal static Option<TypeDefinition> Declared(Type item) => s_entries.Find(item).Map(static entry => entry.Definition);
-
-    internal static Option<TypeDefinition<T>> Declared<T>() where T : notnull => Declared(typeof(T)).Bind(static definition => Optional(definition as TypeDefinition<T>));
+    internal static Option<TypeDefinition<T>> Declared<T>() where T : notnull => Assistant<T>().Map(static assistant => assistant.Definition);
 
     public static Option<Func<Parameter<T>, Control>> Slider<T>() where T : notnull, IMinMaxValue<T> => DerivedDefaults<T>.Ranged(T.MinValue, T.MaxValue);
 }
@@ -98,24 +93,32 @@ public sealed record TypeDefinition<T>(Guid Id) : TypeDefinition(Id) where T : n
             None: () => metric == Metric.Length ? Curve.IsSome && Surface.IsNone : Surface.IsSome);
 
     internal override IO<Type> Registered<TMarker>()
-        => from valid in IO.lift(Fault.Unless(Algebra.ForAll(static type => type.IsAssignableTo(typeof(ArithmeticRepository))), RhinoReason.Mismatched, Algebra))
-           let text = Text
-           from constructors in IO.lift(() => text.Traverse(static form => form.Named).As().Map(static names => names.IfNone([])))
-           from available in IO.lift(() => Fault.Unless(TypeAssistantServer.Find<T>() is null or { IsReimplementation: true }, RhinoReason.Taken, typeof(T)))
-           from keyed in IO.lift(Fault.Unless(DerivedDefaults<T>.Keyed.IsNone || DerivedDefaults<T>.KeyAssistant.IsSome, RhinoReason.Missing, typeof(TMarker)))
-           from routes in IO.lift(DerivedConversions.Of(this))
-           from host in IO.lift(() => TypeParameter<TMarker, T>.Definition.Host<TypeParameter<TMarker, T>>())
-           from named in IO.lift(() => Name.Match(
-               Some: static name => Naming.AddName(typeof(T), name.Singular, name.Plural, name.Article),
-               None: static () => Naming.AddName(typeof(T))))
-           from assisted in IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredAssistant<T>(this, text, constructors)), RhinoReason.Declined, typeof(TMarker)))
-           from curved in Curve.Traverse(curve => IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredCurveAssistant<T>(curve)), RhinoReason.Declined, typeof(TMarker)))).As()
-           from surfaced in Surface.Traverse(surface => IO.lift(() => Fault.Unless(TypeAssistantServer.Register(new DeclaredSurfaceAssistant<T>(surface)), RhinoReason.Declined, typeof(TMarker)))).As()
-           from converted in routes.MapM(static conversion => conversion.Registered)
-               .MapFail(inner => Fault.Of(RhinoReason.Declined, typeof(TMarker), inner: inner))
-           from arithmetic in Algebra.Traverse(repository => IO.lift(() => Fault.Unless(Arithmetic.AddRepository(repository) > 0, RhinoReason.Declined, repository))).As()
-           from entered in IO.lift(() => s_entries.AddOrUpdate(typeof(T), (this, static (nomen, access) => new ParameterHost<TypeParameter<TMarker, T>, T>(nomen, access))))
-           select host;
+        => IO.lift(() => {
+            lock (Registration) {
+                Option<TextForm<T>> text = Text;
+                return from valid in Fault.Unless(Algebra.ForAll(static type => type.IsAssignableTo(typeof(ArithmeticRepository))), RhinoReason.Mismatched, Algebra)
+                       from constructors in text.Traverse(static form => form.Named).As().Map(static names => names.IfNone([]))
+                       from available in Fault.Unless(TypeAssistantServer.Find<T>() is null or { IsReimplementation: true }
+                           && (Curve.IsNone || TypeAssistantServer.FindCurveAssistantByType(typeof(T)) is null or { IsReimplementation: true })
+                           && (Surface.IsNone || TypeAssistantServer.FindSurfaceAssistantByType(typeof(T)) is null or { IsReimplementation: true }),
+                           RhinoReason.Taken, typeof(T))
+                       from keyed in Fault.Unless(DerivedDefaults<T>.Keyed.IsNone || DerivedDefaults<T>.KeyAssistant.IsSome, RhinoReason.Missing, typeof(TMarker))
+                       from routes in DerivedConversions.Of(this)
+                       from host in TypeParameter<TMarker, T>.Definition.Host<TypeParameter<TMarker, T>>()
+                       from free in Fault.Unless(GrasshopperIO.IO.ResolveType(Id) is not { } claimed || claimed == host, RhinoReason.Taken, (host, Id))
+                       from arithmetic in Algebra.Traverse(repository => Fault.Unless(Arithmetic.AddRepository(repository) > 0, RhinoReason.Declined, repository)).As()
+                       let named = Name.Match(
+                           Some: static name => Naming.AddName(typeof(T), name.Singular, name.Plural, name.Article),
+                           None: static () => Naming.AddName(typeof(T)))
+                       let assistant = new DeclaredAssistant<T>(this, text, constructors,
+                           static (nomen, access) => new ParameterHost<TypeParameter<TMarker, T>, T>(nomen, access))
+                       from converted in routes.FoldM(unit, static (_, conversion) => conversion.Register()).As()
+                       from curved in Curve.Traverse(curve => Fault.Unless(TypeAssistantServer.Register(new DeclaredCurveAssistant<T>(curve)), RhinoReason.Declined, typeof(TMarker))).As()
+                       from surfaced in Surface.Traverse(surface => Fault.Unless(TypeAssistantServer.Register(new DeclaredSurfaceAssistant<T>(surface)), RhinoReason.Declined, typeof(TMarker))).As()
+                       from assisted in Fault.Unless(TypeAssistantServer.Register(assistant), RhinoReason.Declined, typeof(TMarker))
+                       select host;
+            }
+        });
 }
 
 public sealed record TextForm<T>(Func<T, string> Format, Func<string, string, Option<T>, Fin<T>> Parse) where T : notnull {

@@ -63,49 +63,30 @@ public closed record Filter {
 
     // --- [CHAINS]
 
-    internal static float Outset(Seq<Filter> filters) => filters.Sum(static filter => filter.Reach);
-
-    internal static (float X, float Y) Outset(Seq<Filter> filters, SKMatrix transform) {
-        (float rx, float ry) = filters.Fold((X: 0f, Y: 0f), static (total, filter) => {
-            (float left, float top, float right, float bottom) = filter.Dependency;
-            return (total.X + float.Max(left, right), total.Y + float.Max(top, bottom));
+    internal static float Outset(Seq<Filter> filters)
+        => filters.Sum(static filter => {
+            Vector4 reach = filter.Sampling;
+            return float.Max(float.Max(reach.X, reach.Z), float.Max(reach.Y, reach.W));
         });
-        float sx = float.Hypot(transform.ScaleX, transform.SkewY);
-        float sy = float.Hypot(transform.SkewX, transform.ScaleY);
-        return (rx * sx, ry * sy);
-    }
 
-    internal static SKRect Expand(Seq<Filter> filters, SKRect rect)
-        => filters.IsEmpty ? rect : filters.Fold(rect, static (current, filter) => {
-            (float left, float top, float right, float bottom) = filter.Dependency;
-            return new(current.Left - left, current.Top - top, current.Right + right, current.Bottom + bottom);
-        });
+    internal static SKRect Expand(Seq<Filter> filters, SKRect source)
+        => Expanded(source, filters.Fold(Vector4.Zero, static (reach, step) =>
+            reach + (step is Magnify ? Vector4.Zero : Vector4.Shuffle(step.Sampling, 2, 3, 0, 1))));
 
     internal static SKRect ExpandInput(Seq<Filter> filters, SKRect output)
-        => filters.IsEmpty ? output : filters.Rev().Fold(output, static (current, filter) => {
-            (float left, float top, float right, float bottom) = filter switch {
-                Convolve { Size: var size, Anchor: var anchor } => (size.Width - anchor.X - 1, size.Height - anchor.Y - 1, anchor.X, anchor.Y),
-                Css or Displace or Lit or Magnify or Effect or ColorFilter => (filter.Reach, filter.Reach, filter.Reach, filter.Reach),
-            };
-            return new(current.Left - left, current.Top - top, current.Right + right, current.Bottom + bottom);
-        });
+        => Expanded(output, filters.Fold(Vector4.Zero, static (reach, step) => reach + step.Sampling));
 
-    internal float Reach
-        => this switch {
-            Css { Function.Reach: var reach, Amount: var amount } => reach * amount,
-            Displace { Scale: var scale } => MathF.Abs(scale) / 2f,
-            Lit => 1f,
-            Convolve { Size: var size, Anchor: var anchor } => int.Max(
-                int.Max(anchor.X, size.Width - anchor.X - 1), int.Max(anchor.Y, size.Height - anchor.Y - 1)),
-            Magnify { Inset: var inset } => MathF.Abs(inset),
-            Effect or ColorFilter => 0f,
-        };
+    private static SKRect Expanded(SKRect rect, Vector4 reach)
+        => new(rect.Left - reach.X, rect.Top - reach.Y, rect.Right + reach.Z, rect.Bottom + reach.W);
 
-    private (float Left, float Top, float Right, float Bottom) Dependency
+    private Vector4 Sampling
         => this switch {
-            Convolve { Size: var size, Anchor: var anchor } => (anchor.X, anchor.Y, size.Width - anchor.X - 1, size.Height - anchor.Y - 1),
-            Magnify => (0f, 0f, 0f, 0f),
-            Css or Displace or Lit or Effect or ColorFilter => (Reach, Reach, Reach, Reach),
+            Css { Function.Reach: var reach, Amount: var amount } => new(reach * amount),
+            Displace { Scale: var scale } => new(float.Abs(scale) / 2f),
+            Lit => Vector4.One,
+            Convolve { Size: var size, Anchor: var anchor } => new(size.Width - anchor.X - 1, size.Height - anchor.Y - 1, anchor.X, anchor.Y),
+            Magnify { Inset: var inset } => new(float.Abs(inset)),
+            Effect or ColorFilter => Vector4.Zero,
         };
 
     internal virtual PaintInputs Inputs => default;
@@ -215,9 +196,9 @@ public closed record Filter {
     }
 
     public sealed record Effect : Filter {
-        private readonly RuntimeEffect _effect;
+        private readonly RuntimeEffect<SKColorFilter> _effect;
 
-        private Effect(RuntimeEffect effect) => _effect = effect;
+        private Effect(RuntimeEffect<SKColorFilter> effect) => _effect = effect;
 
         internal override PaintInputs Inputs => _effect.Inputs;
 
@@ -225,11 +206,11 @@ public closed record Filter {
         public static Fin<Effect> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
             HashMap<string, Material> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
             HashMap<string, SKRuntimeEffectChild> nativeChildren = default)
-            => RuntimeEffect.Validated(SKRuntimeEffect.CreateColorFilter, static (program, values, effects) => program.ToColorFilter(values, effects),
+            => RuntimeEffect<SKColorFilter>.Validated(SKRuntimeEffect.CreateColorFilter, static (program, values, effects, _) => program.ToColorFilter(values, effects),
                 sksl, colors, lengths, children, uniforms, nativeChildren).Map(static effect => new Effect(effect));
 
         private protected override Option<SKImageFilter> Built(PaintTarget target, SKImageFilter? input, SKShaderTileMode blurTile)
-            => _effect.Bound(target, SKMatrix.Identity, static (program, uniforms, children) => program.ToColorFilter(uniforms, children))
+            => _effect.Bound(target, SKMatrix.Identity)
                 .Map(filter => filter.Using(owned => SKImageFilter.CreateColorFilter(owned, input)));
     }
 

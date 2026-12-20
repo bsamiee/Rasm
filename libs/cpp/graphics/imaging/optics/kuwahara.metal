@@ -69,11 +69,11 @@ inline auto calmest(const Moments moments) -> float4 {
 }
 
 template <typename Sample>
-inline auto prefix_span(const Sample sample, const int low, const int high, const int edge, const float extra) -> float4 {
+inline auto prefix_span(const Sample sample, const int low, const int high, const bool backward, const float extra) {
     const float4 first = sample(low);
     const float4 last = sample(high);
     const float4 span = last - first;
-    const auto border = [&] { return edge == low ? sample(low + 1) - first : last - sample(high - 1); };
+    const auto border = [&] { return backward ? sample(low + 1) - first : last - sample(high - 1); };
     return extra > 0.0F ? metal::fma(float4(extra), border(), span) : span;
 }
 
@@ -127,11 +127,12 @@ inline auto reduce_sectors(const Sector_state& state, const float sharpness) -> 
         const float4 mean_r = sums[0] * share;
         const float4 mean_g = sums[1] * share;
         const float4 mean_b = sums[2] * share;
-        const float4 variance =
-            metal::max(squares[0] * share - mean_r * mean_r, 0.0F) + metal::max(squares[1] * share - mean_g * mean_g, 0.0F) + metal::max(squares[2] * share - mean_b * mean_b, 0.0F);
+        const auto variance_of = [&](const uint channel, const float4 mean) { return metal::max(metal::fma(-mean, mean, squares[channel] * share), 0.0F); };
+        const float4 variance = variance_of(0U, mean_r) + variance_of(1U, mean_g) + variance_of(2U, mean_b);
         const float4 tone = 0.25F + metal::max((mean_r + mean_g + mean_b) * (1.0F / 3.0F), 0.0F);
-        const float4 normalized = metal::min(28.0F * metal::fast::sqrt(variance) / tone, 16.0F);
-        return share / (1.0F + metal::fast::powr(metal::max(normalized, FLT_MIN), float4(sharpness)));
+        const float4 deviation = 28.0F * metal::sqrt(variance) / tone;
+        const float4 response = sharpness * metal::log2(metal::max(deviation, FLT_MIN));
+        return share * metal::exp2(-metal::max(response, 0.0F)) / (1.0F + metal::exp2(-metal::abs(response)));
     };
     const float4 near = weighted(state.near, state.near_squares);
     const float4 far = weighted(state.far, state.far_squares);
@@ -150,15 +151,24 @@ inline auto reduce_sectors(const Sector_state& state, const float sharpness) -> 
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
     const bool raw = window.square_values != 0U;
-    const int count = window.reach + 1;
+    const uint count = uint(window.reach) + 1U;
     const float2 axis = float2(window.across, window.down);
     const float2 first = float2(position) + 0.5F - float(window.reach) * axis;
-    const int stride = raw ? 1 : 2;
-    const auto totals = fold(0U, uint(count), uint(stride), metal::float2x4(0.0F), [&](const uint tap, const metal::float2x4 sum) {
-        const float share = float(metal::min(count - int(tap), stride));
-        const float2 at = first + (float(tap) + 0.5F * (share - 1.0F)) * axis;
-        const float4 value = share * values.sample(linear_clamp, at);
-        return metal::float2x4(sum[0] + value, sum[1] + (raw ? value * value : share * squares.sample(linear_clamp, at)));
+    const uint stride = raw ? 1U : 2U;
+    const auto sample = [&](const float2 at, const float mass) {
+        const float4 value = values.sample(linear_clamp, at);
+        return mass * metal::float2x4(value, raw ? value * value : squares.sample(linear_clamp, at));
+    };
+    const uint along = uint(window.down == 1);
+    const bool cardinal = (window.across == 1 && window.down == 0) || (window.across == 0 && window.down == 1);
+    const int offset = int(position[along]) - window.reach;
+    const int length = int(texture_extent(values)[along]);
+    const uint inner = cardinal ? uint(metal::clamp(-offset, 0, int(count))) : 0U;
+    const uint end = cardinal ? uint(metal::clamp(length - offset, int(inner), int(count))) : count;
+    const auto edge = [&](const uint tap, const uint amount) { return amount > 0U ? sample(first + float(tap) * axis, float(amount)) : metal::float2x4(0.0F); };
+    const auto totals = fold(inner, end, stride, edge(0U, inner) + edge(count - 1U, count - end), [&](const uint tap, const metal::float2x4 sum) {
+        const float share = float(metal::min(end - tap, stride));
+        return sum + sample(first + (float(tap) + 0.5F * (share - 1.0F)) * axis, share);
     });
     const float scale = 1.0F / float(count);
     mean.write(totals[0] * scale, position);
@@ -196,9 +206,9 @@ inline auto reduce_sectors(const Sector_state& state, const float sharpness) -> 
         const float2 extra = float2(metal::abs(end - edge));
         const auto strip = [&](const int y) __attribute__((always_inline)) {
             const auto prefix = [&](const int x) { return x == 0 || y == 0 ? float4(0.0F) : table.read(uint2(int2(x, y) - 1)); };
-            return prefix_span(prefix, low.x, high.x, edge.x, extra.x);
+            return prefix_span(prefix, low.x, high.x, direction.x < 0, extra.x);
         };
-        return prefix_span(strip, low.y, high.y, edge.y, extra.y) / area;
+        return prefix_span(strip, low.y, high.y, direction.y < 0, extra.y) / area;
     };
     const auto moments = [&](const int2 direction) { return metal::float2x4(box_mean(integral, direction), box_mean(squares, direction)); };
     const float4 paint = reach == 0 ? source.read(position) : calmest(moments);
@@ -220,15 +230,13 @@ inline auto reduce_sectors(const Sector_state& state, const float sharpness) -> 
         const metal::float2x2 axes = metal::float2x2(frame.xy / frame.z, float2(-frame.y, frame.x) / frame.w);
         const metal::float2x2 form = axes * metal::transpose(axes);
         const float area = 1.0F / (frame.z * frame.z * frame.w * frame.w);
-        const int stride = metal::max(1, int(metal::ceil(metal::fast::sqrt(frame.z * frame.w) / 6.0F)));
-        const int bottom = int(metal::fast::length(frame.zw * frame.yx) + 1e-3F);
-        const auto row = [&](const int down) __attribute__((always_inline)) -> int3 {
+        const int bottom = int(metal::ceil(metal::length(frame.zw * frame.yx)));
+        const auto row = [&](const int down) -> int2 {
             const float middle = -form[0].y * float(down);
-            const float reach = metal::fast::sqrt(metal::max(form[0].x - area * float(down * down), 0.0F));
-            const float2 ends = (middle + float2(-reach, reach)) / form[0].x + float2(-1e-3F, 1e-3F);
-            const int low = int(metal::ceil(ends.x / float(stride))) * stride;
-            const int high = int(metal::floor(ends.y / float(stride))) * stride;
-            return int3(low, down, high);
+            const float dy = float(down);
+            const float reach = metal::sqrt(metal::max(metal::fma(-area * dy, dy, form[0].x), 0.0F));
+            const float2 ends = (middle + float2(-reach, reach)) / form[0].x;
+            return int2(metal::floor(ends.x), metal::ceil(ends.y));
         };
         const auto weights = sector_weights();
         const auto tap = [&](const int2 offset) __attribute__((always_inline)) -> float3 {
@@ -236,12 +244,12 @@ inline auto reduce_sectors(const Sector_state& state, const float sharpness) -> 
             return metal::mix(straight, unpremultiply(sample).rgb, metal::saturate(sample.a / pixel.a));
         };
         const Sector_state center = gathered(Sector_state{}, weights(float2(0.0F)) * 0.5F, metal::float2x3(straight, straight));
-        const auto sectors = fold(0U, uint(bottom + 1), uint(stride), center, [&](const uint y, const Sector_state held) {
-            const int3 span = row(int(y));
-            const int low = y == 0U ? stride : span.x;
-            const uint columns = span.z >= low ? uint(1 + (span.z - low) / stride) : 0U;
+        const auto sectors = fold(0U, uint(bottom + 1), 1U, center, [&](const uint y, const Sector_state held) {
+            const int2 span = row(int(y));
+            const int low = y == 0U ? 1 : span.x;
+            const uint columns = uint(metal::max(0, span.y - low + 1));
             return fold(0U, columns, 1U, held, [&](const uint x, const Sector_state sum) {
-                const int2 at(low + int(x) * stride, span.y);
+                const int2 at(low + int(x), int(y));
                 const float2 disk = float2(at) * axes;
                 return metal::length_squared(disk) <= 1.0F ? gathered(sum, weights(disk), metal::float2x3(tap(at), tap(-at))) : sum;
             });
@@ -285,7 +293,7 @@ inline auto reduce_sectors(const Sector_state& state, const float sharpness) -> 
         const auto draw = [&](const int2 shift) { return unit_draws(int4(cell + shift, 0, 0), 0x42727368U).x; };
         return metal::mix(metal::mix(draw(int2(0, 0)), draw(int2(1, 0)), smooth.x), metal::mix(draw(int2(0, 1)), draw(int2(1, 1)), smooth.x), smooth.y);
     };
-    constexpr uint steps = 8U;
+    const uint steps = uint(metal::max(1.0F, metal::ceil(brush.length / metal::max(brush.bristle, 1.0F))));
     const float reach = brush.length / float(steps);
 
     struct Trace {
@@ -311,7 +319,7 @@ inline auto reduce_sectors(const Sector_state& state, const float sharpness) -> 
     };
     const auto painted = [&] {
         const float4 sum = agreed(int2(0, 0)) + agreed(int2(1, 0)) + agreed(int2(0, 1)) + agreed(int2(1, 1));
-        const float gain = brush.impasto > 0.0F && brush.length > 0.0F ? relief() : 1.0F;
+        const float gain = brush.impasto > 0.0F && brush.length > 0.0F && brush.bristle >= 1.0F ? relief() : 1.0F;
         return brush_finish(source, float4(safe_div(sum.rgb, float3(sum.a), straight) * (gain * pixel.a), pixel.a), position, brush.finish);
     };
     output.write(pixel.a > 0.0F ? painted() : pixel, position);

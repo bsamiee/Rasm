@@ -421,7 +421,7 @@ file sealed class ObjectSnapshotStore(Seq<ObjectSnapshot> initial) {
             => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Match(Some: RestoreDocument, None: static () => unit);
 
         Fin<Unit> RestoreDocument(RhinoDoc open)
-            => Calls.Each(Entries, (entry, index) => entry.Restore(open, index)).Map(unit);
+            => Calls.Each(Entries, (entry, index) => entry.Restore(open, index)).Map(static _ => unit);
     }
 
     private void Capture(RhinoReplaceObjectEventArgs args) {

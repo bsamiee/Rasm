@@ -1,3 +1,5 @@
+using Eto.Drawing;
+using Eto.Forms;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.Traversals;
@@ -70,16 +72,16 @@ public sealed record PrintWidthDialog(LocalizeStringPair Title) : StockDialog<Pl
     public Option<LocalizeStringPair> Message { get; init; }
 
     internal override IO<PlotWeight> Shown(Option<RhinoDoc> owner)
-        => StockDialog.Answered(() => Conversions.Present(Dialogs.ShowPrintWidths(
-            Title.Local, Conversions.Unset(Message.Map(static said => said.Local)), Initial.IfNone(PlotWeight.Default).ToHost())).Map(PlotWeight.FromHost));
+        => StockDialog.Modal(owner, () => new Rhino.UI.Forms.PrintWidthDialog(Title.Local, Conversions.Unset(Message.Map(static said => said.Local)), Initial.IfNone(PlotWeight.Default).ToHost()),
+            static dialog => PlotWeight.FromHost(dialog.SelectedWidth));
 }
 
 public sealed record PaletteDialog(ColorList Palette) : StockDialog<ColorListEntry> {
-    public Option<Eto.Drawing.Color> Initial { get; init; }
+    public Option<Color> Initial { get; init; }
     public bool Alpha { get; init; }
 
     internal override IO<ColorListEntry> Shown(Option<RhinoDoc> owner)
-        => use(() => new ColorListDialog { ColorList = Palette, Color = Initial.IfNone(Eto.Drawing.Colors.White), AllowAlpha = Alpha })
-            .Bind(dialog => StockDialog.Answered(() => dialog.ShowDialog(StockDialog.Parent(owner)) is Eto.Forms.DialogResult.Ok ? Optional(dialog.SelectedEntry) : None))
+        => use(() => new ColorListDialog { ColorList = Palette, Color = Initial.IfNone(Colors.White), AllowAlpha = Alpha })
+            .Bind(dialog => StockDialog.Answered(() => dialog.ShowDialog(StockDialog.Parent(owner)) is DialogResult.Ok ? Optional(dialog.SelectedEntry) : None))
             .Bracket();
 }

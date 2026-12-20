@@ -10,6 +10,8 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.States;
 using Rasm.RhinoCommon.Documents.Tables;
+using Rasm.Storage.Serialization;
+using Rasm.Storage.Watching;
 using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
@@ -143,7 +145,7 @@ public static class UserText {
     // --- [MAPS]
 
     public static HashMap<EqStringOrdinalIgnoreCase, string, string> Of(NameValueCollection bag)
-        => toHashMap<EqStringOrdinalIgnoreCase, string, string>(Conversions.Rows(bag.AllKeys).Choose(key => Optional(bag[key]).Map(value => (key, value))));
+        => toHashMap<EqStringOrdinalIgnoreCase, string, string>(Conversions.Rows(bag.AllKeys).Choose(key => Conversions.Present(bag[key]).Map(value => (key, value))));
 
     public static HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> Replacing(
         HashMap<EqStringOrdinalIgnoreCase, string, string> held, HashMap<EqStringOrdinalIgnoreCase, string, string> desired)
@@ -200,55 +202,26 @@ public static class UserText {
     public static IO<Unit> Write(TextOwner owner, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Option<KeyName> section = default) => Apply(owner, edits, section).Map(unit);
 
     public static IO<Unit> Write(RhinoDoc doc, ComponentRef<Layer> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => WriteComponent(
-            Layers.Table.Find(doc, address),
-            static live => {
-                Layer staged = new();
-                staged.CopyAttributesFrom(live);
-                return staged;
-            },
-            static row => row,
-            (live, staged) => doc.Layers.Modify(staged, live.Index, quiet: true),
-            edits);
+        => WriteTable(doc, Layers.Table, address, edits, static held => held);
+
+    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<PageViewGroup> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
+        => WriteTable(doc, PageViewGroups.Table, address, edits, static held => held);
+
+    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<DimensionStyle> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
+        => WriteTable(doc, DimensionStyles.Table, address, edits, static held => held);
+
+    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<HatchPattern> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
+        => WriteTable(doc, HatchPatterns.Table, address, edits, static held => held);
+
+    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<Linetype> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
+        => WriteTable(doc, Linetypes.Table, address, edits, static held => held);
 
     public static IO<Unit> Write(RhinoDoc doc, ComponentRef<Group> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
         => Groups.Find(doc, address).Bind(group => Apply(group, edits, None).Map(unit)).OnMainThread;
 
-    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<PageViewGroup> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => WriteComponent(
-            PageViewGroups.Table.Find(doc, address),
-            static live => {
-                PageViewGroup staged = new();
-                staged.CopyAttributesFrom(live);
-                return staged;
-            },
-            static row => row,
-            (live, staged) => doc.PageViewGroups.Modify(staged, live.Index, quiet: true),
-            edits);
-
-    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<DimensionStyle> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => WriteComponent(
-            DimensionStyles.Table.Find(doc, address),
-            static live => live.Duplicate(),
-            static row => row,
-            (live, staged) => doc.DimStyles.Modify(staged, live.Index, quiet: true),
-            edits);
-
-    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<HatchPattern> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => WriteComponent(
-            HatchPatterns.Table.Find(doc, address),
-            static live => new(live),
-            static row => row,
-            (live, staged) => doc.HatchPatterns.Modify(staged, live.Index, quiet: true),
-            edits);
-
-    public static IO<Unit> Write(RhinoDoc doc, ComponentRef<Linetype> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
-        => WriteComponent(
-            Linetypes.Table.Find(doc, address),
-            static live => new(live),
-            static row => row,
-            (live, staged) => doc.Linetypes.Modify(staged, live.Index, quiet: true),
-            edits);
+    private static IO<Unit> WriteTable<T>(RhinoDoc doc, Table<T> table, ComponentRef<T> address,
+        HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits, Func<T, TextOwner> owner) where T : ModelComponent
+        => table.Put(doc, Some(address), [Staged(edits, owner)]).Map(unit);
 
     public static IO<Unit> Write(RhinoDoc doc, ComponentRef<Material> address, HashMap<EqStringOrdinalIgnoreCase, string, Option<string>> edits)
         => WriteComponent(
@@ -321,7 +294,7 @@ public static class UserText {
                     Conversions.Rows(entryNames(name)).Choose(entry => Conversions.Present(sectionValue(name, entry)).Map(found => (entry, found)))),
                 None: () => toHashMap<EqStringOrdinalIgnoreCase, string, string>(
                     toSeq(Enumerable.Range(0, count)).Choose(index => key(index) is var full && !full.Contains(KeyName.Separator, StringComparison.Ordinal)
-                        ? Some((full, value(index)))
+                        ? Conversions.Present(value(index)).Map(found => (full, found))
                         : None)));
 
             IO<Unit> Write(Seq<(string Key, Option<string> Value)> changes)

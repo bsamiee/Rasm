@@ -1,6 +1,6 @@
 using System.Drawing;
 using System.Numerics;
-using Rasm.Drafting;
+using Rasm.Drafting.Linework;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;

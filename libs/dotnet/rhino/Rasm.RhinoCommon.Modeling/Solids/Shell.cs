@@ -49,21 +49,20 @@ public closed record Shell : IOperation<Brep, ShellShapes> {
 
     public IO<ShellShapes> Run(Conditions conditions, Brep brep)
         => Calls.OnGeometry([brep], this switch {
-            Hollow or Inset when !Validator.TryValidateObject(this, new(this), validationResults: null, validateAllProperties: true) =>
+            Hollow { Thickness: not (> 0d and < double.PositiveInfinity) } or Inset { Distance: not (> 0d and < double.PositiveInfinity) } =>
                 IO.fail<ShellShapes>(Fault.Of(RhinoReason.OutOfRange, this)),
             Offset { Distance: var distance, Solid: var solid, Extend: var extend, Shrink: var shrink } =>
-                (from answered in IO.lift(() => (
+                (from answered in Shapes.Captured(() => (
                     Offsets: Brep.CreateOffsetBrep(brep, distance, solid, extend, shrink, conditions.Tolerances.Absolute, out Brep[] blends, out Brep[] walls),
                     Blends: blends,
-                    Walls: walls))
-                 from parts in Scopes.Acquired(Scopes.Transfer(Seq(
-                    Calls.Many(() => answered.Offsets),
-                    Calls.Many(() => answered.Blends ?? [], minimum: 0),
-                    Calls.Many(() => answered.Walls ?? [], minimum: 0))), static sets => IO.lift(() => sets.Flatten().Iter(static piece => piece.Dispose())))
-                 from offsets in solid ? parts[0].MapM(BrepEdit.Outward) : IO.pure(parts[0])
+                    Walls: walls), static made => [.. made.Offsets ?? [], .. made.Blends ?? [], .. made.Walls ?? []])
+                 from made in Calls.Many(() => answered.Offsets)
+                 from blends in Calls.Many(() => answered.Blends ?? [], minimum: 0)
+                 from walls in Calls.Many(() => answered.Walls ?? [], minimum: 0)
+                 from offsets in solid ? made.MapM(BrepEdit.Outward) : IO.pure(made)
                  select new ShellShapes(offsets) {
-                     Blends = parts[1],
-                     Walls = parts[2],
+                     Blends = blends,
+                     Walls = walls,
                      Findings = TopologyFindings(offsets, expectSolid: solid),
                  }).BracketFail(),
             Hollow { OpenFaces: var faces, Thickness: var thickness } =>
@@ -91,7 +90,6 @@ public closed record Shell : IOperation<Brep, ShellShapes> {
             : [];
         Seq<Point3d> nonManifold = pieces
             .Bind(static brep => toSeq(brep.Edges).Filter(static edge => edge.Valence is EdgeAdjacency.NonManifold).Map(static edge => edge.PointAt(edge.Domain.Mid))).Strict();
-        return ((naked.IsEmpty ? Seq<Finding>() : Seq<Finding>(new Finding.Located(DefectKind.NakedEdges, naked)))
-            + (nonManifold.IsEmpty ? Seq<Finding>() : Seq<Finding>(new Finding.Located(DefectKind.NonManifoldEdges, nonManifold)))).Strict();
+        return Finding.Locations((DefectKind.NakedEdges, naked), (DefectKind.NonManifoldEdges, nonManifold));
     }
 }

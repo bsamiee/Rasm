@@ -33,7 +33,7 @@ internal sealed partial class Scanner {
         (from accepted in Scopes.Acquired(
              IO.lift(() => Conversions.Rows(RealtimeDisplayMode.RegisterDisplayModes(assembly, owner)).Map(static mode => mode.GetType()).Strict()),
              registered => unless(registered.IsEmpty,
-                 IO.lift(() => RealtimeDisplayMode.UnregisterDisplayModes(new ScannedAssembly(assembly, [.. registered]), owner))).As())
+                 IO.lift(() => RealtimeDisplayMode.UnregisterDisplayModes(new ScannedAssembly([.. registered]), owner))).As())
          let missing = toSeq(assembly.GetExportedTypes().Except(accepted)).Strict()
          from complete in IO.lift(Fault.Unless(missing.IsEmpty, RhinoReason.Declined, missing))
          select unit).Scoped());
@@ -48,21 +48,7 @@ internal sealed partial class Scanner {
         });
 }
 
-file sealed class ScannedAssembly(Assembly body, Type[] types) : Assembly {
-    public override string? FullName => body.FullName;
-
-    public override string Location => body.Location;
-
-    public override AssemblyName GetName() => body.GetName();
-
-    public override AssemblyName GetName(bool copiedName) => body.GetName(copiedName);
-
-    public override object[] GetCustomAttributes(bool inherit) => body.GetCustomAttributes(inherit);
-
-    public override object[] GetCustomAttributes(Type attributeType, bool inherit) => body.GetCustomAttributes(attributeType, inherit);
-
-    public override bool IsDefined(Type attributeType, bool inherit) => body.IsDefined(attributeType, inherit);
-
+file sealed class ScannedAssembly(Type[] types) : Assembly {
     public override Type[] GetExportedTypes() => types;
 }
 
@@ -72,7 +58,7 @@ public static class Registrations {
 
     // --- [STATE]
 
-    private static readonly Atom<(HashSet<Guid> Registered, bool Added)> s_userData = Atom((HashSet<Guid>(), false));
+    private static readonly Ref<HashSet<Guid>> s_userData = Ref(HashSet<Guid>());
 
     // --- [ASSEMBLY]
 
@@ -102,20 +88,15 @@ public static class Registrations {
         => new Registration.Direct(static plugIn =>
             typeof(T).Assembly == plugIn.Assembly && typeof(T).IsVisible && !typeof(T).IsAbstract
                 ? unitIO
-                : from name in IO.lift(Conversions.Required(typeof(T).FullName, subject: typeof(T)))
-                  let id = Optional(typeof(T).GetCustomAttribute<ClassIdAttribute>(inherit: false))
-                      .Bind(static attribute => Conversions.Present(attribute.Id))
-                      .IfNone(typeof(T).GUID)
-                  from claimed in s_userData.SwapIO(state => state.Registered.Contains(id)
-                      ? (state.Registered, false)
-                      : (state.Registered.Add(id), true))
-                  from registered in when(claimed.Added,
-                      IO.lift(() => {
-                          RegisterNative(owner: null, name, typeof(T).GUID, id);
-                          RegisterType(owner: null, typeof(T));
-                      }).OnMainThread
-                      | @catch(error => s_userData.SwapIO(state => (state.Registered.Remove(id), false)).Bind(_ => IO.fail<Unit>(error)))).As()
-                  select unit);
+                : (from name in IO.lift(Conversions.Required(typeof(T).FullName, subject: typeof(T)))
+                   let id = ClassIdAttribute.GetGuid(typeof(T))
+                   from prior in s_userData.Exchange(registered => registered.TryAdd(id))
+                   from registered in unless(prior.Contains(id),
+                       IO.lift(() => {
+                           RegisterNative(owner: null, name, typeof(T).GUID, id);
+                           Rhino.DocObjects.Custom.UserData.RegisterType(typeof(T));
+                       }) | @catch(error => s_userData.Exchange(held => held.Remove(id)).Bind(_ => IO.fail<Unit>(error)))).As()
+                   select unit).Uninterrupted.OnMainThread);
 
     public static Registration CustomObject<T>() where T : RhinoObject, new() => new Registration.Direct(static _ => use(static () => new T()).Map(unit).Bracket());
 
@@ -123,21 +104,13 @@ public static class Registrations {
 
     // --- [REGISTRATION]
 
-    internal static IO<Unit> Register(PlugIn plugIn, Assembly body, Seq<Registration> rows)
+    internal static IO<Unit> Register(PlugIn plugIn, Seq<Registration> rows)
         => toSeq(rows.OfType<Registration.Scan>().GroupBy(static row => row.Scanner))
-            .MapM(group => Scanned(body, group.Key, toSeq(group)))
-            .Bind(_ => toSeq(rows.OfType<Registration.Direct>()).MapM(row => row.Register(plugIn)))
-            .Map(unit);
-
-    private static IO<Unit> Scanned(Assembly body, Scanner scanner, Seq<Registration.Scan> rows)
-        => rows.MapM(static row => row.Prepared)
-            .Bind(static _ => IO.lift(static () => Session.Product))
-            .Bind(owner => scanner.Register(owner, new ScannedAssembly(body, [.. rows.Map(static row => row.Type).Distinct()])));
+            .IterM(group => toSeq(group).IterM(static row => row.Prepared)
+                >> group.Key.Register(plugIn.Id, new ScannedAssembly([.. group.Select(static row => row.Type).Distinct()])))
+            >> toSeq(rows.OfType<Registration.Direct>()).IterM(row => row.Register(plugIn));
 
     // --- [HOST_MEMBERS]
-
-    [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "RegisterType")]
-    private static extern void RegisterType(UserData? owner, Type type);
 
     [UnsafeAccessor(UnsafeAccessorKind.StaticMethod, Name = "ON_UserData_RegisterCustomUserData")]
     private static extern void RegisterNative([UnsafeAccessorType("UnsafeNativeMethods, RhinoCommon")] object? owner, string name, Guid type, Guid classId);

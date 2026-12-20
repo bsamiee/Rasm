@@ -3,6 +3,7 @@ using Microsoft.VisualStudio.Threading;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Storage.Digests;
 using Rasm.RhinoCommon.UI;
 using Rasm.Traversals;
 using Rhino;
@@ -44,16 +45,18 @@ public sealed record MeshRequest(MeshType Type, ViewportInfo Viewport) {
             select value).Bracket();
 
     private IO<Option<RenderMeshes>> Finished(RhinoObject rhinoObject, Seq<InstanceObject> ancestry)
-        => IO.lift(() => Read(rhinoObject, ancestry)).Bind(read => (read.Out.HasFlag(RenderMeshProvider.Flags.Canceled), read.Out.HasFlag(RenderMeshProvider.Flags.Incomplete)) switch {
-            (true, _) => IO.lift(() => read.Value?.Dispose()).Bind(static _ => IO.fail<Option<RenderMeshes>>(Errors.Cancelled)),
-            (false, true) => IO.lift(() => read.Value?.Dispose()).Map(static _ => Option<RenderMeshes>.None),
-            (false, false) => IO.lift(() => Conversions.Required(read.Value, subject: rhinoObject.Id).Map(Some)),
-        }).Uninterrupted;
+        => IO.lift(() => {
+            RenderMeshProvider.Flags flags = Flags;
+            RenderMeshes? meshes = rhinoObject.RenderMeshes(Type, Viewport, [.. ancestry], ref flags, Requester.ValueUnsafe(), Display.ValueUnsafe());
+            return (flags & (RenderMeshProvider.Flags.Canceled | RenderMeshProvider.Flags.Incomplete)) is 0
+                ? Conversions.Required(meshes, subject: rhinoObject.Id).Map(Some)
+                : Discarded(meshes, flags.HasFlag(RenderMeshProvider.Flags.Canceled));
 
-    private (RenderMeshes? Value, RenderMeshProvider.Flags Out) Read(RhinoObject rhinoObject, Seq<InstanceObject> ancestry) {
-        RenderMeshProvider.Flags flags = Flags;
-        return (rhinoObject.RenderMeshes(Type, Viewport, [.. ancestry], ref flags, Requester.ValueUnsafe(), Display.ValueUnsafe()), flags);
-    }
+            static Fin<Option<RenderMeshes>> Discarded(RenderMeshes? meshes, bool canceled) {
+                meshes?.Dispose();
+                return canceled ? Errors.Cancelled : Option<RenderMeshes>.None;
+            }
+        });
 }
 
 public sealed record MeshBuild(Seq<Instance> Instances, UInt128 Inputs, RenderMeshProvider.Flags Flags);
@@ -108,8 +111,8 @@ file sealed class ProviderHost(MeshProvider provider) : RenderMeshProvider {
             from previous in IO.lift(() => toSeq(previousPrimitives).Strict())
             from built in provider.Build(request, doc, objectId, Conversions.Rows(ancestry), previous)
             let hash = uint.CreateTruncating(ContentKeys.Of("defined-mesh", stream => stream.Integer(previousPrimitives.Hash).Id(ProviderId).Integer(built.Inputs)))
-            from meshes in IO.lift(() => new RenderMeshes(doc, objectId, ProviderId, hash, (uint)built.Flags)).Bind(made => IO.lift(() => built.Instances.Iter(made.AddInstance)).Map(_ => made)
-                .Catch(error => IO.lift(made.Dispose) >> IO.fail<RenderMeshes>(error)).As())
+            from meshes in Scopes.Transfer(() => new RenderMeshes(doc, objectId, ProviderId, hash, (uint)built.Flags),
+                made => IO.lift(() => built.Instances.Iter(made.AddInstance)).Map(_ => made))
             select (Some(meshes), built.Flags)).IfFail((None, request.Flags));
         flags = answer.Flags;
         return answer.Meshes.ValueUnsafe();

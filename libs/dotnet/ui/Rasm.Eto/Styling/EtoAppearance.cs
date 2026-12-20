@@ -1,5 +1,4 @@
 using System.Globalization;
-using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
 using Eto;
 using Eto.Drawing;
@@ -32,11 +31,8 @@ public static class EtoAppearance {
         float ControlHeight,
         NodaTime.Duration Repeat);
 
-    private sealed record CachedAppearance(MeasuredMetrics Metrics, HostAppearance Value);
-
     private static readonly Atom<long> s_version = Atom(0L);
     private static readonly Atom<Option<MeasuredMetrics>> s_metrics = Atom(Option<MeasuredMetrics>.None);
-    private static readonly ConditionalWeakTable<Control, Atom<Option<CachedAppearance>>> s_controls = [];
 
     // --- [READING]
 
@@ -52,33 +48,19 @@ public static class EtoAppearance {
     }
 
     public static IO<HostAppearance> Read(Control control, Shaping shaping)
-        => IO.lift(() => PaneHost.OnUi(() => {
-            CultureInfo culture = CultureInfo.CurrentUICulture;
-            long version = s_version.Value;
-            Skia.Styling.Palette palette = new(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight));
-            HashSet<DisplayChoice> choices = Wpf(control) ? Chosen() : OperatingSystem.IsMacOS() ? AppKitAppearance.Choices : [];
-            MeasuredMetrics metrics = Metrics(culture.Name, version);
-            Atom<Option<CachedAppearance>> slot = s_controls.GetValue(control, static _ => Atom(Option<CachedAppearance>.None));
-            return slot.Value
-                .Filter(cached => cached.Metrics == metrics && cached.Value.Palette == palette && cached.Value.Choices == choices)
-                .Map(cached => cached.Value with { Shaping = shaping })
-                .IfNone(() => {
-                    HostAppearance built = new(
-                        palette,
-                        metrics.Face,
-                        metrics.Size,
-                        metrics.ControlHeight,
-                        Rounding.Standard.Share,
-                        metrics.Repeat,
-                        new QuantityFormat(culture),
-                        shaping) {
-                        CodeFace = metrics.Code,
-                        Choices = choices,
-                    };
-                    _ = slot.Swap(_ => Some(new CachedAppearance(metrics, built)));
-                    return built;
-                });
-        }));
+        => IO.lift(() => PaneHost.OnUi(() => OperatingSystem.IsMacOS() && control.ControlObject is AppKit.NSView view
+            ? AppKitAppearance.Read(view, shaping).RunSafe()
+            : ReadEto(control, shaping)));
+
+    private static Fin<HostAppearance> ReadEto(Control control, Shaping shaping) {
+        CultureInfo culture = CultureInfo.CurrentUICulture;
+        MeasuredMetrics metrics = Metrics(culture.Name, s_version.Value);
+        Skia.Styling.Palette palette = new(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight));
+        return new HostAppearance(palette, metrics.Face, metrics.Size, metrics.ControlHeight, Rounding.Standard.Share, metrics.Repeat, new QuantityFormat(culture), shaping) {
+            CodeFace = metrics.Code,
+            Choices = Wpf(control) ? Chosen() : OperatingSystem.IsMacOS() ? AppKitAppearance.Choices : [],
+        };
+    }
 
     private static MeasuredMetrics Metrics(string culture, long version) {
         Font font = SystemFonts.Default();

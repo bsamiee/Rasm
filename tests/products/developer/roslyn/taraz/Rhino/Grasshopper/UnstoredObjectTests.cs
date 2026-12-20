@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Grasshopper;
 
-public sealed class UnstoredObjectTests : CodeFixVerifier<UnstoredObjectRule, RhinoCodeFix, CSharpCodeFixTest<UnstoredObjectRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class UnstoredObjectTests : CodeFixVerifier<RegistrationRule, RhinoCodeFix, CSharpCodeFixTest<RegistrationRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task RegistrationRequiresAConstructedTypeAndRoundTripsStillRequireTheReaderAndWriter()
         => VerifyAnalyzerAsync("""
@@ -108,5 +108,5 @@ public sealed class UnstoredObjectTests : CodeFixVerifier<UnstoredObjectRule, Rh
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Offset"));
+        Diagnostic("TRZ2306").WithLocation(0).WithArguments("Offset"));
 }

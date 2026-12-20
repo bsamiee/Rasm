@@ -15,17 +15,13 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         Sentinels sentinels = new(host, host.Table(static start => new LanguageExtSymbols(start)), host.Table(static start => new ThinktectureSymbols(start)));
         IEnumerable<Diagnostic> ReportFallback(IOperation operation, OperationAnalysisContext _)
-            => sentinels.EmptyFallback(operation) is { } empty
+            => sentinels.EmptyFallback(operation) is { } empty && !IsCapturedAsSyntax(operation, host)
                 ? [Diagnostic.Create(Descriptors.Sentinel, operation.Syntax.GetLocation(), operation.Syntax, empty.Syntax, sentinels.Remedy)]
                 : [];
         return [
             new AnalyzerAction.Operation([OperationKind.Coalesce], ReportFallback),
-            .. sentinels.FallbackMethods.IsEmpty ? [] : new AnalyzerAction[] { new AnalyzerAction.MemberReference(sentinels.FallbackMethods, ReportFallback) },
-            new AnalyzerAction.OperationBlock(block =>
-                from initializer in block.OperationBlocks.OfType<IParameterInitializerOperation>()
-                where sentinels.IsReadAsAbsent(initializer, block.OperationBlocks)
-                select Diagnostic.Create(
-                    Descriptors.Sentinel, initializer.Parameter.Locations.FirstOrDefault(), initializer.Parameter.ContainingSymbol.Name, initializer.Value.Syntax, sentinels.Remedy)),
+            new AnalyzerAction.MemberReference(sentinels.FallbackMethods, ReportFallback),
+            new AnalyzerAction.OperationBlock(sentinels.DefaultArguments),
             new AnalyzerAction.CompilationEnd(() => new StoredSentinels(sentinels)),
         ];
     }
@@ -41,7 +37,7 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
 
         internal sealed record Stored(ISymbol Member, ISymbol Parameter) : Fact;
 
-        internal sealed record Returned(ISymbol Member, ImmutableArray<Origin> Origins) : Fact;
+        internal sealed record Returned(ISymbol Member, Origin Source) : Fact;
 
         internal sealed record Created(SyntaxReference Site, string Name, ImmutableArray<(ISymbol? Member, ImmutableArray<Origin> Origins)> Values) : Fact;
     }
@@ -53,11 +49,6 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
 
         internal ImmutableArray<ISymbol> FallbackMethods { get; } = [
             .. package.Fallbacks.Concat(package.Matches.Where(match => IsSame(match.ContainingType, package.Option))),
-        ];
-
-        private ImmutableArray<IParameterSymbol> Fallbacks { get; } = [
-            .. package.Fallbacks.Concat(package.Matches.Where(match => IsSame(match.ContainingType, package.Option))).OfType<IMethodSymbol>().SelectMany(static method => method.Parameters)
-                .Where(static parameter => parameter.Type is not INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: > 0 }),
         ];
 
         private ImmutableArray<INamedTypeSymbol> IdentityTypes { get; } =
@@ -97,11 +88,14 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
 
         // --- [FALLBACKS]
 
+        private bool IsFallbackParameter(IParameterSymbol? parameter)
+            => parameter is { OriginalDefinition.Type: not INamedTypeSymbol { DelegateInvokeMethod.Parameters.Length: > 0 } } && IsOneOf(parameter.ContainingSymbol, FallbackMethods);
+
         internal IOperation? EmptyFallback(IOperation operation)
             => operation switch {
                 ICoalesceOperation { Value: var value, WhenNull: var otherwise } when IsEmptyText(otherwise) && !IsConcatenated(operation) && !IsBoundaryConversion(operation, value)
                     => otherwise,
-                IInvocationOperation call when call.Arguments.FirstOrDefault(argument => IsOneOf(argument.Parameter, Fallbacks)
+                IInvocationOperation call when call.Arguments.FirstOrDefault(argument => IsFallbackParameter(argument.Parameter)
                         && (Lambda(argument.Value) is { Body: var body } ? SingleOperation(body) : argument.Value) is { } result && IsEmptyText(result)) is { Value: var otherwise }
                     && !IsConcatenated(call) && !IsBoundaryConversion(call, Receiver(call))
                     => otherwise,
@@ -123,21 +117,35 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
                 };
 
         private static bool IsBoundaryConversion(IOperation value, IOperation? source)
-            => value.Parent is IReturnOperation { Parent: IBlockOperation { Operations.Length: 1, Parent: IMethodBodyOperation } }
+            => ExplicitParent(value) is IReturnOperation { Parent: IBlockOperation { Operations.Length: 1, Parent: IMethodBodyOperation } }
             && source is not null && SkipConversions(source) is IParameterReferenceOperation { Parameter.ContainingSymbol: IMethodSymbol { Parameters.Length: 1 } };
 
         private bool IsFallback(IOperation value)
             => ExplicitParent(value) switch {
                 ICoalesceOperation { WhenNull: var otherwise } => SkipConversions(otherwise) == value,
                 IArgumentOperation { Parameter: var parameter, Parent: var parent }
-                    => IsOneOf(parameter, Fallbacks) || (parent is IInvocationOperation { TargetMethod: var method } && IsOneOf(method, DefaultingReads)),
+                    => IsFallbackParameter(parameter) || (parent is IInvocationOperation { TargetMethod: var method } && IsOneOf(method, DefaultingReads)),
                 IReturnOperation result => FirstAncestor<IAnonymousFunctionOperation>(result, static _ => true)?.Parent is IDelegateCreationOperation handler && IsFallback(handler),
                 _ => false,
             };
 
         // --- [DEFAULTS]
 
-        internal bool IsReadAsAbsent(IParameterInitializerOperation initializer, ImmutableArray<IOperation> blocks)
+        internal IEnumerable<Diagnostic> DefaultArguments(OperationBlockAnalysisContext block) {
+            ImmutableArray<IParameterInitializerOperation> initializers = [.. block.OperationBlocks.OfType<IParameterInitializerOperation>()];
+            if (initializers.IsEmpty) return [];
+
+            ImmutableArray<IOperation> body = [
+                .. block.OperationBlocks.Where(static operation => operation is not (IAttributeOperation or IParameterInitializerOperation))
+                    .SelectMany(static operation => operation.DescendantsAndSelf()),
+            ];
+            return from initializer in initializers
+                   where IsReadAsAbsent(initializer, body)
+                   select Diagnostic.Create(
+                       Descriptors.Sentinel, initializer.Parameter.Locations.FirstOrDefault(), initializer.Parameter.ContainingSymbol.Name, initializer.Value.Syntax, Remedy);
+        }
+
+        private bool IsReadAsAbsent(IParameterInitializerOperation initializer, ImmutableArray<IOperation> body)
             => initializer is {
                 Parameter: { ContainingSymbol: IMethodSymbol { IsOverride: false } method } parameter, Value: var defaultValue,
             }
@@ -145,8 +153,6 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
             && !IsNullConstant(defaultValue)
             && !IsSame(parameter.Type, package.Option)
             && !parameter.GetAttributes().Any(attribute => IsOneOf(attribute.AttributeClass, CallerAttributes))
-            && blocks.Where(static block => block is not (IAttributeOperation or IParameterInitializerOperation)).SelectMany(static block => block.DescendantsAndSelf())
-                .ToImmutableArray() is var body
             && body.OfType<IConditionalOperation>().Any(conditional => conditional is { WhenTrue: var whenTrue, WhenFalse: { } whenFalse }
                 && ContainingBody(conditional) == Root(conditional)
                 && IsAbsentWhen(conditional.Condition, parameter, defaultValue) switch {
@@ -207,7 +213,7 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
         internal bool ReplacesMissing(IOperation value)
             => value.Type?.SpecialType is not SpecialType.System_String && SkipConversions(value) switch {
                 ICoalesceOperation => true,
-                IInvocationOperation call => IsOneOf(call.TargetMethod, DefaultingReads) || call.Arguments.Any(argument => IsOneOf(argument.Parameter, Fallbacks)),
+                IInvocationOperation call => IsOneOf(call.TargetMethod, DefaultingReads) || call.Arguments.Any(argument => IsFallbackParameter(argument.Parameter)),
                 _ => false,
             };
 
@@ -217,14 +223,8 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
                     => ComparedMember(left, right) ?? ComparedMember(right, left),
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.GreaterThan, LeftOperand: var left, RightOperand: var right } => LengthCompared(left, right),
                 IBinaryOperation { OperatorKind: BinaryOperatorKind.LessThan, LeftOperand: var left, RightOperand: var right } => LengthCompared(right, left),
-                IInvocationOperation { Instance: { } value, Arguments: [{ Value: var other }, ..] arguments, TargetMethod: var method }
-                    when (arguments.Length is 1 || method.ContainingType.SpecialType is SpecialType.System_String)
-                        && (method.Name is nameof(Equals) || !method.ExplicitInterfaceImplementations.IsEmpty)
-                        && OverriddenOrImplementedMembers(method).Any(contract => IsOneOf(contract, SentinelEquals))
-                    => ComparedMember(value, other),
-                IInvocationOperation { Arguments: [{ Value: var first }, { Value: var second }, ..], TargetMethod: var method }
-                    when (method.Name is nameof(Equals) || !method.ExplicitInterfaceImplementations.IsEmpty)
-                        && OverriddenOrImplementedMembers(method).Any(contract => IsOneOf(contract, SentinelEquals))
+                IInvocationOperation { TargetMethod: var method } call when (method.Name is nameof(Equals) || !method.ExplicitInterfaceImplementations.IsEmpty)
+                    && OverriddenOrImplementedMembers(method).Any(contract => IsOneOf(contract, SentinelEquals)) && ComparerContracts.Operands(call) is [var first, var second]
                     => ComparedMember(first, second) ?? ComparedMember(second, first),
                 IInvocationOperation { Arguments: [{ Value: var value }, ..], TargetMethod: var method } when IsOneOf(method, EmptyTests) || IsOneOf(method, NaNTests)
                     => ReferencedMember(value),
@@ -244,7 +244,7 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
                     ? ReferencedMember(text)
                     : null;
 
-        private static ISymbol? ReferencedMember(IOperation value) => (SkipConversions(value) as IMemberReferenceOperation)?.Member.OriginalDefinition;
+        private static ISymbol? ReferencedMember(IOperation value) => SkipConversions(value) is IMemberReferenceOperation read ? read.Member.OriginalDefinition : null;
 
         internal ImmutableArray<Origin> Origins(IOperation value, OperationAnalysisContext analysis)
             => (SkipConversions(value).Type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var underlying] }
@@ -269,7 +269,7 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
                 IConditionalOperation { WhenTrue: var whenTrue, WhenFalse: { } whenFalse } => [whenTrue, whenFalse],
                 ISwitchExpressionOperation { Arms: var arms } => arms.Select(static arm => arm.Value),
                 IInvocationOperation { TargetMethod: var method, Arguments: [{ Value: var fallback }] } when IsOneOf(method, DefaultingReads) => [fallback],
-                IInvocationOperation { Arguments: var arguments } => arguments.Where(argument => IsOneOf(argument.Parameter, Fallbacks)).Select(static argument => argument.Value),
+                IInvocationOperation { Arguments: var arguments } => arguments.Where(argument => IsFallbackParameter(argument.Parameter)).Select(static argument => argument.Value),
                 IDelegateCreationOperation { Target: IAnonymousFunctionOperation { Body: var body } } handler when IsFallback(handler) && SingleOperation(body) is { } result => [result],
                 _ => [],
             };
@@ -303,15 +303,12 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
 
         protected override IEnumerable<Fact> Facts(IOperation operation, OperationAnalysisContext analysis)
             => operation switch {
-                IFieldInitializerOperation { InitializedFields: var fields, Value: var value } => fields.Select(field => Initialized(field, value, analysis)),
-                IPropertyInitializerOperation { InitializedProperties: var properties, Value: var value } => properties.Select(property => Initialized(property, value, analysis)),
+                IFieldInitializerOperation or IPropertyInitializerOperation or ISimpleAssignmentOperation
+                    when SourceOperations.MemberWrite(operation) is (var member, var value) && (operation is ISymbolInitializerOperation
+                        || (analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor } && SkipConversions(value) is IParameterReferenceOperation))
+                    => Initialized(member, value, analysis),
                 IReturnOperation { ReturnedValue: { } value } => analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.PropertyGet, AssociatedSymbol: { } property }
-                    && ContainingBody(operation) == Root(operation) ? [Initialized(property, value, analysis)] : [],
-                ISimpleAssignmentOperation {
-                    Target: IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Member: var member },
-                    Value: var value,
-                } when analysis.ContainingSymbol is IMethodSymbol { MethodKind: MethodKind.Constructor } && SkipConversions(value) is IParameterReferenceOperation
-                    => [Initialized(member, value, analysis)],
+                    && ContainingBody(operation) == Root(operation) ? Initialized(property, value, analysis) : [],
                 ISimpleAssignmentOperation { Target: IMemberReferenceOperation { Member: var member }, Value: var value, Parent: not IObjectOrCollectionInitializerOperation }
                     when IsInSource(member) && sentinels.ReplacesMissing(value) => Created(operation, member, [(member, value)], analysis),
                 (IObjectCreationOperation or IWithOperation) and { Type: INamedTypeSymbol type } when sentinels.IsData(type) => Created(operation, type, [
@@ -323,10 +320,10 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
                 _ => sentinels.ComparedMember(operation) is { } member ? [new Fact.Compared(member)] : [],
             };
 
-        private Fact Initialized(ISymbol member, IOperation value, OperationAnalysisContext analysis)
+        private IEnumerable<Fact> Initialized(ISymbol member, IOperation value, OperationAnalysisContext analysis)
             => SkipConversions(value) is IParameterReferenceOperation { Parameter: var parameter }
-                ? new Fact.Stored(member.OriginalDefinition, parameter.OriginalDefinition)
-                : new Fact.Returned(member.OriginalDefinition, sentinels.Origins(value, analysis));
+                ? [new Fact.Stored(member.OriginalDefinition, parameter.OriginalDefinition)]
+                : sentinels.Origins(value, analysis).Select(origin => new Fact.Returned(member.OriginalDefinition, origin));
 
         private IEnumerable<Fact> Created(
             IOperation operation, ISymbol target, ImmutableArray<(ISymbol? Member, IOperation Value)> values, OperationAnalysisContext analysis)
@@ -338,14 +335,9 @@ public sealed class SentinelRule() : CompilationStartAnalyzer(Descriptors.Sentin
         protected override IEnumerable<Diagnostic> Find(ImmutableArray<Fact> facts, CompilationAnalysisContext end) {
             ImmutableHashSet<ISymbol> compared = [with(SymbolEqualityComparer.Default), .. facts.OfType<Fact.Compared>().Select(static fact => fact.Member)];
             ILookup<ISymbol, ISymbol> stored = facts.OfType<Fact.Stored>().ToLookup(static fact => fact.Parameter, static fact => fact.Member, SymbolEqualityComparer.Default);
-            ILookup<ISymbol, Origin> returned = facts.OfType<Fact.Returned>().SelectMany(static fact => fact.Origins.Select(origin => (fact.Member, Origin: origin)))
-                .ToLookup(static row => row.Member, static row => row.Origin, SymbolEqualityComparer.Default);
+            ILookup<ISymbol, Origin> returned = facts.OfType<Fact.Returned>().ToLookup(static fact => fact.Member, static fact => fact.Source, SymbolEqualityComparer.Default);
             bool IsCompared(ISymbol? member)
-                => member is IParameterSymbol parameter
-                    ? parameter.ContainingType.GetMembers()
-                        .Where(declared => declared.Locations.Any(location => location.IsInSource && parameter.Locations.Contains(location)))
-                        .Concat(stored[parameter]).Any(compared.Contains)
-                    : member is not null && compared.Contains(member);
+                => member is not null && SourceOperations.StoredMembers(member, stored[member]).Any(compared.Contains);
             return
                 from site in facts.OfType<Fact.Created>()
                 from sentinel in site.Values.Where(value => IsCompared(value.Member))
@@ -391,10 +383,7 @@ public sealed class DefaultComparisonRule() : CompilationStartAnalyzer(Descripto
                     $"O:{typeof(IEquatable<>).FullName}.{nameof(IEquatable<>.Equals)}", $"O:{typeof(IEqualityComparer<>).FullName}.{nameof(IEqualityComparer<>.Equals)}",
                     $"O:{typeof(IComparer<>).FullName}.{nameof(IComparer<>.Compare)}"),
                 (operation, analysis) => operation is IInvocationOperation call
-                    ? Compared(
-                        call,
-                        call is { Instance: { } instance, Arguments: [{ Value: var other }] } ? [instance, other] : [.. call.Arguments.Select(static argument => argument.Value)],
-                        analysis)
+                    ? Compared(call, ComparerContracts.Operands(call), analysis)
                     : []),
         ];
     }

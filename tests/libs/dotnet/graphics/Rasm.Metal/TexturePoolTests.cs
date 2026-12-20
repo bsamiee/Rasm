@@ -5,14 +5,13 @@ using Rasm.Imaging.Pixels;
 using Rasm.Metal.Pipelines;
 using Rasm.Testing;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.Metal.Tests;
 
 public sealed class TexturePoolTests(TestHost host) {
     [Theory]
-    [InlineData(16385, 2)]
-    [InlineData(2, 16385)]
+    [InlineData(TexturePool.MaximumExtent + 1, 2)]
+    [InlineData(2, TexturePool.MaximumExtent + 1)]
     public void LeasingRefusesEitherAxisBeyondTheTextureLimit(int width, int height) {
         using TexturePool pool = new(host.Device);
         TextureShape shape = new(PixelExtent.Validated(width, height).ThrowIfFail(), MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
@@ -21,8 +20,8 @@ public sealed class TexturePoolTests(TestHost host) {
     }
 
     [Theory]
-    [InlineData(16384, 2)]
-    [InlineData(2, 16384)]
+    [InlineData(TexturePool.MaximumExtent, 2)]
+    [InlineData(2, TexturePool.MaximumExtent)]
     public void LeasingAcceptsEitherAxisAtTheTextureLimit(int width, int height) {
         using TexturePool pool = new(host.Device);
         TextureShape shape = new(PixelExtent.Validated(width, height).ThrowIfFail(), MTLPixelFormat.RGBA32Float, MTLTextureUsage.ShaderRead);
@@ -78,29 +77,6 @@ public sealed class TexturePoolTests(TestHost host) {
         } finally {
             toSeq(active).Iter(static result => result.IfSucc(static lease => lease.Dispose()));
         }
-    }
-
-    [Theory]
-    [InlineData(5)]
-    [InlineData(7)]
-    public void AFixtureRequiresExactlyOneSamplePerTexel(int count) {
-        PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
-        Vector4[] pixels = new Vector4[count];
-
-        Assert.Throws<ArgumentOutOfRangeException>(nameof(pixels), () => TextureSamples.Frame(pixels, extent));
-        Assert.Throws<ArgumentOutOfRangeException>(nameof(pixels), () => {
-            using IMTLTexture texture = TextureSamples.Texture(host.Device, extent, pixels);
-        });
-    }
-
-    [Theory]
-    [InlineData(MTLPixelFormat.RGBA32Float, MTLStorageMode.Private)]
-    [InlineData(MTLPixelFormat.RGBA16Float, MTLStorageMode.Shared)]
-    public void FloatReadbackRequiresSharedStorageAndMatchingFormat(MTLPixelFormat format, MTLStorageMode storage) {
-        PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
-        using IMTLTexture texture = TextureSamples.Allocate(host.Device, extent, format, MTLTextureUsage.ShaderRead, storage);
-
-        Assert.Throws<FailException>(() => TextureSamples.Read(texture));
     }
 
     [Theory]

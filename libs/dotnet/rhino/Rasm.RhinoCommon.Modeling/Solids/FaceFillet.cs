@@ -97,7 +97,7 @@ public sealed record FilletShapes(params Seq<Brep> Values) : Shapes<Brep>(Values
 
     public Seq<Brep> TrimmedSecond { get; init; }
 
-    public override Seq<GeometryBase> Geometry => (base.Geometry + (TrimmedFirst + TrimmedSecond).Map(static GeometryBase (piece) => piece)).Strict();
+    public override Seq<GeometryBase> Geometry => [.. Values, .. TrimmedFirst, .. TrimmedSecond];
 }
 
 public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<Brep>> {
@@ -129,13 +129,10 @@ public sealed record EdgeFillet(Map<int, Law> Radii) : IOperation<Brep, Shapes<B
             select new Shapes<Brep>(pieces));
 
     private Fin<Seq<BrepEdgeFilletDistance>> Distances(Tolerances tolerances, BrepEdge edge, Law law)
-        => from parameters in (law is Law.Through through ? new Spacing.Lengths(through.Keys.Map(static key => key.At)) : Sampling).On(tolerances, edge)
-           from present in Fault.Unless(!parameters.IsEmpty, RhinoReason.Missing, edge.EdgeIndex)
-           from measured in Spacing.Reached(edge, parameters.Add(edge.Domain.T1))
-           let total = measured[^1].Length
-           from extended in Fault.Unless(total is > 0d and < double.PositiveInfinity, RhinoReason.Invalid, edge.EdgeIndex)
-           from distances in Calls.Each(measured.Init, (station, _) =>
-               Radius(edge.EdgeIndex, station.Parameter, law.At(station.Length / total))
+        => from samples in law.Sampled(tolerances, edge, law is Law.Through through ? new Spacing.Lengths(through.Keys.Map(static key => key.At)) : Sampling)
+           from present in Fault.Unless(!samples.IsEmpty, RhinoReason.Missing, edge.EdgeIndex)
+           from distances in Calls.Each(samples, (station, _) =>
+               Radius(edge.EdgeIndex, station.Parameter, station.Value)
                    .Map(radius => new BrepEdgeFilletDistance(station.Parameter, radius)))
            select distances;
 
@@ -163,10 +160,11 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
 
     private Fin<Unit> Validated(FilletContact contact)
         => from split in Conversions.Known(Split)
-           from ranges in Fault.Unless(Validator.TryValidateObject(contact, new(contact), validationResults: null, validateAllProperties: true),
-               RhinoReason.OutOfRange, contact)
-           from radius in Fault.Unless(contact is not FilletContact.Faces faces || faces.SecondRadius.ForAll(static r => r is > 0d and < double.PositiveInfinity),
-               RhinoReason.OutOfRange, contact)
+           from radius in Fault.Unless(contact switch {
+               FilletContact.Faces faces => faces.Radius is > 0d and < double.PositiveInfinity && faces.SecondRadius.ForAll(static radius => radius is > 0d and < double.PositiveInfinity),
+               FilletContact.FaceAndCurve curve => curve.Radius is > 0d and < double.PositiveInfinity,
+               FilletContact.FaceAndRail => true,
+           }, RhinoReason.OutOfRange, contact)
            from rail in Fault.Unless(RailDegree is 3 or 5 && Spans is not RailSpans.Free { Beziers: < 0 }, RhinoReason.OutOfRange, (RailDegree, Spans))
            from sliders in Fault.Unless(Section is not FilletSection.Arc arc || arc.Parameters is { Tangent: >= -1d and <= 1d, Inner: >= -1d and <= 1d },
                RhinoReason.OutOfRange, Section)
@@ -211,12 +209,14 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
                 RhinoReason.OutOfRange, Section).Map(_ =>
                     Brep.FilletSurfaceSettings.CreateNonRationalSettings(radius, tolerance, arc.Degree, arc.Tangent, arc.Inner, trim, Extend)),
         };
-        return from options in IO.lift(settings)
-               from continued in IO.lift(() => options.ContinueAcrossTangentFaces = TangentChain)
-               from response in Calls.Accepted(() => host(options))
-               from results in IO.lift(Conversions.Required(response, subject: (Section, Split)))
-               from shapes in ShapesOf(results.Fillets, results.OutBreps0, results.OutBreps1)
-               select shapes;
+        return (from options in IO.lift(settings)
+                from continued in IO.lift(() => options.ContinueAcrossTangentFaces = TangentChain)
+                from response in Shapes.Captured(() => host(options), static made =>
+                    [.. made.Results?.Fillets ?? [], .. made.Results?.OutBreps0 ?? [], .. made.Results?.OutBreps1 ?? []])
+                from accepted in IO.lift(Fault.Unless(response.Accepted, RhinoReason.Declined, (Section, Split)))
+                from results in IO.lift(Conversions.Required(response.Results, subject: (Section, Split)))
+                from shapes in ShapesOf(results.Fillets, results.OutBreps0, results.OutBreps1)
+                select shapes).BracketFail();
     }
 
     private IO<FilletShapes> Engined(Func<SurfaceFilletBase> make)
@@ -229,27 +229,25 @@ public sealed record FaceFillet(FilletSection Section) : IOperation<FilletContac
                select shapes).Bracket();
 
     private IO<FilletShapes> Listed(Func<List<Brep>, List<Brep>, List<Brep>, (bool Accepted, double[]? Fit)> host)
-        => (from lists in IO.lift(static () => (Fillets: new List<Brep>(), First: new List<Brep>(), Second: new List<Brep>()))
-            from held in Scopes.Released(() => Seq(lists.Fillets, lists.First, lists.Second).Iter(static list => list.ForEach(static piece => piece?.Dispose())))
+        => (from lists in Shapes.Captured(static () => (Fillets: new List<Brep>(), First: new List<Brep>(), Second: new List<Brep>()),
+                static made => [.. made.Fillets, .. made.First, .. made.Second])
             from fit in Calls.Accepted(() => host(lists.Fillets, lists.First, lists.Second))
-            select (Lists: lists, Fit: fit)).BracketFail()
-            .Bind(made => ShapesOf(made.Lists.Fillets, made.Lists.First, made.Lists.Second, made.Fit));
+            from shapes in ShapesOf(lists.Fillets, lists.First, lists.Second, fit)
+            select shapes).BracketFail();
 
     private IO<FilletShapes> ShapesOf(IList<Brep>? fillets, IList<Brep>? first, IList<Brep>? second, double[]? fit = null)
-        => from groups in Scopes.Transfer(Seq(
-               Calls.Many(() => fillets),
-               Calls.Many(() => first ?? [], minimum: 0),
-               Calls.Many(() => second ?? [], minimum: 0)))
-           let cuts = (First: groups[1], Second: groups[2])
+        => from pieces in Calls.Many(() => fillets)
+           from a in Calls.Many(() => first ?? [], minimum: 0)
+           from b in Calls.Many(() => second ?? [], minimum: 0)
            from trimmed in Split is FilletSurfaceSplitType.Nothing
-               ? IO.lift(() => (cuts.First + cuts.Second).Iter(static piece => piece.Dispose())).Map(static _ => (First: Seq<Brep>(), Second: Seq<Brep>()))
-               : IO.pure(cuts)
-           select new FilletShapes(groups[0]) {
+               ? Scopes.Acquired(IO.pure(a + b)).Map(static _ => (First: Seq<Brep>(), Second: Seq<Brep>())).Bracket()
+               : IO.pure((First: a, Second: b))
+           select new FilletShapes(pieces) {
                TrimmedFirst = trimmed.First,
                TrimmedSecond = trimmed.Second,
                Findings = fit switch {
-                   [var a, var b, var u, var v, var angle, var curvature, ..] => [new Finding.RailFit([a, b], [u, v], angle, curvature)],
-                   [var a, var b, var u, var angle, var curvature] => [new Finding.RailFit([a, b], [u], angle, curvature)],
+                   [var d0, var d1, var u, var v, var angle, var curvature, ..] => [new Finding.RailFit([d0, d1], [u, v], angle, curvature)],
+                   [var d0, var d1, var u, var angle, var curvature] => [new Finding.RailFit([d0, d1], [u], angle, curvature)],
                    _ => [],
                },
            };

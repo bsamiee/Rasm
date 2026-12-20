@@ -54,12 +54,7 @@ internal sealed record Keyboard {
                 .Filter(prior => prior.Field == next.Field && next.Revision is 0)
                 .Bind(static prior => prior.Editor)
                 .Map(was => {
-                    TextEditorState merged = was.Settle(commit: true, next.Rules) with {
-                        Selection = next.Selection,
-                        Revision = was.Revision + 1,
-                        PreferredX = None,
-                        LastKind = TextEditKind.Navigation,
-                    };
+                    TextEditorState merged = was.Settle(commit: true, next.Rules).Navigated(next.Selection) with { Revision = was.Revision + 1 };
                     return next with {
                         Revision = merged.Revision,
                         CanUndo = merged.CanUndo,

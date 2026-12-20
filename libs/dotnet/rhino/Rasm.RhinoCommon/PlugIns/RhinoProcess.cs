@@ -3,10 +3,10 @@ using System.Diagnostics;
 using System.Runtime.Versioning;
 using AppKit;
 using Foundation;
-using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Storage.Files;
 using Rasm.Telemetry;
 using Rhino;
 using Rhino.PlugIns;
@@ -58,30 +58,26 @@ public static class RhinoProcess {
 
     private static IO<Unit> ConfigureEnvironment(RhinoStart start, IDictionary<string, string?> target)
         => IO.lift(() => {
-            StringComparer comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-            Seq<KeyValuePair<string, string?>> profile = start.ProfileDirectory.ToSeq().Bind<KeyValuePair<string, string?>>(folder => {
+            start.ProfileDirectory.Iter(folder => {
                 string location = Directory.CreateDirectory(folder.To()).FullName;
-                return (OperatingSystem.IsMacOS(), OperatingSystem.IsWindows()) switch {
-                    (true, _) => [new("HOME", location), new("CFFIXED_USER_HOME", location)],
-                    (_, true) => [
-                        new("USERPROFILE", location),
-                        new("APPDATA", Directory.CreateDirectory(Path.Join(location, "AppData", "Roaming")).FullName),
-                        new("LOCALAPPDATA", Directory.CreateDirectory(Path.Join(location, "AppData", "Local")).FullName),
-                    ],
-                    (false, false) => [],
-                };
+                Seq<(string Name, string Path)> profile = OperatingSystem.IsMacOS()
+                    ? [("HOME", location), ("CFFIXED_USER_HOME", location)]
+                    : [
+                        ("USERPROFILE", location),
+                        ("APPDATA", Directory.CreateDirectory(Path.Join(location, "AppData", "Roaming")).FullName),
+                        ("LOCALAPPDATA", Directory.CreateDirectory(Path.Join(location, "AppData", "Local")).FullName),
+                    ];
+                profile.Iter(pair => target[pair.Name] = pair.Path);
             });
-            ImmutableDictionary<string, string?> requested = target.ToImmutableDictionary(comparer).SetItems(profile)
-                .SetItems(start.Environment.AsIterable().Select(static pair => KeyValuePair.Create(pair.Key, (string?)pair.Value)));
-            Seq<string> existing = Optional(requested.GetValueOrDefault(PackageDirectoriesVariable)).ToSeq()
-                .Bind(static text => toSeq(text.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)));
-            Dictionary<string, string?> configured = new(start.PackageDirectories.IsEmpty
-                ? requested
-                : requested.SetItem(PackageDirectoriesVariable,
-                    string.Join(';', (existing + start.PackageDirectories.Map(static folder => folder.To())).AsEnumerable().Distinct(StringComparer.Ordinal))), comparer);
-            _ = ProcessEnvironment.Inject(configured, Session.Activities.Map(static source => source.Name).ToOption());
-            target.Clear();
-            return toSeq(configured).Iter(pair => target.Add(pair.Key, pair.Value));
+            start.Environment.Iter((name, value) => target[name] = value);
+            if (!start.PackageDirectories.IsEmpty) {
+                string[] paths = target.TryGetValue(PackageDirectoriesVariable, out string? existing) && existing is not null
+                    ? existing.Split(';', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                    : [];
+                target[PackageDirectoriesVariable] = string.Join(';', paths.Union(start.PackageDirectories.Map(static folder => folder.To()),
+                    OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal));
+            }
+            return ProcessEnvironment.Inject(target, Session.Activities.Map(static source => source.Name).ToOption());
         });
 
     // --- [MACOS]
@@ -115,8 +111,10 @@ public static class RhinoProcess {
             from executable in IO.lift(() => Path.Join(start.AppBundle.Map(static folder => folder.To()).IfNone(static () => RhinoApp.GetExecutableDirectory().FullName), "Rhino.exe"))
             from available in IO.lift(() => Fault.Unless(File.Exists(executable), RhinoReason.Missing, executable))
             from information in IO.lift(() => new ProcessStartInfo(executable,
-                [.. arguments, .. start.Model.Map(static model => model.To()).ToSeq()]) { UseShellExecute = false })
-            from minimized in when(start.Hidden, IO.lift(() => ignore(information.WindowStyle = ProcessWindowStyle.Minimized))).As()
+                [.. arguments, .. start.Model.Map(static model => model.To()).ToSeq()]) {
+                UseShellExecute = false,
+                WindowStyle = start.Hidden ? ProcessWindowStyle.Minimized : ProcessWindowStyle.Normal,
+            })
             from traced in ConfigureEnvironment(start, information.Environment)
             from process in use(Calls.Of(() => Process.Start(information)))
             select process.Id).Bracket();

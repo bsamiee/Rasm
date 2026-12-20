@@ -1,3 +1,4 @@
+using Eto.Forms;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
@@ -56,17 +57,25 @@ public sealed record MenuDialog(Seq<Seq<CommandItem<IO<Unit>>>> Groups, System.D
 internal static class StockDialog {
     internal static IO<Unit> Attended => IO.lift(static () => guard(!RhinoApp.IsRunningUnattended, Errors.Cancelled).ToFin());
 
-    internal static Eto.Forms.Window Parent(Option<RhinoDoc> owner) => owner.Bind(static doc => Optional(RhinoEtoApp.MainWindowForDocument(doc))).IfNone(static () => RhinoEtoApp.MainWindow);
+    internal static Window Parent(Option<RhinoDoc> owner) => owner.Bind(static doc => Optional(RhinoEtoApp.MainWindowForDocument(doc))).IfNone(static () => RhinoEtoApp.MainWindow);
+
+    internal static IO<T> Presented<T>(Dialog<T> dialog, Option<RhinoDoc> owner)
+        => IO.lift(() => owner.Match(
+            Some: doc => dialog.ShowSemiModal(doc, Parent(owner)),
+            None: () => dialog.ShowModal(Parent(owner))));
+
+    internal static IO<T> Modal<TDialog, T>(Option<RhinoDoc> owner, Func<TDialog> create, Func<TDialog, T> read) where TDialog : Dialog<bool>
+        => use(create).Bind(dialog => Answered(() => dialog.ShowModal(Parent(owner)) ? Some(read(dialog)) : None)).Bracket();
 
     internal static IO<T> Answered<T>(Func<Option<T>> show) => IO.lift(() => show().ToFin(Errors.Cancelled));
 
-    internal static IO<T> Suppressing<T>(Option<Preference<bool>> suppression, T suppressed, Func<Option<Eto.Forms.CheckBox>, IO<T>> show) where T : notnull
+    internal static IO<T> Suppressing<T>(Option<Preference<bool>> suppression, T suppressed, Func<Option<CheckBox>, IO<T>> show) where T : notnull
         => suppression.Match(
             Some: shows => shows.Read.Bind(showing => iff(showing,
-                (from box in use(static () => new Eto.Forms.CheckBox { Text = LocalText.Of("Do not show again").Local })
+                (from box in use(static () => new CheckBox { Text = LocalText.Of("Do not show again").Local })
                  from answer in show(Some(box))
                  from kept in when(box.Checked is true, shows.Write(value: false)).As()
-                 select answer).Bracket(),
+                 select answer),
                 IO.pure(suppressed)).As()),
-            None: () => show(None));
+            None: () => show(None)).Bracket();
 }

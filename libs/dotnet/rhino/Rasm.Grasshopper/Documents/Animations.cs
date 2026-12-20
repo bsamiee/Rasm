@@ -121,7 +121,7 @@ public static class Animations {
                     .Choose(args => Conversions.Present(ReferenceEquals(args.Animation, authored), args))
                     .Subscribe(sink.Report)).As()
             from modelWatch in setup.Model.Traverse(model =>
-                HostEvent.Of<Rhino.DocumentEventArgs>(static handler => RhinoDoc.ActiveDocumentChanged += handler, static handler => RhinoDoc.ActiveDocumentChanged -= handler)
+                HostEvent.Of<DocumentEventArgs>(static handler => RhinoDoc.ActiveDocumentChanged += handler, static handler => RhinoDoc.ActiveDocumentChanged -= handler)
                     .Choose(args => Conversions.Present(args.Document?.RuntimeSerialNumber != model, unit))
                     .Subscribe(_ => cancel())).As()
             from viewWatch in setup.View.Traverse(viewSerial =>
@@ -193,8 +193,9 @@ public sealed class AnimationEvaluation {
     }
 
     public IO<Unit> Seek(int index, Func<AnimationFrame, Document, SolutionReport, IO<Unit>> consume)
-        => Sample(index, (frame, graph, report) => consume(frame, graph, report)
-            >> IO.lift(() => ignore(_state.Swap(state => state with { LastPresented = Some(frame) }))));
+        => Sample(index, (frame, graph, report) => consume(frame, graph, report).Map(_ => Presented(frame)));
+
+    private Unit Presented(AnimationFrame frame) => ignore(_state.Swap(state => state with { LastPresented = Some(frame) }));
 
     private IO<Unit> Sample(int index, Func<AnimationFrame, Document, SolutionReport, IO<Unit>> consume)
         => _serialize(from frame in IO.lift(Timeline.At(index))
@@ -219,12 +220,36 @@ public sealed class AnimationEvaluation {
                     remaining => remaining > 0 && requests.TryRead(out int item) ? Some((item, remaining - 1)) : None)).Last
                 : Option<int>.None)
             from next in index.Match(
-                Some: target => Sample(target, (frame, graph, report) => requests.TryPeek(out _) ? unitIO
-                    : IO.lift(report.Valid) >> present(frame, graph, report)
-                        >> IO.lift(() => ignore(_state.Swap(current => current with { LastPresented = Some(frame) }))))
+                Some: target => Sample(target, (frame, graph, report) => Latest(requests, frame,
+                        IO.lift(report.Valid) >> IO.lift(() => present(frame, graph, report)).Flatten()))
                     .Map(static _ => Next.Loop<Unit, Unit>(unit)),
                 None: () => IO.pure(ready ? Next.Loop<Unit, Unit>(state) : Next.Done<Unit, Unit>(state)))
             select next).As();
+
+    private IO<Unit> Latest(ChannelReader<int> requests, AnimationFrame frame, IO<Unit> present)
+        => IO.liftVAsync(async scope => {
+            using CancellationTokenSource waiting = new();
+            using CancellationTokenSource painting = CancellationTokenSource.CreateLinkedTokenSource(scope.Token);
+
+            async Task<bool> Replaced() {
+                try {
+                    bool queued = await requests.WaitToReadAsync(waiting.Token).ConfigureAwait(false);
+                    await (queued ? painting.CancelAsync() : Task.CompletedTask).ConfigureAwait(false);
+                    return queued;
+                } catch (OperationCanceledException) when (waiting.IsCancellationRequested) {
+                    return false;
+                }
+            }
+
+            Task<bool> next = Replaced();
+            Fin<Unit> drawn = painting.IsCancellationRequested ? Fin.Succ(unit)
+                : await IO.liftVAsync(() => present.Scoped(scope.Resources).RunAsync(painting.Token)).RunSafeAsync().ConfigureAwait(false);
+            await waiting.CancelAsync().ConfigureAwait(false);
+            bool replaced = await next.ConfigureAwait(false);
+            scope.Token.ThrowIfCancellationRequested();
+            return replaced && drawn.Match(Succ: static _ => true, Fail: SolveNotice.Cancels)
+                ? Fin.Succ(unit) : drawn.Map(_ => Presented(frame));
+        }).Bind(static result => IO.lift(result));
 
     public IO<Unit> Play(TimeProvider clock, Func<AnimationFrame, Document, SolutionReport, IO<Unit>> present, double speed = 1d, int? first = null) {
         int start = first ?? (speed < 0d ? Timeline.ImageCount - 1 : 0);

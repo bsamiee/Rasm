@@ -1,9 +1,10 @@
-using Rasm.Geometry;
+using Rasm.Geometry.Fields;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Intersections;
 using Rasm.RhinoCommon.Modeling.Placement;
+using Rasm.RhinoCommon.Modeling.Solids;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Meshes;
@@ -16,10 +17,10 @@ public sealed record ImplicitMesh(int Resolution) : IOperation<ScalarField, Shap
     public Option<BoundingBox> Within { get; init; }
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, ScalarField field)
-        => from grid in IO.lift(() => Gridded(field))
+        => (from grid in IO.lift(() => Gridded(field))
            let positioned = Transform.Translation(grid.Origin - Point3d.Origin) * Transform.Scale(Point3d.Origin, grid.Cell)
            from token in cancelToken
-           from made in IO.lift(() => {
+           from made in Shapes.Captured(() => {
                Atom<Option<(Point3d Point, double Distance)>> rejected = Atom(Option<(Point3d Point, double Distance)>.None);
                Mesh? meshed = Mesh.CreateFromIsosurface(point => {
                    Point3d world = positioned * point;
@@ -27,15 +28,12 @@ public sealed record ImplicitMesh(int Resolution) : IOperation<ScalarField, Shap
                    return double.IsFinite(distance) ? distance : ignore(rejected.Swap(prior => prior | Some((Point: world, Distance: distance)))).Return(0d);
                }, grid.Box, grid.Resolution, RootSteps);
                return (Mesh: meshed, Rejected: rejected.Value);
-           })
-           from mesh in (token.IsCancellationRequested, made.Rejected) switch {
-               (false, { IsNone: true }) => Scopes.Transfer(Calls.Of(() => made.Mesh), local =>
-                   from precise in IO.lift(() => local.Vertices.UseDoublePrecisionVertices = true)
-                   from moved in Calls.Accepted(() => local.Transform(positioned))
-                   select local),
-               (var cancelled, var sample) => IO.lift(() => made.Mesh?.Dispose()) >> IO.fail<Mesh>(cancelled ? Errors.Cancelled : Fault.Of(RhinoReason.Invalid, sample)),
-           }
-           select new Shapes<Mesh>(mesh);
+           }, static result => [result.Mesh])
+           from accepted in IO.lift(token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(made.Rejected.IsNone, RhinoReason.Invalid, made.Rejected))
+           from mesh in Calls.Of(() => made.Mesh)
+           from precise in IO.lift(() => mesh.Vertices.UseDoublePrecisionVertices = true)
+           from moved in Calls.Accepted(() => mesh.Transform(positioned))
+           select new Shapes<Mesh>(mesh)).BracketFail();
 
     private Fin<(Point3d Origin, BoundingBox Box, double Cell, int Resolution)> Gridded(ScalarField field)
         => from sized in Fault.Unless(Resolution is > 0 and < int.MaxValue - 2 && RootSteps > 0, RhinoReason.OutOfRange, (Resolution, RootSteps))
@@ -64,7 +62,7 @@ public static class GeometryFields {
     public static IO<T> Distance<T>(GeometryBase source, Func<ScalarField, IO<T>> sampled)
         => (from measured in Calls.OnGeometry([source], IO.pure(source)
                 .Bind(geometry => geometry switch {
-                    Extrusion { CapCount: > 0 } extrusion => Scopes.Acquired(Calls.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))),
+                    Extrusion { CapCount: > 0 } => BrepConversion.Scoped(geometry).Map(static GeometryBase (brep) => brep),
                     { IsDocumentControlled: true } => Scopes.Acquired(Calls.Copied(geometry)),
                     _ => IO.pure(geometry),
                 }))

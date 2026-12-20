@@ -43,13 +43,13 @@ extern "C" {
 
 // --- [LISTS]
 
-[[gnu::nothrow]] rhino_status rhino_display_list_add(rhino_session* session, const rhino_display_list* list, rhino_display_callbacks callbacks, rhino_handle* handle);
+[[gnu::nothrow]] rhino_status rhino_display_list_add(
+    rhino_session* session, const rhino_display_list* list, rhino_display_callbacks callbacks, rhino_handle* handle, rhino_refused_row* _Nullable refused);
 
-[[gnu::nothrow]] rhino_status rhino_display_list_define(rhino_session* session, rhino_handle handle, const rhino_display_list* list);
+[[gnu::nothrow]] rhino_status rhino_display_list_define(rhino_session* session, rhino_handle handle, const rhino_display_list* list, rhino_refused_row* _Nullable refused);
 
-[[gnu::nothrow]] rhino_status rhino_display_list_refusal_read(rhino_session* session, const rhino_display_list* list, rhino_refused_row* refused);
-
-[[gnu::nothrow]] rhino_status rhino_display_list_values_set(rhino_session* session, rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rhino_transition transition);
+[[gnu::nothrow]] rhino_status rhino_display_list_values_set(
+    rhino_session* session, rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rhino_transition transition, const rhino_value_samples* _Nullable sampled);
 
 [[gnu::nothrow]] rhino_status rhino_display_list_bounds_read(rhino_session* session, rhino_handle handle, rhino_bounding_box* bounds);
 

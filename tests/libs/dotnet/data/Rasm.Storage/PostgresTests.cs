@@ -1,6 +1,6 @@
 using Rasm.Storage.Records;
 using Rasm.Databases.Postgres;
-using Rasm.Databases.Tests;
+using Rasm.Databases.Tests.Postgres;
 using Rasm.Storage.Tests.Contracts;
 using Xunit;
 
@@ -27,7 +27,7 @@ public sealed class PostgresRecordTests(PostgresCluster cluster) : RecordTests {
 }
 
 [Collection<PostgresFixture>]
-public sealed class PostgresSearchTests(PostgresCluster cluster) : SearchTests("english") {
+public sealed class PostgresSearchTests(PostgresCluster cluster) : SearchTests("english", VectorIndexKind.Hnsw, VectorQuantization.Float32) {
     protected override ValueTask<StoreAddress> AddressAsync(StoreSchema schema) => cluster.ReconciledAsync(schema);
 }
 

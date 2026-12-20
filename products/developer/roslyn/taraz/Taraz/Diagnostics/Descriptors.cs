@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
@@ -10,6 +11,12 @@ internal static partial class Descriptors {
     internal const string Fixable = nameof(Fixable);
 
     internal const string Replacement = "Write `{1}` in place of `{0}`";
+
+    internal static ImmutableArray<string> FixableIds
+        => field.IsDefault ? field = [
+            .. typeof(Descriptors).GetFields().Select(static info => info.GetValue(null)).OfType<DiagnosticDescriptor>()
+                .Where(static rule => rule.CustomTags.Contains(Fixable, StringComparer.Ordinal)).Select(static rule => rule.Id),
+        ] : field;
 
     private static string Help
         => field ??= typeof(Descriptors).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>()

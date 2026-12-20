@@ -3,6 +3,7 @@ using Eto;
 using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Testing;
+using Rasm.Skia;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
@@ -207,7 +208,7 @@ public sealed class RasterPaneHostTests {
         StateSource<Sequence> source = StateSource.Held(new Sequence([new(1)]));
         InterfaceSession<Sequence> film = await Application.Instance.InvokeAsync(() => {
             InterfaceSession<Sequence> session = page.Opened(declared, source, StateSource.Held(new SessionLayout(declared.Tools[0].Key)));
-            Drawable surface = Assert.IsType<Drawable>(page.Popup.Content);
+            Drawable surface = page.Host.Docked;
             surface.Paint += (_, _) => ignore(!replaced.Task.IsCompleted && (pending.Task.IsCompletedSuccessfully
                 ? Shows(session, SKColors.Lime) && replaced.TrySetResult()
                 : Shows(session, SKColors.Magenta) && originalPainted.TrySetResult()));

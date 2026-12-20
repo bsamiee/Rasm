@@ -453,17 +453,21 @@ auto cache_of(const Reader& reader, const Primitive& row, const std::optional<Pr
             Recorder recorder;
             return Shape_source{shape}.AddToDrawCache(recorder, std::bit_cast<ON_Xform>(shape.unit), ON_nil_uuid) ? Primitive_cache{.strokes = std::move(recorder).take()} : Primitive_cache{};
         },
-        [](const values::One_of<rhino_place, rhino_label, rhino_image, rhino_uuid, rhino_field, rhino_burst, rhino_inset> auto&) static { return Primitive_cache{}; }
+        [&](const rhino_place& point) { return Primitive_cache{.anchor = place_of(reader, point)}; },
+        [&](const values::One_of<rhino_label, rhino_burst> auto& anchored) { return Primitive_cache{.anchor = place_of(reader, anchored.at)}; },
+        [&](const rhino_image& image) { return Primitive_cache{.anchor = place_of(reader, image.at), .image_half = 0.5 * ON_2dVector{evaluate(reader, image.width), evaluate(reader, image.height)}}; },
+        [&](const rhino_inset& inset) { return Primitive_cache{.anchor = inset_anchor(reader, inset)}; },
+        [](const values::One_of<rhino_uuid, rhino_field> auto&) static { return Primitive_cache{}; }
     });
 }
 
 auto extent_of(const Reader& reader, std::uint32_t primitive, const Primitive_cache& built) -> ON_BoundingBox {
-    const auto stated = as<rhino_geometry_primitive>(reader.rows().primitives[primitive]).transform([&reader](const rhino_geometry_primitive& geometry) {
-        return reader.rows().geometries[geometry.geometry].visit([](const auto& held) static { return held->BoundingBox(); });
-    });
+    const auto stated =
+        as<rhino_geometry_primitive>(reader.rows().primitives[primitive])
+            .transform([&reader](const rhino_geometry_primitive& geometry) { return reader.rows().geometries[geometry.geometry].visit([](const auto& held) static { return held->BoundingBox(); }); })
+            .value_or(built.anchor.IsValid() ? ON_BoundingBox{built.anchor, built.anchor} : ON_BoundingBox::EmptyBoundingBox);
     const auto filled = values::borrowed(built.fill.get()).transform([](const ON_Hatch& hatch) static { return hatch.BoundingBox(); });
-    return std::ranges::fold_left(
-        built.strokes | std::views::transform(&Stroke::bounds), united(stated.value_or(ON_BoundingBox::EmptyBoundingBox), filled.value_or(ON_BoundingBox::EmptyBoundingBox)), united);
+    return std::ranges::fold_left(built.strokes | std::views::transform(&Stroke::bounds), united(stated, filled.value_or(ON_BoundingBox::EmptyBoundingBox)), united);
 }
 
 }
@@ -490,12 +494,6 @@ auto Stroke::lines(ON_Interval span) -> std::span<const ON_Line> {
     return segmented == span ? std::span<const ON_Line>{segments} : rebuild();
 }
 
-auto document_of(const Evaluation& evaluation) -> std::optional<const CRhinoDoc&> {
-    return viewport::viewport_of(evaluation.viewport).and_then([](const CRhinoViewport& viewport) {
-        return values::borrowed<const CRhinoDoc>(CRhinoDoc::FromRuntimeSerialNumber(viewport.DocumentRuntimeSerialNumber()));
-    });
-}
-
 auto object_of(std::optional<const CRhinoDoc&> document, const rhino_uuid& id) -> std::optional<const CRhinoObject&> {
     return document.and_then([&id](const CRhinoDoc& found) { return values::borrowed(CRhinoObject::FromId(found.RuntimeSerialNumber(), std::bit_cast<ON_UUID>(id))); });
 }
@@ -514,9 +512,13 @@ auto snaps_of(const rhino_shape& shape) noexcept -> eRhSnapGeom {
     __builtin_verbose_trap("scene", "shape outside rhino_shape_kind");
 }
 
-auto image_box_of(const Reader& reader, const rhino_image& image, const ON_Xform& screen) -> ON_BoundingBox {
-    const ON_2dVector half = 0.5 * reader.evaluation().dpi * ON_2dVector{evaluate(reader, image.width), evaluate(reader, image.height)};
-    return screen_point(screen, place_of(reader, image.at)).transform([&half](const ON_2dPoint& at) { return ON_BoundingBox{at - half, at + half}; }).value_or(ON_BoundingBox::EmptyBoundingBox);
+auto Primitive_cache::image_box(const ON_Xform& screen, double dpi) const -> ON_BoundingBox {
+    return image_half
+        .and_then([&](const ON_2dVector& extent) {
+            const ON_2dVector half = dpi * extent;
+            return screen_point(screen, anchor).transform([&](const ON_2dPoint& center) { return ON_BoundingBox{center - half, center + half}; });
+        })
+        .value_or(ON_BoundingBox::EmptyBoundingBox);
 }
 
 auto curve_of(const Reader& reader, const rhino_rail& rail) -> std::shared_ptr<const ON_Curve> {

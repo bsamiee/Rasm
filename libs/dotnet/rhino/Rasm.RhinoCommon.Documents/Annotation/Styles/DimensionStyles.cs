@@ -1,4 +1,6 @@
-using Rasm.Drafting;
+using Rasm.Drafting.Sheets;
+using Rasm.Drafting.Annotation;
+using Rasm.Drafting.Scales;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;

@@ -41,12 +41,12 @@ internal abstract class ScopeAnalyzer<TEnd> {
 internal abstract class ScopeAnalyzer<TFact, TEnd> : ScopeAnalyzer<TEnd> {
     private readonly ConcurrentQueue<TFact> _facts = new();
 
-    internal sealed override void Collect(OperationAnalysisContext analysis) {
-        foreach (TFact fact in Facts(analysis.Operation, analysis)) _facts.Enqueue(fact);
-    }
+    internal sealed override void Collect(OperationAnalysisContext analysis) => Collect(Facts(analysis.Operation, analysis));
 
-    internal sealed override void Collect(OperationBlockAnalysisContext block) {
-        foreach (TFact fact in Facts(block)) _facts.Enqueue(fact);
+    internal sealed override void Collect(OperationBlockAnalysisContext block) => Collect(Facts(block));
+
+    private void Collect(IEnumerable<TFact> facts) {
+        foreach (TFact fact in facts) _facts.Enqueue(fact);
     }
 
     internal sealed override IEnumerable<Diagnostic> Find(TEnd end) => Find([.. _facts], end);

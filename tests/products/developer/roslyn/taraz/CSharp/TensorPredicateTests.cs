@@ -1,11 +1,10 @@
 using System.Numerics.Tensors;
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
-public sealed class TensorPredicateTests : CodeFixVerifier<TensorPredicateRule, CSharpCodeFix, CSharpCodeFixTest<TensorPredicateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class TensorPredicateTests : CSharpRuleTest<TensorPredicateRule> {
     [Fact]
     public Task AllMustStillAcceptAnEmptySpanAfterTheCopyIsRemoved()
         => VerifyAnalyzerAsync(

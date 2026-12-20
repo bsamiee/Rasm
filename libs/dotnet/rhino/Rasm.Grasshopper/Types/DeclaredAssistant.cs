@@ -2,10 +2,12 @@ using System.Collections.Generic;
 using Grasshopper2;
 using Grasshopper2.Data;
 using Grasshopper2.Display;
+using Grasshopper2.Parameters;
 using Grasshopper2.Parsing;
 using Grasshopper2.Types;
 using Grasshopper2.Types.Assistant;
 using Grasshopper2.Types.Shapes;
+using Grasshopper2.UI;
 using Grasshopper2.UI.Icon;
 using GrasshopperIO;
 using Rasm.RhinoCommon.Documents.Host;
@@ -17,10 +19,15 @@ namespace Rasm.Grasshopper.Types;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<TextForm<T>> text, Seq<string> constructors)
+internal sealed class DeclaredAssistant<T>(TypeDefinition<T> definition, Option<TextForm<T>> text, Seq<string> constructors,
+    Func<Nomen, Access, AbstractParameter> create)
     : TypeAssistant<T>(Naming.Format<T>(casing: Prose.GrammarCasing.Lower)), ITypeAssistant where T : notnull {
 
     // --- [IDENTITY]
+
+    internal TypeDefinition<T> Definition => definition;
+
+    internal Fin<AbstractParameter> Parameter(Nomen nomen, Access access) => Try.lift(() => create(nomen, access)).Run();
 
     public override IIcon Icon => definition.Icon.IfNone(() => base.Icon);
 

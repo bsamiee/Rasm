@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Numerics.Tensors;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 using Rasm.Imaging.Pixels;
 using UnitsNet;
@@ -21,8 +23,14 @@ public sealed partial class Octaves {
     public float Roughness { get; }
     public float Lacunarity { get; }
 
+    internal int Count => Roughness is 0f ? 1 : (int)float.Ceiling(Detail) + 1;
+
+    internal Seq<(double Weight, double Amplitude)> Spectrum
+        => toSeq(Range(0, Count)).Map(octave => (double.Min(1d, Detail - octave + 1d), double.Pow(Roughness, octave)));
+
     static partial void ValidateFactoryArguments(ref Fault<ImagingReason>? validationError, ref float detail, ref float roughness, ref float lacunarity)
-        => validationError = detail is >= 0f and <= 15f && roughness is >= 0f and <= 1f && lacunarity is > 0f and <= 1000f && float.IsFinite(float.Pow(lacunarity, float.Ceiling(detail)))
+        => validationError = detail is >= 0f and <= 15f && roughness is >= 0f and <= 1f && lacunarity is > 0f and <= 1000f
+            && (roughness is 0f || float.IsFinite(float.Pow(lacunarity, float.Ceiling(detail))))
             ? null
             : Fault.Of(ImagingReason.Range, (detail, roughness, lacunarity));
 }
@@ -39,12 +47,15 @@ public sealed partial class NoiseDimensions {
 
 [SmartEnum<string>]
 public sealed partial class Fractal {
-    public static readonly Fractal Fbm = new("fbm", static (folds, peak, _) => folds.Sum(static fold => fold.Amplitude) * peak);
-    public static readonly Fractal Multifractal = new("multifractal", static (folds, _, reach) => folds.Fold(1d, (product, fold) => product * (1d + fold.Weight * fold.Amplitude * reach)));
-    public static readonly Fractal HeteroTerrain = new("hetero-terrain", static (folds, peak, reach) => reach * Multifractal.Bound(folds.Tail, peak, reach));
-    public static readonly Fractal HybridMultifractal = new("hybrid-multifractal", static (folds, _, reach) => folds.Sum(static fold => fold.Weight * fold.Amplitude) * reach);
-    public static readonly Fractal RidgedMultifractal =
-        new("ridged-multifractal", static (folds, _, reach) => folds.Filter(static fold => fold.Weight >= 1d).Sum(static fold => fold.Amplitude) * reach * reach);
+    public static readonly Fractal Fbm = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Fbm)), static (_, peak, _) => peak);
+    public static readonly Fractal Multifractal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Multifractal)),
+        static (folds, _, reach) => folds.Fold(1d, (product, fold) => product * (1d + fold.Weight * fold.Amplitude * reach)));
+    public static readonly Fractal HeteroTerrain = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(HeteroTerrain)),
+        static (folds, peak, reach) => reach * Multifractal.Bound(folds.Tail, peak, reach));
+    public static readonly Fractal HybridMultifractal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(HybridMultifractal)),
+        static (folds, _, reach) => folds.Sum(static fold => fold.Weight * fold.Amplitude) * reach);
+    public static readonly Fractal RidgedMultifractal = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(RidgedMultifractal)),
+        static (folds, _, reach) => folds.Filter(static fold => fold.Weight >= 1d).Sum(static fold => fold.Amplitude) * reach * reach);
 
     [UseDelegateFromConstructor]
     internal partial double Bound(Seq<(double Weight, double Amplitude)> folds, double peak, double reach);
@@ -52,24 +63,24 @@ public sealed partial class Fractal {
 
 [SmartEnum<string>]
 public sealed partial class VoronoiFeature {
-    public static readonly VoronoiFeature F1 = new("f1");
-    public static readonly VoronoiFeature F2 = new("f2");
-    public static readonly VoronoiFeature DistanceToEdge = new("distance-to-edge");
-    public static readonly VoronoiFeature NSphereRadius = new("n-sphere-radius");
+    public static readonly VoronoiFeature F1 = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(F1)));
+    public static readonly VoronoiFeature F2 = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(F2)));
+    public static readonly VoronoiFeature DistanceToEdge = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(DistanceToEdge)));
+    public static readonly VoronoiFeature NSphereRadius = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(NSphereRadius)));
 }
 
 [SmartEnum<string>]
 public sealed partial class WaveProfile {
-    public static readonly WaveProfile Sine = new("sine");
-    public static readonly WaveProfile Saw = new("saw");
-    public static readonly WaveProfile Triangle = new("triangle");
-    public static readonly WaveProfile Square = new("square");
+    public static readonly WaveProfile Sine = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Sine)));
+    public static readonly WaveProfile Saw = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Saw)));
+    public static readonly WaveProfile Triangle = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Triangle)));
+    public static readonly WaveProfile Square = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Square)));
 }
 
 [SmartEnum<string>]
 public sealed partial class WaveType {
-    public static readonly WaveType Bands = new("bands");
-    public static readonly WaveType Rings = new("rings");
+    public static readonly WaveType Bands = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Bands)));
+    public static readonly WaveType Rings = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Rings)));
 }
 
 [ComplexValueObject]
@@ -93,12 +104,14 @@ public sealed partial class VoronoiNoise {
     public float Smoothness { get; }
 
     static partial void ValidateFactoryArguments(
-        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness)
-        => validationError = randomness is >= 0f and <= 1f && smoothness is >= 0f and <= float.MaxValue && float.IsFinite(exponent)
-            && float.IsNormal(float.Pow(octaves.Lacunarity, float.Ceiling(octaves.Detail))) is var scaled && (scaled && exponent > 0f && float.IsNormal(exponent)) is var averaged
+        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref VoronoiFeature feature, ref float exponent, ref float randomness, ref float smoothness) {
+        bool scaled = float.IsNormal(float.Pow(octaves.Lacunarity, octaves.Count - 1));
+        bool averaged = scaled && exponent > 0f && float.IsNormal(exponent);
+        validationError = randomness is >= 0f and <= 1f && smoothness is >= 0f and <= float.MaxValue && float.IsFinite(exponent)
             && feature.Map(f1: averaged, f2: averaged, distanceToEdge: scaled, nSphereRadius: true)
                 ? null
                 : Fault.Of(ImagingReason.Degenerate, (feature, octaves, exponent, randomness, smoothness));
+    }
 }
 
 [ComplexValueObject]
@@ -111,16 +124,16 @@ public sealed partial class PerlinNoise {
     public float Offset { get; }
     public float Gain { get; }
 
+    public Fin<PerlinNoise> WithRoughness(float roughness)
+        => Octaves.TryCreate(Octaves.Detail, roughness, Octaves.Lacunarity, out Octaves? octaves, out Fault<ImagingReason>? error)
+            && TryCreate(Dimensions, octaves, Distortion, Fractal, Offset, Gain, out PerlinNoise? changed, out error) ? changed : error;
+
     static partial void ValidateFactoryArguments(
-        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref Fractal fractal, ref float offset, ref float gain) {
-        (float detail, float roughness) = (octaves.Detail, octaves.Roughness);
-        Seq<(double Weight, double Amplitude)> folds = toSeq(Range(0, (int)float.Ceiling(detail) + 1))
-            .Map(octave => (double.Min(1d, detail - octave + 1d), double.Pow(roughness, octave)));
-        validationError = float.IsFinite(offset) && float.IsFinite(gain) && double.Abs(distortion) * dimensions.Peak <= float.MaxValue
-            && fractal.Bound(folds, dimensions.Peak, dimensions.Peak + double.Abs(offset)) <= float.MaxValue
+        ref Fault<ImagingReason>? validationError, ref NoiseDimensions dimensions, ref Octaves octaves, ref float distortion, ref Fractal fractal, ref float offset, ref float gain)
+        => validationError = float.IsFinite(offset) && float.IsFinite(gain) && double.Abs(distortion) * dimensions.Peak <= float.MaxValue
+            && fractal.Bound(octaves.Spectrum, dimensions.Peak, dimensions.Peak + double.Abs(offset)) <= float.MaxValue
                 ? null
                 : Fault.Of(ImagingReason.Range, (dimensions, octaves, distortion, fractal, offset, gain));
-    }
 }
 
 [ComplexValueObject]
@@ -164,10 +177,12 @@ public sealed partial class WaveNoise {
 [JsonDerivedType(typeof(White), nameof(White))]
 public closed record NoiseBasis {
     public sealed record Perlin(PerlinNoise Noise) : NoiseBasis {
-        public static Perlin Default { get; } = new(PerlinNoise.Create(NoiseDimensions.Three, Octaves.Create(2f, 0.5f, 2f), 0f, Fractal.Fbm, 0f, 1f));
-        public static Perlin Plain { get; } = new(PerlinNoise.Create(
-            Default.Noise.Dimensions, Octaves.Create(0f, Default.Noise.Octaves.Roughness, Default.Noise.Octaves.Lacunarity), Default.Noise.Distortion, Default.Noise.Fractal,
-            Default.Noise.Offset, Default.Noise.Gain));
+        public static Perlin Default { get; } = Fbm(Octaves.Create(2f, 0.5f, 2f)).ThrowIfFail();
+        public static Perlin Plain { get; } = Fbm(Octaves.Create(0f, Default.Noise.Octaves.Roughness, Default.Noise.Octaves.Lacunarity)).ThrowIfFail();
+
+        public static Fin<Perlin> Fbm(Octaves octaves, float distortion = 0f, Option<NoiseDimensions> dimensions = default)
+            => PerlinNoise.TryCreate(dimensions.IfNone(NoiseDimensions.Three), octaves, distortion, Fractal.Fbm, 0f, 1f, out PerlinNoise? noise, out Fault<ImagingReason>? error)
+                ? new Perlin(noise) : error;
     }
 
     public sealed record Voronoi(VoronoiNoise Noise) : NoiseBasis {
@@ -201,7 +216,15 @@ public sealed record FieldEnvelope(ShortSideLength Width, ShortSideLength Height
 }
 
 public sealed record NoiseSource(NoiseBasis Basis, ShortSideLength ScaleX, ShortSideLength ScaleY, float DriftX, float DriftY, float Evolution) {
-    internal Fin<NoiseSource> Validated() => Fault.Unless(ScaleX > 0f && ScaleY > 0f, ImagingReason.Range, (ScaleX, ScaleY)).Map(_ => this);
+    internal Fin<NoiseSource> Validated()
+        => Fault.Unless(float.IsNormal(ScaleX) && float.IsNormal(ScaleY) && TensorPrimitives.IsFiniteAll([DriftX, DriftY, Evolution]), ImagingReason.Range, this).Map(_ => this);
+
+    public Fin<NoiseSource> Rescaled(ShortSideLength width)
+        => from current in Validated()
+           let height = (float)((double)(float)width * (float)current.ScaleY / (float)current.ScaleX)
+           from positive in Fault.Unless(float.IsNormal(width) && float.IsNormal(height), ImagingReason.Range, (width, height))
+           from vertical in ShortSideLength.Validated(height)
+           select current with { ScaleX = width, ScaleY = vertical };
 
     internal bool Animated => this is not { DriftX: 0f, DriftY: 0f, Evolution: 0f };
 

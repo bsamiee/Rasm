@@ -1,5 +1,5 @@
 using System.Buffers;
-using Rasm.Drafting;
+using Rasm.Drafting.Scales;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
 using Rhino.Input;

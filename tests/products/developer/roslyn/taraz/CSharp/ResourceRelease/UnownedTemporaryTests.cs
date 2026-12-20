@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
 
-public sealed class UnownedTemporaryTests : CodeFixVerifier<UnownedTemporaryRule, CSharpCodeFix, CSharpCodeFixTest<UnownedTemporaryRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class UnownedTemporaryTests : CSharpRuleTest<UnownedTemporaryRule> {
     [Fact]
     public Task AReceiverNeedsAnOwnerUntilTheReadFinishes()
         => VerifyAnalyzerAsync(

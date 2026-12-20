@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Widgets.Drawing;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Runtime.InteropServices;
@@ -17,7 +18,7 @@ namespace Rasm.RhinoCommon.Widgets.Hosts;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record BoxShadow(double Blur, double Alpha, Option<uint> Color, Corners Corners);
+internal sealed record BoxShadow(double Blur, double Alpha, Option<System.Drawing.Color> Color, Corners Corners);
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -25,10 +26,8 @@ internal sealed record BoxShadow(double Blur, double Alpha, Option<uint> Color, 
 internal sealed class StyleEnvironment(
     Func<ThemeKey, Fin<Unicolour>> palette, Unicolour view, Unicolour alternate, LanguageExt.HashSet<DisplayChoice> choices,
     double pickboxRadius, string face, CultureInfo culture) {
-    private Dictionary<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rhino_color>> _colors = [];
-    private Dictionary<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rhino_color>> _earlier = [];
-    private Dictionary<(BoxShadow Shadow, double Scale), DisplayImage.Pixels> _rasters = [];
-    private Dictionary<(BoxShadow Shadow, double Scale), DisplayImage.Pixels> _priorRasters = [];
+    private readonly FrameCache<(ColorBinding Binding, Unicolour On, double Floor, bool Opaque), Fin<rhino_color>> _colors = new();
+    private readonly FrameCache<(BoxShadow Shadow, double Scale), DisplayImage.Pixels> _rasters = new();
 
     public LanguageExt.HashSet<DisplayChoice> Choices { get; } = choices;
     public double PickboxRadius { get; } = pickboxRadius;
@@ -38,22 +37,18 @@ internal sealed class StyleEnvironment(
     public bool Solid => Choices.Contains(DisplayChoice.LessTransparency) || Choices.Contains(DisplayChoice.MoreContrast);
     public HashMap<BoxShadow, rhino_handle> Shadows { get; private set; }
 
-    public (Unicolour Shown, Unicolour Alternate) Grounds => (view, alternate);
-
     public double Floor(double raised) => Choices.Contains(DisplayChoice.MoreContrast) ? raised : 0d;
 
-    public StyleEnvironment Renewed(HashMap<BoxShadow, rhino_handle> shadows) {
-        (_colors, _earlier, Shadows) = (_earlier, _colors, shadows);
-        _colors.Clear();
-        return this;
-    }
+    public void Installed(HashMap<BoxShadow, rhino_handle> shadows) => Shadows = shadows;
 
-    public Fin<rhino_color> Color(ColorBinding binding, Unicolour ground, double floor, bool opaque)
-        => _colors.TryGetValue((binding, ground, floor, opaque), out Fin<rhino_color>? held) ? held
-        : _colors[(binding, ground, floor, opaque)] = _earlier.TryGetValue((binding, ground, floor, opaque), out Fin<rhino_color>? earlier) ? earlier
-        : from color in RhinoTheme.Resolved(binding, palette, ground, floor)
-          let shown = opaque ? ground.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color
-          select Native.Argb(RhinoTheme.ToColor(shown));
+    public (Fin<rhino_color> Shown, Fin<rhino_color> Alternate) Colors(ColorBinding binding, double floor, bool opaque)
+        => (Color(binding, view, floor, opaque), Color(binding, alternate, floor, opaque));
+
+    private Fin<rhino_color> Color(ColorBinding binding, Unicolour ground, double floor, bool opaque)
+        => _colors.At((binding, ground, floor, opaque), key =>
+            from color in RhinoTheme.Resolved(key.Binding, palette, key.On, key.Floor)
+            let shown = key.Opaque ? key.On.Mix(new Unicolour(ColourSpace.Rgb, color.Rgb.R, color.Rgb.G, color.Rgb.B), ColourSpace.Rgb, color.Alpha.A) : color
+            select Native.Argb(RhinoTheme.ToColor(shown)));
 
     // --- [READING]
 
@@ -72,30 +67,22 @@ internal sealed class StyleEnvironment(
                                     s_grounds(!ColorModifier.IsDark(view)), choices, ModelAidSettings.MousePickboxRadius, text.Face, text.Culture)));
     }
 
-    internal static IO<Seq<(BoxShadow Key, DisplayImage Image)>> Rasters(Seq<WidgetStyle> styles, StyleEnvironment environment)
-        => environment.Choices.Contains(DisplayChoice.LessTransparency) ? IO.pure(Seq<(BoxShadow Key, DisplayImage Image)>())
-        : IO.lift(styles.Traverse(environment.Shadowed).As()).Bind(found => IO.lift(() => environment.Rasterized(toSeq(found.Somes().AsEnumerable().Distinct()))));
-
-    private Seq<(BoxShadow Key, DisplayImage Image)> Rasterized(Seq<BoxShadow> shadows) {
-        (_rasters, _priorRasters) = (_priorRasters, _rasters);
-        _rasters.Clear();
-        double scale = shadows.IsEmpty ? 0d : NSScreen.Screens.Select(static screen => (double)screen.BackingScaleFactor).DefaultIfEmpty(1d).Max();
-        Seq<(BoxShadow Key, DisplayImage Image)> drawn = shadows.Map(shadow => {
-            (BoxShadow, double) key = (shadow, scale);
-            DisplayImage.Pixels pixels = _priorRasters.TryGetValue(key, out DisplayImage.Pixels? held) ? held : Blurred(shadow, scale);
-            _rasters.Add(key, pixels);
-            return (Key: shadow, Image: (DisplayImage)pixels);
-        }).Strict();
-        _priorRasters.Clear();
-        return drawn;
-    }
+    internal IO<Seq<(BoxShadow Key, DisplayImage Image)>> Rasters(Seq<WidgetStyle> styles)
+        => from begun in IO.lift(() => _colors.Advance().Return(_rasters.Advance()))
+           from shadows in Choices.Contains(DisplayChoice.LessTransparency)
+               ? IO.pure(Seq<BoxShadow>()) : IO.lift(styles.Traverse(Shadowed).As().Map(static found => found.Somes().Distinct().Strict()))
+           from drawn in shadows.IsEmpty ? IO.pure(Seq<(BoxShadow Key, DisplayImage Image)>()) : IO.lift(() => {
+               double scale = NSScreen.Screens.Select(static screen => (double)screen.BackingScaleFactor).DefaultIfEmpty(1d).Max();
+               return shadows.Map(shadow => (Key: shadow, Image: (DisplayImage)_rasters.At((shadow, scale), static key => Blurred(key.Shadow, key.Scale)))).Strict();
+           })
+           select drawn;
 
     internal Fin<Option<BoxShadow>> Shadowed(WidgetStyle style)
-        => style.Shadow.Traverse(cast => cast.Color.Traverse(binding => Color(binding, view, 0d, opaque: false).Map(static color => color.argb)).As()
+        => style.Shadow.Traverse(cast => cast.Color.Traverse(binding => Color(binding, view, 0d, opaque: false).Map(Native.Argb)).As()
             .Map(color => new BoxShadow(cast.Blur, cast.Alpha, color, style.Corners.IfNone(default(Corners))))).As();
 
     private static DisplayImage.Pixels Blurred(BoxShadow box, double scale) {
-        (double blur, double alpha, Option<uint> color, Corners corners) = box;
+        (double blur, double alpha, Option<System.Drawing.Color> color, Corners corners) = box;
         double corner = corners.Largest;
         int slice = (int)double.Ceiling((blur + corner) * scale);
         int side = 2 * slice + 1;
@@ -107,7 +94,7 @@ internal sealed class StyleEnvironment(
         using CGColorSpace? space = CGColorSpace.CreateSrgb();
         using CGBitmapContext context = new(pixels, side, side, 8, (nint)side * 4, space, CGBitmapFlags.PremultipliedFirst | CGBitmapFlags.ByteOrder32Little);
         using NSColor shadow = color.Match(
-            Some: argb => NSColor.FromSrgb(((argb >> 16) & 255u) / 255f, ((argb >> 8) & 255u) / 255f, (argb & 255u) / 255f, (NFloat)(alpha * (argb >> 24) / 255d)),
+            Some: argb => NSColor.FromSrgb(argb.R / (float)byte.MaxValue, argb.G / (float)byte.MaxValue, argb.B / (float)byte.MaxValue, (NFloat)(alpha * argb.A / byte.MaxValue)),
             None: () => NSColor.Shadow.ColorWithAlphaComponent((NFloat)alpha));
         Seq((false, false), (true, false), (false, true), (true, true)).Iter(quadrant => {
             (bool right, bool far) = quadrant;
@@ -121,5 +108,19 @@ internal sealed class StyleEnvironment(
             context.RestoreState();
         });
         return new DisplayImage.Pixels(pixels, new System.Drawing.Size(side, side));
+    }
+
+    private sealed class FrameCache<TKey, TValue> where TKey : notnull where TValue : notnull {
+        private Dictionary<TKey, TValue> _current = [];
+        private Dictionary<TKey, TValue> _previous = [];
+
+        internal Unit Advance() {
+            (_current, _previous) = (_previous, _current);
+            _current.Clear();
+            return unit;
+        }
+
+        internal TValue At(TKey key, Func<TKey, TValue> create)
+            => _current.TryGetValue(key, out TValue? value) ? value : _current[key] = _previous.TryGetValue(key, out TValue? previous) ? previous : create(key);
     }
 }

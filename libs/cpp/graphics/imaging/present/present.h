@@ -50,6 +50,6 @@ static_assert(sizeof(Present_half_plane) == 16U && alignof(Present_half_plane) =
 static_assert(sizeof(Present_uniforms) == 44U && alignof(Present_uniforms) == 4U);
 static_assert(sizeof(Present_color) == 24U && alignof(Present_color) == 4U);
 static_assert(sizeof(Present_projected_uniforms) == 280U && alignof(Present_projected_uniforms) == 4U);
-static_assert(__builtin_offsetof(Present_projected_uniforms, presentation) == 236U);
+static_assert(__builtin_offsetof(Present_projected_uniforms, presentation) == sizeof(Present_projected_uniforms) - sizeof(Present_uniforms));
 static_assert(sizeof(Depth_meters) == 4U && alignof(Depth_meters) == 4U);
 static_assert(sizeof(World_position_parameters) == 216U && alignof(World_position_parameters) == 4U);

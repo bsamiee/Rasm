@@ -12,9 +12,7 @@ namespace Rasm.RhinoCommon.Viewport;
 
 public static class ViewportClipping {
     public static IO<Seq<(ViewportTarget Target, HashSet<Guid> Planes)>> Read(RhinoDoc doc, ViewportSet set)
-        => Viewports.Resolve(doc, set)
-            .Bind(rows => rows.MapM(row => IO.lift(() => (row.Target, Linked(doc, row))).OnMainThread))
-            .Bracket();
+        => Viewports.Resolve(doc, set).Map(rows => rows.Map(row => (row.Target, Linked(doc, row))).Strict()).Bracket().OnMainThread;
 
     public static IO<Seq<Guid>> Edit(RhinoDoc doc, ViewportSet set, Func<ViewportTarget, HashSet<Guid>, HashSet<Guid>> change, Redraw redraw)
         => Commits.Drawn(doc, redraw, Viewports.Resolve(doc, set).Bind(rows => Planned(doc, rows, change)).Bracket()).OnMainThread;
@@ -48,8 +46,8 @@ public static class ViewportClipping {
             from planes in IO.lift(Calls.Each(found, static (obj, _) => Conversions.Cast<ClippingPlaneObject>(obj, obj.Id)))
             let changes = planes.Map(plane => {
                 HashSet<Guid> prior = toHashSet(plane.ClippingPlaneGeometry.ViewportIds());
-                return (Plane: plane, Prior: prior, Wanted: prior - toHashSet(byPlane[plane.Id].Where(static edit => !edit.Enable).Select(static edit => edit.Viewport))
-                    + toHashSet(byPlane[plane.Id].Where(static edit => edit.Enable).Select(static edit => edit.Viewport)));
+                return (Plane: plane, Prior: prior, Wanted: byPlane[plane.Id].Aggregate(prior, static (ids, edit) =>
+                    edit.Enable ? ids.Add(edit.Viewport) : ids.Remove(edit.Viewport)));
             }).Strict()
             from changed in changes.IsEmpty ? IO.pure(Seq<Guid>()) : Commits.Commit(doc, nameof(Edit),
                 EditTransaction.Run(transaction => changes.MapM(change =>

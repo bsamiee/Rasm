@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ClosedDispatch;
 
-public sealed class FallbackCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSharpCodeFix, CSharpCodeFixTest<CatchAllArmRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class FallbackCatchAllTests : CSharpRuleTest<CatchAllArmRule> {
     [Fact]
     public Task ReportsACatchAllArmHidingMembersOfAProjectEnum()
         => VerifyAnalyzerAsync(

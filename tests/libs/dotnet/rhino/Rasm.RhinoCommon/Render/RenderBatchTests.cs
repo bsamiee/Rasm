@@ -1,11 +1,12 @@
 using NodaTime;
-using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
+using Rasm.Storage.Digests;
+using Rasm.Storage.Files;
 using Rhino;
 using Xunit;
 
@@ -21,7 +22,7 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
         RenderCheck advice = new(_ => IO.pure(Seq(new RenderFinding(CheckGrade.Caution, caution))));
         RenderFindings findings = await RhinoHost.RunAsync(RhinoHost.Headless(doc =>
             RenderFindings.Of(new RenderPlan(doc, [new RenderJob(), view, snapshot], []),
-                Some(Seq(RenderCheck.OverscanPossible, advice, RenderCheck.ViewExists)))));
+                Some(Seq(StandardCheck.OverscanPossible.Check(), advice, StandardCheck.ViewExists.Check())))));
 
         Assert.Equal(Seq(Some(2), Option<int>.None, Some(1), Some(2)), findings.Found.Map(static finding => finding.Job));
         Assert.Equal(Seq(Some(RhinoReason.Unsupported), Some(RhinoReason.Missing), Some(RhinoReason.Missing)),
@@ -47,11 +48,11 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
         RenderMoment second = new(Some(SequenceNumber.From(1).ThrowIfFail()), None);
         FileOutput output = new(new OutputFolder.Absolute(folder), Stem.Validated("frame").ThrowIfFail());
         FrameSave.Image image = new(FileExtension.From(Path.GetExtension(destination)).ThrowIfFail());
-        RenderTake take = new(new RenderJob(), output, frame => IO.pure(Seq(image.Staged(frame.Session.Frame)))) {
+        RenderTake take = new(Guid.NewGuid(), new RenderJob(), output, frame => IO.pure(Seq(image.Staged(frame.Session.Frame)))) {
             Moments = [first, second],
         };
         RenderBatch batch = new([take]) { Clock = TimeProvider.System };
-        BatchProgress interrupted = new([new TakeProgress(None, [], None) { Pending = Some(pending) }]);
+        BatchProgress interrupted = new([new TakeProgress(None, [], None) { Pending = Some(new StagedShot(take.Id, first.Number, folder, pending)) }]);
 
         Fault<RhinoReason> stopped = await Expect.FailReasonAsync(RhinoHost.Headless(doc => batch.Run(doc, notice => notice switch {
             BatchEvent.Rendering rendering => IO.fail<Unit>(Fault.Of(RhinoReason.Declined, rendering.Moment)),
@@ -69,7 +70,7 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         FileOutput output = new(OutputFolder.Validated(folder.FullName).ThrowIfFail(), Stem.Validated("proof").ThrowIfFail());
         RenderMoment first = new(Some(SequenceNumber.MinValue), None);
-        RenderTake take = new(new RenderJob(), output, static _ => throw new InvalidOperationException()) {
+        RenderTake take = new(Guid.NewGuid(), new RenderJob(), output, static _ => throw new InvalidOperationException()) {
             Moments = [first, new(Some(SequenceNumber.From(1).ThrowIfFail()), None)],
         };
         RenderBatch batch = new([take, take]) { Clock = TimeProvider.System, Failure = new TakeFailure.Skip { Retries = 1 } };
@@ -93,7 +94,7 @@ public sealed class RenderBatchTests(Fixtures fixtures) {
         DirectoryInfo folder = await fixtures.TakeAsync(Fixtures.Folder);
         RhinoDoc doc = await fixtures.TakeAsync(RhinoHost.Document);
         FileOutput output = new(OutputFolder.Validated(folder.FullName).ThrowIfFail(), Stem.Validated("study").ThrowIfFail());
-        RenderTake take = new(new RenderJob(), output, static frame => IO.pure(Seq(new FrameSave.Frame().Staged(frame.Session.Frame))));
+        RenderTake take = new(Guid.NewGuid(), new RenderJob(), output, static frame => IO.pure(Seq(new FrameSave.Frame().Staged(frame.Session.Frame))));
         RenderBatch batch = new([take, take]) { Clock = TimeProvider.System, Failure = new TakeFailure.Skip { Retries = 2 } };
         Atom<Seq<BatchEvent>> notices = Atom(Seq<BatchEvent>());
         bool enabled = await RhinoHost.RunAsync(IO.lift(() => doc.Views.RedrawEnabled).OnMainThread);

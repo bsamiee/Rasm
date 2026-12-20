@@ -72,12 +72,11 @@ auto coord_of(const Trace& trace, const Piece::Node& node, double distance) -> p
     return packed(coord.value_or(ON_3dPoint::Origin));
 }
 
-auto uniforms_of(const Trace& trace, const Look& look, const ON_2dVector& half, float total) -> Stroke_uniforms {
+auto uniforms_of(const Trace& trace, const Look& look, const ON_2dVector& half, float total, std::span<const Dash_gap> gaps) -> Stroke_uniforms {
     const rhino_style& style = look.row;
     const bool tapered = magic_enum::enum_flags_test(style.flags, rhino_style_flags_taper);
     const float width = pixel_length(look, look.width);
-    const float dash = pixel_length(look, look.dash_on);
-    const float cycle = dash > 0.0F && look.dash_off > 0.0 ? dash + pixel_length(look, look.dash_off) : 0.0F;
+    const float cycle = gaps.empty() ? 0.0F : gaps.back().ends.y;
     return {
         .color = trace.ink.transform(rgba).value_or(simd_float4{}),
         .halo = trace.halo.transform(rgba).value_or(simd_float4{}),
@@ -88,7 +87,7 @@ auto uniforms_of(const Trace& trace, const Look& look, const ON_2dVector& half, 
         .taper_position = style.taper_position,
         .total = total,
         .spread = trace.halo ? pixel_length(look, look.halo_width) : 0.0F,
-        .dash_on = dash,
+        .dash_count = static_cast<std::uint32_t>(gaps.size()),
         .dash_cycle = cycle,
         .repeat = trace.gradient ? static_cast<float>(trace.gradient->repeat) : 1.0F,
         .stop_count = trace.gradient ? trace.gradient->stops.UnsignedCount() : 0U,
@@ -119,7 +118,7 @@ auto draw_windows(id<MTLRenderCommandEncoder> encoder, std::span<const Stroke_po
 auto draw_stroke(Scene& state, const Trace& trace, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> bool {
     const ON_2dVector half{0.5 * std::abs(view.port.Width()), 0.5 * std::abs(view.port.Height())};
     const auto stroke = [&](const Render_pass& pass, const ON_Xform& clip) {
-        auto& [pieces, points, stops] = pass.stroke();
+        auto& [pieces, points, stops, dashes] = pass.stroke();
         ON_Xform bias;
         const bool biased = view.viewport->GetClipCoordDepthBiasXform(CRhinoDisplayPipeline::RelativeDepthBias(), bias);
         const ON_Xform projection = (biased ? bias * clip : clip) * pipeline.ModelTransform();
@@ -127,7 +126,7 @@ auto draw_stroke(Scene& state, const Trace& trace, const Look& look, Occlusion o
         std::partial_sum(pieces.begin(), pieces.end(), pieces.begin(), joined);
         const auto draw_runs = [&](id<MTLRenderCommandEncoder> encoder) {
             const Piece::Node& finish = pieces.back().tail;
-            const Stroke_uniforms uniforms = uniforms_of(trace, look, half, finish.along);
+            const Stroke_uniforms uniforms = uniforms_of(trace, look, half, finish.along, dashes);
             const auto point_of = [&](const Piece::Node& node) { return Stroke_point{.clip = node.clip, .coord = coord_of(trace, node, finish.reach), .along = node.along}; };
             std::ranges::for_each(pieces | std::views::chunk_by([](const Piece& left, const Piece& right) static { return left.tail.at == right.head.at; }), [&](const auto& run) {
                 const Piece& first = run.front();
@@ -147,12 +146,26 @@ auto draw_stroke(Scene& state, const Trace& trace, const Look& look, Occlusion o
                                | std::views::transform([&look](const ON_ColorStop& stop) {
                                      return Gradient_stop{.color = rgba(with_opacity(stop.m_color, look.opacity)), .position = static_cast<float>(stop.m_position)};
                                  }));
-            return bind_rows(encoder, std::as_bytes(std::span{stops}));
+            const Dash_gap solid{};
+            const std::span<const Dash_gap> pattern = dashes.empty() ? std::span{&solid, 1U} : std::span<const Dash_gap>{dashes};
+            return bind_rows(encoder, std::as_bytes(pattern), 2U).and_then([&](id<MTLRenderCommandEncoder> held) { return bind_rows(held, std::as_bytes(std::span{stops}), 1U); });
         };
+        auto pattern = look.dash.pixels(look.dpi);
+        const auto count = pattern.size();
+        dashes.clear();
+        dashes.reserve(count / 2U);
+        float offset = 0.0F;
+        std::ranges::for_each(std::views::indices(count / 2U), [&](std::size_t pair) {
+            const std::size_t dash = 2U * pair;
+            const float ink = pattern[dash];
+            const float start = offset + ink;
+            offset = start + pattern[dash + 1U];
+            dashes.push_back(Dash_gap{.ends = {start, offset}, .dots = {float(ink <= 0.0F), float(pattern[(dash + 2U) % count] <= 0.0F)}});
+        });
         const MTLBlendFactor destination = magic_enum::enum_flags_test(look.row.get().flags, rhino_style_flags_add) ? MTLBlendFactorOne : MTLBlendFactorOneMinusSourceAlpha;
         return pieces.empty() || pass.bound(trace.gradient ? Fragment::gradient : Fragment::ink, occlusion, destination).and_then(stage_stops).transform(draw_runs).value_or(false);
     };
-    const auto render = [&](const Render_pass& pass) { return clip_xform_of(view).transform([&](const ON_Xform& clip) { return stroke(pass, clip); }).value_or(false); };
+    const auto render = [&](const Render_pass& pass) { return view.projection.clip.transform([&](const ON_Xform& clip) { return stroke(pass, clip); }).value_or(false); };
     return trace.lines.empty() || (half.x > 0.0 && half.y > 0.0 && render_pass_of(state, pipeline).transform(render).value_or(false));
 }
 

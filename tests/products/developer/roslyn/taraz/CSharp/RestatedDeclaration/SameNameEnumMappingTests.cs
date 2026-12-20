@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
-public sealed class SameNameEnumMappingTests : CodeFixVerifier<SameNameEnumMappingRule, CSharpCodeFix, CSharpCodeFixTest<SameNameEnumMappingRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class SameNameEnumMappingTests : CSharpRuleTest<SameNameEnumMappingRule> {
     [Fact]
     public Task ReportsAMappingBetweenTwoEnumsThroughMemberNames()
         => VerifyAnalyzerAsync(

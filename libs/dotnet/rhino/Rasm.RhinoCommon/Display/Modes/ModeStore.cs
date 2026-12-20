@@ -7,7 +7,6 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Display;
-using Rhino.DocObjects;
 
 namespace Rasm.RhinoCommon.Display.Modes;
 
@@ -25,7 +24,10 @@ internal static class ModeStore {
                     .Head.Map(static mode => mode.Id).ToFin(Fault.Of(RhinoReason.Missing, nameof(Concept))))).Bracket())
             .OnMainThread;
 
-    internal static IO<ModeTable> Keys(Guid id) => Native.Available ? NativeKeys(id) : DisplayModes.With(id, static mode => Scoped(file => Exported(mode, file))).OnMainThread;
+    internal static IO<ModeTable> Keys(Guid id) => Native.Available ? NativeKeys(id) : DisplayModes.With(id, Exported).OnMainThread;
+
+    internal static IO<Option<ModeTable>> Existing(Guid id)
+        => Keys(id).Map(Some) | @catch(static error => error.Only(RhinoReason.Missing), IO.pure(Option<ModeTable>.None));
 
     internal static IO<ModeTable> Basis(Guid id, Option<DisplayModeBasis> basis)
         => Basis(id, basis, Keys(id), NativeKeys(id, factory: true));
@@ -67,33 +69,38 @@ internal static class ModeStore {
 
     internal static IO<ModeTable> Prepared(DisplayModeDefinition mode, ModeTable source, ModePatch patch)
         => Native.Available
-            ? DisplayModes.With(mode.Base, draft =>
-                from seeded in RequirePipeline(mode) >> Basis(mode, draft) >> WriteRows(mode.Base, source, draft)
-                from edited in Edited(draft, mode.Steps)
-                from applied in WriteRows(mode.Base, patch.Table, edited)
-                from canonical in NativeKeys(mode.Base, draft: edited)
-                from verified in IO.lift(patch.Verify(mode.Base, canonical))
-                select canonical)
-            : RequirePipeline(mode) >> (mode.Steps.IsEmpty ? IO.pure(source) : Drafted(mode.Base, mode.Steps, static draft => Scoped(file => Exported(draft, file))))
+            ? Configured(mode, Some(source), patch, draft => Canonical(mode.Base, draft, patch))
+            : RequirePipeline(mode) >> (mode.Appearance.Steps.IsEmpty ? IO.pure(source) : Drafted(mode.Base, mode.Appearance.Steps, Exported))
                 .Map(table => table.With(patch.Table));
+
+    private static IO<T> Configured<T>(DisplayModeDefinition mode, Option<ModeTable> basis, ModePatch patch, Func<DisplayModeDescription, IO<T>> body)
+        => DisplayModes.With(mode.Base, draft =>
+            from seeded in RequirePipeline(mode) >> Basis(mode, draft) >> basis.Traverse(table => WriteRows(mode.Base, table, draft)).As().Map(unit)
+            from edited in Edited(draft, mode.Appearance.Steps)
+            from overlaid in when(!patch.Table.Rows.IsEmpty, WriteRows(mode.Base, patch.Table, edited)).As()
+            from result in body(edited)
+            select result);
+
+    private static IO<ModeTable> Canonical(Guid id, DisplayModeDescription draft, ModePatch patch)
+        => NativeKeys(id, draft: draft).Bind(rows => IO.lift(patch.Verify(id, rows).Map(_ => rows)));
 
     internal static IO<ModeTable> Apply(Guid id, DisplayModeDefinition mode, Option<ModeTable> live, ModePatch patch)
         => Native.Available
             ? live.Match(Some: before => Patched(id, before, [], patch, Some(mode)), None: () => Added(id, mode, temporary: false, patch))
-            : Imported(id, patch);
+            : Imported(id, live, patch);
 
     internal static IO<ModeTable> Edit(Guid id, ModeTable before, Seq<Step<DisplayModeDescription>> steps, ModePatch patch)
         => (Native.Available, steps.IsEmpty, patch.Table.Rows.IsEmpty) switch {
             (_, true, true) => IO.pure(before),
             (true, _, _) => Patched(id, before, steps, patch),
             (false, _, true) => Drafted(id, steps, draft =>
-                from expected in Scoped(file => Exported(draft, file))
+                from expected in Exported(draft)
                 from updated in IO.lift(() => DisplayModeDescription.UpdateDisplayMode(draft, bSave: false))
                 from applied in Keys(id)
                 from accepted in IO.lift(Fault.Unless(updated || expected == applied, RhinoReason.Declined, id))
                 select applied),
-            (false, _, false) => (steps.IsEmpty ? IO.pure(before) : Drafted(id, steps, static draft => Scoped(file => Exported(draft, file))))
-                .Bind(typed => Imported(id, patch with { Table = typed.With(patch.Table) })),
+            (false, _, false) => (steps.IsEmpty ? IO.pure(before) : Drafted(id, steps, Exported))
+                .Bind(typed => Imported(id, Some(before), patch with { Table = typed.With(patch.Table) })),
         };
 
     private static IO<ModeTable> Patched(Guid id, ModeTable before, Seq<Step<DisplayModeDescription>> steps, ModePatch patch, Option<DisplayModeDefinition> rebase = default)
@@ -105,14 +112,8 @@ internal static class ModeStore {
                    >> IO.fail<ModeTable>(error)).As().Uninterrupted);
 
     internal static IO<T> Preview<T>(Guid id, DisplayModeDefinition mode, Option<ModeTable> basis, Func<DisplayModeDescription, IO<T>> body)
-        => DisplayModes.With(mode.Base, draft =>
-            from patch in IO.lift(() => ModePatch.Of(mode.Appearance))
-            from seeded in RequirePipeline(mode) >> Basis(mode, draft) >> basis.Traverse(table => WriteRows(mode.Base, table, draft)).As().Map(unit)
-            from edited in Edited(draft, mode.Steps)
-            from verified in when(!patch.Keys.IsEmpty,
-                WriteRows(mode.Base, patch.Table, edited) >> NativeKeys(mode.Base, draft: edited).Bind(canonical => IO.lift(patch.Verify(id, canonical)))).As()
-            from result in body(edited)
-            select result);
+        => IO.lift(() => ModePatch.Of(mode.Overrides)).Bind(patch => Configured(mode, basis, patch,
+            draft => when(!patch.Keys.IsEmpty, Canonical(id, draft, patch).Map(unit)).As() >> body(draft)));
 
     internal static IO<T> Detached<T>(DisplayModeDefinition mode, ModeTable table, Func<DisplayModeDescription, IO<T>> body)
         => DisplayModes.With(mode.Base, draft =>
@@ -130,19 +131,18 @@ internal static class ModeStore {
             : IO.fail<Unit>(Native.Unavailable);
 
     internal static IO<Guid> Temporary(DisplayModeDefinition mode, ModePatch patch)
-        => Native.Available
-            ? from id in IO.lift(Guid.NewGuid)
-              from source in Basis(mode.Base, mode.Basis)
-              from written in Added(id, mode, temporary: true, patch, Some(source))
-              select id
-            : IO.fail<Guid>(Fault.Of(RhinoReason.Unavailable, mode.Base));
+        => (from id in IO.lift(Guid.NewGuid)
+            from source in Basis(mode.Base, mode.Basis)
+            from written in Native.Available ? Added(id, mode, temporary: true, patch, Some(source))
+                : Prepared(mode, source, patch).Bind(table => Imported(id, None, patch with { Table = table }))
+            select id).OnMainThread;
 
     private static IO<ModeTable> Added(Guid id, DisplayModeDefinition mode, bool temporary, ModePatch patch, Option<ModeTable> source = default)
         => IO.lift(() => Copied(mode.Base, id, !temporary)).Bind(placed =>
             (from copied in NativeKeys(placed)
              let seeded = source.Map(table => copied.With(new ModeTable(table.Owned.Rows.Remove(ModeKey.AddToMenu)))).IfNone(copied)
              from before in seeded == copied ? IO.pure(copied) : WriteRows(placed, seeded) >> NativeKeys(placed)
-             from written in Written(placed, before, temporary ? mode.Steps : [], patch, Conversions.Present(!temporary, mode))
+             from written in Written(placed, before, temporary ? mode.Appearance.Steps : [], patch, Conversions.Present(!temporary, mode))
              select written)
             .Catch(error => Delete(placed).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<ModeTable>(error))).OnMainThread.Uninterrupted;
 
@@ -163,64 +163,29 @@ internal static class ModeStore {
 
     // --- [FILES]
 
-    private static IO<ModeTable> Exported(DisplayModeDescription mode, FilePath file)
-        => Calls.Accepted(() => DisplayModeDescription.ExportToFile(mode, file.To())).Bind(_ => IO.lift(() => ModeTable.Parse(File.ReadAllText(file.To()))));
+    private static IO<ModeTable> Exported(DisplayModeDescription mode)
+        => Scoped(file => Calls.Accepted(() => DisplayModeDescription.ExportToFile(mode, file.To()))
+            .Bind(_ => IO.lift(() => ModeTable.Parse(File.ReadAllText(file.To())))));
 
-    private static IO<ModeTable> Imported(Guid id, ModePatch patch)
-        => Scoped(file =>
-            from preview in IO.lift(Guid.NewGuid)
-            from prepared in Prepared(file, preview, patch.Table)
-            from prior in Scopes.Acquired(Calls.Many(static () => DisplayModeDescription.GetDisplayModes()))
-                .Map(static modes => toHashSet(modes.Map(static mode => mode.Id))).Bracket()
-            from staged in Scopes.Acquired(Loaded(file, preview, prior), Delete)
-                .Bind(Keys)
-                .Bracket()
-            from verified in IO.lift(patch.Verify(id, staged))
-            from rendered in Prepared(file, id, patch.Table)
-            from committed in FileCommitted(id, file, staged, patch, prior)
-            select committed).OnMainThread;
+    private static IO<ModeTable> Imported(Guid id, Option<ModeTable> before, ModePatch patch)
+        => Scoped(file => DisplayModes.Catalog.Bind(catalog => {
+            HashSet<Guid> installed = toHashSet(catalog.Map(static mode => mode.Id));
+            IO<Unit> Load(ModeTable rows)
+                => from written in IO.lift(() => File.WriteAllText(file.To(), rows.Rendered(id), Encoding.UTF8))
+                   from imported in IO.lift(() => Conversions.Present(DisplayModeDescription.ImportFromFile(file.To())).ToFin(Fault.Of(RhinoReason.Declined, id)))
+                   from matched in IO.lift(Fault.Unless(imported == id, RhinoReason.Mismatched, (id, imported)))
+                       .Catch(error => when(!installed.Contains(imported), Delete(imported)).As()
+                           .MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<Unit>(error))
+                   select matched;
 
-    private static IO<ModeTable> FileCommitted(Guid id, FilePath file, ModeTable staged, ModePatch patch, HashSet<Guid> prior)
-        => Scoped(backup =>
-            (from live in Scopes.Acquired(Calls.Maybe(() => DisplayModeDescription.GetDisplayMode(id)))
-             from saved in live.Traverse(mode => Exported(mode, backup)).As()
-             from result in saved.Exists(before => before == staged)
-                 ? IO.pure(staged)
-                 : FileApplied(id, file, staged, patch, prior).Catch(error =>
-                     Restored(id, backup, saved, prior).MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<ModeTable>(error)).As().Uninterrupted
-             select result).Bracket());
+            IO<Unit> RestorePrior() => Existing(id).Bind(current => current == before ? unitIO : before.Match(Some: Load, None: () => Delete(id)));
 
-    private static IO<ModeTable> FileApplied(Guid id, FilePath file, ModeTable staged, ModePatch patch, HashSet<Guid> prior)
-        => from loaded in Loaded(file, id, prior)
-           from applied in Keys(id)
-           from accepted in IO.lift(patch.Verify(id, applied))
-           from matched in IO.lift(Fault.Unless(applied.Restricted(patch.Table) == staged.Restricted(patch.Table), RhinoReason.Mismatched, id))
-           select applied;
-
-    private static IO<Unit> Prepared(FilePath file, Guid id, ModeTable table)
-        => from text in IO.lift(() => table.Rendered(id))
-           from serializable in IO.lift(Fault.Unless(ModeTable.Parse(text) == table, RhinoReason.Invalid, id))
-           from written in IO.lift(() => File.WriteAllText(file.To(), text, Encoding.UTF8))
-           select written;
-
-    private static IO<Guid> Loaded(FilePath file, Guid expected, HashSet<Guid> prior)
-        => from imported in IO.lift(() => Conversions.Present(DisplayModeDescription.ImportFromFile(file.To())).ToFin(Fault.Of(RhinoReason.Declined, expected)))
-           from matched in IO.lift(Fault.Unless(imported == expected, RhinoReason.Mismatched, (expected, imported)))
-               .Catch(error => when(!prior.Contains(imported), Delete(imported)).As()
-                   .MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<Unit>(error))
-           select imported;
-
-    private static IO<Unit> Restored(Guid id, FilePath backup, Option<ModeTable> saved, HashSet<Guid> known)
-        => saved.Match(
-            Some: prior => Keys(id).Map(current => current == prior).Catch(static _ => IO.pure(value: false)).As()
-                .Bind(unchanged => unless(unchanged,
-                    from restored in Loaded(backup, id, known)
-                    from rows in Keys(id)
-                    from accepted in IO.lift(Fault.Unless(rows == prior, RhinoReason.Mismatched, id))
-                    select accepted).As()),
-            None: () => Scopes.Acquired(Calls.Maybe(() => DisplayModeDescription.GetDisplayMode(id)))
-                .Bind(found => when(found.IsSome, Delete(id)).As())
-                .Bracket());
+            return (from loaded in Load(patch.Table)
+                    from applied in Keys(id)
+                    from accepted in IO.lift(patch.Verify(id, applied))
+                    select applied)
+                .Catch(error => RestorePrior().MapFail(failed => Error.Many(Seq(error, failed))) >> IO.fail<ModeTable>(error)).As().Uninterrupted;
+        })).OnMainThread;
 
     private static IO<T> Scoped<T>(Func<FilePath, IO<T>> body)
         => IO.lift(static () => Directory.CreateTempSubdirectory(nameof(DisplayModes))).Bind(folder =>
@@ -239,7 +204,7 @@ internal static class ModeStore {
             .OnMainThread;
 
     private static IO<Unit> WriteRows(Guid mode, ModeTable table, DisplayModeDescription? draft = null, Option<DisplayModeDefinition> defaults = default)
-        => IO.lift(() => Written(mode, table.Ordered, draft, defaults)).OnMainThread;
+        => Native.Available ? IO.lift(() => Written(mode, table.Ordered, draft, defaults)).OnMainThread : IO.fail<Unit>(Native.Unavailable);
 
     private static unsafe Fin<Unit> Written(Guid mode, ModeRow[] rows, DisplayModeDescription? draft, Option<DisplayModeDefinition> defaults) {
         char[] characters = GC.AllocateUninitializedArray<char>(rows.Sum(static row => row.Length));
@@ -277,15 +242,4 @@ internal static class ModeStore {
             ? IO.lift(() => Native.Value<Unit>(pipeline.Id, _ => HostNative.rhino_display_pipeline_require(pipeline.Id)))
             : IO.fail<Unit>(Native.Unavailable)).As().Map(unit);
 
-    // --- [HOLDERS]
-
-    internal static IO<HashMap<Guid, Seq<(Guid Slot, Guid Target)>>> Overrides(RhinoDoc doc, HashMap<Guid, Guid> moved)
-        => from candidates in IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(
-                   new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, IncludeLights = true }))
-               .Map(static found => found.Id)
-               .Strict())
-           from current in ModeRule.Overrides(doc, candidates)
-           select toHashMap(toSeq<(Guid Id, HashMap<Guid, Guid> Slots)>(current)
-               .Map(row => (row.Id, Rows: toSeq<(Guid Slot, Guid Mode)>(row.Slots).Choose(slot => moved.Find(slot.Mode).Map(target => (slot.Slot, Target: target))).Strict()))
-               .Filter(static row => !row.Rows.IsEmpty));
 }

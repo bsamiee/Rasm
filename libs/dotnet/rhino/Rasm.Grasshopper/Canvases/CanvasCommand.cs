@@ -51,9 +51,7 @@ public sealed record CanvasCommand(Nomen Nomen, CanvasAction Action) {
             Pick.ForegroundObject or Pick.BackgroundObject => hit.Document.Objects.Find(hit.ObjectUnderPick) is not null,
             Pick.Inlet => hit.Document.Objects.FindParameter(hit.InletUnderPick)?.Attributes is IParameterAttributes { HasInlet: true },
             Pick.Outlet => hit.Document.Objects.FindParameter(hit.OutletUnderPick)?.Attributes is IParameterAttributes { HasOutlet: true },
-            Pick.Wire => hit.Document.Objects.FindParameter(hit.WireUnderPick.Source) is { } source
-                && hit.Document.Objects.FindParameter(hit.WireUnderPick.Target) is { } target
-                && WireData.TryCreate(source, target, out _),
+            Pick.Wire => WireRoute.Sockets(hit.Document, hit.WireUnderPick).IsSome,
             _ => false,
         };
 

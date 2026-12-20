@@ -8,38 +8,7 @@ namespace Taraz.Rhino.RhinoCommon;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class LocationBeforeTwoPointRule() : CompilationStartAnalyzer(Descriptors.LocationBeforeTwoPoint) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => host.Members("O:Rhino.Display.RhinoViewport.ChangeToTwoPointPerspectiveProjection", "O:Rhino.DocObjects.ViewportInfo.ChangeToTwoPointPerspectiveProjection")
-            is { IsEmpty: false } projections
-            ? BuildActions(host, projections)
-            : [];
-
-    private static IEnumerable<AnalyzerAction> BuildActions(CompilationStart host, ImmutableArray<ISymbol> projections) {
-        ImmutableArray<ISymbol> cameraLocations = host.Members(
-            "O:Rhino.Display.RhinoViewport.SetCameraLocation", "O:Rhino.Display.RhinoViewport.SetCameraLocations", "O:Rhino.DocObjects.ViewportInfo.SetCameraLocation");
-        ImmutableArray<ISymbol> viewports = host.Members("P:Rhino.Display.RhinoView.MainViewport", "P:Rhino.Display.RhinoView.ActiveViewport");
-
-        bool DiscardsLocation(IInvocationOperation projection, IOperation camera, DataFlow flow) {
-            bool MovesCamera(IOperation step)
-                => step is IInvocationOperation { TargetMethod: var method, Instance: { } moved } && IsOneOf(method, cameraLocations)
-                && flow.SameOrigin(camera, moved, property => IsOneOf(property, viewports));
-
-            return flow.Before(projection, MovesCamera) is ( { IsEmpty: false }, false) && flow.Exits(projection, MovesCamera);
-        }
-
-        return [
-            new AnalyzerAction.MemberReference(projections, (operation, analysis)
-                => operation is IInvocationOperation { Instance: { } camera } projection
-                    && DiscardsLocation(projection, camera, host.Flow(projection, analysis.GetControlFlowGraph(), analysis.CancellationToken))
-                    ? [Diagnostic.Create(Descriptors.LocationBeforeTwoPoint, projection.Syntax.GetLocation(), camera.Syntax)]
-                    : []),
-        ];
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class StaleComponentIndexRule() : CompilationStartAnalyzer(Descriptors.StaleComponentIndex) {
+public sealed class InvalidatedValueRule() : CompilationStartAnalyzer(Descriptors.LocationBeforeTwoPoint, Descriptors.StaleComponentIndex) {
     private static readonly ImmutableArray<string> s_brepCompactions = [
         "O:Rhino.Geometry.Brep.Compact", "O:Rhino.Geometry.Brep.MergeCoplanarFaces", "O:Rhino.Geometry.Brep.MergeCylindricalFaces", "O:Rhino.Geometry.Brep.PrepareForBooleans",
         "O:Rhino.Geometry.Collections.BrepFaceList.RemoveAt", "M:Rhino.Geometry.Collections.BrepFaceList.SplitKinkyFaces",
@@ -73,17 +42,41 @@ public sealed class StaleComponentIndexRule() : CompilationStartAnalyzer(Descrip
         ("M:Rhino.DocObjects.Tables.NamedViewTable.FindByName(System.String)", ["O:Rhino.DocObjects.Tables.NamedViewTable.Delete"], []),
     ];
 
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => (from row in s_renumbering
-            from index in host.Members(row.Index)
-            select (Index: index, Always: host.Members(row.Always), Optional: host.Members(row.Optional)))
-            .ToImmutableDictionary(static row => row.Index, static row => (row.Always, row.Optional), SymbolEqualityComparer.Default)
-            is { IsEmpty: false } renumbering
-            ? BuildActions(host, renumbering)
-            : [];
+    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) => [Camera(host), Indices(host)];
 
-    private static IEnumerable<AnalyzerAction> BuildActions(
-        CompilationStart host, ImmutableDictionary<ISymbol, (ImmutableArray<ISymbol> Always, ImmutableArray<ISymbol> Optional)> renumbering) {
+    private static AnalyzerAction.MemberReference Camera(CompilationStart host) {
+        ImmutableArray<ISymbol> projections = host.Members(
+            "O:Rhino.Display.RhinoViewport.ChangeToTwoPointPerspectiveProjection", "O:Rhino.DocObjects.ViewportInfo.ChangeToTwoPointPerspectiveProjection");
+        ImmutableArray<ISymbol> cameraLocations = host.Members(
+            "O:Rhino.Display.RhinoViewport.SetCameraLocation", "O:Rhino.Display.RhinoViewport.SetCameraLocations", "O:Rhino.DocObjects.ViewportInfo.SetCameraLocation");
+        ImmutableArray<ISymbol> viewports = host.Members("P:Rhino.Display.RhinoView.MainViewport", "P:Rhino.Display.RhinoView.ActiveViewport");
+
+        bool DiscardsLocation(IInvocationOperation projection, IOperation camera, DataFlow flow) {
+            bool Affects(IOperation step, ImmutableArray<ISymbol> members)
+                => step is IInvocationOperation { TargetMethod: var method, Instance: { } moved } && IsOneOf(method, members)
+                && flow.SameOrigin(camera, moved, property => IsOneOf(property, viewports));
+
+            return flow.Before(projection, step => Affects(step, cameraLocations) || Affects(step, projections)) is ( { IsEmpty: false } prior, false)
+                && prior.All(step => Affects(step, cameraLocations)) && flow.Exits(projection, step => Affects(step, cameraLocations));
+        }
+
+        return new(projections, (operation, analysis)
+            => operation is IInvocationOperation { Instance: { } camera } projection
+                && DiscardsLocation(projection, camera, host.Flow(projection, analysis.GetControlFlowGraph(), analysis.CancellationToken))
+                ? [Diagnostic.Create(Descriptors.LocationBeforeTwoPoint, projection.Syntax.GetLocation(), camera.Syntax)]
+                : []);
+    }
+
+    // --- [INDICES]
+
+    private static AnalyzerAction.MemberReference Indices(CompilationStart host) {
+        ImmutableDictionary<ISymbol, (ImmutableHashSet<ISymbol> Always, ImmutableHashSet<ISymbol> Optional)> renumbering = (
+            from row in s_renumbering
+            let always = host.Members(row.Always).ToImmutableHashSet(DeclarationComparer.s_shared)
+            let optional = host.Members(row.Optional).ToImmutableHashSet(DeclarationComparer.s_shared)
+            from index in host.Members(row.Index)
+            select (Index: index, Always: always, Optional: optional))
+            .ToImmutableDictionary(static row => row.Index, static row => (row.Always, row.Optional), DeclarationComparer.s_shared);
         ImmutableArray<ISymbol> shapes = host.Members("T:Rhino.Geometry.Brep", "T:Rhino.Geometry.Mesh");
         ImmutableArray<ISymbol> removals = host.Members(
             "M:Rhino.DocObjects.Tables.NamedViewTable.Delete(System.Int32)", "O:Rhino.Geometry.Collections.BrepFaceList.RemoveAt",
@@ -102,7 +95,7 @@ public sealed class StaleComponentIndexRule() : CompilationStartAnalyzer(Descrip
                 => Argument(removal, 0) is { } removed
                 && ((SkipConversions(value).ConstantValue is { HasValue: true, Value: int tested }
                         && SkipConversions(removed).ConstantValue is { HasValue: true, Value: int target } && tested == target)
-                    || (IsSameValue(SkipConversions(value), SkipConversions(removed)) && flow.Definitions(SkipConversions(value)).SequenceEqual(flow.Definitions(SkipConversions(removed)))));
+                    || flow.SameOrigin(value, removed, static _ => false));
             bool IsOffsetAbove(IOperation position)
                 => flow.ReachingDefinitions(position) is [IBinaryOperation { OperatorMethod: null, OperatorKind: BinaryOperatorKind.Add, LeftOperand: var left, RightOperand: var right }]
                 && ((right.ConstantValue is { HasValue: true, Value: int and > 0 } && IsIndex(left))
@@ -118,31 +111,32 @@ public sealed class StaleComponentIndexRule() : CompilationStartAnalyzer(Descrip
                         }));
         }
 
-        bool Renumbers(IInvocationOperation edit, IOperation index, IOperation collection, ImmutableArray<object> owner, IOperation use, DataFlow flow)
-            => TargetSymbol(index) is { } member && renumbering.TryGetValue(OriginalDeclaration(member), out (ImmutableArray<ISymbol> Always, ImmutableArray<ISymbol> Optional) edits)
-            && (IsOneOf(edit.TargetMethod, edits.Always) || (IsOneOf(edit.TargetMethod, edits.Optional) && !SkipsCompaction(edit, flow)))
-            && edit.Instance is { } receiver && CollectionOwner(receiver, flow) is { } edited && DataFlow.SameIdentity(owner, flow.Identity(edited))
-            && !RemovesHigherIndex(edit, index, collection, flow)
-            && flow.Reaches(index, edit, static _ => false) && flow.Reaches(edit, use, step => step.Syntax == index.Syntax)
-            && !flow.Guarded(use, (condition, outcome) => DidNotChange(edit, condition, outcome, flow));
+        IEnumerable<Diagnostic> Reuse(IOperation index, IOperation collection, ImmutableArray<object> owner, DataFlow flow,
+            (ImmutableHashSet<ISymbol> Always, ImmutableHashSet<ISymbol> Optional) edits) {
+            ImmutableArray<object> identity = flow.Identity(collection);
+            bool Renumbers(IInvocationOperation edit, IOperation use)
+                => (edits.Always.Contains(edit.TargetMethod) || (edits.Optional.Contains(edit.TargetMethod) && !SkipsCompaction(edit, flow)))
+                && edit.Instance is { } receiver && CollectionOwner(receiver, flow) is { } edited && DataFlow.SameIdentity(owner, flow.Identity(edited))
+                && !RemovesHigherIndex(edit, index, collection, flow)
+                && flow.Reaches(index, edit, static _ => false) && flow.Reaches(edit, use, step => step.Syntax == index.Syntax)
+                && !flow.Guarded(use, (condition, outcome) => DidNotChange(edit, condition, outcome, flow));
 
-        Diagnostic? StaleUse(IOperation index, IOperation collection, ImmutableArray<object> owner, DataFlow flow, IOperation value)
-            => flow.ReachingDefinitions(value) is [var origin] && origin.Syntax == index.Syntax
-                && ExplicitParent(value) is IArgumentOperation { Parent: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } list } subscript }
-                && DataFlow.SameIdentity(flow.Identity(collection), flow.Identity(list))
-                && flow.Before(subscript, step => step is IInvocationOperation change && Renumbers(change, index, collection, owner, subscript, flow))
-                    .Nearest.OfType<IInvocationOperation>().FirstOrDefault() is { } edit
-                ? Diagnostic.Create(Descriptors.StaleComponentIndex, value.Syntax.GetLocation(), value.Syntax, DisplayName(edit.TargetMethod), (CollectionOwner(list, flow) ?? list).Syntax)
-                : null;
+            return flow.Copies(index).Select(value =>
+                ExplicitParent(value) is IArgumentOperation { Parent: IPropertyReferenceOperation { Property.IsIndexer: true, Instance: { } list } subscript }
+                    && flow.ReachingDefinitions(value) is [var origin] && origin.Syntax == index.Syntax && DataFlow.SameIdentity(identity, flow.Identity(list))
+                    && flow.Before(subscript, step => step is IInvocationOperation change && Renumbers(change, subscript))
+                        .Nearest.OfType<IInvocationOperation>().FirstOrDefault() is { } edit
+                    ? Diagnostic.Create(Descriptors.StaleComponentIndex, value.Syntax.GetLocation(), value.Syntax, DisplayName(edit.TargetMethod), (CollectionOwner(list, flow) ?? list).Syntax)
+                    : null).OfType<Diagnostic>();
+        }
 
-        return [
-            new AnalyzerAction.MemberReference([.. renumbering.Keys], (index, analysis)
-                => (index is IPropertyReferenceOperation || (index is IInvocationOperation call && !IsResultDiscarded(call)))
-                    && host.Flow(index, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    && IndexedCollection(index, flow) is { } collection && CollectionOwner(collection, flow) is { } owner && flow.Identity(owner) is { IsEmpty: false } identity
-                    ? flow.Copies(index).Select(value => StaleUse(index, collection, identity, flow, value)).OfType<Diagnostic>()
-                    : []),
-        ];
+        return new([.. renumbering.Keys], (index, analysis)
+            => (index is IPropertyReferenceOperation || (index is IInvocationOperation call && !IsResultDiscarded(call)))
+                && TargetSymbol(index) is { } member && renumbering.TryGetValue(member, out (ImmutableHashSet<ISymbol> Always, ImmutableHashSet<ISymbol> Optional) edits)
+                && host.Flow(index, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                && IndexedCollection(index, flow) is { } collection && CollectionOwner(collection, flow) is { } owner && flow.Identity(owner) is { IsEmpty: false } identity
+                ? Reuse(index, collection, identity, flow, edits)
+                : []);
     }
 
     private static IOperation? IndexedCollection(IOperation index, DataFlow flow)
@@ -162,6 +156,6 @@ public sealed class StaleComponentIndexRule() : CompilationStartAnalyzer(Descrip
             || (flow.ReachingDefinitions(compact) is { IsEmpty: false } flags && flags.All(static flag => flag.ConstantValue is { HasValue: true, Value: false })));
 
     private static bool DidNotChange(IInvocationOperation edit, IOperation condition, bool outcome, DataFlow flow)
-        => (!outcome && flow.ReachingDefinitions(condition).Any(origin => origin.Syntax == edit.Syntax))
-        || (DataFlow.NonzeroTest(condition, outcome) is (var count, false) && flow.ReachingDefinitions(count).Any(origin => origin.Syntax == edit.Syntax));
+        => (DataFlow.NonzeroTest(condition, outcome) ?? (condition, outcome)) is (var result, false)
+        && flow.ReachingDefinitions(result) is [var origin] && origin.Syntax == edit.Syntax;
 }

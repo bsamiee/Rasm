@@ -6,11 +6,12 @@ using Eto;
 using Eto.Forms;
 using Foundation;
 using Rasm.Traversals;
+using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Values;
 using Rasm.Eto.Input;
-using Rasm.Eto.Panes;
+using Rasm.Eto.Rendering;
 using Rasm.Eto.Styling;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
@@ -21,7 +22,7 @@ using Rasm.Skia.Typography;
 using SkiaSharp;
 using UniformTypeIdentifiers;
 
-[assembly: ExportInitializer(typeof(AppKitInitializer), PlatformID = "macOS")]
+[assembly: ExportInitializer(typeof(Rasm.Eto.Panes.AppKitInitializer), PlatformID = "macOS")]
 
 namespace Rasm.Eto.Panes;
 
@@ -143,15 +144,14 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     private bool OwnsPlacedResponder(NSResponder responder) => toSeq(_panes.Values).Exists(held => held.View.OwnsPlacedResponder(responder));
 
-    private void ReportFailure(Error error) => Faulted.Iter(log => log(error));
+    internal void ReportFailure(Error error) => Faulted.Iter(log => log(error));
 
     private bool IsOwnedWindow(NSWindow window)
         => Seats.Exists(seat => window.Equals(seat.Window));
 
     private Painter Painting(PaintDevice device, bool extended)
         => _painters.Find((device, extended)).IfNone(() => {
-            (_, _, SKColorType color, SKColorSpace? space) = AppKitPaneView.Formatted(extended);
-            Painter made = new(device, new SKImageInfo(0, 0, color, SKAlphaType.Premul, space), new SKSurfaceProperties(SKPixelGeometry.Unknown));
+            Painter made = new(device, AppKitPixels.Format(extended).Image, new SKSurfaceProperties(SKPixelGeometry.Unknown));
             HashMap<(PaintDevice Device, bool Extended), Painter> lost = _painters.Filter((key, _) =>
                 (key.Device, device) is (PaintDevice.Graphite, PaintDevice.Graphite) && key.Device != device);
             lost.Iter(static (_, painter) => painter.Dispose());
@@ -192,16 +192,8 @@ public sealed class AppKitPaneHost : IPaneHost {
             return unit;
         }
 
-        return InTransaction(() => {
-            _panes.Iter((key, entry) => {
-                if (ReferenceEquals(Seated(key, entry.Plane, entry.Region), seat)) {
-                    _ = entry.View.DisplayChanged(entry.Plane == PanePlane.Window, _hasUnderlay);
-                    _ = Laid(key, entry.View);
-                }
-            });
-            _ = Stacked();
-            return SyncPacing();
-        });
+        ignore(Restyled((key, entry) => ReferenceEquals(Seated(key, entry.Plane, entry.Region), seat)));
+        return SyncPacing();
     }
 
     internal Unit Staged() {
@@ -222,7 +214,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         });
     }
 
-    private Unit InTransaction(Func<Unit> mutate) {
+    private T InTransaction<T>(Func<T> mutate) {
         _transactionDepth++;
         CATransaction.Begin();
         CATransaction.DisableActions = true;
@@ -305,18 +297,21 @@ public sealed class AppKitPaneHost : IPaneHost {
             return unit;
         }
 
-        _ = InTransaction(() => {
-            _panes.Iter((key, entry) => {
-                _ = entry.View.DisplayChanged(entry.Plane == PanePlane.Window, _hasUnderlay);
-                _ = Laid(key, entry.View);
-            });
-            return Stacked();
-        });
+        _ = Restyled(static (_, _) => true);
         Unit result = PaneHost.Observed(AppKitAppearance.Read(Staging, Shaping).Bind(read => IO.lift(() => ignore(Sent(new HostSignal.Appeared(read))))).RunSafe(),
             nameof(Appeared), Some(ReportFailure));
         _ = SyncPacing();
         return result;
     }
+
+    private Unit Restyled(Func<Key, PaneEntry, bool> affected)
+        => InTransaction(() => {
+            _panes.Filter(affected).Iter((key, entry) => {
+                _ = entry.View.DisplayChanged(entry.Plane == PanePlane.Window, _hasUnderlay);
+                _ = Laid(key, entry.View);
+            });
+            return Stacked();
+        });
 
     private float Scale => (float)(Optional(Staging.Window).Map(static window => window.BackingScaleFactor) || Optional(NSScreen.MainScreen).Map(static screen => screen.BackingScaleFactor)).IfNone(1);
 
@@ -450,7 +445,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         }
 
         PaneEntry entry = matched.ValueUnsafe()!;
-        PresentSingle(entry, Some(update.Drawable));
+        Present([(entry, Some(update.Drawable))]);
         ignore(SyncPacing());
     }
 
@@ -458,7 +453,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         if (_disposed || _pacing != Some(seat)) return unit;
         TickOnceForTarget(target);
         Seq<PaneEntry> fallbackPanes = toSeq(_panes.Values).Filter(static entry => entry.View.Stale && !entry.View.HasMetalLink).Strict();
-        if (!fallbackPanes.IsEmpty) PresentBatch(fallbackPanes);
+        Present(fallbackPanes.Map(static entry => (entry, Option<ICAMetalDrawable>.None)));
         return SyncPacing();
     }
 
@@ -552,18 +547,10 @@ public sealed class AppKitPaneHost : IPaneHost {
     public IO<Unit> Apply(Seq<PaneChange> changes)
         => IO.lift(() => PaneHost.OnMain(() => {
             if (_disposed) return unit;
-            _transactionDepth++;
-            CATransaction.Begin();
-            CATransaction.DisableActions = true;
             try {
-                return changes.FoldM(unit, (_, change) => Applied(change)).RunSafe();
+                return InTransaction(() => changes.FoldM(unit, (_, change) => Applied(change)).RunSafe());
             } finally {
-                CATransaction.Commit();
-                _transactionDepth--;
-                if (_transactionDepth is 0) {
-                    DrainDeferred();
-                    ignore(SyncPacing());
-                }
+                ignore(SyncPacing());
             }
         }));
 
@@ -580,7 +567,7 @@ public sealed class AppKitPaneHost : IPaneHost {
             })),
             PaneChange.Painted painted => IO.lift(() => Found(painted.Pane).Map(held => {
                 held.View.Painted(painted.Painting, painted.Damage);
-                StartPrefetch(painted.Pane, held.Generation, painted.Painting);
+                StartPrefetch(painted.Pane, held, painted.Painting);
                 return Laid(painted.Pane, held.View);
             })),
             PaneChange.Backed backed => IO.lift(() => Found(backed.Pane).Map(held => {
@@ -589,7 +576,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 return Laid(backed.Pane, held.View);
             })),
             PaneChange.Touchable touchable => Changed(touchable.Pane, pane => pane.Touched(touchable.Shapes)),
-            PaneChange.Spoken spoken => Changed(spoken.Pane, pane => pane.Spoke(spoken.Tree, spoken.Notices)),
+            PaneChange.Spoken spoken => Changed(spoken.Pane, pane => pane.PublishAccessibility(spoken.Tree, spoken.Notices)),
             PaneChange.Placed placed => IO.lift(() => Found(placed.Pane)).Bind(held => held.View.Placed(placed)),
             PaneChange.Pointing pointing => IO.lift(() => {
                 _cursor = pointing.Cursor;
@@ -731,78 +718,55 @@ public sealed class AppKitPaneHost : IPaneHost {
             None: () => Picked(None));
     }
 
-    private void StartPrefetch(Key paneKey, long generation, Painting painting) {
+    private void StartPrefetch(Key paneKey, PaneEntry entry, Painting painting) {
         if (_disposed) return;
-        Option<Painter> painter = toSeq(_painters.AsIterable())
-            .Find(entry => entry.Key.Extended == painting.Extended)
-            .Map(static entry => entry.Value);
+        Option<Painter> painter = entry.View.RasterFallback
+            ? Some(Painting(new PaintDevice.Raster(), painting.Extended))
+            : GraphiteDevice.Shared.Map(device => Painting(new PaintDevice.Graphite(device.Recorder), painting.Extended)).ToOption();
         painter.Iter(active => {
             float scale = Scale;
             Action invalidate = () => ignore(PaneHost.PostMain(() => {
                 if (_disposed) return;
-                _panes.Find(paneKey).Filter(held => held.Generation == generation).Iter(held => {
+                _panes.Find(paneKey).Filter(held => held.Generation == entry.Generation).Iter(held => {
                     _ = held.View.InvalidateBacking(releaseSurfaces: false);
                     _ = SyncPacing();
                 });
             }));
-            EnvIO scope = EnvIO.New(token: _prefetching.Token);
-            Fin<ForkIO<Unit>> forked = active.Prefetch(painting, scale, Some(invalidate))
-                .Try().Run().As()
-                .Map(result => PaneHost.Observed(result, nameof(Painter.Prefetch), Some(ReportFailure)))
-                .Ensuring(IO.lift(scope.Dispose))
-                .Fork()
-                .RunSafe(scope);
-            forked.IfFail(error => {
-                scope.Dispose();
-                _ = PaneHost.Recorded(nameof(Painter.Prefetch), error, Some(ReportFailure));
-            });
+            PaneHost.Prefetch(active, painting, scale, invalidate, ReportFailure, _prefetching.Token);
         });
     }
 
     // --- [DRAWING]
 
-    private void PresentSingle(PaneEntry entry, Option<ICAMetalDrawable> suppliedDrawable) {
-        if (entry.View.RasterFallback) {
-            suppliedDrawable.Iter(static drawable => drawable.Dispose());
-            PresentRaster(entry.View);
-            return;
-        }
-
-        Fin<Unit> result = GraphiteDevice.Shared.Bind(device => {
-            PaintDevice.Graphite graphite = new(device.Recorder);
-            return entry.View.PrepareGpuFrame(
-                    device,
-                    suppliedDrawable,
-                    extended => Painting(graphite, extended),
-                    frame => entry.Region.Bind(key => _underlay(key, frame, device)))
-                .Match(
-                    Some: work => device.Present([work]),
-                    None: static () => unit);
+    private void Present(Seq<(PaneEntry Entry, Option<ICAMetalDrawable> Drawable)> candidates) {
+        (Seq<(PaneEntry Entry, Option<ICAMetalDrawable> Drawable)> raster,
+            Seq<(PaneEntry Entry, Option<ICAMetalDrawable> Drawable)> gpu) = candidates.Partition(static candidate => candidate.Entry.View.RasterFallback);
+        raster.Iter(candidate => {
+            candidate.Drawable.Iter(static drawable => drawable.Dispose());
+            PresentRaster(candidate.Entry.View);
         });
-        result.IfFail(error => {
-            _ = entry.View.EnterRasterFallback(error, Some(ReportFailure));
-            PresentRaster(entry.View);
-        });
-    }
-
-    private void PresentBatch(Seq<PaneEntry> candidates) {
-        (Seq<PaneEntry> raster, Seq<PaneEntry> gpu) = candidates.Partition(static entry => entry.View.RasterFallback);
-        raster.Iter(entry => PresentRaster(entry.View));
         if (gpu.IsEmpty) return;
 
-        Fin<Unit> result = GraphiteDevice.Shared.Bind(device => {
-            PaintDevice.Graphite graphite = new(device.Recorder);
-            Seq<GraphiteDevice.FrameWork> frames = gpu.Choose(entry => entry.View.PrepareGpuFrame(
-                device,
-                None,
-                extended => Painting(graphite, extended),
-                frame => entry.Region.Bind(key => _underlay(key, frame, device)))).Strict();
-            return device.Present(frames);
-        });
-        _ = result.IfFail(error => gpu.Iter(entry => {
-            _ = entry.View.EnterRasterFallback(error, Some(ReportFailure));
-            PresentRaster(entry.View);
-        }));
+        Fin<Unit> result = GraphiteDevice.Shared.Match<Fin<Unit>>(
+            Succ: device => {
+                PaintDevice.Graphite graphite = new(device.Recorder);
+                return device.Present(gpu.Choose(candidate => candidate.Entry.View.PrepareGpuFrame(
+                    device,
+                    candidate.Drawable,
+                    extended => Painting(graphite, extended),
+                    frame => candidate.Entry.Region.Bind(key => _underlay(key, frame, device))).IfFail(error => {
+                        Fallback(candidate.Entry.View, error);
+                        return None;
+                    })).Strict());
+            },
+            Fail: error => gpu.Iter(static candidate => candidate.Drawable.Iter(static drawable => drawable.Dispose())).Return(error));
+        _ = result.IfFail(error => gpu.Filter(static candidate => !candidate.Entry.View.RasterFallback)
+            .Iter(candidate => Fallback(candidate.Entry.View, error)));
+    }
+
+    private void Fallback(AppKitPaneView pane, Error error) {
+        _ = pane.EnterRasterFallback(error, Some(ReportFailure));
+        PresentRaster(pane);
     }
 
     private void PresentRaster(AppKitPaneView pane)
@@ -813,40 +777,30 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     private Fin<NSImage> Pictured(Painting preview) {
         float scale = float.Max(1f, Scale);
-        (_, NSString name, SKColorType color, SKColorSpace? space) = AppKitPaneView.Formatted(preview.Extended);
         SKSizeI pixels = SKRectI.Ceiling(SKRect.Create(float.Max(1f, preview.Bounds.Width * scale), float.Max(1f, preview.Bounds.Height * scale))).Size;
         using ResourceLease snapshotLease = preview.Retain();
-        using SKSurface? surface = SKSurface.Create(new SKImageInfo(pixels.Width, pixels.Height, color, SKAlphaType.Premul, space));
+        using SKSurface? surface = SKSurface.Create(AppKitPixels.Format(preview.Extended, pixels).Image);
         return Optional(surface).ToFin(Fault.Of(SkiaReason.Refused, pixels)).Bind(held => {
             held.Canvas.Scale(scale);
             held.Canvas.Translate(-preview.Bounds.Left, -preview.Bounds.Top);
             return Painting(new PaintDevice.Raster(), preview.Extended).DrawRetained(held.Canvas, preview, []).RunSafe().Bind(drawLease => {
                 using (drawLease) {
-                    using SKPixmap? pixmap = held.PeekPixels();
-                    using CGColorSpace? colors = CGColorSpace.CreateWithName(name);
-                    return (pixmap, colors) switch {
-                        ( { } data, { } gamut) => Fin.Succ(Imaged(data, gamut, preview.Extended,
-                            new CGSize(Math.Max(1d, preview.Bounds.Width), Math.Max(1d, preview.Bounds.Height)))),
-                        _ => Fault.Of(SkiaReason.Refused, pixels),
-                    };
+                    return AppKitPixels.Read(held, preview.Extended, image => new NSImage(image,
+                        new CGSize(Math.Max(1d, preview.Bounds.Width), Math.Max(1d, preview.Bounds.Height))));
                 }
             });
         });
     }
 
-    private static NSImage Imaged(SKPixmap pixels, CGColorSpace colors, bool extended, CGSize size) {
-        using CGImage image = AppKitPaneView.CreateCgImage(pixels, colors, extended);
-        return new NSImage(image, size);
-    }
-
     // --- [RELEASE]
 
     public void Dispose()
-        => ignore(PaneHost.OnMain(() => when(!_disposed, toSeq(_panes.Values).Traverse(static held => held.View.Released).As().Map(static _ => unit).Ensuring(IO.lift(() => {
+        => ignore(PaneHost.OnMain(() => when(!_disposed, IO.lift(() => {
             _disposed = true;
             _answer = static _ => IO.pure(value: false);
             _prefetching.Cancel();
             _prefetching.Dispose();
+        }).Bind(_ => toSeq(_panes.Values).Traverse(static held => held.View.Released).As().Map(static _ => unit)).Ensuring(IO.lift(() => {
             ignore(SyncPacing());
             (_focused, _entering, _scrolling, _lastStage) = (None, None, None, None);
             ignore(Responding());

@@ -1,9 +1,9 @@
 using System.Collections.Generic;
-using QuikGraph.Collections;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Analysis;
 using Rhino;
 using Rhino.Runtime;
 using Rhino.Runtime.InteropWrappers;
@@ -84,30 +84,35 @@ public sealed record MeshFieldTopology(
             CountComponents(adjacent, Enumerable.Range(0, faces)), vertices - isolated - activeEdges + faces);
     }
 
-    private static int CountComponents(int[][] edges, IEnumerable<int> faces) {
-        ForestDisjointSet<int> connected = new();
-        toSeq(faces).Iter(connected.MakeSet);
-        toSeq(edges.SelectMany(static attached => attached.Skip(1).Select(face => (First: attached[0], Other: face))))
-            .Iter(pair => ignore(connected.Union(pair.First, pair.Other)));
-        return connected.SetCount;
-    }
+    private static int CountComponents(int[][] edges, IEnumerable<int> faces)
+        => TopologyGraph.Partition(faces, edges.SelectMany(static attached => attached.Skip(1).Select(face => (attached[0], face)))).SetCount;
+}
+
+public sealed record MeshContours(Seq<(double Level, Seq<Curve> Curves)> Cuts) : Shapes {
+    public override Seq<GeometryBase> Geometry => [.. Cuts.Bind(static cut => cut.Curves)];
 }
 
 public sealed record MeshField {
-    private MeshField(MeshVertexSpace space, Seq<double> values, Option<double> totalAngleDefect, MeshFieldTopology topology)
-        => (Space, Values, TotalAngleDefect, Topology) = (space, values, totalAngleDefect, topology);
+    private readonly Seq<int> _corners;
+    private readonly Seq<int> _topologyVertices;
+
+    private MeshField(Mesh mesh, MeshVertexSpace space, Seq<double> values, MeshFieldTopology topology, Option<double> totalAngleDefect = default) {
+        (Space, Values, Topology, TotalAngleDefect) = (space, values.Strict(), topology, totalAngleDefect);
+        _corners = toSeq(mesh.Faces.ToIntArray(asTriangles: false));
+        _topologyVertices = toSeq(Enumerable.Range(0, mesh.Vertices.Count).Select(mesh.TopologyVertices.TopologyVertexIndex)).Strict();
+    }
 
     // --- [VALUES]
 
     public MeshVertexSpace Space { get; }
 
-    public Seq<double> Values { get; }
+    public Seq<double> Values { get; private init; }
 
     public Seq<Option<double>> Samples => Values.Map(static value => RhinoMath.IsValidDouble(value) ? Some(value) : None).Strict();
 
     public Seq<int> Invalid => toSeq(Values.Index().Where(static row => !RhinoMath.IsValidDouble(row.Item)).Select(static row => row.Index)).Strict();
 
-    public Option<double> TotalAngleDefect { get; }
+    public Option<double> TotalAngleDefect { get; private init; }
 
     public MeshFieldTopology Topology { get; }
 
@@ -115,24 +120,25 @@ public sealed record MeshField {
 
     [MethodShape]
     public static Fin<MeshField> Validated(Mesh mesh, MeshVertexSpace space, Seq<double> values)
-        => (Counted(mesh, space, values.Count), Finite(values))
-            .Apply((_, _) => new MeshField(space, values.Strict(), None, MeshFieldTopology.Of(mesh))).As();
+        => Validated(mesh, space, values, static _ => true);
 
     public static Fin<MeshField> Validated(Mesh mesh, MeshVertexSpace space, Seq<Option<double>> samples)
-        => (Counted(mesh, space, samples.Count),
-                toSeq(samples.Index().Where(static row => row.Item.Exists(static value => !RhinoMath.IsValidDouble(value)))).Strict() switch {
-                    [] => (Fin<Seq<double>>)samples.Map(static sample => sample.IfNone(double.NaN)).Strict(),
-                    var invalid => Error.Many(invalid.Map<Error>(static row => Fault.Of(RhinoReason.OutOfRange, row.Item.IfNone(double.NaN), row.Index))),
-                })
-            .Apply((_, normalized) => new MeshField(space, normalized, None, MeshFieldTopology.Of(mesh))).As();
+        => Validated(mesh, space, samples.Map(static sample => sample.IfNone(double.NaN)).Strict(), index => samples[index].IsSome);
 
-    private static Fin<Unit> Counted(Mesh mesh, MeshVertexSpace space, int count) {
+    private static Fin<MeshField> Validated(Mesh mesh, MeshVertexSpace space, Seq<double> values, Func<int, bool> present) {
         int expected = space.Count(mesh);
-        return Fault.Unless(count == expected, RhinoReason.Mismatched, (count, expected));
+        return (Fault.Unless(values.Count == expected, RhinoReason.Mismatched, (values.Count, expected)), Finite(values, present))
+            .Apply((_, _) => new MeshField(mesh, space, values, MeshFieldTopology.Of(mesh))).As();
     }
 
-    private static Fin<Unit> Finite(Seq<double> values)
-        => toSeq(values.Index().Where(static row => !RhinoMath.IsValidDouble(row.Item))).Strict() switch {
+    private Fin<Unit> Corresponds(Mesh mesh)
+        => Fault.Unless(mesh.Vertices.Count == _topologyVertices.Count && mesh.Faces.Count == Topology.Faces && Space.Count(mesh) == Values.Count
+            && _corners.AsSpan().SequenceEqual(mesh.Faces.ToIntArray(asTriangles: false))
+            && Enumerable.Range(0, mesh.Vertices.Count).Select(mesh.TopologyVertices.TopologyVertexIndex).SequenceEqual(_topologyVertices),
+            RhinoReason.Mismatched, (Space, Values.Count, Topology));
+
+    private static Fin<Unit> Finite(Seq<double> values, Func<int, bool>? present = null)
+        => toSeq(values.Index().Where(row => !RhinoMath.IsValidDouble(row.Item) && present?.Invoke(row.Index) is not false)).Strict() switch {
             [] => unit,
             var invalid => Error.Many(invalid.Map<Error>(static row => Fault.Of(RhinoReason.OutOfRange, row.Item, row.Index))),
         };
@@ -147,42 +153,39 @@ public sealed record MeshField {
                  mesh, output))
              let values = toSeq(output.ToArray())
              from counted in IO.lift(Fault.Unless(values.Count == count, RhinoReason.Mismatched, (values.Count, count)))
-             select new MeshField(
-                 kind.Space,
-                 values,
-                 Conversions.Present(topology.has_total_angle_defect && RhinoMath.IsValidDouble(topology.total_angle_defect), topology.total_angle_defect),
-                 MeshFieldTopology.From(topology))).Bracket());
+             select new MeshField(mesh, kind.Space, values, MeshFieldTopology.From(topology),
+                 Conversions.Present(topology.has_total_angle_defect && RhinoMath.IsValidDouble(topology.total_angle_defect), topology.total_angle_defect))).Bracket());
 
     public unsafe IO<MeshField> Laplacian(Mesh mesh)
         => Calls.OnGeometry([mesh],
             (from valid in IO.lift(Fault.Unless(Space == MeshVertexSpace.TopologyVertex, RhinoReason.Mismatched, Space))
              from finite in IO.lift(Finite(Values))
-             from count in IO.lift(() => Space.Count(mesh))
-             from aligned in IO.lift(Fault.Unless(Values.Count == count, RhinoReason.Mismatched, (Values.Count, count)))
+             from aligned in IO.lift(() => Corresponds(mesh))
              from output in use(static () => new SimpleArrayDouble())
              from computed in IO.lift(() => Native.Value<byte>(Space, _ => {
                  fixed (double* input = Values.AsSpan())
                      return ModelingNative.rhino_mesh_laplacian_read((void*)Interop.NativeGeometryConstPointer(mesh), input, (nuint)Values.Count, (void*)output.NonConstPointer());
              }, mesh, output))
              let values = toSeq(output.ToArray()).Map(static value => RhinoMath.IsValidDouble(value) ? value : double.NaN).Strict()
-             from counted in IO.lift(Fault.Unless(values.Count == count, RhinoReason.Mismatched, (values.Count, count)))
-             select new MeshField(Space, values, None, MeshFieldTopology.Of(mesh))).Bracket());
+             from counted in IO.lift(Fault.Unless(values.Count == Values.Count, RhinoReason.Mismatched, (values.Count, Values.Count)))
+             select this with { Values = values, TotalAngleDefect = None }).Bracket());
 
     // --- [LEVELS]
 
-    public IO<Seq<(double Level, Seq<Curve> Curves)>> Levels(Tolerances tolerances, Mesh mesh, Seq<double> levels)
+    public IO<MeshContours> Levels(Tolerances tolerances, Mesh mesh, Seq<double> levels)
         => Calls.OnGeometry([mesh],
-            from valid in IO.lift(() => Counted(mesh, Space, Values.Count))
+            from valid in IO.lift(() => Corresponds(mesh))
             from requested in IO.lift(() => Finite(levels))
             from token in cancelToken
             let contours = Contours(mesh, tolerances, levels, token)
             from curves in Scopes.Transfer(levels.Map(level => Calls.Many<Curve>(() =>
                 contours[level].Select(static points => new PolylineCurve(points)), minimum: 0)))
-            select levels.Zip(curves, static (level, chains) => (Level: level, Curves: chains)).Strict());
+            select new MeshContours(levels.Zip(curves, static (level, chains) => (Level: level, Curves: chains)).Strict()));
 
     private ILookup<double, Seq<Point3d>> Contours(Mesh mesh, Tolerances tolerances, Seq<double> levels, CancellationToken token) {
         ImmutableArray<double> cuts = [.. levels.Distinct().Order()];
-        (Point3d At, double Value)[] stations = [.. mesh.Vertices.ToPoint3dArray().Select((at, vertex) => (At: at, Value: Values[Space.Index(mesh, vertex)]))];
+        Seq<double> values = Space == MeshVertexSpace.Vertex ? Values : _topologyVertices.Map(vertex => Values[vertex]);
+        (Point3d At, double Value)[] stations = [.. mesh.Vertices.ToPoint3dArray().Zip(values, static (at, value) => (at, value))];
 
         int Above(double value) => cuts.BinarySearch(value) switch { >= 0 and var exact => exact + 1, var insertion => ~insertion };
 

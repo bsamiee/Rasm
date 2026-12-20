@@ -3,10 +3,15 @@
 #ifdef __METAL_VERSION__
 
 #include "graphics/shading/color.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
 
 namespace enhancement {
+
+// --- [TYPES] ----------------------------------------------------------------------------
+
+enum class Pyramid_reduction : uint { average, minimum, maximum };
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -14,6 +19,43 @@ constexpr metal::sampler pixel_sampler(metal::coord::pixel, metal::address::clam
 constexpr metal::sampler mip_sampler(metal::coord::normalized, metal::address::clamp_to_edge, metal::filter::linear, metal::mip_filter::nearest);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [FOOTPRINT]
+
+template <typename Value, typename Step>
+static inline auto footprint_axis(const uint pixel, const uint length, const uint2 sizes, const Value initial, const Step step) -> Value {
+    struct Interval {
+        uint2 texels;
+        float through;
+        Value sum;
+    };
+
+    const uint2 lower = pixel * sizes;
+    const uint2 first = lower / length;
+    const uint2 boundaries = (lower + sizes - 1U) / length - first;
+    const uint segments = 1U + (sizes.x == sizes.y ? boundaries.x : boundaries.x + boundaries.y);
+    return fold(
+        0U,
+        segments,
+        1U,
+        Interval{first, 0.0F, initial},
+        [&](const uint, const Interval held) {
+            const float2 ends = float2((held.texels + 1U) * length - lower) / float2(sizes);
+            const float next = metal::min3(ends.x, ends.y, 1.0F);
+            return Interval{held.texels + uint2(ends <= next), next, step(held.sum, held.texels, next - held.through)};
+        },
+        [](const Interval held) { return held.through < 1.0F; })
+        .sum;
+}
+
+template <typename Value, typename Step>
+static inline auto footprint(const uint2 position, const uint2 target, const uint2 source, const uint2 guide, const Value initial, const Step step) -> Value {
+    return footprint_axis(position.y, target.y, uint2(source.y, guide.y), initial, [&](const Value held, const uint2 rows, const float height) {
+        return footprint_axis(position.x, target.x, uint2(source.x, guide.x), held, [&](const Value sum, const uint2 columns, const float width) {
+            return step(sum, uint2(columns.x, rows.x), uint2(columns.y, rows.y), width * height);
+        });
+    });
+}
 
 // --- [GUIDED_FILTER]
 
@@ -27,16 +69,16 @@ static inline auto guided_moments(const metal::texture2d<float, metal::access::w
     const bool external,
     const Luminance luminance) -> void {
     const uint2 extent(output.get_width(), rows);
-    const float2 pixel = 1.0F / float2(extent);
-    const float2 at = (float2(position) + 0.5F) * pixel;
-    const auto tap = [&](const float2 uv) {
-        const float4 source = input.sample(mip_sampler, uv);
-        const float level = luminance(external ? guide.sample(mip_sampler, uv) : source);
-        return metal::float3x4(source, source * level, float4(level, level * level, 0.0F, 0.0F));
+    const uint2 source = texture_extent(input);
+    const uint2 guidance = external ? texture_extent(guide) : source;
+    const auto moments = [&](const uint2 at, const uint2 guided) {
+        const float4 pixel = input.read(at);
+        const float level = luminance(external ? guide.read(guided) : pixel);
+        return metal::float3x4(pixel, pixel * level, float4(level, level * level, 0.0F, 0.0F));
     };
-    const bool aligned = metal::all(texture_extent(input) == extent) && (!external || metal::all(texture_extent(guide) == extent));
-    const auto row = [&](const float y) { return tap(at + 0.25F * pixel * float2(-1.0F, y)) + tap(at + 0.25F * pixel * float2(1.0F, y)); };
-    const auto mean = aligned ? tap(at) : 0.25F * (row(-1.0F) + row(1.0F));
+    const auto accumulate = [&](const metal::float3x4 sum, const uint2 at, const uint2 guided, const float area) { return sum + moments(at, guided) * area; };
+    const auto mean = metal::all(source == extent && guidance == extent) ? moments(position, position)
+                                                                        : footprint(position, extent, source, guidance, metal::float3x4(0.0F), accumulate);
     const auto write = [&](const auto... band) { (output.write(float4(mean[2].x, mean[0][band], mean[1][band], mean[2].y), position + uint2(0U, band * rows)), ...); };
     channels == 1U ? write(0U) : write(0U, 1U, 2U, 3U);
 }
@@ -66,8 +108,9 @@ static inline auto guided_reconstruction(const metal::texture2d<float> fitted, c
         return metal::fma(model.x, level, model.y);
     };
     const auto color = [&] {
-        const float alpha = metal::saturate(channel(3U));
-        return alpha > 0.0F ? float4(channel(0U), channel(1U), channel(2U), alpha) : float4(0.0F);
+        const float alpha = channel(3U);
+        const float share = 1.0F / metal::max(alpha, 1.0F);
+        return alpha > 0.0F ? float4(float3(channel(0U), channel(1U), channel(2U)) * share, metal::min(alpha, 1.0F)) : float4(0.0F);
     };
     return channels == 1U ? float4(channel(0U), 0.0F, 0.0F, 1.0F) : color();
 }
@@ -94,12 +137,10 @@ static inline auto dehazed(const float4 source, const float haze, const float3 a
         const float3 clear = metal::fma(source.rgb - source.a * air, float3(gain), source.rgb);
         return float4(metal::max(clear, metal::min(0.0F, source.rgb)), source.a);
     };
-    return source.a <= 0.0F ? float4(0.0F, 0.0F, 0.0F, source.a) : veil > 0.0F && minimum_transmission < 1.0F ? recovered() : source;
+    return source.a > 0.0F && veil > 0.0F && minimum_transmission < 1.0F ? recovered() : source;
 }
 
 // --- [DETAIL_PYRAMID]
-
-enum class Pyramid_reduction : uint { average, minimum, maximum };
 
 static inline auto pyramid_reduced(const metal::texture2d<float, metal::access::read> source, const uint2 target, const uint2 position, const Pyramid_reduction reduction) -> float4 {
     const uint2 dimensions = texture_extent(source);
@@ -111,20 +152,8 @@ static inline auto pyramid_reduced(const metal::texture2d<float, metal::access::
         return (average ? 0.25F : sign) * combined(combined(tap(0U, 0U), tap(1U, 0U)), combined(tap(0U, 1U), tap(1U, 1U)));
     };
     const auto area = [&] {
-        const uint2 low = position * dimensions;
-        const uint2 high = low + dimensions;
-        const uint2 first = low / target;
-        const uint2 end = (high - 1U) / target + 1U;
-        const auto overlap = [&](const uint2 at) { return metal::min((at + 1U) * target, high) - metal::max(at * target, low); };
-        const float4 initial(average ? 0.0F : -INFINITY);
-        const float4 sum = fold(first.y, end.y, 1U, initial, [&](const uint row, const float4 held) {
-            return fold(first.x, end.x, 1U, held, [&](const uint column, const float4 line) {
-                const uint2 at(column, row);
-                const float2 weight = float2(overlap(at));
-                return combined(line, source.read(at) * (average ? weight.x * weight.y : sign));
-            });
-        });
-        return average ? sum / (float(dimensions.x) * float(dimensions.y)) : sign * sum;
+        return sign * footprint(position, target, dimensions, dimensions, float4(average ? 0.0F : -INFINITY),
+            [&](const float4 sum, const uint2 at, const uint2, const float weight) { return combined(sum, source.read(at) * (average ? weight : sign)); });
     };
     return metal::all(dimensions == target) ? source.read(position) : metal::all(dimensions == 2U * target) ? halved() : area();
 }

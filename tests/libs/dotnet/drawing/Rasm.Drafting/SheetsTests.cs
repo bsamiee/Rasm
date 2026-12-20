@@ -1,3 +1,8 @@
+using Rasm.Drafting.Issues;
+using Rasm.Drafting.Sheets;
+using Rasm.Drafting.Annotation;
+using Rasm.Drafting.Linework;
+using Rasm.Drafting.Scales;
 using System.ComponentModel;
 using CsCheck;
 using Rasm.Testing;

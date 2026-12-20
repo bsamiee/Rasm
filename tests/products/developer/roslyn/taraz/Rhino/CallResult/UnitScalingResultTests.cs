@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.CallResult;
 
-public sealed class UnitScalingResultTests : CodeFixVerifier<UnitScalingResultRule, RhinoCodeFix, CSharpCodeFixTest<UnitScalingResultRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class UnitScalingResultTests : CodeFixVerifier<CallResultRule, RhinoCodeFix, CSharpCodeFixTest<CallResultRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task OnlyTheTrueBranchProvesTheCorrespondingFactorIsOne()
         => VerifyAnalyzerAsync("""

@@ -10,11 +10,11 @@
     </PropertyGroup>
 
     <PropertyGroup Label="Runtime Assets" Condition="'$(OutputType)' == 'Exe'">
-        <RuntimeIdentifiers>$(MacOSRuntimeIdentifier);$(WindowsRuntimeIdentifiers);linux-arm64;linux-x64</RuntimeIdentifiers> <!-- NuGet records the same runtime graphs in the lock on every supported host -->
-        <RuntimeIdentifier>$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier> <!-- The SDK derives artifact paths before it applies UseCurrentRuntimeIdentifier -->
+        <RuntimeIdentifiers>$(MacOSRuntimeIdentifier);$(WindowsRuntimeIdentifiers);linux-arm64;linux-x64</RuntimeIdentifiers>
+        <RuntimeIdentifier>$(NETCoreSdkPortableRuntimeIdentifier)</RuntimeIdentifier>
     </PropertyGroup>
 
-    <PropertyGroup Label="Verify"> <!-- Verify targets alone read these, and a property condition cannot read the PackageReference list that would scope them to its consumers -->
+    <PropertyGroup Label="Verify">
         <SolutionDir>$(RepositoryRoot)</SolutionDir>
         <SolutionName>Workspace</SolutionName>
         <Verify_SponsorshipExemption>OpenSource</Verify_SponsorshipExemption>

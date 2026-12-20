@@ -5,6 +5,7 @@ using Npgsql;
 using Npgsql.Replication;
 using Npgsql.Replication.PgOutput;
 using Npgsql.Replication.PgOutput.Messages;
+using Rasm.Storage.Watching;
 using Rasm.Traversals;
 
 namespace Rasm.Databases.Postgres;
@@ -22,14 +23,14 @@ internal sealed class PostgresListener : IAsyncDisposable {
     private readonly Lock _lifecycle = new();
     private readonly CancellationTokenSource _stop = new();
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly Action<Fin<string>> _raise = static _ => { };
-    private readonly Event<Fin<string>> _notices;
+    private readonly Action<Fin<Option<string>>> _raise = static _ => { };
+    private readonly Event<Fin<Option<string>>> _notices;
     private Task? _loop;
     private Task? _stopping;
 
     internal PostgresListener(NpgsqlDataSource direct, string channel, IO<Instant> now) {
         (_direct, _channel, _now) = (direct, channel, now);
-        _notices = new Event<Fin<string>>(ref _raise);
+        _notices = new Event<Fin<Option<string>>>(ref _raise);
     }
 
     public ValueTask DisposeAsync() {
@@ -44,19 +45,19 @@ internal sealed class PostgresListener : IAsyncDisposable {
            from started in IO.lift(Start)
            from ready in IO.liftAsync(env => _ready.Task.WaitAsync(env.Token).ToUnit())
            select new Source<ChangeNotice>(
-                   from notice in (Source.pure<Fin<string>>("") + notices).runSource
+                   from notice in (Source.pure<Fin<Option<string>>>(Option<string>.None) + notices).runSource
                    from payload in IO.lift(notice)
                    from at in _now
                    select Read(payload, at))
                .Filter(notice => notice.Channel.Length is 0 || string.Equals(notice.Channel, channel, StringComparison.Ordinal))
                .Map(notice => notice with { Channel = channel });
 
-    internal static ChangeNotice Read(string payload, Instant at)
-        => payload.Split('\n', 2) is [var scope, var body]
-            ? Try.lift(() => Optional(JsonSerializer.Deserialize<string>(scope))).Run().ToOption().Flatten()
-                .Map(channel => NoticePayload.Decoded(channel, body, at))
-                .IfNone(() => NoticePayload.Decoded("", "", at))
-            : NoticePayload.Decoded("", "", at);
+    internal static ChangeNotice Read(Option<string> payload, Instant at)
+        => payload.Bind(value => value.Split('\n', 2) is [var scope, var body]
+                ? Try.lift(() => Optional(JsonSerializer.Deserialize<string>(scope))).Run().ToOption().Flatten()
+                    .Map(channel => NoticePayload.Decoded(channel, Some(body), at))
+                : None)
+            .IfNone(() => NoticePayload.Decoded("", None, at));
 
     private Fin<Unit> Start() {
         lock (_lifecycle) {
@@ -70,12 +71,12 @@ internal sealed class PostgresListener : IAsyncDisposable {
 
     private async Task RunLoopAsync() {
         IO<Unit> session = PostgresSources.Opened(_direct).Using(connection =>
-                from direct in PostgresSources.VerifyDirectSession(connection)
-                from heard in IO.lift(() => connection.Notification += (_, notice) => _raise(notice.Payload))
+                from direct in PostgresSources.VerifyDirect(connection)
+                from heard in IO.lift(() => connection.Notification += (_, notice) => _raise(Some(notice.Payload)))
                 from listened in IO.lift(() => new NpgsqlCommand($"LISTEN {PostgresSources.Quote(_channel)}", connection))
                     .Using(static command => IO.liftAsync(env => command.ExecuteNonQueryAsync(env.Token)))
                 from first in IO.lift(_ready.TrySetResult)
-                from missed in unless(first, IO.lift(() => _raise(""))).As()
+                from missed in unless(first, IO.lift(() => _raise(Option<string>.None))).As()
                 from waited in IO.liftAsync(env => connection.WaitAsync(env.Token).ToUnit()).Repeat(Schedule.Forever)
                 select unit)
             .RetryWhile(Reconnecting, static error => error.Is(Errors.TimedOut) || error.Exception.Exists(static thrown => thrown is NpgsqlException { IsTransient: true }))
@@ -151,7 +152,7 @@ internal sealed class PostgresFeed(LogicalReplicationConnection connection, stri
                    when string.Equals(prefix, channel, StringComparison.Ordinal) || string.Equals(prefix, slot, StringComparison.Ordinal) =>
                    (from reader in use(() => new StreamReader(data, leaveOpen: true))
                     from payload in IO.liftAsync(env => reader.ReadToEndAsync(env.Token))
-                    select Some(PostgresListener.Read(payload, _committed.Value))).Bracket(),
+                    select Some(PostgresListener.Read(Some(payload), _committed.Value))).Bracket(),
                CommitMessage { TransactionEndLsn: var end } => IO.lift(() => {
                    _connection.SetReplicationStatus(end);
                    _ = Interlocked.Exchange(ref _pendingAck, 1);

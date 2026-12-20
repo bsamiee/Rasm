@@ -177,16 +177,6 @@ auto bake_texture(const rhino_bake_request& request, const rhino_rows& filename)
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
-extern "C" rhino_status rhino_content_discard(void* content) noexcept {
-    return values::boundary(
-        [](CRhRdkContent& held) static {
-            return values::require_main_thread().and_then([&] { return values::require(held.IsTopLevel() && !held.IsOwnedByDocument(), values::Rhino_error::declined); }).transform([&] {
-                CRhRdkContent::UninitializeAndDelete(&held);
-            });
-        },
-        values::borrowed(static_cast<CRhRdkContent*>(content)));
-}
-
 // --- [DATA]
 
 extern "C" rhino_status rhino_content_data_register(rhino_content_data_key key) noexcept {
@@ -224,7 +214,10 @@ extern "C" rhino_status rhino_content_data_write(const void* content, rhino_cont
                     .and_then([&](std::span<const std::uint8_t> text) {
                         auto supplied = std::make_unique<Content_data>(asked, ON_wString{text.data(), static_cast<int>(text.size())});
                         const CRhRdkContent::Change<CRhRdkContent> edited{target, RhRdkChangeContext::Program};
-                        return values::require(edited().AttachCustomUserData(supplied.get()) && supplied.release() != nullptr, values::Rhino_error::declined).transform([&] { edited().Changed(); });
+                        return values::require(edited().AttachCustomUserData(supplied.get()), values::Rhino_error::declined).transform([&] {
+                            supplied.release();
+                            edited().Changed();
+                        });
                     });
             });
         },

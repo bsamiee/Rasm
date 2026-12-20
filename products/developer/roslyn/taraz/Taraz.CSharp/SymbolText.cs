@@ -30,8 +30,6 @@ public sealed class TypeNameTextRule() : CompilationStartAnalyzer(Descriptors.Ty
 
         private readonly INamedTypeSymbol? _jsonSerializable = host.Type("T:System.Text.Json.Serialization.JsonSerializableAttribute");
 
-        private readonly ImmutableArray<IMethodSymbol> _failures = package.Methods("ToFin", "ToValidation", "ToEither", "Fail", "fail", "guard", "guardnot");
-
         private readonly ImmutableArray<IMethodSymbol> _transforms = GetMethods(
             host.Compilation.GetSpecialType(SpecialType.System_String),
             nameof(string.ToUpperInvariant), nameof(string.ToLowerInvariant), nameof(string.Trim), nameof(string.TrimEnd), nameof(string.TrimStart));
@@ -129,7 +127,9 @@ public sealed class TypeNameTextRule() : CompilationStartAnalyzer(Descriptors.Ty
 
         private bool IsFailure(IOperation value)
             => IsInside<IThrowOperation>(value)
-            || FirstAncestor<IArgumentOperation>(value, argument => argument.Parent is IInvocationOperation call && IsOneOf(call.TargetMethod, _failures)) is not null;
+            || FirstAncestor<IArgumentOperation>(value, argument => argument.Parent is IInvocationOperation {
+                TargetMethod: { Name: "ToFin" or "ToValidation" or "ToEither" or "Fail" or "fail" or "guard" or "guardnot" } method,
+            } && InAssemblyOf(method, package.Prelude)) is not null;
     }
 }
 

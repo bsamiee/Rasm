@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using BitFaster.Caching;
 using CoreGraphics;
@@ -10,6 +11,7 @@ using ObjCRuntime;
 using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -19,7 +21,7 @@ internal readonly record struct SpatialKey(
     PixelExtent Input, PixelExtent Output, MTLPixelFormat ColorFormat, MTLPixelFormat OutputFormat, MTLFXSpatialScalerColorProcessingMode Mode);
 
 internal readonly record struct TemporalKey(
-    TemporalHistory History, PixelExtent Input, PixelExtent Output, MTLPixelFormat ColorFormat, MTLPixelFormat DepthFormat, MTLPixelFormat MotionFormat,
+    PixelExtent Input, PixelExtent Output, MTLPixelFormat ColorFormat, MTLPixelFormat DepthFormat, MTLPixelFormat MotionFormat,
     MTLPixelFormat OutputFormat, bool AutoExposure, Option<MTLPixelFormat> ReactiveFormat);
 
 internal readonly record struct TemporalDenoisedKey(
@@ -29,6 +31,7 @@ internal readonly record struct TemporalDenoisedKey(
 internal sealed class LockedScaler<T>(T scaler) : IDisposable where T : IDisposable {
     internal Lock Gate { get; } = new();
     internal T Scaler { get; } = scaler;
+    internal bool HasHistory { get; set; }
 
     public void Dispose() => Scaler.Dispose();
 }
@@ -36,29 +39,53 @@ internal sealed class LockedScaler<T>(T scaler) : IDisposable where T : IDisposa
 // --- [SERVICES] ------------------------------------------------------------------------
 
 internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
+    private sealed class History : IDisposable {
+        internal HistorySlot<TemporalKey, IMTLFXTemporalScaler> Temporal { get; } = new();
+        internal HistorySlot<TemporalDenoisedKey, IMTLFXTemporalDenoisedScaler> Denoised { get; } = new();
+
+        public void Dispose() {
+            using HistorySlot<TemporalKey, IMTLFXTemporalScaler> prior = Temporal;
+            Denoised.Dispose();
+        }
+    }
+
+    private sealed class HistorySlot<TKey, T> : IDisposable where TKey : IEquatable<TKey> where T : IDisposable {
+        private readonly Lock _gate = new();
+        private (TKey Key, Scoped<LockedScaler<T>> Scaler)? _current;
+
+        internal Fin<Lifetime<LockedScaler<T>>> Open(TKey key, Func<TKey, Fin<LockedScaler<T>>> create) {
+            lock (_gate)
+                return _current is { } held && held.Key.Equals(key) ? held.Scaler.CreateLifetime() : create(key).Map(created => {
+                    Scoped<LockedScaler<T>> next = new(created);
+                    using Scoped<LockedScaler<T>>? prior = _current?.Scaler;
+                    _current = (key, next);
+                    return next.CreateLifetime();
+                });
+        }
+
+        public void Dispose() {
+            lock (_gate) {
+                using Scoped<LockedScaler<T>>? prior = _current?.Scaler;
+                _current = null;
+            }
+        }
+    }
+
     private readonly IScopedCache<SpatialKey, LockedScaler<IMTLFXSpatialScaler>> _spatial =
         PipelineCache.Scoped<SpatialKey, LockedScaler<IMTLFXSpatialScaler>>(16);
-    private readonly IScopedCache<TemporalKey, LockedScaler<IMTLFXTemporalScaler>> _temporal =
-        PipelineCache.Scoped<TemporalKey, LockedScaler<IMTLFXTemporalScaler>>(8);
-    private readonly IScopedCache<TemporalDenoisedKey, LockedScaler<IMTLFXTemporalDenoisedScaler>> _temporalDenoised =
-        PipelineCache.Scoped<TemporalDenoisedKey, LockedScaler<IMTLFXTemporalDenoisedScaler>>(8);
+    private readonly ConditionalWeakTable<TemporalHistory, History> _histories = [];
 
     static ScalerCache() => _ = NativeLibrary.TryLoad(Constants.MetalFXLibrary, out _);
 
     // --- [SCALERS]
 
-    internal IO<Lifetime<LockedScaler<IMTLFXSpatialScaler>>> Spatial(SpatialKey key) => use(IO.lift(() => PipelineCache.Cached(_spatial, key, CreatedSpatial)));
+    internal Fin<Lifetime<LockedScaler<IMTLFXSpatialScaler>>> Spatial(SpatialKey key) => PipelineCache.Cached(_spatial, key, CreatedSpatial);
 
-    internal IO<Lifetime<LockedScaler<IMTLFXTemporalScaler>>> Temporal(TemporalKey key) => use(IO.lift(() => PipelineCache.Cached(_temporal, key, CreatedTemporal)));
+    internal Fin<Lifetime<LockedScaler<IMTLFXTemporalScaler>>> Temporal(TemporalHistory history, TemporalKey key)
+        => _histories.GetValue(history, static _ => new()).Temporal.Open(key, CreatedTemporal);
 
-    internal IO<Lifetime<LockedScaler<IMTLFXTemporalDenoisedScaler>>> TemporalDenoised(TemporalDenoisedKey key)
-        => use(IO.lift(() => PipelineCache.Cached(_temporalDenoised, key, made =>
-            from supported in Fault.Unless(MTLFXTemporalDenoisedScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
-            from bounded in InRange(
-                made.Base.Input, made.Base.Output, MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMinScale(device),
-                MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMaxScale(device))
-            from scaler in CreatedTemporalDenoised(made)
-            select scaler)));
+    internal Fin<Lifetime<LockedScaler<IMTLFXTemporalDenoisedScaler>>> TemporalDenoised(TemporalHistory history, TemporalDenoisedKey key)
+        => _histories.GetValue(history, static _ => new()).Denoised.Open(key, CreatedTemporalDenoised);
 
     private Fin<LockedScaler<IMTLFXSpatialScaler>> CreatedSpatial(SpatialKey key)
         => Fault.Unless(MTLFXSpatialScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
@@ -87,7 +114,14 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
                 return Locked(descriptor.Create(device), key);
             });
 
-    private Fin<LockedScaler<IMTLFXTemporalDenoisedScaler>> CreatedTemporalDenoised(TemporalDenoisedKey key) {
+    private Fin<LockedScaler<IMTLFXTemporalDenoisedScaler>> CreatedTemporalDenoised(TemporalDenoisedKey key)
+        => from supported in Fault.Unless(MTLFXTemporalDenoisedScalerDescriptor.SupportsDevice(device), MetalReason.Missing, device.Name)
+           from bounded in InRange(key.Base.Input, key.Base.Output, MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMinScale(device),
+               MTLFXTemporalDenoisedScalerDescriptor.GetSupportedInputContentMaxScale(device))
+           from scaler in CreatedDenoised(key)
+           select scaler;
+
+    private Fin<LockedScaler<IMTLFXTemporalDenoisedScaler>> CreatedDenoised(TemporalDenoisedKey key) {
         using MTLFXTemporalDenoisedScalerDescriptor descriptor = new() {
             InputWidth = (nuint)key.Base.Input.Width,
             InputHeight = (nuint)key.Base.Input.Height,
@@ -136,8 +170,8 @@ internal sealed unsafe class ScalerCache(IMTLDevice device) : IDisposable {
 
     public void Dispose() {
         _spatial.Clear();
-        _temporal.Clear();
-        _temporalDenoised.Clear();
+        _histories.AsIterable().Iter(static pair => pair.Value.Dispose());
+        _histories.Clear();
     }
 }
 
@@ -156,7 +190,8 @@ internal static class Upscaling {
            select encoded;
 
     private static IO<Unit> Spatial(CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent input, PixelExtent output, UpscaleColorMode mode)
-        => (from held in scope.Encoder.Scalers.Spatial(new SpatialKey(input, output, source.PixelFormat, destination.PixelFormat, mode.Code()))
+        => (from held in IO.lift(() => scope.Encoder.Scalers.Spatial(new SpatialKey(input, output, source.PixelFormat, destination.PixelFormat, mode.Code()))
+                .Map(scope.Stream.Resources.Hold))
             let scaler = held.Value.Scaler
             from encoded in Scaled(
                 scope, held.Value, destination, output, (scaler.OutputTextureUsage, texture => scaler.OutputTexture = texture),
@@ -166,7 +201,7 @@ internal static class Upscaling {
 
     private static IO<Unit> Temporal(CommandScope scope, IMTLTexture source, MPSImage destination, PixelExtent input, PixelExtent output, TemporalInputs inputs)
         => (from tracked in Tracked(scope, source, destination, input, output, inputs)
-            from held in scope.Encoder.Scalers.Temporal(tracked.Key)
+            from held in IO.lift(() => scope.Encoder.Scalers.Temporal(inputs.History, tracked.Key).Map(scope.Stream.Resources.Hold))
             let scaler = held.Value.Scaler
             from encoded in Scaled(scope, held.Value, destination, output, (scaler.OutputTextureUsage, texture => scaler.OutputTexture = texture), [
                 (Some(source), scaler.ColorTextureUsage, texture => scaler.ColorTexture = texture),
@@ -179,7 +214,7 @@ internal static class Upscaling {
                 scaler.PreExposure = inputs.PreExposure;
                 (scaler.JitterOffsetX, scaler.JitterOffsetY) = (inputs.Jitter.X, inputs.Jitter.Y);
                 (scaler.MotionVectorScaleX, scaler.MotionVectorScaleY) = (inputs.MotionScale.X, inputs.MotionScale.Y);
-                (scaler.DepthReversed, scaler.Reset) = (inputs.DepthReversed, inputs.Reset);
+                (scaler.DepthReversed, scaler.Reset) = (inputs.DepthReversed, inputs.Reset || !held.Value.HasHistory);
             }, scaler.Encode, temporal: true)
             select encoded).Bracket();
 
@@ -193,9 +228,10 @@ internal static class Upscaling {
             from hit in MatchedGuide(scope, guides.SpecularHitDistance, input)
             from strength in MatchedGuide(scope, guides.DenoiseStrength, input)
             from transparency in MatchedGuide(scope, guides.TransparencyOverlay, input)
-            from held in scope.Encoder.Scalers.TemporalDenoised(new TemporalDenoisedKey(
+            from held in IO.lift(() => scope.Encoder.Scalers.TemporalDenoised(inputs.History, new TemporalDenoisedKey(
                 tracked.Key, diffuse.PixelFormat, specular.PixelFormat, normal.PixelFormat, roughness.PixelFormat,
                 hit.Map(static texture => texture.PixelFormat), strength.Map(static texture => texture.PixelFormat), transparency.Map(static texture => texture.PixelFormat)))
+                .Map(scope.Stream.Resources.Hold))
             let scaler = held.Value.Scaler
             from encoded in Scaled(scope, held.Value, destination, output, (scaler.OutputTextureUsage, texture => scaler.OutputTexture = texture), [
                 (Some(source), scaler.ColorTextureUsage, texture => scaler.ColorTexture = texture),
@@ -214,7 +250,7 @@ internal static class Upscaling {
                 scaler.PreExposure = inputs.PreExposure;
                 (scaler.JitterOffsetX, scaler.JitterOffsetY) = (inputs.Jitter.X, inputs.Jitter.Y);
                 (scaler.MotionVectorScaleX, scaler.MotionVectorScaleY) = (inputs.MotionScale.X, inputs.MotionScale.Y);
-                (scaler.DepthReversed, scaler.ShouldResetHistory) = (inputs.DepthReversed, inputs.Reset);
+                (scaler.DepthReversed, scaler.ShouldResetHistory) = (inputs.DepthReversed, inputs.Reset || !held.Value.HasHistory);
                 (scaler.WorldToViewMatrix, scaler.ViewToClipMatrix) = ((NMatrix4)Matrix4x4.Transpose(guides.WorldToView), (NMatrix4)Matrix4x4.Transpose(guides.ViewToClip));
             }, scaler.Encode, temporal: true)
             select encoded).Bracket();
@@ -226,7 +262,7 @@ internal static class Upscaling {
            from reactive in MatchedGuide(scope, inputs.Reactive, input)
            from exposure in ExposureHalf(scope, inputs.Exposure)
            select (new TemporalKey(
-               inputs.History, input, output, source.PixelFormat, depth.PixelFormat, motion.PixelFormat, destination.PixelFormat,
+               input, output, source.PixelFormat, depth.PixelFormat, motion.PixelFormat, destination.PixelFormat,
                inputs.Exposure.IsNone, reactive.Map(static texture => texture.PixelFormat)), depth, motion, reactive, exposure);
 
     private static IO<Option<IMTLTexture>> MatchedGuide(CommandScope scope, Option<PixelPass> pass, PixelExtent expected) => pass.TraverseM(guide => MatchedGuide(scope, guide, expected)).As();
@@ -261,10 +297,10 @@ internal static class Upscaling {
         Unit Encoded(IMTLTexture written) {
             lock (held.Gate) {
                 ignore(scope.Stream.Settled().Spent((long)extent.Width * extent.Height));
-                ignore(scope.Stream.Claim.Lent(read.Add(written)));
+                ignore(scope.Stream.Resources.Lent(read.Add(written)));
                 try {
                     configure();
-                    System.Array.ForEach(inputs, static input => input.Bind(input.Texture.ValueUnsafe()));
+                    System.Array.ForEach(inputs, static input => input.Bind(input.Texture.Match<IMTLTexture?>(Some: identity, None: static () => null)));
                     output.Bind(written);
                     encode(scope.Stream.RootCommandBuffer);
                     return temporal ? Submitted() : unit;
@@ -277,6 +313,7 @@ internal static class Upscaling {
 
         Unit Submitted() {
             scope.Stream.CommitAndContinue();
+            held.HasHistory = true;
             return unit;
         }
     }

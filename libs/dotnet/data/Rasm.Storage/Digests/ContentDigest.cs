@@ -1,0 +1,98 @@
+using System.Buffers;
+using System.Collections.Generic;
+using System.IO.Hashing;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using CommunityToolkit.HighPerformance;
+using Rasm.Storage.Serialization;
+
+namespace Rasm.Storage.Digests;
+
+// --- [MODELS] --------------------------------------------------------------------------
+
+[SmartEnum<string>]
+[TypeShape(Marshaler = typeof(KeyMarshaler<DigestKind, string, ValidationError>))]
+public sealed partial class DigestKind {
+    public static readonly DigestKind Xxh128 = new(
+        JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Xxh128)),
+        Unsafe.SizeOf<UInt128>(),
+        static data => XxHash128.Hash(data),
+        static async (stream, token) => {
+            XxHash128 hash = new();
+            await hash.AppendAsync(stream, token).ConfigureAwait(false);
+            return hash.GetCurrentHash();
+        },
+        static () => Incremental(new XxHash128()));
+
+    public static readonly DigestKind Sha256 = new(
+        JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Sha256)),
+        SHA256.HashSizeInBytes,
+        static data => SHA256.HashData(data),
+        static (stream, token) => SHA256.HashDataAsync(stream, token),
+        static () => Incremental(IncrementalHash.CreateHash(HashAlgorithmName.SHA256)));
+
+    internal int Size { get; }
+
+    [UseDelegateFromConstructor]
+    internal partial byte[] Hash(ReadOnlySpan<byte> data);
+
+    [UseDelegateFromConstructor]
+    internal partial ValueTask<byte[]> HashAsync(Stream stream, CancellationToken cancellationToken);
+
+    [UseDelegateFromConstructor]
+    internal partial (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) Start();
+
+    private static (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) Incremental(XxHash128 hash) => (hash.Append, hash.GetCurrentHash, Thinktecture.Empty.Disposable());
+
+    private static (Action<ReadOnlySpan<byte>> Append, Func<byte[]> Current, IDisposable Release) Incremental(IncrementalHash hash) => (hash.AppendData, hash.GetCurrentHash, hash);
+}
+
+[ComplexValueObject(SkipFactoryMethods = true)]
+[ValidationError<Fault<StorageReason>>]
+[ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
+[TypeShape(Marshaler = typeof(KeyMarshaler<ContentDigest, string, Fault<StorageReason>>))]
+public sealed partial class ContentDigest {
+    private const char Separator = ':';
+
+    [MemberEqualityComparer<ComparerAccessors.Default<DigestKind>, DigestKind>]
+    public DigestKind Kind { get; }
+
+    [MemberEqualityComparer<ByteSequence, ImmutableArray<byte>>]
+    public ImmutableArray<byte> Bytes { get; }
+
+    public string Hex => Convert.ToHexStringLower(Bytes.AsSpan());
+
+    public static Fin<ContentDigest> From(DigestKind kind, ReadOnlySpan<byte> bytes)
+        => bytes.Length == kind.Size ? new ContentDigest(kind, [.. bytes]) : Fault.Of(StorageReason.Corrupt, (Kind: kind, bytes.Length));
+
+    public static ContentDigest Compute(DigestKind kind, ReadOnlySpan<byte> data) => Hashed(kind, kind.Hash(data));
+
+    public static IO<ContentDigest> Compute(DigestKind kind, Stream stream) => IO.liftVAsync(env => kind.HashAsync(stream, env.Token)).Map(bytes => Hashed(kind, bytes));
+
+    public static Fault<StorageReason>? Validate(string? value, IFormatProvider? provider, out ContentDigest? item) {
+        (Fault<StorageReason>? rejection, item) = Fault.Validate(value, Parsed, StorageReason.Corrupt);
+        return rejection;
+    }
+
+    private static Fin<ContentDigest> Parsed(string text)
+        => text.IndexOf(Separator, StringComparison.Ordinal) is >= 0 and var separator
+            && DigestKind.TryGet(text.AsSpan(0, separator), out DigestKind? kind)
+            ? text.AsSpan(separator + 1) is var hex && hex.Length == kind.Size * 2
+                && new byte[kind.Size] is var bytes
+                && Convert.FromHexString(hex, bytes, out _, out int written) is OperationStatus.Done && written == bytes.Length
+                ? Hashed(kind, bytes)
+                : Fault.Of(StorageReason.Corrupt, (Kind: kind, Text: text))
+            : Fault.Of(StorageReason.Corrupt, text);
+
+    public string ToValue() => $"{Kind.Key}{Separator}{Hex}";
+
+    internal static ContentDigest Hashed(DigestKind kind, byte[] hash) => new(kind, ImmutableCollectionsMarshal.AsImmutableArray(hash));
+}
+
+internal sealed class ByteSequence : IEqualityComparerAccessor<ImmutableArray<byte>> {
+    public static IEqualityComparer<ImmutableArray<byte>> EqualityComparer { get; } = EqualityComparer<ImmutableArray<byte>>.Create(
+        static (left, right) => left.AsSpan().SequenceEqual(right.AsSpan()),
+        static bytes => bytes.AsSpan().GetDjb2HashCode());
+}

@@ -5,6 +5,7 @@ using CoreGraphics;
 using Foundation;
 using ObjCRuntime;
 using Rasm.Eto.Styling;
+using Rasm.Skia;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Parts;
 using SkiaSharp;

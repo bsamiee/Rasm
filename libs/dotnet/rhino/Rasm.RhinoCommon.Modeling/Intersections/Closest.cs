@@ -133,7 +133,8 @@ public closed record Interior {
         [MethodShape]
         public static Fin<Solid> Validated(Brep brep) => Fault.Unless(brep.IsSolid, RhinoReason.Invalid, brep.ObjectType).Map(_ => new Solid(brep));
 
-        public static IO<Solid> Validated(SubD subd, SubDToBrepOptions options) => Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))).Bind(static brep => IO.lift(Validated(brep))).BracketFail();
+        public static IO<TResult> With<TResult>(SubD subd, SubDToBrepOptions options, Func<Solid, IO<TResult>> read)
+            => Calls.OnGeometry([subd], Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))).Bind(static brep => IO.lift(Validated(brep))).Bind(read).Bracket());
 
         public Fin<Seq<Interval>> Intervals(Tolerances tolerances, Line axis, Interval parameters) {
             Line span = new(axis.PointAt(parameters.T0), axis.PointAt(parameters.T1));
@@ -184,14 +185,15 @@ public closed record Interior {
 
     internal IO<Interior> Detached
         => this switch {
-            Solid { Brep: { IsDocumentControlled: true } brep }
-                => Scopes.Acquired(Calls.Copied(brep)).Bind(static copy => IO.lift(Solid.Validated(copy).Map(static Interior (held) => held))),
-            Closed { Mesh: { IsDocumentControlled: true } mesh }
-                => Scopes.Acquired(Calls.Copied(mesh)).Bind(static copy => IO.lift(Closed.Validated(copy).Map(static Interior (held) => held))),
-            Planar { Curve: { IsDocumentControlled: true } curve } planar
-                => Scopes.Acquired(Calls.Copied(curve)).Bind(copy => IO.lift(Planar.Validated(copy, planar.Plane).Map(static Interior (held) => held))),
-            Solid or Closed or Planar => IO.pure(this),
+            Solid solid => DetachedFrom(solid.Brep, Solid.Validated),
+            Closed closed => DetachedFrom(closed.Mesh, Closed.Validated),
+            Planar planar => DetachedFrom(planar.Curve, curve => Planar.Validated(curve, planar.Plane)),
         };
+
+    private IO<Interior> DetachedFrom<T, TInterior>(T geometry, Func<T, Fin<TInterior>> wrap) where T : GeometryBase where TInterior : Interior
+        => geometry.IsDocumentControlled
+            ? Scopes.Acquired(Calls.Copied(geometry)).Bind(copy => IO.lift(wrap(copy).Map(static Interior (held) => held)))
+            : IO.pure(this);
 
     // --- [SIDES]
 

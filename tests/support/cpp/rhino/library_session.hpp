@@ -62,7 +62,7 @@ public:
             .context = receipt.get()
         };
         rhino_handle handle{};
-        const auto status = rhino_display_list_add(session.get(), &list, callbacks, &handle);
+        const auto status = rhino_display_list_add(session.get(), &list, callbacks, &handle, nullptr);
         const auto refused = [&] {
             receipt->native_owner.reset();
             return std::unexpected{status};

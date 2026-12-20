@@ -1,7 +1,11 @@
 using System.Security.Cryptography;
 using CsCheck;
+using Rasm.Storage.Digests;
+using Rasm.Storage.Documents;
 using Rasm.Storage.Files;
+using Rasm.Storage.Serialization;
 using Rasm.Storage.Tests.Contracts;
+using Rasm.Storage.Watching;
 using Rasm.Testing;
 using Xunit;
 

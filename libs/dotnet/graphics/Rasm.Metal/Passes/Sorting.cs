@@ -6,6 +6,7 @@ using MetalPerformanceShadersGraph;
 using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Pipelines;
 
 namespace Rasm.Metal.Passes;
@@ -142,7 +143,7 @@ internal static class Sorting {
                             axis = spans.Metric.Axis, style = spans.Style.Parameters(), luminance = spans.Working.Luminance,
                             low = spans.Low, high = spans.High, @descending = spans.Direction.Descending.Flag,
                             jitter = spans.Jitter, seed = new metal_seed_parameters { seed = spans.Seed },
-                        }).Called(ShaderCalls.Named(spans)),
+                        }).Called(KernelPrograms.Named(spans)),
                         keys, [input])
                     from sorted in Rows(keys)
                     select sorted).Bracket(),
@@ -165,7 +166,7 @@ internal static class Sorting {
     internal static IO<Unit> Score(CommandScope scope, ImageFilter.NormalScores scores, PixelExtent extent, MPSImage source, MPSImage destination)
         => (from ranks in scope.Scratch(extent)
             from ranked in scope.Execute(new AverageRanks(extent), [source], [ranks])
-            from mapped in scope.Dispatch(Parameters.NoArguments.Called(ShaderCalls.Named(scores)), destination, [ranks])
+            from mapped in scope.Dispatch(Parameters.NoArguments.Called(KernelPrograms.Named(scores)), destination, [ranks])
             select mapped).Bracket();
 
     private static (int Lower, int Upper) Tails(long count, Seq<float> ranks) {

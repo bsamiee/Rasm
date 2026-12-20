@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
 
-public sealed class RetriedEffectTests : CodeFixVerifier<RetriedEffectRule, CSharpCodeFix, CSharpCodeFixTest<RetriedEffectRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class RetriedEffectTests : CSharpRuleTest<RetriedEffectRule> {
     [Fact]
     public Task OnlyTheResourceThatEscapesTheRetriedFactoryCanLeakOnAConflict()
         => new CSharpCodeFixTest<RetriedEffectRule, CSharpCodeFix> {

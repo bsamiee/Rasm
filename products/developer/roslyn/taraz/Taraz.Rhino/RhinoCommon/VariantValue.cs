@@ -19,16 +19,13 @@ public sealed class VariantCastRule() : CompilationStartAnalyzer(Descriptors.Var
                 "O:Rhino.Render.RenderContent.GetParameter", "O:Rhino.FileIO.File3dmRenderContent.GetParameter",
                 "O:Rhino.Render.PostEffects.PostEffectData.GetParameter", "O:Rhino.DocObjects.RhinoObject.GetCustomRenderMeshParameter"),
         ];
-        return readers.IsEmpty && requirementReaders.IsEmpty
-            ? []
-            : BuildActions(host, host.Table(static start => new RhinoCommonSymbols(start)), slotReaders, requirementReaders, readers);
-    }
+        if (readers.IsEmpty && requirementReaders.IsEmpty) return [];
 
-    private static IEnumerable<AnalyzerAction> BuildActions(
-        CompilationStart host, RhinoCommonSymbols sdk, ImmutableArray<ISymbol> slotReaders, ImmutableArray<ISymbol> requirementReaders, ImmutableArray<ISymbol> readers) {
+        RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
         bool IsVariant(IOperation origin)
-            => origin is IInvocationOperation { TargetMethod: var reader, Instance: var content } && (IsOneOf(reader, readers)
-                || (IsOneOf(reader, requirementReaders) && !RhinoCommonSymbols.HasOverride(content?.Type, slotReaders)));
+            => origin is IInvocationOperation { TargetMethod: var reader, Instance: var content }
+            && (IsOneOf(reader, readers) || IsOneOf(reader, requirementReaders))
+            && (!IsOneOf(reader, requirementReaders) || !RhinoCommonSymbols.HasOverride(content?.Type, slotReaders));
 
         IOperation? TestedValue(IOperation condition)
             => SkipConversions(condition) switch {

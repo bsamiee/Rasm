@@ -10,13 +10,6 @@ using Rasm.Testing;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum StatisticsRegime {
-    HistogramStops,
-    HistogramFlat,
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [BenchmarkCategory("Statistics")]
@@ -24,8 +17,8 @@ public class StatisticsBenchmarks : FramePassBenchmarks {
     private static readonly Scope.Histogram s_histogram = Scope.Histogram.Validated(binsPerStop: 16, topStop: 8, Gamut.Acescg).ThrowIfFail();
     private static readonly PixelExtent s_histogramExtent = PixelExtent.Validated(s_histogram.Bins, 1).ThrowIfFail();
 
-    [ParamsAllValues]
-    public StatisticsRegime Regime { get; init; }
+    [Params(false, true)]
+    public bool FlatExposure { get; init; }
 
     private protected override PixelExtent Output => s_histogramExtent;
 
@@ -34,17 +27,16 @@ public class StatisticsBenchmarks : FramePassBenchmarks {
     private protected override PixelPass PassAt(int slot) => new PixelPass.Measured(new PixelPass.Frame(), new Measurement.Scope(s_histogram));
 
     private protected override FramePixels Source(uint seed)
-        => Regime switch {
-            StatisticsRegime.HistogramFlat => new PixelFrame(default, Extent, Extent, new PixelContent.Colors(AlphaConvention.Associated),
-                PixelSamples.Fill(Extent.Width, Extent.Height, new Vector4(new Vector3(0.18f + seed % 3u * 0.25f), 1f))),
-            StatisticsRegime.HistogramStops => new PixelFrame(default, Extent, Extent, new PixelContent.Colors(AlphaConvention.Associated),
+        => FlatExposure
+            ? new PixelFrame(default, Extent, Extent, new PixelContent.Colors(AlphaConvention.Associated),
+                PixelSamples.Fill(Extent.Width, Extent.Height, new Vector4(new Vector3(0.18f + seed % 3u * 0.25f), 1f)))
+            : new PixelFrame(default, Extent, Extent, new PixelContent.Colors(AlphaConvention.Associated),
                 block => _ = new DeterministicLcg(seed).Generate(MemoryMarshal.Cast<float, Vector4>(block), static (rng, _) => {
                     (double draw, DeterministicLcg next) = rng.NextRange(0, s_histogram.Bins);
                     int bin = (int)draw;
                     float level = (s_histogram.LowerBound(bin) + s_histogram.LowerBound(bin + 1)) / 2f;
                     return (new Vector4(level, level / 2f, level / 4f, 1f), next);
-                })),
-        };
+                }));
 
     [Benchmark]
     public MTLCommandBufferStatus Measure() => SubmitNextFrame();

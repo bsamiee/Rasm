@@ -34,7 +34,7 @@ public sealed class LinkTests(Fixtures fixtures) {
                 Save(root, missing, first);
                 File.Delete(missing);
             })
-            from found in RenderFindings.Of(new RenderPlan(doc, [], []), Some(Seq(RenderCheck.LinksReadable)))
+            from found in RenderFindings.Of(new RenderPlan(doc, [], []), Some(Seq(StandardCheck.LinksReadable.Check())))
             select found));
 
         static void Save(string path, params Seq<string> references) {

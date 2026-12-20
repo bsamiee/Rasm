@@ -14,16 +14,18 @@ public sealed class EditTransaction {
     private EditTransaction(EnvIO scope) => _scope = scope;
 
     public static IO<T> Run<T>(Func<EditTransaction, IO<T>> body)
-        => IO.env.Bind(scope => {
-            EditTransaction edit = new(scope);
-            return (from outcome in IO.liftVAsync(() => body(edit).RunAsync(scope)).Try().Run().As()
-                    from closed in IO.lift(() => edit._closed = true)
-                    from result in outcome.Match(
-                        Succ: IO.pure,
-                        Fail: original => Calls.Each(toSeq(edit._restorations))
-                            .MapFail(restoration => Error.Many(Seq(original, restoration))) >> IO.fail<T>(original))
-                    select result).Uninterrupted;
-        }).Bracket().OnMainThread;
+        => IO.env.Bind(scope => new EditTransaction(scope).Executed(body)).Bracket().OnMainThread;
+
+    private IO<T> Executed<T>(Func<EditTransaction, IO<T>> body)
+        => IO.lift(() => body(this)).Flatten().Ensuring(outcome => IO.lift(() => Closed(outcome.IsFail))
+            .Bind(static rest => Calls.Each(rest).Map(unit)));
+
+    private Seq<IO<Unit>> Closed(bool failed) {
+        _closed = true;
+        Seq<IO<Unit>> restore = failed ? toSeq(_restorations).Strict() : [];
+        _restorations.Clear();
+        return restore;
+    }
 
     public IO<T> Apply<T>(IO<T> write, Func<T, IO<Unit>> restore)
         => (from open in IO.lift(() => Fault.Unless(!_closed, RhinoReason.Unavailable, nameof(EditTransaction)))

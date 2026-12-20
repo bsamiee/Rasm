@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/effects/background.h"
+#include "graphics/effects/atmosphere.h"
 #include "graphics/shading/primitives.h"
 
 // --- [GEOMETRY] ------------------------------------------------------------------------

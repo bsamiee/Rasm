@@ -14,6 +14,8 @@ public sealed record EdgePick(BrepEdge Edge) {
     public bool Reversed { get; init; }
     [Range(double.Epsilon, double.MaxValue)] public double Bulge { get; init; } = 1d;
 
+    internal Seq<GeometryBase> Guides => [Edge, .. Face.ToSeq()];
+
     private Fin<BrepFace> Side
         => Face.Match(
             Some: face => Fault.Unless(ReferenceEquals(face.Brep, Edge.Brep) && Edge.AdjacentFaces().Contains(face.FaceIndex),
@@ -30,7 +32,7 @@ public sealed record EdgePick(BrepEdge Edge) {
         };
 
     public IO<Curve> Section(double at, EdgePick other, double otherAt)
-        => Calls.OnGeometry([Edge.Brep, other.Edge.Brep],
+        => Calls.OnGeometry(Guides + other.Guides,
             from faces in IO.lift(() => Sides(this, other))
             from continuities in IO.lift(() => (Conversions.Known(Continuity), Conversions.Known(other.Continuity)).Apply(static (_, _) => unit).As())
             from parameters in IO.lift(() => (Conversions.Within(Edge.Domain, at), Conversions.Within(other.Edge.Domain, otherAt)).Apply(static (_, _) => unit).As())
@@ -76,9 +78,7 @@ public closed record EdgeJoint : IOperation<(EdgePick First, EdgePick Second), S
     // --- [RUN]
 
     public IO<Shapes<Brep>> Run(Conditions conditions, (EdgePick First, EdgePick Second) subject)
-        => Calls.OnGeometry(this is Match matching
-            ? [subject.First.Edge.Brep, subject.Second.Edge.Brep, .. matching.AdditionalTargets]
-            : [subject.First.Edge.Brep, subject.Second.Edge.Brep], this switch {
+        => Calls.OnGeometry([.. subject.First.Guides, .. subject.Second.Guides, .. this is Match matching ? matching.AdditionalTargets : Seq<Curve>()], this switch {
                 Blend blend =>
                     from faces in IO.lift(() => EdgePick.Sides(subject.First, subject.Second))
                     from continuities in IO.lift(() => (Conversions.Known(subject.First.Continuity), Conversions.Known(subject.Second.Continuity)).Apply(static (_, _) => unit).As())
@@ -117,9 +117,9 @@ public closed record EdgeJoint : IOperation<(EdgePick First, EdgePick Second), S
                         ReverseAverageTargetDirection = match.ReverseAverageTarget,
                     })
                     from refined in IO.lift(() => match.RefineCurvature.Iter(value => settings.EnableRefinement(enabled: true, conditions.Tolerances.Absolute, conditions.Tolerances.Angle, value)))
-                    from pair in Joined(() => (
+                    from pair in Shapes<Brep>.Accepted(() => (
                         Brep.CreateFromMatch(subject.First.Edge, [subject.Second.Edge, .. match.AdditionalTargets], settings, out Brep matched, out Brep target),
-                        match.Average || target is not null ? [matched, target] : [matched]))
+                        match.Average || target is not null ? [matched, target] : [matched]), this)
                     select pair,
                 Merge merge => IO.lift(Fault.Unless(merge.Roundness is >= 0d and <= 1d, RhinoReason.OutOfRange, merge.Roundness))
                     .Bind(_ => Calls.Of(() => {
@@ -130,7 +130,7 @@ public closed record EdgeJoint : IOperation<(EdgePick First, EdgePick Second), S
                     .Map(static merged => Seq(merged)),
                 Connect { Picks: var picks } => IO.lift(() => Fault.Unless(picks.ForAll(static held => held.First.IsValid && held.Second.IsValid), RhinoReason.Invalid, picks)
                         .Bind(_ => EdgePick.Sides(subject.First, subject.Second)))
-                    .Bind(faces => Joined(() => picks.Match<(bool, Seq<Brep?>)>(
+                    .Bind(faces => Shapes<Brep>.Accepted(() => picks.Match<(bool, Seq<Brep?>)>(
                         Some: held => (
                             Brep.ExtendBrepFacesToConnect(faces.First, held.First, faces.Second, held.Second, conditions.Tolerances.Absolute, conditions.Tolerances.Angle,
                                 out Brep first, out Brep second),
@@ -139,16 +139,10 @@ public closed record EdgeJoint : IOperation<(EdgePick First, EdgePick Second), S
                             Brep.ExtendBrepFacesToConnect(
                                 faces.First, subject.First.Edge.EdgeIndex, faces.Second, subject.Second.Edge.EdgeIndex, conditions.Tolerances.Absolute, conditions.Tolerances.Angle,
                                 out Brep first, out Brep second),
-                            [first, second])))),
+                            [first, second])), this)),
                 Join => Calls.Of(() => Brep.CreateFromJoinedEdges(
                         subject.First.Edge.Brep, subject.First.Edge.EdgeIndex, subject.Second.Edge.Brep, subject.Second.Edge.EdgeIndex, conditions.Tolerances.Absolute))
                     .Map(static joined => Seq(joined)),
             }).Map(static made => new Shapes<Brep>(made));
 
-    private IO<Seq<Brep>> Joined(Func<(bool Accepted, Seq<Brep?> Pieces)> host)
-        => (from result in IO.lift(host)
-            from released in Scopes.Released(() => result.Pieces.Iter(static piece => piece?.Dispose()))
-            from accepted in IO.lift(Fault.Unless(result.Accepted, RhinoReason.Declined, this))
-            from pieces in Calls.Many(() => result.Pieces)
-            select pieces).BracketFail();
 }

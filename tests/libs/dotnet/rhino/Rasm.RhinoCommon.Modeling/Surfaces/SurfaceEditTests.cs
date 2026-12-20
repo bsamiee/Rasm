@@ -101,7 +101,7 @@ public sealed class SurfaceEditTests {
     [Fact]
     public async Task TakingTheLowerPieceReleasesTheUpperPieceWithoutClosingTheOriginalSurface() {
         using PlaneSurface sheet = new(Plane.WorldYZ, new Interval(-4, 8), new Interval(1, 6));
-        DividedSurface split = await RhinoHost.RunAsync(new SurfaceDivision.At(SurfaceDirection.U, -1d).Run(ModelGrid.Model, sheet));
+        using DividedSurface split = await RhinoHost.RunAsync(new SurfaceDivision.At(SurfaceDirection.U, -1d).Run(ModelGrid.Model, sheet));
         Surface upper = Assert.Single(split.Upper);
 
         using Surface lower = await RhinoHost.RunAsync(split.Only);

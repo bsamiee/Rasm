@@ -1,18 +1,22 @@
 using System.Globalization;
 using System.Numerics;
 using CsCheck;
+using Darkroom.Interface.Filmstrips;
+using Darkroom.Interface.Grading;
+using Darkroom.Interface.Picture;
 using Darkroom.Interface;
-using Darkroom.Queue;
-using Rasm.Drafting;
-using Rasm.Imaging;
+using Darkroom.Queue.Planning;
+using Rasm.Drafting.Sheets;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Pixels;
+using Rasm.Imaging;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
@@ -108,21 +112,23 @@ public sealed class PictureTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public void HoveringDoesNotDuplicateAnEditedFilmButEachClickMakesAnIndependentCopyInItsOwnStage() {
+    public void HoveringPreviewsTheSameIndependentCopyThatClickingInserts() {
         EffectKind light = EffectSamples.Entry(SceneExposure.Default).Kind;
         EffectKind print = EffectSamples.Entry(Posterize.Default).Kind;
         Effect formation = Assert.Single(EffectCatalog.Standard.Initial.Effects.OfType<Effect<ImageFormation>>());
         EffectChain start = EffectChain.Validated([formation]).ThrowIfFail();
-        EffectChain preview = EffectRows.Tried(start, light).ThrowIfFail();
-        Assert.Equal(1f, Assert.Single(preview.Effects.OfType<Effect<SceneExposure>>()).State.Stops);
+        EffectChain preview = EffectGallery.Tried(start, light).ThrowIfFail().Stack;
+        Assert.Equal(SceneExposure.Default, Assert.Single(preview.Effects.OfType<Effect<SceneExposure>>()).State);
 
         Gen.Bool.Array[1, 16].Sample(choices => {
             Effect<SceneExposure> held = EffectSamples.Entry(new SceneExposure(-2f));
             EffectChain edited = EffectChain.Validated([held, formation]).ThrowIfFail();
             Seq<bool> clicks = [.. choices, true, false, false];
             EffectChain clicked = clicks.Fold(edited, (stack, scene) =>
-                EffectRows.Inserted(stack, scene ? light : print).ThrowIfFail());
-            Assert.Equal(clicked.Effects, EffectRows.Tried(clicked, light).ThrowIfFail().Effects);
+                EffectGallery.Inserted(stack, scene ? light : print).ThrowIfFail());
+            EffectChain hovered = EffectGallery.Tried(clicked, light).ThrowIfFail().Stack;
+            Assert.Equal(EffectGallery.Inserted(clicked, light).ThrowIfFail().Effects, hovered.Effects);
+            Assert.Equal(clicked.Effects, hovered.Effects.Filter(effect => clicked.Find(effect.Id).IsSome));
             Assert.Equal(held, clicked.Effects[0]);
             Assert.Distinct(clicked.Effects.Map(static effect => effect.Id));
             int scenes = 1 + clicks.Count(static scene => scene);
@@ -133,12 +139,13 @@ public sealed class PictureTests(Fixtures fixtures) {
     }
 
     [Fact]
-    public void HoveringDefocusShowsHalfApertureWithinTheEditableRange() {
+    public void HoveringDefocusPreviewsItsDeclaredAperture() {
         EffectKind blur = EffectSamples.Entry(Defocus.Default).Kind;
-        Effect<Defocus> preview = Assert.Single(EffectRows.Tried(EffectChain.Empty, blur).ThrowIfFail().Effects.OfType<Effect<Defocus>>());
+        Effect<Defocus> preview = Assert.Single(EffectGallery.Tried(EffectChain.Empty, blur).ThrowIfFail().Stack.Effects.OfType<Effect<Defocus>>());
         Property<Effect, ShortSideLength> radius = Effect.Setting(static (Defocus state) => state.Radius.Value);
 
-        Assert.Equal(Fraction.Half, Assert.IsType<Domain<ShortSideLength>.Measured>(radius.Domain(preview)).Scale.Share(preview.State.Radius.Value));
+        Assert.Equal(Defocus.Default.Radius.Value, preview.State.Radius.Value);
+        Assert.True(radius.Domain(preview).Admitted(preview.State.Radius.Value).IsSucc);
     }
 
     [Fact]

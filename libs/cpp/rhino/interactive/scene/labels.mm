@@ -143,7 +143,7 @@ auto lettered(const Reader& reader, std::optional<Text>& held, rhino_range reado
     const rhino_style& row = style_of(reader, style);
     const Text_key key{.lettering = lettering_of(reader), .values = readout_digest_of(reader, readout), .sizes = {size, dpi}, .font = font_of(row, reader.placement().state)};
     return current(held, key, [&](const Text_key& authored) {
-        const std::vector<Word> words = readout_words_of(reader, readout, authored.font, view.document);
+        const std::vector<Word> words = readout_words_of(reader, readout, authored.font, document_of(view));
         return std::ranges::all_of(words, &ON_wString::IsEmpty, &Word::text) ? std::nullopt : std::optional{measure(words, reader.rows(), row, size, dpi, railed)};
     }).run;
 }
@@ -170,7 +170,7 @@ auto label_of(const Reader& reader, const View& view, std::uint32_t primitive, c
     const double dpi = reader.evaluation().dpi;
     const rhino_style& style = style_of(reader, reader.row().style);
     const ON_Xform placed = view.device * reader.placement().frame.sized;
-    const ON_3dPoint at = place_of(reader, label.at);
+    const ON_3dPoint& at = reader.cache(primitive).anchor;
     const auto place = [&](const Run& run, const ON_2dPoint& origin) {
         const auto along = places_of(reader, label.along);
         const ON_2dVector direction =
@@ -220,12 +220,14 @@ auto ticks_of(const Reader& reader, CRhinoDisplayPipeline& pipeline, const View&
 }
 
 auto handles_of(const Reader& reader, const View& view, Clock::time_point now) {
-    const double radius = 0.5 * look_of(reader, now).extent * reader.evaluation().dpi;
+    const bool active = is_active(reader);
+    const double radius = active ? 0.5 * look_of(reader, now).extent * reader.evaluation().dpi : 0.0;
     const ON_2dVector reach{radius, radius};
-    return reader.rows().facts[reader.part()].points | std::views::transform([&reader, &view, reach](std::uint32_t primitive) {
-        const ON_3dPoint local = place_of(reader, *as<rhino_place>(reader.rows().primitives[primitive]));
+    const auto points = active ? std::span{reader.rows().facts[reader.part()].points} : std::span<const std::uint32_t>{};
+    return points | std::views::transform([&reader, &view, reach](std::uint32_t primitive) {
+        const ON_3dPoint local = reader.cache(primitive).anchor;
         return std::views::indices(reader.placement().copies) | std::views::transform([&reader, &view, reach, local, primitive](std::uint32_t copy) {
-            const ON_3dPoint point = reader.placement().frame.sized * (copy_of(reader.placement(), copy) * local);
+            const ON_3dPoint point = reader.placement().frame.placed(copy) * local;
             return screen_point(view.device, point).and_then([&](const ON_2dPoint& at) {
                 return ranked(reader, view, point, {.anchor = {.at = at, .box = ON_BoundingBox{at - reach, at + reach}}, .primitive = primitive, .run = copy, .claim = Claim::handle});
             });
@@ -356,11 +358,11 @@ auto insets_of(const Reader& reader, const View& view, std::uint32_t primitive, 
     const auto edge = places_of(reader, inset.edge);
     const double minimum = evaluate(reader, inset.minimum);
     const ON_3dPoint center = place_of(reader, inset.center);
-    const ON_3dPoint anchor = inset_anchor(reader, inset);
+    const ON_3dPoint& anchor = reader.cache(primitive).anchor;
     const ON_2dVector half{radius, radius};
     const auto places = slice(reader.rows().label_places, inset.places);
     const auto positioned = [&](std::uint32_t copy) -> std::optional<Candidate> {
-        const ON_Xform model = reader.placement().frame.sized * copy_of(reader.placement(), copy);
+        const ON_Xform model = reader.placement().frame.placed(copy);
         const ON_Xform placed = view.device * model;
         return screen_point(placed, anchor).and_then([&](const ON_2dPoint& origin) -> std::optional<Candidate> {
             const auto fit = [&] {
@@ -404,7 +406,7 @@ auto collect_covers(const Reader& reader, const View& view) -> void {
     const Placement& placement = reader.placement();
     const double weight = style_of(reader, reader.row().style).cover;
     std::ranges::for_each(std::views::indices(weight > 0.0 ? placement.copies : 0U), [&](std::uint32_t copy) {
-        const ON_Xform placed = view.device * placement.frame.sized * copy_of(placement, copy);
+        const ON_Xform placed = view.device * placement.frame.placed(copy);
         const auto cover = [&](const ON_Line& line) {
             return screen_line(placed, line).and_then(valid<ON_Line>).transform([weight](const ON_Line& segment) { return Cover{.line = segment, .weight = weight}; });
         };
@@ -420,23 +422,25 @@ auto unlabeled_frame_of(const Evaluation& held, const ON_Xform& model) -> std::o
 
 auto refresh_candidates(const List& list, Evaluation& held, CRhinoDisplayPipeline& pipeline, const Frame& frame) -> void {
     const ON_Xform model = pipeline.ModelTransform();
-    const View view = view_in(frame.view, model);
+    const View view = view_in(held.view, model);
     auto drawn = indices_of(list.rows->parts) | std::views::transform([&](std::uint32_t part) { return Reader{list, held, part}; }) | std::views::filter(is_drawn);
-    const auto collect = [&]<typename Shape>(std::type_identity<Shape>, const auto& candidates_of) {
-        std::ranges::for_each(drawn, [&](const Reader& reader) {
-            std::ranges::for_each(primitives_of<Shape>(reader),
-                [&](std::uint32_t primitive) { held.candidates.append_range(candidates_of(reader, primitive, *as<Shape>(list.rows->primitives[primitive])) | std::views::as_rvalue); });
-        });
-    };
+    const auto append = [&](auto candidates) { held.candidates.append_range(candidates | std::views::as_rvalue); };
     held.remember();
     held.covers.clear();
-    collect(std::type_identity<rhino_label>{}, [&](const Reader& reader, std::uint32_t primitive, const rhino_label& label) { return label_of(reader, view, primitive, label); });
-    collect(std::type_identity<rhino_ruler>{}, [&](const Reader& reader, std::uint32_t primitive, const rhino_ruler&) { return ticks_of(reader, pipeline, frame.view, view, primitive); });
-    std::ranges::for_each(drawn | std::views::filter([](const Reader& reader) static { return reader.row().readout.count != 0U; }),
-        [&](const Reader& reader) { held.candidates.append_range(readout_of(reader, view, frame.at) | std::views::as_rvalue); });
-    std::ranges::for_each(drawn | std::views::filter(is_active), [&](const Reader& reader) { held.candidates.append_range(handles_of(reader, view, frame.at) | std::views::as_rvalue); });
-    collect(std::type_identity<rhino_inset>{}, [&](const Reader& reader, std::uint32_t primitive, const rhino_inset& inset) { return insets_of(reader, view, primitive, inset); });
-    std::ranges::for_each(drawn, [&](const Reader& reader) { collect_covers(reader, view); });
+    std::ranges::for_each(drawn, [&](const Reader& reader) {
+        std::ranges::for_each(indices_of(reader.row().primitives), [&](std::uint32_t primitive) {
+            list.rows->primitives[primitive].shape.visit(values::Overloaded{
+                [&](const rhino_label& label) { append(label_of(reader, view, primitive, label)); },
+                [&](const rhino_ruler&) { append(ticks_of(reader, pipeline, held.view, view, primitive)); },
+                [&](const rhino_inset& inset) { append(insets_of(reader, view, primitive, inset)); },
+                [](const values::One_of<rhino_geometry_primitive, rhino_place, rhino_sector, rhino_path, rhino_shape, rhino_image, rhino_uuid, rhino_field, rhino_burst> auto&) static {}
+            });
+        });
+        append(reader.row().readout.count != 0U ? readout_of(reader, view, frame.at) : std::nullopt);
+        append(handles_of(reader, view, frame.at));
+        collect_covers(reader, view);
+    });
+    std::ranges::stable_sort(held.candidates, {}, &Candidate::claim);
     held.labeled = Label_key{.refreshes = held.refreshes, .model = model};
 }
 
@@ -447,9 +451,9 @@ auto refresh_candidates(const List& list, Evaluation& held, CRhinoDisplayPipelin
 auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingBox {
     const Placement& placement = reader.placement();
     const Part_facts& facts = reader.rows().facts[reader.part()];
-    const ON_Xform flat = ON_Xform::DiagonalTransformation(1.0, 1.0, 0.0) * device * placement.frame.sized;
+    const ON_Xform flat = ON_Xform::DiagonalTransformation(1.0, 1.0, 0.0) * device;
     return std::ranges::fold_left(std::views::indices(placement.copies), ON_BoundingBox::EmptyBoundingBox, [&](const ON_BoundingBox& prior, std::uint32_t copy) {
-        const ON_Xform transform = flat * copy_of(placement, copy);
+        const ON_Xform transform = flat * placement.frame.placed(copy);
         const auto seen = [&](std::uint32_t primitive) {
             const auto boxed = [&] {
                 const ON_BoundingBox box = bounds_of(reader, primitive);
@@ -460,8 +464,8 @@ auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingB
                                  [](const ON_BoundingBox& held, const ON_2dPoint& at) static { return united(held, ON_BoundingBox{ON_3dPoint{at}, ON_3dPoint{at}}); })
                            : ON_BoundingBox::EmptyBoundingBox;
             };
-            const auto image = as<rhino_image>(reader.rows().primitives[primitive]);
-            return image ? image_box_of(reader, *image, transform) : boxed();
+            const Primitive_cache& built = reader.cache(primitive);
+            return built.image_half ? built.image_box(transform, reader.evaluation().dpi) : boxed();
         };
         return std::ranges::fold_left(facts.primitives_on(copy) | std::views::transform(seen), prior, united);
     });
@@ -535,23 +539,24 @@ auto resolve_candidates(std::span<std::reference_wrapper<Candidate>> board, std:
 
 auto declutter(const Scene& state, List& drawing, Evaluation& evaluation, CRhinoDisplayPipeline& pipeline) -> void {
     const ON_Xform model = pipeline.ModelTransform();
-    const auto viewport = unlabeled_frame_of(evaluation, model) ? values::borrowed(pipeline.GetRhinoVP()) : std::nullopt;
-    std::ranges::for_each(viewport, [&](const CRhinoViewport& view) {
+    std::ranges::for_each(unlabeled_frame_of(evaluation, model), [&](const Frame& frame) {
+        const CRhinoViewport* const viewport = pipeline.GetRhinoVP();
         const auto shown = [&](const List& list) {
-            return &list != &drawing && !magic_enum::enum_flags_test(list.rows->presence, rhino_presence_flags_hidden) && hosted(state, list.handle, view, &Host::shows);
+            const auto presence = list.rows->presence;
+            return viewport && &list != &drawing && !magic_enum::enum_flags_test(presence, rhino_presence_flags_hidden)
+                   && (!evaluation.complete || magic_enum::enum_flags_test(presence, rhino_presence_flags_output)) && hosted(state, list.handle, *viewport, &Host::shows);
         };
         std::vector<std::reference_wrapper<Candidate>> board;
         std::vector<Cover> covers;
         const auto insert = [&](const List& list, Evaluation& held) {
-            std::ranges::for_each(unlabeled_frame_of(held, model), [&](const Frame& frame) { refresh_candidates(list, held, pipeline, frame); });
+            std::ranges::for_each(unlabeled_frame_of(held, model), [&](const Frame& pending) { refresh_candidates(list, held, pipeline, pending); });
             board.append_range(held.candidates);
             covers.append_range(held.covers);
         };
         auto neighbors = state.lists.entries() | std::views::values | std::views::transform([](const auto& list) static -> List& { return *list; }) | std::views::filter(shown);
-        const auto at = evaluation.frame->at;
         insert(drawing, evaluation);
-        std::ranges::for_each(neighbors, [&](List& list) { std::ranges::for_each(prepare_frame(list, pipeline, at), std::bind_front(insert, std::cref(list))); });
-        resolve_candidates(board, covers, evaluation.frame->view);
+        std::ranges::for_each(neighbors, [&](List& list) { std::ranges::for_each(prepare_frame(list, pipeline, frame.at), std::bind_front(insert, std::cref(list))); });
+        resolve_candidates(board, covers, evaluation.view);
     });
 }
 

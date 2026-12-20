@@ -9,18 +9,20 @@ internal sealed class HeldResource<T>(Func<Fin<T>> create) : IDisposable where T
     internal Fin<T> Value {
         get {
             lock (_gate)
-                return _held.IfNone(() => create().Map(resource => {
-                    _held = Some(Fin.Succ(resource));
-                    return resource;
-                }));
+                return _held.IfNone(() => {
+                    Fin<T> opened = create();
+                    opened.IfSucc(_ => _held = Some(opened));
+                    return opened;
+                });
         }
     }
 
     public void Dispose() {
+        Option<Fin<T>> held;
         lock (_gate) {
-            Option<Fin<T>> held = _held;
+            held = _held;
             _held = Some(Fin.Fail<T>(Error.New(new ObjectDisposedException(typeof(T).Name))));
-            held.Iter(static opened => opened.IfSucc(static resource => resource.Dispose()));
         }
+        held.Iter(static opened => opened.IfSucc(static resource => resource.Dispose()));
     }
 }

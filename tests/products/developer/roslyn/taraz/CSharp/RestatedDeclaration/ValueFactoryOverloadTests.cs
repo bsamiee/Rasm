@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
-public sealed class ValueFactoryOverloadTests : CodeFixVerifier<ValueFactoryOverloadRule, CSharpCodeFix, CSharpCodeFixTest<ValueFactoryOverloadRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ValueFactoryOverloadTests : CSharpRuleTest<ValueFactoryOverloadRule> {
     [Fact]
     public Task ReportsAValueAndAFactoryOverloadOverTheSameMethodTypeParameter()
         => VerifyAnalyzerAsync(

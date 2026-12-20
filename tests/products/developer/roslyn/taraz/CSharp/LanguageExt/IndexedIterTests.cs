@@ -1,9 +1,8 @@
-using Microsoft.CodeAnalysis.Testing;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt;
 
-public sealed class IndexedIterTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSharpCodeFixTest<TemplateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class IndexedIterTests : CSharpRuleTest<TemplateRule> {
     [Fact]
     public Task MovingTheIndexToTheLastArgumentPreservesTheItemType()
         => VerifyCodeFixAsync(

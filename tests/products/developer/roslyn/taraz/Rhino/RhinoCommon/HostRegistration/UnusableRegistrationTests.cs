@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.RhinoCommon.HostRegistration;
 
-public sealed class UnusableRegistrationTests : CodeFixVerifier<UnusableRegistrationRule, RhinoCodeFix, CSharpCodeFixTest<UnusableRegistrationRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class UnusableRegistrationTests : CodeFixVerifier<HostRegistrationRule, RhinoCodeFix, CSharpCodeFixTest<HostRegistrationRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task UpcastingAnExportedProviderCannotPreventDoubleRegistration()
         => VerifyAnalyzerAsync("""

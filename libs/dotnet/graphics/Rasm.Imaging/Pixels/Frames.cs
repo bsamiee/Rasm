@@ -15,6 +15,8 @@ namespace Rasm.Imaging.Pixels;
 public sealed partial class PixelExtent {
     public static PixelExtent Reference { get; } = new(1920, 1080);
 
+    internal static int MaximumPixels => System.Array.MaxLength / (Unsafe.SizeOf<Vector4>() / sizeof(float));
+
     public int Width { get; }
     public int Height { get; }
     public int ShortSide => int.Min(Width, Height);
@@ -35,7 +37,7 @@ public sealed partial class PixelExtent {
 
     [MethodShape]
     public static Fin<PixelExtent> Validated(int width, int height)
-        => Fault.Unless(width >= 1 && height >= 1 && width <= System.Array.MaxLength / 4 / height, ImagingReason.Range, (width, height)).Map(_ => new PixelExtent(width, height));
+        => Fault.Unless(width >= 1 && height >= 1 && width <= MaximumPixels / height, ImagingReason.Range, (width, height)).Map(_ => new PixelExtent(width, height));
 }
 
 [ValueObject<float>(
@@ -48,7 +50,7 @@ public sealed partial class ShortSideLength {
 
     public static Fin<ShortSideLength> Across(float share, PixelExtent at) => Validated(at.Across(share));
 
-    private static Fin<ShortSideLength> Validated(float share) => TryCreate(share, out ShortSideLength? length, out Fault<ImagingReason>? fault) ? length : fault;
+    internal static Fin<ShortSideLength> Validated(float share) => TryCreate(share, out ShortSideLength? length, out Fault<ImagingReason>? fault) ? length : fault;
 
     public double Pixels(PixelExtent extent) => (double)_value * extent.ShortSide;
 
@@ -65,36 +67,16 @@ public sealed partial class WrapMode {
 }
 
 [SmartEnum<string>]
-public abstract partial class PixelLayout {
-    public static readonly PixelLayout Bgra32 = new Layout<Bgra32>("bgra32");
-    public static readonly PixelLayout Rgba32 = new Layout<Rgba32>("rgba32");
-    public static readonly PixelLayout Argb32 = new Layout<Argb32>("argb32");
-    public static readonly PixelLayout Bgr24 = new Layout<Bgr24>("bgr24");
-    public static readonly PixelLayout Rgb24 = new Layout<Rgb24>("rgb24");
-    public static readonly PixelLayout Rgb48 = new Layout<Rgb48>("rgb48");
-    public static readonly PixelLayout Rgba64 = new Layout<Rgba64>("rgba64");
-    public static readonly PixelLayout HalfVector4 = new Layout<HalfVector4>("half-vector4");
-    public static readonly PixelLayout RgbaVector = new Layout<RgbaVector>("rgba-vector");
-
-    public abstract int Bytes { get; }
-
-    internal abstract void Read(nint address, int stride, Memory2D<Vector4> target);
-
-    private sealed class Layout<TPixel>(string key) : PixelLayout(key) where TPixel : unmanaged, IPixel<TPixel> {
-        public override int Bytes => Unsafe.SizeOf<TPixel>();
-
-        internal override unsafe void Read(nint address, int stride, Memory2D<Vector4> target)
-            => _ = Parallel.For(0, target.Height, y => PixelOperations<TPixel>.Instance.ToVector4(
-                SixLabors.ImageSharp.Configuration.Default, new ReadOnlySpan<TPixel>((void*)(address + (nint)y * stride), target.Width), target.Span.GetRowSpan(y)));
-    }
-}
-
-[SmartEnum]
 public sealed partial class AlphaConvention {
-    public static readonly AlphaConvention Straight = new(static (source, destination) => source.Into(destination, default(Unassociating)));
-    public static readonly AlphaConvention Associated = new(static (source, destination) => source.Into(destination, default(Associating)));
+    public static readonly AlphaConvention Straight = new(nameof(Straight), static (source, destination) => source.Into(destination, default(Unassociating)));
+    public static readonly AlphaConvention Associated = new(nameof(Associated), static (source, destination) => source.Into(destination, default(Associating)));
+    public static readonly AlphaConvention Opaque = new(nameof(Opaque), static (source, destination) => source.Into(destination, default(WithoutAlpha)));
 
     internal Action<ReadOnlySpan<Vector4>, Span<Vector4>> Convert { get; }
+
+    private readonly struct WithoutAlpha : IKernel<Vector4, Vector4> {
+        public Vector4 Invoke(Vector4 source) => source with { W = 1f };
+    }
 }
 
 public closed record PixelContent {
@@ -106,8 +88,12 @@ public closed record PixelContent {
 
     public PixelContent Encoded(Option<ColorEncoding> encoding) => this switch { Values values => values, Colors colors => colors with { Stated = encoding } };
 
+    internal PixelContent WithAlpha(AlphaConvention alpha)
+        => this is Colors colors && colors.Alpha != alpha ? colors with { Alpha = alpha } : this;
+
     internal Action<ReadOnlySpan<Vector4>, Span<Vector4>> To(AlphaConvention alpha)
-        => this is Colors colors && colors.Alpha != alpha ? alpha.Convert : static (source, destination) => source.CopyTo(destination);
+        => this is Colors colors && colors.Alpha != alpha && colors.Alpha != AlphaConvention.Opaque
+            ? alpha.Convert : static (source, destination) => source.CopyTo(destination);
 }
 
 public sealed class PixelFrame {
@@ -119,13 +105,14 @@ public sealed class PixelFrame {
     private PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content)
         : this(origin, size, extent, content, GC.AllocateUninitializedArray<Vector4>(size.Width * size.Height)) { }
 
-    internal PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Vector4[] pixels)
-        => (Origin, Size, Extent, Content, _pixels) = (origin, size, extent, content, pixels);
+    internal PixelFrame(Point origin, PixelExtent size, PixelExtent extent, PixelContent content, Vector4[] pixels, Option<ReadOnlyMemory2D<uint>> uint32Samples = default)
+        => (Origin, Size, Extent, Content, _pixels, UInt32Samples) = (origin, size, extent, content, pixels, uint32Samples);
 
     public Point Origin { get; }
     public PixelExtent Size { get; }
     public PixelExtent Extent { get; }
     public PixelContent Content { get; }
+    public Option<ReadOnlyMemory2D<uint>> UInt32Samples { get; }
     public ReadOnlySpan<float> Block => MemoryMarshal.Cast<Vector4, float>(_pixels.AsSpan());
     public ReadOnlyMemory2D<Vector4> View => new(_pixels, Size.Height, Size.Width);
     public Rectangle Window => new(Origin, new Size(Size.Width, Size.Height));
@@ -135,20 +122,29 @@ public sealed class PixelFrame {
         return PixelExtent.Validated(row.Length, 1).Map(extent => new PixelFrame(default, extent, extent, content, row));
     }
 
-    public static PixelFrame From(ReadOnlySpan<byte> bytes, int stride, PixelExtent size, PixelLayout layout, PixelContent content) {
+    public static PixelFrame From<TPixel>(ReadOnlySpan<byte> bytes, int stride, PixelExtent size, PixelContent content)
+        where TPixel : unmanaged, IPixel<TPixel> {
         long offset = (size.Height - 1L) * long.Abs(stride);
-        ArgumentOutOfRangeException.ThrowIfLessThan(bytes.Length, offset + (long)layout.Bytes * size.Width, nameof(bytes));
+        ArgumentOutOfRangeException.ThrowIfLessThan(bytes.Length, offset + (long)Unsafe.SizeOf<TPixel>() * size.Width, nameof(bytes));
         unsafe {
             fixed (byte* start = bytes)
-                return From((nint)start + (stride < 0 ? (nint)offset : 0), stride, default, size, size, layout, content);
+                return From<TPixel>((nint)start + (stride < 0 ? (nint)offset : 0), stride, default, size, size, content);
         }
     }
 
-    public static PixelFrame From(nint address, int stride, Point origin, PixelExtent size, PixelExtent extent, PixelLayout layout, PixelContent content) {
+    public static PixelFrame From<TPixel>(nint address, int stride, Point origin, PixelExtent size, PixelExtent extent, PixelContent content)
+        where TPixel : unmanaged, IPixel<TPixel> {
         ArgumentOutOfRangeException.ThrowIfZero(address);
-        ArgumentOutOfRangeException.ThrowIfLessThan(long.Abs(stride), size.Height is 1 ? 0L : (long)layout.Bytes * size.Width, nameof(stride));
+        ArgumentOutOfRangeException.ThrowIfLessThan(long.Abs(stride), size.Height is 1 ? 0L : (long)Unsafe.SizeOf<TPixel>() * size.Width, nameof(stride));
         PixelFrame frame = new(origin, size, extent, content);
-        layout.Read(address, stride, new(frame._pixels, size.Height, size.Width));
+        Memory2D<Vector4> target = new(frame._pixels, size.Height, size.Width);
+        SixLabors.ImageSharp.Configuration configuration = SixLabors.ImageSharp.Configuration.Default;
+        PixelOperations<TPixel> operations = PixelOperations<TPixel>.Instance;
+        _ = Parallel.For(0, target.Height, y => {
+            unsafe {
+                operations.ToVector4(configuration, new ReadOnlySpan<TPixel>((void*)(address + (nint)y * stride), target.Width), target.Span.GetRowSpan(y));
+            }
+        });
         return frame;
     }
 
@@ -159,7 +155,11 @@ public sealed class PixelFrame {
            from filled in fill(new(frame._pixels, size.Height, size.Width))
            select frame;
 
-    public PixelFrame As(PixelContent content) => new(Origin, Size, Extent, content, _pixels);
+    internal PixelFrame WithUInt32Samples(ReadOnlyMemory2D<uint> samples) => new(Origin, Size, Extent, Content, _pixels, Some(samples));
+
+    public PixelFrame As(PixelContent content) => new(Origin, Size, Extent, content, _pixels, UInt32Samples);
+
+    public PixelFrame Rebased() => Origin.IsEmpty && Size == Extent ? this : new(default, Size, Size, Content, _pixels, UInt32Samples);
 
     public PixelFrame Map(PixelContent content, Func<Vector4, Vector4> transform)
         => new(Origin, Size, Extent, content,
@@ -194,7 +194,7 @@ public sealed class PixelFrame {
         using SpanOwner<Vector4> storage = SpanOwner<Vector4>.Allocate(Extent.Width);
         Scanline(y, storage.Span, AlphaConvention.Straight);
         Span<Vector4> colors = Content is PixelContent.Values ? [] : storage.Span;
-        colors.Into(colors, new Flattening(Content.Encoding.Bind(static encoding => encoding.Transfer.Response)
+        colors.Into(colors, new Flattening(Content.Encoding.Map(static encoding => encoding.Transfer.Response)
             .IfNone((static signal => signal, static light => light))));
         MemoryMarshal.Cast<Vector4, float>(storage.Span).AsSpan2D(Extent.Width, 4)[.., ..3].CopyTo(samples.AsSpan2D(Extent.Width, 3));
     }

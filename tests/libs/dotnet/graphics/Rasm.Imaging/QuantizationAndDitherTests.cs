@@ -54,7 +54,7 @@ public sealed class QuantizationAndDitherTests {
     [MemberData(nameof(PublishedKernels), DisableDiscoveryEnumeration = true)]
     public void APublishedDiffusionKernelSendsEachShareToItsNamedNeighbor(Dither method, (int Right, int Down, float Share)[] shares) {
         DiffusionKernel kernel = method.Pattern.IfLeft(static _ => throw new InvalidOperationException());
-        float[] weights = [.. kernel.Weights.ToArray().Cast<float>()];
+        float[] weights = [.. kernel.Weights.Span];
         int width = kernel.Weights.Width;
 
         Expect.Close(
@@ -78,7 +78,7 @@ public sealed class QuantizationAndDitherTests {
 
     [Fact]
     public void AFourByFourBayerMapRanksItsCellsInThePublishedOrder() {
-        float[] thresholds = [.. ThresholdMap.Bayer(4).ThrowIfFail().Thresholds.ToArray().Cast<float>()];
+        float[] thresholds = [.. ThresholdMap.Bayer(4).ThrowIfFail().Thresholds.Span];
 
         Expect.Close([0f, 8f, 2f, 10f, 12f, 4f, 14f, 6f, 3f, 11f, 1f, 9f, 15f, 7f, 13f, 5f], [.. thresholds.Select(static threshold => 16f * (threshold + 0.5f) - 0.5f)], 1e-4f);
     }
@@ -89,7 +89,7 @@ public sealed class QuantizationAndDitherTests {
     [InlineData(5)]
     [InlineData(8)]
     public void AnOrderedMapSpendsEachThresholdLevelOnce(int side) {
-        float[] thresholds = [.. ThresholdMap.Bayer(side).ThrowIfFail().Thresholds.ToArray().Cast<float>()];
+        float[] thresholds = [.. ThresholdMap.Bayer(side).ThrowIfFail().Thresholds.Span];
 
         Expect.Close([.. Enumerable.Range(0, side * side).Select(level => (level + 0.5f) / (side * side) - 0.5f)], [.. thresholds.Order()], 1e-6f);
     }

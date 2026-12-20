@@ -70,7 +70,6 @@ typedef struct rhino_depth_scene rhino_depth_scene;
 
 [[gnu::nothrow]] rhino_status rhino_depth_scene_render(const rhino_depth_scene* scene, uint32_t top, uint32_t rows, double* depths, uint32_t* ids, size_t pixel_count);
 
-// Cancellation declines the band. Discard its output if cancellation arrives during drawing
 [[gnu::nothrow]] rhino_status rhino_depth_scene_render_interruptible(
     const rhino_depth_scene* scene, uint32_t top, uint32_t rows, double* depths, uint32_t* ids, size_t pixel_count, rhino_cancellation cancellation);
 

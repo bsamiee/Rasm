@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ViewLifetime;
 
-public sealed class BorrowedMemoryEscapeTests : CodeFixVerifier<BorrowedMemoryEscapeRule, CSharpCodeFix, CSharpCodeFixTest<BorrowedMemoryEscapeRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class BorrowedMemoryEscapeTests : CSharpRuleTest<BorrowedMemoryEscapeRule> {
     [Fact]
     public Task ReportsViewsReturnedFromUsingScopesAndThroughAliases()
         => VerifyAnalyzerAsync(

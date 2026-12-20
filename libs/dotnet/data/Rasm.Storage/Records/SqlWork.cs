@@ -1,12 +1,13 @@
 using System.Data;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
-using LinqToDB;
 using LinqToDB.Async;
 using LinqToDB.Data;
 using LinqToDB.Linq;
 using LinqToDB.Mapping;
+using LinqToDB;
 using NodaTime;
+using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Records;
 
@@ -108,17 +109,14 @@ public abstract partial class SqlInterpreter {
                 .Set(static row => row.HeartbeatAt, at)
                 .UpdateWithOutputAsync(static (_, row) => new { row.CancelRequested, row.VisibleAt, row.Status })
                 .ToArrayAsync(env.Token))
-            from fenced in updated is []
-                ? IO.liftAsync(env => Items(db, queue)
-                    .Where(Matches(id, token))
-                    .Select(static row => row.Status)
-                    .ToArrayAsync(env.Token))
-                : IO.pure<WorkStatus[]>([])
-            select (updated, fenced) switch {
+            from cancelled in updated is []
+                ? IO.liftAsync(env => Items(db, queue).Where(Matches(id, token)).AnyAsync(static row => row.Status == WorkStatus.Cancelled, env.Token))
+                : IO.pure(value: false)
+            select (updated, cancelled) switch {
                 ([var row], _) => new LeaseTransition(
                     row.CancelRequested ? LeaseOutcome.Cancelled : LeaseOutcome.Applied,
                     row.Status is WorkStatus.Leased ? Some(row.VisibleAt) : None),
-                ([], [WorkStatus.Cancelled]) => new LeaseTransition(LeaseOutcome.Cancelled, None),
+                ([], true) => new LeaseTransition(LeaseOutcome.Cancelled, None),
                 _ => new LeaseTransition(LeaseOutcome.Lost, None),
             })
             .Map(static stage => stage | @catch(StorageReason.Contended.IsCauseOf, static _ => IO.pure(IO.pure(new LeaseTransition(LeaseOutcome.Busy, None)))));
@@ -185,73 +183,46 @@ public abstract partial class SqlInterpreter {
     // --- [WORK]
 
     private IO<WorkId[]> PickWork(IQueryable<WorkRow> scoped, IQueryable<WorkRow> eligible, Instant at, int count, Option<string> partition, Option<int> maxActive) {
+        IQueryable<WorkRow> active = scoped.Where(row => row.Status == WorkStatus.Leased && row.VisibleAt > at);
         return maxActive.Match(
             Some: cap => partition.IsSome
-                ? from active in IO.liftAsync(env => scoped.Where(row => row.Status == WorkStatus.Leased && row.VisibleAt > at).CountAsync(env.Token))
-                  let budget = int.Min(count, int.Max(0, cap - active))
-                  from picked in budget is 0
-                      ? IO.pure<WorkId[]>([])
-                      : IO.liftAsync(env => Dialect.Unlocked(OrderedReady(eligible).Take(budget)).Select(static row => row.Id).ToArrayAsync(env.Token))
-                  select picked
-                : PickUnpartitioned(cap),
-            None: () => IO.liftAsync(env => Dialect.Unlocked(OrderedReady(eligible).Take(count)).Select(static row => row.Id).ToArrayAsync(env.Token)));
+                ? IO.liftAsync(env => active.CountAsync(env.Token)).Bind(taken => Pick(int.Min(count, int.Max(0, cap - taken))))
+                : PickAcrossPartitions(cap),
+            None: () => Pick(count));
 
-        IO<WorkId[]> PickUnpartitioned(int cap)
-            => from activeRows in IO.liftAsync(env => scoped
-                   .Where(row => row.Status == WorkStatus.Leased && row.VisibleAt > at)
-                   .GroupBy(static row => row.Partition)
-                   .Select(static partition => new { Partition = partition.Key, Count = partition.Count() })
-                   .ToArrayAsync(env.Token))
-               let initialCounts = toHashMap(activeRows.Select(static row => (row.Partition, row.Count)))
-               let initialSaturated = toSeq(activeRows.Where(row => row.Count >= cap).Select(static row => row.Partition)).Strict()
-               from picked in Monad.recur<IO, (Seq<WorkId> Picked, HashMap<string, int> Counts, Seq<string> Saturated), WorkId[]>(
-                   ([], initialCounts, initialSaturated),
-                   state => {
-                       int remaining = count - state.Picked.Count;
-                       if (remaining <= 0)
-                           return IO.pure(Next.Done<(Seq<WorkId> Picked, HashMap<string, int> Counts, Seq<string> Saturated), WorkId[]>([.. state.Picked]));
+        IO<WorkId[]> Pick(int budget)
+            => budget is 0
+                ? IO.pure<WorkId[]>([])
+                : IO.liftAsync(env => Dialect.Unlocked(OrderedReady(eligible).Take(budget)).Select(static row => row.Id).ToArrayAsync(env.Token));
 
-                       IQueryable<WorkRow> candidates = eligible;
-                       if (!state.Saturated.IsEmpty) {
-                           string[] excluded = [.. state.Saturated];
-                           candidates = candidates.Where(row => !Enumerable.Contains(excluded, row.Partition));
-                       }
-
-                       if (!state.Picked.IsEmpty) {
-                           WorkId[] chosen = [.. state.Picked];
-                           candidates = candidates.Where(row => !Enumerable.Contains(chosen, row.Id));
-                       }
-
-                       return IO
-                           .liftAsync(env => Dialect.Unlocked(OrderedReady(candidates).Take(remaining))
-                               .Select(static row => new { row.Id, row.Partition })
-                               .ToArrayAsync(env.Token))
-                           .Map(batch => {
-                               if (batch is [])
-                                   return Next.Done<(Seq<WorkId> Picked, HashMap<string, int> Counts, Seq<string> Saturated), WorkId[]>([.. state.Picked]);
-
-                               (Seq<WorkId> pickedIds, HashMap<string, int> counts, Seq<string> saturated, bool skipped) = toSeq(batch).Fold(
-                                   (state.Picked, state.Counts, state.Saturated, Skipped: false),
-                                   (acc, candidate) => {
-                                       int current = acc.Counts.Find(candidate.Partition).IfNone(0);
-                                       if (current < cap) {
-                                           int updatedCount = current + 1;
-                                           Seq<string> updatedSaturated = updatedCount >= cap ? acc.Saturated.Add(candidate.Partition) : acc.Saturated;
-                                           return (acc.Picked.Add(candidate.Id), acc.Counts.AddOrUpdate(candidate.Partition, updatedCount), updatedSaturated, acc.Skipped);
-                                       }
-
-                                       Seq<string> marked = acc.Saturated.Exists(held => string.Equals(held, candidate.Partition, StringComparison.Ordinal))
-                                           ? acc.Saturated
-                                           : acc.Saturated.Add(candidate.Partition);
-                                       return (acc.Picked, acc.Counts, marked, Skipped: true);
-                                   });
-                               return pickedIds.Count >= count || !skipped
-                                   ? Next.Done<(Seq<WorkId> Picked, HashMap<string, int> Counts, Seq<string> Saturated), WorkId[]>([.. pickedIds])
-                                   : Next.Loop<(Seq<WorkId> Picked, HashMap<string, int> Counts, Seq<string> Saturated), WorkId[]>(
-                                       (pickedIds, counts, saturated));
-                           });
-                   }).As()
-               select picked;
+        IO<WorkId[]> PickAcrossPartitions(int cap)
+            => IO.liftAsync(env => active
+                    .GroupBy(static row => row.Partition)
+                    .Select(static group => new { Partition = group.Key, Count = group.Count() })
+                    .ToArrayAsync(env.Token))
+                .Bind(totals => +Monad.recur<IO, (Seq<WorkId> Selected, HashMap<string, int> Counts), WorkId[]>(
+                    ([], toHashMap(totals.Select(static row => (row.Partition, row.Count)))),
+                    state => {
+                        string[] full = [.. state.Counts.AsIterable().Where(entry => entry.Value >= cap).Select(static entry => entry.Key)];
+                        WorkId[] selected = [.. state.Selected];
+                        IQueryable<WorkRow> remaining = full.Length is 0 ? eligible : eligible.Where(row => !Enumerable.Contains(full, row.Partition));
+                        IQueryable<WorkRow> candidates = selected.Length is 0 ? remaining : remaining.Where(row => !Enumerable.Contains(selected, row.Id));
+                        int take = count - state.Selected.Count;
+                        return IO.liftAsync(env => Dialect.Unlocked(OrderedReady(candidates).Take(take))
+                                .Select(static row => new { row.Id, row.Partition })
+                                .ToArrayAsync(env.Token))
+                            .Map(batch => {
+                                (Seq<WorkId> picked, HashMap<string, int> capacities) = toSeq(batch).Fold(
+                                    state,
+                                    (acc, row) => {
+                                        int held = acc.Counts.Find(row.Partition).IfNone(0);
+                                        return held < cap ? (acc.Selected.Add(row.Id), acc.Counts.AddOrUpdate(row.Partition, held + 1)) : acc;
+                                    });
+                                return picked.Count >= count || picked.Count - state.Selected.Count == batch.Length
+                                    ? Next.Done<(Seq<WorkId> Selected, HashMap<string, int> Counts), WorkId[]>([.. picked])
+                                    : Next.Loop<(Seq<WorkId> Selected, HashMap<string, int> Counts), WorkId[]>((picked, capacities));
+                            });
+                    }));
     }
 
     private static IQueryable<WorkRow> OrderedReady(IQueryable<WorkRow> rows)
@@ -279,7 +250,7 @@ public abstract partial class SqlInterpreter {
 
     private IO<WorkRow> Queued(DataConnection db, Instant at, WorkRow row) {
         EntityDescriptor entity = db.MappingSchema.GetEntityDescriptor(typeof(WorkRow));
-        return IO.lift(WorkRow.Reservation.Traverse(key => entity.Described(key.MemberName)).As()).Bind(Reserve);
+        return IO.lift(WorkRow.Reservation.Traverse(key => entity.Described(key)).As()).Bind(Reserve);
 
         IO<WorkRow> Reserve(Seq<ColumnDescriptor> keys) {
             Upsert<WorkRow> work = new(db, keys);

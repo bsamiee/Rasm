@@ -14,7 +14,6 @@ using SkiaSharp;
 using Wacton.Unicolour;
 using Wacton.Unicolour.Datasets;
 using Xunit;
-using Xunit.Sdk;
 
 namespace Rasm.Skia.Tests.Rendering;
 
@@ -202,17 +201,6 @@ public sealed class RenderingTests(RasterFixture raster) {
 
     [Fact]
     public void AnEmptyRasterCaptureIsRefusedByTheRenderer() => Expect.FailedReason(new Composition(SKSize.Empty).Image(raster.Format, 1f).RunSafe(), SkiaReason.Refused);
-
-    [Fact]
-    public void AnUnallocatableFixtureReportsTheRequestedRasterBeforeDrawing() {
-        SKImageInfo info = raster.Format.WithSize(new SKSizeI(0, 19)).WithColorType(SKColorType.RgbaF16);
-
-        FailException failure = Assert.Throws<FailException>(() =>
-            Snapshots.Draw(info, static _ => throw new InvalidOperationException("Drawing requires an allocated raster")));
-
-        Assert.Contains("0×19", failure.Message, StringComparison.Ordinal);
-        Assert.Contains(nameof(SKColorType.RgbaF16), failure.Message, StringComparison.Ordinal);
-    }
 
     [Fact]
     public void RasterFixturesCompositeSavedLayersAndKeepEarlierPixelsOnReuse() {

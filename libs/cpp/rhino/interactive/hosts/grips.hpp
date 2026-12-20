@@ -46,7 +46,7 @@ struct Enabler_slot final : CRhinoGripsEnabler {
 
     auto TurnOnGrips(CRhinoObject* object) const -> void override;
 
-    std::vector<Grips*> states{};
+    std::vector<Grip_owner> owners{};
     std::uint64_t next_token{};
     std::once_flag registration{};
 };
@@ -55,15 +55,13 @@ struct Grips : std::enable_shared_from_this<Grips> {
     explicit Grips(const ON_UUID& product);
     Grips(Grips&&) = delete("Rhino's grips enabler reads the open state by address");
     auto operator=(Grips&&) -> Grips& = delete("Rhino's grips enabler reads the open state by address");
-    ~Grips();
+    ~Grips() = default;
 
     auto id() const noexcept [[clang::lifetimebound]] -> const ON_UUID& { return slot_->m_grips_id; }
 
     auto allocate_token() noexcept -> std::uint64_t { return ++slot_->next_token; }
 
-    auto reserve_owner() -> void { values::ensure_slot(owners_); }
-
-    auto find(const CRhinoObject& object) const [[clang::lifetimebound]] -> std::optional<const Grip_owner&>;
+    auto reserve_owner() -> void { values::ensure_slot(slot_->owners); }
 
     auto add(Grip_owner owner) -> void;
 
@@ -77,7 +75,6 @@ struct Grips : std::enable_shared_from_this<Grips> {
 
 private:
     std::shared_ptr<Enabler_slot> slot_;
-    std::vector<Grip_owner> owners_;
     ankerl::unordered_dense::map<const CRhinoObjectGrips*, std::uint64_t> active_;
 };
 

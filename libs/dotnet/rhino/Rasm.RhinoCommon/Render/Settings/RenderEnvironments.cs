@@ -2,6 +2,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Storage.Digests;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Settings;
@@ -22,8 +23,8 @@ public static class RenderEnvironments {
     // --- [USES]
 
     public static IO<Seq<EnvironmentUse>> Read(RenderSettingsSource source, RenderSettings.EnvironmentPurpose purpose)
-        => RenderSettingsSource.Read(source, settings => IO.lift(() => toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>())
-            .Map(usage => new EnvironmentUse(usage, Conversions.Present(settings.RenderEnvironmentId(usage, purpose)), settings.RenderEnvironmentOverride(usage)))
+        => RenderSettingsSource.Read(source, settings => IO.lift(() => Assigned(settings, purpose)
+            .Map(row => new EnvironmentUse(row.Usage, Conversions.Present(row.Id), settings.RenderEnvironmentOverride(row.Usage)))
             .Strict()));
 
     public static IO<Unit> Write(RenderSettingsSource source, params Seq<EnvironmentUse> uses)
@@ -66,11 +67,11 @@ public static class RenderEnvironments {
 
     // --- [KEYS]
 
+    internal static Seq<(RenderSettings.EnvironmentUsage Usage, Guid Id)> Assigned(RenderSettings settings, RenderSettings.EnvironmentPurpose purpose = RenderSettings.EnvironmentPurpose.ForRendering)
+        => toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>()).Map(usage => (usage, settings.RenderEnvironmentId(usage, purpose)));
+
     internal static Seq<(Guid Id, Option<RenderEnvironment> Environment)> ForRendering(RhinoDoc doc, RenderSettings settings)
-        => toSeq(Enum.GetValues<RenderSettings.EnvironmentUsage>()).Map(usage => {
-            Guid id = settings.RenderEnvironmentId(usage, RenderSettings.EnvironmentPurpose.ForRendering);
-            return (id, Conversions.Present(id).Bind(content => Optional(doc.RenderEnvironments.Find(content))));
-        });
+        => Assigned(settings).Map(row => (row.Id, Conversions.Present(row.Id).Bind(content => Optional(doc.RenderEnvironments.Find(content)))));
 
     public static IO<UInt128> Key(RhinoDoc doc)
         => RenderSettingsSource.Read(doc, settings => (

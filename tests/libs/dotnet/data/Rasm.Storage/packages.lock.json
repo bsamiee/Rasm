@@ -457,6 +457,7 @@
           "AWSSDK.Core": "[4.1.100.1, )",
           "AWSSDK.S3": "[4.1.100.1, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "DotNext.IO": "[6.18.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "NodaTime": "[3.3.7, )",
           "Rasm.Diagnostics": "[0.1.0, )",
@@ -478,6 +479,7 @@
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
+          "SuperLinq": "[6.5.0, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
           "Thinktecture.Runtime.Extensions.Json": "[11.0.0-beta02, )",
@@ -531,6 +533,24 @@
         "dependencies": {
           "DistributedLock.Core": "[1.0.8, 1.1.0)",
           "StackExchange.Redis": "2.7.33"
+        }
+      },
+      "DotNext": {
+        "type": "CentralTransitive",
+        "requested": "[6.18.0, )",
+        "resolved": "6.18.0",
+        "contentHash": "QPxA3OzQZyMRK6Vdb4ffw8k95HTN9K/lbC/mcKw1gxHf1qRyJTdfEK9N7nG4AS9HSY5v4UzW/Iw2tjl6vJWQxQ==",
+        "dependencies": {
+          "System.IO.Hashing": "10.0.16"
+        }
+      },
+      "DotNext.IO": {
+        "type": "CentralTransitive",
+        "requested": "[6.18.0, )",
+        "resolved": "6.18.0",
+        "contentHash": "TWPe8c3KVyQhQ7GwioH+/LWYEJPZGVLigWwJSERrV0KYQ+wrAJrgIy7BvJhzgVQa4YpoNZTgqZDDBljPHx3Vqg==",
+        "dependencies": {
+          "DotNext": "6.18.0"
         }
       },
       "JasperFx": {
@@ -758,6 +778,12 @@
           "RESPite": "4.0.237-alpha",
           "System.IO.Hashing": "10.0.16"
         }
+      },
+      "SuperLinq": {
+        "type": "CentralTransitive",
+        "requested": "[6.5.0, )",
+        "resolved": "6.5.0",
+        "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA+hOE+zJkFHA=="
       },
       "Thinktecture.Runtime.Extensions": {
         "type": "CentralTransitive",

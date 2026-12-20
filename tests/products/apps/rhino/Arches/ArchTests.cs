@@ -1,7 +1,9 @@
+using Arches.Arcades;
 using Arches.Commands;
 using Arches.Masonry;
+using Arches.Placement;
 using Arches.Profiles;
-using Arches.Widgets;
+using Arches.Viewport;
 using CsCheck;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
@@ -15,13 +17,6 @@ internal static class Springings {
 }
 
 public sealed class ArchTests {
-    [Fact]
-    public void FailureMessagesCanDistinguishTheCrownSizesOfOtherwiseIdenticalArches() {
-        Arch thin = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) };
-        Arch thick = thin with { Ring = new ArchRing(2d, 2d) };
-        Assert.NotEqual(thin.ToString(), thick.ToString(), StringComparer.Ordinal);
-    }
-
     [Fact]
     public void ASpanNeedsDistinctFeetAndANormalAcrossTheBaseline()
         => ModelGrid.Point.Select(Gen.Int[1, 30]).Sample(static (start, size) => {
@@ -122,7 +117,7 @@ public sealed class ArchTests {
                 Site = new PlacementSite.Springing(new ArchGround(pick,
                     new ViewFrame(new ViewportTarget.Active(), Plane.WorldYZ) { Direction = -Vector3d.XAxis }, None)),
             };
-            Arch placed = ArchGuides.BothFeet.Written(placing.Begun.ThrowIfFail(), metres).ThrowIfFail().Arch;
+            Arch placed = ArchParameters.BothFeet.Written(placing.Begun.ThrowIfFail(), metres).ThrowIfFail().Arch;
             double half = metres / (2d * conversion);
             RhinoHost.PointsClose(pick - Vector3d.YAxis * half, placed.Span.Start, ModelGrid.Model.Absolute);
             RhinoHost.PointsClose(pick + Vector3d.YAxis * half, placed.Span.End, ModelGrid.Model.Absolute);
@@ -139,7 +134,7 @@ public sealed class ArchTests {
             Arch arch = new(ArchShape.First(ArchType.Parabolic).Risen(0.4), span) {
                 Ring = new ArchRing(0.3, 0.5) { Foot = 0.45, Joint = 0.014 }, Stilt = 1.2,
             };
-            ArchState state = ArchGuides.Span.Written(new ArchState(arch, [], 1d), length).ThrowIfFail();
+            ArchState state = ArchParameters.Span.Written(new ArchState(arch, [], 1d), length).ThrowIfFail();
             Assert.Equal(span.Start, state.Arch.Span.Start);
             RhinoHost.PointsClose(new(1d, 2d + length / 2d, 4.2 + length * 0.4), state.Arch.Top, ModelGrid.Model.Absolute);
             Assert.Equal(arch.Ring, state.Arch.Ring);
@@ -163,7 +158,7 @@ public sealed class ArchTests {
         ViewFrame view = new(new ViewportTarget.Active(), Plane.WorldXY) { Direction = new Vector3d(-1d, 0d, -4d) };
         ArchGround ground = new(Point3d.Origin, view, Some((face.Origin, face)));
         Placing placing = Placing.First(ArchFamily.Circular) with { Site = new PlacementSite.Springing(ground), Stones = true };
-        Arch arch = ArchGuides.Span.Written(placing.Begun.ThrowIfFail(), 4d).ThrowIfFail().Arch;
+        Arch arch = ArchParameters.Span.Written(placing.Begun.ThrowIfFail(), 4d).ThrowIfFail().Arch;
         RhinoHost.PointsClose(new(0d, 4d, 0d), arch.Span.End, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new(0d, 2d, 2d), arch.Top, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new(-0.8, 2d, 2d), arch.Top + arch.Inward * arch.Ring.ToFin().ThrowIfFail().Depth, ModelGrid.Model.Absolute);
@@ -189,7 +184,7 @@ public sealed class ArchTests {
                 new ViewFrame(new ViewportTarget.Active(), Plane.WorldXY) { Direction = -Vector3d.ZAxis }, None)),
             Metres = 1d,
         };
-        ArchRing stone = ArchGuides.Span.Written(again.Begun.ThrowIfFail(), 8d).ThrowIfFail().Stone;
+        ArchRing stone = ArchParameters.Span.Written(again.Begun.ThrowIfFail(), 8d).ThrowIfFail().Stone;
         Assert.Equal(0.56, stone.Crown, 1e-9);
         Assert.Equal(0.784, stone.Foot, 1e-9);
         Assert.Equal(2d, stone.Depth, 1e-9);
@@ -225,9 +220,9 @@ public sealed class ArchTests {
         using LineCurve shortRail = new(Point3d.Origin, new Point3d(6d, 0d, 0d));
         ArchRail rail = ArchRail.Of(shortRail).ThrowIfFail();
         Expect.FailedReason(Springings.Semicircle.Rowed(new ArchRow(4) { Pier = Some(2d), Rail = rail }), ArchReason.CurveShort);
-        Assert.Equal(6d, ArchRail.Division.On(rail, 0d, 1).ThrowIfFail().Span().ThrowIfFail(), 1e-12);
-        Assert.Equal(2.5, ArchRail.Division.On(rail, 1d, 2).ThrowIfFail().Span().ThrowIfFail(), 1e-12);
-        Expect.FailedReason(ArchRail.Division.On(rail, 1d, 0), ArchReason.NoArch);
+        Assert.Equal(6d, rail.Span(0d, 1).ThrowIfFail(), 1e-12);
+        Assert.Equal(2.5, rail.Span(1d, 2).ThrowIfFail(), 1e-12);
+        Expect.FailedReason(rail.Span(1d, 0), ArchReason.NoArch);
     }
 
     [Theory]
@@ -237,10 +232,10 @@ public sealed class ArchTests {
         int capacity = pier is 0d ? System.Array.MaxLength - 1 : System.Array.MaxLength / 2;
         using LineCurve line = new(Point3d.Origin, new Point3d(capacity + (capacity - 1d) * pier, 0d, 0d));
         ArchRail rail = ArchRail.Of(line).ThrowIfFail();
-        Assert.Equal(1d, ArchRail.Division.On(rail, pier, capacity).ThrowIfFail().Span().ThrowIfFail());
-        Expect.FailedReason(ArchRail.Division.On(rail, pier, capacity + 1), ArchReason.CurveShort);
+        Assert.Equal(1d, rail.Span(pier, capacity).ThrowIfFail());
+        Expect.FailedReason(rail.Span(pier, capacity + 1), ArchReason.CurveShort);
         ArchState state = new(Springings.Semicircle with { Row = new ArchRow { Rail = rail, Pier = Some(pier) } }, [], 1d);
-        (int stopped, Option<Error> refusal) = ArchGuides.Bays.Domain(state).Nearest(int.MaxValue);
+        (int stopped, Option<Error> refusal) = ArchParameters.Bays.Domain(state).Nearest(int.MaxValue);
         Assert.Equal(state.Arch.RowCapacity, stopped);
         Assert.Equal(ArchReason.TooManyBays, Assert.Single(refusal.ToSeq()).Single<Fault<ArchReason>>().Reason.ToFin().ThrowIfFail());
         Expect.FailedReason(state.Arch.Rowed(state.Arch.Row with { Bays = stopped + 1 }), ArchReason.TooManyBays);

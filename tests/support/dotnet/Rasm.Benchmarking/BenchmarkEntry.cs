@@ -8,7 +8,6 @@ using BenchmarkDotNet.ConsoleArguments;
 using BenchmarkDotNet.ConsoleArguments.ListBenchmarks;
 using BenchmarkDotNet.Diagnosers;
 using BenchmarkDotNet.Engines;
-using BenchmarkDotNet.Environments;
 using BenchmarkDotNet.Exporters.Json;
 using BenchmarkDotNet.Filters;
 using BenchmarkDotNet.Jobs;
@@ -102,8 +101,8 @@ internal sealed partial class BenchProfile {
         Job measured = (OperatingSystem.IsMacOS() ? Measured.WithEngineFactory(MeasuredEngine) : Measured).WithWarmupCount(0);
         return Base(artifactsPath,
             measured.WithId("BaselineSimd").AsBaseline(),
-            measured.WithId(id).WithEnvironmentVariable(new EnvironmentVariable(variable, "0")),
-            measured.WithId("Scalar").WithEnvironmentVariable(new EnvironmentVariable("DOTNET_EnableHWIntrinsic", "0")))
+            measured.WithId(id).WithEnvironmentVariable(variable, "0"),
+            measured.WithId("Scalar").WithEnvironmentVariable("DOTNET_EnableHWIntrinsic", "0"))
             .AddDiagnoser(MemoryDiagnoser.Default);
     }
 
@@ -118,24 +117,28 @@ internal sealed partial class BenchProfile {
             .AddColumn(StatisticColumn.OperationsPerSecond, StatisticColumn.Median, StatisticColumn.P90, StatisticColumn.P95)
             .AddExporter(JsonExporter.Full)
             .AddJob(jobs)
-            .AddValidator(new BenchmarkCases())
             .AddValidator(jobs.Any(static job => job.Infrastructure.Toolchain is { IsInProcess: true }) ? [InProcessValidator.FailOnError] : []);
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-file sealed class BenchmarkCases : IValidator {
+file sealed class BenchmarkCases(BenchHost host) : IValidator {
     public bool TreatsWarningsAsErrors => true;
+
+    internal static string HostThreadRequired(BenchHost host, string target)
+        => $"{host} benchmarks require an in-process toolchain on the runner thread. Remove the runtime or toolchain override for '{target}'.";
 
     public IAsyncEnumerable<BenchmarkDotNet.Validators.ValidationError> ValidateAsync(ValidationParameters validationParameters)
         => validationParameters.Benchmarks
             .GroupBy(static benchmark => (benchmark.Descriptor, Job: benchmark.Job.ResolvedId))
             .SelectMany(group => {
                 string method = group.Key.Descriptor.DisplayInfo;
-                Option<BenchmarkDotNet.Validators.ValidationError> missingCategory = group.Key.Descriptor.Categories.Length is 0
-                    ? Some(new BenchmarkDotNet.Validators.ValidationError(isCritical: true, $"Benchmark '{method}' must declare a category.", group.First()))
-                    : None;
-                return missingCategory.ToSeq().AsEnumerable()
+                string?[] issues = [
+                    group.Key.Descriptor.Categories.Length is 0 ? $"Benchmark '{method}' must declare a category." : null,
+                    host is not BenchHost.Headless && group.FirstOrDefault(static benchmark => !BenchProfile.UsesHostThread(benchmark.Job)) is { } incompatible
+                        ? HostThreadRequired(host, incompatible.DisplayInfo) : null,
+                ];
+                return issues.OfType<string>().Select(issue => new BenchmarkDotNet.Validators.ValidationError(isCritical: true, issue, group.First()))
                     .Concat(group.GroupBy(static benchmark => benchmark.Parameters.DisplayInfo, StringComparer.Ordinal)
                         .Where(static cases => cases.Skip(1).Any())
                         .Select(cases => new BenchmarkDotNet.Validators.ValidationError(isCritical: true,
@@ -185,13 +188,8 @@ public static class BenchmarkEntry {
             { Length: > 0 } artifacts => Path.Combine(Path.GetFullPath(artifacts, launchDirectory ?? Environment.CurrentDirectory), "dotnet", "bench", name),
             _ => Path.Combine(AppContext.BaseDirectory, "bench", name),
         };
-        BenchProfile profile = Optional(Environment.GetEnvironmentVariable("BENCH_PROFILE")).Map(static value => value.Trim()).Filter(static value => value.Length > 0).Match(
-            Some: static value => BenchProfile.TryGet(value, out BenchProfile? found)
-                ? found
-                : throw new ArgumentException(
-                    $"Unknown benchmark profile '{value}'. Expected one of: {string.Join(", ", BenchProfile.Items.Select(static item => item.Key))}.", nameof(value)),
-            None: static () => BenchProfile.Default);
-        ManualConfig config = profile.Create(host, path);
+        BenchProfile profile = ParseProfile(Environment.GetEnvironmentVariable("BENCH_PROFILE")?.Trim());
+        ManualConfig config = profile.Create(host, path).AddValidator(new BenchmarkCases(host));
         _ = Optional(filter).Iter(selected => config.AddFilter(selected));
         try {
             await using RuntimeProfiler? runtime = config.GetDiagnosers().OfType<RuntimeProfiler>().SingleOrDefault();
@@ -201,95 +199,60 @@ public static class BenchmarkEntry {
             return 130;
         }
 
+        static BenchProfile ParseProfile(string? value)
+            => value switch {
+                null or "" => BenchProfile.Default,
+                _ when BenchProfile.TryGet(value, out BenchProfile? found) => found,
+                _ => throw new ArgumentException($"Unknown benchmark profile '{value}'. Expected one of {string.Join(", ", BenchProfile.Items.Select(static item => item.Key))}.", nameof(value)),
+            };
+
         async ValueTask<int> DispatchAsync() {
             LogCapture diagnostics = new();
             (bool parsed, IConfig? commandLine, CommandLineOptions? options) = ConfigParser.Parse(args, diagnostics, config);
             cancellationToken.ThrowIfCancellationRequested();
-            bool nativeReplay = parsed && commandLine is not null && options is { PrintInformation: false }
-                && (host is BenchHost.Headless || options.ListBenchmarkCaseMode is not ListBenchmarkCaseMode.Disabled);
-            _ = Optional(nativeReplay ? null : diagnostics).Iter(static held => toSeq(held.CapturedOutput)
-                .Iter(static line => ConsoleLogger.Default.Write(line.Kind, line.Text)));
-
             return (parsed, commandLine, options) switch {
-                (true, not null, { PrintInformation: true }) => PrintInformation(),
-                (true, not null, { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled }) => await ListAsync().ConfigureAwait(false),
-                (true, { } command, { } selected) => await MeasureAsync(command, selected).ConfigureAwait(false),
-                _ => 1,
+                (true, not null, { PrintInformation: true } or { ListBenchmarkCaseMode: not ListBenchmarkCaseMode.Disabled })
+                    => await DescribeAsync().ConfigureAwait(false),
+                (true, { } command, not null) when host is not BenchHost.Headless
+                    && ManualConfig.Union(config, command).GetJobs().FirstOrDefault(static job => !BenchProfile.UsesHostThread(job)) is { } incompatible
+                    => Refuse(BenchmarkCases.HostThreadRequired(host, incompatible.ResolvedId)),
+                (true, not null, { ApplesToApples: true }) when host is not BenchHost.Headless
+                    => Refuse("Apples-to-apples comparison requires multiple jobs. Use a headless suite for that comparison."),
+                (true, not null, not null) => await MeasureAsync().ConfigureAwait(false),
+                _ => Refuse(reason: null),
             };
+
+            int Refuse(string? reason) {
+                _ = toSeq(diagnostics.CapturedOutput).Iter(static line => ConsoleLogger.Default.Write(line.Kind, line.Text));
+                _ = Optional(reason).Iter(ConsoleLogger.Default.WriteLineError);
+                return 1;
+            }
         }
 
-        static int PrintInformation() {
-            ConsoleLogger.Default.WriteLine(HostEnvironmentInfo.GetInformation());
-            return 0;
-        }
-
-        async ValueTask<int> ListAsync() {
+        async ValueTask<int> DescribeAsync() {
             _ = await BenchmarkRunner.RunAsync(assembly, config, args, cancellationToken).ConfigureAwait(false);
             return 0;
         }
 
-        async ValueTask<int> MeasureAsync(IConfig commandLine, CommandLineOptions options) {
-            ManualConfig? hostedConfig = host is BenchHost.Headless ? null : ManualConfig.Union(config, commandLine);
-            Job? incompatible = hostedConfig?.GetJobs().FirstOrDefault(static job => !BenchProfile.UsesHostThread(job));
-            string? refusal = incompatible is not null ? HostThreadRequired(host, incompatible.ResolvedId)
-                : hostedConfig is not null && options.ApplesToApples ? "Apples-to-apples comparison requires multiple jobs. Use a headless suite for that comparison."
-                : null;
-            return refusal is null ? await MeasureConfiguredAsync(hostedConfig).ConfigureAwait(false) : Refuse(refusal);
-        }
-
-        static int Refuse(string message) {
-            ConsoleLogger.Default.WriteLineError(message);
-            return 1;
-        }
-
-        async ValueTask<int> MeasureConfiguredAsync(ManualConfig? hostedConfig) {
+        async ValueTask<int> MeasureAsync() {
             using MetalGpuCollector? gpu = host is BenchHost.Metal && profile == BenchProfile.Default ? new() : null;
-            _ = Optional(gpu).Iter(collector => hostedConfig?.AddDiagnoser(collector));
-
-            async Task<int> RunCasesAsync(CancellationToken token) {
-                token.ThrowIfCancellationRequested();
-                Summary[] summaries = hostedConfig is null
-                    ? await BenchmarkRunner.RunAsync(assembly, config, args, token).ConfigureAwait(false)
-                    : await RunHostedAsync(assembly, hostedConfig, host, token).ConfigureAwait(false);
-                token.ThrowIfCancellationRequested();
-                return summaries.Length > 0 && summaries.All(static summary =>
-                    !summary.HasCriticalValidationErrors && !summary.Reports.IsEmpty &&
-                    summary.Reports.All(static report => report is { Success: true, ResultStatistics: not null })) ? 0 : 1;
-            }
-
-            async ValueTask<int> RunSessionAsync(Func<IO<int>, IO<int>> hosted) {
-                using CancellationTokenSource lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                using EnvIO scope = EnvIO.New(token: lifetime.Token, source: lifetime);
-                return await hosted(IO.liftAsync(environment => RunCasesAsync(environment.Token))).RunAsync(scope).ConfigureAwait(false);
-            }
-
+            _ = Optional(gpu).Iter(collector => config.AddDiagnoser(collector));
             return session is null ? await RunCasesAsync(cancellationToken).ConfigureAwait(false) : await RunSessionAsync(session).ConfigureAwait(false);
         }
-    }
 
-    private static async ValueTask<Summary[]> RunHostedAsync(Assembly assembly, IConfig config, BenchHost host, CancellationToken cancellationToken) {
-        (bool valid, IReadOnlyList<Type> types) = BenchmarkDotNet.Running.TypeFilter.GetTypesWithRunnableBenchmarks([], [assembly], ConsoleLogger.Default);
-        return valid ? await RunSelectedAsync(await BenchmarkDotNet.Running.TypeFilter.FilterAsync(config, types, cancellationToken).ConfigureAwait(false)).ConfigureAwait(false) : [];
-
-        async ValueTask<Summary[]> RunSelectedAsync(BenchmarkRunInfo[] runs) {
-            string? refusal = (runs.Length, runs.SelectMany(static run => run.BenchmarksCases).FirstOrDefault(static benchmark => !BenchProfile.UsesHostThread(benchmark.Job))) switch {
-                (0, _) => "No benchmarks match the selected filters. Use --list flat to see available cases.",
-                (_, { } incompatible) => HostThreadRequired(host, incompatible.DisplayInfo),
-                _ => null,
-            };
-            return refusal is null ? await BenchmarkRunner.RunAsync(runs, cancellationToken).ConfigureAwait(false) : await RefuseRunsAsync(runs, refusal).ConfigureAwait(false);
+        async Task<int> RunCasesAsync(CancellationToken token) {
+            token.ThrowIfCancellationRequested();
+            Summary[] summaries = await BenchmarkRunner.RunAsync(assembly, config, args, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            return summaries.Length > 0 && summaries.All(static summary =>
+                !summary.HasCriticalValidationErrors && !summary.Reports.IsEmpty &&
+                summary.Reports.All(static report => report is { Success: true, ResultStatistics: not null })) ? 0 : 1;
         }
 
-        static async ValueTask<Summary[]> RefuseRunsAsync(BenchmarkRunInfo[] runs, string refusal) {
-            ConsoleLogger.Default.WriteLineError(refusal);
-            _ = await toSeq(runs).Traverse(static run => IO.liftAsync(async () => {
-                await run.DisposeAsync().ConfigureAwait(false);
-                return unit;
-            })).As().RunAsync(CancellationToken.None).ConfigureAwait(false);
-            return [];
+        async ValueTask<int> RunSessionAsync(Func<IO<int>, IO<int>> hosted) {
+            using CancellationTokenSource lifetime = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            using EnvIO scope = EnvIO.New(token: lifetime.Token, source: lifetime);
+            return await hosted(IO.liftAsync(environment => RunCasesAsync(environment.Token))).RunAsync(scope).ConfigureAwait(false);
         }
     }
-
-    private static string HostThreadRequired(BenchHost host, string target)
-        => $"{host} benchmarks require an in-process toolchain on the runner thread. Remove the runtime or toolchain override for '{target}'.";
 }

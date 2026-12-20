@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using NodaTime;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Testing;
 using Xunit;

@@ -290,31 +290,36 @@ extern "C" rhino_status rhino_viewport_settings_add(rhino_session* session, cons
 
 // --- [LISTS]
 
-extern "C" rhino_status rhino_display_list_add(rhino_session* session, const rhino_display_list* list, rhino_display_callbacks callbacks, rhino_handle* handle) noexcept {
+extern "C" rhino_status rhino_display_list_add(
+    rhino_session* session, const rhino_display_list* list, rhino_display_callbacks callbacks, rhino_handle* handle, rhino_refused_row* _Nullable refused) noexcept {
+    const auto detail = values::borrowed(refused);
+    std::ranges::fill(detail, rhino_refused_row{});
     return entry<&rhino_session::interactive, &interactive::State::scene>(
         session_key_of(session),
         values::borrowed(handle),
-        [callbacks, now = interactive::scene::Clock::now()](interactive::scene::Scene& held, const rhino_display_list& spec) {
-            return values::require_callbacks(callbacks).and_then([&held, &spec, callbacks, now] { return interactive::scene::add_list(held, spec, callbacks, now); });
+        [callbacks, detail, now = interactive::scene::Clock::now()](interactive::scene::Scene& held, const rhino_display_list& spec) {
+            return values::require_callbacks(callbacks).and_then([&] { return interactive::scene::add_list(held, spec, callbacks, now, detail); });
         },
         values::borrowed(list));
 }
 
-extern "C" rhino_status rhino_display_list_define(rhino_session* session, rhino_handle handle, const rhino_display_list* list) noexcept {
+extern "C" rhino_status rhino_display_list_define(rhino_session* session, rhino_handle handle, const rhino_display_list* list, rhino_refused_row* _Nullable refused) noexcept {
+    const auto detail = values::borrowed(refused);
+    std::ranges::fill(detail, rhino_refused_row{});
     return entry<&rhino_session::interactive, &interactive::State::scene>(
         session_key_of(session),
-        [handle, now = interactive::scene::Clock::now()](interactive::scene::Scene& held, const rhino_display_list& spec) { return interactive::scene::define_list(held, handle, spec, now); },
+        [handle, detail, now = interactive::scene::Clock::now()](
+            interactive::scene::Scene& held, const rhino_display_list& spec) { return interactive::scene::define_list(held, handle, spec, now, detail); },
         values::borrowed(list));
 }
 
-extern "C" rhino_status rhino_display_list_refusal_read(rhino_session* session, const rhino_display_list* list, rhino_refused_row* refused) noexcept {
-    return entry<&rhino_session::interactive, &interactive::State::scene>(session_key_of(session), values::borrowed(refused), interactive::scene::read_refusal, values::borrowed(list));
-}
-
-extern "C" rhino_status rhino_display_list_values_set(rhino_session* session, rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rhino_transition transition) noexcept {
+extern "C" rhino_status rhino_display_list_values_set(
+    rhino_session* session, rhino_handle handle, uint32_t first, const double* _Nullable values, size_t count, rhino_transition transition, const rhino_value_samples* _Nullable sampled) noexcept {
     const auto now = interactive::scene::Clock::now();
-    return entry<&rhino_session::interactive, &interactive::State::scene>(session_key_of(session), [handle, first, values, count, transition, now](interactive::scene::Scene& held) {
-        return values::elements_of(values, count).and_then([&](std::span<const double> taken) { return interactive::scene::set_list_values(held, handle, first, taken, transition, now); });
+    return entry<&rhino_session::interactive, &interactive::State::scene>(session_key_of(session), [handle, first, values, count, transition, sampled, now](interactive::scene::Scene& held) {
+        return values::elements_of(values, count).and_then([&](std::span<const double> taken) {
+            return interactive::scene::set_list_values(held, handle, first, taken, transition, now, values::borrowed(sampled));
+        });
     });
 }
 

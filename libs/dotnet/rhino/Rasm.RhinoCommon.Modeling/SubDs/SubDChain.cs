@@ -5,14 +5,10 @@ namespace Rasm.RhinoCommon.Modeling.SubDs;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public closed record ChainSeed {
-    public sealed record Sorted(Seq<uint> Edges) : ChainSeed;
-
-    public sealed record Grown(uint Edge, ChainDirection Direction, SubDChainType Type) : ChainSeed {
+public readonly union ChainSeed(Seq<uint>, ChainSeed.Grown, uint) {
+    public sealed record Grown(uint Edge, ChainDirection Direction, SubDChainType Type) {
         public Option<int> Steps { get; init; }
     }
-
-    public sealed record Boundary(uint Edge) : ChainSeed;
 }
 
 public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Closed) {
@@ -20,9 +16,9 @@ public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Close
     // --- [CHAINS]
 
     public static IO<Seq<SubDChain>> Of(SubD subd, ChainSeed seed)
-        => Calls.OnGeometry([subd], IO.lift(() => seed switch {
-            ChainSeed.Sorted sorted => Sorted(subd, sorted.Edges).Map(static chains => chains.Map(static links => Of(links)).Strict()),
-            ChainSeed.Boundary { Edge: var edge } =>
+        => Calls.OnGeometry([subd], IO.lift(Fin<Seq<SubDChain>> () => seed switch {
+            Seq<uint> sorted => Sorted(subd, sorted).Map(static chains => chains.Map(static links => Of(links)).Strict()),
+            uint edge =>
                 from start in Resolved(subd, edge)
                 from naked in Fault.Unless(start.FaceCount is 1, RhinoReason.Missing, (ComponentIndexType.SubdEdge, edge))
                 from found in toSeq(SubDEdgeChain.SortEdgesIntoEdgeChains(subd, subd.Edges.Where(static link => link.FaceCount is 1)))
@@ -39,6 +35,7 @@ public sealed record SubDChain(Seq<(uint Edge, bool Reversed)> Edges, bool Close
                 from valid in Fault.Unless(grown.Steps.ForAll(static count => count >= 0), RhinoReason.OutOfRange, grown.Steps)
                 from chain in Grow(subd, edge, grown)
                 select Seq(chain),
+            null => Fault.Of(RhinoReason.Missing, nameof(ChainSeed)),
         }));
 
     private static Fin<SubDChain> Grow(SubD subd, SubDEdge edge, ChainSeed.Grown seed) {

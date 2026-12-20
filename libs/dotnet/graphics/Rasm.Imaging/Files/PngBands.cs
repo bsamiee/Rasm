@@ -50,7 +50,7 @@ internal static class PngBands {
         int count = stream.ReadAtLeast(signature, signature.Length, throwOnEndOfStream: false);
         return s_detector.TryDetectFormat(signature[..count], out _)
             ? toSeq(Chunks(stream).TakeWhile(static chunk => chunk.Name != s_data)).Strict() switch {
-                var chunks when chunks.Exists(static chunk => chunk.Name == s_standard) => Some(ColorEncoding.Srgb),
+                var chunks when chunks.Exists(static chunk => chunk.Name == s_standard && chunk.Length is 1) => Some(ColorEncoding.Srgb),
                 var chunks => (
                     Stated(stream, chunks, s_primaries, 8).Bind(static at => Gamut.Of(new(at[2], at[3]), new(at[4], at[5]), new(at[6], at[7]), new WhitePoint(at[0], at[1])).ToOption()),
                     Stated(stream, chunks, s_gamma, 1).Bind(static stated => Decoding(stated[0]))) switch {
@@ -120,11 +120,15 @@ internal static class PngBands {
 
     private static byte[] Chunk(uint name, ReadOnlySpan<byte> data) {
         byte[] block = new byte[Frame + data.Length];
-        BinaryPrimitives.WriteInt32BigEndian(block, data.Length);
-        BinaryPrimitives.WriteUInt32BigEndian(block.AsSpan(sizeof(uint)), name);
         data.CopyTo(block.AsSpan(2 * sizeof(uint)));
-        BinaryPrimitives.WriteUInt32BigEndian(block.AsSpan(2 * sizeof(uint) + data.Length), Crc32.HashToUInt32(block.AsSpan(sizeof(uint), sizeof(uint) + data.Length)));
+        Framed(block, name);
         return block;
+    }
+
+    private static void Framed(Span<byte> chunk, uint name) {
+        BinaryPrimitives.WriteInt32BigEndian(chunk, chunk.Length - Frame);
+        BinaryPrimitives.WriteUInt32BigEndian(chunk[sizeof(uint)..], name);
+        BinaryPrimitives.WriteUInt32BigEndian(chunk[^sizeof(uint)..], Crc32.HashToUInt32(chunk[sizeof(uint)..^sizeof(uint)]));
     }
 
     private static uint Joined(uint left, uint right, long length) {
@@ -134,17 +138,11 @@ internal static class PngBands {
     }
 
     private static uint Chunked(MemoryStream chunk, Func<Stream, (uint Checksum, long Length)> deflated) {
-        chunk.SetLength(0);
-        Span<byte> scratch = stackalloc byte[2 * sizeof(uint)];
-        BinaryPrimitives.WriteInt32BigEndian(scratch, 0);
-        BinaryPrimitives.WriteUInt32BigEndian(scratch[sizeof(uint)..], s_data);
-        chunk.Write(scratch);
+        chunk.SetLength(2 * sizeof(uint));
+        chunk.Position = chunk.Length;
         (uint checksum, long length) = deflated(chunk);
-        chunk.SetLength(length);
-        Span<byte> whole = chunk.GetBuffer().AsSpan(0, (int)length);
-        BinaryPrimitives.WriteInt32BigEndian(whole, whole.Length - 2 * sizeof(uint));
-        BinaryPrimitives.WriteUInt32BigEndian(scratch, Crc32.HashToUInt32(whole[sizeof(uint)..]));
-        chunk.Write(scratch[..sizeof(uint)]);
+        chunk.SetLength(length + sizeof(uint));
+        Framed(chunk.GetBuffer().AsSpan(0, (int)chunk.Length), s_data);
         return checksum;
     }
 
@@ -154,7 +152,7 @@ internal static class PngBands {
         using MemoryOwner<float> samples = MemoryOwner<float>.Allocate(line / depth.SampleBytes);
         using MemoryOwner<byte> raw = MemoryOwner<byte>.Allocate(2 * line);
         using MemoryOwner<byte> filtered = MemoryOwner<byte>.Allocate(2 * (line + 1));
-        using MemoryOwner<int> magnitudes = MemoryOwner<int>.Allocate(line);
+        using MemoryOwner<float> magnitudes = MemoryOwner<float>.Allocate(line);
         using DeflateStream deflate = new(coded, CompressionLevel.Optimal, leaveOpen: true);
         Span<byte> previous = raw.Span.Slice(line * (top & 1 ^ 1), line);
         if (top is 0) previous.Clear();
@@ -182,7 +180,7 @@ internal static class PngBands {
             depth.ToBigEndian(row);
         }
 
-        int Weight(ReadOnlySpan<byte> differences) {
+        float Weight(ReadOnlySpan<byte> differences) {
             TensorPrimitives.ConvertTruncating(MemoryMarshal.Cast<byte, sbyte>(differences), magnitudes.Span);
             return TensorPrimitives.SumOfMagnitudes(magnitudes.Span);
         }

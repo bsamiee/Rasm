@@ -35,7 +35,8 @@ typedef enum rhino_loft_simplification : uint32_t { rhino_loft_simplification_no
 typedef enum rhino_multi_blend_center_kind : uint32_t {
     rhino_multi_blend_center_kind_automatic,
     rhino_multi_blend_center_kind_center,
-    rhino_multi_blend_center_kind_center_and_normal
+    rhino_multi_blend_center_kind_center_and_normal,
+    rhino_multi_blend_center_kind_refined
 } rhino_multi_blend_center_kind;
 
 // --- [FITS]
@@ -100,9 +101,11 @@ typedef struct rhino_multi_blend {
     int32_t spans;
     int32_t continuity;
     rhino_multi_blend_center_kind kind;
-    uint32_t reserved;
+    int32_t max_refinements;
     rhino_point center;
     rhino_vector normal;
+    double curvature_relative_tolerance;
+    double curvature_zero_tolerance;
 } rhino_multi_blend;
 
 // --- [CROSSINGS]

@@ -53,6 +53,7 @@
 
     <ItemGroup Label="Algorithms and Data Structures">
         <PackageReference Include="BitFaster.Caching" />
+        <PackageReference Include="SuperLinq" />
     </ItemGroup>
 
     <ItemGroup Label="Serialization">

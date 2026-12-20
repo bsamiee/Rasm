@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.RhinoCommon.HostMode;
 
-public sealed class AbsentHostReadTests : CodeFixVerifier<AbsentHostReadRule, RhinoCodeFix, CSharpCodeFixTest<AbsentHostReadRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class AbsentHostReadTests : CodeFixVerifier<HostModeRule, RhinoCodeFix, CSharpCodeFixTest<HostModeRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task ABodyThatTestsForRhinoReadsNativeStateOnlyAfterTheTestSucceeds()
         => VerifyAnalyzerAsync("""
@@ -44,7 +44,7 @@ public sealed class AbsentHostReadTests : CodeFixVerifier<AbsentHostReadRule, Rh
             internal static bool Untested() => RhinoApp.IsOnMainThread;
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("RhinoApp.IsOnMainThread"),
-        Diagnostic().WithLocation(1).WithArguments("RhinoApp.IsRunningHeadless"),
-        Diagnostic().WithLocation(2).WithArguments("RhinoApp.InvokeRequired"));
+        Diagnostic("TRZ2055").WithLocation(0).WithArguments("RhinoApp.IsOnMainThread"),
+        Diagnostic("TRZ2055").WithLocation(1).WithArguments("RhinoApp.IsRunningHeadless"),
+        Diagnostic("TRZ2055").WithLocation(2).WithArguments("RhinoApp.InvokeRequired"));
 }

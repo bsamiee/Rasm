@@ -14,6 +14,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Drawing;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
@@ -52,13 +53,11 @@ public sealed record ViewportWidget<TState>(WidgetDefinition<TState> Widget, Tim
     public Func<WidgetPresentation<TState>, WidgetPresence> Present { get; init; } = static context => context.Preview;
     public ViewScope View { get; init; } = new ViewScope.Every();
 
-    /// <summary>Restricts drawing, picking and preview framing to the Rhino views the predicate accepts, beside <see cref="View"/>.</summary>
     public Option<Func<RhinoView, bool>> Viewports { get; init; }
 
     public Seq<WidgetLink<TState>> Links { get; init; } = WidgetLink.Derived<TState>();
     public Easing Easing { get; init; } = Easing.Linear;
 
-    /// <summary>Maps each matched input site to a unique persistent address. A part identifier can preserve this address when its input path changes.</summary>
     public Func<TState, Site, Site> Address { get; init; } = static (_, site) => site;
 
     internal override Seq<Port> Ports(Port owner) => Links.Map(link => link.Port(owner)).Strict();
@@ -112,10 +111,6 @@ public abstract record WidgetLink<TState> where TState : notnull {
 public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : WidgetLink<TState> where TState : notnull where T : notnull {
     public override Key Key => Property.Key;
 
-    /// <summary>
-    /// Selects the linked site's read and write address. Returning null leaves the value in the founding input.
-    /// A shared address gives all matched widgets the same linked input.
-    /// </summary>
     public Func<Site, Tree<T>, Site?> Match { get; init; } = static (site, _) => site;
     public Option<Func<T, T, double, Fin<T>>> Interpolate { get; init; }
 
@@ -159,9 +154,7 @@ public sealed record WidgetLink<TState, T>(Property<TState, T> Property) : Widge
            select (ITree)written;
 
     private static Option<Pear<T>> At(Tree<T> tree, Site site)
-        => tree.Paths.Index(site.Path) is >= 0 and var twig && site.Item < tree.Twigs[twig].LeafCount
-            ? Optional(tree.Pears[twig, site.Item])
-            : None;
+        => tree.IsCoincidentWith(site) ? Optional(tree.Pears[site]) : None;
 
     // --- [POSES]
 

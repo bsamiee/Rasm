@@ -96,7 +96,7 @@ public sealed partial record Mount {
     private Option<(Seq<Key> Path, Seq<Key> Item)> VirtualTarget(Key pane, Key element)
         => (from tree in Laid.Trees.Find(pane).ToSeq() + Laid.Map.Panes.Map(static held => held.Tree).Filter(tree => tree.Pane != pane)
             where !Laid.Map.Inert(tree.Pane)
-            from list in tree.Layout.Bearing(NodeTrait.Listing).Choose(tree.Index.Find)
+            from list in tree.Layout.Bearing(NodeTrait.Listing)
             where list.Visible && !list.Style.Phase.Has(StyleState.Disabled)
             from view in list.View.Case<View.List>().ToSeq()
             let segments = element is Key.Path path && path.Segments.StartsWith(list.Path) ? path.Segments : Seq<Key>()
@@ -285,15 +285,16 @@ public sealed partial record Mount {
 
     private Option<Mount> Walked(HitMap map, Seq<Key> focus, Act act)
         => from toward in act.Toward
-           from tree in map.Tree(focus)
+           from tree in focus.Head.Bind(map.Presented)
            from layout in tree.Index.Find(focus)
            from plot in layout.View.Case<View.Plotted>().Filter(static plotted => plotted.Crosshair.IsSome)
            let was = Pointers.Nearest.Filter(near => near.Plot == focus).Map(static near => near.Data).IfNone([])
            let read = layout.Preorder.Choose(held =>
                from series in held.View.Key
                from figure in held.View.Inspectable
-               from datum in figure.Walked(plot.Plane, toward, was.Find(series))
-               from spoken in Accessible.Joined(held.View.Spoken.Label.ToSeq().Add(figure.Spoken(plot.Plane, datum, Laid.Theme.Host.Format)))
+               let plane = tree.Places.Find(held.Path).Bind(static place => place.Plot).Map(static frame => frame.Plane).IfNone(plot.Plane)
+               from datum in figure.Walked(plane, toward, was.Find(series))
+               from spoken in Accessible.Joined(held.View.Spoken.Label.ToSeq().Add(figure.Spoken(plane, datum, Laid.Theme.Host.Format)))
                select (Series: series, Datum: datum, Spoken: spoken))
            where !read.IsEmpty
            let entered = Keys.Focused == Some(focus) ? this : Refocused(Some(focus))

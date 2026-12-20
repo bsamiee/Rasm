@@ -1,5 +1,4 @@
 using System.Numerics;
-using Rasm.Traversals;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
@@ -86,25 +85,4 @@ public closed record PaneChange {
     public sealed record Browsing(Key Pane, Key Field, FileRules Rules, Option<string> Current, SKRect Beside) : PaneChange;
 
     public sealed record Closed(Key Pane) : PaneChange;
-}
-
-public sealed record PlacedControls<TControl>(
-    Func<Key, (SKRect Frame, SKRect Clip), Option<AccessibilityNode>, IO<TControl>> Added,
-    Func<TControl, (SKRect Frame, SKRect Clip), IO<TControl>> Moved,
-    Func<TControl, IO<Unit>> Removed) where TControl : notnull {
-    public HashMap<Key, ((SKRect Frame, SKRect Clip) At, TControl Control)> Controls { get; private init; }
-
-    public IO<Unit> Released => toSeq(Controls.Values).FoldM(unit, (_, held) => Removed(held.Control));
-
-    public IO<PlacedControls<TControl>> Reconciled(PaneChange.Placed placed, Option<AccessibilityTree> spoken)
-        => from next in toSeq(placed.Controls.AsIterable()).FoldM(this with { Controls = [] }, (held, wanted) => Placing(held, wanted.Key, wanted.Value, spoken))
-           from _ in toSeq(Controls.AsIterable()).Filter(held => !placed.Controls.ContainsKey(held.Key)).FoldM(unit, (_, held) => Removed(held.Value.Control))
-           select next;
-
-    private IO<PlacedControls<TControl>> Placing(PlacedControls<TControl> held, Key key, (SKRect Frame, SKRect Clip) at, Option<AccessibilityTree> spoken)
-        => Controls.Find(key)
-            .Map(prior => prior.At == at ? IO.pure(prior.Control) : Moved(prior.Control, at))
-            .IfNone(() => Added(key, at, spoken.Bind(tree => tree.Find(key))))
-            .Map(control => held with { Controls = held.Controls.Add(key, (at, control)) })
-            .IfFail(error => (held with { Controls = held.Controls.Filter((owned, _) => !Controls.ContainsKey(owned)) }).Released.Bind(_ => IO.fail<PlacedControls<TControl>>(error)));
 }

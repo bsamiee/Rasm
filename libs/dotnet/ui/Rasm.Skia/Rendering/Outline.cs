@@ -22,13 +22,11 @@ internal abstract class Outline : IDisposable {
 
     // --- [CONSTRUCTION]
 
-    internal static Fin<Outline> Of(Slot<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float offset) => Keyed(outlines, OutlineKey.Of(layout.Style.Shape, layout, frame, offset));
-
     internal static Traced Of(Action<SKPathBuilder> trace) => new(Built(trace));
 
-    internal static Fin<Outline> Keyed(Slot<OutlineKey, Outline> outlines, OutlineKey key) => outlines.GetOrAdd(key, () => Built(key));
+    internal static Fin<Outline> Keyed(ResourceCache<OutlineKey, Outline> outlines, ResourceLease resources, OutlineKey key) => outlines.GetOrAdd(resources, key, () => Built(key));
 
-    internal static bool Covers(Slot<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float reach, SKPoint at) {
+    internal static bool Covers(ResourceCache<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float reach, SKPoint at) {
         OutlineKey key = OutlineKey.Of(layout.Style.Shape, layout, frame, reach);
         return outlines.Use(key, () => Built(key), outline => outline.Contains(at)).IfFail(alternative: false);
     }
@@ -42,8 +40,6 @@ internal abstract class Outline : IDisposable {
         };
 
     // --- [DRAWING]
-
-    internal abstract long ApproximateBytes { get; }
 
     internal abstract void Draw(SKCanvas canvas, SKPaint paint);
 
@@ -61,8 +57,6 @@ internal abstract class Outline : IDisposable {
 
     private sealed class Rounded(OutlineKey key) : Outline {
         private readonly SKRoundRect _shape = Radii(key.Corners, key.Frame, key.Offset);
-
-        internal override long ApproximateBytes => 192L;
 
         internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawRoundRect(_shape, paint);
 
@@ -90,8 +84,6 @@ internal abstract class Outline : IDisposable {
         }
 
         internal SKPath Path { get; }
-
-        internal override long ApproximateBytes => Path.PointCount * 8L + Path.VerbCount + 192L;
 
         internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawPath(Path, paint);
 

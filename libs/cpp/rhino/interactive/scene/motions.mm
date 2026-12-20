@@ -17,7 +17,6 @@
 #include "rhino/interactive/scene/projections.hpp"
 #include "rhino/interactive/scene/rulers.hpp"
 #include "rhino/values/geometry.h"
-#include "rhino/viewport/displays.hpp"
 
 namespace rhino::interactive::scene {
 
@@ -116,11 +115,10 @@ auto part_frame_of(const Reader& reader, const View& view) -> Part_frame {
     };
 }
 
-auto copy_of(const Placement& placement, std::uint32_t copy) -> ON_Xform {
-    const double times = copy;
-    return copy == 0U ? ON_Xform::IdentityTransformation
-                      : ON_Xform::TranslationTransformation(times * placement.frame.offset)
-                            * ON_Xform::RotationTransformationFromAngleRadians(times * placement.frame.rotation, ON_3dVector::ZAxis, ON_3dPoint::Origin);
+auto Part_frame::placed(std::uint32_t copy) const -> ON_Xform {
+    const auto times = static_cast<double>(copy);
+    return copy == 0U ? sized
+                      : sized * (ON_Xform::TranslationTransformation(times * offset) * ON_Xform::RotationTransformationFromAngleRadians(times * rotation, ON_3dVector::ZAxis, ON_3dPoint::Origin));
 }
 
 // --- [MOTIONS]
@@ -136,12 +134,12 @@ auto station_of(const Reader& reader, const rhino_motion& motion) -> ON_Plane {
     return track_of(reader, motion.rail)
         .transform([&](const Track& track) {
             const ON_Curve& curve = *track.curve;
-            const std::optional<ON_3dPoint> touched = reader.list().interaction.station;
-            double parameter = curve.Domain().ParameterAt(0.31);
+            const ON_3dPoint anchor = reader.list().interaction.station.value_or(stated.origin);
+            double parameter = 0.0;
             ON_3dPoint point;
             ON_3dVector tangent;
             ON_Plane station;
-            return (!touched || curve.GetClosestPoint(*touched, &parameter)) && curve.EvTangent(parameter, point, tangent) && station.CreateFromFrame(point, tangent, stated.zaxis) ? station : stated;
+            return curve.GetClosestPoint(anchor, &parameter) && curve.EvTangent(parameter, point, tangent) && station.CreateFromFrame(point, tangent, stated.zaxis) ? station : stated;
         })
         .value_or(stated);
 }
@@ -165,8 +163,7 @@ auto pull_of(const Reader& reader) -> ON_2dVector {
 }
 
 auto sight_alignment(const Reader& reader, const ON_3dVector& axis) -> std::optional<double> {
-    return viewport::viewport_of(reader.evaluation().viewport).and_then([&](const CRhinoViewport& viewport) {
-        const ON_Viewport& view = viewport.VP();
+    return reader.evaluation().view.viewport.and_then([&](const ON_Viewport& view) {
         const Part_frame& placed = reader.placement().frame;
         const ON_Plane frame = frame_of(reader.row().frame);
         ON_3dVector direction = placed.xform * ON_3dVector{axis * frame.xaxis, axis * frame.yaxis, axis * frame.zaxis};

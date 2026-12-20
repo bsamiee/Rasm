@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
-public sealed class LiftedContinuationTests : CodeFixVerifier<LiftedContinuationRule, CSharpCodeFix, CSharpCodeFixTest<LiftedContinuationRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class LiftedContinuationTests : CSharpRuleTest<LiftedContinuationRule> {
     [Fact]
     public Task MappingAPureContinuationPreservesItsResultTypeAndDefersSideEffects() {
         const string Effects = """

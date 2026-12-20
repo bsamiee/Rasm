@@ -6,6 +6,7 @@ using MetalPerformanceShaders;
 using Rasm.Imaging;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -14,41 +15,35 @@ namespace Rasm.Metal.Pipelines;
 internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
     private readonly Lock _gate = new();
     private Option<nint> _opened;
-    private Option<(WeakReference<CommandStream> Stream, Memo<Fin<Unit>> Drained)> _pending;
+    private Option<Func<Fin<Unit>>> _pending;
     private bool _disposed;
 
     // --- [EXECUTION]
 
     internal Fin<Unit> Executed(CommandStream stream, metal_denoise_request request) {
-        lock (_gate) {
-            return Open().Bind(denoiser => {
-                Settle(held => !held.TryGetTarget(out CommandStream? owner) || !ReferenceEquals(owner, stream));
-                return Denoiser.Called(error => {
-                    metal_denoise_request bound = request;
-                    return (NativeMethods.metal_denoiser_execute((metal_denoiser*)denoiser, &bound, error), unit);
-                }, request.kind).Map(_ => _pending.IsSome ? unit : Pending(stream, denoiser));
-            });
-        }
+        lock (_gate)
+            return from drained in _pending.Filter(held => !stream.Awaits(held)).Match(Some: static pending => pending(), None: static Fin<Unit> () => unit)
+                   from denoiser in Open()
+                   from executed in Denoiser.Called(error => {
+                       metal_denoise_request bound = request;
+                       return (NativeMethods.metal_denoiser_execute((metal_denoiser*)denoiser, &bound, error), unit);
+                   }, request.kind)
+                   select _pending.IsSome ? unit : Pending(stream, denoiser);
     }
 
     private Unit Pending(CommandStream stream, nint denoiser) {
-        Memo<Fin<Unit>> drained = memo(() => Try.lift(() =>
-            Denoiser.Called(error => (NativeMethods.metal_denoiser_sync((metal_denoiser*)denoiser, error), unit), queue.Device.Name)).Run());
-        _pending = Some((new WeakReference<CommandStream>(stream), drained));
-        return stream.Awaiting(() => Joined(drained));
-    }
+        Lazy<Fin<Unit>> completion = new(() => {
+            _pending = None;
+            return Try.lift(() => Denoiser.Called(error =>
+                (NativeMethods.metal_denoiser_sync((metal_denoiser*)denoiser, error), unit), queue.Device.Name)).Run();
+        });
+        _pending = Some(Joined);
+        return stream.Awaiting(Joined);
 
-    private Fin<Unit> Joined(Memo<Fin<Unit>> drained) {
-        lock (_gate) {
-            Fin<Unit> result = drained.Value;
-            _pending = _pending.Filter(held => !ReferenceEquals(held.Drained, drained));
-            return result;
+        Fin<Unit> Joined() {
+            lock (_gate)
+                return completion.Value;
         }
-    }
-
-    private void Settle(Func<WeakReference<CommandStream>, bool> settles) {
-        _pending.Filter(held => settles(held.Stream)).Iter(static held => { _ = held.Drained.Value; });
-        _pending = _pending.Filter(held => !settles(held.Stream));
     }
 
     private Fin<nint> Open() {
@@ -75,7 +70,7 @@ internal sealed unsafe class OidnDevice(IMTLCommandQueue queue) : IDisposable {
             Option<nint> opened = _opened;
             _opened = None;
             try {
-                Settle(static _ => true);
+                _pending.IfSome(static pending => pending().ThrowIfFail());
             } finally {
                 opened.Iter(static handle => NativeMethods.metal_denoiser_destroy((metal_denoiser*)handle));
             }
@@ -155,8 +150,8 @@ internal static unsafe class Denoiser {
                 from main in Read(scope, color, extent)
                 from albedo in guides.TraverseM(guide => scope.Image(guide.Albedo).Bind(image => Read(scope, image, extent))).As()
                 from normal in guides.Bind(static guide => guide.Normal).TraverseM(guide => scope.Image(guide).Bind(image => Read(scope, image, extent))).As()
-                from output in main.RequiresCopy ? IO.pure(main) : Transfer.Staged(scope, destination.Texture, extent)
-                from copied in scope.Stream.Blit(blit => main.Cons(albedo.ToSeq() + normal.ToSeq())
+                from output in main.RequiresCopy ? IO.pure(main) : Transfer.Staged(scope, color.Texture, extent)
+                from copied in scope.Stream.Blit(blit => output.Cons(albedo.ToSeq() + normal.ToSeq())
                     .Filter(static transfer => transfer.RequiresCopy)
                     .Iter(copy => blit.CopyFromTexture(copy.Texture, 0, 0, default, size, copy.Buffer, copy.Offset, copy.RowBytes, 0)))
                 from committed in IO.lift(scope.Stream.CommitAndContinue)

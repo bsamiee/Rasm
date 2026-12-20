@@ -1,13 +1,16 @@
 using System.ComponentModel.DataAnnotations;
+using Eto.Drawing;
+using Eto.Forms;
+using Rasm.Eto.Styling;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
+using Rasm.RhinoCommon.UI.Views;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
-using Rasm.Eto.Styling;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;
@@ -22,27 +25,29 @@ namespace Rasm.RhinoCommon.UI.Styling;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record HostFont(Fonts.Style Style, Fonts.Size Size) {
-    public IO<System.Drawing.Font> Read => IO.lift(() => Fonts.GetUiFont(Style, Size)).OnMainThread;
+public sealed record HostFont(Rhino.UI.Fonts.Style Style, Rhino.UI.Fonts.Size Size) {
+    public IO<System.Drawing.Font> Read => IO.lift(() => Rhino.UI.Fonts.GetUiFont(Style, Size)).OnMainThread;
 
-    public IO<Eto.Drawing.Font> UiFont
-        => IO.lift(() => Optional(Eto.Forms.Application.Instance)
+    public IO<Font> UiFont
+        => IO.lift(() => Optional(Application.Instance)
             .ToFin(Fault.Of(RhinoReason.Unavailable, this))
             .Map(_ => EtoFonts.GetUiFont(Style, Size))).OnMainThread;
 
-    public IO<TextFace> Face
-        => IO.lift(() => !OperatingSystem.IsMacOS() && Eto.Forms.Application.Instance is not null)
+    public IO<TextFace> Face => Metrics.Map(static metrics => metrics.Face);
+
+    internal IO<(TextFace Face, float Size)> Metrics
+        => IO.lift(() => !OperatingSystem.IsMacOS() && Application.Instance is not null)
             .Bind(eto => eto
-                ? UiFont.Map(EtoAppearance.Face)
-                : Read.Map(static font => new TextFace {
+                ? UiFont.Map(static font => (EtoAppearance.Face(font), font.Size))
+                : Read.Map(static font => (new TextFace {
                     Family = font.Name,
                     Weight = font.Bold ? SKFontStyleWeight.Bold : SKFontStyleWeight.Normal,
                     Italic = font.Italic,
-                }));
+                }, font.SizeInPoints))).OnMainThread;
 }
 
 public sealed record AppearanceInputs(
-    Palette Palette,
+    Rasm.Skia.Styling.Palette Palette,
     TextFace Face,
     float TextSize,
     float Scale,
@@ -102,7 +107,7 @@ public sealed record AppearanceOptions(
             from admitted in IO.lift(() => Fault.Unless(choice.Current.ForAll(theme => listed.Exists(registered => registered == theme)), RhinoReason.Missing, choice.Current))
             from saved in RhinoTheme.Current.Write(choice.Current.Map(static theme => theme.Name))
             select unit,
-        Some((RhinoTheme.Current.Signal + RhinoTheme.Changed).PerTurn().Signal()));
+        Some(RhinoAppearance.Changed));
 
     public static StateSource<AppearanceOptions> Source { get; } = StateSource.Join(
         s_theme.State,
@@ -121,36 +126,30 @@ public sealed record AppearanceOptions(
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RhinoAppearance {
-    private static readonly HostFont s_normalFont = new(Fonts.Style.Regular, Fonts.Size.Normal);
+    private static readonly HostFont s_normalFont = new(Rhino.UI.Fonts.Style.Regular, Rhino.UI.Fonts.Size.Normal);
 
     public static HostEvent<Unit> Changed { get; } = (RhinoTheme.Changed + RhinoTheme.Current.Signal).PerTurn().Signal();
 
-    public static IO<float> Scale(Option<Eto.Forms.Control> owner = default, Option<RhinoDoc> doc = default)
-        => IO.lift(() => {
-            if (Eto.Forms.Application.Instance is null)
-                return 1f;
-            Option<Eto.Forms.Window> window = owner.Bind(static control => Optional(control as Eto.Forms.Window ?? control.ParentWindow))
+    public static IO<float> Scale(Option<Control> owner = default, Option<RhinoDoc> doc = default)
+        => IO.lift(() => Optional(Application.Instance).Bind(_ => {
+            Option<Window> window = owner.Bind(static control => Optional(control.ParentWindow))
                 || doc.Bind(static open => Optional(RhinoEtoApp.MainWindowForDocument(open)))
                 || Optional(RhinoEtoApp.MainWindow);
-            return (window.Map(static held => held.LogicalPixelSize).Filter(ValidScale)
+            return window.Map(static held => held.LogicalPixelSize).Filter(ValidScale)
                 || window.Bind(static held => Optional(held.Screen)).Map(static screen => screen.LogicalPixelSize).Filter(ValidScale)
-                || Optional(Eto.Forms.Screen.PrimaryScreen).Map(static screen => screen.LogicalPixelSize).Filter(ValidScale))
-                .IfNone(1f);
-        }).OnMainThread;
+                || Optional(Screen.PrimaryScreen).Map(static screen => screen.LogicalPixelSize).Filter(ValidScale);
+        }).IfNone(1f)).OnMainThread;
 
-    public static IO<AppearanceInputs> Inputs(Option<Eto.Forms.Control> owner = default, Option<RhinoDoc> doc = default)
+    public static IO<AppearanceInputs> Inputs(Option<Control> owner = default, Option<RhinoDoc> doc = default)
         => (from scale in Scale(owner, doc)
-            from face in s_normalFont.Face
-            from textSize in !OperatingSystem.IsMacOS() && Eto.Forms.Application.Instance is not null
-                ? s_normalFont.UiFont.Map(static font => font.Size)
-                : s_normalFont.Read.Map(static font => font.SizeInPoints)
+            from metrics in s_normalFont.Metrics
             from snapshot in IO.lift(() => {
-                Palette palette = new(
+                Rasm.Skia.Styling.Palette palette = new(
                     RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.PanelBackground)),
                     RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.TextEnabled)),
                     RhinoTheme.ToUnicolour(AppearanceSettings.GetPaintColor(PaintColor.ActiveCaption)));
                 QuantityFormat format = doc.Map(static held => RhinoQuantities.Of(held)).IfNone(static () => new QuantityFormat(LocalText.Culture));
-                return new AppearanceInputs(palette, face, textSize, scale, HostUtils.RunningInDarkMode, Optional(Skin.ActiveSkin), format);
+                return new AppearanceInputs(palette, metrics.Face, metrics.Size, scale, HostUtils.RunningInDarkMode, Optional(Skin.ActiveSkin), format);
             })
             select snapshot).OnMainThread;
 
@@ -158,50 +157,40 @@ public static class RhinoAppearance {
         => Inputs(None, doc).Map(inputs => inputs.ToHostAppearance(shaping));
 
     public static IO<SolvedTheme> SolvedEarly(Shaping shaping, Option<RhinoDoc> doc = default)
-        => Early(shaping, doc).Bind(static host => IO.lift(Theme.Of(host).Solved(host)));
+        => Early(shaping, doc).Bind(static host => IO.lift(Rasm.Skia.Styling.Theme.Of(host).Solved(host)));
 
     public static IO<HostAppearance> Over(HostAppearance platform, Option<RhinoDoc> doc = default)
         => Inputs(None, doc).Map(inputs => inputs.ToHostAppearance(platform.Shaping, Some(platform)));
 
     public static IO<Option<SolvedTheme>> Solved(RhinoDoc doc, Shaping shaping)
-        => IO.lift(() => Eto.Forms.Application.Instance is null ? None : Optional(RhinoEtoApp.MainWindowForDocument(doc)))
+        => IO.lift(() => Application.Instance is null ? None : Optional(RhinoEtoApp.MainWindowForDocument(doc)))
             .Bind(window => window.Traverse(main =>
                 from platform in EtoAppearance.Read(main, shaping)
-                from inputs in Inputs(Some<Eto.Forms.Control>(main), Some(doc))
+                from inputs in Inputs(Some<Control>(main), Some(doc))
                 let host = inputs.ToHostAppearance(shaping, Some(platform))
-                from solved in IO.lift(Theme.Of(host).Solved(host))
+                from solved in IO.lift(Rasm.Skia.Styling.Theme.Of(host).Solved(host))
                 select solved).As())
             .OnMainThread;
 
-    public static IO<Unit> Applied(Option<Eto.Forms.Control> owner, IO<Unit> apply)
+    public static IO<Unit> Applied(Option<Control> owner, IO<Unit> apply)
         => Scopes.Owned(
-            from scope in IO.env
-            let guarded = owner.Match(
-                Some: control => IO.lift(() => !control.IsDisposed).Bind(live => when(live, apply).As()),
-                None: () => apply)
-            from post in MainLoop.Mailbox<Unit, Unit>(_ => guarded)
+            from post in MainLoop.Mailbox<Unit, Unit>(_ => Guarded(owner, apply))
             let queued = post(unit, unit)
             from themed in Changed.Within(_ => queued, Delivery.Posted)
-            from watched in owner.Traverse(control => Watching(control, queued, scope)).As()
-            from initial in guarded
+            from watched in owner.Traverse(control => Watching(control, queued)).As()
+            from initial in Guarded(owner, apply)
             select unit).Map(unit).OnMainThread;
 
     private static bool ValidScale(float scale) => float.IsFinite(scale) && scale > 0f;
 
-    private static IO<Unit> Watching(Eto.Forms.Control control, IO<Unit> notify, EnvIO scope)
+    private static IO<Unit> Guarded(Option<Control> owner, IO<Unit> apply)
+        => IO.lift(() => owner.ForAll(static control => !control.IsDisposed)).Bind(live => when(live, apply).As());
+
+    private static IO<Unit> Watching(Control control, IO<Unit> notify)
         => from themed in Scopes.Acquired(EtoAppearance.Watch(control, notify))
-           from scaleSlot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-           from releaseScale in Scopes.Released(Scopes.Clear(scaleSlot).Scoped(scope))
-           let bindWindow = IO.lift(() => control.IsDisposed ? None : Optional(control as Eto.Forms.Window ?? control.ParentWindow))
-               .Bind(window => window.Match(
-                   Some: parent => Scopes.Replace(scaleSlot,
-                       HostEvent.Of<EventArgs>(handler => parent.LogicalPixelSizeChanged += handler, handler => parent.LogicalPixelSizeChanged -= handler)
-                           .Within(_ => notify, Delivery.Posted)).Scoped(scope).Map(unit),
-                   None: () => Scopes.Clear(scaleSlot).Scoped(scope)))
-           from loaded in HostEvent.Of<EventArgs>(h => control.LoadComplete += h, h => control.LoadComplete -= h)
-               .Within(_ => bindWindow >> notify, Delivery.Posted)
-           from unloaded in HostEvent.Of<EventArgs>(h => control.UnLoad += h, h => control.UnLoad -= h)
-               .Within(_ => Scopes.Clear(scaleSlot).Scoped(scope), Delivery.Posted)
-           from initial in bindWindow
+           from loaded in HostedView.Loaded(control,
+               IO.lift(() => Optional(control.ParentWindow)).Bind(window => window.Traverse(parent =>
+                   HostEvent.Of<EventArgs>(handler => parent.LogicalPixelSizeChanged += handler, handler => parent.LogicalPixelSizeChanged -= handler)
+                       .Within(_ => notify, Delivery.Posted)).As()).Map(unit) >> notify)
            select unit;
 }

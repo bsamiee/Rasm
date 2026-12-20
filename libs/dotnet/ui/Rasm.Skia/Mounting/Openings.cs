@@ -35,10 +35,10 @@ internal sealed record Openings {
     // --- [VIEWS]
 
     internal static Seq<OpenedView> Triggered(HitMap map)
-        => map.Panes.Bind(static pane => pane.Tree.Layout.Bearing(NodeTrait.Opening).Choose(pane.Tree.Index.Find)).Choose(static layout => layout.View switch {
+        => map.Panes.Bind(static pane => pane.Tree.Layout.Bearing(NodeTrait.Opening)).Choose(static layout => layout.View switch {
             View.Opening opening => Some(new OpenedView(layout, opening)),
             { Behavior.Menu.IsEmpty: false } view => Some(new OpenedView(layout, new View.Opening(view,
-                new Lazy<View>(() => new Controls.Menu<Unit>(view.Behavior.Menu.Map(static Row<Unit> (command) => command), s_commands))) {
+                new Lazy<View>(() => new Controls.Commands.Menu<Unit>(view.Behavior.Menu.Map(static Row<Unit> (command) => command), s_commands))) {
                 Trigger = new Trigger.Secondary(),
                 Tier = Tier.Menu,
             })),
@@ -53,7 +53,7 @@ internal sealed record Openings {
         => from held in Layers(layout.Map)
            from owner in layout.Map.Staged(held.Anchor).ToSeq()
            where owner.IntersectsWith(layout.Stage.Detached(layout.Map.Region(held.Anchor)).IfNone(layout.Stage.Bounds))
-           let previous = layout.Asked.Find(held.Pane).Filter(_ => held.Opening.Trigger is Trigger.Typed && layout.Map.Frame(held.Pane).IsSome)
+           let previous = layout.Content(held.Pane).Filter(_ => held.Opening.Trigger is Trigger.Typed && layout.Map.Frame(held.Pane).IsSome)
            select previous.IfNone(() => new PaneContent(held.Pane, Open.Find(held.Anchor).Flatten().Match(
                Some: static _ => (Place)new Place.Pointer(),
                None: () => new Place.Beside(Some(held.Pane))),

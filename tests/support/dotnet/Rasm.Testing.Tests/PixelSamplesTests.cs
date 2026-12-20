@@ -18,7 +18,7 @@ public sealed class PixelSamplesTests {
         Action<Span<float>> fill = PixelSamples.Fill(3, 2, static at => new(at.X + 2f, at.Y - 1f, at.Index, 0.25f));
         float[] storage = [.. Enumerable.Repeat(float.NaN, 26)];
 
-        fill(storage.AsSpan(1, 24));
+        fill(storage.AsSpan(1..^1));
 
         Assert.Equal([
             float.NaN,
@@ -34,7 +34,7 @@ public sealed class PixelSamplesTests {
         Vector4[] pixels = PixelSamples.Create(3, 1, value);
         float[] channels = [.. Enumerable.Repeat(float.NaN, 10)];
 
-        PixelSamples.Fill(2, 1, value)(channels.AsSpan(1, 8));
+        PixelSamples.Fill(2, 1, value)(channels.AsSpan(1..^1));
 
         Assert.Equal([value, value, value], pixels);
         Assert.Equal([float.NaN, -2f, 0.5f, 4f, 0.25f, -2f, 0.5f, 4f, 0.25f, float.NaN], channels);
@@ -44,20 +44,19 @@ public sealed class PixelSamplesTests {
     [InlineData(7)]
     [InlineData(9)]
     public void FillersRejectIncorrectChannelCountsBeforeWriting(int length) {
-        Action<Span<float>> generated = PixelSamples.Fill(1, 2, static _ => throw new InvalidOperationException());
-        Action<Span<float>> repeated = PixelSamples.Fill(1, 2, Vector4.One);
-        Action<Span<float>> borrowed = PixelSamples.Fill(new Vector4[] { Vector4.UnitW, Vector4.One });
+        Action<Span<float>>[] fillers = [
+            PixelSamples.Fill(1, 2, static _ => throw new InvalidOperationException()),
+            PixelSamples.Fill(1, 2, Vector4.One),
+            PixelSamples.Fill(new Vector4[] { Vector4.UnitW, Vector4.One }),
+        ];
         float[] storage = new float[length];
-
-        Assert.Throws<ArgumentOutOfRangeException>("block", () => generated(storage));
-        Assert.Throws<ArgumentOutOfRangeException>("block", () => repeated(storage));
-        Assert.Throws<ArgumentOutOfRangeException>("block", () => borrowed(storage));
+        Assert.All(fillers, fill => Assert.Throws<ArgumentOutOfRangeException>("block", () => fill(storage)));
         Assert.Equal(new float[length], storage);
     }
 
     [Fact]
     public void FillRejectsAnExtentWhoseRgbaChannelsCannotFitInASpan()
-        => Assert.Throws<OverflowException>(static () => _ = PixelSamples.Fill(int.MaxValue / 4 + 1, 1, Vector4.One));
+        => Assert.Throws<OverflowException>(static () => _ = PixelSamples.Fill(int.MaxValue / PixelSamples.Channels + 1, 1, Vector4.One));
 
     [Fact]
     public void BorrowedSamplesReadTheSourceSliceAtFillTimeAndPermitOverlap() {

@@ -1,9 +1,11 @@
 using System.Collections.Generic;
 using System.Linq.Expressions;
 using System.Reflection;
+using System.Runtime.CompilerServices;
 using LinqToDB;
 using LinqToDB.Linq;
 using LinqToDB.Mapping;
+using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Records;
 
@@ -36,14 +38,11 @@ public sealed record RowCursor<T>(Seq<(ColumnRef<T> Column, Option<FilterValue> 
 
 public sealed record FieldUpdate<T>(ColumnRef<T> Column, Option<FilterValue> Value) where T : class {
     private static readonly MethodInfo s_assign = StoreCodec.Family(Assign<object>);
-    private static readonly FrozenDictionary<Type, Func<ColumnRef<T>, Expression, Func<IUpdatable<T>, IUpdatable<T>>>> s_setters = ColumnRef.Properties(typeof(T))
-        .Select(static property => property.PropertyType)
-        .Distinct()
-        .ToFrozenDictionary(
-            static type => type,
-            static type => StoreCodec.Closed<Func<ColumnRef<T>, Expression, Func<IUpdatable<T>, IUpdatable<T>>>>(s_assign, [type]));
+    private static readonly ConditionalWeakTable<Type, Func<ColumnRef<T>, Expression, Func<IUpdatable<T>, IUpdatable<T>>>> s_setters = [];
 
-    internal Fin<Func<IUpdatable<T>, IUpdatable<T>>> Assignment(MappingSchema mapping) => Column.Constant(Value, mapping).Map(value => s_setters[Column.Member.PropertyType](Column, value));
+    internal Fin<Func<IUpdatable<T>, IUpdatable<T>>> Assignment(MappingSchema mapping)
+        => Column.Constant(Value, mapping).Map(value => s_setters.GetValue(Column.Member.PropertyType, static type =>
+            StoreCodec.Closed<Func<ColumnRef<T>, Expression, Func<IUpdatable<T>, IUpdatable<T>>>>(s_assign, [type]))(Column, value));
 
     private static Func<IUpdatable<T>, IUpdatable<T>> Assign<TValue>(ColumnRef<T> column, Expression value) {
         ParameterExpression row = column.Selector.Parameters[0];
@@ -64,9 +63,9 @@ public static class RowSort {
 }
 
 public static class FieldUpdate {
-    public static FieldUpdate<T> Set<T, TValue>(Expression<Func<T, TValue>> member, TValue value) where T : class where TValue : notnull => new(ColumnRef.Of(member), FilterValue.Optioned(value));
+    public static FieldUpdate<T> Set<T, TValue>(Expression<Func<T, TValue>> member, TValue value) where T : class => new(ColumnRef.Of(member), FilterValue.Optioned(value));
 
-    public static FieldUpdate<T> Clear<T, TValue>(Expression<Func<T, Option<TValue>>> member) where T : class => new(ColumnRef.Of(member), None);
+    public static FieldUpdate<T> Clear<T, TValue>(Expression<Func<T, TValue>> member) where T : class => new(ColumnRef.Of(member), None);
 }
 
 public static class Tables {

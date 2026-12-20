@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using MathNet.Numerics;
-using Rasm.Geometry;
+using Rasm.Geometry.Statics;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -107,9 +107,8 @@ public closed record ThrustSubject {
     // --- [SECTIONS]
 
     private static IO<Curve> Outline(Conditions conditions, Plane frame, Brep block, int index)
-        => from answer in IO.lift(() => (Accepted: Intersection.BrepPlane(block, frame, conditions.Tolerances.Absolute, joinCurves: true, out Curve[] curves, out _), Curves: curves))
-           from joined in Scopes.Acquired(Calls.Many(() => answer.Curves, minimum: 0))
-           from cut in IO.lift(Fault.Unless(answer.Accepted, RhinoReason.Declined, frame, index))
+        => from joined in Scopes.Acquired(Shapes<Curve>.Accepted(() => (
+               Intersection.BrepPlane(block, frame, conditions.Tolerances.Absolute, joinCurves: true, out Curve[] curves, out _), [.. curves ?? []]), frame, minimum: 0, index))
            from outline in IO.lift(joined is [{ IsClosed: true } only] ? Fin.Succ(only) : Fault.Of(RhinoReason.Mismatched, joined.Count, index))
            select outline;
 

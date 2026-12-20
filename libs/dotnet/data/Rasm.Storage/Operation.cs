@@ -25,78 +25,42 @@ public closed record Scope {
     internal static Fin<Unit> Writable(Option<Scope> scope) => Fault.Unless(!scope.Exists(static held => held is ReadTransaction), StorageReason.Unsupported, scope);
 }
 
-internal sealed record PreparedPlan<T>(
-    Fin<Unit> Ready,
-    Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<Unit>> Check,
-    Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<IO<IO<T>>>> Bind);
-
-internal static class PreparedPlan {
-    internal static PreparedPlan<T> Of<T>(
-        Fin<Unit> ready,
-        Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<IO<IO<T>>>> bind)
-        => new(ready, (target, scope, policy) => bind(target, scope, policy).Map(static _ => unit), bind);
-
-    internal static PreparedPlan<T> Of<T>(Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<IO<IO<T>>>> bind)
-        => Of(unit, bind);
-}
-
 public sealed record Operation<T> : K<Operation, T> {
-    private readonly Func<PreparedPlan<T>> _prepare;
-
-    internal Operation(Replay replay, Func<PreparedPlan<T>> prepare, bool scoped = false) => (Replay, _prepare, IsScoped) = (replay, prepare, scoped);
+    private readonly Func<Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<IO<IO<T>>>>> _prepare;
 
     internal Operation(Replay replay, Func<Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<IO<IO<T>>>>> prepare)
-        : this(replay, () => PreparedPlan.Of(prepare())) { }
+        => (Replay, _prepare) = (replay, prepare);
 
-    internal Operation(Replay replay, Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<IO<IO<T>>>> plan)
-        : this(replay, () => PreparedPlan.Of(plan)) { }
+    internal Operation(Replay replay, Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<IO<IO<T>>>> plan) : this(replay, () => plan) { }
 
     internal Replay Replay { get; }
 
-    internal bool IsScoped { get; }
+    internal Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<IO<IO<T>>>> Prepare() => _prepare();
 
-    internal PreparedPlan<T> Prepare() => _prepare();
+    public Operation<TResult> Map<TResult>(Func<T, TResult> map) => Transform(read => read.Map(map));
 
-    internal Fin<IO<IO<T>>> Plan(StoreInterpreter target, Option<Scope> scope, Option<ExecutionPolicy> policy) {
-        PreparedPlan<T> prepared = _prepare();
-        return IsScoped
-            ? prepared.Check(target, scope, policy).Bind(_ => prepared.Bind(target, scope, policy))
-            : prepared.Bind(target, scope, policy);
-    }
+    public Operation<TResult> MapFin<TResult>(Func<T, Fin<TResult>> map) => Transform(read => read.Bind(value => IO.lift(map(value))));
 
-    public Operation<TOut> Map<TOut>(Func<T, TOut> map) => Operation.Map(map, this).As();
-
-    public Operation<TResult> MapFin<TResult>(Func<T, Fin<TResult>> map)
+    private Operation<TResult> Transform<TResult>(Func<IO<T>, IO<TResult>> read)
         => new(Replay, () => {
-            PreparedPlan<T> inner = _prepare();
-            return new PreparedPlan<TResult>(
-                inner.Ready,
-                inner.Check,
-                (target, scope, policy) => inner.Bind(target, scope, policy).Then(value => IO.lift(map(value))));
-        }, IsScoped);
+            Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<IO<IO<T>>>> plan = _prepare();
+            return (target, scope, policy) => plan(target, scope, policy).Map(stage => stage.Map(read));
+        });
 
     public Operation<T> In(Scope scope)
         => new(
             (Replay, scope) is (Replay.Transactional, Scope.ReadTransaction or Scope.WriteTransaction) ? Replay.Atomic : Replay,
             () => {
-                PreparedPlan<T> inner = _prepare();
+                Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<IO<IO<T>>>> plan = _prepare();
                 Option<Scope> ambient = Some(scope);
-                return new PreparedPlan<T>(
-                    Ready: inner.Ready,
-                    Check: (target, outer, policy) => (
-                            Fault.Unless(outer.IsNone, StorageReason.Invalid, (Outer: outer, Inner: scope)),
-                            target.Accepts(scope),
-                            inner.Check(target.ForScopeCheck(scope), ambient, policy))
-                        .Apply(static (_, _, _) => unit)
-                        .As(),
-                    Bind: (target, outer, policy) => (
-                            Fault.Unless(outer.IsNone, StorageReason.Invalid, (Outer: outer, Inner: scope)),
-                            target.Accepts(scope),
-                            inner.Ready)
-                        .Apply((_, _, _) => target.RunScope(scope, scoped => inner.Bind(scoped, ambient, policy)).Map(IO.pure))
-                        .As());
-            },
-            scoped: true);
+                return (target, outer, policy) => (
+                        Fault.Unless(outer.IsNone, StorageReason.Invalid, (Outer: outer, Inner: scope)),
+                        target.Accepts(scope))
+                    .Apply(static (_, _) => unit)
+                    .As()
+                    .Bind(_ => plan(target.ForScopeCheck(scope), ambient, policy))
+                    .Map(_ => target.RunScope(scope, scoped => plan(scoped, ambient, policy)).Map(IO.pure));
+            });
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -105,19 +69,7 @@ public sealed class Operation : Applicative<Operation> {
     public static K<Operation, TValue> Pure<TValue>(TValue value)
         => new Operation<TValue>(Replay.Pure, (_, _, _) => IO.pure(IO.pure(value)));
 
-    public static K<Operation, TResult> Map<TSource, TResult>(Func<TSource, TResult> f, K<Operation, TSource> ma) {
-        Operation<TSource> source = ma.As();
-        return new Operation<TResult>(
-            source.Replay,
-            () => {
-                PreparedPlan<TSource> inner = source.Prepare();
-                return new PreparedPlan<TResult>(
-                    inner.Ready,
-                    inner.Check,
-                    (target, scope, policy) => inner.Bind(target, scope, policy).Map(stage => stage.Map(read => read.Map(f))));
-            },
-            source.IsScoped);
-    }
+    public static K<Operation, TResult> Map<TSource, TResult>(Func<TSource, TResult> f, K<Operation, TSource> ma) => ma.As().Map(f);
 
     public static K<Operation, TResult> Apply<TSource, TResult>(K<Operation, Func<TSource, TResult>> mf, K<Operation, TSource> ma) {
         Operation<Func<TSource, TResult>> left = mf.As();
@@ -131,29 +83,15 @@ public sealed class Operation : Applicative<Operation> {
                 (Replay.Atomic or Replay.Idempotent or Replay.Transactional, Replay.Atomic or Replay.Idempotent or Replay.Transactional) => Replay.Transactional,
             },
             () => {
-                PreparedPlan<Func<TSource, TResult>> function = left.Prepare();
-                PreparedPlan<TSource> argument = right.Prepare();
-                return new PreparedPlan<TResult>(
-                    Ready: (function.Ready, argument.Ready).Apply(static (_, _) => unit).As(),
-                    Check: (target, scope, policy) => (function.Check(target, scope, policy), argument.Check(target, scope, policy))
-                        .Apply(static (_, _) => unit)
-                        .As(),
-                    Bind: left.Replay is not Replay.Pure && right.IsScoped
-                        ? (target, scope, policy) => (function.Bind(target, scope, policy), argument.Check(target, scope, policy), argument.Bind(target, scope, policy))
-                            .Apply(static (stageFunction, _, stageArgument) => Combine(stageFunction, stageArgument))
-                            .As()
-                        : (target, scope, policy) => (function.Bind(target, scope, policy), argument.Bind(target, scope, policy))
-                            .Apply(Combine)
-                            .As());
-            },
-            scoped: left.IsScoped || right.IsScoped);
+                Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<IO<IO<Func<TSource, TResult>>>>> function = left.Prepare();
+                Func<StoreInterpreter, Option<Scope>, Option<ExecutionPolicy>, Fin<IO<IO<TSource>>>> argument = right.Prepare();
+                return (target, scope, policy) => (function(target, scope, policy), argument(target, scope, policy)).Apply(Combine).As();
+            });
 
         static IO<IO<TResult>> Combine(IO<IO<Func<TSource, TResult>>> function, IO<IO<TSource>> argument)
             => from functionRead in function
                from argumentRead in argument
-               select from apply in functionRead
-                      from value in argumentRead
-                      select apply(value);
+               select functionRead.Bind(apply => argumentRead.Map(apply));
     }
 
     public static K<Operation, TResult> Apply<TSource, TResult>(K<Operation, Func<TSource, TResult>> mf, Memo<Operation, TSource> ma) => Apply(mf, ma.Value);
@@ -200,13 +138,9 @@ public static class Operations {
 
     extension<TValue>(Fin<TValue> held) {
         internal Operation<TResult> Writing<TResult>(Replay replay, Func<StoreInterpreter, TValue, Fin<IO<IO<TResult>>>> hook)
-            => new(replay, () => PreparedPlan.Of(
-                held.Map(static _ => unit),
-                (target, scope, _) => (Scope.Writable(scope), held).Apply(static (_, value) => value).As().Bind(value => hook(target, value))));
+            => new(replay, (target, scope, _) => (Scope.Writable(scope), held).Apply(static (_, value) => value).As().Bind(value => hook(target, value)));
 
         internal Operation<TResult> Reading<TResult>(Func<StoreInterpreter, TValue, Fin<IO<IO<TResult>>>> hook)
-            => new(Replay.Idempotent, () => PreparedPlan.Of(
-                held.Map(static _ => unit),
-                (target, _, _) => held.Bind(value => hook(target, value))));
+            => new(Replay.Idempotent, (target, _, _) => held.Bind(value => hook(target, value)));
     }
 }

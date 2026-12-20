@@ -1,6 +1,8 @@
+using Rasm.Storage.Documents;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
 using Rasm.Storage.Remote;
+using Rasm.Storage.Serialization;
 using Rasm.Storage.Tests.Contracts;
 using Rasm.Testing;
 using Xunit;

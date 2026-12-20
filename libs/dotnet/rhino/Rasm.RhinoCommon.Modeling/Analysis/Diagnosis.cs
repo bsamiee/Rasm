@@ -9,7 +9,7 @@ namespace Rasm.RhinoCommon.Modeling.Analysis;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-[SmartEnum]
+[SmartEnum(SwitchMethods = SwitchMapMethodsGeneration.DefaultWithPartialOverloads)]
 public sealed partial class DefectKind {
     public static readonly DefectKind Invalid = new("invalid geometry");
     public static readonly DefectKind ZeroAreaFaces = new("zero-area faces");
@@ -45,28 +45,29 @@ public static class Diagnosis {
     // --- [FAMILIES]
 
     public static IO<Diagnosis<Mesh>> Of(Conditions conditions, Mesh mesh)
-        => Repaired(conditions, mesh, [
-            (DefectKind.ZeroAreaFaces, new MeshEdit.CullDegenerate { ZeroArea = true }),
-            (DefectKind.NakedEdges, new MeshEdit.FillHoles()),
-            (DefectKind.ShortEdges, new MeshEdit.CollapseByEdgeLength(conditions.Tolerances.Absolute)),
-            (DefectKind.BadNormals, new MeshEdit.ComputeNormals()),
-            (DefectKind.DuplicateFaces, new MeshEdit.CullDuplicates()),
-            (DefectKind.RandomNormals, new MeshEdit.UnifyNormals()),
-            (DefectKind.UnusedVertices, new MeshEdit.CullUnused()),
-            (DefectKind.InvalidNgons, new MeshEdit.RemoveNgons { InvalidOnly = true }),
-            (DefectKind.InwardSolid, new MeshEdit.Flip()),
-        ]);
+        => Repaired(conditions, mesh, kind => kind.SwitchPartially<Seq<GeometryEdit<Mesh>>>(
+            @default: static _ => [],
+            zeroAreaFaces: static () => [new MeshEdit.CullDegenerate { ZeroArea = true }],
+            nakedEdges: static () => [new MeshEdit.FillHoles()],
+            shortEdges: () => [new MeshEdit.CollapseByEdgeLength(conditions.Tolerances.Absolute)],
+            badNormals: static () => [new MeshEdit.ComputeNormals()],
+            duplicateFaces: static () => [new MeshEdit.CullDuplicates()],
+            randomNormals: static () => [new MeshEdit.UnifyNormals()],
+            unusedVertices: static () => [new MeshEdit.CullUnused()],
+            invalidNgons: static () => [new MeshEdit.RemoveNgons { InvalidOnly = true }],
+            inwardSolid: static () => [new MeshEdit.Flip()]));
 
     public static IO<Diagnosis<Brep>> Of(Conditions conditions, Brep brep)
-        => Repaired(conditions, brep,
-            [(DefectKind.Invalid, new BrepEdit.Repair()), (DefectKind.NakedEdges, new BrepEdit.JoinNaked()), (DefectKind.InwardSolid, new BrepEdit.Flip())]);
+        => Repaired(conditions, brep, static kind => kind.SwitchPartially<Seq<GeometryEdit<Brep>>>(
+            @default: static _ => [], invalid: static () => [new BrepEdit.Repair()], nakedEdges: static () => [new BrepEdit.JoinNaked()], inwardSolid: static () => [new BrepEdit.Flip()]));
 
     public static IO<Diagnosis<Curve>> Of(Conditions conditions, Curve curve)
-        => Repaired(conditions, curve, [(DefectKind.Invalid, new CurveEdit.Repair()), (DefectKind.OpenCurve, new CurveEdit.Close())]);
+        => Repaired(conditions, curve, static kind => kind.SwitchPartially<Seq<GeometryEdit<Curve>>>(
+            @default: static _ => [], invalid: static () => [new CurveEdit.Repair()], openCurve: static () => [new CurveEdit.Close()]));
 
-    public static IO<Diagnosis<GeometryBase>> Of(Conditions conditions, GeometryBase geometry) => Repaired(conditions, geometry, []);
+    public static IO<Diagnosis<GeometryBase>> Of(Conditions conditions, GeometryBase geometry) => Repaired(conditions, geometry, static _ => []);
 
-    private static IO<Diagnosis<T>> Repaired<T>(Conditions conditions, T geometry, Seq<(DefectKind Kind, GeometryEdit<T> Edit)> repairs) where T : GeometryBase
+    private static IO<Diagnosis<T>> Repaired<T>(Conditions conditions, T geometry, Func<DefectKind, Seq<GeometryEdit<T>>> repairs) where T : GeometryBase
         => Calls.OnGeometry([geometry],
             from validity in IO.lift(() => (Valid: geometry.IsValidWithLog(out string log), Log: Conversions.Present(log)))
             from family in geometry switch {
@@ -82,9 +83,8 @@ public static class Diagnosis {
                 _ => IO.pure((Logs: Seq<string>(), Rows: Seq<(DefectKind Kind, int Count, Seq<ComponentIndex> At)>())),
             }
             let rows = validity.Valid ? family.Rows : (Kind: DefectKind.Invalid, Count: 1, At: Seq<ComponentIndex>()).Cons(family.Rows)
-            let edits = repairs.ToLookup(static pair => pair.Kind, static pair => pair.Edit)
             select new Diagnosis<T>(Conversions.Present(string.Join(Environment.NewLine, validity.Log.ToSeq() + family.Logs)),
-                rows.Filter(static row => row.Count > 0).Map(row => new Defect<T>(row.Kind, row.Count, row.At, toSeq(edits[row.Kind]))).Strict()));
+                rows.Filter(static row => row.Count > 0).Map(row => new Defect<T>(row.Kind, row.Count, row.At, repairs(row.Kind))).Strict()));
 
     // --- [DEFECTS]
 

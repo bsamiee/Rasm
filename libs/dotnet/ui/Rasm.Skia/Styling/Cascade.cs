@@ -19,7 +19,7 @@ internal sealed record RoleStyle {
 
     private static readonly ColorValue s_inherited = new ColorValue.Current(Channel.Text);
     private static readonly Shape s_rounded = new Shape.Rounded();
-    private static readonly ConditionalWeakTable<RoleStyle, FastConcurrentLru<ColorValue, Option<SKColorF>>> s_inks = [];
+    private static readonly ConditionalWeakTable<RoleStyle, FastConcurrentLru<(ColorValue Ink, Option<ColorValue> Data), Option<SKColorF>>> s_inks = [];
 
     // --- [CONSTRUCTION]
 
@@ -68,7 +68,7 @@ internal sealed record RoleStyle {
         BackdropInputs = PaintInputs.Of(Backdrop.Map(static held => held.Effects).IfNone([]).Map(static filter => filter.Inputs));
         Inputs = PaintInputs.Of(Fills.Map(static fill => fill.Inputs)
             + [FilterInputs, BackdropInputs, new(Strokes.Exists(static stroke => stroke.Timed), Pointing: false, [])]);
-        Overhang = float.Max(HalfStroke, Shadow.Outset(Shadows)) + Filter.Outset(Filters);
+        Overhang = float.Max(HalfStroke, Shadow.Outset(Shadows));
     }
 
     // --- [RESOLVED]
@@ -129,40 +129,42 @@ internal sealed record RoleStyle {
 
     // --- [COLORS]
 
-    internal Option<SKColorF> Color(ColorValue value)
-        => s_inks.GetValue(this, static _ => new FastConcurrentLru<ColorValue, Option<SKColorF>>(capacity: 64))
-            .GetOrAdd(value, static (ink, style) => style.Color(ink, []), this);
+    internal Option<SKColorF> Color(ColorValue value) => Color(value, None);
 
-    private Option<SKColorF> Color(ColorValue value, Seq<ColorValue> path)
-        => path.Exists(held => ReferenceEquals(held, value)) ? None : ResolvedColor(value, value.Cons(path));
+    internal Option<SKColorF> Color(ColorValue value, Option<ColorValue> data)
+        => s_inks.GetValue(this, static _ => new FastConcurrentLru<(ColorValue, Option<ColorValue>), Option<SKColorF>>(capacity: 64))
+            .GetOrAdd((value, data), static (input, style) => style.Color(input.Ink, input.Data, []), this);
 
-    private Option<SKColorF> ResolvedColor(ColorValue value, Seq<ColorValue> path)
+    private Option<SKColorF> Color(ColorValue value, Option<ColorValue> data, Seq<ColorValue> path)
+        => path.Exists(held => ReferenceEquals(held, value)) ? None : ResolvedColor(value, data, value.Cons(path));
+
+    private Option<SKColorF> ResolvedColor(ColorValue value, Option<ColorValue> data, Seq<ColorValue> path)
         => (value switch {
             ColorValue.Fixed { Color: var color } => Some(color.Mapped(Solved.Theme.Palette.Gamut)),
             ColorValue.Ground => Some(Colors.Ground.ToSKColorF().WithAlpha((float)Colors.Opacity)),
             ColorValue.Ink { Level: var level } => Some(Colors.Inked(level).ToSKColorF()),
             ColorValue.Fill { Tone: var tone } => Some(Colors.Fill(tone.IfNone(Shown.Tone)).ToSKColorF()),
             ColorValue.Hue hue => Some(hue.Of.Resolved(Colors, Solved.Theme.Palette, Accent).ToSKColorF()),
-            ColorValue.Current current => CurrentColor(current.Channel, current.State, path),
-            ColorValue.Data => None,
-            ColorValue.Mixed mixed => from start in Color(mixed.From, path)
-                                      from end in Color(mixed.To, path)
+            ColorValue.Current current => CurrentColor(current.Channel, current.State, data, path),
+            ColorValue.Data => data.Bind(color => Color(color, None, path)),
+            ColorValue.Mixed mixed => from start in Color(mixed.From, data, path)
+                                      from end in Color(mixed.To, data, path)
                                       select start.ToUnicolour().Mix(end.ToUnicolour(), mixed.Space, (float)mixed.Amount, mixed.Turn).Mapped(Solved.Theme.Palette.Gamut),
             ColorValue.Contrasting contrasting
-                => Color(contrasting.Over, path).Bind(over => toSeq(contrasting.Candidates.Choose(candidate => Color(candidate, path))
+                => Color(contrasting.Over, data, path).Bind(over => toSeq(contrasting.Candidates.Choose(candidate => Color(candidate, data, path))
                     .MaxItemsBy(candidate => candidate.Contrast(over))).Head),
-            ColorValue.Relative relative => Color(relative.From, path).Map(origin => relative.Shifted(origin.ToUnicolour()).Mapped(Solved.Theme.Palette.Gamut)),
-        } || value.Fallback.Bind(fallback => Color(fallback, path))
+            ColorValue.Relative relative => Color(relative.From, data, path).Map(origin => relative.Shifted(origin.ToUnicolour()).Mapped(Solved.Theme.Palette.Gamut)),
+        } || value.Fallback.Bind(fallback => Color(fallback, data, path))
             || (value is ColorValue.Current { Channel: var channel } && channel == Channel.Text ? Some(Colors.Inked(Type.Ink).ToSKColorF()) : None))
             .Map(color => color.WithAlpha(color.Alpha * (float)value.Alpha));
 
-    private Option<SKColorF> CurrentColor(Channel channel, Option<StyleState> state, Seq<ColorValue> path)
+    private Option<SKColorF> CurrentColor(Channel channel, Option<StyleState> state, Option<ColorValue> data, Seq<ColorValue> path)
         => channel.Switch(state.Bind(Cascaded.States.Find).Map(Cascaded.Combine).IfNone(Cascaded),
                 fill: static held => held.Fills.IfNone([]).Choose(Painted),
                 stroke: static held => held.Strokes.IfNone([]).Map(static stroke => stroke.Color),
                 text: static held => held.Text.ToSeq())
-            .Choose(candidate => Color(candidate, path)).Head
-            || Enclosing.Filter(_ => channel.Inherited).Bind(enclosing => enclosing.CurrentColor(channel, None, []));
+            .Choose(candidate => Color(candidate, data, path)).Head
+            || Enclosing.Filter(_ => channel.Inherited).Bind(enclosing => enclosing.CurrentColor(channel, None, data, []));
 
     private static Option<ColorValue> Painted(Material fill)
         => fill switch {

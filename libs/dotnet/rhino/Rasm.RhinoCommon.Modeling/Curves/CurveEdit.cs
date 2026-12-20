@@ -15,70 +15,6 @@ namespace Rasm.RhinoCommon.Modeling.Curves;
 
 public readonly union CurveReach(double, Point3d, Seq<GeometryBase>, Interval, Surface);
 
-public closed record KnotChange {
-    public sealed record Degree(int Value) : KnotChange;
-
-    public sealed record Insert(Seq<double> At) : KnotChange {
-        public int Multiplicity { get; init; } = 1;
-    }
-
-    public sealed record Remove(Interval Span) : KnotChange;
-
-    public sealed record Uniform : KnotChange;
-
-    public sealed record Bezier : KnotChange {
-        public bool UnitEndWeights { get; init; }
-    }
-
-    public sealed record Like(NurbsCurve Template) : KnotChange {
-        public Option<double> EndDistance { get; init; }
-
-        public Option<double> InteriorDistance { get; init; }
-
-        public Option<double> Accuracy { get; init; }
-
-        public int Refinements { get; init; }
-    }
-
-    public sealed record Clamp(CurveEnd End) : KnotChange;
-
-    public sealed record RemoveNearest(double Parameter) : KnotChange;
-
-    public sealed record Multiple(int Minimum, int Maximum, double Tolerance) : KnotChange;
-
-    public sealed record Spaced(double Step) : KnotChange {
-        public bool Periodic { get; init; }
-    }
-
-    public sealed record Rational(bool Value) : KnotChange;
-
-    internal IO<Curve> Applied(Tolerances tolerances, Curve curve) {
-        IO<Curve> Changed(Func<NurbsCurve, bool> change) => curve.Nurbs.Bind(nurbs => Calls.Accepted(() => (change(nurbs), (Curve)nurbs))).BracketFail();
-
-        return this switch {
-            Degree degree => Changed(nurbs => nurbs.IncreaseDegree(degree.Value)),
-            Insert insert => Changed(nurbs => insert.At.ForAll(t => nurbs.Knots.InsertKnot(t, insert.Multiplicity))),
-            Remove remove =>
-                (from nurbs in curve.Nurbs
-                 let knots = nurbs.Knots
-                 let inside = toSeq(Enumerable.Range(0, knots.Count).Where(index => remove.Span.IncludesParameter(knots[index]))).Strict()
-                 from present in IO.lift(Fault.Unless(!inside.IsEmpty, RhinoReason.OutOfRange, remove.Span))
-                 from removed in Calls.Accepted(() => knots.RemoveKnots(inside[0], inside[^1] + 1))
-                 select (Curve)nurbs).BracketFail(),
-            Uniform => Changed(static nurbs => nurbs.MakeUniform()),
-            Bezier bezier => Changed(nurbs => nurbs.MakePiecewiseBezier(bezier.UnitEndWeights)),
-            Clamp clamp => Changed(nurbs => nurbs.Knots.ClampEnd(clamp.End)),
-            RemoveNearest remove => Changed(nurbs => nurbs.Knots.RemoveKnotAt(remove.Parameter)),
-            Multiple multiple => Changed(nurbs => nurbs.Knots.RemoveMultipleKnots(multiple.Minimum, multiple.Maximum, multiple.Tolerance) > 0),
-            Spaced spacing => Changed(nurbs => spacing.Periodic ? nurbs.Knots.CreatePeriodicKnots(spacing.Step) : nurbs.Knots.CreateUniformKnots(spacing.Step)),
-            Rational rational => Changed(nurbs => rational.Value ? nurbs.Points.MakeRational() : nurbs.Points.MakeNonRational()),
-            Like like => Calls.OnGeometry([like.Template], Calls.Of<Curve>(() => like.Template.MatchToCurve(
-                curve, like.EndDistance.IfNone(tolerances.Absolute), like.InteriorDistance.IfNone(tolerances.Absolute),
-                like.Accuracy.IfNone(tolerances.Absolute), like.Refinements))),
-        };
-    }
-}
-
 public closed record CurveEdit : GeometryEdit<Curve> {
 
     // --- [CASES]
@@ -110,7 +46,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
     }
 
     public sealed record Rebuild(int Points) : CurveEdit {
-        public int Degree { get; init; } = 3;
+        [Range(1, KnotChange.MaximumDegree)] public int Degree { get; init; } = 3;
 
         public bool PreserveTangents { get; init; } = true;
     }
@@ -150,7 +86,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
     public sealed record Fair : CurveEdit {
         public Option<double> Accuracy { get; init; }
 
-        public double Angle { get; init; } = 0.05;
+        public Option<double> Angle { get; init; }
 
         public int HeldAtStart { get; init; }
 
@@ -244,14 +180,14 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                 _ => IO.fail<Curve>(Fault.Of(RhinoReason.Mismatched, curve.ObjectType)),
             }),
             Periodic { Smoothed: var smoothed } => Step.Then<Curve>(curve => Calls.Of(() => Curve.CreatePeriodicCurve(curve, smoothed))),
-            Rebuild { Points: var points, Degree: var degree, PreserveTangents: var tangents } =>
-                Step.Then<Curve>(curve => Calls.Of<Curve>(() => curve.Rebuild(points, degree, tangents))),
+            Rebuild rebuild => Step.Then<Curve>(curve => IO.lift(Fault.Unless(KnotChange.Fits(rebuild.Degree, rebuild.Points), RhinoReason.OutOfRange, rebuild))
+                .Bind(_ => Calls.Of<Curve>(() => curve.Rebuild(rebuild.Points, rebuild.Degree, rebuild.PreserveTangents)))),
             RebuildLike match => Step.Then<Curve>(curve => match.Fitted(curve).Map(static Curve (fit) => fit.Value)),
             Refit refit => Step.Then<Curve>(curve => refit.Fitted(curve).Map(static Curve (fit) => fit.Value)),
             Fit { Degree: var degree, Accuracy: var accuracy } =>
                 Step.Then<Curve>(curve => Calls.Of(() => curve.Fit(degree, accuracy.IfNone(conditions.Tolerances.Absolute), conditions.Tolerances.Angle))),
-            Fair { Accuracy: var accuracy, Angle: var angle, HeldAtStart: var start, HeldAtEnd: var end, Iterations: var iterations } =>
-                Step.Then<Curve>(curve => Calls.Of(() => curve.Fair(accuracy.IfNone(conditions.Tolerances.Absolute), angle, start, end, iterations))),
+            Fair fair => Step.Then<Curve>(curve => Calls.Of(() => curve.Fair(fair.Accuracy.IfNone(conditions.Tolerances.Absolute), fair.Angle.IfNone(conditions.Tolerances.Angle),
+                fair.HeldAtStart, fair.HeldAtEnd, fair.Iterations))),
             ArcsAndLines { Lengths: var lengths } =>
                 Step.Then<Curve>(curve => Calls.Of<Curve>(() => curve.ToArcsAndLines(conditions.Tolerances.Absolute, conditions.Tolerances.Angle, lengths.T0, lengths.T1))),
             Polygonized => Step.Then<Curve>(curve => curve.Nurbs.Bind(nurbs => Calls.OnGeometry([nurbs], IO.lift(() => Native.Geometry<Curve>(this, made =>
@@ -259,8 +195,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                     (void*)Interop.NativeGeometryConstPointer(nurbs), rhino_fit_kind.polyline, conditions.Tolerances.Absolute, (void**)made), nurbs)))).Bracket()),
             RemoveShort => Step.Then<Curve>(curve => IO.lift(() => curve.RemoveShortSegments(conditions.Tolerances.Absolute)).Map(_ => curve)),
             CombineShort => Step.Then<Curve>(curve => IO.lift(() => curve.CombineShortSegments(conditions.Tolerances.Absolute)).Map(_ => curve)),
-            RevisionCloud cloud
-                => Step.Then<Curve>(curve => IO.lift(Fault.Unless(Validator.TryValidateObject(cloud, new(cloud), validationResults: null, validateAllProperties: true)
+            RevisionCloud cloud => Step.Then<Curve>(curve => IO.lift(Fault.Unless(cloud.Angle is >= double.Pi / 2d and <= double.Pi
                     && cloud.Arcs.ForAll(static count => count >= 0), RhinoReason.OutOfRange, cloud))
                 .Bind(_ => Calls.Of(() => Curve.CreateRevisionCloud(curve, cloud.Arcs.IfNone(0), cloud.Angle, cloud.Flip)))),
             FilletCorners { Radius: var radius } =>
@@ -268,7 +203,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
             ChamferCorners { Before: var before, After: var after } => Step.Then<Curve>(curve =>
                 from valid in IO.lift(Fault.Unless(
                     (before, after) is ( > 0d and < double.PositiveInfinity, > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, (before, after)))
-                let corners = new Spacing.Kinks { Angle = conditions.Tolerances.Angle }
+                let corners = new Spacing.Kinks()
                 from found in IO.lift(corners.On(conditions.Tolerances, curve))
                 from seated in IO.lift(curve.IsClosed && !found.IsEmpty && found[^1] >= curve.Domain.T1
                     ? from whole in Conversions.Required(Some(curve.GetLength()).Filter(static length => length > 0d))
@@ -322,7 +257,7 @@ public closed record CurveEdit : GeometryEdit<Curve> {
                 }, nurbs)))).Bracket()),
             Involute { Start: var start } => Step.Then<Curve>(curve =>
                 from at in IO.lift(Conversions.Within(curve.Domain, start))
-                from kinks in IO.lift(new Spacing.Kinks { Angle = conditions.Tolerances.Angle }.On(conditions.Tolerances, curve))
+                from kinks in IO.lift(new Spacing.Kinks().On(conditions.Tolerances, curve))
                 from smooth in IO.lift(Fault.Unless(kinks.IsEmpty, RhinoReason.Invalid, kinks.Count))
                 from lengths in IO.lift(ArcLengths.Of(curve))
                 from wound in IO.lift(lengths.At(at))

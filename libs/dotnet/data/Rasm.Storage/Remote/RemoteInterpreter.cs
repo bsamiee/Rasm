@@ -1,7 +1,12 @@
 using System.IO.Pipelines;
 using NodaTime;
+using Rasm.Storage.Caching;
+using Rasm.Storage.Digests;
+using Rasm.Storage.Documents;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
+using Rasm.Storage.Serialization;
+using Rasm.Storage.Watching;
 using Rasm.Traversals;
 
 namespace Rasm.Storage.Remote;
@@ -15,7 +20,7 @@ internal sealed class RemoteInterpreter(
     FrozenSet<string> types,
     WireFeatures features,
     RemoteLimits sending,
-    Option<(Atom<Seq<Command>> Commands, Atom<Seq<Reply>> Replies)> scoped = default) : StoreInterpreter(now) {
+    Option<Atom<(Seq<Command> Commands, Seq<Reply> Replies)>> scoped = default) : StoreInterpreter(now) {
 
     // --- [LIFECYCLE]
 
@@ -29,16 +34,16 @@ internal sealed class RemoteInterpreter(
     internal override StoreInterpreter ForScopeCheck(Scope scope)
         => scoped.IsSome
             ? this
-            : new RemoteInterpreter(Now, connection, capabilities, types, features, sending, Some((Atom(Seq<Command>()), Atom(Seq<Reply>()))));
+            : new RemoteInterpreter(Now, connection, capabilities, types, features, sending, Some(Atom((Commands: Seq<Command>(), Replies: Seq<Reply>()))));
 
     protected internal override IO<TResult> RunScope<TResult>(Scope scope, Func<StoreInterpreter, Fin<IO<IO<TResult>>>> plan)
         => from _ in IO.lift(Fault.Unless(scoped.IsNone, StorageReason.Invalid, (connection.Endpoint, Scope: scope)))
-           from held in IO.lift(static () => (Commands: Atom(Seq<Command>()), Replies: Atom(Seq<Reply>())))
+           from held in IO.lift(static () => Atom((Commands: Seq<Command>(), Replies: Seq<Reply>())))
            from staged in IO.lift(() => plan(new RemoteInterpreter(Now, connection, capabilities, types, features, sending, Some(held))))
            from read in staged
-           let commands = held.Commands.Value
-           from replies in iff(commands.IsEmpty, IO.pure(Seq<Reply>()), Replied(new Frame.Run(Some(scope), commands))).As()
-           from stored in held.Replies.SwapIO(_ => replies)
+           let commands = held.Value.Commands
+           from replies in commands.IsEmpty ? IO.pure(Seq<Reply>()) : Replied(new Frame.Run(Some(scope), commands))
+           from stored in held.SwapIO(state => (state.Commands, replies))
            from value in read
            select value;
 
@@ -81,59 +86,46 @@ internal sealed class RemoteInterpreter(
 
     protected internal override Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order, Option<int> limit,
         Option<Scope> scope)
-        => Typed<TRow>().Bind(codec => Parsed(
-            StoreCapabilities.Rows,
-            new Command.SelectRows(
-                RemoteCatalog.Named<TRow>(),
-                where.Map(static filter => FilterExpression.From(filter)),
-                order.Map(static item => (Column: item.Column.MemberName, item.Order)),
-                limit),
-            (Reply.Encoded rows) => rows.Value.Traverse(codec.Decode).As()));
+        => Selected<TRow>(name => new Command.SelectRows(name, where.Map(FilterExpression.From), order.Map(static item => (Column: item.Column.MemberName, item.Order)), limit));
 
     protected internal override Fin<IO<IO<Seq<TRow>>>> SelectRows<TRow>(Option<Filter<TRow>> where, Seq<RowSort<TRow>> order, Option<RowCursor<TRow>> after, Option<int> limit,
         Option<Scope> scope)
-        => from supported in RequireFeature(WireFeatures.RecordQueries)
-           from codec in Typed<TRow>()
-           from plan in Parsed(
-               StoreCapabilities.Rows,
-               new Command.SelectRowsSeek(
-                   RemoteCatalog.Named<TRow>(),
-                   @where.Map(static filter => FilterExpression.From(filter)),
-                   order.Map(static item => (Column: item.Column.MemberName, item.Order, item.Nulls)).Strict(),
-                   after.Map(static cursor => cursor.Values.Map(static item => (Column: item.Column.MemberName, item.Value)).Strict()),
-                   limit),
-               (Reply.Encoded rows) => rows.Value.Traverse(codec.Decode).As())
-           select plan;
+        => RequireFeature(WireFeatures.RecordQueries).Bind(_ => Selected<TRow>(name => new Command.SelectRowsSeek(
+            name,
+            where.Map(FilterExpression.From),
+            order.Map(static item => (Column: item.Column.MemberName, item.Order, item.Nulls)),
+            after.Map(static cursor => cursor.Values.Map(static item => (Column: item.Column.MemberName, item.Value))),
+            limit)));
+
+    private Fin<IO<IO<Seq<TRow>>>> Selected<TRow>(Func<string, Command> select) where TRow : class
+        => Typed<TRow>().Bind(type => Parsed(StoreCapabilities.Rows, select(type.Name), (Reply.Encoded rows) => rows.Value.Traverse(type.Codec.Decode).As()));
 
     protected internal override Fin<IO<IO<long>>> CountRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope)
         => RequireFeature(WireFeatures.RecordQueries)
             .Bind(_ => Typed<TRow>())
-            .Bind(_ => Counted(StoreCapabilities.Rows, new Command.CountRows(RemoteCatalog.Named<TRow>(), where.Map(static filter => FilterExpression.From(filter)))));
+            .Bind(type => Counted(StoreCapabilities.Rows, new Command.CountRows(type.Name, where.Map(FilterExpression.From))));
 
     protected internal override Fin<IO<IO<bool>>> ExistsRows<TRow>(Option<Filter<TRow>> where, Option<Scope> scope)
         => RequireFeature(WireFeatures.RecordQueries)
             .Bind(_ => Typed<TRow>())
-            .Bind(_ => Unary(
-                StoreCapabilities.Rows,
-                new Command.ExistsRows(RemoteCatalog.Named<TRow>(), where.Map(static filter => FilterExpression.From(filter))),
-                static (Reply.Flag flag) => flag.Value));
+            .Bind(type => Unary(StoreCapabilities.Rows, new Command.ExistsRows(type.Name, where.Map(FilterExpression.From)), static (Reply.Flag flag) => flag.Value));
 
     protected internal override Fin<IO<IO<long>>> WriteRows<TRow>(WriteMode mode, Seq<TRow> rows, Option<Scope> scope)
-        => from codec in Typed<TRow>()
-           from encoded in rows.Traverse(codec.Encode).As()
-           from plan in Counted(StoreCapabilities.Rows, new Command.WriteRows(RemoteCatalog.Named<TRow>(), mode, encoded))
+        => from type in Typed<TRow>()
+           from encoded in rows.Traverse(type.Codec.Encode).As()
+           from plan in Counted(StoreCapabilities.Rows, new Command.WriteRows(type.Name, mode, encoded))
            select plan;
 
     protected internal override Fin<IO<IO<long>>> UpdateRows<TRow>(Filter<TRow> where, Seq<FieldUpdate<TRow>> updates, Option<Scope> scope)
-        => Typed<TRow>().Bind(_ => Counted(
+        => Typed<TRow>().Bind(type => Counted(
             StoreCapabilities.MutateRows,
             new Command.UpdateRows(
-                RemoteCatalog.Named<TRow>(),
+                type.Name,
                 FilterExpression.From(where),
                 updates.Map(static field => (Column: field.Column.MemberName, field.Value)))));
 
     protected internal override Fin<IO<IO<long>>> DeleteRows<TRow>(Filter<TRow> where, Option<Scope> scope)
-        => Typed<TRow>().Bind(_ => Counted(StoreCapabilities.MutateRows, new Command.DeleteRows(RemoteCatalog.Named<TRow>(), FilterExpression.From(where))));
+        => Typed<TRow>().Bind(type => Counted(StoreCapabilities.MutateRows, new Command.DeleteRows(type.Name, FilterExpression.From(where))));
 
     private Fin<IO<IO<long>>> Counted(StoreCapabilities required, Command command) => Parsed(required, command, (Reply.Count count) => One(count.Value));
 
@@ -146,20 +138,20 @@ internal sealed class RemoteInterpreter(
 
     protected internal override Fin<IO<IO<StreamReceipt>>> AppendEvents<TEvent>(StreamKey stream, Seq<TEvent> events, Option<Precondition> when,
         Seq<(string Kind, string Value)> tags)
-        => from codec in Typed<TEvent>()
-           from encoded in events.Traverse(codec.Encode).As()
+        => from type in Typed<TEvent>()
+           from encoded in events.Traverse(type.Codec.Encode).As()
            from plan in Unary(
                StoreCapabilities.Events,
-               new Command.AppendEvents(RemoteCatalog.Named<TEvent>(), stream, encoded, when, tags),
+               new Command.AppendEvents(type.Name, stream, encoded, when, tags),
                static (Reply.Receipt receipt) => receipt.Value)
            select plan;
 
     protected internal override Fin<IO<IO<Seq<RecordedEvent<TEvent>>>>> ReadEvents<TEvent>(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long fromSequence,
         Option<int> limit)
-        => Typed<TEvent>().Bind(codec => Parsed(
+        => Typed<TEvent>().Bind(type => Parsed(
             StoreCapabilities.Events,
-            new Command.ReadEvents(RemoteCatalog.Named<TEvent>(), stream, tags, fromSequence, limit),
-            (Reply.Events events) => events.Value.Traverse(recorded => Reply.Convert(recorded, codec.Decode)).As()));
+            new Command.ReadEvents(type.Name, stream, tags, fromSequence, limit),
+            (Reply.Events events) => events.Value.Traverse(recorded => Reply.Convert(recorded, type.Codec.Decode)).As()));
 
     // --- [QUEUES]
 
@@ -209,14 +201,11 @@ internal sealed class RemoteInterpreter(
 
     protected internal override Fin<IO<IO<Option<(BlobMeta Meta, Stream Content)>>>> ReadBlob(string key, BlobRead read)
         => Streamed(StoreCapabilities.Blobs, new StreamRequest.ReadBlob(key, read)).Map(stream =>
-            connection.Opened(connection.Sent(new Frame.Open(stream, connection.Receiving), sending), static frame => frame.Acknowledged<Reply.Blobs>())
-                .Using(opened =>
-                    from found in IO.lift(Solo(opened.Reply.Value))
-                    from transferred in found.Traverse(meta => IO.lift(Download(key, opened.Response, opened.Body, read, meta))).As()
-                    from ended in when(transferred.IsNone, Frame.Ended(opened.Body)).As()
-                    select transferred,
-                    static (held, result) => when(result.Match(Succ: static found => found.IsNone, Fail: static _ => true),
-                        IO.liftVAsync(() => held.Body.CompleteAsync().ToUnit()).Ensuring(IO.lift(held.Response.Dispose))).As())
+            connection.Opened(new Frame.Open(stream, connection.Receiving), sending, static frame => frame.Acknowledged<Reply.Blobs>())
+                .Using(opened => IO.lift(Solo(opened.Reply.Value)).Bind(found => found.Match(
+                        Some: meta => IO.lift(Download(key, opened.Response, read, meta)).Map(Some),
+                        None: () => Frame.Ended(opened.Response.Body).MapFail(connection.Refused).Map(static _ => Option<(BlobMeta Meta, Stream Content)>.None))),
+                    static (held, result) => result.Match(Succ: static found => found.IsSome, Fail: static _ => false) ? unitIO : IO.lift(held.Response.Dispose))
                 .Map(IO.pure));
 
     protected internal override Fin<IO<IO<WriteOutcome<FileReceipt>>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
@@ -236,14 +225,15 @@ internal sealed class RemoteInterpreter(
                     .Bind(content => Frame.Pump(content, writer, sending, recordProducer))
                     .Bracket()),
             BlobSource.Writer { Encode: var encode } => Uploaded(target, headers, when, (writer, recordProducer) =>
-                use(() => new UploadStream(writer, sending)).Bind(stream =>
-                    IO.lift(() => encode(stream)).Flatten()
-                        .IfFail(error => {
-                            if (!stream.SinkClosed)
-                                recordProducer(error);
-                            return IO.fail<Unit>(error);
-                        })
-                        .Map(_ => (Open: true, ByteCount: stream.Position))).Bracket()),
+                (from token in cancelToken
+                 from stream in use(() => new UploadStream(writer, sending, token))
+                 from encoded in IO.lift(() => encode(stream)).Flatten()
+                     .IfFail(error => {
+                         if (!stream.SinkClosed)
+                             recordProducer(error);
+                         return IO.fail<Unit>(error);
+                     })
+                 select (Open: true, ByteCount: stream.Position)).Bracket()),
         };
 
     protected internal override Fin<IO<IO<bool>>> DeleteBlob(string key, Option<Precondition> when)
@@ -274,13 +264,11 @@ internal sealed class RemoteInterpreter(
     // --- [SEARCH]
 
     protected internal override Fin<IO<IO<Seq<Hit<TRow>>>>> QueryIndex<TRow>(SearchMode mode, Option<Filter<TRow>> filter, int limit)
-        => from codec in Typed<TRow>()
-           let query = new Command.QueryIndex(RemoteCatalog.Named<TRow>(), mode, filter.Map(static held => FilterExpression.From(held)), limit)
-           from plan in Parsed(StoreCapabilities.Search, query, (Reply.Hits hits) => hits.Value.Traverse(hit => Reply.Convert(hit, codec.Decode)).As())
-           select plan;
+        => Typed<TRow>().Bind(type => Parsed(StoreCapabilities.Search, new Command.QueryIndex(type.Name, mode, filter.Map(FilterExpression.From), limit),
+            (Reply.Hits hits) => hits.Value.Traverse(hit => Reply.Convert(hit, type.Codec.Decode)).As()));
 
     protected internal override Fin<IO<IO<Unit>>> RebuildIndex<TRow>()
-        => Typed<TRow>().Bind(_ => Unary(StoreCapabilities.Search, new Command.RebuildIndex(RemoteCatalog.Named<TRow>()), static (Reply.Void _) => unit));
+        => Typed<TRow>().Bind(type => Unary(StoreCapabilities.Search, new Command.RebuildIndex(type.Name), static (Reply.Void _) => unit));
 
     // --- [CACHE]
 
@@ -327,8 +315,8 @@ internal sealed class RemoteInterpreter(
     private Fin<IO<IO<TResult>>> Parsed<TRemote, TResult>(StoreCapabilities required, Command command, Func<TRemote, Fin<TResult>> read) where TRemote : Reply
         => Fault.Unless(Capabilities.HasFlag(required), StorageReason.Unsupported, (connection.Endpoint, Command: command.GetType()))
             .Map(_ => scoped.Match(
-                Some: held => held.Commands.SwapIO(commands => commands.Add(command))
-                    .Map(commands => IO.lift(() => Reply.At<TRemote>(held.Replies.Value, commands.Count - 1).Bind(read))),
+                Some: held => held.SwapIO(state => (state.Commands.Add(command), state.Replies))
+                    .Map(staged => IO.lift(() => Reply.At<TRemote>(held.Value.Replies, staged.Commands.Count - 1).Bind(read))),
                 None: () => Replied(new Frame.Run(None, [command]))
                     .Map(replies => IO.lift(Reply.At<TRemote>(replies, 0).Bind(read)))));
 
@@ -343,9 +331,9 @@ internal sealed class RemoteInterpreter(
             .Bind(static source => source.runSource)))));
 
     private IO<Source<ChangeNotice>> OpenedNotices(StreamRequest stream)
-        => use(connection.Opened(connection.Sent(new Frame.Open(stream, connection.Receiving), sending), static frame => frame.Acknowledged<Reply.Void>()),
-                static held => IO.lift(() => held.Body.Complete()).Ensuring(IO.lift(held.Response.Dispose)))
-            .Map(ack => Frame.Received<Frame.Noticed>(ack.Body, connection.Refused, connection.Receiving).Map(static frame => frame.Notice));
+        => use(connection.Opened(new Frame.Open(stream, connection.Receiving), sending, static frame => frame.Acknowledged<Reply.Void>()),
+                static held => IO.lift(held.Response.Dispose))
+            .Map(ack => Frame.Received<Frame.Noticed>(ack.Response.Body, connection.Refused, connection.Receiving).Map(static frame => frame.Notice));
 
     private Fin<Unit> RequireFeature(WireFeatures feature, bool when = true)
         => Fault.Unless(!when || features.HasFlag(feature), StorageReason.Unsupported, (connection.Endpoint, Feature: feature));
@@ -357,54 +345,45 @@ internal sealed class RemoteInterpreter(
         Func<PipeWriter, Action<Error>, IO<(bool Open, long ByteCount)>> send)
         => RequireFeature(WireFeatures.UploadTerminator)
             .Bind(_ => Streamed(StoreCapabilities.Blobs, new StreamRequest.WriteBlob(target, headers, when, RequireTerminator: true)))
-            .Map(stream => IO.lift(static () => (
-                    ProducerError: Atom(Option<Error>.None),
-                    Committed: Atom(value: false),
-                    Replied: Atom(value: false)))
+            .Map(stream => IO.lift(static () => Atom((ProducerError: Option<Error>.None, Committed: false, Replied: false)))
                 .Bind(state => connection.Upload(new Frame.Open(stream, connection.Receiving), sending,
                         writer => send(writer, error => {
-                            if (!StorageReason.IsCancelled(error))
-                                _ = state.ProducerError.Swap(current => current || Some(error));
+                            _ = StorageReason.IsCancelled(error) ? unit : ignore(state.Swap(current => (current.ProducerError || Some(error), current.Committed, current.Replied)));
                         }).Bind(result => iff(result.Open,
                             new Frame.UploadCommitted(result.ByteCount).Written(writer, sending)
                                 .Map(sent => {
-                                    if (sent)
-                                        _ = state.Committed.Swap(static _ => true);
+                                    _ = sent ? ignore(state.Swap(current => (current.ProducerError, true, current.Replied))) : unit;
                                     return sent;
                                 }),
                             IO.pure(value: false)).As()),
-                        sent => connection.Posted(sent, frame => {
-                            _ = state.Replied.Swap(static _ => true);
+                        frame => {
+                            _ = frame is Frame.Closed { Refusals.IsEmpty: false } or Frame.Ran { Values: [Reply.File] }
+                                ? ignore(state.Swap(current => (current.ProducerError, current.Committed, true)))
+                                : unit;
                             return frame.Acknowledged<Reply.File>();
-                        }))
-                    .IfFail(error => StorageReason.IsCancelled(error)
-                        ? IO.fail<Reply.File>(error)
-                        : state.ProducerError.Value.Match(
-                            Some: cause => IO.fail<Reply.File>(cause),
-                            None: () => IO.fail<Reply.File>(state.Committed.Value && !state.Replied.Value
-                                ? Fault.Of(
-                                    StorageReason.TimedOut.IsCauseOf(error) ? StorageReason.TimedOut : StorageReason.Unavailable,
-                                    (connection.Endpoint, Committed: nameof(Frame.UploadCommitted)),
-                                    inner: error)
-                                : error)))
+                        })
+                    .MapFail(error => UploadFailure(error, state.Value))
                     .Map(static file => IO.pure(file.Value))));
 
-    private Fin<(BlobMeta Meta, Stream Content)> Download(string key, HttpResponseMessage response, PipeReader body, BlobRead read, BlobMeta meta)
+    private Error UploadFailure(Error error, (Option<Error> ProducerError, bool Committed, bool Replied) state)
+        => StorageReason.IsCancelled(error) ? error : state.ProducerError.IfNone(() => state.Committed && !state.Replied
+            ? Fault.Of(StorageReason.TimedOut.IsCauseOf(error) ? StorageReason.TimedOut : StorageReason.Unavailable,
+                (connection.Endpoint, Committed: nameof(Frame.UploadCommitted)),
+                inner: error)
+            : error);
+
+    private Fin<(BlobMeta Meta, Stream Content)> Download(string key, Response response, BlobRead read, BlobMeta meta)
         => from size in Fault.Unless(meta.ByteCount >= 0, StorageReason.Unreadable, (Key: key, meta.ByteCount))
            let transferred = read switch {
                BlobRead.Range { Offset: var offset, Length: var length } => length.Fold(meta.ByteCount - offset, static (available, requested) => long.Min(available, requested)),
                BlobRead.Full or BlobRead.Verified => meta.ByteCount,
            }
            from validRange in Fault.Unless(read is not BlobRead.Range || transferred > 0, StorageReason.Unreadable, (Key: key, Read: read, meta.ByteCount))
-           from expected in read is BlobRead.Verified
-               ? meta.Digest.ToFin(Fault.Of(StorageReason.Unreadable, key)).Map(Some)
-               : Option<ContentDigest>.None
-           let content = new DownloadStream(connection, response, body, key, transferred)
-           select (Meta: meta, Content: expected.Fold<Stream>(content, static (opened, digest) => new DigestStream(opened, digest.Kind, expected: digest)));
+           select (Meta: meta, Content: (Stream)new DownloadStream(connection, response, key, transferred));
 
     private IO<Seq<Reply>> Replied(Frame.Run run)
-        => IO.lift(run.Validated(sending)).Bind(commands => connection.Posted(
-            connection.Sent(run with { Receiving = connection.Receiving }, sending), answer => answer.Replies(commands.Count)));
+        => IO.lift(run.Validated(sending)).Bind(commands => connection.Post(
+            run with { Receiving = connection.Receiving }, sending, answer => answer.Replies(commands.Count)));
 
     private Fin<T> One<T>(Option<T> value) => value.ToFin(Fault.Of(StorageReason.Unreadable, (connection.Endpoint, Value: typeof(T))));
 
@@ -412,8 +391,8 @@ internal sealed class RemoteInterpreter(
 
     private Fin<Option<BlobMeta>> Solo(Seq<BlobMeta> blobs) => Fault.Unless(blobs.Count <= 1, StorageReason.Unreadable, (connection.Endpoint, Blobs: blobs.Count)).Map(_ => blobs.Head);
 
-    private Fin<StoreCodec<T>> Typed<T>() where T : class
-        => connection.Catalog.Codec<T>()
-            .Filter(_ => types.Contains(RemoteCatalog.Named<T>()))
+    private Fin<(string Name, StoreCodec<T> Codec)> Typed<T>() where T : class
+        => connection.Catalog.Registration<T>()
+            .Filter(type => types.Contains(type.Name))
             .ToFin(Fault.Of(StorageReason.Unsupported, (connection.Endpoint, Type: typeof(T))));
 }

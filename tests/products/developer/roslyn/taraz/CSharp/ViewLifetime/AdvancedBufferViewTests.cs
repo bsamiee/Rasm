@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ViewLifetime;
 
-public sealed class AdvancedBufferViewTests : CodeFixVerifier<AdvancedBufferViewRule, CSharpCodeFix, CSharpCodeFixTest<AdvancedBufferViewRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class AdvancedBufferViewTests : CSharpRuleTest<AdvancedBufferViewRule> {
     [Fact]
     public Task ReportsWritesAndWritableReturnsAfterAdvancing()
         => VerifyAnalyzerAsync(

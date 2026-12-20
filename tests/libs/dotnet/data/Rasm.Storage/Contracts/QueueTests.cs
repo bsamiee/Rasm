@@ -2,6 +2,7 @@ using System.Text.Json.Serialization.Metadata;
 using Microsoft.Extensions.Time.Testing;
 using NodaTime;
 using Rasm.Storage.Records;
+using Rasm.Storage.Serialization;
 using Rasm.Testing;
 using Xunit;
 

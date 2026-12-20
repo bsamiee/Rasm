@@ -36,6 +36,10 @@
         <PackageReference Include="NodaTime" />
     </ItemGroup>
 
+    <ItemGroup Label="Logging">
+        <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" />
+    </ItemGroup>
+
     <ItemGroup Label="Quantities">
         <PackageReference Include="UnitsNet" />
     </ItemGroup>
@@ -68,6 +72,6 @@
         <ProjectReference Include="../../ui/Rasm.Skia/Rasm.Skia.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Documents/Rasm.RhinoCommon.Documents.csproj" />
         <ProjectReference Include="../Rasm.RhinoCommon.Modeling/Rasm.RhinoCommon.Modeling.csproj" />
-        <ProjectReference Include="../Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" PrivateAssets="none" /> <!-- Plug-ins referencing this package alone still receive the build files and plug-in shell generator of Rasm.RhinoCommon -->
+        <ProjectReference Include="../Rasm.RhinoCommon/Rasm.RhinoCommon.csproj" PrivateAssets="none" />
     </ItemGroup>
 </Project>

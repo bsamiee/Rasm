@@ -1,0 +1,97 @@
+using System.ComponentModel;
+using System.ComponentModel.DataAnnotations;
+using System.Numerics;
+using Rasm.Imaging.Filtering;
+using Rasm.Imaging.Grade;
+using Rasm.Imaging.Pixels;
+using Rasm.Imaging.Procedural;
+using Rasm.Imaging.Tone;
+using Rasm.Imaging.Warping;
+using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing.Quantities;
+using Rasm.Skia.Editing.Values;
+using Wacton.Unicolour;
+
+namespace Rasm.Imaging.Effects.Atmosphere;
+
+public closed record Fog : IEffect<Fog> {
+    public sealed record Veil : Fog {
+        public Unicolour Color { get; init; } = new(ColourSpace.Rgb, 0.84d, 0.89d, 0.96d);
+    }
+
+    public sealed record Depth(float Variation = 0f, int Seed = 0) : Fog, IDomains<Depth> {
+        public static Seq<DomainRule<Depth>> Domains { get; } = [
+            DomainRule.Of(static (Depth state) => state.Density.Value, static _ => Scale.Free.Within(0d, 20d) with { Usual = Some((0d, 3d)) }),
+        ];
+
+        [Range(0d, 20d)] public Varying<float> Density { get; init; } = 1f;
+        [Description("Distance where fog begins")] public UnitsNet.Length Start { get; init; }
+        [Description("Distance beyond the start where five percent of contrast remains at unit density")]
+        public UnitsNet.Length Visibility { get; init; } = UnitsNet.Length.FromMeters(300);
+        [Description("Rise above the camera that reduces density by a factor of e")]
+        public Option<UnitsNet.Length> ScaleHeight { get; init; }
+        [Description("Direction toward the sun in world space")]
+        public Vector3 Sun { get; init; } = Vector3.UnitZ;
+        [Range(0d, double.PositiveInfinity)] public float SunGlow { get; init; }
+        [Range(-0.99d, 0.99d)] public float Forward { get; init; } = 0.76f;
+        internal double AttenuationLength => Visibility.Meters.ToDouble() / double.Log(20d);
+        [Description("Distance past which fog stops")] public Option<UnitsNet.Length> Cutoff { get; init; }
+        public NoiseSource Noise { get; init; } =
+            NoiseSource.Default with { Basis = NoiseBasis.Perlin.Fbm(Octaves.Create(4f, 0.2f, 2f), dimensions: NoiseDimensions.Four).ThrowIfFail() };
+        public ColorRamp Colors { get; init; } = Ramps.Solid(new Veil().Color);
+        public EffectClock Clock { get; init; } = EffectClock.Default;
+
+        public Fin<Depth> HalfGone(UnitsNet.Length distance)
+            => from valid in Fault.Unless(distance > Start && Visibility > UnitsNet.Length.Zero && Cutoff.ForAll(end => distance <= end), ImagingReason.Range, distance)
+               from reachable in Fault.Unless(Amount is > 0.5f and <= 1f, ImagingReason.Range, Amount)
+               let density = -double.Log(1d - 0.5d / Amount) * AttenuationLength / (distance - Start).Meters.ToDouble()
+               from calibrated in Property.Of(static (Depth fog) => fog.Density.Value).Written(this, (float)density)
+               select calibrated;
+    }
+
+    public static Fog Default { get; } = new Depth { Start = UnitsNet.Length.FromMeters(4), Visibility = UnitsNet.Length.FromMeters(85), Amount = 0.7f };
+    public static EffectLook<Fog> GroundFog { get; } = new(nameof(GroundFog), new Veil { Amount = 0.48f }) {
+        Where = new Coverage(new CoverageLayer(CoverageSource.Elevation.Default) { Inverted = true }, CoverageSource.Clouds.Default),
+    };
+    public static Fog Haze { get; } = new Veil {
+        Color = new(ColourSpace.RgbLinear, Metering.MiddleGray),
+        Amount = 0.35f,
+        Diffusion = ShortSideLength.Create(PixelExtent.Reference.Across(0.75f)),
+    };
+
+    [Range(0d, 1d)] public float Amount { get; init; } = 1f;
+    public Option<ShortSideLength> Diffusion { get; init; }
+
+    private bool Clear => Amount is 0f || this is Depth { Density.Value: 0f };
+
+    public EffectNeeds Needs
+        => this is Depth depth && !Clear
+            ? depth.Density.Needs + new EffectNeeds { Guides = [GuideRole.Depth], Time = depth.Variation is not 0f && depth.Noise.Animated && depth.Clock.Needs.Time }
+            : EffectNeeds.None;
+
+    public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
+        => (this switch {
+            { Clear: true } => Option<PixelPass>.None,
+            Veil { Color: var color } => context.Associated([context.Working.Linear(color) with { W = Amount }])
+                .Map(texel => Some<PixelPass>(new PixelPass.Filtered(texel, new ImageFilter.Scale(context.Extent, Sampling.Nearest)))),
+            Depth depth =>
+                from valid in Fault.Unless(depth.Visibility > UnitsNet.Length.Zero && depth.Density.Value is >= 0f and <= 20f,
+                    ImagingReason.Range, (depth.Visibility, depth.Density.Value))
+                from height in Fault.Unless(depth.ScaleHeight.ForAll(static value => value > UnitsNet.Length.Zero), ImagingReason.Range, depth.ScaleHeight)
+                from sky in Fault.Unless(depth.SunGlow >= 0f && depth.Forward is > -1f and < 1f && (depth.SunGlow is 0f || depth.Sun.LengthSquared() > 0f),
+                    ImagingReason.Range, (depth.SunGlow, depth.Forward, depth.Sun))
+                from camera in context.View
+                from guide in context.Required(GuideRole.Depth)
+                from noise in depth.Variation is 0f ? depth.Noise : depth.Noise.Validated()
+                from density in context.Varied(input, depth.Density)
+                from ramp in context.Ramp(depth.Colors)
+                from colors in Amount is 1f ? ramp : RampTable.From(ramp.Sampling, [.. ramp.Samples.Select(sample => sample with { W = sample.W * Amount })])
+                from view in camera.WorldToView
+                let extinction = new Extinction((float)depth.Start.Meters, (float)depth.AttenuationLength, depth.Cutoff.Map(static cutoff => (float)cutoff.Meters))
+                select Some(context.Field(new ProceduralField.Fog(
+                    camera.Lens, guide, colors, context.Encoding, noise, depth.Variation, depth.Clock.At(context).Held.TotalSeconds,
+                    FieldPlacement.Default.Frame(context.Extent), HashSeed.Of(NoiseSequence.Fog, depth.Seed), extinction, density,
+                    depth.ScaleHeight.Map(static value => 1f / (float)value.Meters).IfNone(0f), Vector3.TransformNormal(Vector3.UnitZ, view),
+                    depth.SunGlow is 0f ? Vector3.Zero : Vector3.Normalize(Vector3.TransformNormal(depth.Sun, view)), depth.SunGlow, depth.Forward))),
+        }).Map(layer => layer.Map(EffectResult (held) => new EffectResult.Layer(context.Diffused(held, input, Diffusion))));
+}

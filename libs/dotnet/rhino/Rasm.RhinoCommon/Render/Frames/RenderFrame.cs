@@ -90,34 +90,31 @@ public sealed class RenderFrame : IRenderedFrame {
 
     // --- [WINDOWS]
 
-    private readonly Either<RenderWindow, Atom<Option<(RenderWindow Window, RhinoDoc Document, CameraView Camera)>>> _window;
+    private readonly IO<Option<RenderWindow>> _window;
+    private readonly Option<(RhinoDoc Document, CameraView Camera)> _owner;
 
-    private RenderFrame(Either<RenderWindow, Atom<Option<(RenderWindow Window, RhinoDoc Document, CameraView Camera)>>> window) => _window = window;
+    private RenderFrame(IO<Option<RenderWindow>> window, Option<(RhinoDoc Document, CameraView Camera)> owner) => (_window, _owner) = (window, owner);
 
-    public static RenderFrame Of(RenderWindow window) => new(window);
+    public static RenderFrame Of(RenderWindow window) => new(IO.pure(Some(window)), None);
 
     [SupportedOSPlatform("macos")]
     public static unsafe IO<RenderFrame> Create(RhinoDoc doc, CameraView camera)
         => Scopes.Acquired(
-                (from view in use(IO.lift(camera.Info))
-                 from session in IO.lift(() => Native.Value<Guid>(doc, session => Created(doc, view, camera.Pixels, session), view))
-                 from window in IO.lift(() => Conversions.Required(RenderWindow.FromSessionId(session), subject: session))
-                     .Catch(error => Destroy(session).MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<RenderWindow>(error)).As()
-                 select Atom(Some((Window: window, Document: doc, Camera: camera)))).Bracket().OnMainThread,
-                static cell => (from held in IO.lift(() => cell.Value)
-                                from cleared in IO.lift(() => cell.Swap(static _ => None))
-                                from destroyed in held.Traverse(owned => Destroy(owned.Window.SessionId)).As()
-                                select unit).OnMainThread)
-            .Map(static cell => new RenderFrame(cell));
+            (from view in use(IO.lift(camera.Info))
+             from window in IO.lift(() => Native.Value<Guid>(doc, session => Created(doc, view, camera.Pixels, session), view))
+                 .Transferring(session => IO.lift(() => Conversions.Required(RenderWindow.FromSessionId(session), subject: session)), Destroy)
+             select Ref(Some(window))).Bracket().OnMainThread,
+            static cell => cell.Exchange(static _ => None).Bind(prior => prior.Traverse(static window => Destroy(window.SessionId)).As().Map(unit)).OnMainThread)
+            .Map(cell => new RenderFrame(IO.lift(() => cell.Value), Some((doc, camera))));
 
     // --- [STATE]
 
-    public IO<Size> Size => Use(static (window, _) => Fin.Succ(window.Size()));
+    public IO<Size> Size => Use(static window => Fin.Succ(window.Size()));
 
-    internal IO<HashSet<Guid>> RequestedChannels => Use(static (window, _) => Fin.Succ(toHashSet(window.GetRequestedRenderChannels())));
+    internal IO<HashSet<Guid>> RequestedChannels => Use(static window => Fin.Succ(toHashSet(window.GetRequestedRenderChannels())));
 
     public IO<FrameChannels> Channels
-        => Use(static (window, _) =>
+        => Use(static window =>
             from requested in Fin.Succ(toSeq(window.GetRequestedRenderChannels()).Strict())
             let known = (RenderChannel.Standards.Map(static channel => channel.Id) + requested).Distinct().Strict()
             from shown in Showing(window, known)
@@ -129,7 +126,7 @@ public sealed class RenderFrame : IRenderedFrame {
             : known.Find(window.IsChannelShown);
 
     private IO<RhinoDoc> Document
-        => Use(static (window, owner) => Fin.Succ((window.SessionId, Document: owner.Map(static held => held.Document))))
+        => Use(window => Fin.Succ((window.SessionId, Document: _owner.Map(static held => held.Document))))
             .Bind(static row => row.Document.Map(static doc => IO.pure(doc)).IfNone(() => RenderSession.Find(row.SessionId)
                 .Bind(found => IO.lift(found.Bind(static held => held.Document).ToFin(Fault.Of(RhinoReason.Unavailable, row.SessionId))))));
 
@@ -155,71 +152,74 @@ public sealed class RenderFrame : IRenderedFrame {
     private static FrameAdjustment Current(LinearWorkflow workflow, Dithering dithering)
         => new(workflow.PostProcessGamma, dithering.Enabled ? dithering.Method : Dithering.Methods.None) { GammaEnabled = workflow.PostProcessGammaOn };
 
-    public IO<Unit> Rendering(bool on) => Use((window, _) => Try.lift(() => window.SetIsRendering(on)).Run());
+    public IO<Unit> Rendering(bool on) => Use(window => Try.lift(() => window.SetIsRendering(on)).Run());
 
     public IO<Unit> Progress(string text, float fraction)
-        => Use((window, _) => Fault.Unless(fraction is >= 0f and <= 1f, RhinoReason.OutOfRange, fraction)
+        => Use(window => Fault.Unless(fraction is >= 0f and <= 1f, RhinoReason.OutOfRange, fraction)
             .Bind(_ => Try.lift(() => window.SetProgress(text, fraction)).Run()));
 
     public IO<Unit> Invalidate(Option<Rectangle> region = default)
-        => Use((window, _) => region.Match(
+        => Use(window => region.Match(
             Some: area => Fault.Unless(RenderRegion.Fits(area, window.Size()), RhinoReason.OutOfRange, area)
                 .Bind(_ => Try.lift(() => window.InvalidateArea(area)).Run()),
             None: () => Try.lift(window.Invalidate).Run()));
 
     public IO<Unit> Output(Rectangle region)
-        => Use((window, _) => Fault.Unless(RenderRegion.Fits(region, window.Size()), RhinoReason.OutOfRange, region)
+        => Use(window => Fault.Unless(RenderRegion.Fits(region, window.Size()), RhinoReason.OutOfRange, region)
             .Bind(_ => Try.lift(() => window.SetRenderOutputRect(region)).Run()));
 
     // --- [CHANNELS]
 
     public IO<Unit> Add(params Seq<RenderChannel> channels)
-        => Use((window, owner) =>
+        => Use(window =>
             from missing in Fin.Succ(channels.Filter(channel => !window.IsChannelAvailable(channel.Id)).Distinct().Strict())
-            let wired = owner.Filter(_ => missing.Exists(static channel => channel.Wireframe))
+            let wired = _owner.Filter(_ => missing.Exists(static channel => channel.Wireframe))
             from wires in wired.Traverse(held => Wired(window, held.Document, held.Camera)).As()
             from added in Calls.Each(missing.Filter(channel => wired.IsNone || !channel.Wireframe), (channel, index) => Added(window, channel, index))
             select unit).OnMainThread;
 
     public IO<Unit> Show(RenderChannel channel)
-        => Use((window, _) => Native.Value<byte>(channel, _ => HostNative.rhino_render_window_channel_show(window.SessionId, channel.Id), window).Map(static _ => unit))
+        => Use(window => Native.Value<byte>(channel, _ => HostNative.rhino_render_window_channel_show(window.SessionId, channel.Id), window).Map(static _ => unit))
             .OnMainThread;
 
-    public IO<(float Least, float Most)> Range(RenderWindow.StandardChannels channel) => Use((window, _) => Opened(window, channel, static opened => Fin.Succ(Ends(opened))));
+    public IO<(float Least, float Most)> Range(RenderWindow.StandardChannels channel) => Use(window => Opened(window, channel, static opened => Fin.Succ(Ends(opened))));
 
     // --- [PIXELS]
 
     public IO<Memory2D<float>> Read(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
-        => Use((window, _) => Interleaved(window, channel, region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));
+        => Use(window => Interleaved(window, channel, region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));
 
     public IO<Memory2D<float>> ReadSamples(RenderWindow.StandardChannels channel, Option<Rectangle> region = default)
-        => Use((window, _) => Samples(window, channel, region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));
+        => Use(window => Samples(window, channel, region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));
 
-    internal IO<PixelFrame> ReadColor(PixelExtent extent, PixelContent content)
-        => Use((window, _) =>
-            from area in Fault.Unless(window.Size() == new Size(extent.Width, extent.Height), RhinoReason.Unavailable, extent)
-                .Map(_ => new Rectangle(0, 0, extent.Width, extent.Height))
-            let channel = new RenderChannel.Standard(RenderWindow.StandardChannels.RGBA)
-            from frame in Native.Available && window.SessionId != Guid.Empty
-                ? Try.lift(() => new PixelFrame(default, extent, extent, content, block =>
-                    ignore(RenderChannel.Read(channel, Source(window, channel.Id), area, block).ThrowIfFail()))).Run()
-                : Interleaved(window, channel.Channel, area).Map(read => FrameLayers.Framed(read, content, extent, extent))
-            select frame);
+    internal IO<FrameSource> Capture(PixelContent content, Seq<GuideRole> requested, Option<Rectangle> window)
+        => Use(live => {
+            Rectangle area = new(System.Drawing.Point.Empty, live.Size());
+            RenderChannel.Standard rgba = RenderChannel.Rgba;
+            return from extent in PixelExtent.Validated(area.Width, area.Height)
+                   from light in Native.Available && live.SessionId != Guid.Empty
+                       ? Try.lift(() => new PixelFrame(default, extent, extent, content, block =>
+                           ignore(RenderChannel.Read(rgba, Source(live, rgba.Id), area, block).ThrowIfFail()))).Run()
+                       : Interleaved(live, rgba.Channel, area).Map(read => FrameLayers.Framed(read, content, extent, extent))
+                   from guides in requested.Filter(role => live.IsChannelAvailable(role.Channel.Id)).Traverse(role =>
+                       Interleaved(live, role.Channel.Channel, area).Map(read => (role, FrameLayers.Framed(read, new PixelContent.Values(), extent, extent)))).As()
+                   select new FrameSource(light, guides, window.IfNone(area));
+        });
 
-    public IO<bool> Has(RenderChannel channel) => Use((window, _) => Fin.Succ(window.IsChannelAvailable(channel.Id)));
+    public IO<bool> Has(RenderChannel channel) => Use(window => Fin.Succ(window.IsChannelAvailable(channel.Id)));
 
     public IO<Memory2D<byte>> Read(RenderChannel.Custom channel, Option<Rectangle> region = default)
-        => Use((window, _) => RenderChannel.Pixels(channel, Source(window, channel.Id), region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));
+        => Use(window => RenderChannel.Pixels(channel, Source(window, channel.Id), region.IfNone(() => new Rectangle(System.Drawing.Point.Empty, window.Size()))));
 
     public IO<Unit> Write(RenderWindow.StandardChannels channel, Rectangle region, ReadOnlyMemory2D<float> pixels)
-        => Use((window, _) => Native.Available && window.SessionId != Guid.Empty
+        => Use(window => Native.Available && window.SessionId != Guid.Empty
             ? RenderChannel.Pixels(new RenderChannel.Standard(channel), Source(window, RenderWindow.ChannelId(channel)), region, pixels)
             : Opened(window, channel, opened => RenderChannel.Written(opened, region, pixels)));
 
-    public IO<Unit> Write(RenderChannel.Custom channel, Rectangle region, ReadOnlyMemory2D<byte> pixels) => Use((window, _) => RenderChannel.Pixels(channel, Source(window, channel.Id), region, pixels));
+    public IO<Unit> Write(RenderChannel.Custom channel, Rectangle region, ReadOnlyMemory2D<byte> pixels) => Use(window => RenderChannel.Pixels(channel, Source(window, channel.Id), region, pixels));
 
     public unsafe IO<Memory2D<byte>> Run(EffectRun run)
-        => Use((window, _) => RenderChannel.Block(run, run.Region, run.Output.PixelBytes, None, pixels => Ran(window, run, pixels), window)).OnMainThread;
+        => Use(window => RenderChannel.Block<byte>(run, run.Region, run.Output.PixelBytes, None, pixels => Ran(window, run, pixels), window)).OnMainThread;
 
     // --- [FILES]
 
@@ -230,9 +230,9 @@ public sealed class RenderFrame : IRenderedFrame {
         => from named in output.Resolve(doc, files.Map(file => new OutputName(output.Scope + file.Parts, output.Version, [], None, file.Extension)))
            from rows in IO.lift(named.Zip(files).Traverse(static pair => NamePart.From(Guid.CreateVersion7().ToString("N", CultureInfo.InvariantCulture))
                .Map(scratch => (Target: pair.First.Path, Staged: pair.First.Path.Folder[scratch, pair.Second.Extension], pair.Second.Write))).As())
-           from published in (from written in rows.MapM(static row => row.Write(row.Staged))
-                              from together in FilePublication.Together(rows.Map(static row => (row.Staged, row.Target)), output.Mode)
-                              select unit).Ensuring(rows.MapM(static row => IO.lift(() => File.Delete(row.Staged))).Map(static _ => unit))
+           from published in (rows.IterM(static row => row.Write(row.Staged))
+               >> FilePublication.Together(rows.Map(static row => (row.Staged, row.Target)), output.Mode))
+               .Ensuring(Calls.Each(rows.Map(static row => IO.lift(() => File.Delete(row.Staged)))))
            select named;
 
     public unsafe IO<Unit> Write(FrameSave save, FilePath path)
@@ -244,7 +244,7 @@ public sealed class RenderFrame : IRenderedFrame {
         };
 
     private unsafe IO<Unit> Filed(FilePath path, Option<Guid> renderer, FileWrite write)
-        => Use((window, _) => Native.Value<rhino_render_file_result>(path, result => Native.Sent(path, text => write(window, text, result)), window)
+        => Use(window => Native.Value<rhino_render_file_result>(path, result => Native.Sent(path, text => write(window, text, result)), window)
             .Bind(Conversions.Known)
             .Bind(written => written switch {
                 rhino_render_file_result.success => Fin.Succ(unit),
@@ -260,28 +260,23 @@ public sealed class RenderFrame : IRenderedFrame {
 
     // --- [INTEROP]
 
-    private IO<T> Use<T>(Func<RenderWindow, Option<(RhinoDoc Document, CameraView Camera)>, Fin<T>> operate)
-        => _window.Match(
-            Left: borrowed => IO.lift(() => Operated(Some(borrowed), None, operate)),
-            Right: owned => owned.ValueIO.Bind(held => IO.lift(() =>
-                Operated(held.Map(static row => row.Window), held.Map(static row => (row.Document, row.Camera)), operate))).OnMainThread);
-
-    private static Fin<T> Operated<T>(
-        Option<RenderWindow> found, Option<(RhinoDoc Document, CameraView Camera)> owner, Func<RenderWindow, Option<(RhinoDoc Document, CameraView Camera)>, Fin<T>> operate)
-        => found.Bind(static window => window.SessionId == Guid.Empty ? Some(window) : Optional(RenderWindow.FromSessionId(window.SessionId))).Match(
-            Some: window => Kept(operate(window, owner), window),
-            None: static () => Fault.Of(RhinoReason.Unavailable, typeof(RenderFrame)));
-
-    private static Fin<T> Kept<T>(Fin<T> answer, RenderWindow window) {
-        GC.KeepAlive(window);
-        return answer;
+    private IO<T> Use<T>(Func<RenderWindow, Fin<T>> operate) {
+        IO<T> read = _window.Bind(found => IO.lift(() => found
+            .Bind(static held => held.SessionId == Guid.Empty ? Some(held) : Optional(RenderWindow.FromSessionId(held.SessionId)))
+            .ToFin(Fault.Of(RhinoReason.Unavailable, typeof(RenderFrame)))
+            .Bind(window => {
+                Fin<T> result = operate(window);
+                GC.KeepAlive(window);
+                return result;
+            })));
+        return _owner.IsSome ? read.OnMainThread : read;
     }
 
     private static Fin<Unit> Added(RenderWindow window, RenderChannel channel, int index)
         => channel switch {
             RenderChannel.Standard { Channel: var standard } => Fault.Unless(window.AddChannel(standard), RhinoReason.Declined, channel, index),
             RenderChannel.Custom custom => Fault.Unless(custom.PixelSize > 0, RhinoReason.OutOfRange, custom, index)
-                .Bind(_ => Native.Value<byte>(custom, _ => HostNative.rhino_render_window_channel_add(window.SessionId, custom.Id, (uint)custom.PixelSize), window))
+                .Bind(_ => Native.Value<Unit>(custom, _ => HostNative.rhino_render_window_channel_add(window.SessionId, custom.Id, (uint)custom.PixelSize), window))
                 .Map(static _ => unit),
         };
 

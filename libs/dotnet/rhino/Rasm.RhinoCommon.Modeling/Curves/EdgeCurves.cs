@@ -26,19 +26,17 @@ public sealed record EdgeCurves(EdgeFilter Filter) : IOperation<GeometryBase, Sh
     public IO<Shapes<Curve>> Run(Conditions conditions, GeometryBase geometry)
         => Calls.OnGeometry([geometry],
             (from edges in geometry switch {
-                Brep brep => IO.lift(() => Brepped(brep)),
                 Mesh mesh => IO.lift(() => Meshed(mesh)),
                 SubD subd => IO.lift(() => Subdivided(subd))
                     .Bind(rows => when(!rows.IsEmpty, IO.lift(() => subd.UpdateSurfaceMeshCache(lazyUpdate: true)).Map(unit)).As().Map(_ => rows)),
-                _ => Scopes.Acquired(new BrepConversion().Run(conditions, geometry).Bind(static converted => converted.Only))
-                    .Bind(brep => IO.lift(() => Brepped(brep))),
+                _ => BrepConversion.Scoped(geometry).Bind(brep => IO.lift(() => Brepped(brep))),
             }
-             from curves in Scopes.Transfer(edges.Map(static edge => Scopes.Transfer(edge.Piece, piece =>
+             let curves = Scopes.Transfer(edges.Map(static edge => Scopes.Transfer(edge.Piece, piece =>
                  when(edge.Reversed, Calls.Accepted(piece.Reverse)).As().Map(_ => piece))))
              from made in Join.Match(
-                 Some: joiner => Scopes.Acquired(IO.pure(curves)).Bind(pieces => joiner.Run(conditions, pieces))
+                 Some: joiner => Scopes.Acquired(curves).Bind(pieces => joiner.Run(conditions, pieces))
                      .Map(joined => joined with { Sources = joined.Sources.Map(inputs => inputs.Map(input => edges[input].Index).Strict()).Strict() }),
-                 None: () => IO.pure(new Shapes<Curve>(curves) { Sources = edges.Map(static edge => Seq(edge.Index)).Strict() }))
+                 None: () => curves.Map(pieces => new Shapes<Curve>(pieces) { Sources = edges.Map(static edge => Seq(edge.Index)).Strict() }))
              select made).Bracket());
 
     private Fin<Seq<(int Index, bool Reversed, IO<Curve> Piece)>> Brepped(Brep brep) {

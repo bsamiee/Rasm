@@ -26,9 +26,9 @@ public sealed class UnsharedGateRule() : CompilationStartAnalyzer(Descriptors.Un
                 IArgumentOperation { Parameter.Ordinal: 0, Parent: IInvocationOperation call } => IsOneOf(call.TargetMethod, lockCalls),
                 _ => false,
             };
-        bool IsUnsharedLocal(IOperation gate)
+        bool IsUnsharedLocal(IOperation gate, CancellationToken cancellation)
             => SkipConversions(gate) is ILocalReferenceOperation { Local: { RefKind: RefKind.None } local }
-            && Root(gate).Descendants().OfType<IVariableDeclaratorOperation>().FirstOrDefault(declaration => IsSame(declaration.Symbol, local)) is { } declaration
+            && host.Declaration(local, cancellation, gate.SemanticModel) is IVariableDeclaratorOperation declaration
             && References(gate, local).Where(static read => !IsInside<INameOfOperation>(read)).ToImmutableArray() is var reads
             && (declaration.Initializer is { Value: var initial }
                 ? IsNewGate(initial) && reads.All(read => IsLocked(read) && ContainingBody(read) == ContainingBody(declaration))
@@ -36,13 +36,13 @@ public sealed class UnsharedGateRule() : CompilationStartAnalyzer(Descriptors.Un
                     && write.Parent is ISimpleAssignmentOperation { Target: var target, Value: var assigned } && target == write
                     && IsNewGate(assigned) && ContainingBody(write) == ContainingBody(declaration)
                     && reads.Where(read => read != write).All(read => IsLocked(read) && ContainingBody(read) == ContainingBody(declaration)));
-        IEnumerable<Diagnostic> Find(IOperation? gate)
-            => gate is not null && (IsNewGate(gate) || IsUnsharedLocal(gate))
+        IEnumerable<Diagnostic> Find(IOperation? gate, CancellationToken cancellation)
+            => gate is not null && (IsNewGate(gate) || IsUnsharedLocal(gate, cancellation))
                 ? [Diagnostic.Create(Descriptors.UnsharedGate, gate.Syntax.GetLocation(), gate.Syntax)]
                 : [];
         return [
-            new AnalyzerAction.Operation([OperationKind.Lock], (operation, _) => Find(((ILockOperation)operation).LockedValue)),
-            new AnalyzerAction.MemberReference(acquires, (operation, _) => Find(operation is IInvocationOperation call ? Receiver(call) : null)),
+            new AnalyzerAction.Operation([OperationKind.Lock], (operation, analysis) => Find(((ILockOperation)operation).LockedValue, analysis.CancellationToken)),
+            new AnalyzerAction.MemberReference(acquires, (operation, analysis) => Find(operation is IInvocationOperation call ? Receiver(call) : null, analysis.CancellationToken)),
         ];
     }
 }
@@ -67,7 +67,7 @@ public sealed class ReadThenSwapRule() : CompilationStartAnalyzer(Descriptors.Re
         bool IsInTransaction(IInvocationOperation call, IOperation receiver)
             => IsSame(receiver.Type, reference)
             && CallGraph.EnclosingFunction(call) is IAnonymousFunctionOperation function
-            && LanguageExtSymbols.DelegateArgument(function) is { Parent: IInvocationOperation transaction } && IsOneOf(transaction.TargetMethod, package.Transactions);
+            && SourceOperations.DelegateArgument(function) is { Parent: IInvocationOperation transaction } && IsOneOf(transaction.TargetMethod, package.Transactions);
         IOperation? EarlierRead(IInvocationOperation call, IOperation receiver, DataFlow flow, CancellationToken token) {
             ImmutableArray<IAnonymousFunctionOperation> transitions = [.. call.Arguments.Select(static argument => Lambda(argument.Value)).OfType<IAnonymousFunctionOperation>()];
             bool replacesValue = call.TargetMethod.Name is "Clear" or "writeIO"

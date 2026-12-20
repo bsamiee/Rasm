@@ -35,15 +35,18 @@ static_assert(__builtin_offsetof(metal_flow_parameters, shutter) == 0U && __buil
 #include "color.h"
 #include "geometry.h"
 #include "hash.h"
-#include "projections.h"
 #include "sampling.h"
 
 namespace shading {
 
+// --- [CONSTANTS] -----------------------------------------------------------------------
+
 constexpr metal::sampler flow_linear(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::linear);
 constexpr metal::sampler flow_nearest(metal::coord::pixel, metal::address::clamp_to_edge, metal::filter::nearest);
 
-static inline auto flow_tile_position(const uint2 id, const uint at, const uint side) -> uint2 { return id * side + uint2(at % side, at / side); }
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [HISTORY]
 
 static inline auto ycocg_encode(const float3 rgb) -> float3 {
     const float co = rgb.r - rgb.b;
@@ -60,13 +63,17 @@ static inline auto ycocg_decode(const float3 ycocg) -> float3 {
 }
 
 static inline auto clamp_history_aabb(const float3 history, const float3 low, const float3 high) -> float3 {
-    const float3 center = 0.5F * (low + high);
-    const float3 extent = metal::max(0.5F * (high - low), float3(FLT_EPSILON));
+#pragma METAL fp math_mode(safe)
+    const float3 center = 0.5F * low + 0.5F * high;
+    const float3 extent = 0.5F * high - 0.5F * low;
     const float3 offset = history - center;
-    const float3 unit = metal::abs(offset) / extent;
-    const float reach = metal::max3(unit.x, unit.y, unit.z);
-    return reach > 1.0F ? center + offset / reach : history;
+    const bool3 open = extent > 0.0F;
+    const float3 limit = metal::select(metal::select(float3(INFINITY), float3(0.0F), offset == 0.0F), metal::abs(offset) / metal::select(float3(1.0F), extent, open), open);
+    const float reach = metal::max3(limit.x, limit.y, limit.z);
+    return reach > 1.0F ? metal::clamp(center + offset / reach, low, high) : history;
 }
+
+// --- [VELOCITY]
 
 template <typename Motion>
 static inline auto flow_velocity(const float2 offset, const Motion record) -> float4 {
@@ -86,6 +93,8 @@ static inline auto flow_camera_velocity(const Depth depth, const Motion record, 
     };
     return depth.covers(center) || depth.metric() ? motion() : float4(0.0F);
 }
+
+static inline auto flow_tile_position(const uint2 tile, const uint index, const uint side) -> uint2 { return tile * side + uint2(index % side, index / side); }
 
 template <typename Motion>
 static inline auto flow_camera_maximum(const metal::texture2d<float, metal::access::read> velocity, const Motion record, const uint2 id, const uint lane, const uint lanes) -> float4 {
@@ -108,6 +117,8 @@ static inline auto flow_camera_peak(const Depth depth, const uint2 id, const uin
     return float4(chosen.xy, flow_distance(depth, sample_position(flow_tile_position(id, uint(chosen.w), side))), chosen.z);
 }
 
+// --- [RECONSTRUCTION]
+
 template <typename Depth, typename Motion>
 static inline auto flow_camera_blur(const metal::texture2d<float> source,
     const metal::texture2d<float, metal::access::read> velocity,
@@ -120,19 +131,28 @@ static inline auto flow_camera_blur(const metal::texture2d<float> source,
     const float2 at = sample_position(id);
     const float4 original = source.sample(flow_nearest, at);
     const auto blurred = [&] {
+        constexpr float2 reconstruction(0.5F, 1.5F);
+        const uint2 extent = depth.extent();
         const float center_depth = flow_distance(depth, at);
         const auto tolerance = [&](const float other) {
             const float near = metal::min(center_depth, other);
             return depth.metric() && metal::isfinite(near) ? metal::max(depth.range.discontinuity, 0.08F * near) : depth.range.discontinuity;
         };
         const auto separation = [&](const float other) { return depth.metric() && !metal::isfinite(center_depth) && !metal::isfinite(other) ? 0.0F : (other - center_depth) * depth.range.direction; };
-        const int2 tile = int2(id / record.tile);
-        constexpr uint diameter = 3U;
-        const float2 strongest = fold(0U, diameter * diameter, 1U, center.xy, [&](const uint index, const float2 held) {
-            const int2 relative = int2(index % diameter, index / diameter) - int2(diameter / 2U);
-            const float4 candidate = clamped(maximum, tile + relative);
-            const bool visible = candidate.w > 0.0F && separation(candidate.z) <= tolerance(candidate.z);
-            return visible && metal::length_squared(candidate.xy) > metal::length_squared(held) ? candidate.xy : held;
+        const float2 last_tile = float2(texture_extent(maximum) - 1U);
+        const float reach = record.reach * (0.5F + 0.25F * float(HALF_EPSILON)) + reconstruction.y;
+        const auto tile_at = [&](const float2 p) { return uint2(metal::clamp(metal::floor(p / float(record.tile)), 0.0F, last_tile)); };
+        const uint2 first = tile_at(at - reach);
+        const uint2 window = tile_at(at + reach) - first + 1U;
+        const float2 strongest = fold(0U, window.x * window.y, 1U, center.xy, [&](const uint index, const float2 held) {
+            const uint2 tile = first + uint2(index % window.x, index / window.x);
+            const float4 candidate = maximum.read(tile);
+            const float speed = metal::length_squared(candidate.xy);
+            const float2 low = float2(tile * record.tile);
+            const float2 high = metal::min(low + float(record.tile), float2(extent));
+            const float limit = 0.5F * metal::sqrt(speed) + reconstruction.y;
+            const bool reaches = metal::distance_squared(at, metal::clamp(at, low, high)) <= limit * limit;
+            return candidate.w > 0.0F && speed > metal::length_squared(held) && reaches && separation(candidate.z) <= tolerance(candidate.z) ? candidate.xy : held;
         });
         const float divergence = metal::saturate(metal::length(strongest - center.xy) / metal::max(metal::length(strongest), FLT_MIN));
         const float2 streak = metal::mix(strongest, center.xy, divergence * metal::smoothstep(0.25F, 1.5F, metal::length(center.xy)));
@@ -140,14 +160,13 @@ static inline auto flow_camera_blur(const metal::texture2d<float> source,
         const float desired = depth.metric() ? metal::max(8.0F, 2.0F * metal::ceil(length)) : 1.0F + metal::ceil(length);
         const uint count = desired < float(record.taps) ? uint(desired) : record.taps;
         const float jitter = depth.metric() ? unit_draws(int4(int2(id), 0, 0), 0x4D6F7469U).x : ign_dither(float2(id));
-        const uint2 extent = depth.extent();
         const auto tap = [&](const float2 p, const float t) {
-            const float3 sampled = clamped(velocity, int2(metal::floor(p))).xyz;
+            const float3 sampled = velocity.read(uint2(p)).xyz;
             const float other = flow_distance(depth, p);
             const float gap = separation(other);
             const float limit = tolerance(other);
             const float occlusion = 1.0F - metal::smoothstep(0.25F * limit, limit, metal::max(gap, 0.0F));
-            const float supported = 1.0F - metal::smoothstep(0.5F, 1.5F, metal::abs(t - 0.5F) * length - metal::length(sampled.xy) * 0.5F);
+            const float supported = 1.0F - metal::smoothstep(reconstruction.x, reconstruction.y, metal::abs(t - 0.5F) * length - metal::length(sampled.xy) * 0.5F);
             const float coverage = gap < 0.0F ? supported : metal::max(supported, 1.0F - divergence);
             return sampled.z * occlusion * coverage * (1.0F - metal::abs(2.0F * t - 1.0F) * (depth.metric() ? 0.35F : 0.5F));
         };
@@ -161,9 +180,9 @@ static inline auto flow_camera_blur(const metal::texture2d<float> source,
             });
             return sum[0] / sum[1].x;
         };
-        return !depth.metric() || length > 0.25F ? accumulated() : original;
+        return length > (depth.metric() ? 0.25F : 0.0F) ? accumulated() : original;
     };
-    return center.z > 0.0F && record.taps > 1U ? blurred() : original;
+    return record.reach > 0.0F && record.shutter > 0.0F && record.taps > 1U ? blurred() : original;
 }
 
 }

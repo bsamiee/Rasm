@@ -1,6 +1,10 @@
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AppKit;
+using Eto.Drawing;
+using Eto.Forms;
+using Rasm.Eto;
+using Rasm.Eto.Panes;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
@@ -8,14 +12,12 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.RhinoCommon.Widgets;
-using Rasm.Traversals;
+using Rasm.RhinoCommon.Widgets.Pictures;
 using Rasm.Skia.Editing;
-using Rasm.Eto;
-using Rasm.Eto.Panes;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
@@ -30,11 +32,14 @@ internal sealed partial class ViewportArea : IDisposable {
 
     // --- [STATE]
 
-    private sealed record Held {
-        internal HashMap<Key, (RhinoView View, Option<nint> Content)> Views { get; init; }
-        internal HashMap<Key, (float Darkest, float Lightest)> Beneath { get; init; }
-        internal bool Moving { get; init; }
+    private sealed record Seat(RhinoView View, Option<nint> Content) {
+        internal (float Darkest, float Lightest) Tones { get; init; } = Shades(View);
+
+        internal Option<CameraSample> Camera(HashMap<uint, CameraSample> pictures)
+            => pictures.Find(View.RuntimeSerialNumber).Filter(sample => sample.Viewport == View.ActiveViewportID);
     }
+
+    private sealed record Held(HashMap<Key, Seat> Views = default, bool Moving = false);
 
     private enum GET_ANCESTOR_FLAGS : uint {
         GA_ROOT = 2,
@@ -47,7 +52,7 @@ internal sealed partial class ViewportArea : IDisposable {
     private readonly Atom<HashMap<uint, CameraSample>> _pictures;
     private readonly Func<HostSignal, IO<bool>> _sent;
     private readonly EnvIO _watched = EnvIO.New(token: CancellationToken.None);
-    private readonly Ref<Option<Owned<Unit>>> _windows = Ref(Option<Owned<Unit>>.None);
+    private readonly Ref<Option<Owned<Seq<Window>>>> _windows = Ref(Option<Owned<Seq<Window>>>.None);
     private readonly Atom<Held> _held = Atom(new Held());
     private readonly Atom<(HashMap<Key, StageRegion> Regions, HashMap<Key, (Point3d World, SKPoint Screen)> Targets)> _layout =
         Atom((HashMap<Key, StageRegion>(), HashMap<Key, (Point3d World, SKPoint Screen)>()));
@@ -55,7 +60,7 @@ internal sealed partial class ViewportArea : IDisposable {
     private ViewportArea(RhinoDoc doc, PaneHost host, Func<RhinoView, bool> viewports, IO<HashMap<Key, Point3d>> targets,
         Atom<HashMap<uint, CameraSample>> pictures, Func<HostSignal, IO<bool>> sent) {
         (_doc, _host, _viewports, _targets, _pictures, _sent) = (doc, host, viewports, targets, pictures, sent);
-        Frames = new FramedPanes(doc, viewports, sent, Target);
+        Frames = new FramedPanes(doc, viewports, sent, Target, _watched);
     }
 
     internal FramedPanes Frames { get; }
@@ -67,10 +72,7 @@ internal sealed partial class ViewportArea : IDisposable {
         => Scopes.Transfer(() => new ViewportArea(doc, host, viewports, targets, pictures, sent),
             area => (area.Watches >> area.Covered).Scoped(Some(area._watched)).Map(_ => area));
 
-    public void Dispose() {
-        _watched.Dispose();
-        Frames.Dispose();
-    }
+    public void Dispose() => _watched.Dispose();
 
     // --- [STAGE]
 
@@ -91,9 +93,9 @@ internal sealed partial class ViewportArea : IDisposable {
            select measured with { Regions = regions, Moving = held.Moving, Targets = projected.Map(static target => target.Screen) };
 
     private static ToneField Beneath(Held held, HashMap<uint, CameraSample> pictures, StageRegion region) {
-        (float Darkest, float Lightest) shades = held.Beneath.Find(region.Key).IfNone((0f, 1f));
-        return held.Views.Find(region.Key).Bind(seat => pictures.Find(seat.View.RuntimeSerialNumber)
-                .Filter(sample => sample.Viewport == seat.View.ActiveViewportID)).Bind(static sample => sample.Tones)
+        Option<Seat> seat = held.Views.Find(region.Key);
+        (float Darkest, float Lightest) shades = seat.Map(static found => found.Tones).IfNone((0f, 1f));
+        return seat.Bind(found => found.Camera(pictures)).Bind(static sample => sample.Tones)
             .Match<ToneField>(
                 Some: grid => grid with { Bounds = SKRect.Create(grid.Bounds.Location + region.Frame.Location, grid.Bounds.Size), Outside = Some(shades) },
                 None: () => new ToneField.Uniform(shades.Darkest, shades.Lightest));
@@ -103,8 +105,7 @@ internal sealed partial class ViewportArea : IDisposable {
     private Option<(SKImage Image, SKRect Frame)> Backdrop(Key region, SKRect pane, GraphiteDevice device)
         => from seat in _held.Value.Views.Find(region)
            from view in Region(region)
-           from sample in _pictures.Value.Find(seat.View.RuntimeSerialNumber)
-           where sample.Viewport == seat.View.ActiveViewportID
+           from sample in seat.Camera(_pictures.Value)
            from surface in sample.Surface
            let frame = SKRect.Create(view.Frame.Left + surface.Frame.Left * view.Frame.Width, view.Frame.Top + surface.Frame.Top * view.Frame.Height,
                surface.Frame.Width * view.Frame.Width, surface.Frame.Height * view.Frame.Height)
@@ -176,13 +177,10 @@ internal sealed partial class ViewportArea : IDisposable {
     // --- [COVERS]
 
     private IO<Unit> Covered
-        => from views in IO.lift(() => toSeq(_doc.Views.GetViewList(ViewTypeFilter.All)).Filter(_viewports)
-               .Map(view => (Key: (Key)new Key.Ordinal(view.RuntimeSerialNumber), Seat: (View: view, Content: Viewports.Content(view))))
-               .Strict())
-           let held = toHashMap(views)
-           let beneath = held.Map(static seat => Shades(seat.View))
-           let moving = views.Exists(static seat => seat.Seat.View.InDynamicViewChange)
-           from kept in _held.SwapIO(prior => prior with { Views = held, Beneath = beneath, Moving = moving })
+        => from held in IO.lift(() => toHashMap(toSeq(_doc.Views.GetViewList(ViewTypeFilter.All)).Filter(_viewports)
+               .Map(static view => (Key: (Key)new Key.Ordinal(view.RuntimeSerialNumber), Seat: new Seat(view, Viewports.Content(view))))))
+           let next = new Held(held, held.Exists(static (_, seat) => seat.View.InDynamicViewChange))
+           from kept in _held.SwapIO(_ => next)
            from covered in _host switch {
                PaneHost.AppKit appKit when OperatingSystem.IsMacOS() => Covering(appKit.Host, held),
                PaneHost.Raster raster => Owning(raster.Host, held),
@@ -190,18 +188,21 @@ internal sealed partial class ViewportArea : IDisposable {
            }
            select unit;
 
-    private IO<Unit> Owning(RasterPaneHost host, HashMap<Key, (RhinoView View, Option<nint> Content)> views)
+    private IO<Unit> Owning(RasterPaneHost host, HashMap<Key, Seat> views)
         => from main in IO.lift(() => RhinoEtoApp.MainWindowForDocument(_doc))
            let regions = views.Map(seat => (Owner: OperatingSystem.IsWindows() && seat.View.Floating ? Root(main, seat.View) : main, Frame: Logical(seat.View.ScreenRectangle)))
            from watched in when(OperatingSystem.IsWindows(), Windowed(toSeq(regions.Values).Map(static region => region.Owner).Add(main))).As()
            from covered in host.Cover(main, regions)
            select unit;
 
-    private IO<Unit> Windowed(Seq<Eto.Forms.Window> owners)
-        => Scopes.Replace(_windows, Monoid.combine(toSeq(owners.DistinctBy(static owner => owner.NativeHandle)).Map(static owner =>
-                HostEvent.Of<EventArgs>(handler => owner.LocationChanged += handler, handler => owner.LocationChanged -= handler).Signal()
-                + HostEvent.Of<EventArgs>(handler => owner.SizeChanged += handler, handler => owner.SizeChanged -= handler).Signal()))
-            .PerTurn().Within(_ => Covered)).Scoped(Some(_watched)).Map(unit);
+    private IO<Unit> Windowed(Seq<Window> owners) {
+        Seq<Window> windows = toSeq(owners.DistinctBy(static owner => owner.NativeHandle)).Strict();
+        return _windows.Value.Exists(current => current.Value == windows) ? unitIO
+            : Scopes.Replace(_windows, Monoid.combine(windows.Map(static owner =>
+                    HostEvent.Of<EventArgs>(handler => owner.LocationChanged += handler, handler => owner.LocationChanged -= handler).Signal()
+                    + HostEvent.Of<EventArgs>(handler => owner.SizeChanged += handler, handler => owner.SizeChanged -= handler).Signal()))
+                .PerTurn().Within(_ => Covered).Map(_ => windows)).Scoped(_watched).Map(unit);
+    }
 
     private IO<Unit> Watches
         => from viewed in (Viewed(static handler => RhinoView.Create += handler, static handler => RhinoView.Create -= handler).Signal()
@@ -218,8 +219,8 @@ internal sealed partial class ViewportArea : IDisposable {
            from shaded in (RhinoAppearance.Changed + HostEvent.Of<DisplayModeChangedEventArgs>(
                    static handler => DisplayPipeline.DisplayModeChanged += handler, static handler => DisplayPipeline.DisplayModeChanged -= handler)
                .Choose(args => Optional(args.Viewport?.ParentView).Bind(Of)).Signal())
-               .PerTurn().Within(_ => _held.ValueIO.Map(static held => held.Views.Map(static seat => Shades(seat.View)))
-                   .Bind(shades => _held.SwapIO(prior => prior with { Beneath = shades })).Bind(_ => Restaged))
+               .PerTurn().Within(_ => _held.ValueIO.Map(static held => held.Views.Map(static seat => seat with { Tones = Shades(seat.View) }))
+                   .Bind(seats => _held.SwapIO(prior => prior with { Views = seats })).Bind(_ => Restaged))
            from drawn in HostEvent.Of<DrawEventArgs>(static handler => DisplayPipeline.DrawForeground += handler, static handler => DisplayPipeline.DrawForeground -= handler)
                .Choose(args => Optional(args.Viewport.ParentView).Bind(Of))
                .Choose(_ => Some(_held.Value.Views.Exists(static (_, seat) => seat.View.InDynamicViewChange)).Filter(moving => moving != _held.Value.Moving))
@@ -238,14 +239,14 @@ internal sealed partial class ViewportArea : IDisposable {
             .Map(static icon => 2f * icon.axis_length + 4f * icon.label_radius);
 
     [SupportedOSPlatform("macos")]
-    private static IO<Unit> Covering(AppKitPaneHost host, HashMap<Key, (RhinoView View, Option<nint> Content)> views)
+    private static IO<Unit> Covering(AppKitPaneHost host, HashMap<Key, Seat> views)
         => host.Cover(
             toSeq(views.Values).Filter(static seat => !seat.View.Floating).Choose(static seat => seat.Content.Bind(Viewports.Viewed))
                 .Choose(static view => Optional(view.Window)).Head,
             toHashMap(views.AsIterable().Choose(static seat => seat.Value.Content.Bind(Viewports.Viewed).Map(content => (seat.Key, content)))));
 
     [SupportedOSPlatform("windows")]
-    private static Eto.Forms.Window Root(Eto.Forms.Window main, RhinoView view)
+    private static Window Root(Window main, RhinoView view)
         => GetAncestor(view.Handle, GET_ANCESTOR_FLAGS.GA_ROOT) switch {
             var root when root == main.NativeHandle => main,
             var root => Optional(Rhino.UI.Runtime.PlatformServiceProvider.Service).Bind(service => Optional(service.GetEtoWindow(root))).IfNone(main),
@@ -300,8 +301,8 @@ internal sealed partial class ViewportArea : IDisposable {
             .Fold((Darkest: 1f, Lightest: 0f), static (range, tone) => (float.Min(range.Darkest, tone), float.Max(range.Lightest, tone)));
     }
 
-    internal static Eto.Drawing.RectangleF Logical(System.Drawing.Rectangle device) {
-        Eto.Drawing.RectangleF screened = new(device.X, device.Y, device.Width, device.Height);
-        return screened / Eto.Forms.Screen.FromRectangle(screened).LogicalPixelSize;
+    internal static RectangleF Logical(System.Drawing.Rectangle device) {
+        RectangleF screened = new(device.X, device.Y, device.Width, device.Height);
+        return screened / Screen.FromRectangle(screened).LogicalPixelSize;
     }
 }

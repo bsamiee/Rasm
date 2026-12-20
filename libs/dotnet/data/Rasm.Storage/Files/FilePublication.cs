@@ -1,6 +1,7 @@
 using System.IO.Pipelines;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
+using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 
 namespace Rasm.Storage.Files;
@@ -43,13 +44,10 @@ public static partial class FilePublication {
                         from encoded in encode(staged)
                         from verified in RegularFile(staged)
                         from synced in Flushed(staged, durability)
-                        from moved in OffUi(Claimed(staged, path, mode, None))
-                            .Bind(claim => OffUi(claim.Clear)
-                                .Ensuring(RemoveScratchDir(scratchDir))
-                                .Ensuring(Flushed(path.Folder, durability)))
-                            .Uninterrupted
+                        from moved in OffUi(Claimed(staged, path, mode, None)).Bind(static claim => OffUi(claim.Clear)).Uninterrupted
                         select unit,
-                    static scratchDir => RemoveScratchDir(scratchDir).Uninterrupted)));
+                    (scratchDir, outcome) => RemoveScratchDir(scratchDir)
+                        .Ensuring(when(outcome.IsSucc, Flushed(path.Folder, durability)).As()))));
 
         static IO<Unit> RegularFile(FilePath staged)
             => OffUi(Identity(staged, follow: false).Bind(found => found.IsSome
@@ -78,10 +76,11 @@ public static partial class FilePublication {
                select value;
     }
 
-    internal static IO<Unit> PublishReady(FilePath staged, FilePath target, FileWriteMode mode, Durability durability)
-        => Answered(target, OffUi(Claimed(staged, target, mode, None))
-            .Bind(claim => OffUi(claim.Clear).Ensuring(Flushed(Seq(staged.Folder, target.Folder), durability)))
-            .Uninterrupted);
+    internal static IO<Unit> PublishReady(FilePath staged, FilePath target, FileWriteMode mode, Durability durability, Option<IO<Unit>> refused = default)
+        => refused.Fold(Answered(target, OffUi(Claimed(staged, target, mode, None))),
+                static (move, restore) => move.Ensuring(outcome => when(outcome.IsFail, restore).As()))
+            .Bind(claim => Answered(target, OffUi(claim.Clear).Ensuring(Flushed(Seq(staged.Folder, target.Folder), durability))))
+            .Uninterrupted;
 
     public static IO<Unit> Together(Seq<(FilePath Staged, FilePath Target)> files, FileWriteMode mode = FileWriteMode.CreateNew,
         Durability durability = Durability.ContentAndDirectory)
@@ -223,37 +222,6 @@ public static partial class FilePublication {
                     .Bracket())),
         };
 
-    public static IO<Option<(ulong VolumeId, ulong FileId)>> Identity(FilePath path, bool follow = false)
-        => IO.lift(() => PathIdentity(path, follow));
-
-    internal static Fin<Option<(ulong VolumeId, ulong FileId)>> PathIdentity(FilePath path, bool follow = false)
-        => OperatingSystem.IsWindows()
-            ? WindowsIdentity(path, follow)
-            : StatUnix(path, follow) switch {
-                (0, _, var device, var inode, var mode) when (mode & Native.FileTypeMask) is Native.RegularFile => Some((VolumeId: device, FileId: inode)),
-                (0, _, _, _, _) => Option<(ulong VolumeId, ulong FileId)>.None,
-                (_, Native.NoEntry or Native.NotDirectory, _, _, _) => Option<(ulong VolumeId, ulong FileId)>.None,
-                (_, var code, _, _, _) => Refusal(code, path),
-            };
-
-    public static IO<Option<(ulong VolumeId, ulong FileId)>> Identity(SafeFileHandle handle, object subject)
-        => IO.lift(() => HandleIdentity(handle, subject));
-
-    internal static Fin<Option<(ulong VolumeId, ulong FileId)>> HandleIdentity(SafeFileHandle handle, object subject)
-        => OperatingSystem.IsWindows()
-            ? WindowsHandleIdentity(handle, subject)
-            : StatHandleUnix(handle) switch {
-                (0, _, var device, var inode, var mode) when (mode & Native.FileTypeMask) is Native.RegularFile => Some((VolumeId: device, FileId: inode)),
-                (0, _, _, _, _) => Option<(ulong VolumeId, ulong FileId)>.None,
-                (_, var code, _, _, _) => Refusal(code, subject),
-            };
-
-    internal static IO<Option<long>> MaxNameBytes(FolderPath folder)
-        => OperatingSystem.IsWindows()
-            ? IO.pure(Option<long>.None)
-            : IO.lift(() => Some((long)Native.PathConf(Mounted(folder), OperatingSystem.IsMacOS() ? Native.DarwinNameMax : Native.LinuxNameMax))
-                .Filter(static held => held > 0));
-
     internal static bool Missing(Error error) => StorageReason.NotFound.IsCauseOf(error) || error.HasException<FileNotFoundException>() || error.HasException<DirectoryNotFoundException>();
 
     internal static bool Contended(Exception thrown)
@@ -375,60 +343,6 @@ public static partial class FilePublication {
         => Path.GetDirectoryName(key) is { Length: > 0 } parent && !string.Equals(parent, key, StringComparison.Ordinal)
             && (keys.Contains(parent) || HasAncestorIn(parent, keys));
 
-    private static Fin<Option<(ulong VolumeId, ulong FileId)>> WindowsIdentity(FilePath path, bool follow) {
-        using SafeFileHandle handle = Native.CreateFile(
-            path,
-            Native.FileReadAttributes,
-            FileShare.ReadWrite | FileShare.Delete,
-            0,
-            FileMode.Open,
-            follow ? Native.FileFlagBackupSemantics : Native.FileFlagBackupAndReparse,
-            0);
-        if (handle.IsInvalid) {
-            int openError = Marshal.GetLastPInvokeError();
-            return openError switch {
-                Native.WinFileNotFound or Native.WinPathNotFound => Option<(ulong VolumeId, ulong FileId)>.None,
-                _ => WindowsRefusal(openError, path),
-            };
-        }
-
-        return WindowsHandleIdentity(handle, path);
-    }
-
-    private static Fin<Option<(ulong VolumeId, ulong FileId)>> WindowsHandleIdentity(SafeFileHandle handle, object subject)
-        => Native.GetFileInformationByHandle(handle, out Native.WinFileInfo info)
-            ? Some((VolumeId: (ulong)info.VolumeSerialNumber, FileId: ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow))
-                .Filter(_ => ((FileAttributes)info.Attributes & (FileAttributes.Directory | FileAttributes.ReparsePoint)) is FileAttributes.None)
-            : WindowsRefusal(Marshal.GetLastPInvokeError(), subject);
-
-    private static (int Result, int Error, ulong Device, ulong Inode, ushort Mode) StatUnix(string path, bool follow) {
-        (int result, ulong device, ulong inode, ushort mode) = (OperatingSystem.IsMacOS(), RuntimeInformation.ProcessArchitecture, follow) switch {
-            (true, Architecture.Arm64, true) => (Native.DarwinStatArm64(path, out Native.DarwinStat stat), unchecked((uint)stat.Dev), stat.Ino, stat.Mode),
-            (true, Architecture.Arm64, false) => (Native.DarwinLStatArm64(path, out Native.DarwinStat stat), unchecked((uint)stat.Dev), stat.Ino, stat.Mode),
-            (true, _, true) => (Native.DarwinStatX64(path, out Native.DarwinStat stat), unchecked((uint)stat.Dev), stat.Ino, stat.Mode),
-            (true, _, false) => (Native.DarwinLStatX64(path, out Native.DarwinStat stat), unchecked((uint)stat.Dev), stat.Ino, stat.Mode),
-            (false, _, _) => (
-                Native.Statx(Native.LinuxAtFdCwd, path, follow ? 0 : Native.AtSymlinkNoFollow, Native.StatxBasicMask, out Native.LinuxStatx info),
-                ((ulong)info.DevMajor << 32) | info.DevMinor,
-                info.Ino,
-                info.Mode),
-        };
-        return (result, result is 0 ? 0 : Marshal.GetLastPInvokeError(), device, inode, mode);
-    }
-
-    private static (int Result, int Error, ulong Device, ulong Inode, ushort Mode) StatHandleUnix(SafeFileHandle handle) {
-        (int result, ulong device, ulong inode, ushort mode) = (OperatingSystem.IsMacOS(), RuntimeInformation.ProcessArchitecture) switch {
-            (true, Architecture.Arm64) => (Native.DarwinFStatArm64(handle, out Native.DarwinStat stat), unchecked((uint)stat.Dev), stat.Ino, stat.Mode),
-            (true, _) => (Native.DarwinFStatX64(handle, out Native.DarwinStat stat), unchecked((uint)stat.Dev), stat.Ino, stat.Mode),
-            (false, _) => (
-                Native.StatxHandle(handle, "", Native.AtEmptyPath, Native.StatxBasicMask, out Native.LinuxStatx info),
-                ((ulong)info.DevMajor << 32) | info.DevMinor,
-                info.Ino,
-                info.Mode),
-        };
-        return (result, result is 0 ? 0 : Marshal.GetLastPInvokeError(), device, inode, mode);
-    }
-
     private static (int Result, int Error) Retried(Func<int> call)
         => Enumerable.InfiniteSequence(0, 1)
             .Select(_ => {
@@ -436,12 +350,6 @@ public static partial class FilePublication {
                 return (Result: result, Error: result is -1 ? Marshal.GetLastPInvokeError() : 0);
             })
             .First(static attempt => attempt.Result is not -1 || attempt.Error is not Native.Interrupted);
-
-    private static Fin<ulong> Device(string path)
-        => StatUnix(path, follow: true) switch {
-            (0, _, var device, _, _) => device,
-            (_, var code, _, _, _) => Refusal(code, path),
-        };
 
     private static Fault<StorageReason> Refusal(int code, object subject, bool durability = false)
         => Fault.Of(
@@ -490,156 +398,4 @@ public static partial class FilePublication {
         };
 
     private static Fin<FilePath> Scratch(FolderPath folder) => FilePath.From(Path.Join(folder.To(), Path.ChangeExtension(Path.GetRandomFileName(), Temporary.To())));
-
-    // --- [NATIVES]
-
-    private static partial class Native {
-        internal const int DarwinAtFdCwd = -2;
-        internal const int LinuxAtFdCwd = -100;
-        internal const uint DarwinRenameExcl = 0x0000_0004u;
-        internal const uint LinuxRenameNoReplace = 1u;
-        internal const uint DirectoryMode = 0x1C0u;
-        internal const int DarwinCloseOnExec = 0x0100_0000;
-        internal const int LinuxCloseOnExec = 0x0008_0000;
-        internal const int DarwinFullFsync = 51;
-        internal const int DarwinNameMax = 4;
-        internal const int LinuxNameMax = 3;
-        internal const int DarwinCaseSensitive = 11;
-        internal const int PermDenied = 1;
-        internal const int NoEntry = 2;
-        internal const int Interrupted = 4;
-        internal const int LinuxWouldBlock = 11;
-        internal const int AccessDenied = 13;
-        internal const int Busy = 16;
-        internal const int Exists = 17;
-        internal const int CrossDevice = 18;
-        internal const int NotDirectory = 20;
-        internal const int InvalidArgument = 22;
-        internal const int NotTty = 25;
-        internal const int TextFileBusy = 26;
-        internal const int NoSpace = 28;
-        internal const int ReadOnlyFs = 30;
-        internal const int DarwinWouldBlock = 35;
-        internal const int LinuxNoSys = 38;
-        internal const int DarwinNotSupported = 45;
-        internal const int DarwinQuota = 69;
-        internal const int LinuxOpNotSupported = 95;
-        internal const int DarwinOpNotSupported = 102;
-        internal const int LinuxQuota = 122;
-        internal const int AtSymlinkNoFollow = 0x0100;
-        internal const int AtEmptyPath = 0x1000;
-        internal const uint StatxBasicMask = 0x0101u;
-        internal const ushort FileTypeMask = 0xF000;
-        internal const ushort RegularFile = 0x8000;
-        internal const uint FileReadAttributes = 0x0080u;
-        internal const uint FileFlagBackupSemantics = 0x0200_0000u;
-        internal const uint FileFlagBackupAndReparse = 0x0220_0000u;
-        internal const int WinInvalidFunction = 1;
-        internal const int WinFileNotFound = 2;
-        internal const int WinPathNotFound = 3;
-        internal const int WinAccessDenied = 5;
-        internal const int WinNotSameDevice = 17;
-        internal const int WinSharingViolation = 32;
-        internal const int WinLockViolation = 33;
-        internal const int WinHandleDiskFull = 39;
-        internal const int WinNotSupported = 50;
-        internal const int WinFileExists = 80;
-        internal const int WinDiskFull = 112;
-        internal const int WinAlreadyExists = 183;
-        internal const int WinHResultInvalidFunction = unchecked((int)0x80070001);
-        internal const int WinHResultNotSameDevice = unchecked((int)0x80070011);
-        internal const int WinHResultSharingViolation = unchecked((int)0x80070020);
-        internal const int WinHResultLockViolation = unchecked((int)0x80070021);
-        internal const int WinHResultNotSupported = unchecked((int)0x80070032);
-        internal const int WinHResultFileExists = unchecked((int)0x80070050);
-        internal const int WinHResultAlreadyExists = unchecked((int)0x800700B7);
-
-        [StructLayout(LayoutKind.Explicit, Size = 144)]
-        internal readonly struct DarwinStat {
-            [FieldOffset(0x00)] public readonly int Dev;
-            [FieldOffset(0x04)] public readonly ushort Mode;
-            [FieldOffset(0x08)] public readonly ulong Ino;
-        }
-
-        [StructLayout(LayoutKind.Explicit, Size = 256)]
-        internal readonly struct LinuxStatx {
-            [FieldOffset(0x1C)] public readonly ushort Mode;
-            [FieldOffset(0x20)] public readonly ulong Ino;
-            [FieldOffset(0x88)] public readonly uint DevMajor;
-            [FieldOffset(0x8C)] public readonly uint DevMinor;
-        }
-
-        [StructLayout(LayoutKind.Explicit, Size = 52)]
-        internal readonly struct WinFileInfo {
-            [FieldOffset(0x00)] public readonly uint Attributes;
-            [FieldOffset(0x1C)] public readonly uint VolumeSerialNumber;
-            [FieldOffset(0x2C)] public readonly uint FileIndexHigh;
-            [FieldOffset(0x30)] public readonly uint FileIndexLow;
-        }
-
-        [LibraryImport("libc", EntryPoint = "open", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        internal static partial int Open(string path, int flags);
-
-        [LibraryImport("libc", EntryPoint = "mkdir", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        internal static partial int Mkdir(string path, uint mode);
-
-        [LibraryImport("libc", EntryPoint = "fcntl", SetLastError = true)]
-        internal static partial int Fcntl(SafeFileHandle handle, int command);
-
-        [LibraryImport("libc", EntryPoint = "fsync", SetLastError = true)]
-        internal static partial int Fsync(SafeFileHandle handle);
-
-        [LibraryImport("libc", EntryPoint = "renameatx_np", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        internal static partial int DarwinRenameAtX(int fromFd, string from, int toFd, string to, uint flags);
-
-        [LibraryImport("libc", EntryPoint = "renameat2", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        internal static partial int LinuxRenameAt2(int oldDirFd, string oldPath, int newDirFd, string newPath, uint flags);
-
-#if !NET11_0_OR_GREATER
-        [LibraryImport("libc", EntryPoint = "link", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        internal static partial int Link(string source, string target);
-#endif
-
-        [LibraryImport("libc", EntryPoint = "pathconf", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        internal static partial nint PathConf(string path, int name);
-
-        [LibraryImport("libc", EntryPoint = "stat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        internal static partial int DarwinStatArm64(string path, out DarwinStat stat);
-
-        [LibraryImport("libc", EntryPoint = "lstat", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        internal static partial int DarwinLStatArm64(string path, out DarwinStat stat);
-
-        [LibraryImport("libc", EntryPoint = "stat$INODE64", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        internal static partial int DarwinStatX64(string path, out DarwinStat stat);
-
-        [LibraryImport("libc", EntryPoint = "lstat$INODE64", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        internal static partial int DarwinLStatX64(string path, out DarwinStat stat);
-
-        [LibraryImport("libc", EntryPoint = "fstat", SetLastError = true)]
-        internal static partial int DarwinFStatArm64(SafeFileHandle handle, out DarwinStat stat);
-
-        [LibraryImport("libc", EntryPoint = "fstat$INODE64", SetLastError = true)]
-        internal static partial int DarwinFStatX64(SafeFileHandle handle, out DarwinStat stat);
-
-        [LibraryImport("libc", EntryPoint = "statx", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        internal static partial int Statx(int dirfd, string path, int flags, uint mask, out LinuxStatx stat);
-
-        [LibraryImport("libc", EntryPoint = "statx", StringMarshalling = StringMarshalling.Utf8, SetLastError = true)]
-        internal static partial int StatxHandle(SafeFileHandle dirfd, string path, int flags, uint mask, out LinuxStatx stat);
-
-        [LibraryImport("kernel32", EntryPoint = "CreateFileW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
-        internal static partial SafeFileHandle CreateFile(string path, uint access, FileShare share, nint security, FileMode disposition, uint flags, nint template);
-
-        [LibraryImport("kernel32", EntryPoint = "CreateDirectoryW", StringMarshalling = StringMarshalling.Utf16, SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static partial bool CreateDirectory(string path, nint security);
-
-        [LibraryImport("kernel32", EntryPoint = "FlushFileBuffers", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static partial bool FlushFileBuffers(SafeFileHandle handle);
-
-        [LibraryImport("kernel32", EntryPoint = "GetFileInformationByHandle", SetLastError = true)]
-        [return: MarshalAs(UnmanagedType.Bool)]
-        internal static partial bool GetFileInformationByHandle(SafeFileHandle handle, out WinFileInfo info);
-    }
 }

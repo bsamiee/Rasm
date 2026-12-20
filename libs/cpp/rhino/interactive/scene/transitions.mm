@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <expected>
+#include <flat_set>
 #include <limits>
 #include <memory>
 #include <numbers>
@@ -18,6 +19,7 @@
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/model.hpp"
 #include "rhino/values/arguments.hpp"
+#include "rhino/values/boundary.hpp"
 #include "rhino/values/enumerations.hpp"
 #include "rhino/values/errors.hpp"
 #include "rhino/values/identities.h"
@@ -83,8 +85,62 @@ auto eased(double time, const std::array<double, 4>& controls) -> double {
 }
 
 auto rest(List& list, double Value::* at) noexcept -> void {
-    std::ranges::for_each(list.values, [at](Value& value) { value = value.rested(value.*at); });
+    std::ranges::for_each(list.values | std::views::filter([](const Value& value) static { return !value.external; }), [at](Value& value) { value = value.rested(value.*at); });
     list.revision += 1U;
+}
+
+auto changed(List& list, Clock::time_point now, double duration) -> void {
+    list.revision += 1U;
+    list.settled = std::max(list.settled, Clock::after(now, std::max(list.rows->longest_transition, duration)));
+    values::contain([&] { redraw(list); });
+}
+
+auto external_values(List& list, std::span<const rhino_value_sample> rows, bool initial) -> std::expected<bool, values::Rhino_error> {
+    const auto edit = list.editing.lock();
+    std::flat_set<std::uint32_t> distinct;
+    return values::traverse(rows, [&](const rhino_value_sample& row) {
+        return values::present(list.rows->component_index(row.component), values::Rhino_error::missing).and_then([&](std::uint32_t component) {
+            return values::all(values::require(std::isfinite(row.value) && distinct.insert(component).second, values::Rhino_error::invalid),
+                values::require((!edit || !edit->components.contains(component)) && (initial || list.values[component].external), values::Rhino_error::declined))
+                .transform([&] { return std::pair{component, row.value}; });
+        });
+    }).transform([&](const std::vector<std::pair<std::uint32_t, double>>& updates) {
+        std::ranges::for_each(updates, [&](const auto& row) {
+            const auto& [component, value] = row;
+            auto& state = list.values[component];
+            state = state.accepted(state.current);
+            state.initial = initial ? value : state.initial;
+            state.requested = value;
+            state.external = true;
+        });
+        return !updates.empty();
+    });
+}
+
+auto sample(List& list, const rhino_value_samples& input, Clock::time_point now) -> std::expected<void, values::Rhino_error> {
+    return values::build_from(
+        [&](rhino_value_sample_kind kind, std::span<const rhino_value_sample> rows) -> std::expected<bool, values::Rhino_error> {
+            switch (kind) {
+            case rhino_value_sample_kind_initial:
+            case rhino_value_sample_kind_requested:
+                return external_values(list, rows, kind == rhino_value_sample_kind_initial);
+            case rhino_value_sample_kind_released:
+                return values::require(rows.empty(), values::Rhino_error::invalid).transform([&] {
+                    bool releasing = false;
+                    std::ranges::for_each(list.values, [&](Value& value) {
+                        if (value.external) {
+                            value = value.rested(value.current);
+                            releasing = true;
+                        }
+                    });
+                    return releasing;
+                });
+            }
+            __builtin_verbose_trap("scene", "unrecognized value sample");
+        },
+        values::enumerator_of(input.kind),
+        values::elements_of(input.rows, input.count))
+        .transform([&](bool updated) { std::ranges::for_each(updated ? std::optional{now} : std::nullopt, [&](Clock::time_point at) { changed(list, at, 0.0); }); });
 }
 
 }
@@ -145,7 +201,8 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
                 const Value& value = list.values[component];
                 const bool retargeted = !equal(value.requested, target) || !equal(value.initial, target);
                 const bool snapped = transition.seconds == 0.0 && !equal(value.current, target);
-                return (!edit || !edit->components.contains(component)) && (retargeted || snapped) ? std::optional{component} : std::nullopt;
+                const bool updated = value.external ? !identical(value.current, target) : (!edit || !edit->components.contains(component)) && (retargeted || snapped);
+                return updated ? std::optional{component} : std::nullopt;
             };
             auto changes = std::views::zip_transform(moves, std::views::iota(first), values) | std::views::join;
             const std::ranges::subrange moved{changes};
@@ -154,26 +211,26 @@ auto ease(List& list, std::uint32_t first, std::span<const double> values, const
                 std::ranges::for_each(moved, [&](std::uint32_t component) {
                     Value& value = list.values[component];
                     const double target = values[component - first];
-                    value = {
-                        .current = duration > 0.0 ? value.current : target,
-                        .initial = target,
-                        .requested = target,
-                        .from = value.current,
-                        .changed = now,
-                        .transition = transition,
-                        .duration = duration
-                    };
+                    value = value.external ? value.accepted(target)
+                                           : Value{
+                                                 .current = duration > 0.0 ? value.current : target,
+                                                 .initial = target,
+                                                 .requested = target,
+                                                 .from = value.current,
+                                                 .changed = now,
+                                                 .transition = transition,
+                                                 .duration = duration
+                                             };
                 });
-                list.revision += 1U;
-                list.settled = std::max(list.settled, Clock::after(now, std::max(list.rows->longest_transition, duration)));
-                redraw(list);
+                changed(list, now, duration);
             });
         });
 }
 
 auto track(List& list, std::uint32_t component, double current, double requested) noexcept -> void {
     Value& value = list.values[component];
-    value = {.current = current, .initial = value.initial, .requested = requested, .from = current, .changed = value.changed, .transition = value.transition};
+    value = value.external ? value.accepted(current)
+                           : Value{.current = current, .initial = value.initial, .requested = requested, .from = current, .changed = value.changed, .transition = value.transition};
     list.revision += 1U;
 }
 
@@ -193,12 +250,11 @@ auto base_of(const List& list, const Evaluation& evaluation) -> Drag_base {
             .placements = evaluation.placements,
             .taken = evaluation.taken,
             .tracks = decltype(Evaluation::tracks)(evaluation.tracks.size()),
+            .view = evaluation.view,
             .screen = evaluation.screen,
             .unproject = evaluation.unproject,
-            .port = evaluation.port,
             .revision = evaluation.revision,
             .dpi = evaluation.dpi,
-            .point_size = evaluation.point_size,
             .viewport = evaluation.viewport,
             .dark = evaluation.dark
         }
@@ -258,10 +314,13 @@ auto enter(List& list, const Interaction& next, Clock::time_point now) -> void {
 
 // --- [REQUESTS]
 
-auto set_list_values(Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now)
+auto set_list_values(
+    Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now, std::optional<const rhino_value_samples&> sampled)
     -> std::expected<void, values::Rhino_error> {
-    return state.lists.find(handle).and_then(
-        [&](std::shared_ptr<List>& held_list) { return transition_of(transition).and_then([&](const rhino_transition& checked) { return ease(*held_list, first, given, checked, now); }); });
+    return state.lists.find(handle).and_then([&](std::shared_ptr<List>& held_list) {
+        return sampled ? values::require(first == 0U && given.empty(), values::Rhino_error::invalid).and_then([&] { return sample(*held_list, *sampled, now); })
+                       : transition_of(transition).and_then([&](const rhino_transition& checked) { return ease(*held_list, first, given, checked, now); });
+    });
 }
 
 }

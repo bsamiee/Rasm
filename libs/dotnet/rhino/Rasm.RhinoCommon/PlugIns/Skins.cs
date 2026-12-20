@@ -5,7 +5,7 @@ using AppKit;
 using Eto.Drawing;
 using Eto.Forms;
 using Foundation;
-using Rasm.Storage.Files;
+using Rasm.Eto;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
@@ -13,22 +13,23 @@ using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
-using Rasm.Traversals;
 using Rasm.Skia;
-using Rasm.Skia.Controls;
+using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
-using Rasm.Eto;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;
+using Rasm.Storage.Files;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Runtime;
 using Rhino.UI;
+using static Eto.Drawing.Point;
 
 namespace Rasm.RhinoCommon.PlugIns;
 
@@ -76,10 +77,10 @@ public sealed record SkinDefinition {
     public Option<View> About { get; init; }
     public Option<FolderPath> TemplateFolder { get; init; }
     public IO<Seq<FilePath>> Recent { get; init; } = IO.lift(static () => toSeq(FileSettings.RecentlyOpenedFiles()).Choose(static path => FilePath.From(path).ToOption()).Strict()).OnMainThread;
-    public IO<Unit> MainFrameCreated { get; init; } = IO.pure(unit);
-    public IO<Unit> LicenseChecked { get; init; } = IO.pure(unit);
-    public IO<Unit> CommandsRegistered { get; init; } = IO.pure(unit);
-    public Func<SkinLoad, IO<Unit>> Loading { get; init; } = static _ => IO.pure(unit);
+    public IO<Unit> MainFrameCreated { get; init; } = unitIO;
+    public IO<Unit> LicenseChecked { get; init; } = unitIO;
+    public IO<Unit> CommandsRegistered { get; init; } = unitIO;
+    public Func<SkinLoad, IO<Unit>> Loading { get; init; } = static _ => unitIO;
     public Option<IO<Unit>> ChooseTemplate { get; init; }
     public Option<IO<Unit>> ChooseRecent { get; init; }
     public Option<HelpTopic> Help { get; init; }
@@ -92,7 +93,7 @@ public sealed class SkinBody {
     // --- [STATE]
 
     private readonly StateSource<SkinLoad> _load = StateSource.Held<SkinLoad>(new SkinLoad.Starting());
-    private readonly Ref<Option<Owned<(Eto.Forms.Form Window, InterfaceControl Content)>>> _splash = Ref(Option<Owned<(Eto.Forms.Form Window, InterfaceControl Content)>>.None);
+    private readonly Ref<Option<Owned<(Form Window, InterfaceControl Content)>>> _splash = Ref(Option<Owned<(Form Window, InterfaceControl Content)>>.None);
     private readonly Assembly _assembly;
     private readonly SkinDefinition _definition;
     private readonly SkinMembers _members;
@@ -121,19 +122,14 @@ public sealed class SkinBody {
 
     public void OnBeginLoadAtStartPlugIns(int expectedCount)
         => ignore(Run(Advanced(_ => new SkinLoad.Loading(expectedCount, None, Ended: 0))
-            >> toSeq(_definition.PlugIns.Distinct()).MapM(static plugIn => InstalledPlugIns.Load(plugIn, new LoadOptions())).Map(unit)));
+            >> InstalledPlugIns.Load(_definition.PlugIns)));
 
-    public void OnBeginLoadPlugIn(string description)
-        => ignore(Run(Advanced(current => current switch {
-            SkinLoad.Loading loading => loading with { Current = Some(description) },
-            SkinLoad.Starting or SkinLoad.Ready => current,
-        })));
+    public void OnBeginLoadPlugIn(string description) => Loading(current => current with { Current = Some(description) });
 
-    public void OnEndLoadPlugIn()
-        => ignore(Run(Advanced(static current => current switch {
-            SkinLoad.Loading loading => loading with { Current = None, Ended = loading.Ended + 1 },
-            SkinLoad.Starting or SkinLoad.Ready => current,
-        })));
+    public void OnEndLoadPlugIn() => Loading(static current => current with { Current = None, Ended = current.Ended + 1 });
+
+    private void Loading(Func<SkinLoad.Loading, SkinLoad> change)
+        => ignore(Run(Advanced(current => current is SkinLoad.Loading loading ? change(loading) : current)));
 
     public void OnEndLoadAtStartPlugIns() => ignore(Run(Advanced(static _ => new SkinLoad.Ready())));
 
@@ -176,9 +172,9 @@ public sealed class SkinBody {
 
     public void HideSplash() => ignore(Run(Scopes.Clear(_splash).Scoped().OnMainThread));
 
-    private IO<(Eto.Forms.Form Window, InterfaceControl Content)> Splashed
+    private IO<(Form Window, InterfaceControl Content)> Splashed
         => from content in Shown(load => Framed(_definition.Splash(load)))
-           from window in use(() => new Eto.Forms.Form {
+           from window in use(() => new Form {
                Title = ApplicationName, WindowStyle = WindowStyle.None, Resizable = false, Minimizable = false, Maximizable = false, ShowInTaskbar = false, Topmost = true,
                Content = content,
            }, static form => IO.lift(form.Close).Ensuring(Detached(form)).OnMainThread)
@@ -218,7 +214,7 @@ public sealed class SkinBody {
             from chosen in new ValueDialog<FilePath>(LocalText.Of("Open Recent"), new ValueKind<FilePath>.Choice(recent)) {
                 Message = Some(LocalText.Of("Choose a file to open")),
             }.Ask()
-            from opened in new DocumentSource.Window(chosen).Use(static _ => IO.pure(unit))
+            from opened in new DocumentSource.Window(chosen).Use(static _ => unitIO)
             select unit)))));
 
     private static IO<Unit> Chosen(IO<Unit> choice) => choice.OnMainThread | @catch(Errors.Cancelled, unitIO);
@@ -236,12 +232,13 @@ public sealed class SkinBody {
 
     private IO<InterfaceControl> Shown(Func<SkinLoad, View> view)
         => from control in use(() => new InterfaceControl(_definition.Clock))
+           let name = nameof(SkinBody)
            from appearance in control.Host.Hosted.Appearance
-           from store in use(Store.Open(_load, appearance.Format))
+           from store in use(Rasm.Skia.Editing.Store.Open(_load, appearance.Format))
            from session in control.Show(
                store,
-               StateSource.Held(new SessionLayout(new Key.Named(nameof(SkinBody)))),
-               new Interface<SkinLoad>(new Tool<SkinLoad>(nameof(SkinBody), new Group<SkinLoad>(Row.Show(nameof(SkinBody), view)))))
+               StateSource.Held(new SessionLayout(new Key.Named(name))),
+               new Interface<SkinLoad>(new Tool<SkinLoad>(name, new Group<SkinLoad>(Row.Show(name, view)))))
            select control;
 
     private static IO<Unit> Placed(Window window, Control content)
@@ -249,7 +246,7 @@ public sealed class SkinBody {
             Size size = Size.Max(window.ClientSize, Size.Ceiling(content.GetPreferredSize()));
             if (window.ClientSize != size || !window.Visible) {
                 window.ClientSize = size;
-                window.Location = Eto.Drawing.Point.Round((window.Screen ?? Screen.PrimaryScreen).WorkingArea.Center - (SizeF)window.Size / 2f);
+                window.Location = Round((window.Screen ?? Screen.PrimaryScreen).WorkingArea.Center - (SizeF)window.Size / 2f);
             }
         });
 }

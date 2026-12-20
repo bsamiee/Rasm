@@ -2,6 +2,7 @@ using System.Globalization;
 using Eto.Forms;
 using ObjCRuntime;
 using Rasm.Testing;
+using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Eto.Panes;

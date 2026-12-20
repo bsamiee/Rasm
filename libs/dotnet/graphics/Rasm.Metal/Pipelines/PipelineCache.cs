@@ -25,15 +25,11 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
     // --- [PIPELINES]
 
     internal IO<Lifetime<IMTLComputePipelineState>> Run(Seq<string> functions)
-        => use(IO.lift(() => Cached(_runs, functions, StitchedFrom)));
+        => IO.lift(() => Cached(_runs, functions, StitchedFrom));
 
-    internal Fin<Lifetime<IMTLComputePipelineState>> Kernel(Assembly library, string entry) => Cached(_kernels, (library, entry), KernelPipeline);
-
-    private Fin<IMTLComputePipelineState> KernelPipeline((Assembly Library, string Entry) key)
-        => Function(key.Library, key.Entry).Bind(function => {
-            using IMTLFunction owned = function;
-            return Refused(device.CreateComputePipelineState(owned, out NSError error), error, key.Entry);
-        });
+    internal Fin<Lifetime<IMTLComputePipelineState>> Kernel(Assembly library, string entry)
+        => Cached(_kernels, (Library: library, Entry: entry), key => WithFunction(key.Library, key.Entry,
+            function => Refused(device.CreateComputePipelineState(function, out NSError error), error, key.Entry)));
 
     internal static Fin<Lifetime<T>> Cached<TKey, T>(IScopedCache<TKey, T> cache, TKey key, Func<TKey, Fin<T>> create) where TKey : notnull where T : IDisposable
         => cache.ScopedTryGet(key, out Lifetime<T>? held)
@@ -91,10 +87,13 @@ internal sealed class PipelineCache(IMTLDevice device) : IDisposable {
         return Refused(device.CreateLibrary(data, out NSError error), error, name);
     }
 
-    internal Fin<IMTLFunction> Function(Assembly library, string name)
+    internal Fin<T> WithFunction<T>(Assembly library, string name, Func<IMTLFunction, Fin<T>> compile)
         => Library(library).Bind(loaded => {
             using Lifetime<IMTLLibrary> held = loaded;
-            return Function(held.Value, name);
+            return Function(held.Value, name).Bind(function => {
+                using (function)
+                    return compile(function);
+            });
         });
 
     private static Fin<IMTLFunction> Function(IMTLLibrary library, string name) => Optional(library.CreateFunction(name)).ToFin(Fault.Of(MetalReason.Missing, name));

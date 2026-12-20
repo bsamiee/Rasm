@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Xml.Linq;
 using Arches.Commands;
 using Arches.Masonry;
+using Arches.Placement;
 using Arches.Profiles;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Editing;

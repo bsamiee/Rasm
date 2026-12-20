@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.IntermediateValue;
 
-public sealed class CoalescedStreamTests : CodeFixVerifier<IntermediateValueRule, CSharpCodeFix, CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class CoalescedStreamTests : CSharpRuleTest<IntermediateValueRule> {
     [Fact]
     public Task RewritesACopyOfTheEntirePooledPayload()
         => VerifyCodeFixAsync(
@@ -35,8 +34,8 @@ public sealed class CoalescedStreamTests : CodeFixVerifier<IntermediateValueRule
 
     [Fact]
     public Task ReportsAHashAndACopyWhoseFileLacksTheExtensionWithoutAFix()
-        => new CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyUnfixedAsync(
+            """
             using System;
             using System.IO.Hashing;
             using Microsoft.IO;
@@ -49,9 +48,7 @@ public sealed class CoalescedStreamTests : CodeFixVerifier<IntermediateValueRule
                 internal static ulong Named(RecyclableMemoryStream stream)
                     => XxHash64.HashToUInt64(MemoryExtensions.AsSpan(length: (int)stream.Length, array: {|TRZ3055:stream.GetBuffer()|}, start: 0));
             }
-            """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 
     [Fact]
     public Task KeepsSequenceReadsPartialSlicesOtherStreamsAndContiguousViews()

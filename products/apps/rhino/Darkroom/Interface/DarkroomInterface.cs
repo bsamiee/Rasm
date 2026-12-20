@@ -1,26 +1,33 @@
-using System.Globalization;
-using System.Runtime.InteropServices;
+using Darkroom.Interface.Files;
+using Darkroom.Interface.Views;
+using Darkroom.Interface.Filmstrips;
+using Darkroom.Interface.Grading;
+using Darkroom.Interface.Lighting;
+using Darkroom.Interface.Picture;
 using Darkroom.Output;
-using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Widgets.Hosts;
-using Rasm.Skia;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls;
-using Rasm.Skia.Editing;
+using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
 using Rasm.Skia.Mounting;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Styling;
+using Rasm.Skia;
+using Rasm.Storage.Files;
 using Rhino;
 using SkiaSharp;
+using System.Globalization;
+using System.Runtime.InteropServices;
 using UnitsNet;
 using Wacton.Unicolour;
 
@@ -72,13 +79,13 @@ internal static class DarkroomInterface {
     };
 
     public static Interface<DarkroomState> Definition { get; } = new(
-        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Files.Layer.Render"), EffectRows.Render) {
+        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Files.Layer.Render"), RenderRows.Render) {
             Key = Render,
         },
-        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Picture.Look"), EffectRows.Groups) {
+        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Picture.Look"), EffectGallery.Groups) {
             Key = Picture,
         },
-        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Views.CountTitle"), ViewRows.Groups) {
+        new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Views.CountTitle"), QueuePlanning.Groups) {
             Key = Views, Actions = [ViewRows.Settings],
         },
         new Tool<DarkroomState>(DarkroomWords.Write(LocalText.Culture, "Files.Title"), FileRows.Groups) {
@@ -88,7 +95,7 @@ internal static class DarkroomInterface {
         Panel = Some(Panel),
         Panes = [
             DarkroomPanes.Files, DarkroomPanes.Wall, DarkroomPanes.Tiles, DarkroomPanes.Title,
-            DarkroomPanes.Words, DarkroomPanes.Corner, DarkroomPanes.Loupe, DarkroomStrip.Pane, DarkroomPanes.Focus,
+            DarkroomPanes.Words, DarkroomPanes.Corner, DarkroomPanes.Loupe, Filmstrip.Pane, DarkroomPanes.Focus,
         ],
         Switcher = new Arrangement.Tabs(),
         SearchArrangement = Some<Arrangement>(Gallery),
@@ -156,9 +163,9 @@ internal static class DarkroomInterface {
             .. field ? Seq(SearchEntry(culture, search, form.State)) : [],
         ]) { Gap = Gap.Inner }.Stretched(PhysicalAxis.Horizontal);
         View body = form.State.Targets.Head.Map(room => page.Key switch {
-            var key when key == Views => ViewRows.Body(room, layout, form),
+            var key when key == Views => QueuePlanning.Body(room, layout, form),
             var key when key == Files => FileRows.Body(room, layout, form),
-            _ when room.RenderingPreview => RenderPanel(room, form.State, look ? new Form<DarkroomState>(form.State, new Group<DarkroomState>(EffectRows.Rendering(room, culture))) {
+            _ when room.RenderingPreview => RenderPanel(room, form.State, look ? new Form<DarkroomState>(form.State, new Group<DarkroomState>(RenderRows.Rendering(room, culture))) {
                 Layout = form.Layout, Relaid = form.Relaid, Pictures = form.Pictures,
             } : form),
             _ when !look => RenderPanel(room, form.State, new View.Flex(PhysicalAxis.Vertical,
@@ -166,8 +173,8 @@ internal static class DarkroomInterface {
                 new SceneLightPanel(room, form.State).Drawn()) { Gap = Gap.Group }),
             _ when finding && room.View.Naming.IsNone => new View.Scroll(PhysicalAxis.Vertical, form).Grown(),
             _ when room.Picture.Frame.IsNone => RenderPanel(room, form.State, EmptyPicture(room, form.State, look: true)),
-            _ when layers => new EffectRows.Exploded(room, form).Grown(),
-            _ => EffectRows.Picture(room, form, axis),
+            _ when layers => new EffectLayers(room, form).Grown(),
+            _ => GradePanel.Of(room, form, axis),
         }).IfNone(static () => new View.Layers());
         return new View.Flex(PhysicalAxis.Vertical, rail, body with { Key = page.Key }) {
             Gap = Gap.Group,
@@ -185,7 +192,7 @@ internal static class DarkroomInterface {
                 Spoken = search.Spoken with { Shortcut = Find.Keys },
                 Value = search.Value with { Name = prompt, Domain = new Domain<string>.Text(new TextRules { Placeholder = prompt }) },
                 Submitted = Some<Func<string, IO<Unit>>>(text => state.Targets.Head
-                    .Map(room => EffectRows.Submit(room, search.Value, text, culture)).IfNone(unitIO)),
+                    .Map(room => EffectGallery.Submit(room, search.Value, text, culture)).IfNone(unitIO)),
                 BoxSizing = new BoxSizing(Sizing.Fill, Sizing.Content),
             },
             .. search.Value.Value.Map<View>(_ => new View.Layers {
@@ -220,13 +227,7 @@ internal static class DarkroomInterface {
 
     private static View RenderPanel(DarkroomState room, Snapshot<DarkroomState> state, View content) {
         CultureInfo culture = state.Format.Culture;
-        Option<Operation<DarkroomState>> next = (room.Run.Running || room.Run.Paused, room.CanRender) switch {
-            (true, _) => Some(Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Run.OpenQueue"), static held => ViewRows.Page(held, Views)) with {
-                Icon = DarkroomPanes.IconFor("Views"),
-            }),
-            (_, true) => Some(EffectRows.RenderAction(room, culture) with { Icon = DarkroomPanes.IconFor("Render") }),
-            _ => None,
-        };
+        Option<Operation<DarkroomState>> next = Conversions.Present(room.Run.InProgress || room.CanRender, RenderRows.Primary(room, culture));
         return new View.Flex(PhysicalAxis.Vertical, [
             new View.Scroll(PhysicalAxis.Vertical, content).Grown(),
             .. next.Map(operation => {
@@ -328,7 +329,7 @@ public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPane
     internal static RhinoInterface<DarkroomState> Interface { get; } =
         new(typeof(DarkroomPanel), DarkroomInterface.Definition, DarkroomState.Mounted) {
             Clock = DarkroomPlugIn.Clock, Model = DarkroomModel.Of, ModelRequirements = WidgetNeeds.Keys,
-            Observe = static (doc, shown) => Scopes.Released(FileRows.CancelInspection(doc)) >> DeliveryReading.Observe(doc, shown),
+            Observe = static (doc, shown) => Scopes.Released(OutputProof.Cancel(doc)) >> DeliveryReading.Observe(doc, shown),
         };
 
     public static HostView.Panel Definition { get; } = Interface.Panel with {
@@ -336,6 +337,15 @@ public sealed class DarkroomPanel(RhinoDoc document) : DefinedPanel<DarkroomPane
     };
 
     internal static CommandDefinition Open { get; } = new(nameof(Darkroom), new CommandInput.Document(static run => Interface.Show(run.Document, expand: true).Map(unit)));
+
+    internal static IO<Unit> Page(DarkroomState room, Key page, Func<DarkroomView, DarkroomView>? change = null)
+        => from shown in Interface.Show(room.Document, expand: true)
+           from closed in DarkroomState.Write(room.Document, view => {
+               DarkroomView closed = (room with { View = view }).ShutWall().View;
+               return change is null ? closed : change(closed);
+           })
+           from opened in shown.Session.Show(state => state with { Layout = state.Layout with { Tool = page } })
+           select unit;
 
     internal static IO<Unit> Asked<TAnswer>(RhinoDoc doc, Question<TAnswer> question, Func<TAnswer, IO<Unit>> accepted) where TAnswer : notnull
         => IO.lift(() => ignore(Session.StartAsync(Interface.Show(doc)

@@ -37,9 +37,9 @@ internal sealed record Combination(BinaryOperatorKind Operator, double Constant,
 
     internal static BinaryOperatorKind? OperatorOf(IOperation operation)
         => (operation, operation.Type?.SpecialType) switch {
-            (_, null or SpecialType.System_String or SpecialType.System_Decimal) => null,
+            (_, null or SpecialType.System_String or SpecialType.System_Decimal) or ( { Type.TypeKind: TypeKind.Dynamic }, _) => null,
             (IBinaryOperation { OperatorMethod: not null } or IBinaryOperation { IsLifted: true } or IBinaryOperation { IsChecked: true }, _) => null,
-            (IUnaryOperation { IsChecked: true } or IUnaryOperation { IsLifted: true }, _) => null,
+
             (IBinaryOperation { OperatorKind: BinaryOperatorKind.Add or BinaryOperatorKind.Subtract }, _) => BinaryOperatorKind.Add,
             (IBinaryOperation { OperatorKind: BinaryOperatorKind.Multiply }, _) => BinaryOperatorKind.Multiply,
             (IBinaryOperation { OperatorKind: BinaryOperatorKind.Divide }, SpecialType.System_Double or SpecialType.System_Single) => BinaryOperatorKind.Multiply,
@@ -47,7 +47,7 @@ internal sealed record Combination(BinaryOperatorKind Operator, double Constant,
                 OperatorKind: var kind and (BinaryOperatorKind.And or BinaryOperatorKind.Or or BinaryOperatorKind.ExclusiveOr
                     or BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr),
             }, _) => kind,
-            (IUnaryOperation { OperatorKind: UnaryOperatorKind.Minus, OperatorMethod: null }, _) => BinaryOperatorKind.Add,
+            (IUnaryOperation { OperatorKind: UnaryOperatorKind.Minus, OperatorMethod: null, IsChecked: false, IsLifted: false }, _) => BinaryOperatorKind.Add,
             _ => null,
         };
 
@@ -60,15 +60,4 @@ internal sealed record Combination(BinaryOperatorKind Operator, double Constant,
                 _ => [(operation, inverse)],
             }
             : [(operation, inverse)];
-
-    private static double? ConstantNumber(IOperation operation)
-        => operation.ConstantValue is { HasValue: true, Value: var value } ? value switch {
-            double number => number,
-            float number => number,
-            int number => number,
-            uint number => number,
-            long number and >= -(1L << 53) and <= 1L << 53 => number,
-            ulong number and <= 1UL << 53 => number,
-            _ => null,
-        } : null;
 }

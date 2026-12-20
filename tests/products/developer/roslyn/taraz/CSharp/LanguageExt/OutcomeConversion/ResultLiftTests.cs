@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
-public sealed class ResultLiftTests : CodeFixVerifier<ResultLiftRule, CSharpCodeFix, CSharpCodeFixTest<ResultLiftRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ResultLiftTests : CSharpRuleTest<ResultLiftRule> {
     [Fact]
     public Task RewritesFinFactoryReturnedFromCallbackToValue()
         => VerifyCodeFixAsync(

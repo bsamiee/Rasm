@@ -53,16 +53,17 @@ public abstract record ObjectDefinition(Guid Id) {
     internal IIcon Iconed(Type marker, Func<IIcon> fallback)
         => Icon.Match(Some: static create => create(), None: () => ComponentIcons.Conventional(marker.Assembly, marker.Name).IfNone(fallback));
 
-    internal Unit Attach(DocumentObject owner)
-        => ignore(Session.Run((
-            from scope in IO.env
-            from slot in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-            let attach = Scopes.Replace(slot, IO.pure(owner).Bind(held => Attached(held)))
-            from released in Scopes.Released(Scopes.Clear(slot))
-            from watched in HostEvent.Of<ObjectDocumentEventArgs>(handler => owner.DocumentChanged += handler, handler => owner.DocumentChanged -= handler)
-                .Within(args => (Scopes.Clear(slot) >> when(args.NewDocument is not null, attach).As()).Scoped(Some(scope)))
-            from initial in when(owner.Document is not null, attach).As()
-            select unit).Scoped()));
+    internal Unit Attach(DocumentObject owner, Func<IO<Unit>>? setup = null)
+        => InDocument(owner, () => Attached(owner) >> (setup?.Invoke() ?? unitIO));
+
+    internal static Unit InDocument(IDocumentObject owner, Func<IO<Unit>> open) {
+        Ref<Option<Owned<Unit>>> current = Ref(Option<Owned<Unit>>.None);
+        Unit Changed() => ignore(Session.Run((Scopes.Clear(current)
+            >> when(owner.Document is not null, Scopes.Replace(current, IO.lift(open).Flatten())).As()).Scoped()));
+
+        owner.DocumentChanged += (_, _) => Changed();
+        return owner.Document is null ? unit : Changed();
+    }
 }
 
 public closed record Former {

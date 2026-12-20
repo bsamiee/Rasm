@@ -13,17 +13,14 @@ namespace Rasm.Eto.Panes;
 [SupportedOSPlatform("macos")]
 internal sealed class AppKitBackdrop : IDisposable {
     private readonly NSView _content;
-    private readonly bool _glass;
 
-    private AppKitBackdrop(NSGlassEffectView glass, NSView content) {
-        (_content, _glass, View) = (content, true, glass);
-        glass.ContentView = content;
-    }
-
-    private AppKitBackdrop(NSVisualEffectView effect, NSView content) {
-        (_content, _glass, View) = (content, false, effect);
-        effect.WantsLayer = true;
-        effect.AddSubview(content);
+    private AppKitBackdrop(NSView view, NSView content) {
+        (_content, View) = (content, view);
+        if (view is NSGlassEffectView glass) glass.ContentView = content;
+        else {
+            view.WantsLayer = true;
+            view.AddSubview(content);
+        }
     }
 
     internal NSView View { get; }
@@ -40,61 +37,46 @@ internal sealed class AppKitBackdrop : IDisposable {
 
     internal static Option<AppKitBackdrop> Reconciled(
         Option<AppKitBackdrop> prior, Seq<BackdropShape> shapes, SKSize size, NSView content, bool floating, bool hasUnderlay) {
-        if (AppKitAppearance.ReduceTransparency) {
-            prior.Iter(static held => held.Dispose());
-            return None;
-        }
-
-        return shapes switch {
-            [{ Backdrop: Backdrop.Glass { Filters.IsEmpty: true, Refraction.IsNone: true } glass } shape]
-                when MatchesSurface(shape, size, out float radius) => Some(ReuseGlass(prior, content)).Map(held => {
-                    NSGlassEffectView glassView = (NSGlassEffectView)held.View;
-                    glassView.Style = glass.Style.Map(regular: NSGlassEffectViewStyle.Regular, clear: NSGlassEffectViewStyle.Clear);
-                    glassView.CornerRadius = radius;
-                    glassView.TintColor = shape.Tint.Alpha.A is > 0d and < 1d ? AppKitAppearance.Tint(shape.Tint) : null;
-                    held.Spacing = shape.Spacing;
-                    return held;
-                }),
-            [{ Backdrop: Backdrop.Blur { Filters.IsEmpty: true } } shape]
-                when !hasUnderlay && MatchesSurface(shape, size, out float radius) => Some(ReuseBlur(prior, content)).Map(held => {
-                    NSVisualEffectView effect = (NSVisualEffectView)held.View;
-                    effect.Material = NSVisualEffectMaterial.Popover;
-                    effect.BlendingMode = floating ? NSVisualEffectBlendingMode.BehindWindow : NSVisualEffectBlendingMode.WithinWindow;
-                    effect.State = NSVisualEffectState.Active;
-                    if (effect.Layer is { } layer) {
+        Option<AppKitBackdrop> next =
+            from shape in shapes.Head.Filter(held => shapes.Count is 1 && !AppKitAppearance.ReduceTransparency && held.Frame == SKRect.Create(size))
+            from radius in shape.Corners.Uniform.Filter(uniform => uniform is 0f || shape.Curve == CornerCurve.Continuous)
+            from backdrop in shape.Backdrop switch {
+                Backdrop.Glass { Filters.IsEmpty: true, Refraction.IsNone: true } glass when glass.Style == GlassStyle.Regular || glass.Style == GlassStyle.Clear => Configured(
+                    static () => new NSGlassEffectView(), view => {
+                        view.Style = glass.Style == GlassStyle.Regular ? NSGlassEffectViewStyle.Regular : NSGlassEffectViewStyle.Clear;
+                        view.CornerRadius = radius;
+                        view.TintColor = shape.Tint.Alpha.A is > 0d and < 1d ? AppKitAppearance.Tint(shape.Tint) : null;
+                    }),
+                Backdrop.Blur { Filters.IsEmpty: true } when !hasUnderlay => Configured(static () => new NSVisualEffectView(), view => {
+                    view.Material = NSVisualEffectMaterial.Popover;
+                    view.BlendingMode = floating ? NSVisualEffectBlendingMode.BehindWindow : NSVisualEffectBlendingMode.WithinWindow;
+                    view.State = NSVisualEffectState.Active;
+                    Optional(view.Layer).Iter(layer => {
                         layer.CornerRadius = radius;
                         layer.CornerCurve = CACornerCurve.Continuous;
                         layer.MasksToBounds = radius > 0f;
-                    }
-
-                    held.Spacing = shape.Spacing;
-                    return held;
+                    });
                 }),
-            _ => prior.Iter(static held => held.Dispose()).Return(Option<AppKitBackdrop>.None),
-        };
-    }
+                Backdrop.Solid or Backdrop.Blur or Backdrop.Glass => None,
+            }
+            select SetSpacing(backdrop, shape.Spacing);
+        if (next.IsNone) prior.Iter(static held => held.Dispose());
+        return next;
 
-    private static bool MatchesSurface(BackdropShape shape, SKSize size, out float radius) {
-        if (shape.Frame == SKRect.Create(size) && shape.Corners.Uniform.ToNullable() is float uniform && (uniform is 0f || shape.Curve == CornerCurve.Continuous)) {
-            radius = uniform;
-            return true;
+        Option<AppKitBackdrop> Configured<TView>(Func<TView> create, Action<TView> configure) where TView : NSView {
+            AppKitBackdrop backdrop = prior.Filter(held => held.View is TView).IfNone(() => {
+                prior.Iter(static held => held.Dispose());
+                return new AppKitBackdrop(create(), content);
+            });
+            configure((TView)backdrop.View);
+            return Some(backdrop);
         }
-
-        radius = 0f;
-        return false;
     }
 
-    private static AppKitBackdrop ReuseGlass(Option<AppKitBackdrop> prior, NSView content)
-        => prior.Filter(static held => held._glass).IfNone(() => {
-            prior.Iter(static held => held.Dispose());
-            return new AppKitBackdrop(new NSGlassEffectView(), content);
-        });
-
-    private static AppKitBackdrop ReuseBlur(Option<AppKitBackdrop> prior, NSView content)
-        => prior.Filter(static held => !held._glass).IfNone(() => {
-            prior.Iter(static held => held.Dispose());
-            return new AppKitBackdrop(new NSVisualEffectView(), content);
-        });
+    private static AppKitBackdrop SetSpacing(AppKitBackdrop backdrop, float spacing) {
+        backdrop.Spacing = spacing;
+        return backdrop;
+    }
 
     public void Dispose() {
         if (View is NSGlassEffectView glass) glass.ContentView = null;

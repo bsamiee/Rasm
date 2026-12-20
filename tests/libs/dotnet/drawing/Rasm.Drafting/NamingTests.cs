@@ -1,3 +1,4 @@
+using Rasm.Drafting.Designations;
 using System.Globalization;
 using CsCheck;
 using Rasm.Testing;
@@ -28,7 +29,7 @@ public sealed class NamingTests {
 
     [Fact]
     public void ASecondSequenceWouldLeaveSheetRenumberingAmbiguous() {
-        NameField floor = new("floor", FieldRole.Sequence, 1, Some(2), Obligation.Mandatory, "0123456789");
+        NameField floor = new("floor", "0123456789", MinWidth: 1, MaxWidth: 2, Role: FieldRole.Sequence);
 
         DraftingReason.Repeated rejected = NamingStandard.Validated("Tower", new NameLayout.Delimited('-'), [floor, floor with { Key = "sheet" }])
             .RequireFailure().Single<DraftingReason.Repeated>();
@@ -39,9 +40,9 @@ public sealed class NamingTests {
     [Fact]
     public void DelimitedParsingSkipsOptionalFieldsByCharacterSetNotWidthAlone() {
         NamingStandard standard = NamingStandard.Validated("Mixed", new NameLayout.Delimited('-'), [
-            new("prefix", FieldRole.Code, 2, Some(2), Obligation.Mandatory, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
-            new("zone", FieldRole.Code, 2, Some(2), Obligation.Optional, "0123456789"),
-            new("phase", FieldRole.Code, 2, Some(2), Obligation.Optional, "ABCDEFGHIJKLMNOPQRSTUVWXYZ"),
+            new("prefix", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", MinWidth: 2, MaxWidth: 2),
+            new("zone", "0123456789", MinWidth: 2, MaxWidth: 2, Required: false),
+            new("phase", "ABCDEFGHIJKLMNOPQRSTUVWXYZ", MinWidth: 2, MaxWidth: 2, Required: false),
         ]).ThrowIfFail();
         StandardName parsed = StandardName.From(standard, "AB-CD").ThrowIfFail();
 
@@ -49,7 +50,7 @@ public sealed class NamingTests {
         Assert.True(parsed.Find("zone").IsNone);
         Assert.Equal(Some("CD"), parsed.Find("phase"));
         Assert.Equal(0, NamingStandard.Validated("EmptyAlphabet", new NameLayout.Delimited('-'), [
-            new("code", FieldRole.Code, 1, Some(2), Obligation.Mandatory, ""),
+            new("code", "", MinWidth: 1, MaxWidth: 2),
         ]).RequireFailure().Single<DraftingReason.InvalidField>().Index);
     }
 

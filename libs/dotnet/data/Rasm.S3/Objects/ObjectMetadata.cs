@@ -1,0 +1,70 @@
+using System.Globalization;
+using System.Net.Http.Headers;
+using Amazon.S3.Model;
+using Rasm.Storage.Digests;
+using Rasm.Storage.Files;
+
+namespace Rasm.S3.Objects;
+
+// --- [MODELS] ------------------------------------------------------------------------
+
+internal sealed record ObjectMetadata(BlobMeta Blob, HashMap<DigestKind, ContentDigest> Digests) {
+    private const string MetadataPrefix = "x-amz-meta-";
+    private const string DigestPrefix = "digest-";
+
+    internal bool Holds(FileReceipt receipt) => Blob.ByteCount == receipt.ByteCount && Digests.Find(receipt.Digest.Kind) == Some(receipt.Digest);
+
+    private static string Field(string name) => name.StartsWith(MetadataPrefix, StringComparison.OrdinalIgnoreCase) ? name[MetadataPrefix.Length..] : name;
+
+    internal static string Name(DigestKind kind) => DigestPrefix + kind.Key;
+
+    internal static Fin<BlobHeaders> Validated(BlobHeaders headers) {
+        Seq<(string Name, string Field, string Value)> fields = toSeq(headers.Metadata.Pairs)
+            .Map(static pair => (Name: pair.Key, Field: Field(pair.Key), pair.Value))
+            .Strict();
+        return Fault.Unless(
+                (headers.ContentType.ToSeq() + headers.ContentEncoding.ToSeq() + fields.Map(static item => item.Value))
+                    .ForAll(static text => !text.AsSpan().ContainsAnyExceptInRange(' ', '~'))
+                    && fields.ForAll(static item => NameValueHeaderValue.TryParse(item.Name, out NameValueHeaderValue? token)
+                        && token.Value is null && string.Equals(token.Name, item.Name, StringComparison.Ordinal)
+                        && item.Field.Length > 0 && !item.Field.StartsWith(MetadataPrefix, StringComparison.OrdinalIgnoreCase)
+                        && !item.Field.StartsWith(DigestPrefix, StringComparison.OrdinalIgnoreCase))
+                    && fields.Map(static item => item.Field).ToFrozenSet(StringComparer.OrdinalIgnoreCase).Count == fields.Count,
+                StorageReason.Invalid,
+                headers)
+            .Map(_ => headers with { Metadata = toMap(fields.Map(static item => (item.Field, item.Value))) });
+    }
+
+    internal static Fin<Revision> Tag(string key, string? etag) => Optional(etag).ToFin(Fault.Of(StorageReason.Unreadable, (Key: key, Missing: nameof(Revision)))).Bind(Revision.From);
+
+    internal static Fin<BlobMeta> Listed(string key, string? etag, DateTime? modified, long? byteCount)
+        => (Tag(key, etag),
+                Optional(modified).ToFin(Fault.Of(StorageReason.Unreadable, (Key: key, Missing: nameof(BlobMeta.UpdatedAt)))),
+                Optional(byteCount).Filter(static count => count >= 0).ToFin(Fault.Of(StorageReason.Unreadable, (Key: key, Missing: nameof(BlobMeta.ByteCount)))))
+            .Apply((revision, at, count) => new BlobMeta(key, count, None, revision, at.ToUniversalTime().ToInstant(), new BlobHeaders()))
+            .As();
+
+    internal static Fin<ObjectMetadata> From(string key, string? etag, DateTime? modified, long byteCount, HeadersCollection headers, MetadataCollection metadata)
+        => (Listed(key, etag, modified, byteCount),
+                toSeq(DigestKind.Items)
+                    .Choose(kind => Optional(metadata[Name(kind)]).Map(text => (Kind: kind, Text: text)))
+                    .Traverse(entry => Stated(key, entry.Kind, entry.Text))
+                    .As())
+            .Apply((listed, digests) => new ObjectMetadata(
+                listed with {
+                    Digest = digests.Find(digest => key.EndsWith(digest.Hex, StringComparison.Ordinal)) || digests.Head,
+                    Headers = new BlobHeaders(
+                        Optional(headers.ContentType),
+                        Optional(headers.ContentEncoding),
+                        toMap(toSeq(metadata.Keys)
+                            .Map(name => (Name: Field(name), Value: metadata[name]))
+                            .Filter(static entry => !entry.Name.StartsWith(DigestPrefix, StringComparison.OrdinalIgnoreCase)))),
+                },
+                toHashMap(digests.Map(static digest => (digest.Kind, digest)))))
+            .As();
+
+    private static Fin<ContentDigest> Stated(string key, DigestKind kind, string text)
+        => ContentDigest.TryParse(text, CultureInfo.InvariantCulture, out ContentDigest? digest) && digest.Kind == kind
+            ? digest
+            : Fault.Of(StorageReason.Corrupt, (Key: key, Kind: kind, Text: text));
+}

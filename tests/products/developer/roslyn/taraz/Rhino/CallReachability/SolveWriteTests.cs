@@ -1,10 +1,10 @@
 using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
+using Taraz.Rhino.CallReachability;
 using Xunit;
 
 namespace Taraz.Tests.Rhino.CallReachability;
 
-public sealed class SolveWriteTests : CodeFixVerifier<SolveRule, RhinoCodeFix, CSharpCodeFixTest<SolveRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class SolveWriteTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task DispatchingARepeatedSolveToTheUiThreadDoesNotTurnItIntoABake()
         => VerifyAnalyzerAsync("""

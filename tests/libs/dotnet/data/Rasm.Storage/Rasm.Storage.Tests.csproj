@@ -62,7 +62,7 @@
 
     <ItemGroup Label="Fixtures">
         <Compile Include="../Rasm.S3/Buckets.cs" Link="Files/Buckets.cs" />
-        <Compile Include="../Rasm.Databases/PostgresCluster.cs" Link="PostgresCluster.cs" />
-        <Compile Include="../Rasm.Databases/ValkeyServers.cs" Link="ValkeyServers.cs" />
+        <Compile Include="../Rasm.Databases/Postgres/PostgresCluster.cs" Link="Postgres/PostgresCluster.cs" />
+        <Compile Include="../Rasm.Databases/Valkey/ValkeyServers.cs" Link="Valkey/ValkeyServers.cs" />
     </ItemGroup>
 </Project>

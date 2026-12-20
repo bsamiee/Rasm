@@ -1,6 +1,6 @@
 # [TRZ2201]
 
-`SystemFonts` and `Fonts` cache each font and share it with the rest of Rhino, so a style set on one changes every control that draws with it. Create an owned font (`OsFonts.Label()`) before making its text resolution independent. `StandardFonts` constructs fonts Grasshopper owns, which take the style.
+Eto caches fonts from `SystemFonts` and `Fonts`. Grasshopper also shares the standard `Sans` and `Mono` fonts returned by `StandardFonts`. Changing the style of a shared font changes every control that uses it. Create an owned font with `OsFonts.Label()` or `new Font(SystemFont.Label)` before changing its style.
 
 ## [01]-[REPORTS]
 

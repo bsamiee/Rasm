@@ -32,7 +32,7 @@ public sealed record ViewFrame(ViewportTarget Viewport, Plane ConstructionPlane)
     public Space Space { get; init; } = Space.Model;
 
     public static ViewFrame Of(RhinoViewport viewport) => new(new ViewportTarget.Id(viewport.Id), viewport.ConstructionPlane()) {
-        Direction = viewport.CameraDirection, Space = Viewports.SpaceIn(Some(viewport)),
+        Direction = -viewport.CameraZ, Space = Viewports.SpaceIn(Some(viewport)),
     };
 }
 
@@ -185,7 +185,7 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
            from snap in gotDefault ? IO.pure(Option<PointSnap>.None) : PointSnap.Read(getter, point, Some(touched))
            from face in (from port in pickedView from at in client from accepts in faces select (Port: port, At: at, Accepts: accepts)).Match(
                Some: sample => landed.Match(Some: move => IO.pure(move.Face),
-                   None: () => PickFace(doc, sample.Port, sample.At, point, tolerance, snap, projectFaces, sample.Accepts)),
+                   None: () => PickFace(doc, sample.Port, sample.At, point, tolerance, snap, projectFaces && !getter.NumberPreview(out _), sample.Accepts)),
                None: () => IO.lift(() => touched.Bind(reference => FaceHit.Of(reference, point, tolerance))
                    .Bind(hit => hit.Landed(point, tolerance)).Filter(hit => faces.ForAll(accepts => accepts(hit)))))
            select new PointPick(point, Viewports.Units(doc, viewport), view) {
@@ -208,8 +208,8 @@ public sealed record PointPick(Point3d Point, LengthUnit Unit, Option<ViewFrame>
         }));
 
     private static bool UnderPointer(RhinoViewport viewport, System.Drawing.Point at, Point3d point)
-        => point.IsValid && viewport.WorldToClient(point) is { IsValid: true } projected
-           && projected.DistanceTo(new Point2d(at.X, at.Y)) <= (viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d);
+        => Viewports.Project(viewport, point).Exists(sample =>
+            sample.Client.DistanceTo(new Point2d(at.X, at.Y)) <= (viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d));
 }
 
 public sealed record WindowPick(Either<System.Drawing.Point, System.Drawing.Rectangle> At, Option<ViewFrame> View);
@@ -244,13 +244,12 @@ public sealed record PointRequest : Request<PointPick> {
         RhinoDoc doc, Asked<T> asked, Func<Atom<Option<PointMove>>, TGetter> create, Func<TGetter, bool, IO<GetResult>> get,
         Func<TGetter, Atom<Option<PointMove>>, Route<T>> answered, bool needsSamples = false)
         where TGetter : GetPoint
-        => (from hovered in atomIO(Option<PointMove>.None)
-            from previewed in Preview.Traverse(preview => Previewed(doc, hovered, preview, PreviewInModelPass)).As()
-            let handlers = (Handlers + previewed.ToSeq().Bind(static handlers => handlers)).Strict()
-            let listening = needsSamples || Faces.IsSome || handlers.Exists(static handler => handler.Hovers)
-                ? handlers.Add(Hovering(doc, handlers.Choose(static handler => handler.Follows)))
-                : handlers
-            from answer in asked.Run(doc, () => create(hovered), (getter, wake) =>
+        => atomIO(Option<PointMove>.None).Bind(hovered => asked.Run(doc, () => create(hovered), (getter, wake) =>
+                    from previewed in Preview.Traverse(preview => Previewed(doc, hovered, preview, PreviewInModelPass)).As()
+                    let handlers = (Handlers + previewed.IfNone(Seq<PointHandler>())).Strict()
+                    let listening = needsSamples || Faces.IsSome || handlers.Exists(static handler => handler.Hovers)
+                        ? handlers.Add(Hovering(doc, handlers.Choose(static handler => handler.Follows)))
+                        : handlers
                     from based in IO.lift(() => Base.Iter(point => getter.SetBasePoint(point, showDistanceInStatusBar: true)))
                     from retained in Scopes.Released(IO.lift(() => GC.KeepAlive(Guide)))
                     from guided in Guide.Applied(getter, Base)
@@ -262,11 +261,10 @@ public sealed record PointRequest : Request<PointPick> {
                         getter.FullFrameRedrawDuringGet |= RedrawsWholeFrame || handlers.Exists(static handler => handler.Redraws);
                         DrawColor.Iter(color => getter.DynamicDrawColor = color);
                     })
-                    from attached in listening.Choose(static handler => handler.Attach).MapM(attach => attach(getter, hovered, wake))
+                    from attached in listening.Choose(static handler => handler.Attach).IterM(attach => attach(getter, hovered, wake))
                     from result in get(getter, On is PickMoment.Release || handlers.Exists(static handler => handler.Releases))
                     select result,
-                getter => [answered(getter, hovered)])
-            select answer).Bracket();
+                getter => [answered(getter, hovered)]));
 
     internal IO<PointPick> Picked(GetPoint getter, RhinoDoc doc, Atom<Option<PointMove>> hovered, EnvIO scope)
         => hovered.ValueIO.Bind(last => PointPick.Of(getter, doc, scope, last, Faces, Guide.Constraint.IsNone)).Map(pick => {
@@ -282,7 +280,7 @@ public sealed record PointRequest : Request<PointPick> {
         => PointHandler.Moving((getter, hovered, args) =>
             from move in Moved(doc, getter, args)
             from held in hovered.SwapIO(_ => Some(move))
-            from followed in follows.MapM(follow => follow(move))
+            from followed in follows.IterM(follow => follow(move))
             select unit);
 
     private IO<PointMove> Moved(RhinoDoc doc, GetPoint getter, GetPointMouseEventArgs args)
@@ -316,7 +314,7 @@ public sealed record WindowRequest(WindowShape Shape) : Request<WindowPick> {
                 (getter, _) => new Route<T>(GetResult.Point2d, IO.lift(() => new WindowPick(
                     getter.Point2d(),
                     Optional(getter.View()).Map(static view => ViewFrame.Of(view.ActiveViewport)))).Bind(answered))),
-            WindowShape.Rectangle or WindowShape.SolidRectangle => asked.Closed(
+            WindowShape.Rectangle or WindowShape.SolidRectangle => asked.Closed(doc,
                 IO.lift(() => (RhinoGet.Get2dRectangle(Shape is WindowShape.SolidRectangle, out System.Drawing.Rectangle rectangle, out RhinoView view),
                     (Rectangle: rectangle, View: view))),
                 framed => answered(new WindowPick(
@@ -398,7 +396,7 @@ public sealed record PointHandler {
     private static PointHandler On<TArgs>(Func<GetPoint, HostEvent<TArgs>> source, Func<GetPoint, Atom<Option<PointMove>>, TArgs, IO<Unit>> handle)
         => new() {
             Attach = Some<Func<GetPoint, Atom<Option<PointMove>>, PromptWake, IO<Unit>>>(
-                (getter, hovered, wake) => source(getter).Within(args => handle(getter, hovered, args).Catch(wake.Fail).As())),
+                (getter, hovered, wake) => source(getter).Within(args => IO.lift(() => handle(getter, hovered, args)).Flatten().Catch(wake.Fail).As())),
         };
 }
 
@@ -447,24 +445,11 @@ internal sealed class MouseHook(Action<MouseEvent> deliver) : MouseCallback {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Pointer {
-    private static readonly Atom<Seq<Action<MouseEvent>>> s_listeners = Atom(Seq<Action<MouseEvent>>());
-
-    private static readonly MouseHook s_hook = new(static mouse => s_listeners.Value.Iter(listener =>
-        ignore(Try.lift(() => listener(mouse)).Run().IfFail(static error => Session.Failed(error, nameof(Events))))));
-
     public static DocumentEvent<MouseEvent> Events { get; } = new(
         nameof(Events),
-        static deliver => Scopes.Acquired(IO.lift(() => Listen(deliver)).OnMainThread, held => IO.lift(() => Unlisten(held)).OnMainThread).Map(unit),
+        static deliver => Scopes.Acquired(IO.lift(() => new MouseHook(deliver) { Enabled = true }).OnMainThread,
+            static hook => IO.lift(() => ignore(hook.Enabled = false)).OnMainThread).Map(unit),
         static raised => raised.Sample.Bind(static point => Conversions.Serial(point.View.Document)));
-
-    private static Action<MouseEvent> Listen(Action<MouseEvent> deliver) {
-        Action<MouseEvent> held = deliver.Invoke;
-        return Hooked(s_listeners.Swap(listeners => listeners.Add(held))).Return(held);
-    }
-
-    private static Unit Unlisten(Action<MouseEvent> held) => Hooked(s_listeners.Swap(listeners => listeners.Filter(listener => !ReferenceEquals(listener, held))));
-
-    private static Unit Hooked(Seq<Action<MouseEvent>> listeners) => ignore(s_hook.Enabled = !listeners.IsEmpty);
 
     public static IO<Point2d> Location => IO.lift(static () => MouseCursor.Location).OnMainThread;
 

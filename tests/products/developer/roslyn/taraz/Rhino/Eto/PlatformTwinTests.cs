@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.Eto;
 
-public sealed class PlatformTwinTests : CodeFixVerifier<PlatformTwinRule, RhinoCodeFix, CSharpCodeFixTest<PlatformTwinRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class PlatformTwinTests : CodeFixVerifier<PlatformMemberRule, RhinoCodeFix, CSharpCodeFixTest<PlatformMemberRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task OnlyGrasshopperFontsMeasureInLogicalPixels()
         => VerifyAnalyzerAsync("""

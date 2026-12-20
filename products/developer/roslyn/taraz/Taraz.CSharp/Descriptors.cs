@@ -293,9 +293,9 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor TypeParameterTest = Create(
         "TRZ3007", nameof(CSharp),
-        "Type test on a type parameter, declare a static virtual member",
-        "`{0}` tests `{1}` for concrete `{2}`, declare behavior as a static virtual member of the `{1}` constraint",
-        "A concrete type test on a generic input can move to the type contract. An external override or interface can require the dispatch to remain at the boundary.");
+        "Concrete type test on a constrained generic input",
+        "`{0}` selects `{2}` from `{1}`, dispatch through the constraint",
+        "A generic operation tied to a concrete subtype bypasses its source-defined constraint. An external override or interface can require the dispatch to remain at the boundary.");
 
     public static readonly DiagnosticDescriptor ShadowedName = Create(
         "TRZ3009", nameof(CSharp),
@@ -455,9 +455,9 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor NamedValue = Create(
         "TRZ3045", nameof(CSharp),
-        "Switch with one arm that always matches, inline or declare the value",
+        "Single switch arm can be inlined",
         "`{0} switch` has one arm and it always matches, so it decides nothing, {1}",
-        "An exhaustive single-arm switch can bind a value without making a decision. Keep the original evaluation order when replacing the binding with an expression or local.",
+        "Inline a value that the only arm reads first and once. A discarded subject can disappear only when evaluating it has no observable effect.",
         [Fixable]);
 
     public static readonly DiagnosticDescriptor UnownedTemporary = Create(
@@ -469,8 +469,8 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor DroppedStructEdit = Create(
         "TRZ3048", nameof(CSharp),
-        "Struct method runs on a dropped copy, hold the value in a local first",
-        "`{0}` runs on a copy of `{1}` that nothing reads, hold `{1}` in a local, call `{0}` on it, and use that local",
+        "Struct mutation on a discarded copy",
+        "`{0}` changes a copy of `{1}`, so the edit is lost",
         "A method called on a temporary, readonly receiver or foreach copy runs on a copy, and an edit it makes disappears with that copy. " +
             "Retain writable storage when the method edits the receiver.");
 
@@ -696,8 +696,8 @@ internal static partial class Descriptors {
 
     public static readonly DiagnosticDescriptor RecursiveToString = Create(
         "TRZ3140", nameof(CSharp),
-        "Property printed by a generated `ToString` returns a record that prints it again, declare a method",
-        "`{0}` returns `{1}`, and the generated `ToString` of each one prints the next without end, declare `{0}` as a method",
+        "Generated `ToString` follows a recursive record property",
+        "`{0}` returns `{1}`, whose generated `ToString` reaches `{0}` again and overflows the stack",
         "A generated `ToString` prints every public property, computed ones included. " +
             "A computed property returning a record that prints the same property overflows the stack when the record is printed.");
 
@@ -780,8 +780,7 @@ internal static partial class Descriptors {
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class TemplateRule() : TemplateAnalyzer(
-    Descriptors.IndexedIter, Descriptors.WrappedAction, Descriptors.ClockProjection, Descriptors.DegreesToRadians, Descriptors.RadiansToDegrees, Descriptors.Fill,
-    Descriptors.SaturatingConversion);
+    Descriptors.IndexedIter, Descriptors.WrappedAction, Descriptors.ClockProjection, Descriptors.DegreesToRadians, Descriptors.RadiansToDegrees, Descriptors.Fill);
 
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(CSharpCodeFix))]
 public sealed class CSharpCodeFix() : TextChangeCodeFixProvider();

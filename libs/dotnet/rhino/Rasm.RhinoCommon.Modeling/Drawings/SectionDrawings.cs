@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
@@ -31,6 +32,9 @@ public sealed record DrawingSection(Station Station, Seq<SectionProfile> Profile
 public sealed record SectionDrawingShapes(Seq<DrawingSection> Sections) : Shapes {
     public override Seq<GeometryBase> Geometry => Sections.Bind(static section =>
         section.Profiles.Bind(static profile => profile.Geometry) + section.Background.Bind(static background => background.Lines.Geometry)).Strict();
+
+    protected override IEnumerable<IDisposable> Owned => Sections.AsEnumerable().SelectMany(static section =>
+        section.Profiles.Bind(static profile => profile.Geometry).AsEnumerable().Concat<IDisposable>(section.Background.Map(static row => row.Lines).AsEnumerable()));
 }
 
 public sealed record SectionDrawings(FrameArray Planes) : IOperation<Seq<DrawingSubject>, SectionDrawingShapes> {
@@ -52,15 +56,10 @@ public sealed record SectionDrawings(FrameArray Planes) : IOperation<Seq<Drawing
 
     // --- [RUN]
 
-    public IO<SectionDrawingShapes> Run(Conditions conditions, Seq<DrawingSubject> subjects) {
-        Seq<GeometryBase> guides = Planes switch {
-            FrameArray.Along along => along.Rail.Guides,
-            FrameArray.OnSurface on => [on.Surface],
-            FrameArray.Through or FrameArray.Linear or FrameArray.Grid or FrameArray.Polar => [],
-        };
-        return Calls.OnGeometry(subjects.Map(static subject => subject.Geometry) + guides,
+    public IO<SectionDrawingShapes> Run(Conditions conditions, Seq<DrawingSubject> subjects)
+        => Calls.OnGeometry(subjects.Map(static subject => subject.Geometry) + Planes.Guides,
             (from token in cancelToken
-             from started in DrawingProgress.Active(token)
+             from started in token.Active
              from depth in IO.lift(Fault.Unless(Depth.ForAll(static value => value is > 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, Depth))
              from views in subjects.IsEmpty ? IO.pure(Seq<SectionView>()) : IO.lift(() => Calls.Each(Background.Distinct().Strict(), static (view, index) =>
                  Fault.Unless(Enum.IsDefined(view), RhinoReason.Unsupported, view, index).Map(_ => view)))
@@ -68,25 +67,24 @@ public sealed record SectionDrawings(FrameArray Planes) : IOperation<Seq<Drawing
              let section = new Section(new FrameArray.Through(stations.Map(static station => station.Frame)))
              let work = subjects.Count + stations.Count
              from sources in subjects.Map(static (subject, index) => (Subject: subject, Index: index)).MapM(row =>
-                 from active in DrawingProgress.Active(token)
+                 from active in token.Active
                  from cut in Scopes.Acquired(section.Run(conditions, SectionOf(row.Subject)))
                  let hatch = cut.Cuts.Exists(static cut => !cut.Curves.IsEmpty) ? Hatches(row.Index) : None
-                 from reported in DrawingProgress.Report(conditions, (row.Index + 1d) / work, token)
+                 from reported in conditions.Report((row.Index + 1d) / work, token)
                  select (Source: row.Index, cut.Cuts, Hatch: hatch))
              let bounds = views.IsEmpty || stations.IsEmpty ? BoundingBox.Empty : subjects.Fold(BoundingBox.Empty, static (box, subject) =>
                  BoundingBox.Union(box, subject.Geometry.GetBoundingBox(subject.Xform)))
              from drawings in stations.Map(static (station, index) => (Station: station, Index: index)).MapM(row =>
-                 from active in DrawingProgress.Active(token)
+                 from active in token.Active
                  from profiles in sources.Filter(source => source.Cuts[row.Index] is { Curves.IsEmpty: false } or { Points.IsEmpty: false }).MapM(source =>
                      Profile(row.Station.Frame, source.Source, source.Cuts[row.Index].Curves, source.Cuts[row.Index].Points, source.Hatch, conditions.Tolerances.Absolute, token))
                  from backgrounds in views.Map(static (view, index) => (View: view, Index: index)).MapM(selected =>
                      Projected(row.Station.Frame, selected.View, bounds, subjects,
-                         DrawingProgress.Part(DrawingProgress.Part(conditions, subjects.Count + row.Index, work), selected.Index, views.Count), token))
-                 from reported in DrawingProgress.Report(conditions, (subjects.Count + row.Index + 1d) / work, token)
+                         conditions.Part(subjects.Count + row.Index, work).Part(selected.Index, views.Count), token))
+                 from reported in conditions.Report((subjects.Count + row.Index + 1d) / work, token)
                  select new DrawingSection(row.Station, profiles, backgrounds))
-             from complete in work is 0 ? DrawingProgress.Report(conditions, 1d, token) : DrawingProgress.Active(token)
+             from complete in work is 0 ? conditions.Report(1d, token) : token.Active
              select new SectionDrawingShapes(drawings)).BracketFail());
-    }
 
     private static SectionSubject SectionOf(DrawingSubject subject)
         => subject.Geometry is PointCloud cloud
@@ -109,7 +107,7 @@ public sealed record SectionDrawings(FrameArray Planes) : IOperation<Seq<Drawing
     }
 
     private static IO<Hatch> Hatched(Plane plane, SectionHatch pattern, Brep cap, int face, CancellationToken token)
-        => from active in DrawingProgress.Active(token)
+        => from active in token.Active
            from valid in IO.lift(Fault.Unless(pattern.PatternIndex >= 0 && double.IsFinite(pattern.Rotation)
                && pattern.Scale is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, pattern))
            from hatch in Scopes.Acquired(Calls.Of(() => Hatch.CreateFromBrep(cap, face, pattern.PatternIndex, 0d, pattern.Scale, plane.Origin)))
@@ -123,7 +121,7 @@ public sealed record SectionDrawings(FrameArray Planes) : IOperation<Seq<Drawing
     private IO<(SectionView View, HiddenLineShapes Lines)> Projected(Plane plane, SectionView view, BoundingBox bounds,
         Seq<DrawingSubject> subjects, Conditions conditions, CancellationToken token)
         => IO.env.Bind(parent => (
-            from active in DrawingProgress.Active(token)
+            from active in token.Active
             from camera in use(static () => ViewportInfo.DefaultTop)
             from posed in IO.lift(() => Aimed(camera, plane, view, bounds, conditions.Tolerances.Absolute))
             let clips = Depth.Match(
@@ -139,7 +137,7 @@ public sealed record SectionDrawings(FrameArray Planes) : IOperation<Seq<Drawing
                 FitDepth = false,
             }
             from lines in Scopes.Acquired(drawing.Project(conditions, subjects, plane)).Scoped(Some(parent))
-            from completed in DrawingProgress.Report(conditions, 1d, token)
+            from completed in conditions.Report(1d, token)
             select (view, lines)).Bracket());
 
     private static Fin<Unit> Aimed(ViewportInfo camera, Plane plane, SectionView view, BoundingBox bounds, double tolerance)

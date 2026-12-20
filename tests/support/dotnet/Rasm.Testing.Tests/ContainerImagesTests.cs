@@ -9,7 +9,7 @@ public sealed class ContainerImagesTests {
     private const string Digest = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
     private static FrozenDictionary<string, string> ReadPins(string entries) {
-        using MemoryStream manifest = new(Encoding.UTF8.GetBytes("""{"nx":{"metadata":{"docker":{"images":{ """ + entries + "}}}}}"));
+        using MemoryStream manifest = new(Encoding.UTF8.GetBytes($$"""{"nx":{"metadata":{"docker":{"images":{ {{entries}} } } } } }"""), writable: false);
         return ContainerImages.ReadManifest(manifest);
     }
 

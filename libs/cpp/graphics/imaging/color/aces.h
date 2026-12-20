@@ -5,7 +5,7 @@
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 #ifdef __METAL_VERSION__
-constexpr constant uint aces_hues = 360U;
+constexpr constant float aces_hue_turn = 360.0F;
 constexpr constant float aces_reference_luminance = 100.0F;
 constexpr constant float aces_cone_exponent = 0.42F;
 constexpr constant float aces_cone_offset = 0.2713F * aces_reference_luminance;
@@ -78,9 +78,9 @@ inline auto aces_rgb_from_aab(const Aces_rendering parameters, const metal_packe
 
 inline auto aces_jmh(const Aces_rendering parameters, const metal_packed_float3x3 to_cone, const float3 rgb) -> float3 {
     const float3 aab = transform(parameters.aab_from_cone) * aces_compressed(transform(to_cone) * rgb);
-    const float hue = metal::any(aab.yz != 0.0F) ? metal::precise::atan2(aab.z, aab.y) * (180.0F / M_PI_F) : 0.0F;
+    const float hue = metal::any(aab.yz != 0.0F) ? metal::precise::atan2(aab.z, aab.y) * (aces_hue_turn / (2.0F * M_PI_F)) : 0.0F;
     const float3 jmh =
-        float3(aces_reference_luminance * metal::fast::powr(metal::max(aab.x, 0.0F), parameters.gamma), metal::fast::length(aab.yz), metal::select(hue, hue + float(aces_hues), hue < 0.0F));
+        float3(aces_reference_luminance * metal::fast::powr(metal::max(aab.x, 0.0F), parameters.gamma), metal::fast::length(aab.yz), hue < 0.0F ? hue + aces_hue_turn : hue);
     return metal::select(jmh, float3(0.0F), bool3(aab.x <= 0.0F));
 }
 
@@ -107,16 +107,23 @@ inline auto aces_toned(const Aces_rendering parameters, const float lightness) -
 }
 
 inline auto aces_direction(const float hue) -> float2 {
-    const float turn = hue / (float(aces_hues) * 0.5F);
+    const float turn = hue * (2.0F / aces_hue_turn);
     return float2(metal::cospi(turn), metal::sinpi(turn));
 }
 
-inline auto aces_slice(const Aces_rendering parameters, const metal_table_texture tables, const float hue) -> float4 {
-    const uint whole = metal::min(uint(hue), aces_hues - 1U);
-    const auto [c, s] = aces_direction(hue);
+static inline auto aces_table_sample(const metal_table_texture tables, const float hue, const uint row) -> float4 {
+    const uint last = tables.get_width() - 1U;
+    const float sample = metal::clamp(hue, 0.0F, aces_hue_turn) * (float(last) / aces_hue_turn);
+    const uint lower = metal::min(uint(sample), last);
+    const float4 value = tables.read(uint2(lower, row));
+    return lower < last && sample > float(lower) ? metal::mix(value, tables.read(uint2(lower + 1U, row)), sample - float(lower)) : value;
+}
+
+static inline auto aces_chroma_scale(const float2 direction, const float scale) -> float {
+    const auto [c, s] = direction;
     const float norm =
         11.34072F * c + 16.46899F * (2.0F * c * c - 1.0F) + 7.88380F * (4.0F * c * c * c - 3.0F * c) + 14.66441F * s - 6.37224F * 2.0F * c * s + 9.19364F * (3.0F * s - 4.0F * s * s * s) + 77.12896F;
-    return float4(metal::mix(tables.read(uint2(whole, 0U)).x, tables.read(uint2(whole + 1U, 0U)).x, hue - float(whole)), norm * parameters.chroma_scale, c, s);
+    return norm * scale;
 }
 
 template <uint Domain>
@@ -124,16 +131,10 @@ template <uint Domain>
     const auto knot = [&](const uint index) { return float2(parameters.nominal_hues[index], float(parameters.nominal_counts[index])); };
     const uint above = partition_point(0U, parameters.nominal_length, [&](const uint index) { return knot(index)[Domain] <= at; });
     const float2 low = above == 0U ? float2(0.0F) : knot(above - 1U);
-    const float2 high = above == parameters.nominal_length ? float2(float(aces_hues)) : knot(above);
+    const float2 high = above == parameters.nominal_length ? float2(aces_hue_turn) : knot(above);
     const float span = high[Domain] - low[Domain];
     const float share = span > 0.0F ? metal::saturate((at - low[Domain]) / span) : 1.0F;
     return metal::mix(low[1U - Domain], high[1U - Domain], share);
-}
-
-[[gnu::always_inline]] inline auto aces_cusp(const Aces_rendering parameters, const metal_table_texture tables, const float hue) -> float3 {
-    const float nominal = aces_knotted<0U>(parameters, hue);
-    const uint lower = metal::min(uint(nominal), aces_hues - 1U);
-    return metal::mix(tables.read(uint2(lower, 1U)).xyz, tables.read(uint2(lower + 1U, 1U)).xyz, nominal - float(lower));
 }
 
 template <bool Inverse>
@@ -142,9 +143,13 @@ inline auto aces_toe(const float limit, const float shoulder, const float floor)
     const float k1 = metal::fast::sqrt(shoulder * shoulder + k2 * k2);
     const float k3 = (limit + k1) / (limit + k2);
     return [=](const float value) -> float {
-        const float b = k3 * value - k1;
-        const float bent = Inverse ? (value * value + k1 * value) / (k3 * (value + k2)) : 0.5F * (b + metal::fast::sqrt(b * b + 4.0F * k2 * k3 * value));
-        return metal::select(bent, value, value > limit);
+        const auto forward = [&] {
+            const float b = metal::fma(k3, value, -k1);
+            const float c = k2 * k3 * value;
+            const float root = metal::sqrt(metal::max(metal::fma(b, b, 4.0F * c), 0.0F));
+            return b < 0.0F ? 2.0F * c / (root - b) : 0.5F * (root + b);
+        };
+        return value > limit ? value : Inverse ? value * (value + k1) / (k3 * (value + k2)) : forward();
     };
 }
 
@@ -167,7 +172,7 @@ inline auto aces_intersected(const float2 j, const float2 m, const float focus, 
     const bool2 below = j < focus;
     const float2 b = metal::select(-(1.0F + m + limit * a), 1.0F - m, below);
     const float2 c = metal::select(limit * m + j, -j, below);
-    const float2 root = metal::fast::sqrt(b * b - 4.0F * a * c);
+    const float2 root = metal::sqrt(metal::max(metal::fma(b, b, -4.0F * a * c), 0.0F));
     return -2.0F * c / (b + metal::select(-root, root, below));
 }
 
@@ -181,14 +186,14 @@ inline auto aces_projected(const Aces_rendering parameters, const float2 jm, con
 }
 
 inline auto aces_crossed(const float2 line, const float inverse_gamma, const float3 hull) -> float {
-    return hull.z * metal::fast::powr(line.x / hull.z, inverse_gamma) * hull.y / (hull.x - line.y * hull.y);
+    return hull.z > 0.0F ? hull.z * metal::fast::powr(metal::max(line.x / hull.z, 0.0F), inverse_gamma) * hull.y / (hull.x - line.y * hull.y) : 0.0F;
 }
 
 inline auto aces_boundary(const Aces_rendering parameters, const float3 cusp, const float3 projection) -> float {
     const float lower = aces_crossed(projection.xy, parameters.lower_hull_gamma_inverse, float3(cusp.xy, projection.z));
     const float upper = aces_crossed(float2(parameters.limit_j - projection.x, -projection.y), cusp.z, float3(parameters.limit_j - cusp.x, cusp.y, parameters.limit_j - projection.z));
     const float smoothing = aces_smooth_cusps * cusp.y;
-    const float overlap = metal::max(smoothing - metal::abs(lower - upper), 0.0F) / smoothing;
+    const float overlap = smoothing > 0.0F ? metal::max(1.0F - metal::abs(lower - upper) / smoothing, 0.0F) : 0.0F;
     return metal::min(lower, upper) - overlap * overlap * overlap * smoothing / 6.0F;
 }
 
@@ -196,84 +201,71 @@ template <bool Inverse>
 inline auto aces_remapped(const float m, const float gamut, const float reach) -> float {
     const float proportion = metal::max(gamut / reach, aces_compression_threshold);
     const float threshold = proportion * gamut;
-    const float scale = (reach - threshold) / ((reach - threshold) / (gamut - threshold) - 1.0F);
-    const float distance = (m - threshold) / scale;
-    const float offset = Inverse ? scale * metal::select(distance / (1.0F - distance), 1.0F, distance >= 1.0F) : scale * distance / (1.0F + distance);
-    return metal::select(threshold + offset, m, m <= threshold || proportion >= 1.0F);
+    const auto bent = [&] {
+        const float scale = (reach - threshold) * ((gamut - threshold) / (reach - gamut));
+        const float offset = m - threshold;
+        const float distance = offset / scale;
+        return threshold + (Inverse && distance >= 1.0F ? scale : offset / (1.0F + (Inverse ? -distance : distance)));
+    };
+    return m <= threshold || proportion >= 1.0F ? m : bent();
 }
 
 template <bool Inverse>
 [[gnu::always_inline]] inline auto aces_mapped(const Aces_rendering parameters, const float2 jm, const float approximated, const float4 hull) -> float2 {
     const float3 projection = aces_projected(parameters, jm, approximated, hull.xy);
     const float boundary = aces_boundary(parameters, hull.xyz, projection);
-    const auto reach = [&] { return aces_crossed(projection.xy, 1.0F / parameters.gamma, float3(parameters.limit_j, hull.w, parameters.limit_j)); };
-    const float m = jm.y <= aces_compression_threshold * boundary ? jm.y : aces_remapped<Inverse>(jm.y, boundary, reach());
-    return metal::select(float2(projection.x + m * projection.y, m), float2(jm.x, 0.0F), bool2(boundary <= 0.0F));
+    const auto mapped = [&] {
+        const float m = jm.y <= aces_compression_threshold * boundary ? jm.y
+            : aces_remapped<Inverse>(jm.y, boundary, aces_crossed(projection.xy, 1.0F / parameters.gamma, float3(parameters.limit_j, hull.w, parameters.limit_j)));
+        return float2(metal::fma(m, projection.y, projection.x), m);
+    };
+    return boundary > 0.0F ? mapped() : float2(jm.x, 0.0F);
 }
 
 template <bool Inverse>
-inline auto aces_gamut_compressed(const Aces_rendering parameters, const metal_table_texture tables, const float3 jmh, const float reach) -> float2 {
-    const auto compressed = [&]() __attribute__((always_inline)) -> float2 {
-        const float4 hull = float4(aces_cusp(parameters, tables, jmh.z), reach);
-        const float2 mapped = aces_mapped<Inverse>(parameters, jmh.xy, jmh.x, hull);
-        return Inverse && jmh.x > metal::mix(hull.x, parameters.limit_j, aces_focus_gain_blend) ? aces_mapped<Inverse>(parameters, jmh.xy, mapped.x, hull) : mapped;
+inline auto aces_gamut_compressed(const Aces_rendering parameters, const metal_table_texture tables, const float hue, const float2 jm, const float reach) -> float2 {
+    const auto compressed = [&] {
+        const float4 hull = float4(aces_table_sample(tables, aces_knotted<0U>(parameters, hue), 1U).xyz, reach);
+        const float2 mapped = aces_mapped<Inverse>(parameters, jm, jm.x, hull);
+        return Inverse && jm.x > metal::mix(hull.x, parameters.limit_j, aces_focus_gain_blend) ? aces_mapped<Inverse>(parameters, jm, mapped.x, hull) : mapped;
     };
-    return jmh.x <= 0.0F || jmh.y < 0.0F || jmh.x > parameters.limit_j ? float2(metal::max(jmh.x, 0.0F), 0.0F) : compressed();
+    return jm.x <= 0.0F || jm.y <= 0.0F || jm.x > parameters.limit_j ? float2(metal::max(jm.x, 0.0F), 0.0F) : compressed();
 }
 
 template <bool Inverse>
 [[gnu::always_inline, gnu::flatten]] inline auto aces_output(const Aces_rendering parameters, const metal_table_texture tables, const float3 color) -> float3 {
     const float3 jmh = Inverse ? aces_jmh(parameters, parameters.limit_to_cone, color) : aces_jmh(parameters, parameters.reach_to_cone, metal::clamp(color, 0.0F, parameters.forward_limit));
-    const float4 slice = aces_slice(parameters, tables, jmh.z);
-    const auto expanded = [&] {
-        const float2 toned = aces_gamut_compressed<true>(parameters, tables, jmh, slice.x);
-        const float lightness = aces_toned<true>(parameters, toned.x);
-        return float2(lightness, aces_chroma_compressed<true>(parameters, float2(lightness, toned.y), toned.x, slice.xy));
+    const float2 direction = aces_direction(jmh.z);
+    const auto chromatic = [&] {
+        const float reach = aces_table_sample(tables, jmh.z, 0U).x;
+        const float2 scale(reach, aces_chroma_scale(direction, parameters.chroma_scale));
+        const auto expanded = [&] {
+            const float2 toned = aces_gamut_compressed<true>(parameters, tables, jmh.z, jmh.xy, reach);
+            const float lightness = aces_toned<true>(parameters, toned.x);
+            return float2(lightness, aces_chroma_compressed<true>(parameters, float2(lightness, toned.y), toned.x, scale));
+        };
+        const auto compressed = [&] {
+            const float toned = aces_toned<false>(parameters, jmh.x);
+            const float chroma = aces_chroma_compressed<false>(parameters, jmh.xy, toned, scale);
+            return aces_gamut_compressed<false>(parameters, tables, jmh.z, float2(toned, chroma), reach);
+        };
+        return Inverse ? expanded() : compressed();
     };
-    const auto compressed = [&] {
-        const float toned = aces_toned<false>(parameters, jmh.x);
-        const float chroma = aces_chroma_compressed<false>(parameters, jmh.xy, toned, slice.xy);
-        return aces_gamut_compressed<false>(parameters, tables, float3(toned, chroma, jmh.z), slice.x);
-    };
-    const float3 aab = aces_aab(parameters, Inverse ? expanded() : compressed(), slice.zw);
+    const float3 aab = aces_aab(parameters, jmh.y > 0.0F ? chromatic() : float2(aces_toned<Inverse>(parameters, jmh.x), 0.0F), direction);
     return Inverse ? aces_rgb_from_aab(parameters, parameters.reach_from_cone, aab) : metal::clamp(aces_rgb_from_aab(parameters, parameters.limit_from_cone, aab), 0.0F, parameters.ceiling);
 }
 
 template <typename Margin>
 inline auto aces_root(const Margin margin, const float2 span, const float accuracy) -> float {
-    constexpr uint attempts = 101U;
-    const auto narrowed = [&](const uint index, const auto current) {
-        const float3 points = current.bracket[0], margins = current.bracket[1], steps = current.bracket[2];
-        const bool3 widened = bool3(metal::sign(margins.y) == metal::sign(margins.z));
-        const float3 bracket = metal::select(points, points.xyx, widened);
-        const float3 heights = metal::select(margins, margins.xyx, widened);
-        const float2 taken = metal::select(steps.xy, float2(points.y - points.x), widened.xy);
-        const bool3 swapped = bool3(metal::abs(heights.z) < metal::abs(heights.y));
-        const float3 at = metal::select(bracket, bracket.yzy, swapped);
-        const float3 held = metal::select(heights, heights.yzy, swapped);
-        const float tolerance = FLT_EPSILON * metal::abs(at.y) + 0.5F * accuracy;
-        const float middle = (at.z - at.y) / 2.0F;
-        const bool converged = metal::abs(middle) <= tolerance || metal::abs(held.y) < accuracy || middle == steps.z;
-        const float3 ratio = held.yxy / held.xzz;
-        const float2 quadratic = float2(ratio.x * (2.0F * middle * ratio.y * (ratio.y - ratio.z) - (at.y - at.x) * (ratio.z - 1.0F)), (ratio.y - 1.0F) * (ratio.z - 1.0F) * (ratio.x - 1.0F));
-        const float2 fraction = metal::select(quadratic, float2(2.0F * middle * ratio.x, 1.0F - ratio.x), bool2(at.x == at.z));
-        const float denominator = metal::select(fraction.y, -fraction.y, fraction.x > 0.0F);
-        const bool interpolated = metal::abs(taken.y) >= tolerance && metal::abs(held.x) > metal::abs(held.y)
-                                  && 2.0F * metal::abs(fraction.x) < metal::min(3.0F * middle * denominator - metal::abs(tolerance * denominator), metal::abs(taken.y * denominator));
-        const float2 step = metal::select(float2(middle), float2(metal::abs(fraction.x) / denominator, taken.x), bool2(interpolated));
-        const float next = metal::select(at.y + metal::select(metal::copysign(tolerance, middle), step.x, metal::abs(step.x) > tolerance), at.y, converged);
-        const bool refining = !converged && index + 1U < attempts;
-        return decltype(current){metal::float3x3(float3(at.y, next, at.z), float3(held.y, refining ? margin(next) : held.y, held.z), float3(step, middle)), refining};
+    const auto bracketed = [&] {
+        const float2 root_interval = fold(0U, uint(FLT_MANT_DIG) + 1U, 1U, span, [&](const uint, const float2 bounds) {
+            const float middle = 0.5F * (bounds.x + bounds.y);
+            const float residual = margin(middle);
+            return residual > 0.0F ? float2(middle, bounds.y) : residual < 0.0F ? float2(bounds.x, middle) : float2(middle);
+        }, [&](const float2 bounds) { return bounds.y - bounds.x > metal::max(accuracy, FLT_EPSILON * bounds.y); });
+        return 0.5F * (root_interval.x + root_interval.y);
     };
-    const float last = margin(span.y);
-    const auto coupled = [&] {
-        const struct {
-            metal::float3x3 bracket;
-            bool refining;
-        } initial{metal::float3x3(span.xyy, float3(margin(span.x), last, last), float3(NAN)), true};
-        return fold(0U, attempts, 1U, initial, narrowed, [](const auto current) { return current.refining; }).bracket[0].y;
-    };
-    return last >= 0.0F ? span.y : coupled();
+    return margin(span.y) >= 0.0F ? span.y : margin(span.x) <= 0.0F ? span.x : bracketed();
 }
 
 inline auto aces_reach_limit(const Aces_rendering parameters, const float hue) -> float {
@@ -322,15 +314,16 @@ inline auto aces_cusp_at(const Aces_rendering parameters, const float hue) -> fl
     const float3 high = corner(above);
     const auto remaining = [=](const float share) {
         const float turn = hue - placed(metal::mix(low, high, share)).z;
-        return turn - float(aces_hues) * metal::rint(turn / float(aces_hues));
+        return turn - aces_hue_turn * metal::rint(turn / aces_hue_turn);
     };
     const float share = aces_root(remaining, float2(0.0F, 1.0F), 1e-7F);
     const float2 cusp = placed(metal::mix(low, high, share)).xy * float2(1.0F, 1.0F + 0.27F * aces_smooth_cusps);
     return float3(cusp, aces_hull_gamma_inverse(parameters, cusp, aces_direction(hue)));
 }
 
-inline auto aces_table_entry(const Aces_rendering parameters, const uint2 position) -> float4 {
-    const float nominal = float(position.x % aces_hues);
+inline auto aces_table_entry(const Aces_rendering parameters, const uint2 position, const uint width) -> float4 {
+    const uint intervals = metal::max(width - 1U, 1U);
+    const float nominal = float(position.x % intervals) * (aces_hue_turn / float(intervals));
     return position.y == 0U ? float4(aces_reach_limit(parameters, nominal), 0.0F, 0.0F, 0.0F) : float4(aces_cusp_at(parameters, aces_knotted<1U>(parameters, nominal)), 0.0F);
 }
 #endif

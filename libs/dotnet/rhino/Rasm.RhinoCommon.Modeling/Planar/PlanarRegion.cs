@@ -48,20 +48,26 @@ public sealed record PlanarSubject(Plane Plane) {
            from valid in IO.lift(Fault.Unless(shape.IsValid, RhinoReason.Invalid, nameof(Regions)))
            select shape;
 
-    private IO<Seq<Polygon>> Polygons(Tolerances tolerances)
-        => Calls.Each(Regions.Map((region, index) =>
-            from shell in Vertices(tolerances, region.Boundary, index)
-            from holes in Calls.Each(region.Holes.Map(hole => Vertices(tolerances, hole, index)))
-            select GeometryFactory.Default.CreatePolygon(GeometryFactory.Default.CreateLinearRing([.. shell]),
-                [.. holes.Map(static hole => GeometryFactory.Default.CreateLinearRing([.. hole]))])));
+    private IO<Seq<Polygon>> Polygons(Tolerances tolerances) {
+        IO<LinearRing> Boundary(Curve curve, int index)
+            => Vertices(tolerances, curve, index, ring: true).Map(static vertices => GeometryFactory.Default.CreateLinearRing([.. vertices]));
 
-    private IO<Seq<Coordinate>> Vertices(Tolerances tolerances, Curve curve, int index)
+        return Calls.Each(Regions.Map((region, index) =>
+            from shell in Boundary(region.Boundary, index)
+            from holes in Calls.Each(region.Holes.Map(hole => Boundary(hole, index)))
+            let polygon = GeometryFactory.Default.CreatePolygon(shell, [.. holes])
+            from valid in IO.lift(Fault.Unless(polygon.IsValid, RhinoReason.Invalid, region, index))
+            select polygon));
+    }
+
+    private IO<Seq<Coordinate>> Vertices(Tolerances tolerances, Curve curve, int index, bool ring = false)
         => Calls.OnGeometry([curve],
             (from points in IO.lift(() => curve.TryGetPolyline(out Polyline polyline) ? Some(polyline) : Option<Polyline>.None)
              from polyline in points.Match(Some: static line => IO.pure(line), None: () =>
                  Scopes.Acquired(Calls.Of(() => curve.ToPolyline(tolerances.Absolute, tolerances.Angle, 0d, 0d))).Map(static lines => lines.ToPolyline()))
              from vertices in IO.lift(Calls.Each(toSeq(polyline), (vertex, _) => Local(tolerances, vertex, index)))
              let closed = curve.IsClosed
+             from boundary in IO.lift(Fault.Unless(!ring || closed, RhinoReason.Invalid, curve.ObjectType, index))
              from enough in IO.lift(Fault.Unless(vertices.Count >= (closed ? 4 : 2), RhinoReason.OutOfRange, vertices.Count, index))
              select closed ? vertices.Init.Add(vertices[0].Copy()) : vertices).Bracket());
 

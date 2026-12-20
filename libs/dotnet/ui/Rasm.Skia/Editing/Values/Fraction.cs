@@ -74,6 +74,14 @@ public readonly record struct UnitPoint(Fraction X, Fraction Y) {
 public readonly record struct UnitLine(UnitPoint From, UnitPoint To);
 
 public readonly record struct UnitRect(UnitPoint Low, UnitPoint High) : IInterpolated<UnitRect> {
+    public UnitPoint Center => new(Low.X.Midpoint(High.X), Low.Y.Midpoint(High.Y));
+
+    public UnitRect Centered(UnitPoint center) {
+        Vector2 extent = Vector2.Abs(High.Vector - Low.Vector);
+        Vector2 start = Vector2.Clamp(center.Vector - extent / 2f, Vector2.Zero, Vector2.One - extent);
+        return new(UnitPoint.Clamped(start), UnitPoint.Clamped(start + extent));
+    }
+
     public Option<UnitRect> Toward(UnitRect to, float progress)
         => float.IsFinite(progress)
             ? Some(new UnitRect(UnitPoint.Clamped(Vector2.Lerp(Low.Vector, to.Low.Vector, progress)), UnitPoint.Clamped(Vector2.Lerp(High.Vector, to.High.Vector, progress))))

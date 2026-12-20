@@ -89,9 +89,7 @@
     </ItemGroup>
 
     <ItemGroup Label="Package Files">
-        <None Include="$(NativeIncludeRoot)graphics/imaging/**/*.h" Pack="true" PackagePath="include/graphics/imaging/%(RecursiveDir)" />
-        <None Include="$(NativeIncludeRoot)graphics/effects/**/*.h" Pack="true" PackagePath="include/graphics/effects/%(RecursiveDir)" />
-        <None Include="$(NativeIncludeRoot)graphics/shading/**/*.h" Pack="true" PackagePath="include/graphics/shading/%(RecursiveDir)" />
+        <None Include="$(NativeIncludeRoot)graphics/**/*.h" Exclude="$(NativeIncludeRoot)graphics/denoising/**;$(NativeIncludeRoot)graphics/vector/**" Pack="true" PackagePath="include/graphics/%(RecursiveDir)" />
         <None Include="$(RepositoryRoot).config/dotnet/ClangSharp.targets" Pack="true" PackagePath="buildTransitive/ClangSharp.targets" />
         <None Include="$(MetalConfigFile)" Pack="true" PackagePath="buildTransitive/metal.cfg" />
     </ItemGroup>

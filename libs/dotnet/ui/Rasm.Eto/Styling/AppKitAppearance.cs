@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using AppKit;
 using Foundation;
+using Rasm.Skia;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Styling;

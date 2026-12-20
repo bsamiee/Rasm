@@ -103,7 +103,7 @@ public sealed record Port<T> : Port where T : notnull {
             Requirement = HasDefault ? Requirement.MayBeMissing : Requirement,
             Initial = Initial.Filter(tree => tree.AllTwigs.Any(twig => index < twig.LeafCount))
                 .Map(tree => Garden.TreeFromTwigs(tree.Paths, tree.AllTwigs.Select(twig => index < twig.LeafCount
-                    ? Garden.TwigFromList([twig.ItemAt(index)], [twig.MetaAt(index)], [twig.NullAt(index)])
+                    ? Garden.TwigFromOneValue(pear: twig[index])
                     : Garden.TwigEmpty<T>()))),
         };
 
@@ -115,7 +115,7 @@ public sealed record Port<T> : Port where T : notnull {
             Placement.Pinned { Pin: var pin } => (at.Pinned<T>(pin) || Default)
                 .ToFin(Fault.Of(RhinoReason.Missing, (Key, pin))).Map(static object? (value) => Garden.Pear(value)),
             Placement.Repeated => Repeated(at),
-            Placement.Wired or Placement.Optional or Placement.Viewport => at.Located(this, Side.Input).Bind(index => Wire.Read(at, index, this)),
+            Placement.Wired or Placement.Optional or Placement.Viewport => at.Layout.Located(this, Side.Input).Bind(index => Wire.Read(at, index, this)),
         }).Bind(value => Checked(at, value ?? Default.Map(static object (item) => Garden.Pear(item)).ValueUnsafe())).Bind(value => (Placement, value) switch {
             (Placement.Viewport, Pear<T> pear) => at.Widgets.Find(Key.ToString()).ToFin(Fault.Of(RhinoReason.Missing, Key))
                 .Bind(instances => Conversions.Cast<WidgetInstances<T>>(instances, Key))
@@ -125,7 +125,7 @@ public sealed record Port<T> : Port where T : notnull {
         });
 
     private Fin<object?> Repeated(Solving at)
-        => at.Repeated(Key)
+        => at.Layout.Repeated(Key)
             .Traverse(index => Wire.Read(at, index, this, Access.Item).Bind(held => held switch {
                 Pear<T> pear => Fin.Succ<Pear<T>?>(pear),
                 null => Fin.Succ(Default.Map(static value => Garden.Pear(value)).ValueUnsafe()),
@@ -138,7 +138,7 @@ public sealed record Port<T> : Port where T : notnull {
         return (Rules.IsEmpty, value) switch {
             (false, Pear<T> pear) => Fin.Succ<object?>(pear.WithItem(Apply(pear.Item))),
             (false, Twig<T> twig) => Fin.Succ<object?>(twig.Convert(Apply, at.Token)),
-            (false, Tree<T> tree) => tree.MapItems<T>(item => Apply(item), at.Token).Map(static object? (items) => items),
+            (false, Tree<T> tree) => Fin.Succ<object?>(tree.ConvertItems(Apply, token: at.Token)),
             _ => Fin.Succ(value),
         };
     }

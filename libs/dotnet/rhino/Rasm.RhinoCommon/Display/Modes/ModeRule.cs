@@ -19,7 +19,7 @@ public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTa
 
     private static readonly DictionaryCodec<HashMap<Guid, Guid>> s_mark = DictionaryCodec.Json<HashMap<Guid, Guid>>(nameof(ModeRule), 1);
 
-    internal static unsafe IO<HashMap<Guid, HashMap<Guid, Guid>>> Overrides(RhinoDoc doc, Seq<Guid> objects)
+    private static unsafe IO<HashMap<Guid, HashMap<Guid, Guid>>> Overrides(RhinoDoc doc, Seq<Guid> objects)
         => IO.lift(() => Native.Rows<rhino_override, rhino_override>((Document: doc.RuntimeSerialNumber, Objects: objects.Count), static row => row, rows => {
             fixed (Guid* ids = objects.AsSpan())
                 return DocumentNative.rhino_overrides_read(doc.RuntimeSerialNumber, ids, (nuint)objects.Count, *rows);
@@ -29,11 +29,32 @@ public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTa
                 .Select(static held => (held.Key, toHashMap(held.Select(static row => (row.viewport, row.material)))))))
             .OnMainThread;
 
+    internal static IO<Unit> Reassigned(RhinoDoc doc, HashMap<Guid, Guid> moves)
+        => from candidates in IO.lift(() => Conversions.Rows(doc.Objects.GetObjectList(
+               new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, IncludeLights = true })).Map(static found => found.Id).Strict())
+           from current in Overrides(doc, candidates)
+           let affected = toSeq(current.Keys).Filter(id => current[id].Values.Exists(moves.ContainsKey)).Strict()
+           from written in when(!affected.IsEmpty, ObjectEdits.Attributes(doc, new ObjectTarget.Ids(affected), found => {
+               HashMap<Guid, Guid> slots = current[found.Id];
+               return toSeq<(Guid Slot, Guid Mode)>(slots).Choose(slot =>
+                       moves.Find(slot.Mode).Map(target => AttributeSteps.DisplayMode(Some(target), Conversions.Present(slot.Slot))))
+                   .Add(Step.Write<ObjectAttributes>(staged => {
+                       DictionaryOwner owner = DictionaryOwner.Of(IO.pure(staged));
+                       return owner.Load(s_mark).Bind(mark => mark.Traverse(prior => {
+                           HashMap<Guid, Guid> updated = prior.Map((slot, mode) => slots.Find(slot) == Some(mode) ? moves.Find(mode).IfNone(mode) : mode);
+                           return prior == updated ? unitIO : owner.Save(s_mark, updated);
+                       }).As().Map(unit));
+                   }));
+           }, ObjectModes.Ignored).Map(unit)).As()
+           select unit;
+
     // --- [RECONCILIATION]
 
     public static IO<Seq<Guid>> Reconcile(RhinoDoc doc, Seq<ModeRule> rules, Seq<RhinoObject> objects, Redraw redraw)
-        => (from assignable in Assigned(rules)
-            from targets in rules.Choose(static rule => rule.Viewport).Distinct().MapM(target =>
+        => (Assigned(rules) >> Applied(doc, rules, objects, redraw)).OnMainThread;
+
+    private static IO<Seq<Guid>> Applied(RhinoDoc doc, Seq<ModeRule> rules, Seq<RhinoObject> objects, Redraw redraw)
+        => (from targets in rules.Choose(static rule => rule.Viewport).Distinct().MapM(target =>
                 Viewports.With(doc, target, row => IO.pure((target, row.Viewport.Id))))
             let resolved = toHashMap(targets)
             let slots = rules.Map(rule => (Slot: rule.Viewport.Map(target => resolved[target]).IfNone(Guid.Empty), Rule: rule)).Strict()
@@ -74,15 +95,14 @@ public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTa
             select unit).Scoped();
 
     private static IO<Unit> Assigned(Seq<ModeRule> rules)
-        => rules.Map(static rule => rule.Mode).Distinct()
-            .MapM(static mode => DisplayModes.With(mode, static description =>
-                IO.lift(Fault.Unless(description.AllowObjectAssignment, RhinoReason.Unsupported, description.EnglishName))))
-            .Map(static _ => unit);
+        => rules.Map(static rule => rule.Mode).Distinct().IterM(static mode => DisplayModes.With(mode, static description =>
+            IO.lift(Fault.Unless(description.AllowObjectAssignment, RhinoReason.Unsupported, description.EnglishName))));
 
     private static HostEvent<(uint Document, Option<Guid> Object)> Touched
         => (DocumentEvents.ObjectAdded + DocumentEvents.ObjectUndeleted)
                 .Choose(static args => Optional(args.TheObject).Bind(found => Conversions.Serial(found.Document)
                     .Map(serial => (Document: serial, Object: Some(found.Id)))))
+            + DocumentEvents.ObjectReplaced.Choose(static args => Some((Document: args.DocumentSerial, Object: Some(args.Added.Id))))
             + DocumentEvents.AttributesChanged
                 .Choose(static args => Optional(args.Document)
                     .Filter(static doc => doc is { UndoActive: false, RedoActive: false })
@@ -93,12 +113,12 @@ public sealed record ModeRule(Func<RhinoObject, bool> Applies, Option<ViewportTa
     private static IO<Unit> Drained(Seq<ModeRule> rules, Seq<(uint Document, Option<Guid> Object)> pending)
         => toSeq(pending.GroupBy(static key => key.Document, static key => key.Object))
             .Choose(static touched => Optional(RhinoDoc.FromRuntimeSerialNumber(touched.Key)).Map(doc => (Document: doc, Objects: toSeq(touched))))
-            .MapM(row => IO.lift(() => Candidates(row.Document, row.Objects)).Bind(objects => Reconcile(row.Document, rules, objects, new Redraw.AllViews(Deferred: true))))
+            .MapM(row => IO.lift(() => Candidates(row.Document, row.Objects)).Bind(objects => Applied(row.Document, rules, objects, new Redraw.AllViews(Deferred: true))))
             .Map(static _ => unit);
 
     private static Seq<RhinoObject> Candidates(RhinoDoc doc, Seq<Option<Guid>> touched)
         => (touched.Exists(static held => held.IsNone)
-                ? Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true }))
+                ? Conversions.Rows(doc.Objects.GetObjectList(new ObjectEnumeratorSettings { HiddenObjects = true, LockedObjects = true, IncludeLights = true }))
                 : touched.Somes().Distinct().Choose(id => Optional(doc.Objects.FindId(id))))
             .Filter(static found => !found.IsDeleted && !found.IsReference && !found.IsInstanceDefinitionGeometry)
             .Strict();

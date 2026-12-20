@@ -15,18 +15,15 @@ public record RendererSetting<T>(IO<SettingsNode> Owner, [CallerMemberName] stri
     public IO<Option<T>> Default => Owner.Bind(node => node.Default<T>(Key));
 
     public IO<Option<T>> Applied
-        => from node in Owner
-           from stored in Preference.Stored<T>(node, Key).Read
-           from value in stored.IsSome ? IO.pure(stored) : node.Default<T>(Key)
-           select value;
+        => Owner.Bind(node => Preference.Stored<T>(node, Key).Read.Bind(stored => stored.IsSome ? IO.pure(stored) : node.Default<T>(Key)));
 
     public IO<Preference<T>> Application(T fallback) => Owner.Map(node => Preference.Of(node, Key, fallback));
 }
 
 public sealed record RendererDocumentSetting<T>(IO<SettingsNode> Owner, [CallerMemberName] string Name = "") : RendererSetting<T>(Owner, Name) where T : notnull {
     public IO<Option<T>> Effective(RenderSettingsSource source)
-        => RenderSettingsSource.Read(source, settings => IO.lift(() => settings.UserDictionary.Find<T>(Name)))
-            .Bind(stored => stored.Map(static held => IO.pure(Some(held))).IfNone(() => Applied));
+        => RenderSettingsSource.Read(source, settings => IO.lift(() => settings.AttachedDictionary.Find<T>(Name)))
+            .Bind(stored => stored.IsSome ? IO.pure(stored) : Applied);
 
     public Preference<T> Stored(RenderSettingsSource source, T fallback) => Preference.Of(new PreferenceSource.Attached(RenderSettingsSource.Dictionary(source)), Key, fallback);
 }

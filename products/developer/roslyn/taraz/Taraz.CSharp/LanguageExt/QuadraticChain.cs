@@ -16,7 +16,7 @@ public sealed class QuadraticTraversalRule() : CompilationStartAnalyzer(Descript
 
         INamedTypeSymbol? trampoline = host.Type("T:LanguageExt.Trampoline`1");
         INamedTypeSymbol? seqModule = host.Type("T:LanguageExt.Seq");
-        ImmutableArray<ISymbol> traversals = [.. package.Methods("TraverseM"), .. host.Members("O:LanguageExt.Traits.Traversable.traverseM")];
+        ImmutableArray<ISymbol> traversals = host.Members("O:LanguageExt.Seq`1.TraverseM", "O:LanguageExt.TraversableExtensions.TraverseM", "O:LanguageExt.Traits.Traversable.traverseM");
         ImmutableArray<ISymbol> binds = host.Members("O:LanguageExt.Trampoline`1.Bind", "O:LanguageExt.Trampoline.Bind");
         ImmutableArray<ISymbol> maps = host.Members("O:LanguageExt.Trampoline`1.Map", "O:LanguageExt.Trampoline`1.Select", "O:LanguageExt.Trampoline`1.SelectMany");
         ImmutableArray<ISymbol> pures = host.Members("O:LanguageExt.Trampoline.Pure");
@@ -28,11 +28,11 @@ public sealed class QuadraticTraversalRule() : CompilationStartAnalyzer(Descript
             && IsSeq(collection.Type)
             && (IsSame(call.Type, package.IO) || (call.Type is INamedTypeSymbol { TypeArguments: [var effect, _] } result
                 && IsSame(result, package.Kind) && IsSame(effect, package.IOModule)));
-        bool GrowsStack(IInvocationOperation call, CancellationToken token)
+        bool GrowsStack(IInvocationOperation call, ISymbol caller)
             => (IsOneOf(call.TargetMethod, maps)
                 || (IsOneOf(call.TargetMethod, binds) && (call.Instance is null ? Argument(call, 1) : Argument(call, 0)) is { } next
                     && Lambda(next) is { Body: var body } && SingleOperation(body) is IInvocationOperation last && IsOneOf(last.TargetMethod, pures)))
-            && ContainingSymbols(call.SemanticModel?.GetEnclosingSymbol(call.Syntax.SpanStart, token)).OfType<IMethodSymbol>()
+            && ContainingSymbols(caller).OfType<IMethodSymbol>()
                 .Where(method => method.MethodKind is not MethodKind.AnonymousFunction && IsSame(method.ReturnType, trampoline)).ToImmutableArray() is { IsEmpty: false } recursive
             && Receiver(call) is { } step && step.DescendantsAndSelf().OfType<IInvocationOperation>().Any(inner => IsOneOf(inner.TargetMethod, recursive));
         static Diagnostic Report(IInvocationOperation call, string replacement)
@@ -43,7 +43,7 @@ public sealed class QuadraticTraversalRule() : CompilationStartAnalyzer(Descript
                     ? [Report(call, "use an ordered, linear traversal that shares one `IO` environment")]
                     : []),
             new AnalyzerAction.MemberReference([.. binds, .. maps], (operation, analysis)
-                => operation is IInvocationOperation call && GrowsStack(call, analysis.CancellationToken)
+                => operation is IInvocationOperation call && GrowsStack(call, CallGraph.Caller(call, analysis))
                     ? [Report(call, "return `Trampoline.More` from `Bind`, which unwinds each step on the heap")]
                     : []),
         ];
@@ -77,7 +77,7 @@ public sealed class SeqSpreadRule() : CompilationStartAnalyzer(Descriptors.SeqSp
             => FirstAncestor<IOperation>(copy, static ancestor => ancestor is IAnonymousFunctionOperation { Symbol.Parameters.Length: > 1 } or ILoopOperation);
         static bool IsFoldState(IOperation copy, IParameterSymbol state)
             => EnclosingStep(copy) is IAnonymousFunctionOperation folder && IsSame(state.ContainingSymbol, folder.Symbol)
-            && LanguageExtSymbols.DelegateArgument(folder) is {
+            && SourceOperations.DelegateArgument(folder) is {
                 Parameter.OriginalDefinition.Type: INamedTypeSymbol { DelegateInvokeMethod: { Parameters: var inputs, ReturnType: var output } },
                 Parent: IInvocationOperation { TargetMethod.OriginalDefinition: { ContainingType: var owner } fold },
             }

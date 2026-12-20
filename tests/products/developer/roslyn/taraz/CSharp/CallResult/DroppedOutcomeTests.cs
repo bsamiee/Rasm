@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.CallResult;
 
-public sealed class DroppedOutcomeTests : CodeFixVerifier<DroppedOutcomeRule, CSharpCodeFix, CSharpCodeFixTest<DroppedOutcomeRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class DroppedOutcomeTests : CSharpRuleTest<DroppedOutcomeRule> {
     [Fact]
     public Task ReportsAValueReadAfterADroppedOutcome()
         => VerifyAnalyzerAsync(

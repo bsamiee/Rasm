@@ -19,8 +19,9 @@ internal sealed record Passage(Shaping Shaping, CultureInfo Culture, TextStyle S
 
 internal sealed record CaretGeometry(SKRect Primary, Option<SKRect> Secondary, int Line, bool IsRtl, float Baseline);
 
-internal readonly record struct TextHit(int Offset, bool Trailing, CaretAffinity Affinity, int Line, int OverLine, int OverOffset, bool IsInside) {
-    internal static TextHit Empty { get; } = new(0, Trailing: false, CaretAffinity.Leading, 0, -1, -1, IsInside: false);
+internal readonly record struct TextHit(int Offset, bool Trailing, CaretAffinity Affinity, int Line, int OverOffset) {
+    internal static TextHit Empty { get; } = new(0, Trailing: false, CaretAffinity.Leading, 0, -1);
+    internal bool IsInside => OverOffset >= 0;
 }
 
 internal sealed class TextSource {
@@ -48,10 +49,10 @@ internal sealed class TextSource {
 }
 
 internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line> lines, bool truncated) {
-    private Lazy<SKRect> BoundsCache => field ??= new(() => Typesetting.Bounds(Glyphs));
-    private readonly Lazy<Seq<(Run Run, SKPoint Origin)>> _glyphs = new(() => Typesetting.GlyphRuns(lines).Strict());
+    private Lazy<SKRect> BoundsCache => field ??= new(() => GlyphGeometry.Bounds(Glyphs));
+    private readonly Lazy<Seq<(Run Run, SKPoint Origin)>> _glyphs = new(() => GlyphGeometry.GlyphRuns(lines).Strict());
     private Lazy<Seq<(Run Run, SKPoint[] Offsets, float Outset)>> PathCache
-        => field ??= new(() => Typesetting.PathRuns(Glyphs, lines));
+        => field ??= new(() => GlyphGeometry.PathRuns(Glyphs, lines));
     private readonly Lazy<int[]> _lineEnds = new(() => [.. lines.Map(static line => line.End)]);
     private readonly Lazy<float[]> _lineBottoms = new(() => [.. lines.Map(static line => line.Y + line.Metrics.Height)]);
 
@@ -161,9 +162,7 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
             TextHit hit = line.HitTest(at.X, Source.Text);
             return hit with {
                 Line = index,
-                OverLine = inside ? index : -1,
                 OverOffset = inside ? hit.OverOffset : -1,
-                IsInside = inside && hit.OverOffset >= 0,
             };
         }
     }
@@ -223,14 +222,15 @@ internal sealed class Typeset(Paragraph paragraph, float width, Seq<Typeset.Line
     }
 
     internal sealed record Line(Seq<(Run Run, float X)> Runs, int Start, int End, float Y, float Width, (float Baseline, float Height) Metrics, bool HardBreak = false) {
+        internal int ContentEnd(string text)
+            => HardBreak ? Enumerable.Range(Start, End - Start).Reverse().TakeWhile(index => Paragraph.IsHardBreakChar(text, index)).DefaultIfEmpty(End).Last() : End;
+
         internal TextHit HitTest(float x, string text)
             => (Over(x, text) | Beside(x)).Map(hit => {
-                int point = HardBreak && hit.Index >= End
-                    ? Enumerable.Range(Start, End - Start).Reverse().TakeWhile(index => Paragraph.IsHardBreakChar(text, index)).DefaultIfEmpty(End).Last()
-                    : hit.Index;
+                int point = hit.Index >= End ? ContentEnd(text) : hit.Index;
                 CaretAffinity affinity = hit.Trailing || (point == End && !HardBreak) ? CaretAffinity.Trailing : CaretAffinity.Leading;
-                return new TextHit(point, hit.Trailing, affinity, 0, hit.Over >= 0 ? 0 : -1, hit.Over, hit.Over >= 0);
-            }).IfNone(new TextHit(Start, Trailing: false, CaretAffinity.Leading, 0, -1, -1, IsInside: false));
+                return new TextHit(point, hit.Trailing, affinity, 0, hit.Over);
+            }).IfNone(TextHit.Empty with { Offset = Start });
 
         private Option<(int Index, int Over, bool Trailing)> Over(float x, string text)
             => from held in Runs.Find(held => held.Run.Kind is not RunKind.Ellipsis && x >= held.X && x < held.X + held.Run.Width)
@@ -268,7 +268,6 @@ internal sealed class Paragraph {
 
     // --- [STATE]
 
-    private readonly string _text;
     private readonly Bidi.Result _bidi;
     private readonly Typeset.Run[] _runs;
     private readonly int[] _ends;
@@ -286,12 +285,12 @@ internal sealed class Paragraph {
             .Filter(static face => face.Text.Length > 0)
             .Offsets(0, static (offset, face) => offset + face.Text.Length, static (face, start) => (start, face.Text.Length, face.Style))
             .Strict();
-        _text = string.Concat(passage.Faces.Map(static face => face.Text));
-        _bidi = Bidi.Resolve(_text, passage.Style.TextDirection, passage.Culture, styleRuns);
-        Source = new TextSource(_text, _bidi.BaseDirection, shaping, passage.Culture, styleRuns);
+        string text = string.Concat(passage.Faces.Map(static face => face.Text));
+        _bidi = Bidi.Resolve(text, passage.Style.TextDirection, passage.Culture, styleRuns);
+        Source = new TextSource(text, _bidi.BaseDirection, shaping, passage.Culture, styleRuns);
         (EmptyLineMetrics, CapHeight) = PrimaryMetrics(shaping, passage.Style);
-        _runs = [.. Typesetting.Itemize(shaping, _text, styleRuns, _bidi, passage.Culture)
-            .Select(run => Typesetting.Shaped(shaping, _text, run.Start, run.Start, run.Length, run.Style, run.Typeface, run.Level, passage.Culture))];
+        _runs = [.. TextRuns.Itemize(shaping, text, styleRuns, _bidi, passage.Culture)
+            .Select(run => TextRuns.Shaped(shaping, text, run.Start, run.Start, run.Length, run.Style, run.Typeface, run.Level, passage.Culture))];
         _ends = System.Array.ConvertAll(_runs, static run => run.End);
         _reach = new(() => [.. toSeq(_runs).Offsets(0f, static (reach, run) => reach + run.Width, static (run, reach) =>
             Enumerable.Range(run.Start, run.Length).Select(point => reach + run.Advance(run.Start, point))).SelectMany(identity),
@@ -300,9 +299,9 @@ internal sealed class Paragraph {
         _mark = new(Mark);
         _minContent = new(() => SingleLine ? float.Min(Natural.Size.Width, _mark.Value.Width)
             : _breaks.Value.Ends.Prepend(0).Zip(_breaks.Value.Measures, (first, measure) => Ranged(first, measure, measure).Width).DefaultIfEmpty().Max());
-        _unbroken = _text.Length is 0 ? []
-            : HasHardBreak(_text) ? Wrapped(float.PositiveInfinity)
-            : [Ranged(0, _text.Length, Measured(_text.Length, 0))];
+        _unbroken = text.Length is 0 ? []
+            : Enumerable.Range(0, text.Length).Any(index => IsHardBreakChar(text, index)) ? Wrapped(float.PositiveInfinity)
+            : [Ranged(0, text.Length, Measured(text.Length, 0))];
         _natural = new(() => At(float.PositiveInfinity));
     }
 
@@ -313,13 +312,13 @@ internal sealed class Paragraph {
     internal Typeset Natural => _natural.Value;
     internal float MinContent => _minContent.Value;
     internal float Lean => LeanAt(0);
-    internal float LeanAt(int offset) => Typesetting.Alignment(Passage.Alignment, DirectionAt(offset));
+    internal float LeanAt(int offset) => TextRuns.Alignment(Passage.Alignment, DirectionAt(offset));
     internal TextDirection DirectionAt(int offset) => Bidi.Direction(_bidi.LevelAt(offset));
     private bool SingleLine => Passage.MaxLines.Exists(static max => max is 1);
 
     private static ((float Baseline, float Height) Size, float CapHeight) PrimaryMetrics(Shaping shaping, TextStyle style) {
         SKTypeface face = shaping.Instance(shaping.Typeface(style), style);
-        using SKFont font = new(face, style.FontSize) { LinearMetrics = true, Subpixel = true };
+        using SKFont font = TextRuns.FontAt(face, style.FontSize);
         SKFontMetrics metrics = font.Metrics;
         float leading = ((metrics.Descent - metrics.Ascent) * (style.LineHeight - 1f) + metrics.Leading) / 2f;
         float baseline = float.Max(0f, leading - metrics.Ascent);
@@ -330,7 +329,7 @@ internal sealed class Paragraph {
     // --- [LINES]
 
     private sealed record Chunk(int Start, int End, Seq<Typeset.Run> Runs, (float Baseline, float Height) FallbackMetrics, bool HardBreak = false) {
-        internal float Width { get; } = Typesetting.Width(Runs);
+        internal float Width { get; } = TextRuns.Width(Runs);
         internal (float Baseline, float Height) Metrics { get; } = Typeset.Line.Measure(Runs, FallbackMetrics);
     }
 
@@ -368,9 +367,8 @@ internal sealed class Paragraph {
 
     private Typeset.Line Positioned(Chunk plan, float top, float box) {
         bool rtl = DirectionAt(plan.Start) is TextDirection.RTL;
-        Seq<(int Order, Typeset.Run Run)> ordered = plan.Runs.Map(static (run, order) => (Order: order, Run: run)).Strict();
-        Seq<(int Order, Typeset.Run Run)> hanging = ordered.Filter(static held => held.Run.Kind is RunKind.TrailingWhitespace).Strict();
-        Seq<(int Order, Typeset.Run Run)> content = ordered.Filter(static held => held.Run.Kind is not RunKind.TrailingWhitespace).Strict();
+        (Seq<(int Order, Typeset.Run Run)> hanging, Seq<(int Order, Typeset.Run Run)> content) =
+            plan.Runs.Map(static (run, order) => (Order: order, Run: run)).Partition(static held => held.Run.Kind is RunKind.TrailingWhitespace);
         Seq<(int Order, Typeset.Run Run)> placed = Bidi.VisualOrder(content, static held => held.Run.BidiLevel);
         float origin = LeanAt(plan.Start) * (box - plan.Width) - (rtl ? hanging.Sum(static held => held.Run.Width) : 0f);
         Seq<(int Order, Typeset.Run Run)> visual = rtl ? hanging.Rev() + placed : placed + hanging;
@@ -384,16 +382,14 @@ internal sealed class Paragraph {
     // --- [BREAKS]
 
     private (int[] Ends, int[] Measures, int[] Limits, float[] Reaches) Breaks() {
-        int[] ends = [.. Passage.Shaping.LineBreaks(_text, Passage.Culture).Skip(1)];
+        int[] ends = [.. Passage.Shaping.LineBreaks(Source.Text, Passage.Culture).Skip(1)];
         int[] measures = [.. ends.Prepend(0).Zip(ends, (floor, end) => Measured(end, floor))];
         return (ends, measures,
             [.. Enumerable.Range(0, ends.Length).ScanRight((index, limit) => EndsWithHardBreak(ends[index]) ? index : limit)],
             System.Array.ConvertAll(measures, measure => _reach.Value[measure]));
     }
 
-    private bool EndsWithHardBreak(int end) => end > 0 && IsHardBreakChar(_text, end - 1);
-
-    private static bool HasHardBreak(string text) => Enumerable.Range(0, text.Length).Any(index => IsHardBreakChar(text, index));
+    private bool EndsWithHardBreak(int end) => end > 0 && IsHardBreakChar(Source.Text, end - 1);
 
     internal static bool IsHardBreakChar(string text, int index)
         => UnicodeProperties.GetLineBreakClass(text[index]) is UnicodeLineBreakClass.MandatoryBreak
@@ -407,25 +403,23 @@ internal sealed class Paragraph {
 
     private int Measured(int end, int floor)
         => end - Enumerable.Range(floor, end - floor).Reverse()
-            .TakeWhile(index => UnicodeProperties.GetLineBreakClass(_text[index]) is UnicodeLineBreakClass.Space || IsHardBreakChar(_text, index)).Count();
+            .TakeWhile(index => UnicodeProperties.GetLineBreakClass(Source.Text[index]) is UnicodeLineBreakClass.Space || IsHardBreakChar(Source.Text, index)).Count();
 
     private Chunk Ranged(int first, int last, int measure) {
         byte[] lineLevels = _bidi.LineLevels(first, last);
-        bool hyphenated = first < last && last < Source.Length && _text[last - 1] is '\u00ad';
-        string lineText = hyphenated ? $"{_text.AsSpan(first, last - first - 1)}-" : _text[first..last];
+        bool hyphenated = first < last && last < Source.Length && Source.Text[last - 1] is '\u00ad';
+        Lazy<string> lineText = new(() => hyphenated ? $"{Source.Text.AsSpan(first, last - first - 1)}-" : Source.Text[first..last]);
         Seq<Typeset.Run> built = toSeq(
             from run in Runs(first, last)
             let start = int.Max(first, run.Start)
             let stop = int.Min(last, run.End)
             let cut = int.Clamp(measure, start, stop)
             from piece in new[] { (Start: start, End: cut, Kind: RunKind.Normal), (Start: cut, End: stop, Kind: RunKind.TrailingWhitespace) }
-            where piece.Start < piece.End
-            from segment in Enumerable.Range(piece.Start, piece.End - piece.Start).GroupAdjacent(index => lineLevels[index - first])
-            let begin = segment.First()
-            let end = begin + segment.Count()
-            select !(hyphenated && end == last) && segment.Key == run.BidiLevel && run.Cuts(begin) && run.Cuts(end)
-                ? run.Slice(begin, end, piece.Kind)
-                : Typesetting.Shaped(Passage.Shaping, lineText, begin - first, begin, end - begin, run.Style, run.Typeface, segment.Key, Passage.Culture, piece.Kind)).Strict();
+            from segment in Bidi.Segments(piece.Start, piece.End, lineLevels, first)
+            select !(hyphenated && segment.End == last) && segment.Level == run.BidiLevel && run.Cuts(segment.Start) && run.Cuts(segment.End)
+                ? run.Slice(segment.Start, segment.End, piece.Kind)
+                : TextRuns.Shaped(Passage.Shaping, lineText.Value, segment.Start - first, segment.Start, segment.End - segment.Start, run.Style,
+                    run.Typeface, segment.Level, Passage.Culture, piece.Kind)).Strict();
         return new Chunk(first, last, built, EmptyLineMetrics, EndsWithHardBreak(last));
     }
 
@@ -434,10 +428,10 @@ internal sealed class Paragraph {
     private Typeset.Run Mark() {
         TextStyle plain = Passage.Style with { Variant = None, ReplacementCharacter = '\0' };
         Bidi.Result ellipsisBidi = Bidi.Resolve(Ellipsis, Source.BaseDirection, Passage.Culture);
-        return Typesetting.Itemize(Passage.Shaping, Ellipsis, [(0, Ellipsis.Length, plain)], ellipsisBidi, Passage.Culture).Head
-            .Map(item => Typesetting.Shaped(Passage.Shaping, Ellipsis, 0, 0, Ellipsis.Length, item.Style, item.Typeface, _bidi.BaseLevel, Passage.Culture, RunKind.Ellipsis))
-            .IfNone(() => Typesetting.Shaped(Passage.Shaping, Ellipsis, 0, 0, Ellipsis.Length, plain, Passage.Shaping.Instance(Passage.Shaping.Typeface(plain), plain),
-                _bidi.BaseLevel, Passage.Culture, RunKind.Ellipsis));
+        (TextStyle style, SKTypeface typeface) = TextRuns.Itemize(Passage.Shaping, Ellipsis, [(0, Ellipsis.Length, plain)], ellipsisBidi, Passage.Culture).Head
+            .Map(static item => (item.Style, item.Typeface))
+            .IfNone(() => (plain, Passage.Shaping.Instance(Passage.Shaping.Typeface(plain), plain)));
+        return TextRuns.Shaped(Passage.Shaping, Ellipsis, 0, 0, Ellipsis.Length, style, typeface, _bidi.BaseLevel, Passage.Culture, RunKind.Ellipsis);
     }
 
     private Seq<Chunk> Elided(Seq<Chunk> chunks, float available)
@@ -464,7 +458,7 @@ internal sealed class Paragraph {
         Seq<Typeset.Run> runs = budget >= 0f
             ? toSeq(SuperEnumerable.Generate((Head: head, Tail: tail), Shrink).TakeWhile(static cut => cut.Head <= cut.Tail)
                 .Select(cut => Joined(Prefix(stops[cut.Head].At).Add(marker) + Suffix(stops[cut.Tail].At), DirectionAt(chunk.Start))))
-                .Find(runs => Typesetting.Width(runs) <= available).IfNone([marker])
+                .Find(runs => TextRuns.Width(runs) <= available).IfNone([marker])
             : [];
         return new Chunk(chunk.Start, end, runs, EmptyLineMetrics);
 
@@ -484,17 +478,16 @@ internal sealed class Paragraph {
         Seq<(Typeset.Run Run, string Slice, int Offset)> pieces = parts
             .Offsets(0, static (offset, run) => offset + run.Length, (run, offset) => (
                 Run: run,
-                Slice: run.Kind is RunKind.Ellipsis ? Ellipsis : _text[run.Start..(run.Start + run.Length)],
+                Slice: run.Kind is RunKind.Ellipsis ? Ellipsis : Source.Text[run.Start..(run.Start + run.Length)],
                 Offset: offset))
             .Strict();
         string displayed = string.Concat(pieces.Map(static held => held.Slice));
         Bidi.Result displayBidi = Bidi.Resolve(displayed, direction, Passage.Culture,
             pieces.Map(static piece => (piece.Offset, piece.Slice.Length, piece.Run.Style)));
         return toSeq(from piece in pieces
-                     from item in Enumerable.Range(piece.Offset, piece.Slice.Length).GroupAdjacent(at => displayBidi.Levels[at])
-                     let begin = item.First()
-                     let originalStart = piece.Run.Kind is RunKind.Ellipsis ? 0 : piece.Run.Start + (begin - piece.Offset)
-                     select Typesetting.Shaped(Passage.Shaping, displayed, begin, originalStart, item.Count(),
-                         piece.Run.Style, piece.Run.Typeface, item.Key, Passage.Culture, piece.Run.Kind)).Strict();
+                     from segment in Bidi.Segments(piece.Offset, piece.Offset + piece.Slice.Length, displayBidi.Levels)
+                     let originalStart = piece.Run.Kind is RunKind.Ellipsis ? 0 : piece.Run.Start + (segment.Start - piece.Offset)
+                     select TextRuns.Shaped(Passage.Shaping, displayed, segment.Start, originalStart, segment.End - segment.Start,
+                         piece.Run.Style, piece.Run.Typeface, segment.Level, Passage.Culture, piece.Run.Kind)).Strict();
     }
 }

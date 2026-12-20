@@ -55,3 +55,21 @@ static_assert(sizeof(Gain_decode) == 68U && alignof(Gain_decode) == 4U);
 static_assert(sizeof(Gain_encode) == 72U && alignof(Gain_encode) == 4U);
 static_assert(sizeof(Light_leak) == 44U && alignof(Light_leak) == 4U);
 static_assert(sizeof(Engraving) == 20U && alignof(Engraving) == 4U);
+
+#ifdef __METAL_VERSION__
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto gain_channels(const float3 gain, const uint32_t channels) -> float3 {
+    return channels == 1U ? float3(gain.r) : gain;
+}
+
+template <typename Tap>
+static inline auto engraving_relief(const float2 point, const constant Engraving& settings, const Tap tap) -> float2 {
+    const auto gradient = [&] { return 0.5F * central_difference([&](const float2 at) { return tap(at).r; }, point, 1.0F); };
+    const auto normal = [&] {
+        const float4 sample = tap(point);
+        return metal::fma(sample.rg, float2(2.0F), float2(-metal::saturate(sample.a)));
+    };
+    return settings.bend == 0.0F || settings.relief == 0U ? float2(0.0F) : settings.relief == 1U ? gradient() : normal();
+}
+#endif

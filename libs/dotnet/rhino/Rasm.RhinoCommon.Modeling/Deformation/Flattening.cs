@@ -64,12 +64,12 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
                 unroller.AddFollowingGeometry(subject.Marks.OfType<Point>().Select(static point => point.Location));
                 unroller.AddFollowingGeometry(dotsAt.Map(static row => row.Mark));
             })
-            from unrolled in IO.lift(() => (Flat: unroller.PerformUnroll(out Curve[] laidCurves, out Point3d[] laidPoints, out TextDot[] laidDots),
-                Curves: laidCurves, Points: laidPoints, Dots: laidDots))
-            from curves in Scopes.Acquired(Calls.Many(() => Conversions.Rows(unrolled.Curves), minimum: 0))
-            from dots in Scopes.Acquired(Calls.Many(() => Conversions.Rows(unrolled.Dots), minimum: 0))
+            from unrolled in Shapes.Captured(() => (Flat: unroller.PerformUnroll(out Curve[] laidCurves, out Point3d[] laidPoints, out TextDot[] laidDots),
+                Curves: laidCurves, Points: laidPoints, Dots: laidDots), static made => [.. made.Flat ?? [], .. made.Curves ?? [], .. made.Dots ?? []])
+            from curves in Calls.Many(() => unrolled.Curves ?? [], minimum: 0)
+            from dots in Calls.Many(() => unrolled.Dots ?? [], minimum: 0)
             from points in Scopes.Acquired(IO.lift(() => Conversions.Rows(unrolled.Points).Map(static point => new Point(point)).Strict()))
-            from flat in Scopes.Acquired(explode.IsSome ? Calls.Many(() => unrolled.Flat) : Rejoined(tolerances, unrolled.Flat))
+            from flat in explode.IsSome ? Calls.Many(() => unrolled.Flat) : Scopes.Acquired(Rejoined(tolerances, unrolled.Flat))
             select new FlatShapes([.. flat]) {
                 Marks = [
                     .. curves.Map(curve => ((GeometryBase)curve,
@@ -93,8 +93,7 @@ public closed record Flattening : IOperation<FlatteningSubject, FlatShapes> {
                 && Seq(parameters.BoundaryStretchConstant, parameters.BoundaryCompressConstant, parameters.InteriorStretchConstant, parameters.InteriorCompressConstant)
                     .ForAll(static spring => spring is >= 0d and < double.PositiveInfinity), RhinoReason.OutOfRange, parameters))
             from squisher in Scopes.Acquired(IO.lift(static () => new Squisher()))
-            from shapes in (from marked in IO.lift(static () => new List<GeometryBase>())
-                            from registered in Scopes.Released(() => marked.ForEach(static mark => mark?.Dispose()))
+            from shapes in (from marked in Shapes.Captured(static () => new List<GeometryBase>(), static marks => marks)
                             from flat in Scopes.Acquired(Calls.Of<GeometryBase>(() => subject.Source switch {
                                 Mesh mesh => squisher.SquishMesh(parameters, mesh, subject.Marks, marked),
                                 Brep brep => squisher.SquishSurface(parameters, brep.Faces[0], subject.Marks, marked),

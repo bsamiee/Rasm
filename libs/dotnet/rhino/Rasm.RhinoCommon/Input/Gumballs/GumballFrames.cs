@@ -60,8 +60,7 @@ public static class GumballFrames {
             .Bind(found => Bounded(objects.Plane.IfNone(Plane.WorldXY), found.Map(static item => item.Geometry)));
 
     private static Fin<GumballFrame> Bounded(Plane plane, Seq<GeometryBase> geometry) {
-        BoundingBox bounds = geometry.Map(shape => shape.GetBoundingBox(plane)).Fold(BoundingBox.Empty,
-            static (result, box) => BoundingBox.Union(result, box));
+        BoundingBox bounds = geometry.Fold(BoundingBox.Empty, (held, shape) => BoundingBox.Union(held, shape.GetBoundingBox(plane)));
         using GumballObject gumball = new();
         return !bounds.IsValid ? Fault.Of(RhinoReason.Invalid, bounds)
             : gumball.SetFromBoundingBox(plane, bounds) ? gumball.Frame

@@ -158,7 +158,7 @@ public sealed class SweepTests {
     [Fact]
     public async Task AnEmptyListOfExplicitStationsCannotStandInForAProfile() {
         using LineCurve path = new(Point3d.Origin, new Point3d(0, 0, 8));
-        _ = await Expect.FailReasonAsync(new ProfilePlacing.At([]).Stations(ModelGrid.Model, new Rail(path), []), RhinoReason.Mismatched);
+        _ = await Expect.FailReasonAsync(new ProfilePlacing.At([]).WithProfiles(ModelGrid.Model, new Rail(path), [], static (profiles, _) => IO.pure(profiles.Count)), RhinoReason.Mismatched);
     }
 
     [Fact]

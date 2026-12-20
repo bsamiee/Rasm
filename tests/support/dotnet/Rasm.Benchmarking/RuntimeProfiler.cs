@@ -4,7 +4,6 @@ using System.Diagnostics.Tracing;
 using System.Globalization;
 using System.Runtime;
 using BenchmarkDotNet.Analysers;
-using BenchmarkDotNet.Columns;
 using BenchmarkDotNet.Diagnosers;
 using BenchmarkDotNet.Engines;
 using BenchmarkDotNet.Environments;
@@ -33,21 +32,14 @@ internal sealed class RuntimeCollector() : CaseDiagnoser("RuntimeDiagnoser") {
 }
 
 [EditorBrowsable(EditorBrowsableState.Never)]
-public sealed class RuntimeHandler : IInProcessDiagnoserHandler, IDisposable {
-    private readonly IterationRecorder<(TimeSpan Paused, TimeSpan Compiling, long Compilations)> _recorder = new(
-        static () => (GC.GetTotalPauseDuration(), JitInfo.GetCompilationTime(), JitInfo.GetCompiledMethodCount()),
-        static (windows, _) => ValueTask.FromResult(new CaseReading()
-            .Sampled("gc_pause_ns", windows.Map(static window => (window.Stop.Paused - window.Start.Paused).TotalNanoseconds / window.Operations))
-            .Sampled("jit_ns", windows.Map(static window => (window.Stop.Compiling - window.Start.Compiling).TotalNanoseconds / window.Operations))
-            .Sampled("jit_methods", windows.Map(static window => (double)(window.Stop.Compilations - window.Start.Compilations) / window.Operations))));
-
-    public void Initialize(string? serializedConfig) { }
-
-    public ValueTask HandleAsync(BenchmarkSignal signal, InProcessDiagnoserActionArgs args, CancellationToken cancellationToken) => _recorder.HandleAsync(signal, cancellationToken);
-
-    public string SerializeResults() => _recorder.SerializeResults();
-
-    public void Dispose() => _recorder.Dispose();
+public sealed class RuntimeHandler : IterationHandler {
+    private protected override IIterationRecorder Open(string? serializedConfig)
+        => new IterationRecorder<(TimeSpan Paused, TimeSpan Compiling, long Compilations)>(
+            static () => (GC.GetTotalPauseDuration(), JitInfo.GetCompilationTime(), JitInfo.GetCompiledMethodCount()),
+            static (windows, _) => ValueTask.FromResult(new CaseReading()
+                .Sampled("gc_pause_ns", windows.Map(static window => (window.Stop.Paused - window.Start.Paused).TotalNanoseconds / window.Operations))
+                .Sampled("jit_ns", windows.Map(static window => (window.Stop.Compiling - window.Start.Compiling).TotalNanoseconds / window.Operations))
+                .Sampled("jit_methods", windows.Map(static window => (double)(window.Stop.Compilations - window.Start.Compilations) / window.Operations))));
 }
 
 internal sealed class RuntimeProfiler(EventPipeProfile profile) : IDiagnoser, IAsyncDisposable {
@@ -87,7 +79,7 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : IDiagnoser, IA
     public IEnumerable<Metric> ProcessResults(DiagnoserResults results) {
         (string trace, double count) = For(results.BenchmarkCase).Publish(results, profile is EventPipeProfile.CpuSampling);
         results.BenchmarkCase.Config.GetCompositeLogger().WriteLineInfo($"  {trace}");
-        return [new Metric(AllocationCount.Descriptor, count)];
+        return [new Metric(MemoryMetric.Allocations, count)];
     }
 
     public void DisplayResults(ILogger logger) { }
@@ -195,12 +187,9 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : IDiagnoser, IA
         }
 
         public async ValueTask DisposeAsync() {
-            using CancellationTokenSource deadline = new(s_ipcTimeout);
             try {
-                await session.StopAsync(deadline.Token).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+                await (Complete ? Task.CompletedTask : FinishAsync(CancellationToken.None).AsTask()).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             } finally {
-                session.Dispose();
-                await _drain.WaitAsync(CancellationToken.None).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
                 DeleteStaging(staging);
             }
         }
@@ -221,20 +210,6 @@ internal sealed class RuntimeProfiler(EventPipeProfile profile) : IDiagnoser, IA
                 throw;
             }
         }
-    }
-
-    internal sealed class AllocationCount : IMetricDescriptor {
-        internal static AllocationCount Descriptor { get; } = new();
-
-        public string Id => "alloc_count";
-        public string DisplayName => Id;
-        public string Legend => "Estimated managed object allocations per operation from randomized EventPipe samples";
-        public string NumberFormat => "N3";
-        public UnitType UnitType => UnitType.Dimensionless;
-        public string Unit => "Count";
-        public bool TheGreaterTheBetter => false;
-        public int PriorityInCategory => 0;
-        public bool GetIsAvailable(Metric metric) => true;
     }
 }
 
@@ -287,7 +262,7 @@ file sealed class TraceReader(int benchmarkId, int processId) {
             .Concat(_jit.Select(static row => ($"{(row.Key.Actual ? "actual" : "outside")}/jit_tier/{row.Key.Tier}", row.Value)))
             .ToImmutableSortedDictionary(static row => row.Item1, static row => row.Value, StringComparer.Ordinal);
         CaseReading reading = new CaseReading { Totals = totals, Benchmark = benchmark, Operations = [.. operations] }
-            .Total(RuntimeProfiler.AllocationCount.Descriptor.Id, allocationCount)
+            .Total(MemoryMetric.Allocations.Id, allocationCount)
             .Total("alloc_bytes", _allocations.Values.Sum(static allocation => allocation.Bytes))
             .Total("samples", _allocations.Values.Sum(static allocation => allocation.Samples))
             .Placed("benchmark_id", benchmarkId)

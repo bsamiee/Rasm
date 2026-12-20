@@ -58,8 +58,8 @@ public sealed class MeshFieldTests {
             MeshField field = (topology
                 ? MeshField.Validated(mesh, MeshVertexSpace.TopologyVertex, toSeq(Enumerable.Range(0, mesh.TopologyVertices.Count).Select(i => (double)mesh.TopologyVertices[i].Z)))
                 : MeshField.Validated(mesh, MeshVertexSpace.Vertex, toSeq(mesh.Vertices.Select(static at => (double)at.Z)))).ThrowIfFail();
-            (_, Seq<Curve> curves) = Assert.Single(await RhinoHost.RunAsync(field.Levels(ModelGrid.Model, mesh, [level])));
-            using Curve section = Assert.Single(curves);
+            using MeshContours contours = await RhinoHost.RunAsync(field.Levels(ModelGrid.Model, mesh, [level]));
+            Curve section = Assert.Single(Assert.Single(contours.Cuts).Curves);
             Assert.True(section.IsClosed);
             Assert.Equal(36d, section.GetLength(), ModelGrid.Model.Absolute);
             BoundingBox bounds = section.GetBoundingBox(accurate: true);

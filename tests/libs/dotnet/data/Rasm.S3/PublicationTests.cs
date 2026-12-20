@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using Amazon.S3;
 using Amazon.S3.Model;
 using NodaTime;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Testing;
 using Xunit;

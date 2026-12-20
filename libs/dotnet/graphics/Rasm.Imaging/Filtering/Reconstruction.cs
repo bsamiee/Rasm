@@ -26,13 +26,8 @@ public enum UpscaleColorMode {
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record DenoiseFilter {
-    public sealed record Beauty(Option<DenoiseGuides> Guides) : DenoiseFilter {
-        public float InputScale { get; init; }
-        public DenoiseColorEncoding Encoding { get; init; }
-    }
-    public sealed record Lightmap(bool Directional) : DenoiseFilter {
-        public float InputScale { get; init; }
-    }
+    public sealed record Beauty(Option<DenoiseGuides> Guides, float InputScale = 0f, DenoiseColorEncoding Encoding = DenoiseColorEncoding.HdrLinear) : DenoiseFilter;
+    public sealed record Lightmap(bool Directional, float InputScale = 0f) : DenoiseFilter;
     public sealed record Albedo : DenoiseFilter;
     public sealed record Normal : DenoiseFilter;
 }
@@ -47,17 +42,13 @@ public sealed class TemporalHistory {
     public Guid Id { get; } = Guid.CreateVersion7();
 }
 
-public sealed record TemporalInputs(TemporalHistory History, PixelPass Depth, PixelPass Motion, Vector2 Jitter, Vector2 MotionScale, bool DepthReversed, bool Reset) {
-    public float PreExposure { get; init; } = 1f;
-    public Option<PixelPass> Exposure { get; init; }
-    public Option<PixelPass> Reactive { get; init; }
-}
+public sealed record TemporalInputs(
+    TemporalHistory History, PixelPass Depth, PixelPass Motion, Vector2 Jitter, Vector2 MotionScale, bool DepthReversed, bool Reset,
+    float PreExposure = 1f, Option<PixelPass> Exposure = default, Option<PixelPass> Reactive = default);
 
-public sealed record TemporalDenoiseGuides(PixelPass DiffuseAlbedo, PixelPass SpecularAlbedo, PixelPass Normal, PixelPass Roughness, Matrix4x4 WorldToView, Matrix4x4 ViewToClip) {
-    public Option<PixelPass> SpecularHitDistance { get; init; }
-    public Option<PixelPass> DenoiseStrength { get; init; }
-    public Option<PixelPass> TransparencyOverlay { get; init; }
-}
+public sealed record TemporalDenoiseGuides(
+    PixelPass DiffuseAlbedo, PixelPass SpecularAlbedo, PixelPass Normal, PixelPass Roughness, Matrix4x4 WorldToView, Matrix4x4 ViewToClip,
+    Option<PixelPass> SpecularHitDistance = default, Option<PixelPass> DenoiseStrength = default, Option<PixelPass> TransparencyOverlay = default);
 
 public closed record UpscaleMethod {
     public sealed record Spatial(UpscaleColorMode ColorMode) : UpscaleMethod;

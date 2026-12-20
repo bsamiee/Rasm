@@ -228,12 +228,16 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
     const bool known = viewport.GetXform(ON::world_cs, ON::camera_cs, camera) && viewport.GetXform(ON::world_cs, ON::screen_cs, device) && viewport.GetXform(ON::screen_cs, ON::world_cs, local)
                        && viewport.GetScreenPort(&port.left, &port.right, &port.bottom, &port.top);
     return values::borrowed(known ? pipeline.DisplayAttrs() : nullptr).transform([&](const CDisplayPipelineAttributes& attributes) {
-        const auto [x, y, _, w] = std::bit_cast<std::array<std::array<double, 4>, 4>>(device.m_xform);
-        return View{
-            .viewport = viewport,
-            .document = values::borrowed<const CRhinoDoc>(pipeline.GeometrySource()),
+        const CRhinoDoc* const document = pipeline.GeometrySource();
+        ON_Xform clip;
+        const bool clipped = viewport.GetXform(ON::world_cs, ON::clip_cs, clip);
+        View view{
+            .viewport = std::optional<ON_Viewport>{std::in_place},
+            .document = document ? document->RuntimeSerialNumber()
+                        : rhino  ? rhino->DocumentRuntimeSerialNumber()
+                                 : 0U,
             .id = rhino ? rhino->ViewportId() : ON_nil_uuid,
-            .projection = {.camera = camera, .device = {x, y, w}, .clip = viewport.ClipModXform()},
+            .projection = {.camera = camera, .clip = clipped ? std::optional{clip} : std::nullopt},
             .device = device,
             .local = local,
             .port = port,
@@ -242,14 +246,15 @@ auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View> {
             .serial = rhino ? rhino->RuntimeSerialNumber() : 0U,
             .dark = dark_of(ground_of(attributes, values::borrowed<const CRhinoView>(pipeline.GetRhinoView())))
         };
+        viewport.ShallowCopy(&*view.viewport);
+        return view;
     });
 }
 
-auto view_in(View view, const ON_Xform& model) -> View {
-    view.device = view.device * model;
-    view.local = model.Inverse() * view.local;
-    view.projection.camera = view.projection.camera * model;
-    return view;
+auto view_in(const View& view, const ON_Xform& model) -> View {
+    return {
+        .document = view.document, .projection = {.camera = view.projection.camera * model}, .device = view.device * model, .local = model.Inverse() * view.local, .port = view.port, .dpi = view.dpi
+    };
 }
 
 auto anchor_of(const Run& run, ON_2dPoint at, double angle, const rhino_style& row, double dpi) -> Anchor {

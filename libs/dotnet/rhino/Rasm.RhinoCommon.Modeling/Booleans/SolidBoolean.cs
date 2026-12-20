@@ -1,12 +1,9 @@
-using System.Collections.Generic;
-using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Analysis;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Modeling.Surfaces;
-using Rasm.Traversals;
 
 namespace Rasm.RhinoCommon.Modeling.Booleans;
 
@@ -40,13 +37,6 @@ public sealed record Operands<T>(Seq<T> First, Seq<T> Second = default) where T 
             .Bind(regions => PerFirst(operand => Scopes.Transfer(regions.Map(region => binary(operand, region))).Map(static rows => rows.Flatten().Strict())))
             .Bracket();
 
-    internal static IO<Shapes<T>> Mapped(Func<(T[]? Rows, IEnumerable<int[]>? Map)> call, [CallerMemberName] string member = "", [CallerLineNumber] int line = 0)
-        => (from answered in Calls.Many(() => call(), minimum: 0, member, line)
-            from rows in Scopes.Acquired(IO.pure(answered.Values))
-            from map in IO.lift(Conversions.Required(answered.Out, member: member, line: line))
-            let inputs = toSeq(map).Map(static owners => toSeq(owners)).Strict()
-            from paired in IO.lift(Fault.Unless(inputs.Count == rows.Count, RhinoReason.Mismatched, (Inputs: inputs.Count, Rows: rows.Count)))
-            select new Shapes<T>(rows) { Sources = inputs }).BracketFail();
 }
 
 public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<Brep>, Shapes<Brep>> {
@@ -72,13 +62,15 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
                         (first, region) => Calls.Many(() => Brep.CreatePlanarIntersection(first, region, plane, tolerance), minimum: 0)),
                     difference: inputs.PerFirst(first => inputs.Second.IsEmpty
                         ? Calls.Copied(first).Map(static copy => Seq(copy))
-                        : inputs.Second.FoldM(Seq(first), (pieces, cutter) => Differenced(first, pieces, cutter, plane, tolerance)))),
+                        : Shapes.Successive(Seq(first), inputs.Second, (pieces, cutter) =>
+                            Scopes.Transfer(pieces.Map(piece => Calls.Many(() => Brep.CreatePlanarDifference(piece, cutter, plane, tolerance), minimum: 0)))
+                                .Map(static cut => cut.Flatten().Strict()), static prior => prior.AsEnumerable()))),
                 None: () => Operation.Map(
-                    union: Operands<Brep>.Mapped(() => (Brep.CreateBooleanUnionWithIndexMap(inputs.All, tolerance, ManifoldOnly, out int[][] map), map))
+                    union: Shapes<Brep>.Mapped(() => (Brep.CreateBooleanUnionWithIndexMap(inputs.All, tolerance, ManifoldOnly, out int[][] map), map))
                         | @catch(static error => error.Only(RhinoReason.Missing),
                             _ => Diagnosed(tolerance, inputs.All)),
                     intersection: inputs.PerFirst(first => Calls.Many(() => Brep.CreateBooleanIntersection([first], inputs.Second, tolerance, ManifoldOnly), minimum: 0)),
-                    difference: Operands<Brep>.Mapped(() => (
+                    difference: Shapes<Brep>.Mapped(() => (
                         Brep.CreateBooleanDifferenceWithIndexMap(inputs.First, inputs.Second, tolerance, ManifoldOnly, out int[]? owners),
                         owners?.Select(static int[] (owner) => [owner]))),
                     split: inputs.PerFirst(first => Calls.Many(() => Brep.CreateBooleanSplit([first], inputs.Second, tolerance)))))
@@ -96,21 +88,10 @@ public sealed record SolidBoolean(SetOperation Operation) : IOperation<Operands<
                select new Shapes<Brep>(regions) { Sources = regions.Map((_, index) => toSeq(byRegion[index]).Strict()).Strict() };
     }
 
-    private static IO<Seq<Brep>> Differenced(Brep first, Seq<Brep> pieces, Brep cutter, Plane plane, double tolerance)
-        => (from previous in Scopes.Acquired(IO.pure(pieces.Filter(piece => !ReferenceEquals(piece, first))))
-            from cut in Scopes.Transfer(pieces.Map(piece => Calls.Many(() => Brep.CreatePlanarDifference(piece, cutter, plane, tolerance), minimum: 0)))
-            select cut.Flatten().Strict()).Bracket();
-
     private IO<Shapes<Brep>> Diagnosed(double tolerance, Seq<Brep> breps)
-        => IO.lift(() => {
-            Brep[] made = Brep.CreateBooleanUnion(breps, tolerance, ManifoldOnly, out Point3d[] naked, out Point3d[] bad, out Point3d[] nonManifold);
-            Conversions.Rows(made).Iter(static piece => piece.Dispose());
-            Seq<Finding> findings = Seq(
-                    (Kind: DefectKind.NakedEdges, At: naked),
-                    (Kind: DefectKind.BadIntersections, At: bad),
-                    (Kind: DefectKind.NonManifoldEdges, At: nonManifold))
-                .Filter(static row => row.At is { Length: > 0 })
-                .Map(static Finding (row) => new Finding.Located(row.Kind, toSeq(row.At))).Strict();
-            return Fin.Fail<Shapes<Brep>>(Fault.Of(RhinoReason.Declined, findings));
-        });
+        => Shapes.Captured(() => (Pieces: Brep.CreateBooleanUnion(breps, tolerance, ManifoldOnly, out Point3d[] naked, out Point3d[] bad, out Point3d[] nonManifold),
+                Naked: naked, Bad: bad, NonManifold: nonManifold), static result => result.Pieces ?? [])
+            .Bind(answer => IO.fail<Shapes<Brep>>(Fault.Of(RhinoReason.Declined, Finding.Locations(
+                (DefectKind.NakedEdges, Conversions.Rows(answer.Naked)), (DefectKind.BadIntersections, Conversions.Rows(answer.Bad)),
+                (DefectKind.NonManifoldEdges, Conversions.Rows(answer.NonManifold)))))).Bracket();
 }

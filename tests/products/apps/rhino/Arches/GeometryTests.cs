@@ -1,8 +1,11 @@
+using Arches.Arcades;
 using Arches.Masonry;
+using Arches.Placement;
 using Arches.Profiles;
-using Arches.Widgets;
+using Arches.Viewport;
 using CsCheck;
-using Rasm.Geometry;
+using Rasm.Geometry.Curves;
+using Rasm.Geometry.Statics;
 using Rasm.RhinoCommon.Modeling;
 using Xunit;
 
@@ -231,7 +234,7 @@ public sealed class GeometryTests {
     [Fact]
     public async Task PullingDepthThroughTheFaceMovesTheWholeRingToTheOtherSide() {
         ArchState state = new(Springings.Semicircle with { Ring = new ArchRing(1d, 2d) }, [], 0.1);
-        Arch moved = ArchGuides.Depth.Written(state, -0.35).ThrowIfFail().Arch;
+        Arch moved = ArchParameters.Depth.Written(state, -0.35).ThrowIfFail().Arch;
         Assert.Equal(state.Arch.Span, moved.Span);
         using GeometryBase solid = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, moved));
         BoundingBox box = solid.GetBoundingBox(accurate: true);

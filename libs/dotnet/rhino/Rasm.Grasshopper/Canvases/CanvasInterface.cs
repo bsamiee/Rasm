@@ -147,11 +147,11 @@ internal sealed class CanvasPaneHost(PaneHost docked, Canvas canvas, Document do
         => IO.lift(() => Conversions.Cast<NSView>(canvas.ControlObject)).Bind(view => host.Cover(None, HashMap((s_region, view))));
 
     public IO<Unit> Apply(Seq<PaneChange> changes)
-        => docked.Hosted.Apply(changes.Map(static change => change switch {
+        => IO.lift(() => OwnsDocument ? changes.Map(static change => change switch {
             PaneChange.Opened opened when opened.Plane == PanePlane.Framed => opened with { Plane = PanePlane.Above },
             PaneChange.Moved moved => moved with { Region = Some(s_region) },
             _ => change,
-        }));
+        }) : changes.Filter(static change => change is PaneChange.Closed)).Bind(docked.Hosted.Apply).OnMainThread;
 
     public IO<Unit> Run(bool frames) => docked.Hosted.Run(frames);
 

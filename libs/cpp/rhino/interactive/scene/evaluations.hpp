@@ -240,6 +240,10 @@ struct Primitive_cache {
     Marks marks{};
     std::shared_ptr<Capture> capture{};
     ON_BoundingBox bounds{};
+    ON_3dPoint anchor{ON_3dPoint::UnsetPoint};
+    std::optional<ON_2dVector> image_half{};
+
+    auto image_box(const ON_Xform& screen, double dpi) const -> ON_BoundingBox;
 };
 
 struct Trace {
@@ -261,6 +265,10 @@ struct Part_frame {
     double rotation{};
     double point{};
     bool ahead{};
+
+    auto placed(std::uint32_t copy) const -> ON_Xform;
+
+    auto origin_at(std::uint32_t copy) const -> ON_3dPoint { return copy == 0U ? origin : xform * ON_3dPoint{static_cast<double>(copy) * offset}; }
 };
 
 struct Placement {
@@ -279,15 +287,14 @@ struct Placement {
 
 struct Projection {
     ON_Xform camera;
-    std::array<std::array<double, 4>, 3> device{};
-    ON_Xform clip;
+    std::optional<ON_Xform> clip{};
 
     auto operator==(const Projection&) const -> bool = default;
 };
 
 struct View {
-    std::optional<const ON_Viewport&> viewport{};
-    std::optional<const CRhinoDoc&> document{};
+    std::optional<ON_Viewport> viewport{};
+    unsigned int document{};
     ON_UUID id{};
     Projection projection;
     ON_Xform device;
@@ -297,6 +304,8 @@ struct View {
     double point_size{};
     unsigned int serial{};
     bool dark{};
+
+    auto matches(const View& other) const -> bool;
 };
 
 inline auto belongs_to(const rhino_part& part, const ON_UUID& view) -> bool {
@@ -305,9 +314,7 @@ inline auto belongs_to(const rhino_part& part, const ON_UUID& view) -> bool {
 }
 
 struct Frame {
-    View view;
     Clock::time_point at;
-    std::uint64_t list_revision;
     unsigned int serial;
 };
 
@@ -325,18 +332,28 @@ struct Values_key {
     auto operator==(const Values_key&) const -> bool = default;
 };
 
-struct Refresh_key {
-    Values_key values;
-    Projection view;
-    ON_4iRect port{};
-    ON_UUID id{};
-};
-
 struct Label_key {
     std::uint64_t refreshes;
     ON_Xform model;
 
     auto operator==(const Label_key&) const -> bool = default;
+};
+
+struct Dash {
+    std::span<const double> lengths{};
+    std::span<const double> previous{};
+    double transition{1.0};
+
+    template <std::floating_point Length = float>
+    auto pixels(double dpi) const {
+        const bool continuous = previous.empty() || lengths.empty() || previous.size() == lengths.size();
+        const double progress = std::min(std::max(transition, 0.0), 1.0);
+        const auto from = progress < 1.0 && continuous ? previous : lengths;
+        const auto to = continuous && progress > 0.0 ? lengths : from;
+        return std::views::indices(std::max(from.size(), to.size())) | std::views::transform([from, to, progress, dpi](std::size_t index) {
+            return static_cast<Length>(dpi * std::lerp(from.empty() ? 0.0 : from[index], to.empty() ? 0.0 : to[index], progress));
+        });
+    }
 };
 
 struct Look {
@@ -353,13 +370,11 @@ struct Look {
     double font_size;
     double dpi;
     double halo_width;
-    double dash_on;
-    double dash_off;
+    Dash dash{};
 };
 
 struct Staged {
     Look look;
-    ON_Xform placed;
     std::span<const Occlusion> passes;
     std::uint32_t part;
     bool passive;
@@ -400,6 +415,7 @@ struct Evaluation {
     std::vector<Standing> standings{};
     std::vector<Primitive_cache> built{};
     std::vector<Primitive_cache> ghosted{};
+    Part_frame ghost{};
     std::vector<Surface_depth> surface_order{};
     std::vector<Staged> staged{};
     std::vector<std::array<std::optional<Rail_track>, magic_enum::enum_count<Source>()>> tracks{};
@@ -409,19 +425,18 @@ struct Evaluation {
     ankerl::unordered_dense::map<Candidate_key, std::uint32_t, Index_hash> chosen{};
     std::vector<ON_3dPoint> points{};
     std::vector<double> components{};
+    View view{};
     std::optional<Frame> frame{};
     std::optional<ON_BoundingBox> bounds{};
     ON_Xform screen{};
     ON_Xform unproject{};
-    ON_4iRect port{};
     Clock::time_point at{};
-    std::optional<Refresh_key> refreshed{};
+    std::optional<Values_key> refreshed{};
     std::optional<Label_key> labeled{};
     std::uint64_t refreshes{};
     std::uint64_t revision{1U};
     std::uint64_t sampled_revision{};
     double dpi{};
-    double point_size{};
     unsigned int viewport{};
     std::optional<unsigned int> sighted{};
     bool dark{};
@@ -491,6 +506,7 @@ struct Hit {
     double selection_depth{};
     ON_3dPoint origin;
     ON_3dPoint selection_point{};
+    std::optional<ON_2dPoint> surface{};
     std::uint32_t part;
     ON_COMPONENT_INDEX component{};
     bool background{};
@@ -509,6 +525,7 @@ struct Pick_sample {
     double distance{};
     double selection_depth{};
     std::optional<ON_3dPoint> point{};
+    std::optional<ON_2dPoint> surface{};
     ON_COMPONENT_INDEX component{};
     bool background{};
 };
@@ -540,8 +557,10 @@ inline constexpr auto united = [](ON_BoundingBox box, const ON_BoundingBox& next
 };
 
 inline auto accepted(const Reader& reader [[clang::lifetimebound]], std::uint32_t primitive, Claim claim) {
-    return std::ranges::equal_range(reader.evaluation().candidates, std::tuple{claim, reader.part(), primitive}, {}, claim_of)
-           | std::views::filter([drawn = reader.source() == Source::current](const Candidate& held) { return drawn && held.verdict == Verdict::accepted; });
+    const Evaluation& evaluation = reader.evaluation();
+    const bool drawn = reader.source() == Source::current && evaluation.labeled && evaluation.labeled->refreshes == evaluation.refreshes;
+    return std::ranges::equal_range(evaluation.candidates, std::tuple{claim, reader.part(), primitive}, {}, claim_of)
+           | std::views::filter([drawn](const Candidate& held) { return drawn && held.verdict == Verdict::accepted; });
 }
 
 inline auto with_opacity(ON_Color color, double opacity) -> ON_Color {
@@ -597,8 +616,6 @@ auto faces_eye(const Reader& reader) -> bool;
 auto view_of(const CRhinoDisplayPipeline& pipeline) -> std::optional<View>;
 
 auto part_frame_of(const Reader& reader, const View& view) -> Part_frame;
-
-auto copy_of(const Placement& placement, std::uint32_t copy) -> ON_Xform;
 
 auto evaluation_for(List& list, unsigned int viewport, bool complete = false) -> Evaluation&;
 
@@ -660,7 +677,7 @@ auto enclosed(const Reader& reader, const CRhinoPickContext& context) -> std::ve
 
 // --- [PRIMITIVES]
 
-auto document_of(const Evaluation& evaluation) -> std::optional<const CRhinoDoc&>;
+auto document_of(const View& view) -> std::optional<const CRhinoDoc&>;
 
 auto object_of(std::optional<const CRhinoDoc&> document, const rhino_uuid& id) -> std::optional<const CRhinoObject&>;
 
@@ -668,13 +685,11 @@ auto snaps_of(const rhino_shape& shape) noexcept -> eRhSnapGeom;
 
 auto draw_effect(Scene& state, const Reader& reader, const rhino_field& field, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
-auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
+auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, const ON_3dPoint& at, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw_effect(Scene& state, const Reader& reader, const rhino_inset& inset, const Candidate& candidate, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void;
 
 auto draw_stroke(Scene& state, const Trace& trace, const Look& look, Occlusion occlusion, const View& view, CRhinoDisplayPipeline& pipeline) -> bool;
-
-auto image_box_of(const Reader& reader, const rhino_image& image, const ON_Xform& screen) -> ON_BoundingBox;
 
 auto curve_of(const Reader& reader, const rhino_rail& rail) -> std::shared_ptr<const ON_Curve>;
 

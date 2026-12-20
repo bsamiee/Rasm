@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.ClosedDispatch;
 
-public sealed class CoveredCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSharpCodeFix, CSharpCodeFixTest<CatchAllArmRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class CoveredCatchAllTests : CSharpRuleTest<CatchAllArmRule> {
     [Fact]
     public Task AliasesOfCoveredValuesDoNotNeedAnotherSwitchArm()
         => VerifyCodeFixAsync(
@@ -103,8 +103,8 @@ public sealed class CoveredCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSha
 
     [Fact]
     public Task ReportsWithoutAFixAnArmWhoseRemovalChangesTheSwitchType()
-        => new CSharpCodeFixTest<CatchAllArmRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyUnfixedAsync(
+            """
             internal enum Mode { First, Second }
 
             internal static class Bindings {
@@ -114,9 +114,7 @@ public sealed class CoveredCatchAllTests : CodeFixVerifier<CatchAllArmRule, CSha
 
                 private static string Pick(long value) => "long";
             }
-            """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 
     [Fact]
     public Task RemovingAFallbackMustPreserveObservableSourceAndDecodeFailures()

@@ -1,7 +1,10 @@
 using System.Globalization;
 using LanguageExt.ClassInstances;
 using Rasm.Storage.Files;
-using Rasm.Drafting;
+using Rasm.Drafting.Sheets;
+using Rasm.Drafting.Annotation;
+using Rasm.Drafting.Linework;
+using Rasm.Drafting.Scales;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;

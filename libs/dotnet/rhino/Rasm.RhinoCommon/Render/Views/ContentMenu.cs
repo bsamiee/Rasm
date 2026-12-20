@@ -28,18 +28,10 @@ public sealed record ContentMenuRow(string Caption, IconResource Icon, ContentSc
 
     public static IO<Unit> Register(Seq<ContentMenuRow> rows)
         => rows.IsEmpty ? unitIO : IO.lift(static () => Session.Product).Bind(product =>
-            Calls.Each(rows.Map((row, order) => Icons.DrawingIcon(row.Icon, IconSlot.Small).Bind(icon => IO.lift(() =>
-                RenderContentMenu.AddMenuItem(
-                    product,
-                    LocalText.Of(row.Caption).Local,
-                    order,
-                    row.Separator,
-                    row.TopLevel,
-                    icon,
-                    collection => Session.Run(IO.lift(() => Conversions.Rows(collection)).Bind(row.Run).ToResult()).IfFail(Result.Failure),
-                    (collection, context) => Session.Run(IO.lift(() => row.Enabled(collection, context))).IfFail(alternative: false))))))
+            Calls.Each(rows.Map((row, order) => Icons.DrawingIcon(row.Icon, IconSlot.Small).Bind(icon => IO.lift(() => RenderContentMenu.AddMenuItem(
+                product, LocalText.Of(row.Caption).Local, order, row.Separator, row.TopLevel, icon,
+                collection => Session.Run(IO.lift(() => Conversions.Rows(collection)).Bind(row.Run).ToResult()).IfFail(Result.Failure),
+                (collection, context) => (row.Contexts.IsEmpty || row.Contexts.Contains(context))
+                    && Session.Run(IO.lift(() => row.Scope.Covers(Conversions.Rows(collection)))).IfFail(alternative: false))))))
                 .Map(static _ => unit)).OnMainThread;
-
-    private bool Enabled(RenderContentCollection? collection, RenderContentMenu.Context context)
-        => (Contexts.IsEmpty || Contexts.Exists(held => held == context)) && Scope.Covers(Conversions.Rows(collection));
 }

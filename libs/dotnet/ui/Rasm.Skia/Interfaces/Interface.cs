@@ -5,9 +5,9 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Jeffijoe.MessageFormat;
-using Rasm.Skia.Controls;
+using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
 using Rasm.Skia.Editing;
-using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Layout;
@@ -50,8 +50,6 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
 
     // --- [CHECKS]
 
-    private static readonly Opened s_opened = new();
-
     public Fin<Interface<TState>> Checked() {
         Seq<(Seq<(KeyName Key, KeyModifiers Modifiers)> Chord, Option<string> Name)> global = [
             .. Hide.Map(static keys => (keys.Sequence, Some(nameof(Hide)))).ToSeq(),
@@ -66,7 +64,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
             return Repeated(all.Choose(static row => row.Keys.Map(keys => (Chord: keys.Sequence, row.Name))) + (index == commands ? global : []))
                 + sets.Bind(static siblings => Repeated(siblings.Filter(static row => row.Name.IsSome).Map(static row => (row.Key, row.Name))))
                 + toSeq(all.OfType<Field<TState>>()).Choose(static member => member.Form.Map(form =>
-                    Fault.Unless(form.Takes(member.Read(s_opened).Shape), SkiaReason.Unfit, member.Name.IfNone(member.Property.Name))));
+                    Fault.Unless(form.Takes(member.Property.Shape), SkiaReason.Unfit, member.Name.IfNone(member.Property.Name))));
         }).Flatten();
         LanguageExt.HashSet<Key> tools = toHashSet(Tools.Map(static tool => tool.Key));
         return (pages + Panes.Bind(static pane => pane.Tools)
@@ -97,9 +95,7 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
     internal static Seq<Row<TState>> Within(Seq<Row<TState>> rows)
         => rows.Bind(static row => row switch {
             Group<TState> group => Seq<Row<TState>>(group) + Within(Members(group)),
-            Field<TState> field => Seq<Row<TState>>(field) + Within([
-                .. field.Folded.ToSeq(), .. field.Read(s_opened).Inner, .. field.Actions, .. field.Action.Map(static action => action.Command).ToSeq(),
-            ]),
+            Field<TState> field => Seq<Row<TState>>(field) + Within(field.Supplemental),
             Command<TState> or Display<TState> => Seq(row),
         });
 
@@ -110,17 +106,13 @@ public sealed record Interface<TState>(params Seq<Tool<TState>> Tools) where TSt
             .Filter(static same => same.Skip(1).Any())
             .Map(static Fin<Unit> (same) => Fault.Of(SkiaReason.Repeated, (same.Key, toSeq(same).Choose(static pair => pair.Name).Strict())));
 
-    private sealed record Opened : FieldReader<TState, (StateShape Shape, Seq<Row<TState>> Inner)> {
-        public override (StateShape Shape, Seq<Row<TState>> Inner) Read<T>(Field<TState, T> field) => (StateShape.Of<T>(), Seq<Row<TState>>());
-
-        public override (StateShape Shape, Seq<Row<TState>> Inner) Read<T>(Items<TState, T> items) => (StateShape.Of<Seq<T>>(), [.. items.Selected.ToSeq(), .. items.Added.ToSeq()]);
-    }
 }
 
 public sealed record LivePicturePolicy {
     public int Concurrency { get; init; } = 4;
     public int DragBudget { get; init; } = 4;
     public int CacheCapacity { get; init; } = 256;
+    public NodaTime.Duration InteractiveFrameInterval { get; init; } = NodaTime.Duration.FromSeconds(1d / 30d);
     public Metric PrefetchMargin { get; init; } = new Metric.Points(200f);
     public FootprintPolicy Footprint { get; init; } = new FootprintPolicy.Exact();
     public Option<SKSizeI> ResolutionBudget { get; init; }

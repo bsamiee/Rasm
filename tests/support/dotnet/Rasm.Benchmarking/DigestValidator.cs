@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO.Hashing;
 using System.Runtime.CompilerServices;
@@ -34,8 +35,8 @@ public static class DigestValidator {
     public static void RequireEqual(string label, ulong expected, ulong actual)
         => _ = expected == actual ? unit : throw new InvalidDataException($"Benchmark mismatch for '{label}': expected 0x{expected:X16}, observed 0x{actual:X16}.");
 
-    public static void RequireEqual<T>(string label, T expected, T actual) where T : IEquatable<T>
-        => _ = expected.Equals(actual) ? unit : throw new InvalidDataException($"Benchmark mismatch for '{label}': expected {expected}, observed {actual}.");
+    public static void RequireEqual<T>(string label, T expected, T actual)
+        => _ = EqualityComparer<T>.Default.Equals(expected, actual) ? unit : throw new InvalidDataException($"Benchmark mismatch for '{label}': expected {expected}, observed {actual}.");
 
     public static void Require(string label, bool condition) => _ = condition ? unit : throw new InvalidDataException($"Benchmark invariant violated for '{label}'.");
 

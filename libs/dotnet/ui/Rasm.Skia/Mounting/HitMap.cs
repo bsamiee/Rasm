@@ -1,3 +1,4 @@
+using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Layout;
@@ -32,7 +33,7 @@ internal sealed record HitMap {
 
     internal HashMap<Key, PaneTree> Sampled { get; init; }
     internal HashMap<Key, PaneFrame> SampledFrames { get; init; }
-    internal HashMap<Key, HashSet<Seq<Key>>> Spoken { get; init; }
+    internal HashMap<Key, AccessibilityTree> Spoken { get; init; }
 
     internal Seq<(PaneFrame Frame, PaneTree Tree)> Panes { get; }
     internal Seq<OpenedView> Triggers { get; }
@@ -43,7 +44,7 @@ internal sealed record HitMap {
 
     internal Option<PaneTree> Presented(Key pane) => Sampled.Find(pane) | _panes.Find(pane).Map(static held => held.Tree);
 
-    internal bool Speaks(Seq<Key> path) => path.Head.Bind(Spoken.Find).Exists(paths => paths.Contains(path));
+    internal bool Speaks(Seq<Key> path) => path.Head.Bind(Spoken.Find).Exists(tree => tree.Contains(path));
 
     internal Option<LayoutNode> Node(Seq<Key> path) => Tree(path).Bind(tree => tree.Index.Find(path));
 
@@ -57,6 +58,9 @@ internal sealed record HitMap {
 
     internal bool Inert(Key pane) => !_live.Contains(pane);
 
+    internal bool SameGeometry(HitMap other)
+        => Panes == other.Panes && Sampled == other.Sampled && SampledFrames == other.SampledFrames;
+
     internal Option<SKRect> Staged(Seq<Key> path)
         => from key in path.Head
            from tree in Presented(key)
@@ -67,16 +71,16 @@ internal sealed record HitMap {
     // --- [HITS]
 
     internal Seq<Seq<Key>> Hit(Key pane, SKPoint at)
-        => Presented(pane).Filter(_ => !Inert(pane)).Map(tree => Touched(tree, at, (layout, place, local) => HitAt(tree, layout, place, local)
-            .Map(hit => (layout.Path, Hit: hit))).Map(first => first.Hit.Cons(first.Path.Inits.Rev().Tail.Choose(path =>
+        => Presented(pane).Filter(_ => !Inert(pane)).Map(tree => Touched(tree, at, (placed, local) => HitAt(tree, placed.Layout, placed.Place, local)
+            .Map(hit => (placed.Layout.Path, Hit: hit))).Map(first => first.Hit.Cons(first.Path.Inits.Rev().Tail.Choose(path =>
                 from placed in tree.At(path)
                 from local in placed.Place.Local(at)
                 from hit in HitAt(tree, placed.Layout, placed.Place, local)
                 select hit))).IfNone([])).IfNone([]);
 
     internal bool Covers(Key pane, SKPoint at)
-        => Presented(pane).Filter(_ => !Inert(pane)).Exists(tree => Touched(tree, at, (layout, place, local) =>
-            Some(unit).Filter(_ => (layout.HasBackground || layout.View.Covers) && Holds(tree, layout, place, local, 0f))).IsSome);
+        => Presented(pane).Filter(_ => !Inert(pane)).Exists(tree => Touched(tree, at, (placed, local) =>
+            Some(unit).Filter(_ => (placed.Layout.HasBackground || placed.Layout.View.Covers) && Holds(tree, placed.Layout, placed.Place, local, 0f))).IsSome);
 
     internal Option<Nearest> Nearest(Seq<Key> plot, SKPoint at)
         => from tree in plot.Head.Bind(Presented)
@@ -95,26 +99,22 @@ internal sealed record HitMap {
                select (key, datum)))
            select new Nearest(plot, data) { Position = position };
 
-    private static Option<T> Touched<T>(PaneTree tree, SKPoint at, Func<LayoutNode, NodePlace, SKPoint, Option<T>> read) where T : notnull {
-        return tree.Spatial.Count is 0 ? Within(tree.Layout, NodePlace.Root(tree.Layout, tree.Window))
-            : tree.Spatial.Query(at).Rev().Choose(placed =>
-                from local in placed.Place.Local(at)
-                where placed.Place.Clip.Contains(local)
-                    && placed.Layout.Path.Inits.Init.ForAll(prefix => tree.Index.Find(prefix).ForAll(ancestor =>
-                        ancestor.Visible && (!ancestor.ClipsContent || (
-                            from place in tree.Places.Find(prefix)
-                            from inside in place.Local(at)
-                            select Holds(tree, ancestor, place, inside, reach: 0f)).IfNone(noneValue: false))))
-                from matched in read(placed.Layout, placed.Place, local)
-                select matched).Head;
+    private static Option<T> Touched<T>(PaneTree tree, SKPoint at, Func<PlacedNode, SKPoint, Option<T>> read) where T : notnull {
+        return tree.Spatial.Count is 0 ? tree.Places.At(tree.Layout.Path).Bind(Within)
+            : tree.Spatial.Query(at).Rev().Filter(placed => placed.Layout.Path.Inits.Init.ForAll(path => tree.Places.At(path).ForAll(Unclipped)))
+                .Choose(placed => placed.Place.Local(at).Bind(local => Read(placed, local))).Head;
 
-        Option<T> Within(LayoutNode layout, NodePlace place)
-            => from local in place.Local(at)
-               where layout.Visible && (layout.View.Traced.IsSome || NodePlace.Absolute(layout.Touch, place.Origin).Contains(local))
-               let children = layout.ClipsContent && !Holds(tree, layout, place, local, 0f) ? [] : layout.PaintOrder.Rev()
-               from found in children.Choose(child => Within(child, place.Within(layout, child, tree.Offsets))).Head
-                   || (place.Clip.Contains(local) ? read(layout, place, local) : None)
+        bool Unclipped(PlacedNode ancestor)
+            => !ancestor.Layout.ClipsContent || ancestor.Place.Local(at).Exists(local => Holds(tree, ancestor.Layout, ancestor.Place, local, 0f));
+
+        Option<T> Within(PlacedNode placed)
+            => from local in placed.Place.Local(at)
+               where placed.Layout.Visible && (placed.Layout.View.Traced.IsSome || NodePlace.Absolute(placed.Layout.Touch, placed.Place.Origin).Contains(local))
+               let front = placed.Layout.ClipsContent && !Holds(tree, placed.Layout, placed.Place, local, 0f) ? [] : placed.Layout.PaintOrder.Rev()
+               from found in front.Choose(child => Within(placed.Within(child, tree.Offsets))).Head || Read(placed, local)
                select found;
+
+        Option<T> Read(PlacedNode placed, SKPoint local) => placed.Place.Clip.Contains(local) ? read(placed, local) : None;
     }
 
     internal static Option<Seq<Key>> HitAt(PaneTree tree, LayoutNode layout, NodePlace place, SKPoint local) {
@@ -141,18 +141,7 @@ internal sealed record HitMap {
 
     // --- [PARTS]
 
-    internal Option<PartOwner> PartAt(Seq<Key> path)
-        => from tree in path.Head.Bind(Presented)
-           from owned in (from layout in tree.Index.Find(path) from part in layout.View.Behavior.Part select (Layout: layout, Part: part))
-                         | (from key in path.Last
-                            from layout in tree.Index.Find(path.Init)
-                            from place in key.Place
-                            from text in layout.TextNode
-                            from spanned in text.Written.Spans.At(place)
-                            from part in spanned.Part
-                            select (Layout: layout, Part: part))
-           from bounds in tree.Frame(path)
-           select new PartOwner(path, owned.Layout, owned.Part, bounds);
+    internal Option<PartOwner> PartAt(Seq<Key> path) => path.Head.Bind(Presented).Bind(tree => tree.PartAt(path));
 
     internal Option<PartOwner> EnabledPartAt(Seq<Key> path) => PartAt(path).Filter(static owner => owner.Enabled);
 
@@ -164,7 +153,7 @@ internal sealed record HitMap {
 
     internal Seq<Scroller> Scrollers(Key pane, SKPoint at)
         => Presented(pane).Filter(_ => !Inert(pane))
-            .Bind(tree => Touched(tree, at, static (layout, _, _) => Some(layout.Path)))
+            .Bind(tree => Touched(tree, at, static (placed, _) => Some(placed.Layout.Path)))
             .Map(static path => path.Inits.Rev()).IfNone([]).Choose(ScrollerAt);
 
     // --- [DROPS]

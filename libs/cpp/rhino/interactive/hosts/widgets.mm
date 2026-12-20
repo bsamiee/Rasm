@@ -26,6 +26,7 @@
 #include "rhino/interactive/hosts/attachments.h"
 #include "rhino/interactive/hosts/attachments.hpp"
 #include "rhino/interactive/hosts/grips.hpp"
+#include "rhino/interactive/hosts/interactions.hpp"
 #include "rhino/interactive/lists.h"
 #include "rhino/interactive/scene/evaluations.hpp"
 #include "rhino/interactive/scene/formats.hpp"
@@ -105,8 +106,7 @@ namespace {
 
 struct Pending_edit {
     std::weak_ptr<Object_binding> binding;
-    std::uint64_t defined;
-    std::uint32_t part;
+    Part_reference target;
 };
 
 struct Command_slot {
@@ -363,7 +363,8 @@ public:
             const CRhinoPickContext* const pick = context.PickContext();
             const std::optional<scene::Hit> hit =
                 shown && pick != nullptr ? scene::pick(*shown->list, *pick, {.inputs = gestures::hold_inputs | (1U << std::to_underlying(rhino_input_kind_choose))}) : std::nullopt;
-            return hit && !shown->list->pending && widgets != nullptr ? widgets->edit(binding_, hit->part, shown->list->defined) : ON_wString{};
+            const auto target = hit && !shown->list->pending && widgets ? Held_part::at(shown->list, hit->part) : std::nullopt;
+            return target.transform([&](const Held_part& held) { return widgets->edit(binding_, held); }).value_or(ON_wString{});
         });
     }
 
@@ -401,7 +402,8 @@ public:
 protected:
     // --- [NOTIFICATIONS]
 
-    auto added(scene::Clock::time_point now) -> void {
+    auto AddToDocNotification() -> void override {
+        const auto now = scene::Clock::now();
         values::contain([this] {
             const auto claimed = binding_->hosted() && binding_->owns(*this) ? std::optional{this->RuntimeSerialNumber()} : std::nullopt;
             std::ranges::for_each(claimed, [&](unsigned int serial) {
@@ -426,7 +428,7 @@ protected:
         });
     }
 
-    auto removed() -> void {
+    auto DeleteFromDocNotification() -> void override {
         values::contain([this] {
             const auto leaving = [this] { return binding_->hosted() && member_ ? std::optional{this->IsSelected()} : std::nullopt; };
             std::ranges::for_each(leaving(), [this](int selected) {
@@ -569,11 +571,6 @@ public:
 
     auto UpdateFeedbackManager(const CRhinoWidgetGeometry&, const ON_Xform&) const -> void override {}
 
-protected:
-    auto AddToDocNotification() -> void override { added(scene::Clock::now()); }
-
-    auto DeleteFromDocNotification() -> void override { removed(); }
-
 private:
     std::reference_wrapper<const ON_ClassId> geometry_;
 
@@ -585,10 +582,6 @@ public:
     using Defined_object::Defined_object;
 
     // --- [DOCUMENT]
-
-    auto AddToDocNotification() -> void override { added(scene::Clock::now()); }
-
-    auto DeleteFromDocNotification() -> void override { removed(); }
 
     static auto insert(CRhinoDoc& document, const std::shared_ptr<Object_binding>& binding, const Widgets& widgets, std::optional<const ON_3dmObjectAttributes&> attributes)
         -> std::expected<ON_UUID, values::Rhino_error> {
@@ -620,26 +613,22 @@ private:
     auto execute(const CRhinoDoc& document, scene::Clock::time_point now) -> CRhinoCommand::result {
         auto pending = slot_->pending.extract(document.RuntimeSerialNumber());
         const std::shared_ptr<Object_binding> binding = pending.empty() ? nullptr : pending.mapped().binding.lock();
-        const auto target = binding && active_object(*binding) ? hosted_list(*binding) : std::nullopt;
-        const auto eligible = [&] {
-            const auto& parts = target->list->rows->parts;
-            const auto part = pending.mapped().part;
-            return part < parts.size() && (parts[part].input.kind == rhino_input_kind_hold || parts[part].input.kind == rhino_input_kind_choose);
-        };
-        const bool ready = target && target->list->current(pending.mapped().defined) && eligible();
-        return values::borrowed(ready ? &*target : nullptr)
-            .transform([&](const scene::List_access& shown) {
+        const auto access = binding && active_object(*binding) ? hosted_list(*binding) : std::nullopt;
+        const auto target = access && !access->list->pending ? pending.mapped().target.index_in(*access->list) : std::nullopt;
+        return target.and_then([&](std::uint32_t index) { return Held_part::at(access->list, index); })
+            .transform([&](const Held_part& shown) {
                 scene::List& list = *shown.list;
-                const std::uint32_t at = pending.mapped().part;
-                const std::shared_ptr<const scene::Rows> rows = list.rows;
-                const rhino_part& part = rows->parts[at];
+                const rhino_part& part = shown.row();
+                const auto& rows = *shown.rows;
                 const auto serial = document.RuntimeSerialNumber();
-                auto pressed = part.input.kind == rhino_input_kind_hold ? gestures::press(shown.list, at, {.point = scene::viewless(list, now).placements[at].frame.origin, .at = now}, serial)
-                                                                        : gestures::press(shown.list, std::span{&part.input.component, 1U}, serial);
+                const auto start = [&] { return gestures::press(shown.list, shown.index, {.point = scene::viewless(list, now).placements[shown.index].frame.origin, .at = now}, serial); };
+                auto pressed = part.input.kind == rhino_input_kind_hold     ? start()
+                               : part.input.kind == rhino_input_kind_choose ? gestures::press(shown.list, std::span{&part.input.component, 1U}, serial)
+                                                                            : std::expected<gestures::Hold, values::Rhino_error>{std::unexpect, values::Rhino_error::declined};
                 return std::move(pressed)
                     .transform([&](gestures::Hold held) {
-                        const rhino_range named = part.tooltip.count != 0U ? part.tooltip : rows->singular;
-                        const ON_wString prompt = named.count != 0U ? scene::text_of(*rows, named) : ON_wString{};
+                        const rhino_range named = part.tooltip.count != 0U ? part.tooltip : rows.singular;
+                        const ON_wString prompt = named.count != 0U ? scene::text_of(rows, named) : ON_wString{};
                         return run_prompt(*binding, document, prompt, std::move(held), now);
                     })
                     .value_or(CRhinoCommand::failure);
@@ -655,8 +644,8 @@ private:
             ON_wString text = scene::format(*rows, rows->formats[format_index], list.values[component].current, document);
             const auto read = RhinoGetString(static_cast<const wchar_t*>(prompt), FALSE, text);
             const auto apply = [&] {
-                const auto parsed = parse_value(list, component, format_index, text, document);
-                return parsed && binding.edit([&] { return gestures::apply_move(*held, component, *parsed, now); }) ? CRhinoCommand::success : CRhinoCommand::failure;
+                const auto parsed = parse_value(list, *rows, component, format_index, text, document);
+                return binding.live() && parsed && binding.edit([&] { return gestures::apply_move(*held, component, *parsed, now); }) ? CRhinoCommand::success : CRhinoCommand::failure;
             };
             const auto result = read == CRhinoCommand::success ? apply() : read;
             return result == CRhinoCommand::success ? std::expected<void, CRhinoCommand::result>{} : std::unexpected{result};
@@ -711,7 +700,7 @@ Widgets::Widgets(const ON_UUID& product)
       geometry_{class_of(product, ON_CLASS_RTTI(CRhinoWidgetGeometry))},
       phantom_{class_of(product, ON_CLASS_RTTI(CRhinoPhantomObject))} {}
 
-auto Widgets::edit(const std::shared_ptr<Object_binding>& binding, std::uint32_t part, std::uint64_t defined) -> ON_wString {
+auto Widgets::edit(const std::shared_ptr<Object_binding>& binding, const Held_part& target) -> ON_wString {
     const ON_UUID id = uuid_of(product_, "CRhinoCommand");
     const auto slot = values::Process_slots<Command_slot>::slot_for(id);
     const auto register_command = [&] -> std::optional<CRhinoCommand&> {
@@ -727,7 +716,7 @@ auto Widgets::edit(const std::shared_ptr<Object_binding>& binding, std::uint32_t
         [&] { return values::borrowed(RhinoApp().FindCommand(id)).or_else(register_command).transform([](CRhinoCommand& command) { return ON_wString{L"_-"} + command.EnglishCommandName(); }); });
     return slot->macro
         .transform([&](const ON_wString& macro) {
-            slot->pending.insert_or_assign(binding->document, Pending_edit{.binding = binding, .defined = defined, .part = part});
+            slot->pending.insert_or_assign(binding->document, Pending_edit{.binding = binding, .target = target.reference()});
             return macro;
         })
         .value_or(ON_wString{});

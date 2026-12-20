@@ -7,6 +7,7 @@ using LinqToDB.Internal.Mapping;
 using LinqToDB.Mapping;
 using LinqToDB.SqlQuery;
 using NodaTime;
+using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Records;
 
@@ -54,6 +55,8 @@ public enum VectorMetric {
 public enum VectorIndexKind {
     Hnsw,
     IvfFlat,
+    DiskAnn,
+    Flat,
 }
 
 public enum VectorQuantization {
@@ -167,24 +170,24 @@ public sealed class StoreSchema {
     private readonly Seq<Entry> _entries;
     private readonly Lazy<MappingSchema> _mapping;
 
-    private StoreSchema(Seq<Entry> entries, Seq<string> retiredTables)
-        => (_entries, RetiredTables, _mapping) = (entries, retiredTables, new Lazy<MappingSchema>(() => entries
-            .Fold(new FluentMappingBuilder(entries
-                    .Bind(static entry => entry.Columns)
-                    .Bind(static column => Optioned(column.PropertyType).ToSeq().Add(column.PropertyType))
-                    .Map(static type => Nullable.GetUnderlyingType(type) ?? type)
-                    .Distinct()
-                    .Choose(static column => Optioned(column)
-                            .Filter(static inner => Nullable.GetUnderlyingType(inner) is null)
-                            .Map(static inner => (Family: inner.IsValueType ? s_valued : s_referenced, Arguments: new[] { inner }))
-                        || StoreCodec.KeyedBy(column).Map(static arguments => (Family: s_keyed, Arguments: arguments)))
-                    .Map(static closing => StoreCodec.Closed<Func<MappingSchema, MappingSchema>>(closing.Family, closing.Arguments))
-                    .Fold(
-                        new MappingSchema("schema:" + Guid.NewGuid().ToString("N")),
-                        static (mapping, register) => register(mapping))),
-                static (fluent, entry) => entry.Mapped(fluent))
-            .Build()
-            .MappingSchema));
+    private StoreSchema(Seq<Entry> entries, Seq<string> retiredTables) {
+        _entries = entries;
+        RetiredTables = retiredTables;
+        _mapping = new(() => {
+            MappingSchema mapping = entries
+                .Bind(static entry => entry.Columns)
+                .Bind(static column => Optioned(column.PropertyType).ToSeq().Add(column.PropertyType))
+                .Map(Unnullable)
+                .Distinct()
+                .Choose(static column => Optioned(column)
+                    .Filter(static inner => Nullable.GetUnderlyingType(inner) is null)
+                    .Map(static inner => (Family: inner.IsValueType ? s_valued : s_referenced, Arguments: new[] { inner }))
+                    || StoreCodec.KeyedBy(column).Map(static arguments => (Family: s_keyed, Arguments: arguments)))
+                .Map(static closing => StoreCodec.Closed<Func<MappingSchema, MappingSchema>>(closing.Family, closing.Arguments))
+                .Fold(new MappingSchema(), static (schema, register) => register(schema));
+            return entries.Fold(new FluentMappingBuilder(mapping), static (fluent, entry) => entry.Mapped(fluent)).Build().MappingSchema;
+        });
+    }
 
     public static StoreSchema Empty { get; } = new([], []);
 
@@ -214,31 +217,32 @@ public sealed class StoreSchema {
             StorageReason.SchemaBlocked,
             steps).Map(_ => steps);
 
-    internal static Type Underlying(Type column) {
-        Type held = Optioned(column).IfNone(column);
-        return Nullable.GetUnderlyingType(held) ?? held;
-    }
+    internal static Type Underlying(Type column) => Unnullable(Optioned(column).IfNone(column));
 
-    private static Option<Type> Optioned(Type column) => column.IsGenericType && column.GetGenericTypeDefinition() == typeof(Option<>) ? Some(column.GenericTypeArguments[0]) : None;
+    private static Type Unnullable(Type type) => Nullable.GetUnderlyingType(type) ?? type;
+
+    private static Option<Type> Optioned(Type column)
+        => column.IsGenericType && column.GetGenericTypeDefinition() == typeof(Option<>) ? Some(column.GenericTypeArguments[0]) : None;
 
     private static MappingSchema Keyed<TValue, TKey, TError>(MappingSchema mapping)
-        where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError>
-        => fun(() => mapping.AddScalarType(typeof(TValue)))()
-            .Return(() => mapping
-                .SetConvertExpression<TValue, TKey>(item => item.ToValue())
-                .SetConvertExpression<TKey, TValue>(key => StoreCodec.FromKey<TValue, TKey, TError>(key)));
+        where TValue : IObjectFactory<TValue, TKey, TError>, IConvertible<TKey> where TKey : notnull where TError : class, IValidationError<TError> {
+        mapping.AddScalarType(typeof(TValue));
+        return mapping
+            .SetConvertExpression<TValue, TKey>(static item => item.ToValue())
+            .SetConvertExpression<TKey, TValue>(static key => StoreCodec.FromKey<TValue, TKey, TError>(key));
+    }
 
     private static MappingSchema Valued<TItem>(MappingSchema mapping) where TItem : struct
-        => fun(() => mapping.AddScalarType(typeof(Option<TItem>), Option<TItem>.None, canBeNull: true))()
-            .Return(() => mapping
-                .SetConvertExpression<Option<TItem>, TItem?>(option => option.ToNullable())
-                .SetConvertExpression<TItem?, Option<TItem>>(value => Optional(value)));
+        => RegisterOption<TItem, TItem?>(mapping, static option => option.ToNullable(), static value => Optional(value));
 
     private static MappingSchema Referenced<TItem>(MappingSchema mapping) where TItem : class
-        => fun(() => mapping.AddScalarType(typeof(Option<TItem>), Option<TItem>.None, canBeNull: true))()
-            .Return(() => mapping
-                .SetConvertExpression<Option<TItem>, TItem?>(option => option.ValueUnsafe())
-                .SetConvertExpression<TItem?, Option<TItem>>(value => Optional(value)));
+        => RegisterOption<TItem, TItem?>(mapping, static option => option.ValueUnsafe(), static value => Optional(value));
+
+    private static MappingSchema RegisterOption<TItem, TStored>(MappingSchema mapping,
+        Expression<Func<Option<TItem>, TStored>> store, Expression<Func<TStored, Option<TItem>>> read) {
+        mapping.AddScalarType(typeof(Option<TItem>), Option<TItem>.None, canBeNull: true);
+        return mapping.SetConvertExpression(store).SetConvertExpression(read);
+    }
 
     private static Seq<Type> Stages(Type column) {
         Option<Type> optioned = Optioned(column);
@@ -278,22 +282,21 @@ public sealed class StoreSchema {
     }
 
     private sealed record Entry<T>(Action<EntityMappingBuilder<T>> Map, Seq<SchemaSpec<T>> Specs, Seq<Retirement<T>> Retirements) : Entry where T : class {
-        internal override Seq<PropertyInfo> Columns => ColumnRef.Properties(typeof(T));
+        internal override Seq<PropertyInfo> Columns { get; } = ColumnRef.Properties(typeof(T));
 
         internal override TResult Accept<TResult>(EntityReader<TResult> reader) => reader.Read(Specs, Retirements);
 
         internal override FluentMappingBuilder Mapped(FluentMappingBuilder fluent) {
+            Map(Specs.Choose(static spec => spec.Generated)
+                .Fold(fluent.Entity<T>(), static (entity, column) => entity.Property(column.Selector).HasSkipOnInsert().HasSkipOnUpdate().Entity<T>()));
             NullabilityInfoContext nullability = new();
-            return fun(Map)(Specs
-                    .Choose(static spec => spec.Generated)
-                    .Fold(fluent.Entity<T>(), static (entity, column) => entity.Property(column.Selector).HasSkipOnInsert().HasSkipOnUpdate().Entity<T>()))
-                .Return(() => Columns
-                    .Filter(column => !column.PropertyType.IsValueType && nullability.Create(column).ReadState is NullabilityState.NotNull)
-                    .Fold(
-                        Columns
-                            .Choose(column => Conversion.Of(fluent.MappingSchema, Stages(column.PropertyType)).Map(conversion => (Column: column, Conversion: conversion)))
-                            .Fold(fluent, static (held, row) => held.HasAttribute(row.Column, new ValueConverterAttribute { ValueConverter = row.Conversion })),
-                        static (held, column) => held.HasAttribute(column, new NotNullAttribute())));
+            return Columns.Fold(fluent, (builder, column) => {
+                FluentMappingBuilder converted = Conversion.Of(builder.MappingSchema, Stages(column.PropertyType))
+                    .Fold(builder, (held, converter) => held.HasAttribute(column, new ValueConverterAttribute { ValueConverter = converter }));
+                return !column.PropertyType.IsValueType && nullability.Create(column).ReadState is NullabilityState.NotNull
+                    ? converted.HasAttribute(column, new NotNullAttribute())
+                    : converted;
+            });
         }
     }
 }
@@ -304,6 +307,7 @@ public static class StoreMapping {
     private static readonly MethodInfo s_stored = StoreCodec.Family(ColumnSql.Stored<object?, object?>);
     private static readonly MethodInfo s_isNull = StoreCodec.Family(ColumnSql.IsNull<object?>);
     private static readonly MethodInfo s_isNotNull = StoreCodec.Family(ColumnSql.IsNotNull<object?>);
+    private static readonly MethodInfo s_equal = StoreCodec.Family(ColumnSql.Equal<object?, object?>);
     private static readonly MethodInfo s_greaterThan = StoreCodec.Family(ColumnSql.GreaterThan<object?, object?>);
     private static readonly MethodInfo s_lessThan = StoreCodec.Family(ColumnSql.LessThan<object?, object?>);
 
@@ -312,13 +316,15 @@ public static class StoreMapping {
         return Expression.Lambda<Func<TRow, TResult>>(apply.GetBody(selector.GetBody(row)), row);
     }
 
-    public static Expression<Func<TRow, TResult>> Project<TRow, TValue, TResult>(Expression<Func<TRow, TValue>> selector, Expression<Func<TRow, TValue, TResult>> combine) where TRow : class
-        => Expression.Lambda<Func<TRow, TResult>>(combine.GetBody(selector.Parameters[0], selector.Body), selector.Parameters);
+    public static Expression<Func<TRow, TResult>> Project<TRow, TValue, TResult>(Expression<Func<TRow, TValue>> selector, Expression<Func<TRow, TValue, TResult>> combine) where TRow : class {
+        ParameterExpression row = Expression.Parameter(typeof(TRow), selector.Parameters[0].Name);
+        return Expression.Lambda<Func<TRow, TResult>>(combine.GetBody(row, selector.GetBody(row)), row);
+    }
 
     public static Expression<Func<TRow, TResult>> Project<TRow, TFirst, TSecond, TResult>(Expression<Func<TRow, TFirst>> first, Expression<Func<TRow, TSecond>> second,
         Expression<Func<TFirst, TSecond, TResult>> combine) where TRow : class {
-        ParameterExpression row = first.Parameters[0];
-        return Expression.Lambda<Func<TRow, TResult>>(combine.GetBody(first.Body, second.GetBody(row)), row);
+        ParameterExpression row = Expression.Parameter(typeof(TRow), first.Parameters[0].Name);
+        return Expression.Lambda<Func<TRow, TResult>>(combine.GetBody(first.GetBody(row), second.GetBody(row)), row);
     }
 
     extension(ColumnDescriptor column) {
@@ -328,7 +334,7 @@ public static class StoreMapping {
 
         public Expression<Func<TRow, TValue>> Value<TRow, TValue>() where TRow : class {
             ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
-            return Expression.Lambda<Func<TRow, TValue>>(Read<TValue>(Expression.MakeMemberAccess(row, column.MemberInfo), column), row);
+            return Expression.Lambda<Func<TRow, TValue>>(Read(Expression.MakeMemberAccess(row, column.MemberInfo), column, typeof(TValue)), row);
         }
 
         public Expression<Func<TRow, bool>> IsNotNull<TRow>() where TRow : class {
@@ -342,36 +348,43 @@ public static class StoreMapping {
 
         public Fin<ColumnDescriptor> Described(string member) => Optional(entity[member]).ToFin(Fault.Of(StorageReason.Invalid, (Row: entity.ObjectType, Column: member)));
 
+        public Fin<ColumnDescriptor> Described<TRow>(ColumnRef<TRow> column) where TRow : class
+            => Optional(entity.FindColumnDescriptor(column.Member)
+                    ?? entity.Columns.FirstOrDefault(mapped => mapped.MemberInfo.HasSameMetadataDefinitionAs(column.Member)))
+                .ToFin(Fault.Of(StorageReason.Invalid, (Row: entity.ObjectType, Column: column.MemberName)));
+
         public Expression<Func<TRow, TValue>> Column<TRow, TValue>(string columnName) where TRow : class {
             ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
             Expression body = toSeq(entity.Columns)
                 .Find(column => string.Equals(column.ColumnName, columnName, StringComparison.Ordinal))
                 .Match(
-                    Some: column => Read<TValue>(Expression.MakeMemberAccess(row, column.MemberInfo), column),
+                    Some: column => Read(Expression.MakeMemberAccess(row, column.MemberInfo), column, typeof(TValue)),
                     None: () => Expression.MakeMemberAccess(row, new DynamicColumnInfo(typeof(TRow), typeof(TValue), columnName)));
             return Expression.Lambda<Func<TRow, TValue>>(body, row);
         }
     }
 
     extension(MappingSchema mapping) {
-        public MappingSchema Stored<TValue, TBound, TRead>(SqlDataType type, Func<TValue, TBound> bind, Func<TRead, TValue> read)
-            => fun(() => mapping.AddScalarType(typeof(TValue), type))().Return(() => mapping
-                .SetConverter(read)
-                .SetConverter<TValue, DataParameter>(value => new DataParameter(name: null, bind(value), type.Type.DataType)));
+        public MappingSchema Stored<TValue, TBound, TRead>(SqlDataType type, Func<TValue, TBound> bind, Func<TRead, TValue> read) {
+            mapping.AddScalarType(typeof(TValue), type);
+            return mapping.SetConverter(read).SetConverter<TValue, DataParameter>(value => new DataParameter(name: null, bind(value), type.Type.DataType));
+        }
     }
 
     internal static Expression IsNull(MemberExpression access) => Expression.Call(s_isNull.MakeGenericMethod(access.Type), access);
 
     internal static Expression IsNotNull(MemberExpression access) => Expression.Call(s_isNotNull.MakeGenericMethod(access.Type), access);
 
+    internal static Expression Equal(Expression left, Expression right) => Expression.Call(s_equal.MakeGenericMethod(left.Type, right.Type), left, right);
+
     internal static Expression GreaterThan(Expression left, Expression right) => Expression.Call(s_greaterThan.MakeGenericMethod(left.Type, right.Type), left, right);
 
     internal static Expression LessThan(Expression left, Expression right) => Expression.Call(s_lessThan.MakeGenericMethod(left.Type, right.Type), left, right);
 
-    private static Expression Read<TValue>(MemberExpression access, ColumnDescriptor column)
-        => column.MemberType == typeof(TValue) && column.ValueConverter is null
+    internal static Expression Read(MemberExpression access, ColumnDescriptor column, Type target)
+        => column.MemberType == target && column.ValueConverter is null
             ? access
-            : Expression.Call(s_stored.MakeGenericMethod(column.MemberType, typeof(TValue)), access);
+            : Expression.Call(s_stored.MakeGenericMethod(column.MemberType, target), access);
 }
 
 file static class ColumnSql {
@@ -380,6 +393,9 @@ file static class ColumnSql {
 
     [Sql.Expression("{0} IS NOT NULL", ServerSideOnly = true, IsPredicate = true, IgnoreGenericParameters = true)]
     internal static bool IsNotNull<TValue>(TValue value) => throw new ServerSideOnlyException(nameof(IsNotNull));
+
+    [Sql.Expression("{0} = {1}", ServerSideOnly = true, IsPredicate = true, IgnoreGenericParameters = true)]
+    internal static bool Equal<TLeft, TRight>(TLeft left, TRight right) => throw new ServerSideOnlyException(nameof(Equal));
 
     [Sql.Expression("{0} > {1}", ServerSideOnly = true, IsPredicate = true, IgnoreGenericParameters = true)]
     internal static bool GreaterThan<TLeft, TRight>(TLeft left, TRight right) => throw new ServerSideOnlyException(nameof(GreaterThan));

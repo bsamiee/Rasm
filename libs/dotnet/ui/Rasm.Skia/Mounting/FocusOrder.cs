@@ -25,7 +25,7 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
 
     private bool Docked { get; } = frames.Exists(static frame => frame.Plane == PanePlane.Docked);
 
-    private readonly Lazy<Seq<Seq<AccessibilityNode>>> _stops = new(() =>
+    private Lazy<Seq<(SKPoint Origin, Seq<AccessibilityNode> Nodes)>> Stops => field ??= new(() =>
         (from frame in frames
          from tree in spoken.Find(frame.Pane).ToSeq()
          from root in tree.Roots
@@ -35,33 +35,35 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
              : Seq<AccessibilityNode>()
          let stop = members.IsEmpty && Focusable(node) ? Seq(node) : members
          where !stop.IsEmpty
-         select stop.Map(member => member with { Frame = NodePlace.Absolute(member.Frame, frame.Frame.Location) }).Strict()).Strict());
+         select (frame.Frame.Location, stop.Strict())).Strict());
 
-    private Seq<Seq<AccessibilityNode>> Stops => _stops.Value;
+    private Lazy<HashMap<Seq<Key>, (int Stop, int Member)>> Positions => field ??= new(() =>
+        toHashMap(Stops.Value.Map(static (stop, index) => stop.Nodes.Map((node, member) => (node.Path, (index, member)))).Bind(static nodes => nodes)
+            .DistinctBy(static item => item.Path)));
 
-    internal Option<Seq<Key>> Entered(OpenedView view) => Stops.Choose(stop => Entry(stop.Filter(node => view.Holds(node.Path)), 1)).Head.Map(static node => node.Path);
+    internal Option<Seq<Key>> Entered(OpenedView view)
+        => Stops.Value.Choose(stop => Entry(stop.Nodes.Filter(node => view.Holds(node.Path)), 1)).Head.Map(static node => node.Path);
 
     internal Option<Seq<Key>> Traversed(Stage stage, Option<Seq<Key>> focused, int sign)
-        => from stop in focused.Bind(Holding).Map(at => at.Stop + sign).Match(
+        => from stop in focused.Bind(Positions.Value.Find).Map(at => at.Stop + sign).Match(
                Some: target => (stage.Window || !Docked) switch {
-                   true => Stops.At(MathNet.Numerics.Euclid.Modulus(target, Stops.Count)),
-                   false when target >= 0 && target < Stops.Count => Stops.At(target),
-                   false => None,
+                   true => Stops.Value.At(MathNet.Numerics.Euclid.Modulus(target, Stops.Value.Count)),
+                   false => Stops.Value.At(target),
                },
-               None: () => sign > 0 ? Stops.Head : Stops.Last)
-           from entry in Entry(stop, sign)
+               None: () => sign > 0 ? Stops.Value.Head : Stops.Value.Last)
+           from entry in Entry(stop.Nodes, sign)
            select entry.Path;
 
     internal Option<Seq<Key>> Toward(Seq<Key> focused, Bearing toward)
-        => Holding(focused).Bind(at => {
-            Seq<AccessibilityNode> stop = Stops[at.Stop];
+        => Positions.Value.Find(focused).Bind(at => {
+            (SKPoint origin, Seq<AccessibilityNode> stop) = Stops.Value[at.Stop];
             int count = stop.Count;
             int sign = toward.Sign;
-            Option<Seq<Key>> Spatial(Seq<AccessibilityNode> nodes)
-                => Toward(stop[at.Member].Frame, nodes.Filter(node => node.Path != focused).Map(static node => (node.Path, node.Frame)), toward);
             return count switch {
-                1 => Spatial(Stops.Choose(other => Entry(other, sign))),
-                _ when toward.Granularity == Granularity.Step => Spatial(stop) || Some(stop[MathNet.Numerics.Euclid.Modulus(at.Member + sign, count)].Path),
+                1 => Toward(NodePlace.Absolute(stop[0].Frame, origin), Stops.Value.Choose(other => Entry(other.Nodes, sign)
+                    .Filter(node => node.Path != focused).Map(node => (node.Path, NodePlace.Absolute(node.Frame, other.Origin)))), toward),
+                _ when toward.Granularity == Granularity.Step => Toward(stop[at.Member].Frame, stop.Filter(node => node.Path != focused)
+                    .Map(static node => (node.Path, node.Frame)), toward) || Some(stop[MathNet.Numerics.Euclid.Modulus(at.Member + sign, count)].Path),
                 _ => stop.At(int.Clamp(at.Member + sign * (toward.Granularity == Granularity.Page ? count / 2 : count), 0, count - 1))
                     .Filter(node => node.Path != focused).Map(static node => node.Path),
             };
@@ -73,12 +75,6 @@ internal sealed class FocusOrder(Seq<PaneFrame> frames, HashMap<Key, Accessibili
             .Head.Map(static held => held.Item);
 
     // --- [STOPS]
-
-    private Option<(int Stop, int Member)> Holding(Seq<Key> path)
-        => Stops.Choose((index, stop) => stop.FindIndex(node => node.Path == path) switch {
-            >= 0 and var member => Some((Stop: index, Member: member)),
-            _ => None,
-        }).Head;
 
     private static Option<AccessibilityNode> Entry(Seq<AccessibilityNode> stop, int sign)
         => stop.Find(static node => node.Selected) || sign switch {

@@ -11,6 +11,8 @@ using System.Text.Json;
 using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Storage.Documents;
+using Rasm.Storage.Serialization;
 using Rhino.DocObjects.SnapShots;
 #endif
 using Xunit;

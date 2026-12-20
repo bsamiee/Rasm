@@ -1,6 +1,6 @@
 #if !WINDOWS
 using CsCheck;
-using Rasm.Geometry;
+using Rasm.Geometry.Splines;
 using Rasm.RhinoCommon.Modeling.Deformation;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Xunit;
@@ -25,7 +25,7 @@ public sealed class CagesTests {
             Point3d sample = box.PointAt(u, v, w);
             Point3d expected = sample + 4d * u * (1d - u) * axes.ZAxis;
             Seq<Point3d> editable = await RhinoHost.RunAsync(RhinoHost.Bound(
-                new CageControl.Volume(cage).Create().Bind(control => new Morph.Cage(control).Points(ModelGrid.Model, [sample]))));
+                new CageControl(cage).Create().Bind(control => new Morph.Cage(control).Points(ModelGrid.Model, [sample]))));
             RhinoHost.PointsClose(expected, Assert.Single(editable), ModelGrid.Model.Absolute);
         }, iter: 16);
 }

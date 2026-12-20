@@ -127,22 +127,23 @@ public static class Picks {
             select value).Bracket();
 
     private static Fin<(PickStyle Style, Transform Transform, Line Ray)> Frame(RhinoViewport viewport, PickRegion region) {
-        Fin<(PickStyle Style, Transform Transform, Line Ray)> framed = region switch {
-            PickRegion.At { Client: var client } => (PickStyle.PointPick, viewport.GetPickTransform(client), viewport.ClientToWorld(client)),
-            PickRegion.Area { Client: var client, Crossing: var crossing } when client.Width > 0 && client.Height > 0
-                && (long)client.X + client.Width <= int.MaxValue && (long)client.Y + client.Height <= int.MaxValue
-                => (crossing ? PickStyle.CrossingPick : PickStyle.WindowPick, viewport.GetPickTransform(client),
-                    viewport.ClientToWorld(new Point2d(client.X + client.Width / 2d, client.Y + client.Height / 2d))),
+        return region switch {
+            PickRegion.At { Client: var client } => At(PickStyle.PointPick, viewport.GetPickTransform(client), new Point2d(client.X, client.Y)),
+            PickRegion.Area { Client: var client, Crossing: var crossing } when Viewports.ContainsPixels(client)
+                => At(crossing ? PickStyle.CrossingPick : PickStyle.WindowPick, viewport.GetPickTransform(client),
+                    new Point2d(client.X + client.Width / 2d, client.Y + client.Height / 2d)),
             PickRegion.Area { Client: var client } => Fault.Of(RhinoReason.OutOfRange, client),
         };
-        return framed.Bind(frame => Fault.Unless(frame.Transform.IsValid && frame.Ray.IsValid, RhinoReason.Declined, region).Map(_ => frame));
+
+        Fin<(PickStyle, Transform, Line)> At(PickStyle style, Transform transform, Point2d client)
+            => Viewports.Sight(viewport, client).Filter(_ => transform.IsValid).Map(ray => (style, transform, ray)).ToFin(Fault.Of(RhinoReason.Declined, region));
     }
 
     private static IO<T> InViewport<T>(RhinoView view, RhinoViewport viewport, Option<DetailViewObject> detail, IO<T> body)
         => view switch {
             RhinoPageView page when page.ActiveViewportID != viewport.Id
                 => IO.lift(() => Conversions.Present(page.ActiveDetailId))
-                    .Bind(prior => Viewports.Activate(page, detail.Map(static held => held.Id)).Bind(_ => body.Ensuring(Viewports.Activate(page, prior)))),
+                    .Using(_ => Viewports.Activate(page, detail.Map(static held => held.Id)) >> body, prior => Viewports.Activate(page, prior)),
             _ => body,
         };
 
@@ -164,7 +165,7 @@ public static class Picks {
         => Face(viewport, client, hit => Conversions.Present(accept(hit), hit));
 
     internal static IO<Option<FaceHit>> Face(RhinoViewport viewport, System.Drawing.Point client, Func<FaceHit, Option<FaceHit>> accept)
-        => IO.lift(() => new System.Drawing.Rectangle(System.Drawing.Point.Empty, viewport.Size).Contains(client))
+        => IO.lift(() => viewport.Bounds.Contains(client))
             .Bind(inside => inside
                 ? Within(viewport, new PickRequest(new PickRegion.At(client)) { PickGroupsEnabled = false, SubObjectSelectionEnabled = true }, context => Faces(viewport, context, accept))
                 : IO.pure(Option<FaceHit>.None)).OnMainThread;
@@ -192,11 +193,9 @@ public static class Picks {
 
     private static IO<Seq<ObjRef>> Matching(Seq<ObjRef> references, GeometryAttributeFilter attributes)
         => use(() => new GetObject { GeometryAttributeFilter = attributes })
-            .Bind(filter => references.MapM(reference => Scopes.Acquired(Calls.Maybe(() => reference.Geometry()))
-                .Map(geometry => geometry
-                    .Bind(held => Optional(reference.Object()).Filter(parent => filter.PassesGeometryAttributeFilter(parent, held, reference.GeometryComponentIndex)))
-                    .Map(_ => reference))))
-            .Map(static kept => kept.Somes().Strict())
+            .Bind(filter => references.FilterM(reference => Scopes.Acquired(Calls.Maybe(() => reference.Geometry()))
+                .Map(geometry => geometry.Exists(held => Optional(reference.Object()).Exists(parent =>
+                    filter.PassesGeometryAttributeFilter(parent, held, reference.GeometryComponentIndex))))))
             .Bracket();
 
     // --- [CHOICES]

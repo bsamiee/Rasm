@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
-public sealed class FoldedSumTests : CodeFixVerifier<FoldedSumRule, CSharpCodeFix, CSharpCodeFixTest<FoldedSumRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class FoldedSumTests : CSharpRuleTest<FoldedSumRule> {
     [Fact]
     public Task RewritesBothNestedFoldsInOneFixAllPass()
         => new CSharpCodeFixTest<FoldedSumRule, CSharpCodeFix> {

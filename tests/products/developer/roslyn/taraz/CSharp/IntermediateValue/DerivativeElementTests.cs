@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.IntermediateValue;
 
-public sealed class DerivativeElementTests : CodeFixVerifier<IntermediateValueRule, CSharpCodeFix, CSharpCodeFixTest<IntermediateValueRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class DerivativeElementTests : CSharpRuleTest<IntermediateValueRule> {
     [Fact]
     public Task DirectCoefficientReadsKeepBothHessianIndicesInOrder()
         => VerifyCodeFixAsync(

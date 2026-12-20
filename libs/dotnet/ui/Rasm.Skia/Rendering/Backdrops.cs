@@ -80,11 +80,11 @@ internal static class Backdrops {
                 FillContext fill = new(pass, node, context, frame, 0);
                 _ = held.backdrop switch {
                     Backdrop.Blur blur => Picture(sampled => Sampled(canvas, held.shape, sampled, Filtered(fill, blur, None))),
-                    Backdrop.Glass glass => Picture(sampled => Glazed(canvas, fill, held.shape, sampled, glass, context.Scale)),
+                    Backdrop.Glass glass => Picture(sampled => Glazed(canvas, fill, held.shape, sampled, glass)),
                     Backdrop.Solid => Grounded(),
                 };
 
-                Unit Grounded() => fun(() => held.shape.Draw(canvas, pass.Cache.Solid(node.Cascade.Colors.Ground.ToSKColorF().WithAlpha(1f), None)))();
+                Unit Grounded() => fun(() => held.shape.Draw(canvas, pass.Cache.Solid(pass.Resources, node.Cascade.Colors.Ground.ToSKColorF().WithAlpha(1f), None)))();
 
                 Unit Picture(Func<SKShader, Unit> paint) {
                     using SKShader? image = held.source.Image.Bind(source => Mapped(source, held.source.Frame, held.source.Device, context.Device)).ValueUnsafe();
@@ -112,7 +112,7 @@ internal static class Backdrops {
             : None;
 
     private static Option<SKImageFilter> Filtered(FillContext fill, Backdrop backdrop, Option<Material.Image> slope)
-        => fill.Pass.Cache.BackdropFilters.GetOrAdd((fill.Key(fill.Layout.Style.BackdropInputs), backdrop, slope), () => {
+        => fill.Pass.Cache.BackdropFilters.GetOrAdd(fill.Pass.Resources, (fill.Key(fill.Layout.Style.BackdropInputs), backdrop, slope), () => {
             Seq<Filter> filters = backdrop switch {
                 Backdrop.Blur blur => Seq(
                     (Function: FilterFunction.Blur, Amount: fill.Layout.Cascade.Theme.Points(blur.Radius)),
@@ -127,13 +127,14 @@ internal static class Backdrops {
             return Filter.Chained(filters, fill.Target, expanded, SKShaderTileMode.Clamp);
         });
 
-    private static Unit Glazed(SKCanvas canvas, FillContext held, Outline shape, SKShader behind, Backdrop.Glass glass, float scale) {
+    private static Unit Glazed(SKCanvas canvas, FillContext held, Outline shape, SKShader behind, Backdrop.Glass glass) {
+        float scale = held.Context.Scale;
         Option<Material.Image> slope = scale is > 0f and < float.PositiveInfinity
-            ? held.Pass.Cache.Slopes.GetOrAdd((shape, scale), () => Sloped(held, shape, scale))
+            ? held.Pass.Cache.Slopes.GetOrAdd(held.Pass.Resources, (shape, scale), () => Sloped(held, shape, scale))
             : None;
         Sampled(canvas, shape, behind, Filtered(held, glass, slope));
         bool dark = held.Layout.Cascade.Theme.Dark;
-        return slope.Bind(map => held.Pass.Cache.GlassRims.GetOrAdd((glass.Style, dark, map, held.Frame),
+        return slope.Bind(map => held.Pass.Cache.GlassRims.GetOrAdd(held.Pass.Resources, (glass.Style, dark, map, held.Frame),
             () => Rim(glass.Style, dark, map, held.Target))).Iter(paint => {
                 using SKAutoCanvasRestore clipped = new(canvas);
                 shape.Clip(canvas, SKClipOperation.Intersect);
@@ -159,10 +160,7 @@ internal static class Backdrops {
 
     private static Option<SKPaint> Rim(GlassStyle style, bool dark, Material.Image map, PaintTarget target)
         => map.Shader(target).Map(slope => slope.Using(lit => {
-            (Vector2 side, Vector2 end) = style.Switch(
-                dark,
-                regular: static shaded => shaded ? (new Vector2(0.3867f, 0.4890f), new Vector2(0.5761f, 0.7615f)) : (new Vector2(0.8266f, 1.2402f), new Vector2(0.8822f, 1.1543f)),
-                clear: static shaded => shaded ? (new Vector2(0.6434f, 1.1787f), Vector2.One) : (new Vector2(0.7731f, 1.3750f), Vector2.One));
+            (Vector2 side, Vector2 end) = dark ? style.Dark : style.Light;
             using SKRuntimeEffectUniforms plain = new(s_rim.Effect);
             using SKRuntimeEffectChildren children = new(s_rim.Effect) { ["slope"] = lit };
             using SKShader rim = s_rim.Effect.ToShader(plain, children);

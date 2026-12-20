@@ -46,21 +46,13 @@ public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, G
 
     private Option<CaptureRegistration> Registration { get; }
 
-    public IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read) => Read(doc, read, draft: null, None);
+    public IO<T> Read<T>(RhinoDoc doc, Func<PixelView, T> read, Option<FrameMask> mask = default) => Read(doc, read, draft: null, mask);
 
-    public IO<T> Read<T>(RhinoDoc doc, DisplayModeDefinition definition, Func<PixelView, T> read)
-        => ModeStore.Preview(Mode, definition, basis: None, draft => Read(doc, read, draft, None));
+    public IO<T> Read<T>(RhinoDoc doc, DisplayModeDefinition definition, Func<PixelView, T> read, Option<ModeTable> basis = default, Option<FrameMask> mask = default)
+        => ModeStore.Preview(Mode, definition, basis, draft => Read(doc, read, draft, mask));
 
-    public IO<T> Read<T>(RhinoDoc doc, Guid owner, DisplayModeDefinition definition, Func<PixelView, T> read)
-        => DisplayModes.Preview(owner, definition, draft => Read(doc, read, draft, None));
-
-    public IO<T> Read<T>(RhinoDoc doc, DisplayModeDefinition definition, ModeTable basis, Func<PixelView, T> read)
-        => ModeStore.Preview(Mode, definition, basis, draft => Read(doc, read, draft, None));
-
-    public IO<T> Read<T>(RhinoDoc doc, FrameMask mask, Func<PixelView, T> read) => Read(doc, read, draft: null, Some(mask));
-
-    public IO<T> Read<T>(RhinoDoc doc, DisplayModeDefinition definition, FrameMask mask, Func<PixelView, T> read)
-        => ModeStore.Preview(Mode, definition, basis: None, draft => Read(doc, read, draft, Some(mask)));
+    public IO<T> Read<T>(RhinoDoc doc, Guid owner, DisplayModeDefinition definition, Func<PixelView, T> read, Option<FrameMask> mask = default)
+        => DisplayModes.Preview(owner, definition, draft => Read(doc, read, draft, mask));
 
     public IO<Seq<T>> Read<T>(RhinoDoc doc, IterableNE<Option<FrameMask>> passes, Func<Option<FrameMask>, PixelView, T> read)
         => Projected(doc, (viewport, projection) => toSeq(passes).MapM(pass =>
@@ -70,29 +62,25 @@ public sealed record ViewportCapture(ViewportTarget Target, CameraView Camera, G
         => Projected(doc, (viewport, projection) => IO.lift(() => Captured(doc, viewport, projection, read, draft, mask)));
 
     private IO<T> Projected<T>(RhinoDoc doc, Func<Guid, ViewportInfo, IO<T>> read)
-        => Viewports.With(doc, Target, row =>
-            from current in Registration.Match(
-                Some: held => IO.lift(() => Fault.Unless(Camera == held.Camera, RhinoReason.Mismatched, (Camera, held.Camera)))
-                    >> held.Validate(doc, row.Viewport),
-                None: static () => unitIO)
-            let viewport = row.Viewport.Id
-            from projection in use(IO.lift(() => CaptureRegistration.Projection(Camera.In(Viewports.Units(doc, row.Viewport)), viewport)))
-            from captured in read(viewport, projection)
-            select captured).OnMainThread;
+        => Registration.Match(
+            Some: held => IO.lift(Fault.Unless(Camera == held.Camera && Target == new ViewportTarget.Id(held.Viewport), RhinoReason.Mismatched, Target))
+                >> held.Project(doc, projection => read(held.Viewport, projection)),
+            None: () => Viewports.With(doc, Target, row =>
+                use(IO.lift(() => Camera.In(Viewports.Units(doc, row.Viewport)).Projection(row.Id))).Bind(projection => read(row.Id, projection))));
 
     private unsafe Fin<T> Captured<T>(RhinoDoc doc, Guid viewport, ViewportInfo projection, Func<PixelView, T> read, DisplayModeDescription? draft, Option<FrameMask> mask)
-        => from images in Native.Sent(mask.Map(static pass => pass.NativeRequest), request =>
-               Native.Rows<rhino_pixels, Fin<T>>(this, pixels => PixelView.Read(pixels, read), rows =>
-                   HostNative.rhino_viewport_capture_image(doc.RuntimeSerialNumber, viewport, (void*)Interop.NativeNonConstPointer(projection), Mode,
-                       draft is null ? null : (void*)ModeStore.Pointer(draft), request, *rows), projection, draft))
-           from image in images.Head.ToFin(Fault.Of(RhinoReason.Missing, this))
-           from value in image
-           select value;
+        => Captures.Pixels(this, read, rows => Native.Sent(mask.Map(static pass => pass.NativeRequest), request =>
+            HostNative.rhino_viewport_capture_image(doc.RuntimeSerialNumber, viewport, (void*)Interop.NativeNonConstPointer(projection), Mode,
+                draft is null ? null : (void*)ModeStore.Pointer(draft), request, *rows)), projection, draft);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class Captures {
+
+    internal static unsafe Fin<T> Pixels<T>(object source, Func<PixelView, T> read, NativeEntry<rhino_rows> capture, params ReadOnlySpan<object?> held)
+        => Native.Rows<rhino_pixels, Fin<T>>(source, pixels => PixelView.Read(pixels, read), capture, held)
+            .Bind(images => images.Head.ToFin(Fault.Of(RhinoReason.Missing, source))).Bind(identity);
 
     // --- [OUTPUTS]
 
@@ -111,7 +99,7 @@ public static class Captures {
                 select rows,
             CaptureDestination.Streams { Open: var open } => planned.Items.Map((item, index) =>
                 open(index).Using(stream => Streamed(item, planned.Extension, stream)))
-                    .MapM(static write => write).Map(static _ => Seq<(OutputName Name, FilePath Path)>()),
+                    .IterM(identity).Map(static _ => Seq<(OutputName Name, FilePath Path)>()),
         }).Bracket();
 
     public static IO<Unit> Print(RhinoDoc doc, IterableNE<PageSource> pages, PageText text, string printer, int copies = 1)
@@ -128,9 +116,9 @@ public static class Captures {
     private static IO<(FileExtension Extension, Seq<Either<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>> Items)> Planned(RhinoDoc doc, CaptureOutput output)
         => output switch {
             CaptureOutput.Pdf pdf => IO.pure((FileExtension.Create(".pdf"), Seq(Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream =>
-                from file in Calls.Of(static () => FilePdf.Create())
-                from added in toSeq(pdf.Pages).MapM(page => page.Added(doc, file, pdf).OnMainThread)
-                from written in IO.lift(() => file.Write(stream))
+                from file in Calls.Of(static () => FilePdf.Create()).OnMainThread
+                from added in toSeq(pdf.Pages).IterM(page => page.Added(doc, file, pdf).OnMainThread)
+                from written in IO.lift(() => file.Write(stream)).OnMainThread
                 select written)))),
             CaptureOutput.Svg svg => Paged(doc, svg.Pages).Map(pages => (FileExtension.Create(".svg"),
                 pages.Map(page => Left<Func<Stream, IO<Unit>>, Func<FilePath, IO<Unit>>>(stream =>
@@ -172,9 +160,9 @@ public static class Captures {
         => (from rows in Viewports.Resolve(doc, views)
             from unselected in Preference.Shared(doc, typeof(Selection), Preference.Of(Selection.Read(doc), held => held.Select(doc, SelectionChange.Replaced)))
                 .Held(Selection.Empty)
-            from bare in rows.MapM(row => Seq(ViewportLook.Grid, ViewportLook.Axes, ViewportLook.ConstructionZAxis, ViewportLook.WorldAxes).MapM(look =>
-                Preference.Shared(doc, (row.Viewport.Id, look), look.Of(doc, new ViewportTarget.Id(row.Viewport.Id))).Held(value: false)))
-            from inactive in Viewports.Views(rows).Choose(static view => Optional(view as RhinoPageView)).MapM(page =>
+            from bare in rows.IterM(row => Seq(ViewportLook.Grid, ViewportLook.Axes, ViewportLook.ConstructionZAxis, ViewportLook.WorldAxes).IterM(look =>
+                Preference.Shared(doc, (row.Id, look), look.Of(doc, row.Target)).Held(value: false)))
+            from inactive in Viewports.Views(rows).Choose(static view => Optional(view as RhinoPageView)).IterM(page =>
                 Preference.Shared(doc, page.RuntimeSerialNumber, Preference.Of(IO.lift(() => Conversions.Present(page.ActiveDetailId)), detail => Viewports.Activate(page, detail)))
                     .Held(None))
             from value in body

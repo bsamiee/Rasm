@@ -142,28 +142,14 @@ public closed record CanvasView {
             from sized in IO.lift(Fault.Unless(HasArea(frame), RhinoReason.OutOfRange, frame))
             from shown in IO.lift(() => {
                 T current = initial.Item;
-                Ref<(T Value, Seq<DocumentEdit> Edits, Option<Applied> Preview)> state = Ref((current, Seq<DocumentEdit>(), Option<Applied>.None));
-                IO<Option<Applied>> Record(Seq<DocumentEdit> changes)
-                    => changes.IsEmpty ? IO.pure(Option<Applied>.None) : DocumentEdit.Apply(document, ("Edit", owner.Nomen.Name), changes)
-                        .Map(static applied => Some(applied).Filter(static held => held.Node.IsSome));
-                IO<Unit> Withdraw(Option<Applied> preview)
-                    => preview.Map(applied => applied.Withdraw.Bind(withdrawn => IO.lift(Fault.Unless(withdrawn, RhinoReason.Mismatched, owner.InstanceId))))
-                        .IfNone(unitIO);
-                IO<Unit> Change(Pear<T> nextValue)
-                    => (from held in state.ValueIO
-                        let value = nextValue.Item
-                        from present in attached
-                        from changes in assistant.Same(current, value) ? IO.pure(Seq<DocumentEdit>()) : IO.lift(() => edits(nextValue).Map(static rows => rows.Strict()))
-                        from activeDocument in active
-                        from withdrawn in Withdraw(held.Preview)
-                        from changed in Record(changes).Try().runFin.As()
-                        from restored in (changed.IsFail && held.Preview.IsSome ? Record(held.Edits) : IO.pure(held.Preview)).Try().runFin.As()
-                        let next = changed.Match(
-                            Succ: preview => (value, changes, preview),
-                            Fail: _ => restored.Match(Succ: preview => (held.Value, held.Edits, preview), Fail: _ => (current, Seq<DocumentEdit>(), Option<Applied>.None)))
-                        from kept in state.SwapIO(_ => next)
-                        from result in IO.lift((changed, restored).Apply(static (_, _) => unit).As())
+                Ref<(T Value, Option<Applied> Preview)> state = Ref((current, Option<Applied>.None));
+                IO<Unit> Change(Pear<T> value)
+                    => (from editsAtValue in assistant.Same(current, value.Item) ? IO.pure(Seq<DocumentEdit>()) : IO.lift(() => edits(value))
+                        from present in active >> attached
+                        from preview in DocumentEdit.Preview(document, ("Edit", owner.Nomen.Name), state.Value.Preview, editsAtValue.Strict())
+                        from kept in state.SwapIO(_ => (value.Item, preview))
                         select unit).Uninterrupted;
+
                 IResult Accept(string text)
                     => Session.Run(
                         from present in active >> attached
@@ -172,7 +158,8 @@ public closed record CanvasView {
                         select Result<T>.Succeed(parsed.Item, text)).IfFail(error => Result<T>.Fail(error is Fault<RhinoReason> fault
                             ? fault.Inner.IfNone(error).Message : error.Message, text));
                 canvas.ShowInlineEditor(frame, assistant.Format(current), Accept,
-                    () => ignore(Session.Run(state.ValueIO.Bind(held => Withdraw(held.Preview)))));
+                    () => ignore(Session.Run(state.Value.Preview.Traverse(held => held.Withdraw.Bind(undone =>
+                        IO.lift(Fault.Unless(undone, RhinoReason.Mismatched, owner.InstanceId)))).As())));
             })
             select unit).OnMainThread;
 }

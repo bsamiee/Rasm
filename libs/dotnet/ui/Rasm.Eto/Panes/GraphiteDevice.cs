@@ -1,6 +1,7 @@
 using System.Runtime.Versioning;
 using CoreAnimation;
 using Metal;
+using Rasm.Skia;
 using Rasm.Skia.Rendering;
 using SkiaSharp;
 
@@ -13,26 +14,11 @@ public sealed class GraphiteDevice : IDisposable {
 
     // --- [MODELS]
 
-    internal readonly record struct BackingKey(long DeviceGeneration, int Width, int Height, SKColorType Color, string SpaceName, bool Extended, bool NativeBackdrop);
-
-    internal sealed class SceneBacking(BackingKey key, SKSurface surface) : IDisposable {
-        internal BackingKey Key { get; } = key;
-
-        internal bool Initialized { get; set; }
-        internal Option<SKSurface> Surface { get; private set; } = Some(surface);
-
-        public void Dispose() {
-            Option<SKSurface> held = Surface;
-            (Surface, Initialized) = (None, false);
-            held.Iter(static surface => surface.Dispose());
-        }
-    }
-
     internal sealed record FrameWork(
         ICAMetalDrawable Drawable,
         SKColorType Color,
         SKColorSpace? Space,
-        Func<GraphiteDevice, SKCanvas, Fin<Seq<ResourceLease>>> Record,
+        Func<SKCanvas, Fin<Seq<ResourceLease>>> Record,
         Action OnSubmitted,
         Action<bool> OnCompleted);
 
@@ -92,29 +78,16 @@ public sealed class GraphiteDevice : IDisposable {
             return (Current && !_context.IsDeviceLost, targets.IsEmpty) switch {
                 (false, _) => Fault.Of(SkiaReason.Missing, nameof(GraphiteDevice)),
                 (true, true) => unit,
-                (true, false) => Submitted(targets.FoldM(unit, (_, target) =>
-                    Recorded<Unit>(target.Texture, target.Color, target.Space, canvas => fun(() => target.Paint(canvas))())).As()),
+                (true, false) => Snapped(targets.FoldM(unit, (_, target) =>
+                    Recorded<Unit>(target.Texture, target.Color, target.Space, canvas => fun(() => target.Paint(canvas))())).As(),
+                    (_, recording) => Inserted(recording).Bind(_ => Submit())),
             };
         }
     }
 
-    internal Fin<SceneBacking> AcquireBacking(Option<SceneBacking> prior, BackingKey key, SKColorSpace? space)
-        => prior.Filter(held => held.Key == key && held.Surface.IsSome).Match(
-            Some: static held => held,
-            None: () => {
-                prior.Iter(static held => held.Dispose());
-                return Try.lift(() => Optional(SKSurface.Create(Recorder, new SKImageInfo(key.Width, key.Height, key.Color, SKAlphaType.Premul, space))))
-                    .Run()
-                    .Bind(found => found.ToFin(Fault.Of(SkiaReason.Refused, key)))
-                    .Map(surface => new SceneBacking(key, surface));
-            });
-
-    internal static Unit ReleaseBacking(Option<SceneBacking> backing) {
-        if (backing.IsNone) return unit;
+    internal static void ReleaseSurface(IDisposable surface) {
         lock (s_gate)
-            backing.Iter(static held => held.Dispose());
-
-        return unit;
+            surface.Dispose();
     }
 
     internal Fin<Unit> Present(Seq<FrameWork> frames) {
@@ -122,7 +95,7 @@ public sealed class GraphiteDevice : IDisposable {
         lock (s_gate) {
             try {
                 return Current && !_context.IsDeviceLost
-                    ? Presenting(frames)
+                    ? Try.lift(Fin<Unit> () => Presenting(frames)).Run()
                     : Fault.Of(SkiaReason.Missing, nameof(GraphiteDevice));
             } finally {
                 frames.Iter(static frame => frame.Drawable.Dispose());
@@ -132,26 +105,50 @@ public sealed class GraphiteDevice : IDisposable {
 
     private Fin<Unit> Presenting(Seq<FrameWork> frames) {
         using IMTLCommandBuffer? pending = Queue.CommandBuffer();
-        return from buffer in Optional(pending).ToFin(Fault.Of(SkiaReason.Refused, nameof(IMTLCommandQueue.CommandBuffer)))
-               let scheduled = frames.Iter(frame => buffer.PresentDrawable(frame.Drawable))
-               from recorded in Submitted(frames.FoldM(Seq<ResourceLease>(), (leases, frame) =>
-                   Recorded(frame.Drawable.Texture, frame.Color, frame.Space, canvas => frame.Record(this, canvas))
-                       .Map(added => leases + added)
-                       .MapFail(error => Released(leases, error))).As(), leases => leases.Iter(static lease => lease.Dispose()))
-               select Queued(buffer, frames, recorded);
+        return Optional(pending).ToFin(Fault.Of(SkiaReason.Refused, nameof(IMTLCommandQueue.CommandBuffer))).Bind(buffer => {
+            frames.Iter(frame => buffer.PresentDrawable(frame.Drawable));
+            return Snapped(frames.FoldM(Seq<ResourceLease>(), (leases, frame) => Recorded(frame.Drawable.Texture, frame.Color, frame.Space, frame.Record)
+                .Map(added => leases + added).MapFail(error => Released(leases, error))).As(),
+                (leases, recording) => PresentRecorded(buffer, frames, leases, recording),
+                static leases => leases.Iter(static lease => lease.Dispose()));
+        });
     }
 
-    private Unit Queued(IMTLCommandBuffer buffer, Seq<FrameWork> frames, Seq<ResourceLease> leases) {
-        buffer.AddCompletedHandler(completed => {
-            bool failed = completed.Status is MTLCommandBufferStatus.Error;
-            _ = PaneHost.PostMain(() => {
-                CheckAsyncWorkCompletion();
-                leases.Iter(static lease => lease.Dispose());
-                frames.Iter(frame => frame.OnCompleted(failed));
+    private Fin<Unit> PresentRecorded(IMTLCommandBuffer fence, Seq<FrameWork> frames, Seq<ResourceLease> leases, SKGraphiteRecording? recording) {
+        bool submitted = false;
+        bool fenced = false;
+        try {
+            fence.AddCompletedHandler(completed => {
+                bool failed = completed.Status is MTLCommandBufferStatus.Error;
+                _ = PaneHost.PostMain(() => {
+                    try {
+                        CheckAsyncWorkCompletion();
+                    } finally {
+                        try {
+                            leases.Iter(static lease => lease.Dispose());
+                        } finally {
+                            frames.Iter(frame => frame.OnCompleted(failed));
+                        }
+                    }
+                });
             });
-        });
-        buffer.Commit();
-        return frames.Iter(static frame => frame.OnSubmitted());
+            Fin<Unit> inserted = Inserted(recording);
+            if (inserted.IsFail) return inserted;
+            submitted = true;
+            Fin<Unit> accepted = Submit();
+            if (accepted.IsFail) return accepted;
+            fence.Commit();
+            fenced = true;
+            return frames.Iter(static frame => frame.OnSubmitted());
+        } finally {
+            if (!fenced) {
+                try {
+                    if (submitted) _ = _context.Submit(new SKGraphiteSubmitInfo { Sync = true });
+                } finally {
+                    leases.Iter(static lease => lease.Dispose());
+                }
+            }
+        }
     }
 
     private static Error Released(Seq<ResourceLease> leases, Error error) => leases.Iter(static lease => lease.Dispose()).Return(error);
@@ -167,23 +164,26 @@ public sealed class GraphiteDevice : IDisposable {
             return Optional(surface).ToFin(Fault.Of(SkiaReason.Refused, color)).Bind(held => record(held.Canvas));
         }).Run().MapFail(error => error.IsExpected ? error : Fault.Of(SkiaReason.Refused, color, inner: error));
 
-    private Fin<T> Submitted<T>(Fin<T> painted, Action<T>? release = null) {
-        using SKGraphiteRecording? recording = Recorder.Snap();
-        return painted.Bind(held => Optional(recording).ToFin(Fault.Of(SkiaReason.Refused, nameof(SKGraphiteRecorder.Snap)))
-            .Bind(snapped => _context.InsertRecording(snapped) switch {
-                SKGraphiteInsertStatus.Success => Try.lift(() => {
-                    bool submitted = _context.Submit();
-                    _context.CheckAsyncWorkCompletion();
-                    return submitted && !_context.IsDeviceLost;
-                }).Run().Bind(accepted => Fault.Unless(accepted, SkiaReason.Refused, Device.Name)),
-                var status => Fault.Of(SkiaReason.Refused, status),
-            })
-            .Map(_ => held)
-            .MapFail(error => {
-                release?.Invoke(held);
+    private Fin<Unit> Snapped<T>(Fin<T> drawn, Func<T, SKGraphiteRecording?, Fin<Unit>> submit, Action<T>? rejected = null)
+        => Try.lift(() => Optional(Recorder.Snap())).Run().Match<Fin<Unit>>(
+            Succ: snapped => {
+                using SKGraphiteRecording? recording = snapped.ValueUnsafe();
+                return drawn.Bind(held => submit(held, recording));
+            },
+            Fail: error => drawn.Match<Fin<Unit>>(Succ: held => {
+                rejected?.Invoke(held);
                 return error;
-            }));
-    }
+            }, Fail: previous => previous + error));
+
+    private Fin<Unit> Inserted(SKGraphiteRecording? recording)
+        => Optional(recording).ToFin(Fault.Of(SkiaReason.Refused, nameof(SKGraphiteRecorder.Snap)))
+            .Bind(Fin<Unit> (snapped) => _context.InsertRecording(snapped) switch {
+                SKGraphiteInsertStatus.Success => unit,
+                var status => Fault.Of(SkiaReason.Refused, status),
+            });
+
+    private Fin<Unit> Submit()
+        => Fault.Unless(_context.Submit() && !_context.IsDeviceLost, SkiaReason.Refused, Device.Name);
 
     public void CheckAsyncWorkCompletion() {
         lock (s_gate)

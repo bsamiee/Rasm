@@ -26,6 +26,7 @@
 
     <ItemGroup Label="Imaging">
         <PackageReference Include="BitMiracle.LibTiff.NET" />
+        <PackageReference Include="SixLabors.ImageSharp" />
         <PackageReference Include="TinyEXR.NET" />
     </ItemGroup>
 

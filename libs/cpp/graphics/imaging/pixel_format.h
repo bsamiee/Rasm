@@ -33,7 +33,7 @@ static_assert(sizeof(pixel_layout) == 6U * sizeof(size_t) && alignof(pixel_layou
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [[gnu::nothrow]] pixel_layout pixel_format_layout(MTLPixelFormat format, MTLBlitOption options);
-[[gnu::nothrow]] size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType texture_type, pixel_block block);
+[[gnu::nothrow]] size_t pixel_transfer_maximum_row_blocks(id<MTLDevice> _Nonnull device, MTLTextureType type, pixel_block block);
 
 #ifdef __cplusplus
 }

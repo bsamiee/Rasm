@@ -1,10 +1,9 @@
 #include "rhino/render/windows.h"
 
 #include <RhRdkPlugIn.h>
-#include <boost/scope/scope_exit.hpp>
+#include <boost/scope/unique_resource.hpp>
 #include <magic_enum/magic_enum.hpp>
 
-#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -34,43 +33,12 @@ namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr auto file_results = values::Correspondence{
-    values::Row{.encoded = rhino_render_file_result_success, .decoded = IRhRdkRenderWindow::FileResult::Success},
-    values::Row{.encoded = rhino_render_file_result_open_read_fail, .decoded = IRhRdkRenderWindow::FileResult::OpenReadFail},
-    values::Row{.encoded = rhino_render_file_result_open_write_fail, .decoded = IRhRdkRenderWindow::FileResult::OpenWriteFail},
-    values::Row{.encoded = rhino_render_file_result_read_fail, .decoded = IRhRdkRenderWindow::FileResult::ReadFail},
-    values::Row{.encoded = rhino_render_file_result_write_fail, .decoded = IRhRdkRenderWindow::FileResult::WriteFail},
-    values::Row{.encoded = rhino_render_file_result_read_exception, .decoded = IRhRdkRenderWindow::FileResult::ReadException},
-    values::Row{.encoded = rhino_render_file_result_write_exception, .decoded = IRhRdkRenderWindow::FileResult::WriteException},
-    values::Row{.encoded = rhino_render_file_result_wrong_renderer, .decoded = IRhRdkRenderWindow::FileResult::WrongRenderer}
-};
-
-constexpr auto effect_contexts = values::Correspondence{
-    values::Row{.encoded = rhino_effect_context_production, .decoded = IRhRdkPostEffectPipeline::ExecuteContexts::ProductionRendering},
-    values::Row{.encoded = rhino_effect_context_realtime, .decoded = IRhRdkPostEffectPipeline::ExecuteContexts::RealtimeRendering},
-    values::Row{.encoded = rhino_effect_context_viewport, .decoded = IRhRdkPostEffectPipeline::ExecuteContexts::ViewportDisplay},
-    values::Row{.encoded = rhino_effect_context_thumbnail, .decoded = IRhRdkPostEffectPipeline::ExecuteContexts::ThumbnailCreation},
-    values::Row{.encoded = rhino_effect_context_hdr, .decoded = IRhRdkPostEffectPipeline::ExecuteContexts::ConvertingToHDR}
-};
-
-constexpr auto post_effect_stages = values::Correspondence{
-    values::Row{.encoded = rhino_post_effect_stage_early, .decoded = ON_PostEffect::Types::Early},
-    values::Row{.encoded = rhino_post_effect_stage_tone_mapping, .decoded = ON_PostEffect::Types::ToneMapping},
-    values::Row{.encoded = rhino_post_effect_stage_late, .decoded = ON_PostEffect::Types::Late}
-};
-
 static_assert(std::to_underlying(rhino_render_stage_flags_early) == IRhRdkPostEffectPipeline::CreationFlags_DisableEarlyPostEffects);
 static_assert(std::to_underlying(rhino_render_stage_flags_tone_mapping) == IRhRdkPostEffectPipeline::CreationFlags_DisableToneMappingPostEffects);
 static_assert(std::to_underlying(rhino_render_stage_flags_late) == IRhRdkPostEffectPipeline::CreationFlags_DisableLatePostEffects);
 static_assert(std::to_underlying(rhino_render_stage_flags_gamma) == IRhRdkPostEffectPipeline::CreationFlags_DisableGamma);
 
-static_assert(mirrors(std::array{
-    values::Row{.encoded = rhino_effect_histogram_flags_none, .decoded = IRhRdkPostEffectPipeline::eHistogram_None},
-    values::Row{.encoded = rhino_effect_histogram_flags_before_early, .decoded = IRhRdkPostEffectPipeline::eHistogram_BeforeEarlyEffects},
-    values::Row{.encoded = rhino_effect_histogram_flags_before_tone_mapping, .decoded = IRhRdkPostEffectPipeline::eHistogram_BeforeToneMapping},
-    values::Row{.encoded = rhino_effect_histogram_flags_after_tone_mapping, .decoded = IRhRdkPostEffectPipeline::eHistogram_AfterToneMapping},
-    values::Row{.encoded = rhino_effect_histogram_flags_after_late, .decoded = IRhRdkPostEffectPipeline::eHistogram_AfterLateEffects}
-}));
+static_assert(matching_flags<rhino_effect_histogram_flags, IRhRdkPostEffectPipeline::Histograms>);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
@@ -86,7 +54,7 @@ template <auto Write>
 auto write_file(rhino_uuid session, const rhino_text& filename, const auto&... settings) -> std::expected<rhino_render_file_result, values::Rhino_error> {
     return values::terminated_text(filename).and_then([&](const ON_wString& path) {
         return values::require(!path.IsEmpty(), values::Rhino_error::invalid).and_then([session] { return window_of(session); }).and_then([&](const IRhRdkRenderWindow& window) {
-            return values::present(file_results.encode(std::invoke(Write, window, path.Array(), settings...)), values::Rhino_error::unsupported);
+            return encoded<rhino_render_file_result>(std::invoke(Write, window, path.Array(), settings...));
         });
     });
 }
@@ -134,7 +102,8 @@ auto transfer_pixels(values::One_of<IRhRdkRenderWindow::IChannelEx> auto& channe
 }
 
 auto use_channel(IRhRdkRenderWindow& window, const ON_UUID& id, auto operate) -> std::expected<void, values::Rhino_error> {
-    const auto held = std::unique_ptr<IRhRdkRenderWindow::IChannel, decltype([](IRhRdkRenderWindow::IChannel* opened) static { opened->Close(); })>{window.OpenChannel(id)};
+    const auto held =
+        std::unique_ptr<IRhRdkRenderWindow::IChannel, decltype([](IRhRdkRenderWindow::IChannel* opened) static noexcept { values::contain([opened] { opened->Close(); }); })>{window.OpenChannel(id)};
     return values::present(dynamic_cast<IRhRdkRenderWindow::IChannelEx*>(held.get()), values::Rhino_error::missing).and_then(std::move(operate));
 }
 
@@ -180,7 +149,7 @@ auto run_effects(IRhRdkRenderWindow& window, const rhino_effect_run& spec, const
                 .and_then([&](const IRhRdkRenderWindow::IChannelEx& read) { return transfer_pixels(read, output, pixels); });
         },
         values::all(values::flag_set_of(spec.stages), values::flag_set_of(spec.histograms), layout(output, window.Size(), output.pixel_size)).and_then([&] {
-            return effect_contexts.decode(spec.context);
+            return values::enumerator_of(static_cast<IRhRdkPostEffectPipeline::ExecuteContexts>(spec.context));
         }),
         values::elements_of(static_cast<std::uint8_t*>(output.data), output.length));
 }
@@ -188,6 +157,20 @@ auto run_effects(IRhRdkRenderWindow& window, const rhino_effect_run& spec, const
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
+
+// --- [SESSIONS]
+
+auto open_session(const CRhinoDoc& document, const ON_UUID& engine, const ON_3dmView& camera, ON_2iSize size)
+    -> std::expected<boost::scope::unique_resource<ON_UUID, Dispose_session>, values::Rhino_error> {
+    return require_rdk(values::Rhino_error::declined)
+        .and_then([&] { return values::present(RhRdkNewRenderSession(document, engine), values::Rhino_error::declined); })
+        .and_then([&](IRhRdkRenderSession& opened) {
+            boost::scope::unique_resource owned{opened.RenderSessionId(), Dispose_session{}};
+            auto& window = opened.RenderWindow();
+            window.SetView(camera);
+            return values::require(window.SetSize(size), values::Rhino_error::declined).transform([&] { return std::move(owned); });
+        });
+}
 
 // --- [VIEWS]
 
@@ -204,7 +187,7 @@ auto view_of(const rhino_render_view& given) -> std::expected<ON_3dmView, values
             return view;
         },
         values::present(static_cast<const ON_Viewport*>(given.viewport), values::Rhino_error::invalid),
-        focal_blurs.decode(given.blur));
+        values::enumerator_of(static_cast<ON_FocalBlurModes>(given.blur)));
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -218,18 +201,11 @@ extern "C" rhino_status rhino_render_window_create(uint32_t document, const rhin
             return values::all(values::require_main_thread(), values::require(width > 0 && height > 0, values::Rhino_error::out_of_range)).and_then([&] {
                 return values::build_from(
                     [&](const CRhinoDoc& doc, const ON_3dmView& camera) {
-                        return require_rdk(values::Rhino_error::declined)
-                            .and_then([&doc] { return values::present(RhRdkNewRenderSession(doc, ON_nil_uuid), values::Rhino_error::declined); })
-                            .and_then([&](IRhRdkRenderSession& opened) {
-                                auto rollback = boost::scope::make_scope_exit([&opened] noexcept { values::contain([&opened] { opened.Dispose(); }); });
-                                IRhRdkRenderWindow& window = opened.RenderWindow();
-                                window.SetView(camera);
-                                return values::require(window.SetSize(ON_2iSize{width, height}), values::Rhino_error::declined).transform([&] {
-                                    const auto id = std::bit_cast<rhino_uuid>(opened.RenderSessionId());
-                                    rollback.set_active(false);
-                                    return id;
-                                });
-                            });
+                        return open_session(doc, ON_nil_uuid, camera, {width, height}).transform([](auto owned) static {
+                            const auto id = owned.get();
+                            owned.release();
+                            return std::bit_cast<rhino_uuid>(id);
+                        });
                     },
                     values::document_of(document),
                     view_of(given));
@@ -245,18 +221,7 @@ extern "C" void rhino_render_window_destroy(rhino_uuid session) noexcept {
 
 extern "C" rhino_status rhino_render_window_view_read(rhino_uuid session, rhino_render_view* view) noexcept {
     return values::boundary(
-        [session](rhino_render_view& target) {
-            return window_of(session).and_then([&](const IRhRdkRenderWindow& window) {
-                const auto source = window.View();
-                return values::build_from(
-                    [&](ON_Viewport& viewport, rhino_focal_blur blur) {
-                        viewport = source.m_vp;
-                        read_focal_blur(source, blur, target);
-                    },
-                    values::present(static_cast<ON_Viewport*>(target.viewport), values::Rhino_error::invalid),
-                    values::present(focal_blurs.encode(source.FocalBlurMode()), values::Rhino_error::unsupported));
-            });
-        },
+        [session](rhino_render_view& target) { return window_of(session).and_then([&](const IRhRdkRenderWindow& window) { return read_camera(window.View(), target.viewport, target); }); },
         values::borrowed(view));
 }
 
@@ -329,22 +294,29 @@ extern "C" rhino_status rhino_post_effect_parameter_write(void* collection, rhin
     return values::boundary(
         [&](ON_PostEffects& effects) {
             return values::build_from(
-                [&](ON_PostEffect::Types type, const ON_wString& label, const ON_wString& key, const ON_wString& value) {
+                [&](ON_PostEffect::Types type, const ON_wString& key, const ON_wString& text) {
                     const auto identifier = std::bit_cast<ON_UUID>(id);
-                    auto* const effect = effects.PostEffectFromId(identifier);
-                    const ON_XMLVariant variant{value.Array()};
-                    const auto add_parameter = [&] {
-                        ON_PostEffectParams parameters;
-                        return (effect == nullptr || effect->GetAllParameters(parameters)) && parameters.SetParam(key, variant)
-                               && (effect == nullptr ? effects.AddPostEffect(type, identifier, label, parameters, type != ON_PostEffect::Types::ToneMapping, on, shown)
-                                                     : effect->SetAllParameters(parameters));
+                    const ON_XMLVariant value{text.Array()};
+                    const auto update = [&](ON_PostEffect& effect) {
+                        const auto insert = [&] {
+                            ON_PostEffectParams parameters;
+                            return effect.GetAllParameters(parameters) && parameters.SetParam(key, value) && effect.SetAllParameters(parameters);
+                        };
+                        return values::require(effect.Type() == type, values::Rhino_error::mismatched).and_then([&] {
+                            return values::require(effect.SetParameter(key, value) || insert(), values::Rhino_error::declined);
+                        });
                     };
-                    return values::require(effect == nullptr || effect->Type() == type, values::Rhino_error::mismatched).and_then([&] {
-                        return values::require((effect != nullptr && effect->SetParameter(key, variant)) || add_parameter(), values::Rhino_error::declined);
-                    });
+                    const auto create = [&] {
+                        return values::terminated_text(name).and_then([&](const ON_wString& label) {
+                            ON_PostEffectParams parameters;
+                            const bool listable = type != ON_PostEffect::Types::ToneMapping;
+                            return values::require(parameters.SetParam(key, value) && effects.AddPostEffect(type, identifier, label, parameters, listable, on, shown), values::Rhino_error::declined);
+                        });
+                    };
+                    const auto effect = values::borrowed(effects.PostEffectFromId(identifier));
+                    return effect ? update(*effect) : create();
                 },
-                post_effect_stages.decode(stage),
-                values::terminated_text(name),
+                values::enumerator_of(stage).transform([](rhino_post_effect_stage selected) static { return static_cast<ON_PostEffect::Types>(selected); }),
                 values::terminated_text(parameter.key),
                 values::terminated_text(parameter.value));
         },

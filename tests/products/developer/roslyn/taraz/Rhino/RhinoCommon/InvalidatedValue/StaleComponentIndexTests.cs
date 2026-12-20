@@ -4,7 +4,7 @@ using Xunit;
 
 namespace Taraz.Tests.Rhino.RhinoCommon.InvalidatedValue;
 
-public sealed class StaleComponentIndexTests : CodeFixVerifier<StaleComponentIndexRule, RhinoCodeFix, CSharpCodeFixTest<StaleComponentIndexRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class StaleComponentIndexTests : CodeFixVerifier<InvalidatedValueRule, RhinoCodeFix, CSharpCodeFixTest<InvalidatedValueRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task CompactionInvalidatesOnlyEarlierIndicesFromTheEditedBrep()
         => VerifyAnalyzerAsync("""
@@ -35,7 +35,7 @@ public sealed class StaleComponentIndexTests : CodeFixVerifier<StaleComponentInd
             }
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("saved", "Brep.JoinEdges", "shape"));
+        Diagnostic("TRZ2049").WithLocation(0).WithArguments("saved", "Brep.JoinEdges", "shape"));
 
     [Fact]
     public Task AFailedMergeKeepsTheOldFaceAndLoggingTheOldIndexIsAlwaysSafe()

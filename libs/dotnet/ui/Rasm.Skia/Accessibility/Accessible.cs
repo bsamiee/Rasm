@@ -9,30 +9,6 @@ using Rasm.Skia.Typography;
 
 namespace Rasm.Skia.Accessibility;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-[Flags]
-public enum AccessChangeKind {
-    None = 0,
-    Role = 1 << 0,
-    Label = 1 << 1,
-    Help = 1 << 2,
-    Validation = 1 << 3,
-    Value = 1 << 4,
-    Text = 1 << 5,
-    Selection = 1 << 6,
-    Range = 1 << 7,
-    Expanded = 1 << 8,
-    Enabled = 1 << 9,
-    Actions = 1 << 10,
-    Structure = 1 << 11,
-    Geometry = 1 << 12,
-    Relations = 1 << 13,
-    Live = 1 << 14,
-    Collection = 1 << 15,
-    Grid = 1 << 16,
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record AccessText {

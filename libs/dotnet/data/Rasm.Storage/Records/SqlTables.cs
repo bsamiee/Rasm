@@ -41,14 +41,12 @@ public sealed class Upsert<TRow> where TRow : class {
         Lazy<string> statement = new(() => Statement(_batch));
         return width is 0
             ? rows.Map<(string Sql, DataParameter[] Cells)>(_ => ($"/* {operation} */ INSERT INTO {target} DEFAULT VALUES{suffix}", []))
-            : toSeq((conflict.IsSome ? SqlTables.Keyed(_plan.Keys, rows) : rows).AsEnumerable().Chunk(_batch)).Map<(string Sql, DataParameter[] Cells)>(chunk => (
+            : toSeq((conflict.IsSome ? SqlTables.Keyed(_plan.Keys, rows) : rows).AsEnumerable().Chunk(_batch)).Map(chunk => (
                 Sql: chunk.Length == _batch ? statement.Value : Statement(chunk.Length),
-                Cells: [.. chunk.SelectMany((held, row) => _plan.InsertColumns.Map((binding, at) => new DataParameter(
-                    SqlTables.Parameter(row * width + at), binding.Column.GetProviderValue(held), binding.Type)))]));
+                Cells: SqlTables.Parameters(chunk, _plan.InsertColumns, static (row, column, _) => column.GetProviderValue(row))));
 
-        string Statement(int count) => $"/* {operation} */ INSERT INTO {target} ({_plan.InsertColumnList}) VALUES {string.Join(", ",
-            Enumerable.Range(0, count).Select(row => $"({string.Join(", ",
-                Enumerable.Range(row * width, width).Select(at => SqlDialect.Parameter(_names, SqlTables.Parameter(at))))})"))}{suffix}";
+        string Statement(int count)
+            => $"/* {operation} */ INSERT INTO {target} ({_plan.InsertColumnList}) VALUES {SqlTables.ValueRows(_names, count, width)}{suffix}";
     }
 }
 
@@ -56,16 +54,19 @@ public sealed class Upsert<TRow> where TRow : class {
 
 public static class SqlTables {
     public static Fin<Func<DataConnection, IO<Seq<TRow>>>> Select<TRow>(MappingSchema mapping, Option<Filter<TRow>> where, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order,
-        Option<int> limit) where TRow : class
-        => (Fault.Unless(limit.ForAll(static count => count >= 1) && order.ForAll(static key => Enum.IsDefined(key.Order)), StorageReason.Invalid, (Row: typeof(TRow), Limit: limit, Order: order)),
+        Option<int> limit, Func<DataConnection, IQueryable<TRow>>? source = null) where TRow : class {
+        EntityDescriptor entity = mapping.GetEntityDescriptor(typeof(TRow));
+        return (
+                Fault.Unless(limit.ForAll(static count => count >= 1) && order.ForAll(static key => Enum.IsDefined(key.Order)),
+                    StorageReason.Invalid, (Row: typeof(TRow), Limit: limit, Order: order)),
                 where.Traverse(term => term.Predicate(mapping)).As(),
-                order.Traverse(key => mapping.GetEntityDescriptor(typeof(TRow)).Described(key.Column.MemberName)).As())
+                order.Traverse(key => entity.Described(key.Column)).As())
             .Apply((_, predicate, _) => (Func<DataConnection, IO<Seq<TRow>>>)(db => Statement(
                 typeof(TRow),
                 token => limit
                     .Fold(
                         order.Fold(
-                            predicate.Fold<IQueryable<TRow>>(db.GetTable<TRow>().TagQuery(nameof(Select)), static (rows, held) => rows.Where(held)),
+                            predicate.Fold(Source(db, source), static (rows, held) => rows.Where(held)),
                             static (rows, key) => key.Order switch {
                                 SortOrder.Ascending => rows.ThenOrBy(key.Column.Selector),
                                 SortOrder.Descending => rows.ThenOrByDescending(key.Column.Selector),
@@ -74,9 +75,10 @@ public static class SqlTables {
                     .ToArrayAsync(token))
                 .Map(static rows => toSeq(rows))))
             .As();
+    }
 
     public static Fin<Func<DataConnection, IO<Seq<TRow>>>> Select<TRow>(MappingSchema mapping, Option<Filter<TRow>> where, Seq<RowSort<TRow>> order,
-        Option<RowCursor<TRow>> after, Option<int> limit) where TRow : class {
+        Option<RowCursor<TRow>> after, Option<int> limit, Func<DataConnection, IQueryable<TRow>>? source = null) where TRow : class {
         EntityDescriptor entity = mapping.GetEntityDescriptor(typeof(TRow));
         return from valid in Fault.Unless(
                    limit.ForAll(static count => count >= 1)
@@ -84,7 +86,7 @@ public static class SqlTables {
                        && order.Map(static key => key.Column.MemberName).Distinct().Count == order.Count,
                    StorageReason.Invalid,
                    (Row: typeof(TRow), Limit: limit, Order: order))
-               from descriptors in order.Traverse(key => entity.Described(key.Column.MemberName)).As()
+               from descriptors in order.Traverse(key => entity.Described(key.Column)).As()
                from sortable in order
                    .Zip(descriptors, static (sort, descriptor) => (Sort: sort, Descriptor: descriptor))
                    .Traverse(entry => Fault.Unless(
@@ -101,7 +103,7 @@ public static class SqlTables {
                        .Fold(
                            Ordered(
                                seek.Fold(
-                                   predicate.Fold<IQueryable<TRow>>(db.GetTable<TRow>().TagQuery(nameof(Select)), static (rows, held) => rows.Where(held)),
+                                   predicate.Fold(Source(db, source), static (rows, held) => rows.Where(held)),
                                    static (rows, held) => rows.Where(held)),
                                sorts),
                            static (rows, count) => rows.Take(count))
@@ -123,25 +125,25 @@ public static class SqlTables {
             },
             None: () => source);
 
-    public static Fin<Func<DataConnection, IO<long>>> Count<TRow>(MappingSchema mapping, Option<Filter<TRow>> where) where TRow : class
-        => where
-            .Traverse(term => term.Predicate(mapping))
-            .As()
-            .Map(static predicate => (Func<DataConnection, IO<long>>)(db => Statement(
-                typeof(TRow),
-                token => predicate
-                    .Fold<IQueryable<TRow>>(db.GetTable<TRow>().TagQuery(nameof(Count)), static (rows, held) => rows.Where(held))
-                    .LongCountAsync(token))));
+    public static Fin<Func<DataConnection, IO<long>>> Count<TRow>(MappingSchema mapping, Option<Filter<TRow>> where,
+        Func<DataConnection, IQueryable<TRow>>? source = null) where TRow : class
+        => Filtered(mapping, where, source, static (rows, token) => rows.LongCountAsync(token));
 
-    public static Fin<Func<DataConnection, IO<bool>>> Exists<TRow>(MappingSchema mapping, Option<Filter<TRow>> where) where TRow : class
-        => where
-            .Traverse(term => term.Predicate(mapping))
-            .As()
-            .Map(static predicate => (Func<DataConnection, IO<bool>>)(db => Statement(
+    public static Fin<Func<DataConnection, IO<bool>>> Exists<TRow>(MappingSchema mapping, Option<Filter<TRow>> where,
+        Func<DataConnection, IQueryable<TRow>>? source = null) where TRow : class
+        => Filtered(mapping, where, source, static (rows, token) => rows.AnyAsync(token));
+
+    private static Fin<Func<DataConnection, IO<TResult>>> Filtered<TRow, TResult>(MappingSchema mapping, Option<Filter<TRow>> where,
+        Func<DataConnection, IQueryable<TRow>>? source, Func<IQueryable<TRow>, CancellationToken, Task<TResult>> read,
+        [CallerMemberName] string operation = "") where TRow : class
+        => where.Traverse(term => term.Predicate(mapping)).As().Map(predicate =>
+            (Func<DataConnection, IO<TResult>>)(db => Statement(
                 typeof(TRow),
-                token => predicate
-                    .Fold<IQueryable<TRow>>(db.GetTable<TRow>().TagQuery(nameof(Exists)), static (rows, held) => rows.Where(held))
-                    .AnyAsync(token))));
+                token => read(predicate.Fold(Source(db, source, operation), static (rows, filter) => rows.Where(filter)), token))));
+
+    private static IQueryable<TRow> Source<TRow>(DataConnection db, Func<DataConnection, IQueryable<TRow>>? source,
+        [CallerMemberName] string operation = "") where TRow : class
+        => source is null ? db.GetTable<TRow>().TagQuery(operation) : source(db);
 
     public static Func<DataConnection, IO<Seq<TResult>>> Query<TResult>(Func<IDataContext, IQueryable<TResult>> build)
         => db => Statement(typeof(TResult), token => build(db).ToArrayAsync(token)).Map(static rows => toSeq(rows));
@@ -189,9 +191,8 @@ public static class SqlTables {
         bool conflict = mode is WriteMode.Upsert || (mode is WriteMode.Merge && !merge);
         BulkCopyType copy = mode is WriteMode.Insert ? BulkCopyType.MultipleRows : BulkCopyType.ProviderSpecific;
         Fin<Unit> dialectReady = (mode, merge) switch {
-            (WriteMode.Update, false) => dialect.UpdateFromValues("", "", "", "", "", "")
-                .Bind(_ => keys.Exists(static key => key.CanBeNull) ? dialect.NullSafeEquals("", "").Map(static _ => unit) : unit),
-            (WriteMode.Delete, _) when keys.Count > 1 => dialect.RowValuesIn("", "").Map(static _ => unit),
+            (WriteMode.Update, false) => dialect.KeyedStatements(mode),
+            (WriteMode.Delete, _) when keys.Count > 1 => dialect.KeyedStatements(mode),
             _ => unit,
         };
         Func<DataConnection, IO<long>> run = rows.IsEmpty
@@ -251,10 +252,8 @@ public static class SqlTables {
         int width = bound.Count;
         int batch = plan.BatchSize(width);
         return IO.lift(joinFin).Bind(join => toSeq(Keyed(keys, rows).AsEnumerable().Chunk(batch)).FoldM(0L, (count, chunk) => {
-            string tuples = string.Join(", ", Enumerable.Range(0, chunk.Length).Select(row => $"({string.Join(", ",
-                Enumerable.Range(row * width, width).Select(at => SqlDialect.Parameter(names, Parameter(at))))})"));
-            DataParameter[] cells = [.. chunk.SelectMany((held, row) => bound.Map((column, at) => new DataParameter(
-                Parameter(row * width + at), column.Column.GetProviderValue(held), column.Type)))];
+            string tuples = ValueRows(names, chunk.Length, width);
+            DataParameter[] cells = Parameters(chunk, bound, static (row, column, _) => column.GetProviderValue(row));
             return IO.lift(dialect.UpdateFromValues(nameof(Write), plan.TableName, columnList, setList, tuples, join))
                 .Bind(sql => Statement(typeof(TRow), token => db.ExecuteAsync(sql, token, cells)).Map(changed => count + changed));
         }));
@@ -281,14 +280,12 @@ public static class SqlTables {
             => items.IsEmpty
                 ? IO.pure(0L)
                 : toSeq(items.AsEnumerable().Chunk(batch)).FoldM(0L, (count, chunk) => {
-                    DataParameter[] cells = [.. chunk.SelectMany((values, row) => plan.KeyColumns.Map((column, at) => new DataParameter(
-                        Parameter(row * width + at), values[at], column.Type)))];
+                    DataParameter[] cells = Parameters(chunk, plan.KeyColumns, static (values, _, at) => values[at]);
                     Fin<string> predicateFin = width is 1
                         ? $"{plan.KeyColumns[0].Quoted} IN ({string.Join(", ", Enumerable.Range(0, chunk.Length).Select(at => SqlDialect.Parameter(names, Parameter(at))))})"
                         : dialect.RowValuesIn(
                             plan.KeyColumnList,
-                            string.Join(", ", Enumerable.Range(0, chunk.Length).Select(row => $"({string.Join(", ",
-                                Enumerable.Range(row * width, width).Select(at => SqlDialect.Parameter(names, Parameter(at))))})")));
+                            ValueRows(names, chunk.Length, width));
                     return IO.lift(predicateFin)
                         .Bind(predicate => Statement(typeof(TRow), token => db.ExecuteAsync($"/* {nameof(Write)} */ DELETE FROM {plan.TableName} WHERE {predicate}", token, cells))
                             .Map(changed => count + changed));
@@ -298,20 +295,21 @@ public static class SqlTables {
             => items.IsEmpty
                 ? IO.pure(0L)
                 : toSeq(items.AsEnumerable().Chunk(batch)).FoldM(0L, (count, chunk) => {
-                    (Seq<DataParameter> cells, Seq<string> disjuncts) = toSeq(chunk).Fold(
-                        (Cells: Seq<DataParameter>(), Disjuncts: Seq<string>()),
-                        (rowState, values) => {
-                            (Seq<DataParameter> nextCells, Seq<string> parts) = plan.KeyColumns.Zip(toSeq(values)).Fold(
-                                (rowState.Cells, Parts: Seq<string>()),
-                                (cellState, entry) => entry.Second is { } held
-                                    ? (
-                                        Cells: cellState.Cells.Add(new DataParameter(Parameter(cellState.Cells.Count), held, entry.First.Type)),
-                                        Parts: cellState.Parts.Add($"{entry.First.Quoted} = {SqlDialect.Parameter(names, Parameter(cellState.Cells.Count))}"))
-                                    : (cellState.Cells, Parts: cellState.Parts.Add($"{entry.First.Quoted} IS NULL")));
-                            return (nextCells, rowState.Disjuncts.Add($"({string.Join(" AND ", parts)})"));
-                        });
-                    string sql = $"/* {nameof(Write)} */ DELETE FROM {plan.TableName} WHERE {string.Join(" OR ", disjuncts)}";
-                    return Statement(typeof(TRow), token => db.ExecuteAsync(sql, token, [.. cells])).Map(changed => count + changed);
+                    Seq<Seq<(string Sql, Option<DataParameter> Cell)>> bound = toSeq(chunk).Map((values, row) =>
+                        plan.KeyColumns.Map((column, at) => BindKey(column, values[at], row * width + at)).Strict()).Strict();
+                    string predicate = string.Join(" OR ", bound.Map(static parts => $"({string.Join(" AND ", parts.Map(static part => part.Sql))})"));
+                    return Statement(typeof(TRow), token => db.ExecuteAsync(
+                            $"/* {nameof(Write)} */ DELETE FROM {plan.TableName} WHERE {predicate}",
+                            token,
+                            [.. bound.Bind(static parts => parts.Map(static part => part.Cell).Somes())]))
+                        .Map(changed => count + changed);
+
+                    (string Sql, Option<DataParameter> Cell) BindKey((ColumnDescriptor Column, DbDataType Type, string Quoted) column, object? value, int index) {
+                        string name = Parameter(index);
+                        return value is null
+                            ? ($"{column.Quoted} IS NULL", None)
+                            : ($"{column.Quoted} = {SqlDialect.Parameter(names, name)}", Some(new DataParameter(name, value, column.Type)));
+                    }
                 });
     }
 
@@ -320,7 +318,7 @@ public static class SqlTables {
         Seq<ColumnDescriptor> primaryKey = entity.PrimaryKey;
         bool stable = !order.IsEmpty
             && !primaryKey.IsEmpty
-            && primaryKey.ForAll(pk => order.Exists(sort => string.Equals(sort.Column.MemberName, pk.MemberName, StringComparison.Ordinal)));
+            && primaryKey.ForAll(key => descriptors.Exists(column => column.MemberInfo.HasSameMetadataDefinitionAs(key.MemberInfo)));
         ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
         return Fault
             .Unless(
@@ -332,42 +330,29 @@ public static class SqlTables {
                 .Zip(cursor.Values, static (left, right) => (left.Sort, left.Descriptor, CursorColumn: right.Column, right.Value))
                 .Traverse(entry => Term(entry.Sort, entry.Descriptor, entry.CursorColumn, entry.Value))
                 .As())
-            .Map(terms => {
-                (Option<Expression> _, Seq<Expression> disjuncts) = terms.Fold(
-                    (Prefix: Option<Expression>.None, Disjuncts: Seq<Expression>()),
-                    static (state, term) => (
-                        Prefix: Some(state.Prefix.Match(Some: prior => Expression.AndAlso(prior, term.Equal), None: () => term.Equal)),
-                        Disjuncts: term.After.Match(
-                            Some: tail => state.Disjuncts.Add(state.Prefix.Match(Some: prior => Expression.AndAlso(prior, tail), None: () => tail)),
-                            None: () => state.Disjuncts)));
-                Expression body = disjuncts.Head
-                    .Map(first => disjuncts.Tail.Fold(first, Expression.OrElse))
-                    .IfNone(static () => Expression.Constant(false));
-                return Expression.Lambda<Func<TRow, bool>>(body, row);
-            });
+            .Map(terms => Expression.Lambda<Func<TRow, bool>>(
+                terms.Rev().Fold(Option<Expression>.None, static (remaining, term) => {
+                    Option<Expression> tied = remaining.Map<Expression>(next => Expression.AndAlso(term.Equal, next));
+                    return term.After.Fold(tied, static (same, later) => Some(same.Map<Expression>(tail => Expression.OrElse(later, tail)).IfNone(later)));
+                }).IfNone(static () => Expression.Constant(false)),
+                row));
 
         Fin<(Expression Equal, Option<Expression> After)> Term(RowSort<TRow> sort, ColumnDescriptor descriptor, ColumnRef<TRow> column, Option<FilterValue> value) {
-            if (column != sort.Column)
-                return Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Expected: sort.Column.MemberName, Actual: column.MemberName));
-            if (sort.Column.IsTextualExact(descriptor, mapping, value))
-                return Fault.Of(StorageReason.Unsupported, (Row: typeof(TRow), Column: sort.Column.MemberName, Value: value));
-            if (value.Match(Some: held => !sort.Column.MatchesKind(held), None: () => !sort.Column.IsNullable(descriptor)))
-                return Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Column: sort.Column.MemberName, Value: value));
-
-            Fin<Expression> equal = value.Match(
-                Some: held => sort.Column.Compared(row, CompareOp.Eq, held, mapping),
-                None: () => StoreMapping.IsNull(sort.Column.Access(row)));
-            Fin<Option<Expression>> strictlyAfter = value.Match(
-                Some: held => sort.Column
-                    .SeekCompared(row, sort.Order switch { SortOrder.Ascending => CompareOp.Gt, SortOrder.Descending => CompareOp.Lt }, held, mapping)
-                    .Map(compared => Some(sort.Nulls is NullOrder.Last && sort.Column.IsNullable(descriptor)
-                        ? Expression.OrElse(compared, StoreMapping.IsNull(sort.Column.Access(row)))
-                        : compared)),
-                None: () => sort.Nulls switch {
-                    NullOrder.First => Some(StoreMapping.IsNotNull(sort.Column.Access(row))),
-                    NullOrder.Last => None,
-                });
-            return (equal, strictlyAfter).Apply(static (eq, after) => (Equal: eq, After: after)).As();
+            MemberExpression access = sort.Column.Access(row);
+            bool nullable = sort.Column.IsNullable(descriptor);
+            return column != sort.Column
+                ? Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Expected: sort.Column.MemberName, Actual: column.MemberName))
+                : value.Match(
+                    Some: held => sort.Column.Seek(row, descriptor, sort.Order, held, mapping)
+                        .Map(term => (term.Equal, After: Some(sort.Nulls is NullOrder.Last && nullable
+                            ? Expression.OrElse(term.After, StoreMapping.IsNull(access))
+                            : term.After))),
+                    None: () => nullable
+                        ? (Equal: StoreMapping.IsNull(access), After: sort.Nulls switch {
+                            NullOrder.First => Some(StoreMapping.IsNotNull(access)),
+                            NullOrder.Last => None,
+                        })
+                        : Fault.Of(StorageReason.Invalid, (Row: typeof(TRow), Column: sort.Column.MemberName, Value: value)));
         }
     }
 
@@ -377,6 +362,17 @@ public static class SqlTables {
             (true, NullOrder.First) => Sql.NullsPosition.First,
             (true, NullOrder.Last) => Sql.NullsPosition.Last,
         };
+
+    internal static string ValueRows(ISqlBuilder names, int count, int width)
+        => string.Join(", ", Enumerable.Range(0, count).Select(row =>
+            $"({string.Join(", ", Enumerable.Range(row * width, width).Select(index => SqlDialect.Parameter(names, Parameter(index))))})"));
+
+    internal static DataParameter[] Parameters<T>(T[] rows, Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> columns,
+        Func<T, ColumnDescriptor, int, object?> value) {
+        int width = columns.Count;
+        return [.. rows.SelectMany((row, ordinal) => columns.Map((column, offset) => new DataParameter(
+            Parameter(ordinal * width + offset), value(row, column.Column, offset), column.Type)))];
+    }
 
     internal static string Parameter(int index) => string.Create(CultureInfo.InvariantCulture, $"p{index}");
 
@@ -459,19 +455,12 @@ internal sealed record TablePlan(
     }
 
     private static TablePlan Build(EntityDescriptor entity, ISqlBuilder names, Seq<ColumnDescriptor> keys, BulkCopyOptions options) {
-        Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> insertColumns = toSeq(entity.Columns)
-            .Filter(static column => !column.SkipOnInsert)
-            .Map(column => (column, column.GetConvertedDbDataType(), SqlDialect.Quote(names, column.ColumnName)))
-            .Strict();
-        Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> keyColumns = keys
-            .Map(column => (column, column.GetConvertedDbDataType(), SqlDialect.Quote(names, column.ColumnName)))
-            .Strict();
-        Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> updateColumns = toSeq(entity.Columns)
-            .Filter(column => !column.SkipOnUpdate && !keys.Exists(key => key.MemberInfo == column.MemberInfo))
-            .Map(column => (column, column.GetConvertedDbDataType(), SqlDialect.Quote(names, column.ColumnName)))
-            .Strict();
+        Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> columns = toSeq(entity.Columns).Map(Bind).Strict();
+        Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> keyColumns = keys.Map(Bind).Strict();
+        Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> insertColumns = columns.Filter(static item => !item.Column.SkipOnInsert).Strict();
+        Seq<(ColumnDescriptor Column, DbDataType Type, string Quoted)> updateColumns = columns.Filter(item => !item.Column.SkipOnUpdate && !Key(item.Column)).Strict();
         Option<string> overwriting = insertColumns
-            .Filter(column => !column.Column.SkipOnUpdate && !keys.Exists(key => key.MemberInfo == column.Column.MemberInfo))
+            .Filter(item => !item.Column.SkipOnUpdate && !Key(item.Column))
             .Map(static column => $"{column.Quoted} = EXCLUDED.{column.Quoted}") switch {
                 { IsEmpty: true } => None,
                 var assignments => Some($"DO UPDATE SET {string.Join(", ", assignments)}"),
@@ -490,5 +479,10 @@ internal sealed record TablePlan(
             overwriting,
             parameterBudget,
             maxBatchSize);
+
+        bool Key(ColumnDescriptor column) => keys.Exists(key => key.MemberInfo == column.MemberInfo);
+
+        (ColumnDescriptor Column, DbDataType Type, string Quoted) Bind(ColumnDescriptor column)
+            => (column, column.GetConvertedDbDataType(), SqlDialect.Quote(names, column.ColumnName));
     }
 }

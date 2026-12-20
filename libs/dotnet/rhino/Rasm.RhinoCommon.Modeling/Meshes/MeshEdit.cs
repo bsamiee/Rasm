@@ -5,7 +5,6 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Deformation;
-using Rasm.Traversals;
 using Rhino;
 using Rhino.Geometry.MeshRefinements;
 using Rhino.Render;
@@ -26,30 +25,22 @@ public sealed partial class QuadSplit {
     public static readonly QuadSplit MaximumNormalAngle = new(6);
 }
 
-public closed record Refinement {
-    public sealed record CatmullClark : Refinement;
-
-    public sealed record Loop(LoopFormula Formula) : Refinement;
+public readonly union Refinement(Refinement.CatmullClark, LoopFormula) {
+    public sealed record CatmullClark;
 }
 
-public closed record FacePatch {
-    public sealed record VertexEdge(ComponentIndex Vertex, int Edge) : FacePatch;
-
-    public sealed record TwoEdges(int First, int Second) : FacePatch;
-
-    public sealed record ThreeVertices(ComponentIndex A, ComponentIndex B, ComponentIndex C) : FacePatch;
-
-    internal Fin<Seq<ComponentIndex>> On(Mesh mesh) {
-        (Seq<ComponentIndex> corners, Seq<int> edges) = this switch {
-            VertexEdge patch => (Seq(patch.Vertex), Seq(patch.Edge)),
-            TwoEdges patch => (Seq<ComponentIndex>(), Seq(patch.First, patch.Second)),
-            ThreeVertices patch => (Seq(patch.A, patch.B, patch.C), Seq<int>()),
+public readonly union FacePatch((ComponentIndex Vertex, int Edge), (int First, int Second), (ComponentIndex A, ComponentIndex B, ComponentIndex C)) {
+    internal Fin<Seq<ComponentIndex>> On(Mesh mesh)
+        => this switch {
+            ValueTuple<ComponentIndex, int>(var vertex, var edge) => Vertices([vertex]).Bind(corners => mesh.Within(corners.Add(new ComponentIndex(ComponentIndexType.MeshTopologyEdge, edge)))),
+            ValueTuple<int, int>(var a, var b) => mesh.Within([new ComponentIndex(ComponentIndexType.MeshTopologyEdge, a), new ComponentIndex(ComponentIndexType.MeshTopologyEdge, b)]),
+            ValueTuple<ComponentIndex, ComponentIndex, ComponentIndex>(var a, var b, var c) => Vertices([a, b, c]).Bind(corners => mesh.Within(corners)),
+            null => Fault.Of(RhinoReason.Missing, nameof(FacePatch)),
         };
-        return Calls.Each(corners, static (corner, at) => corner.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex
-                ? Fin.Succ(corner)
-                : Fault.Of(RhinoReason.Mismatched, corner.ComponentIndexType, at))
-            .Bind(held => mesh.Within(held + edges.Map(static edge => new ComponentIndex(ComponentIndexType.MeshTopologyEdge, edge))));
-    }
+
+    internal static Fin<Seq<ComponentIndex>> Vertices(Seq<ComponentIndex> corners)
+        => Calls.Each(corners, static (corner, index) => Fault.Ensure(corner,
+            static held => held.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex, RhinoReason.Mismatched, index));
 }
 
 public closed record MeshEdit : GeometryEdit<Mesh> {
@@ -176,27 +167,26 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                from token in cancelToken
                from made in Scheme switch {
                    Refinement.CatmullClark => Applied(mesh, mode, Mesh.CreateRefinedCatmullClarkMesh, token),
-                   Refinement.Loop loop => IO.lift(Conversions.Known(loop.Formula))
+                   LoopFormula loop => IO.lift(Conversions.Known(loop))
                        .Bind(formula => Applied(mesh, mode, (prior, pass) => Mesh.CreateRefinedLoopMesh(prior, formula, pass), token)),
+                   null => IO.fail<Mesh>(Fault.Of(RhinoReason.Missing, nameof(Scheme))),
                }
                select made;
 
         private IO<Mesh> Applied(Mesh mesh, CreaseEdges mode, Func<Mesh, RefinementSettings, Mesh> refine, CancellationToken token) {
-            bool loop = Scheme is Refinement.Loop;
+            bool loop = Scheme is LoopFormula;
             bool precise = mesh.Vertices.UseDoublePrecisionVertices;
             bool restore = mode is CreaseEdges.NakedFixed && Level > 0 && (loop || precise);
             RefinementSettings settings = new() { Level = restore ? 1 : Level, NakedEdgeMode = restore && loop ? CreaseEdges.NakedSmooth : mode, ContinueRequest = token };
             return restore
-                ? toSeq(Enumerable.Range(1, Level)).FoldM(mesh, (prior, level) => {
-                    IO<Mesh> next = Scopes.Transfer(Calls.Of(() => refine(prior, settings)), made => Restored(prior, made, level, precise));
-                    return level == Level ? next : Scopes.Acquired(next);
-                }).Bracket()
+                ? Shapes.Successive(mesh, toSeq(Enumerable.Range(1, Level)),
+                    (prior, level) => Scopes.Transfer(Calls.Of(() => refine(prior, settings)), made => Restored(prior, made, level, precise)), static prior => [prior])
                 : Calls.Of(() => refine(mesh, settings));
         }
 
         private IO<Mesh> Restored(Mesh prior, Mesh made, int level, bool precise)
             => from naked in IO.lift(prior.GetNakedEdgePointStatus)
-               let corners = toHashMap(Scheme is Refinement.Loop
+               let corners = toHashMap(Scheme is LoopFormula
                    ? Enumerable.Range(0, prior.Vertices.Count).DistinctBy(index => prior.Vertices[index]).Index()
                    : Enumerable.Range(0, prior.Vertices.Count).Select(source => (Index: made.Vertices.Count - prior.Vertices.Count + source, Item: source)))
                let textured = prior.TextureCoordinates.Count == prior.Vertices.Count && made.TextureCoordinates.Count == made.Vertices.Count
@@ -213,7 +203,7 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                select made;
 
         private bool SharedUv(Mesh mesh, int vertex)
-            => Scheme is not Refinement.Loop
+            => Scheme is not LoopFormula
                 || mesh.TopologyVertices.MeshVertexIndices(mesh.TopologyVertices.TopologyVertexIndex(vertex))
                     .All(index => mesh.TextureCoordinates[index] == mesh.TextureCoordinates[vertex]);
     }
@@ -226,15 +216,13 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
         public Seq<ComponentIndex> Locked { get; init; }
 
         public IO<(Mesh Mesh, Seq<int> FaceTags, Option<string> Message)> Tagged(Conditions conditions, Mesh subject)
-            => EditStage.Geometry<Mesh>().Apply(subject, mesh => Applied(conditions, mesh))
+            => Recipe<Mesh>.Stage.Apply(subject, mesh => Applied(conditions, mesh))
                 .Map(static made => (made.Value, toSeq(made.Result.FaceTags).Strict(), Conversions.Present(made.Result.Error)));
 
         internal IO<ReduceMeshParameters> Applied(Conditions conditions, Mesh mesh)
             => from valid in IO.lift(Fault.Unless(Faces > 0 && Accuracy is >= 1 and <= 10, RhinoReason.OutOfRange, (Faces, Accuracy)))
                from aligned in IO.lift(() => Fault.Unless(FaceTags.IsEmpty || FaceTags.Count == mesh.Faces.Count, RhinoReason.Mismatched, (FaceTags.Count, mesh.Faces.Count)))
-               from held in IO.lift(() => mesh.Within(Locked))
-               from vertices in IO.lift(Calls.Each(held, static (component, index) => Fault.Unless(
-                   component.ComponentIndexType is ComponentIndexType.MeshVertex or ComponentIndexType.MeshTopologyVertex, RhinoReason.Mismatched, component, index)))
+               from held in IO.lift(() => FacePatch.Vertices(Locked).Bind(vertices => mesh.Within(vertices)))
                from token in cancelToken
                let parameters = new ReduceMeshParameters {
                    DesiredPolygonCount = Faces,
@@ -247,12 +235,8 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
                    ProgressReporter = conditions.Progress.ValueUnsafe(),
                }
                from reduced in IO.lift(() => mesh.Reduce(parameters))
-               from accepted in (token.IsCancellationRequested, reduced) switch {
-                   (true, _) => IO.fail<Unit>(Errors.Cancelled),
-                   (false, true) => unitIO,
-                   (false, false) => IO.fail<Unit>(Fault.Of(RhinoReason.Declined, nameof(Mesh.Reduce),
-                       inner: Conversions.Present(parameters.Error).Map(static report => Error.New(report)))),
-               }
+               from accepted in IO.lift(token.IsCancellationRequested ? Errors.Cancelled : Fault.Unless(reduced, RhinoReason.Declined, nameof(Mesh.Reduce),
+                   inner: Conversions.Present(parameters.Error).Map(static report => Error.New(report))))
                select parameters;
     }
 
@@ -267,7 +251,7 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
         public bool Chamfer { get; init; }
         public bool Faceted { get; init; }
         public bool Force { get; init; }
-        public double Angle { get; init; } = double.Pi / 6d;
+        public Option<double> Angle { get; init; }
     }
 
     public sealed record ShutLines(Seq<ShutLiningCurveInfo> Curves) : MeshEdit { public bool Faceted { get; init; } }
@@ -397,7 +381,8 @@ public closed record MeshEdit : GeometryEdit<Mesh> {
             Reduce reduce => Step.Write<Mesh>(mesh => reduce.Applied(conditions, mesh).Map(static _ => unit)),
             Smooth smooth => smooth.Smoothing.Meshes(smooth.Iterations, smooth.Vertices),
             Displace displace => Modified(mesh => mesh.WithDisplacement(displace.Displacement)),
-            SoftenEdges soften => Modified(mesh => mesh.WithEdgeSoftening(soften.Radius, soften.Chamfer, soften.Faceted, soften.Force, RhinoMath.ToDegrees(soften.Angle))),
+            SoftenEdges soften => Modified(mesh => mesh.WithEdgeSoftening(soften.Radius, soften.Chamfer, soften.Faceted, soften.Force,
+                RhinoMath.ToDegrees(soften.Angle.IfNone(conditions.Tolerances.Angle)))),
             ShutLines shut => Modified(mesh => mesh.WithShutLining(shut.Faceted, conditions.Tolerances.Absolute, shut.Curves)),
             Texture texture => Step.Write<Mesh>(mesh => IO.lift(() => mesh.SetTextureCoordinates(texture.Mapping, texture.Xform, texture.Lazy, texture.SeamCheck))),
             ColorsFrom colors => Step.Of<Mesh>(mesh => mesh.CreateVertexColorsFromBitmap(colors.Document, colors.Mapping, colors.Xform, colors.Image)),

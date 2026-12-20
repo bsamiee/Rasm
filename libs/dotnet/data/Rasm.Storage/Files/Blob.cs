@@ -1,4 +1,5 @@
 using NodaTime;
+using Rasm.Storage.Digests;
 using Rasm.Traversals;
 
 namespace Rasm.Storage.Files;
@@ -31,6 +32,18 @@ public closed record BlobRead {
     public sealed record Verified : BlobRead;
 
     public sealed record Range(long Offset, Option<long> Length = default) : BlobRead;
+
+    public Fin<Unit> Validate(string key)
+        => Fault.Unless(this is not Range slice || (slice.Offset >= 0 && slice.Length.ForAll(static count => count > 0)), StorageReason.RangeNotSatisfiable, (Key: key, Read: this));
+
+    public IO<Option<T>> Use<T>(IO<Option<(BlobMeta Meta, Stream Content)>> open, Func<BlobMeta, Stream, IO<T>> consume)
+        => open.Using(found => found.Traverse(held => this is Verified
+                    ? IO.lift(held.Meta.Digest.ToFin(Fault.Of(StorageReason.Unreadable, held.Meta.Key)))
+                        .Bind(expected => IO.lift(() => DigestStream.Verifying(held.Content, expected, held.Meta.ByteCount))
+                            .Using(verified => consume(held.Meta, verified) >> verified.Drain().Map(static _ => unit)))
+                    : consume(held.Meta, held.Content))
+                .As(),
+            static found => found.Traverse(static held => IO.liftVAsync(() => held.Content.DisposeAsync().ToUnit())).As().Map(static _ => unit));
 }
 
 [TypeShape(InferClosedTypePolymorphism = true)]
@@ -52,6 +65,8 @@ public closed record BlobSource {
 
 public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Digest, Option<(ulong VolumeId, ulong FileId)> FileId = default,
     Option<Revision> Revision = default) {
+    public Option<BlobHeaders> Headers { get; init; }
+
     public Operation<bool> Confirm()
         => new(Replay.Idempotent, (target, scope, _) => target switch {
             FolderInterpreter folder => folder.ConfirmBlob(this),
@@ -63,11 +78,8 @@ public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Diges
                          ? IO.pure(value: false)
                          : Revision.Exists(expected => meta.Revision == expected) && meta.Digest == Some(Digest)
                              ? IO.pure(value: true)
-                             : read.Flatten().Using(
-                                 opened => opened.Match(
-                                     Some: held => held.Meta.ByteCount != ByteCount ? IO.pure(value: false) : VerifyBytes(held.Content),
-                                     None: static () => IO.pure(value: false)),
-                                 static opened => opened.Traverse(static held => IO.liftVAsync(() => held.Content.DisposeAsync().ToUnit())).As().Map(static _ => unit)),
+                             : new BlobRead.Full().Use(read.Flatten(), (opened, content) => opened.ByteCount != ByteCount ? IO.pure(value: false) : VerifyBytes(content))
+                                 .Map(static opened => opened.IfNone(noneValue: false)),
                      None: static () => IO.pure(value: false))).Map(IO.pure),
         });
 
@@ -76,15 +88,13 @@ public sealed record FileReceipt(string Key, long ByteCount, ContentDigest Diges
                 limit: ByteCount < long.MaxValue ? Some(ByteCount + 1) : None,
                 leaveOpen: true,
                 expectedLength: ByteCount))
-            .Using(hashing => IO.liftAsync(env => hashing.CopyToAsync(Stream.Null, env.Token).ToUnit())
-                .Bind(_ => IO.lift(hashing.Complete()))
-                .Map(actual => actual == Digest)
+            .Using(hashing => hashing.Drain().Map(actual => actual == Digest)
                 | @catch(static error => StorageReason.Corrupt.IsCauseOf(error) || StorageReason.Invalid.IsCauseOf(error), static _ => IO.pure(value: false)));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class BlobStream(Stream content, long length = long.MaxValue, Option<IO<Unit>> cancel = default) : Stream {
+internal sealed class RangeStream(Stream content, long length) : Stream {
     private long _remaining = length;
     private int _disposed;
 
@@ -116,13 +126,12 @@ internal sealed class BlobStream(Stream content, long length = long.MaxValue, Op
     public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
     public override async ValueTask DisposeAsync() {
-        _ = await when(Interlocked.Exchange(ref _disposed, 1) is 0, cancel.IfNone(IO.pure(unit))
-            .Ensuring(IO.liftVAsync(() => content.DisposeAsync().ToUnit()))).As().RunAsync().ConfigureAwait(false);
+        await (Interlocked.Exchange(ref _disposed, 1) is 0 ? content : Null).DisposeAsync().ConfigureAwait(false);
         await base.DisposeAsync().ConfigureAwait(false);
     }
 
     protected override void Dispose(bool disposing) {
-        _ = disposing && Interlocked.Exchange(ref _disposed, 1) is 0 ? cancel.IfNone(IO.pure(unit)).Ensuring(IO.lift(content.Dispose)).Run() : unit;
+        using Stream owned = disposing && Interlocked.Exchange(ref _disposed, 1) is 0 ? content : Null;
         base.Dispose(disposing);
     }
 
@@ -137,24 +146,13 @@ internal sealed class BlobStream(Stream content, long length = long.MaxValue, Op
 public static class Blob {
     public static Operation<Option<BlobMeta>> Head(string key) => new(Replay.Idempotent, (target, _, _) => target.HeadBlob(key));
 
-    public static Operation<Option<T>> Read<T>(string key, Func<BlobMeta, Stream, IO<T>> consume, Option<BlobRead> read = default) {
-        return new(Replay.Once, (target, scope, _) =>
+    public static Operation<Option<T>> Read<T>(string key, Func<BlobMeta, Stream, IO<T>> consume, Option<BlobRead> read = default)
+        => new(Replay.Once, (target, scope, _) =>
             from supported in Streaming(target, scope, None)
-            from valid in Fault.Unless(
-                read.ForAll(static held => held is not BlobRead.Range range || (range.Offset >= 0 && range.Length.ForAll(static count => count > 0))),
-                StorageReason.RangeNotSatisfiable,
-                (Key: key, Read: read))
             let chosen = read.IfNone(static () => new BlobRead.Full())
+            from valid in chosen.Validate(key)
             from plan in target.ReadBlob(key, chosen)
-            select IO.pure(plan.Flatten().Using(
-                found => found.Traverse(held => consume(held.Meta, held.Content)
-                    >> when(chosen is BlobRead.Verified, Drain(held.Content)).As()).As(),
-                static found => found.Traverse(static held => IO.liftVAsync(() => held.Content.DisposeAsync().ToUnit())).As().Map(static _ => unit))));
-
-        static IO<Unit> Drain(Stream content)
-            => IO.liftAsync(env => content.CopyToAsync(Stream.Null, env.Token).ToUnit())
-                .Bind(_ => content is DigestStream digest ? IO.lift(digest.Complete()).Map(static _ => unit) : unitIO);
-    }
+            select IO.pure(chosen.Use(plan.Flatten(), consume)));
 
     public static Operation<WriteOutcome<FileReceipt>> Write(BlobTarget target, BlobSource source, Option<BlobHeaders> headers = default, Option<Precondition> when = default)
         => new(

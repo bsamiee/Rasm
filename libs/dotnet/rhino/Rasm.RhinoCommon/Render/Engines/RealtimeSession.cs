@@ -25,9 +25,7 @@ public sealed record RealtimeDefinition(string Product, TimeProvider Clock) {
 
 public sealed record RealtimeTarget(Size Size, bool ForCapture, RenderWindow Window);
 
-public sealed record RealtimeStart(RealtimeTarget Target, RhinoDoc Document, ViewInfo View, ViewportInfo Viewport, SceneFeed Feed) {
-    public required ChannelPlan Channels { get; init; }
-}
+public sealed record RealtimeStart(RealtimeTarget Target, RhinoDoc Document, ViewInfo View, ViewportInfo Viewport, SceneFeed Feed, ChannelPlan Channels, Func<RealtimeReport, IO<Unit>> Report);
 
 public closed record RealtimeControl {
     public sealed record Pause(bool Paused) : RealtimeControl;
@@ -60,7 +58,7 @@ public sealed record RealtimeSession(RealtimeTarget Target, Instant Started, int
             RealtimeControl.Limit { Passes: var passes } => this with { Limit = passes.Filter(static limit => limit > 0) },
         };
 
-    internal RealtimeSession Restarted(Instant now) => this with { Started = now, Pass = 0, Frame = None, Converged = false };
+    internal RealtimeSession Restarted(Instant now) => this with { Started = now, PausedAt = PausedAt.Map(_ => now), Pass = 0, Frame = None, Converged = false };
 }
 
 public closed record RealtimeReport {

@@ -1,6 +1,9 @@
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Runtime.InteropServices.Marshalling;
 using Microsoft.Win32.SafeHandles;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI;
@@ -80,10 +83,10 @@ public sealed unsafe class EdgeSlider<TGeometry> where TGeometry : GeometryBase 
         => Scopes.Acquired(IO.lift(() => Created(geometry, components, minimumEdgeLength))).Map(static handle => new EdgeSlider<TGeometry>(handle));
 
     private static Fin<Handle> Created(TGeometry geometry, Seq<ComponentIndex> components, double minimumEdgeLength)
-        => from rows in Calls.Each(components, (component, at) => (component.ComponentIndexType, geometry) switch {
+        => from valid in geometry.Within(components)
+           from rows in Calls.Each(valid, (component, at) => (component.ComponentIndexType, geometry) switch {
             (ComponentIndexType.MeshTopologyEdge, Mesh) or (ComponentIndexType.SubdEdge, SubD) => Fin.Succ((Edge: Some(component.Index), Vertex: Option<int>.None)),
             (ComponentIndexType.MeshTopologyVertex, Mesh) or (ComponentIndexType.SubdVertex, SubD) => (Edge: Option<int>.None, Vertex: Some(component.Index)),
-            (ComponentIndexType.MeshVertex, Mesh mesh) when component.Index < 0 || component.Index >= mesh.Vertices.Count => Fault.Of(RhinoReason.OutOfRange, component.Index, at),
             (ComponentIndexType.MeshVertex, Mesh mesh) => (Edge: Option<int>.None, Vertex: Some(mesh.TopologyVertices.TopologyVertexIndex(component.Index))),
             (var kind, _) => Fault.Of(RhinoReason.Mismatched, kind, at),
         })

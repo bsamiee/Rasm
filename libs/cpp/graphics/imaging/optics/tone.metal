@@ -2,6 +2,7 @@
 
 #include "graphics/imaging/grid.h"
 #include "graphics/imaging/optics/tone.h"
+#include "graphics/shading/sampling.h"
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
@@ -22,7 +23,7 @@ constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear
     output.write(float4(level, weight, stop, 0.0F), position);
 }
 
-[[kernel, max_total_threads_per_threadgroup(256)]] void tone_splat(metal::texture2d_array<float, metal::access::write> slabs [[texture(0)]],
+[[kernel, max_total_threads_per_threadgroup(tone_splat_threads)]] void tone_splat(metal::texture2d_array<float, metal::access::write> slabs [[texture(0)]],
     metal::texture2d<float, metal::access::write> cells [[texture(1)]],
     metal::texture2d<float, metal::access::read> stops [[texture(2)]],
     constant Tone_splat& parameters [[buffer(0)]],
@@ -31,48 +32,47 @@ constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear
     const uint2 group [[threads_per_threadgroup]],
     const uint wave [[simdgroup_index_in_threadgroup]],
     const uint waves [[simdgroups_per_threadgroup]]) {
-    threadgroup metal::atomic_float bins[8][tone_max_slices * 2U];
-    threadgroup float2 totals[tone_max_slices];
-    threadgroup metal::atomic_float* const sums = bins[wave];
-    const uint slices = metal::min(uint(parameters.slices), tone_max_slices);
-    const uint pairs = slices / 2U;
+    constexpr uint banks = tone_splat_threads / 32U;
+    threadgroup metal::atomic_float bins[banks][tone_max_slices * 2U];
+    threadgroup float2 totals[tone_max_slices / 2U];
+    const uint used = metal::min(waves, banks);
+    threadgroup metal::atomic_float* const sums = bins[wave % used];
+    const uint pairs = metal::min(uint(parameters.slices) / 2U, metal::min(slabs.get_array_size(), tone_max_slices / 2U));
+    const uint slices = pairs * 2U;
     const uint lane = local.y * group.x + local.x;
     const uint lanes = group.x * group.y;
-    each(lane, 2U * slices * waves, lanes, [&](const uint slot) { metal::atomic_store_explicit(&bins[slot % waves][slot / waves], 0.0F, metal::memory_order_relaxed); });
+    each(lane, 2U * slices * used, lanes, [&](const uint slot) { metal::atomic_store_explicit(&bins[slot % used][slot / used], 0.0F, metal::memory_order_relaxed); });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
     const uint pitch = uint(parameters.pitch);
     const uint2 start = cell * pitch;
-    const uint2 limit = metal::min(start + pitch, uint2(stops.get_width(), stops.get_height()));
+    const uint2 limit = metal::min(start + pitch, texture_extent(stops));
     each(start.y + local.y, limit.y, group.y, [&](const uint y) {
         each(start.x + local.x, limit.x, group.x, [&](const uint x) {
             const float4 placed = stops.read(uint2(x, y));
-            const float weight = placed.y;
             const uint low = metal::min(uint(placed.z), slices - 2U);
-            const float above = weight * metal::fract(placed.z);
-            const float level = placed.x;
-            const auto deposit = [&](const uint slice, const float contribution) __attribute__((always_inline)) {
+            const float above = placed.y * metal::fract(placed.z);
+            const auto deposit = [&](const uint slice, const float contribution) {
                 each(0U, uint(contribution > 0.0F), 1U, [&](const uint) {
-                    static_cast<void>(metal::atomic_fetch_add_explicit(&sums[2U * slice], level * contribution, metal::memory_order_relaxed));
-                    static_cast<void>(metal::atomic_fetch_add_explicit(&sums[2U * slice + 1U], contribution, metal::memory_order_relaxed));
+                    metal::atomic_fetch_add_explicit(&sums[2U * slice], placed.x * contribution, metal::memory_order_relaxed);
+                    metal::atomic_fetch_add_explicit(&sums[2U * slice + 1U], contribution, metal::memory_order_relaxed);
                 });
             };
-            deposit(low, weight - above);
+            deposit(low, placed.y - above);
             deposit(low + 1U, above);
         });
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    each(lane, slices, lanes, [&](const uint slice) {
-        const auto added = [&](const uint index, const float2 sum) {
-            const float2 term(
-                metal::atomic_load_explicit(&bins[index][2U * slice], metal::memory_order_relaxed), metal::atomic_load_explicit(&bins[index][2U * slice + 1U], metal::memory_order_relaxed));
-            return sum + term;
-        };
-        totals[slice] = fold(0U, waves, 1U, float2(0.0F), added);
+    each(lane, pairs, lanes, [&](const uint pair) {
+        const float4 group_sum = fold(0U, used, 1U, float4(0.0F), [&](const uint index, const float4 sum) {
+            const auto channel = [&](const uint offset) { return metal::atomic_load_explicit(&bins[index][4U * pair + offset], metal::memory_order_relaxed); };
+            return sum + float4(channel(0U), channel(1U), channel(2U), channel(3U));
+        });
+        totals[pair] = group_sum.xy + group_sum.zw;
+        slabs.write(group_sum, cell, pair);
     });
     metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
-    each(lane, pairs, lanes, [&](const uint pair) { slabs.write(float4(totals[2U * pair], totals[2U * pair + 1U]), cell, pair); });
     each(0U, uint(lane == 0U), 1U, [&](const uint) {
-        const float2 total = fold(0U, slices, 1U, float2(0.0F), [&](const uint slice, const float2 sum) { return sum + totals[slice]; });
+        const float2 total = fold(0U, pairs, 1U, float2(0.0F), [&](const uint pair, const float2 sum) { return sum + totals[pair]; });
         cells.write(float4(total, 0.0F, 0.0F), cell);
     });
 }
@@ -85,15 +85,17 @@ constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear
     const uint slice [[thread_index_in_threadgroup]]) {
     const uint pairs = output.get_array_size();
     each(0U, uint(slice < pairs), 1U, [&](const uint) {
-        const int2 extent(int(input.get_width()), int(input.get_height()));
+        const uint direction = uint(parameters.vertical != 0U);
         const int origin = -int(parameters.taps / 2U);
-        const int2 axis = parameters.vertical != 0U ? int2(0, 1) : int2(1, 0);
+        const int2 axis(1 - int(direction), int(direction));
+        const int along = int(cell[direction]);
+        const uint first = uint(metal::max(0, -along - origin));
+        const uint last = metal::min(parameters.taps, uint(int(texture_extent(input)[direction]) - along - origin));
         const auto tap = [&](const uint index, const float4 sum) {
             const int2 at = int2(cell) + (origin + int(index)) * axis;
-            const float4 sample = metal::all(at >= 0 && at < extent) ? input.read(uint2(at), slice) : float4(0.0F);
-            return metal::fma(sample, float4(weights[index]), sum);
+            return metal::fma(input.read(uint2(at), slice), float4(weights[index]), sum);
         };
-        output.write(parameters.taps != 0U ? fold(0U, parameters.taps, 1U, float4(0.0F), tap) : input.read(cell, slice), cell, slice);
+        output.write(parameters.taps != 0U ? fold(first, last, 1U, float4(0.0F), tap) : input.read(cell, slice), cell, slice);
     });
 }
 
@@ -108,7 +110,11 @@ constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear
     const auto gain = [&] {
         const float4 placed = stops.read(position);
         const uint slice = uint(placed.z);
-        const float2 at = (float2(position) + 0.5F) * parameters.scale;
+        const float2 pixel = (float2(position) + 0.5F) * parameters.scale;
+        const float2 prior_center = float2(texture_extent(cells)) - 1.5F;
+        const float2 last_center = 0.5F * (prior_center + 0.5F + float2(texture_extent(source)) * parameters.scale);
+        const float2 end = prior_center + (pixel - prior_center) / (last_center - prior_center);
+        const float2 at = metal::select(pixel, end, prior_center >= 0.0F && pixel > prior_center);
         const float4 slab = slabs.sample(linear_clamp, at, slice >> 1U);
         const float share = metal::fract(placed.z);
         const bool odd = (slice & 1U) != 0U;
@@ -127,7 +133,8 @@ constexpr metal::sampler linear_clamp(metal::coord::pixel, metal::filter::linear
         const float level = base - parameters.pivot;
         return metal::fast::exp2(level * ((level > 0.0F ? parameters.highlights : parameters.shadows) - 1.0F) + (placed.x - base) * (parameters.detail - 1.0F));
     };
-    output.write(color.a > 0.0F ? float4(color.rgb * gain(), color.a) : color, position);
+    const bool adjusted = parameters.highlights != 1.0F || parameters.shadows != 1.0F || parameters.detail != 1.0F;
+    output.write(adjusted && color.a > 0.0F ? float4(color.rgb * gain(), color.a) : color, position);
 }
 
 [[kernel]] void exposure_half(metal::texture2d<float, metal::access::write> output [[texture(0)]], metal::texture2d<float, metal::access::read> source [[texture(1)]]) {

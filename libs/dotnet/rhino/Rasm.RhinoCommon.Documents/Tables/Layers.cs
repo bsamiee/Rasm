@@ -1,6 +1,6 @@
 using System.Collections.Generic;
 using System.Drawing;
-using Rasm.Drafting;
+using Rasm.Drafting.Linework;
 using Rasm.RhinoCommon.Documents.Annotation;
 using Rasm.RhinoCommon.Documents.Annotation.Styles;
 using Rasm.RhinoCommon.Documents.Editing;

@@ -7,18 +7,25 @@ namespace Rasm.Testing;
 
 internal static class MainRunLoop {
     internal static void Pump(Task work) {
+        NSRunLoop main = NSRunLoop.Main;
+        using CFRunLoop loop = CFRunLoop.Main;
         using NSMachPort port = new();
-        port.ScheduleInRunLoop(NSRunLoop.Main, NSRunLoopMode.Default);
-        CFRunLoop loop = CFRunLoop.Main;
         bool completed = false;
-        work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => DispatchQueue.MainQueue.DispatchAsync(() => {
-            completed = true;
-            loop.Stop();
-        }));
-        while (!completed)
-            _ = loop.RunInMode(CFRunLoop.ModeDefault, double.PositiveInfinity, returnAfterSourceHandled: true) switch {
-                CFRunLoopExitReason.Finished when !completed => throw new InvalidOperationException("The main run loop lost its event sources before the host run completed."),
-                var reason => reason,
-            };
+        port.ScheduleInRunLoop(main, NSRunLoopMode.Default);
+        try {
+            work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => DispatchQueue.MainQueue.DispatchAsync(() => {
+                completed = true;
+                main.Stop();
+            }));
+            while (!completed) {
+                using NSAutoreleasePool turn = new();
+                _ = loop.RunInMode(CFRunLoop.ModeDefault, double.PositiveInfinity, returnAfterSourceHandled: true) switch {
+                    CFRunLoopExitReason.Finished when !completed => throw new InvalidOperationException("The main run loop lost its event sources before the host run completed."),
+                    var reason => reason,
+                };
+            }
+        } finally {
+            port.RemoveFromRunLoop(main, NSRunLoopMode.Default);
+        }
     }
 }

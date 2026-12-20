@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
 
-public sealed class TeardownConstructionTests : CodeFixVerifier<TeardownConstructionRule, CSharpCodeFix, CSharpCodeFixTest<TeardownConstructionRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class TeardownConstructionTests : CSharpRuleTest<TeardownConstructionRule> {
     [Fact]
     public Task ReportsAReleaseThatCreatesItsValue()
         => VerifyAnalyzerAsync(

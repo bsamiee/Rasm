@@ -8,6 +8,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.Display;
@@ -20,7 +21,7 @@ namespace Rasm.Grasshopper.Parameters;
 public static class GripTool {
     public static IO<bool> Edit(RhinoDoc model, AbstractParameter parameter)
         => (from document in IO.lift(() => Conversions.Required(parameter.Document, subject: parameter.InstanceId))
-            from writable in IO.lift(() => Fault.Unless(parameter is IGripSource { CanDrag: true }, RhinoReason.Unwritable, parameter.InstanceId))
+            from writable in IO.lift(() => Fault.Unless(parameter is IDeclaredParameter { CanDrag: true }, RhinoReason.Unwritable, parameter.InstanceId))
             from shown in IO.lift(() => Fault.Unless(Visible(document, parameter), RhinoReason.Unavailable, parameter.InstanceId))
             from started in IO.lift(() => Fault.Unless(Active(model) && Editor.BeginRhinoGetter(model), RhinoReason.Declined, model.RuntimeSerialNumber))
             from picked in Select(model, document, parameter)
@@ -41,7 +42,7 @@ public static class GripTool {
                        .Iter(held => Draw(args.Display, held.Hit)))),
                ],
            }
-           from picked in Monad.recur<IO, Unit, (Guid Viewport, IGripDrag Drag)>(unit, _ =>
+           from picked in Monad.recur(unit, _ =>
                from ready in IO.lift(() => Fault.Unless(Visible(document, parameter) && Active(model), RhinoReason.Unavailable, parameter.InstanceId))
                from cleared in hovered.SwapIO(static _ => None)
                from selected in (Prompt.Of("Choose a grip", new WindowRequest(WindowShape.Point) { Point = point }, pick =>

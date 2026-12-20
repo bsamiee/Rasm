@@ -10,40 +10,28 @@ internal static class Depth {
 
     internal static int Of(SyntaxNode member) => Measure(member).Max;
 
-    private static (int Max, bool HasBranch) Measure(SyntaxNode node)
-        => node switch {
-            AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax => Combine(node.ChildNodes()) switch {
-                var (max, hasBranch) => (hasBranch ? max + 1 : max, false),
-            },
-            IfStatementSyntax choice when choice.Parent is not ElseClauseSyntax => Branch(
-                Measure(choice.Condition).Max,
-                choice.Else is { } otherwise ? Math.Max(Measure(choice.Statement).Max, Measure(otherwise).Max) : Measure(choice.Statement).Max),
-            ConditionalExpressionSyntax choice when !IsChainedConditional(choice) => Branch(
-                Measure(choice.Condition).Max,
-                Math.Max(Measure(choice.WhenTrue).Max, Measure(choice.WhenFalse).Max)),
-            SwitchStatementSyntax { Sections.Count: > 1 } choice => Branch(
-                Math.Max(Measure(choice.Expression).Max, Combine(choice.Sections.SelectMany(static section => section.Labels)).Max),
-                Combine(choice.Sections.SelectMany(static section => section.Statements)).Max),
-            SwitchExpressionSyntax { Arms.Count: > 1 } choice => Branch(
-                Math.Max(Measure(choice.GoverningExpression).Max, Combine(choice.Arms.Select(static arm => arm.WhenClause).OfType<SyntaxNode>()).Max),
-                Combine(choice.Arms.Select(static arm => arm.Expression)).Max),
-            ForStatementSyntax loop => Branch(
-                Math.Max(
-                    Math.Max(loop.Declaration is { } declaration ? Measure(declaration).Max : 0, loop.Condition is { } condition ? Measure(condition).Max : 0),
-                    Combine(loop.Initializers).Max),
-                Math.Max(Combine(loop.Incrementors).Max, Measure(loop.Statement).Max)),
-            CommonForEachStatementSyntax loop => Branch(Measure(loop.Expression).Max, Measure(loop.Statement).Max),
-            WhileStatementSyntax loop => Branch(Measure(loop.Condition).Max, Measure(loop.Statement).Max),
-            DoStatementSyntax loop => Branch(Measure(loop.Condition).Max, Measure(loop.Statement).Max),
-            _ => Combine(node.ChildNodes()),
+    private static (int Max, bool Branch) Measure(SyntaxNode node) {
+        static (int Max, bool Branch) Children(IEnumerable<SyntaxNode?> nodes)
+            => nodes.OfType<SyntaxNode>().Select(Measure)
+                .Aggregate((Max: 0, Branch: false), static (total, child) => (Math.Max(total.Max, child.Max), total.Branch || child.Branch));
+        static (int Max, bool Branch) Choice(IEnumerable<SyntaxNode?> conditions, IEnumerable<SyntaxNode?> bodies)
+            => (Math.Max(Children(conditions).Max, Children(bodies).Max + 1), true);
+
+        return node switch {
+            AnonymousFunctionExpressionSyntax or LocalFunctionStatementSyntax when Children(node.ChildNodes()) is var nested => (nested.Branch ? nested.Max + 1 : nested.Max, false),
+            IfStatementSyntax { Parent: not ElseClauseSyntax } branch => Choice([branch.Condition], [branch.Statement, branch.Else]),
+            ConditionalExpressionSyntax branch when !IsChainedConditional(branch) => Choice([branch.Condition], [branch.WhenTrue, branch.WhenFalse]),
+            SwitchStatementSyntax { Sections.Count: > 1 } branch => Choice([branch.Expression, .. branch.Sections.SelectMany(static section => section.Labels)],
+                branch.Sections.SelectMany(static section => section.Statements)),
+            SwitchExpressionSyntax { Arms.Count: > 1 } branch => Choice([branch.GoverningExpression, .. branch.Arms.Select(static arm => arm.WhenClause)],
+                branch.Arms.Select(static arm => arm.Expression)),
+            ForStatementSyntax loop => Choice([loop.Declaration, loop.Condition, .. loop.Initializers], [loop.Statement, .. loop.Incrementors]),
+            CommonForEachStatementSyntax loop => Choice([loop.Expression], [loop.Statement]),
+            WhileStatementSyntax loop => Choice([loop.Condition], [loop.Statement]),
+            DoStatementSyntax loop => Choice([loop.Condition], [loop.Statement]),
+            _ => Children(node.ChildNodes()),
         };
-
-    private static (int Max, bool HasBranch) Branch(int conditionMax, int bodyMax) => (Math.Max(conditionMax, bodyMax + 1), true);
-
-    private static (int Max, bool HasBranch) Combine(IEnumerable<SyntaxNode> nodes)
-        => nodes.Aggregate((Max: 0, HasBranch: false), static (total, node) => Measure(node) switch {
-            var (max, hasBranch) => (Math.Max(total.Max, max), total.HasBranch || hasBranch),
-        });
+    }
 
     private static bool IsChainedConditional(ConditionalExpressionSyntax node)
         => Iterate<SyntaxNode>(node, static current => current.Parent is ParenthesizedExpressionSyntax parent ? parent : null).Last() is var expression

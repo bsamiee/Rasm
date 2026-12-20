@@ -41,7 +41,7 @@ inline constexpr values::Correspondence point_styles{
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-auto view_in(View view, const ON_Xform& model) -> View;
+auto view_in(const View& view, const ON_Xform& model) -> View;
 
 auto screen_box_of(const Reader& reader, const ON_Xform& device) -> ON_BoundingBox;
 

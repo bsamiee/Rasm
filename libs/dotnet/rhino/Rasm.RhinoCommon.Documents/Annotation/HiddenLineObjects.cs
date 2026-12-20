@@ -1,4 +1,4 @@
-using Rasm.Drafting;
+using Rasm.Drafting.Linework;
 using Rasm.RhinoCommon.Documents.Annotation.Styles;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -97,7 +97,7 @@ public static class HiddenLineObjects {
                      ? Option<(Curve Curve, ObjectAttributes Dress)>.None
                      : Some((item.Curve, Dress: cutKey.Bind(boundaryByCut.Find)
                          .IfNone(() => item.Line.SceneSilhouette ? silhouetteStyle.IfNone(() => byRole[item.Role]) : byRole[item.Role])));
-             }).Strict().MapM(item => use(EditStage.Geometry<Curve>().Apply(item.Curve, [Step.Transformed<Curve>(placement)]))
+             }).Strict().MapM(item => Scopes.Retained(item.Curve, EditStage.Geometry<Curve>().Apply(item.Curve, [Step.Transformed<Curve>(placement)]))
                  .Map(curve => new GeometryPair(curve, Some(item.Dress))))
              from fills in sectionPairs.IsEmpty
                  ? IO.pure(Seq<Seq<GeometryPair>>())

@@ -1,10 +1,10 @@
 using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino.RhinoCommon;
+using Taraz.Rhino.CallReachability;
 using Xunit;
 
 namespace Taraz.Tests.Rhino.RhinoCommon.ThreadDispatch;
 
-public sealed class MainThreadDispatchTests : CodeFixVerifier<HostModeRule, RhinoCodeFix, CSharpCodeFixTest<HostModeRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class MainThreadDispatchTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
     public static TheoryData<string> WorkerConditions
         => [
             "RhinoApp.InvokeRequired",

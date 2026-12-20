@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.UI;
@@ -42,12 +43,15 @@ public abstract record Request<TAnswer> {
 public sealed record PromptOptions<T> {
     internal Seq<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>> Rows { get; init; }
 
+    internal Option<PromptOptions<T>> After(Option<PromptOptions<T>> prior)
+        => Rows.IsEmpty ? prior : Some(this with { Rows = prior.ToSeq().Bind(static held => held.Rows) + Rows });
+
     internal PromptOptions<TOut> Bind<TOut>(Func<T, IO<TOut>> next)
         => new() { Rows = Rows.Map<Func<GetBaseClass, RhinoDoc, IO<PromptOption<TOut>>>>(add => (getter, doc) => add(getter, doc).Map(option => option.Bind(next))) };
 }
 
 internal sealed record PromptOption<T>(int Index, Func<CommandLineOption, IO<T>> Chosen) {
-    public PromptOption<TOut> Bind<TOut>(Func<T, IO<TOut>> next) => new(Index, option => Chosen(option).Bind(next));
+    internal PromptOption<TOut> Bind<TOut>(Func<T, IO<TOut>> next) => new(Index, option => Chosen(option).Bind(next));
 }
 
 internal sealed record Route<T>(GetResult Result, IO<T> Then);
@@ -56,31 +60,38 @@ internal sealed record Asked<T>(string Text, Option<PromptOptions<T>> Options, A
 
     // --- [TEXT]
 
-    public string Shown => LocalText.Of(Text).Local;
+    internal string Shown => LocalText.Of(Text).Local;
 
-    public bool Bare => TransparentCommands && Options.IsNone && Accepts == new Accepts<T>();
+    internal bool Bare => TransparentCommands && Options.IsNone && Accepts == new Accepts<T>();
 
     // --- [RUNS]
 
-    public IO<T> Run<TGetter>(RhinoDoc doc, Func<TGetter> create, Func<TGetter, PromptWake, IO<GetResult>> get, Func<TGetter, Seq<Route<T>>> own)
+    internal IO<T> Run<TGetter>(RhinoDoc doc, Func<TGetter> create, Func<TGetter, PromptWake, IO<GetResult>> get, Func<TGetter, Seq<Route<T>>> own)
         where TGetter : GetBaseClass
         => (from values in IO.lift(() => Conversions.Unique(Accepts.Values.Strict(), static value => value.Result))
             from getter in use(create)
-            from wake in IO.lift(static () => new PromptWake())
-            from prompted in IO.lift(() => getter.SetCommandPrompt(Shown))
-            from transparent in IO.lift(() => getter.EnableTransparentCommands(TransparentCommands))
-            let accepted = Routes(getter, doc, wake, values).Strict()
-            from enabled in accepted.MapM(static route => route.Enable)
-            from options in Options.ToSeq().Bind(static held => held.Rows).MapM(add => add(getter, doc))
-            from result in Waiting(getter, wake, get)
-            from answer in Routed(getter, result, wake, own, accepted.Map(static route => route.Route), options)
+            from prompted in IO.lift(() => {
+                getter.SetCommandPrompt(Shown);
+                getter.EnableTransparentCommands(TransparentCommands);
+                getter.AcceptCustomMessage(enable: true);
+            })
+            let accepted = Routes(getter, doc, values).Strict()
+            from enabled in accepted.IterM(static route => route.Enable)
+            from answer in (from options in Options.ToSeq().Bind(static held => held.Rows).MapM(add => add(getter, doc))
+                            from result in PromptWake.Wait(doc, wake =>
+                                Accepts.Changed.Traverse(changed => changed.Signal.Within(_ => wake.Changed, Delivery.Posted)).As()
+                                    .Bind(_ => get(getter, wake)).Map(got => (Got: got, wake.Signalled)))
+                            from routed in Accepts.Changed.Filter(_ => result is (GetResult.Timeout, true)).Match(
+                                Some: static signal => signal.Then,
+                                None: () => Routed(getter, result.Got, own, accepted.Map(static route => route.Route), options))
+                            select routed).Ensuring(IO.lift(getter.ClearCommandOptions))
             select answer).Bracket().OnMainThread;
 
-    public IO<T> Closed<TValue>(IO<(Rhino.Commands.Result Result, TValue Value)> get, Func<TValue, IO<T>> answered)
-        => Refused(get.Bind(got => got.Result switch {
+    internal IO<T> Closed<TValue>(RhinoDoc doc, IO<(Rhino.Commands.Result Result, TValue Value)> get, Func<TValue, IO<T>> answered)
+        => Refused(PromptWake.Wait(doc, _ => get).Bind(got => got.Result switch {
             Rhino.Commands.Result.Nothing => Nothing,
             var ended => IO.lift(ended.ToFin(Text)).Bind(_ => answered(got.Value)),
-        })).Bracket().OnMainThread;
+        })).OnMainThread;
 
     internal Asked<TOut> Bind<TOut>(Func<T, IO<TOut>> next) => new(Text, Options.Map(held => held.Bind(next)), Accepts.Bind(next), TransparentCommands);
 
@@ -93,10 +104,7 @@ internal sealed record Asked<T>(string Text, Option<PromptOptions<T>> Options, A
             Some: refusal => answer | @catch(static error => error.IsExpected && !error.IsCancellation && !error.EndsCommand, refusal),
             None: () => answer);
 
-    private IO<GetResult> Waiting<TGetter>(TGetter getter, PromptWake wake, Func<TGetter, PromptWake, IO<GetResult>> get)
-        => Accepts.Changed.Traverse(changed => changed.Signal.Within(_ => wake.Changed)).As().Bind(_ => get(getter, wake)).Bracket();
-
-    private Seq<(Route<T> Route, IO<Unit> Enable)> Routes(GetBaseClass getter, RhinoDoc doc, PromptWake wake, Seq<AcceptedValue<T>> values)
+    private Seq<(Route<T> Route, IO<Unit> Enable)> Routes(GetBaseClass getter, RhinoDoc doc, Seq<AcceptedValue<T>> values)
         => Seq(
                 Accepts.Nothing.Map(nothing => (new Route<T>(GetResult.Nothing, nothing.Then), IO.lift(() => {
                     getter.AcceptNothing(enable: true);
@@ -106,21 +114,22 @@ internal sealed record Asked<T>(string Text, Option<PromptOptions<T>> Options, A
                 Accepts.Timeout.Map(timeout => (new Route<T>(GetResult.Timeout, timeout.Then),
                     IO.lift(Conversions.Whole(timeout.Wait, NodaTime.Duration.FromMilliseconds(1))).Bind(milliseconds => IO.lift(() => getter.SetWaitDuration(milliseconds))))))
             .Somes()
-            + values.Map(value => (new Route<T>(value.Result, value.Read(getter, doc)), value.Enable(getter, doc)))
-            + Seq((new Route<T>(GetResult.CustomMessage, wake.Answer(getter, Accepts)), IO.lift(() => getter.AcceptCustomMessage(enable: true))));
+            + values.Map(value => (new Route<T>(value.Result, value.Read(getter, doc)), value.Enable(getter, doc)));
 
-    private IO<T> Routed<TGetter>(TGetter getter, GetResult result, PromptWake wake, Func<TGetter, Seq<Route<T>>> own, Seq<Route<T>> accepted, Seq<PromptOption<T>> options)
+    private IO<T> Routed<TGetter>(TGetter getter, GetResult result, Func<TGetter, Seq<Route<T>>> own, Seq<Route<T>> accepted, Seq<PromptOption<T>> options)
         where TGetter : GetBaseClass
-        => wake.Failure.Match(Some: IO.fail<T>, None: () => result switch {
+        => result switch {
             GetResult.Cancel => IO.fail<T>(Errors.Cancelled),
             GetResult.ExitRhino => IO.fail<T>(Fault.Of(RhinoReason.Exited, Text)),
+            GetResult.CustomMessage => Calls.Of(getter.CustomMessage).Bind(message => message is Error error ? IO.fail<T>(error)
+                : Accepts.Message.Map(then => then(message)).IfNone(() => IO.fail<T>(Fault.Of(RhinoReason.Mismatched, message.GetType())))),
             GetResult.Option => Refused(Chosen(getter, options)),
             _ => Routed(result, own(getter).Find(route => route.Result == result) || accepted.Find(route => route.Result == result)),
-        });
+        };
 
     private IO<T> Routed(GetResult result, Option<Route<T>> route)
         => route.Match(
-            Some: found => result is GetResult.CustomMessage or GetResult.Timeout ? found.Then : Refused(found.Then),
+            Some: found => result is GetResult.Timeout ? found.Then : Refused(found.Then),
             None: () => result is GetResult.Nothing ? Nothing : IO.fail<T>(Fault.Of(RhinoReason.Declined, (Text, result))));
 
     private static IO<T> Chosen(GetBaseClass getter, Seq<PromptOption<T>> options)
@@ -132,23 +141,30 @@ internal sealed record Asked<T>(string Text, Option<PromptOptions<T>> Options, A
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class PromptWake {
-    private readonly Atom<Option<Error>> _failure = Atom(Option<Error>.None);
+internal sealed class PromptWake(RhinoDoc doc) {
+    private Action? _interrupt = doc.TimeoutActiveGet;
+    private Option<Error> _failure;
 
-    public Option<Error> Failure => _failure.Value;
+    internal bool Signalled => _interrupt is null;
 
-    public IO<Unit> Changed => IO.lift(() => GetBaseClass.PostCustomMessage(this)).OnMainThread;
+    internal IO<Unit> Changed => IO.lift(() => Interrupt(None));
 
-    public IO<Unit> Fail(Error error)
-        => IO.lift(() => _failure.Swap(held => held || Some(error)))
-            .Bind(held => when(held.Exists(first => ReferenceEquals(first, error)), Changed).As());
+    internal IO<Unit> Fail(Error error) => IO.lift(() => Interrupt(Some(error)));
 
-    public IO<T> Answer<T>(GetBaseClass getter, Accepts<T> accepts)
-        => Calls.Of(getter.CustomMessage).Bind(message => message switch {
-            Error error => IO.fail<T>(error),
-            var other when ReferenceEquals(other, this) => accepts.Changed.Map(static changed => changed.Then)
-                .IfNone(() => IO.fail<T>(Fault.Of(RhinoReason.Mismatched, typeof(PromptWake)))),
-            var other => accepts.Message.Map(then => then(other)).IfNone(() => IO.fail<T>(Fault.Of(RhinoReason.Mismatched, other.GetType()))),
+    internal static IO<T> Wait<T>(RhinoDoc doc, Func<PromptWake, IO<T>> wait)
+        => IO.env.Bind(scope => {
+            PromptWake wake = new(doc);
+            return IO.lift(() => scope.Token.Register(wake.Cancel)).Using(_ => IO.lift(() => wait(wake)).Flatten()
+                .Bind(value => wake._failure.Match(Some: IO.fail<T>, None: () => IO.pure(value)))
+                .Ensuring(IO.lift(() => ignore(Interlocked.Exchange(ref wake._interrupt, null)))));
+        });
+
+    private void Cancel() => ignore(MainLoop.Post(Fail(Errors.Cancelled)).RunSafe().IfFail(static error => Session.Failed(error)));
+
+    private void Interrupt(Option<Error> reason)
+        => Optional(Interlocked.Exchange(ref _interrupt, null)).Iter(end => {
+            _failure = reason;
+            end();
         });
 }
 
@@ -170,7 +186,7 @@ public static class PromptOptions {
     // --- [LOWERING]
 
     public static PromptOptions<T> Choose<T>(string name, Func<RhinoDoc, IO<T>> chosen)
-        => new() { Rows = [(getter, doc) => IO.lift(Named(name)).Bind(word => Plain(getter, word, None, hidden: false, () => chosen(doc)))] };
+        => new() { Rows = [(getter, doc) => IO.lift(ScriptValue.OptionWord(name)).Bind(word => Plain(getter, word, None, hidden: false, () => chosen(doc)))] };
 
     public static PromptOptions<T> Choose<T>(Seq<(string Name, Func<RhinoDoc, IO<T>> Chosen)> choices)
         => new() { Rows = choices.Bind(static choice => Choose(choice.Name, choice.Chosen).Rows).Strict() };
@@ -205,7 +221,7 @@ public static class PromptOptions {
                 Plain(getter, name, None, hidden: false, () => Prompt.Of(point.Name, new PointRequest { Default = start }).Ask(doc)
                     .Bind(pick => Committed(point, state, pick.Point, doc, changed))))),
             (Property<TState, System.Drawing.Color> color, Option<System.Drawing.Color> start, _, _) => Some(Row(property, current, (getter, doc, name) =>
-                use(() => new OptionColor(Conversions.Unset(start))).Bind(holder =>
+                use(() => new OptionColor(Conversions.Unset(start), allowAlpha: true)).Bind(holder =>
                     IO.lift(() => Indexed(getter.AddOptionColor(name, ref holder)))
                         .Map(index => new PromptOption<T>(index, _ => IO.lift(() => holder.CurrentValue)
                             .Bind(value => Committed(color, state, value, doc, changed))))))),
@@ -213,6 +229,7 @@ public static class PromptOptions {
                 use(() => new OptionString(Conversions.Unset(start))).Bind(holder =>
                     IO.lift(() => Indexed(getter.AddOptionString(name, ref holder)))
                         .Map(index => new PromptOption<T>(index, _ => IO.lift(() => holder.CurrentValue)
+                            .Bind(value => IO.lift(text.Domain(state).Entered(value, text.Name)))
                             .Bind(value => Committed(text, state, value, doc, changed))))))),
             (_, _, _, StateShape.Sequence or StateShape.Mapping or StateShape.Maybe or StateShape.Record) => None,
             (_, _, Domain<TValue>.Measured { Scale: var scale }, _) => Some(Row(property, current, (getter, doc, name) =>
@@ -234,9 +251,7 @@ public static class PromptOptions {
                     IO.lift(Worded(only)).Bind(word => Plain(getter, name, Some(word.Local), hidden: false, () => Committed(property, state, only, doc, changed))))),
                 [var cleared, var set] => Some(Row(property, current, (getter, doc, name) =>
                     Toggled(getter, name, (Cleared: cleared, Set: set), current.Exists(held => held.Equals(set)), value => Committed(property, state, value, doc, changed)))),
-                var items => Some(Row(property, current, (getter, doc, name) => IO.lift(items.Traverse(static item => Worded(item)).As())
-                    .Bind(words => Listed(getter, name, words, current.Bind(held => Placed(items, held)), index =>
-                        IO.lift(Conversions.Required(items.At(index))).Bind(item => Committed(property, state, item, doc, changed)))))),
+                var items => Some(Row(property, current, (getter, doc, name) => ListedValues(getter, name, items, current, item => Committed(property, state, item, doc, changed)))),
             },
         };
     }
@@ -245,7 +260,7 @@ public static class PromptOptions {
         Property<TState, TValue> property, Option<TValue> current, Func<GetBaseClass, RhinoDoc, LocalizeStringPair, IO<PromptOption<T>>> add)
         where TState : notnull where TValue : notnull
         => (getter, doc) =>
-            from name in IO.lift(Named(ScriptValue.OptionName(property)))
+            from name in IO.lift(ScriptValue.OptionWord(property))
             from option in add(getter, doc, name)
             from varied in IO.lift(() => getter.SetOptionVaries(option.Index, current.IsNone))
             select option;
@@ -277,14 +292,18 @@ public static class PromptOptions {
             .Bind(holder => IO.lift(() => Indexed(getter.AddOptionToggle(name, ref holder)))
                 .Map(index => new PromptOption<T>(index, _ => IO.lift(() => holder.CurrentValue).Bind(flag => chosen(flag ? values.Set : values.Cleared)))));
 
-    private static Option<int> Placed<TValue>(Seq<TValue> items, TValue held) where TValue : notnull
-        => items.Map(static (item, index) => (Item: item, Index: index)).Find(row => row.Item.Equals(held)).Map(static row => row.Index);
+    private static IO<PromptOption<T>> ListedValues<TValue, T>(GetBaseClass getter, LocalizeStringPair name, Seq<TValue> items, Option<TValue> current, Func<TValue, IO<T>> chosen)
+        where TValue : notnull
+        => from words in IO.lift(items.Traverse(static item => Worded(item)).As())
+           let at = current.Bind(held => items.Map(static (item, index) => (Item: item, Index: index)).Find(row => row.Item.Equals(held)).Map(static row => row.Index))
+           from option in Listed(getter, name, words, at, index => IO.lift(Conversions.Required(items.At(index))).Bind(chosen))
+           select option;
 
     private static IO<PromptOption<T>> Listed<T>(GetBaseClass getter, LocalizeStringPair name, Seq<LocalizeStringPair> words, Option<int> current, Func<int, IO<T>> chosen)
         => IO.lift(() => Indexed(getter.AddOptionList(name, words, current.IfNone(0))))
             .Map(index => new PromptOption<T>(index, option => chosen(option.CurrentListOptionIndex)));
 
-    internal static IO<PromptOption<T>> Plain<T>(GetBaseClass getter, LocalizeStringPair name, Option<string> shown, bool hidden, Func<IO<T>> chosen)
+    private static IO<PromptOption<T>> Plain<T>(GetBaseClass getter, LocalizeStringPair name, Option<string> shown, bool hidden, Func<IO<T>> chosen)
         => IO.lift(() => Indexed(getter.AddOption(name, shown.Filter(CommandLineOption.IsValidOptionValueName)
             .Map(static text => new LocalizeStringPair(text, text)).ValueUnsafe(), hidden)))
             .Map(index => new PromptOption<T>(index, _ => chosen()));
@@ -338,16 +357,26 @@ public static class PromptOptions {
 
     // --- [WORDS]
 
-    internal static Fin<LocalizeStringPair> Worded<TValue>(TValue value) where TValue : notnull
-        => Valued(ScriptValue.Of(value) switch {
+    internal static Fin<LocalizeStringPair> Worded<TValue>(TValue value) where TValue : notnull => Valued(NameOf(value));
+
+    private static string NameOf<TValue>(TValue value) where TValue : notnull
+        => ScriptValue.Of(value) switch {
             ScriptValue.Named { Value: var word } => word,
             ScriptValue.Case { Type: var type } => type.Name,
             ScriptValue.Quoted or ScriptValue.Number => Item.Named(unit, value).Name,
-        });
+        };
 
-    private static Fin<LocalizeStringPair> Valued(string word) => ScriptValue.Word(word, LocalText.Value(word).Local);
+    internal static PromptOptions<T> Choices<TValue, T>(string prompt, Seq<TValue> items, Option<TValue> current, Func<TValue, IO<T>> chosen) where TValue : notnull
+        => items.Traverse(static item => ScriptValue.OptionWord(NameOf(item)).Map(name => (Item: item, Name: name))).As().Match(
+            Succ: options => new PromptOptions<T> {
+                Rows = options.Map<Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>>>(entry =>
+                    (getter, _) => Plain(getter, entry.Name, None, hidden: false, () => chosen(entry.Item))),
+            },
+            Fail: _ => new PromptOptions<T> {
+                Rows = [(getter, _) => IO.lift(ScriptValue.OptionWord(prompt)).Bind(name => ListedValues(getter, name, items, current, chosen))],
+            });
 
-    private static Fin<LocalizeStringPair> Named(string english) => ScriptValue.Word(english, LocalText.Option(english).Local);
+    private static Fin<LocalizeStringPair> Valued(string word) => ScriptValue.ValueWord(word, LocalText.Value(word).Local);
 
     private static Fin<int> Indexed(int index) => Fault.Unless(index > 0, RhinoReason.Declined, index).Map(_ => index);
 
@@ -381,6 +410,6 @@ public static class PromptOptions {
             };
 
         private static Func<GetBaseClass, RhinoDoc, IO<PromptOption<T>>> Labeled(Command<TState> command, Func<GetBaseClass, LocalizeStringPair, IO<PromptOption<T>>> add)
-            => (getter, _) => IO.lift(command.Name.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))).Bind(Named)).Bind(name => add(getter, name));
+            => (getter, _) => IO.lift(command.Name.ToFin(Fault.Of(RhinoReason.Missing, typeof(TState))).Bind(ScriptValue.OptionWord)).Bind(name => add(getter, name));
     }
 }

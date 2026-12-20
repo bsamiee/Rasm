@@ -1,14 +1,16 @@
 using System.Numerics;
-using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Eto.Drawing;
 using Eto.Forms;
 using Rasm.Traversals;
+using Rasm.Eto.Accessibility;
+using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;
 using Rasm.Eto.Input;
+using Rasm.Eto.Rendering;
 using Rasm.Eto.Styling;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Input;
@@ -16,7 +18,6 @@ using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Rendering;
-using Rasm.Skia.Styling;
 using Rasm.Skia.Typography;
 using SkiaSharp;
 
@@ -24,38 +25,9 @@ namespace Rasm.Eto.Panes;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-public sealed partial class RasterPaneHost : IPaneHost {
+public sealed class RasterPaneHost : IPaneHost {
 
     // --- [STATE]
-
-    internal sealed class Backing(SKImageInfo format) : IDisposable {
-        private Option<Bitmap> _held;
-
-        internal Fin<Unit> Drawn(Graphics graphics, Action<SKCanvas> paint, RectangleF clip, Size logical, float scale) {
-            if (logical.Width <= 0 || logical.Height <= 0) return unit;
-            Size pixels = Size.Ceiling(logical * scale);
-            SKRectI whole = SKRectI.Create(pixels.Width, pixels.Height);
-            (Bitmap target, SKRectI stale) = _held.Filter(bitmap => bitmap.Size == pixels)
-                .Map(bitmap => (bitmap, SKRectI.Intersect(whole,
-                    SKRectI.Ceiling(SKRect.Create(clip.X * scale, clip.Y * scale, clip.Width * scale, clip.Height * scale), outwards: true))))
-                .IfNone(() => {
-                    Bitmap made = new(pixels, PixelFormat.Format32bppRgba);
-                    _held.Iter(static bitmap => bitmap.Dispose());
-                    _held = made;
-                    return (made, whole);
-                });
-            return stale.IsEmpty ? unit : Rastered(target, format, stale, scale, paint).Map(_ => {
-                graphics.ImageInterpolation = ImageInterpolation.None;
-                graphics.DrawImage(target, new RectangleF(PointF.Empty, logical));
-                return unit;
-            });
-        }
-
-        public void Dispose() {
-            _held.Iter(static bitmap => bitmap.Dispose());
-            _held = None;
-        }
-    }
 
     private sealed record FrameHold(Painting Painting, ResourceLease Lease) : IDisposable {
         public void Dispose() => Lease.Dispose();
@@ -63,7 +35,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     private sealed record Placed(Panel Clip, PixelLayout Inner, Control Control);
 
-    private sealed record Owned(FloatingForm Form, Drawable Surface, PixelLayout Layout, Backing Backing, Option<IDisposable> TextInput) : IDisposable {
+    private sealed record Owned(FloatingForm Form, Drawable Surface, PixelLayout Layout, RasterSurface Backing, Option<IDisposable> TextInput) : IDisposable {
         public void Dispose() {
             TextInput.Iter(static input => input.Dispose());
             Form.Close();
@@ -83,7 +55,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
         internal Seq<TouchShape> Touches { get; init; }
         internal bool Live { get; init; }
         internal Option<AccessibilityTree> Spoken { get; init; }
-        internal Option<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, Option<TextSession>, HashMap<Key, Control>, Unit> Spoke, Action Released)> Provider { get; init; }
+        internal Option<(Func<SKRect, AccessibilityTree, Seq<AccessibilityNotice>, HashMap<Key, Control>, Unit> PublishAccessibility, Action Released)> Provider { get; init; }
         internal Option<Owned> Window { get; init; }
     }
 
@@ -98,7 +70,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
     private readonly EnvIO _scope = EnvIO.New(token: CancellationToken.None);
     private readonly CancellationTokenSource _prefetching = new();
     private readonly SKImageInfo _format;
-    private readonly Backing _backing;
+    private readonly RasterSurface _backing;
     private readonly Painter _painter;
     private readonly PixelLayout _layout = new();
     private readonly EventHandler _rendered;
@@ -111,7 +83,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
     private Option<Window> _window;
     private Option<TextSession> _session;
     private Option<(string Id, Transfer Value)> _copied;
-    private Option<(string Id, Transfer Value, Option<Bitmap> Preview)> _dragged;
+    private Option<(string Id, Key Pane, long Generation, Transfer Value, Option<Bitmap> Preview)> _dragged;
     private HashMap<Keys, (Key Pane, KeyName Name)> _down;
     private Option<Key> _focused;
     private Option<Key> _hovered;
@@ -133,7 +105,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
         using (BitmapData data = probe.Lock())
             _format = new SKImageInfo(0, 0, (data.TranslateArgbToData(Colors.Red.ToArgb()) & 0xFF) is 0xFF ? SKColorType.Rgba8888 : SKColorType.Bgra8888,
                 data.PremultipliedAlpha ? SKAlphaType.Premul : SKAlphaType.Unpremul, s_srgb);
-        _backing = new Backing(_format);
+        _backing = new RasterSurface(_format);
         _painter = new Painter(new PaintDevice.Raster(), _format, new SKSurfaceProperties(SKPixelGeometry.Unknown));
         _rendered = (_, _) => Ticked();
         Docked = Wired(new Drawable { Content = _layout, CanFocus = true }, None, _backing);
@@ -381,7 +353,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
             }, (prior, next) => next.Window.Match(
                 Some: window => Framed(next, window),
                 None: () => Seq(prior, next).Iter(pane => ignore(Invalidated(pane, [SKRect.Create(pane.Frame.Size)])))))
-                .Bind(_ => Spoke(moved.Pane, [])),
+                .Bind(_ => PublishAccessibility(moved.Pane, [])),
             PaneChange.Painted painted => Changed(painted.Pane, pane => {
                 FrameHold nextHold = new(painted.Painting, painted.Painting.Retain());
                 pane.Held.Iter(static old => old.Dispose());
@@ -395,14 +367,14 @@ public sealed partial class RasterPaneHost : IPaneHost {
             }),
             PaneChange.Backed backed => Changed(
                 backed.Pane,
-                pane => pane with { Live = pane.Window.Exists(window => EtoAppearance.Wpf(window.Form) && Backdropped(window.Form, backed.Shapes)) },
+                pane => pane with { Live = pane.Window.Exists(window => EtoAppearance.Wpf(window.Form) && WpfBackdrop.Apply(window.Form, backed.Shapes)) },
                 (_, next) => Invalidated(next, [SKRect.Create(next.Frame.Size)])),
             PaneChange.Touchable touchable => Changed(touchable.Pane, pane => pane with { Touches = touchable.Shapes }, static (_, _) => unit),
-            PaneChange.Spoken spoken => Changed(spoken.Pane, pane => pane with { Spoken = spoken.Tree }, static (_, _) => unit).Bind(_ => Spoke(spoken.Pane, spoken.Notices)),
+            PaneChange.Spoken spoken => Changed(spoken.Pane, pane => pane with { Spoken = spoken.Tree }, static (_, _) => unit).Bind(_ => PublishAccessibility(spoken.Pane, spoken.Notices)),
             PaneChange.Placed placed => IO.lift(() => Found(placed.Pane))
                 .Bind(pane => pane.Controls.Reconciled(placed, pane.Spoken))
                 .Bind(controls => Changed(placed.Pane, pane => pane with { Controls = controls }, static (_, _) => unit))
-                .Bind(_ => Spoke(placed.Pane, [])),
+                .Bind(_ => PublishAccessibility(placed.Pane, [])),
             PaneChange.Pointing pointing => IO.lift(() => Floated.Map(static held => held.Window.Surface).Add(Docked).Iter(surface => surface.Cursor = Pointer(pointing.Cursor))),
             PaneChange.Entering entering => Directed(entering.Session.Map(static session => session.Pane), () => {
                 _session = entering.Session;
@@ -411,6 +383,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
             PaneChange.Lifted lifted => IO.lift(() => Found(lifted.Pane).Bind(pane => Lifted(pane, lifted))),
             PaneChange.Focused focused => Directed(focused.Pane, () => _focused = focused.Pane),
             PaneChange.Closed closed => IO.lift(() => Found(closed.Pane).Map(pane => {
+                _dragged.Filter(drag => drag.Pane == closed.Pane).Iter(_ => Ended());
                 _pressed.Filter(key => key == closed.Pane).Iter(_ => Released(Seated(pane).Surface));
                 Option<TextSession> nextSession = _session.Filter(session => session.Pane != closed.Pane);
                 if (nextSession != _session) {
@@ -460,12 +433,12 @@ public sealed partial class RasterPaneHost : IPaneHost {
             return Focusing(_session.Map(static session => session.Pane) || _focused);
         }));
 
-    private IO<Unit> Spoke(Key key, Seq<AccessibilityNotice> notices)
+    private IO<Unit> PublishAccessibility(Key key, Seq<AccessibilityNotice> notices)
         => IO.lift(() => (from pane in _panes.Find(key)
                           from provider in pane.Provider
                           from tree in pane.Spoken
                           let placed = toHashMap(pane.Controls.Controls.AsIterable().Select(static entry => (entry.Key, entry.Value.Control.Control)))
-                          select provider.Spoke(SKRect.Create(Seated(pane).Local, pane.Frame.Size), tree, notices, _session, placed)).IfNone(unit));
+                          select provider.PublishAccessibility(SKRect.Create(Seated(pane).Local, pane.Frame.Size), tree, notices, placed)).IfNone(unit));
 
     private IO<Unit> Changed(Key key, Func<Pane, Pane> change, Func<Pane, Pane, Unit> shown)
         => IO.lift(() => Found(key).Map(prior => {
@@ -488,7 +461,8 @@ public sealed partial class RasterPaneHost : IPaneHost {
             Window = window,
             Provider = EtoAppearance.Wpf(Docked)
                 ? WpfAccessibility.Provided(window.Map(static held => held.Layout).IfNone(_layout),
-                    input => Sent(new HostSignal.Received(opened.Pane, input)), () => Focusing(Some(opened.Pane)))
+                    input => Sent(new HostSignal.Received(opened.Pane, input)), () => Focusing(Some(opened.Pane)),
+                    () => _session.Filter(session => session.Pane == opened.Pane))
                 : None,
         });
         return generation;
@@ -496,7 +470,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     private Fin<Unit> Windowed(PaneChange.Opened opened)
         => Owner(None).ToFin(Fault.Of(SkiaReason.Refused, opened.Pane)).Bind(owner => {
-            Backing backing = new(_format);
+            RasterSurface backing = new(_format);
             PixelLayout layout = new();
             Drawable surface = Wired(new Drawable { Content = layout, CanFocus = true }, opened.Pane, backing);
             Option<IDisposable> textInput = AttachTextInput(surface);
@@ -538,66 +512,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
             _panes.Find(paneKey).Filter(held => held.Generation == generation)
                 .Iter(held => ignore(Invalidated(held, [SKRect.Create(held.Frame.Size)])));
         }));
-        EnvIO scope = EnvIO.New(token: _prefetching.Token);
-        Fin<ForkIO<Unit>> forked = _painter.Prefetch(painting, scale, Some(invalidate))
-            .Try().Run().As()
-            .Map(result => PaneHost.Observed(result, nameof(Painter.Prefetch), Some(ReportFailure)))
-            .Ensuring(IO.lift(scope.Dispose))
-            .Fork()
-            .RunSafe(scope);
-        forked.IfFail(error => {
-            scope.Dispose();
-            _ = PaneHost.Recorded(nameof(Painter.Prefetch), error, Some(ReportFailure));
-        });
-    }
-
-    // --- [WINDOWS]
-
-    private enum DWMWINDOWATTRIBUTE {
-        WINDOW_CORNER_PREFERENCE = 33,
-        SYSTEMBACKDROP_TYPE = 38,
-    }
-
-    private enum DWM_SYSTEMBACKDROP_TYPE {
-        NONE = 1,
-        TRANSIENTWINDOW = 3,
-    }
-
-    private enum DWM_WINDOW_CORNER_PREFERENCE {
-        DONOTROUND = 1,
-        ROUND = 2,
-        ROUNDSMALL = 3,
-    }
-
-    private static readonly Seq<(float Radius, DWM_WINDOW_CORNER_PREFERENCE Corner)> s_corners = [
-        (0f, DWM_WINDOW_CORNER_PREFERENCE.DONOTROUND),
-        (4f, DWM_WINDOW_CORNER_PREFERENCE.ROUNDSMALL),
-        (8f, DWM_WINDOW_CORNER_PREFERENCE.ROUND),
-    ];
-
-    [LibraryImport("dwmapi")]
-    [SupportedOSPlatform("windows")]
-    private static partial int DwmSetWindowAttribute(nint hwnd, DWMWINDOWATTRIBUTE dwAttribute, in int pvAttribute, uint cbAttribute);
-
-    [SupportedOSPlatform("windows")]
-    private static bool Backdropped(FloatingForm form, Seq<BackdropShape> shapes) {
-        float most = shapes.Map(static shape => shape.Corners.Largest).Max(0f);
-        bool glassy = shapes.Exists(static shape => shape.Backdrop switch { Backdrop.Solid => false, Backdrop.Blur or Backdrop.Glass => true });
-        ignore(OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22000)
-            && DwmSetWindowAttribute(form.NativeHandle, DWMWINDOWATTRIBUTE.WINDOW_CORNER_PREFERENCE,
-                (int)s_corners.MinBy(row => float.Abs(row.Radius - most)).Corner, sizeof(int)) >= 0);
-        return OperatingSystem.IsWindowsVersionAtLeast(10, 0, 22621)
-            && Optional(form.ControlObject as System.Windows.Window).Exists(window => {
-                System.Windows.Shell.WindowChrome chrome = Optional(System.Windows.Shell.WindowChrome.GetWindowChrome(window))
-                    .IfNone(static () => new System.Windows.Shell.WindowChrome { CaptionHeight = 0d, ResizeBorderThickness = new System.Windows.Thickness(0d) });
-                chrome.GlassFrameThickness = glassy ? System.Windows.Shell.WindowChrome.GlassFrameCompleteThickness : new System.Windows.Thickness(0d);
-                System.Windows.Shell.WindowChrome.SetWindowChrome(window, chrome);
-                if (glassy) window.SetCurrentValue(System.Windows.Controls.Control.BackgroundProperty, System.Windows.Media.Brushes.Transparent);
-                else window.InvalidateProperty(System.Windows.Controls.Control.BackgroundProperty);
-                return DwmSetWindowAttribute(form.NativeHandle, DWMWINDOWATTRIBUTE.SYSTEMBACKDROP_TYPE,
-                    (int)(glassy ? DWM_SYSTEMBACKDROP_TYPE.TRANSIENTWINDOW : DWM_SYSTEMBACKDROP_TYPE.NONE), sizeof(int)) >= 0;
-            })
-            && glassy;
+        PaneHost.Prefetch(_painter, painting, scale, invalidate, ReportFailure, _prefetching.Token);
     }
 
     // --- [CONTROLS]
@@ -632,17 +547,6 @@ public sealed partial class RasterPaneHost : IPaneHost {
     }
 
     // --- [DRAWING]
-
-    private static Fin<Unit> Rastered(Bitmap target, SKImageInfo format, SKRectI stale, float scale, Action<SKCanvas> paint) {
-        using BitmapData data = target.Lock();
-        using SKSurface? surface = SKSurface.Create(format.WithSize(target.Width, target.Height), data.Data, data.ScanWidth);
-        return Optional(surface).ToFin(Fault.Of(SkiaReason.Refused, target.Size)).Bind(held => {
-            held.Canvas.SetMatrix(data.Flipped ? SKMatrix.CreateScaleTranslation(1f, -1f, 0f, target.Height) : SKMatrix.Identity);
-            held.Canvas.ClipRect(stale);
-            held.Canvas.Scale(scale);
-            return IO.lift(() => paint(held.Canvas)).RunSafe();
-        });
-    }
 
     private void Painted(SKCanvas canvas, Seq<(Pane Pane, SKPoint Local)> panes) {
         canvas.Clear(SKColors.Transparent);
@@ -695,7 +599,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
             using ResourceLease snapshotLease = preview.Retain();
             Size size = Size.Ceiling(new SizeF(preview.Bounds.Width, preview.Bounds.Height));
             Bitmap made = new(Size.Max(new Size(1, 1), size), PixelFormat.Format32bppRgba);
-            return Rastered(made, _format, SKRectI.Create(made.Width, made.Height), 1f, canvas => {
+            return RasterSurface.Paint(made, _format, SKRectI.Create(made.Width, made.Height), 1f, canvas => {
                 canvas.Translate(-preview.Bounds.Left, -preview.Bounds.Top);
                 _ = PaneHost.Observed(
                     _painter.Draw(canvas, preview, []).RunSafe(),
@@ -705,18 +609,20 @@ public sealed partial class RasterPaneHost : IPaneHost {
         }).As().Map(image => {
             Ended();
             string id = Guid.NewGuid().ToString();
-            _dragged = (id, lifted.Transfer, image);
-            return PaneHost.PostUi(() => {
-                if (_disposed || !_panes.Find(lifted.Pane).Exists(held => held.Generation == generation)) return;
-                _dragged.Filter(held => string.Equals(held.Id, id, StringComparison.Ordinal)).Iter(held => {
-                    using DataObject data = new();
-                    Written(data, id, held.Value);
-                    held.Preview.Match(
-                        Some: bitmap => surface.DoDragDrop(data, DragEffects.All, bitmap, lifted.Preview.Map(preview =>
-                            new PointF(lifted.At.X - preview.Bounds.Left, lifted.At.Y - preview.Bounds.Top)).IfNone(PointF.Empty)),
-                        None: () => surface.DoDragDrop(data, DragEffects.All));
-                });
-            });
+            _dragged = (id, lifted.Pane, generation, lifted.Transfer, image);
+            return PaneHost.PostUi(() => _dragged.Filter(held => string.Equals(held.Id, id, StringComparison.Ordinal)).Iter(held => {
+                if (_disposed || !_panes.Find(held.Pane).Exists(current => current.Generation == held.Generation)) {
+                    Ended();
+                    return;
+                }
+
+                using DataObject data = new();
+                Written(data, id, held.Value);
+                held.Preview.Match(
+                    Some: bitmap => surface.DoDragDrop(data, DragEffects.All, bitmap, lifted.Preview.Map(preview =>
+                        new PointF(lifted.At.X - preview.Bounds.Left, lifted.At.Y - preview.Bounds.Top)).IfNone(PointF.Empty)),
+                    None: () => surface.DoDragDrop(data, DragEffects.All));
+            }));
         });
     }
 
@@ -854,23 +760,32 @@ public sealed partial class RasterPaneHost : IPaneHost {
                 ignore(Sent(new HostSignal.Received(press.Key, new InputEvent.Pointer(EditPhase.Cancel, press.At, PointerButton.Primary, 0))));
             });
 
-    private Option<(Key Pane, SKPoint At)> Aimed(Option<Key> window, PointF location, Touches takes)
-        => window.Map(key => (Pane: key, At: At(location, SKPoint.Empty)))
-           || _pressed.Bind(key => _panes.Find(key).Map(pane => (Pane: key, At: At(location, SKPoint.Empty - Seated(pane).Local))))
-           || toSeq(_panes.Filter(static pane => pane.Window.IsNone).AsIterable().OrderByDescending(static held => held.Value.Order))
-               .Map(held => (held.Key, At: At(location, SKPoint.Empty - Seated(held.Value).Local), held.Value.Touches))
-               .Find(aim => aim.Touches.Exists(shape => shape.Takes.HasFlag(takes) && shape.Holds(aim.At)))
-               .Map(static aim => (Pane: aim.Key, aim.At));
+    private Option<(Key Pane, SKPoint At)> TargetAt(Option<Key> window, PointF location, Touches takes) {
+        bool AtWindow(Key key, Pane pane) => window.Match(Some: held => held == key, None: () => pane.Window.IsNone);
+
+        SKPoint LocalAt(Pane held) => At(location, SKPoint.Empty - Seated(held).Local);
+
+        return _pressed.Bind(key => _panes.Find(key).Filter(pane => AtWindow(key, pane)).Map(pane => (Pane: key, At: LocalAt(pane))))
+            || toSeq(_panes.AsIterable().Where(held => AtWindow(held.Key, held.Value)).OrderByDescending(static held => held.Value.Order))
+                .Choose(held => {
+                    (Key key, Pane pane) = (held.Key, held.Value);
+                    SKPoint local = LocalAt(pane);
+                    return pane.Opacity > 0f && pane.Clip.Contains(local + pane.Frame.Location)
+                        && pane.Touches.Exists(shape => shape.Takes.HasFlag(takes) && shape.Holds(local))
+                        ? Some((Pane: key, At: local))
+                        : None;
+                }).Head;
+    }
 
     private Option<Key> Pointed(Option<Key> window, EditPhase phase, int clicks, MouseEventArgs args)
         => Button(args.Buttons).Match(
-            Some: button => Aimed(window, args.Location, button.Takes)
+            Some: button => TargetAt(window, args.Location, button.Takes)
                 .Filter(aim => Sent(new HostSignal.Received(aim.Pane, new InputEvent.Pointer(phase, aim.At, button, clicks) {
                     Stylus = EtoAppearance.Wpf(Docked) ? WpfStylus(args) : None,
                     Modifiers = Modifiers(args.Modifiers),
                 })))
                 .Map(static aim => aim.Pane),
-            None: () => Hovered(Aimed(window, args.Location, Touches.None), Modifiers(args.Modifiers)));
+            None: () => Hovered(TargetAt(window, args.Location, Touches.None), Modifiers(args.Modifiers)));
 
     private Option<Key> Hovered(Option<(Key Pane, SKPoint At)> aim, KeyModifiers modifiers) {
         Option<Key> left = _hovered.Filter(prior => aim.ForAll(held => held.Pane != prior));
@@ -881,11 +796,11 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     private DragEffects Dropped(Option<Key> window, EditPhase phase, DragEventArgs args)
         => (from transfer in Read(args.Data)
-            from aim in Aimed(window, args.Location, Touches.Press)
+            from aim in TargetAt(window, args.Location, Touches.Press)
             where Sent(new HostSignal.Received(aim.Pane, new InputEvent.Drop(phase, aim.At, transfer) { Modifiers = Modifiers(args.Modifiers) }))
             select args.AllowedEffects).IfNone(DragEffects.None);
 
-    private Drawable Wired(Drawable surface, Option<Key> window, Backing backing) {
+    private Drawable Wired(Drawable surface, Option<Key> window, RasterSurface backing) {
         MagnificationGesture magnified = new();
         RotationGesture rotated = new();
         surface.AllowDrop = true;
@@ -896,7 +811,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
             Seq<(Pane Pane, SKPoint Local)> panes = Surfaced(window).Strict();
             Optional(surface.ParentWindow).Iter(parent => ignore(PaneHost.Observed(
                 backing.Drawn(args.Graphics, canvas => Painted(canvas, panes), args.ClipRectangle, surface.Size, parent.LogicalPixelSize),
-                nameof(Backing.Drawn),
+                nameof(RasterSurface.Drawn),
                 Some(ReportFailure))));
             if (_frames && window.IsNone && !EtoAppearance.Wpf(surface) && !_nonWpfTickQueued) {
                 _nonWpfTickQueued = true;
@@ -942,12 +857,12 @@ public sealed partial class RasterPaneHost : IPaneHost {
             if (args.Buttons.HasFlag(MouseButtons.Primary)) Released(surface);
         };
         surface.MouseLeave += (_, args) => args.Handled = Hovered(None, Modifiers(args.Modifiers)).IsSome;
-        surface.MouseWheel += (_, args) => args.Handled = Aimed(window, args.Location, Touches.Scroll).Exists(aim => Sent(new HostSignal.Received(aim.Pane,
+        surface.MouseWheel += (_, args) => args.Handled = TargetAt(window, args.Location, Touches.Scroll).Exists(aim => Sent(new HostSignal.Received(aim.Pane,
             new InputEvent.Scroll(EditPhase.Step, aim.At, new Vector2(-args.Delta.Width, -args.Delta.Height)
                 * _line) { Modifiers = Modifiers(args.Modifiers), IsDirectionInvertedFromDevice = args.IsDirectionInverted })));
-        magnified.Activated += (_, _) => _pointed.Filter(held => held.Window == window).Bind(held => Aimed(window, held.At, Touches.Magnify))
+        magnified.Activated += (_, _) => _pointed.Filter(held => held.Window == window).Bind(held => TargetAt(window, held.At, Touches.Magnify))
             .Iter(aim => ignore(Sent(new HostSignal.Received(aim.Pane, new InputEvent.Magnify(EditPhase.Step, aim.At, magnified.Magnification)))));
-        rotated.Activated += (_, _) => _pointed.Filter(held => held.Window == window).Bind(held => Aimed(window, held.At, Touches.Magnify))
+        rotated.Activated += (_, _) => _pointed.Filter(held => held.Window == window).Bind(held => TargetAt(window, held.At, Touches.Magnify))
             .Iter(aim => ignore(Sent(new HostSignal.Received(aim.Pane, new InputEvent.Rotate(EditPhase.Step, aim.At, float.DegreesToRadians(rotated.Rotation))))));
         surface.KeyDown += (_, args) => args.Handled = Keyed(window, args);
         surface.KeyUp += (_, args) => args.Handled = Released(window, args);

@@ -6,6 +6,8 @@ using LinqToDB.Async;
 using LinqToDB.Data;
 using LinqToDB.Mapping;
 using NodaTime;
+using Rasm.Storage.Documents;
+using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 
 namespace Rasm.Storage.Records;
@@ -191,17 +193,14 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
 
     // --- [MAINTENANCE]
 
-    protected IO<Seq<MaintenanceStep>> Cleared<TId>(DataConnection db, Instant at, MaintenanceMode mode, Retention retention) {
-        return from values in Removed<CellRow<EncodedBytes>, TId>(db, mode, rows => rows.Where(row => row.ExpiresAt <= at))
-               from work in retention.FinishedWork.Map(kept => at - kept).Traverse(Finished).As()
-               select values + work.ToSeq().Flatten();
-
-        IO<Seq<MaintenanceStep>> Finished(Instant before)
-            => Removed<WorkRow, TId>(db, mode, rows => rows
-                .Where(static row => row.Status != WorkStatus.Ready && row.Status != WorkStatus.Leased)
-                .Where(row => row.UpdatedAt <= before
-                    && (row.HeldKey == null || row.DedupeFor == null || MaintenanceSql.Passed(row.UpdatedAt, row.DedupeFor, at, NodaConstants.NanosecondsPerTick))));
-    }
+    protected IO<Seq<MaintenanceStep>> Cleared<TId>(DataConnection db, Instant at, MaintenanceMode mode, Retention retention)
+        => from values in Removed<CellRow<EncodedBytes>, TId>(db, mode, rows => rows.Where(row => row.ExpiresAt <= at))
+           from work in retention.FinishedWork.Map(kept => at - kept).Traverse(before => Removed<WorkRow, TId>(
+               db,
+               mode,
+               rows => rows.Where(row => row.Status != WorkStatus.Ready && row.Status != WorkStatus.Leased && row.UpdatedAt <= before
+                   && (row.HeldKey == null || row.DedupeFor == null || MaintenanceSql.Passed(row.UpdatedAt, row.DedupeFor, at, NodaConstants.NanosecondsPerTick))))).As()
+           select values + work.ToSeq().Flatten();
 
     private IO<Seq<MaintenanceStep>> Removed<TRow, TId>(DataConnection db, MaintenanceMode mode, Func<IQueryable<TRow>, IQueryable<TRow>> spent) where TRow : class {
         int batch = db.Options.BulkCopyOptions.MaxBatchSize is > 0 and var countLimit ? countLimit : 10_000;
@@ -242,7 +241,7 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
                 .As()
                 .Bind(filter => Session(
                     SqlAccess.Read,
-                    (db, _) => IO
+                    db => IO
                         .liftAsync(env => Ordered(
                                 db.GetTable<TRow>().TagQuery(nameof(QueryIndex)).Where(filter),
                                 entity,
@@ -265,21 +264,20 @@ public abstract partial class SqlInterpreter(IO<Instant> now, SqlDialect dialect
             .As()
             .Bind(sides => Session(
                 SqlAccess.Read,
-                (db, _) => from matches in sides.Worded(db)
-                           from vectors in sides.Embedded(db)
-                           from ranked in IO.lift(SearchIndex.Fuse(mode, matches, vectors, limit, vectorMetric, tieBreaker))
-                           from hits in Read(db, highlight, id, fields, ranked)
-                           select hits,
+                db => (from matches in sides.Worded(db)
+                       from vectors in sides.Embedded(db)
+                       from ranked in IO.lift(SearchIndex.Fuse(mode, matches, vectors, limit, vectorMetric, tieBreaker))
+                       select ranked).Bind(ranked => Read(db, highlight, id, fields, ranked)),
                 Some(IsolationLevel.RepeatableRead)));
 
-        static IQueryable<TRow> Ordered(IQueryable<TRow> rows, EntityDescriptor descriptor, Expression<Func<TRow, TId>> fallback)
-            => descriptor.PrimaryKey.IsEmpty
-                ? rows.OrderBy(fallback)
-                : descriptor.PrimaryKey.Fold(rows, static (ordered, column) => {
-                    ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
-                    Expression<Func<TRow, object?>> key = Expression.Lambda<Func<TRow, object?>>(Expression.Convert(Expression.MakeMemberAccess(row, column.MemberInfo), typeof(object)), row);
-                    return ordered.ThenOrBy(key);
-                });
+        static IQueryable<TRow> Ordered(IQueryable<TRow> rows, EntityDescriptor descriptor, Expression<Func<TRow, TId>> fallback) {
+            Seq<ColumnDescriptor> keys = descriptor.PrimaryKey;
+            return keys.IsEmpty ? rows.OrderBy(fallback) : keys.Fold(rows, static (ordered, column) => {
+                ParameterExpression row = Expression.Parameter(typeof(TRow), "row");
+                Expression<Func<TRow, object?>> key = Expression.Lambda<Func<TRow, object?>>(Expression.Convert(Expression.MakeMemberAccess(row, column.MemberInfo), typeof(object)), row);
+                return ordered.ThenOrBy(key);
+            });
+        }
     }
 
     private static IO<Seq<Hit<TRow>>> Read<TRow, TId>(DataConnection db, Option<Func<string, Seq<System.Range>>> highlight, Expression<Func<TRow, TId>> rowId,

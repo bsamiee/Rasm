@@ -1,10 +1,10 @@
 using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
+using Taraz.Rhino.CallReachability;
 using Xunit;
 
 namespace Taraz.Tests.Rhino.CallReachability;
 
-public sealed class ScriptRunnerTests : CodeFixVerifier<ScriptRunnerRule, RhinoCodeFix, CSharpCodeFixTest<ScriptRunnerRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class ScriptRunnerTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task TheConcreteCommandThatDropsTheInheritedStyleOwnsTheFinding()
         => VerifyAnalyzerAsync("""

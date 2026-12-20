@@ -1,9 +1,10 @@
 using System.Linq.Expressions;
+using Eto.Forms;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.Skia;
-using Rasm.Skia.Controls;
+using Rasm.Skia.Controls.Fields;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Interfaces;
 using Rhino;
@@ -21,9 +22,9 @@ public sealed record Picked<T>(T Value, string Name) where T : notnull {
 public sealed record ObjectPicker<T>(Bound<Picked<T>> Value, Func<RhinoDoc, IO<Picked<T>>> Pick) : View.Component where T : notnull {
     public override View Drawn(Context context)
         => Picker.Drawn(Value, static picked => picked.Name, doc =>
-            IO.lift(() => Optional(EtoExtensions.WindowsFromDocument<Eto.Forms.Window>(doc).FirstOrDefault(static window => window.HasFocus)))
+            IO.lift(() => Optional(EtoExtensions.WindowsFromDocument<Window>(doc).FirstOrDefault(static window => window.HasFocus)))
                 .Bind(focused => focused.Match(
-                    Some: window => Calls.Captured<Picked<T>>(answer => IO.lift(() => window.PushPickButton((_, _) => answer(Session.Run(Pick(doc)))))),
+                    Some: window => Calls.Captured<EventArgs, Picked<T>>(picked => window.PushPickButton((_, args) => picked(args)), _ => Pick(doc)),
                     None: () => Pick(doc))));
 }
 

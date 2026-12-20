@@ -45,11 +45,11 @@ public closed record PlanarBoundary : IOperation<PlanarSubject, Shapes<Curve>> {
         => this switch {
             Convex =>
                 (from geometry in subject.Collection(conditions.Tolerances)
-                 from result in Calls.Of(() => (PolylineCurve.CreateConvexHull2d(
-                     [.. geometry.Coordinates.Select(static at => new Point2d(at.X, at.Y))], out int[] vertices), vertices))
-                 from hull in Scopes.Acquired(IO.pure(result.Value))
+                 from result in Shapes.Captured(() => (Hull: PolylineCurve.CreateConvexHull2d(
+                     [.. geometry.Coordinates.Select(static at => new Point2d(at.X, at.Y))], out int[] vertices), Vertices: vertices), static result => [result.Hull])
+                 from hull in Calls.Of(() => result.Hull)
                  from placed in Calls.Accepted(() => hull.Transform(Transform.PlaneToPlane(Plane.WorldXY, subject.Plane)))
-                 select new Shapes<Curve>(hull) { Sources = [toSeq(result.Out)] }).BracketFail(),
+                 select new Shapes<Curve>(hull) { Sources = [toSeq(result.Vertices)] }).BracketFail(),
             Concave concave =>
                 from geometry in subject.Collection(conditions.Tolerances)
                 let points = GeometryFactory.Default.CreateMultiPointFromCoords(geometry.Coordinates)
@@ -72,20 +72,12 @@ public closed record PlanarBoundary : IOperation<PlanarSubject, Shapes<Curve>> {
                 from rings in IO.lift(Calls.Each(sites, (at, index) => cells.TryGetValue(at, out Polygon? cell)
                     ? subject.Ring(cell.Shell)
                     : Fin.Fail<Polyline>(Fault.Of(RhinoReason.Repeated, subject.Points[index], index))))
-                from curves in Calls.Many<Curve>(() => rings.Map(static ring => new PolylineCurve(ring)))
-                select new Shapes<Curve>(curves) { Sources = sites.Map(static (_, index) => Seq(index)).Strict() },
+                from curves in Shapes<Curve>.Converted(rings, static ring => new PolylineCurve(ring))
+                select curves,
         };
 }
 
-public closed record PlanarEnclosure {
-    public sealed record Rectangle(Rectangle3d Bounds) : PlanarEnclosure;
-
-    public sealed record Segment(Line Line) : PlanarEnclosure;
-
-    public sealed record Single(Point3d Location) : PlanarEnclosure;
-
-    public sealed record Triangle(Triangle3d Bounds) : PlanarEnclosure;
-
+public readonly union PlanarEnclosure(Rectangle3d, Line, Point3d, Triangle3d) {
     public static IO<PlanarEnclosure> LeastArea(Tolerances tolerances, PlanarSubject subject)
         => subject.Collection(tolerances).Bind(geometry => IO.lift(Enclosure(subject, MinimumAreaRectangle.GetMinimumRectangle(geometry))));
 
@@ -98,7 +90,7 @@ public closed record PlanarEnclosure {
     public static IO<PlanarEnclosure> LeastTriangle(Tolerances tolerances, PlanarSubject subject)
         => subject.Collection(tolerances).Bind(collection => IO.lift(collection.ConvexHull() switch {
             Polygon { IsEmpty: false } hull => Triangle3d.TrySmallestEnclosingTriangle(hull.Shell.Coordinates.Select(static at => new Point2d(at.X, at.Y)), tolerances.Absolute, out Triangle3d flat)
-                ? new Triangle(new Triangle3d(
+                ? Fin.Succ<PlanarEnclosure>(new Triangle3d(
                     subject.Plane.PointAt(flat.A.X, flat.A.Y), subject.Plane.PointAt(flat.B.X, flat.B.Y), subject.Plane.PointAt(flat.C.X, flat.C.Y)))
                 : Fault.Of(RhinoReason.Declined, collection.NumPoints),
             var degenerate => Enclosure(subject, degenerate),
@@ -107,11 +99,11 @@ public closed record PlanarEnclosure {
     private static Fin<PlanarEnclosure> Enclosure(PlanarSubject subject, NetTopologySuite.Geometries.Geometry enclosure)
         => enclosure switch {
             Polygon { IsEmpty: false } polygon => Rectangle3d.CreateFromPolyline(subject.Ring(polygon.Shell)) switch {
-                { IsValid: true } rectangle => new Rectangle(rectangle),
+                { IsValid: true } rectangle => Fin.Succ<PlanarEnclosure>(rectangle),
                 _ => Fault.Of(RhinoReason.Declined, polygon.GeometryType),
             },
-            LineString { NumPoints: 2 } segment => new Segment(subject.Segment(segment)),
-            NetTopologySuite.Geometries.Point { IsEmpty: false } point => new Single(subject.World(point.Coordinate)),
+            LineString { NumPoints: 2 } segment => Fin.Succ<PlanarEnclosure>(subject.Segment(segment)),
+            NetTopologySuite.Geometries.Point { IsEmpty: false } point => Fin.Succ<PlanarEnclosure>(subject.World(point.Coordinate)),
             _ => Fault.Of(enclosure.IsEmpty ? RhinoReason.Missing : RhinoReason.Mismatched, enclosure.GeometryType),
         };
 }

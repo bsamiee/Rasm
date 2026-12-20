@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Drawing;
-using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Content;
@@ -11,6 +10,7 @@ using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Viewport;
+using Rasm.Storage.Files;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
@@ -56,16 +56,11 @@ public sealed class RenderBody {
     private readonly HostSession _owner;
     private readonly FrozenDictionary<Guid, string> _channels;
     private readonly FrozenSet<RenderPlugIn.RenderFeature> _features;
-    private readonly Lazy<Seq<Guid>> _contentTypes;
 
     internal RenderBody(RendererDefinition definition, HostSession owner) {
         (_definition, _owner) = (definition, owner);
         _channels = definition.Engine.RenderChannels.OfType<RenderChannel.Custom>().ToFrozenDictionary(static channel => channel.Id, static channel => channel.Name);
         _features = definition.Features.ToFrozenSet();
-        _contentTypes = new(() => owner.Run(
-            from product in IO.lift(owner.Product)
-            from types in Scopes.Acquired(Calls.Many(RenderContentType.GetAllAvailableTypes, minimum: 0))
-            select types.Filter(type => type.PlugInId == product).Map(static type => type.Id).Strict()).IfFail([]));
     }
 
     // --- [RENDERING]
@@ -110,8 +105,13 @@ public sealed class RenderBody {
 
     public bool AllowChooseContent(RenderContent content) => _definition.Engine.Choosable(content);
 
-    public Func<IEnumerable<Guid>, List<Guid>> UiContentTypes
-        => inherited => [.. _definition.ContentTypes(toSeq(inherited.Concat(_contentTypes.Value).Distinct()))];
+    public Func<IEnumerable<Guid>, List<Guid>> UiContentTypes => inherited => {
+        IO<Seq<Guid>> available =
+            from product in IO.lift(_owner.Product)
+            from types in Scopes.Acquired(Calls.Many(RenderContentType.GetAllAvailableTypes, minimum: 0))
+            select types.Filter(type => type.PlugInId == product).Map(static type => type.Id).Strict();
+        return [.. _definition.ContentTypes(toSeq(inherited.Union(_owner.Run(available.Bracket()).IfFail([]))))];
+    };
 
     public Func<IEnumerable<Guid>, List<Guid>> RenderSettingsSections => inherited => [.. _definition.RenderSections(toSeq(inherited))];
 
@@ -119,10 +119,12 @@ public sealed class RenderBody {
 
     public bool SupportsEditProperties => _definition.Engine.Decals.IsSome;
 
-    public (bool Shown, List<NamedValue> Properties) ShowDecalProperties(IEnumerable<NamedValue> properties)
-        => _owner.Run(_definition.Engine.Decals.Traverse(decals => decals.Edit(toSeq(properties).Strict())).As())
+    public (bool Shown, List<NamedValue> Properties) ShowDecalProperties(IEnumerable<NamedValue> properties) {
+        Seq<NamedValue> original = toSeq(properties).Strict();
+        return _owner.Run(_definition.Engine.Decals.Traverse(decals => decals.Edit(original)).As())
             .IfFail(Option<Seq<NamedValue>>.None)
-            .Match(Some: static edited => (true, edited.ToList()), None: () => (false, [.. properties]));
+            .Match(Some: static edited => (true, edited.ToList()), None: () => (false, original.ToList()));
+    }
 
     public void InitializeDecalProperties(ICollection<NamedValue> properties) => ignore(_definition.Engine.Decals.Iter(decals => decals.Defaults.Iter(properties.Add)));
 
@@ -156,7 +158,7 @@ public sealed class RenderBody {
     public void SunCustomSections(ICollection<ICollapsibleSection> sections) => ignore(_owner.Run(ViewCatalog.Sections(_definition.SunSections, sections)));
 
     public void RegisterCustomRenderSaveFileTypes(CustomRenderSaveFileTypes types)
-        => ignore(_owner.Run(_definition.SaveTypes.MapM(type => IO.lift(() => types.RegisterFileType(
+        => ignore(_owner.Run(_definition.SaveTypes.IterM(type => IO.lift(() => types.RegisterFileType(
             type.Extensions.Map(static extension => extension.Name),
             LocalText.Of(type.Description).Local,
             (fileName, includeAlpha, window) => _owner.Run(IO.lift(FilePath.From(fileName))

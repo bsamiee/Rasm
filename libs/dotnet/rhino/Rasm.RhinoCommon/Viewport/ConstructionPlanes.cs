@@ -184,7 +184,7 @@ public sealed class ConstructionPlanes : NamedTable {
             (plane, scaling) => IO.lift(Dilation(scaling)).Bind(dilation => Move(plane, scaling, dilation) >> Written(doc, plane.Name, plane, nameof(NamedChange.Import))));
 
     private static IO<Unit> Archived(RhinoDoc doc, Seq<NamedEntry> entries, File3dm archive)
-        => entries.MapM(entry => Read(doc, entry.Name).Bind(plane => IO.lift(() => archive.AllNamedConstructionPlanes.Add(plane)))).Map(unit);
+        => entries.IterM(entry => Read(doc, entry.Name).Bind(plane => IO.lift(() => archive.AllNamedConstructionPlanes.Add(plane))));
 
     internal static IO<Unit> Move(ConstructionPlane plane, Transform xform, double dilation)
         => IO.lift(() => {

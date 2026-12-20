@@ -30,6 +30,8 @@
 
     <ItemGroup Label="Memory and Concurrency">
         <PackageReference Include="CommunityToolkit.HighPerformance" />
+        <PackageReference Include="Microsoft.VisualStudio.Threading.Only" />
+        <PackageReference Include="System.Reactive" />
     </ItemGroup>
 
     <ItemGroup Label="Quantities">
@@ -84,6 +86,7 @@
         <PackageReference Include="SkiaSharp.NativeAssets.Linux" />
         <PackageReference Include="SkiaSharp.Resources" />
         <PackageReference Include="SkiaSharp.Skottie" />
+        <PackageReference Include="Svg.Animation" />
         <PackageReference Include="Svg.Custom" />
         <PackageReference Include="Svg.Model" />
         <PackageReference Include="Svg.Skia" />

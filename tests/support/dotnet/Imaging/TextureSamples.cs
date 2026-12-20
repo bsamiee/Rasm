@@ -42,9 +42,9 @@ internal static class TextureSamples {
 
     public static Vector4[] Read(IMTLTexture texture) => Read<Vector4>(texture, MTLPixelFormat.RGBA32Float, 1);
 
-    public static Half[] ReadRgba16(IMTLTexture texture) => Read<Half>(texture, MTLPixelFormat.RGBA16Float, 4);
+    public static Half[] ReadRgba16(IMTLTexture texture) => Read<Half>(texture, MTLPixelFormat.RGBA16Float, PixelSamples.Channels);
 
-    public static byte[] ReadBgra8(IMTLTexture texture) => Read<byte>(texture, MTLPixelFormat.BGRA8Unorm, 4);
+    public static byte[] ReadBgra8(IMTLTexture texture) => Read<byte>(texture, MTLPixelFormat.BGRA8Unorm, PixelSamples.Channels);
 
     private static void RequireSamples(PixelExtent extent, ReadOnlySpan<Vector4> pixels)
         => ArgumentOutOfRangeException.ThrowIfNotEqual(pixels.Length, extent.Width * extent.Height, nameof(pixels));

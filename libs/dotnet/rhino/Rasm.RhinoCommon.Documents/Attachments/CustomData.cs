@@ -1,5 +1,6 @@
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
+using Rasm.Storage.Documents;
 using Rhino;
 using Rhino.Collections;
 using Rhino.DocObjects.Custom;

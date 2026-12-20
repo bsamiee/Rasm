@@ -1,13 +1,13 @@
 using System.Reflection;
-using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Display.Modes;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
-using Rasm.Traversals;
 using Rasm.Skia.Editing;
+using Rasm.Storage.Files;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.ApplicationSettings;
 using Rhino.PlugIns;
@@ -42,7 +42,7 @@ public sealed partial class Scheme {
                    : Option<Scheme>.None;
            }).Strict()
            from available in IO.lift(Fault.Unless(!OperatingSystem.IsMacOS() || !names.IsEmpty, RhinoReason.Unavailable, (active, folder)))
-           select names.Exists(name => name == active) ? names : names.Add(active);
+           select toSeq(names.Add(active).Distinct()).Strict();
 
     public string FolderName => NamePart.Create(Prefix + _value).To();
 
@@ -87,16 +87,14 @@ public sealed record SchemeDefinition {
                from themes in unless(Themes.IsEmpty, RhinoTheme.Following(Themes)).As()
                from started in FirstStart.IterM(identity).Scoped()
                let recorded = record.Write(edition)
-               from applied in Layout.Match(
-                   Some: layout => Restored(layout, recorded),
-                   None: () => recorded)
+               from applied in Layout.Map(layout => Restored(layout, recorded)).IfNone(recorded)
                select unit).As()
            from loaded in Load.IterM(identity).Scoped()
            select unit;
 
     private static IO<Unit> Restored(WindowLayout layout, IO<Unit> recorded)
         => (from pending in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-            let restore = IO.lift(static () => Optional(RhinoDoc.ActiveDoc).Filter(static doc => !doc.IsHeadless && !doc.IsClosing))
+            let restore = CommandMenu.ActiveDocument
                 .Bind(active => active.Traverse(doc => layout.Restore(doc) >> recorded >> Scopes.Clear(pending)).As().Map(unit))
             from watched in Scopes.Replace(pending, (HostLifecycle.Initialized + DocumentEvents.Activated.Signal()).PerTurn()
                 .Within(_ => restore))

@@ -15,13 +15,13 @@ inline void activated(const Operation operation, Bias bias, Output output, const
     auto values = operation.template get_destination_cooperative_tensor<Input, Weights, float>();
     values.load(bias);
     accumulate(operation, values);
-    const auto activate = [&](const short index) {
-        const float value = values[index];
-        return values[index] = metal::select(value, value * slope, value < 0.0F);
-    };
-    each(0U, uint(values.get_capacity()), 1U, [&](const uint lane) {
+    each(0U, slope == 1.0F ? 0U : uint(values.get_capacity()), 1U, [&](const uint lane) {
         const short index = short(lane);
-        return values.is_valid_element(index) ? activate(index) : 0.0F;
+        const auto leaky_relu = [&] {
+            const float value = values[index];
+            return values[index] = value < 0.0F ? value * slope : value;
+        };
+        return values.is_valid_element(index) ? leaky_relu() : 0.0F;
     });
     values.store(output);
 }
@@ -70,7 +70,7 @@ inline void activated(const Operation operation, Bias bias, Output output, const
     mpp::tensor_ops::convolution2d<shape, metal::execution_simdgroups<feature_simdgroups>> convolution;
     convolution.set_offsets(shape.kernel_dimensions / 2);
     const auto spatial = [&](const auto operation, auto& values) {
-        each(0U, uint(input.get_extent(0)), feature_inputs, [&](const uint start) __attribute__((noinline)) {
+        each(0U, uint(input.get_extent(0)), uint(shape.source_dimensions.x), [&](const uint start) __attribute__((noinline)) {
             auto patch = input.slice(int(start), first.x, first.y, layer);
             auto bank = weights.slice(channel, int(start), 0, 0);
             operation.run(patch, bank, values);

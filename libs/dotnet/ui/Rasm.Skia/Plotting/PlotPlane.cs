@@ -22,15 +22,12 @@ public sealed record PlotChannel(Key Id, PhysicalAxis Along) {
     public Option<string> Unit { get; init; }
 
     public bool Compatible(PlotChannel other)
-        => Id == other.Id && Along == other.Along
-            && Unit.Match(
-                Some: left => other.Unit.Exists(right => string.Equals(left, right, StringComparison.OrdinalIgnoreCase)),
-                None: () => other.Unit.IsNone);
+        => Id == other.Id && Along == other.Along && Axis.SameUnit(Unit, other.Unit);
 
     internal bool Compatible(PlotPlane plane, Option<PlotChannel> target)
         => target.Match(
             Some: Compatible,
-            None: () => plane.Dimension(Along).Exists(axis => Unit.ForAll(unit => axis.Unit.Exists(value => string.Equals(unit, value, StringComparison.OrdinalIgnoreCase)))));
+            None: () => plane.Dimension(Along).Exists(axis => Unit.IsNone || Axis.SameUnit(Unit, axis.Unit)));
 }
 
 public closed record PlotPlane : IInterpolated<PlotPlane> {
@@ -79,6 +76,18 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
     public Option<PlotPlane> Scaled(Vector2 from, Vector2 to, Vector2 factors) => Over((along, axis) => axis.Domain.Scaled(along.Of(from), along.Of(to), along.Of(factors)).Bind(axis.WithDomain));
 
     public Option<PlotPlane> WithDomain(PhysicalAxis along, AxisRange domain) => Over((held, axis) => held == along ? axis.WithDomain(domain) : Some(axis));
+
+    public Option<PlotPlane> WithBounds(SKRect bounds, Option<Factor> aspect = default) {
+        SKRect box = bounds.Standardized;
+        Vector2 middle = new(box.MidX, box.MidY);
+        Vector2 size = new(box.Width, box.Height);
+        Vector2 extent = aspect.Fold(size, static (given, ratio) => Vector2.Max(given, new Vector2(given.Y * (float)ratio, given.X / (float)ratio)));
+        return Over((along, axis) => {
+            float center = along.Of(middle);
+            float half = float.CopySign(along.Of(extent) / 2f, axis.Domain.Span);
+            return AxisRange.Validated(center - half, center + half).ToOption().Bind(axis.WithDomain);
+        });
+    }
 
     public Option<PlotPlane> Toward(PlotPlane to, float progress)
         => to.Over((along, _) => Dimension(along)).Filter(same => same == this).Bind(_ => Over((along, axis) => to.Dimension(along).Bind(other => axis.Toward(other, progress))));
@@ -210,13 +219,24 @@ public closed record PlotPlane : IInterpolated<PlotPlane> {
         y.TryCopyFrom(up);
     }
 
-    internal static RefEnumerable<float> Lane(Span<Vector2> points, PhysicalAxis along)
+    private static RefEnumerable<float> Lane(Span<Vector2> points, PhysicalAxis along)
         => RefEnumerable<float>.DangerousCreate(ref Unsafe.Add(ref MemoryMarshal.GetReference(MemoryMarshal.Cast<Vector2, float>(points)), along.Key), points.Length, 2);
 
     public sealed record Cartesian(Axis X, Axis Y) : PlotPlane {
         public static Cartesian Unit { get; } = new(new Axis.Linear(AxisRange.Unit), new Axis.Linear(AxisRange.Unit));
 
         public Option<Factor> FrameAspect { get; init; }
+
+        public static Fin<Cartesian> FromBounds(SKRect bounds, Option<PhysicalAxis> reversed = default) {
+            return (DomainOf(PhysicalAxis.Horizontal), DomainOf(PhysicalAxis.Vertical))
+                .Apply(static (across, up) => new Cartesian(new Axis.Linear(across), new Axis.Linear(up))).As();
+
+            Fin<AxisRange> DomainOf(PhysicalAxis axis) {
+                float start = axis.Of(bounds.Location);
+                float end = axis.End(bounds);
+                return reversed.Exists(held => held == axis) ? AxisRange.Validated(end, start) : AxisRange.Validated(start, end);
+            }
+        }
     }
 
     public sealed record Track(PhysicalAxis Along, Axis Axis) : PlotPlane {

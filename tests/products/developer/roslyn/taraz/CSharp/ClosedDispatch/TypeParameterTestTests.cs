@@ -1,12 +1,11 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ClosedDispatch;
 
-public sealed class TypeParameterTestTests : CodeFixVerifier<TypeParameterTestRule, CSharpCodeFix, CSharpCodeFixTest<TypeParameterTestRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class TypeParameterTestTests : CSharpRuleTest<TypeParameterTestRule> {
     [Fact]
-    public Task OnlyConcreteDispatchOnATypeParameterNeedsAStaticVirtualMember()
+    public Task OnlyConcreteDispatchThroughAnOwnedConstraintIsReported()
         => VerifyAnalyzerAsync(
             """
         internal abstract record Stage;

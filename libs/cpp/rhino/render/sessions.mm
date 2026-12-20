@@ -30,21 +30,6 @@ namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-constexpr auto session_statuses = values::Correspondence{
-    values::Row{.encoded = rhino_render_session_status_quiescent, .decoded = IRhRdkRenderSession::Status::Quiescent},
-    values::Row{.encoded = rhino_render_session_status_initializing, .decoded = IRhRdkRenderSession::Status::Initializing},
-    values::Row{.encoded = rhino_render_session_status_rendering, .decoded = IRhRdkRenderSession::Status::Rendering},
-    values::Row{.encoded = rhino_render_session_status_paused, .decoded = IRhRdkRenderSession::Status::Paused},
-    values::Row{.encoded = rhino_render_session_status_completed, .decoded = IRhRdkRenderSession::Status::Completed},
-    values::Row{.encoded = rhino_render_session_status_canceled, .decoded = IRhRdkRenderSession::Status::Canceled},
-    values::Row{.encoded = rhino_render_session_status_aborted, .decoded = IRhRdkRenderSession::Status::Aborted},
-    values::Row{.encoded = rhino_render_session_status_failed, .decoded = IRhRdkRenderSession::Status::Failed},
-    values::Row{.encoded = rhino_render_session_status_reusing, .decoded = IRhRdkRenderSession::Status::Reusing},
-    values::Row{.encoded = rhino_render_session_status_disposed, .decoded = IRhRdkRenderSession::Status::Disposed},
-    values::Row{.encoded = rhino_render_session_status_deleted, .decoded = IRhRdkRenderSession::Status::Deleted},
-    values::Row{.encoded = rhino_render_session_status_waiting, .decoded = IRhRdkRenderSession::Status::Waiting}
-};
-
 constexpr auto session_orders = values::Correspondence{
     values::Row{.encoded = rhino_render_session_order_most_recent, .decoded = frs_most_recent}, values::Row{.encoded = rhino_render_session_order_oldest, .decoded = frs_oldest}
 };
@@ -137,18 +122,25 @@ auto launched(CRhinoRenderPlugIn& renderer, CRhinoDoc& doc, rhino_render_region_
     constexpr auto flags = session_flags(frs_most_recent, true, true);
     const auto engine = renderer.PlugInID();
     const auto serial = doc.RuntimeSerialNumber();
-    const auto matches = [&](const IRhRdkRenderSession& candidate) { return candidate.RhinoDocSerialNumber() == serial && candidate.RenderEngineId() == engine; };
-    const auto latest = [&] { return values::borrowed(RhRdkFindRenderSession(engine, flags)); };
-    auto before = shown_sessions(doc, matches) | std::views::transform(&IRhRdkRenderSession::RenderSessionId) | std::ranges::to<std::vector>();
-    before.append_range(latest().transform(&IRhRdkRenderSession::RenderSessionId));
-    return start(renderer, doc, output, request).transform([&](CRhinoCommand::result code) {
-        const auto eligible = [&](const IRhRdkRenderSession& candidate) { return matches(candidate) && !std::ranges::contains(before, candidate.RenderSessionId()); };
-        const auto found = [&] {
-            return kept(latest(), eligible).or_else([&] {
-                return values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)).and_then([&](const CRhinoDoc& related) { return unique_session(related, eligible); });
-            });
+    const auto candidates = [&](const CRhinoDoc& document) {
+        const auto matches = [&](const IRhRdkRenderSession& candidate) {
+            using enum IRhRdkRenderSession::Status;
+            const auto status = candidate.GetStatus();
+            return candidate.RhinoDocSerialNumber() == serial && candidate.RenderEngineId() == engine && status != Disposed && status != Deleted;
         };
-        const auto id = code == CRhinoCommand::success ? found().transform(&IRhRdkRenderSession::RenderSessionId).value_or(ON_nil_uuid) : ON_nil_uuid;
+        const auto latest = kept(values::borrowed(RhRdkFindRenderSession(engine, flags)), matches);
+        return std::views::concat(shown_sessions(document, matches), latest) | std::views::transform(&IRhRdkRenderSession::RenderSessionId) | std::ranges::to<std::vector>();
+    };
+    const auto before = candidates(doc);
+    return start(renderer, doc, output, request).transform([&](CRhinoCommand::result code) {
+        const auto identify = [&](const CRhinoDoc& related) {
+            const auto after = candidates(related);
+            auto fresh = after | std::views::filter([&](const ON_UUID& id) { return !std::ranges::contains(before, id); });
+            const auto first = fresh.begin();
+            return first != fresh.end() && std::ranges::all_of(fresh, [&](const ON_UUID& other) { return other == *first; }) ? *first : ON_nil_uuid;
+        };
+        const auto reference = code == CRhinoCommand::success ? values::borrowed(CRhinoDoc::FromRuntimeSerialNumber(serial)) : std::nullopt;
+        const auto id = reference.transform(identify).value_or(ON_nil_uuid);
         return rhino_render_launch{.session = std::bit_cast<rhino_uuid>(id), .command_result = static_cast<std::uint32_t>(code)};
     });
 }
@@ -185,7 +177,7 @@ extern "C" rhino_status rhino_render_session_read(const rhino_render_session_req
                 .and_then([&](const IRhRdkRenderSession& held) {
                     const auto current = held.GetStatus();
                     return values::require(asked.document == 0U || held.RhinoDocSerialNumber() == asked.document, values::Rhino_error::missing)
-                        .and_then([&] { return values::present(session_statuses.encode(current), values::Rhino_error::unsupported); })
+                        .and_then([&] { return encoded<rhino_render_session_status>(current); })
                         .transform([&](rhino_render_session_status status) {
                             return rhino_render_session{
                                 .id = std::bit_cast<rhino_uuid>(held.RenderSessionId()),

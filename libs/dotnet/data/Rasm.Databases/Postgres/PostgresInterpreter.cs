@@ -3,7 +3,6 @@ using System.Data;
 using System.Globalization;
 using System.Linq.Expressions;
 using System.Text.Json;
-using JasperFx;
 using JasperFx.Events;
 using JasperFx.Events.Projections;
 using LinqToDB;
@@ -19,12 +18,12 @@ using Npgsql;
 using Npgsql.Replication;
 using NpgsqlTypes;
 using Pgvector;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Records;
+using Rasm.Storage.Watching;
 using Rasm.Traversals;
 using Weasel.Core;
-using Weasel.Core.Migrations;
 using Weasel.Postgresql;
-using Weasel.Postgresql.Tables;
 
 namespace Rasm.Databases.Postgres;
 
@@ -106,14 +105,31 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             .Bind(open => Lock((NpgsqlConnection)open, db, held => run(held, at))), scope: scope);
 
     private IO<T> Lock<T>(NpgsqlConnection connection, DataConnection db, Func<DataConnection, IO<T>> body)
-        => from direct in PostgresSources.VerifyDirectSession(connection)
+        => from direct in PostgresSources.VerifyDirect(connection)
            let key = unchecked((int)ContentKeys.Of("schema", hash => hash.Text(Sources.Address.DatabaseSchema)))
-           from locked in Run(db, $"SET lock_timeout = '{Milliseconds(Sources.Address.Limits.Lock)}'; SET statement_timeout = 0; SET transaction_timeout = 0")
-               .Bind(_ => IO.liftAsync(env => connection.GetGlobalLock(key, env.Token).ToUnit()).Using(
+           let limits = Seq(
+               (Name: "lock_timeout", Value: Milliseconds(Sources.Address.Limits.Lock)),
+               (Name: "statement_timeout", Value: "0"), (Name: "transaction_timeout", Value: "0"))
+           from prior in Settings(db, limits)
+           from locked in IO.liftAsync(env => connection.GetGlobalLock(key, env.Token).ToUnit()).Using(
                    _ => body(db).Bind(result => Noted(db).Map(_ => result)),
-                   _ => IO.liftAsync(() => connection.ReleaseGlobalLock(key, CancellationToken.None).ToUnit())))
-               .Ensuring(Run(db, "RESET lock_timeout; RESET statement_timeout; RESET transaction_timeout"))
+                   _ => IO.liftAsync(() => connection.ReleaseGlobalLock(key, CancellationToken.None).ToUnit()))
+               .Ensuring(Settings(db, toSeq(prior)))
            select locked;
+
+    private static IO<(string Name, string Value)[]> Settings(DataConnection db, Seq<(string Name, string Value)> changes)
+        => IO.liftAsync(env => db.QueryToArrayAsync(
+            static row => (Name: row.GetString(0), Value: row.GetString(1)),
+            """
+            WITH previous AS MATERIALIZED (
+                SELECT name, current_setting(name) AS value, requested
+                FROM unnest(@names, @values) AS changes(name, requested)
+            )
+            SELECT name, value, set_config(name, requested, false) FROM previous
+            """,
+            env.Token,
+            new DataParameter("names", changes.Map(static change => change.Name).ToArray()),
+            new DataParameter("values", changes.Map(static change => change.Value).ToArray())));
 
     // --- [POSITIONS]
 
@@ -192,56 +208,8 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
         };
     }
 
-    // --- [SCHEMA]
-
-    private static readonly PostgresqlMigrator s_migrator = new() { BuildIndexesConcurrentlyOnAlter = true };
-    private static readonly DefaultMigrationLogger s_migrations = new(TextWriter.Null);
-
     protected override Fin<IO<IO<Seq<SchemaStep>>>> Reconcile(SchemaMode mode)
-        => PostgresSchema.Read(Sources).Bind(schema => Locked((db, at) => {
-            NpgsqlConnection connection = (NpgsqlConnection)db.OpenDbConnection();
-            (ISchemaObject[] Objects, HashMap<Table, TablePlan> Plans) declared = schema.Declared();
-            ILookup<CheckPhase, string> checks = schema.Checks(at, connection.Database, declared.Objects);
-
-            IO<SchemaMigration> Determine(ISchemaObject[] objects) => IO.liftAsync(env => SchemaMigration.DetermineAsync(connection, s_migrator, env.Token, objects));
-
-            IO<Seq<PlanRow>> Read(CheckPhase phase) => QueryUnion<PlanRow>(db, toSeq(checks[phase]));
-
-            IO<Seq<SchemaStep>> ApplyPhase(CheckPhase phase)
-                => from rows in Read(phase)
-                   from allowed in IO.lift(StoreSchema.Gate(mode, rows.Bind(static row => row.ToSteps()).Strict()))
-                   from executed in rows.Bind(static row => toSeq(row.Sql)).MapM(sql => Run(db, sql))
-                   select allowed;
-
-            IO<Seq<SchemaStep>> Apply(Seq<PlanRow> before, Seq<SchemaStep> changes, SchemaMigration dry, Seq<SchemaStep> steps)
-                => from settled in before.IsEmpty
-                       ? IO.pure((Migration: dry, Steps: steps))
-                       : (from executed in before.Bind(static row => toSeq(row.Sql)).MapM(sql => Run(db, sql))
-                          from migration in Determine(declared.Objects)
-                          let compared = PostgresSchema.Compare(migration, declared.Plans, s_migrator)
-                          from valid in IO.lift(Fault.Unless(compared.Repartitions.IsEmpty, StorageReason.SchemaBlocked, compared.Repartitions))
-                          from allowed in IO.lift(StoreSchema.Gate(mode, compared.Steps))
-                          select (Migration: migration, Steps: allowed))
-                   from applied in when(settled.Migration.Difference is not SchemaPatchDifference.None,
-                       IO.liftAsync(env => s_migrator.ApplyAllAsync(connection, settled.Migration, AutoCreate.CreateOrUpdate, s_migrations, env.Token).ToUnit()))
-                   from created in ApplyPhase(CheckPhase.Partition)
-                   from analyzed in schema.Tables.Choose(static table => table.Analyze).MapM(sql => Run(db, sql))
-                   from indexed in ApplyPhase(CheckPhase.Define)
-                   from linked in ApplyPhase(CheckPhase.Reference)
-                   from reloaded in Sources.Reloaded()
-                   select changes + settled.Steps + created + indexed + linked;
-
-            return from retired in Read(CheckPhase.Retire)
-                   let live = retired.IsEmpty ? declared : schema.Declared(toSet(retired.Map(static row => row.Subject)))
-                   from dry in Determine(live.Objects)
-                   let comparison = PostgresSchema.Compare(dry, live.Plans, s_migrator)
-                   let before = retired + comparison.Repartitions
-                   let changes = before.Bind(static row => row.ToSteps()).Strict()
-                   from tail in QueryUnion<PlanRow>(db, toSeq(checks[CheckPhase.Partition].Concat(checks[CheckPhase.Define]).Concat(checks[CheckPhase.Reference])))
-                   from allowed in IO.lift(StoreSchema.Gate(mode, (changes + comparison.Steps + tail.Bind(static row => row.ToSteps())).Strict()))
-                   from result in mode is SchemaMode.PlanOnly || allowed.IsEmpty ? IO.pure(allowed) : Apply(before, changes, dry, comparison.Steps)
-                   select result;
-        }));
+        => PostgresSchema.Read(Sources).Bind(schema => Locked((db, at) => schema.Reconcile(Sources, db, at, mode)));
 
     protected override Fin<IO<IO<Seq<MaintenanceStep>>>> Maintain(MaintenanceMode mode, Retention retention)
         => from upkeep in PostgresMaintenance.Run(Sources, mode, retention, (access, read) => Opened(access, None, read))
@@ -383,6 +351,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
 
     protected override Fin<IO<IO<Unit>>> RebuildIndex<TRow>()
         => from indexed in Indexed<TRow>()
+           from supported in indexed.Vectors.Traverse(static spec => PostgresSchema.VectorMethod(spec.Kind)).As()
            let table = PostgresSources.Named(indexed.Entity).ToString()
            let indexes = indexed.Lexical.Map(static side => (Name: side.Index, Train: false))
                + indexed.Vectors.Map(spec => (Name: PostgresSources.Qualified(indexed.Entity, spec.Name), Train: spec.Kind is VectorIndexKind.IvfFlat))
@@ -455,17 +424,11 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                let exact = $"({{0}} {exactOp} {{1}})"
                let exactForced = $"(({{0}} {exactOp} {{1}}) + 0.0)"
                let masked = $"{PostgresSchema.Masked(spec, "{0}")} {(spec.Quantization is VectorQuantization.Bit ? "<~>" : exactOp)} {PostgresSchema.Masked(spec, "{1}")}"
-               let tuning = searchMode switch {
-                   VectorSearchMode.Exact => Seq<(string Name, string Expression)>(),
-                   VectorSearchMode.Approximate => spec.Kind switch {
-                       VectorIndexKind.Hnsw => Seq(("hnsw.ef_search", int.Clamp(depth, 40, 1000).ToString(CultureInfo.InvariantCulture)), ("hnsw.iterative_scan", "'relaxed_order'")),
-                       VectorIndexKind.IvfFlat => Seq(
-                           ("ivfflat.iterative_scan", "'relaxed_order'"),
-                           ("ivfflat.probes", PostgresSchema.Probes(
-                               SqlCheck.Regclass(PostgresSources.Qualified(entity, spec.Name)), SqlCheck.Regclass(PostgresSources.Named(entity).ToString()), depth))),
-                   },
+               from tuning in Tuning(spec)
+               let orderExpr = searchMode switch {
+                   VectorSearchMode.Exact => exactForced,
+                   VectorSearchMode.Approximate => masked,
                }
-               let orderExpr = searchMode switch { VectorSearchMode.Exact => exactForced, VectorSearchMode.Approximate => masked }
                select new Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>(db =>
                    from tuned in Tuned(db, tuning)
                    from found in IO.liftAsync(env => Kept(db, predicate)
@@ -476,6 +439,20 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                        .OrderBy(static hit => hit.Distance)
                        .ToArrayAsync(env.Token))
                    select toSeq(found).Map(hit => (hit.Row, SearchIndex.Similarity(spec.Metric, hit.Distance))));
+
+        Fin<Seq<(string Name, string Expression)>> Tuning(SchemaSpec<TRow>.Vector spec)
+            => (searchMode, spec.Kind) switch {
+                (VectorSearchMode.Exact, VectorIndexKind.Hnsw or VectorIndexKind.IvfFlat) => Seq<(string Name, string Expression)>(),
+                (VectorSearchMode.Approximate, VectorIndexKind.Hnsw) => Seq(
+                    ("hnsw.ef_search", int.Clamp(depth, 40, 1000).ToString(CultureInfo.InvariantCulture)),
+                    ("hnsw.iterative_scan", "'relaxed_order'")),
+                (VectorSearchMode.Approximate, VectorIndexKind.IvfFlat) => Seq(
+                    ("ivfflat.iterative_scan", "'relaxed_order'"),
+                    ("ivfflat.probes", PostgresSchema.Probes(
+                        SqlCheck.Regclass(PostgresSources.Qualified(entity, spec.Name)), SqlCheck.Regclass(PostgresSources.Named(entity).ToString()), depth))),
+                (VectorSearchMode.Exact or VectorSearchMode.Approximate, VectorIndexKind.DiskAnn or VectorIndexKind.Flat)
+                    => Fault.Of(StorageReason.Unsupported, (Mode: searchMode, spec.Kind)),
+            };
     }
 
     private static IQueryable<TRow> Kept<TRow>(DataConnection db, Option<Expression<Func<TRow, bool>>> predicate) where TRow : class
@@ -496,7 +473,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
         IO<string> Prepared(Option<ReplicationIdentity> established)
             => Opened(SqlAccess.Direct, None, db =>
                 from connection in IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token)).Map(static open => (NpgsqlConnection)open)
-                from direct in PostgresSources.VerifyDirectPrimary(connection)
+                from direct in PostgresSources.VerifyDirect(connection, primary: true)
                 from slot in Scalar<string>(db, $"SELECT {PostgresSources.Slot(Sources.Address, subscriber)}")
                 from existing in IO.liftAsync(env => db.QueryToArrayAsync(
                     static row => row.IsDBNull(0) ? Option<string>.None : Some(row.GetString(0)),

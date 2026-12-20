@@ -164,7 +164,8 @@ inline auto display_list_of(std::uint32_t count, std::uint32_t components, Deter
                         .readout_style = 0U,
                         .rank = 0U,
                         .frame_kind = rhino_frame_kind_model,
-                        .flags = rhino_part_flags_none
+                        .flags = rhino_part_flags_none,
+                        .id = std::uint64_t{index} + 1U
                     };
                 },
                 std::views::indices(count),

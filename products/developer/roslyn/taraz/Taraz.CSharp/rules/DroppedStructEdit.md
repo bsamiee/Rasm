@@ -1,8 +1,10 @@
 # [TRZ3048]
 
-Struct method runs on a dropped copy, hold the value in a local first.
+Struct mutation on a discarded copy.
 
-Calls on `in` parameters, readonly fields and readonly references edit defensive copies, and properties, method results and unboxing conversions give temporary ones. Methods with a source body report when they write the receiver or call a method that does. Referenced assemblies expose no body, so a method there reports when it returns nothing or a `bool`, no parameter can take its output, and its struct holds no reference. A `ReceiverEdit` row in an additional file named `MemberRoles.txt` or `MemberRoles.<name>.txt` adds a method that also edits an argument. Structs holding a native pointer stay silent.
+A mutation on an `in` parameter, readonly field or readonly reference can change a defensive copy. A property, method result, unboxing conversion or `foreach` iteration variable can supply a temporary copy.
+
+The rule follows writes through method bodies and recognizes framework operations with documented receiver mutations. A `ReceiverEdit` entry in `MemberRoles.txt` or `MemberRoles.<name>.txt` identifies additional methods. Structs that hold native pointers can change the underlying storage through a copy.
 
 ## [01]-[REPORTS]
 
@@ -14,6 +16,5 @@ static void Shift(in Point3d point, Transform transform) => point.Transform(tran
 ## [02]-[KEEPS]
 
 ```csharp
-Point3d start = curve.PointAtStart;
-start.Transform(transform);
+static void Shift(ref Point3d point, Transform transform) => point.Transform(transform);
 ```

@@ -1,3 +1,4 @@
+using Rasm.RhinoCommon.Widgets.Drawing;
 using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Grasshopper2.Data.Meta;
@@ -77,8 +78,8 @@ internal sealed record WidgetPreview(
             new WidgetStyle {
                 Stroke = Some(line),
                 Width = ScalarOf(width),
-                Dash = dashes.Bind(static dash => dash.Count == 2 ? Some(((double)dash[0], (double)dash[1]))
-                    : dash.IsSolid ? Some((0d, 0d)) : None),
+                Dash = dashes.Map(static dash => dash.IsSolid ? DashPattern.Solid
+                    : DashPattern.Validated(toSeq(Enumerable.Range(0, dash.Count)).Map(index => (double)dash[index])).ThrowIfFail()),
             },
             new WidgetStyle {
                 Stroke = Some(pin),
@@ -161,8 +162,8 @@ internal sealed record WidgetPreview(
                  from prior in _listeners.Exchange(held => held.Add(token, deliver))
                  from attached in when(prior.IsEmpty, IO.lift(() => RhinoApp.Idle += Observed)).As()
                  select token).OnMainThread,
-                token => (from rest in _listeners.Exchange(held => held.Remove(token)).Map(held => held.Remove(token))
-                          from detached in when(rest.IsEmpty, IO.lift(() => RhinoApp.Idle -= Observed) >> _seen.Exchange(static _ => None).Map(unit)).As()
+                token => (from prior in _listeners.Exchange(held => held.Remove(token))
+                          from detached in when(prior.Count == 1 && prior.ContainsKey(token), IO.lift(() => RhinoApp.Idle -= Observed) >> _seen.Exchange(static _ => None).Map(unit)).As()
                           select unit).OnMainThread).Map(unit);
 
         private void Observed(object? sender, EventArgs args)

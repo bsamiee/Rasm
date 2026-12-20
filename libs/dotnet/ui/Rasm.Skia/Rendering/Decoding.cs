@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using Rasm.Skia.Layout;
@@ -27,79 +28,6 @@ internal closed record ArtKey {
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal closed record LoadedMedia : IDisposable {
-
-    // --- [FACTS]
-
-    internal bool Animated
-        => this switch {
-            Svg { Document.HasAnimations: var animated } => animated,
-            Lottie => true,
-        };
-
-    internal Option<SKPicture> Still
-        => this switch {
-            Svg { Document: var document } => Optional(document.Picture),
-            Lottie => None,
-        };
-
-    internal long ApproximateBytes
-        => this switch {
-            Svg svg => svg.Still.Map(static picture => Math.Max(4096L, picture.ApproximateBytesUsed)).IfNone(4096L),
-            Lottie => 65536L,
-        };
-
-    private SKRect Bounds
-        => this switch {
-            Svg svg => svg.Still.Map(static art => art.CullRect).IfNone(SKRect.Empty),
-            Lottie { Motion: var motion } => SKRect.Create(motion.Size),
-        };
-
-    internal SKRect Fitted(SKRect box) => ImageFit.Contain.Fitted(box, Bounds.Size);
-
-    // --- [PLAYBACK]
-
-    internal Unit Seek(NodaTime.Duration now)
-        => this switch {
-            Svg { Document: { HasAnimations: true } document } => fun(() => document.SetAnimationTime(now.ToTimeSpan()))(),
-            Svg => unit,
-            Lottie lottie => fun(() => lottie.Motion.SeekFrame(lottie.FrameAt(now)))(),
-        };
-
-    internal Unit Draw(SKCanvas canvas, SKRect into, NodaTime.Duration now, Option<SKPaint> tint) {
-        _ = Seek(now);
-        using SKAutoCanvasRestore restore = new(canvas);
-        SKRect bounds = Bounds;
-        canvas.Concat(ImageFit.Mapping(bounds, into));
-        return this switch {
-            Svg => Still.Iter(art => canvas.DrawPicture(art, tint.ValueUnsafe())),
-            Lottie { Motion: var motion } => Played(canvas, tint, motion, bounds),
-        };
-    }
-
-    public void Dispose() {
-        IDisposable owned = this switch {
-            Svg { Document: var document } => document,
-            Lottie { Motion: var motion } => motion,
-        };
-        owned.Dispose();
-    }
-
-    private static Unit Played(SKCanvas canvas, Option<SKPaint> tint, Animation motion, SKRect bounds) {
-        tint.Iter(washed => canvas.SaveLayer(bounds, washed));
-        motion.Render(canvas, bounds);
-        return unit;
-    }
-
-    // --- [CASES]
-
-    internal sealed record Svg(SKSvg Document) : LoadedMedia;
-
-    internal sealed record Lottie(Animation Motion) : LoadedMedia {
-        internal double FrameAt(NodaTime.Duration now) => Math.Floor(Decoded.Phase(now, Motion.Duration.ToDuration()) * Motion.Duration.TotalSeconds * Motion.Fps);
-    }
-}
-
 internal abstract class Decoded : IDisposable {
     private Decoded() { }
 
@@ -123,7 +51,8 @@ internal abstract class Decoded : IDisposable {
         public override void Dispose() => image.Dispose();
     }
 
-    internal sealed class Played(Reel reel, Seq<NodaTime.Duration> ends, SKImage first) : Decoded {
+    internal sealed class Played(Reel reel, SKCodec codec, ImageSource.Encoded source, Seq<NodaTime.Duration> ends, SKImage first) : Decoded {
+        private static readonly Comparer<NodaTime.Duration> s_after = Comparer<NodaTime.Duration>.Create(static (end, clock) => end <= clock ? -1 : 1);
         private readonly NodaTime.Duration[] _ends = [.. ends];
         private (int Index, SKImage Image) _shown = (0, first);
 
@@ -131,21 +60,16 @@ internal abstract class Decoded : IDisposable {
 
         internal override SKImage At(NodaTime.Duration now) {
             NodaTime.Duration period = _ends[^1];
-            int index = Next(period * Phase(now, period), 0, _ends.Length - 1);
+            int index = int.Min(_ends.Length - 1, ~System.Array.BinarySearch(_ends, period * Phase(now, period), s_after));
             _shown = index == _shown.Index ? _shown : reel.Frame(index).Map(next => (index, Replaced(next))).IfFail(_shown);
             return _shown.Image;
-        }
-
-        private int Next(NodaTime.Duration phase, int first, int last) {
-            int middle = first + (last - first) / 2;
-            return first >= last ? first : phase < _ends[middle] ? Next(phase, first, middle) : Next(phase, middle + 1, last);
         }
 
         public override void Dispose() {
             _shown.Image.Dispose();
             reel.Dispose();
-            reel.Codec.Dispose();
-            reel.Source.Dispose();
+            codec.Dispose();
+            source.Dispose();
         }
 
         private SKImage Replaced(SKImage next) {
@@ -155,10 +79,7 @@ internal abstract class Decoded : IDisposable {
     }
 }
 
-internal sealed class Reel(ImageSource.Encoded source, SKCodec codec, SKImageInfo raw, SKSurface surface) : IDisposable {
-    private static readonly SKPaint s_replace = new() { BlendMode = SKBlendMode.Src };
-    internal ImageSource.Encoded Source { get; } = source;
-    internal SKCodec Codec { get; } = codec;
+internal sealed class Reel(SKCodec codec, SKImageInfo raw, SKSurface surface) : IDisposable {
     private readonly SKBitmap _pixels = new();
     private int _previous = SKCodecOptions.Default.PriorFrame;
 
@@ -168,28 +89,24 @@ internal sealed class Reel(ImageSource.Encoded source, SKCodec codec, SKImageInf
     }
 
     internal Fin<Seq<NodaTime.Duration>> Ends
-        => toSeq(Range(0, Codec.FrameCount)).TraverseM(index => Codec.EncodedFormat is SKEncodedImageFormat.Heif
+        => toSeq(Range(0, codec.FrameCount)).TraverseM(index => codec.EncodedFormat is SKEncodedImageFormat.Heif
                 ? Read(index).Bind(_ => Duration(index))
                 : Duration(index)).As()
-            .Map(static durations => toSeq(durations.Offsets(NodaTime.Duration.Zero, static (end, frame) => end + frame,
-                static (frame, start) => start + frame)).Strict());
+            .Map(static durations => toSeq(durations.Scan(NodaTime.Duration.Zero, static (end, frame) => end + frame).Skip(1)).Strict());
 
     private Fin<NodaTime.Duration> Duration(int index)
-        => Codec.GetFrameInfo(index, out SKCodecFrameInfo info) ? NodaTime.Duration.FromMilliseconds(info.Duration) : Fault.Of(SkiaReason.Unreadable, index);
+        => codec.GetFrameInfo(index, out SKCodecFrameInfo info) ? NodaTime.Duration.FromMilliseconds(info.Duration) : Fault.Of(SkiaReason.Unreadable, index);
 
     internal Fin<SKImage> Frame(int index)
-        => Read(index).Bind(_ => {
-            surface.Canvas.DrawBitmap(_pixels, 0f, 0f, SKSamplingOptions.Default, s_replace);
-            return Optional(surface.Snapshot()).ToFin(Fault.Of(SkiaReason.Refused, surface.Canvas.DeviceClipBounds));
-        });
+        => Read(index).Bind(_ => Decoding.Captured(surface, _pixels));
 
     private Fin<Unit> Read(int index) {
-        int prior = Codec.GetFrameInfo(index, out SKCodecFrameInfo next) && next.RequiredFrame >= 0 && _previous >= next.RequiredFrame
-            && _previous < index && Codec.GetFrameInfo(_previous, out SKCodecFrameInfo before)
+        int prior = codec.GetFrameInfo(index, out SKCodecFrameInfo next) && next.RequiredFrame >= 0 && _previous >= next.RequiredFrame
+            && _previous < index && codec.GetFrameInfo(_previous, out SKCodecFrameInfo before)
             && before.DisposalMethod is not SKCodecAnimationDisposalMethod.RestorePrevious
             ? _previous
             : SKCodecOptions.Default.PriorFrame;
-        Fin<Unit> read = Decoding.Read(Codec, raw, _pixels, new SKCodecOptions(index, prior));
+        Fin<Unit> read = Decoding.Read(codec, raw, _pixels, new SKCodecOptions(index, prior));
         _previous = read.IsSucc ? index : SKCodecOptions.Default.PriorFrame;
         return read;
     }
@@ -239,7 +156,7 @@ internal sealed class Decoding {
 
     // --- [LOADS]
 
-    internal Fin<LoadedMedia> Load(ArtKey key)
+    internal Fin<LoadedArtwork> Load(ArtKey key)
         => key switch {
             ArtKey.Lottie lottie => Motion(lottie),
             ArtKey.Vector vector => Vector(vector),
@@ -250,12 +167,12 @@ internal sealed class Decoding {
             .MapFail(error => resource.Using(_ => error)));
 
     internal Fin<Decoded> Decode(DecodedKey key)
-        => key.Source.Animated
-            ? key.Source.Retain().ToFin(Fault.Of(SkiaReason.Unreadable, key.Source.Info)).Bind(held =>
-                Loaded(() => SKCodec.Create(held.Data), held.Data.Size, codec => Animated(held, codec))
-                    .MapFail(error => held.Using(_ => error)))
-            : key.Source.Retain().ToFin(Fault.Of(SkiaReason.Unreadable, key.Source.Info))
-                .Bind(held => held.Using(owned => DecodeCpuOwned(owned, key.Pixels, CancellationToken.None)));
+        => Retained(key.Source).Bind(held => held.Animated
+            ? Loaded(() => SKCodec.Create(held.Data), held.Data.Size, codec => Animated(held, codec)).MapFail(error => held.Using(_ => error))
+            : held.Using(source => DecodeCpuOwned(source, key.Pixels, CancellationToken.None)));
+
+    private static Fin<ImageSource.Encoded> Retained(ImageSource.Encoded source)
+        => source.Retain().ToFin(Fault.Of(SkiaReason.Unreadable, source.Info));
 
     internal static async Task<Fin<Decoded>> DecodeCpuAsync(DecodedKey key, CancellationToken cancellation) {
         cancellation.ThrowIfCancellationRequested();
@@ -273,28 +190,28 @@ internal sealed class Decoding {
     }
 
     private Fin<Decoded> Animated(ImageSource.Encoded held, SKCodec codec)
-        => OpenReel(held, codec).Bind(reel => Try.lift(() => reel.Ends.Bind(ends => reel.Frame(0)
-            .Map<Decoded>(first => new Decoded.Played(reel, ends, first)))).Run().MapFail(error => reel.Using(_ => error)));
+        => OpenReel(codec).Bind(reel => Try.lift(() => reel.Ends.Bind(ends => reel.Frame(0)
+            .Map<Decoded>(first => new Decoded.Played(reel, codec, held, ends, first)))).Run().MapFail(error => reel.Using(_ => error)));
 
-    private Fin<Reel> OpenReel(ImageSource.Encoded held, SKCodec codec) {
+    private Fin<Reel> OpenReel(SKCodec codec) {
         SKImageInfo raw = PixelInfo(codec.Info);
         (SKSizeI shown, SKMatrix orientation) = ImageSource.Encoded.Oriented(codec.EncodedOrigin, raw.Size);
         return _offscreen(raw.WithSize(shown)).ToFin(Fault.Of(SkiaReason.Refused, shown)).Bind(surface =>
-            Loaded(() => new Reel(held, codec, raw, surface), shown, reel => reel.Prepare(orientation).Map(_ => reel)));
+            Loaded(() => new Reel(codec, raw, surface), shown, reel => reel.Prepare(orientation).Map(_ => reel)));
     }
 
     private static SKImageInfo PixelInfo(SKImageInfo info)
         => info.AlphaType is SKAlphaType.Unpremul ? info.WithAlphaType(SKAlphaType.Premul) : info;
 
-    private Fin<LoadedMedia> Motion(ArtKey.Lottie key) {
+    private Fin<LoadedArtwork> Motion(ArtKey.Lottie key) {
         using AnimationBuilder builder = Animation.CreateBuilder();
         using DataUriResourceProvider embedded = new(preDecode: true);
         return Optional(builder.SetFontManager(_fonts).SetResourceProvider(embedded).Build(key.Source.Shown(key.Shaded)))
             .ToFin(Fault.Of(SkiaReason.Unreadable, key.Source.Key))
-            .Map<LoadedMedia>(static motion => new LoadedMedia.Lottie(motion));
+            .Map(LoadedArtwork.Played);
     }
 
-    private Fin<LoadedMedia> Vector(ArtKey.Vector key) {
+    private Fin<LoadedArtwork> Vector(ArtKey.Vector key) {
         using Stream held = key.Source.Shown(key.Shaded).AsStream();
         SvgDictionarySystemColorProvider colors = new(key.Keywords.AsIterable()
             .ToDictionary(static pair => pair.Key, static pair => Drawn(pair.Value), StringComparer.OrdinalIgnoreCase));
@@ -307,7 +224,7 @@ internal sealed class Decoding {
             _settings.CopyTo(loaded.Settings);
             loaded.Settings.SystemColorProvider = colors;
             return Optional(loaded.Load(held, parameters)).ToFin(Fault.Of(SkiaReason.Unreadable, key.Source.Key))
-                .Map<LoadedMedia>(_ => new LoadedMedia.Svg(loaded));
+                .Map(_ => LoadedArtwork.Vector(loaded));
         }).MapFail(error => error.HasException<SvgProcessingLimitException>() ? Fault.Of(SkiaReason.Refused, key.Source.Key, inner: error) : error);
     }
 
@@ -334,9 +251,13 @@ internal sealed class Decoding {
         using SKSurface? surface = SKSurface.Create(pixels.Info.WithSize(shown));
         return Optional(surface).ToFin(Fault.Of(SkiaReason.Refused, shown)).Bind(owned => {
             owned.Canvas.SetMatrix(in orientation);
-            owned.Canvas.DrawBitmap(pixels, 0f, 0f, SKSamplingOptions.Default, s_replace);
-            return Optional(owned.Snapshot()).ToFin(Fault.Of(SkiaReason.Refused, shown));
+            return Captured(owned, pixels);
         });
+    }
+
+    internal static Fin<SKImage> Captured(SKSurface surface, SKBitmap pixels) {
+        surface.Canvas.DrawBitmap(pixels, 0f, 0f, SKSamplingOptions.Default, s_replace);
+        return Optional(surface.Snapshot()).ToFin(Fault.Of(SkiaReason.Refused, surface.Canvas.DeviceClipBounds));
     }
 
     internal static Fin<Unit> Read(SKCodec codec, SKImageInfo raw, SKBitmap into, SKCodecOptions options)

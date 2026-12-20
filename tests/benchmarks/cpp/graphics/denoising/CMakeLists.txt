@@ -6,6 +6,6 @@ project(rasm-denoising-bench LANGUAGES CXX OBJCXX)
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_executable(rasm-denoising-bench denoiser.mm)
-target_link_libraries(rasm-denoising-bench PRIVATE rasm-denoising rasm-bench rasm-bench-metal)
-set_property(TARGET rasm-denoising-bench APPEND PROPERTY BUILD_RPATH "$<TARGET_FILE_DIR:OpenImageDenoise::OpenImageDenoise>")
+add_executable(${PROJECT_NAME} denoiser.mm)
+target_link_libraries(${PROJECT_NAME} PRIVATE rasm-denoising rasm-bench rasm-bench-metal)
+set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY BUILD_RPATH "$<TARGET_FILE_DIR:OpenImageDenoise::OpenImageDenoise>")

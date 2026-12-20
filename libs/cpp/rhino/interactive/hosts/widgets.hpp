@@ -16,6 +16,7 @@ namespace rhino::interactive::hosts {
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct Object_binding;
+struct Held_part;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -33,7 +34,7 @@ struct Widgets : std::enable_shared_from_this<Widgets> {
 
     auto intern(const ON_wString& name) [[clang::lifetimebound]] -> const ON_wString&;
 
-    auto edit(const std::shared_ptr<Object_binding>& binding, std::uint32_t part, std::uint64_t defined) -> ON_wString;
+    auto edit(const std::shared_ptr<Object_binding>& binding, const Held_part& target) -> ON_wString;
 
 private:
     ON_UUID product_;

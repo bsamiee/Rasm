@@ -64,7 +64,7 @@ public sealed class Shaping(Seq<SKTypeface> embedded = default, SKFontManager? f
         return toSeq(breaks).Strict();
     }
 
-    private static Seq<int> Breaks(BreakIterator iterator, string text) {
+    internal static Seq<int> Breaks(BreakIterator iterator, string text) {
         iterator.SetText(text);
         try {
             return toSeq(SuperEnumerable.Generate(iterator.First(), _ => iterator.Next()).TakeWhile(static next => next != BreakIterator.Done)).Strict();
@@ -77,16 +77,21 @@ public sealed class Shaping(Seq<SKTypeface> embedded = default, SKFontManager? f
         => Width(text, new TextFace { Family = family, Weight = weight }, size, culture);
 
     public float Width(string text, TextFace face, float size, CultureInfo culture)
-        => Set(text, face, size, culture).Size.Width;
+        => Set([(text, TextFace.Empty)], face, size, culture).Size.Width;
 
-    public TextMetrics Measure(string text, TextFace face, float size, CultureInfo culture, Option<float> lineWidth = default) {
-        Typeset set = Set(text, face, size, culture, lineWidth);
+    public TextMetrics Measure(string text, TextFace face, float size, CultureInfo culture, Option<float> lineWidth = default)
+        => Measure([(text, TextFace.Empty)], face, size, culture, lineWidth);
+
+    public TextMetrics Measure(Seq<(string Text, TextFace Face)> runs, TextFace face, float size, CultureInfo culture, Option<float> lineWidth = default) {
+        Typeset set = Set(runs, face, size, culture, lineWidth);
         return new(set.Size, set.InkBounds, set.Lines.Map(static line => line.Y + line.Metrics.Baseline).Strict());
     }
 
-    private Typeset Set(string text, TextFace face, float size, CultureInfo culture, Option<float> lineWidth = default) {
+    private Typeset Set(Seq<(string Text, TextFace Face)> runs, TextFace face, float size, CultureInfo culture, Option<float> lineWidth = default) {
         TextStyle style = Typesetting.Face(this, face, size, 0f);
-        Paragraph paragraph = new(new Passage(this, culture, style, [(text, style)], TextAlignment.Auto, None, None, Fraction.MaxValue));
+        Paragraph paragraph = new(new Passage(this, culture, style, runs.Map(run => (run.Text,
+            ReferenceEquals(run.Face, TextFace.Empty) ? style : Typesetting.Face(this, face.Combine(run.Face), size, 0f))).Strict(),
+            TextAlignment.Auto, None, None, Fraction.MaxValue));
         return lineWidth.Map(paragraph.At).IfNone(() => paragraph.Natural);
     }
 

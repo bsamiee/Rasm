@@ -1,3 +1,4 @@
+using System.Numerics;
 using Rasm.Skia.Editing.Values;
 using Rasm.Skia.Hosting;
 using Rasm.Skia.Media;
@@ -316,8 +317,12 @@ public closed record Backdrop {
     }
 }
 
-[SmartEnum]
-public sealed partial class GlassStyle {
-    public static readonly GlassStyle Regular = new();
-    public static readonly GlassStyle Clear = new();
+public sealed record GlassStyle((Vector2 Side, Vector2 End) Light, (Vector2 Side, Vector2 End) Dark) {
+    public static GlassStyle Regular { get; } = new(
+        (new(0.8266f, 1.2402f), new(0.8822f, 1.1543f)),
+        (new(0.3867f, 0.4890f), new(0.5761f, 0.7615f)));
+
+    public static GlassStyle Clear { get; } = new(
+        (new(0.7731f, 1.3750f), Vector2.One),
+        (new(0.6434f, 1.1787f), Vector2.One));
 }

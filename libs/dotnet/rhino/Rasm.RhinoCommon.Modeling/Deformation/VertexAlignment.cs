@@ -21,7 +21,7 @@ public sealed record VertexAlignment : IOperation<Seq<GeometryBase>, AlignedShap
 
     public static Option<double> Suggested(Seq<GeometryBase> subjects)
         => VertexAligner.SuggestDistance(subjects) switch {
-            > 0d and var distance => Some(distance),
+            > 0d and < double.PositiveInfinity and var distance => Some(distance),
             _ => None,
         };
 
@@ -32,9 +32,7 @@ public sealed record VertexAlignment : IOperation<Seq<GeometryBase>, AlignedShap
              from accepted in IO.lift(() => Calls.Each(subjects, Validated))
              from copies in Scopes.Acquired(Scopes.Transfer(subjects.Map(static subject => Calls.Copied(subject))))
              from moved in IO.lift(() => (Distance || Suggested(copies)).Match(
-                 Some: limit => Vertices.IsEmpty
-                     ? VertexAligner.Align(copies, limit, OnlyNaked, Average)
-                     : VertexAligner.Align(copies, limit, OnlyNaked, Average, Vertices.Map(static row => row.ToArray())),
+                 Some: limit => VertexAligner.Align(copies, limit, OnlyNaked, Average, Vertices.IsEmpty ? null : Vertices.Map(static row => row.AsEnumerable())),
                  None: static () => 0))
              from aligned in IO.lift(Fault.Unless(moved >= 0, RhinoReason.Declined, moved))
              select new AlignedShapes(copies) { Moved = moved, Sources = copies.Map(static (_, index) => Seq(index)).Strict() }).BracketFail());
@@ -50,7 +48,7 @@ public sealed record VertexAlignment : IOperation<Seq<GeometryBase>, AlignedShap
                 (_, Point) => Sized(1, index),
                 (_, NurbsCurve curve) => Sized(curve.Points.Count, index),
                 (_, Curve curve) when curve.TryGetPolyline(out Polyline line) => Sized(line.Count, index),
-                _ => unit,
+                _ => Fault.Of(RhinoReason.Unsupported, subject.ObjectType, index),
             });
 
     private Fin<Unit> Sized(int count, int index) => Fault.Unless(Vertices[index].Count == count, RhinoReason.Mismatched, (Vertices[index].Count, count), index);

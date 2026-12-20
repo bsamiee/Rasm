@@ -7,13 +7,6 @@ using Rasm.Imaging.Pixels;
 
 namespace Rasm.Metal.Benchmarks.Passes;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum ConvolutionMethod {
-    Direct,
-    Fourier,
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [BenchmarkCategory("Convolution")]
@@ -21,23 +14,18 @@ public class FourierBenchmarks : FramePassBenchmarks {
     [Params(15, 33)]
     public int Side { get; init; }
 
-    [ParamsAllValues]
-    public ConvolutionMethod Method { get; init; }
+    [Params(false, true)]
+    public bool FrequencyDomain { get; init; }
 
-    private protected override int ExpectedStages
-        => Method switch {
-            ConvolutionMethod.Direct => 2,
-            ConvolutionMethod.Fourier => 3,
-        };
+    private protected override int ExpectedStages => FrequencyDomain ? 3 : 2;
 
     private protected override PixelPass PassAt(int slot) {
         PixelExtent spread = PixelExtent.Validated(Side, Side).ThrowIfFail();
-        return Method switch {
-            ConvolutionMethod.Direct => new PixelPass.Filtered(new PixelPass.Frame(),
-                new ImageFilter.Correlation(Side, Side, [.. Enumerable.Repeat(1f / (Side * Side), Side * Side)], WrapMode.Clamp)),
-            ConvolutionMethod.Fourier => new PixelPass.Convolved(new PixelPass.Frame(),
-                PixelPass.Of(new PixelFrame(default, spread, spread, new PixelContent.Values(), static block => block.Fill(1f))), WrapMode.Clamp),
-        };
+        return FrequencyDomain
+            ? new PixelPass.Convolved(new PixelPass.Frame(),
+                PixelPass.Of(new PixelFrame(default, spread, spread, new PixelContent.Values(), static block => block.Fill(1f))), WrapMode.Clamp)
+            : new PixelPass.Filtered(new PixelPass.Frame(),
+                new ImageFilter.Correlation(Side, Side, [.. Enumerable.Repeat(1f / (Side * Side), Side * Side)], WrapMode.Clamp));
     }
 
     [Benchmark]

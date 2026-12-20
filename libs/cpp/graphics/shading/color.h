@@ -95,12 +95,14 @@ static inline auto bright_light(const float3 color, const float threshold, const
 
 static inline auto srgb_encoded(const float3 linear) -> float3 {
     const float3 magnitude = metal::abs(linear);
-    return metal::sign(linear) * metal::select(12.92F * magnitude, 1.055F * metal::fast::powr(magnitude, float3(1.0F / 2.4F)) - 0.055F, magnitude > 0.0031308F);
+    const float3 upper = metal::fma(float3(1.055F), metal::precise::powr(magnitude, float3(1.0F / 2.4F)), float3(-0.055F));
+    return metal::copysign(metal::select(12.92F * magnitude, upper, magnitude > 0.0031308F), linear);
 }
 
 static inline auto srgb_decoded(const float3 encoded) -> float3 {
     const float3 magnitude = metal::abs(encoded);
-    return metal::sign(encoded) * metal::select(magnitude / 12.92F, metal::fast::powr((magnitude + 0.055F) / 1.055F, float3(2.4F)), magnitude > 0.04045F);
+    const float3 upper = metal::precise::powr((magnitude + 0.055F) * (1.0F / 1.055F), float3(2.4F));
+    return metal::copysign(metal::select(magnitude * (1.0F / 12.92F), upper, magnitude > 0.04045F), encoded);
 }
 
 static inline auto transferred(const metal_display_encoding encoding) -> bool { return encoding == metal_display_encoding_display_p3 || encoding == metal_display_encoding_srgb; }
@@ -153,7 +155,8 @@ static inline auto power_curve_with_toe(const float3 magnitude, const float3 pow
     const float3 spread = 1.0F + offset;
     const bool3 has_toe = offset > 0.0F && power > 1.0F;
     const float3 knee = metal::select(float3(1.0F), offset, has_toe) / metal::select(float3(1.0F), power - 1.0F, has_toe);
-    const float3 slope = metal::fast::powr(knee * power / spread, power) / knee;
+    const float3 gain = power / spread;
+    const float3 slope = gain * metal::powr(knee * gain, power - 1.0F);
     const bool3 upper = has_toe && magnitude >= (forward ? knee : knee * slope);
     const float3 sample = metal::select(metal::max(magnitude, 0.0F), forward ? (magnitude + offset) / spread : magnitude, upper);
     const float3 raised = metal::fast::powr(sample, forward ? power : 1.0F / power);
@@ -164,10 +167,13 @@ static inline auto power_curve_with_toe(const float3 magnitude, const float3 pow
 
 static inline auto ign_dither(const float2 pixel) -> float { return metal::fract(52.9829189F * metal::fract(metal::dot(pixel, float2(0.06711056F, 0.00583715F)))); }
 
-static inline auto dither_8bit_offset(const float2 pixel) -> half { return half((ign_dither(pixel) + ign_dither(pixel + float2(17.0F, 59.0F)) - 1.0F) * (0.5F / 255.0F)); }
+static inline auto dither_8bit_offset(const float2 pixel) -> float { return (ign_dither(pixel) + ign_dither(pixel + float2(17.0F, 59.0F)) - 1.0F) * (0.5F / 255.0F); }
 
 static inline auto dithered(const half4 color, const float2 pixel) -> half4 {
-    return half4(metal::clamp(color.rgb + dither_8bit_offset(pixel) * color.a, 0.0H, metal::max(color.rgb, color.a)), color.a);
+    const float3 rgb(color.rgb);
+    const float alpha = float(color.a);
+    const float3 adjusted = metal::clamp(rgb + dither_8bit_offset(pixel) * alpha, 0.0F, metal::max(alpha, 0.0F));
+    return half4(half3(metal::select(rgb, adjusted, rgb >= 0.0F && rgb <= alpha)), color.a);
 }
 
 static inline auto morton_code(const ushort2 cell) -> uint {

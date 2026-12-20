@@ -18,26 +18,24 @@ public sealed class CountPanel(RhinoDoc document) : DefinedPanel<CountPanel>(doc
     public static HostView.Panel Definition { get; } = new() {
         Identity = typeof(CountPanel),
         Presentation = new CommandPresentation(nameof(CountPanel)),
-        Children = [new Counter()],
+        Children = [Counter],
     };
 
     internal sealed record Counts(Atom<int> Changes, Atom<int> Deliveries, Atom<int> Mounts);
 
     internal static Counts Of(RhinoDoc doc) => doc.RuntimeData.GetValue(typeof(CountPanel), static _ => new Counts(Atom(0), Atom(0), Atom(0)));
 
-    private sealed record Counter : Child {
-        public override IO<Mounted> Mount(RowScope scope)
-            => from doc in scope.DocumentIO
-               let counts = Of(doc)
-               from mounted in counts.Mounts.SwapIO(static count => count + 1)
-               from label in use(static () => new Label())
-               select new Mounted(label) {
-                   Listen = HostEvent.Of(counts.Changes).Within(next =>
-                       from delivered in counts.Deliveries.SwapIO(static count => count + 1)
-                       from updated in IO.lift(() => label.Text = next.ToString(System.Globalization.CultureInfo.InvariantCulture))
-                       select unit),
-               };
-    }
+    private static IO<Mounted> Counter(RowScope scope)
+        => from doc in scope.DocumentIO
+           let counts = Of(doc)
+           from mounted in counts.Mounts.SwapIO(static count => count + 1)
+           from label in use(static () => new Label())
+           select new Mounted(label) {
+               Listen = HostEvent.Of(counts.Changes).Within(next =>
+                   from delivered in counts.Deliveries.SwapIO(static count => count + 1)
+                   from updated in IO.lift(() => label.Text = next.ToString(System.Globalization.CultureInfo.InvariantCulture))
+                   select unit),
+           };
 }
 
 [Trait(nameof(RhinoMode), nameof(RhinoMode.Interface))]
@@ -79,15 +77,13 @@ public sealed class HostingTests {
             Assert.Equal(2, counts.Deliveries.Value);
         }))));
 
-    private sealed record Defaults(StateSource<int> Source) : Child {
-        public override IO<Mounted> Mount(RowScope scope)
-            => from content in use(static () => new Panel())
-               from draft in scope.Mode.Over(Source)
-               select new Mounted(content) {
-                   Listen = HostEvent.Of(draft.Changed).Within(static _ => unitIO),
-                   Reset = draft.Write(new Commit<int>(nameof(Mounted.Reset), static _ => 7)),
-               };
-    }
+    private static Child Defaults(StateSource<int> source)
+        => scope => from content in use(static () => new Panel())
+                    from draft in scope.Mode.Over(source)
+                    select new Mounted(content) {
+                        Listen = HostEvent.Of(draft.Changed).Within(static _ => unitIO),
+                        Reset = draft.Write(new Commit<int>(nameof(Mounted.Reset), static _ => 7)),
+                    };
 
     [Fact]
     public Task ApplyingADocumentPageAfterCancelCannotResurrectItsDiscardedDefaults() {
@@ -98,7 +94,7 @@ public sealed class HostingTests {
             Presentation = new CommandPresentation(nameof(Defaults)),
             Kind = PageDialog.DocumentProperties,
             Commit = static held => new CommitMode.Deferred(held),
-            Children = [new Defaults(preference.State)],
+            Children = [Defaults(preference.State)],
         };
         return RhinoHost.RunAsync(RhinoHost.Headless(doc => RhinoHost.Native(
             from loaded in ViewCatalog.Load(new ViewCatalog([definition])) >> Scopes.Released(ViewCatalog.Load(new ViewCatalog([])))

@@ -1,5 +1,6 @@
 using Amazon.S3;
 using Amazon.S3.Model;
+using Rasm.Storage.Digests;
 using Rasm.Storage.Files;
 using Rasm.Testing;
 using Xunit;

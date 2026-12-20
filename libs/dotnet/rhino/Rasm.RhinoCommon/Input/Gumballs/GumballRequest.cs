@@ -1,9 +1,11 @@
+using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.RhinoCommon.Widgets.Hosts;
 using Rasm.Traversals;
@@ -201,7 +203,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             let space = objects.Head.Map(static held => held.Attributes.Space).IfNone(() => doc.ActiveSpace)
             from compatible in IO.lift(Fault.Unless(objects.ForAll(held => held.Attributes.Space == space), RhinoReason.Mismatched, Objects))
             from answer in requiresNative || (asked.Bare && Native.Available)
-                ? asked.Refused(Dragged(doc, asked.Shown, space, objects.Map(static held => held.Id)).Bind(answered))
+                ? asked.Refused(PromptWake.Wait(doc, _ => Dragged(doc, asked.Shown, space, objects.Map(static held => held.Id))).Bind(answered))
                 : Conducted(doc, asked, answered, space, objects)
             select answer).OnMainThread;
 
@@ -293,8 +295,9 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
         bool Picked() => conduit.PickResult.Mode is not (GumballMode.None or GumballMode.Menu);
         void Update(RhinoViewport viewport, Point3d point, System.Drawing.Point window) {
             conduit.CheckShiftAndControlKeys();
-            Point2d screen = window.X == RhinoMath.UnsetIntIndex || window.Y == RhinoMath.UnsetIntIndex ? viewport.WorldToClient(point) : new Point2d(window.X, window.Y);
-            Conversions.Present(viewport.ClientToWorld(screen)).Iter(ray => ignore(conduit.UpdateGumball(point, ray)));
+            Option<Point2d> client = window.X == RhinoMath.UnsetIntIndex || window.Y == RhinoMath.UnsetIntIndex
+                ? Viewports.ScreenTransform(viewport).Bind(screen => Viewports.ClientPoint(screen, point)) : Some(new Point2d(window.X, window.Y));
+            client.Bind(at => Viewports.Sight(viewport, at)).Iter(ray => ignore(conduit.UpdateGumball(point, ray)));
         }
 
         IO<T> Finished(GetPoint getter) => IO.lift(() => Fault.Unless(Picked(), RhinoReason.Declined, asked.Text))

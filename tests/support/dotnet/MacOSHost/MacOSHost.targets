@@ -1,10 +1,6 @@
 <Project>
     <PropertyGroup Condition="'$(RunWithOpen)' == 'false'">
-        <_HostBundleName>$([MSBuild]::ValueOrDefault('$(ApplicationTitle)', '$(AssemblyName)'))</_HostBundleName>
-        <_HostBundleName Condition="'$(_AppBundleName)' != ''">$(_AppBundleName)</_HostBundleName>
-        <_HostBundleExtension>$([MSBuild]::ValueOrDefault('$(AppBundleExtension)', '.app'))</_HostBundleExtension>
-        <_HostExecutableName>$([MSBuild]::ValueOrDefault('$(_NativeExecutableName)', '$(AssemblyName)'))</_HostExecutableName>
-        <RunCommand>$([MSBuild]::NormalizePath('$(TargetDir)', '$(_HostBundleName)$(_HostBundleExtension)', 'Contents/MacOS', '$(_HostExecutableName)'))</RunCommand>
+        <RunCommand>$([MSBuild]::NormalizePath('$(TargetDir)', '$(_AppBundleName)$(AppBundleExtension)', 'Contents/MacOS', '$(_NativeExecutableName)'))</RunCommand>
         <RunArguments />
     </PropertyGroup>
 
@@ -16,12 +12,12 @@
 
     <!-- [TARGETS] ─────────────────────────────────────────────────────────────────── -->
 
-    <Target Name="_XunitValidateBuild" /> <!-- xunit refuses a project without the .NET app host, which Apple SDKs replace with the bundle launcher that starts Microsoft Testing Platform in-process -->
+    <Target Name="_XunitValidateBuild" />
 
     <Target Name="PlaceFilesBesideManagedAssemblies" AfterTargets="ComputeResolvedFilesToPublishList">
         <ItemGroup>
-            <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" PublishFolderType="Assembly" Condition="'%(ResolvedFileToPublish.TargetPath)' == '$(AssemblyName).testconfig.json'" />
-            <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" PublishFolderType="Assembly" Condition="'%(Extension)' == '.dylib' and '%(ResolvedFileToPublish.PathInPackage)' != '' and '%(ResolvedFileToPublish.PublishFolderType)' == ''" /> <!-- The SDK links the executable against each guessed DynamicLibrary and rewrites its install name, which vendor libraries lacking header room refuse, while P/Invoke loads package libraries from MonoBundle unlinked -->
+            <ResolvedFileToPublish Update="@(ResolvedFileToPublish)" PublishFolderType="Assembly"
+                Condition="'%(ResolvedFileToPublish.TargetPath)' == '$(AssemblyName).testconfig.json' or ('%(Extension)' == '.dylib' and '%(ResolvedFileToPublish.PathInPackage)' != '' and '%(ResolvedFileToPublish.PublishFolderType)' == '')" />
         </ItemGroup>
     </Target>
 </Project>

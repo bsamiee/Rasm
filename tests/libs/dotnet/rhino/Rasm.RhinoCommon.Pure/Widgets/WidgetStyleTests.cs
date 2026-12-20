@@ -1,5 +1,5 @@
 using CsCheck;
-using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Drawing;
 using Xunit;
 
 namespace Rasm.RhinoCommon.Pure.Tests.Widgets;
@@ -13,13 +13,20 @@ public sealed class WidgetStyleTests {
             WidgetStyleState hover = WidgetStyleState.Hover;
             (WidgetRole, Option<uint>) specific = (WidgetRole.Handle, Some(2u));
             (WidgetRole, Option<uint>) general = (WidgetRole.Handle, None);
-            WidgetStyle baseRule = new() { Gap = gap, States = HashMap((hover, new WidgetStyle { WidthFactor = width, HaloWidth = 0d })) };
-            WidgetStyle overrideRule = new() { States = HashMap((hover, new WidgetStyle { HaloWidth = halo })) };
+            DashPattern dash = DashPattern.Validated(width, gap, halo).ThrowIfFail();
+            WidgetStyle baseRule = new() {
+                Gap = gap, Dash = dash, OccludedDash = dash,
+                States = HashMap((hover, new WidgetStyle { WidthFactor = width, HaloWidth = 0d })),
+            };
+            WidgetStyle overrideRule = new() { OccludedDash = DashPattern.Solid, States = HashMap((hover, new WidgetStyle { HaloWidth = halo })) };
             WidgetStyleSheet first = new(HashMap((general, baseRule), (specific, baseRule)));
             WidgetStyleSheet second = new(HashMap((specific, overrideRule)));
             WidgetStyleSheet combined = first.Combine(second);
             Assert.Equal(baseRule, combined.Styles[general]);
             Assert.Equal(Some((double)gap), combined.Styles[specific].Gap);
+            Assert.Equal(Some(dash), combined.Styles[specific].Dash);
+            Assert.Equal(Some(DashPattern.Solid), combined.Styles[specific].OccludedDash);
+            Assert.Equal(Seq((double)width, (double)gap, (double)halo, width, gap, halo), dash.Cycle);
             WidgetStyle focused = combined.Styles[specific].States[hover];
             Assert.Equal(Some((double)width), focused.WidthFactor);
             Assert.Equal(Some((double)halo), focused.HaloWidth);

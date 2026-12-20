@@ -22,28 +22,27 @@ public sealed record StackDefinition(EffectCatalog Catalog) {
     public Func<Option<RhinoDoc>, EffectChain, IO<StackRun>> Run { get; init; } = static (document, stack) => IO.pure(new StackRun(document, stack));
 
     [SupportedOSPlatform("macos")]
-    internal EffectDefinition<EffectChain> Effect
-        => new(Catalog.Initial) {
-            Gpu = Fin.Succ<Func<EffectChain, EffectFrame<IMTLTexture>, IO<Option<IMTLCommandBuffer>>>>((stack, frame) =>
-                Run(frame.Document, stack).Bind(run => run.Encoded(frame))),
-            Saved = Saved,
+    internal static EffectDefinition<EffectChain> Effect<TSelf>() where TSelf : IDefined<StackDefinition> {
+        StackDefinition definition = TSelf.Definition;
+        return new(definition.Catalog.Initial) {
+            Gpu = Fin.Succ<Func<EffectChain, EffectFrame, EffectChannels<IMTLTexture>, IO<Option<IMTLCommandBuffer>>>>((stack, frame, channels) =>
+                definition.Run(frame.Document, stack).Bind(run => run.Encoded(frame, channels))),
+            Saved = definition.Saved,
             Needs = static stack => stack.Channels,
-            Runs = static stack => stack.Effects.Exists(static effect => effect.Runs),
-            Sections = Sections,
-            Help = Help,
-            Codec = Catalog.Info,
+            Runs = static stack => stack.Runs,
+            Sections = definition.Sections,
+            Help = definition.Help,
+            Codec = definition.Catalog.Info,
         };
+    }
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 [SupportedOSPlatform("macos")]
-public abstract class StackEffect<TSelf> : DefinedEffect<TSelf, EffectChain>, IDefinesEffect<EffectChain>
+public abstract class StackEffect<TSelf> : DefinedEffect<TSelf, EffectChain>, IDefined<EffectDefinition<EffectChain>>
     where TSelf : StackEffect<TSelf>, IDefined<StackDefinition>, new() {
-
-    // --- [DEFINITION]
-
-    static EffectDefinition<EffectChain> IDefinesEffect<EffectChain>.DefineEffect() => TSelf.Definition.Effect;
+    static EffectDefinition<EffectChain> IDefined<EffectDefinition<EffectChain>>.Definition => StackDefinition.Effect<TSelf>();
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

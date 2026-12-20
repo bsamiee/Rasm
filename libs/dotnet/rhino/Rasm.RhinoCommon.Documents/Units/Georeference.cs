@@ -136,17 +136,20 @@ file sealed record HostAnchor(
 }
 
 public sealed record Georeference {
-    private Georeference(Transform modelToEarth, Transform earthToModel) => (ModelToEarth, EarthToModel) = (modelToEarth, earthToModel);
+    private Georeference(Transform modelToEarth, Transform earthToModel, EarthCoordinateSystem datum)
+        => (ModelToEarth, EarthToModel, Datum) = (modelToEarth, earthToModel, datum);
 
     public Transform ModelToEarth { get; }
 
     public Transform EarthToModel { get; }
 
+    public EarthCoordinateSystem Datum { get; }
+
     public static IO<Option<Georeference>> Read(RhinoDoc doc)
         => use(() => doc.EarthAnchorPoint).Bind(anchor => IO.lift(() => anchor.Placed.Traverse(placed => Of(placed, doc)).As())).Bracket().OnMainThread;
 
     private static Fin<Georeference> Of(EarthAnchorPoint placed, RhinoDoc doc) {
-        Transform projection = placed.GetModelToEarthTransform(doc.ModelUnits);
+        Transform projection = placed.GetModelToEarthTransform(doc.ModelUnits) with { M30 = 0d, M31 = 0d, M32 = 0d, M33 = 1d };
         Vector3d east = projection * placed.GetModelCompass().XAxis;
         Point3d origin = new(placed.EarthBasepointLongitude, placed.EarthBasepointLatitude, placed.EarthBasepointElevation);
         Transform axes = double.Abs(east.X) >= double.Abs(east.Y)
@@ -154,7 +157,7 @@ public sealed record Georeference {
             : Transform.ChangeBasis(Vector3d.XAxis, Vector3d.YAxis, Vector3d.ZAxis, Vector3d.YAxis, Vector3d.XAxis, Vector3d.ZAxis) * projection;
         Transform forward = Transform.Translation(origin - axes * placed.ModelBasePoint) * axes;
         return forward.IsValid && forward.TryGetInverse(out Transform inverse)
-            ? new Georeference(forward, inverse)
+            ? new Georeference(forward, inverse, placed.EarthBasepointElevationCoordinateSystem)
             : Fault.Of(RhinoReason.Declined, origin);
     }
 

@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
-public sealed class DiscardedValueTests : CodeFixVerifier<DiscardedValueRule, CSharpCodeFix, CSharpCodeFixTest<DiscardedValueRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class DiscardedValueTests : CSharpRuleTest<DiscardedValueRule> {
     [Fact]
     public Task DeletesAPureLeftOperandWhoseValueSequencingDrops()
         => VerifyCodeFixAsync(

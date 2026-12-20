@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ThrowingForm;
 
-public sealed class TrySiblingTests : CodeFixVerifier<TrySiblingRule, CSharpCodeFix, CSharpCodeFixTest<TrySiblingRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class TrySiblingTests : CSharpRuleTest<TrySiblingRule> {
     [Fact]
     public Task AWrapperCanThrowOnAnotherTypesTryParseFailureWithoutDeclaringItsOwnTryMethod()
         => new CSharpCodeFixTest<TrySiblingRule, CSharpCodeFix> {

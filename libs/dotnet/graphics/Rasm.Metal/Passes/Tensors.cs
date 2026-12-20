@@ -2,6 +2,7 @@ using Foundation;
 using MetalPerformanceShaders;
 using MetalPerformanceShadersGraph;
 using Rasm.Imaging.Pixels;
+using Rasm.Metal.Commands;
 using Rasm.Traversals;
 
 namespace Rasm.Metal.Passes;
@@ -14,7 +15,7 @@ internal static class Tensors {
         // --- [ENCODING]
 
         internal IO<Unit> Execute(GraphPass pass, Seq<MPSImage> feeds, Seq<MPSImage> targets)
-            => (from executable in use(IO.lift(() => scope.Encoder.Graphs.Cached(pass)))
+            => (from executable in IO.lift(() => scope.Encoder.Graphs.Cached(pass).Map(scope.Stream.Resources.Hold))
                 from bound in IO.lift(() => executable.Value.Bound(feeds, targets))
                 from inputs in Data(bound.Feeds)
                 from outputs in Data(bound.Targets)
@@ -23,7 +24,6 @@ internal static class Tensors {
                     CommandStream stream = scope.Stream.Settled();
                     stream.Spent(executable.Value.WorkUnits);
                     MPSGraphTensorData[] results = executable.Value.Compiled.Encode(stream, [.. inputs], [.. outputs], executionDescriptor: null);
-                    stream.CommitAndContinue();
                     toSeq(results)
                         .Filter(result => !outputs.Exists(output => output.Handle == result.Handle)).Iter(static result => result.Dispose());
                 })

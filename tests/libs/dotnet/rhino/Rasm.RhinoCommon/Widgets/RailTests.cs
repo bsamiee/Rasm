@@ -1,6 +1,8 @@
 using CsCheck;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rhino.ApplicationSettings;
 using Rhino.DocObjects;
 using Xunit;

@@ -38,12 +38,9 @@ public static class SnippetCatalog {
 
     public static IO<Seq<Snippet>> Search(Seq<string> queryFragments, int maxResults = 32)
         => IO.lift(() => Fault.Unless(maxResults > 0, RhinoReason.OutOfRange, maxResults).Map(_ => {
-            string[] terms = [.. queryFragments.Filter(static term => !string.IsNullOrWhiteSpace(term))];
-            if (terms.Length == 0)
-                return Seq<Snippet>();
-
             Grasshopper2.Maths.MaximumSearchMultiple<object> results = new(maxResults);
-            SnippetServer.Search(terms, results);
+            string[] terms = [.. queryFragments.Filter(static term => !string.IsNullOrWhiteSpace(term))];
+            Conversions.Present(terms.Length > 0, terms).Iter(words => SnippetServer.Search(words, results));
             return toSeq(results.Values.OfType<Snippet>()).Strict();
         })).OnMainThread;
 
@@ -51,13 +48,11 @@ public static class SnippetCatalog {
 
     public static IO<Unit> AddFolder(FolderPath folder, bool isUser) {
         string path = folder.To();
-        return Scopes.Acquired(
-            IO.lift(() => {
-                bool existed = toSeq(SnippetServer.Folders).Exists(existing => string.Equals(existing, path, StringComparison.OrdinalIgnoreCase));
+        return IO.lift(() => SnippetServer.Folders.Contains(path, StringComparer.Ordinal)).Bind(known => unless(known,
+            Scopes.Acquired(IO.lift(() => {
                 SnippetServer.AddFolder(path, isUser);
-                return !existed;
-            }).OnMainThread,
-            added => when(added, IO.lift(() => ignore(SnippetServer.RemoveFolder(path))).OnMainThread).As()).Map(unit);
+                return Fault.Unless(SnippetServer.Folders.Contains(path, StringComparer.Ordinal), RhinoReason.Unavailable, path);
+            }), _ => IO.lift(() => ignore(SnippetServer.RemoveFolder(path))).OnMainThread)).As()).OnMainThread;
     }
 
     public static IO<Unit> Drop(Document document, Snippet snippet, PointF location, Option<ActionList> actions = default)
@@ -90,7 +85,7 @@ public static class FunctionCatalog {
         => IO.lift(() => Optional(FunctionProxies.FindByType(functionType))).OnMainThread;
 
     public static IO<Option<FunctionProxy>> FindByType<TFunction>() where TFunction : Function
-        => IO.lift(static () => Optional(FunctionProxies.FindByType(typeof(TFunction)))).OnMainThread;
+        => FindByType(typeof(TFunction));
 
     public static IO<Seq<FunctionProxy>> Search(string query, int maxResults = 32)
         => IO.lift(() => Fault.Unless(maxResults > 0, RhinoReason.OutOfRange, maxResults)

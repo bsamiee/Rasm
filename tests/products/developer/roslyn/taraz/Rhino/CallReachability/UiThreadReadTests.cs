@@ -1,10 +1,10 @@
 using Microsoft.CodeAnalysis.Testing;
-using Taraz.Rhino;
+using Taraz.Rhino.CallReachability;
 using Xunit;
 
 namespace Taraz.Tests.Rhino.CallReachability;
 
-public sealed class UiThreadReadTests : CodeFixVerifier<UiThreadReadRule, RhinoCodeFix, CSharpCodeFixTest<UiThreadReadRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class UiThreadReadTests : CodeFixVerifier<CallReachabilityRule, RhinoCodeFix, CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix>, DefaultVerifier> {
     private const string Components = """
         using System.Threading.Tasks;
         using Eto.Forms;
@@ -106,7 +106,7 @@ public sealed class UiThreadReadTests : CodeFixVerifier<UiThreadReadRule, RhinoC
 
     [Fact]
     public Task DispatchProtectsOnlyTheDeferredCallbackUntilItsNextWorkerHandoff()
-        => new CSharpCodeFixTest<UiThreadReadRule, RhinoCodeFix> {
+        => new CSharpCodeFixTest<CallReachabilityRule, RhinoCodeFix> {
             TestState = { AdditionalFiles = { ("/MemberRoles.Fixture.txt", "O:Dispatch.OnMainThread;UiDispatch") } },
             TestCode = "using LanguageExt;\n" + Components + """
                 internal static class Dispatch {
@@ -151,5 +151,5 @@ public sealed class UiThreadReadTests : CodeFixVerifier<UiThreadReadRule, RhinoC
             };
         }
         """,
-        Diagnostic().WithLocation(0).WithArguments("Text", "an Eto control"));
+        Diagnostic("TRZ2301").WithLocation(0).WithArguments("Text", "an Eto control"));
 }

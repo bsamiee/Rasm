@@ -4,6 +4,9 @@
 
 #include "effect.h"
 #include "graphics/effects/image_pair.h"
+#include "graphics/effects/transition_folds.h"
+#include "graphics/effects/transition_motion.h"
+#include "graphics/effects/transition_wipes.h"
 #include "graphics/effects/transitions.h"
 #include "graphics/shading/hash.h"
 #include "graphics/shading/noise.h"

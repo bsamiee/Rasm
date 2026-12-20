@@ -1,18 +1,10 @@
 using System.Text.Json.Serialization;
 using LanguageExt.Traits.Domain;
 using NodaTime;
+using Rasm.Storage.Digests;
+using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum PreconditionSubset {
-    RevisionWrite,
-    RevisionDelete,
-    EventAppend,
-}
-
-// --- [MODELS] --------------------------------------------------------------------------
 
 [ValueObject<string>(SkipIComparable = true)]
 [ValidationError<Fault<StorageReason>>]
@@ -68,35 +60,29 @@ public closed record Precondition {
             Matching => Fault.Of(StorageReason.Unsupported, (Subject: subject, When: this)),
         };
 
-    public Fin<Unit> Validate(PreconditionSubset subset)
-        => (subset, this) switch {
-            (PreconditionSubset.RevisionWrite, Absent or Exists or Matching) => unit,
-            (PreconditionSubset.RevisionWrite, AtVersion) => Fault.Of(StorageReason.Unsupported, this),
-            (PreconditionSubset.RevisionDelete, Exists or Matching) => unit,
-            (PreconditionSubset.RevisionDelete, Absent) => Fault.Of(StorageReason.Invalid, this),
-            (PreconditionSubset.RevisionDelete, AtVersion) => Fault.Of(StorageReason.Unsupported, this),
-            (PreconditionSubset.EventAppend, Absent or Exists or AtVersion { Version: >= 0 }) => unit,
-            (PreconditionSubset.EventAppend, AtVersion) => Fault.Of(StorageReason.Invalid, this),
-            (PreconditionSubset.EventAppend, Matching) => Fault.Of(StorageReason.Unsupported, this),
-        };
+    internal static Fin<Unit> Revisioned(Option<Precondition> when)
+        => Fault.Unless(!when.Exists(static condition => condition is AtVersion), StorageReason.Unsupported, when);
 
-    public static Fin<Unit> Validate(Option<Precondition> when, PreconditionSubset subset)
-        => when.Match(Some: stated => stated.Validate(subset), None: static () => unit);
-
-    internal static Fin<Unit> Revisioned(Option<Precondition> when) => Validate(when, PreconditionSubset.RevisionWrite);
+    internal static Fin<Unit> Appending(Option<Precondition> when)
+        => when.Match<Fin<Unit>>(
+            Some: static condition => condition switch {
+                Absent or Exists or AtVersion { Version: >= 0 } => unit,
+                AtVersion => Fault.Of(StorageReason.Invalid, condition),
+                Matching => Fault.Of(StorageReason.Unsupported, condition),
+            },
+            None: static () => unit);
 
     internal static Operation<TResult> Change<T, TResult>(Option<Precondition> when, Func<Fin<T>> prepare, Func<StoreInterpreter, T, Fin<IO<IO<TResult>>>> apply,
         bool document = false)
         => new(
             when.IsNone ? Replay.Idempotent : Replay.Atomic,
             () => {
-                Fin<T> prepared = (Validate(when, PreconditionSubset.RevisionWrite), prepare()).Apply(static (_, value) => value).As();
-                return PreparedPlan.Of(
-                    prepared.Map(static _ => unit),
-                    (target, scope, _) => (Scope.Writable(scope), MatchingAllowed(target, scope, when, document), prepared)
-                        .Apply(static (_, _, value) => value)
-                        .As()
-                        .Bind(value => apply(target, value)));
+                Lazy<Fin<T>> prepared = new(() => Revisioned(when).Bind(_ => prepare()));
+                return (target, scope, _) => (Scope.Writable(scope), MatchingAllowed(target, scope, when, document))
+                    .Apply(static (_, _) => unit)
+                    .As()
+                    .Bind(_ => prepared.Value)
+                    .Bind(value => apply(target, value));
             });
 
     internal static Fin<Unit> MatchingAllowed(StoreInterpreter target, Option<Scope> scope, Option<Precondition> when, bool document = false)
@@ -109,17 +95,13 @@ public closed record Precondition {
     internal static Operation<bool> Delete(Option<Precondition> when, Func<StoreInterpreter, Fin<IO<IO<bool>>>> delete, bool document = false)
         => new(
             when.IsNone ? Replay.Idempotent : Replay.Atomic,
-            () => {
-                Fin<Unit> valid = Deleting(when);
-                return PreparedPlan.Of(
-                    valid,
-                    (target, scope, _) => (Scope.Writable(scope), MatchingAllowed(target, scope, when, document), valid)
-                        .Apply(static (_, _, _) => unit)
-                        .As()
-                        .Bind(_ => delete(target)));
-            });
+            (target, scope, _) => (Scope.Writable(scope), MatchingAllowed(target, scope, when, document), Deleting(when))
+                .Apply(static (_, _, _) => unit)
+                .As()
+                .Bind(_ => delete(target)));
 
-    internal static Fin<Unit> Deleting(Option<Precondition> when) => Validate(when, PreconditionSubset.RevisionDelete);
+    internal static Fin<Unit> Deleting(Option<Precondition> when)
+        => Fault.Unless(!when.Exists(static condition => condition is Absent), StorageReason.Invalid, when).Bind(_ => Revisioned(when));
 }
 
 [TypeShape(InferClosedTypePolymorphism = true)]

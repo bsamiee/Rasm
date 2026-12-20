@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.AtomTransition;
 
-public sealed class UnsharedGateTests : CodeFixVerifier<UnsharedGateRule, CSharpCodeFix, CSharpCodeFixTest<UnsharedGateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class UnsharedGateTests : CSharpRuleTest<UnsharedGateRule> {
     [Fact]
     public Task ReportsOnlyLocksOnAnUnsharedGate()
         => VerifyAnalyzerAsync(

@@ -4,6 +4,8 @@ using NodaTime;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Traversals;
+using Rasm.Storage.Documents;
+using Rasm.Storage.Serialization;
 using Rhino.Collections;
 using Rhino.DocObjects;
 using Rhino.FileIO;

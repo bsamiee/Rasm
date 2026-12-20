@@ -15,20 +15,20 @@ public sealed class UnsetSentinelRule() : CompilationStartAnalyzer(Descriptors.U
             .. host.Type("T:Rhino.Geometry.Point3d")?.ContainingNamespace.GetTypeMembers().Where(static type => type.TypeKind is TypeKind.Struct)
                 .SelectMany(static type => type.GetMembers("Unset").Where(member => member.IsStatic && IsSame(type, MemberType(member)))) ?? [],
         ];
+        ImmutableArray<ISymbol> parameters = host.Members("O:Rhino.Geometry.Interval.ParameterAt", "O:Rhino.Geometry.Interval.NormalizedParameterAt");
         ImmutableHashSet<ISymbol> sentinels = [
-            with(SymbolEqualityComparer.Default),
+            with(DeclarationComparer.s_shared),
+            .. parameters,
             .. unsetValues,
             .. host.Members(
-                "P:Rhino.Geometry.Interval.Min", "P:Rhino.Geometry.Interval.Max", "O:Rhino.Geometry.Interval.ParameterAt", "M:Rhino.Geometry.Interval.NormalizedParameterAt(System.Double)",
+                "P:Rhino.Geometry.Interval.Min", "P:Rhino.Geometry.Interval.Max",
                 "M:Rhino.Geometry.Vector3d.VectorAngle(Rhino.Geometry.Vector3d,Rhino.Geometry.Vector3d)",
                 "M:Rhino.Geometry.Vector3d.VectorAngle(Rhino.Geometry.Vector3d,Rhino.Geometry.Vector3d,Rhino.Geometry.Plane)",
                 "M:Rhino.Geometry.Arc.ClosestParameter(Rhino.Geometry.Point3d)", "P:Rhino.Geometry.Box.Area", "P:Rhino.Geometry.Box.Volume"),
         ];
-        return sentinels.IsEmpty ? [] : BuildActions(host, host.Table(static start => new RhinoCommonSymbols(start)), unsetValues, sentinels);
-    }
-
-    private static IEnumerable<AnalyzerAction> BuildActions(
-        CompilationStart host, RhinoCommonSymbols sdk, ImmutableArray<ISymbol> unsetValues, ImmutableHashSet<ISymbol> sentinels) {
+        if (sentinels.IsEmpty) return [];
+        RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
+        object? unsetDouble = unsetValues.OfType<IFieldSymbol>().FirstOrDefault(static field => field.Type.SpecialType is SpecialType.System_Double)?.ConstantValue;
         ImmutableArray<ISymbol> tests = [
             .. FloatTests(host.Compilation, SpecialType.System_Double),
             .. FloatTests(host.Compilation, SpecialType.System_Single),
@@ -53,27 +53,33 @@ public sealed class UnsetSentinelRule() : CompilationStartAnalyzer(Descriptors.U
             => DataFlow.Compared(condition, sdk.Equalities) is (var left, var right, var equal) && outcome != equal
             && ((IsSameRead(flow, value, left) && IsUnset(flow, right, value)) || (IsSameRead(flow, value, right) && IsUnset(flow, left, value)));
 
-        ISymbol? UnsetMember(DataFlow flow, IOperation value) {
-            ImmutableArray<IOperation> sources = flow.ReachingDefinitions(value);
+        bool ValidNumber(DataFlow flow, IOperation value, IOperation condition, bool outcome)
+            => outcome && SkipConversions(condition) is IInvocationOperation { Arguments: [var input] } call && IsOneOf(call.TargetMethod, validityTests)
+            && IsSameRead(flow, value, input.Value) && IsSame(input.Parameter?.Type, SkipConversions(value).Type);
 
+        ISymbol? UnsetMember(DataFlow flow, IOperation value, ImmutableArray<IOperation> sources, ImmutableHashSet<SyntaxNode>? seen = null) {
             bool ProvesValid(IOperation condition, bool outcome)
                 => SkipConversions(condition) switch {
-                    IInvocationOperation { Arguments: [var input] } call when IsOneOf(call.TargetMethod, validityTests)
-                        => outcome && IsSameRead(flow, value, input.Value) && IsSame(input.Parameter?.Type, SkipConversions(value).Type),
                     IPropertyReferenceOperation { Property: var validity, Instance: { } tested } when IsOneOf(validity, validityProperties)
                         => outcome && sources is [IPropertyReferenceOperation { Instance: { } measured }] && flow.SameOrigin(tested, measured, static _ => true),
                     IConstantPatternOperation { Value: var constant } pattern
                         => !outcome && MatchedValue(pattern) is { } tested && IsSameRead(flow, value, tested) && IsUnset(flow, constant, value),
-                    _ => DiffersFromUnset(flow, condition, outcome, value),
+                    _ => ValidNumber(flow, value, condition, outcome) || DiffersFromUnset(flow, condition, outcome, value),
                 };
 
-            bool IsBuiltFromSetValues(IOperation source)
-                => source is IPropertyReferenceOperation { Instance: { } owner }
-                && flow.ReachingDefinitions(owner) is [IObjectCreationOperation { Arguments: { IsEmpty: false } arguments }]
-                && arguments.All(argument => UnsetMember(flow, argument.Value) is null);
+            bool KnownValue(IOperation source)
+                => source switch {
+                    IPropertyReferenceOperation { Instance: { } owner }
+                        when flow.ReachingDefinitions(owner) is [IObjectCreationOperation { Arguments: { IsEmpty: false } arguments }]
+                        => arguments.All(argument => UnsetMember(flow, argument.Value, flow.ReachingDefinitions(argument.Value), (seen ?? []).Add(source.Syntax)) is null),
+                    IInvocationOperation { TargetMethod: var method, Arguments: [{ Value: var input }] } when IsOneOf(method, parameters)
+                        => (ConstantNumber(input) is { } number && !double.IsInfinity(number) && !double.IsNaN(number) && !Equals(number, unsetDouble))
+                        || flow.Guarded(input, (condition, outcome) => ValidNumber(flow, input, condition, outcome)),
+                    _ => false,
+                };
 
-            return sources.Where(source => !IsBuiltFromSetValues(source)).Select(TargetSymbol).OfType<ISymbol>()
-                .FirstOrDefault(member => sentinels.Contains(OriginalDeclaration(member))) is { } unset && !flow.Guarded(value, ProvesValid) ? unset : null;
+            return sources.FirstOrDefault(source => TargetSymbol(source) is { } member && sentinels.Contains(member) && seen?.Contains(source.Syntax) is not true && !KnownValue(source))
+                is { } origin && !flow.Guarded(value, ProvesValid) ? TargetSymbol(origin) : null;
         }
 
         ISymbol? UnsetPoint(DataFlow flow, IOperation distance, IOperation compared, IOperation point) {
@@ -101,24 +107,18 @@ public sealed class UnsetSentinelRule() : CompilationStartAnalyzer(Descriptors.U
                 _ => [],
             };
 
-        Diagnostic? DistanceFinding(DataFlow flow, IInvocationOperation distance, IOperation value, IOperation? point)
-            => point is not null && UnsetPoint(flow, distance, value, point) is { } member
-                ? Diagnostic.Create(Descriptors.UnsetSentinel, value.Syntax.GetLocation(), distance.Syntax, DisplayName(member), "a point at distance zero")
-                : null;
-
-        IEnumerable<Diagnostic> DistanceFindings(DataFlow flow, IOperation operation, IOperation value)
-            => operation is IBinaryOperation { OperatorKind: var kind } && IsOrdering(kind)
-                ? flow.ReachingDefinitions(value).OfType<IInvocationOperation>().Where(distance => IsOneOf(distance.TargetMethod, pointDistances))
-                    .SelectMany(distance => (Diagnostic?[])[
-                        DistanceFinding(flow, distance, value, distance.Instance),
-                        DistanceFinding(flow, distance, value, Argument(distance, 0)),
-                    ]).OfType<Diagnostic>()
-                : [];
-
-        IEnumerable<Diagnostic> OperandFindings(DataFlow flow, IOperation operation, IOperation value)
-            => (UnsetMember(flow, value) is { } member
+        IEnumerable<Diagnostic> OperandFindings(DataFlow flow, IOperation operation, IOperation value) {
+            ImmutableArray<IOperation> sources = flow.ReachingDefinitions(value);
+            return UnsetMember(flow, value, sources) is { } member
                 ? [Diagnostic.Create(Descriptors.UnsetSentinel, value.Syntax.GetLocation(), operation.Syntax, DisplayName(member), "an ordinary number")]
-                : Enumerable.Empty<Diagnostic>()).Concat(DistanceFindings(flow, operation, value));
+                : operation is IBinaryOperation { OperatorKind: var kind } && IsOrdering(kind)
+                    ? (from distance in sources.OfType<IInvocationOperation>()
+                       where IsOneOf(distance.TargetMethod, pointDistances)
+                       from unset in distance.Arguments.Select(static argument => argument.Value).Prepend(distance.Instance).OfType<IOperation>()
+                           .Select(point => UnsetPoint(flow, distance, value, point)).OfType<ISymbol>()
+                       select Diagnostic.Create(Descriptors.UnsetSentinel, value.Syntax.GetLocation(), distance.Syntax, DisplayName(unset), "a point at distance zero")).Take(1)
+                    : [];
+        }
 
         return [
             new AnalyzerAction.Operation([OperationKind.Binary, OperationKind.CompoundAssignment, OperationKind.Unary], (operation, analysis)
@@ -128,7 +128,7 @@ public sealed class UnsetSentinelRule() : CompilationStartAnalyzer(Descriptors.U
                     : []),
             new AnalyzerAction.MemberReference(tests, (test, analysis)
                 => host.Flow(test, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    && TestedValues(flow, test).Select(value => UnsetMember(flow, value)).OfType<ISymbol>().FirstOrDefault() is { } unset
+                    && TestedValues(flow, test).Select(value => UnsetMember(flow, value, flow.ReachingDefinitions(value))).OfType<ISymbol>().FirstOrDefault() is { } unset
                     ? [Diagnostic.Create(Descriptors.UnsetSentinel, test.Syntax.GetLocation(), test.Syntax, DisplayName(unset), "an ordinary number")]
                     : []),
         ];
@@ -148,28 +148,17 @@ public sealed class UnsetSentinelRule() : CompilationStartAnalyzer(Descriptors.U
             ? [projected]
             : RhinoCommonSymbols.InitializedElements(origin);
 
-    private static ImmutableArray<IOperation> EligibleOperands(IOperation operation)
-        => operation switch {
+    private static ImmutableArray<IOperation> EligibleOperands(IOperation operation) {
+        ImmutableArray<IOperation> operands = operation switch {
             { Type.SpecialType: SpecialType.System_String } => [],
-            IBinaryOperation { OperatorMethod: null, OperatorKind: var kind, LeftOperand: var left, RightOperand: var right } when IsOrdering(kind) || IsArithmetic(kind)
-                => EligiblePair(left, right),
-            ICompoundAssignmentOperation { OperatorMethod: null, OperatorKind: var kind, Target: var target, Value: var value } when IsArithmetic(kind)
-                => EligiblePair(target, value),
-            IUnaryOperation { OperatorMethod: null, OperatorKind: UnaryOperatorKind.Plus or UnaryOperatorKind.Minus, Operand: var operand } when IsEligible(operand) => [operand],
+            IBinaryOperation { OperatorMethod: null, OperatorKind: var kind, LeftOperand: var left, RightOperand: var right } when IsOrdering(kind) || IsArithmetic(kind) => [left, right],
+            ICompoundAssignmentOperation { OperatorMethod: null, OperatorKind: var kind, Target: var target, Value: var value } when IsArithmetic(kind) => [target, value],
+            IUnaryOperation { OperatorMethod: null, OperatorKind: UnaryOperatorKind.Plus or UnaryOperatorKind.Minus, Operand: var operand } => [operand],
             _ => [],
         };
-
-    private static ImmutableArray<IOperation> EligiblePair(IOperation first, IOperation second)
-        => (IsEligible(first), IsEligible(second)) switch {
-            (true, true) => [first, second],
-            (true, false) => [first],
-            (false, true) => [second],
-            (false, false) => [],
-        };
-
-    private static bool IsEligible(IOperation operand)
-        => SkipConversions(operand) is not (ILiteralOperation or IBinaryOperation or IUnaryOperation)
-        && SkipConversions(operand).Type?.SpecialType is SpecialType.System_Double or SpecialType.System_Single or SpecialType.System_Int32;
+        return operands.RemoveAll(static operand => SkipConversions(operand) is ILiteralOperation or IBinaryOperation or IUnaryOperation
+            or not { Type.SpecialType: SpecialType.System_Double or SpecialType.System_Single or SpecialType.System_Int32 });
+    }
 
     private static bool IsOrdering(BinaryOperatorKind kind)
         => kind is BinaryOperatorKind.LessThan or BinaryOperatorKind.LessThanOrEqual or BinaryOperatorKind.GreaterThan or BinaryOperatorKind.GreaterThanOrEqual;

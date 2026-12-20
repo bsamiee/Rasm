@@ -2,6 +2,10 @@
 
 #include "../../shading/primitives.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/shading/color.h"
+#endif
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Guided_moments {
@@ -59,3 +63,15 @@ static_assert(sizeof(Depth_haze) == 16U && alignof(Depth_haze) == 4U);
 static_assert(sizeof(Remove_haze) == 20U && alignof(Remove_haze) == 4U);
 static_assert(sizeof(Detail_pyramid) == 28U && alignof(Detail_pyramid) == 4U);
 static_assert(sizeof(Detail_level) == 16U && alignof(Detail_level) == 8U);
+
+#ifdef __METAL_VERSION__
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+namespace enhancement {
+
+static inline auto guide_level(const float4 color, const packed_float3 coefficients) -> float {
+    return metal::dot(float3(coefficients), unpremultiply_translucent(color).rgb);
+}
+
+}
+#endif

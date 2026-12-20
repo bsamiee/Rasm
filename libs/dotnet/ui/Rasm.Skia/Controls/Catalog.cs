@@ -2,11 +2,19 @@ using System.Diagnostics.Tracing;
 using System.Globalization;
 using System.Numerics;
 using NodaTime;
+using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Commands;
+using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
+using Rasm.Skia.Controls.Sequences;
+using Rasm.Skia.Controls.SourceCode;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Graph;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -111,7 +119,7 @@ public sealed record Catalog(Snapshot<Specimen> Specimen) : View.Component {
                     EmptyText = nameof(PickerField<>),
                 },
                 new SegmentTrack(items.Take(4).Map(static (item, index) => new TrackSegment(s_named(item), item, index + 1f))) { Label = nameof(SegmentTrack) },
-                new ActionRow<Specimen>(rows, Specimen),
+                new Strip<Specimen>(rows, Specimen) { Axis = PhysicalAxis.Horizontal, SynchronizedCollapse = true },
                 new Form<Specimen>(Specimen, new Group<Specimen>(Row.Of<Specimen, string>(static value => value.Text), Row.Of<Specimen, double>(static value => value.Amount)) {
                     Arrangement = new Arrangement.Sentence { Separator = Specimen.Format.Culture.TextInfo.ListSeparator + " " },
                 }) { Layout = layout },

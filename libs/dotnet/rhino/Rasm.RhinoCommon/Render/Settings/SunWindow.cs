@@ -21,15 +21,14 @@ public sealed partial class SunWindow {
     public Period Step { get; }
 
     public AnimationProperties.CaptureTypes CaptureType
-        => Step.HasTimeComponent switch {
-            true => AnimationProperties.CaptureTypes.DaySunStudy,
-            false => AnimationProperties.CaptureTypes.SeasonalSunStudy,
-        };
+        => Step.HasTimeComponent ? AnimationProperties.CaptureTypes.DaySunStudy : AnimationProperties.CaptureTypes.SeasonalSunStudy;
 
-    public Seq<LocalDateTime> Frames
-        => toSeq(Enumerable.Range(0, int.CreateChecked(Period.Between(Start, End, PeriodUnits.Ticks).Ticks / Stride) + 1).Select(index => Start.PlusTicks(index * Stride)));
-
-    private long Stride => Step.ToDuration().BclCompatibleTicks;
+    public Seq<LocalDateTime> Frames {
+        get {
+            long stride = Step.ToDuration().BclCompatibleTicks;
+            return toSeq(Enumerable.Range(0, int.CreateChecked(Period.Between(Start, End, PeriodUnits.Ticks).Ticks / stride) + 1).Select(index => Start.PlusTicks(index * stride)));
+        }
+    }
 
     // --- [WINDOWS]
 
@@ -46,14 +45,10 @@ public sealed partial class SunWindow {
     private static Fin<Unit> Rule(LocalDateTime start, LocalDateTime end, Period step)
         => (Fault.Unless(start <= end, RhinoReason.Invalid, (start, end)),
             Fault.Unless(start.Year >= Sun.MinYear && end.Year <= Sun.MaxYear, RhinoReason.OutOfRange, (start, end, Sun.MinYear, Sun.MaxYear)),
-            Fault.Unless(step.Years is 0 && step.Months is 0 && step.HasTimeComponent switch {
-                true => !step.HasDateComponent && start.Date == end.Date,
-                false => start.TimeOfDay == end.TimeOfDay,
-            }, RhinoReason.Invalid, step)
-                .Bind(_ => Conversions.Whole(step.ToDuration(), step.HasTimeComponent switch {
-                    true => NodaTime.Duration.FromMinutes(1),
-                    false => NodaTime.Duration.FromDays(1),
-                }))
+            Fault.Unless(step.Years is 0 && step.Months is 0 && (step.HasTimeComponent
+                    ? !step.HasDateComponent && start.Date == end.Date : start.TimeOfDay == end.TimeOfDay), RhinoReason.Invalid, step)
+                .Bind(_ => Try.lift(step.ToDuration).Run())
+                .Bind(span => Conversions.Whole(span, step.HasTimeComponent ? NodaTime.Duration.FromMinutes(1) : NodaTime.Duration.FromDays(1)))
                 .Bind(static count => Fault.Unless(count > 0, RhinoReason.OutOfRange, count)))
             .Apply(static (_, _, _) => unit)
             .As();
@@ -68,10 +63,10 @@ public sealed partial class SunWindow {
         };
 
     private static Fin<Option<SunWindow>> Studied(AnimationProperties held, Period step)
-        => Validated(
-            new LocalDateTime(held.StartYear, held.StartMonth, held.StartDay, held.StartHour, held.StartMinutes, held.StartSeconds),
-            new LocalDateTime(held.EndYear, held.EndMonth, held.EndDay, held.EndHour, held.EndMinutes, held.EndSeconds),
-            step).Map(Some);
+        => Try.lift(() => (
+            Start: new LocalDateTime(held.StartYear, held.StartMonth, held.StartDay, held.StartHour, held.StartMinutes, held.StartSeconds),
+            End: new LocalDateTime(held.EndYear, held.EndMonth, held.EndDay, held.EndHour, held.EndMinutes, held.EndSeconds)))
+            .Run().Bind(times => Validated(times.Start, times.End, step)).Map(Some);
 
     internal Unit Write(AnimationProperties properties)
         => ignore((

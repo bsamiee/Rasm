@@ -15,22 +15,16 @@ using Rhino;
 
 namespace Rasm.RhinoCommon.Render.Effects;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public interface IDefinesEffect<TState> where TState : notnull {
-    public static abstract EffectDefinition<TState> DefineEffect();
-}
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public sealed record EffectDefinition<TState>(TState Default) where TState : notnull {
     [SupportedOSPlatform("macos")]
     [field: MaybeNull]
-    public Fin<Func<TState, EffectFrame<IMTLTexture>, IO<Option<IMTLCommandBuffer>>>> Gpu {
+    public Fin<Func<TState, EffectFrame, EffectChannels<IMTLTexture>, IO<Option<IMTLCommandBuffer>>>> Gpu {
         get => field ?? Fault.Of(RhinoReason.Unsupported, typeof(TState));
         init;
     }
-    public Option<Func<TState, EffectFrame<Memory2D<float>>, IO<Unit>>> Cpu { get; init; }
+    public Option<Func<TState, EffectFrame, EffectChannels<Memory2D<float>>, IO<Unit>>> Cpu { get; init; }
     public Option<Preference<TState>> Saved { get; init; }
     public Func<TState, Seq<RenderChannel>> Needs { get; init; } = static _ => [];
     public Func<TState, Seq<RenderChannel.Custom>> Writes { get; init; } = static _ => [];
@@ -45,10 +39,10 @@ public sealed record EffectDefinition<TState>(TState Default) where TState : not
     }
 }
 
-public sealed record EffectFrame<TPixels>(Rectangle Region, Size Extent, TPixels Read, TPixels Write, PipelinePosition Position) {
-    public HashMap<Guid, TPixels> Guides { get; init; }
-    public HashMap<Guid, Memory2D<byte>> CustomGuides { get; init; }
-    public HashMap<Guid, Memory2D<byte>> CustomWrites { get; init; }
+public sealed record EffectChannels<TPixels>(
+    TPixels Read, TPixels Write, HashMap<Guid, TPixels> Guides = default, HashMap<Guid, Memory2D<byte>> CustomGuides = default, HashMap<Guid, Memory2D<byte>> CustomWrites = default);
+
+public sealed record EffectFrame(Rectangle Region, Size Extent, PipelinePosition Position) {
     public bool Rendering { get; init; }
     public float MaxLuminance { get; init; }
     public Guid Session { get; init; }

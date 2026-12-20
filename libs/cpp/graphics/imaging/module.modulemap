@@ -1,4 +1,5 @@
 module ImagingLayout {
+    use ShadingLayout
     header "analysis/keys.h"
     header "analysis/sorting.h"
     header "analysis/statistics.h"

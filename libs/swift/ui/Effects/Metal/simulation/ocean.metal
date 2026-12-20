@@ -1,5 +1,5 @@
 #include "fft.h"
-#include "graphics/effects/background.h"
+#include "graphics/effects/ocean.h"
 #include "graphics/shading/brdf.h"
 #include "graphics/shading/color.h"
 #include "graphics/shading/hash.h"

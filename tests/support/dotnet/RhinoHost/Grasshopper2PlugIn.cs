@@ -13,12 +13,11 @@ public sealed class Grasshopper2PlugIn : ICollectionFixture<Grasshopper2PlugIn>,
 
     public ValueTask OnTestFinishedAsync(IXunitTest test) => ValueTask.CompletedTask;
 
-    private static async Task<Unit> StartAsync()
-        => (await RhinoHost.RunSafeAsync(GrasshopperHost.Loaded.Ensuring(
-            RhinoFaults.Current.Checked("while loading Grasshopper 2", static line => TestContext.Current.TestOutputHelper?.WriteLine(line))))
-            .ConfigureAwait(false)).IfFail(static error => {
-                Exception failure = error.ToException();
-                TestContext.Current.TestOutputHelper?.WriteLine(failure.ToString());
-                throw failure;
-            });
+    private static Task<Unit> StartAsync()
+        => RhinoHost.RunAsync(GrasshopperHost.Loaded.Ensuring(
+            RhinoFaults.Current.Checked("while loading Grasshopper 2", static line => TestContext.Current.TestOutputHelper?.WriteLine(line)))
+            .MapFail(static error => {
+                TestContext.Current.TestOutputHelper?.WriteLine(error.ToException().ToString());
+                return error;
+            }));
 }

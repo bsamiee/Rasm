@@ -19,9 +19,14 @@ public closed record RenderChannel {
 
     // --- [IDENTITY]
 
-    internal static Seq<Standard> Standards { get; } =
-        toSeq(Enum.GetValues<RenderWindow.StandardChannels>()).Filter(static channel => channel is not RenderWindow.StandardChannels.None)
-            .Map(static channel => new Standard(channel)).Strict();
+    internal static Standard Rgba { get; } = new(RenderWindow.StandardChannels.RGBA);
+
+    public static Seq<Standard> Standards { get; } = toSeq(Enum.GetValues<RenderWindow.StandardChannels>())
+        .Filter(static channel => channel is not RenderWindow.StandardChannels.None).Map(static channel => new Standard(channel)).Strict();
+
+    internal Seq<Guid> ComponentIds => this is Custom ? [Id] : Components.Map(RenderWindow.ChannelId);
+
+    internal Seq<Guid> Ids => Components.Count > 1 ? Id.Cons(ComponentIds) : ComponentIds;
 
     public Guid Id
         => this switch {
@@ -42,13 +47,13 @@ public closed record RenderChannel {
             Standard { Channel: var channel } => [channel],
         };
 
-    internal bool Wireframe
+    public bool Wireframe
         => this is Standard {
             Channel: RenderWindow.StandardChannels.WireframePointsRGBA or RenderWindow.StandardChannels.WireframeIsocurvesRGBA
                 or RenderWindow.StandardChannels.WireframeCurvesRGBA or RenderWindow.StandardChannels.WireframeAnnotationsRGBA,
         };
 
-    internal int PixelBytes
+    public int PixelBytes
         => this switch {
             Standard standard when standard.Wireframe => 4 * sizeof(float),
             Standard standard => standard.Components.Count * sizeof(float),
@@ -70,12 +75,8 @@ public closed record RenderChannel {
            from read in Try.lift(() => Read(channel, region, bytes / sizeof(float), order)).Run()
            select read;
 
-    internal static Fin<Memory2D<float>> Exact(Standard channel, rhino_channel_source source, Rectangle region)
-        => from bounds in Bounded(region, channel.PixelBytes, channel)
-           let width = (int)(bounds.Stride / sizeof(float))
-           let data = GC.AllocateUninitializedArray<float>((int)(bounds.Bytes / sizeof(float)))
-           from filled in Read(channel, source, region, data)
-           select new Memory2D<float>(data, region.Height, width);
+    internal static unsafe Fin<Memory2D<float>> Exact(Standard channel, rhino_channel_source source, Rectangle region)
+        => Block<float>(channel, region, channel.PixelBytes, None, pixels => Received(source, pixels), channel);
 
     internal static unsafe Fin<Unit> Read(Standard channel, rhino_channel_source source, Rectangle region, Span<float> target)
         => Filled<float>(target, region, channel.PixelBytes, block => Received(source, block)).ToFin(channel, unit);
@@ -109,28 +110,30 @@ public closed record RenderChannel {
     // --- [PIXELS]
 
     internal static unsafe Fin<Memory2D<byte>> Pixels(Custom channel, rhino_channel_source source, Rectangle region)
-        => Block(channel, region, channel.PixelSize, None, pixels => Received(source, pixels), channel);
+        => Block<byte>(channel, region, channel.PixelSize, None, pixels => Received(source, pixels), channel);
 
-    internal static Fin<Unit> Pixels(Custom channel, rhino_channel_source source, Rectangle region, ReadOnlyMemory2D<byte> pixels)
-        => Send(source, region, channel.PixelSize, pixels, channel);
-
-    internal static Fin<Unit> Pixels(Standard channel, rhino_channel_source source, Rectangle region, ReadOnlyMemory2D<float> pixels)
-        => Send(source, region, channel.PixelBytes, pixels, channel);
+    internal static unsafe Fin<Unit> Pixels<T>(RenderChannel channel, rhino_channel_source source, Rectangle region, ReadOnlyMemory2D<T> pixels) where T : unmanaged
+        => from bounds in Bounded(region, channel.PixelBytes, channel)
+           from matches in Fault.Unless(pixels.Height == region.Height && (long)pixels.Width * sizeof(T) == bounds.Stride,
+               RhinoReason.Mismatched, (channel, region, pixels.Width, pixels.Height))
+           from written in Native.Value<Unit>(channel, _ => Filled(Flat(pixels).Span, region, channel.PixelBytes, block => Sent(source, block)))
+           select unit;
 
     internal static Fin<Memory2D<byte>> Blank(Custom channel, Rectangle region)
         => Bounded(region, channel.PixelSize, channel)
             .Map(bounds => new Memory2D<byte>(new byte[(int)bounds.Bytes], region.Height, (int)bounds.Stride));
 
-    internal static Fin<Memory2D<byte>> Block(
-        object subject, Rectangle region, int pixelBytes, Option<ReadOnlyMemory2D<byte>> seed, NativeEntry<rhino_pixels> fill, object held)
+    internal static unsafe Fin<Memory2D<T>> Block<T>(
+        object subject, Rectangle region, int pixelBytes, Option<ReadOnlyMemory2D<T>> seed, NativeEntry<rhino_pixels> fill, object held) where T : unmanaged
         => from bounds in Bounded(region, pixelBytes, subject)
-           let data = GC.AllocateUninitializedArray<byte>((int)bounds.Bytes)
-           let block = new Memory2D<byte>(data, region.Height, (int)bounds.Stride)
-           from seeded in seed.Traverse(source => Fault.Unless(source.Height == block.Height && source.Width == block.Width,
-               RhinoReason.Mismatched, (subject, source.Width, source.Height))
-               .Map(_ => Seeded(source, block))).As()
-           from filled in Native.Value<byte>(subject, _ => Filled<byte>(data, region, pixelBytes, fill), held)
-           select block;
+           let width = (int)(bounds.Stride / sizeof(T))
+           from aligned in Fault.Unless(seed.ForAll(source => source.Height == region.Height && source.Width == width), RhinoReason.Mismatched, (subject, region, width))
+           let data = GC.AllocateUninitializedArray<T>((int)(bounds.Bytes / sizeof(T)))
+           from filled in Native.Value<Unit>(subject, _ => {
+               seed.Iter(source => source.Span.CopyTo(data));
+               return Filled<T>(data, region, pixelBytes, fill);
+           }, held)
+           select new Memory2D<T>(data, region.Height, width);
 
     // --- [KERNELS]
 
@@ -145,13 +148,6 @@ public closed record RenderChannel {
                 && stride <= System.Array.MaxLength / region.Height, RhinoReason.OutOfRange, (subject, region, pixelBytes))
             .Map(_ => (stride, stride * region.Height));
     }
-
-    private static unsafe Fin<Unit> Send<T>(rhino_channel_source source, Rectangle region, int pixelBytes, ReadOnlyMemory2D<T> pixels, object subject) where T : unmanaged
-        => from bounds in Bounded(region, pixelBytes, subject)
-           from matches in Fault.Unless(pixels.Height == region.Height && (long)pixels.Width * sizeof(T) == bounds.Stride,
-               RhinoReason.Mismatched, (subject, region, pixels.Width, pixels.Height))
-           from written in Native.Value<byte>(subject, _ => Filled(Flat(pixels).Span, region, pixelBytes, block => Sent(source, block)))
-           select unit;
 
     private static Memory2D<float> Read(RenderWindow.Channel channel, Rectangle region, int lanes, ComponentOrders order) {
         float[] samples = GC.AllocateUninitializedArray<float>(checked(region.Width * lanes * region.Height));
@@ -177,11 +173,6 @@ public closed record RenderChannel {
         T[] copied = GC.AllocateUninitializedArray<T>(checked((int)pixels.Length));
         pixels.Span.CopyTo(copied);
         return copied;
-    }
-
-    private static Unit Seeded(ReadOnlyMemory2D<byte> source, Memory2D<byte> block) {
-        source.Span.CopyTo(block.Span);
-        return unit;
     }
 
     private static unsafe rhino_status Received(rhino_channel_source source, rhino_pixels* pixels) => HostNative.rhino_channel_read(&source, pixels);
@@ -229,10 +220,7 @@ public closed record ChannelRequest {
 
     // --- [REQUESTS]
 
-    private static Seq<RenderChannel> Filled { get; } = [
-        new RenderChannel.Standard(RenderWindow.StandardChannels.RGBA), new RenderChannel.Standard(RenderWindow.StandardChannels.DistanceFromCamera),
-        new RenderChannel.Standard(RenderWindow.StandardChannels.ObjectIds), new RenderChannel.Standard(RenderWindow.StandardChannels.MaterialIds),
-    ];
+    private static Seq<RenderChannel> Filled { get; } = [RenderChannel.Rgba, GuideRole.Depth.Channel, GuideRole.ObjectId.Channel, GuideRole.MaterialId.Channel];
 
     private static Seq<RenderWindow.StandardChannels> OnRequest { get; } =
         Seq(RenderWindow.StandardChannels.NormalXYZ, RenderWindow.StandardChannels.AlbedoRGB)
@@ -243,6 +231,9 @@ public closed record ChannelRequest {
             Automatic => Filled.Map(static channel => channel.Id),
             Listed { Channels: var ids } => ids,
         };
+
+    internal int PixelBytes => RenderChannel.Rgba.Id.Cons(Requested).Map(RenderWindow.StandardChannelForGuid)
+        .Bind(static channel => new RenderChannel.Standard(channel).Components).Distinct().Sum(static channel => new RenderChannel.Standard(channel).PixelBytes);
 
     public bool Fills(RenderChannel channel)
         => (this, channel) switch {
@@ -259,13 +250,13 @@ public closed record ChannelRequest {
         => RenderSettingsSource.Edit(source, RenderSettingsSource.Part(static settings => settings.RenderChannels, request.Steps));
 
     public static IO<Unit> Include(RenderSettingsSource source, params Seq<RenderChannel> channels)
-        => Read(source).Bind(request => request.Added(channels)
-            .Match(Some: next => Write(source, next), None: static () => unitIO));
+        => Read(source).Bind(held => held.Added(channels).Match(Some: request => Write(source, request), None: static () => unitIO));
 
     public static Step<RenderSettings> Including(params Seq<RenderChannel> channels)
-        => RenderSettingsSource.Part(static settings => settings.RenderChannels,
-            Step.Then<RenderChannels>(held => IO.lift(() => Decoded(held).Added(channels))
-                .Bind(next => next.Match(Some: request => EditStage.InPlace<RenderChannels>().Apply(held, request.Steps), None: () => IO.pure(held)))));
+        => RenderSettingsSource.Part(static settings => settings.RenderChannels, Step.Then<RenderChannels>(held =>
+            IO.lift(() => Decoded(held).Added(channels)).Bind(next => next.Match(
+                Some: request => EditStage.InPlace<RenderChannels>().Apply(held, request.Steps),
+                None: () => IO.pure(held)))));
 
     private Option<ChannelRequest> Added(Seq<RenderChannel> channels)
         => channels.ForAll(Fills) ? None : Some<ChannelRequest>(new Listed((Requested + channels.Map(static channel => channel.Id)).Distinct()));
@@ -306,6 +297,7 @@ public static class GuideChannels {
     }
 
     extension(EffectChain stack) {
-        public Seq<RenderChannel> Channels => stack.Needs.Guides.Map<RenderChannel>(static role => role.Channel).Distinct();
+        public Seq<RenderChannel> Channels => stack.Needs.RequestedGuides.Map<RenderChannel>(static role => role.Channel);
+        internal bool Runs => stack.Effects.Exists(static effect => effect.Runs) || stack.Unread.Exists(static effect => effect.On && effect.Mix is not 0f);
     }
 }

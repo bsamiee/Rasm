@@ -30,7 +30,7 @@ public closed record CameraSource {
     public static StateReading<Option<(Guid Viewport, CameraView Camera)>> Live(RhinoDoc doc, ViewportTarget target) {
         Atom<Option<(Guid Viewport, CameraView Camera)>> last = Atom(Option<(Guid Viewport, CameraView Camera)>.None);
         IO<Option<(Guid Viewport, CameraView Camera)>> read = (Viewports.With(doc, target, row =>
-            Read(doc, row).Map(camera => Some((Viewport: row.Viewport.Id, Camera: camera))))
+            Read(doc, row).Map(camera => Some((Viewport: row.Id, Camera: camera))))
             | @catch(static error => error.Only(RhinoReason.Missing), static _ => IO.pure(Option<(Guid Viewport, CameraView Camera)>.None)))
             .Bind(next => last.SwapIO(prior => next.Exists(current => prior.Exists(previous =>
                 previous.Viewport == current.Viewport && previous.Camera.SameProjection(current.Camera))) ? prior : next)).OnMainThread;
@@ -93,20 +93,18 @@ public closed record CameraFit {
 
     public sealed record Photograph(Seq<(Point3d World, System.Drawing.Point Screen)> Pairs) : CameraFit;
 
-    public IO<CameraPose> Pose(RhinoDoc doc, ViewportTarget target) => View(doc, target).Map(static camera => camera.Pose);
-
     public IO<CameraView> View(RhinoDoc doc, ViewportTarget target)
         => Viewports.With(doc, target, row =>
-            from opening in CameraSource.Read(doc, row)
+            from opening in use(() => new ViewInfo(row.Viewport))
             from fitted in Fit(row)
-            from camera in IO.lift(CameraSource.Viewed(fitted, opening.Pixels, opening.Unit, opening.Blur))
+            from camera in IO.lift(CameraSource.Viewed(fitted, row.Viewport.Size, Viewports.Units(doc, row.Viewport), Some(FocalBlur.Of(opening))))
             select camera).OnMainThread;
 
     public IO<Seq<Guid>> Apply(RhinoDoc doc, ViewportSet targets, Redraw redraw)
         => Viewports.EditResolved(doc, targets, row => (
             from unlocked in IO.lift(Fault.Unless(!row.ProjectionLocked, RhinoReason.Declined, row.Viewport.Id))
             from fitted in Fit(row)
-            from moved in CameraPose.Record(row.Viewport, fitted)
+            from moved in IO.lift(() => CameraPose.Applied(row.Viewport, fitted, record: true))
             select moved).Bracket(), redraw);
 
     public Fin<Unit> Frame(ViewportInfo camera)

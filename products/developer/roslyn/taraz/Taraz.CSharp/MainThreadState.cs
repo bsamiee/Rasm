@@ -60,7 +60,7 @@ public sealed class DesktopAfterStaRule() : CompilationStartAnalyzer(Descriptors
             => OriginalDeclaration(method) is not IMethodSymbol declaration ? null
                 : declaration.GetDllImportData() is { ModuleName: var module } native && IsUser32(module) ? native.EntryPointName ?? declaration.Name
                 : FindAttribute(declaration, import) is { ConstructorArguments: [{ Value: string libraryModule }] } library && IsUser32(libraryModule)
-                    ? library.Option(entryPoint).Value as string ?? declaration.Name
+                    ? library.Option(entryPoint).Value is string name ? name : declaration.Name
                 : null;
 
         static IEnumerable<IInvocationOperation> DirectCalls(IOperation body)
@@ -69,8 +69,7 @@ public sealed class DesktopAfterStaRule() : CompilationStartAnalyzer(Descriptors
         bool AttachesDesktop(IOperation body, bool followHelpers, CancellationToken cancellation)
             => DirectCalls(body).ToImmutableArray() is var calls
             && calls.FirstOrDefault(step => EntryName(step.TargetMethod) is "SetThreadDesktop"
-                || (followHelpers && step.TargetMethod.DeclaringSyntaxReferences is [var declaration]
-                    && host.Operation(declaration.GetSyntax(cancellation), cancellation) is { } helper
+                || (followHelpers && host.Declaration(step.TargetMethod, cancellation, step.SemanticModel) is { } helper
                     && AttachesDesktop(helper, followHelpers: false, cancellation))) is { } attach
             && !calls.Any(step => step.Syntax.SpanStart < attach.Syntax.SpanStart && IsOneOf(step.TargetMethod, setApartment)
                 && Argument(step, 0) is { ConstantValue.Value: (int)ApartmentState.Unknown });
@@ -91,15 +90,11 @@ public sealed class DesktopAfterStaRule() : CompilationStartAnalyzer(Descriptors
                         .OfType<IOperation>()
                         .SelectMany(start => (SkipConversions(start) is IDelegateCreationOperation { Target: var target }
                             ? [target] : flow.ReachingDefinitions(start))
-                            .SelectMany(origin => origin switch {
-                                IAnonymousFunctionOperation { Body: var body } => [body],
-                                IMethodReferenceOperation { Method: { MethodKind: MethodKind.LocalFunction } local }
-                                    => Root(call).Descendants().OfType<ILocalFunctionOperation>().Where(function => IsSame(function.Symbol, local))
-                                        .Select(static function => function.Body).OfType<IOperation>(),
-                                IMethodReferenceOperation { Method.DeclaringSyntaxReferences: [var declaration] }
-                                    when host.Operation(declaration.GetSyntax(analysis.CancellationToken), analysis.CancellationToken) is { } body => [body],
-                                _ => [],
-                            }))
+                            .Select(origin => origin switch {
+                                IAnonymousFunctionOperation function => function.Body,
+                                IMethodReferenceOperation reference => host.Declaration(reference.Method, analysis.CancellationToken, call.SemanticModel),
+                                _ => null,
+                            }).OfType<IOperation>())
                         .Any(body => AttachesDesktop(body, followHelpers: true, analysis.CancellationToken))
                     ? [Diagnostic.Create(Descriptors.DesktopAfterSta, call.Syntax.GetLocation(), thread.Syntax)]
                     : []),

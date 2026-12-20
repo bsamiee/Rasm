@@ -1,8 +1,8 @@
 using System.Reflection;
-using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Storage.Files;
 using Rhino;
 using Rhino.PlugIns;
 using Rhino.Runtime;
@@ -40,6 +40,8 @@ public static class HostLifecycle {
 
     public static IO<bool> Unattended => IO.lift(static () => RhinoApp.IsRunningUnattended);
 
+    internal static IO<Unit> Interactive => Unattended.Bind(static unattended => unattended ? IO.fail<Unit>(Errors.Cancelled) : unitIO);
+
     public static IO<Unit> RegisterShutdownGuard(IDisposable guard) => IO.lift(() => HostUtils.RegisterStaticIDisposable(guard));
 
     public static IO<Unit> WhenInitialized(IO<Unit> work)
@@ -47,15 +49,10 @@ public static class HostLifecycle {
             .Bind(ready => ready
                 ? work
                 : from scope in IO.env
-                  from pending in IO.lift(static () => Ref(Option<Owned<Unit>>.None))
-                  from once in atomIO((Done: false, Claimed: false))
+                  let pending = Ref(Option<Owned<Unit>>.None)
                   from watched in Scopes.Replace(pending, Initialized.Within(_ =>
-                      from claimed in once.SwapIO(static state => state.Done ? (true, false) : (true, true))
-                      from executed in when(claimed.Claimed,
-                          s_initialized.SwapIO(static _ => true).Map(unit)
-                          >> Scopes.Clear(pending)
-                          >> work.Scoped(Some(scope))).As()
-                      select unit, Delivery.Posted))
+                      pending.Exchange(static _ => None).Bind(waiting => waiting.Traverse(held =>
+                          s_initialized.SwapIO(static _ => true).Map(unit) >> held.Release >> work.Scoped(Some(scope))).As().Map(unit)), Delivery.Posted))
                   select unit)
             .Scoped()
             .OnMainThread;

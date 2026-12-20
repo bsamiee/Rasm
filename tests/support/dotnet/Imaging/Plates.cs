@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Rasm.Benchmarking;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Pixels;
 using Rasm.Testing;
@@ -24,7 +25,7 @@ internal static class Plates {
     internal const string Beauty = nameof(Beauty);
 
     private static readonly PixelExtent s_proxy480 = PixelExtent.Validated(854, 480).ThrowIfFail();
-    private static readonly PixelExtent s_delivery4K = PixelExtent.Validated(3840, 2160).ThrowIfFail();
+    private static readonly PixelExtent s_delivery4K = PixelExtent.Validated(PixelExtent.Reference.Width * 2, PixelExtent.Reference.Height * 2).ThrowIfFail();
     private static readonly Lazy<ImmutableArray<Func<Guid, float, Effect>>> s_scene = new(static () => [
         Graded<SceneExposure>(static (state, delta) => state with { Stops = delta }),
         Graded<ContrastGrade>(static (state, delta) => state with { Amount = state.Amount + delta, Pivot = 0.1f, Vibrance = 0.12f, Saturation = 1.04f }),
@@ -101,10 +102,9 @@ internal static class Plates {
         int sceneCount = stages - output.Length;
         (ImmutableArray<Effect> effects, _) = new DeterministicLcg(seed).Generate(stages, (random, index) => {
             Guid id = new(index + 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
-            (double gain, DeterministicLcg next) = random.NextRange(0.02d, 0.15d);
-            return index < sceneCount
-                ? (scene[index % scene.Length](id, (float)gain), next)
-                : (output[index - sceneCount] with { Id = id }, random);
+            return index >= sceneCount
+                ? (output[index - sceneCount] with { Id = id }, random)
+                : random.NextRange(0.02d, 0.15d) switch { (var gain, var next) => (scene[index % scene.Length](id, (float)gain), next) };
         });
 
         return EffectChain.Validated(toSeq(effects)).ThrowIfFail();
@@ -113,8 +113,8 @@ internal static class Plates {
     private static EffectKind<T> Kind<T>() where T : class, IEffect<T> => EffectCatalog.Standard.Kinds.OfType<EffectKind<T>>().Single(static kind => kind.Preset.IsNone);
 
     private static Func<Guid, float, Effect> Graded<T>(Func<T, float, T> tune) where T : class, IEffect<T> {
-        EffectKind<T> kind = Kind<T>();
-        return (id, gain) => new Effect<T>(id, kind, tune(kind.State, gain)) { Exposure = kind.Exposure.IfNone(0f), Where = kind.Where };
+        Effect<T> template = Kind<T>().First;
+        return (id, gain) => template with { Id = id, State = tune(template.State, gain) };
     }
 
     internal static ulong Digest(string label, ReadOnlySpan<Vector4> pixels) {

@@ -220,8 +220,10 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
         return discrete(format_of(list, component)) ? stated : bypass ? 0.0 : stepped();
     };
     std::ranges::for_each(components | std::views::filter(std::not_fn(in_frame)), [&](std::uint32_t component) {
-        const ON_Interval limit = limit_of(rows, component, requested[component]);
-        const double inside = std::clamp(requested[component], limit.Min(), limit.Max());
+        const scene::Scale scale = scene::scale_of(rows.components[component]);
+        const ON_Interval limit = scale.side_of(requested[component]);
+        const bool wraps = precise && scale.curve.kind == rhino_scale_curve_kind_periodic && scale.curve.parameter > 0.0 && std::isnormal(scale.curve.parameter);
+        const double inside = wraps ? scale.wrapped(requested[component]) : std::clamp(requested[component], limit.Min(), limit.Max());
         resolved[component] = inside;
         const auto pulled = precise || ruled || bypass ? std::nullopt : attract(reader, base, drag, component, resolved, limit);
         resolved[component] = precise ? inside : pulled ? pulled->value : std::clamp(round_to(rows.components[component], increment(component), inside, 0.0), limit.Min(), limit.Max());
@@ -233,7 +235,7 @@ auto follow_motion(scene::Evaluation& evaluation, Holding& held, const Pointer& 
                 .magnet = magnet
             };
         });
-        resolution.clamped = resolution.clamped || !limit.Includes(requested[component]);
+        resolution.clamped = resolution.clamped || (!wraps && !limit.Includes(requested[component]));
     });
     std::ranges::for_each(frames, [&](rhino_range frame) {
         const bool allowed = std::ranges::all_of(scene::indices_of(frame), [&](std::uint32_t component) { return limit_of(rows, component, requested[component]).Includes(requested[component]); });

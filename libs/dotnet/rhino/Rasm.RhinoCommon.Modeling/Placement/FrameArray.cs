@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rhino;
 
 namespace Rasm.RhinoCommon.Modeling.Placement;
@@ -23,6 +24,12 @@ public closed record FrameArray {
     public sealed record Along(Rail Rail, Spacing Spacing) : FrameArray;
 
     public sealed record OnSurface(Surface Surface, Seq<Point2d> At) : FrameArray;
+
+    internal Seq<GeometryBase> Guides => this switch {
+        Along along => along.Rail.Guides,
+        OnSurface grid => [grid.Surface],
+        Through or Linear or Grid or Polar => [],
+    };
 
     // --- [STATIONS]
 
@@ -51,11 +58,10 @@ public closed record FrameArray {
             Along { Rail: var rail, Spacing: var spacing } =>
                 from at in spacing.Normalized(tolerances, rail.Path)
                 from frames in rail.Alignment.Frames(rail.Path, at.Map(static row => row.Parameter))
-                from stations in Calls.Each(frames, (frame, index) => Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame, index)
-                    .Map(_ => new Station(at[index].Parameter, at[index].Normalized, frame)))
+                from stations in Indexed(frames, at)
                 select stations,
-            OnSurface { Surface: var surface, At: var at } => Calls.Each(at, (uv, index) =>
-                Fault.Unless(surface.FrameAt(uv.X, uv.Y, out Plane frame), RhinoReason.Declined, uv, index).Map(_ => frame)).Bind(Indexed),
+            OnSurface { Surface: var surface, At: var at } => Calls.Each(at, (uv, index) => surface.Within(uv, index)
+                .Bind(point => Fault.Unless(surface.FrameAt(point.X, point.Y, out Plane frame), RhinoReason.Declined, uv, index).Map(_ => frame))).Bind(static frames => Indexed(frames)),
         };
 
     public Fin<Seq<(Station Station, Transform Xform)>> Placements(Tolerances tolerances, Plane basis, LawPlacement placement)
@@ -64,9 +70,9 @@ public closed record FrameArray {
             return Fault.Unless(xform.IsValid, RhinoReason.Invalid, xform, index).Map(_ => (station, xform));
         }));
 
-    private static Fin<Seq<Station>> Indexed(Seq<Plane> planes)
+    private static Fin<Seq<Station>> Indexed(Seq<Plane> planes, Seq<(double Parameter, double Normalized)> at = default)
         => Calls.Each(planes, (plane, index) => Fault.Unless(plane.IsValid, RhinoReason.Invalid, plane, index)
-            .Map(_ => new Station(index, planes.Count > 1 ? index / (planes.Count - 1d) : 0d, plane)));
+            .Map(_ => at.IsEmpty ? new Station(index, planes.Count > 1 ? index / (planes.Count - 1d) : 0d, plane) : new Station(at[index].Parameter, at[index].Normalized, plane)));
 }
 
 public sealed record Arrayed(FrameArray Frames, Plane Basis) : IOperation<GeometryBase, Shapes<GeometryBase>> {
@@ -75,14 +81,9 @@ public sealed record Arrayed(FrameArray Frames, Plane Basis) : IOperation<Geomet
     public IO<Shapes<GeometryBase>> Run(Conditions conditions, GeometryBase subject) => Run(conditions, Seq(subject));
 
     public IO<Shapes<T>> Run<T>(Conditions conditions, Seq<T> subjects) where T : GeometryBase
-        => Calls.OnGeometry(subjects.Map(static GeometryBase (subject) => subject) + Frames switch {
-            FrameArray.Along along => along.Rail.Guides,
-            FrameArray.OnSurface grid => Seq<GeometryBase>(grid.Surface),
-            FrameArray.Through or FrameArray.Linear or FrameArray.Grid or FrameArray.Polar => Seq<GeometryBase>(),
-        },
+        => Calls.OnGeometry([.. subjects, .. Frames.Guides],
             from placements in IO.lift(() => Frames.Placements(conditions.Tolerances, Basis, Placement))
-            let stage = EditStage.Geometry<T>()
-            from copies in Scopes.Transfer(placements.Bind(placed => subjects.Map(subject => stage.Apply(subject, [Step.Transformed<T>(placed.Xform)])
-                .Bind(edited => ReferenceEquals(edited, subject) ? Calls.Copied(subject) : IO.pure(edited)))))
-            select new Shapes<T>(copies) { Sources = copies.Map((_, index) => Seq(index % subjects.Count)).Strict() });
+            let steps = placements.Map(static placed => Step.Transformed<T>(placed.Xform))
+            from copies in Scopes.Transfer(steps.Bind(step => subjects.Map(subject => Recipe<T>.Apply(subject, step))))
+            select new Shapes<T>(copies) { Sources = steps.Bind(_ => subjects.Map(static (_, index) => Seq(index))).Strict() });
 }

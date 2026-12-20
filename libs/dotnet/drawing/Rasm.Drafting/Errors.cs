@@ -1,3 +1,7 @@
+using Rasm.Drafting.Designations;
+using Rasm.Drafting.Issues;
+using Rasm.Drafting.Sheets;
+using Rasm.Drafting.Annotation;
 using System.Globalization;
 using UnitsNet;
 

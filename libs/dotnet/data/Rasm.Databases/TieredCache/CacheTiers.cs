@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Medallion.Threading.Redis;
@@ -7,258 +6,150 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Caching.StackExchangeRedis;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
-using Nerdbank.MessagePack;
 using Rasm.Databases.Valkey;
+using Rasm.Storage.Caching;
+using Rasm.Storage.Serialization;
 using StackExchange.Redis;
+using Rasm.Traversals;
 using ZiggyCreatures.Caching.Fusion;
 using ZiggyCreatures.Caching.Fusion.Backplane.StackExchangeRedis;
-using ZiggyCreatures.Caching.Fusion.Internals;
-using ZiggyCreatures.Caching.Fusion.Internals.Distributed;
 using ZiggyCreatures.Caching.Fusion.Locking.Distributed;
 using ZiggyCreatures.Caching.Fusion.MicrosoftHybridCache;
-using ZiggyCreatures.Caching.Fusion.Serialization;
 using ZiggyCreatures.Caching.Fusion.Serialization.SystemTextJson;
-
-[assembly: TypeShapeExtension(typeof(FusionCacheEntryMetadata), Marshaler = typeof(Rasm.Databases.TieredCache.MetadataMarshaler))]
 
 namespace Rasm.Databases.TieredCache;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record RegisteredEntry<TValue>(string CodecId, TValue Value);
-
-internal sealed record RegisteredWireEnvelope(
-    string CodecId,
-    EncodedBytes Payload,
-    long Timestamp,
-    long LogicalExpirationTimestamp,
-    string[]? Tags,
-    FusionCacheEntryMetadata? Metadata);
-
-internal interface IRegisteredCodecAdapter {
-    public RegisteredWireEnvelope Marshal(object entry);
-
-    public object Unmarshal(RegisteredWireEnvelope envelope);
-}
-
-internal abstract class RegisteredCodec {
-    internal abstract string Region { get; }
-
-    internal abstract string Identity { get; }
-
-    internal abstract Type ValueType { get; }
-
-    internal abstract CodecKind Kind { get; }
-
-    internal abstract Type DistributedEntryType { get; }
-
-    internal abstract IRegisteredCodecAdapter CreateAdapter(Seq<RegisteredCodec> group);
-}
-
-internal sealed class RegisteredCodec<TValue>(string region, string identity, StoreCodec<TValue> codec) : RegisteredCodec {
-    internal override string Region => region;
-
-    internal override string Identity => identity;
-
-    internal override Type ValueType => typeof(TValue);
-
-    internal override CodecKind Kind => Codec.Kind;
-
-    internal StoreCodec<TValue> Codec { get; } = codec;
-
-    internal override Type DistributedEntryType => typeof(FusionCacheDistributedEntry<RegisteredEntry<TValue>>);
-
-    internal override IRegisteredCodecAdapter CreateAdapter(Seq<RegisteredCodec> group)
-        => new RegisteredCodecAdapter<TValue>(group.OfType<RegisteredCodec<TValue>>().ToFrozenDictionary(static item => item.Identity, StringComparer.Ordinal));
-}
-
-internal sealed class RegisteredCodecAdapter<TValue>(FrozenDictionary<string, RegisteredCodec<TValue>> byId) : IRegisteredCodecAdapter {
-    public RegisteredWireEnvelope Marshal(object entry) {
-        FusionCacheDistributedEntry<RegisteredEntry<TValue>> typed = (FusionCacheDistributedEntry<RegisteredEntry<TValue>>)entry;
-        if (!byId.TryGetValue(typed.Value.CodecId, out RegisteredCodec<TValue>? registration))
-            throw Fault.Of(StorageReason.Unreadable, (typed.Value.CodecId, Type: typeof(TValue))).ToException();
-        EncodedBytes payload = registration.Codec.Encode(typed.Value.Value).ThrowIfFail();
-        return new RegisteredWireEnvelope(typed.Value.CodecId, payload, typed.Timestamp, typed.LogicalExpirationTimestamp, typed.Tags, typed.Metadata);
-    }
-
-    public object Unmarshal(RegisteredWireEnvelope envelope) {
-        if (!byId.TryGetValue(envelope.CodecId, out RegisteredCodec<TValue>? registration) || registration.Kind != envelope.Payload.Kind)
-            throw Fault.Of(StorageReason.Unreadable, (envelope.CodecId, envelope.Payload.Kind, Type: typeof(TValue))).ToException();
-        TValue value = registration.Codec.Decode(envelope.Payload).ThrowIfFail();
-        return new FusionCacheDistributedEntry<RegisteredEntry<TValue>>(
-            new RegisteredEntry<TValue>(envelope.CodecId, value),
-            envelope.Timestamp,
-            envelope.LogicalExpirationTimestamp,
-            envelope.Tags,
-            envelope.Metadata);
-    }
-}
-
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class CacheTiers : IAsyncDisposable {
-
-    // --- [LIFECYCLE]
-
+internal sealed class CacheTiers(
+    FusionCache cache,
+    TieredCacheAddress address,
+    Option<ValkeyConnection> valkey,
+    IO<Unit> close) : IAsyncDisposable {
     private static readonly NodaTime.Duration s_maxSpan = NodaTime.Duration.FromTimeSpan(TimeSpan.MaxValue);
 
-    private readonly bool _hasDistributed;
-    private readonly MemoryCache? _memory;
-    private readonly RedisCache? _distributed;
-    private readonly HashMap<string, ValkeyConnection> _connections;
-    private readonly FrozenDictionary<(string Region, Type ValueType), RegisteredCodec> _registered;
-    private readonly FrozenDictionary<string, ImmutableArray<string>> _regionCodecIds;
+    private readonly FrozenDictionary<(string Region, Type ValueType), RegisteredCodec> _registered =
+        address.Codecs.ToFrozenDictionary(static codec => (codec.Region, codec.ValueType));
+    private readonly FrozenDictionary<string, ImmutableArray<string>> _regionCodecIds =
+        address.Codecs.AsEnumerable().GroupBy(static codec => codec.Region, StringComparer.Ordinal)
+            .ToFrozenDictionary(static group => group.Key, static group => group.Select(static codec => codec.Identity).ToImmutableArray(), StringComparer.Ordinal);
     private int _disposed;
 
-    private CacheTiers(TieredCacheAddress address, Option<ValkeyConnection> valkey, HashMap<string, ValkeyConnection> connections, ILoggerFactory loggers) {
-        _hasDistributed = address.Distributed.IsSome;
-        _connections = connections;
-        Option<string> prefix = address.Distributed.Bind(static held => Optional(held.KeyPrefix)).Filter(static key => key.Length > 0);
+    internal FusionCache Cache { get; } = cache;
+
+    internal HybridCache Hybrid { get; } = new FusionHybridCache(cache);
+
+    internal Option<ValkeyConnection> Valkey { get; } = valkey;
+
+    internal Option<CacheEntryPolicy> DefaultPolicy { get; } = address.DefaultPolicy;
+
+    internal FusionCacheEntryOptions FreshLookupOptions { get; } = cache.DefaultEntryOptions.Duplicate().SetAllowStaleOnReadOnly(allowStale: false);
+
+    internal FusionCacheEntryOptions StaleLookupOptions { get; } = cache.DefaultEntryOptions.Duplicate().SetAllowStaleOnReadOnly(allowStale: true);
+
+    internal static IO<CacheTiers> Open(TieredCacheAddress address, Option<ValkeyConnection> valkey = default)
+        => IO.lift(address.Validated().Bind(valid => Fault.Unless(
+                valkey.IsNone || !valid.DefaultPolicy.Exists(static policy => policy.Size.IsSome),
+                StorageReason.Unsupported, (valid.Name, Policy: valid.DefaultPolicy)).Map(_ => valid)))
+            .Bind(valid => IO.lift(static () => Atom(unitIO)).Using(release => Connected(valid, valkey, release),
+                static (release, result) => when(result.IsFail, release.Value)));
+
+    private static IO<CacheTiers> Connected(TieredCacheAddress address, Option<ValkeyConnection> valkey, Atom<IO<Unit>> release) {
+        Option<string> distributed = address.Distributed.Map(static entry => entry.Configuration);
         Option<string> backplane = address.Invalidation;
-        string scope = Scoped(prefix, Scoped(address.Name, valkey.IsSome ? CodecKind.MsgPack.Key : CodecKind.Json.Key));
-        FusionCacheOptions options = new() {
-            CacheName = address.Name,
-            CacheKeyPrefix = $"{scope}:",
-            BackplaneChannelPrefix = scope,
-            WaitForInitialBackplaneSubscribe = backplane.IsSome,
-            DistributedCacheKeyModifierMode = CacheKeyModifierMode.Suffix,
-            ReThrowOriginalExceptions = valkey.IsSome,
-        };
-        Valkey = valkey;
-        DefaultPolicy = address.DefaultPolicy;
-        AllowsAdHocCodecs = address.AllowAdHocCodecs;
-        _ = options.DefaultEntryOptions.SetDurationInfinite();
-        _ = options.TagsDefaultEntryOptions.SetDurationInfinite().SetDistributedCacheDurationInfinite().SetFailSafe(isEnabled: true, maxDuration: TimeSpan.MaxValue);
-        MemoryCache? memory = null;
-        FusionCache? cache = null;
-        RedisCache? distributed = null;
-        try {
-            if (valkey.IsNone && address.MemorySizeLimit is { IsSome: true }) {
-                long limit = address.MemorySizeLimit.IfNone(TieredCacheAddress.DefaultMemorySizeLimit);
-                memory = new MemoryCache(new MemoryCacheOptions { SizeLimit = limit });
-                _ = options.DefaultEntryOptions.SetSize(1L);
-                _ = options.TagsDefaultEntryOptions.SetSize(1L);
-            }
+        ILoggerFactory loggerFactory = address.Loggers.IfNone(NullLoggerFactory.Instance);
+        Seq<string> settings = valkey.IsSome ? [] : toSeq((distributed.ToSeq() + backplane.ToSeq()).Distinct(StringComparer.Ordinal)).Strict();
+        return settings.MapM(Connect).Map(Built);
 
-            options.DefaultEntryOptions = DefaultPolicy.Fold(options.DefaultEntryOptions, Entry);
-            _ = valkey.Iter(_ => Seq(options.DefaultEntryOptions, options.TagsDefaultEntryOptions).Iter(static entry =>
-                (entry.SetSkipMemoryCache().ReThrowDistributedCacheExceptions, entry.ReThrowSerializationExceptions) = (true, true)));
-            cache = new FusionCache(options, memoryCache: memory, logger: loggers.CreateLogger<FusionCache>());
+        IO<(string Configuration, ValkeyConnection Connection)> Connect(string configuration)
+            => ValkeyConnection.Open(configuration, Some(Configure), address.Loggers, address.Tracing)
+                .Transferring(connection => IO.lift(() => (configuration, Own(connection, static held => IO.liftVAsync(() => held.DisposeAsync().ToUnit())))));
 
-            _registered = address.Codecs.ToFrozenDictionary(static codec => (codec.Region, codec.ValueType));
-            _regionCodecIds = address.Codecs.AsEnumerable().GroupBy(static codec => codec.Region, StringComparer.Ordinal)
-                .ToFrozenDictionary(static group => group.Key, static group => group.Select(static codec => codec.Identity).ToImmutableArray(), StringComparer.Ordinal);
-            FrozenDictionary<Type, IRegisteredCodecAdapter> adapters = address.Codecs.AsEnumerable().GroupBy(static codec => codec.DistributedEntryType)
-                .ToFrozenDictionary(static group => group.Key, static group => group.First().CreateAdapter(toSeq(group)));
+        void Configure(ConfigurationOptions parsed) {
+            parsed.AbortOnConnectFail = false;
+            parsed.BacklogPolicy = BacklogPolicy.FailFast;
+            _ = address.ConfigureConnection.Iter(apply => apply(parsed));
+        }
 
-            if (address.Distributed.ToNullable() is { } held) {
-                ValkeyConnection connection = valkey.IfNone(() => connections[held.Configuration]);
+        TA Own<TA>(TA resource, Func<TA, IO<Unit>> dispose) {
+            IO<Unit> stop = dispose(resource);
+            _ = release.Swap(rest => stop.Ensuring(rest));
+            return resource;
+        }
+
+        TA OwnDisposable<TA>(TA resource) where TA : IDisposable => Own(resource, static held => IO.lift(held.Dispose));
+
+        CacheTiers Built(Seq<(string Configuration, ValkeyConnection Connection)> connections) {
+            HashMap<string, ValkeyConnection> mapped = toHashMap(connections);
+            ValkeyConnection Connection(string key) => valkey.IfNone(() => mapped[key]);
+            Option<string> prefix = address.Distributed.Map(static held => held.KeyPrefix).Filter(static key => key.Length > 0);
+            string scope = Scoped(prefix, Scoped(address.Name, valkey.IsSome ? CodecKind.MsgPack.Key : CodecKind.Json.Key));
+            MemoryCache? memory = (valkey.IsSome ? None : address.MemorySizeLimit)
+                .Map(limit => OwnDisposable(new MemoryCache(new MemoryCacheOptions { SizeLimit = limit }))).ValueUnsafe();
+            Option<(string Configuration, RedisCache Cache)> redis = distributed
+                .Map(configuration => (configuration, OwnDisposable(new RedisCache(new RedisCacheOptions {
+                    ConnectionMultiplexerFactory = () => CacheConnectionAsync(configuration),
+                }))));
+            FusionCacheOptions options = new() {
+                CacheName = address.Name,
+                CacheKeyPrefix = $"{scope}:",
+                BackplaneChannelPrefix = scope,
+                WaitForInitialBackplaneSubscribe = backplane.IsSome,
+                DistributedCacheKeyModifierMode = CacheKeyModifierMode.Suffix,
+                ReThrowOriginalExceptions = valkey.IsSome,
+            };
+            _ = options.DefaultEntryOptions.SetDurationInfinite();
+            _ = options.TagsDefaultEntryOptions.SetDurationInfinite().SetDistributedCacheDurationInfinite().SetFailSafe(isEnabled: true, maxDuration: TimeSpan.MaxValue);
+            _ = Seq(options.DefaultEntryOptions, options.TagsDefaultEntryOptions).Iter(entry => {
+                _ = Optional(memory).Iter(_ => entry.SetSize(1L));
+                _ = valkey.Iter(_ => (entry.SetSkipMemoryCache().ReThrowDistributedCacheExceptions, entry.ReThrowSerializationExceptions) = (true, true));
+            });
+            options.DefaultEntryOptions = address.DefaultPolicy.Fold(options.DefaultEntryOptions, Entry);
+            FusionCache cache = OwnDisposable(new FusionCache(options, memoryCache: memory, logger: loggerFactory.CreateLogger<FusionCache>()));
+            _ = redis.Iter(held => {
                 FusionCacheSystemTextJsonSerializer json = new(new JsonSerializerOptions(address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions())) {
                     TypeInfoResolverChain = { new DefaultJsonTypeInfoResolver() },
                 });
-                IFusionCacheSerializer serializer = valkey.IsSome || adapters.Count > 0 || address.AllowAdHocCodecs
-                    ? new FusionCacheSerializer(json, binaryTags: valkey.IsSome, adapters)
-                    : json;
-                RedisCache redis = new(new RedisCacheOptions {
-                    ConnectionMultiplexerFactory = () => Task.FromResult<IConnectionMultiplexer>(connection.Multiplexer),
-                });
-                distributed = redis;
-                _ = cache
-                    .SetupDistributedCache(redis, serializer)
-                    .SetupDistributedLocker(new CacheLocker(connection));
-            }
-
+                _ = cache.SetupDistributedCache(held.Cache, new FusionCacheSerializer(json, valkey.IsSome))
+                    .SetupDistributedLocker(new CacheLocker(Connection(held.Configuration)));
+            });
             _ = backplane.Iter(configuration => {
-                ValkeyConnection connection = valkey.IfNone(() => connections[configuration]);
+                ValkeyConnection connection = Connection(configuration);
                 _ = cache.SetupBackplane(new RedisBackplane(
                     new RedisBackplaneOptions { ConnectionMultiplexerFactory = () => Task.FromResult<IConnectionMultiplexer>(connection.Multiplexer) },
-                    loggers.CreateLogger<RedisBackplane>()));
+                    loggerFactory.CreateLogger<RedisBackplane>()));
             });
 
-            _memory = memory;
-            _distributed = distributed;
-            Cache = cache;
-            Hybrid = new FusionHybridCache(cache);
-            FreshLookupOptions = cache.DefaultEntryOptions.Duplicate().SetAllowStaleOnReadOnly(allowStale: false);
-            StaleLookupOptions = cache.DefaultEntryOptions.Duplicate().SetAllowStaleOnReadOnly(allowStale: true);
-        } catch {
-            cache?.Dispose();
-            distributed?.Dispose();
-            memory?.Dispose();
-            throw;
+            return new CacheTiers(cache, address, valkey, release.ValueIO.Bind(identity)
+                .Ensuring(valkey.Match(Some: static held => IO.liftVAsync(() => held.DisposeAsync().ToUnit()), None: static () => unitIO)));
         }
-    }
 
-    internal IFusionCache Cache { get; }
-
-    internal HybridCache Hybrid { get; }
-
-    internal Option<ValkeyConnection> Valkey { get; }
-
-    internal Option<CacheEntryPolicy> DefaultPolicy { get; }
-
-    internal bool AllowsAdHocCodecs { get; }
-
-    internal FusionCacheEntryOptions FreshLookupOptions { get; }
-
-    internal FusionCacheEntryOptions StaleLookupOptions { get; }
-
-    internal static IO<CacheTiers> Open(TieredCacheAddress address, Option<ValkeyConnection> valkey = default)
-        => IO.lift(address.Validated()
-                .Bind(valid => Fault
-                    .Unless(valkey.IsNone || !valid.DefaultPolicy.Exists(static policy => policy.Size.IsSome),
-                        StorageReason.Unsupported,
-                        (valid.Name, Policy: valid.DefaultPolicy))
-                    .Map(_ => valid)))
-            .Bind(valid => IO.liftAsync(async env => {
-                Option<ILoggerFactory> loggerFactory = valid.Connection.Bind(static held => held.Loggers) || valid.Loggers;
-                List<(string Configuration, ValkeyConnection Connection)> opened = [];
-                try {
-                    if (valkey.IsNone) {
-                        Seq<string> configurations = toSeq(
-                            (valid.Distributed.Map(static held => held.Configuration).ToSeq() + valid.Invalidation.ToSeq())
-                            .Distinct(StringComparer.Ordinal)).Strict();
-                        foreach (string configuration in configurations) {
-                            ValkeyConnection connection = await ValkeyConnection.Open(
-                                    configuration,
-                                    valid.Connection,
-                                    static parsed => (parsed.AbortOnConnectFail, parsed.BacklogPolicy) = (false, BacklogPolicy.FailFast),
-                                    loggerFactory,
-                                    valid.Tracing)
-                                .RunAsync(env)
-                                .ConfigureAwait(false);
-                            opened.Add((configuration, connection));
-                        }
-                    }
-
-                    return new CacheTiers(valid, valkey, toHashMap(opened), loggerFactory.IfNone(NullLoggerFactory.Instance));
-                } catch {
-                    foreach ((_, ValkeyConnection connection) in opened)
-                        await connection.DisposeAsync().ConfigureAwait(false);
-                    throw;
-                }
-            }));
-
-    public async ValueTask DisposeAsync() {
-        if (Interlocked.Exchange(ref _disposed, 1) is not 0)
-            return;
-
-        try {
-            Cache.Dispose();
-        } finally {
+        async Task<IConnectionMultiplexer> CacheConnectionAsync(string configuration) {
+            ConfigurationOptions parsed = valkey.Match(Some: static held => held.ConnectionOptions, None: () => Parse(configuration));
+            parsed.LoggerFactory ??= loggerFactory;
+            ConnectionMultiplexer connection = await ConnectionMultiplexer.ConnectAsync(parsed).ConfigureAwait(false);
             try {
-                _distributed?.Dispose();
-            } finally {
-                try {
-                    _memory?.Dispose();
-                } finally {
-                    await Valkey.Match(
-                        Some: static held => held.DisposeAsync(),
-                        None: () => new ValueTask(Task.WhenAll(toSeq(_connections.Values).Map(static held => held.DisposeAsync().AsTask())))).ConfigureAwait(false);
-                }
+                _ = address.Tracing.Iter(instrumentation => OwnDisposable(instrumentation.AddConnection(connection)));
+                return connection;
+            } catch {
+                await connection.DisposeAsync().ConfigureAwait(false);
+                throw;
             }
         }
+
+        ConfigurationOptions Parse(string configuration) {
+            ConfigurationOptions parsed = ConfigurationOptions.Parse(configuration);
+            Configure(parsed);
+            return parsed;
+        }
     }
+
+    public ValueTask DisposeAsync()
+        => Interlocked.Exchange(ref _disposed, 1) is 0
+            ? new(close.RunAsync(CancellationToken.None).AsTask())
+            : ValueTask.CompletedTask;
 
     // --- [CODECS_KEYS]
 
@@ -267,11 +158,15 @@ internal sealed class CacheTiers : IAsyncDisposable {
             ? Some(typed)
             : None;
 
+    internal bool AcceptsUnregistered(CodecKind kind) => !Cache.HasDistributedCache || kind == CodecKind.Json || address.AllowAdHocCodecs;
+
     internal Seq<string> KeysForRemoval(string region, string key)
         => Seq(Scoped(region, key))
-            + toSeq(_regionCodecIds.GetValueOrDefault(region, [])).Map(codecId => RegisteredKey(region, codecId, key))
-            + (AllowsAdHocCodecs && Valkey.IsNone && _hasDistributed
-                ? Seq(AdHocKey(region, CodecKind.MsgPack, key), AdHocKey(region, CodecKind.Cbor, key))
+            + (_regionCodecIds.TryGetValue(region, out ImmutableArray<string> registrations)
+                ? toSeq(registrations).Map(codecId => RegisteredKey(region, codecId, key))
+                : [])
+            + (Valkey.IsNone
+                ? toSeq(CodecKind.Items).Filter(AcceptsUnregistered).Map(kind => AdHocKey(region, kind, key))
                 : []);
 
     // --- [ENTRIES]
@@ -330,7 +225,7 @@ internal sealed class CacheTiers : IAsyncDisposable {
     }
 
     internal static string RegisteredKey(string region, string codecId, string key)
-        => $"v2:reg:{Uri.EscapeDataString(region)}:{Uri.EscapeDataString(codecId)}:{key}";
+        => $"{nameof(RegisteredCodec)}:{Uri.EscapeDataString(region)}:{Uri.EscapeDataString(codecId)}:{key}";
 
     internal static string AdHocKey(string region, CodecKind kind, string key)
         => $"v2:raw:{Uri.EscapeDataString(region)}:{Uri.EscapeDataString(kind.Key)}:{key}";
@@ -357,69 +252,4 @@ internal sealed class CacheLocker(ValkeyConnection connection) : IFusionCacheDis
     public ValueTask ReleaseLockAsync(string cacheName, string cacheInstanceId, string operationId, string key, string lockName, object? lockObj, ILogger? logger,
         CancellationToken token)
         => ((RedisDistributedLockHandle?)lockObj)?.DisposeAsync() ?? ValueTask.CompletedTask;
-}
-
-internal sealed class MetadataMarshaler : IMarshaler<FusionCacheEntryMetadata, (bool Stale, long? Eager, string? ETag, long? Modified, long? Size, byte? Priority)?> {
-    public (bool Stale, long? Eager, string? ETag, long? Modified, long? Size, byte? Priority)? Marshal(FusionCacheEntryMetadata? value)
-        => value is null ? null : (value.IsStale, value.EagerExpirationTimestamp, value.ETag, value.LastModifiedTimestamp, value.Size, value.Priority);
-
-    public FusionCacheEntryMetadata? Unmarshal((bool Stale, long? Eager, string? ETag, long? Modified, long? Size, byte? Priority)? value)
-        => value is { } entry ? new(entry.Stale, entry.Eager, entry.ETag, entry.Modified, entry.Size, entry.Priority) : null;
-}
-
-[GenerateShapeFor<FusionCacheDistributedEntry<EncodedBytes>>]
-[GenerateShapeFor<FusionCacheDistributedEntry<long>>]
-[GenerateShapeFor<RegisteredWireEnvelope>]
-internal sealed partial class FusionCacheSerializer(
-    FusionCacheSystemTextJsonSerializer fallback,
-    bool binaryTags,
-    FrozenDictionary<Type, IRegisteredCodecAdapter> adapters) : IFusionCacheSerializer {
-    private static readonly MessagePackSerializer s_serializer = new() { SerializeDefaultValues = SerializeDefaultValuesPolicy.Required };
-
-    private ITypeShape<T>? BuiltInShape<T>()
-        => typeof(T) == typeof(FusionCacheDistributedEntry<EncodedBytes>)
-            || (binaryTags && typeof(T) == typeof(FusionCacheDistributedEntry<long>))
-            ? (ITypeShape<T>?)GeneratedTypeShapeProvider.GetTypeShape(typeof(T))
-            : null;
-
-    private static ITypeShape<RegisteredWireEnvelope> EnvelopeShape()
-        => GeneratedTypeShapeProvider.GetTypeShape(typeof(RegisteredWireEnvelope)) is ITypeShape<RegisteredWireEnvelope> shape
-            ? shape
-            : throw Fault.Of(StorageReason.Corrupt, typeof(RegisteredWireEnvelope)).ToException();
-
-    public byte[] Serialize<T>(T? obj) {
-        if (obj is not null && adapters.TryGetValue(typeof(T), out IRegisteredCodecAdapter? adapter)) {
-            RegisteredWireEnvelope envelope = adapter.Marshal(obj);
-            return s_serializer.Serialize(in envelope, EnvelopeShape(), CancellationToken.None);
-        }
-
-        return BuiltInShape<T>() is { } shape ? s_serializer.Serialize(in obj, shape, CancellationToken.None) : fallback.Serialize(obj);
-    }
-
-    public T? Deserialize<T>(byte[] data) {
-        if (adapters.TryGetValue(typeof(T), out IRegisteredCodecAdapter? adapter)) {
-            RegisteredWireEnvelope? envelope = s_serializer.Deserialize(data, EnvelopeShape(), CancellationToken.None);
-            return envelope is null ? default : (T)adapter.Unmarshal(envelope);
-        }
-
-        return BuiltInShape<T>() is { } shape ? s_serializer.Deserialize(data, shape, CancellationToken.None) : fallback.Deserialize<T>(data);
-    }
-
-    public ValueTask<byte[]> SerializeAsync<T>(T? obj, CancellationToken token = default) {
-        if (obj is not null && adapters.TryGetValue(typeof(T), out IRegisteredCodecAdapter? adapter)) {
-            RegisteredWireEnvelope envelope = adapter.Marshal(obj);
-            return new(s_serializer.Serialize(in envelope, EnvelopeShape(), token));
-        }
-
-        return BuiltInShape<T>() is { } shape ? new(s_serializer.Serialize(in obj, shape, token)) : fallback.SerializeAsync(obj, token);
-    }
-
-    public ValueTask<T?> DeserializeAsync<T>(byte[] data, CancellationToken token = default) {
-        if (adapters.TryGetValue(typeof(T), out IRegisteredCodecAdapter? adapter)) {
-            RegisteredWireEnvelope? envelope = s_serializer.Deserialize(data, EnvelopeShape(), token);
-            return new(envelope is null ? default : (T)adapter.Unmarshal(envelope));
-        }
-
-        return BuiltInShape<T>() is { } shape ? new(s_serializer.Deserialize(data, shape, token)) : fallback.DeserializeAsync<T>(data, token);
-    }
 }

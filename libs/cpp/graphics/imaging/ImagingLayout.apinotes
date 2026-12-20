@@ -87,7 +87,6 @@ Tags:
 - {Name: Dust_field, SwiftName: DustField}
 - {Name: Pull_illumination_parameters, SwiftName: PullIlluminationParameters}
 - {Name: Pull_coverage_parameters, SwiftName: PullCoverageParameters}
-- {Name: World_position_parameters, SwiftName: WorldPositionParameters}
 - {Name: Level_channel_code, SwiftName: LevelChannel, EnumKind: CFClosedEnum}
 - {Name: Geometry_key_code, SwiftName: GeometryKeyKind, EnumKind: CFClosedEnum}
 - {Name: Sky_profile, SwiftName: SkyProfile}
@@ -493,7 +492,6 @@ Tags:
   SwiftName: LocalToneParameters
   Fields:
   - {Name: base_mix, SwiftName: baseMix}
-- {Name: Depth_meters, SwiftName: DepthMeters}
 
 # --- [DIAGNOSTICS_AND_PRESENTATION] -----------------------------------------------------
 
@@ -534,6 +532,8 @@ Tags:
   - {Name: taps_across, SwiftName: tapsAcross}
   - {Name: taps_down, SwiftName: tapsDown}
 - {Name: Reference_scene, SwiftName: ReferenceScene}
+- {Name: Depth_meters, SwiftName: DepthMeters}
+- {Name: World_position_parameters, SwiftName: WorldPositionParameters}
 - {Name: Present_half_plane, SwiftName: HalfPlane}
 - Name: Present_uniforms
   SwiftName: PresentationUniforms

@@ -1,7 +1,6 @@
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
-using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Operations;
 using Taraz.CSharp.Thinktecture;
@@ -9,80 +8,6 @@ using Taraz.CSharp.Thinktecture;
 namespace Taraz.CSharp;
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class TypeParameterTestRule() : CompilationStartAnalyzer(Descriptors.TypeParameterTest) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        INamedTypeSymbol? typeClass = host.Type(typeof(Type));
-        ImmutableArray<IMethodSymbol> typeReads = GetMethods(host.Compilation.GetSpecialType(SpecialType.System_Object), nameof(GetType));
-        bool IsConcrete(ITypeSymbol? type) => type is INamedTypeSymbol { TypeKind: TypeKind.Class or TypeKind.Struct, IsAbstract: false } named && IsInSource(named.OriginalDefinition);
-        ITypeSymbol? ParameterOf(IOperation value, OperationAnalysisContext analysis)
-            => host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value).Select(origin => SkipConversions(origin) switch {
-                ITypeOfOperation { TypeOperand: ITypeParameterSymbol parameter } => parameter,
-                IInvocationOperation { Instance: { } instance } call when IsOneOf(call.TargetMethod, typeReads) => SkipConversions(instance).Type as ITypeParameterSymbol,
-                _ => null,
-            }).Distinct(SymbolEqualityComparer.Default).ToImmutableArray() is [ITypeParameterSymbol single] ? single : null;
-        IEnumerable<(IOperation Site, ITypeSymbol? Input, ITypeSymbol? Type)> TypeTests(IOperation operation, OperationAnalysisContext analysis)
-            => operation switch {
-                IDeclarationPatternOperation { MatchesNull: true } => [],
-                IPatternOperation { Parent: IIsPatternOperation test } pattern => [(test, pattern.InputType, pattern.NarrowedType)],
-                IPatternOperation pattern => [(pattern, pattern.InputType, pattern.NarrowedType)],
-                IIsTypeOperation test => [(test, SkipConversions(test.ValueOperand).Type, test.TypeOperand)],
-                IConversionOperation { IsTryCast: true } cast => [(cast, SkipConversions(cast.Operand).Type, cast.Type)],
-                IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals or BinaryOperatorKind.NotEquals, LeftOperand: var left, RightOperand: var right }
-                    when IsSame(left.Type, typeClass) && IsSame(right.Type, typeClass)
-                    => from side in new[] { (Compared: left, Constant: right), (Compared: right, Constant: left) }
-                       let type = (SkipConversions(side.Constant) as ITypeOfOperation)?.TypeOperand
-                       where IsConcrete(type)
-                       select (operation, ParameterOf(side.Compared, analysis), type),
-                _ => [],
-            };
-        return [
-            new AnalyzerAction.Operation([
-                OperationKind.DeclarationPattern, OperationKind.TypePattern, OperationKind.RecursivePattern, OperationKind.IsType, OperationKind.Conversion, OperationKind.Binary,
-            ], (operation, analysis) => TypeTests(operation, analysis).Select(test =>
-                test is (var site, ITypeParameterSymbol parameter, { } type) && IsConcrete(type)
-                && OverriddenOrImplementedMembers(AssociatedMember(EnclosingMember(analysis.ContainingSymbol))).All(static contract => IsInSource(contract))
-                    ? Diagnostic.Create(Descriptors.TypeParameterTest, site.Syntax.GetLocation(), site.Syntax, parameter.Name, type.Name)
-                    : null).OfType<Diagnostic>()),
-        ];
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class NamedValueRule() : CompilationStartAnalyzer(Descriptors.NamedValue) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token)
-        => [
-            new AnalyzerAction.Operation([OperationKind.SwitchExpression], (operation, analysis) => operation is ISwitchExpressionOperation {
-                IsExhaustive: true, Arms: [{ Guard: null } arm], Value: var subject, SemanticModel: { } model,
-                Syntax: SwitchExpressionSyntax { GoverningExpression: var governing, Arms: [{ Expression: var result }] } choice,
-            } && MatchesEverything(arm.Pattern, arm.Guard) && !arm.Pattern.DescendantsAndSelf().OfType<INegatedPatternOperation>().Any()
-                && !IsCapturedAsSyntax(operation, host)
-                    ? [
-                        arm switch {
-                            { Pattern: IDiscardPatternOperation }
-                                when subject is ILocalReferenceOperation or IParameterReferenceOperation or IInstanceReferenceOperation or ILiteralOperation
-                                => Descriptors.NamedValue.With(
-                                    choice.GetLocation(), model, [Edits.Replace(choice, $"{result}")], analysis.CancellationToken, governing, "write the arm"),
-                            { Pattern: IDeclarationPatternOperation { MatchesNull: true }, Locals: [var local] }
-                                when References(arm, local).ToImmutableArray() is [var read]
-                                    && Iterate(read, static operand => operand.Parent).TakeWhile(operand => operand.Parent != arm).All(static operand =>
-                                        operand.Parent is { } parent && parent.ChildOperations.First() == operand
-                                        && parent is not (IAnonymousFunctionOperation or INameOfOperation or IAssignmentOperation or IIncrementOrDecrementOperation
-                                            or IArgumentOperation { Parameter.RefKind: not RefKind.None }))
-                                => Descriptors.NamedValue.With(
-                                    choice.GetLocation(), model, [Edits.Replace(choice, $"{result}"), Edits.Replace(read.Syntax, $"{governing}")],
-                                    analysis.CancellationToken, governing, $"write the value where `{local.Name}` is read"),
-                            { Locals.IsEmpty: true }
-                                => Diagnostic.Create(Descriptors.NamedValue, choice.GetLocation(), governing, "preserve evaluation of the subject before the arm"),
-                            { Locals: var locals } => Diagnostic.Create(
-                                Descriptors.NamedValue, choice.GetLocation(), governing,
-                                $"declare {string.Join(", ", locals.Select(static local => $"`{local.Name}`"))} in a local or a query `let`"),
-                        },
-                    ]
-                    : []),
-        ];
-}
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.CoveredCatchAll, Descriptors.FallbackCatchAll) {
@@ -111,7 +36,7 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
             => symbol switch {
                 ITypeSymbol type when IsClosedOrUnion(owner)
                     => TraverseBreadthFirst<ITypeSymbol>(Cases(owner, token), nested => Cases(nested, token), SymbolEqualityComparer.Default).Any(nested => IsOrDerivesFrom(type, nested)),
-                ITypeSymbol type => generated.Cases(owner).Contains(type, SymbolEqualityComparer.Default) || (!IsSame(type, owner) && InheritsFrom(type, owner)),
+                ITypeSymbol type => generated.Cases(owner).Contains(type, SymbolEqualityComparer.Default) || (!SymbolEqualityComparer.Default.Equals(type, owner) && IsOrDerivesFrom(type, owner)),
                 IFieldSymbol item => generated.IsSmartEnum(owner) && generated.Cases(owner).Contains(item, SymbolEqualityComparer.Default),
                 _ => false,
             };
@@ -120,7 +45,7 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
                 IMemberReferenceOperation { Instance.Type: INamedTypeSymbol owner, Member: var member } when generated.IsKeyMember(owner, member) && HasSwitch(owner)
                     => (owner, static test => test is IRelationalPatternOperation || (test is not IPatternOperation && test.ConstantValue is { HasValue: true, Value: not null })),
                 _ when Subject(subject) is (var owner, _)
-                    => (owner, test => IsCase(owner, (test as IPatternOperation)?.NarrowedType ?? (test as IMemberReferenceOperation)?.Member, token)),
+                    => (owner, test => IsCase(owner, test switch { IPatternOperation pattern => pattern.NarrowedType, IMemberReferenceOperation member => member.Member, _ => null }, token)),
                 _ => null,
             };
         (IOperation Test, IOperation Value, INamedTypeSymbol Owner, ITypeSymbol Case)? ConditionalTest(IOperation operation, CancellationToken token)
@@ -138,57 +63,54 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
             && Subject(tested) is (var owner, var subject) && IsCase(owner, narrowed, token)
                 ? (test, subject, owner, narrowed)
                 : null;
-        return [
-            new AnalyzerAction.Operation([OperationKind.SwitchExpression], (operation, analysis) => FindEnumArms((ISwitchExpressionOperation)operation, flags, host, analysis)),
-            new AnalyzerAction.Operation([OperationKind.Conditional], (operation, analysis) =>
-                EnumComparisons((IConditionalOperation)operation, flags) is ({ } type, { } subject, { } fallback, var uncovered)
-                && !IsCapturedAsSyntax(operation, host) && !IsDeserialized(subject, type, host, analysis)
-                    ? [Diagnostic.Create(Descriptors.FallbackCatchAll, fallback.Syntax.GetLocation(), "Fallback branch", type.Name, CaseAdvice([.. uncovered.Select(EnumMemberName)]))]
-                    : []),
-            new AnalyzerAction.Operation([OperationKind.SwitchExpression, OperationKind.Switch], (operation, analysis) =>
-                SwitchArms(operation) is ({ } subject, var arms) && CaseTest(subject, analysis.CancellationToken) is ({ } owner, var isCaseTest)
-                && arms.Any(arm => !MatchesEverything(arm.Test, arm.Guard)
-                    && new[] { arm.Test, arm.Guard }.OfType<IOperation>().Any(test => test.DescendantsAndSelf().Any(isCaseTest)))
-                && !IsCapturedAsSyntax(operation, host)
-                    ? arms.Where(static arm => MatchesEverything(arm.Test, arm.Guard)).SelectMany(arm => FindCaseArm(operation, subject, arm.Arm, owner, analysis.CancellationToken))
-                    : []),
-            new AnalyzerAction.Operation([OperationKind.Conditional, OperationKind.Coalesce], (operation, analysis) =>
-                ConditionalTest(operation, analysis.CancellationToken) is (var test, var value, var owner, var type)
-                && !(ExplicitParent(operation) is { } enclosing && Fallback(enclosing) == operation
-                    && ConditionalTest(enclosing, analysis.CancellationToken) is (_, var outerValue, var outerOwner, _) && IsSame(outerOwner, owner) && IsSameValue(outerValue, value))
-                && Iterate(Fallback(operation), Fallback).Select(next => ConditionalTest(next, analysis.CancellationToken))
-                    .TakeWhile(next => next is (_, var nextValue, var nextOwner, _) && IsSame(nextOwner, owner) && IsSameValue(nextValue, value))
-                    .Any(next => next is (_, _, _, var nextType) && !IsSame(nextType, type))
-                && !IsCapturedAsSyntax(operation, host)
-                    ? [Diagnostic.Create(Descriptors.FallbackCatchAll, test.Syntax.GetLocation(), "Conditional dispatch", owner.Name, SwitchAdvice(owner, value))]
-                    : []),
-        ];
+        IEnumerable<Diagnostic> Find(IOperation operation, OperationAnalysisContext analysis)
+            => operation switch {
+                ISwitchExpressionOperation choice when UnderlyingType(choice.Value.Type)?.TypeKind is TypeKind.Enum => FindEnumArms(choice, flags, host, analysis),
+                IConditionalOperation branch when EnumComparisons(branch, flags) is (var type, var subject, var fallback, var uncovered)
+                    && !IsCapturedAsSyntax(branch, host) && !IsDeserialized(subject, type, host, analysis)
+                    => [Diagnostic.Create(Descriptors.FallbackCatchAll, fallback.Syntax.GetLocation(), "Fallback branch", type.Name, CaseAdvice([.. uncovered.Select(EnumMemberName)]))],
+                ISwitchExpressionOperation or ISwitchOperation when SwitchArms(operation) is (var subject, var arms)
+                    && arms.Any(static arm => MatchesEverything(arm.Test, arm.Guard))
+                    && CaseTest(subject, analysis.CancellationToken) is (var owner, var isCaseTest)
+                    && arms.Any(arm => !MatchesEverything(arm.Test, arm.Guard)
+                        && (arm.Test?.DescendantsAndSelf().Any(isCaseTest) is true || TestsSubject(arm.Guard, arm.Test, subject, isCaseTest)))
+                    && !IsCapturedAsSyntax(operation, host)
+                    => arms.Where(static arm => MatchesEverything(arm.Test, arm.Guard)).SelectMany(arm => FindCaseArm(operation, subject, arm.Arm, owner, analysis.CancellationToken)),
+                _ when ConditionalTest(operation, analysis.CancellationToken) is (var test, var value, var owner, var type)
+                    && !(ExplicitParent(operation) is { } enclosing && Fallback(enclosing) == operation
+                        && ConditionalTest(enclosing, analysis.CancellationToken) is (_, var outerValue, var outerOwner, _)
+                        && SymbolEqualityComparer.Default.Equals(outerOwner, owner) && IsSameValue(outerValue, value))
+                    && Iterate(Fallback(operation), Fallback).Select(next => ConditionalTest(next, analysis.CancellationToken))
+                        .TakeWhile(next => next is (_, var nextValue, var nextOwner, _) && SymbolEqualityComparer.Default.Equals(nextOwner, owner) && IsSameValue(nextValue, value))
+                        .Any(next => next is (_, _, _, var nextType) && !SymbolEqualityComparer.Default.Equals(nextType, type))
+                    && !IsCapturedAsSyntax(operation, host)
+                    => [Diagnostic.Create(Descriptors.FallbackCatchAll, test.Syntax.GetLocation(), "Conditional dispatch", owner.Name, SwitchAdvice(owner, value))],
+                _ => [],
+            };
+        return [new AnalyzerAction.Operation([OperationKind.SwitchExpression, OperationKind.Switch, OperationKind.Conditional, OperationKind.Coalesce], Find)];
     }
+
+    private static bool TestsSubject(IOperation? guard, IOperation? pattern, IOperation subject, Func<IOperation, bool> isCaseTest)
+        => guard?.DescendantsAndSelf().Any(isCaseTest) is true
+        && guard.DescendantsAndSelf().Any(part => IsSameValue(part, subject)
+            || (pattern is IDeclarationPatternOperation { DeclaredSymbol: { } local } && IsSame(Variable(part), local)));
 
     private static ITypeSymbol? UnderlyingType(ITypeSymbol? type)
         => type is INamedTypeSymbol { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T, TypeArguments: [var underlying] } ? underlying : type;
 
     // --- [PATTERNS]
 
-    private static IEnumerable<IPatternOperation> Alternatives(IPatternOperation pattern)
-        => pattern is IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either ? [.. Alternatives(either.LeftPattern), .. Alternatives(either.RightPattern)] : [pattern];
-
     private static IEnumerable<object?> Constants(IPatternOperation pattern)
-        => Alternatives(pattern).OfType<IConstantPatternOperation>().Select(static alternative => alternative.Value.ConstantValue).Where(static constant => constant.HasValue)
+        => TypePatterns.Alternatives(pattern).OfType<IConstantPatternOperation>().Select(static alternative => alternative.Value.ConstantValue).Where(static constant => constant.HasValue)
             .Select(static constant => constant.Value);
 
     private static IEnumerable<ITypeSymbol> MatchedTypes(IPatternOperation pattern)
-        => Alternatives(pattern).Where(static alternative => !MatchesEverything(alternative, guard: null)).Select(static alternative => alternative switch {
-            IDeclarationPatternOperation { MatchedType: var type } => type,
-            ITypePatternOperation { MatchedType: var type } => type,
-            IRecursivePatternOperation { MatchedType: var type } recursive
-                when recursive.DeconstructionSubpatterns.Concat(recursive.PropertySubpatterns.Select(static part => part.Pattern)).All(static part => MatchesEverything(part, guard: null))
-                => type,
-            _ => null,
-        }).OfType<ITypeSymbol>();
+        => TypePatterns.Alternatives(pattern).Where(static item => !MatchesEverything(item, guard: null) && (item is not IRecursivePatternOperation recursive
+            || recursive.DeconstructionSubpatterns.Concat(recursive.PropertySubpatterns.Select(static part => part.Pattern)).All(static part => MatchesEverything(part, guard: null))))
+            .Select(TypePatterns.MatchedType).OfType<ITypeSymbol>();
 
     private static bool ReturnsSubject(ISwitchExpressionOperation choice, ISwitchExpressionArmOperation arm)
-        => IsDerivedFrom(arm.Value, choice.Value, (arm.Pattern as IDeclarationPatternOperation)?.DeclaredSymbol);
+        => IsDerivedFrom(arm.Value, choice.Value, arm.Pattern is IDeclarationPatternOperation declaration ? declaration.DeclaredSymbol : null);
 
     // --- [ENUMS]
 
@@ -220,7 +142,7 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
         => host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value).Any(origin => origin switch {
             IArgumentOperation { Parameter.OriginalDefinition: { Type: ITypeParameterSymbol result, ContainingSymbol: IMethodSymbol method } } => Deserializes(method, result),
             IAwaitOperation { Operation: var awaited }
-                => Iterate(SkipConversions(awaited) as IInvocationOperation, static call => Receiver(call) as IInvocationOperation).Any(static call =>
+                => Iterate(SkipConversions(awaited), static value => value is IInvocationOperation call ? Receiver(call) : null).OfType<IInvocationOperation>().Any(static call =>
                     call.TargetMethod.OriginalDefinition is { ReturnType: INamedTypeSymbol { TypeArguments: [ITypeParameterSymbol result] } } method && Deserializes(method, result)),
             IInvocationOperation { TargetMethod.OriginalDefinition: { ReturnType: ITypeParameterSymbol result } method } when Deserializes(method, result) => true,
             IArgumentOperation or IAssignmentOperation => false,
@@ -252,19 +174,19 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
 
     private static (IOperation Subject, ImmutableArray<object?> Constants)? ConstantTest(IOperation condition)
         => SkipConversions(condition) switch {
-            IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals } binary => (SkipConversions(binary.LeftOperand), SkipConversions(binary.RightOperand)) switch {
+            IBinaryOperation { OperatorKind: BinaryOperatorKind.Equals, OperatorMethod: null } binary => (SkipConversions(binary.LeftOperand), SkipConversions(binary.RightOperand)) switch {
                 ( { ConstantValue.HasValue: false } subject, { ConstantValue: { HasValue: true } constant }) => (subject, [constant.Value]),
                 ( { ConstantValue: { HasValue: true } constant }, { ConstantValue.HasValue: false } subject) => (subject, [constant.Value]),
                 _ => null,
             },
             IIsPatternOperation { Value: var subject, Pattern: var pattern }
-                when Alternatives(pattern).ToImmutableArray() is var alternatives
+                when TypePatterns.Alternatives(pattern).ToImmutableArray() is var alternatives
                     && alternatives.All(static alternative => alternative is IConstantPatternOperation { Value.ConstantValue.HasValue: true })
                 => (SkipConversions(subject), [.. alternatives.OfType<IConstantPatternOperation>().Select(static constant => constant.Value.ConstantValue.Value)]),
             _ => null,
         };
 
-    private static bool IsTestOf(IOperation condition, IOperation subject) => ConstantTest(condition) is ( { } tested, _) && IsSame(tested.Type, subject.Type) && IsSameValue(tested, subject);
+    private static bool IsTestOf(IOperation condition, IOperation subject) => ConstantTest(condition) is ( { } tested, _) && SymbolEqualityComparer.Default.Equals(tested.Type, subject.Type) && IsSameValue(tested, subject);
 
     private static IOperation? NextBranch(IConditionalOperation branch) => branch.WhenFalse ?? (AlwaysExits(branch.WhenTrue) ? Sibling(branch, offset: 1) : null);
 
@@ -282,21 +204,21 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
     private static ImmutableArray<ITypeSymbol> Cases(ITypeSymbol owner, CancellationToken token)
         => owner switch {
             { IsUnion: true } => [.. owner.UnionCaseTypes],
-            { IsClosed: true } => [.. owner.GetClosedDerivedTypeInfo(token).ClosedDerivedTypes],
+            { IsClosed: true } when owner.GetClosedDerivedTypeInfo(token) is { IsComplete: true } info => [.. info.ClosedDerivedTypes],
             _ => [],
         };
 
     private static IEnumerable<ITypeSymbol> UncoveredCases(
         ImmutableArray<ITypeSymbol> cases, ImmutableArray<ITypeSymbol> covered, ImmutableHashSet<ITypeSymbol> ancestors, CancellationToken token)
         => cases.Where(type => !covered.Any(ancestor => IsOrDerivesFrom(type, ancestor))).SelectMany(type =>
-            !ancestors.Contains(type) && Cases(type, token) is { IsEmpty: false } nested
-                && UncoveredCases(nested, covered, ancestors.Add(type), token).ToImmutableArray() is var uncovered && uncovered.Length < nested.Length ? uncovered : [type]);
+            !ancestors.Contains(type) && covered.Any(item => IsOrDerivesFrom(item, type)) && Cases(type, token) is { IsEmpty: false } nested
+                ? UncoveredCases(nested, covered, ancestors.Add(type), token) : [type]);
 
     private static IEnumerable<Diagnostic> FindCaseArm(IOperation operation, IOperation subject, IOperation arm, INamedTypeSymbol owner, CancellationToken token)
         => (operation, arm) is not (ISwitchExpressionOperation { SemanticModel: { } model } choice, ISwitchExpressionArmOperation caught)
             || !IsClosedOrUnion(owner) || !SymbolEqualityComparer.Default.Equals(UnderlyingType(SkipConversions(subject).Type), owner)
             ? [Diagnostic.Create(Descriptors.FallbackCatchAll, arm.Syntax.GetLocation(), CatchAllArm, owner.Name, SwitchAdvice(owner, subject))]
-            : Cases(owner, token) is { IsEmpty: false } cases && (!owner.IsClosed || owner.GetClosedDerivedTypeInfo(token).IsComplete)
+            : Cases(owner, token) is { IsEmpty: false } cases
                 && UncoveredCases(
                     cases, [.. choice.Arms.Where(other => other != caught && other.Guard is null).SelectMany(static other => MatchedTypes(other.Pattern))],
                     ImmutableHashSet.Create<ITypeSymbol>(SymbolEqualityComparer.Default, owner), token).ToImmutableArray<ISymbol>() is var uncovered
@@ -309,8 +231,8 @@ public sealed class CatchAllArmRule() : CompilationStartAnalyzer(Descriptors.Cov
         => (uncovered.Select(symbol => symbol is ITypeSymbol type ? $"`{type.ToMinimalDisplayString(model, arm.Syntax.SpanStart)}`" : EnumMemberName(symbol))
                 .ToImmutableArray(),
             choice.Value.Type is { IsReferenceType: true } or { OriginalDefinition.SpecialType: SpecialType.System_Nullable_T }
-                && !(arm.Pattern is INegatedPatternOperation { Pattern: var excluded } && Constants(excluded).Contains(value: null))
-                && !choice.Arms.Any(other => other != arm && other.Guard is null && Constants(other.Pattern).Contains(value: null))
+                && TypePatterns.MatchesNull(arm.Pattern) is true
+                && !choice.Arms.Any(other => other != arm && other.Guard is null && TypePatterns.MatchesNull(other.Pattern) is true)
                 && model.GetTypeInfo(choice.Value.Syntax, token).Nullability.FlowState is not NullableFlowState.NotNull) switch {
                     ([], false) when owner.TypeKind is TypeKind.Enum
                         => Descriptors.CoveredCatchAll.With(arm.Syntax.GetLocation(), model, [Edits.Remove(arm.Syntax, token)], token, owner.Name),

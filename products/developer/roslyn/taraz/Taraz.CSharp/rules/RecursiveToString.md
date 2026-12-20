@@ -1,8 +1,8 @@
 # [TRZ3140]
 
-Property printed by a generated `ToString` returns a record that prints it again, declare a method.
+A generated `ToString` follows a property back to the same record and overflows the stack.
 
-Generated text includes every public property with a getter. Records with a handwritten `ToString` or `PrintMembers`, nullable results, and open base records are left alone.
+Record formatting reads public instance properties. The rule follows the records those properties return and stops at a custom `ToString` or `PrintMembers`. It reports a cycle only when the return values and their formatting are known.
 
 ## [01]-[REPORTS]
 

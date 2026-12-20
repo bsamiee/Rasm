@@ -3,6 +3,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Modeling.SubDs;
+using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rhino;
 using Rhino.ApplicationSettings;
 
@@ -37,7 +38,7 @@ public closed record MeshForm : IOperation<Plane, Shapes<Mesh>> {
 
         IO<Mesh> Sphere(Spherical sphere, Func<Sphere, IO<Mesh>> create) => IO.lift(() => sphere.Tiling.On(frame, sphere.Radius)).Bind(create);
 
-        return IO.lift(Fault.Unless(frame.IsValid, RhinoReason.Invalid, frame)).Bind(_ => this switch {
+        return Shapes<Mesh>.Framed(frame, () => this switch {
             Grid grid => Make(frame, _ => grid.X > 0 && grid.Y > 0 && grid.Width.IsValid && grid.Height.IsValid
                     && grid.Width.Length / grid.X >= RhinoMath.SqrtEpsilon && grid.Height.Length / grid.Y >= RhinoMath.SqrtEpsilon,
                 plane => Mesh.CreateFromPlane(plane, grid.Width, grid.Height, grid.X, grid.Y)),
@@ -47,14 +48,14 @@ public closed record MeshForm : IOperation<Plane, Shapes<Mesh>> {
             Spherical { Tiling: SphereTiling.Tri tri } sphere => Sphere(sphere, surface => Make(tri.Level, static level => level <= 7, level => Mesh.CreateIcoSphere(surface, level))),
             Spherical { Tiling: SphereTiling.Icosahedron } sphere => Sphere(sphere, static surface => Calls.Of(() => Mesh.CreateIcoSphere(surface, 0))),
             Spherical { Tiling: SphereTiling.Quad quad } sphere => Sphere(sphere, surface => Make(quad.Level, static level => level <= 8, level => Mesh.CreateQuadSphere(surface, level))),
-            Cylindrical cylinder => Make(new Cylinder(new Circle(frame, cylinder.Radius)) { Height1 = cylinder.Height.T0, Height2 = cylinder.Height.T1 },
-                shape => shape.IsValid && cylinder is { Vertical: > 0, Around: >= 3 } && cylinder.Height.Length is not 0d,
-                shape => Mesh.CreateFromCylinder(shape, cylinder.Vertical, cylinder.Around, cylinder.Caps.Bottom, cylinder.Caps.Top, cylinder.Circumscribe, cylinder.QuadCaps)),
+            Cylindrical cylinder => SurfaceForm.CylinderOn(frame, cylinder.Radius, cylinder.Height).Bind(shape =>
+                Make(cylinder, static form => form is { Vertical: > 0, Around: >= 3 },
+                    form => Mesh.CreateFromCylinder(shape, form.Vertical, form.Around, form.Caps.Bottom, form.Caps.Top, form.Circumscribe, form.QuadCaps))),
             Conical cone => Make(new Cone(frame, cone.Height, cone.Radius), shape => shape.IsValid && cone is { Vertical: > 0, Around: >= 3 },
                 shape => Mesh.CreateFromCone(shape, cone.Vertical, cone.Around, cone.Solid, cone.QuadCaps)),
             Toroidal torus => Make(new Torus(frame, torus.Major, torus.Minor), shape => shape.IsValid && torus is { Vertical: >= 3, Around: >= 3 },
                 shape => Mesh.CreateFromTorus(shape, torus.Vertical, torus.Around)),
-        }).Map(static mesh => new Shapes<Mesh>(mesh));
+        });
     }
 }
 
@@ -72,8 +73,7 @@ public closed record Tessellation : IOperation<GeometryBase, Shapes<Mesh>> {
     public IO<Shapes<Mesh>> Run(Conditions conditions, GeometryBase source)
         => Calls.OnGeometry([source], ((this, source) switch {
             (Meshed meshed, _) => conditions.Meshing(meshed.Meshing, meshing => source switch {
-                Brep brep => Calls.Many(() => Mesh.CreateFromBrep(brep, meshing)),
-                BrepFace face => Scopes.Acquired(Calls.Of(() => face.DuplicateFace(duplicateMeshes: false))).Bind(brep => Calls.Many(() => Mesh.CreateFromBrep(brep, meshing))).Bracket(),
+                Brep or BrepFace => BrepConversion.Scoped(source).Bind(brep => Calls.Many(() => Mesh.CreateFromBrep(brep, meshing))).Bracket(),
                 Extrusion extrusion => Calls.Of(() => Mesh.CreateFromExtrusion(extrusion, meshing)).Map(static mesh => Seq(mesh)),
                 Surface surface => Calls.Of(() => Mesh.CreateFromSurface(surface, meshing)).Map(static mesh => Seq(mesh)),
                 SubD subd => use(meshing.SubDDisplayParameters)
@@ -83,7 +83,7 @@ public closed record Tessellation : IOperation<GeometryBase, Shapes<Mesh>> {
                 _ => IO.fail<Seq<Mesh>>(Fault.Of(RhinoReason.Mismatched, source.ObjectType)),
             }),
             (Curvature curvature, _) =>
-                (from brep in source is Brep held ? IO.pure(held) : Scopes.Acquired(new BrepConversion().Run(conditions, source).Bind(static converted => converted.Only))
+                (from brep in BrepConversion.Scoped(source)
                  from meshing in curvature.Meshing.Match(Some: static parameters => IO.pure(parameters), None: static () => use(static () => MeshingParameters.DefaultAnalysisMesh))
                  from meshes in Calls.Many(() => Brep.CreateCurvatureAnalysisMesh(brep, curvature.Settings, meshing))
                  select meshes).Bracket(),
@@ -136,12 +136,7 @@ public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
     // --- [PATCHES]
 
     public IO<Shapes<Mesh>> Run(Conditions conditions, Seq<Curve> curves) {
-        Seq<GeometryBase> inputs = curves.Map(static GeometryBase (curve) => curve);
-        Seq<int> indices = curves.Map(static (_, index) => index).Strict();
-        IO<Shapes<Mesh>> Each<T>(Seq<T> items, Func<T, Mesh?> create)
-            => Calls.Many(() => items.Map(item => create(item))).Map(made => new Shapes<Mesh>(made) { Sources = indices.Map(static index => Seq(index)).Strict() });
-
-        IO<Shapes<Mesh>> Together(Func<Mesh?> create) => Calls.Of(create).Map(made => new Shapes<Mesh>(made) { Sources = [indices] });
+        IO<Shapes<Mesh>> Together(Func<Mesh?> create) => Calls.Of(create).Map(made => new Shapes<Mesh>(made) { Sources = [toSeq(Range(0, curves.Count))] });
 
         Fin<Seq<Polyline>> Polylines()
             => Calls.Each(curves, (curve, index) => curve.TryGetPolyline(out Polyline outline) && (this is Delaunay || outline.IsClosed)
@@ -150,17 +145,16 @@ public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
 
         static Fin<Seq<Curve>> Closed(Seq<Curve> holes) => Calls.Each(holes, static (hole, index) => hole.IsClosed ? Fin.Succ(hole) : Fault.Of(RhinoReason.Invalid, hole.ObjectType, index));
 
-        return Calls.OnGeometry(inputs, this switch {
-            Polygon => IO.lift(Polylines).Bind(outlines => Each(outlines, Mesh.CreateFromClosedPolyline)),
+        return Calls.OnGeometry([.. curves], this switch {
+            Polygon => IO.lift(Polylines).Bind(outlines => Shapes<Mesh>.Converted(outlines, Mesh.CreateFromClosedPolyline)),
             Boundary boundary => conditions.Meshing(boundary.Meshing, meshing =>
-                Each(curves, curve => Mesh.CreateFromPlanarBoundary(curve, meshing, conditions.Tolerances.Absolute))),
+                Shapes<Mesh>.Converted(curves, curve => Mesh.CreateFromPlanarBoundary(curve, meshing, conditions.Tolerances.Absolute))),
             Lines lines => Together(() => Mesh.CreateFromLines([.. curves], lines.MaximumSides, conditions.Tolerances.Absolute)),
-            Filled fill => Calls.OnGeometry((fill.Holes + fill.InnerBothSides).Map(static GeometryBase (curve) => curve)
-                    + fill.Pullback.Map(static GeometryBase (surface) => surface).ToSeq(),
+            Filled fill => Calls.OnGeometry([.. fill.Holes, .. fill.InnerBothSides, .. fill.Pullback.ToSeq()],
                 IO.lift(() => (Polylines(), Closed(fill.Holes)).Apply(static (outlines, _) => outlines).As())
-                    .Bind(outlines => Each(outlines, outline => Mesh.CreatePatch(outline, conditions.Tolerances.Angle,
+                    .Bind(outlines => Shapes<Mesh>.Converted(outlines, outline => Mesh.CreatePatch(outline, conditions.Tolerances.Angle,
                         fill.Pullback.ValueUnsafe(), fill.Holes, fill.InnerBothSides, fill.InnerPoints, trimback: false, divisions: 0)))),
-            OnPerimeter perimeter => Calls.OnGeometry(perimeter.InnerBothSides.Map(static GeometryBase (curve) => curve).Add(perimeter.Surface),
+            OnPerimeter perimeter => Calls.OnGeometry([.. perimeter.InnerBothSides, perimeter.Surface],
                 IO.lift(() => Closed(curves)).Bind(holes => Together(() => Mesh.CreatePatch(outerBoundary: null, conditions.Tolerances.Angle,
                     perimeter.Surface, holes, perimeter.InnerBothSides, perimeter.InnerPoints, perimeter.Trimback, perimeter.Divisions)))),
             Delaunay delaunay => IO.lift(Polylines).Bind(edges => Together(() =>
@@ -172,10 +166,10 @@ public closed record MeshPatch : IOperation<Seq<Curve>, Shapes<Mesh>> {
                     Interval domain = curve.Domain;
                     return Fault.Unless(pipe.Within.ForAll(span => span.IsIncreasing && domain.IncludesInterval(span)), RhinoReason.OutOfRange, (pipe.Within, domain), index);
                 }))
-                from made in Each(curves, curve => Mesh.CreateFromCurvePipe(curve, pipe.Radius, pipe.Segments, pipe.Accuracy, cap, pipe.Faceted,
+                from made in Shapes<Mesh>.Converted(curves, curve => Mesh.CreateFromCurvePipe(curve, pipe.Radius, pipe.Segments, pipe.Accuracy, cap, pipe.Faceted,
                     pipe.Within.IsEmpty ? null : pipe.Within))
                 select made,
-            Extruded extruded => conditions.Meshing(extruded.Meshing, meshing => Each(curves, curve => extruded.Reach.Match(
+            Extruded extruded => conditions.Meshing(extruded.Meshing, meshing => Shapes<Mesh>.Converted(curves, curve => extruded.Reach.Match(
                 Some: reach => Mesh.CreateFromCurveExtrusion(curve, extruded.Direction, meshing, reach),
                 None: () => Mesh.CreateExtrusion(curve, extruded.Direction, meshing)))),
         });

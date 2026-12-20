@@ -1,5 +1,5 @@
+using Darkroom.Interface.Picture;
 using Rasm.RhinoCommon.Display.Modes;
-using Rasm.RhinoCommon.Display.Styles;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
@@ -29,8 +29,6 @@ internal sealed record ViewportStyleChoice(Guid Id, string Name, Option<DisplayM
 }
 
 internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, Guid ViewportId, ViewportStyleChoice Current, Seq<ViewportStyleChoice> Styles) {
-    private static readonly Lazy<Seq<DisplayModeDefinition>> s_presets = new(static () => ViewportStyles.Architectural.Map(static style => style with { InMenu = false }).Strict());
-
     internal Option<Guid> Session { get; private init; }
     private HashMap<Guid, long> Changes { get; init; }
     public int Page { get; init; }
@@ -67,7 +65,7 @@ internal sealed record ViewportComparison(Guid Owner, ViewportTarget.Id Target, 
 
     private static IO<Seq<ViewportStyleChoice>> Listed(Guid owner, Guid active, bool comparison)
         => from catalog in DisplayModes.Catalog
-           let presets = s_presets.Value.Map(style => new ViewportStyleChoice(DisplayModes.Id(owner, style), style.Name, Some(style))).Strict()
+           let presets = ViewportPresets.Styles.Map(style => new ViewportStyleChoice(DisplayModes.Id(owner, style), style.Name, Some(style))).Strict()
            let defined = toHashSet(presets.Map(static choice => choice.Id))
            select (presets.Filter(choice => choice.Id != active) + catalog.Filter(mode => mode.Id != active && mode.InMenu
                    && (!comparison || mode.SupportsViewportCapture) && !defined.Contains(mode.Id))

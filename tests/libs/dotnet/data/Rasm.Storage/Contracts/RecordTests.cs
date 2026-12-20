@@ -101,7 +101,7 @@ public abstract class RecordTests {
         Seq<Position> rows = [new(1, 1, 5, 10), new(1, 2, 3, 20), new(2, 1, 5, 30), new(2, 2, -1, None), new(3, 1, 7, 40), new(2, 3, 4, 50)];
         _ = await store.Run(Tables.Write(WriteMode.Insert, rows)).RunAsync(token);
         Filter<Position> test = Filter.In<Position, int>(static row => row.Book, [1, 2])
-            & (Filter.Compare(static (Position row) => row.Quantity, 4, CompareOp.Gt) | Filter.IsNull(ColumnRef.Of(static (Position row) => row.Price)))
+            & (Filter.Compare(static (Position row) => row.Quantity, 4, CompareOp.Gt) | Filter.IsNull(static (Position row) => row.Price))
             & !Filter.Compare(static (Position row) => row.Book, 1);
         long affected = await store.Run(Tables.Update(test, [
             FieldUpdate.Clear(static (Position row) => row.Price), FieldUpdate.Set(static (Position row) => row.Quantity, 0),
@@ -152,9 +152,10 @@ public abstract class RecordTests {
         StreamReceipt cursor = await store.Run(Events.Append<Movement>(new StreamKey(Guid.NewGuid()), [new(8), new(7)], tags: tags)).RunAsync(token);
         _ = await store.Run(Events.Append<Movement>(account, [new(6)], tags: [tags[0]])).RunAsync(token);
         StreamReceipt end = await store.Run(Events.Append<Movement>(account, [new(5), new(4), new(3)], new Precondition.AtVersion(2), tags.Add(tags[0]))).RunAsync(token);
-        Seq<RecordedEvent<Movement>> page = await store.Run(Events.Read<Movement>(account, tags, cursor.LastSequence, 2)).RunAsync(token);
-        Assert.Equal(Seq((3L, 5), (4L, 4)), page.Map(static item => (item.Version, item.Data.Delta)));
-        RecordedEvent<Movement> last = Assert.Single(await store.Run(Events.Read<Movement>(account, tags, page[^1].Sequence)).RunAsync(token));
+        EventPage<Movement> page = await store.Run(Events.ReadPage<Movement>(2, account, tags, cursor.LastSequence)).RunAsync(token);
+        Assert.Equal(Seq((3L, 5), (4L, 4)), page.Events.Map(static item => (item.Version, item.Data.Delta)));
+        EventPage<Movement> next = await store.Run(Events.ReadPage<Movement>(2, account, tags, page.NextSequence)).RunAsync(token);
+        RecordedEvent<Movement> last = Assert.Single(next.Events);
         Assert.Equal((5L, end.LastSequence, 3), (last.Version, last.Sequence, last.Data.Delta));
         Assert.Equal(tags.AsEnumerable().Order(), last.Tags.AsEnumerable().Order());
     }

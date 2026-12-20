@@ -1,5 +1,4 @@
 using System.Collections.Immutable;
-using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -12,18 +11,12 @@ namespace Taraz.CSharp;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal static class SuppressionHost {
-    private static readonly ConditionalWeakTable<Compilation, CompilationStart> s_hosts = new();
-
-    internal static CompilationStart Of(SuppressionAnalysisContext context) => s_hosts.GetValue(context.Compilation, compilation => new(compilation, context.Options, []));
-}
-
 internal sealed class NullResults(CompilationStart host) {
     private readonly TestSymbols _tests = host.Table(static start => new TestSymbols(start));
 
     private readonly ImmutableHashSet<ISymbol> _members = [
         with(DeclarationComparer.s_shared),
-        .. new UntestedResultRule().Families(host).Where(static family => family.Values.Contains(null)).SelectMany(static family => family.Members),
+        .. UntestedResultRule.NullableMembers(host),
         .. host.Members([.. host.Rows(nameof(NullResults)).Select(static row => row[0])]),
     ];
 
@@ -36,21 +29,22 @@ internal sealed class NullResults(CompilationStart host) {
 }
 
 public abstract class RuleSuppressor(SuppressionDescriptor rule) : DiagnosticSuppressor {
-    public sealed override ImmutableArray<SuppressionDescriptor> SupportedSuppressions => [rule];
+    public sealed override ImmutableArray<SuppressionDescriptor> SupportedSuppressions { get; } = [rule];
 
     public sealed override void ReportSuppressions(SuppressionAnalysisContext context) {
-        foreach (Diagnostic diagnostic in context.ReportedDiagnostics.Where(diagnostic => IsSuppressed(diagnostic, context)))
+        CompilationStart host = CompilationStart.For(context.Compilation, context.Options);
+        foreach (Diagnostic diagnostic in context.ReportedDiagnostics.Where(diagnostic => IsSuppressed(diagnostic, host, context.CancellationToken)))
             context.ReportSuppression(Suppression.Create(rule, diagnostic));
     }
 
-    private protected abstract bool IsSuppressed(Diagnostic diagnostic, SuppressionAnalysisContext context);
+    private protected abstract bool IsSuppressed(Diagnostic diagnostic, CompilationStart host, CancellationToken token);
 
     private protected static SyntaxNode? FindNode(Diagnostic diagnostic, CancellationToken token)
         => diagnostic.Location.SourceTree?.GetRoot(token).FindNode(diagnostic.Location.SourceSpan, getInnermostNodeForTie: true);
 
-    private protected static ISymbol? DeclaredSymbol(Diagnostic diagnostic, SuppressionAnalysisContext context)
-        => FindNode(diagnostic, context.CancellationToken) is { } name && context.GetSemanticModel(name.SyntaxTree) is var model
-            ? name.AncestorsAndSelf().Select(node => model.GetDeclaredSymbol(node, context.CancellationToken)).FirstOrDefault(static symbol => symbol is not null)
+    private protected static ISymbol? DeclaredSymbol(Diagnostic diagnostic, CompilationStart host, CancellationToken token)
+        => FindNode(diagnostic, token) is { } name && host.Model(name.SyntaxTree) is var model
+            ? name.AncestorsAndSelf().Select(node => model.GetDeclaredSymbol(node, token)).FirstOrDefault(static symbol => symbol is not null)
             : null;
 }
 
@@ -58,9 +52,9 @@ public abstract class RuleSuppressor(SuppressionDescriptor rule) : DiagnosticSup
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.NestedUnionCase) {
-    private protected override bool IsSuppressed(Diagnostic diagnostic, SuppressionAnalysisContext context)
-        => DeclaredSymbol(diagnostic, context) is INamedTypeSymbol { ContainingType: { } owner } nested
-        && SuppressionHost.Of(context).Table(static start => new ThinktectureSymbols(start)) is var generated
+    private protected override bool IsSuppressed(Diagnostic diagnostic, CompilationStart host, CancellationToken token)
+        => DeclaredSymbol(diagnostic, host, token) is INamedTypeSymbol { ContainingType: { } owner } nested
+        && host.Table(static start => new ThinktectureSymbols(start)) is var generated
         && (((InheritsFrom(nested, owner) || nested.AllInterfaces.Any(contract => IsSame(contract, owner))) && (owner.IsClosed || generated.IsRegularUnion(owner)
             || owner.GetMembers().Any(static member => member.IsAbstract && member.DeclaredAccessibility is Accessibility.Internal or Accessibility.ProtectedAndInternal)
             || (owner is { TypeKind: TypeKind.Class, IsAbstract: true, InstanceConstructors.IsEmpty: false }
@@ -71,22 +65,22 @@ public sealed class NestedUnionCaseSuppressor() : RuleSuppressor(Descriptors.Nes
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class StaticContractSuppressor() : RuleSuppressor(Descriptors.StaticContract) {
-    private protected override bool IsSuppressed(Diagnostic diagnostic, SuppressionAnalysisContext context)
-        => DeclaredSymbol(diagnostic, context) is { IsStatic: true } member && ImplementedInterfaceMembers(member).Any(static contract => contract.IsAbstract);
+    private protected override bool IsSuppressed(Diagnostic diagnostic, CompilationStart host, CancellationToken token)
+        => DeclaredSymbol(diagnostic, host, token) is { IsStatic: true } member && ImplementedInterfaceMembers(member).Any(static contract => contract.IsAbstract);
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class InContractSuppressor() : RuleSuppressor(Descriptors.InContract) {
-    private protected override bool IsSuppressed(Diagnostic diagnostic, SuppressionAnalysisContext context)
-        => DeclaredSymbol(diagnostic, context) is IParameterSymbol { RefKind: RefKind.In, Ordinal: var index, ContainingSymbol: IMethodSymbol method }
+    private protected override bool IsSuppressed(Diagnostic diagnostic, CompilationStart host, CancellationToken token)
+        => DeclaredSymbol(diagnostic, host, token) is IParameterSymbol { RefKind: RefKind.In, Ordinal: var index, ContainingSymbol: IMethodSymbol method }
         && OverriddenOrImplementedMembers(method).OfType<IMethodSymbol>().Any(contract => !IsInSource(contract) && contract.Parameters[index].RefKind is RefKind.In);
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class GeneratedStaticSuppressor() : RuleSuppressor(Descriptors.GeneratedStatic) {
-    private protected override bool IsSuppressed(Diagnostic diagnostic, SuppressionAnalysisContext context)
-        => DeclaredSymbol(diagnostic, context) is { IsStatic: true, ContainingType: { } owner } member
-        && SuppressionHost.Of(context).Table(static start => new ThinktectureSymbols(start)) is var generated
+    private protected override bool IsSuppressed(Diagnostic diagnostic, CompilationStart host, CancellationToken token)
+        => DeclaredSymbol(diagnostic, host, token) is { IsStatic: true, ContainingType: { } owner } member
+        && host.Table(static start => new ThinktectureSymbols(start)) is var generated
         && ((generated.IsGenerated(member) && (generated.Closed(owner) ?? generated.ValueObject(owner)) is not null)
             || (member is IMethodSymbol method && generated.ValidationError is { } error
                 && owner.AllInterfaces.Where(contract => IsSame(contract, error) && SymbolEqualityComparer.Default.Equals(contract.TypeArguments[0], owner))
@@ -95,33 +89,19 @@ public sealed class GeneratedStaticSuppressor() : RuleSuppressor(Descriptors.Gen
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UnionArmSuppressor() : RuleSuppressor(Descriptors.UnionArm) {
-    private protected override bool IsSuppressed(Diagnostic diagnostic, SuppressionAnalysisContext context)
-        => FindNode(diagnostic, context.CancellationToken)?.AncestorsAndSelf().OfType<SwitchExpressionArmSyntax>().FirstOrDefault() is { Parent: SwitchExpressionSyntax selection } arm
-        && arm.Span == diagnostic.Location.SourceSpan
-        && context.GetSemanticModel(arm.SyntaxTree).GetTypeInfo(selection.GoverningExpression, context.CancellationToken).Type is { } subject
-        && (subject.IsUnion || TestsUnion(arm.Pattern, subject));
-
-    private static bool TestsUnion(PatternSyntax pattern, ITypeSymbol subject)
-        => pattern switch {
-            ParenthesizedPatternSyntax { Pattern: var inner } => TestsUnion(inner, subject),
-            UnaryPatternSyntax { Pattern: var inner } => TestsUnion(inner, subject),
-            BinaryPatternSyntax { Left: var left, Right: var right } => TestsUnion(left, subject) || TestsUnion(right, subject),
-            DiscardPatternSyntax or VarPatternSyntax => false,
-            RecursivePatternSyntax { PositionalPatternClause: var positional, PropertyPatternClause: var properties }
-                when subject is INamedTypeSymbol { IsTupleType: true, TupleElements: var elements }
-                => positional?.Subpatterns.Zip(elements, static (part, element) => TestsUnion(part.Pattern, element.Type)).Any(static isTest => isTest) is true
-                || properties?.Subpatterns.Any(part => part.ExpressionColon?.Expression is IdentifierNameSyntax { Identifier.ValueText: var name }
-                    && elements.FirstOrDefault(element => string.Equals(element.Name, name, StringComparison.Ordinal)) is { } element && TestsUnion(part.Pattern, element.Type)) is true,
-            _ => subject.IsUnion,
-        };
+    private protected override bool IsSuppressed(Diagnostic diagnostic, CompilationStart host, CancellationToken token)
+        => FindNode(diagnostic, token) is SwitchExpressionArmSyntax arm && arm.Span == diagnostic.Location.SourceSpan
+        && host.Operation(arm, token) is ISwitchExpressionArmOperation { Parent: ISwitchExpressionOperation choice, Pattern: var pattern }
+        && (choice.Value.Type?.IsUnion is true || pattern.DescendantsAndSelf().OfType<IPatternOperation>()
+            .Any(static item => item.InputType.IsUnion && item is not (IDiscardPatternOperation or IDeclarationPatternOperation { MatchesNull: true })));
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class NullResultSuppressor() : RuleSuppressor(Descriptors.NullResult) {
-    private protected override bool IsSuppressed(Diagnostic diagnostic, SuppressionAnalysisContext context)
-        => SuppressionHost.Of(context) is var host && host.Table(static start => new NullResults(start)) is { HasMembers: true } results
-        && FindNode(diagnostic, context.CancellationToken) is { } node && host.Operation(node, context.CancellationToken) is { } test
-        && ControlFlowGraph.Create(Root(test).Syntax, host.Model(node.SyntaxTree), context.CancellationToken) is { } graph
+    private protected override bool IsSuppressed(Diagnostic diagnostic, CompilationStart host, CancellationToken token)
+        => host.Table(static start => new NullResults(start)) is { HasMembers: true } results
+        && FindNode(diagnostic, token) is { } node && host.Operation(node, token) is { } test
+        && ControlFlowGraph.Create(Root(test).Syntax, host.Model(node.SyntaxTree), token) is { } graph
         && results.MayBeNull(
             test switch {
                 IIsPatternOperation { Value: var value } => value,
@@ -132,16 +112,16 @@ public sealed class NullResultSuppressor() : RuleSuppressor(Descriptors.NullResu
                 IBinaryOperation { LeftOperand: var left, RightOperand: var right } => IsNullConstant(left) ? right : left,
                 _ => test,
             },
-            host.Flow(test, graph, context.CancellationToken));
+            host.Flow(test, graph, token));
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class ForeignNullSuppressor() : RuleSuppressor(Descriptors.ForeignNull) {
-    private protected override bool IsSuppressed(Diagnostic diagnostic, SuppressionAnalysisContext context)
-        => FindNode(diagnostic, context.CancellationToken)?.AncestorsAndSelf().OfType<PostfixUnaryExpressionSyntax>().FirstOrDefault()
+    private protected override bool IsSuppressed(Diagnostic diagnostic, CompilationStart host, CancellationToken token)
+        => FindNode(diagnostic, token)?.AncestorsAndSelf().OfType<PostfixUnaryExpressionSyntax>().FirstOrDefault()
             is { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression } suppression
-        && context.GetSemanticModel(suppression.SyntaxTree) is var model
-        && (model.GetEnclosingSymbol(suppression.SpanStart, context.CancellationToken) switch {
+        && host.Model(suppression.SyntaxTree) is var model
+        && (model.GetEnclosingSymbol(suppression.SpanStart, token) switch {
             IMethodSymbol { IsAsync: false } enclosing => enclosing,
             IPropertySymbol { GetMethod: { IsAsync: false } getter } => getter,
             _ => null,
@@ -155,27 +135,27 @@ public sealed class ForeignNullSuppressor() : RuleSuppressor(Descriptors.Foreign
         }).Last() is var result
         && result.Parent switch {
             ReturnStatementSyntax or ArrowExpressionClauseSyntax or LambdaExpressionSyntax => method.MethodKind is MethodKind.AnonymousFunction
-                ? result.Ancestors().OfType<AnonymousFunctionExpressionSyntax>().FirstOrDefault() is { } function && ReturnsToForeignCaller(model, function, context)
+                ? result.Ancestors().OfType<AnonymousFunctionExpressionSyntax>().FirstOrDefault() is { } function && ReturnsToForeignCaller(model, function, host.Compilation.Assembly, token)
                 : OverriddenOrImplementedMembers(method).OfType<IMethodSymbol>()
-                    .Any(signature => IsForeignNonNull(signature.OriginalDefinition, signature.OriginalDefinition.ReturnType, context)),
+                    .Any(signature => IsForeignNonNull(signature.OriginalDefinition, signature.OriginalDefinition.ReturnType, host.Compilation.Assembly)),
             AssignmentExpressionSyntax { RawKind: (int)SyntaxKind.SimpleAssignmentExpression, Left: var target, Right: var assigned }
                 when assigned == result
-                    && model.GetSymbolInfo(target, context.CancellationToken).Symbol is IParameterSymbol { RefKind: RefKind.Out, Ordinal: var ordinal, ContainingSymbol: IMethodSymbol owner }
+                    && model.GetSymbolInfo(target, token).Symbol is IParameterSymbol { RefKind: RefKind.Out, Ordinal: var ordinal, ContainingSymbol: IMethodSymbol owner }
                 => OverriddenOrImplementedMembers(owner).OfType<IMethodSymbol>()
-                    .Any(signature => IsForeignNonNull(signature.OriginalDefinition, signature.OriginalDefinition.Parameters[ordinal].Type, context)),
+                    .Any(signature => IsForeignNonNull(signature.OriginalDefinition, signature.OriginalDefinition.Parameters[ordinal].Type, host.Compilation.Assembly)),
             _ => false,
         };
 
-    private static bool ReturnsToForeignCaller(SemanticModel model, AnonymousFunctionExpressionSyntax syntax, SuppressionAnalysisContext context)
-        => (model.GetTypeInfo(syntax, context.CancellationToken).ConvertedType
+    private static bool ReturnsToForeignCaller(SemanticModel model, AnonymousFunctionExpressionSyntax syntax, IAssemblySymbol assembly, CancellationToken token)
+        => (model.GetTypeInfo(syntax, token).ConvertedType
                     is INamedTypeSymbol { OriginalDefinition: { DelegateInvokeMethod.ReturnType: not ITypeParameterSymbol and var result } signature }
-                && IsForeignNonNull(signature, result, context))
-            || (model.GetOperation(syntax, context.CancellationToken) is IAnonymousFunctionOperation { Symbol: var symbol } function
+                && IsForeignNonNull(signature, result, assembly))
+            || (model.GetOperation(syntax, token) is IAnonymousFunctionOperation { Symbol: var symbol } function
                 && FirstAncestor<IArgumentOperation>(function, argument => IsSame(Lambda(argument.Value)?.Symbol, symbol))
                     is { Parameter.OriginalDefinition: { Type: INamedTypeSymbol { DelegateInvokeMethod.ReturnType: not ITypeParameterSymbol and var returned } } parameter }
-                && IsForeignNonNull(parameter, returned, context));
+                && IsForeignNonNull(parameter, returned, assembly));
 
-    private static bool IsForeignNonNull(ISymbol contract, ITypeSymbol result, SuppressionAnalysisContext context)
+    private static bool IsForeignNonNull(ISymbol contract, ITypeSymbol result, IAssemblySymbol assembly)
         => result is { IsValueType: false, NullableAnnotation: NullableAnnotation.NotAnnotated } and not ITypeParameterSymbol { TypeParameterKind: TypeParameterKind.Type }
-        && !SymbolEqualityComparer.Default.Equals(contract.ContainingAssembly, context.Compilation.Assembly);
+        && !SymbolEqualityComparer.Default.Equals(contract.ContainingAssembly, assembly);
 }

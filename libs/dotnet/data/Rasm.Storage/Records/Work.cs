@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using LanguageExt.Traits.Domain;
 using NodaTime;
+using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Records;
 
@@ -140,6 +141,8 @@ public sealed record LeaseRunnerOptions(NodaTime.Duration LeaseDuration, NodaTim
 
     public NodaTime.Duration BusyRetryDelay { get; init; } = NodaTime.Duration.FromMilliseconds(50);
 
+    public NodaTime.Duration MaxBusyRetryDelay { get; init; } = NodaTime.Duration.FromSeconds(1);
+
     public int MaxBusyRetries { get; init; } = 8;
 
     public Option<int> MaxActive { get; init; }
@@ -162,6 +165,7 @@ public sealed record LeaseRunnerOptions(NodaTime.Duration LeaseDuration, NodaTim
                 && InitialBackoff > NodaTime.Duration.Zero
                 && MaxBackoff >= InitialBackoff
                 && BusyRetryDelay > NodaTime.Duration.Zero
+                && MaxBusyRetryDelay > NodaTime.Duration.Zero
                 && MaxBusyRetries >= 0
                 && MaxActive.ForAll(static limit => limit >= 1)
                 && MaxLeases.ForAll(static limit => limit >= 1),
@@ -194,24 +198,31 @@ public sealed class LeaseScope<TData, TCheckpoint> {
     public Instant ExpiresAt => _expiresAt.Value;
 
     public IO<LeaseTransition> Checkpoint(TCheckpoint state, bool renew = true)
-        => Apply(Lease.Checkpoint(state, renew ? Some(_options.LeaseDuration) : None));
+        => Apply(Lease.Checkpoint(state, renew ? Some(_options.LeaseDuration) : None), identity);
 
-    public IO<LeaseTransition> Renew() => Apply(Lease.Extend(_options.LeaseDuration));
+    public IO<(TCheckpoint Checkpoint, TDecision Decision)> Checkpoint<TDecision>(
+        Func<Store, IO<(TCheckpoint Checkpoint, TDecision Decision)>> prepare, Func<Store, TDecision, IO<Unit>> settle, bool renew = true)
+        => Apply(Operation.Transaction(scoped =>
+                from prepared in prepare(scoped)
+                from transition in scoped.Run(Lease.Checkpoint(prepared.Checkpoint, renew ? Some(_options.LeaseDuration) : None))
+                from settled in transition.Outcome is LeaseOutcome.Applied ? settle(scoped, prepared.Decision) : unitIO
+                select (Prepared: prepared, Transition: transition)),
+            static result => result.Transition).Map(static result => result.Prepared);
 
-    private IO<LeaseTransition> Apply(Operation<LeaseTransition> operation)
-        => Work.ApplyWithBackoff(_store, operation, _options)
-            .Bind(transition => {
-                _ = transition.ExpiresAt.Iter(next => _expiresAt.Swap(current => Instant.Max(current, next)));
-                return transition.Outcome switch {
-                    LeaseOutcome.Applied => IO.pure(transition),
-                    LeaseOutcome.Cancelled => FailLoss(LeaseOutcome.Cancelled, Errors.Cancelled),
-                    LeaseOutcome.Lost or LeaseOutcome.Busy => FailLoss(transition.Outcome, Fault.Of(StorageReason.Fenced, (Lease.Queue, Lease.Id, transition.Outcome))),
-                };
+    public IO<LeaseTransition> Renew() => Apply(Lease.Extend(_options.LeaseDuration), identity);
+
+    private IO<T> Apply<T>(Operation<T> operation, Func<T, LeaseTransition> transition)
+        => Work.ApplyWithBackoff(_store, operation, _options, result => transition(result).Outcome)
+            .Bind(result => Observe(transition(result)) switch {
+                LeaseOutcome.Applied => IO.pure(result),
+                LeaseOutcome.Cancelled => IO.fail<T>(Errors.Cancelled),
+                (LeaseOutcome.Lost or LeaseOutcome.Busy) and var lost => IO.fail<T>(Fault.Of(StorageReason.Fenced, (Lease.Queue, Lease.Id, lost))),
             });
 
-    private IO<LeaseTransition> FailLoss(LeaseOutcome outcome, Error error) {
-        _ = _signalLoss(outcome, None);
-        return IO.fail<LeaseTransition>(error);
+    internal LeaseOutcome Observe(LeaseTransition transition) {
+        _ = transition.ExpiresAt.Iter(next => _expiresAt.Swap(current => Instant.Max(current, next)));
+        _ = transition.Outcome is LeaseOutcome.Applied ? unit : _signalLoss(transition.Outcome, None);
+        return transition.Outcome;
     }
 }
 
@@ -258,29 +269,21 @@ public static class Work {
             .Writing(Replay.Atomic, (target, _) => target.Lease(queue, worker, lease, count, partition, maxActive).Then(found => IO.lift(read(found))));
         Scope.WriteTransaction write = new();
         Operation<TResult> scoped = claim.In(write);
-        return new(Replay.Atomic, () => {
-            PreparedPlan<TResult> direct = claim.Prepare();
-            PreparedPlan<TResult> transactional = scoped.Prepare();
-            return new PreparedPlan<TResult>(
-                Ready: direct.Ready,
-                Check: (target, scope, policy) => scope.IsNone && target.Capabilities.HasFlag(StoreCapabilities.WriteTransaction)
-                    ? transactional.Check(target, scope, policy)
-                    : direct.Check(target, scope, policy),
-                Bind: (target, scope, policy) => scope.IsNone && target.Capabilities.HasFlag(StoreCapabilities.WriteTransaction)
-                    ? transactional.Bind(target, scope, policy)
-                    : direct.Bind(target, scope, policy));
-        });
+        return new(Replay.Atomic, (target, scope, policy) =>
+            (scope.IsNone && target.Capabilities.HasFlag(StoreCapabilities.WriteTransaction) ? scoped : claim).Prepare()(target, scope, policy));
     }
 
     internal static Operation<LeaseOutcome> Update(string queue, WorkId id, DeliveryToken token, Fin<LeaseAction> action)
-        => action.Bind(held => Fault.Unless(held.IsValid, StorageReason.Invalid, (Queue: queue, Id: id, Action: held)).Map(_ => held))
-            .Writing(action.Exists(static held => held is LeaseAction.Checkpoint { Extension.IsNone: true }) ? Replay.Idempotent : Replay.Atomic,
-                (target, held) => target.UpdateLease(queue, id, token, held));
+        => Change(queue, id, token, action, static (target, queue, id, token, held) => target.UpdateLease(queue, id, token, held));
 
     internal static Operation<LeaseTransition> Apply(string queue, WorkId id, DeliveryToken token, Fin<LeaseAction> action)
+        => Change(queue, id, token, action, static (target, queue, id, token, held) => target.ApplyLease(queue, id, token, held));
+
+    private static Operation<TResult> Change<TResult>(string queue, WorkId id, DeliveryToken token, Fin<LeaseAction> action,
+        Func<StoreInterpreter, string, WorkId, DeliveryToken, LeaseAction, Fin<IO<IO<TResult>>>> change)
         => action.Bind(held => Fault.Unless(held.IsValid, StorageReason.Invalid, (Queue: queue, Id: id, Action: held)).Map(_ => held))
             .Writing(action.Exists(static held => held is LeaseAction.Checkpoint { Extension.IsNone: true }) ? Replay.Idempotent : Replay.Atomic,
-                (target, held) => target.ApplyLease(queue, id, token, held));
+                (target, held) => change(target, queue, id, token, held));
 
     public static Operation<bool> Release(string queue, WorkId id, ReleaseAction action)
         => Fault
@@ -330,91 +333,76 @@ public static class Work {
         Func<LeaseScope<TData, TCheckpoint>, IO<WorkOutcome>> execute,
         Option<string> partition = default,
         Func<LeaseRunOutcome, IO<Unit>>? onOutcome = null) {
+        return RunWorkerCore(store, Lease(queue, worker, options.LeaseDuration, dataCodec, checkpointCodec, partition: partition, maxActive: options.MaxActive)
+                .Map(static leases => leases.Head),
+            Inspect(queue, new WorkFilter(Limit: 1, Partition: partition, Statuses: [WorkStatus.Ready])).Map(static ready => !ready.IsEmpty),
+            options, ProcessAsync);
+
+        async ValueTask<Unit> ProcessAsync(Lease<TData, TCheckpoint> lease, EnvIO env) {
+            LeaseRunOutcome outcome = await ExecuteLeaseAsync(store, lease, options, execute, env).ConfigureAwait(false);
+            using EnvIO reportEnv = EnvIO.New(env.Resources, CancellationToken.None, syncContext: env.SyncContext);
+            return onOutcome is { } callback ? await callback(outcome).RunAsync(reportEnv).ConfigureAwait(false) : unit;
+        }
+    }
+
+    public static IO<long> RunWorker<TData, TCheckpoint>(Store store, Operation<Option<Lease<TData, TCheckpoint>>> claim,
+        Operation<bool> pending, LeaseRunnerOptions options, Func<Lease<TData, TCheckpoint>, IO<Unit>> process)
+        => RunWorkerCore(store, claim, pending, options, (lease, env) => process(lease).RunAsync(env));
+
+    private static IO<long> RunWorkerCore<TData, TCheckpoint>(Store store, Operation<Option<Lease<TData, TCheckpoint>>> claim,
+        Operation<bool> pending, LeaseRunnerOptions options, Func<Lease<TData, TCheckpoint>, EnvIO, ValueTask<Unit>> process) {
+        IO<Option<Option<Lease<TData, TCheckpoint>>>> take = store.Run(claim).Map(Some)
+            | @catch(StorageReason.Contended.IsCauseOf, static _ => IO.pure(Option<Option<Lease<TData, TCheckpoint>>>.None));
         return IO.lift(options.Validated()).Bind(_ => IO.liftVAsync(RunLoopAsync));
 
         async ValueTask<long> RunLoopAsync(EnvIO env) {
             long processed = 0L;
             NodaTime.Duration backoff = options.InitialBackoff;
-            while (!env.Token.IsCancellationRequested && !options.MaxLeases.Exists(limit => processed >= limit)) {
-                Fin<Seq<Lease<TData, TCheckpoint>>> claimedFin;
-                try {
-                    claimedFin = await store
-                        .Run(Lease(queue, worker, options.LeaseDuration, dataCodec, checkpointCodec, count: 1, partition: partition, maxActive: options.MaxActive))
-                        .Try()
-                        .runFin
-                        .As()
-                        .RunAsync(env)
-                        .ConfigureAwait(false);
-                } catch (OperationCanceledException) when (env.Token.IsCancellationRequested) {
-                    return processed;
-                }
-
-                if (claimedFin is Fin<Seq<Lease<TData, TCheckpoint>>>.Fail { Error: var claimError })
-                    return env.Token.IsCancellationRequested && StorageReason.IsCancelled(claimError) ? processed : claimError.Throw<long>();
-
-                if (claimedFin is Fin<Seq<Lease<TData, TCheckpoint>>>.Succ { Value.Head: var head } && head.ValueUnsafe() is { } lease) {
-                    LeaseRunOutcome outcome = await ExecuteLeaseAsync(store, lease, options, execute, env).ConfigureAwait(false);
-                    if (onOutcome is { } callback) {
-                        using EnvIO reportEnv = EnvIO.New(env.Resources, CancellationToken.None, syncContext: env.SyncContext);
-                        _ = await callback(outcome).RunAsync(reportEnv).ConfigureAwait(false);
+            try {
+                while (!env.Token.IsCancellationRequested && !options.MaxLeases.Exists(limit => processed >= limit)) {
+                    Option<Option<Lease<TData, TCheckpoint>>> claimed = await take.RunAsync(env).ConfigureAwait(false);
+                    if (claimed.Flatten().ValueUnsafe() is { } lease) {
+                        _ = await process(lease, env).ConfigureAwait(false);
+                        processed++;
+                        backoff = options.InitialBackoff;
+                    } else if (claimed.IsSome && options.StopWhenIdle && !await store.Run(pending).RunAsync(env).ConfigureAwait(false)) {
+                        break;
+                    } else {
+                        backoff = await WaitIdleAsync(backoff, env.Token).ConfigureAwait(false);
                     }
-
-                    processed++;
-                    backoff = options.InitialBackoff;
-                    continue;
                 }
-
-                if (options.StopWhenIdle) {
-                    Fin<Seq<WorkSummary>> readyFin;
-                    try {
-                        readyFin = await store
-                            .Run(Inspect(queue, new WorkFilter(Limit: 1, Partition: partition, Statuses: [WorkStatus.Ready])))
-                            .Try()
-                            .runFin
-                            .As()
-                            .RunAsync(env)
-                            .ConfigureAwait(false);
-                    } catch (OperationCanceledException) when (env.Token.IsCancellationRequested) {
-                        return processed;
-                    }
-
-                    if (readyFin is Fin<Seq<WorkSummary>>.Fail { Error: var readyError })
-                        return env.Token.IsCancellationRequested && StorageReason.IsCancelled(readyError) ? processed : readyError.Throw<long>();
-
-                    if (readyFin is Fin<Seq<WorkSummary>>.Succ { Value.IsEmpty: true })
-                        return processed;
-                }
-
-                if ((await WaitIdleAsync(backoff, env.Token).ConfigureAwait(false)).ToNullable() is not { } nextBackoff)
-                    return processed;
-                backoff = nextBackoff;
+            } catch (OperationCanceledException) when (env.Token.IsCancellationRequested) {
+            } catch (ErrorException error) when (env.Token.IsCancellationRequested && StorageReason.IsCancelled(error.ToError())) {
             }
 
             return processed;
         }
 
-        async ValueTask<Option<NodaTime.Duration>> WaitIdleAsync(NodaTime.Duration current, CancellationToken token) {
-            using CancellationTokenSource waitCts = CancellationTokenSource.CreateLinkedTokenSource(token);
-            try {
-                Task delayTask = Task.Delay(current.ToTimeSpan(), options.Clock, waitCts.Token);
-                if (options.WaitForSignal.ValueUnsafe() is not { } waitSignal) {
-                    await delayTask.ConfigureAwait(false);
-                    return Some(NodaTime.Duration.Min(options.MaxBackoff, current + current));
-                }
-
-                Task signalTask = waitSignal(waitCts.Token).AsTask();
-                Task completed = await Task.WhenAny(delayTask, signalTask).ConfigureAwait(false);
-                await waitCts.CancelAsync().ConfigureAwait(false);
-                try {
-                    await Task.WhenAll(delayTask, signalTask).ConfigureAwait(false);
-                } catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
-
-                return token.IsCancellationRequested ? None : Some(ReferenceEquals(completed, signalTask)
-                    ? options.InitialBackoff
-                    : NodaTime.Duration.Min(options.MaxBackoff, current + current));
-            } catch (OperationCanceledException) when (token.IsCancellationRequested) {
-                return None;
+        async ValueTask<NodaTime.Duration> WaitIdleAsync(NodaTime.Duration current, CancellationToken token) {
+            NodaTime.Duration next = NodaTime.Duration.Min(options.MaxBackoff, current + current);
+            if (options.WaitForSignal.ValueUnsafe() is not { } waitSignal) {
+                await Task.Delay(current.ToTimeSpan(), options.Clock, token).ConfigureAwait(false);
+                return next;
             }
+
+            using CancellationTokenSource wait = CancellationTokenSource.CreateLinkedTokenSource(token);
+            Task delay = Task.Delay(current.ToTimeSpan(), options.Clock, wait.Token);
+            Task signal;
+            Task winner;
+            try {
+                signal = waitSignal(wait.Token).AsTask();
+                winner = await Task.WhenAny(delay, signal).ConfigureAwait(false);
+            } finally {
+                await wait.CancelAsync().ConfigureAwait(false);
+            }
+
+            try {
+                await Task.WhenAll(delay, signal).ConfigureAwait(false);
+            } catch (OperationCanceledException) when (!token.IsCancellationRequested) {
+            }
+
+            token.ThrowIfCancellationRequested();
+            return ReferenceEquals(winner, signal) ? options.InitialBackoff : next;
         }
     }
 
@@ -424,16 +412,8 @@ public static class Work {
         LeaseRunnerOptions options,
         Func<LeaseScope<TData, TCheckpoint>, IO<WorkOutcome>> execute,
         EnvIO env) {
-        if (env.Token.IsCancellationRequested) {
-            WorkOutcome relinquish = options.OnShutdown();
-            Fin<LeaseTransition> immediate = await FinalizeAsync(relinquish).ConfigureAwait(false);
-            return immediate.Match<LeaseRunOutcome>(
-                Succ: transition => transition.Outcome switch {
-                    LeaseOutcome.Applied or LeaseOutcome.Cancelled => new LeaseRunOutcome.Cancelled(lease.Id, lease.Token, transition.Outcome),
-                    LeaseOutcome.Lost or LeaseOutcome.Busy => new LeaseRunOutcome.Lost(lease.Id, lease.Token),
-                },
-                Fail: error => new LeaseRunOutcome.Lost(lease.Id, lease.Token, Some(error)));
-        }
+        if (env.Token.IsCancellationRequested)
+            return await FinalizeAsync(options.OnShutdown(), interrupted: true).ConfigureAwait(false);
 
         using CancellationTokenSource jobCts = CancellationTokenSource.CreateLinkedTokenSource(env.Token);
         using CancellationTokenSource heartbeatCts = CancellationTokenSource.CreateLinkedTokenSource(env.Token);
@@ -466,106 +446,69 @@ public static class Work {
             await heartbeatTask.ConfigureAwait(false);
         }
 
-        Option<(LeaseOutcome Outcome, Option<Error> Cause)> lost = loss.Value;
-        if (lost.Exists(static held => held.Outcome is LeaseOutcome.Lost or LeaseOutcome.Busy))
-            return new LeaseRunOutcome.Lost(lease.Id, lease.Token, lost.Bind(static held => held.Cause));
-
-        if (lost.Exists(static held => held.Outcome is LeaseOutcome.Cancelled)) {
-            Fin<LeaseTransition> cancelled = await FinalizeAsync(new WorkOutcome.Cancel()).ConfigureAwait(false);
-            return cancelled.Match<LeaseRunOutcome>(
-                Succ: transition => new LeaseRunOutcome.Cancelled(lease.Id, lease.Token, transition.Outcome),
-                Fail: error => new LeaseRunOutcome.Lost(lease.Id, lease.Token, Some(error)));
-        }
-
-        if (env.Token.IsCancellationRequested) {
-            WorkOutcome relinquish = options.OnShutdown();
-            Fin<LeaseTransition> relinquished = await FinalizeAsync(relinquish).ConfigureAwait(false);
-            return relinquished.Match<LeaseRunOutcome>(
-                Succ: transition => transition.Outcome switch {
-                    LeaseOutcome.Applied or LeaseOutcome.Cancelled => new LeaseRunOutcome.Cancelled(lease.Id, lease.Token, transition.Outcome),
-                    LeaseOutcome.Lost or LeaseOutcome.Busy => new LeaseRunOutcome.Lost(lease.Id, lease.Token),
-                },
-                Fail: error => new LeaseRunOutcome.Lost(lease.Id, lease.Token, Some(error)));
-        }
-
-        WorkOutcome outcome = jobResult.IfFail(error => StorageReason.IsCancelled(error) ? new WorkOutcome.Cancel() : options.OnFailure(error));
-        Fin<LeaseTransition> finalized = await FinalizeAsync(outcome).ConfigureAwait(false);
-        return finalized.Match(
-            Succ: transition => transition.Outcome switch {
-                LeaseOutcome.Applied => new LeaseRunOutcome.Finished(lease.Id, lease.Token, outcome, LeaseOutcome.Applied),
-                LeaseOutcome.Cancelled => outcome is WorkOutcome.Cancel
-                    ? new LeaseRunOutcome.Finished(lease.Id, lease.Token, outcome, LeaseOutcome.Cancelled)
-                    : new LeaseRunOutcome.Cancelled(lease.Id, lease.Token, LeaseOutcome.Cancelled),
-                LeaseOutcome.Lost or LeaseOutcome.Busy => new LeaseRunOutcome.Lost(lease.Id, lease.Token),
+        return await loss.Value.Match(
+            Some: held => held.Outcome switch {
+                LeaseOutcome.Cancelled => FinalizeAsync(new WorkOutcome.Cancel(), interrupted: true),
+                LeaseOutcome.Lost or LeaseOutcome.Busy => ValueTask.FromResult<LeaseRunOutcome>(new LeaseRunOutcome.Lost(lease.Id, lease.Token, held.Cause)),
+                LeaseOutcome.Applied => FinalizeJobAsync(),
             },
-            Fail: error => StorageReason.Fenced.IsCauseOf(error)
-                ? new LeaseRunOutcome.Lost(lease.Id, lease.Token, Some(error))
-                : error.Throw<LeaseRunOutcome>());
+            None: FinalizeJobAsync).ConfigureAwait(false);
+
+        ValueTask<LeaseRunOutcome> FinalizeJobAsync()
+            => env.Token.IsCancellationRequested
+                ? FinalizeAsync(options.OnShutdown(), interrupted: true)
+                : FinalizeAsync(jobResult.IfFail(error => StorageReason.IsCancelled(error) ? new WorkOutcome.Cancel() : options.OnFailure(error)), interrupted: false);
 
         async Task HeartbeatAsync() {
             using EnvIO heartbeatEnv = EnvIO.New(resources: null, token: heartbeatCts.Token, source: heartbeatCts, syncContext: null);
-            while (!heartbeatCts.Token.IsCancellationRequested) {
-                try {
-                    await Task.Delay(options.HeartbeatInterval.ToTimeSpan(), options.Clock, heartbeatCts.Token).ConfigureAwait(false);
-                } catch (OperationCanceledException) {
-                    return;
+            IO<Fin<LeaseTransition>> heartbeat = IO.liftAsync(state => Task.Delay(options.HeartbeatInterval.ToTimeSpan(), options.Clock, state.Token).ToUnit())
+                .Bind(_ => ApplyWithBackoff(store, lease.Extend(options.LeaseDuration), options)).Try().runFin.As();
+            try {
+                while (!heartbeatCts.Token.IsCancellationRequested) {
+                    Fin<LeaseTransition> beat = await heartbeat.RunAsync(heartbeatEnv).ConfigureAwait(false);
+                    if (beat.Match(Succ: leaseScope.Observe, Fail: Failed) is not LeaseOutcome.Applied)
+                        return;
                 }
+            } catch (OperationCanceledException) when (heartbeatCts.Token.IsCancellationRequested) { }
 
-                Fin<LeaseTransition> beat;
-                try {
-                    beat = await ApplyWithBackoff(
-                            store,
-                            lease.Extend(options.LeaseDuration),
-                            options)
-                        .Try()
-                        .runFin
-                        .As()
-                        .RunAsync(heartbeatEnv)
-                        .ConfigureAwait(false);
-                } catch (OperationCanceledException) when (heartbeatCts.IsCancellationRequested) {
-                    return;
-                }
-
-                bool keepGoing = beat.Match(
-                    Succ: transition => {
-                        _ = transition.ExpiresAt.Iter(next => expiresAt.Swap(current => Instant.Max(current, next)));
-                        if (transition.Outcome is LeaseOutcome.Applied)
-                            return true;
-                        _ = SignalLoss(transition.Outcome, None);
-                        return false;
-                    },
-                    Fail: error => {
-                        if (!heartbeatCts.Token.IsCancellationRequested)
-                            _ = SignalLoss(LeaseOutcome.Lost, Some(error));
-                        return false;
-                    });
-                if (!keepGoing)
-                    return;
+            LeaseOutcome Failed(Error error) {
+                _ = heartbeatCts.Token.IsCancellationRequested ? unit : SignalLoss(LeaseOutcome.Lost, Some(error));
+                return LeaseOutcome.Lost;
             }
         }
 
-        async ValueTask<Fin<LeaseTransition>> FinalizeAsync(WorkOutcome finalOutcome) {
+        async ValueTask<LeaseRunOutcome> FinalizeAsync(WorkOutcome outcome, bool interrupted) {
             using EnvIO finalEnv = EnvIO.New(env.Resources, CancellationToken.None, syncContext: env.SyncContext);
-            return await ApplyWithBackoff(
-                    store,
-                    Apply(lease.Queue, lease.Id, lease.Token, new LeaseAction.Finish(finalOutcome)),
-                    options)
-                .Try()
-                .runFin
-                .As()
-                .RunAsync(finalEnv)
-                .ConfigureAwait(false);
+            Fin<LeaseTransition> finalized = await ApplyWithBackoff(store, Apply(lease.Queue, lease.Id, lease.Token, new LeaseAction.Finish(outcome)), options)
+                .Try().runFin.As().RunAsync(finalEnv).ConfigureAwait(false);
+            return finalized.Match(
+                Succ: transition => transition.Outcome is LeaseOutcome.Lost or LeaseOutcome.Busy
+                    ? new LeaseRunOutcome.Lost(lease.Id, lease.Token)
+                    : interrupted || (transition.Outcome is LeaseOutcome.Cancelled && outcome is not WorkOutcome.Cancel)
+                        ? new LeaseRunOutcome.Cancelled(lease.Id, lease.Token, transition.Outcome)
+                        : new LeaseRunOutcome.Finished(lease.Id, lease.Token, outcome, transition.Outcome),
+                Fail: error => interrupted || StorageReason.Fenced.IsCauseOf(error)
+                    ? new LeaseRunOutcome.Lost(lease.Id, lease.Token, Some(error))
+                    : error.Throw<LeaseRunOutcome>());
         }
     }
 
-    internal static IO<LeaseTransition> ApplyWithBackoff(Store store, Operation<LeaseTransition> operation, LeaseRunnerOptions options)
-        => Monad.recur<IO, (int Attempt, NodaTime.Duration Delay), LeaseTransition>(
+    private static IO<LeaseTransition> ApplyWithBackoff(Store store, Operation<LeaseTransition> operation, LeaseRunnerOptions options)
+        => ApplyWithBackoff(store, operation, options, static transition => transition.Outcome);
+
+    internal static IO<T> ApplyWithBackoff<T>(Store store, Operation<T> operation, LeaseRunnerOptions options, Func<T, LeaseOutcome> outcome) {
+        IO<Next<(int Attempt, NodaTime.Duration Delay), T>> Backoff((int Attempt, NodaTime.Duration Delay) state)
+            => IO.liftAsync(env => Task.Delay(state.Delay.ToTimeSpan(), options.Clock, env.Token).ToUnit())
+                .Map(_ => Next.Loop<(int Attempt, NodaTime.Duration Delay), T>(
+                    (state.Attempt + 1, NodaTime.Duration.Min(options.MaxBusyRetryDelay, state.Delay + state.Delay))));
+
+        return Monad.recur<IO, (int Attempt, NodaTime.Duration Delay), T>(
             (0, options.BusyRetryDelay),
-            state => store.Run(operation).Bind(transition => transition.Outcome is LeaseOutcome.Busy && state.Attempt < options.MaxBusyRetries
-                ? IO.liftAsync(env => Task.Delay(state.Delay.ToTimeSpan(), options.Clock, env.Token).ToUnit())
-                    .Map(_ => Next.Loop<(int Attempt, NodaTime.Duration Delay), LeaseTransition>(
-                        (state.Attempt + 1, NodaTime.Duration.Min(NodaTime.Duration.FromSeconds(1), state.Delay + state.Delay))))
-                : IO.pure(Next.Done<(int Attempt, NodaTime.Duration Delay), LeaseTransition>(transition)))).As();
+            state => store.Run(operation).Bind(result => outcome(result) is LeaseOutcome.Busy && state.Attempt < options.MaxBusyRetries
+                ? Backoff(state)
+                : IO.pure(Next.Done<(int Attempt, NodaTime.Duration Delay), T>(result)))
+                | @catch(error => state.Attempt < options.MaxBusyRetries && StorageReason.Contended.IsCauseOf(error), _ => Backoff(state))).As();
+    }
 
     private static Fin<WorkFilter> ValidFilter(string queue, WorkFilter where)
         => Fault

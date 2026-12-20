@@ -1,9 +1,8 @@
-using Microsoft.CodeAnalysis.Testing;
 using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
-public sealed class FillTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSharpCodeFixTest<TemplateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class FillTests : CSharpRuleTest<TemplateRule> {
     [Fact]
     public Task FillCoversEveryElementInEitherDirection()
         => VerifyCodeFixAsync(
@@ -44,16 +43,14 @@ public sealed class FillTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSh
 
     [Fact]
     public Task ReportsAnArrayLoopWithoutAFix()
-        => new CSharpCodeFixTest<TemplateRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyUnfixedAsync(
+            """
         internal static class Buffers {
             internal static void Reset(int[] cells, int value) {
                 {|TRZ3126:for (int index = 0; index < cells.Length; index++) cells[index] = value;|}
             }
         }
-        """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """);
 
     [Fact]
     public Task FillCannotSkipAReadOrReuseAValueThatChangesEachIteration()

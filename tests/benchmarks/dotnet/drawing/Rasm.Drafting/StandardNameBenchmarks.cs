@@ -1,3 +1,4 @@
+using Rasm.Drafting.Designations;
 using System.Globalization;
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;

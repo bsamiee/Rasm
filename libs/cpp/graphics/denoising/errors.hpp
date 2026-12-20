@@ -4,14 +4,14 @@
 #import <Foundation/NSString.h>
 
 #include <algorithm>
-#include <concepts>
 #include <exception>
-#include <expected>
 #include <functional>
 #include <memory>
 #include <new>
 #include <optional>
 #include <string>
+#include <concepts>
+#include <expected>
 #include <type_traits>
 #include <utility>
 
@@ -42,23 +42,27 @@ inline auto failure(std::string message, metal_status status = metal_status_fail
 template <std::invocable Operation>
 auto contain(Operation operation) noexcept -> std::invoke_result_t<Operation> try {
     @autoreleasepool {
+        const auto describe = [](const char* _Nullable text, const char* fallback, metal_status status = metal_status_failed) static {
+            return failure(text != nullptr && *text != '\0' ? text : fallback, status);
+        };
         try {
             return std::invoke(std::move(operation));
         } catch (NSException* __unsafe_unretained exception) {
             NSString* const detail = exception.reason.length > 0U ? exception.reason : exception.name;
-            const char* const text = detail.UTF8String;
-            return failure(text != nullptr && *text != '\0' ? text : "Objective-C exception");
+            const auto status = [exception.name isEqualToString:NSMallocException] ? metal_status_out_of_memory : metal_status_failed;
+            return describe(detail.UTF8String, "Objective-C exception", status);
         } catch (const std::bad_alloc&) {
             return std::unexpected{metal_error{.status = metal_status_out_of_memory}};
         } catch (const std::exception& exception) {
-            const char* const text = exception.what();
-            return failure(text != nullptr && *text != '\0' ? text : "native exception");
+            return describe(exception.what(), "native exception");
         } catch (...) {
             return failure("unknown native exception");
         }
     }
-} catch (...) {
+} catch (const std::bad_alloc&) {
     return std::unexpected{metal_error{.status = metal_status_out_of_memory}};
+} catch (...) {
+    return std::unexpected{metal_error{.status = metal_status_failed}};
 }
 
 inline constexpr auto boundary = [](const metal_error* _Nullable* _Nullable error, std::invocable auto operation) static noexcept {
@@ -66,14 +70,11 @@ inline constexpr auto boundary = [](const metal_error* _Nullable* _Nullable erro
     std::ranges::fill(output, nullptr);
     return contain(std::move(operation)).transform_error([output](metal_error cause) noexcept {
         const auto status = cause.status;
-        return output
-            .transform([&](const metal_error* _Nullable& slot) noexcept {
-                auto owned =
-                    status == metal_status_out_of_memory && cause.message.empty() ? std::unique_ptr<metal_error>{} : std::unique_ptr<metal_error>{new(std::nothrow) metal_error{std::move(cause)}};
-                slot = owned ? owned.release() : &out_of_memory_error;
-                return slot->status;
-            })
-            .value_or(status);
+        std::ranges::for_each(output, [&](const metal_error* _Nullable& slot) noexcept {
+            auto owned = status == metal_status_out_of_memory && cause.message.empty() ? std::unique_ptr<metal_error>{} : std::unique_ptr<metal_error>{new (std::nothrow) metal_error{std::move(cause)}};
+            slot = owned ? owned.release() : &out_of_memory_error;
+        });
+        return status;
     });
 };
 

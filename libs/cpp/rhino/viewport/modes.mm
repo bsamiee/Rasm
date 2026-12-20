@@ -47,14 +47,14 @@ public:
     auto SaveProfileString(const wchar_t* section, const wchar_t* key, const char* value) const -> bool override { return SaveProfileString(section, key, ON_wString{value}.Array()); }
 
     auto SaveProfileString(const wchar_t* section, const wchar_t* key, const wchar_t* value) const -> bool override {
-        const auto name = section != nullptr && key != nullptr ? key_of(section, key) : std::nullopt;
+        const auto name = key_of(section, key);
         return name.transform([&](const Key& held) { return rows_.insert_or_assign(held, ON_wString{value}); }).has_value();
     }
 
     auto LoadProfileString(const wchar_t* section, const wchar_t* key, ON_wString& value) const -> bool override {
-        const auto name = section != nullptr && key != nullptr ? key_of(section, key) : std::nullopt;
+        const auto name = key_of(section, key);
         const auto found = name ? rows_.find(*name) : rows_.end();
-        const auto held = found == rows_.end() ? std::nullopt : std::optional<const ON_wString&>{found->second};
+        const auto held = values::borrowed(found == rows_.end() ? nullptr : &found->second);
         std::ranges::for_each(held, [&value](const ON_wString& text) { value = text; });
         return held.has_value();
     }
@@ -85,9 +85,11 @@ public:
     }
 
 private:
-    auto key_of(std::wstring_view path, std::wstring_view key) const -> std::optional<Key> {
-        const bool held = path.starts_with(root_) && (path.size() == root_.size() || path[root_.size()] == L'\\');
-        return held ? std::optional{Key{.section = std::wstring{path.substr(std::min(path.size(), root_.size() + 1U))}, .entry = std::wstring{key}}} : std::nullopt;
+    auto key_of(const wchar_t* section, const wchar_t* key) const -> std::optional<Key> {
+        const std::wstring_view path = section == nullptr ? std::wstring_view{} : section;
+        const auto offset = root_.size();
+        const bool held = key != nullptr && path.starts_with(root_) && (path.size() == offset || path[offset] == L'\\');
+        return held ? std::optional{Key{.section = std::wstring{path.substr(std::min(path.size(), offset + 1U))}, .entry = std::wstring{key}}} : std::nullopt;
     }
 
     std::wstring root_;
@@ -108,8 +110,8 @@ auto pipeline_of(const DisplayAttrsMgrListDesc& mode) -> std::expected<rhino_uui
     return attributes_of(mode).transform([](const CDisplayPipelineAttributes& attributes) static { return std::bit_cast<rhino_uuid>(attributes.PipelineId()); });
 }
 
-auto built_in_defaults(const DisplayAttrsMgrListDesc& mode) -> std::expected<DisplayAttrsMgrListDesc, values::Rhino_error> {
-    return values::filled(mode, values::Rhino_error::missing, [](DisplayAttrsMgrListDesc& defaults) static { return defaults.GetBuiltInDefaults(defaults); });
+auto built_in_defaults(DisplayAttrsMgrListDesc source) -> std::expected<DisplayAttrsMgrListDesc, values::Rhino_error> {
+    return values::filled(DisplayAttrsMgrListDesc{}, values::Rhino_error::missing, [&](DisplayAttrsMgrListDesc& defaults) { return source.GetBuiltInDefaults(defaults); });
 }
 
 auto read_rows(const DisplayAttrsMgrListDesc& mode, const rhino_rows& receiver) -> std::expected<void, values::Rhino_error> {

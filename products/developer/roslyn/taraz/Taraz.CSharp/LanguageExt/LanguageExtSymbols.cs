@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -27,10 +26,6 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
         .. Resolve(host, prelude, "T:LanguageExt.IO`1", "T:LanguageExt.IO", "T:LanguageExt.Eff", "T:LanguageExt.Eff`1", "T:LanguageExt.Eff`2"),
     ];
     private readonly ImmutableArray<ISymbol> _scopes = Resolve(host, prelude, "M:LanguageExt.IO`1.Bracket", "M:LanguageExt.IO`1.BracketFail", "O:LanguageExt.IO`1.Fork");
-    private readonly ConcurrentDictionary<string, ImmutableArray<IMethodSymbol>> _overloads = new(StringComparer.Ordinal);
-    private readonly ImmutableArray<INamedTypeSymbol> _types = prelude is null
-        ? []
-        : [.. prelude.ContainingNamespace.GetTypeMembers().SelectMany(static type => type.GetTypeMembers().Where(static nested => nested.IsExtension).Append(type))];
 
     internal LanguageExtSymbols(CompilationStart host) : this(host, host.Type("T:LanguageExt.Prelude")) { }
 
@@ -105,23 +100,13 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
 
     internal ImmutableArray<ISymbol> ErrorThrows { get; } = Resolve(host, prelude, "M:LanguageExt.Common.Error.Throw", "M:LanguageExt.Common.Error.Throw``1");
 
-    internal ImmutableArray<ISymbol> Uses { get; } = Resolve(host, prelude, "O:LanguageExt.Prelude.use");
+    private readonly ImmutableArray<ISymbol> _cleanups = host.Members(MemberRole.Cleanup);
 
     internal ImmutableArray<ISymbol> Acquisitions { get; } = Resolve(host, prelude, "O:LanguageExt.Prelude.use", "O:LanguageExt.Prelude.useAsync");
 
     internal ISymbol? Bracket { get; } = Resolve(host, prelude, "M:LanguageExt.IO`1.Bracket").FirstOrDefault();
 
     internal ImmutableArray<ISymbol> TryRuns { get; } = Resolve(host, prelude, "O:LanguageExt.TryExtensions.Run");
-
-    internal ImmutableHashSet<ISymbol> Narrowings
-        => field ??= [
-            with(DeclarationComparer.s_shared),
-            .. Methods("As", WellKnownMemberNames.UnaryPlusOperatorName, WellKnownMemberNames.RightShiftOperatorName)
-                .Where(method => method.Parameters is [{ Type: var carrier }, .. var markers] && IsSame(carrier, Kind) && markers.All(marker => IsSame(marker.Type, _lower))),
-        ];
-
-    internal ImmutableArray<IMethodSymbol> Methods(params ImmutableArray<string> names)
-        => [.. names.SelectMany(name => _overloads.GetOrAdd(name, key => [.. _types.SelectMany(type => type.GetMembers(key)).OfType<IMethodSymbol>()]))];
 
     // --- [TYPES]
 
@@ -152,35 +137,39 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
         && declared.Parameters.Skip(skipped).All(static parameter => parameter.IsOptional);
 
     internal IOperation? NarrowedOperand(IOperation operation)
-        => operation switch {
-            IInvocationOperation call when HasNoArguments(call) && Narrowings.Contains(call.TargetMethod) => Receiver(call),
-            IUnaryOperation { OperatorMethod: { } method } unary when Narrowings.Contains(method) => unary.Operand,
-            IBinaryOperation { OperatorMethod: { } method } binary when Narrowings.Contains(method) => binary.LeftOperand,
-            _ => null,
-        };
+        => TargetSymbol(operation) is IMethodSymbol method
+            && method.Name is "As" or WellKnownMemberNames.UnaryPlusOperatorName or WellKnownMemberNames.RightShiftOperatorName
+            && InAssemblyOf(method, Prelude) && OriginalDeclaration(method) is IMethodSymbol { Parameters: [{ Type: var carrier }, .. var markers] }
+            && IsSame(carrier, Kind) && markers.All(marker => IsSame(marker.Type, _lower))
+            ? operation switch {
+                IInvocationOperation call when HasNoArguments(call) => Receiver(call),
+                IUnaryOperation unary => unary.Operand,
+                IBinaryOperation binary => binary.LeftOperand,
+                _ => null,
+            }
+            : null;
 
     internal IOperation? BoundSource(IOperation read, CancellationToken token)
         => read switch {
             { Syntax: IdentifierNameSyntax name, SemanticModel: { } model }
                 when model.GetSymbolInfo(name, token).Symbol is IRangeVariableSymbol { DeclaringSyntaxReferences: [var declaration] }
-                => Iterate(declaration.GetSyntax(token) switch {
-                    FromClauseSyntax { Expression: var source } => source,
-                    LetClauseSyntax { Expression: var value } => value,
+                => declaration.GetSyntax(token) switch {
+                    FromClauseSyntax { Expression: var source } => SourceOperations.Expression(model, source, token),
+                    LetClauseSyntax { Expression: var value } => SourceOperations.Expression(model, value, token),
                     _ => null,
-                }, static expression => (expression as ParenthesizedExpressionSyntax)?.Expression).LastOrDefault() is { } bound
-                    ? Root(read).Descendants().FirstOrDefault(operation => operation.Syntax == bound)
-                    : null,
+                },
             IParameterReferenceOperation { IsImplicit: false, Parameter: { } parameter }
                 when FirstAncestor<IAnonymousFunctionOperation>(read, function => IsSame(function.Symbol, parameter.ContainingSymbol)) is { Symbol.Parameters.Length: 1 } step
-                && DelegateArgument(step) is { Parameter: { } continuation, Parent: IInvocationOperation call }
+                && SourceOperations.DelegateArgument(step) is { Parameter: { } continuation, Parent: IInvocationOperation call }
                 && (call.Instance is not null || continuation.Ordinal > 0) && InAssemblyOf(call.TargetMethod, Prelude) => Receiver(call),
             _ => null,
         };
 
-    internal static IArgumentOperation? DelegateArgument(IOperation function)
-        => ExplicitParent(function) is IDelegateCreationOperation creation ? ExplicitParent(creation) as IArgumentOperation : null;
-
     // --- [RESOURCES]
+
+    internal IMethodSymbol? ReleaseMethod(IArgumentOperation argument)
+        => argument is { Parameter: { Ordinal: var ordinal, Type.TypeKind: TypeKind.Delegate }, Parent: IInvocationOperation { TargetMethod: var method } }
+            && ((ordinal is 1 && IsOneOf(method, Acquisitions)) || (ordinal == method.Parameters.Length - 1 && IsOneOf(method, _cleanups))) ? method : null;
 
     internal IInvocationOperation? AcquiringCall(IOperation read, CancellationToken token)
         => read.Parent is IPropertyReferenceOperation { Syntax: var outer } && outer == read.Syntax ? null
@@ -195,7 +184,7 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
             : null;
 
     internal IInvocationOperation? EnclosingScope(IOperation acquisition)
-        => Iterate(acquisition.Parent, ancestor => IsScopeEnd(ancestor) || !IsSequenced(ancestor) ? null : ancestor.Parent).LastOrDefault(IsScopeEnd) as IInvocationOperation;
+        => Iterate(acquisition.Parent, ancestor => IsScopeEnd(ancestor) || !IsSequenced(ancestor) ? null : ancestor.Parent).OfType<IInvocationOperation>().FirstOrDefault(IsScopeEnd);
 
     private bool IsScopeEnd(IOperation operation)
         => operation is IInvocationOperation { TargetMethod: var method }

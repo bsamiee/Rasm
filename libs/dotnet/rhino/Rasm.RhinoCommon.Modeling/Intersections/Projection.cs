@@ -2,6 +2,7 @@ using System.ComponentModel.DataAnnotations;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Solids;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rasm.Traversals;
 using Rhino.Geometry.Intersect;
@@ -13,7 +14,9 @@ namespace Rasm.RhinoCommon.Modeling.Intersections;
 public sealed record RayHit(int Target, Option<ComponentIndex> Component, Point3d Point, Option<Vector3d> Normal, double Distance);
 
 public sealed record RayCast(IterableNE<Ray3d> Rays) {
-    [Range(1, 1000)]
+    private const int MaximumReflections = 1000;
+
+    [Range(1, MaximumReflections)]
     public int Reflections { get; init; } = 1;
 
     public bool HonorTrims { get; init; } = true;
@@ -33,11 +36,11 @@ public sealed record RayCast(IterableNE<Ray3d> Rays) {
 
     public IO<Seq<Seq<RayHit>>> Run(Conditions conditions, Seq<GeometryBase> targets)
         => Calls.OnGeometry(targets,
-            (from reflections in IO.lift(Fault.Unless(Reflections is >= 1 and <= 1000, RhinoReason.OutOfRange, Reflections))
+            (from reflections in IO.lift(Fault.Unless(Reflections is >= 1 and <= MaximumReflections, RhinoReason.OutOfRange, Reflections))
              from rays in IO.lift(() => Calls.Each(toSeq(Rays), static (ray, index) =>
                  Fault.Unless(ray.Position.IsValid && ray.Direction.IsValid && !ray.Direction.IsZero, RhinoReason.Invalid, ray, index).Map(_ => ray)))
              from lowered in targets.Map(static (target, index) => (Target: target, Index: index)).MapM(row => row.Target switch {
-                 Extrusion extrusion => Scopes.Acquired(Calls.Of<GeometryBase>(() => extrusion.ToBrep(splitKinkyFaces: false))),
+                 Extrusion => BrepConversion.Scoped(row.Target).Map(static GeometryBase (brep) => brep),
                  Mesh or Brep or Surface => IO.pure(row.Target),
                  _ => IO.fail<GeometryBase>(Fault.Of(RhinoReason.Mismatched, row.Target.ObjectType, row.Index)),
              })
@@ -158,21 +161,19 @@ public closed record Projection : IOperation<Seq<Curve>, ProjectedCurves> {
     // --- [CURVES]
 
     public IO<ProjectedCurves> Run(Conditions conditions, Seq<Curve> curves)
-        => Calls.OnGeometry(Guides + curves.Map(static GeometryBase (curve) => curve), IO.lift(() => Directed).Bind(_ => this switch {
+        => Calls.OnGeometry([.. Guides, .. curves], IO.lift(() => Directed).Bind(_ => this switch {
             OnMeshes held => Each(curves, curve => Calls.Many(
                 () => Curve.ProjectToMesh([curve], held.Meshes, held.Direction, conditions.Tolerances.Absolute, held.Loose), minimum: 0)),
-            OnBreps held => (from answer in IO.lift(() => (
+            OnBreps held => (from answer in Shapes.Captured(() => (
                                  Values: Curve.ProjectToBrep(curves, held.Breps, held.Direction, conditions.Tolerances.Absolute, held.Loose, out int[] sources, out int[] targets),
-                                 Sources: Conversions.Rows(sources), Targets: Conversions.Rows(targets)))
-                             from made in Scopes.Acquired(Calls.Many(() => answer.Values, minimum: 0))
-                             from paired in IO.lift(Fault.Unless(answer.Sources.Count == made.Count && answer.Targets.Count == made.Count,
-                                 RhinoReason.Mismatched, (made.Count, answer.Sources.Count, answer.Targets.Count)))
-                             from indices in IO.lift(Calls.Each(answer.Sources.Zip(answer.Targets), (pair, _) =>
+                                 Sources: sources, Targets: targets), static made => made.Values ?? [])
+                             from made in Calls.Many(() => answer.Values, minimum: 0)
+                             let sources = Conversions.Rows(answer.Sources)
+                             let targets = Conversions.Rows(answer.Targets)
+                             from paired in IO.lift(Fault.Unless(sources.Count == made.Count && targets.Count == made.Count, RhinoReason.Mismatched, (made.Count, sources.Count, targets.Count)))
+                             from indices in IO.lift(Calls.Each(sources.Zip(targets), (pair, _) =>
                                  (Conversions.Within(pair.First, curves.Count), Conversions.Within(pair.Second, held.Breps.Count)).Apply(static (_, _) => unit).As()))
-                             select new ProjectedCurves(made) {
-                                 Sources = answer.Sources.Map(static source => Seq(source)).Strict(),
-                                 Targets = answer.Targets,
-                             }).BracketFail(),
+                             select new ProjectedCurves(made) { Sources = sources.Map(static source => Seq(source)).Strict(), Targets = targets }).BracketFail(),
             OnPlane { Along.IsNone: true } held => Each(curves, curve => Calls.Of(() => Curve.ProjectToPlane(curve, held.Plane)).Map(static projected => Seq(projected))),
             OnPlane held => IO.lift(held.Xform).Bind(xform => Each(curves, curve =>
                 Scopes.Transfer(Calls.Copied(curve), copy => Calls.Accepted(() => copy.Transform(xform)).Map(_ => Seq(copy))))),

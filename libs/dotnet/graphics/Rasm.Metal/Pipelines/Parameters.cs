@@ -13,13 +13,21 @@ namespace Rasm.Metal.Pipelines;
 
 internal readonly union TextureBinding(PixelPass, MPSImage, Fin<PixelTable>, Lut3D, Lut1D);
 
-internal sealed record Parameters(Arr<byte> Bytes, Seq<(int Offset, TextureBinding Source)> Bindings) {
-    internal static readonly int s_span = Unsafe.SizeOf<metal_step_header>();
+internal sealed record Parameters(ReadOnlyMemory<byte> Bytes, Seq<(int Offset, TextureBinding Source)> Bindings) {
+    internal static int HeaderSize => Unsafe.SizeOf<metal_step_header>();
+    internal int AlignedLength => Aligned(Bytes.Length);
 
-    internal static Parameters NoArguments { get; } = new([], []);
+    internal static Parameters NoArguments { get; } = new(default, []);
 
-    internal static Parameters Of<T>(T value, Seq<(int Offset, TextureBinding Source)> bindings = default) where T : unmanaged
-        => new([.. MemoryMarshal.AsBytes(new ReadOnlySpan<T>(in value))], bindings);
+    private static int Aligned(int size) => checked((size + HeaderSize - 1) / HeaderSize * HeaderSize);
+
+    internal static Parameters Of<T>(T value, Seq<(int Offset, TextureBinding Source)> bindings = default, ReadOnlySpan<byte> payload = default) where T : unmanaged {
+        int offset = payload.IsEmpty ? Unsafe.SizeOf<T>() : Aligned(Unsafe.SizeOf<T>());
+        byte[] bytes = new byte[checked(offset + payload.Length)];
+        MemoryMarshal.Write(bytes, in value);
+        payload.CopyTo(bytes.AsSpan(offset));
+        return new(bytes, bindings);
+    }
 
     internal static Parameters Of<T>(Func<Func<TextureBinding, metal_table_texture>, T> written) where T : unmanaged => Bound(written, static (value, bindings) => Of(value, bindings));
 
@@ -37,24 +45,17 @@ internal sealed record Parameters(Arr<byte> Bytes, Seq<(int Offset, TextureBindi
     }
 
     internal Parameters Record(params Seq<Parameters> contents) {
-        Parameters head = Aligned;
-        Seq<(Parameters Body, int Stride)> steps = contents.Map(static content => content.Aligned)
-            .Map(static body => (Body: body, Stride: s_span + body.Bytes.Length)).Strict();
-        Seq<int> starts = steps.Scan(head.Bytes.Length + s_span, static (at, step) => at + step.Stride);
-        return new(
-            [.. head.Bytes.AsSpan(), .. steps.Bind(static step => Of(new metal_step_header { stride = (uint)step.Stride }).Bytes.ToSeq() + step.Body.Bytes.ToSeq())],
-            head.Bindings + steps.Zip(starts, static (step, at) => step.Body.Bindings.Map(binding => (Offset: at + binding.Offset, binding.Source))).Flatten().Strict());
+        Seq<Parameters> steps = contents.Strict();
+        byte[] bytes = new byte[checked(AlignedLength + steps.Sum(static step => HeaderSize + step.AlignedLength))];
+        Bytes.Span.CopyTo(bytes);
+        return new(bytes, steps.Fold((Offset: AlignedLength, Bindings), (held, step) => {
+            int stride = HeaderSize + step.AlignedLength;
+            int body = held.Offset + HeaderSize;
+            MemoryMarshal.Write(bytes.AsSpan(held.Offset), new metal_step_header { stride = (uint)stride });
+            step.Bytes.Span.CopyTo(bytes.AsSpan(body));
+            return (held.Offset + stride, held.Bindings + step.Bindings.Map(binding => (body + binding.Offset, binding.Source)));
+        }).Bindings.Strict());
     }
-
-    internal Parameters Appending(ReadOnlySpan<byte> payload)
-        => payload.IsEmpty ? this : this with { Bytes = [.. Aligned.Bytes.AsSpan(), .. payload] };
-
-    internal KernelDispatch Called(string function) => new(typeof(KernelDispatch).Assembly, function, Aligned);
-
-    internal KernelDispatch Called<T>(string function, long taps) where T : unmanaged
-        => new(typeof(T).Assembly, function, Aligned) { SupportsRegions = typeof(T).Assembly == typeof(KernelDispatch).Assembly, WorkUnits = taps };
-
-    private Parameters Aligned => Bytes.Length % s_span is 0 ? this : this with { Bytes = Bytes.AddRange(new byte[s_span - Bytes.Length % s_span]) };
 
     private static class Slots<T> where T : unmanaged {
         internal static readonly Seq<int> s_offsets = Within(typeof(T)).Map(static slot => slot.Shift + (slot.Path.IsEmpty ? 0 : Offset([.. slot.Path]))).Strict();

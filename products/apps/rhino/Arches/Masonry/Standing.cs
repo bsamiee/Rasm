@@ -2,9 +2,12 @@ using System.Collections.Generic;
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Arches.Profiles;
+using Arches.Viewport;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using Rasm.Geometry;
+using Rasm.Geometry.Curves;
+using Rasm.Geometry.Statics;
 using Rasm.RhinoCommon.Widgets;
 using Rasm.Skia.Editing.Quantities;
 using SuperLinq;
@@ -21,26 +24,24 @@ internal enum BedPressure {
 }
 
 internal sealed class Standing {
-    private Standing(ThrustLine line, MasonryRing ring, RingSection section, Option<ThrustBand> leastWithin, Complex gravity, Option<WallFill> fill,
-        double safetyFactor, Option<(ThrustLine Least, Option<ThrustLine> Greatest)> range) {
-        (Line, Weight, LeastWithin) = (line, Complex.Abs(ring.Resultant) / Complex.Abs(gravity), leastWithin);
-        Fill = fill.Filter(_ => ring.Blocks.Exists(static loads => loads.Count > 1));
+    private Standing(ThrustAssessment assessment, MasonryRing ring, RingSection section, Section input) {
+        Weight = Complex.Abs(ring.Resultant) / Complex.Abs(input.Gravity);
+        (Line, LeastWithin, PushRange) = assessment switch {
+            ThrustAssessment.Compression held => (held.Line, Some(held.Band), Some((held.Least.Thrust / Weight, held.Greatest.Map(high => high.Thrust / Weight)))),
+            ThrustAssessment.Departure held => (held.Trial, None, None),
+        };
+        Fill = input.Fill.Filter(_ => ring.Blocks.Exists(static loads => loads.Count > 1));
         Mortared = section.Ring is { Joint: > 0d, Count: > 1 };
-        SafetyFactor = safetyFactor;
-        PushRange = range.Map(held => (held.Least.Thrust / Weight, held.Greatest.Map(high => high.Thrust / Weight)));
-        Beds = line.Joints.Map((joint, ordinal) => new Bed(ordinal, joint, Governing(joint), Pressure(joint), line.Joints.Count - 1)).Strict();
-        Limiting = leastWithin.IsSome ? Beds.Max(static bed => bed.Pressure) : BedPressure.Departure;
+        SafetyFactor = assessment.SafetyFactor;
+        Beds = Line.Joints.Map((joint, ordinal) => new Bed(ordinal, joint, joint.Governing(),
+            s_pressure.Find(row => Line.Contains(joint, row.Band)).Map(static row => row.Pressure).IfNone(BedPressure.Departure), Line.Joints.Count - 1)).Strict();
+        Limiting = LeastWithin.IsSome ? Beds.Max(static bed => bed.Pressure) : BedPressure.Departure;
         _band = new(() => MiddleThird(section));
-        _traces = new(() => leastWithin.IsSome ? Traced(line, Beds) : Seq((BedPressure.Departure, line.Polygon.Vertices)));
+        _traces = new(() => LeastWithin.IsSome ? Traced(Line, Beds) : Seq((BedPressure.Departure, Line.Polygon.Vertices)));
         _stationing = new(() =>
-            from path in StationedPolyline.Validated(line.Polygon.Vertices).ToOption()
+            from path in StationedPolyline.Validated(Line.Polygon.Vertices).ToOption()
             from crown in path.Closest(new Complex(0d, section.Shape.Profile.Rise))
             select (path, crown.Station));
-
-        BedPressure Pressure(JointThrust joint) => line.Contains(joint, ThrustBand.MiddleThird) ? BedPressure.Central
-            : line.Contains(joint, s_innerBed) ? BedPressure.Eccentric
-            : line.Contains(joint, ThrustBand.Ring) ? BedPressure.Edge
-            : BedPressure.Departure;
     }
 
     private readonly Lazy<Option<(StationedPolyline Path, double Crown)>> _stationing;
@@ -73,10 +74,6 @@ internal sealed class Standing {
             : Ordinal == Last ? "Right bearing" : string.Create(culture, $"Joint {Ordinal}");
     }
 
-    private static JointThrust Governing(JointThrust joint)
-        => joint.Cons(joint.Faces).MaxBy(static face => (face.Normal <= 0d,
-            face.Normal <= 0d ? -face.Normal : double.Abs(face.Eccentricity))) ?? joint;
-
     public Option<Bed> AtBed(int ordinal) => Beds.At(ordinal);
 
     public Seq<Bed> Beds { get; }
@@ -98,14 +95,15 @@ internal sealed class Standing {
                 double.Lerp(section.Crown, end, phase)))
             .Filter(static path => path.Count > 1)).Strict();
 
-    private static readonly ThrustBand s_innerBed = ThrustBand.Create(0.9d);
-    private static readonly Seq<ThrustBand> s_bands = [ThrustBand.MiddleThird, s_innerBed, ThrustBand.Ring];
+    private static readonly Seq<(ThrustBand Band, BedPressure Pressure)> s_pressure =
+        [(ThrustBand.MiddleThird, BedPressure.Central), (ThrustBand.Create(0.9d), BedPressure.Eccentric), (ThrustBand.Ring, BedPressure.Edge)];
+    private static readonly Seq<ThrustBand> s_bands = s_pressure.Map(static row => row.Band).Strict();
 
     private sealed record Section(ArchShape Shape, ArchRing Ring, Option<WallFill> Fill, Complex Gravity, bool UnsupportedWall);
 
     public static Atom<long> Updated { get; } = Atom(0L);
 
-    private static readonly ConditionalWeakTable<Arch, InputKey> s_inputs = [];
+    private static readonly ConditionalWeakTable<Arch, Lazy<Option<Section>>> s_inputs = [];
     private static readonly Computations<Section, Fin<Standing>> s_solved = new(new SemaphoreSlim(int.Max(1, Environment.ProcessorCount - 1)),
         static (section, token) => Try.lift(() => Analyze(section, token)).Run(),
         static () => ignore(Updated.Swap(static revision => revision + 1L)));
@@ -114,17 +112,13 @@ internal sealed class Standing {
 
     public static bool HasOutOfPlaneGravity(Arch arch) => double.Abs(arch.Span.Frame.ZAxis.Z) > ArchProfile.Tolerance;
 
-    public static Option<Standing> Of(Arch arch) => Solve(arch).ToOption();
-
-    private sealed record InputKey(Option<Section> Section);
-
     private static Option<Section> Key(Arch arch)
-        => s_inputs.GetValue(arch, static value => new InputKey(value.Section.Map(section => Input(value, section.Ring)))).Section;
+        => s_inputs.GetValue(arch, static value => new(() => value.Section.Map(section => Input(value, section.Ring)))).Value;
 
     private static Fin<Standing> Missing => Fault.Of(ArchReason.Line, subject: null);
 
-    public static Fin<Standing> Solve(Arch arch)
-        => Key(arch).Map(s_solved.Get).IfNone(Missing);
+    public static IO<Fin<Standing>> Solve(Arch arch)
+        => Key(arch).Map(s_solved.Load).IfNone(() => IO.pure(Missing));
 
     public static Option<Fin<Standing>> Known(Arch arch) => Key(arch).Match(
         Some: s_solved.Known, None: static () => Some(Missing));
@@ -138,18 +132,8 @@ internal sealed class Standing {
 
     private static Section Input(Arch arch, ArchRing ring) {
         Complex gravity = Gravity(arch);
-        double projection = Complex.Abs(gravity);
-        Option<WallFill> fill = arch.Wall.Filter(_ => projection > ArchProfile.Tolerance).Map<WallFill>(wall => {
-            double depth = arch.Ring.Map(static body => body.Depth).IfNone(wall.Depth);
-            double span = arch.Length;
-            double basis = arch.Facing.Origin.Z;
-            double Height(double elevation) => (elevation - basis) / (span * projection);
-            return wall.Stations.IsEmpty
-                ? new WallFill.Uniform(wall.CrestElevation.Map(Height).IfNone(() => (wall.Top - arch.Stilt) * -gravity.Imaginary / (span * projection)),
-                    wall.Depth / depth)
-                : new WallFill.Profile(wall.Stations.Map(station => (station.Across / span, Height(station.CrestElevation), station.Depth / depth)).Strict());
-        });
-        return new(arch.Shape, ring, fill, gravity, UnsupportedWall(arch));
+        return new(arch.Shape, ring, arch.Wall.Filter(_ => Complex.Abs(gravity) > ArchProfile.Tolerance).Map(wall => wall.Fill(arch, gravity)),
+            gravity, UnsupportedWall(arch));
     }
 
     private static bool UnsupportedWall(Arch arch) => arch.Wall.IsSome
@@ -160,10 +144,7 @@ internal sealed class Standing {
            let section = new RingSection(key.Shape, key.Ring)
            from ring in section.Masonry(key.Fill, key.Gravity, token)
            from assessment in ring.Assess(s_bands, token)
-           select assessment switch {
-               ThrustAssessment.Compression held => new Standing(held.Line, ring, section, held.Band, key.Gravity, key.Fill, held.SafetyFactor, Some((held.Least, held.Greatest))),
-               ThrustAssessment.Departure held => new Standing(held.Trial, ring, section, None, key.Gravity, key.Fill, held.SafetyFactor, None),
-           };
+           select new Standing(assessment, ring, section, key);
 
     public static string Unavailable(Arch arch, Error error)
         => arch.Ring.IsNone ? "Add stones to calculate thrust"
@@ -196,11 +177,11 @@ internal sealed class Standing {
 
     // --- [THINNEST]
 
-    private static readonly Computations<Section, Seq<Landmark>> s_thinnest = new(new SemaphoreSlim(1),
+    private static readonly Computations<Seq<Section>, Seq<Landmark>> s_thinnest = new(new SemaphoreSlim(1),
         static (section, token) => Try.lift(() => Thinnest(section, token)).Run().IfFail(Seq<Landmark>()), static () => { });
 
-    public static Seq<Landmark> Places(ArchState state)
-        => Family(state).Map(s_thinnest.Get).Map(marks => Sized(state, marks)).IfNone([]);
+    public static IO<Seq<Landmark>> Places(ArchState state)
+        => Family(state).Map(s_thinnest.Load).IfNone(() => IO.pure(Seq<Landmark>())).Map(marks => Sized(state, marks));
 
     public static Seq<Landmark> KnownPlaces(ArchState state)
         => Family(state).Bind(s_thinnest.Known).Map(marks => Sized(state, marks)).IfNone([]);
@@ -210,17 +191,29 @@ internal sealed class Standing {
 
     private static Seq<Landmark> Sized(ArchState state, Seq<Landmark> marks) => marks.Map(mark => mark with { At = mark.At * state.Span }).Strict();
 
-    private static Option<Section> Family(ArchState state) {
-        Section current = Bare(state.Arch, state.Stone);
-        Section placed = Bare(state.Placed, state.Placed.Ring.IfNone(state.Stone));
-        return current == placed && !current.UnsupportedWall && !HasOutOfPlaneGravity(state.Arch) && Complex.Abs(current.Gravity) > ArchProfile.Tolerance
-            ? Some(current) : None;
+    private static Option<Seq<Section>> Family(ArchState state)
+        => from current in Families(state.Arch, state.Stone)
+           from placed in ReferenceEquals(state.Arch, state.Placed) ? Some(current) : Families(state.Placed, state.Stone)
+           where current == placed
+           select current;
+
+    private static Option<Seq<Section>> Families(Arch arch, ArchRing stone)
+        => arch.Bays.ToOption().Filter(bays => bays.ForAll(bay => !HasOutOfPlaneGravity(bay) && !UnsupportedWall(bay)
+            && Complex.Abs(Gravity(bay)) > ArchProfile.Tolerance)).Map(bays => toSeq(bays.Map(bay => {
+                ArchRing ring = bay.Ring.IfNone(stone);
+                return Input(bay, ring.Facing() with { Crown = 1d, Joint = ring.Joint / bay.Length });
+            }).Distinct()).Strict());
+
+    private static Seq<Landmark> Thinnest(Seq<Section> bays, CancellationToken token) {
+        Seq<(Option<double> Standing, Option<double> Central)> limits = bays.Map(bay => Limits(bay, token)).Strict();
+        return (Shared(static bay => bay.Standing).Map(static crown => new Landmark(crown, "Thinnest that stands")).ToSeq()
+            + Shared(static bay => bay.Central).Map(static crown => new Landmark(crown, "Middle third")).ToSeq()).Strict();
+
+        Option<double> Shared(Func<(Option<double> Standing, Option<double> Central), Option<double>> read)
+            => limits.Traverse(read).As().Bind(static values => values.Head.Map(_ => values.Max()));
     }
 
-    private static Section Bare(Arch arch, ArchRing ring)
-        => Input(arch, ring.Facing() with { Crown = 1d, Joint = ring.Joint / arch.Length });
-
-    private static Seq<Landmark> Thinnest(Section key, CancellationToken token) {
+    private static (Option<double> Standing, Option<double> Central) Limits(Section key, CancellationToken token) {
         (ArchShape shape, ArchRing ring, Option<WallFill> fill, Complex gravity, _) = key;
         double least = shape.Type.Focus.IsSome ? double.Max(0.004d, shape.Profile.Rise + 2d * ArchProfile.Tolerance) : 0.004d;
         double most = double.Min(0.6d, shape.Profile.Thickest / double.Max(1d, ring.Taper));
@@ -233,8 +226,7 @@ internal sealed class Standing {
             from crown in MasonryRing.Critical(section, narrow, ThrustBand.MiddleThird, 1e-5, token).ToOption()
             where crown < 0.45d
             select crown;
-        return (standing.Filter(static crown => crown < 0.5d).Map(static crown => new Landmark(crown, "Thinnest that stands")).ToSeq()
-            + third.Map(static crown => new Landmark(crown, "Middle third")).ToSeq()).Strict();
+        return (standing.Filter(static crown => crown < 0.5d), third);
     }
 
     private sealed class Computations<TKey, T>(SemaphoreSlim workers, Func<TKey, CancellationToken, T> calculate, Action updated)
@@ -257,10 +249,10 @@ internal sealed class Standing {
 
         internal Option<T> Known(TKey key) => _recent.TryGet(key, out T? result) ? Some(result) : None;
 
-        internal T Get(TKey key) => _recent.GetOrAdd(key, requested => calculate(requested, CancellationToken.None));
+        internal IO<T> Load(TKey key) => IO.liftAsync(env => ReadAsync(key, env.Token));
 
         internal Widget Draw(TKey key, Func<T, Widget> draw, Func<Widget>? waiting = null)
-            => Widget.Deferred(key, IO.liftAsync(env => ReadAsync(key, env.Token)), draw, Known(key), waiting);
+            => Widget.Deferred(key, Load(key), draw, Known(key), waiting);
 
         private async Task<T> ReadAsync(TKey key, CancellationToken caller) {
             caller.ThrowIfCancellationRequested();

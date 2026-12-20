@@ -5,10 +5,13 @@
 #include "graphics/effects/finishing.h"
 #include "graphics/shading/brdf.h"
 #include "graphics/shading/flow.h"
+#include "graphics/shading/primitives.h"
 #include "graphics/shading/projections.h"
 #include "graphics/shading/sampling.h"
 
 namespace reprojection {
+
+// --- [MODELS] --------------------------------------------------------------------------
 
 template <typename Depth, bool Metric = false>
 struct Depth_field {
@@ -55,67 +58,82 @@ struct Relight_frame {
 
     template <typename Reflectance>
     [[gnu::always_inline]] auto lit(const Reflectance reflectance, const shader_relight_source light) const -> float3 {
-        const float range = light.location.w;
-        const bool positioned = range > 0.0F;
-        const float3 towards = positioned ? light.location.xyz - point : light.location.xyz;
-        const float square = metal::length_squared(towards);
-        const float distance = metal::sqrt(square);
-        const float3 direction = towards / metal::max(distance, FLT_MIN);
-        const float window = positioned ? metal::saturate(1.0F - square / metal::max(range * range, FLT_MIN)) : 1.0F;
-        const float reach = positioned ? window * window / metal::max(1.0F, square) : 1.0F;
-        const float trail = positioned ? metal::min(distance, light.shadow_distance) : light.shadow_distance;
-        const float3 lobe = reach > 0.0F ? reflectance(float4(direction, light.angular_radius)) : float3(0.0F);
-        const float rim = metal::mix(1.0F, (1.0F - facing) * (1.0F - facing), light.rim);
-        return metal::any(lobe > 0.0F) && !shadowed(direction, trail) ? reach * rim * light.radiance * lobe : float3(0.0F);
+        const auto radiated = [&] {
+            const float range = light.location.w;
+            const bool positioned = range > 0.0F;
+            const float3 offset = positioned ? light.location.xyz - point : light.location.xyz;
+            const float3 direction = safe_normalize(offset);
+            const float square = metal::length_squared(offset);
+            const float distance = metal::sqrt(square);
+            const float relative = positioned ? distance / range : 0.0F;
+            const float window = metal::saturate(1.0F - relative * relative);
+            const float reach = positioned ? window * window / metal::max(1.0F, square) : 1.0F;
+            const float trail = positioned ? metal::min(distance, light.shadow_distance) : light.shadow_distance;
+            const float3 lobe = reach > 0.0F ? reflectance(float4(direction, light.angular_radius)) : float3(0.0F);
+            const float rim = metal::mix(1.0F, (1.0F - facing) * (1.0F - facing), light.rim);
+            return metal::any(lobe > 0.0F) && !shadowed(direction, trail) ? reach * rim * light.radiance * lobe : float3(0.0F);
+        };
+        return metal::any(light.radiance > 0.0F) ? radiated() : float3(0.0F);
     }
 };
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
 
 template <typename Depth, typename Camera, typename Record, typename Normal, typename Albedo, typename Light>
 static inline auto relight(const float4 original, const Depth depth, const Camera camera, const Record record, const uint2 id, const Normal normal_at, const Albedo albedo_at, const Light light_at)
     -> float4 {
 #pragma METAL fp math_mode(safe)
-    const float2 at = shading::sample_position(id);
-    const float center = depth(at);
-    const auto illuminated = [&] {
+    const auto shaded = [&](const float2 at, const float center) {
+        const uint2 size = depth.extent();
         const float limit = depth.metric() ? metal::max(depth.range.discontinuity, 0.1F * center) : depth.range.discontinuity;
         const auto neighbor = [&](const float2 step) {
-            const float value = depth(at + step);
-            return float2(value, depth.covers(value) ? metal::abs(value - center) : INFINITY);
+            const bool inside = shading::inside_extent(at + step, size);
+            const float value = inside ? depth(at + step) : center;
+            const float change = inside && depth.covers(value) ? metal::abs(value - center) : INFINITY;
+            return float3(value, change, inside ? change : 0.0F);
         };
         const float2 x(1.0F, 0.0F);
-        const float2 west = neighbor(-x);
-        const float2 east = neighbor(x);
-        const float2 north = neighbor(-x.yx);
-        const float2 south = neighbor(x.yx);
-        const float nearest = metal::max(metal::min(west.y, east.y), metal::min(north.y, south.y));
-        const auto shaded = [&] {
-            const uint2 size = depth.extent();
-            const auto point_at = [&](const float2 step, const float value) { return camera.point(size, at + step, value); };
-            const float3 point = point_at(float2(0.0F), center);
+        const float3 west = neighbor(-x);
+        const float3 east = neighbor(x);
+        const float3 north = neighbor(-x.yx);
+        const float3 south = neighbor(x.yx);
+        const float2 jump = metal::select(float2(metal::min(west.y, east.y), metal::min(north.y, south.y)), float2(0.0F), size == 1U);
+        const float nearest = metal::max(jump.x, jump.y);
+        const auto illuminated = [&] {
+            const float3 point = camera.point(size, at, center);
             const float3 facing_view = -depth.range.direction * camera.ray(size, at);
-            const auto derived = [&] {
-                const float3 across = west.y < east.y ? point - point_at(-x, west.x) : point_at(x, east.x) - point;
-                const float3 down = north.y < south.y ? point - point_at(-x.yx, north.x) : point_at(x.yx, south.x) - point;
-                return metal::cross(down, across);
+            const auto tangent = [&](const float2 step, const float3 before, const float3 after) {
+                const bool leading = before.y < after.y;
+                const float direction = leading ? -1.0F : 1.0F;
+                return direction * (camera.point(size, at + direction * step, leading ? before.x : after.x) - point);
             };
+            const auto derived = [&] { return metal::cross(tangent(x.yx, north, south), tangent(x, west, east)); };
             const float3 axis = safe_normalize(normal_at(derived, facing_view));
-            const float3 normal = depth.metric() && metal::length_squared(axis) == 0.0F ? facing_view : metal::dot(axis, facing_view) < 0.0F ? -axis : axis;
+            const float3 normal = metal::length_squared(axis) > 0.0F ? axis * metal::copysign(1.0F, metal::dot(axis, facing_view)) : facing_view;
             const float3 base = metal::saturate(albedo_at());
-            const auto surface = shading::make_brdf_lobes(
-                normal, shading::across(normal), facing_view, {.base_color = packed_float3(base), .roughness = record.roughness, .coat_roughness = 1.0F, .film_ior = 1.0F, .substrate_ior = 1.0F});
-            const auto reflectance = [&](const float4 light) {
-                return depth.metric() ? shading::ggx_isotropic_lobe(normal, facing_view, base, record.roughness, light) : shading::evaluate_brdf_lobe(surface, light);
-            };
             const float bias = depth.metric() ? metal::max(record.shadow_bias, 0.0025F * center) : record.shadow_bias;
             const Relight_frame<Depth, Camera> frame{point, at, depth, bias, limit, metal::saturate(metal::dot(normal, facing_view)), camera};
-            const float3 illumination = fold(0U, record.lights, 1U, float3(0.0F), [&](const uint index, const float3 sum) { return sum + frame.lit(reflectance, light_at(index)); });
-            const float jump = depth.metric() ? nearest : metal::max(metal::max(west.y, east.y), metal::max(north.y, south.y));
-            const float edge = 1.0F - metal::smoothstep((depth.metric() ? 0.65F : 0.5F) * limit, limit, jump);
+            const auto sum_lights = [&](const auto reflectance) {
+                return fold(0U, record.lights, 1U, float3(0.0F), [&](const uint index, const float3 sum) { return sum + frame.lit(reflectance, light_at(index)); });
+            };
+            const auto surface = [&] {
+                const auto lobes = shading::make_brdf_lobes(normal, shading::across(normal), facing_view,
+                    {.base_color = packed_float3(base), .roughness = record.roughness, .coat_roughness = 1.0F, .film_ior = 1.0F, .substrate_ior = 1.0F});
+                return sum_lights([&](const float4 light) { return shading::evaluate_brdf_lobe(lobes, light); });
+            };
+            const float3 illumination = depth.metric() ? sum_lights([&](const float4 light) { return shading::ggx_isotropic_lobe(normal, facing_view, base, record.roughness, light); }) : surface();
+            const float discontinuity = depth.metric() ? nearest : metal::max(metal::max(west.z, east.z), metal::max(north.z, south.z));
+            const float edge = 1.0F - metal::smoothstep((depth.metric() ? 0.65F : 0.5F) * limit, limit, discontinuity);
             return float4(original.rgb + edge * original.a * illumination, original.a);
         };
-        return nearest < limit ? shaded() : original;
+        return nearest < limit ? illuminated() : original;
     };
-    return record.lights != 0U && original.a > 0.0F && depth.covers(center) ? illuminated() : original;
+    const auto facing = [&] {
+        const float2 at = shading::sample_position(id);
+        const float center = depth(at);
+        return depth.covers(center) ? shaded(at, center) : original;
+    };
+    return record.lights != 0U && original.a > 0.0F ? facing() : original;
 }
 
 }

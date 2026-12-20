@@ -37,7 +37,8 @@ public sealed class EnumScanRule() : CompilationStartAnalyzer(Descriptors.EnumSc
         private readonly ImmutableArray<IMethodSymbol> _filters = [
             .. GetMethods(host.Type(typeof(Enumerable)), nameof(Enumerable.Where)),
             .. GetMethods(host.Type(typeof(ImmutableArrayExtensions)), nameof(ImmutableArrayExtensions.Where)),
-            .. package.Methods("Filter", "Where"),
+            .. GetMethods(package.Seq, "Filter", "Where"),
+            .. GetMethods(host.Type("T:LanguageExt.MonoidKExtensions"), "Filter", "Where"),
         ];
         private readonly ImmutableArray<IMethodSymbol> _sequences = GetMethods(package.Prelude, "toSeq");
         private readonly ImmutableArray<ISymbol> _stringEquals = host.Members(
@@ -63,10 +64,13 @@ public sealed class EnumScanRule() : CompilationStartAnalyzer(Descriptors.EnumSc
 
         internal ImmutableArray<IMethodSymbol> Required { get; } = SearchMethods(host, nameof(Enumerable.First), nameof(Enumerable.Single));
 
-        internal ImmutableArray<IMethodSymbol> Membership { get; } = [.. SearchMethods(host, nameof(Enumerable.Any)), .. package.Methods("Exists")];
+        internal ImmutableArray<IMethodSymbol> Membership { get; } = [
+            .. SearchMethods(host, nameof(Enumerable.Any)), .. GetMethods(package.Seq, "Exists"), .. GetMethods(host.Type("T:LanguageExt.FoldableExtensions"), "Exists"),
+        ];
 
         internal ImmutableArray<IMethodSymbol> Optional { get; } = [
-            .. SearchMethods(host, nameof(Enumerable.FirstOrDefault), nameof(Enumerable.SingleOrDefault)), .. package.Methods("Find"),
+            .. SearchMethods(host, nameof(Enumerable.FirstOrDefault), nameof(Enumerable.SingleOrDefault)),
+            .. GetMethods(package.Seq, "Find"), .. GetMethods(host.Type("T:LanguageExt.FoldableExtensions"), "Find"),
         ];
 
         private static ImmutableArray<IMethodSymbol> SearchMethods(CompilationStart host, params ImmutableArray<string> names)

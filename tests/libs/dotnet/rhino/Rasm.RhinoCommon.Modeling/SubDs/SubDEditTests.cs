@@ -16,7 +16,7 @@ public sealed class SubDEditTests {
     [InlineData((SubDPatchStyle)byte.MaxValue)]
     public async Task AnInvalidHolePatchStyleIsRefusedEvenWithoutTheNativeEditor(SubDPatchStyle style) {
         using SubD caps = Caps(new MeshFace(4, 5, 6, 7));
-        SubDChain boundary = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, new ChainSeed.Boundary(caps.Faces.First().EdgeAt(0).Id))));
+        SubDChain boundary = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, caps.Faces.First().EdgeAt(0).Id)));
         SubDEdit.Patch patch = new(boundary.Edges.Map(static edge => edge.Edge)) { Style = style };
         _ = await Expect.FailReasonAsync(patch.Run(ModelGrid.Model, caps), RhinoReason.Invalid);
     }
@@ -47,13 +47,11 @@ public sealed class SubDEditTests {
             SubDFace[] candidates = [.. faces.Where(static (face, ordinal) => face.Id != ordinal)];
             SubDFace target = candidates[(int)(pick * (candidates.Length - 1))];
             Point3d[] centers = [.. faces.Select(static face => face.ControlNetCenterPoint)];
-            (SubD refined, Seq<ComponentIndex> added) = await RhinoHost.RunAsync(
-                new SubDEdit.Subdivide { Faces = [target.Id] }.Adding(ModelGrid.Model, source));
-            using SubD owned = refined;
-            SubDVertex middle = Assert.Single(owned.Vertices, vertex =>
+            using SubDEditResult refined = await RhinoHost.RunAsync(new SubDEdit.Subdivide { Faces = [target.Id] }.Tracked(ModelGrid.Model, source));
+            SubDVertex middle = Assert.Single(refined.Value.Vertices, vertex =>
                 centers.Any(center => center.DistanceTo(vertex.ControlNetPoint) <= ModelGrid.Model.Absolute));
             RhinoHost.PointsClose(target.ControlNetCenterPoint, middle.ControlNetPoint, ModelGrid.Model.Absolute);
-            Assert.Contains(middle.ComponentIndex(), added);
+            Assert.Contains(middle.ComponentIndex(), refined.Added);
             Assert.Equal(centers, source.Faces.Select(static face => face.ControlNetCenterPoint));
         }, iter: 12, threads: 1);
 
@@ -62,7 +60,7 @@ public sealed class SubDEditTests {
         using SubD caps = Caps(new MeshFace(4, 5, 6, 7));
         SubDFace top = caps.Faces.Single(static face => face.ControlNetCenterPoint.Z is 8d);
         SubDEdit.Subdivide request = new() { Faces = [top.Id], Level = 2 };
-        _ = await Expect.FailReasonAsync(request.Adding(ModelGrid.Model, caps), RhinoReason.Unsupported);
+        _ = await Expect.FailReasonAsync(request.Tracked(ModelGrid.Model, caps), RhinoReason.Unsupported);
         Assert.Equal(4, caps.Faces.Find(top.Id).EdgeCount);
         Assert.Equal(2, caps.Faces.Count);
     }
@@ -131,8 +129,8 @@ public sealed class SubDEditTests {
     public async Task ABridgeRefusesTwoStartsOnTheSameBoundary() {
         using SubD caps = Caps(new MeshFace(4, 5, 6, 7));
         SubDFace bottom = caps.Faces.Single(static face => face.ControlNetCenterPoint.Z is 0d);
-        SubDChain first = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, new ChainSeed.Boundary(bottom.EdgeAt(0).Id))));
-        SubDChain second = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, new ChainSeed.Boundary(bottom.EdgeAt(1).Id))));
+        SubDChain first = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, bottom.EdgeAt(0).Id)));
+        SubDChain second = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, bottom.EdgeAt(1).Id)));
         SubDEdit.Bridge bridge = new(first, second);
         _ = await Expect.FailReasonAsync(bridge.Run(ModelGrid.Model, caps), RhinoReason.Repeated);
         Assert.Equal(2, caps.Faces.Count);
@@ -143,8 +141,8 @@ public sealed class SubDEditTests {
         using SubD caps = Caps(new MeshFace(4, 5, 6));
         SubDFace bottom = caps.Faces.Single(static face => face.ControlNetCenterPoint.Z is 0d);
         SubDFace top = caps.Faces.Single(static face => face.ControlNetCenterPoint.Z is 8d);
-        SubDChain lower = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, new ChainSeed.Boundary(bottom.EdgeAt(0).Id))));
-        SubDChain upper = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, new ChainSeed.Boundary(top.EdgeAt(0).Id))));
+        SubDChain lower = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, bottom.EdgeAt(0).Id)));
+        SubDChain upper = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, top.EdgeAt(0).Id)));
         SubDEdit.Bridge bridge = new(lower, upper);
         Fault<RhinoReason> fault = await Expect.FailReasonAsync(bridge.Run(ModelGrid.Model, caps), RhinoReason.Mismatched);
         Assert.Equal((4, 3), Assert.IsType<(int, int)>(fault.Subject));
@@ -155,8 +153,8 @@ public sealed class SubDEditTests {
         using SubD caps = Caps(new MeshFace(4, 5, 6, 7));
         SubDFace bottom = caps.Faces.Single(static face => face.ControlNetCenterPoint.Z is 0d);
         SubDFace top = caps.Faces.Single(static face => face.ControlNetCenterPoint.Z is 8d);
-        SubDChain lower = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, new ChainSeed.Boundary(bottom.EdgeAt(Baseline(bottom)).Id))));
-        SubDChain upper = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, new ChainSeed.Boundary(top.EdgeAt(Baseline(top)).Id))));
+        SubDChain lower = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, bottom.EdgeAt(Baseline(bottom)).Id)));
+        SubDChain upper = Assert.Single(await RhinoHost.RunAsync(SubDChain.Of(caps, top.EdgeAt(Baseline(top)).Id)));
         SubDEdit.Bridge bridge = new(lower, upper);
         using SubD bridged = await RhinoHost.RunAsync(bridge.Run(ModelGrid.Model, caps).Bind(static made => made.Only));
         SubDEdge[] connecting = [.. bridged.Edges.Where(static edge => edge.VertexFrom.ControlNetPoint.Z != edge.VertexTo.ControlNetPoint.Z)];

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using QuikGraph;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -39,6 +40,11 @@ public sealed partial class RelationKind {
     public static readonly RelationKind ClipsLayer = new(ModelComponentType.Layer);
 
     public ModelComponentType Target { get; }
+
+    internal static Seq<(RelationKind Kind, Guid Target)> Arrows(DimensionStyle style)
+        => Seq((FirstArrow, style.ArrowType1, style.ArrowBlockId1), (SecondArrow, style.ArrowType2, style.ArrowBlockId2),
+                (LeaderArrow, style.LeaderArrowType, style.LeaderArrowBlockId))
+            .Choose(static row => Conversions.Present(row.Item2 is DimensionStyle.ArrowType.UserBlock && row.Item3 != Guid.Empty, (row.Item1, row.Item3))).Strict();
 }
 
 public sealed record ComponentRelation(ComponentIdentity Source, ComponentIdentity Target, RelationKind Kind) : IEdge<ComponentIdentity>;
@@ -86,7 +92,7 @@ public sealed record ArchiveGraph {
             components.ToArrayBidirectionalGraph(),
             components.Vertices.ToFrozenSet(),
             components.Edges.ToFrozenSet(),
-            [],
+            FrozenSet<ComponentIdentity>.Empty,
             dangling.Strict(),
             sources,
             [],
@@ -131,286 +137,141 @@ public sealed record ArchiveGraph {
     public ArchiveDiff Since(ArchiveGraph earlier)
         => new(Delta(_vertices, earlier._vertices), Delta(earlier._vertices, _vertices), Delta(_edges, earlier._edges), Delta(earlier._edges, _edges));
 
-    private static HashSet<T> Delta<T>(FrozenSet<T> source, FrozenSet<T> excluded) {
-        System.Collections.Generic.List<T> diff = [];
-        foreach (T item in source)
-            if (!excluded.Contains(item))
-                diff.Add(item);
-        return toHashSet(diff);
-    }
+    private static HashSet<T> Delta<T>(FrozenSet<T> source, FrozenSet<T> excluded) => toHashSet(source.Where(item => !excluded.Contains(item)));
 
     // --- [READS]
 
-    public static IO<ArchiveGraph> Of(File3dm model)
-        => IO.lift(() => {
-            System.Collections.Generic.HashSet<ComponentIdentity> vertexSet = [];
-            System.Collections.Generic.HashSet<ComponentIdentity> systemSet = [];
-            System.Collections.Generic.Dictionary<(ModelComponentType, int), ComponentIdentity> indices = [];
-            System.Collections.Generic.List<DuplicateIndex> duplicates = [];
-            System.Collections.Generic.List<(ComponentIdentity Origin, DanglingLink Link)> pending = [];
-            System.Collections.Generic.List<(Guid Id, string Path)> sourceEntries = [];
-            System.Collections.Generic.List<ArchiveAssetLink> assets = [];
-            System.Collections.Generic.List<ArchiveViewSummary> views = [];
-            System.Collections.Generic.List<string> constructionPlanes = [];
-            System.Collections.Generic.List<ArchiveSnapshotSummary> snapshots = [];
+    public static IO<ArchiveGraph> Of(File3dm model) => IO.lift(() => Read(model));
 
-            void RegisterIndex(ComponentIdentity identity, int index, bool system) {
-                if (index < 0 || !s_targets.Contains(identity.Type)) return;
-                (ModelComponentType, int) key = (identity.Type, index);
-                if (!indices.TryGetValue(key, out ComponentIdentity? existing)) {
-                    indices[key] = identity;
-                    return;
-                }
-
-                if (system) return;
-                if (systemSet.Contains(existing)) {
-                    indices[key] = identity;
-                    return;
-                }
-
-                if (existing.Id != identity.Id)
-                    duplicates.Add(new DuplicateIndex(identity.Type, index, existing.Id, identity.Id));
-            }
-
-            void AddAsset(ComponentIdentity origin, Option<string> full, Option<string> relative) {
-                if ((full || relative).IsSome)
-                    assets.Add(new ArchiveAssetLink(origin, full, relative));
-            }
-
-            void AddIndex(ComponentIdentity origin, Guid source, RelationKind kind, int index) {
-                if (index >= 0)
-                    pending.Add((origin, new DanglingLink(source, kind, index)));
-            }
-
-            void AddGuid(ComponentIdentity origin, Guid source, RelationKind kind, Guid target) {
-                if (target != Guid.Empty)
-                    pending.Add((origin, new DanglingLink(source, kind, target)));
-            }
-
-            void CollectLinks(ComponentIdentity origin, ModelComponent component) {
-                Guid id = origin.Id;
-                switch (component) {
-                    case File3dmObject { Attributes: var held, Geometry: var geometry }:
-                        AddIndex(origin, id, RelationKind.OnLayer, held.LayerIndex);
-                        if (held.MaterialSource is ObjectMaterialSource.MaterialFromObject)
-                            AddIndex(origin, id, RelationKind.UsesMaterial, held.MaterialIndex);
-                        if (held.LinetypeSource is ObjectLinetypeSource.LinetypeFromObject) {
-                            using Linetype? customLinetype = held.GetCustomLinetype();
-                            if (customLinetype is null)
-                                AddIndex(origin, id, RelationKind.UsesLinetype, held.LinetypeIndex);
-                        }
-
-                        if (held.SectionAttributesSource is ObjectSectionAttributesSource.FromObject) {
-                            using SectionStyle? customSection = held.GetCustomSectionStyle();
-                            if (customSection is not null) {
-                                AddIndex(origin, id, RelationKind.SectionHatch, customSection.HatchIndex);
-                                AddIndex(origin, id, RelationKind.SectionBoundary, customSection.BoundaryLinetypeIndex);
-                            } else
-                                AddIndex(origin, id, RelationKind.UsesSectionStyle, held.SectionStyleIndex);
-                        }
-
-                        AddGuid(origin, id, RelationKind.InMarkup, held.MarkupId);
-                        if (held.GetGroupList() is { } groups)
-                            foreach (int group in groups)
-                                AddIndex(origin, id, RelationKind.InGroup, group);
-                        foreach (Decal decal in held.Decals)
-                            using (decal)
-                                AddGuid(origin, id, RelationKind.UsesDecal, decal.TextureInstanceId);
-                        switch (geometry) {
-                            case Hatch hatch:
-                                AddIndex(origin, id, RelationKind.UsesHatchPattern, hatch.PatternIndex);
-                                return;
-                            case AnnotationBase annotation:
-                                AddGuid(origin, id, RelationKind.UsesDimensionStyle, annotation.DimensionStyleId);
-                                return;
-                            case InstanceReferenceGeometry placed:
-                                AddGuid(origin, id, RelationKind.InstanceOf, placed.ParentIdefId);
-                                return;
-                            case ClippingPlaneSurface clipper:
-                                AddGuid(origin, id, RelationKind.UsesDimensionStyle, clipper.DimensionStyleId);
-                                if (clipper.ParticipationListsEnabled) {
-                                    clipper.GetClipParticipation(
-                                        out System.Collections.Generic.IEnumerable<Guid>? clipObjects,
-                                        out System.Collections.Generic.IEnumerable<int>? clipLayers,
-                                        out _);
-                                    if (clipObjects is not null)
-                                        foreach (Guid clipped in clipObjects)
-                                            AddGuid(origin, id, RelationKind.ClipsObject, clipped);
-                                    if (clipLayers is not null)
-                                        foreach (int clipped in clipLayers)
-                                            AddIndex(origin, id, RelationKind.ClipsLayer, clipped);
-                                }
-
-                                return;
-                            default:
-                                return;
-                        }
-                    case Layer layer:
-                        AddGuid(origin, id, RelationKind.ChildOf, layer.ParentLayerId);
-                        AddIndex(origin, id, RelationKind.LayerMaterial, layer.RenderMaterialIndex);
-                        AddIndex(origin, id, RelationKind.LayerLinetype, layer.LinetypeIndex);
-                        AddIndex(origin, id, RelationKind.LayerSection, layer.SectionStyleIndex);
-                        return;
-                    case Material material:
-                        AddGuid(origin, id, RelationKind.RenderMaterial, material.RenderMaterialInstanceId);
-                        Texture[] textures = material.GetTextures();
-                        try {
-                            foreach (Texture texture in textures)
-                                if (texture is not null) {
-                                    using FileReference reference = texture.FileReference;
-                                    AddAsset(origin, Conversions.Present(reference.FullPath) || Conversions.Present(texture.FileName), Conversions.Present(reference.RelativePath));
-                                }
-                        } finally {
-                            System.Array.ForEach(textures, static texture => texture?.Dispose());
-                        }
-
-                        return;
-                    case File3dmRenderContent content:
-                        if (content.Parent is { } parent)
-                            AddGuid(origin, id, RelationKind.ParentContent, parent.Id);
-                        if (content is File3dmRenderTexture renderTexture)
-                            AddAsset(origin, Conversions.Present(renderTexture.Filename), None);
-                        return;
-                    case BitmapEntry bitmap:
-                        AddAsset(origin, Conversions.Present(bitmap.FileName), None);
-                        return;
-                    case File3dmEmbeddedFile embedded:
-                        AddAsset(origin, Conversions.Present(embedded.Filename), None);
-                        return;
-                    case DimensionStyle style:
-                        AddGuid(origin, id, RelationKind.ParentStyle, style.ParentId);
-                        if (style.ArrowType1 is DimensionStyle.ArrowType.UserBlock)
-                            AddGuid(origin, id, RelationKind.FirstArrow, style.ArrowBlockId1);
-                        if (style.ArrowType2 is DimensionStyle.ArrowType.UserBlock)
-                            AddGuid(origin, id, RelationKind.SecondArrow, style.ArrowBlockId2);
-                        if (style.LeaderArrowType is DimensionStyle.ArrowType.UserBlock)
-                            AddGuid(origin, id, RelationKind.LeaderArrow, style.LeaderArrowBlockId);
-                        return;
-                    case SectionStyle style:
-                        AddIndex(origin, id, RelationKind.SectionHatch, style.HatchIndex);
-                        AddIndex(origin, id, RelationKind.SectionBoundary, style.BoundaryLinetypeIndex);
-                        return;
-                    case InstanceDefinitionGeometry definition:
-                        if (definition.GetObjectIds() is { } members)
-                            foreach (Guid member in members)
-                                AddGuid(origin, member, RelationKind.MemberOf, id);
-                        if (definition.IsLinkedType) {
-                            Option<string> full = Conversions.Present(definition.SourceArchive);
-                            Option<string> relative = Conversions.Present(definition.SourceArchiveRelativePath);
-                            _ = full.Iter(path => sourceEntries.Add((id, path)));
-                            AddAsset(origin, full, relative);
-                        }
-
-                        return;
-                    default:
-                        return;
-                }
-            }
-
-            void Scan(System.Collections.Generic.IEnumerable<ModelComponent> table, ModelComponentType? overrideType = null) {
-                foreach (ModelComponent row in table) {
-                    if (row?.IsDeleted is not false) continue;
-                    ComponentIdentity identity = overrideType is { } forced ? new(row.Id, forced) : ComponentIdentity.Of(row);
-                    if (row.IsSystemComponent) {
-                        if (row.Index >= 0 && s_targets.Contains(identity.Type)) {
-                            if (vertexSet.Add(identity))
-                                _ = systemSet.Add(identity);
-                            RegisterIndex(identity, row.Index, system: true);
-                        }
-
-                        continue;
-                    }
-
-                    _ = vertexSet.Add(identity);
-                    _ = systemSet.Remove(identity);
-                    RegisterIndex(identity, row.Index, system: false);
-                    CollectLinks(identity, row);
-                }
-            }
-
-            Scan(model.AllLayers);
-            Scan(model.AllMaterials);
-            Scan(model.AllLinetypes);
-            Scan(model.AllHatchPatterns);
-            Scan(model.AllDimStyles);
-            Scan(model.AllGroups);
-            Scan(model.AllSectionStyles);
-            Scan(model.AllMarkups);
-            Scan(model.AllPageViewGroups);
-            Scan(model.AllBitmaps);
-            Scan(model.EmbeddedFiles);
-            Scan(model.RenderMaterials);
-            Scan(model.RenderEnvironments);
-            Scan(model.RenderTextures);
-            Scan(model.AllInstanceDefinitions);
-            Scan(model.Objects);
-            Scan(model.AllLights, ModelComponentType.RenderLight);
-
-            void AddViews(System.Collections.Generic.IEnumerable<ViewInfo> source, bool named) {
-                foreach (ViewInfo view in source)
-                    using (view)
-                        views.Add(new ArchiveViewSummary(
-                            view.Name,
-                            view.ViewType,
-                            Conversions.Present(view.NamedViewId),
-                            Conversions.Present(view.DisplayModeId),
-                            Conversions.Present(view.WallpaperFilename),
-                            named));
-            }
-
-            AddViews(model.AllViews, named: false);
-            AddViews(model.AllNamedViews, named: true);
-            foreach (ConstructionPlane cplane in model.AllNamedConstructionPlanes)
-                constructionPlanes.Add(cplane.Name);
-            foreach (File3dmNamedSnapshot snapshot in model.AllNamedSnapshots)
-                snapshots.Add(new ArchiveSnapshotSummary(snapshot.Id, snapshot.Name, snapshot.Order));
-
-            BidirectionalGraph<ComponentIdentity, ComponentRelation> graph = new(allowParallelEdges: true, vertexSet.Count);
-            _ = graph.AddVertexRange(vertexSet);
-            System.Collections.Generic.HashSet<ComponentRelation> edgeSet = [];
-            System.Collections.Generic.List<DanglingLink> dangling = [];
-
-            foreach ((ComponentIdentity origin, DanglingLink link) in pending) {
-                ComponentIdentity? source = origin;
-                if (link.Kind == RelationKind.MemberOf) {
-                    ComponentIdentity geometry = new(link.Source, ModelComponentType.ModelGeometry);
-                    ComponentIdentity light = new(link.Source, ModelComponentType.RenderLight);
-                    source = vertexSet.Contains(geometry) ? geometry : vertexSet.Contains(light) ? light : null;
-                }
-
-                ComponentIdentity? target = source is null
-                    ? null
-                    : link.Reference.Match(
-                        Left: index => indices.TryGetValue((link.Kind.Target, index), out ComponentIdentity? found) ? found : null,
-                        Right: id => link.Kind == RelationKind.ClipsObject
-                            ? vertexSet.TryGetValue(new(id, ModelComponentType.ModelGeometry), out ComponentIdentity? geometry)
-                                ? geometry
-                                : vertexSet.TryGetValue(new(id, ModelComponentType.RenderLight), out ComponentIdentity? light)
-                                    ? light
-                                    : null
-                            : vertexSet.TryGetValue(new(id, link.Kind.Target), out ComponentIdentity? found)
-                                ? found
-                                : null);
-
-                if (source is not null && target is not null) {
-                    ComponentRelation edge = new(source, target, link.Kind);
-                    _ = graph.AddEdge(edge);
-                    _ = edgeSet.Add(edge);
-                } else
-                    dangling.Add(link);
-            }
-
-            return new ArchiveGraph(
-                graph.ToArrayBidirectionalGraph(),
-                vertexSet.ToFrozenSet(),
-                edgeSet.ToFrozenSet(),
-                systemSet.ToFrozenSet(),
-                toSeq(dangling).Strict(),
-                LanguageExt.HashMap.createRange(sourceEntries),
-                toSeq(duplicates).Strict(),
-                toSeq(assets).Strict(),
-                toSeq(views).Strict(),
-                toSeq(constructionPlanes).Strict(),
-                toSeq(snapshots).Strict());
+    private static ArchiveGraph Read(File3dm model) {
+        IEnumerable<ModelComponent>[] tables = [
+            model.AllLayers, model.AllMaterials, model.AllLinetypes, model.AllHatchPatterns, model.AllDimStyles,
+            model.AllGroups, model.AllSectionStyles, model.AllMarkups, model.AllPageViewGroups, model.AllBitmaps,
+            model.EmbeddedFiles, model.RenderMaterials, model.RenderEnvironments, model.RenderTextures, model.AllInstanceDefinitions, model.Objects,
+        ];
+        IEnumerable<ModelComponent> lights = model.AllLights;
+        Seq<(ComponentIdentity Identity, ModelComponent Row)> rows =
+            (toSeq(tables.SelectMany(static table => Conversions.Rows(table))).Map(static row => (Identity: ComponentIdentity.Of(row), Row: row))
+                + Conversions.Rows(lights).Map(static row => (Identity: new ComponentIdentity(row.Id, ModelComponentType.RenderLight), Row: row)))
+            .Filter(static item => !item.Row.IsDeleted && (!item.Row.IsSystemComponent || item.Row.Index >= 0 && s_targets.Contains(item.Identity.Type))).Strict();
+        Seq<(ComponentIdentity Identity, ModelComponent Row)> active = rows.Filter(static item => !item.Row.IsSystemComponent).Strict();
+        FrozenSet<ComponentIdentity> vertices = rows.Select(static item => item.Identity).ToFrozenSet();
+        FrozenSet<ComponentIdentity> activeIds = active.Select(static item => item.Identity).ToFrozenSet();
+        FrozenSet<ComponentIdentity> system = vertices.Where(id => !activeIds.Contains(id)).ToFrozenSet();
+        Seq<((ModelComponentType Type, int Index) Key, Seq<(ComponentIdentity Identity, ModelComponent Row)> Rows)> grouped = toSeq(
+            from item in rows
+            where item.Row.Index >= 0 && s_targets.Contains(item.Identity.Type)
+            group item by (item.Identity.Type, item.Row.Index) into slot
+            select (slot.Key, toSeq(slot.OrderBy(static item => item.Row.IsSystemComponent)).Strict())).Strict();
+        FrozenDictionary<(ModelComponentType Type, int Index), ComponentIdentity> indexed = grouped
+            .ToFrozenDictionary(static slot => slot.Key, static slot => slot.Rows[0].Identity);
+        Seq<DuplicateIndex> duplicates = grouped.Bind(static slot => {
+            Guid first = slot.Rows[0].Identity.Id;
+            return slot.Rows.Tail.Filter(item => !item.Row.IsSystemComponent && item.Identity.Id != first)
+                .Map(item => new DuplicateIndex(slot.Key.Type, slot.Key.Index, first, item.Identity.Id));
         });
+        Seq<(DanglingLink Link, Option<ComponentRelation> Edge)> links = active
+            .Bind(item => Relations(item.Identity, item.Row).Map(link => (link, Resolve(item.Identity, link)))).Strict();
+        Seq<ComponentRelation> edges = links.Choose(static row => row.Edge).Strict();
+        BidirectionalGraph<ComponentIdentity, ComponentRelation> graph = new(allowParallelEdges: true, vertices.Count);
+        _ = graph.AddVertexRange(vertices);
+        _ = graph.AddEdgeRange(edges);
+        return new(
+            graph.ToArrayBidirectionalGraph(), vertices, edges.ToFrozenSet(), system,
+            links.Filter(static row => row.Edge.IsNone).Map(static row => row.Link).Strict(),
+            toHashMap(active.Choose(static item => item.Row is InstanceDefinitionGeometry { IsLinkedType: true } definition
+                ? References.LinkedPath(definition).Full.Map(path => (item.Identity.Id, path)) : None)),
+            duplicates.Strict(),
+            active.Bind(static item => AssetLinks(item.Identity, item.Row)).Strict(),
+            ViewSummaries(model.AllViews, named: false) + ViewSummaries(model.AllNamedViews, named: true),
+            Conversions.Rows(model.AllNamedConstructionPlanes).Map(static plane => plane.Name).Strict(),
+            Conversions.Rows(model.AllNamedSnapshots).Map(static snapshot => new ArchiveSnapshotSummary(snapshot.Id, snapshot.Name, snapshot.Order)).Strict());
+
+        Option<ComponentRelation> Resolve(ComponentIdentity origin, DanglingLink link)
+            => from source in link.Kind == RelationKind.MemberOf ? Geometry(link.Source) : Some(origin)
+               from target in link.Reference.Match(
+                   Left: index => Optional(indexed.GetValueOrDefault((link.Kind.Target, index))),
+                   Right: id => link.Kind == RelationKind.ClipsObject ? Geometry(id) : Vertex(new ComponentIdentity(id, link.Kind.Target)))
+               select new ComponentRelation(source, target, link.Kind);
+
+        Option<ComponentIdentity> Geometry(Guid id)
+            => Vertex(new ComponentIdentity(id, ModelComponentType.ModelGeometry)) || Vertex(new ComponentIdentity(id, ModelComponentType.RenderLight));
+
+        Option<ComponentIdentity> Vertex(ComponentIdentity identity)
+            => vertices.TryGetValue(identity, out ComponentIdentity? found) ? Some(found) : None;
+
+        static Seq<ArchiveViewSummary> ViewSummaries(IEnumerable<ViewInfo> source, bool named)
+            => Conversions.Rows(source).Map(view => {
+                using ViewInfo owned = view;
+                return new ArchiveViewSummary(owned.Name, owned.ViewType, Conversions.Present(owned.NamedViewId),
+                    Conversions.Present(owned.DisplayModeId), Conversions.Present(owned.WallpaperFilename), named);
+            }).Strict();
+    }
+
+    private static Seq<DanglingLink> Relations(ComponentIdentity identity, ModelComponent component) {
+        return component switch {
+            File3dmObject item => ObjectRelations(item.Attributes, item.Geometry),
+            Layer layer => LayerRelations(layer),
+            Material material => Links((RelationKind.RenderMaterial, material.RenderMaterialInstanceId)),
+            File3dmRenderContent { Parent: { } parent } => Links((RelationKind.ParentContent, parent.Id)),
+            DimensionStyle style => Links((RelationKind.ParentStyle, style.ParentId))
+                + RelationKind.Arrows(style).Map(row => new DanglingLink(identity.Id, row.Kind, row.Target)),
+            SectionStyle style => SectionLinks(style),
+            InstanceDefinitionGeometry definition => Conversions.Rows(definition.GetObjectIds())
+                .Map(member => new DanglingLink(member, RelationKind.MemberOf, identity.Id)).Strict(),
+            _ => [],
+        };
+
+        Seq<DanglingLink> Links(params Seq<(RelationKind Kind, Either<int, Guid> Reference)> links)
+            => links.Filter(static link => link.Reference.Match(Left: static index => index >= 0, Right: static id => id != Guid.Empty))
+                .Map(link => new DanglingLink(identity.Id, link.Kind, link.Reference)).Strict();
+
+        Seq<DanglingLink> SectionLinks(SectionStyle style) => Links((RelationKind.SectionHatch, style.HatchIndex), (RelationKind.SectionBoundary, style.BoundaryLinetypeIndex));
+
+        Seq<DanglingLink> LayerRelations(Layer layer) {
+            using SectionStyle? section = layer.GetCustomSectionStyle();
+            return Links((RelationKind.ChildOf, layer.ParentLayerId), (RelationKind.LayerMaterial, layer.RenderMaterialIndex),
+                (RelationKind.LayerLinetype, layer.LinetypeIndex))
+                + (section is null ? Links((RelationKind.LayerSection, layer.SectionStyleIndex)) : SectionLinks(section));
+        }
+
+        Seq<DanglingLink> ObjectRelations(ObjectAttributes held, GeometryBase shape) {
+            using Linetype? line = held.GetCustomLinetype();
+            using SectionStyle? section = held.SectionAttributesSource is ObjectSectionAttributesSource.FromObject ? held.GetCustomSectionStyle() : null;
+            Seq<DanglingLink> styled = held.SectionAttributesSource is not ObjectSectionAttributesSource.FromObject ? []
+                : section is null ? Links((RelationKind.UsesSectionStyle, held.SectionStyleIndex)) : SectionLinks(section);
+            Seq<DanglingLink> decals = toSeq(held.Decals).Bind(decal => {
+                using Decal owned = decal;
+                return Links((RelationKind.UsesDecal, owned.TextureInstanceId));
+            }).Strict();
+            return Links((RelationKind.OnLayer, held.LayerIndex), (RelationKind.InMarkup, held.MarkupId),
+                    (RelationKind.UsesMaterial, held.MaterialSource is ObjectMaterialSource.MaterialFromObject ? held.MaterialIndex : -1),
+                    (RelationKind.UsesLinetype, held.LinetypeSource is ObjectLinetypeSource.LinetypeFromObject && line is null ? held.LinetypeIndex : -1))
+                + styled + Conversions.Rows(held.GetGroupList()).Bind(group => Links((RelationKind.InGroup, group))) + decals
+                + (shape switch {
+                    Hatch hatch => Links((RelationKind.UsesHatchPattern, hatch.PatternIndex)),
+                    AnnotationBase annotation => Links((RelationKind.UsesDimensionStyle, annotation.DimensionStyleId)),
+                    InstanceReferenceGeometry placed => Links((RelationKind.InstanceOf, placed.ParentIdefId)),
+                    ClippingPlaneSurface clipper => Links((RelationKind.UsesDimensionStyle, clipper.DimensionStyleId))
+                        + (clipper.ParticipationListsEnabled ? Clipping(clipper) : []),
+                    _ => [],
+                });
+        }
+
+        Seq<DanglingLink> Clipping(ClippingPlaneSurface clipper) {
+            clipper.GetClipParticipation(out IEnumerable<Guid>? objects, out IEnumerable<int>? layers, out _);
+            return Conversions.Rows(objects).Bind(id => Links((RelationKind.ClipsObject, id)))
+                + Conversions.Rows(layers).Bind(index => Links((RelationKind.ClipsLayer, index)));
+        }
+    }
+
+    private static Seq<ArchiveAssetLink> AssetLinks(ComponentIdentity owner, ModelComponent row)
+        => (row switch {
+            Material material => References.MaterialPaths(material).Map(static path => (path.Full, path.Relative)),
+            InstanceDefinitionGeometry { IsLinkedType: true } definition => Seq(References.LinkedPath(definition)),
+            File3dmRenderTexture texture => Seq((Conversions.Present(texture.Filename), Option<string>.None)),
+            BitmapEntry bitmap => Seq((Conversions.Present(bitmap.FileName), Option<string>.None)),
+            File3dmEmbeddedFile embedded => Seq((Conversions.Present(embedded.Filename), Option<string>.None)),
+            _ => [],
+        }).Choose(path => Conversions.Present((path.Item1 || path.Item2).IsSome, new ArchiveAssetLink(owner, path.Item1, path.Item2))).Strict();
 }

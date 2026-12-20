@@ -59,8 +59,6 @@ namespace rhino::interactive::scene {
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-enum class Operand : std::uint8_t { leaf, component, placed, part, binary };
-
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
 inline constexpr auto coordinates = static_cast<std::uint32_t>(sizeof(rhino_place) / sizeof(rhino_scalar));
@@ -112,6 +110,20 @@ struct Refresh_rows {
     std::vector<std::uint32_t> primitives{};
 };
 
+struct Program_reads {
+    std::flat_set<std::uint32_t> parts;
+    std::flat_set<std::uint32_t> components;
+    std::uint64_t digest{};
+    bool sights{};
+    bool measures{};
+    bool varies{};
+};
+
+struct Programs {
+    ankerl::unordered_dense::map<std::uint64_t, Program_reads> reads;
+    std::flat_set<std::uint32_t> measured;
+};
+
 struct Style_spans {
     std::array<double, std::extent_v<decltype(rhino_style::states)>> states;
     double leave;
@@ -143,8 +155,11 @@ struct Rows {
     std::vector<ON_UUID> objects;
     std::vector<rhino_inset_layer> inset_layers;
     std::vector<std::uint32_t> inset_geometry;
+    std::vector<double> dashes;
     std::vector<Font> fonts;
     std::vector<Geometry> geometries;
+    ankerl::unordered_dense::map<std::uint64_t, std::uint32_t> part_ids;
+    ankerl::unordered_dense::map<std::uint64_t, std::uint32_t> component_ids;
     std::flat_map<std::array<std::uint32_t, 3U>, std::shared_ptr<viewport::Drawing>> drawings{};
     ankerl::unordered_dense::map<std::uint64_t, ON_wString> strings;
     std::vector<std::uint32_t> owners;
@@ -171,11 +186,25 @@ struct Rows {
     bool referencing{};
     bool tracks_pointer{};
 
+    auto part_index(std::uint64_t id) const noexcept -> std::optional<std::uint32_t> { return index_of(part_ids, id); }
+
+    auto component_index(std::uint64_t id) const noexcept -> std::optional<std::uint32_t> { return index_of(component_ids, id); }
+
+    auto dash_of(rhino_range range) const noexcept -> std::optional<std::span<const double>> {
+        return range.count != 0U ? std::optional{std::span<const double>{dashes}.subspan(range.first, range.count)} : range.first != 0U ? std::optional{std::span<const double>{}} : std::nullopt;
+    }
+
     static constexpr auto drawing_key(rhino_handle handle) noexcept { return std::array{handle.pool, handle.generation, handle.index}; }
 
     auto drawing(rhino_handle handle) const noexcept -> std::optional<viewport::Drawing&> {
         const auto found = drawings.find(drawing_key(handle));
         return found == drawings.end() ? std::nullopt : std::optional<viewport::Drawing&>{*found->second};
+    }
+
+private:
+    static auto index_of(const ankerl::unordered_dense::map<std::uint64_t, std::uint32_t>& indices, std::uint64_t id) noexcept -> std::optional<std::uint32_t> {
+        const auto found = indices.find(id);
+        return found == indices.end() ? std::nullopt : std::optional{found->second};
     }
 };
 
@@ -189,8 +218,11 @@ struct Value {
     Clock::time_point changed{};
     rhino_transition transition{};
     double duration{};
+    bool external{};
 
     auto rested(double at) const -> Value { return {.current = at, .initial = at, .requested = at, .from = at, .changed = changed, .transition = transition}; }
+
+    auto accepted(double at) const -> Value { return {.current = at, .initial = initial, .requested = requested, .from = at, .changed = changed, .transition = transition, .external = external}; }
 };
 
 struct Active_edit {
@@ -251,7 +283,7 @@ struct List_snapshot {
     std::uint64_t revision{};
     std::uint64_t defined{};
     Clock::time_point settled{};
-    std::flat_map<std::uint32_t, Clock::time_point> bursts{};
+    std::flat_map<std::array<std::uint32_t, 2>, Clock::time_point> bursts{};
     std::optional<Clock::time_point> left{};
     Interaction interaction{};
 };
@@ -509,9 +541,10 @@ auto plane_at(std::invocable<std::size_t> auto component) -> ON_Plane {
 
 // --- [SCALARS]
 
+template <std::invocable<const rhino_scalar&> Visit>
 struct Scalar_walk {
-    std::reference_wrapper<const Rows> rows;
-    std::function<void(const rhino_scalar&)> visit;
+    const Rows& rows;
+    Visit visit;
 
     template <typename... Nodes>
         requires(sizeof...(Nodes) > 1U)
@@ -523,7 +556,7 @@ struct Scalar_walk {
 
     auto operator()(const rhino_scalar& scalar) const -> void { visit(scalar); }
 
-    auto operator()(const rhino_range& scalars) const -> void { (*this)(slice(rows.get().scalars, scalars)); }
+    auto operator()(const rhino_range& scalars) const -> void { (*this)(slice(rows.scalars, scalars)); }
 
     auto operator()(const values::One_of<rhino_place, rhino_join, rhino_part, rhino_readout_run, rhino_state_style, rhino_sector, rhino_burst, rhino_image> auto& row) const -> void {
         fields_of<rhino_place, rhino_paint>(row);
@@ -532,25 +565,25 @@ struct Scalar_walk {
     auto operator()(const values::One_of<rhino_rail, rhino_graduation, rhino_stop, rhino_path, rhino_field> auto& row) const -> void { fields_of<rhino_range>(row); }
 
     auto operator()(const rhino_motion& motion) const -> void {
-        (*this)(motion.origin, motion.spans, slice(rows.get().rails, rides(motion) ? rhino_range{.first = motion.rail, .count = 1U} : rhino_range{}));
+        (*this)(motion.origin, motion.spans, slice(rows.rails, rides(motion) ? rhino_range{.first = motion.rail, .count = 1U} : rhino_range{}));
     }
 
-    auto operator()(const rhino_paint& paint) const -> void { (*this)(paint.at, paint.color_components, slice(rows.get().stops, paint.stops)); }
+    auto operator()(const rhino_paint& paint) const -> void { (*this)(paint.at, paint.color_components, slice(rows.stops, paint.stops)); }
 
-    auto operator()(const rhino_gradient& gradient) const -> void { (*this)(gradient.from, gradient.to, gradient.repeat, slice(rows.get().stops, gradient.stops)); }
+    auto operator()(const rhino_gradient& gradient) const -> void { (*this)(gradient.from, gradient.to, gradient.repeat, slice(rows.stops, gradient.stops)); }
 
     auto operator()(const rhino_style& style) const -> void { (*this)(style.preview, style.states); }
 
-    auto operator()(const rhino_ruler& ruler) const -> void { (*this)(ruler.drawn_from, ruler.drawn_to, rows.get().rails[ruler.rail], slice(rows.get().graduations, ruler.graduations)); }
+    auto operator()(const rhino_ruler& ruler) const -> void { (*this)(ruler.drawn_from, ruler.drawn_to, rows.rails[ruler.rail], slice(rows.graduations, ruler.graduations)); }
 
-    auto operator()(const rhino_label& label) const -> void { (*this)(label.at, label.along, slice(rows.get().rails, label.rail), slice(rows.get().readout_runs, label.readout)); }
+    auto operator()(const rhino_label& label) const -> void { (*this)(label.at, label.along, slice(rows.rails, label.rail), slice(rows.readout_runs, label.readout)); }
 
     auto operator()(const rhino_inset& inset) const -> void { (*this)(inset.center, inset.anchor, inset.zoom, inset.radius, inset.edge, inset.minimum, inset.section, inset.camera_axes); }
 
     auto operator()(const values::One_of<rhino_geometry_primitive, rhino_shape, rhino_uuid> auto&) const -> void {}
 
     auto operator()(const Primitive& primitive) const -> void {
-        (*this)(slice(rows.get().gradients, primitive.fill));
+        (*this)(slice(rows.gradients, primitive.fill));
         primitive.shape.visit(std::cref(*this));
     }
 
@@ -588,7 +621,7 @@ inline auto style_of(const Reader& reader, std::uint32_t style) noexcept -> cons
 
 inline auto spans_of(const Rows& rows, const rhino_style& style) noexcept -> const Style_spans& { return rows.style_spans[static_cast<std::size_t>(&style - rows.styles.data())]; }
 
-inline auto lettering_of(const Reader& reader) -> const Lettering& { return reader.evaluation().refreshed->values.lettering; }
+inline auto lettering_of(const Reader& reader) -> const Lettering& { return reader.evaluation().refreshed->lettering; }
 
 // --- [HOSTS]
 
@@ -625,11 +658,7 @@ constexpr auto refused_in(rhino_display_pool pool, std::uint32_t row = 0U) noexc
     return [pool, row](values::Rhino_error error) noexcept { return Refusal{.error = error, .pool = pool, .row = row}; };
 }
 
-constexpr auto error_of(const Refusal& refusal) noexcept -> values::Rhino_error { return refusal.error; }
-
-auto operand_of(rhino_operation_kind kind) noexcept -> Operand;
-
-auto measure_programs(Rows rows) -> std::expected<Rows, Refusal>;
+auto measure_programs(Rows& rows) -> std::expected<Programs, Refusal>;
 
 auto validate_list_rows(const decltype(viewport::Displays::drawings)& drawings, const rhino_display_list& list, std::optional<const Rows&> prior) -> std::expected<Rows, Refusal>;
 
@@ -649,13 +678,13 @@ auto settle(List& list, Clock::time_point now) -> void;
 
 auto release(Scene& state, rhino_handle handle) -> std::expected<void, values::Rhino_error>;
 
-auto add_list(Scene& state, const rhino_display_list& spec, rhino_display_callbacks callbacks, Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;
+auto add_list(Scene& state, const rhino_display_list& spec, rhino_display_callbacks callbacks, Clock::time_point now, std::optional<rhino_refused_row&> detail)
+    -> std::expected<rhino_handle, values::Rhino_error>;
 
-auto define_list(Scene& state, rhino_handle handle, const rhino_display_list& spec, Clock::time_point now) -> std::expected<void, values::Rhino_error>;
+auto define_list(Scene& state, rhino_handle handle, const rhino_display_list& spec, Clock::time_point now, std::optional<rhino_refused_row&> detail) -> std::expected<void, values::Rhino_error>;
 
-auto read_refusal(const Scene& state, const rhino_display_list& spec) -> std::expected<rhino_refused_row, values::Rhino_error>;
-
-auto set_list_values(Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now)
+auto set_list_values(
+    Scene& state, rhino_handle handle, std::uint32_t first, std::span<const double> given, rhino_transition transition, Clock::time_point now, std::optional<const rhino_value_samples&> sampled)
     -> std::expected<void, values::Rhino_error>;
 
 auto read_list_bounds(Scene& state, rhino_handle handle, Clock::time_point now) -> std::expected<rhino_bounding_box, values::Rhino_error>;

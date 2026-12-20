@@ -43,7 +43,7 @@ public sealed class FlatteningTests {
         using PlaneSurface sheet = new(Plane.WorldYZ, new Interval(0, 8), new Interval(0, 5));
         using Point pin = new(new Point3d(0, 1, 1));
         using LineCurve seam = new(pin.Location, new Point3d(0, 5, 4));
-        FlatShapes flat = await RhinoHost.RunAsync(new Flattening.Unrolled { Explode = Some(0d) }
+        using FlatShapes flat = await RhinoHost.RunAsync(new Flattening.Unrolled { Explode = Some(0d) }
             .Run(ModelGrid.Model, new FlatteningSubject(sheet) { Marks = [pin, seam] }));
         (GeometryBase mark, Option<int> source) = Assert.Single(flat.Marks, static row => row.Mark is Curve);
         Assert.Equal(Some(1), source);

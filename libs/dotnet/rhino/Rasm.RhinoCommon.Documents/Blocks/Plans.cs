@@ -41,7 +41,7 @@ public closed record PlannedMember {
             from actual in use(() => stored.Attributes.Duplicate())
             from matched in IO.lift(() => {
                 (expected.ObjectId, actual.ObjectId) = (Guid.Empty, Guid.Empty);
-                if (!EditStage.Same(expected, actual))
+                if (!ComponentContent.Same(expected, actual))
                     return false;
 
                 Vector3d offset = Point3d.Origin - origin;

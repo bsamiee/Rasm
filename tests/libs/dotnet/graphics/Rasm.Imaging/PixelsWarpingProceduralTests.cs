@@ -6,6 +6,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Testing;
+using SixLabors.ImageSharp.PixelFormats;
 using UnitsNet;
 using Xunit;
 
@@ -75,33 +76,26 @@ public sealed class PixelsWarpingProceduralTests {
             Assert.Equal(9d, distance.Pixels(rotated), 1e-6d);
         });
 
-    public static TheoryData<string, byte[], float[], float> Rows
-        => [
-            (PixelLayout.Bgra32.Key, [64, 128, 255, 192], [1f, 128f / 255f, 64f / 255f, 192f / 255f], 0f),
-            (PixelLayout.Rgba32.Key, [255, 128, 64, 192], [1f, 128f / 255f, 64f / 255f, 192f / 255f], 0f),
-            (PixelLayout.Argb32.Key, [192, 255, 128, 64], [1f, 128f / 255f, 64f / 255f, 192f / 255f], 0f),
-            (PixelLayout.Bgr24.Key, [64, 128, 255], [1f, 128f / 255f, 64f / 255f, 1f], 1f),
-            (PixelLayout.Rgb24.Key, [255, 128, 64], [1f, 128f / 255f, 64f / 255f, 1f], 1f),
-            (PixelLayout.Rgb48.Key, MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384]).ToArray(), [1f, 32768f / 65535f, 16384f / 65535f, 1f], 1f),
-            (PixelLayout.Rgba64.Key, MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384, 65535]).ToArray(), [1f, 32768f / 65535f, 16384f / 65535f, 1f], 0f),
-            (PixelLayout.HalfVector4.Key, MemoryMarshal.AsBytes([(Half)2f, (Half)0.25f, (Half)0.75f, (Half)1f]).ToArray(), [2f, 0.25f, 0.75f, 1f], 0f),
-            (PixelLayout.RgbaVector.Key, MemoryMarshal.AsBytes([-0.5f, 0.25f, 2f, 0.5f]).ToArray(), [-0.5f, 0.25f, 2f, 0.5f], 0f),
-        ];
-
-    [Theory]
-    [MemberData(nameof(Rows))]
-    public void ABottomUpRasterSkipsPaddingWithoutChangingChannelOrderOrClampingLight(string layoutKey, byte[] pixel, float[] first, float lastAlpha) {
-        Assert.True(PixelLayout.TryGet(layoutKey, out PixelLayout? layout));
-        byte[] buffer = [.. new byte[pixel.Length], .. Enumerable.Repeat(byte.MaxValue, 7), .. pixel];
-        int stride = buffer.Length - pixel.Length;
+    [Fact]
+    public void ABottomUpRasterSkipsPaddingWithoutChangingChannelOrderOrClampingLight() {
         PixelExtent size = PixelExtent.Validated(1, 2).ThrowIfFail();
-        GCHandle handle = GCHandle.Alloc(buffer, GCHandleType.Pinned);
-        try {
-            PixelFrame frame = PixelFrame.From(handle.AddrOfPinnedObject() + stride, -stride, Point.Empty, size, size, layout, new PixelContent.Values());
+        Vector4 rgba = new(1f, 128f / 255f, 64f / 255f, 192f / 255f);
+        Vector4 rgb = rgba with { W = 1f };
+        Vector4 wide = new(1f, 32768f / 65535f, 16384f / 65535f, 1f);
+        Read<Bgra32>([64, 128, 255, 192], rgba, 0f);
+        Read<Rgba32>([255, 128, 64, 192], rgba, 0f);
+        Read<Argb32>([192, 255, 128, 64], rgba, 0f);
+        Read<Bgr24>([64, 128, 255], rgb, 1f);
+        Read<Rgb24>([255, 128, 64], rgb, 1f);
+        Read<Rgb48>(MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384]), wide, 1f);
+        Read<Rgba64>(MemoryMarshal.AsBytes<ushort>([65535, 32768, 16384, 65535]), wide, 0f);
+        Read<HalfVector4>(MemoryMarshal.AsBytes([(Half)2f, (Half)0.25f, (Half)0.75f, (Half)1f]), new Vector4(2f, 0.25f, 0.75f, 1f), 0f);
+        Read<RgbaVector>(MemoryMarshal.AsBytes([-0.5f, 0.25f, 2f, 0.5f]), new Vector4(-0.5f, 0.25f, 2f, 0.5f), 0f);
 
-            Expect.Close([new Vector4(first), new Vector4(0f, 0f, 0f, lastAlpha)], MemoryMarshal.Cast<float, Vector4>(frame.Block), 1e-5f);
-        } finally {
-            handle.Free();
+        void Read<TPixel>(ReadOnlySpan<byte> pixel, Vector4 first, float lastAlpha) where TPixel : unmanaged, IPixel<TPixel> {
+            byte[] buffer = [.. new byte[pixel.Length], .. Enumerable.Repeat(byte.MaxValue, 7), .. pixel];
+            PixelFrame frame = PixelFrame.From<TPixel>(buffer, pixel.Length - buffer.Length, size, new PixelContent.Values());
+            Expect.Close([first, new Vector4(0f, 0f, 0f, lastAlpha)], MemoryMarshal.Cast<float, Vector4>(frame.Block), 1e-5f);
         }
     }
 
@@ -173,8 +167,8 @@ public sealed class PixelsWarpingProceduralTests {
                 ImageFilter.BokehGather gather = Assert.IsType<ImageFilter.BokehGather>(Assert.IsType<PixelPass.Filtered>(Assert.Single(picture.ToSeq())).Filter);
                 return Assert.IsType<PositionalOperation.BokehDepth>(Assert.IsType<PixelPass.Positional>(gather.Radius).Operation).FocusDistance;
             },
-            Fail: error => {
-                _ = Expect.FailedReason(Fin.Fail<Option<PixelPass>>(error), ImagingReason.Range);
+            Fail: _ => {
+                Expect.FailedReason(adjusted, ImagingReason.Range);
                 return null;
             });
 

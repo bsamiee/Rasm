@@ -1,9 +1,11 @@
+using Rasm.RhinoCommon.Widgets.Interaction;
 using System.Globalization;
 using System.Numerics;
+using Arches.Arcades;
 using Arches.Masonry;
 using Arches.Profiles;
-using Arches.Widgets;
-using Rasm.Geometry;
+using Arches.Viewport;
+using Rasm.Geometry.Statics;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -13,15 +15,14 @@ using Rasm.RhinoCommon.Documents.Tables;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI.Styling;
-using Rasm.RhinoCommon.Widgets;
-using Rasm.Traversals;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Interfaces;
+using Rasm.Traversals;
 using Rhino;
-using Rhino.Commands;
 using Rhino.Collections;
+using Rhino.Commands;
 using Rhino.DocObjects;
 using Rhino.Input.Custom;
 
@@ -67,10 +68,10 @@ internal static class ArchEditing {
             Filter = Some<GetObjectGeometryFilter>(static (found, _, _) => Owner(found).IsNone), PreSelect = false,
             DeselectAllBeforePostSelect = false, UnselectObjectsOnExit = true,
         }, static picks => Scopes.Acquired(Calls.Of(() => picks[0].Curve())).Bind(curve => IO.lift(() => ArchRail.Of(curve))).Bracket()).Ask(doc)
-            .Bind(rail => written(new Commit<ArchState>("Bays along a curve", state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Bind(state.Fitted))))) {
+            .Bind(rail => written(new Commit<ArchState>("Bays along a curve", state => state.Arch.Rowed(state.Arch.Row with { Rail = Some(rail) }).Map(state.With))))) {
             Name = AlongCurve,
         },
-        new Update<ArchState>(static state => state.Arch.Rowed(state.Arch.Row with { Rail = None }).Bind(state.Fitted)) {
+        new Update<ArchState>(static state => state.Arch.Rowed(state.Arch.Row with { Rail = None }).Map(state.With)) {
             Name = Straight, Shown = static state => state.Arch.Row.Rail.IsSome,
         },
     ];
@@ -116,11 +117,10 @@ internal static class ArchEditing {
     public static CommandDefinition Stones { get; } = new("ArchStones", new CommandInput.Document(static run =>
         (from request in StoneSelection(run)
          from tolerances in Tolerances.Read(run.Document, Space.Model)
-         from cut in request.Ids.MapM(id => Cut(run.Document, tolerances, id, request.Output.KeepOriginal))
-         let said = Said(cut.Sum(static held => held.Stones.Count))
          let format = RhinoQuantities.Of(run.Document, coordinates: true)
          let volume = new Notation.Spatial { Power = 3 }
-         from prepared in cut.MapM(held => Prepared(held, value => format.Write(volume, value)))
+         from prepared in request.Ids.MapM(id => Cut(run.Document, tolerances, id, request.Output.KeepOriginal, value => format.Write(volume, value)))
+         let said = Said(prepared.Sum(static held => held.Members.Count))
          from placed in run.Commit(said, EditTransaction.Run(transaction =>
              from pieces in prepared.MapM(held => Loosened(run.Document, transaction, held.Source, held.Name, held.Members))
              from selected in Selected(run.Document, pieces.Flatten().Strict())
@@ -136,31 +136,29 @@ internal static class ArchEditing {
             _ => string.Create(CultureInfo.InvariantCulture, $"{count} stones, grouped and numbered"),
         };
 
-    private static IO<(RhinoObject Object, Seq<RhinoObject> Members, Arch Arch, Seq<Brep> Stones)> Cut(RhinoDoc doc, Tolerances tolerances, Guid id, bool keep)
-        => from held in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)).OnMainThread
-           from arch in IO.lift(() => Arch.Definition.State(held)).OnMainThread
+    private static IO<(Seq<RhinoObject> Source, string Name, Seq<GeometryPair> Members)> Cut(
+        RhinoDoc doc, Tolerances tolerances, Guid id, bool keep, Func<double, string> measured)
+        => from owner in IO.lift(() => Conversions.Required(doc.Objects.FindId(id), subject: id)).OnMainThread
+           from arch in IO.lift(() => Arch.Definition.State(owner)).OnMainThread
            from linked in IO.lift(() => Fault.Unless(keep || !WallOpening.CutExists(doc, id, arch), ArchReason.OpeningHeld, id)).OnMainThread
-           from members in IO.lift(() => keep ? Seq<RhinoObject>() : Arch.Definition.ObjectIds(held).Traverse(piece => Conversions.Required(doc.Objects.FindId(piece), subject: piece)
-               .Bind(member => Fault.Unless(member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
-                   .Exists(static layer => layer.IsVisible && !layer.IsLocked), RhinoReason.Unwritable, piece).Map(_ => member))).As()).OnMainThread
+           from members in IO.lift(() => keep ? Seq<RhinoObject>() : Arch.Definition.ObjectIds(owner)
+               .Traverse(piece => Conversions.Required(doc.Objects.FindId(piece), subject: piece).Bind(member =>
+                   Fault.Unless(member.IsNormal && !member.IsReference && Optional(doc.Layers.FindIndex(member.Attributes.LayerIndex))
+                       .Exists(static layer => layer.IsVisible && !layer.IsLocked), RhinoReason.Unwritable, piece).Map(_ => member))).As()).OnMainThread
+           from form in IO.lift(arch.Section.ToFin(Fault.Of(ArchReason.NoStones, id)))
            from stones in Scopes.Acquired(ArchGeometry.Stones(tolerances, arch))
-           select (held, members, arch, stones.Values);
-
-    private static IO<(Seq<RhinoObject> Source, string Name, Seq<GeometryPair> Members)> Prepared(
-        (RhinoObject Object, Seq<RhinoObject> Members, Arch Arch, Seq<Brep> Stones) cut, Func<double, string> measured)
-        => from form in IO.lift(cut.Arch.Section.ToFin(Fault.Of(ArchReason.NoStones, cut.Object.Id)))
-           let faces = ArchGeometry.Faces(cut.Arch, form).Strict()
-           from order in IO.lift(() => Fault.Unless(cut.Stones.Count == cut.Arch.Row.Bays * faces.Count, RhinoReason.Mismatched, cut.Object.Id))
-           from source in Scopes.Acquired(Calls.Of(() => cut.Object.Attributes.Duplicate()).OnMainThread)
-           let profile = source.Name is { Length: > 0 } name ? name : cut.Arch.Shape.Type.Title
+           let faces = ArchGeometry.Faces(arch, form).Strict()
+           from order in IO.lift(() => Fault.Unless(stones.Values.Count == arch.Row.Bays * faces.Count, RhinoReason.Mismatched, id))
+           from source in Scopes.Acquired(Calls.Of(() => owner.Attributes.Duplicate()).OnMainThread)
+           let profile = source.Name is { Length: > 0 } name ? name : arch.Shape.Type.Title
            let numbered = StoneOrder(form, faces)
-           let indices = toSeq(Enumerable.Range(0, cut.Arch.Row.Bays)).Bind(bay => numbered.Map(index => bay * faces.Count + index)).Strict()
+           let indices = toSeq(Enumerable.Range(0, arch.Row.Bays)).Bind(bay => numbered.Map(index => bay * faces.Count + index)).Strict()
            from attributes in Scopes.Acquired(Scopes.Transfer(indices.Map((index, ordinal) =>
-               IO.lift(() => cut.Stones[index].GetVolume() is > 0d and < double.PositiveInfinity and var volume
-                   ? Fin.Succ(volume) : Fault.Of(RhinoReason.Unreadable, cut.Object.Id, index))
-                   .Bind(volume => IO.lift(() => StoneData(cut.Arch, form, faces, index, volume))
-                       .Bind(data => Numbered(source, ordinal + 1, measured(volume), data))))))
-           select (cut.Members, $"{profile} stones", indices.Zip(attributes, (index, data) => new GeometryPair(cut.Stones[index], data)).Strict());
+               IO.lift(() => stones.Values[index].GetVolume() is > 0d and < double.PositiveInfinity and var volume
+                   ? StoneData(arch, form, faces, index, volume).Map(data => (Data: data, Volume: volume))
+                   : Fault.Of(RhinoReason.Unreadable, id, index))
+                   .Bind(held => Numbered(source, ordinal + 1, measured(held.Volume), held.Data)))))
+           select (members, $"{profile} stones", indices.Zip(attributes, (index, data) => new GeometryPair(stones.Values[index], data)).Strict());
 
     internal static Seq<int> StoneOrder(RingSection section, Seq<Seq<Complex>> faces) {
         int stones = section.Stones.Count;

@@ -124,14 +124,12 @@ public sealed class EmptySequenceRule() : CompilationStartAnalyzer(Descriptors.E
     private static ImmutableArray<ISymbol> Operators(CompilationStart host, params string[] names) => host.Members([.. names.Select(static name => $"O:{typeof(Enumerable).FullName}.{name}")]);
 
     private static bool TestsNull(IPatternOperation pattern)
-        => pattern switch {
-            INegatedPatternOperation { Pattern: var inner } => TestsNull(inner),
-            IBinaryPatternOperation { LeftPattern: var left, RightPattern: var right } => TestsNull(left) || TestsNull(right),
+        => TypePatterns.Components(pattern).Any(static part => part switch {
             IConstantPatternOperation { Value: var value } => IsNullConstant(value),
             IRecursivePatternOperation { DeconstructionSubpatterns.IsEmpty: true, PropertySubpatterns.IsEmpty: true, MatchedType: var type, InputType: var input }
                 => SymbolEqualityComparer.Default.Equals(type, input),
             _ => false,
-        };
+        });
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -199,10 +197,8 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
                 : null;
 
         internal IMethodSymbol? ForwardedSibling(IMethodSymbol method, CancellationToken token)
-            => _forwardedSiblings.GetOrAdd(method.OriginalDefinition, declaration => (
-                from reference in declaration.DeclaringSyntaxReferences
-                select Ownership.Block(host.Operation(reference.GetSyntax(token), token)))
-                .OfType<IBlockOperation>().Select(body => TestedTryMethod(body, declaration)).OfType<IMethodSymbol>().FirstOrDefault());
+            => _forwardedSiblings.GetOrAdd(method.OriginalDefinition, declaration =>
+                SourceOperations.Block(host.Declaration(declaration, token)) is { } body ? TestedTryMethod(body, declaration) : null);
 
         private IMethodSymbol? RefusedSibling(IOperation operation, IMethodSymbol method, OperationAnalysisContext analysis)
             => (operation is IPropertyReferenceOperation { Instance: not null, Arguments: [_] }
@@ -382,7 +378,7 @@ public sealed class TrySiblingRule() : CompilationStartAnalyzer(Descriptors.TryS
         });
 
     private static IInvocationOperation? CallTaking(IAnonymousFunctionOperation function)
-        => function.Parent is IDelegateCreationOperation { Parent: IArgumentOperation { Parent: IInvocationOperation call } } ? call : null;
+        => SourceOperations.DelegateArgument(function) is { Parent: IInvocationOperation call } ? call : null;
 
     private static IOperation? ElementSource(IOperation element)
         => element switch {

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -10,18 +11,36 @@ namespace Taraz.Rhino.RhinoCommon;
 // --- [SERVICES] ------------------------------------------------------------------------
 
 file sealed class CallerDocuments(CompilationStart host, RhinoCommonSymbols sdk) {
+    private readonly ConcurrentDictionary<ISymbol, ImmutableArray<ISymbol>> _paths = new(SymbolEqualityComparer.Default);
+
     private readonly INamedTypeSymbol? _eventArguments = host.Type(typeof(EventArgs));
 
-    private readonly ImmutableArray<ITypeSymbol> _tables = [.. sdk.Objects.Select(MemberType).SelectMany(BaseTypesAndSelf)];
+    private readonly ImmutableArray<ITypeSymbol> _tables = [.. sdk.Objects.Select(MemberType).SelectMany(BaseTypesAndSelf).Where(static type => type.SpecialType is not SpecialType.System_Object)];
+
+    internal ImmutableArray<ISymbol> DocumentlessOverloads { get; } = [
+        .. from active in host.Members(
+               "O:Rhino.RhinoApp.RunScript", "O:Rhino.RhinoApp.SetFocusToMainWindow",
+               "O:Rhino.UI.StatusBar.ShowProgressMeter", "O:Rhino.UI.StatusBar.UpdateProgressMeter", "O:Rhino.UI.StatusBar.HideProgressMeter",
+               "O:Rhino.UI.Panels.ClosePanel", "O:Rhino.UI.DrawingUtilities.CreateMeshPreviewImage",
+               "O:Rhino.Input.RhinoGet.GetPointOnMesh", "O:Rhino.Render.RenderContentType.NewContentFromTypeId").OfType<IMethodSymbol>()
+           where active.ContainingType.GetMembers(active.Name).OfType<IMethodSymbol>().Any(overload
+               => overload.Parameters.Length == active.Parameters.Length + 1 && overload.Arity == active.Arity && overload.IsStatic == active.IsStatic
+               && SymbolEqualityComparer.Default.Equals(overload.ReturnType, active.ReturnType)
+               && overload.Parameters.Any(document => (document.Type.SpecialType is SpecialType.System_UInt32 || IsSame(document.Type, sdk.Document))
+                   && overload.Parameters.Remove(document).Zip(active.Parameters, static (parameter, counterpart)
+                       => parameter.RefKind == counterpart.RefKind && SymbolEqualityComparer.Default.Equals(parameter.Type, counterpart.Type)).All(static isSame => isSame)))
+           select active,
+    ];
 
     // --- [PATHS]
 
-    internal ImmutableArray<ISymbol> ParameterPath(IOperation operation, ISymbol member) {
-        ImmutableArray<IOperation> functions = [.. Iterate(CallGraph.EnclosingFunction(operation), CallGraph.EnclosingFunction)];
-        return functions.Select(static ISymbol (function) => function is IAnonymousFunctionOperation lambda ? lambda.Symbol : ((ILocalFunctionOperation)function).Symbol).Append(member)
-            .Take(functions.TakeWhile(RunsInCaller).Count() + 1).Select(DeclaredPath)
-            .Where(static path => path.IsDefault || !path.IsEmpty).DefaultIfEmpty([]).First();
-    }
+    internal ImmutableArray<ISymbol> ParameterPath(IOperation operation, ISymbol member)
+        => CallGraph.EnclosingFunction(operation) is { } function
+            ? _paths.GetOrAdd(function is IAnonymousFunctionOperation lambda ? lambda.Symbol : ((ILocalFunctionOperation)function).Symbol, DeclaredPath) switch {
+                { IsDefault: false, IsEmpty: true } when RunsInCaller(function) => ParameterPath(function, member),
+                var path => path,
+            }
+            : _paths.GetOrAdd(member, DeclaredPath);
 
     private ImmutableArray<ISymbol> DeclaredPath(ISymbol owner) {
         if (owner is not IMethodSymbol { Parameters: { IsEmpty: false } parameters, ContainingType: { } containingType }) return [];
@@ -45,8 +64,9 @@ file sealed class CallerDocuments(CompilationStart host, RhinoCommonSymbols sdk)
         => function switch {
             IAnonymousFunctionOperation { Symbol.IsStatic: false } => ExplicitParent(function) is IDelegateCreationOperation creation
                 && ExplicitParent(creation) is IArgumentOperation { Parent: IInvocationOperation { TargetMethod: var method } }
-                && (IsOneOf(method, sdk.BlockingDispatchers) || !(method.ReturnsVoid || method.ReturnType.SpecialType is SpecialType.System_IDisposable
-                    || method.ReturnType.AllInterfaces.Any(static contract => contract.SpecialType is SpecialType.System_IDisposable))),
+                && (IsOneOf(method, sdk.BlockingDispatchers) || !(sdk.Workers.Contains(method) || method.ReturnsVoid
+                    || method.ReturnType.SpecialType is SpecialType.System_IDisposable or SpecialType.System_Collections_Generic_IEnumerable_T
+                    || method.ReturnType.AllInterfaces.Any(static contract => contract.SpecialType is SpecialType.System_IDisposable or SpecialType.System_Collections_Generic_IEnumerable_T))),
             ILocalFunctionOperation { Symbol: { IsStatic: false } local }
                 => !Root(function).Descendants().Any(operation => operation is IMethodReferenceOperation { Method: var method } && IsSame(method, local)),
             _ => false,
@@ -58,7 +78,11 @@ file sealed class CallerDocuments(CompilationStart host, RhinoCommonSymbols sdk)
         => flow.Before(operation, step => step is IInvocationOperation { TargetMethod: var method } && IsOneOf(method, sdk.Headless)) is ([var creation], false)
             && (FirstAncestor<IVariableDeclaratorOperation>(creation)?.Symbol
                 ?? (ExplicitParent(creation) is ISimpleAssignmentOperation { Target: ILocalReferenceOperation reference } ? reference.Local : null)) is { } local
-            && IsSame(local.Type, sdk.Document)
+            && IsSame(local.Type, sdk.Document) && operation.SemanticModel?.LookupSymbols(operation.Syntax.SpanStart, name: local.Name).Any(symbol => IsSame(symbol, local)) is true
+            && flow.Before(operation, step => step == creation || (step is ISimpleAssignmentOperation write && write.Value != creation && IsSame(Variable(write.Target), local))
+                || (step is IInvocationOperation { Instance: { } receiver, TargetMethod: var method } && IsSame(receiver.Type, sdk.Document)
+                    && OverridesOrImplements(method, member => IsOneOf(member, sdk.Disposals))
+                    && flow.ReachingDefinitions(receiver).Any(owner => owner.Syntax == creation.Syntax))).Nearest is [var nearest] && nearest == creation
             ? (local, creation)
             : null;
 
@@ -73,18 +97,21 @@ file sealed class CallerDocuments(CompilationStart host, RhinoCommonSymbols sdk)
 
     // --- [CONDITIONS]
 
-    internal bool ProvesActive(IOperation condition, bool outcome, DataFlow flow)
-        => DataFlow.Compared(condition, sdk.Equalities) is (var left, var right, var equal) && equal == outcome && !IsNullConstant(left) && !IsNullConstant(right)
-        && flow.Identity(left).Concat(flow.Identity(right)).OfType<ISymbol>().Any(part => IsOneOf(part, sdk.ActiveDocument));
+    internal bool IsActive(IOperation site, IOperation creation, DataFlow flow) {
+        IOperation? Origin(IOperation value)
+            => flow.ReachingDefinitions(value, step => step is IPropertyReferenceOperation { Instance: var owner, Property: var serial } && IsOneOf(serial, sdk.Serials) ? owner : null)
+                is [var document] ? document : null;
+        bool Compared(IOperation left, IOperation right) => Origin(left)?.Syntax == creation.Syntax && Origin(right) is { } read && IsOneOf(TargetSymbol(read), sdk.ActiveDocument);
+        return (flow.Before(site, step => step is ISimpleAssignmentOperation write && IsOneOf(TargetSymbol(write.Target), sdk.ActiveDocument)) is ( { IsEmpty: false } writes, false)
+                && writes.All(write => write is ISimpleAssignmentOperation set && Origin(set.Value)?.Syntax == creation.Syntax))
+            || flow.Guarded(site, (condition, outcome) => DataFlow.Compared(condition, sdk.Equalities) is (var left, var right, var equal)
+                && equal == outcome && (Compared(left, right) || Compared(right, left)));
+    }
 
     internal bool ProvesMissing(IOperation condition, bool outcome, ImmutableArray<ISymbol> path, DataFlow flow)
         => (SkipConversions(condition) switch {
             IIsNullOperation { Operand: var tested } when outcome => tested,
-            IConstantPatternOperation { Value: var constant } pattern when outcome && IsNullConstant(constant) => MatchedValue(pattern),
-            IPatternOperation { InputType: var input, NarrowedType: var narrowed } pattern when !outcome && IsSame(narrowed, input)
-                && pattern is IDeclarationPatternOperation or ITypePatternOperation or IRecursivePatternOperation {
-                    PropertySubpatterns.IsEmpty: true, DeconstructionSubpatterns.IsEmpty: true,
-                } => MatchedValue(pattern),
+            IPatternOperation pattern when RhinoCommonSymbols.NullPatternPolarity(pattern) == outcome => MatchedValue(pattern),
             var test when DataFlow.Compared(test, sdk.Equalities) is (var left, var right, var equal) && equal == outcome && IsNullConstant(left) != IsNullConstant(right)
                 => IsNullConstant(left) ? right : left,
             _ => null,
@@ -120,7 +147,7 @@ public sealed class ActiveDocumentRule() : CompilationStartAnalyzer(Descriptors.
         RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
         if (sdk.Document is null) return [];
 
-        CallerDocuments documents = new(host, sdk);
+        CallerDocuments documents = host.Table(start => new CallerDocuments(start, sdk));
         ImmutableArray<IMethodSymbol> windows = [
             .. sdk.DocumentWindow.OfType<IMethodSymbol>().Where(window => window.Parameters is [{ Type: var type }] && IsSame(type, sdk.Document)),
         ];
@@ -144,7 +171,7 @@ public sealed class ActiveDocumentRule() : CompilationStartAnalyzer(Descriptors.
             && types.All(type => type.ConstantValue is { HasValue: true, Value: var constant } && !Equals(constant, straight.ConstantValue));
 
         return [
-            new AnalyzerAction.MemberReference([.. sdk.ActiveDocument, .. sdk.MainWindow, .. sdk.DocumentlessOverloads], (read, analysis)
+            new AnalyzerAction.MemberReference([.. sdk.ActiveDocument, .. sdk.MainWindow, .. documents.DocumentlessOverloads], (read, analysis)
                 => read is not IMethodReferenceOperation && TargetSymbol(read) is { } member && read.SemanticModel is { } model
                     && !(IsOneOf(member, sdk.ActiveDocument) && documents.IsIdentityTest(read))
                     && documents.ParameterPath(read, analysis.ContainingSymbol) is { IsDefaultOrEmpty: false } path
@@ -173,24 +200,21 @@ public sealed class ActiveDocumentRule() : CompilationStartAnalyzer(Descriptors.
                        ? [Diagnostic.Create(Descriptors.ActiveDocument, call.Syntax.GetLocation(), DisplayName(method), PathText(path),
                            $"call `{DisplayName(replacement)}` with `{PathText(path)}.ModelAbsoluteTolerance`")]
                        : []),
-            .. straight is not null && !lofts.IsEmpty
-                ? [new AnalyzerAction.MemberReference(lofts, (operation, analysis)
-                    => operation is IInvocationOperation { TargetMethod: var method } call
-                        && documents.ParameterPath(call, analysis.ContainingSymbol) is { IsDefault: false, IsEmpty: true }
-                        && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                        && documents.HeadlessLocal(call, flow) is { IsEmpty: false } path && call.Arguments.Any(argument => IsCurved(argument, flow))
-                        ? [Diagnostic.Create(Descriptors.ActiveDocument, call.Syntax.GetLocation(), DisplayName(method), PathText(path),
-                            $"loft with `{DisplayName(straight)}` or check the result against `{PathText(path)}.ModelAbsoluteTolerance`")]
-                        : [])]
-                : Array.Empty<AnalyzerAction>(),
+            new AnalyzerAction.MemberReference(lofts, (operation, analysis)
+                => straight is not null && operation is IInvocationOperation { TargetMethod: var method } call
+                    && documents.ParameterPath(call, analysis.ContainingSymbol) is { IsDefault: false, IsEmpty: true }
+                    && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
+                    && documents.HeadlessLocal(call, flow) is { IsEmpty: false } path && call.Arguments.Any(argument => IsCurved(argument, flow))
+                    ? [Diagnostic.Create(Descriptors.ActiveDocument, call.Syntax.GetLocation(), DisplayName(method), PathText(path),
+                        $"loft with `{DisplayName(straight)}` or check the result against `{PathText(path)}.ModelAbsoluteTolerance`")]
+                    : []),
             new AnalyzerAction.MemberReference(host.Members("O:Rhino.DocObjects.RhinoObject.CreateSections"), (operation, analysis)
                 => operation is IInvocationOperation { Instance: { } section } call
                     && host.Flow(call, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
                     && documents.HeadlessCreation(call, flow) is ({ } document, var creation)
                     && flow.ReachingDefinitions(section, documents.TableOwner) is { IsEmpty: false } owners
                     && owners.All(owner => owner.Syntax == creation.Syntax)
-                    && flow.Before(call, step => step is ISimpleAssignmentOperation { Target: var target } && IsOneOf(TargetSymbol(target), sdk.ActiveDocument)).FromEntry
-                    && !flow.Guarded(call, (condition, outcome) => documents.ProvesActive(condition, outcome, flow))
+                    && !documents.IsActive(call, creation, flow)
                     ? [Diagnostic.Create(Descriptors.ActiveDocument, call.Syntax.GetLocation(), DisplayName(call.TargetMethod), document.Name,
                         $"intersect its geometry with the plane at `{document.Name}.ModelAbsoluteTolerance`")]
                     : []),
@@ -208,118 +232,4 @@ public sealed class ActiveDocumentRule() : CompilationStartAnalyzer(Descriptors.
                     : []),
         ];
     }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ForeignTableIndexRule() : CompilationStartAnalyzer(Descriptors.ForeignTableIndex) {
-    private static readonly ImmutableArray<(string Owner, ImmutableArray<string> Consumers, ImmutableArray<string> Sources)> s_members = [
-        ("Tables.LayerTable",
-            ["SetCurrentLayerIndex", "FindNext", "FindIndex", "Modify", "ForceLayerVisible", "UndoModify", "Delete", "Purge", "Undelete", "Duplicate"],
-            ["CurrentLayerIndex", "Find", "FindNext", "FindByFullPath", "Add", "AddPath", "CreateLayer", "AddReferenceLayer"]),
-        ("Tables.MaterialTable", ["CurrentMaterialIndex", "FindIndex", "Modify", "ResetMaterial", "DeleteAt"], ["CurrentMaterialIndex", "Find", "Add"]),
-        ("Tables.LinetypeTable",
-            ["SetCurrentLinetypeIndex", "FindIndex", "Modify", "UndoModify", "Delete", "Undelete"],
-            ["CurrentLinetypeIndex", "Find", "Add", "AddReferenceLinetype", "LinetypeIndexForObject"]),
-        ("Tables.DimStyleTable", ["SetCurrent", "SetCurrentDimensionStyleIndex", "FindIndex", "Modify", "Delete"], ["CurrentIndex", "Add"]),
-        ("Tables.InstanceDefinitionTable",
-            ["Modify", "UndoModify", "ModifyGeometry", "ModifyInsertionPoint", "ModifyInsertionPlane", "ModifySourceArchive", "Delete", "Purge", "Undelete",
-                "UpdateLinkedInstanceDefinition", "Export"],
-            ["InstanceDefinitionIndex", "Add", "CreateFromFile"]),
-        ("Tables.GroupTable",
-            ["FindIndex", "AddToGroup", "Delete", "Undelete", "IsDeleted", "GroupName", "ChangeGroupName", "Hide", "Show", "Lock", "Unlock", "GroupObjectCount", "GroupMembers"],
-            ["Find", "Add"]),
-        ("Tables.HatchPatternTable", ["CurrentHatchPatternIndex", "FindIndex", "Modify", "Delete", "Rename"], ["CurrentHatchPatternIndex", "Find", "Add"]),
-        ("Tables.SectionStyleTable", ["FindIndex", "Modify", "Delete", "InUse"], ["Find", "Add", "AddReferenceSectionStyle"]),
-        ("Tables.LightTable", ["FindIndex", "Modify", "Delete", "Undelete"], ["Find", "Add"]),
-        ("Tables.NamedViewTable",
-            ["Delete", "Rename", "Restore", "RestoreWithAspectRatio", "RestoreAnimated", "RestoreAnimatedConstantSpeed", "RestoreAnimatedConstantTime"],
-            ["FindByName", "Add"]),
-        ("Tables.NamedConstructionPlaneTable", ["Delete"], ["Find", "Add"]),
-        ("Tables.BitmapTable", ["FindIndex", "ExportToFile"], ["AddBitmap"]),
-        ("Tables.MarkupTable", ["FindIndex", "Modify", "Duplicate", "Delete", "GetObjectIds", "View", "Edit"], ["Find", "Add", "AddReferenceMarkup", "Create", "Duplicate"]),
-        ("Tables.PageViewGroupTable", ["FindIndex", "Modify", "UndoModify", "Delete", "Undelete"], ["Add"]),
-        ("Tables.ObjectTable", ["FindByGroup", "AddInstanceObject", "ReplaceInstanceObject"], []),
-        ("ObjectAttributes",
-            ["LayerIndex", "LinetypeIndex", "MaterialIndex", "SectionStyleIndex", "IsInGroup", "AddToGroup", "RemoveFromGroup"],
-            ["LayerIndex", "LinetypeIndex", "MaterialIndex", "SectionStyleIndex"]),
-        ("Layer", ["LinetypeIndex", "RenderMaterialIndex", "SectionStyleIndex", "IsChildOf", "IsParentOf"], ["LayerIndex", "LinetypeIndex", "RenderMaterialIndex", "SectionStyleIndex"]),
-        ("SectionStyle", ["HatchIndex", "BoundaryLinetypeIndex"], ["HatchIndex", "BoundaryLinetypeIndex"]),
-        ("InstanceDefinition", ["UsesLayer", "UsesLinetype"], []),
-        ("ModelComponent", [], ["Index"]),
-    ];
-
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
-        if (sdk.Document is null) return [];
-
-        ImmutableArray<ISymbol> tables = host.Members(
-            "P:Rhino.RhinoDoc.Layers", "P:Rhino.RhinoDoc.Materials", "P:Rhino.RhinoDoc.Linetypes", "P:Rhino.RhinoDoc.DimStyles", "P:Rhino.RhinoDoc.InstanceDefinitions",
-            "P:Rhino.RhinoDoc.Groups", "P:Rhino.RhinoDoc.HatchPatterns", "P:Rhino.RhinoDoc.SectionStyles", "P:Rhino.RhinoDoc.Lights", "P:Rhino.RhinoDoc.NamedViews",
-            "P:Rhino.RhinoDoc.NamedConstructionPlanes", "P:Rhino.RhinoDoc.Bitmaps", "P:Rhino.RhinoDoc.Markups", "P:Rhino.RhinoDoc.PageViewGroups", "P:Rhino.RhinoDoc.Objects");
-        ImmutableArray<ITypeSymbol> tableTypes = [.. tables.Select(MemberType).SelectMany(BaseTypesAndSelf).Distinct<ITypeSymbol>(SymbolEqualityComparer.Default)];
-        ImmutableArray<ISymbol> consumers = [
-            .. tables.Select(MemberType).OfType<INamedTypeSymbol>().SelectMany(static table => table.GetMembers()).OfType<IPropertySymbol>()
-                .Where(static property => property is { IsIndexer: true, Parameters: [{ Type.SpecialType: SpecialType.System_Int32 }] }),
-            .. host.Members([.. from row in s_members from name in row.Consumers select $"O:Rhino.DocObjects.{row.Owner}.{name}"]),
-        ];
-        ImmutableArray<ISymbol> indexes = [
-            .. host.Members([.. from row in s_members from name in row.Sources select $"O:Rhino.DocObjects.{row.Owner}.{name}"])
-                .Where(static member => MemberType(member)?.SpecialType is SpecialType.System_Int32),
-        ];
-
-        bool IsIndex(ISymbol? member) => OverriddenMembersAndSelf(member).Any(overridden => IsOneOf(overridden, indexes));
-
-        IOperation? TableOwner(IOperation value)
-            => value switch {
-                IMemberReferenceOperation { Member: var member } when IsOneOf(member, tables) => null,
-                IPropertyReferenceOperation { Property: var member, Instance: var owner }
-                    when IsIndex(member) || IsOneOf(member, sdk.ObjectStates) || IsOneOf(member.ContainingType, tableTypes) => owner,
-                IInvocationOperation { TargetMethod: var member, Instance: var owner } when IsIndex(member) || IsOneOf(member.ContainingType, tableTypes) => owner,
-                _ => RhinoCommonSymbols.SourceCollection(value),
-            };
-
-        ImmutableArray<object> TableDocument(IOperation value, DataFlow flow)
-            => flow.ReachingDefinitions(value, TableOwner) is [IPropertyReferenceOperation { Property: var table, Instance: { } document }] && IsOneOf(table, tables)
-                ? flow.Identity(document) : [];
-
-        ImmutableArray<object> ComparedDocument(IOperation operand, DataFlow flow)
-            => flow.Identity(operand) switch {
-                [.. var owner, IPropertySymbol serial] when IsOneOf(serial, sdk.Serials) => owner,
-                var identity => identity,
-            };
-
-        bool ProvesSameDocument(IOperation condition, bool outcome, ImmutableArray<object> source, ImmutableArray<object> target, DataFlow flow)
-            => DataFlow.Compared(condition, sdk.Equalities) is (var left, var right, var equal) && equal == outcome
-            && (ComparedDocument(left, flow), ComparedDocument(right, flow)) is var (first, second)
-            && ((DataFlow.SameIdentity(first, source) && DataFlow.SameIdentity(second, target))
-                || (DataFlow.SameIdentity(second, source) && DataFlow.SameIdentity(first, target)));
-
-        static (IOperation? Table, ImmutableArray<IOperation> Indexes) IndexedTable(IOperation operation)
-            => operation switch {
-                IInvocationOperation call => (call.Instance, IndexArguments(call.Arguments)),
-                IPropertyReferenceOperation { Property.IsIndexer: true } indexer => (indexer.Instance, IndexArguments(indexer.Arguments)),
-                IPropertyReferenceOperation { Parent: ISimpleAssignmentOperation assignment } property when assignment.Target == operation => (property.Instance, [assignment.Value]),
-                _ => (null, []),
-            };
-
-        return consumers.IsEmpty || indexes.IsEmpty ? [] : [
-            new AnalyzerAction.MemberReference(consumers, (operation, analysis)
-                => TargetSymbol(operation) is { } member && IndexedTable(operation) is ({ } table, { IsEmpty: false } values)
-                    && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow && TableDocument(table, flow) is { IsEmpty: false } target
-                    ? values.Select(value => flow.ReachingDefinitions(value) is [var origin]
-                        && TargetSymbol(origin) is { } source && IsIndex(source)
-                        && TableDocument(origin, flow) is { IsEmpty: false } document
-                        && !DataFlow.SameIdentity(document, target)
-                        && !flow.Guarded(operation, (condition, outcome) => ProvesSameDocument(condition, outcome, document, target, flow))
-                        ? Diagnostic.Create(Descriptors.ForeignTableIndex, operation.Syntax.GetLocation(), DisplayName(member), DisplayName(source))
-                        : null).OfType<Diagnostic>().Take(1)
-                    : []),
-        ];
-    }
-
-    private static ImmutableArray<IOperation> IndexArguments(ImmutableArray<IArgumentOperation> arguments)
-        => [
-            .. arguments.Where(static argument => argument is { IsImplicit: false, Parameter: { RefKind: RefKind.None, Type.SpecialType: SpecialType.System_Int32 } })
-                .Select(static argument => argument.Value),
-        ];
 }

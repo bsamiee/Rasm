@@ -1,7 +1,8 @@
-if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR NOT oidn IN_LIST VCPKG_MANIFEST_FEATURES)
-    return()
+set(architecture "${CMAKE_SYSTEM_PROCESSOR}")
+if(CMAKE_OSX_ARCHITECTURES)
+    set(architecture "${CMAKE_OSX_ARCHITECTURES}")
 endif()
-if((CMAKE_OSX_ARCHITECTURES AND NOT CMAKE_OSX_ARCHITECTURES STREQUAL "arm64") OR (NOT CMAKE_OSX_ARCHITECTURES AND NOT CMAKE_SYSTEM_PROCESSOR STREQUAL "arm64"))
+if(NOT CMAKE_SYSTEM_NAME STREQUAL "Darwin" OR NOT architecture STREQUAL "arm64" OR NOT oidn IN_LIST VCPKG_MANIFEST_FEATURES)
     return()
 endif()
 
@@ -12,7 +13,7 @@ project(rasm-denoising VERSION 0.1.0 DESCRIPTION "OpenImageDenoise and MetalFX n
 find_package(OpenImageDenoise CONFIG REQUIRED GLOBAL)
 include(GNUInstallDirs)
 
-get_target_property(oidn_library OpenImageDenoise::OpenImageDenoise IMPORTED_LOCATION_RELEASE)
+get_target_property(oidn_library OpenImageDenoise::OpenImageDenoise LOCATION)
 get_target_property(oidn_include OpenImageDenoise::OpenImageDenoise INTERFACE_INCLUDE_DIRECTORIES)
 cmake_path(GET oidn_include PARENT_PATH oidn_prefix)
 cmake_path(GET oidn_include FILENAME oidn_includedir)
@@ -25,18 +26,18 @@ cmake_path(RELATIVE_PATH oidn_libdir BASE_DIRECTORY "${CMAKE_INSTALL_LIBDIR}" OU
 
 # --- [TARGETS] --------------------------------------------------------------------------
 
-add_library(rasm-denoising SHARED denoiser.mm metalfx.mm)
+add_library(${PROJECT_NAME} SHARED denoiser.mm metalfx.mm)
 target_sources(
-    rasm-denoising
+    ${PROJECT_NAME}
     PUBLIC FILE_SET HEADERS BASE_DIRS ../.. FILES denoiser.h
     INTERFACE FILE_SET clang_module TYPE HEADERS BASE_DIRS ../.. FILES module.modulemap Denoising.apinotes
     PRIVATE FILE_SET private_headers TYPE HEADERS BASE_DIRS ../.. FILES errors.hpp
 )
-target_link_libraries(rasm-denoising PRIVATE OpenImageDenoise::OpenImageDenoise)
-target_frameworks(rasm-denoising PRIVATE Foundation Metal MetalFX)
-set_target_properties(rasm-denoising PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH @loader_path)
+target_link_libraries(${PROJECT_NAME} PRIVATE OpenImageDenoise::OpenImageDenoise)
+target_frameworks(${PROJECT_NAME} PRIVATE Foundation Metal MetalFX)
+set_target_properties(${PROJECT_NAME} PROPERTIES BUILD_WITH_INSTALL_RPATH ON INSTALL_RPATH @loader_path)
 if(NOT oidn_rpath STREQUAL ".")
-    set_property(TARGET rasm-denoising APPEND PROPERTY INSTALL_RPATH "@loader_path/${oidn_rpath}")
+    set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY INSTALL_RPATH "@loader_path/${oidn_rpath}")
 endif()
 
 # --- [INSTALL] --------------------------------------------------------------------------

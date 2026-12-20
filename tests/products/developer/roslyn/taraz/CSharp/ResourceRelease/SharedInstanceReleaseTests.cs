@@ -4,13 +4,12 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
 
-public sealed class SharedInstanceReleaseTests
-    : CodeFixVerifier<SharedInstanceReleaseRule, CSharpCodeFix, CSharpCodeFixTest<SharedInstanceReleaseRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class SharedInstanceReleaseTests : CSharpRuleTest<SharedInstanceReleaseRule> {
     private static readonly (string Path, string Content) s_rhinoRoles = MetadataReferences.Table(typeof(RhinoCodeFix).Assembly, "MemberRoles.Rhino.txt");
 
     [Fact]
     public Task OnlyTheChannelOpenedByTheCallerMayBeClosed()
-        => VerifyFixAsync("""
+        => VerifyReleaseAsync("""
         using Rhino.Render;
         using Rhino.Render.PostEffects;
 
@@ -38,7 +37,7 @@ public sealed class SharedInstanceReleaseTests
 
     [Fact]
     public Task RemovingASharedReleasePreservesTheLifetimeOfTheReplacementFont()
-        => VerifyFixAsync("""
+        => VerifyReleaseAsync("""
         using Eto.Drawing;
 
         internal static class Labels {
@@ -80,7 +79,7 @@ public sealed class SharedInstanceReleaseTests
     [Theory]
     [MemberData(nameof(SharedResources))]
     public Task DroppingUsingPreservesAcquisitionAndTheSurroundingOwnedLifetime(string factory)
-        => VerifyFixAsync($$"""
+        => VerifyReleaseAsync($$"""
         using Eto.Drawing;
         using Eto.Forms;
         using Grasshopper2.Eto.Drawing;
@@ -111,7 +110,7 @@ public sealed class SharedInstanceReleaseTests
 
     [Fact]
     public Task DeletingAMixedReleaseWouldLeakTheOwnedFont()
-        => VerifyUnfixedAsync("""
+        => VerifyReleaseAsync("""
             using Eto.Drawing;
             using Grasshopper2.Eto.Drawing;
 
@@ -126,11 +125,11 @@ public sealed class SharedInstanceReleaseTests
                 }
             }
             """,
-            Diagnostic().WithLocation(0).WithArguments("font", "StandardFonts.Mono"));
+            fixedSource: null, Diagnostic().WithLocation(0).WithArguments("font", "StandardFonts.Mono"));
 
     [Fact]
     public Task AReleaseCannotEraseTheAcquisitionOrAnEnclosingStatement()
-        => VerifyUnfixedAsync("""
+        => VerifyReleaseAsync("""
             using System;
             using Eto.Drawing;
 
@@ -151,7 +150,7 @@ public sealed class SharedInstanceReleaseTests
 
     [Fact]
     public Task OnlyAnOwningEffectReleasesItsCachedResult()
-        => VerifyUnfixedAsync("""
+        => VerifyReleaseAsync("""
             using Eto.Drawing;
             using LanguageExt;
             using static LanguageExt.Prelude;
@@ -165,22 +164,10 @@ public sealed class SharedInstanceReleaseTests
             }
             """);
 
-    private static Task VerifyFixAsync(string source, string fixedSource, params DiagnosticResult[] expected) {
-        CSharpCodeFixTest<SharedInstanceReleaseRule, CSharpCodeFix> test = new() {
-            TestCode = source,
-            FixedCode = fixedSource,
-            TestState = { AdditionalFiles = { s_rhinoRoles } },
-        };
-        test.ExpectedDiagnostics.AddRange(expected);
-        return test.RunAsync(TestContext.Current.CancellationToken);
-    }
-
-    private static Task VerifyUnfixedAsync(string source, params DiagnosticResult[] expected) {
-        CSharpCodeFixTest<SharedInstanceReleaseRule, CSharpCodeFix> test = new() {
-            TestCode = source,
-            TestState = { AdditionalFiles = { s_rhinoRoles } },
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        };
+    private static Task VerifyReleaseAsync(string source, string? fixedSource = null, params DiagnosticResult[] expected) {
+        CSharpCodeFixTest<SharedInstanceReleaseRule, CSharpCodeFix> test = new() { TestCode = source, TestState = { AdditionalFiles = { s_rhinoRoles } } };
+        if (fixedSource is null) test.FixedState.InheritanceMode = StateInheritanceMode.AutoInheritAll;
+        else test.FixedCode = fixedSource;
         test.ExpectedDiagnostics.AddRange(expected);
         return test.RunAsync(TestContext.Current.CancellationToken);
     }

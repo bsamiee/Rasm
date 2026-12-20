@@ -13,6 +13,7 @@ using Rasm.Grasshopper.Widgets;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Styling;
 using Xunit;

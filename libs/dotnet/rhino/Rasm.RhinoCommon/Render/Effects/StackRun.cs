@@ -15,6 +15,7 @@ using Rasm.Metal.Frames;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
+using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Traversals;
 using Rhino;
@@ -58,7 +59,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     // --- [CONTEXT]
 
-    public IO<EffectContext> Context(PixelExtent extent) => IO.lift(Planned).Bind(chain => Scene(extent, extent, chain.Needs.Guides, None, chain.Needs, None));
+    public IO<EffectContext> Context(PixelExtent extent) => IO.lift(Planned).Bind(chain => Scene(extent, extent, chain.Needs.RequestedGuides, None, chain.Needs, None));
 
     internal IO<EffectGraph> Graph(
         PixelExtent source, PixelExtent size, Seq<GuideRole> held, IO<PixelFrame> subject, EffectNeeds? additional = null,
@@ -91,7 +92,7 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
                Subject = foreground.Map(mask => Windowed(PixelPass.Of(mask), mask.Size, size, Sampling.Linear, window.Filter(_ => mask.Size.Equals(source)))),
                Time = Time,
                Rendering = Rendering,
-               Guides = toHashMap(needs.Guides.Filter(role => held.Exists(kept => kept == role))
+               Guides = toHashMap(needs.RequestedGuides.Filter(role => held.Exists(kept => kept == role))
                    .Map(role => (role, Windowed(role.Measured(new PixelPass.Guide(role), source, meters), source, size, Sampled(role), window)))),
            }, static (context, samples) => context with { Samples = samples })
            select Position.Fold(started, static (entered, position) => position.Entered(entered));
@@ -105,11 +106,8 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
 
     private static Fin<CameraView> Windowed(CameraView camera, PixelExtent source, PixelExtent size, Option<Rectangle> window)
         => window.Match(
-            Some: crop => Sized(camera, source).Bind(full => full.Cropped(crop)),
-            None: () => Sized(camera, size));
-
-    private static Fin<CameraView> Sized(CameraView camera, PixelExtent extent)
-        => camera.Pixels.Width == extent.Width && camera.Pixels.Height == extent.Height ? camera : camera.Sized(new Size(extent.Width, extent.Height));
+            Some: crop => camera.Sized(new Size(source.Width, source.Height)).Bind(full => full.Cropped(crop)),
+            None: () => camera.Sized(new Size(size.Width, size.Height)));
 
     private static PixelPass Windowed(PixelPass input, PixelExtent source, PixelExtent size, Sampling sampling, Option<Rectangle> window)
         => window.Match(
@@ -155,54 +153,45 @@ public sealed record StackRun(Option<RhinoDoc> Document, EffectChain Stack) {
     // --- [PASSES]
 
     [SupportedOSPlatform("macos")]
-    public IO<Option<IMTLCommandBuffer>> Encoded(EffectFrame<IMTLTexture> frame)
-        => (this with {
+    public IO<Option<IMTLCommandBuffer>> Encoded(EffectFrame frame, EffectChannels<IMTLTexture> channels) {
+        StackRun run = this with {
             Position = Some(frame.Position),
             Camera = frame.Camera || Camera,
             PreviousCamera = frame.PreviousCamera || PreviousCamera,
             Time = frame.Time || Time,
             Rendering = frame.Rendering,
-        }).Placed(frame);
+        };
+        return IO.lift(run.Planned).Bind(chain => chain.Runs ? Pictured(chain) : IO.pure(Option<IMTLCommandBuffer>.None));
 
-    [SupportedOSPlatform("macos")]
-    private IO<Option<IMTLCommandBuffer>> Placed(EffectFrame<IMTLTexture> frame)
-        => IO.lift(Planned).Bind(chain => chain.Effects.Exists(static effect => effect.Runs)
-            || chain.Unread.Exists(static effect => effect.On && effect.Mix is not 0f)
-                ? Pictured(frame, chain)
-                : IO.pure(Option<IMTLCommandBuffer>.None));
+        IO<Option<IMTLCommandBuffer>> Pictured(EffectChain chain)
+            => from valid in IO.lift(Fault.Unless(RenderRegion.Fits(frame.Region, frame.Extent), RhinoReason.OutOfRange, (frame.Region, frame.Extent)))
+               from extent in IO.lift(PixelExtent.Validated(frame.Extent.Width, frame.Extent.Height))
+               let held = chain.Needs.RequestedGuides.Filter(role => channels.Guides.ContainsKey(role.Channel.Id)).Strict()
+               from graph in run.Graph(chain, extent, extent, held, ForegroundMask.Read(channels.Read))
+               from buffer in graph.Steps.IsEmpty ? IO.pure(Option<IMTLCommandBuffer>.None) : EncodedGraph(graph, held)
+               select buffer;
 
-    [SupportedOSPlatform("macos")]
-    private IO<Option<IMTLCommandBuffer>> Pictured(EffectFrame<IMTLTexture> frame, EffectChain chain)
-        => from extent in IO.lift(PixelExtent.Validated(frame.Extent.Width, frame.Extent.Height))
-           let held = chain.Needs.Guides.Filter(role => frame.Guides.ContainsKey(role.Channel.Id)).Strict()
-           from graph in Graph(chain, extent, extent, held, ForegroundMask.Read(frame.Read))
-           from buffer in graph.Steps.IsEmpty ? IO.pure(Option<IMTLCommandBuffer>.None) : Pictured(frame, graph, held)
-           select buffer;
-
-    [SupportedOSPlatform("macos")]
-    private IO<Option<IMTLCommandBuffer>> Pictured(EffectFrame<IMTLTexture> frame, EffectGraph graph, Seq<GuideRole> held)
-        => from encoder in PassEncoder.For(frame.Write.Device)
-           from buffer in encoder.Encode(
-               Position.Map(position => position.Left(graph)).IfNone(graph.Root),
-               new FrameTextures(frame.Read, frame.Write, held.ToFrozenDictionary(static role => role, role => frame.Guides[role.Channel.Id])),
-               Some<IProgress<double>>(new Reporting(frame.Report)))
-           select Some<IMTLCommandBuffer>(buffer);
+        IO<Option<IMTLCommandBuffer>> EncodedGraph(EffectGraph graph, Seq<GuideRole> held)
+            => from encoder in PassEncoder.For(channels.Write.Device)
+               from buffer in encoder.Encode(frame.Position.Left(graph),
+                   new FrameTextures(channels.Read, channels.Write, held.ToFrozenDictionary(static role => role, role => channels.Guides[role.Channel.Id])) {
+                       Region = Conversions.Present(frame.Region.Size != frame.Extent, frame.Region),
+                   },
+                   Some<IProgress<double>>(new Reporting(frame.Report)))
+               select Some<IMTLCommandBuffer>(buffer);
+    }
 
     public IO<PixelFrame> Rendered(IRenderedFrame frame, Option<PixelExtent> size = default)
         => Prepared(frame, size).Bind(static prepared => PassEncoder.Rendered(prepared.Graph.Root, prepared.Pixels));
 
     public IO<(EffectGraph Graph, FramePixels Pixels)> Prepared(IRenderedFrame frame, Option<PixelExtent> size = default)
         => frame is GradedFrame kept ? kept.Prepared(this, size) :
-           from pixels in frame.Size
-           from extent in IO.lift(PixelExtent.Validated(pixels.Width, pixels.Height))
-           let target = size.Map(extent.Fitted).IfNone(extent)
-           from channels in frame.Channels
            from chain in IO.lift(Planned)
-           from light in frame.Read(RenderWindow.StandardChannels.RGBA).Map(read => FrameLayers.Framed(read, FrameLayers.Light(Working), extent, extent))
-           let held = chain.Needs.Guides.Filter(role => channels.Holds(role.Channel)).Strict()
-           from guides in held.MapM(role => frame.Read(role.Channel.Channel).Map(read => (role, FrameLayers.Framed(read, new PixelContent.Values(), extent, extent))))
-           from graph in Graph(chain, extent, target, held, ForegroundMask.Read(light))
-           select (graph, new FramePixels(target) { Frame = light, Guides = toHashMap(guides) });
+           from source in FrameSource.Capture(frame, Working, chain.Needs.RequestedGuides)
+           let extent = source.Light.Size
+           let target = size.Map(extent.Fitted).IfNone(extent)
+           from graph in Graph(chain, extent, target, source.Roles, ForegroundMask.Read(source.Light))
+           select (graph, source.Pixels(target));
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------

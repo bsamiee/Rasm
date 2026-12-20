@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Absence;
 
-public sealed class DefaultComparisonTests : CodeFixVerifier<DefaultComparisonRule, CSharpCodeFix, CSharpCodeFixTest<DefaultComparisonRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class DefaultComparisonTests : CSharpRuleTest<DefaultComparisonRule> {
     [Fact]
     public Task ReportsAComparisonWithTheDefaultOfAnUnconstrainedTypeParameter()
         => VerifyAnalyzerAsync(

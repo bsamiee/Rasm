@@ -48,7 +48,7 @@ public sealed record GuidedFilter : IEffect<GuidedFilter>, IDomains<GuidedFilter
                 let guide = imported.Map(frame => (PixelPass)new PixelPass.Filtered(
                     PixelPass.Of(frame, context.Encoding), new ImageFilter.Scale(context.Extent, Sampling.Linear))).IfNone(input)
                 let radius = (int)double.Round(double.Min(pixels, int.Max(context.Extent.Width, context.Extent.Height)), MidpointRounding.AwayFromZero)
-                select Some(context.Layer(new Enhancement.Guided(input, guide, radius, Downsample, EdgeTolerance * EdgeTolerance, context.Working.Luminance))),
+                select Some(context.Picture(new Enhancement.Guided(input, guide, radius, Downsample, EdgeTolerance * EdgeTolerance, context.Working.Luminance))),
         };
 }
 
@@ -69,7 +69,7 @@ public sealed record DetailPyramid : IEffect<DetailPyramid> {
            let gains = Gains.Take(levels).Strict()
            select gains.ForAll(static gain => gain is 1f)
                ? Option<EffectResult>.None
-               : Some(context.Layer(new Enhancement.Pyramid(input, gains, EdgeThreshold, Shadows, Highlights, context.Working.Luminance)));
+               : Some(context.Picture(new Enhancement.Pyramid(input, gains, EdgeThreshold, Shadows, Highlights, context.Working.Luminance)));
 }
 
 public closed record Dehaze : IEffect<Dehaze> {
@@ -113,6 +113,6 @@ public closed record Dehaze : IEffect<Dehaze> {
                         select Right<int, (PixelPass Distances, float Density)>((distances, depth.Density)),
                 }
                 let refinement = (int)double.Round(double.Min(limit, RefinementRadius.Pixels(context.Extent)), MidpointRounding.ToEven)
-                select Some(context.Layer(new Enhancement.Haze(input, estimate, air, Strength, MinimumTransmission, refinement, EdgeTolerance * EdgeTolerance))),
+                select Some(context.Picture(new Enhancement.Haze(input, estimate, air, Strength, MinimumTransmission, refinement, EdgeTolerance * EdgeTolerance))),
         };
 }

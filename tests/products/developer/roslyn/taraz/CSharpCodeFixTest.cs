@@ -6,8 +6,27 @@ using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Testing;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Testing;
+using Xunit;
 
 namespace Taraz.Tests;
+
+public abstract class CSharpRuleTest<TAnalyzer> : CodeFixVerifier<TAnalyzer, CSharpCodeFix, CSharpCodeFixTest<TAnalyzer, CSharpCodeFix>, DefaultVerifier>
+    where TAnalyzer : DiagnosticAnalyzer, new() {
+    protected static Task VerifyUnfixedAsync(string source, params DiagnosticResult[] expected) {
+        CSharpCodeFixTest<TAnalyzer, CSharpCodeFix> test = new() {
+            TestCode = source,
+            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
+        };
+        test.ExpectedDiagnostics.AddRange(expected);
+        return test.RunAsync(TestContext.Current.CancellationToken);
+    }
+
+    protected static Task VerifyGeneratedAsync(ImmutableArray<Type> generators, string source, string? fixedSource = null, int? fixAllIterations = null) {
+        CSharpCodeFixTest<TAnalyzer, CSharpCodeFix> test = new() { Generators = generators, TestCode = source, NumberOfFixAllIterations = fixAllIterations };
+        if (fixedSource is not null) test.FixedCode = fixedSource;
+        return test.RunAsync(TestContext.Current.CancellationToken);
+    }
+}
 
 public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<TAnalyzer, TCodeFix, DefaultVerifier>
     where TAnalyzer : DiagnosticAnalyzer, new()
@@ -32,7 +51,7 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
         init => TestState.OutputKind = value;
     }
 
-    public ImmutableArray<MetadataReference> References { get; init; } = [.. MetadataReferences.Framework, .. MetadataReferences.Packages];
+    public ImmutableArray<MetadataReference> References { get; init; } = MetadataReferences.Default;
 
     public ImmutableArray<DiagnosticAnalyzer> Analyzers { get; init; } = [];
 
@@ -46,13 +65,7 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
         }
     } = [];
 
-    public string GlobalConfig {
-        get;
-        init {
-            field = value;
-            TestState.AnalyzerConfigFiles.Add(("/.globalconfig", value));
-        }
-    } = "";
+    public string? GlobalConfig { get; init; }
 
     protected override CompilationOptions CreateCompilationOptions() => new CSharpCompilationOptions(OutputKind, allowUnsafe: true, nullableContextOptions: NullableContextOptions.Enable);
 
@@ -63,6 +76,8 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
     protected override IEnumerable<Type> GetSourceGenerators() => Generators;
 
     protected override Task RunImplAsync(CancellationToken cancellationToken) {
+        if (GlobalConfig is { } config) TestState.AnalyzerConfigFiles.Add(("/.globalconfig", config));
+
         SolutionState[] states = [TestState, FixedState, BatchFixedState];
         foreach (ProjectState project in states.SelectMany(static state => state.AdditionalProjects.Values).Prepend(TestState))
             project.AdditionalReferences.AddRange(References);

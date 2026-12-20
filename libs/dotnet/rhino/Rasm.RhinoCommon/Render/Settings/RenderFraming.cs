@@ -4,6 +4,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Views;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Viewport.Cameras;
 using Rasm.Skia.Editing.Values;
@@ -82,6 +83,12 @@ public closed record RenderSize {
         }));
 
     public static Seq<RenderSize> Offered(IEnumerable<Size> presets) => [new Viewport(), .. toSeq(presets).Map<RenderSize>(static size => new Fixed(size))];
+
+    public static IO<Seq<RenderSize>> Offered(RenderSettingsSource source) => source switch {
+        RenderSettingsSource.Live { Document: var doc } => IO.lift(() => Offered(doc.CustomRenderSizes)).OnMainThread,
+        RenderSettingsSource.Section { Host: var host } => SectionModels.Read(host, Provider.RhinoSettings, static data => IO.lift(() => Offered(data.GetCustomRenderSizes()))),
+        RenderSettingsSource.Archive or RenderSettingsSource.Detached => RenderSettingsSource.Read(source, static settings => IO.lift(() => Offered([settings.ImageSize]))),
+    };
 }
 
 public closed record RenderRegion {
@@ -178,9 +185,6 @@ public closed record RenderRegion {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RenderFraming {
-    internal static IO<Size> SizeOf(RhinoDoc doc, RenderSettings settings)
-        => settings.UseViewportSize ? IO.lift(RenderView.Of(settings)).Bind(view => view.ViewportSize(doc)) : IO.pure(settings.ImageSize);
-
     public static ReadModel<Size> Extent { get; } = new(
         DocumentEvents.PropertiesChanged.Marks() + DocumentEvents.UndoRedone.Marks(),
         static doc => IO.lift(() => RenderPipeline.RenderSize(doc, fromRenderSources: true)));

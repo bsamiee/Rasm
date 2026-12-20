@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.StoredDerivation;
 
-public sealed class StoredCollectionViewTests : CodeFixVerifier<StoredCollectionViewRule, CSharpCodeFix, CSharpCodeFixTest<StoredCollectionViewRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class StoredCollectionViewTests : CSharpRuleTest<StoredCollectionViewRule> {
     [Fact]
     public Task ReportsAFieldHoldingACopyOfAnotherMember()
         => VerifyAnalyzerAsync(

@@ -12,24 +12,13 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Functional Programming">
-        <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
-    <ItemGroup Label="Domain Modeling">
-        <PackageReference Include="Thinktecture.Runtime.Extensions" />
-    </ItemGroup>
-
-    <ItemGroup Label="Identifiers and Hashing">
-        <PackageReference Include="System.IO.Hashing" />
+    <ItemGroup Label="Benchmark Configuration">
+        <PackageReference Include="BenchmarkDotNet;Perfolizer" />
+        <PackageReference Include="LanguageExt.Core;Thinktecture.Runtime.Extensions" />
     </ItemGroup>
 
     <ItemGroup Label="Runtime Diagnostics">
-        <PackageReference Include="Microsoft.Diagnostics.NETCore.Client" />
-        <PackageReference Include="Microsoft.Diagnostics.Tracing.TraceEvent" />
-    </ItemGroup>
-
-    <ItemGroup Label="Testing">
-        <PackageReference Include="BenchmarkDotNet" />
+        <PackageReference Include="Microsoft.Diagnostics.NETCore.Client;Microsoft.Diagnostics.Tracing.TraceEvent" />
+        <PackageReference Include="System.IO.Hashing" />
     </ItemGroup>
 </Project>

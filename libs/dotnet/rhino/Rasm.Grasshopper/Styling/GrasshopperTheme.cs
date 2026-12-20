@@ -11,11 +11,13 @@ using Grasshopper2.UI.Canvas;
 using Grasshopper2.UI.Skinning;
 using Grasshopper2.UI.TabbedPanel;
 using Rasm.Grasshopper.Canvases;
+using Rasm.Grasshopper.Workspace;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Skia.Editing;
+using Rasm.Traversals;
 using Rhino;
 
 namespace Rasm.Grasshopper.Styling;
@@ -66,16 +68,19 @@ public sealed record GrasshopperTheme(string Name) {
             from theme in Validated(new(name) { Basis = Some(loaded.Skin) })
             select theme).OnMainThread;
 
-    public Fin<SkinDefinition> Definition => Resolved.Map(static skins => skins.Definition);
+    public Fin<SkinDefinition> Definition
+        => from basis in Named(() => Basis.IfNone(static () => SkinDefinition.Default))
+           from changes in Named(() => Skin(basis.Duplicate()).Strict())
+           from result in SkinEdit.Apply(basis, changes)
+           select result;
 
-    public Fin<(Skin Lit, Skin Dim)> Skins => Resolved.Map(static skins => (skins.Lit, skins.Dim));
+    public Fin<(Skin Lit, Skin Dim)> Skins
+        => from definition in Definition
+           from lit in Rendered(definition, PropertyId.Lit)
+           from dim in Rendered(definition, PropertyId.Dim)
+           select (lit, dim);
 
-    public Fin<Skin> Compile(PropertyId mode)
-        => mode switch {
-            PropertyId.Lit => Resolved.Map(static skins => skins.Lit),
-            PropertyId.Dim => Resolved.Map(static skins => skins.Dim),
-            _ => Fault.Of(RhinoReason.Invalid, (Name, mode)),
-        };
+    public Fin<Skin> Compile(PropertyId mode) => Definition.Bind(definition => Rendered(definition, mode));
 
     public GrasshopperTheme Compose(GrasshopperTheme overlay)
         => new(overlay.Name) {
@@ -88,11 +93,7 @@ public sealed record GrasshopperTheme(string Name) {
                         Succ: intermediate => first + overlay.Skin(intermediate),
                         Fail: _ => first);
                 },
-            Preview = (Preview, overlay.Preview) switch {
-                ( { IsSome: true }, { IsSome: true }) => Preview.Bind(first => overlay.Preview.Map<Func<Guises, Guises>>(second => guises => second(first(guises)))),
-                ( { IsSome: true }, { IsNone: true }) => Preview,
-                _ => overlay.Preview,
-            },
+            Preview = Preview.Bind(first => overlay.Preview.Map<Func<Guises, Guises>>(second => guises => second(first(guises)))) || overlay.Preview || Preview,
             Swatches = Swatches + overlay.Swatches,
             Collisions = overlay.Collisions,
             Tabs = Tabs + overlay.Tabs,
@@ -100,7 +101,7 @@ public sealed record GrasshopperTheme(string Name) {
         };
 
     public IO<Unit> Scoped(Canvas canvas)
-        => (from skins in IO.lift(() => Resolved)
+        => (from skins in IO.lift(() => Skins)
             from held in s_canvas.GetValue(canvas, static target => Preference.Of(
                 IO.lift(() => (ReferenceEquals(target.SkinLit, SkinServer.Lit) ? null : target.SkinLit, ReferenceEquals(target.SkinDim, SkinServer.Dim) ? null : target.SkinDim)),
                 chosen => IO.lift(() => {
@@ -117,9 +118,11 @@ public sealed record GrasshopperTheme(string Name) {
 
     public IO<Unit> Install
         => (from valid in IO.lift(() => Fault.Unless(SkinServer.IsValidName(Name), RhinoReason.Invalid, Name))
-            from skins in IO.lift(() => Resolved)
+            from definition in IO.lift(() => Definition)
+            from lit in IO.lift(() => Rendered(definition, PropertyId.Lit))
+            from dim in IO.lift(() => Rendered(definition, PropertyId.Dim))
             from sandbox in IO.lift(static () => Settings.SandBox)
-            from installed in unless(sandbox, Installed(skins.Definition, skins.Lit)).As()
+            from installed in unless(sandbox, Installed(definition, lit)).As()
             from listed in Scopes.Acquired(
                 s_listed.SwapIO(held => held.Add(this)),
                 _ => s_listed.SwapIO(held => held.Filter(item => !ReferenceEquals(item, this))).Map(unit))
@@ -150,17 +153,9 @@ public sealed record GrasshopperTheme(string Name) {
     public static HostEvent<Skin> Changed { get; } = new(nameof(CurrentSkin),
         deliver => AppearanceChanged.Subscribe(_ => deliver(CurrentCanvasSkin())) >> IO.lift(() => deliver(CurrentCanvasSkin())));
 
-    private static Fin<GrasshopperTheme> Validated(GrasshopperTheme theme) => theme.Definition.Map(_ => theme);
+    private static Fin<GrasshopperTheme> Validated(GrasshopperTheme theme) => theme.Skins.Map(_ => theme);
 
     private static Skin CurrentCanvasSkin() => Settings.CanvasDarkMode ? SkinServer.Dim : SkinServer.Lit;
-
-    private Fin<(SkinDefinition Definition, Skin Lit, Skin Dim)> Resolved
-        => from basis in Named(() => Basis.IfNone(static () => SkinDefinition.Default))
-           from changes in Named(() => Skin(basis.Duplicate()).Strict())
-           from host in SkinEdit.Apply(basis, changes)
-           from lit in Rendered(host, PropertyId.Lit)
-           from dim in Rendered(host, PropertyId.Dim)
-           select (host, lit, dim);
 
     private Fin<T> Named<T>(Func<T> action) => Try.lift(action).Run().MapFail(error => Fault.Of(RhinoReason.Invalid, Name, inner: error));
 
@@ -205,8 +200,9 @@ public sealed record GrasshopperTheme(string Name) {
                    : definition.Description;
            })
            let skinText = Encoding.UTF8.GetBytes(definition.ToText())
-           from folder in IO.lift(static () => Optional(Grasshopper2.UI.Editor.Instance?.Tabs?.SettingsFolder).IfNone(static () => new SettingsFolder("ComponentTabs")))
-           from citations in unless(chapters.IsEmpty && Tabs.IsEmpty, IO.lift(() => Citations(folder, rules.Name, rules.Rules, []))).As()
+           let folder = RibbonTabs.ResolveFolder(Grasshopper2.UI.Editor.Instance?.Tabs)
+           let hasRules = !chapters.IsEmpty || !Tabs.IsEmpty
+           from citations in when(hasRules, IO.lift(() => RibbonTabs.Expand(folder, ObjectProxies.DefaultRules, rules.Rules, [rules.Name])).Map(unit)).As()
            from prepared in Preview.Traverse(style => IO.lift(() => {
                Guises guises = style(Defaults.GrasshopperDefault);
                return (Guises: guises, Bytes: GrasshopperIO.IO.WriteStorableToByteArray(guises, "Value"));
@@ -218,7 +214,7 @@ public sealed record GrasshopperTheme(string Name) {
            from coloured in Refreshed(stamps, swatches, bytes => paletteRows.SequenceEqual(PaletteRows(NamedPalette.ReadFromStrings(
                Encoding.UTF8.GetString(bytes).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))), StringComparer.Ordinal),
                IO.lift(() => NamedPalette.WriteToFile(swatches, palette)))
-           from tinted in unless(chapters.IsEmpty && Tabs.IsEmpty, Refreshed(stamps, Path.Combine(folder.Folder, rules.Name),
+           from tinted in when(hasRules, Refreshed(stamps, Path.Combine(folder.Folder, rules.Name),
                bytes => string.Equals(Encoding.UTF8.GetString(bytes), rules.ToString(), StringComparison.Ordinal),
                IO.lift(() => Fault.Unless(rules.Store(folder), RhinoReason.Declined, rules.Name)))).As()
            from skin in Refreshed(stamps, SkinServer.PathOf(Name), bytes => bytes.AsSpan().SequenceEqual(skinText), IO.lift(() => SkinServer.Save(Name, definition)))
@@ -227,25 +223,11 @@ public sealed record GrasshopperTheme(string Name) {
     private static IEnumerable<string> PaletteRows(NamedPalette palette)
         => palette.Colours.Select(static colour => colour.ToString()).Order(StringComparer.Ordinal);
 
-    private static string RuleKey(string name)
-        => name.EndsWith(NamedRules.Extension, StringComparison.OrdinalIgnoreCase)
-            ? name[..^NamedRules.Extension.Length]
-            : name;
-
-    private static Fin<Unit> Citations(SettingsFolder folder, string name, Rules rules, Seq<string> parents)
-        => parents.Exists(parent => StringComparer.OrdinalIgnoreCase.Equals(RuleKey(parent), RuleKey(name)))
-            ? Fault.Of(RhinoReason.Invalid, string.Join(" → ", parents.Add(name)))
-            : toSeq(rules.All).Filter(static rule => rule.Kind == RuleKind.Cite)
-                .Filter(static rule => !StringComparer.OrdinalIgnoreCase.Equals(rule.Argument, NamedRules.DefaultRules)
-                    && !StringComparer.OrdinalIgnoreCase.Equals(rule.Argument, NamedRules.NothingRules))
-                .FoldM(unit, (_, rule) => Try.lift(() => NamedRules.Load(folder, rule.Argument).Rules).Run()
-                    .Bind(cited => Citations(folder, rule.Argument, cited, parents.Add(name)))).As();
-
     private string PreviewPath => Path.Combine(Folders.DisplayStylesFolder, Name + ".ghstyle");
 
     private static IO<Unit> Refreshed(PreferenceSource.Node stamps, string path, Func<byte[], bool> same, IO<Unit> write) {
         Preference<Option<string>> stamp = Preference.Stored<string>(stamps, new Key.Named(Path.GetFileName(path)));
-        IO<byte[]> read = IO.lift(() => File.ReadAllBytes(path));
+        IO<byte[]> read = IO.liftAsync(env => File.ReadAllBytesAsync(path, env.Token));
         static string Digest(byte[] bytes) => Convert.ToHexString(SHA256.HashData(bytes));
         IO<Unit> save = IO.lift(() => Optional(Path.GetDirectoryName(path)).Filter(static dir => dir.Length > 0).Iter(static dir => ignore(Directory.CreateDirectory(dir))))
             >> write >> read.Bind(bytes => stamp.Write(Some(Digest(bytes))));

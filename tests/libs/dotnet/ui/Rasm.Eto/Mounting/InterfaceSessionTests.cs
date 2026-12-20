@@ -1,6 +1,7 @@
 using Eto;
 using Eto.Drawing;
 using Eto.Forms;
+using Rasm.Skia;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Values;

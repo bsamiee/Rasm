@@ -1,9 +1,10 @@
 using Microsoft.CodeAnalysis.Testing;
+using Taraz.Rhino.RhinoCommon;
 using Xunit;
 
 namespace Taraz.Tests.Rhino.RhinoCommon;
 
-public sealed class VectorAngleTests : CodeFixVerifier<RhinoTemplateRule, RhinoCodeFix, CSharpCodeFixTest<RhinoTemplateRule, RhinoCodeFix>, DefaultVerifier> {
+public sealed class VectorAngleTests : CodeFixVerifier<VectorAngleRule, RhinoCodeFix, CSharpCodeFixTest<VectorAngleRule, RhinoCodeFix>, DefaultVerifier> {
     [Fact]
     public Task TheShortcutMustUnitizeCopiesInOrderAndKeepTheFailureSentinel()
         => VerifyCodeFixAsync("""

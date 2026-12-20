@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.ErrorIdentity;
 
-public sealed class ErrorMessageMatchTests : CodeFixVerifier<ErrorMessageMatchRule, CSharpCodeFix, CSharpCodeFixTest<ErrorMessageMatchRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ErrorMessageMatchTests : CSharpRuleTest<ErrorMessageMatchRule> {
     [Fact]
     public Task FollowsTheMessageReachingClassification()
         => VerifyAnalyzerAsync(

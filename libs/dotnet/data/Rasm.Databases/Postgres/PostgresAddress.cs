@@ -1,37 +1,22 @@
-using System.Buffers;
 using System.Collections.Generic;
 using System.Data;
 using System.Data.Common;
-using System.Globalization;
-using System.Runtime.InteropServices;
-using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
-using System.Text.Json.Serialization.Metadata;
-using JasperFx;
 using JasperFx.Events;
 using JasperFx.Events.Daemon;
 using JasperFx.Events.Projections;
 using JasperFx.Events.Tags;
 using LinqToDB;
 using LinqToDB.Data;
-using LinqToDB.DataProvider;
-using LinqToDB.DataProvider.PostgreSQL;
 using LinqToDB.Mapping;
-using LinqToDB.SqlQuery;
 using Marten;
 using Marten.Events;
-using Marten.Events.Daemon.Coordination;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 using NodaTime;
 using Npgsql;
 using NpgsqlTypes;
-using Pgvector;
 using Rasm.Storage.Records;
 using Rasm.Traversals;
-using Weasel.Core;
-using Weasel.Postgresql;
 
 namespace Rasm.Databases.Postgres;
 
@@ -52,13 +37,6 @@ public enum WalPosition {
     StandbyWrite,
     StandbyFlush,
     PrimaryFlush,
-}
-
-public enum CopyFormat {
-    Binary,
-    Csv,
-    JsonLines,
-    JsonArray,
 }
 
 // --- [MODELS] --------------------------------------------------------------------------
@@ -91,10 +69,6 @@ public sealed record PostgresLimits {
 
 public sealed record PostgresAddress(PostgresConnections Connections) : StoreAddress {
     private const int MinimumServerMajor = 19;
-    private static readonly ReadOnlyMemory<byte> s_openArray = "["u8.ToArray();
-    private static readonly ReadOnlyMemory<byte> s_comma = ","u8.ToArray();
-    private static readonly ReadOnlyMemory<byte> s_newline = "\n"u8.ToArray();
-    private static readonly ReadOnlyMemory<byte> s_closeArray = "]\n"u8.ToArray();
 
     // --- [STORE]
 
@@ -251,84 +225,6 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
                 select unit,
             scope));
 
-    public static Operation<ulong> ImportBinary<T>(Func<NpgsqlBinaryImporter, CancellationToken, ValueTask> produce, Seq<ColumnRef<T>> columns = default) where T : class
-        => ImportBinary((importer, _) => IO.liftVAsync(env => produce(importer, env.Token).ToUnit()), columns);
-
-    public static Operation<ulong> ImportBinary<T>(IAsyncEnumerable<T> rows, Seq<ColumnRef<T>> columns = default) where T : class
-        => ImportBinary((importer, selected) => IO.liftVAsync(async env => {
-            Seq<(ColumnDescriptor Column, Option<string> DataTypeName, bool Textual)> bindings = selected
-                .Map(static column => {
-                    DbDataType dbType = column.GetDbDataType(completeDataType: true);
-                    return (Column: column, DataTypeName: BinaryTypeName(dbType), Textual: dbType.DataType is DataType.Text or DataType.VarChar or DataType.NVarChar or DataType.Char or DataType.NChar);
-                })
-                .Strict();
-            await foreach (T row in rows.WithCancellation(env.Token).ConfigureAwait(false)) {
-                await importer.StartRowAsync(env.Token).ConfigureAwait(false);
-                foreach ((ColumnDescriptor column, Option<string> typeName, bool textual) in bindings)
-                    await WriteBinaryCellAsync(importer, column, typeName, textual, row, env.Token).ConfigureAwait(false);
-            }
-
-            return unit;
-        }), columns);
-
-    private static Operation<ulong> ImportBinary<T>(Func<NpgsqlBinaryImporter, Seq<ColumnDescriptor>, IO<Unit>> produce, Seq<ColumnRef<T>> columns)
-        where T : class
-        => Operation.For<PostgresInterpreter, ulong>(Replay.Once, (postgres, scope) => BinaryColumns(postgres.Sources.Mapping, columns, forImport: true)
-            .Bind(selected => {
-                string command = $"COPY {PostgresSources.Named(selected.Entity)} ({PostgresSources.Listed(selected.Columns)}) FROM STDIN (FORMAT BINARY)";
-                return postgres.Session(SqlAccess.Write, Imported, Some(IsolationLevel.ReadCommitted), scope);
-
-                IO<ulong> Imported(DataConnection db)
-                    => IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token)).Bind(Import);
-
-                IO<ulong> Import(DbConnection connection)
-                    => IO.liftAsync(env => ((NpgsqlConnection)connection).BeginBinaryImportAsync(command, env.Token)).Using(Copied);
-
-                IO<ulong> Copied(NpgsqlBinaryImporter importer)
-                    => produce(importer, selected.Columns).Bind(_ => IO.liftVAsync(env => importer.CompleteAsync(env.Token)));
-            }));
-
-    public static Operation<TResult> ExportBinary<T, TResult>(Func<NpgsqlBinaryExporter, CancellationToken, ValueTask<TResult>> consume,
-        Seq<ColumnRef<T>> columns = default) where T : class
-        => Operation.For<PostgresInterpreter, TResult>(Replay.Once, (postgres, scope) => BinaryColumns(postgres.Sources.Mapping, columns, forImport: false)
-            .Bind(selected => {
-                string command = $"COPY {PostgresSources.Named(selected.Entity)} ({PostgresSources.Listed(selected.Columns)}) TO STDOUT (FORMAT BINARY)";
-                return postgres.Session(SqlAccess.Read, db => IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token))
-                    .Map(static open => (NpgsqlConnection)open)
-                    .Bind(connection => IO.liftAsync(env => connection.BeginBinaryExportAsync(command, env.Token)).Using(
-                        exporter => IO.liftVAsync(env => consume(exporter, env.Token)),
-                        static (exporter, outcome) => when(outcome.IsFail, IO.liftAsync(() => exporter.CancelAsync().ToUnit()).IfFail(static _ => unitIO))
-                            .As()
-                            .Ensuring(IO.liftVAsync(() => exporter.DisposeAsync().ToUnit())))),
-                    scope: scope);
-            }));
-
-    public static Operation<TResult> ExportQuery<T, TResult>(Func<IDataContext, IQueryable<T>> query, Func<NpgsqlDataReader, CancellationToken, ValueTask<TResult>> consume)
-        => Operation.For<PostgresInterpreter, TResult>(Replay.Once, (postgres, scope) => postgres.Session(SqlAccess.Read, db => IO
-            .lift(() => query(db).ToSqlQuery(new SqlGenerationOptions { InlineParameters = false }))
-            .Bind(compiled => IO.liftAsync(env => db.ExecuteReaderAsync(
-                    compiled.Sql,
-                    CommandType.Text,
-                    CommandBehavior.SequentialAccess,
-                    env.Token,
-                    [.. compiled.Parameters]))
-                .Using(reader => IO.lift(Optional(reader.Reader as NpgsqlDataReader).ToFin(Fault.Of(StorageReason.Invalid, typeof(T))))
-                    .Bind(open => IO.liftVAsync(env => consume(open, env.Token))))),
-            scope: scope));
-
-    public static Operation<long> CopyJson<T>(Stream destination, Option<Filter<T>> where = default) where T : class
-        => Operation.For<PostgresInterpreter, long>(Replay.Once, (postgres, scope) => where
-            .Traverse(filter => filter.Predicate(postgres.Sources.Mapping)).As()
-            .Bind(predicate => postgres.Session(SqlAccess.Read, db => predicate.Match(
-                Some: filter => IO.lift(() => db.GetTable<T>().Where(filter).ToSqlQuery(new SqlGenerationOptions { InlineParameters = false }))
-                    .Bind(query => StreamJsonExport(db, query, destination, array: false, countRows: true)),
-                None: () => Exported(db, static rows => rows.GetTable<T>().AsQueryable(), CopyFormat.JsonLines, destination, static chunk => chunk.Span.Count((byte)'\n'))),
-                scope: scope)));
-
-    public static Operation<long> Copy<T>(Func<IDataContext, IQueryable<T>> query, Stream destination, CopyFormat format)
-        => Operation.For<PostgresInterpreter, long>(Replay.Once, (postgres, scope) => Fault.Unless(Enum.IsDefined(format), StorageReason.Invalid, format)
-            .Bind(_ => postgres.Session(SqlAccess.Read, db => Exported(db, query, format, destination, static chunk => chunk.Length), scope: scope)));
-
     public static Operation<Seq<(Option<T> Old, T New)>> UpsertReturning<T>(Seq<T> rows, Seq<ColumnRef<T>> conflictColumns, ConflictAction onConflict) where T : class
         => Operation.For<PostgresInterpreter, Seq<(Option<T> Old, T New)>>(Replay.Atomic, (postgres, scope) => {
             EntityDescriptor entity = postgres.Sources.Mapping.GetEntityDescriptor(typeof(T));
@@ -339,127 +235,6 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
                    from plan in postgres.Session(SqlAccess.Write, (db, _) => Returned(db, rows, keys, onConflict), Some(IsolationLevel.ReadCommitted), scope)
                    select plan;
         });
-
-    private static Fin<(EntityDescriptor Entity, Seq<ColumnDescriptor> Columns)> BinaryColumns<T>(MappingSchema mapping, Seq<ColumnRef<T>> columns, bool forImport)
-        where T : class {
-        EntityDescriptor entity = mapping.GetEntityDescriptor(typeof(T));
-        return (columns.IsEmpty
-                ? toSeq(entity.Columns).Filter(column => !forImport || !column.SkipOnInsert).Strict()
-                : columns.Traverse(column => entity.Described(column.MemberName)).As())
-            .Bind(selected => Fault.Unless(
-                    !selected.IsEmpty
-                        && (!forImport || !selected.Exists(static column => column.SkipOnInsert))
-                        && selected.Map(static column => column.ColumnName).ToFrozenSet(StringComparer.Ordinal).Count == selected.Count,
-                    StorageReason.Invalid,
-                    (Row: typeof(T), Columns: columns, ForImport: forImport))
-                .Map(_ => (Entity: entity, Columns: selected)));
-    }
-
-    private static Option<string> BinaryTypeName(DbDataType dbType) {
-        if (dbType.DbType is { Length: > 0 } name) {
-            int open = name.IndexOf('(', StringComparison.Ordinal);
-            int close = open >= 0 ? name.IndexOf(')', open, StringComparison.Ordinal) : -1;
-            return Some(open >= 0 && close > open ? (name[..open].TrimEnd() + name[(close + 1)..]).Trim() : name.Trim());
-        }
-
-        return dbType.DataType switch {
-            DataType.BinaryJson => Some("jsonb"),
-            DataType.Json => Some("json"),
-            _ => None,
-        };
-    }
-
-    private static Task WriteBinaryCellAsync<T>(NpgsqlBinaryImporter importer, ColumnDescriptor column, Option<string> typeName, bool textual, T row, CancellationToken token) where T : class {
-        object? raw = column.GetProviderValue(row);
-        if (raw is null or DBNull)
-            return importer.WriteNullAsync(token);
-
-        object unboxed = raw is Enum choice
-            ? textual ? choice.ToString() : Convert.ChangeType(choice, Enum.GetUnderlyingType(choice.GetType()), CultureInfo.InvariantCulture)
-            : raw;
-        object normalized = unboxed switch {
-            ReadOnlyMemory<float> embedding => new Vector(embedding),
-            ImmutableArray<byte> bytes => ImmutableCollectionsMarshal.AsArray(bytes) ?? [],
-            ushort value => (int)value,
-            uint value when !typeName.Exists(static name => name.AsSpan(name.LastIndexOf('.', StringComparison.Ordinal) + 1) is var simple
-                && (simple.Equals("oid", StringComparison.OrdinalIgnoreCase)
-                    || simple.Equals("xid", StringComparison.OrdinalIgnoreCase)
-                    || simple.Equals("cid", StringComparison.OrdinalIgnoreCase)
-                    || simple.StartsWith("reg", StringComparison.OrdinalIgnoreCase))) => (long)value,
-            ulong value when !typeName.Exists(static name => name.AsSpan(name.LastIndexOf('.', StringComparison.Ordinal) + 1) is var simple
-                && (simple.Equals("xid8", StringComparison.OrdinalIgnoreCase)
-                    || simple.Equals("pg_lsn", StringComparison.OrdinalIgnoreCase))) => (decimal)value,
-            _ => unboxed,
-        };
-        return typeName.Match(
-            Some: name => importer.WriteAsync(normalized, name, token),
-            None: () => importer.WriteAsync(normalized, token));
-    }
-
-    private static IO<long> Exported<T>(DataConnection db, Func<IDataContext, IQueryable<T>> build, CopyFormat format, Stream destination,
-        Func<ReadOnlyMemory<byte>, int> measure)
-        => IO.lift(() => build(db).ToSqlQuery(new SqlGenerationOptions { InlineParameters = false })).Bind(query => (query.Parameters.Count is 0, format) switch {
-            (true, _) => from connection in IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token)).Map(static open => (NpgsqlConnection)open)
-                         let options = format switch {
-                             CopyFormat.Binary => "FORMAT binary",
-                             CopyFormat.Csv => "FORMAT csv, HEADER, ENCODING 'UTF8'",
-                             CopyFormat.JsonLines => "FORMAT json, ENCODING 'UTF8'",
-                             CopyFormat.JsonArray => "FORMAT json, FORCE_ARRAY, ENCODING 'UTF8'",
-                         }
-                         let command = $"COPY ({query.Sql}) TO STDOUT ({options})"
-                         from copied in format is CopyFormat.Binary
-                             ? IO.liftAsync(env => connection.BeginRawBinaryCopyAsync(command, env.Token)).Using(exported => Copied(exported, destination, measure))
-                             : IO.liftAsync(env => connection.BeginTextExportAsync(command, env.Token)).Using(exported => Copied(exported.BaseStream, destination, measure))
-                         select copied,
-            (false, CopyFormat.JsonLines) => StreamJsonExport(db, query, destination, array: false, countRows: false),
-            (false, CopyFormat.JsonArray) => StreamJsonExport(db, query, destination, array: true, countRows: false),
-            (false, CopyFormat.Binary or CopyFormat.Csv) => IO.fail<long>(Fault.Of(StorageReason.Unsupported,
-                (Format: format, Row: typeof(T), Parameters: toSeq(query.Parameters).Map(static param => param.Name).Strict()))),
-        });
-
-    private static IO<long> StreamJsonExport(DataConnection db, QuerySql query, Stream destination, bool array, bool countRows) {
-        string sql = $"SELECT row_to_json(_r)::text FROM ({query.Sql}) AS _r";
-        return IO.liftAsync(env => db.ExecuteReaderAsync(sql, CommandType.Text, CommandBehavior.SequentialAccess, env.Token, [.. query.Parameters])).Using(reader =>
-            IO.lift(Optional(reader.Reader).ToFin(Fault.Of(StorageReason.Invalid, nameof(StreamJsonExport)))).Bind(open => IO.liftVAsync(async env => {
-                long rows = 0L;
-                long bytes = 0L;
-                if (array) {
-                    await destination.WriteAsync(s_openArray, env.Token).ConfigureAwait(false);
-                    bytes += s_openArray.Length;
-                }
-
-                while (await open.ReadAsync(env.Token).ConfigureAwait(false)) {
-                    if (array && rows > 0L) {
-                        await destination.WriteAsync(s_comma, env.Token).ConfigureAwait(false);
-                        bytes += s_comma.Length;
-                    }
-
-                    string line = await open.GetFieldValueAsync<string>(0, env.Token).ConfigureAwait(false);
-                    byte[] encoded = Encoding.UTF8.GetBytes(line);
-                    await destination.WriteAsync(encoded, env.Token).ConfigureAwait(false);
-                    bytes += encoded.Length;
-                    if (!array) {
-                        await destination.WriteAsync(s_newline, env.Token).ConfigureAwait(false);
-                        bytes += s_newline.Length;
-                    }
-
-                    rows++;
-                }
-
-                if (array) {
-                    await destination.WriteAsync(s_closeArray, env.Token).ConfigureAwait(false);
-                    bytes += s_closeArray.Length;
-                }
-
-                return countRows ? rows : bytes;
-            })));
-    }
-
-    private static IO<long> Copied(Stream source, Stream destination, Func<ReadOnlyMemory<byte>, int> measure)
-        => use(static () => MemoryPool<byte>.Shared.Rent()).Bind(chunk => +Monad.recur(0L, seen =>
-            from read in IO.liftVAsync(env => source.ReadAsync(chunk.Memory, env.Token))
-            from written in when(read > 0, IO.liftVAsync(env => destination.WriteAsync(chunk.Memory[..read], env.Token).ToUnit()))
-            select read is 0 ? Next.Done<long, long>(seen) : Next.Loop<long, long>(seen + measure(chunk.Memory[..read])))).Bracket();
 
     private static IO<Seq<(Option<T> Old, T New)>> Returned<T>(DataConnection db, Seq<T> rows, Seq<ColumnDescriptor> keys, ConflictAction action) where T : class {
         Upsert<T> upsert = new(db, keys);
@@ -502,190 +277,4 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
     // --- [LIFECYCLE]
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now) => PostgresSources.Open(this, now).Map(StoreInterpreter (sources) => new PostgresInterpreter(now, sources, None));
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-internal sealed class ScopedTimeProvider(TimeProvider fallback) : TimeProvider {
-    private readonly AsyncLocal<DateTimeOffset?> _current = new();
-
-    public override DateTimeOffset GetUtcNow() => _current.Value ?? fallback.GetUtcNow();
-
-    internal IO<T> Run<T>(Instant at, IO<T> work)
-        => IO.liftVAsync(async env => {
-            DateTimeOffset? prior = _current.Value;
-            _current.Value = at.ToDateTimeOffset();
-            try {
-                return await work.RunAsync(env).ConfigureAwait(false);
-            } finally {
-                _current.Value = prior;
-            }
-        });
-}
-
-internal sealed record PostgresSources(PostgresAddress Address, StoreSchema Schema, MappingSchema Mapping, DataOptions Options, SqlDialect Dialect, NpgsqlDataSource Direct,
-    NpgsqlDataSource Pooled, NpgsqlDataSource Read, Option<NpgsqlDataSource> Standby, IDocumentStore Events, ScopedTimeProvider Clock, Option<ProjectionCoordinator> Daemon,
-    PostgresListener Notices, IO<Unit> Close)
-    : IAsyncDisposable {
-    private const int MaxIdentifierBytes = 63;
-    private static readonly SearchValues<char> s_slot = SearchValues.Create("abcdefghijklmnopqrstuvwxyz0123456789_");
-    private static readonly MappingSchema s_scalars = new();
-
-    static PostgresSources() {
-        Seq<(Type Type, DataType Kind, string? Db)> scalars = [
-            (typeof(char), DataType.Text, null), (typeof(double), DataType.Double, "double precision"),
-            (typeof(Instant), DataType.DateTimeOffset, null), (typeof(OffsetDateTime), DataType.DateTimeOffset, null),
-            (typeof(LocalDateTime), DataType.DateTime2, null), (typeof(LocalDate), DataType.Date, null),
-            (typeof(LocalTime), DataType.Time, "time without time zone"), (typeof(NodaTime.Duration), DataType.Interval, null),
-            (typeof(Interval), DataType.Udt, "tstzrange"), (typeof(DateInterval), DataType.Udt, "daterange"),
-            (typeof(NpgsqlTid), DataType.Udt, "tid"), (typeof(NpgsqlLogSequenceNumber), DataType.Udt, "pg_lsn"),
-            (typeof(Vector), DataType.Udt, "vector"), (typeof(HalfVector), DataType.Udt, "halfvec"),
-            (typeof(SparseVector), DataType.Udt, "sparsevec"), (typeof(ReadOnlyMemory<float>), DataType.Udt, "vector"),
-        ];
-        _ = scalars.Iter(static row => s_scalars.AddScalarType(row.Type, new SqlDataType(new DbDataType(row.Type, row.Kind, row.Db))));
-        _ = s_scalars
-            .SetConverter<Period, NodaTime.Duration>(static period => period.ToDuration())
-            .SetConverter<Instant, OffsetDateTime>(static at => at.WithOffset(Offset.Zero))
-            .SetConverter<ReadOnlyMemory<float>, DataParameter>(static embedding => new DataParameter(name: null, new Vector(embedding), DataType.Undefined))
-            .SetConverter<Vector, ReadOnlyMemory<float>>(static embedding => embedding.Memory);
-    }
-
-    internal static IDataProvider Provider { get; } = PostgreSQLTools.GetDataProvider(PostgreSQLVersion.v19);
-    internal Atom<Option<WalFence>> Written { get; } = Atom(Option<WalFence>.None);
-    internal bool Replicated => Standby.IsSome;
-
-    internal NpgsqlDataSource this[SqlAccess access]
-        => access switch {
-            SqlAccess.Read => Read,
-            SqlAccess.Write => Pooled,
-            SqlAccess.Direct => Direct,
-        };
-
-    // --- [LIFECYCLE]
-
-    internal static IO<PostgresSources> Open(PostgresAddress address, IO<Instant> now)
-        => IO.lift(static () => Atom(IO.pure(unit))).Using(release => {
-            IO<T> Own<T>(Func<T> create) where T : IAsyncDisposable
-                => IO.lift(create).Bind(resource => release.SwapIO(rest => IO.liftVAsync(() => resource.DisposeAsync().ToUnit()).Ensuring(rest)).Map(_ => resource));
-
-            IO<ProjectionCoordinator> Started(IDocumentStore events)
-                => from coordinator in Own(() => new ProjectionCoordinator(events, address.Loggers.Match(
-                       Some: static factory => factory.CreateLogger<ProjectionCoordinator>(),
-                       None: static () => NullLogger<ProjectionCoordinator>.Instance)))
-                   from started in IO.liftAsync(env => coordinator.StartAsync(env.Token).ToUnit())
-                   select coordinator;
-
-            IO<NpgsqlDataSource> Connect(PostgresSource source, SqlAccess access)
-                => source switch {
-                    NpgsqlDataSource borrowed => IO.pure(borrowed),
-                    string connection => Own(() => address.DataSource(connection, access)),
-                };
-
-            return from direct in Connect(address.Connections.Direct, SqlAccess.Direct)
-                   from pooled in address.Connections.Pooled.Traverse(source => Connect(source, SqlAccess.Write)).As()
-                   from read in address.Connections.Read.Traverse(source => Connect(source, SqlAccess.Read)).As()
-                   let writer = pooled.IfNone(direct)
-                   let reader = read.IfNone(writer)
-                   let standby = reader is NpgsqlMultiHostDataSource || !ReferenceEquals(reader, writer)
-                       ? Some(Targeted(reader, TargetSessionAttributes.Standby)) : Option<NpgsqlDataSource>.None
-                   let primary = Targeted(direct, TargetSessionAttributes.Primary)
-                   let dialect = new SqlDialect(Provider, PostgresInterpreter.MapFault) { DatabaseSchema = address.DatabaseSchema, EmitNotices = true }
-                   let schema = SqlInterpreter.Owned(address.Schema.IfNone(StoreSchema.Empty), dialect)
-                   let mapping = new MappingSchema(schema.Mapping, s_scalars, Provider.MappingSchema)
-                   from supported in when(address.Coordinator.IsSome, Opened(primary).Using(VerifyDirectPrimary))
-                   from eventStore in Own(() => {
-                       ScopedTimeProvider? scoped = null;
-                       DocumentStore store = DocumentStore.For(options => scoped = Configure(options, address, primary));
-                       return new EventRuntime(store, scoped ?? new ScopedTimeProvider(address.Clock.IfNone(store.Options.Events.TimeProvider)));
-                   })
-                   from notices in Own(() => new PostgresListener(primary, Channel(address), now))
-                   from daemon in address.Coordinator.Traverse(_ => Started(eventStore.Store)).As()
-                   select new PostgresSources(address, schema, mapping, new DataOptions().UseMappingSchema(mapping), dialect, primary,
-                       Targeted(writer, TargetSessionAttributes.Primary), Targeted(reader, TargetSessionAttributes.PreferStandby),
-                       standby, eventStore.Store, eventStore.Clock, daemon, notices, release.Value);
-        }, static (release, result) => when(result.IsFail, release.Value));
-
-    public ValueTask DisposeAsync() => new(Close.RunAsync().AsTask());
-
-    internal static IO<NpgsqlConnection> Opened(NpgsqlDataSource source)
-        => IO.liftVAsync(env => source.OpenConnectionAsync(env.Token)).Transferring(connection =>
-            IO.lift(PostgresAddress.ValidateServerVersion(connection.PostgreSqlVersion)).Map(_ => connection));
-
-    internal static IO<Unit> VerifyDirectSession(NpgsqlConnection connection)
-        => IO.lift(() => new NpgsqlCommand("SELECT pg_backend_pid()", connection)).Using(command =>
-            from backend in IO.liftAsync(env => command.ExecuteScalarAsync(env.Token)).Map(static value => Convert.ToInt32(value, CultureInfo.InvariantCulture))
-            from direct in guard<Error>(backend == connection.ProcessID, () => Fault.Of(StorageReason.Unsupported, (Backend: backend, Client: connection.ProcessID)))
-            select unit);
-
-    internal static IO<Unit> VerifyDirectPrimary(NpgsqlConnection connection)
-        => IO.lift(() => new NpgsqlCommand("SELECT pg_backend_pid(), pg_is_in_recovery()", connection)).Using(command =>
-            IO.liftAsync(env => command.ExecuteReaderAsync(env.Token)).Using(reader =>
-                from hasRow in IO.liftAsync(env => reader.ReadAsync(env.Token))
-                from present in guard<Error>(hasRow, static () => Fault.Of(StorageReason.Unavailable, typeof(NpgsqlConnection)))
-                let backend = reader.GetInt32(0)
-                let inRecovery = reader.GetBoolean(1)
-                from direct in guard<Error>(backend == connection.ProcessID, () => Fault.Of(StorageReason.Unsupported, (Backend: backend, Client: connection.ProcessID)))
-                from primary in guard<Error>(!inRecovery, () => Fault.Of(StorageReason.Unavailable, (Expected: "primary", InRecovery: inRecovery)))
-                select unit));
-
-    internal IO<Unit> Reloaded()
-        => Seq(Direct, Pooled, Read).Distinct().IterM(static source => IO.liftAsync(env => source.ReloadTypesAsync(env.Token).ToUnit()));
-
-    private static NpgsqlDataSource Targeted(NpgsqlDataSource source, TargetSessionAttributes session) => source is NpgsqlMultiHostDataSource hosts ? hosts.WithTargetSession(session) : source;
-
-    private static ScopedTimeProvider Configure(StoreOptions options, PostgresAddress address, NpgsqlDataSource direct) {
-        JsonSerializerOptions source = address.JsonOptions.IfNone(static () => StoreCodec.JsonOptions());
-        ScopedTimeProvider clock = new(address.Clock.IfNone(options.Events.TimeProvider));
-        options.Connection(direct);
-        options.AutoCreateSchemaObjects = AutoCreate.None;
-        options.DatabaseSchemaName = address.DatabaseSchema;
-        options.UseSystemTextJsonForSerialization(
-            new JsonSerializerOptions(source) { TypeInfoResolver = JsonTypeInfoResolver.Combine(source.TypeInfoResolver, new DefaultJsonTypeInfoResolver()) },
-            EnumStorage.AsString);
-        options.ConfigurePolly(static _ => { });
-        options.ConfigureWritePolly(static _ => { });
-        options.Events.StreamIdentity = address.StreamIdentity;
-        options.Events.TimeProvider = clock;
-        options.Events.UseListenNotifyForEventAppends = address.Coordinator.IsSome;
-        options.Events.AddEventTypes(address.EventTypes);
-        _ = options.Events.RegisterTagType<TextTag, string>(static tag => tag.Value, TextTag.Suffix);
-        _ = address.EventTagTypes.Iter(register => register(options.Events));
-        _ = address.Projections.Iter(row => options.Projections.Add(row.Projection, row.Lifecycle));
-        _ = address.Daemon.Iter(mode => options.Projections.AsyncMode = mode);
-        return clock;
-    }
-
-    private sealed class EventRuntime(DocumentStore store, ScopedTimeProvider clock) : IAsyncDisposable {
-        internal IDocumentStore Store { get; } = store;
-
-        internal ScopedTimeProvider Clock { get; } = clock;
-
-        public ValueTask DisposeAsync() => store.DisposeAsync();
-    }
-
-    // --- [MAPPING]
-
-    internal static string Quote(string name) => SchemaUtils.QuoteName(name, SchemaUtils.IdentifierUsage.General);
-
-    internal static PostgresqlObjectName Named(EntityDescriptor entity) => new(entity.SchemaName ?? "public", entity.TableName, SchemaUtils.IdentifierUsage.General);
-
-    internal static string Qualified(EntityDescriptor entity, string index) => $"{Quote(Named(entity).Schema)}.{Quote(index)}";
-
-    internal static string Channel(PostgresAddress address) => Bounded($"{address.DatabaseSchema}.notices");
-
-    internal static string Owner(PostgresAddress address)
-        => $"left(encode(sha256(convert_to(json_build_array(current_database(), {SqlCheck.Literal(address.DatabaseSchema)})::text, 'UTF8')), 'hex'), {sizeof(ulong) * 2}) || '_'";
-
-    internal static string Slot(PostgresAddress address, string subscriber) {
-        string suffix = subscriber is [not '_', ..] && subscriber.Length <= MaxIdentifierBytes - sizeof(ulong) * 2 - 1 && !subscriber.AsSpan().ContainsAnyExcept(s_slot)
-            ? subscriber
-            : $"_{Fingerprint(subscriber)}";
-        return $"{Owner(address)} || {SqlCheck.Literal(suffix)}";
-    }
-
-    internal static string Bounded(string name) => Encoding.UTF8.GetByteCount(name) switch { <= MaxIdentifierBytes => name, _ => Fingerprint(name) };
-
-    internal static string Listed(Seq<ColumnDescriptor> columns) => string.Join(", ", columns.Map(static column => Quote(column.ColumnName)));
-
-    private static string Fingerprint(string value) => Convert.ToHexStringLower(MD5.HashData(Encoding.UTF8.GetBytes(value)));
 }

@@ -17,7 +17,8 @@ public sealed class ModifiedKeyRule() : CompilationStartAnalyzer(Descriptors.Mod
         return [
             new AnalyzerAction.MemberReference(host.Members("P:Eto.Forms.KeyEventArgs.Key", "P:Eto.Forms.KeyMonitorEventArgs.Key"), (operation, analysis)
                 => operation is IPropertyReferenceOperation { Property: var property } && host.Flow(operation, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    ? ModifiedKeys(flow.Copies(operation).SelectMany(key => ComparedValues(key, equalities)), property, flow, mask)
+                    ? ModifiedKeys(flow.Copies(operation).Where(key => key == operation || (flow.ReachingDefinitions(key) is [var origin] && origin.Syntax == operation.Syntax))
+                        .SelectMany(key => ComparedValues(key, equalities)).Distinct(), property, flow, mask)
                     : []),
             new AnalyzerAction.MemberReference(host.Members("O:Eto.Forms.KeyEventArgs.IsKeyDown", "O:Eto.Forms.KeyEventArgs.IsKeyUp"), (operation, analysis)
                 => operation is IInvocationOperation { TargetMethod: var method } call && Argument(call, 0) is { } key
@@ -44,7 +45,7 @@ public sealed class ModifiedKeyRule() : CompilationStartAnalyzer(Descriptors.Mod
     private static IEnumerable<IOperation> ComparedValues(IOperation key, ImmutableArray<ISymbol> equalities)
         => ExplicitParent(key) switch {
             { } use when DataFlow.Compared(use is IArgumentOperation { Parent: { } call } ? call : use, equalities) is (var left, var right, _)
-                => [SkipConversions(left) == key ? right : left],
+                => SkipConversions(left) == key ? [right] : SkipConversions(right) == key ? [left] : [],
             (IIsPatternOperation or ISwitchOperation or ISwitchExpressionOperation or IPropertySubpatternOperation) and var test
                 => from part in test.Descendants()
                    let value = part switch {

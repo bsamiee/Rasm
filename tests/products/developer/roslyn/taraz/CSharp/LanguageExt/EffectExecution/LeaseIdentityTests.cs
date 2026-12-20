@@ -1,15 +1,14 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
-public sealed class LeaseIdentityTests : CodeFixVerifier<LeaseIdentityRule, CSharpCodeFix, CSharpCodeFixTest<LeaseIdentityRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class LeaseIdentityTests : CSharpRuleTest<EffectReleaseRule> {
     private static readonly (string Path, string Content) s_roles = MetadataReferences.Table(typeof(CSharpCodeFix).Assembly, "MemberRoles.txt");
 
     [Fact]
     public Task ReleasesKeyedByContentEqualValuesShareOneRegistration()
-        => new CSharpCodeFixTest<LeaseIdentityRule, CSharpCodeFix> {
+        => new CSharpCodeFixTest<EffectReleaseRule, CSharpCodeFix> {
             TestCode = """
                 using Foundation;
                 using LanguageExt;

@@ -2,23 +2,25 @@ using System.Collections.Concurrent;
 using System.Drawing;
 using Darkroom.Looks;
 using Darkroom.Output;
-using Darkroom.Queue;
+using Darkroom.Queue.Frames;
+using Darkroom.Queue.Planning;
+using Darkroom.Queue.Runs;
 using NodaTime;
-using Rasm.Storage.Files;
 using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
-using Rasm.Traversals;
 using Rasm.Skia.Editing;
-using Rhino;
+using Rasm.Storage.Files;
+using Rasm.Traversals;
 using Rhino.Display;
 using Rhino.DocObjects;
+using Rhino;
 using Xunit;
 
 namespace Darkroom.Tests;
@@ -34,22 +36,24 @@ public sealed class NightTests(Fixtures fixtures) {
         QueueSettings settings = new() { KeptSide = 256, DiskReserve = long.MaxValue / 2 };
         (QueuePlan night, long single, long pair, long larger, RenderFindings checkedSpace) = await RhinoHost.RunAsync((
             from job in QueueJob.Of(doc, queue)
-            from planned in QueuePlan.Of(doc, job, settings)
-            from alone in QueuePlan.RequiredKeptBytes(doc, job, settings)
-            from twice in QueuePlan.RequiredKeptBytes(doc, job with { Entries = [view, view with { Id = Guid.NewGuid() }] }, settings)
-            from wider in QueuePlan.RequiredKeptBytes(doc, job, settings with { KeptSide = 512 })
-            from findings in RenderFindings.Of(planned.Checked, Some(QueueChecks.Of(job, queue.Target, settings, 4096)))
-            select (planned, alone, twice, wider, findings)).OnMainThread);
+            from planned in QueuePlan.Inspect(doc, job, settings)
+            from alone in planned.RequiredStorage(job, settings)
+            let doubled = job with { Entries = [view, view with { Id = Guid.NewGuid() }] }
+            from plannedPair in QueuePlan.Inspect(doc, doubled, settings)
+            from twice in plannedPair.RequiredStorage(doubled, settings)
+            from wider in planned.RequiredStorage(job, settings with { KeptSide = 512 })
+            from findings in QueueChecks.Find(planned, job, queue.Target, settings)
+            select (planned, alone.Kept, twice.Kept, wider.Kept, findings)).OnMainThread);
 
         Assert.True(Assert.Single(night.Batch.Takes).Output.IsNone);
         Assert.Empty(night.Checked.Outputs);
-        long bytesPerPixel = (1L + GuideRole.Items.Count) * 4 * sizeof(float);
+        long bytesPerPixel = GradedFrame.KeptPixelBytes;
         Assert.Equal((1024 * 768 + 256 * 192) * bytesPerPixel, single);
         Assert.Equal(2 * single, pair);
         Assert.Equal((1024 * 768 + 512 * 384) * bytesPerPixel, larger);
         (FolderPath _, long free, long needed) = Assert.IsType<(FolderPath, long, long)>(
             Expect.FailedReason(checkedSpace.Accepted, RhinoReason.Unwritable).Subject);
-        Assert.Equal(settings.DiskReserve + 4096, needed);
+        Assert.Equal(settings.DiskReserve + single, needed);
         RunReading reading = new(None, Alive: false, None, checkedSpace, [view.Id]);
         Assert.Equal((1L, needed - free), Assert.Single(reading.SpaceShortage.ToSeq()));
     }
@@ -133,19 +137,19 @@ public sealed class NightTests(Fixtures fixtures) {
 
         (QueueJob job, QueuePlan plan, bool containsSphere) = await RhinoHost.RunAsync((
             from sphere in IO.lift(() => doc.Objects.AddSphere(new Sphere(Point3d.Origin, 5)))
-            from saved in LookLibrary.Edit(doc, new LookEdit.Saved(look), "Save Evening")
+            from saved in LookStorage.Edit(doc, new LookEdit.Saved(look), "Save Evening")
             from work in QueueJob.Of(doc, queue)
             from packed in work.Packed(doc, output, stem)
             from loaded in QueueJob.Read(packed.File)
             from model in IO.lift(loaded.Model.ToFin(Error.New("The job has no model copy")))
             from reopened in new DocumentSource.Read(model).Use(copy =>
-                from night in QueuePlan.Of(copy, loaded, new QueueSettings())
+                from night in QueuePlan.Inspect(copy, loaded, new QueueSettings()).Bind(static planned => planned.Materialized)
                 select (Plan: night, ContainsSphere: copy.Objects.FindId(sphere) is not null))
             select (loaded, reopened.Plan, reopened.ContainsSphere)).OnMainThread);
 
         Assert.True(containsSphere);
         Assert.True(job.DeliverOnComplete);
-        Assert.Equal(Seq(first.Id, second.Id), plan.Names.Map(static row => row.Entry));
+        Assert.Equal(Seq(first.Id, second.Id), plan.Entries.Map(static row => row.Entry.Id));
         Assert.Collection(plan.Batch.Takes,
             take => Assert.Equal(Seq(NamePart.Create("Roof"), NamePart.Create("Evening")), Assert.Single(take.Output.ToSeq()).Scope),
             take => Assert.Equal(NamePart.Create("Court"), Assert.Single(take.Output.ToSeq()).Scope[0]));
@@ -167,7 +171,7 @@ public sealed class NightTests(Fixtures fixtures) {
         (BatchProgress done, Seq<Guid> kept) = await RhinoHost.RunAsync((
             from disabled in Studio.DisableAutoSave
             from job in QueueJob.Of(doc, new RenderQueue(shots, OutputCapture.Default))
-            from plan in QueuePlan.Of(doc, job, new QueueSettings { KeptSide = 32 })
+            from plan in QueuePlan.Inspect(doc, job, new QueueSettings { KeptSide = 32 }).Bind(static planned => planned.Materialized)
             from completed in plan.Batch.Run(doc, change => IO.lift(() => events.Enqueue(change)))
             from index in KeptFrames.ReadIndex([cropped.Id, ready.Id])
             select (completed, toSeq(index.Kept.Keys))).OnMainThread);
@@ -231,7 +235,7 @@ public sealed class NightTests(Fixtures fixtures) {
         Fin<BatchProgress> stopped = await RhinoHost.RunSafeAsync(Studio.DisableAutoSave.Bind(_ => night.Use(opened =>
             from held in RenderQueue.Read(opened)
             from job in QueueJob.Of(opened, held)
-            from plan in QueuePlan.Of(opened, job, settings)
+            from plan in QueuePlan.Inspect(opened, job, settings).Bind(static planned => planned.Materialized)
             from batch in plan.Batch.Run(opened, change => change switch {
                 BatchEvent.Progressed { Progress: { Completed: 1 } progress } =>
                     FilePublication.Write(checkpoint, new QueueProgress(started, progress), QueueProgress.Codec)
@@ -248,7 +252,7 @@ public sealed class NightTests(Fixtures fixtures) {
             from saved in IO.lift(read.ToFin(Error.New("The interrupted run has no checkpoint")))
             from held in RenderQueue.Read(reopened)
             from job in QueueJob.Of(reopened, held)
-            from fresh in QueuePlan.Of(reopened, job, settings)
+            from fresh in QueuePlan.Inspect(reopened, job, settings).Bind(static planned => planned.Materialized)
             from finished in fresh.Batch.Run(reopened, change => change switch {
                 BatchEvent.Rendering { Moment.Number: var number } => IO.lift(() => rendered.Enqueue(Assert.Single(number.ToSeq()).To())),
                 BatchEvent.Saved or BatchEvent.Deferred or BatchEvent.Skipped or BatchEvent.Progressed => IO.pure(unit),
@@ -259,7 +263,7 @@ public sealed class NightTests(Fixtures fixtures) {
         Assert.Equal(3L, completed.Completed);
         (Option<KeptGeneration> retained, Option<KeptGeneration> replaced, Seq<Option<DocumentStamp>> stamps) = await RhinoHost.RunAsync((
             from current in KeptFrames.At(entry.Id, 0)
-            from previous in KeptFrames.At(entry.Id, 0, KeptSlot.Previous)
+            from previous in KeptFrames.At(entry.Id, 0, previous: true)
             from saved in Seq(0, 1, 2).MapM(moment => KeptFrames.Stamp(entry.Id, moment, KeptSize.Print))
             select (current, previous, saved)).OnMainThread);
         Assert.Equal(Some(first), retained);

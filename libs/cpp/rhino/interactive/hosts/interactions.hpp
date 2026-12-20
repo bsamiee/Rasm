@@ -48,12 +48,22 @@ struct Part {
     friend auto operator==(const Part&, const Part&) -> bool = default;
 };
 
-struct Pointer_hit {
-    Part target;
+struct Part_reference {
+    Part at;
     std::uint64_t defined;
-    ON_3dPoint station;
+    std::uint64_t id;
 
-    auto part() const noexcept -> Part { return target; }
+    friend auto operator==(const Part_reference&, const Part_reference&) -> bool = default;
+
+    auto index_in(const scene::List& list) const -> std::optional<std::uint32_t> { return list.defined == defined ? std::optional{at.part} : id == 0U ? std::nullopt : list.rows->part_index(id); }
+};
+
+struct Pointer_hit {
+    Part_reference target;
+    ON_3dPoint station;
+    std::optional<ON_2dPoint> surface{};
+
+    auto part() const noexcept -> Part { return target.at; }
 };
 
 inline auto is_primary(const CRhinoMouseEventArgs& mouse) -> bool {
@@ -65,12 +75,21 @@ struct Held_part {
     std::shared_ptr<scene::List> list;
     std::shared_ptr<const scene::Rows> rows;
     std::uint32_t index;
+    std::uint64_t defined;
 
     auto row() const [[clang::lifetimebound]] -> const rhino_part& { return rows->parts[index]; }
 
+    auto part() const noexcept -> Part { return {.list = list->handle, .part = index}; }
+
+    auto reference() const noexcept -> Part_reference { return {.at = part(), .defined = defined, .id = row().id}; }
+
     static auto at(std::shared_ptr<scene::List> list, std::uint32_t index) -> std::optional<Held_part> {
         const auto rows = list ? list->rows : nullptr;
-        return rows && index < rows->parts.size() ? std::optional{Held_part{.list = std::move(list), .rows = rows, .index = index}} : std::nullopt;
+        const auto ready = [&] {
+            const auto definition = list->defined;
+            return Held_part{.list = std::move(list), .rows = rows, .index = index, .defined = definition};
+        };
+        return rows && index < rows->parts.size() ? std::optional{ready()} : std::nullopt;
     }
 };
 
@@ -82,8 +101,7 @@ struct Hover {
 };
 
 struct Hover_target {
-    Part part;
-    std::uint64_t defined;
+    Part_reference target;
     unsigned int viewport;
     bool adjustable;
 
@@ -113,14 +131,15 @@ struct Waiting {
 };
 
 struct Pressing {
-    Part part;
-    std::uint64_t defined;
+    std::shared_ptr<scene::List> list;
+    Part_reference target;
     unsigned int viewport;
     gestures::Pointer down;
 
-    auto current(const scene::List& list) const noexcept -> bool {
-        const auto& pressed = list.interaction.pressed;
-        return list.current(defined) && pressed && pressed->part == part.part;
+    auto current() const -> std::optional<std::uint32_t> {
+        const auto& pressed = list->interaction.pressed;
+        const auto index = target.index_in(*list);
+        return pressed && index == pressed->part ? index : std::nullopt;
     }
 };
 

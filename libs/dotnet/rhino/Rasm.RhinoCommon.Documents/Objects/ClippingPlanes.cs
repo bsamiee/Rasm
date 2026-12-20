@@ -155,21 +155,38 @@ public static unsafe class ClippingPlanes {
     // --- [FILLS]
 
     public static IO<Seq<(Guid Object, Seq<Brep> Fills)>> Fills(RhinoDoc doc, ObjectTarget planes, bool unclippedFills = false)
-        => (from typed in TypedPlanes(doc, planes)
-            from objects in CandidateObjects(doc, typed, unclippedFills)
-            from rows in objects.MapM(held => Scopes.Acquired(Calls.Many(() => RhinoObject.GetFillSurfaces(held, typed, unclippedFills) ?? [], minimum: 0))
-                .Map(fills => (Object: held.Id, Fills: fills)))
-            select rows.Filter(static row => !row.Fills.IsEmpty).Strict()).OnMainThread;
+        => TypedPlanes(doc, planes).Bind(typed => Filled(doc, typed, unclippedFills))
+            .Map(static rows => rows.Map(static row => (row.Owner.Id, row.Fills)).Strict()).OnMainThread;
 
     public static IO<Seq<(Guid Object, Seq<Brep> Fills, ResolvedStyle Style)>> FillsStyled(
         RhinoDoc doc, ObjectTarget planes, Option<Guid> viewport = default, bool unclippedFills = false)
         => (from typed in TypedPlanes(doc, planes)
-            from objects in CandidateObjects(doc, typed, unclippedFills)
-            from rows in objects.MapM(held => Scopes.Acquired(Calls.Many(() => RhinoObject.GetFillSurfaces(held, typed, unclippedFills) ?? [], minimum: 0))
-                .Bind(fills => fills.IsEmpty
-                    ? IO.pure(Option<(Guid Object, Seq<Brep> Fills, ResolvedStyle Style)>.None)
-                    : ResolvedStyles.Of(doc, held, viewport, typed.Head).Map(style => Some((held.Id, fills, style)))))
-            select rows.Somes().Strict()).OnMainThread;
+            from fills in Filled(doc, typed, unclippedFills)
+            let tolerance = doc.ModelAbsoluteTolerance
+            from styled in fills.MapM(row => Styled(doc, row.Owner, row.Fills, typed, viewport, tolerance))
+            select styled.Bind(identity).Strict()).OnMainThread;
+
+    private static IO<Seq<(RhinoObject Owner, Seq<Brep> Fills)>> Filled(RhinoDoc doc, Seq<ClippingPlaneObject> planes, bool unclipped) {
+        return CandidateObjects(doc, planes, unclipped).Bind(objects => objects.MapM(Fill))
+            .Map(static rows => rows.Filter(static row => !row.Fills.IsEmpty).Strict()).OnMainThread;
+
+        IO<(RhinoObject Owner, Seq<Brep> Fills)> Fill(RhinoObject owner)
+            => Scopes.Acquired(Calls.Many(() => RhinoObject.GetFillSurfaces(owner, planes, unclipped) ?? [], minimum: 0)).Map(fills => (owner, fills));
+    }
+
+    private static IO<Seq<(Guid Object, Seq<Brep> Fills, ResolvedStyle Style)>> Styled(
+        RhinoDoc doc, RhinoObject owner, Seq<Brep> fills, Seq<ClippingPlaneObject> planes, Option<Guid> viewport, double tolerance) {
+        Seq<ClippingPlaneObject> participating = planes.Filter(plane => !plane.ClippingPlaneGeometry.ParticipationListsEnabled || plane.ObjectParticipates(owner.Id)).Strict();
+        return toSeq(fills.GroupBy(fill => participating.Find(plane => Contains(plane.ClippingPlaneGeometry, fill)))).MapM(group =>
+            ResolvedStyles.Of(doc, owner, viewport, group.Key).Map(style => (owner.Id, toSeq(group).Strict(), style)));
+
+        bool Contains(ClippingPlaneSurface clipper, Brep fill) {
+            BoundingBox cut = fill.GetBoundingBox(clipper.Plane);
+            double offset = 0.5d * (cut.Min.Z + cut.Max.Z);
+            return cut.IsValid && cut.Max.Z - cut.Min.Z <= tolerance && (double.Abs(offset) <= tolerance
+                || clipper.PlaneDepthEnabled && double.Abs(double.Abs(offset) - clipper.PlaneDepth) <= tolerance);
+        }
+    }
 
     private static IO<Seq<ClippingPlaneObject>> TypedPlanes(RhinoDoc doc, ObjectTarget planes)
         => planes.In(doc).Bind(found => IO.lift(() => Calls.Each(found, static (held, index) => held switch {

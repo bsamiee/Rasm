@@ -175,12 +175,12 @@ public sealed record Scale(Notation Notation) {
 
     internal bool HasStep => Step is > 0d and < double.PositiveInfinity || Endless;
 
-    public Fin<(int Lane, Limit Value)> Scrubbed(double anchor, double travel, double rise, Factor pitch, Factor spacing, Seq<Factor> steps) {
+    public Fin<(int Lane, double Requested, Limit Value)> Scrubbed(double anchor, double travel, double rise, Factor pitch, Factor spacing, Seq<Factor> steps) {
         int lane = int.Clamp(int.CreateSaturating(double.Floor(rise / (float)spacing)), 0, int.Max(0, steps.Count - 1));
         return from valid in Fault.Unless(double.IsFinite(anchor) && double.IsFinite(travel) && double.IsFinite(rise), SkiaReason.Range, (anchor, travel, rise))
                from step in steps.At(lane).ToFin(Fault.Of(SkiaReason.Missing, steps))
                let value = anchor + double.Round(travel / (float)pitch, MidpointRounding.ToEven) * (float)step
-               select (lane, Nearest(value));
+               select (lane, value, Nearest(value));
     }
 
     public Fraction Share(double value) {

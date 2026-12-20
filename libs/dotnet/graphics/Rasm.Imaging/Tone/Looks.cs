@@ -81,18 +81,22 @@ public sealed partial class FilmicLook {
 
 internal static class ViewTables {
     public static Func<(string Name, LutFormat Format), Fin<ColorTransform>> Table { get; } = memoUnsafe(static ((string Name, LutFormat Format) source) =>
-        Optional(typeof(ViewTables).Assembly.GetManifestResourceStream(source.Name)).ToFin(Fault.Of(ImagingReason.Missing, source.Name))
-            .Bind(stream => Try.lift(() => {
-                using Stream owned = stream;
-                byte[] data = GC.AllocateUninitializedArray<byte>(checked((int)owned.Length));
-                owned.ReadExactly(data);
-                return data;
-            }).Run().MapFail(error => Fault.Of(ImagingReason.Unreadable, source.Name, inner: error)))
-            .Bind(data => Try.lift(() => source.Format.Decode(data)).Run()));
+        Try.lift(Fin<ColorTransform> () => {
+            using Stream? stream = typeof(ViewTables).Assembly.GetManifestResourceStream(source.Name);
+            if (stream is null)
+                return Fault.Of(ImagingReason.Missing, source.Name);
+
+            byte[] data = GC.AllocateUninitializedArray<byte>(checked((int)stream.Length));
+            stream.ReadExactly(data);
+            return source.Format.Decode(data);
+        }).Run().MapFail(error => Fault.Wrap(error, ImagingReason.Unreadable, source.Name)));
 
     public static Fin<Lut3D> Lattice(string name)
-        => Table((name, LutFormat.Cube)).Bind(table => table.Steps is [ColorTransform.Cube { Lattice: var lattice }] ? Fin.Succ(lattice) : Fault.Of(ImagingReason.Malformed, name));
+        => Read(name, LutFormat.Cube, static (ColorTransform.Cube step) => step.Lattice);
 
     public static Fin<Lut1D> Curve(string name)
-        => Table((name, LutFormat.Spi1d)).Bind(table => table.Steps is [ColorTransform.ChannelCurve { Table: var curve }] ? Fin.Succ(curve) : Fault.Of(ImagingReason.Malformed, name));
+        => Read(name, LutFormat.Spi1d, static (ColorTransform.ChannelCurve step) => step.Table);
+
+    private static Fin<TTable> Read<TStep, TTable>(string name, LutFormat format, Func<TStep, TTable> take) where TStep : ColorTransform
+        => Table((name, format)).Bind(table => table.Steps is [TStep step] ? Fin.Succ(take(step)) : Fault.Of(ImagingReason.Malformed, name));
 }

@@ -24,7 +24,7 @@ internal sealed class AppKitHostView : NSView {
     private readonly Option<AppKitPaneHost> _host;
     private readonly NSGlassEffectContainerView _merged = new() { AutoresizingMask = NSViewResizingMask.WidthSizable | NSViewResizingMask.HeightSizable };
     private Option<CADisplayLink> _link;
-    private Option<EnvIO> _watched;
+    private Option<IDisposable> _watched;
 
     internal AppKitHostView(AppKitPaneHost host) : base(CGRect.Empty) {
         _host = host;
@@ -71,27 +71,9 @@ internal sealed class AppKitHostView : NSView {
         base.ViewDidMoveToWindow();
         Detached();
         Option<NSWindow> windowed = Optional(Window);
-        _watched = windowed.Map(window => {
-            EnvIO scope = EnvIO.New(token: CancellationToken.None);
-            NSNotificationCenter center = NSNotificationCenter.DefaultCenter;
-            ignore(Seq(NSWindow.DidChangeScreenNotification, NSWindow.DidChangeScreenProfileNotification)
-                .Traverse(name => AppKitAppearance.Observing(center, name, _ => {
-                    ignore(AppKitAppearance.Invalidate());
-                    _host.Iter(host => {
-                        ignore(host.DisplayChanged(this));
-                        ignore(host.Appeared());
-                        ignore(host.Staged());
-                    });
-                }, window)).As().Run(scope));
-            ignore(AppKitAppearance.Observing(center, NSWindow.DidChangeBackingPropertiesNotification, _ => _host.Iter(host => {
-                ignore(host.DisplayChanged(this));
-                ignore(host.Staged());
-            }), window).Run(scope));
-            ignore(Seq(NSWindow.DidBecomeKeyNotification, NSWindow.DidResignKeyNotification, NSWindow.DidMiniaturizeNotification,
-                NSWindow.DidDeminiaturizeNotification, NSWindow.DidEndLiveResizeNotification, s_occluded)
-                .Traverse(name => AppKitAppearance.Observing(center, name, _ => Staged(), window)).As().Run(scope));
-            return scope;
-        });
+        _watched = windowed.Bind(window => Watched(window).RunSafe()
+            .MapFail(error => PaneHost.Recorded(nameof(Watched), error, _host.Map(static Action<Error> (host) => host.ReportFailure)).Return(error))
+            .ToOption());
         _link = windowed.Map(_ => {
             CADisplayLink link = GetDisplayLink(this, new Selector(nameof(Ticked) + ":"));
             link.Paused = true;
@@ -100,6 +82,26 @@ internal sealed class AppKitHostView : NSView {
         });
         _host.Iter(host => ignore(host.DisplayChanged(this)));
         ignore(Staged());
+    }
+
+    private IO<IDisposable> Watched(NSWindow window) {
+        NSNotificationCenter center = NSNotificationCenter.DefaultCenter;
+        return EtoAppearance.Observed(Seq<(Action Update, Seq<NSString> Notifications)>(
+            (() => DisplayChanged(appearance: true), [NSWindow.DidChangeScreenNotification, NSWindow.DidChangeScreenProfileNotification]),
+            (() => DisplayChanged(appearance: false), [NSWindow.DidChangeBackingPropertiesNotification]),
+            (() => ignore(Staged()), [NSWindow.DidBecomeKeyNotification, NSWindow.DidResignKeyNotification,
+                NSWindow.DidMiniaturizeNotification, NSWindow.DidDeminiaturizeNotification, NSWindow.DidEndLiveResizeNotification, s_occluded]))
+            .Bind(row => row.Notifications.Map(name => AppKitAppearance.Observing(center, name, _ => row.Update(), window)))
+            .Traverse(static watching => watching).As());
+    }
+
+    private void DisplayChanged(bool appearance) {
+        if (appearance) ignore(AppKitAppearance.Invalidate());
+        _host.Iter(host => {
+            ignore(host.DisplayChanged(this));
+            if (appearance) ignore(host.Appeared());
+            ignore(host.Staged());
+        });
     }
 
     // --- [ACTIVITY]

@@ -120,21 +120,22 @@ internal sealed record Pointers {
 
     internal Pointers Hovering(StageLayout laid, StageLayout was, Pointers prior) {
         HitMap map = laid.Map;
-        if (was.Trees == laid.Trees && was.Map.Sampled == map.Sampled && prior.Pointer == Pointer && prior.Capture == Capture) return this;
-        Seq<OpenedView> triggered = map.Triggers;
-        Seq<Seq<Key>> hover = Pointer.Map(at => map.Hit(at.Pane, at.At)).Map(hits => Pressed.Match(
-            Some: pressing => hits.Filter(hit => hit == pressing || (ActiveTrack.Exists(static track => track.Lifted.IsSome)
-                && hit.Inits.Exists(prefix => map.Node(prefix).Exists(static layout => layout.View.Behavior.Drop.IsSome)))),
-            None: () => hits.Filter(hit => Thumb(map, hit).IsSome || hit.Inits.Exists(prefix => map.PartAt(prefix).IsSome || triggered.Exists(view => view.Anchor == prefix)
-                || map.Node(prefix).Exists(static layout => layout.View.Hovers))))).IfNone([]);
-        return this with { Hover = hover };
+        return was.Map.SameGeometry(map) && prior.Pointer == Pointer && prior.Capture == Capture ? this : this with {
+            Hover = Pointer.Map(at => map.Hit(at.Pane, at.At).Filter(Accepted)).IfNone([]),
+        };
+
+        bool Accepted(Seq<Key> hit) => Pressed.Match(
+            Some: pressing => hit == pressing || (ActiveTrack.Exists(static track => track.Lifted.IsSome)
+                && hit.Inits.Exists(prefix => map.Node(prefix).Exists(static layout => layout.View.Behavior.Drop.IsSome))),
+            None: () => Thumb(map, hit).IsSome || hit.Inits.Exists(prefix => map.PartAt(prefix).IsSome
+                || map.Triggers.Exists(view => view.Anchor == prefix) || map.Node(prefix).Exists(static layout => layout.View.Hovers)));
     }
 
     internal Pointers Nearing(StageLayout laid, StageLayout was, Pointers prior, Option<Seq<Key>> focused) {
         HitMap map = laid.Map;
         Option<Nearest> retained = Nearest.Filter(near => map.Node(near.Plot).Exists(static layout => layout.View is View.Plotted));
         return this with {
-            Nearest = (prior.Pointer == Pointer, was.Trees == laid.Trees && was.Map.Sampled == map.Sampled) switch {
+            Nearest = (prior.Pointer == Pointer, was.Map.SameGeometry(map)) switch {
                 (true, true) => retained.Filter(near => near.Position.IsSome || focused == Some(near.Plot)),
                 _ => retained.Filter(near => prior.Pointer == Pointer && near.Position.IsNone && focused == Some(near.Plot))
                     || (from at in Pointer
@@ -148,9 +149,9 @@ internal sealed record Pointers {
     }
 
     internal Seq<IO<Unit>> Watching(StageLayout laid, StageLayout was, Pointers prior)
-        => (was.Trees == laid.Trees && was.Map.Sampled == laid.Map.Sampled && prior.Hover == Hover && prior.Pointer == Pointer && prior.Nearest == Nearest) switch {
+        => (was.Map.SameGeometry(laid.Map) && prior.Hover == Hover && prior.Pointer == Pointer && prior.Nearest == Nearest) switch {
             true => [],
-            false => laid.Frames.Choose(frame => laid.Map.Presented(frame.Pane)).Bind(tree => tree.Watching.Bind(layout => Watched(
+            false => laid.Panes.Choose(pane => laid.Map.Presented(pane.Pane)).Bind(tree => tree.Watching.Bind(layout => Watched(
                 from held in was.Map.Presented(tree.Pane)
                 from before in held.Index.Find(layout.Path)
                 select new HoverState(held, before, prior.Hover, prior.At(tree.Pane), prior.Nearest),

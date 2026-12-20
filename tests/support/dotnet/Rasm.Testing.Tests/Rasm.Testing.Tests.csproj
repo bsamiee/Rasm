@@ -8,12 +8,8 @@
 
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
-    <ItemGroup Label="Functional Programming">
-        <PackageReference Include="LanguageExt.Core" />
-    </ItemGroup>
-
     <ItemGroup Label="Testing">
-        <PackageReference Include="CsCheck" />
+        <PackageReference Include="CsCheck;LanguageExt.Core" />
     </ItemGroup>
 
     <ItemGroup Label="Workspace Projects">

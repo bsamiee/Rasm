@@ -3,7 +3,7 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
-public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSharpCodeFixTest<TemplateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ClockProjectionTests : CSharpRuleTest<TemplateRule> {
     [Fact]
     public Task ProjectingOneInstantReadsTheProviderExactlyOnce()
         => VerifyCodeFixAsync(

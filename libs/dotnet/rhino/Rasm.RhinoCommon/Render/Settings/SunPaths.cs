@@ -1,4 +1,5 @@
 using NodaTime;
+using Rhino.Render;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 
@@ -22,18 +23,18 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
     public static IO<SunPaths> Of(SunSite site, int year, Sphere dome, int lineMinutes = 60, int dayStep = 1)
         => from valid in IO.lift(() => (
                    Fault.Unless(dome.IsValid, RhinoReason.Invalid, dome),
+                   Fault.Unless(year >= Sun.MinYear && year <= Sun.MaxYear, RhinoReason.OutOfRange, year),
                    Fault.Unless(lineMinutes > 0 && NodaConstants.MinutesPerDay % lineMinutes is 0, RhinoReason.OutOfRange, lineMinutes),
                    Fault.Unless(dayStep > 0, RhinoReason.OutOfRange, dayStep))
-               .Apply(static (_, _, _) => unit)
+               .Apply(static (_, _, _, _) => unit)
                .As())
            let slots = NodaConstants.MinutesPerDay / lineMinutes
            let rows = (CalendarSystem.Iso.GetDaysInYear(year) - 1) / dayStep + 1
            let first = new LocalDate(year, 1, 1).AtMidnight().WithOffset(site.Standard).ToInstant()
+           let at = fun((int index) => first + NodaTime.Duration.FromDays(index / slots * dayStep) + NodaTime.Duration.FromMinutes(index % slots * (long)lineMinutes))
            from start in IO.lift(SunSite.Universal(first))
-           from last in IO.lift(SunSite.Universal(first + NodaTime.Duration.FromDays((rows - 1) * dayStep) + NodaTime.Duration.FromMinutes((slots - 1) * (long)lineMinutes)))
-           from sky in IO.lift(() => Enumerable.Range(0, rows * slots)
-               .Select(index => site.Direction(first + NodaTime.Duration.FromDays(index / slots * dayStep) + NodaTime.Duration.FromMinutes(index % slots * (long)lineMinutes)))
-               .ToImmutableArray())
+           from last in IO.lift(SunSite.Universal(at(rows * slots - 1)))
+           from sky in IO.lift(() => Enumerable.Range(0, rows * slots).Select(index => site.Direction(at(index))).ToImmutableArray())
            let north = Math.SinCos(site.North.Radians.ToDouble())
            let latitude = Math.SinCos(site.Place.Latitude.Radians.ToDouble())
            let axis = new Vector3d(latitude.Cos * north.Cos, latitude.Cos * north.Sin, latitude.Sin)
@@ -69,7 +70,7 @@ public sealed record SunPaths(Map<LocalTime, Seq<Seq<Point3d>>> Analemmas, Seq<P
 
     private static Seq<Seq<(int Low, int High)>> Band(ImmutableArray<Vector3d> sky, int slots, int june, int december)
         => (from row in toSeq(Enumerable.Range(Math.Min(june, december), Math.Abs(december - june)))
-            from slot in toSeq(Enumerable.Range(0, slots))
+            from slot in toSeq(Enumerable.Range(0, slots <= 2 ? slots - 1 : slots))
             let next = (slot + 1) % slots
             select Seq(row * slots + slot, row * slots + next, (row + 1) * slots + next, (row + 1) * slots + slot))
             .Bind(quad => quad.ForAll(corner => sky[corner].Z > 0d) switch {

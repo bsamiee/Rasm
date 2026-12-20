@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
 using Microsoft.CodeAnalysis;
@@ -23,14 +24,12 @@ internal static class OperationFacts {
     // --- [OPERATIONS]
 
     internal static T? FirstAncestor<T>(IOperation operation, Func<T, bool>? predicate = null) where T : class, IOperation
-        => predicate is null
-            ? Iterate(operation.Parent, static child => child.Parent).OfType<T>().FirstOrDefault()
-            : Iterate(operation.Parent, static child => child.Parent).OfType<T>().FirstOrDefault(predicate);
+        => Iterate(operation.Parent, static child => child.Parent).OfType<T>().FirstOrDefault(predicate ?? (static _ => true));
 
     internal static bool IsInside<T>(IOperation operation) where T : class, IOperation => FirstAncestor<T>(operation) is not null;
 
     internal static IOperation? ExplicitParent(IOperation operation)
-        => Iterate(operation.Parent, static child => child.Parent).FirstOrDefault(static ancestor => ancestor is not IConversionOperation { IsImplicit: true, OperatorMethod: null });
+        => FirstAncestor<IOperation>(operation, static ancestor => ancestor is not IConversionOperation { IsImplicit: true, OperatorMethod: null });
 
     internal static ImmutableArray<IOperation> Usages(IOperation value)
         => ExplicitParent(value) switch {
@@ -92,23 +91,17 @@ internal static class OperationFacts {
             _ => false,
         };
 
-    private static bool IsCallerArgumentExpression(IOperation expression, INamedTypeSymbol? caller)
-        => caller is not null && Iterate(expression, static child => child.Parent).Any(operand => operand.Parent switch {
-            IArgumentOperation { Parameter: { } parameter, Parent: var call } => IsArgumentTextCaptured(call, parameter.Name, caller),
+    private static bool IsCallerArgumentExpression(IOperation expression, INamedTypeSymbol? caller) {
+        bool Captured(IOperation? call, string? name)
+            => name is not null && CallGraph.Arguments(call).Any(argument => argument is { ArgumentKind: ArgumentKind.DefaultValue, Parameter: { } parameter }
+                && FindAttribute(parameter, caller)?.ConstructorArguments is [{ Value: string captured }] && string.Equals(captured, name, StringComparison.Ordinal));
+        return caller is not null && Iterate(expression, static child => child.Parent).Any(operand => operand.Parent switch {
+            IArgumentOperation { Parameter: { } parameter, Parent: var call } => Captured(call, parameter.Name),
             IInvocationOperation { Instance: { } receiver, TargetMethod: var method } call when receiver == operand
-                => IsArgumentTextCaptured(call, method.ReducedFrom?.Parameters[0].Name ?? method.ContainingType.ExtensionParameter?.Name, caller),
+                => Captured(call, method.ReducedFrom?.Parameters[0].Name ?? method.ContainingType.ExtensionParameter?.Name),
             _ => false,
         });
-
-    private static bool IsArgumentTextCaptured(IOperation? call, string? parameterName, INamedTypeSymbol caller)
-        => parameterName is not null && (call switch {
-            IInvocationOperation invocation => invocation.Arguments,
-            IObjectCreationOperation creation => creation.Arguments,
-            IPropertyReferenceOperation indexer => indexer.Arguments,
-            _ => [],
-        }).Any(argument => argument is { ArgumentKind: ArgumentKind.DefaultValue, Parameter: { } parameter }
-            && FindAttribute(parameter, caller)?.ConstructorArguments is [{ Value: string name }]
-            && string.Equals(name, parameterName, StringComparison.Ordinal));
+    }
 
     internal static bool IsCapturedAsSyntax(IOperation operation, CompilationStart host)
         => (host.Type(typeof(Expression<>)) is { } tree && FirstAncestor<IConversionOperation>(operation, cast => IsSame(cast.Type, tree)) is not null)
@@ -177,7 +170,7 @@ internal static class OperationFacts {
             _ => null,
         };
 
-    internal static IOperation? Receiver(IInvocationOperation call) => call.Instance ?? call.Arguments.FirstOrDefault(static argument => argument.Parameter?.Ordinal is 0)?.Value;
+    internal static IOperation? Receiver(IInvocationOperation call) => call.Instance ?? Argument(call, 0);
 
     internal static bool HasNoArguments(IInvocationOperation call) => (call.Instance is not null || call.TargetMethod.IsExtensionMethod) && call.Arguments.Length == (call.Instance is null ? 1 : 0);
 
@@ -214,20 +207,20 @@ internal static class OperationFacts {
             _ => Variable(target) is { } variable ? [variable] : [],
         };
 
-    private static IOperation AssignmentTarget(IOperation reference)
-        => Iterate(reference, static element => element.Parent is ITupleOperation or IDeclarationExpressionOperation ? element.Parent : null).Last();
-
-    internal static bool IsWrite(IOperation reference)
-        => AssignmentTarget(reference) is var target && target.Parent switch {
-            IAssignmentOperation assignment => assignment.Target == target,
-            IForEachLoopOperation loop => loop.LoopControlVariable == target,
-            IIncrementOrDecrementOperation or IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } => true,
-            _ => false,
+    private static IOperation? Writer(IOperation reference) {
+        IOperation target = Iterate(reference, static element => element.Parent is ITupleOperation or IDeclarationExpressionOperation ? element.Parent : null).Last();
+        return target.Parent switch {
+            IAssignmentOperation assignment when assignment.Target == target => assignment,
+            IForEachLoopOperation loop when loop.LoopControlVariable == target => loop,
+            IIncrementOrDecrementOperation or IArgumentOperation { Parameter.RefKind: RefKind.Ref or RefKind.Out } => target.Parent,
+            _ => null,
         };
+    }
+
+    internal static bool IsWrite(IOperation reference) => Writer(reference) is not null;
 
     internal static bool IsWriteOnly(IOperation reference)
-        => IsWrite(reference) && AssignmentTarget(reference).Parent is ISimpleAssignmentOperation or IDeconstructionAssignmentOperation or IForEachLoopOperation
-            or IArgumentOperation { Parameter.RefKind: RefKind.Out };
+        => Writer(reference) is ISimpleAssignmentOperation or IDeconstructionAssignmentOperation or IForEachLoopOperation or IArgumentOperation { Parameter.RefKind: RefKind.Out };
 
     internal static bool IsSideEffectFree(IOperation operation)
         => operation switch { { ConstantValue.HasValue: true } or IDefaultValueOperation or ITypeOfOperation or ISizeOfOperation or INameOfOperation
@@ -257,6 +250,15 @@ internal static class OperationFacts {
             IUnaryOperation unary => unary.OperatorMethod,
             ICompoundAssignmentOperation assignment => assignment.OperatorMethod,
             IIncrementOrDecrementOperation step => step.OperatorMethod,
+            _ => null,
+        };
+
+    internal static double? ConstantNumber(IOperation operation)
+        => operation.ConstantValue switch {
+            { HasValue: true, Value: char letter } => letter,
+            { HasValue: true, Value: long number and >= -(1L << 53) and <= 1L << 53 } => number,
+            { HasValue: true, Value: ulong number and <= 1UL << 53 } => number,
+            { HasValue: true, Value: IConvertible number and (byte or sbyte or short or ushort or int or uint or float or double) } => number.ToDouble(CultureInfo.InvariantCulture),
             _ => null,
         };
 

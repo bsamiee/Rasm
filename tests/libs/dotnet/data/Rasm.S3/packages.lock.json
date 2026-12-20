@@ -288,6 +288,7 @@
           "AWSSDK.Core": "[4.1.100.1, )",
           "AWSSDK.S3": "[4.1.100.1, )",
           "CommunityToolkit.HighPerformance": "[8.4.2, )",
+          "DotNext.IO": "[6.18.0, )",
           "LanguageExt.Core": "[5.0.0-beta-78.2, )",
           "NodaTime": "[3.3.7, )",
           "Rasm.Diagnostics": "[0.1.0, )",
@@ -309,6 +310,7 @@
           "PolyType": "[2.0.0-rc.4, )",
           "Rasm.Diagnostics": "[0.1.0, )",
           "Rasm.Traversals": "[0.1.0, )",
+          "SuperLinq": "[6.5.0, )",
           "System.Formats.Cbor": "[11.0.1, )",
           "System.IO.Hashing": "[11.0.1, )",
           "Thinktecture.Runtime.Extensions": "[11.0.0-beta02, )",
@@ -344,6 +346,24 @@
         "requested": "[8.4.2, )",
         "resolved": "8.4.2",
         "contentHash": "2hmtrrU18x6NL3mbuAqwy0KpnoEEJOuK6sH5RKQfD/jHijn2pqvqBUC7WGy9dgNBL9BDA7eOC0kirsNPMp2f4Q=="
+      },
+      "DotNext": {
+        "type": "CentralTransitive",
+        "requested": "[6.18.0, )",
+        "resolved": "6.18.0",
+        "contentHash": "QPxA3OzQZyMRK6Vdb4ffw8k95HTN9K/lbC/mcKw1gxHf1qRyJTdfEK9N7nG4AS9HSY5v4UzW/Iw2tjl6vJWQxQ==",
+        "dependencies": {
+          "System.IO.Hashing": "10.0.16"
+        }
+      },
+      "DotNext.IO": {
+        "type": "CentralTransitive",
+        "requested": "[6.18.0, )",
+        "resolved": "6.18.0",
+        "contentHash": "TWPe8c3KVyQhQ7GwioH+/LWYEJPZGVLigWwJSERrV0KYQ+wrAJrgIy7BvJhzgVQa4YpoNZTgqZDDBljPHx3Vqg==",
+        "dependencies": {
+          "DotNext": "6.18.0"
+        }
       },
       "LanguageExt.Parsec": {
         "type": "CentralTransitive",
@@ -461,6 +481,12 @@
         "requested": "[2.5.0, )",
         "resolved": "2.5.0",
         "contentHash": "sG+mrPpXwxlXknRK5VqWUGiOmDACa9X+3ftlkQIMgOZUqxVOQSe0+HIU9PTjwqazy0pqSf8MPDXYFGl0GYWcKw=="
+      },
+      "SuperLinq": {
+        "type": "CentralTransitive",
+        "requested": "[6.5.0, )",
+        "resolved": "6.5.0",
+        "contentHash": "/HEDn6VqCAI7LTuDFLubNBzKIm758tmpFfRIRD7eFZjhBmWHSzGB4ga1Iq2W6ZsnZv8LcuVBIrA+hOE+zJkFHA=="
       },
       "System.Formats.Cbor": {
         "type": "CentralTransitive",

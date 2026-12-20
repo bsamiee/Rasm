@@ -257,16 +257,14 @@ public sealed partial record Mount {
 
     private (Mount Next, Dispatch Dispatch) Emitted(Mount prior, NodaTime.Duration now) {
         HashSet<LiveState> active = Active(Laid);
-        Seq<MountedPane> panes = (Laid.Frames + Laid.Closing.Values.ToSeq())
-            .Choose(frame => Laid.Trees.Find(frame.Pane).Map(tree => Laid.Mounted(frame, tree, active, Keys.Focus, Pointers, Keys.Entering, now))).Strict();
-        StageLayout laid = Laid with { Spoken = Laid.Spoken.Filter((pane, _) => Laid.Frames.Exists(frame => frame.Pane == pane)) };
+        Seq<MountedPane> panes = Laid.Mounted(active, Keys.Focus, Pointers, Keys.Entering, now);
         CursorShape cursor = Pointers.Pointing(Laid, Keys.Modifiers);
         FrameSchedule schedule = (Laid.Stage.Activity != Activity.Hidden && Theme.Motion != MotionLevel.None
             && (Laid.HasVisibleMotion || !Laid.Clocks.IsEmpty || !Laid.Closing.IsEmpty || !Pointers.Coasts.IsEmpty || !Busy.IsEmpty)) switch {
                 true => new FrameSchedule.Frame(),
                 false => Timers.Next(Keys),
             };
-        Mount next = this with { Panes = panes, Laid = laid, Pointers = Pointers with { Cursor = cursor }, Dispatch = Dispatch.Empty };
+        Mount next = this with { Panes = panes, Pointers = Pointers with { Cursor = cursor }, Dispatch = Dispatch.Empty };
         return (next, Dispatch.Notified(prior, next).Emitted(prior, next, schedule));
     }
 
@@ -274,13 +272,13 @@ public sealed partial record Mount {
         HitMap map = laid.Map;
         return toHashSet(
             (Pointers.Hover.Head.Filter(path => map.Node(path).Exists(static layout => !layout.Style.Phase.Has(StyleState.Disabled))).ToSeq()
-                + laid.Frames.Choose(frame => laid.Trees.Find(frame.Pane)).Bind(static tree => tree.Highlighted)).Map(static path => new LiveState(path, StyleState.Hovered))
+                + laid.Panes.Bind(static pane => pane.Tree.Highlighted)).Map(static path => new LiveState(path, StyleState.Hovered))
             + Pointers.Pressed.Map(static path => new LiveState(path, StyleState.Pressed)).ToSeq()
             + toSeq(Busy).Map(static path => new LiveState(path, StyleState.Busy))
             + Pointers.Part.Filter(static part => part.Press.Dragged.IsSome).Map(static part => new LiveState(part.Owner, StyleState.Dragged)).ToSeq()
             + Keys.Focus.Filter(focus => focus.Traversed && laid.Stage.Activity == Activity.Active).Map(static focus => new LiveState(focus.Node, StyleState.Focused)).ToSeq()
             + (laid.Stage.Activity == Activity.Inactive) switch {
-                true => laid.Frames.Map(static frame => new LiveState(Seq(frame.Pane), StyleState.Inactive)),
+                true => laid.Panes.Map(static pane => new LiveState(Seq(pane.Pane), StyleState.Inactive)),
                 false => [],
             });
     }

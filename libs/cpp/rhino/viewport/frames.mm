@@ -1,6 +1,7 @@
 #include "rhino/viewport/frames.h"
 
 #import <Metal/MTLPixelFormat.h>
+#include <boost/scope/scope_exit.hpp>
 #include <magic_enum/magic_enum.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 
@@ -27,19 +28,33 @@
 #include "rhino/values/host.hpp"
 #include "rhino/values/identities.h"
 #include "rhino/values/pixels.h"
-#include "rhino/viewport/displays.hpp"
+#include "rhino/viewport/captures.hpp"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
 struct rhino_prior_frame {
-    std::reference_wrapper<CRhinoDisplayPipeline> pipeline;
-    std::optional<CDisplayPipelineAttributes> attributes{};
-    std::optional<std::vector<ON_Light>> lights{};
-    std::optional<bool> clipping{};
-    bool projection{};
-    bool depth{};
-    bool back_buffer{};
-    bool color_write{};
+    static inline thread_local rhino_prior_frame* current{};
+    CRhinoDisplayPipeline* pipeline;
+    rhino::viewport::Frame_pass pass{*pipeline};
+    rhino_prior_frame* outer{};
+    std::vector<std::function<std::expected<void, rhino::values::Rhino_error>()>> actions{};
+
+    auto remember(auto reverse) -> void {
+        actions.emplace_back([undo = std::move(reverse)] { return rhino::values::build_from(std::cref(undo)); });
+    }
+
+    auto acquire(auto operation, auto reverse) -> std::expected<void, rhino::values::Rhino_error> {
+        remember(std::move(reverse));
+        auto unclaimed = boost::scope::make_scope_exit([this] noexcept { actions.pop_back(); });
+        return rhino::values::build_from(std::move(operation)).transform([&] { unclaimed.set_active(false); });
+    }
+
+    auto restore() noexcept -> std::expected<void, rhino::values::Rhino_error> {
+        return std::ranges::fold_left(actions | std::views::reverse, rhino::values::all(), [](auto first, auto& undo) static {
+            const auto result = rhino::values::unpooled_catch(rhino::values::outcome_of, undo);
+            return first ? result : first;
+        });
+    }
 };
 
 namespace rhino::viewport {
@@ -206,25 +221,6 @@ auto apply_when(const std::optional<Value>& held, Action action) noexcept -> std
     return apply_when(held.has_value(), [&] { return std::invoke(action, *held); });
 }
 
-auto restore(const rhino_prior_frame& frame) noexcept -> std::expected<void, values::Rhino_error> {
-    CRhinoDisplayPipeline& pipeline = frame.pipeline.get();
-    const auto engine = values::present(pipeline.Engine(), values::Rhino_error::declined);
-    return values::each(
-        std::array{
-            apply_when(frame.attributes,
-                [&](const CDisplayPipelineAttributes& prior) {
-                    return values::present(pipeline.m_pDisplayAttrs, values::Rhino_error::declined).transform([&prior](CDisplayPipelineAttributes& target) { target = prior; });
-                }),
-            apply_when(frame.color_write, [&] { return engine.transform([](CRhinoDisplayEngine& held) static { held.PopColorWriting(); }); }),
-            apply_when(frame.clipping, [&](bool enabled) { return engine.and_then([&](const CRhinoDisplayEngine& held) { return set_clipping(pipeline, held, enabled); }); }),
-            apply_when(frame.lights, [&](const auto& prior) { return engine.and_then([&prior](CRhinoDisplayEngine& held) { return replace_lights(held, prior); }); }),
-            apply_when(frame.projection, [&] { pipeline.PopProjection(); }),
-            apply_when(frame.depth, [&] { return values::require(pipeline.RestoreDepthBuffer(), values::Rhino_error::declined); }),
-            apply_when(frame.back_buffer, [&] { return values::require(pipeline.RestoreBackBuffer(), values::Rhino_error::declined); })
-        },
-        std::identity{});
-}
-
 auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& change) -> std::expected<std::unique_ptr<rhino_prior_frame>, values::Rhino_error> {
     const auto projection = values::borrowed(static_cast<const ON_Viewport*>(change.projection));
     const auto lights = values::borrowed(static_cast<const ON_SimpleArray<ON_Geometry*>*>(change.lights));
@@ -234,19 +230,25 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
     const bool clears_in_place = set(rhino_frame_push_flags_clears_depth_in_place);
     return values::build_from(
         [&](CRhinoDisplayEngine& engine, const auto& replacement) {
-            auto frame = std::make_unique<rhino_prior_frame>(std::ref(pipeline));
-            const auto save = [&](bool requested, bool& acquired, auto operation) {
-                return apply_when(requested, [&] { return values::require(std::invoke(operation, pipeline), values::Rhino_error::unsupported).transform([&] { acquired = true; }); });
+            auto frame = std::make_unique<rhino_prior_frame>(&pipeline);
+            const auto save = [&](bool requested, auto acquire, auto restore) {
+                return apply_when(requested, [&] {
+                    return frame->acquire([&] { return values::require(std::invoke(acquire, pipeline), values::Rhino_error::unsupported); },
+                        [&pipeline, restore] { return values::require(std::invoke(restore, pipeline), values::Rhino_error::declined); });
+                });
             };
             return apply_when(set(rhino_frame_push_flags_saves_attributes),
-                [&] { return values::present(pipeline.DisplayAttrs(), values::Rhino_error::declined).transform([&](const CDisplayPipelineAttributes& prior) { frame->attributes.emplace(prior); }); })
-                .and_then([&] { return save(saves_back, frame->back_buffer, &CRhinoDisplayPipeline::SaveBackBuffer); })
-                .and_then([&] { return save(saves_depth, frame->depth, &CRhinoDisplayPipeline::SaveDepthBuffer); })
-                .and_then([&] {
-                    return apply_when(projection, [&](const ON_Viewport& viewport) {
-                        pipeline.PushProjection(viewport);
-                        frame->projection = true;
+                [&] {
+                    return values::present(pipeline.DisplayAttrs(), values::Rhino_error::declined).transform([&](const CDisplayPipelineAttributes& attributes) {
+                        frame->remember([&pipeline, saved = std::make_shared<const CDisplayPipelineAttributes>(attributes)] {
+                            return values::present(pipeline.m_pDisplayAttrs, values::Rhino_error::declined).transform([&](CDisplayPipelineAttributes& target) { target = *saved; });
+                        });
                     });
+                })
+                .and_then([&] { return save(saves_back, &CRhinoDisplayPipeline::SaveBackBuffer, &CRhinoDisplayPipeline::RestoreBackBuffer); })
+                .and_then([&] { return save(saves_depth, &CRhinoDisplayPipeline::SaveDepthBuffer, &CRhinoDisplayPipeline::RestoreDepthBuffer); })
+                .and_then([&] {
+                    return apply_when(projection, [&](const ON_Viewport& viewport) { return frame->acquire([&] { pipeline.PushProjection(viewport); }, [&pipeline] { pipeline.PopProjection(); }); });
                 })
                 .and_then([&] {
                     return apply_when(replacement, [&](const auto& held) {
@@ -257,26 +259,27 @@ auto push_frame(CRhinoDisplayPipeline& pipeline, const rhino_frame_projection& c
                         return values::require(limit <= 0 || std::cmp_less_equal(held.size(), limit), values::Rhino_error::unsupported)
                             .and_then([&] { return values::traverse(std::views::indices(engine.LightCount()), prior); })
                             .and_then([&](std::vector<ON_Light> original) {
-                                frame->lights.emplace(std::move(original));
+                                frame->remember([&engine, saved = std::move(original)] { return replace_lights(engine, saved); });
                                 return replace_lights(engine, held);
                             });
                     });
                 })
                 .and_then([&] {
                     return apply_when(values::borrowed(change.clipping), [&](bool enabled) {
-                        frame->clipping = engine.UseClipPlanes();
+                        frame->remember([&pipeline, &engine, prior = engine.UseClipPlanes()] { return set_clipping(pipeline, engine, prior); });
                         return set_clipping(pipeline, engine, enabled);
                     });
                 })
                 .and_then([&] {
-                    return apply_when(set(rhino_frame_push_flags_disables_color_write), [&] {
-                        engine.PushColorWriting(false);
-                        frame->color_write = true;
-                    });
+                    return apply_when(
+                        set(rhino_frame_push_flags_disables_color_write), [&] { return frame->acquire([&engine] { engine.PushColorWriting(false); }, [&engine] { engine.PopColorWriting(); }); });
                 })
                 .and_then([&] { return apply_when(saves_depth || clears_in_place, [&] { engine.ClearDepthBuffer(); }); })
-                .or_else([&](values::Rhino_error reason) { return restore(*frame).and_then([reason] -> std::expected<void, values::Rhino_error> { return std::unexpected{reason}; }); })
-                .transform([&frame] { return std::move(frame); });
+                .or_else([&](values::Rhino_error reason) { return frame->restore().and_then([reason] -> std::expected<void, values::Rhino_error> { return std::unexpected{reason}; }); })
+                .transform([&frame] {
+                    frame->outer = std::exchange(rhino_prior_frame::current, frame.get());
+                    return std::move(frame);
+                });
         },
         values::all(values::flag_set_of(change.flags), values::require(!saves_depth || !clears_in_place, values::Rhino_error::invalid))
             .and_then([&] { return values::require(!saves_depth || pipeline.CanSaveDepthBuffer(), values::Rhino_error::unsupported); })
@@ -343,14 +346,15 @@ extern "C" rhino_status rhino_frame_push(void* pipeline, const rhino_frame_scope
 
 extern "C" rhino_status rhino_frame_pop(void* pipeline, rhino_prior_frame* _Nullable prior) noexcept {
     return values::boundary([pipeline, prior] {
-        return values::borrowed(prior)
-            .transform([pipeline](rhino_prior_frame& saved) {
-                return values::require(&saved.pipeline.get() == pipeline, values::Rhino_error::mismatched).and_then([&saved] {
-                    const std::unique_ptr<rhino_prior_frame> owned{&saved};
-                    return restore(*owned);
-                });
-            })
-            .value_or(std::expected<void, values::Rhino_error>{});
+        const auto pop = [&] {
+            return values::require(prior == rhino_prior_frame::current && prior->pipeline == pipeline, values::Rhino_error::mismatched).and_then([&] {
+                const std::unique_ptr<rhino_prior_frame> owned{prior};
+                rhino_prior_frame::current = owned->outer;
+                const auto* const live = CRhinoDisplayPipeline::FromRuntimeSerialNumber(owned->pass.serial);
+                return values::require(live == owned->pipeline && owned->pass == Frame_pass{*owned->pipeline}, values::Rhino_error::mismatched).and_then([&] { return owned->restore(); });
+            });
+        };
+        return prior == nullptr ? values::all() : pop();
     });
 }
 

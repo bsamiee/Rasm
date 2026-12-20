@@ -263,9 +263,10 @@ public closed partial record Part {
                select report(seen)).ToSeq();
 
         internal Option<Seq<Key>> Led(LayoutNode layout)
-            => Current.Lead.Filter(key => Reveal && Selectable(key)).Bind(lead => layout.View is View.List
-                ? Some(layout.Path.Add(lead))
-                : Tiles(layout).Find(tile => tile.Key == lead).Map(static tile => tile.Layout.Path));
+            => Current.Lead.Filter(key => Reveal && Selectable(key)).Bind(lead =>
+                Tiles(layout).Find(tile => tile.Key == lead).Map(static tile => tile.Layout.Path)
+                || layout.Preorder.Find(node => node.View is View.List list && list.Keys.Exists(lead.Equals)
+                    && (node.Path == layout.Path || node.View.Behavior.Part.IsNone)).Map(node => node.Path.Add(lead)));
 
         internal Seq<(Key Key, LayoutNode Layout)> Tiles(LayoutNode layout) => Tiled(layout, toHashSet(Keys));
 

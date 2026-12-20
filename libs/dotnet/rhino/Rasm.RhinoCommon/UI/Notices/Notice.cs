@@ -1,17 +1,19 @@
 using System.Globalization;
+using Eto.Forms;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.Toolbars;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.RhinoCommon.Viewport;
 using Rhino;
-using Rhino.Runtime.Notifications;
 using Rhino.UI;
+using static Rhino.Runtime.Notifications.Notification;
 using static Rhino.Runtime.Notifications.NotificationCenter;
 
 namespace Rasm.RhinoCommon.UI.Notices;
@@ -34,7 +36,7 @@ public closed record Notice {
         public Option<System.Drawing.PointF> At { get; init; }
     }
 
-    public sealed record Posted(Action<Notification> Write) : Notice {
+    public sealed record Posted(Action<Rhino.Runtime.Notifications.Notification> Write) : Notice {
         public Option<IconResource> Icon { get; init; }
         public Option<HostView.Panel> Reveals { get; init; }
     }
@@ -47,25 +49,32 @@ public closed record Notice {
 
     // --- [SHOWING]
 
-    private static readonly Writers s_messages = new(IO.lift(StatusBar.ClearMessagePane));
+    private static readonly Preference<IO<Unit>> s_messages = Display(IO.lift(StatusBar.ClearMessagePane));
+    private static readonly Preference<Option<string>> s_badges = Preference.Of(IO.lift(static () => Optional(Application.Instance.BadgeLabel)),
+        static value => IO.lift(() => { Application.Instance.BadgeLabel = value.ValueUnsafe(); }));
 
-    public IO<Option<Notification>> Show()
+    public IO<Option<Rhino.Runtime.Notifications.Notification>> Show()
         => (this switch {
             Status { Text: var text } => Transient(s_messages.Held(IO.lift(() => StatusBar.SetMessagePane(LocalText.Of(text).Local)))),
             Distance { Document: var doc, Of: var distance } => Transient(IO.lift(() => StatusBar.SetDistancePane(Quantities.As(distance, doc.ModelUnits)))),
             Position { At: var point } => Transient(IO.lift(() => StatusBar.SetPointPane(point))),
             Number { Value: var value } => Transient(IO.lift(() => StatusBar.SetNumberPane(value))),
-            Badge { Label: var label } => Transient(Scopes.Changed(static () => Eto.Forms.Application.Instance.BadgeLabel,
-                static next => Eto.Forms.Application.Instance.BadgeLabel = next, label)),
+            Badge { Label: var label } => Transient(s_badges.Held(Some(label))),
             Toast toast => Transient(Toasted(toast)),
-            Posted posted => Raised(posted).Map(static raised => Some(raised)),
+            Posted posted => Scopes.Owned(Raised(posted)).Map(static raised => Some(raised.Value)),
             TextWindow { Title: var title, Text: var text } => Transient(StockDialog.Attended >> IO.lift(() => Dialogs.ShowTextDialog(text, title.Local))),
-            Tray tray => Transient(Trayed(tray)),
+            Tray tray => Transient(Scopes.Owned(Trayed(tray)).Map(unit)),
         }).OnMainThread;
 
-    public static IO<Unit> Revise(Notification notification, Action<Notification> write) => IO.lift(() => Notification.ExecuteAssemblyProtectedCode(() => write(notification))).OnMainThread;
+    public static IO<Unit> Revise(Rhino.Runtime.Notifications.Notification notification, Action<Rhino.Runtime.Notifications.Notification> write)
+        => IO.lift(() => ExecuteAssemblyProtectedCode(() => write(notification))).OnMainThread;
 
-    private static IO<Option<Notification>> Transient(IO<Unit> show) => show.Map(static _ => Option<Notification>.None);
+    private static IO<Option<Rhino.Runtime.Notifications.Notification>> Transient(IO<Unit> show) => show.Map(static _ => Option<Rhino.Runtime.Notifications.Notification>.None);
+
+    internal static Preference<IO<Unit>> Display(IO<Unit> clear) {
+        Atom<IO<Unit>> active = Atom(clear);
+        return Preference.Of(active.ValueIO, next => active.SwapIO(_ => next).Map(unit) >> next);
+    }
 
     private static IO<Unit> Toasted(Toast toast)
         => from valid in IO.lift(() => Fault.Unless(toast.At.IsNone || toast.TextHeight.IsSome, RhinoReason.Unsupported, (toast.At, toast.TextHeight)))
@@ -76,19 +85,19 @@ public closed record Notice {
                None: () => view.ShowToast(text))).As())
            select unit;
 
-    private static IO<Notification> Raised(Posted posted)
-        => from raised in Scopes.Acquired(IO.lift(() => Notification.ExecuteAssemblyProtectedCode(() => {
-            Notification notice = new([typeof(Notice).Assembly]);
+    private static IO<Rhino.Runtime.Notifications.Notification> Raised(Posted posted)
+        => from raised in Scopes.Acquired(IO.lift(() => ExecuteAssemblyProtectedCode(() => {
+            Rhino.Runtime.Notifications.Notification notice = new([typeof(Notice).Assembly]);
             posted.Write(notice);
             Notifications.Add(notice);
             return notice;
         })), held => Revise(held, static notice => Notifications.Remove(notice)))
-           from banner in unless(Eto.Forms.Application.Instance.IsActive, Bannered(raised, posted)).As()
+           from banner in unless(Application.Instance.IsActive, Bannered(raised, posted)).As()
            select raised;
 
-    private static IO<Unit> Bannered(Notification raised, Posted posted)
+    private static IO<Unit> Bannered(Rhino.Runtime.Notifications.Notification raised, Posted posted)
         => from image in posted.Icon.Traverse(static icon => Icons.Frames(icon, IconSlot.Banner)).As()
-           from banner in Scopes.Acquired(IO.lift(() => new Eto.Forms.Notification {
+           from banner in Scopes.Acquired(IO.lift(() => new Notification {
                Title = raised.Title,
                Message = (Conversions.Present(raised.Description) | Optional(raised.Message)).ValueUnsafe(),
                UserData = Conversions.Unset(posted.Reveals.Map(static panel => panel.Identity.GUID.ToString("D", CultureInfo.InvariantCulture))),
@@ -98,7 +107,7 @@ public closed record Notice {
            select unit;
 
     private static IO<Unit> Trayed(Tray tray)
-        => from indicator in Scopes.Acquired(IO.lift(() => new Eto.Forms.TrayIndicator { Title = tray.Presentation.Text }), static tray => IO.lift(tray.Dispose).OnMainThread)
+        => from indicator in Scopes.Acquired(IO.lift(() => new TrayIndicator { Title = tray.Presentation.Text }), static tray => IO.lift(tray.Dispose).OnMainThread)
            from themed in tray.Presentation.Drawn.Traverse(icon => Icons.Themed(icon, IconSlot.Small, None, frames => indicator.Image = frames)).As()
            let primary = tray.Primary.Filter(static run => run.Presentation.Platforms.IsCurrent)
            let configured = new CommandMenu<IO<Unit>>(tray.Groups, static (_, action) => action)
@@ -115,20 +124,4 @@ public closed record Notice {
                None: static () => unitIO)
            from shown in IO.lift(indicator.Show)
            select unit;
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-internal sealed class Writers(IO<Unit> clear) {
-    private readonly Ref<Seq<(object Holder, IO<Unit> Write)>> _held = Ref(Seq<(object Holder, IO<Unit> Write)>());
-
-    internal IO<Unit> Held(IO<Unit> write)
-        => Scopes.Acquired(IO.lift(static () => new object()).Bind(holder => _held.Exchange(held => (holder, write).Cons(held)).Map(_ => holder)), holder =>
-                _held.Exchange(held => held.Filter(other => !ReferenceEquals(other.Holder, holder)).Strict())
-                    .Bind(prior => when(prior.Head.Exists(top => ReferenceEquals(top.Holder, holder)),
-                        IO.lift(() => _held.Value.Head.Map(static top => top.Write).IfNone(clear)).Flatten()).As())
-                    .OnMainThread)
-            .Bind(_ => write).BracketFail().OnMainThread;
-
-    internal bool Leads(IO<Unit> write) => _held.Value.Head.Exists(top => ReferenceEquals(top.Write, write));
 }

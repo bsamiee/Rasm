@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Drawing;
 using System.Numerics;
 using Metal;
 using MetalPerformanceShaders;
@@ -31,19 +32,25 @@ public sealed class PassEncoderTests(TestHost host) {
     }
 
     [Fact]
-    public async Task WritingBgra8SwizzlesAndClampsExposedChannelsWithoutScalingAlpha() {
+    public async Task WritingBgra8ConvertsOnlyTheRequestedRegionAndPreservesAlpha() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        PixelExtent extent = PixelExtent.Validated(2, 2).ThrowIfFail();
-        Vector4[] source = [new(0.125f, 0.25f, 0f, 0.5f), new(0.75f, -0.5f, 0.375f, 1f),
-            new(0.25f, 0.375f, 0.125f, 0.75f), new(0.625f, 0.125f, -0.25f, 0.5f)];
+        PixelExtent extent = PixelExtent.Validated(3, 2).ThrowIfFail();
+        Rectangle region = new(1, 0, 2, 2);
+        Vector4 untouched = new(0.125f, 0.25f, 0f, 0.5f);
+        Vector4[] source = [untouched, new(0.125f, 0.25f, 0f, 0.5f), new(0.75f, -0.5f, 0.375f, 1f),
+            untouched, new(0.25f, 0.375f, 0.125f, 0.75f), new(0.625f, 0.125f, -0.25f, 0.5f)];
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, source);
         using IMTLTexture output = TextureSamples.Allocate(host.Device, extent, MTLPixelFormat.BGRA8Unorm, MTLTextureUsage.ShaderWrite);
         PassEncoder encoder = await PassEncoder.For(host.Device).RunAsync(token);
-        using MPSCommandBuffer command = await encoder.Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(token);
+        FrameTextures frame = new(input, output, []) { Region = Some(region) };
+        using (MPSCommandBuffer seeded = await encoder.Encode(new PixelPass.Frame(), frame with { Region = None }).RunAsync(token))
+            _ = await PassEncoder.Completed(seeded).RunAsync(token);
+        using MPSCommandBuffer command = await encoder.Encode(new PixelPass.Frame().Exposed(1f), frame).RunAsync(token);
 
         _ = await PassEncoder.Completed(command).RunAsync(token);
 
-        Assert.Equal<byte>([0, 128, 64, 128, 191, 0, 255, 255, 64, 191, 128, 191, 0, 64, 255, 128], TextureSamples.ReadBgra8(output));
+        Assert.Equal<byte>([0, 64, 32, 128, 0, 128, 64, 128, 191, 0, 255, 255, 0, 64, 32, 128, 64, 191, 128, 191, 0, 64, 255, 128],
+            TextureSamples.ReadBgra8(output));
     }
 
     [Fact]
@@ -67,7 +74,7 @@ public sealed class PassEncoderTests(TestHost host) {
     }
 
     [Fact(Timeout = 15000)]
-    public async Task CancellingAWaitLeavesTheCommittedCommandAbleToFinishItsCopy() {
+    public async Task CancellingAWaitAllowsAnotherWaitOnTheSameSubmission() {
         CancellationToken test = TestContext.Current.CancellationToken;
         PixelExtent extent = PixelExtent.Validated(1, 1).ThrowIfFail();
         using IMTLTexture input = TextureSamples.Texture(host.Device, extent, [new(0.5f, 0.25f, 0.125f, 1f)]);
@@ -90,7 +97,7 @@ public sealed class PassEncoderTests(TestHost host) {
             Assert.Equal(Vector4.Zero, Assert.Single(TextureSamples.Read(output)));
         } finally {
             gate.SignaledValue = 1;
-            command.WaitUntilCompleted();
+            await PassEncoder.Completed(command).RunAsync(test);
         }
 
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
@@ -292,8 +299,7 @@ public sealed class EncoderQueueTests(TestHost host) {
         using MPSCommandBuffer command = await encoder.Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(token);
         IMTLCommandBuffer root = command.RootCommandBuffer;
         root.EncodeWait(gate, 1);
-        Task<Fin<Unit>> completed = CommandStream.CompletionAsync(command);
-        command.Commit();
+        Task<Unit> completed = PassEncoder.Completed(command).RunAsync(token).AsTask();
 
         try {
             Assert.True(root.Status is MTLCommandBufferStatus.Committed or MTLCommandBufferStatus.Scheduled);
@@ -302,7 +308,7 @@ public sealed class EncoderQueueTests(TestHost host) {
             Assert.All(TextureSamples.Read(output), static pixel => Assert.Equal(Vector4.Zero, pixel));
         } finally {
             gate.SignaledValue = 1;
-            (await completed).ThrowIfFail();
+            await completed;
         }
 
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
@@ -319,7 +325,7 @@ public sealed class EncoderQueueTests(TestHost host) {
         using MPSCommandBuffer command = await encoder.Encode(new PixelPass.Frame().Exposed(1f), new FrameTextures(input, output, [])).RunAsync(token);
         command.Commit();
 
-        (await CommandStream.CompletionAsync(command).WaitAsync(token)).ThrowIfFail();
+        await PassEncoder.Completed(command).RunAsync(token);
 
         Assert.Equal(MTLCommandBufferStatus.Completed, command.Status);
         Assert.Equal(PixelSamples.Create(3, 2, static sample => new Vector4(sample.X, 2f * sample.Y, 0.5f, 1f)), TextureSamples.Read(output));

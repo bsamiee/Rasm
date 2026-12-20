@@ -16,6 +16,8 @@ struct Surface_location {
 
     auto differential(const float3 direction) const -> float2 { return float2(metal::dot(dx, direction), metal::dot(dy, direction)); }
 
+    auto span() const -> float3 { return metal::abs(dx) + metal::abs(dy); }
+
     auto footprint() const -> float {
         const float a = metal::length_squared(dx);
         const float c = metal::length_squared(dy);
@@ -48,18 +50,23 @@ static inline auto surface_axes(const Surface_location at) -> metal::float3x3 {
     return metal::length_squared(cross) > FLT_EPSILON ? metal::float3x3(along, metal::cross(normal, along), normal) : metal::float3x3(0.0F);
 }
 
+static inline auto surface_chart(const Surface_location at) -> metal::float3x3 {
+    const auto axes = surface_axes(at);
+    return metal::any(axes[2] != 0.0F) ? axes : metal::float3x3(1.0F);
+}
+
 static inline auto surface_frame(const metal::float3x3 axes, const float3 view) -> metal::float3x3 {
     const float3 normal = metal::faceforward(-axes[2], view, axes[2]);
     return metal::any(normal != 0.0F) ? metal::float3x3(axes[0], axes[1], normal) : metal::float3x3(1.0F);
 }
 
 static inline auto surface_relief(const Surface_location geometry, const metal::float3x3 frame, const metal::float2x2 change) -> Surface_relief {
-    const float2 along = geometry.differential(frame[0]);
-    const float across = metal::dot(geometry.dy, frame[1]);
+    const float2 u = geometry.differential(frame[0]);
+    const float2 v = geometry.differential(frame[1]);
+    const float area = metal::fma(u.x, v.y, -u.y * v.x);
     const auto resolved = [&](const float2 rise) {
-        const float u = safe_div(rise.x, along.x);
-        const float v = safe_div(metal::fma(-u, along.y, rise.y), across);
-        return safe_normalize(frame * float3(-u, -v, 1.0F));
+        const float2 slope = safe_div(rise.x * float2(v.y, -u.y) + rise.y * float2(-v.x, u.x), float2(area));
+        return safe_normalize(frame * float3(-slope, 1.0F));
     };
     return {frame, resolved(change[0]), resolved(change[1])};
 }
@@ -104,12 +111,13 @@ static inline auto traced(const metal::texture2d<float, metal::access::read> pos
     const auto place = surface_steps(positions, pixel, positions.read(pixel), same_chart(charts, pixel));
     const auto geometry = place.geometry * float3(finish.projected_scale);
     const auto turn = metal_packed_quaternion(safe_normalize(finish.projection));
-    return {{rotated(turn, geometry.point) + finish.origin.xyz, rotated(turn, geometry.dx), rotated(turn, geometry.dy)}, geometry, place.source, place.coverage, place.neighbor};
+    const auto pattern = Surface_location{rotated(turn, geometry.point) + finish.origin.xyz, rotated(turn, geometry.dx), rotated(turn, geometry.dy)};
+    return {pattern, geometry, place.source, place.coverage, place.neighbor};
 }
 
-static inline auto material_plane(const float3 origin, const float scale, const uint2 pixel, const float4 source) -> Traced_location {
+static inline auto material_plane(const float3 origin, const float scale, const uint2 pixel) -> Traced_location {
     const Surface_location at{origin + float3((float2(pixel) + 0.5F) * scale, 0.0F), float3(scale, 0.0F, 0.0F), float3(0.0F, scale, 0.0F)};
-    return {at, at, source, 1.0F, int2(1)};
+    return {at, at, float4(0.0F, 0.0F, 0.0F, 1.0F), 1.0F, int2(1)};
 }
 
 #endif

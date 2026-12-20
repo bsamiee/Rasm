@@ -9,14 +9,6 @@ using Microsoft.CodeAnalysis.Text;
 
 namespace Taraz.CSharp;
 
-// --- [OPERATIONS] ----------------------------------------------------------------------
-
-file static class MemberValues {
-    internal static IOperation? Value(ISymbol member, CompilationStart host, CancellationToken token)
-        => (member is IPropertySymbol { GetMethod: var getter } ? getter : member as IMethodSymbol) is { IsAsync: false, DeclaringSyntaxReferences: [var declaration] }
-        && Ownership.Block(host.Operation(declaration.GetSyntax(token), token)) is { } body ? SingleOperation(body) : null;
-}
-
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -54,13 +46,7 @@ public sealed class StaleInitializerRule() : CompilationStartAnalyzer(Descriptor
                        from parameter in new[] { argument.Parameter?.OriginalDefinition }.OfType<IParameterSymbol>()
                        from input in Inputs(argument.Value)
                        select new MemberFact.PassedToBase(record, parameter, input, site),
-                IPropertyInitializerOperation { InitializedProperties: [var property], Value: var value } => Stores(property, value, operation, analysis.ContainingSymbol),
-                IFieldInitializerOperation { InitializedFields: [var field], Value: var value } => Stores(field, value, operation, analysis.ContainingSymbol),
-                ISimpleAssignmentOperation {
-                    Target: IMemberReferenceOperation { Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance }, Member: var member },
-                    Value: var value,
-                } => Stores(member, value, operation, analysis.ContainingSymbol),
-                _ => [],
+                _ => SourceOperations.MemberWrite(operation) is (var member, var value) ? Stores(member, value, operation, analysis.ContainingSymbol) : [],
             };
 
         protected override IEnumerable<Diagnostic> Find(ImmutableArray<MemberFact> facts, CompilationAnalysisContext end) {
@@ -69,8 +55,7 @@ public sealed class StaleInitializerRule() : CompilationStartAnalyzer(Descriptor
             ILookup<ISymbol, ISymbol> copies = facts.OfType<MemberFact.Stored>().Where(static stored => stored is { IsCopy: true, Member: IPropertySymbol { SetMethod: not null } })
                 .ToLookup(static stored => stored.Input, static stored => stored.Member, SymbolEqualityComparer.Default);
 
-            IEnumerable<ISymbol> States(ISymbol input)
-                => input is IPropertySymbol ? [input] : input.ContainingType.GetMembers(input.Name).Where(static member => member is IPropertySymbol or IFieldSymbol).Concat(copies[input]);
+            IEnumerable<ISymbol> States(ISymbol input) => SourceOperations.StoredMembers(input, copies[input]);
 
             bool IsLeftBehind(ISymbol member, ISymbol state) => changes.Any(change => change.Contains(state.OriginalDefinition) && !change.Contains(member.OriginalDefinition));
 
@@ -204,7 +189,7 @@ public sealed class UnassignedMemberReadRule() : CompilationStartAnalyzer(Descri
             }).Select(OwnMember).OfType<ISymbol>();
 
     private static IEnumerable<IOperation> EvaluatedOperations(ISymbol member, CompilationStart host, CancellationToken token)
-        => member is IFieldSymbol ? [] : MemberValues.Value(member, host, token) is { } value
+        => member is IFieldSymbol ? [] : host.ReturnedValue(member, token) is { } value
             ? TraverseBreadthFirst([value], static node => node.ChildOperations.Where(static child
                 => !IsConditionallyEvaluated(child) && child is not (INameOfOperation or IAnonymousFunctionOperation or ILocalFunctionOperation)))
             : [];
@@ -216,7 +201,7 @@ public sealed class RecursiveToStringRule() : CompilationStartAnalyzer(Descripto
         => [
             new AnalyzerAction.Symbol([SymbolKind.Property], (symbol, analysis)
                 => symbol is IPropertySymbol { IsVirtual: false, IsAbstract: false, ContainingType: { IsRecord: true } owner } property && IsPrinted(property)
-                    && MemberValues.Value(property, host, analysis.CancellationToken) is { } value and not IThrowOperation
+                    && host.ReturnedValue(property, analysis.CancellationToken) is { } value and not IThrowOperation
                     && (CreatedType(value, owner) ?? PrintedRecord(property, analysis.CancellationToken)) is { } record && PrintsMembers(record)
                     && TraverseBreadthFirst<ITypeSymbol>([record.OriginalDefinition], type => BaseTypesAndSelf(type).TakeWhile(IsInSource)
                             .SelectMany(static ancestor => ancestor.GetMembers()).Where(IsPrinted)
@@ -257,12 +242,14 @@ public sealed class StoredCollectionViewRule() : CompilationStartAnalyzer(Descri
     }
 
     private static bool IsConstruction(IOperation operation, ISymbol container)
-        => container is IMethodSymbol { MethodKind: MethodKind.Constructor } or IFieldSymbol or IPropertySymbol && !IsInside<IAnonymousFunctionOperation>(operation);
+        => container is IMethodSymbol { MethodKind: MethodKind.Constructor } or IFieldSymbol or IPropertySymbol
+        && !IsInside<IAnonymousFunctionOperation>(operation) && !IsInside<ILocalFunctionOperation>(operation);
 
     private static ISymbol? StateOf(IOperation value, INamedTypeSymbol type)
         => SkipConversions(value) switch {
             IMemberReferenceOperation {
-                Member: (IFieldSymbol or IPropertySymbol) and { IsStatic: false, OriginalDefinition: var member }, Instance: null or IInstanceReferenceOperation,
+                Member: (IFieldSymbol or IPropertySymbol) and { IsStatic: false, OriginalDefinition: var member },
+                Instance: IInstanceReferenceOperation { ReferenceKind: InstanceReferenceKind.ContainingTypeInstance },
             } when IsSame(member.ContainingType, type) => member,
             IParameterReferenceOperation { Parameter: { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var owner }, OriginalDefinition: var parameter } }
                 when IsSame(owner, type) => parameter,
@@ -297,24 +284,19 @@ public sealed class StoredCollectionViewRule() : CompilationStartAnalyzer(Descri
             ];
 
         protected override IEnumerable<StateFact> Facts(IOperation operation, OperationAnalysisContext analysis)
-            => StoredValue(operation, analysis.ContainingSymbol) is (var member, var value)
-                ? IsSame(member.ContainingType, type)
+            => IsConstruction(operation, analysis.ContainingSymbol)
+                ? SourceOperations.MemberWrite(operation) is ( { IsStatic: false } member, var value) && IsSame(member.ContainingType, type)
                     ? [new StateFact.Store(member, StateOf(value, type), [.. collections.Sources(value, type)], operation.Syntax.GetLocation())]
                     : []
-                : !IsConstruction(operation, analysis.ContainingSymbol) && ReadState(operation) is { } state
-                    ? [new StateFact.Read(state, Projection(operation), collections.Change(operation, state))]
-                    : [];
+                : StateOf(operation, type) is { } state ? [new StateFact.Read(state, Projection(operation), collections.Change(operation, state))] : [];
 
         protected override IEnumerable<Diagnostic> Find(ImmutableArray<StateFact> facts, SymbolAnalysisContext end) {
             ImmutableArray<StateFact.Store> stores = [.. facts.OfType<StateFact.Store>()];
             ILookup<ISymbol, StateFact.Read> reads = facts.OfType<StateFact.Read>().ToLookup(static read => read.State, SymbolEqualityComparer.Default);
 
             IEnumerable<ISymbol> Holders(ISymbol state)
-                => state is not IParameterSymbol parameter ? [state] : [
-                    .. type.IsRecord ? type.GetMembers(parameter.Name).OfType<IPropertySymbol>() : [],
-                    .. reads[parameter].Select(static read => read.State).Take(1),
-                    .. stores.Where(store => IsSame(store.Value, parameter)).Select(static store => store.Member),
-                ];
+                => SourceOperations.StoredMembers(state,
+                    reads[state].Select(static read => read.State).Take(1).Concat(stores.Where(store => IsSame(store.Value, state)).Select(static store => store.Member)));
 
             bool Drifts(ISymbol state, Source source)
                 => reads[state].Select(static read => read.Change).OfType<ISymbol>().ToImmutableArray() is var changes && source switch {
@@ -332,25 +314,6 @@ public sealed class StoredCollectionViewRule() : CompilationStartAnalyzer(Descri
                        .OrderBy(static state => state.Name, StringComparer.Ordinal).Take(1)
                    select Diagnostic.Create(Descriptors.StoredCollectionView, store.Site, store.Member.Name, state.Name);
         }
-
-        private ISymbol? ReadState(IOperation read)
-            => read switch {
-                IFieldReferenceOperation { Field: { IsStatic: false, OriginalDefinition: var field } } => (ISymbol)field,
-                IPropertyReferenceOperation { Property: { IsStatic: false, OriginalDefinition: var property } } => property,
-                IParameterReferenceOperation { Parameter: { ContainingSymbol: IMethodSymbol { MethodKind: MethodKind.Constructor }, OriginalDefinition: var parameter } } => parameter,
-                _ => null,
-            } is { } state && IsSame(state.ContainingType, type) ? state : null;
-
-        private static (ISymbol Member, IOperation Value)? StoredValue(IOperation operation, ISymbol container)
-            => operation switch {
-                IFieldInitializerOperation { InitializedFields: [{ IsStatic: false, IsConst: false, OriginalDefinition: var field }], Value: var value } => (field, value),
-                IPropertyInitializerOperation { InitializedProperties: [{ IsStatic: false, OriginalDefinition: var property }], Value: var value } => (property, value),
-                ISimpleAssignmentOperation { Target: var target, Value: var value }
-                    when container is IMethodSymbol { MethodKind: MethodKind.Constructor, ContainingType: var owner } && IsConstruction(operation, container)
-                        && StateOf(target, owner) is (IFieldSymbol or IPropertySymbol) and var member
-                    => (member, value),
-                _ => null,
-            };
 
         private static bool IsSettable(ISymbol member)
             => member is IFieldSymbol { IsReadOnly: false, DeclaredAccessibility: not Accessibility.Private }
@@ -425,11 +388,9 @@ public sealed class StoredCollectionViewRule() : CompilationStartAnalyzer(Descri
                 : isView ? [] : ProjectedSources(collection, type);
 
         private static IEnumerable<Source> ProjectedSources(IOperation value, INamedTypeSymbol type)
-            => from read in value.DescendantsAndSelf(static node => node is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
-               where read.Type is { IsReferenceType: true, SpecialType: not SpecialType.System_String }
-               from state in new[] { StateOf(read, type) }.OfType<ISymbol>()
-               from projection in new[] { Projection(read) }.OfType<ISymbol>()
-               select new Source(state, projection, IsView: false);
+            => value.DescendantsAndSelf(static node => node is not (IAnonymousFunctionOperation or ILocalFunctionOperation))
+                .Select(read => read.Type is { IsReferenceType: true, SpecialType: not SpecialType.System_String }
+                    && StateOf(read, type) is { } state && Projection(read) is { } projection ? new Source(state, projection, IsView: false) : null).OfType<Source>();
 
         private bool CopiesElements(IInvocationOperation call)
             => call is { TargetMethod: var method, Type: { } result } && !IsInSource(method) && !_mutations.IsMutator(method) && IsCollection(result)

@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.IntegerArithmetic;
 
-public sealed class IntegralParityTests : CodeFixVerifier<IntegralParityRule, CSharpCodeFix, CSharpCodeFixTest<IntegralParityRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class IntegralParityTests : CSharpRuleTest<IntegralParityRule> {
     [Fact]
     public Task ParityMustClassifyBothSignedRemaindersTheSameWay()
         => VerifyCodeFixAsync(

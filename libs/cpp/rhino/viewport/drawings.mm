@@ -52,10 +52,7 @@ auto CRhinoDisplayPen_New(std::int32_t color,
     float end_thickness,
     float halo_thickness) noexcept -> CRhinoDisplayPen* _Nonnull;
 
-auto CRhinoDisplayPen_Delete(CRhinoDisplayPen* _Nonnull pen) noexcept -> void;
-
 auto CRhino2dDisplayPath_New() noexcept -> CRhino2dDisplayPath* _Nullable;
-auto CRhino2dDisplayPath_Delete(CRhino2dDisplayPath* _Nonnull path) noexcept -> void;
 auto CRhino2dDisplayPath_StartFigure(CRhino2dDisplayPath* _Nonnull path) noexcept -> void;
 auto CRhino2dDisplayPath_CloseFigure(CRhino2dDisplayPath* _Nonnull path) noexcept -> void;
 auto CRhino2dDisplayPath_MoveTo(CRhino2dDisplayPath* _Nonnull path, ON_2dPoint point) noexcept -> void;
@@ -85,12 +82,6 @@ auto CRhinoDisplayPipeline_Fill2dDisplayPathGradient(CRhinoDisplayPipeline* _Non
 }
 
 namespace rhino::viewport {
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-auto Release_pen::operator()(CRhinoDisplayPen* _Nonnull pen) noexcept -> void { CRhinoDisplayPen_Delete(pen); }
-
-auto Release_path::operator()(CRhino2dDisplayPath* _Nonnull path) noexcept -> void { CRhino2dDisplayPath_Delete(path); }
 
 namespace {
 
@@ -123,6 +114,7 @@ auto bitmap_of(const rhino_pixels& pixels) -> std::expected<Drawing, values::Rhi
             return values::require(pixels.pixel_size == bpp, values::Rhino_error::mismatched).and_then([laid] { return values::require(laid, values::Rhino_error::invalid); }).transform([&] {
                 return Drawing{Bitmap{
                     .pixels = bytes | std::ranges::to<std::vector>(),
+                    .pixel_size = bpp,
                     .format = format,
                     .width = pixels.region.width,
                     .height = pixels.region.height,
@@ -135,59 +127,50 @@ auto bitmap_of(const rhino_pixels& pixels) -> std::expected<Drawing, values::Rhi
         bytes_per_pixel(format));
 }
 
-auto draw_bitmap(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rhino_region& destination, auto&& render) -> std::expected<void, values::Rhino_error> {
-    return values::build_from(
-        [&](CRhinoDisplayEngine& engine, std::size_t pixel) {
-            const auto pixels = std::span{bitmap.pixels};
+auto draw(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rhino_region& destination, std::optional<int> border = std::nullopt) -> std::expected<void, values::Rhino_error> {
+    const auto [left, top, width, height] = destination;
+    const int slice = (std::min(bitmap.width, bitmap.height) - 1) / 2;
+    return values::all(values::require(width > 0 && height > 0 && (!border || slice > 0), values::Rhino_error::invalid),
+        values::require(std::in_range<int>(std::int64_t{left} + width) && std::in_range<int>(std::int64_t{top} + height), values::Rhino_error::out_of_range))
+        .and_then([&] { return values::present(pipeline.Engine(), values::Rhino_error::declined); })
+        .and_then([&](CRhinoDisplayEngine& engine) {
             const auto paint = [&](rhino_region source, rhino_region target, CRhinoCacheHandle& cache) {
-                const auto offset = static_cast<std::size_t>(source.y) * static_cast<std::size_t>(bitmap.row_stride) + static_cast<std::size_t>(source.x) * pixel;
-                return values::require(
-                    target.width == 0 || target.height == 0
-                        || engine.DrawBitmap(
-                            pixels.subspan(offset).data(), source.width, source.height, bitmap.format, target.x, target.y, target.width, target.height, bitmap.row_stride, bitmap.bottom_up, &cache),
+                const auto y = bitmap.bottom_up ? bitmap.height - source.y - source.height : source.y;
+                const auto offset = static_cast<std::size_t>(y) * static_cast<std::size_t>(bitmap.row_stride) + static_cast<std::size_t>(source.x) * bitmap.pixel_size;
+                return values::require(target.width == 0 || target.height == 0
+                                           || engine.DrawBitmap(std::span{bitmap.pixels}.subspan(offset).data(),
+                                               source.width,
+                                               source.height,
+                                               bitmap.format,
+                                               target.x,
+                                               target.y,
+                                               target.width,
+                                               target.height,
+                                               bitmap.row_stride,
+                                               bitmap.bottom_up,
+                                               &cache),
                     values::Rhino_error::declined);
             };
-            return std::invoke(std::forward<decltype(render)>(render), paint);
-        },
-        values::all(values::require(destination.width > 0 && destination.height > 0, values::Rhino_error::invalid),
-            values::require(
-                std::in_range<int>(std::int64_t{destination.x} + destination.width) && std::in_range<int>(std::int64_t{destination.y} + destination.height), values::Rhino_error::out_of_range))
-            .and_then([&] { return values::present(pipeline.Engine(), values::Rhino_error::declined); }),
-        bytes_per_pixel(bitmap.format));
-}
-
-auto draw(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rhino_region& destination) -> std::expected<void, values::Rhino_error> {
-    return draw_bitmap(bitmap, pipeline, destination, [&](const auto& paint) { return paint({.x = 0, .y = 0, .width = bitmap.width, .height = bitmap.height}, destination, bitmap.cache); });
-}
-
-auto draw_framed_bitmap(Bitmap& bitmap, CRhinoDisplayPipeline& pipeline, const rhino_region& destination, int border) -> std::expected<void, values::Rhino_error> {
-    const int slice = (std::min(bitmap.width, bitmap.height) - 1) / 2;
-    return values::require(slice > 0, values::Rhino_error::invalid).and_then([&] {
-        return draw_bitmap(bitmap, pipeline, destination, [&](const auto& paint) {
-            const int edge = std::clamp(border, 0, std::min(destination.width, destination.height) / 2);
-            const auto cuts = [](int start, int whole, int end) static { return std::array{std::pair{start, end}, std::pair{start + end, whole - 2 * end}, std::pair{start + whole - end, end}}; };
-            const auto sources_x = cuts(0, bitmap.width, slice);
-            const auto sources_y = cuts(0, bitmap.height, slice);
-            const auto targets_x = cuts(destination.x, destination.width, edge);
-            const auto targets_y = cuts(destination.y, destination.height, edge);
-            return values::each(std::views::indices(bitmap.slices.size()), [&](std::size_t index) {
-                const std::size_t column = index % targets_x.size();
-                const std::size_t row = index / targets_x.size();
-                const auto [source_x, source_width] = sources_x[column];
-                const auto [source_y, source_height] = sources_y[bitmap.bottom_up ? sources_y.size() - 1U - row : row];
-                const auto [target_x, target_width] = targets_x[column];
-                const auto [target_y, target_height] = targets_y[row];
-                return paint({.x = source_x, .y = source_y, .width = source_width, .height = source_height},
-                    {.x = target_x, .y = target_y, .width = target_width, .height = target_height},
-                    bitmap.slices[index]);
-            });
+            const auto framed = [&](int edge) {
+                const auto cuts = [](int origin, int length, int inset) static { return std::array{origin, origin + inset, origin + length - inset, origin + length}; };
+                const auto tiles = [&](rhino_region area, int inset) {
+                    const auto x = cuts(area.x, area.width, inset);
+                    const auto y = cuts(area.y, area.height, inset);
+                    return std::views::indices(bitmap.slices.size()) | std::views::transform([x, y](std::size_t index) {
+                        const auto column = index % (x.size() - 1U);
+                        const auto row = index / (x.size() - 1U);
+                        return rhino_region{.x = x[column], .y = y[row], .width = x[column + 1U] - x[column], .height = y[row + 1U] - y[row]};
+                    });
+                };
+                return values::each(std::views::zip(tiles({0, 0, bitmap.width, bitmap.height}, slice), tiles(destination, edge), bitmap.slices), [&](auto tile) { return std::apply(paint, tile); });
+            };
+            return border ? framed(std::clamp(*border, 0, std::min(width, height) / 2)) : paint({0, 0, bitmap.width, bitmap.height}, destination, bitmap.cache);
         });
-    });
 }
 
 // --- [OUTLINES]
 
-auto outline_of(std::span<const rhino_path_segment> segments) -> std::expected<std::unique_ptr<CRhino2dDisplayPath, Release_path>, values::Rhino_error> {
+auto outline_of(std::span<const rhino_path_segment> segments) -> std::expected<std::unique_ptr<CRhino2dDisplayPath, std::constant_wrapper<CRhino2dDisplayPath_Delete>>, values::Rhino_error> {
     const auto shaped = [](const rhino_path_segment& segment) static {
         const auto points = std::span{segment.points};
         return segment.point_count >= 1U && segment.point_count <= points.size() && (!segment.starts || segment.point_count == 1U)
@@ -209,7 +192,7 @@ auto outline_of(std::span<const rhino_path_segment> segments) -> std::expected<s
         CRhino2dDisplayPath_CloseFigure(&outline);
     };
     return values::require(!segments.empty() && segments.front().starts && std::ranges::all_of(segments, shaped), values::Rhino_error::invalid).and_then([segments] {
-        std::unique_ptr<CRhino2dDisplayPath, Release_path> outline{CRhino2dDisplayPath_New()};
+        std::unique_ptr<CRhino2dDisplayPath, std::constant_wrapper<CRhino2dDisplayPath_Delete>> outline{CRhino2dDisplayPath_New()};
         return values::require(outline != nullptr, values::Rhino_error::out_of_memory).transform([&] {
             std::ranges::for_each(segments, [&](const rhino_path_segment& segment) { (segment.closes ? finish : append)(*outline, segment); });
             return std::move(outline);
@@ -247,18 +230,17 @@ auto gradient_of(const rhino_path_gradient& gradient) -> std::expected<Path::Fil
 }
 
 auto image_of(Bitmap& bitmap) -> std::expected<std::unique_ptr<CRhinoDib>, values::Rhino_error> {
-    const bool bgra = bitmap.format == CRhinoDisplayEngine::PixelFormat::BGRA8;
     const rhino_pixels source{
         .data = bitmap.pixels.data(),
         .length = bitmap.pixels.size(),
         .stride = static_cast<std::size_t>(bitmap.row_stride),
         .region = {.x = 0, .y = 0, .width = bitmap.width, .height = bitmap.height},
-        .format = bgra ? rhino_pixel_format_bgra8 : rhino_pixel_format_rgba8,
+        .format = static_cast<rhino_pixel_format>(bitmap.format),
         .pixel_size = sizeof(std::uint32_t),
         .bottom_up = bitmap.bottom_up,
         .reserved = {}
     };
-    return values::require(bgra || bitmap.format == CRhinoDisplayEngine::PixelFormat::RGBA8, values::Rhino_error::unsupported).and_then([&] {
+    return values::require(bitmap.pixel_size == source.pixel_size, values::Rhino_error::unsupported).and_then([&] {
         auto image = std::make_unique<CRhinoDib>(bitmap.width, bitmap.height, static_cast<int>(source.pixel_size * CHAR_BIT));
         return values::writable_dib_pixels(*image).and_then([&source](const rhino_pixels& target) { return values::copy_pixels(source, target); }).transform([&image] { return std::move(image); });
     });
@@ -269,10 +251,7 @@ auto texture_of(decltype(Displays::drawings)& drawings, const rhino_path_texture
         return values::build_from([&texture](std::unique_ptr<CRhinoDib> image,
                                       const ON_Xform& placement) { return Path::Fill{Path::Texture{.image = std::move(image), .placement = placement, .opacity = texture.opacity}}; },
             drawings.find(texture.bitmap).and_then([](const std::shared_ptr<Drawing>& found) static {
-                return found->visit(values::Overloaded{
-                    [](Bitmap& bitmap) static { return image_of(bitmap); },
-                    [](const Path&) static -> std::expected<std::unique_ptr<CRhinoDib>, values::Rhino_error> { return std::unexpected{values::Rhino_error::missing}; }
-                });
+                return values::present(std::get_if<Bitmap>(found.get()), values::Rhino_error::missing).and_then(image_of);
             }),
             values::check(std::bit_cast<ON_Xform>(texture.placement)));
     });
@@ -293,7 +272,7 @@ auto fill_of(decltype(Displays::drawings)& drawings, const rhino_path_fill& fill
 auto path_of(decltype(Displays::drawings)& drawings, const rhino_path_drawing& path) -> std::expected<Drawing, values::Rhino_error> {
     return values::require(path.fill.kind != rhino_path_fill_kind_none || path.stroke != nullptr, values::Rhino_error::invalid).and_then([&] {
         return values::build_from(
-            [](std::unique_ptr<CRhino2dDisplayPath, Release_path> outline, std::optional<std::unique_ptr<CRhinoDisplayPen, Release_pen>> pen, Path::Fill fill) static {
+            [](auto outline, auto pen, Path::Fill fill) static {
                 return Drawing{Path{.outline = std::move(outline), .stroke = std::move(pen).transform([](auto held) static { return Path::Stroke{.pen = std::move(held)}; }), .fill = std::move(fill)}};
             },
             values::elements_of(path.segments, path.count).and_then(outline_of),
@@ -380,13 +359,13 @@ auto outlined(const rhino_object& object) -> std::expected<std::reference_wrappe
 
 // --- [DRAWINGS]
 
-auto make_pen(const rhino_pen& pen) -> std::expected<std::unique_ptr<CRhinoDisplayPen, Release_pen>, values::Rhino_error> {
+auto make_pen(const rhino_pen& pen) -> std::expected<std::unique_ptr<CRhinoDisplayPen, std::constant_wrapper<CRhinoDisplayPen_Delete>>, values::Rhino_error> {
     const bool stated = std::in_range<int>(pen.pattern_count) && std::in_range<std::underlying_type_t<ON::LineCapStyle>>(pen.cap) && std::in_range<std::underlying_type_t<ON::LineJoinStyle>>(pen.join)
                         && magic_enum::enum_contains<ON::coordinate_system>(pen.thickness_space);
     return values::require(stated, values::Rhino_error::invalid).and_then([&pen] {
         return values::build_from(
             [&pen](std::span<const float> pattern, ON::LineCapStyle cap, ON::LineJoinStyle join) {
-                return std::unique_ptr<CRhinoDisplayPen, Release_pen>{CRhinoDisplayPen_New(std::bit_cast<std::int32_t>(pen.color.argb),
+                return std::unique_ptr<CRhinoDisplayPen, std::constant_wrapper<CRhinoDisplayPen_Delete>>{CRhinoDisplayPen_New(std::bit_cast<std::int32_t>(pen.color.argb),
                     std::bit_cast<std::int32_t>(pen.halo.argb),
                     cap,
                     join,
@@ -411,7 +390,7 @@ auto make_pen(const rhino_pen& pen) -> std::expected<std::unique_ptr<CRhinoDispl
 }
 
 auto add_drawing(Displays& displays, const rhino_drawing& drawing) -> std::expected<rhino_handle, values::Rhino_error> {
-    return displays.drawings.add([&](rhino_handle) {
+    return displays.drawings.add([&] {
         return values::visit_enumerator(drawing.kind,
             values::Overloaded{
                 [&](magic_enum::enum_constant<rhino_drawing_kind_bitmap>) -> std::expected<Drawing, values::Rhino_error> { return bitmap_of(drawing.data.bitmap); },
@@ -422,7 +401,7 @@ auto add_drawing(Displays& displays, const rhino_drawing& drawing) -> std::expec
 }
 
 auto draw(Displays& displays, CRhinoDisplayPipeline& pipeline, rhino_handle drawing, const rhino_region& destination) -> std::expected<void, values::Rhino_error> {
-    return displays.drawings.find(drawing).and_then([&](const std::shared_ptr<Drawing>& found) { return draw(*found, pipeline, destination); });
+    return displays.drawings.find(drawing).and_then([&](std::shared_ptr<Drawing> found) { return draw(*found, pipeline, destination); });
 }
 
 auto draw(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_region& destination) -> std::expected<void, values::Rhino_error> {
@@ -430,10 +409,7 @@ auto draw(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_region&
 }
 
 auto draw_framed(Drawing& drawing, CRhinoDisplayPipeline& pipeline, const rhino_region& destination, int border) -> std::expected<void, values::Rhino_error> {
-    return drawing.visit(values::Overloaded{
-        [&](Bitmap& bitmap) { return draw_framed_bitmap(bitmap, pipeline, destination, border); },
-        [](const Path&) -> std::expected<void, values::Rhino_error> { return std::unexpected{values::Rhino_error::mismatched}; }
-    });
+    return values::present(std::get_if<Bitmap>(&drawing), values::Rhino_error::mismatched).and_then([&](Bitmap& image) { return draw(image, pipeline, destination, border); });
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------

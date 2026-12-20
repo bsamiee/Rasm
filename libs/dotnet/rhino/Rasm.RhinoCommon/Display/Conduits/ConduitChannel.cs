@@ -1,6 +1,7 @@
 using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using CommunityToolkit.HighPerformance.Buffers;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Events;
@@ -9,7 +10,7 @@ using Rasm.RhinoCommon.Widgets;
 using Rasm.Traversals;
 using Rhino.Display;
 using Rhino.DocObjects;
-using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Display.Conduits;
 
@@ -70,495 +71,225 @@ public closed record ConduitChannel {
     public sealed record Pixels(Action<RhinoViewport, PixelView> Read, bool Alpha = false, bool BottomUp = false) : ConduitChannel;
     public sealed record Widget(ShownWidget Shown) : ConduitChannel;
 
-    // --- [HOSTS]
+    // --- [REGISTRATION]
 
-    internal static unsafe IO<Seq<DisplayConduit>> CompileAll(
-        Seq<ConduitChannel> channels,
-        ObjectScope scope,
-        bool exclusive,
-        bool extents,
-        Func<Guid, uint, ActiveSpace, bool> contains,
-        Func<RhinoViewport, Option<uint>, bool> shows,
-        IO<Unit> redrawn) {
-        static IO<Unit> SubscribeTransparent(Func<RhinoViewport, Option<uint>, bool> active, Action<DrawEventArgs> draw)
-            => HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h)
-                .Choose(args => Conversions.Present(active(args.Viewport, Conversions.Serial(args.RhinoDoc)), args))
-                .Subscribe(args => ConduitSafe.Run(() => draw(args), nameof(DisplayPipeline.PreDrawTransparentObjects)));
+    internal static IO<(Seq<DisplayConduit> Managed, Seq<rhino_handle> Lists)> Compile(ViewConduit conduit, Func<Guid, uint, ActiveSpace, bool> contains, IO<Unit> redraw) {
+        bool unselected = conduit.Scope.Selection is SelectionFilter.Unselected;
 
-        static Seq<DisplayConduit> BuildConduits(HookPlan plan, bool isExclusive) {
-            static Func<CullObjectEventArgs, bool> CombineOr(Seq<Func<CullObjectEventArgs, bool>> predicates) {
-                if (predicates.Count is 1)
-                    return predicates[0];
-                Func<CullObjectEventArgs, bool>[] array = [.. predicates];
-                return args => {
-                    for (int index = 0; index < array.Length; index++)
-                        if (array[index](args))
-                            return true;
-                    return false;
-                };
-            }
+        bool Shows(DrawEventArgs args) => conduit.Binding is ConduitBinding.Everywhere && conduit.Space is ActiveSpace.None
+            || contains(args.Viewport.Id, args.RhinoDoc?.RuntimeSerialNumber ?? args.Viewport.ParentView?.Document?.RuntimeSerialNumber ?? 0u,
+                args.Viewport.ViewportType is ViewportType.PageViewMainViewport ? ActiveSpace.PageSpace : ActiveSpace.ModelSpace);
 
-            static Func<DrawObjectEventArgs, bool> CombineAnd(Seq<Func<DrawObjectEventArgs, bool>> predicates) {
-                if (predicates.Count is 1)
-                    return predicates[0];
-                Func<DrawObjectEventArgs, bool>[] array = [.. predicates];
-                return args => {
-                    for (int index = 0; index < array.Length; index++)
-                        if (!array[index](args))
-                            return false;
-                    return true;
-                };
-            }
+        return from plan in conduit.Channels.FoldM(new Plan(), (prior, channel) => channel switch {
+            Bounds bounds => IO.pure(prior.Include(bounds.Box, bounds.ZoomExtents)),
+            Culling cull => IO.pure(prior with {
+                Cull = prior.Cull + (args => args.CullObject = args.CullObject || (!unselected || conduit.Scope.MatchesSelection(args.RhinoObject)) && cull.Culled(args)),
+            }),
+            BeforeObject before => IO.pure(prior with {
+                Before = prior.Before + (args => args.DrawObject = args.DrawObject && (unselected && !conduit.Scope.MatchesSelection(args.RhinoObject) || before.Draws(args))),
+            }),
+            AfterObject after => IO.pure(prior with { After = prior.After + after.Draw }),
+            FrameStart start => IO.pure(prior with { Start = prior.Start + start.Draw }),
+            Drawn drawn => IO.pure(prior.At(drawn.Stage, drawn.Draw, drawn.IncludeInCapture)),
+            Figures figures => Figure.Drawn(figures.Shown, redraw).Map(scene =>
+                prior.Scene(figures.Stage, scene.Bounds, scene.Draw, conduit.Extents || figures.ZoomExtents, figures.IncludeInCapture)),
+            Pixels pixels => IO.pure(prior with { Readers = prior.Readers.Add(pixels) }),
+            Widget { Shown.Handle: { pool: not 0 } list } when conduit.Binding is not ConduitBinding.Bound { Exclusive: true } || conduit.Channels.Count is 1
+                => IO.pure(prior with { Lists = prior.Lists.Add(list) }),
+            Widget widget => IO.pure(prior.Scene(FrameStage.AfterObjects,
+                () => Session.Run(widget.Shown.Bounds).IfFail(BoundingBox.Empty), pipeline => ignore(Session.Run(widget.Shown.Draw(pipeline))), conduit.Extents, capture: true)),
+        })
+               from start in plan.Start is null ? unitIO : Beginning(frame => {
+                   if (contains(frame.Viewport, frame.Document, frame.Space))
+                       Run(plan.Start, frame, nameof(FrameStart));
+               })
+               from transparent in plan.Transparent is null ? unitIO
+                   : HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.PreDrawTransparentObjects += h, static h => DisplayPipeline.PreDrawTransparentObjects -= h)
+                       .Choose(args => Conversions.Present(Shows(args), args))
+                       .Subscribe(args => Run(plan.Transparent, args, nameof(DisplayPipeline.PreDrawTransparentObjects)))
+               from after in plan.After is null ? unitIO
+                   : IO.lift(conduit.Scope.Compile).Bind(matches =>
+                       HostEvent.Of<DrawObjectEventArgs>(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h)
+                           .Choose(args => Conversions.Present(Shows(args) && args.RhinoObject is { } obj && matches(obj), args))
+                           .Subscribe(args => Run(plan.After, args, nameof(DisplayPipeline.PostDrawObject))))
+               select (plan.Conduits(conduit.Binding is ConduitBinding.Bound { Exclusive: true }), plan.Lists);
+    }
 
-            HookMask mask = (!plan.Bounds.IsEmpty ? HookMask.Bounds : HookMask.None)
-                | (!plan.ZoomExtents.IsEmpty ? HookMask.ZoomExtents : HookMask.None)
-                | (!plan.Culling.IsEmpty ? HookMask.Culling : HookMask.None)
-                | (!plan.BeforeObjects.IsEmpty ? HookMask.BeforeObjects : HookMask.None)
-                | (!plan.BeforeObject.IsEmpty ? HookMask.BeforeObject : HookMask.None)
-                | (!plan.PostDrawObjects.IsEmpty ? HookMask.AfterObjects : HookMask.None)
-                | (!plan.Foreground.IsEmpty ? HookMask.Foreground : HookMask.None)
-                | (!plan.Overlay.IsEmpty ? HookMask.Overlay : HookMask.None)
-                | (!plan.Pixels.IsEmpty ? HookMask.Pixels : HookMask.None);
+    private sealed record Plan {
+        internal Action<CalculateBoundingBoxEventArgs>? Box { get; init; }
+        internal Action<CalculateBoundingBoxEventArgs>? Zoom { get; init; }
+        internal Action<CullObjectEventArgs>? Cull { get; init; }
+        internal Action<FrameStartContext>? Start { get; init; }
+        internal Action<DrawObjectEventArgs>? Before { get; init; }
+        internal Action<DrawObjectEventArgs>? After { get; init; }
+        internal Action<DrawEventArgs>? Pre { get; init; }
+        internal Action<DrawEventArgs>? Transparent { get; init; }
+        internal Action<DrawEventArgs>? Post { get; init; }
+        internal Action<DrawEventArgs>? Foreground { get; init; }
+        internal Action<DrawEventArgs>? Overlay { get; init; }
+        internal Seq<Pixels> Readers { get; init; }
+        internal Seq<rhino_handle> Lists { get; init; }
 
-            if (mask is HookMask.None)
-                return [];
-
-            Action<CalculateBoundingBoxEventArgs>? bounds = !plan.Bounds.IsEmpty ? ComposeActions(plan.Bounds) : null;
-            Action<CalculateBoundingBoxEventArgs>? zoom = !plan.ZoomExtents.IsEmpty ? ComposeActions(plan.ZoomExtents) : null;
-            Func<CullObjectEventArgs, bool>? cull = !plan.Culling.IsEmpty ? CombineOr(plan.Culling) : null;
-            Action<DrawEventArgs>? preObjects = !plan.BeforeObjects.IsEmpty ? ComposeActions(plan.BeforeObjects) : null;
-            Func<DrawObjectEventArgs, bool>? preObject = !plan.BeforeObject.IsEmpty ? CombineAnd(plan.BeforeObject) : null;
-            Action<DrawEventArgs>? postObjects = !plan.PostDrawObjects.IsEmpty ? ComposeActions(plan.PostDrawObjects) : null;
-            Action<DrawEventArgs>? foreground = !plan.Foreground.IsEmpty ? ComposeActions(plan.Foreground) : null;
-            Action<DrawEventArgs>? overlay = !plan.Overlay.IsEmpty ? ComposeActions(plan.Overlay) : null;
-
-            DisplayConduit? exact = mask switch {
-                HookMask.Bounds => new BoundsConduit(bounds!),
-                HookMask.ZoomExtents => new ZoomExtentsConduit(zoom!),
-                HookMask.Culling => new CullingConduit(cull!),
-                HookMask.BeforeObjects => new BeforeObjectsConduit(preObjects!),
-                HookMask.BeforeObject => new BeforeObjectConduit(preObject!),
-                HookMask.AfterObjects => new AfterObjectsConduit(postObjects!),
-                HookMask.Foreground => new ForegroundConduit(foreground!),
-                HookMask.Overlay => new OverlayOnlyConduit(overlay!),
-                HookMask.Pixels => new PixelsConduit([.. plan.Pixels]),
-                HookMask.Foreground | HookMask.Overlay => new ForegroundOverlayConduit(foreground!, overlay!),
-                HookMask.AfterObjects | HookMask.Foreground | HookMask.Overlay => new AfterForegroundOverlayConduit(postObjects!, foreground!, overlay!),
-                HookMask.Bounds | HookMask.ZoomExtents => new BoundsZoomConduit(bounds!, zoom!),
-                HookMask.Bounds | HookMask.BeforeObjects => new BoundsBeforeObjectsConduit(bounds!, preObjects!),
-                HookMask.Bounds | HookMask.AfterObjects => new BoundsAfterObjectsConduit(bounds!, postObjects!),
-                HookMask.Bounds | HookMask.Foreground => new BoundsForegroundConduit(bounds!, foreground!),
-                HookMask.Bounds | HookMask.Overlay => new BoundsOverlayOnlyConduit(bounds!, overlay!),
-                HookMask.Bounds | HookMask.Foreground | HookMask.Overlay => new BoundsForegroundOverlayConduit(bounds!, foreground!, overlay!),
-                HookMask.Bounds | HookMask.AfterObjects | HookMask.Foreground => new BoundsAfterForegroundConduit(bounds!, postObjects!, foreground!),
-                HookMask.Bounds | HookMask.ZoomExtents | HookMask.AfterObjects => new BoundsZoomAfterObjectsConduit(bounds!, zoom!, postObjects!),
-                HookMask.Bounds | HookMask.ZoomExtents | HookMask.Foreground => new BoundsZoomForegroundConduit(bounds!, zoom!, foreground!),
-                HookMask.Bounds | HookMask.ZoomExtents | HookMask.Foreground | HookMask.Overlay => new BoundsZoomForegroundOverlayConduit(bounds!, zoom!, foreground!, overlay!),
-                _ => null,
-            };
-            if (exact is not null)
-                return Seq(exact);
-
-            const HookMask DrawBoundsMask = HookMask.Bounds | HookMask.BeforeObjects | HookMask.AfterObjects | HookMask.Foreground | HookMask.Overlay;
-            if (isExclusive && (mask & ~(DrawBoundsMask | HookMask.ZoomExtents)) is HookMask.None)
-                return Seq<DisplayConduit>(mask.HasFlag(HookMask.ZoomExtents)
-                    ? new DrawBoundsZoomConduit(bounds, zoom, preObjects, postObjects, foreground, overlay)
-                    : new DrawBoundsConduit(bounds, preObjects, postObjects, foreground, overlay));
-
-            Seq<DisplayConduit> built = [];
-            if (bounds is not null && zoom is not null)
-                built = built.Add(new BoundsZoomConduit(bounds, zoom));
-            else if (bounds is not null)
-                built = built.Add(new BoundsConduit(bounds));
-            else if (zoom is not null)
-                built = built.Add(new ZoomExtentsConduit(zoom));
-
-            if (cull is not null)
-                built = built.Add(new CullingConduit(cull));
-            if (preObjects is not null)
-                built = built.Add(new BeforeObjectsConduit(preObjects));
-            if (preObject is not null)
-                built = built.Add(new BeforeObjectConduit(preObject));
-            if (postObjects is not null)
-                built = built.Add(new AfterObjectsConduit(postObjects));
-
-            if (foreground is not null && overlay is not null)
-                built = built.Add(new ForegroundOverlayConduit(foreground, overlay));
-            else if (foreground is not null)
-                built = built.Add(new ForegroundConduit(foreground));
-            else if (overlay is not null)
-                built = built.Add(new OverlayOnlyConduit(overlay));
-
-            if (!plan.Pixels.IsEmpty)
-                built = built.Add(new PixelsConduit([.. plan.Pixels]));
-            return built.Strict();
+        internal Plan Scene(FrameStage stage, Func<BoundingBox> bounds, Action<DisplayPipeline> draw, bool zoom, bool capture) {
+            Option<BoundingBox> BoxOf(CalculateBoundingBoxEventArgs args) => capture || !FrameStage.Completes(args.Display) ? Conversions.Present(bounds()) : None;
+            Plan visible = At(stage, args => draw(args.Display), capture).Include(BoxOf, zoom: false);
+            return zoom ? visible.Include(BoxOf, zoom: true) : visible;
         }
 
-        return from drawnFigures in toSeq(channels.Index())
-               .Choose(static row => row.Item is Figures figures ? Some((row.Index, Figures: figures)) : None)
-               .MapM(row =>
-                   from draw in Figure.Drawn(row.Figures.Shown)
-                   from changed in HostEvent.Of(row.Figures.Shown).Within(_ => redrawn)
-                   select (row.Index, Draw: draw))
-               .Map(static rows => toHashMap(rows))
-               let plan = toSeq(channels.Index()).Fold(new HookPlan(), (held, row) => row.Item switch {
-                   Bounds bounds => bounds.ZoomExtents
-                       ? held with { ZoomExtents = held.ZoomExtents.Add(args => bounds.Box(args).Iter(args.IncludeBoundingBox)) }
-                       : held with { Bounds = held.Bounds.Add(args => bounds.Box(args).Iter(args.IncludeBoundingBox)) },
-                   Culling culling => held with {
-                       Culling = held.Culling.Add(scope.NeedsManagedSelectionCheck
-                           ? args => scope.Accepts(args.RhinoObject) && culling.Culled(args)
-                           : culling.Culled),
-                   },
-                   FrameStart start => held with { Starts = held.Starts.Add(start.Draw) },
-                   BeforeObject before => held with {
-                       BeforeObject = held.BeforeObject.Add(scope.NeedsManagedSelectionCheck
-                           ? args => !scope.Accepts(args.RhinoObject) || before.Draws(args)
-                           : before.Draws),
-                   },
-                   AfterObject after => held with { AfterObjects = held.AfterObjects.Add(after.Draw) },
-                   Drawn drawn => held.AddStage(drawn.Stage, drawn.Draw, drawn.IncludeInCapture),
-                   Figures figures => drawnFigures.Find(row.Index).Match(
-                       Some: drawn => {
-                           Action<CalculateBoundingBoxEventArgs> includeBounds = args => Conversions.Present(drawn.Bounds()).Iter(args.IncludeBoundingBox);
-                           HookPlan bounded = figures.ZoomExtents || extents
-                               ? held with { Bounds = held.Bounds.Add(includeBounds), ZoomExtents = held.ZoomExtents.Add(includeBounds) }
-                               : held with { Bounds = held.Bounds.Add(includeBounds) };
-                           return bounded.AddStage(figures.Stage, args => drawn.Draw(args.Display), figures.IncludeInCapture);
-                       },
-                       None: () => held),
-                   Pixels pixels => held with { Pixels = held.Pixels.Add(pixels) },
-                   Widget => held,
-               })
-               from starts in plan.Starts.IsEmpty
-                   ? unitIO
-                   : IO.lift(static () => Native.Available).Bind(available => {
-                       FrameStartHandler handler = new(contains, ComposeActions(plan.Starts));
-                       return available
-                           ? Native.Register(nameof(FrameStart), handler, static (session, context, handle) =>
-                                   HostNative.rhino_frame_start_add(session, new() { @on = &Beginning, released = &Native.Released, context = context }, handle))
-                               .Map(unit)
-                           : HostEvent.Of<InitFrameBufferEventArgs>(
-                                   static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h)
-                               .Subscribe(args => ConduitSafe.Run(() => BeginManaged(handler, args), nameof(FrameStart)));
-                   })
-               from transparent in plan.BeforeTransparent.IsEmpty
-                   ? unitIO
-                   : SubscribeTransparent(shows, ComposeActions(plan.BeforeTransparent))
-               from afterObject in plan.AfterObjects.IsEmpty
-                   ? unitIO
-                   : IO.lift(() => (Predicate: scope.Compile(), Frame: new FrameScope(shows), Draw: ComposeActions(plan.AfterObjects))).Bind(held =>
-                       HostEvent.Of<DrawEventArgs>(static h => DisplayPipeline.PreDrawObjects += h, static h => DisplayPipeline.PreDrawObjects -= h)
-                           .Subscribe(args => held.Frame.Open(args.Viewport, Conversions.Serial(args.RhinoDoc)))
-                       >> HostEvent.Of<DrawObjectEventArgs>(static h => DisplayPipeline.PostDrawObject += h, static h => DisplayPipeline.PostDrawObject -= h)
-                           .Choose(args => Conversions.Present(
-                               held.Frame.Shows(args.Viewport, Conversions.Serial(args.RhinoDoc)) && args.RhinoObject is { } drawn && held.Predicate(drawn), args))
-                           .Subscribe(args => ConduitSafe.Run(() => held.Draw(args), nameof(DisplayPipeline.PostDrawObject))))
-               select BuildConduits(plan, exclusive);
+        internal Plan Include(Func<CalculateBoundingBoxEventArgs, Option<BoundingBox>> box, bool zoom) {
+            void Add(CalculateBoundingBoxEventArgs args) => box(args).Iter(args.IncludeBoundingBox);
+            return zoom ? this with { Zoom = Zoom + Add } : this with { Box = Box + Add };
+        }
+
+        internal Plan At(FrameStage stage, Action<DrawEventArgs> draw, bool capture) {
+            void Screen(DrawEventArgs args) => (FrameStage.Completes(args.Display) ? null : draw)?.Invoke(args);
+            void Captured(DrawEventArgs args) => (FrameStage.Completes(args.Display) ? draw : null)?.Invoke(args);
+            Action<DrawEventArgs> active = capture ? draw : Screen;
+            return stage.Map<Func<Plan>>(
+                beforeObjects: () => this with { Pre = Pre + active },
+                beforeTransparentObjects: () => this with { Transparent = Transparent + active },
+                afterObjects: () => this with { Post = Post + active },
+                foreground: () => this with { Foreground = Foreground + active },
+                overlay: () => this with { Foreground = capture ? Foreground + Captured : Foreground, Overlay = Overlay + Screen })();
+        }
+
+        internal Seq<DisplayConduit> Conduits(bool exclusive) {
+            static Seq<DisplayConduit> For<T>(Action<T>? handlers, Func<Action<T>, DisplayConduit> make) => handlers is null ? [] : [make(handlers)];
+            Action<PostProcessFrameBufferEventArgs>? pixels = Readers.IsEmpty ? null : Readback(Readers);
+            return exclusive && (Box is not null || Zoom is not null || Pre is not null || Post is not null || Foreground is not null || Overlay is not null
+                    || Cull is not null || Before is not null || pixels is not null)
+                ? [pixels is null ? new Exclusive(this) : new ExclusivePixels(this, pixels)]
+                : [
+                    .. For(Box, static draw => new BoundsConduit(draw)),
+                    .. For(Zoom, static draw => new ZoomConduit(draw)),
+                    .. For(Cull, static draw => new CullingConduit(draw)),
+                    .. For(Before, static draw => new ObjectConduit(draw)),
+                    .. For(Pre, static draw => new BeforeConduit(draw)),
+                    .. For(Post, static draw => new AfterConduit(draw)),
+                    .. For(Foreground, static draw => new ForegroundConduit(draw)),
+                    .. For(Overlay, static draw => new OverlayConduit(draw)),
+                    .. For(pixels, static draw => new PixelsConduit(draw)),
+                ];
+        }
     }
 
-    private static Action<TArgs> ComposeActions<TArgs>(Seq<Action<TArgs>> actions) where TArgs : allows ref struct {
-        if (actions.Count is 1)
-            return actions[0];
-        Action<TArgs>[] array = [.. actions];
-        return args => {
-            for (int index = 0; index < array.Length; index++)
-                array[index](args);
-        };
-    }
+    // --- [FRAME BUFFER]
 
-    private static unsafe void BeginManaged(FrameStartHandler held, InitFrameBufferEventArgs args) {
-        RhinoViewport viewport = Native.Pipeline(ManagedPipeline(args)).Viewport;
-        rhino_frame_fill fill = default;
-        held.Run(new FrameStartContext(new rhino_frame_start {
-            viewport = viewport.Id,
-            document = viewport.ParentView?.Document?.RuntimeSerialNumber ?? 0u,
-            page_space = viewport.ViewportType is ViewportType.PageViewMainViewport,
-            fill = &fill,
-        }));
-        Action<Color, Color, Color, Color>? paint = fill.set ? args.SetFill : null;
-        paint?.Invoke(Native.Argb(fill.top_left), Native.Argb(fill.bottom_left), Native.Argb(fill.top_right), Native.Argb(fill.bottom_right));
-    }
+    private static unsafe IO<Unit> Beginning(Action<FrameStartContext> start)
+        => Native.Available
+            ? Native.Register(nameof(FrameStart), start, static (session, context, handle) =>
+                HostNative.rhino_frame_start_add(session, new() { @on = &Begin, released = &Native.Released, context = context }, handle)).Map(unit)
+            : HostEvent.Of<InitFrameBufferEventArgs>(static h => DisplayPipeline.InitFrameBuffer += h, static h => DisplayPipeline.InitFrameBuffer -= h)
+                .Subscribe(args => {
+                    RhinoViewport viewport = Native.Pipeline(ManagedPipeline(args)).Viewport;
+                    rhino_frame_fill fill = default;
+                    start(new FrameStartContext(new rhino_frame_start {
+                        viewport = viewport.Id,
+                        document = viewport.ParentView?.Document?.RuntimeSerialNumber ?? 0u,
+                        page_space = viewport.ViewportType is ViewportType.PageViewMainViewport,
+                        fill = &fill,
+                    }));
+                    if (fill.set)
+                        args.SetFill(Native.Argb(fill.top_left), Native.Argb(fill.bottom_left), Native.Argb(fill.top_right), Native.Argb(fill.bottom_right));
+                });
 
     [UnsafeAccessor(UnsafeAccessorKind.Field, Name = "m_pDisplayPipeline")]
     private static extern ref nint ManagedPipeline(InitFrameBufferEventArgs args);
 
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
-    private static unsafe rhino_status Beginning(void* context, rhino_frame_start* frame)
-        => Native.Dispatch<FrameStartHandler>(context, held => {
-            held.Run(new FrameStartContext(*frame));
+    private static unsafe rhino_status Begin(void* context, rhino_frame_start* frame)
+        => Native.Dispatch<Action<FrameStartContext>>(context, start => {
+            start(new FrameStartContext(*frame));
             return rhino_status.done;
         });
 
-    private sealed record FrameStartHandler(Func<Guid, uint, ActiveSpace, bool> Contains, Action<FrameStartContext> Draw) {
-        public void Run(FrameStartContext frame) => (Contains(frame.Viewport, frame.Document, frame.Space) ? Draw : null)?.Invoke(frame);
-    }
+    private static unsafe Action<PostProcessFrameBufferEventArgs> Readback(Seq<Pixels> readers) {
+        ImmutableArray<(bool Alpha, bool BottomUp, ImmutableArray<Pixels> Readers)> formats =
+            [.. readers.GroupAdjacent(static row => (row.Alpha, row.BottomUp), static (key, rows) => (key.Alpha, key.BottomUp, rows.ToImmutableArray()))];
+        return args => {
+            Size size = args.FrameBufferSize;
+            _ = PixelExtent.Validated(size.Width, size.Height).Bind(Fin<Unit> (extent) => {
+                DisplayPixelFormat format = DisplayPixelFormat.Bgra8;
+                int stride = extent.Width * format.Bytes;
+                using MemoryOwner<byte> buffer = MemoryOwner<byte>.Allocate(stride * extent.Height);
+                foreach ((bool alpha, bool bottomUp, ImmutableArray<Pixels> group) in formats) {
+                    bool copied;
+                    fixed (byte* data = buffer.Span)
+                        copied = args.TryCopyFrameBuffer((nint)data, bottomUp ? -stride : stride, buffer.Length, alpha);
+                    if (!copied) {
+                        _ = Session.Failed(Fault.Of(RhinoReason.Declined, extent), nameof(args.TryCopyFrameBuffer));
+                        continue;
+                    }
 
-    // --- [PLAN]
-
-    [Flags]
-    private enum HookMask {
-        None = 0,
-        Bounds = 1 << 0,
-        ZoomExtents = 1 << 1,
-        Culling = 1 << 2,
-        BeforeObjects = 1 << 3,
-        BeforeObject = 1 << 4,
-        AfterObjects = 1 << 5,
-        Foreground = 1 << 6,
-        Overlay = 1 << 7,
-        Pixels = 1 << 8,
-    }
-
-    private sealed record HookPlan {
-        public Seq<Action<CalculateBoundingBoxEventArgs>> Bounds { get; init; }
-        public Seq<Action<CalculateBoundingBoxEventArgs>> ZoomExtents { get; init; }
-        public Seq<Func<CullObjectEventArgs, bool>> Culling { get; init; }
-        public Seq<Action<FrameStartContext>> Starts { get; init; }
-        public Seq<Action<DrawEventArgs>> BeforeObjects { get; init; }
-        public Seq<Action<DrawEventArgs>> BeforeTransparent { get; init; }
-        public Seq<Func<DrawObjectEventArgs, bool>> BeforeObject { get; init; }
-        public Seq<Action<DrawObjectEventArgs>> AfterObjects { get; init; }
-        public Seq<Action<DrawEventArgs>> PostDrawObjects { get; init; }
-        public Seq<Action<DrawEventArgs>> Foreground { get; init; }
-        public Seq<Action<DrawEventArgs>> Overlay { get; init; }
-        public Seq<Pixels> Pixels { get; init; }
-
-        public HookPlan AddStage(FrameStage stage, Action<DrawEventArgs> draw, bool includeInCapture) {
-            Action<DrawEventArgs> WhenCaptured(bool capture) => args => (FrameStage.Completes(args.Display) == capture ? draw : null)?.Invoke(args);
-            Action<DrawEventArgs> active = includeInCapture ? draw : WhenCaptured(capture: false);
-            return stage.Map<Func<HookPlan>>(
-                beforeObjects: () => this with { BeforeObjects = BeforeObjects.Add(active) },
-                beforeTransparentObjects: () => this with { BeforeTransparent = BeforeTransparent.Add(active) },
-                afterObjects: () => this with { PostDrawObjects = PostDrawObjects.Add(active) },
-                foreground: () => this with { Foreground = Foreground.Add(active) },
-                overlay: () => this with {
-                    Foreground = includeInCapture ? Foreground.Add(WhenCaptured(capture: true)) : Foreground,
-                    Overlay = Overlay.Add(WhenCaptured(capture: false)),
-                })();
-        }
-    }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
-file static class ConduitSafe {
-    public static void Run(Action call, string operation)
-        => _ = Try.lift(call).Run().IfFail(error => Session.Failed(error, operation));
-
-    public static bool RunBool(Func<bool> call, bool fallback, string operation)
-        => Try.lift(call).Run().IfFail(error => Session.Failed(error, operation).Return(fallback));
-}
-
-file sealed class FrameScope(Func<RhinoViewport, Option<uint>, bool> shows) {
-    private (uint Document, Guid Viewport, bool Shown) _drawing;
-
-    public void Open(RhinoViewport viewport, Option<uint> docSerial)
-        => _drawing = (DocumentOf(viewport, docSerial), viewport.Id, shows(viewport, docSerial));
-
-    public bool Shows(RhinoViewport viewport, Option<uint> docSerial) {
-        uint doc = DocumentOf(viewport, docSerial);
-        Guid id = viewport.Id;
-        _drawing = _drawing.Document == doc && _drawing.Viewport == id ? _drawing : (doc, id, shows(viewport, docSerial));
-        return _drawing.Shown;
-    }
-
-    private static uint DocumentOf(RhinoViewport viewport, Option<uint> docSerial)
-        => docSerial.IfNone(() => viewport.ParentView?.Document?.RuntimeSerialNumber ?? 0u);
-}
-
-file sealed class BoundsConduit(Action<CalculateBoundingBoxEventArgs> bounds) : DisplayConduit {
-    protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => bounds(e), nameof(CalculateBoundingBox));
-}
-
-file sealed class ZoomExtentsConduit(Action<CalculateBoundingBoxEventArgs> zoom) : DisplayConduit {
-    protected override void CalculateBoundingBoxZoomExtents(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => zoom(e), nameof(CalculateBoundingBoxZoomExtents));
-}
-
-file sealed class BoundsZoomConduit(Action<CalculateBoundingBoxEventArgs> bounds, Action<CalculateBoundingBoxEventArgs> zoom) : DisplayConduit {
-    protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => bounds(e), nameof(CalculateBoundingBox));
-    protected override void CalculateBoundingBoxZoomExtents(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => zoom(e), nameof(CalculateBoundingBoxZoomExtents));
-}
-
-file sealed class CullingConduit(Func<CullObjectEventArgs, bool> culled) : DisplayConduit {
-    protected override void ObjectCulling(CullObjectEventArgs e) => e.CullObject |= ConduitSafe.RunBool(() => culled(e), fallback: false, nameof(ObjectCulling));
-}
-
-file sealed class BeforeObjectsConduit(Action<DrawEventArgs> draw) : DisplayConduit {
-    protected override void PreDrawObjects(DrawEventArgs e) => ConduitSafe.Run(() => draw(e), nameof(PreDrawObjects));
-}
-
-file sealed class BeforeObjectConduit(Func<DrawObjectEventArgs, bool> draws) : DisplayConduit {
-    protected override void PreDrawObject(DrawObjectEventArgs e) => e.DrawObject &= ConduitSafe.RunBool(() => draws(e), fallback: true, nameof(PreDrawObject));
-}
-
-file sealed class AfterObjectsConduit(Action<DrawEventArgs> draw) : DisplayConduit {
-    protected override void PostDrawObjects(DrawEventArgs e) => ConduitSafe.Run(() => draw(e), nameof(PostDrawObjects));
-}
-
-file sealed class ForegroundConduit(Action<DrawEventArgs> draw) : DisplayConduit {
-    protected override void DrawForeground(DrawEventArgs e) => ConduitSafe.Run(() => draw(e), nameof(DrawForeground));
-}
-
-file sealed class OverlayOnlyConduit(Action<DrawEventArgs> draw) : DisplayConduit {
-    protected override void DrawOverlay(DrawEventArgs e) => ConduitSafe.Run(() => draw(e), nameof(DrawOverlay));
-}
-
-file sealed class ForegroundOverlayConduit(Action<DrawEventArgs> foreground, Action<DrawEventArgs> overlay) : DisplayConduit {
-    protected override void DrawForeground(DrawEventArgs e) => ConduitSafe.Run(() => foreground(e), nameof(DrawForeground));
-    protected override void DrawOverlay(DrawEventArgs e) => ConduitSafe.Run(() => overlay(e), nameof(DrawOverlay));
-}
-
-file sealed class AfterForegroundOverlayConduit(Action<DrawEventArgs> after, Action<DrawEventArgs> foreground, Action<DrawEventArgs> overlay) : DisplayConduit {
-    protected override void PostDrawObjects(DrawEventArgs e) => ConduitSafe.Run(() => after(e), nameof(PostDrawObjects));
-    protected override void DrawForeground(DrawEventArgs e) => ConduitSafe.Run(() => foreground(e), nameof(DrawForeground));
-    protected override void DrawOverlay(DrawEventArgs e) => ConduitSafe.Run(() => overlay(e), nameof(DrawOverlay));
-}
-
-file sealed class BoundsBeforeObjectsConduit(Action<CalculateBoundingBoxEventArgs> bounds, Action<DrawEventArgs> draw) : DisplayConduit {
-    protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => bounds(e), nameof(CalculateBoundingBox));
-    protected override void PreDrawObjects(DrawEventArgs e) => ConduitSafe.Run(() => draw(e), nameof(PreDrawObjects));
-}
-
-file sealed class BoundsAfterObjectsConduit(Action<CalculateBoundingBoxEventArgs> bounds, Action<DrawEventArgs> draw) : DisplayConduit {
-    protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => bounds(e), nameof(CalculateBoundingBox));
-    protected override void PostDrawObjects(DrawEventArgs e) => ConduitSafe.Run(() => draw(e), nameof(PostDrawObjects));
-}
-
-file sealed class BoundsForegroundConduit(Action<CalculateBoundingBoxEventArgs> bounds, Action<DrawEventArgs> draw) : DisplayConduit {
-    protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => bounds(e), nameof(CalculateBoundingBox));
-    protected override void DrawForeground(DrawEventArgs e) => ConduitSafe.Run(() => draw(e), nameof(DrawForeground));
-}
-
-file sealed class BoundsOverlayOnlyConduit(Action<CalculateBoundingBoxEventArgs> bounds, Action<DrawEventArgs> draw) : DisplayConduit {
-    protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => bounds(e), nameof(CalculateBoundingBox));
-    protected override void DrawOverlay(DrawEventArgs e) => ConduitSafe.Run(() => draw(e), nameof(DrawOverlay));
-}
-
-file sealed class BoundsForegroundOverlayConduit(Action<CalculateBoundingBoxEventArgs> bounds, Action<DrawEventArgs> foreground, Action<DrawEventArgs> overlay) : DisplayConduit {
-    protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => bounds(e), nameof(CalculateBoundingBox));
-    protected override void DrawForeground(DrawEventArgs e) => ConduitSafe.Run(() => foreground(e), nameof(DrawForeground));
-    protected override void DrawOverlay(DrawEventArgs e) => ConduitSafe.Run(() => overlay(e), nameof(DrawOverlay));
-}
-
-file sealed class BoundsAfterForegroundConduit(Action<CalculateBoundingBoxEventArgs> bounds, Action<DrawEventArgs> after, Action<DrawEventArgs> foreground) : DisplayConduit {
-    protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => bounds(e), nameof(CalculateBoundingBox));
-    protected override void PostDrawObjects(DrawEventArgs e) => ConduitSafe.Run(() => after(e), nameof(PostDrawObjects));
-    protected override void DrawForeground(DrawEventArgs e) => ConduitSafe.Run(() => foreground(e), nameof(DrawForeground));
-}
-
-file sealed class BoundsZoomAfterObjectsConduit(Action<CalculateBoundingBoxEventArgs> bounds, Action<CalculateBoundingBoxEventArgs> zoom, Action<DrawEventArgs> draw) : DisplayConduit {
-    protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => bounds(e), nameof(CalculateBoundingBox));
-    protected override void CalculateBoundingBoxZoomExtents(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => zoom(e), nameof(CalculateBoundingBoxZoomExtents));
-    protected override void PostDrawObjects(DrawEventArgs e) => ConduitSafe.Run(() => draw(e), nameof(PostDrawObjects));
-}
-
-file sealed class BoundsZoomForegroundConduit(Action<CalculateBoundingBoxEventArgs> bounds, Action<CalculateBoundingBoxEventArgs> zoom, Action<DrawEventArgs> draw) : DisplayConduit {
-    protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => bounds(e), nameof(CalculateBoundingBox));
-    protected override void CalculateBoundingBoxZoomExtents(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => zoom(e), nameof(CalculateBoundingBoxZoomExtents));
-    protected override void DrawForeground(DrawEventArgs e) => ConduitSafe.Run(() => draw(e), nameof(DrawForeground));
-}
-
-file sealed class BoundsZoomForegroundOverlayConduit(
-    Action<CalculateBoundingBoxEventArgs> bounds, Action<CalculateBoundingBoxEventArgs> zoom, Action<DrawEventArgs> foreground, Action<DrawEventArgs> overlay) : DisplayConduit {
-    protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => bounds(e), nameof(CalculateBoundingBox));
-    protected override void CalculateBoundingBoxZoomExtents(CalculateBoundingBoxEventArgs e) => ConduitSafe.Run(() => zoom(e), nameof(CalculateBoundingBoxZoomExtents));
-    protected override void DrawForeground(DrawEventArgs e) => ConduitSafe.Run(() => foreground(e), nameof(DrawForeground));
-    protected override void DrawOverlay(DrawEventArgs e) => ConduitSafe.Run(() => overlay(e), nameof(DrawOverlay));
-}
-
-file sealed class DrawBoundsConduit(
-    Action<CalculateBoundingBoxEventArgs>? bounds,
-    Action<DrawEventArgs>? preObjects,
-    Action<DrawEventArgs>? postObjects,
-    Action<DrawEventArgs>? foreground,
-    Action<DrawEventArgs>? overlay) : DisplayConduit {
-    protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) {
-        if (bounds is not null)
-            ConduitSafe.Run(() => bounds(e), nameof(CalculateBoundingBox));
-    }
-
-    protected override void PreDrawObjects(DrawEventArgs e) {
-        if (preObjects is not null)
-            ConduitSafe.Run(() => preObjects(e), nameof(PreDrawObjects));
-    }
-
-    protected override void PostDrawObjects(DrawEventArgs e) {
-        if (postObjects is not null)
-            ConduitSafe.Run(() => postObjects(e), nameof(PostDrawObjects));
-    }
-
-    protected override void DrawForeground(DrawEventArgs e) {
-        if (foreground is not null)
-            ConduitSafe.Run(() => foreground(e), nameof(DrawForeground));
-    }
-
-    protected override void DrawOverlay(DrawEventArgs e) {
-        if (overlay is not null)
-            ConduitSafe.Run(() => overlay(e), nameof(DrawOverlay));
-    }
-}
-
-file sealed class DrawBoundsZoomConduit(
-    Action<CalculateBoundingBoxEventArgs>? bounds,
-    Action<CalculateBoundingBoxEventArgs>? zoom,
-    Action<DrawEventArgs>? preObjects,
-    Action<DrawEventArgs>? postObjects,
-    Action<DrawEventArgs>? foreground,
-    Action<DrawEventArgs>? overlay) : DisplayConduit {
-    protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) {
-        if (bounds is not null)
-            ConduitSafe.Run(() => bounds(e), nameof(CalculateBoundingBox));
-    }
-
-    protected override void CalculateBoundingBoxZoomExtents(CalculateBoundingBoxEventArgs e) {
-        if (zoom is not null)
-            ConduitSafe.Run(() => zoom(e), nameof(CalculateBoundingBoxZoomExtents));
-    }
-
-    protected override void PreDrawObjects(DrawEventArgs e) {
-        if (preObjects is not null)
-            ConduitSafe.Run(() => preObjects(e), nameof(PreDrawObjects));
-    }
-
-    protected override void PostDrawObjects(DrawEventArgs e) {
-        if (postObjects is not null)
-            ConduitSafe.Run(() => postObjects(e), nameof(PostDrawObjects));
-    }
-
-    protected override void DrawForeground(DrawEventArgs e) {
-        if (foreground is not null)
-            ConduitSafe.Run(() => foreground(e), nameof(DrawForeground));
-    }
-
-    protected override void DrawOverlay(DrawEventArgs e) {
-        if (overlay is not null)
-            ConduitSafe.Run(() => overlay(e), nameof(DrawOverlay));
-    }
-}
-
-file sealed class PixelsConduit(ImmutableArray<ConduitChannel.Pixels> channels) : DisplayConduit {
-    private byte[] _frame = [];
-
-    protected override void PostProcessFrameBuffer(PostProcessFrameBufferEventArgs e) {
-        Size size = e.FrameBufferSize;
-        _ = PixelExtent.Validated(size.Width, size.Height)
-            .Bind(Fin<Unit> (extent) => {
-                int stride = extent.Width * DisplayPixelFormat.Bgra8.Layout.GetBytesPerPixel();
-                int length = stride * extent.Height;
-                _frame = length > _frame.Length ? GC.AllocateUninitializedArray<byte>(length) : _frame;
-                for (int index = 0; index < channels.Length; index++) {
-                    ConduitChannel.Pixels channel = channels[index];
-                    Fin<Unit> step = Fault.Unless(e.TryCopyFrameBuffer(_frame, channel.BottomUp ? -stride : stride, channel.Alpha), RhinoReason.Declined, extent)
-                        .Bind(_ => Try.lift(() => channel.Read(e.Viewport, new PixelView(extent, stride, DisplayPixelFormat.Bgra8, _frame.AsSpan(0, length), channel.BottomUp))).Run());
-                    if (step.IsFail)
-                        return step;
+                    foreach (Pixels reader in group)
+                        _ = Try.lift(() => reader.Read(args.Viewport, new PixelView(extent, stride, format, buffer.Span, bottomUp)))
+                            .Run().IfFail(static error => Session.Failed(error, nameof(Pixels)));
                 }
 
                 return unit;
-            })
-            .IfFail(static error => Session.Failed(error, nameof(PostProcessFrameBuffer)));
+            }).IfFail(static error => Session.Failed(error, nameof(Pixels)));
+        };
     }
 
-    protected override void OnEnable(bool enable) => _frame = enable ? _frame : [];
+    // --- [CALLBACKS]
+
+    private static void Run<T>(Action<T>? handlers, T args, [CallerMemberName] string operation = "") where T : allows ref struct {
+        foreach (Action<T> handler in Delegate.EnumerateInvocationList(handlers))
+            try {
+                handler(args);
+            } catch (Exception error) {
+                _ = Session.Failed(Error.New(error), operation);
+            }
+    }
+
+    private sealed class BoundsConduit(Action<CalculateBoundingBoxEventArgs> draw) : DisplayConduit {
+        protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => Run(draw, e);
+    }
+
+    private sealed class ZoomConduit(Action<CalculateBoundingBoxEventArgs> draw) : DisplayConduit {
+        protected override void CalculateBoundingBoxZoomExtents(CalculateBoundingBoxEventArgs e) => Run(draw, e);
+    }
+
+    private sealed class CullingConduit(Action<CullObjectEventArgs> draw) : DisplayConduit {
+        protected override void ObjectCulling(CullObjectEventArgs e) => Run(draw, e);
+    }
+
+    private sealed class ObjectConduit(Action<DrawObjectEventArgs> draw) : DisplayConduit {
+        protected override void PreDrawObject(DrawObjectEventArgs e) => Run(draw, e);
+    }
+
+    private sealed class BeforeConduit(Action<DrawEventArgs> draw) : DisplayConduit {
+        protected override void PreDrawObjects(DrawEventArgs e) => Run(draw, e);
+    }
+
+    private sealed class AfterConduit(Action<DrawEventArgs> draw) : DisplayConduit {
+        protected override void PostDrawObjects(DrawEventArgs e) => Run(draw, e);
+    }
+
+    private sealed class ForegroundConduit(Action<DrawEventArgs> draw) : DisplayConduit {
+        protected override void DrawForeground(DrawEventArgs e) => Run(draw, e);
+    }
+
+    private sealed class OverlayConduit(Action<DrawEventArgs> draw) : DisplayConduit {
+        protected override void DrawOverlay(DrawEventArgs e) => Run(draw, e);
+    }
+
+    private sealed class PixelsConduit(Action<PostProcessFrameBufferEventArgs> read) : DisplayConduit {
+        protected override void PostProcessFrameBuffer(PostProcessFrameBufferEventArgs e) => Run(read, e);
+    }
+
+    private class Exclusive(Plan plan) : DisplayConduit {
+        protected override void CalculateBoundingBox(CalculateBoundingBoxEventArgs e) => Run(plan.Box, e);
+        protected override void CalculateBoundingBoxZoomExtents(CalculateBoundingBoxEventArgs e) => Run(plan.Zoom, e);
+        protected override void ObjectCulling(CullObjectEventArgs e) => Run(plan.Cull, e);
+        protected override void PreDrawObject(DrawObjectEventArgs e) => Run(plan.Before, e);
+        protected override void PreDrawObjects(DrawEventArgs e) => Run(plan.Pre, e);
+        protected override void PostDrawObjects(DrawEventArgs e) => Run(plan.Post, e);
+        protected override void DrawForeground(DrawEventArgs e) => Run(plan.Foreground, e);
+        protected override void DrawOverlay(DrawEventArgs e) => Run(plan.Overlay, e);
+    }
+
+    private sealed class ExclusivePixels(Plan plan, Action<PostProcessFrameBufferEventArgs> read) : Exclusive(plan) {
+        protected override void PostProcessFrameBuffer(PostProcessFrameBufferEventArgs e) => Run(read, e);
+    }
 }

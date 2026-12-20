@@ -36,7 +36,7 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
         _ordered = new(() => [.. Items.Where(float.IsFinite).Select(static value => (double)value).Order()]);
         _levels = new(() => toSeq(SuperEnumerable.Generate(Coarsened(Values, Values), static level => Coarsened(level.Low, level.High))
             .TakeWhile(static level => level.Low.Length > 1)).Strict());
-        _reach = new(() => Reach.Measured(Values));
+        _reach = new(() => Reach.Of(Items.AsSpan()));
         _hash = new(() => {
             HashCode code = default;
             code.Add(Items.Length);
@@ -140,16 +140,26 @@ public sealed class Samples : IInterpolated<Samples>, IEquatable<Samples> {
 
     internal (int Low, int High) Covered(AxisRange domain, Option<AxisRange> visible)
         => visible.Map(window => {
-            double first = Position(domain, float.BitDecrement(window.Low));
-            double last = Position(domain, float.BitIncrement(window.High));
-            return (int.Clamp(int.CreateSaturating(double.Ceiling(double.Min(first, last))), 0, Items.Length),
-                int.Clamp(int.CreateSaturating(double.Floor(double.Max(first, last))), -1, Items.Length - 1));
+            (double first, double last) = Positions(domain, float.BitDecrement(window.Low), float.BitIncrement(window.High));
+            return (int.Clamp(int.CreateSaturating(double.Ceiling(first)), 0, Items.Length),
+                int.Clamp(int.CreateSaturating(double.Floor(last)), -1, Items.Length - 1));
         }).IfNone((0, Items.Length - 1));
 
     internal (int Start, int End) Visible(PlotPlane plane, AxisRange domain) {
-        (double first, double last) = (Position(domain, plane.Value(PhysicalAxis.Horizontal, 0f)), Position(domain, plane.Value(PhysicalAxis.Horizontal, 1f)));
-        int start = int.Clamp(int.CreateSaturating(Math.Floor(double.Min(first, last)) - 1d), 0, Items.Length);
-        return (start, int.Clamp(int.CreateSaturating(Math.Ceiling(double.Max(first, last)) + 2d), start, Items.Length));
+        Axis axis = plane.Ruler(PhysicalAxis.Horizontal);
+        Span<float> shown = [0f, 1f];
+        axis.Values(shown);
+        (double first, double last) = Positions(domain, shown[0], shown[1]);
+        int start = int.Clamp(int.CreateSaturating(Math.Floor(first) - 1d), 0, Items.Length);
+        int end = int.Clamp(int.CreateSaturating(Math.Ceiling(last) + 2d), start, Items.Length);
+        int from = start + Enumerable.Range(start, end - start).TakeWhile(index => !float.IsFinite(axis.Fraction(Across(domain, index)))).Count();
+        int to = end - Enumerable.Range(0, end - from).TakeWhile(offset => !float.IsFinite(axis.Fraction(Across(domain, end - offset - 1)))).Count();
+        return (from, to);
+    }
+
+    private (double First, double Last) Positions(AxisRange domain, float from, float to) {
+        (double start, double end) = (Position(domain, from), Position(domain, to));
+        return (double.Min(start, end), double.Max(start, end));
     }
 
     internal Seq<(int Start, int End)> Runs((int Start, int End) window) {
@@ -254,12 +264,10 @@ public sealed record Reach {
     public AxisRange Rounded => ((Cuts(0.1f) is [var low, .., var high] ? AxisRange.Validated(low, high).ToOption() : None) || Range).IfNone(AxisRange.Unit);
 
     public static Reach Of(params ReadOnlySpan<float> values)
-        => values switch {
-            [] => Empty,
-            [var value] => float.IsFinite(value) ? new(value, value, value > 0f ? value : float.PositiveInfinity) : Empty,
-            [var first, var second] when float.IsFinite(first) && float.IsFinite(second) => new(float.Min(first, second), float.Max(first, second),
-                float.Min(first > 0f ? first : float.PositiveInfinity, second > 0f ? second : float.PositiveInfinity)),
-            _ => Measured(values.ToArray()),
+        => values.IsEmpty ? Empty : (TensorPrimitives.MinNumber(values), TensorPrimitives.MaxNumber(values)) switch {
+            ( > 0f and var low, < float.PositiveInfinity and var high) => new(low, high, low),
+            ( > float.NegativeInfinity and var low, <= 0f and var high) => new(low, high, float.PositiveInfinity),
+            _ => Finite(values),
         };
 
     public Reach Joined(Reach other) => new(float.Min(_low, other._low), float.Max(_high, other._high), float.Min(_least, other._least));
@@ -295,15 +303,18 @@ public sealed record Reach {
             select toSeq(Enumerable.Range(0, (int)count + 1)
                 .Select(index => Samples.Canonical(float.CreateSaturating(double.Clamp((first + index) * nice.Step, -float.MaxValue, float.MaxValue)))).Distinct()).Strict()).IfNone([]);
 
-    internal static Reach Measured(ReadOnlyMemory<float> values)
-        => values.IsEmpty ? Empty : (TensorPrimitives.MinNumber(values.Span), TensorPrimitives.MaxNumber(values.Span)) switch {
-            ( > 0f and var low, < float.PositiveInfinity and var high) => new(low, high, low),
-            ( > float.NegativeInfinity and var low, <= 0f and var high) => new(low, high, float.PositiveInfinity),
-            _ => MemoryMarshal.ToEnumerable(values).Where(float.IsFinite).Aggregate(
-                (Low: float.PositiveInfinity, High: float.NegativeInfinity, Least: float.PositiveInfinity),
-                static (range, value) => (float.Min(range.Low, value), float.Max(range.High, value), value > 0f ? float.Min(range.Least, value) : range.Least),
-                static range => new Reach(range.Low, range.High, range.Least)),
-        };
+    private static Reach Finite(ReadOnlySpan<float> values) {
+        (float low, float high, float positive) = (float.PositiveInfinity, float.NegativeInfinity, float.PositiveInfinity);
+        foreach (float value in values) {
+            (low, high, positive) = value switch {
+                > 0f and < float.PositiveInfinity => (float.Min(low, value), float.Max(high, value), float.Min(positive, value)),
+                > float.NegativeInfinity and <= 0f => (float.Min(low, value), float.Max(high, value), positive),
+                _ => (low, high, positive),
+            };
+        }
+
+        return new(low, high, positive);
+    }
 }
 
 [ComplexValueObject]

@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Numerics;
 using System.Numerics.Tensors;
 using MathNet.Numerics;
@@ -18,56 +19,40 @@ public sealed partial class HistogramState {
     public static readonly HistogramState Populated = new();
 }
 
-public sealed record HistogramBin(float Low, float High, float Weight, int Count);
+public sealed record HistogramBin(float Low, float High, double Weight, int Count);
 
 public sealed record HistogramSummary(
-    HistogramState State,
     Seq<HistogramBin> Bins,
-    float UnderflowWeight,
-    int UnderflowCount,
-    float OverflowWeight,
-    int OverflowCount,
-    float InvalidWeight,
-    int InvalidCount,
-    float InRangeWeight,
-    int InRangeCount,
-    int TotalSamples) {
-    public Option<float> Reference { get; init; }
-    public Option<float> LogBase { get; init; }
+    (double Weight, int Count) Underflow,
+    (double Weight, int Count) Overflow,
+    (double Weight, int Count) Invalid,
+    BinScale Scale) {
+    public int InRangeCount => Bins.Sum(static bin => bin.Count);
+    public double InRangeWeight => Bins.Sum(static bin => bin.Weight);
+    public int TotalSamples => InRangeCount + Underflow.Count + Overflow.Count + Invalid.Count;
 
-    public static HistogramSummary From(Samples values, Option<Samples> weights, Seq<float> cuts, Seq<(float First, float Second)> bins, BinScale mode) {
-        ReadOnlySpan<float> samples = values.Items.AsSpan();
-        ReadOnlySpan<float> mass = weights.Map(static held => held.Items).IfNone([]).AsSpan();
-        ReadOnlySpan<float> edges = cuts.AsSpan();
-        int overflow = edges.Length;
-        int invalid = overflow + 1;
-        (double Weight, int Count)[] totals = new (double, int)[invalid + 1];
-        for (int index = 0; index < samples.Length; index++) {
-            float weight = mass.IsEmpty ? 1f : mass[index];
-            bool valid = weight is >= 0f and < float.PositiveInfinity;
-            int slot = valid && float.IsFinite(samples[index])
-                ? edges.BinarySearch(samples[index]) switch {
-                    < 0 and var next => ~next,
-                    var exact => int.Max(1, exact),
-                }
-                : invalid;
-            totals[slot].Count++;
-            totals[slot].Weight += valid ? weight : 0d;
-        }
+    public HistogramState State => (Bins.Exists(static bin => bin.Count > 0), Underflow.Count + Overflow.Count + Invalid.Count) switch {
+        (true, _) => HistogramState.Populated,
+        (_, 0) => HistogramState.Missing,
+        _ => HistogramState.Empty,
+    };
 
-        int inRange = samples.Length - totals[0].Count - totals[overflow].Count - totals[invalid].Count;
-        HistogramState state = (samples.Length, inRange) switch {
-            (0, _) => HistogramState.Missing,
-            (_, 0) => HistogramState.Empty,
-            _ => HistogramState.Populated,
-        };
-        Seq<HistogramBin> summary = bins.Map((bin, index) => new HistogramBin(bin.First, bin.Second, (float)totals[index + 1].Weight, totals[index + 1].Count)).Strict();
-        HistogramSummary result = new(state, summary, (float)totals[0].Weight, totals[0].Count, (float)totals[overflow].Weight, totals[overflow].Count,
-            (float)totals[invalid].Weight, totals[invalid].Count, (float)totals.Skip(1).Take(bins.Count).Sum(static bin => bin.Weight), inRange, samples.Length);
-        return mode switch {
-            BinScale.Logarithmic log => result with { LogBase = log.Base, Reference = log.Reference },
-            BinScale.Linear => result,
-        };
+    internal static HistogramSummary Measure(Samples values, Option<Samples> weights, Seq<float> cuts, BinScale scale) {
+        ImmutableArray<float> edges = [.. cuts];
+        ImmutableArray<float> mass = weights.Map(static held => held.Items).IfNone([]);
+        Dictionary<int, (double Weight, int Count)> totals = values.Items.Index().Select(sample => (
+                sample.Item,
+                Weight: mass.IsEmpty ? 1f : mass[sample.Index]))
+            .AggregateBy(sample => sample.Weight is >= 0f and < float.PositiveInfinity && float.IsFinite(sample.Item)
+                    ? edges.BinarySearch(sample.Item) switch { < 0 and var next => ~next, var exact => int.Max(1, exact) }
+                    : -1,
+                (Weight: 0d, Count: 0),
+                static (sum, sample) => (sum.Weight + (sample.Weight is >= 0f and < float.PositiveInfinity ? sample.Weight : 0d), sum.Count + 1))
+            .ToDictionary();
+        return new HistogramSummary(cuts.Zip(cuts.Tail).Map((bin, index) => {
+            (double weight, int count) = totals.GetValueOrDefault(index + 1);
+            return new HistogramBin(bin.First, bin.Second, weight, count);
+        }).Strict(), totals.GetValueOrDefault(0), totals.GetValueOrDefault(edges.Length), totals.GetValueOrDefault(-1), scale);
     }
 }
 
@@ -127,12 +112,12 @@ public sealed record Series(Key Key, string Label, Figure Figure) {
                    })
                let bins = cuts.Zip(cuts.Tail).Strict()
                from validBins in Fault.Unless(!bins.IsEmpty && cuts.ForAll(float.IsFinite) && bins.ForAll(static bin => bin.First < bin.Second), SkiaReason.Order, cuts)
-               let accounted = HistogramSummary.From(transformed, weights, cuts, bins, mode)
+               let accounted = HistogramSummary.Measure(transformed, weights, cuts, mode)
                let width = cuts[1] - cuts[0]
                from figure in bins.ForAll(bin => Precision.AlmostEqualRelative(bin.Second - bin.First, width))
                    ? AxisRange.Validated(cuts[0] + width / 2f, cuts[0] + width / 2f + width * int.Max(1, bins.Count - 1))
-                       .Map<Figure>(domain => new Figure.Bars(domain, Samples.Immutable([.. accounted.Bins.Map(static bin => bin.Weight)])))
-                   : new Figure.Path([new(cuts[0], 0f), .. accounted.Bins.Bind(static bin => Seq(new Vector2(bin.Low, bin.Weight), new Vector2(bin.High, bin.Weight))),
+                       .Map<Figure>(domain => new Figure.Bars(domain, Samples.Immutable([.. accounted.Bins.Map(static bin => (float)bin.Weight)])))
+                   : new Figure.Path([new(cuts[0], 0f), .. accounted.Bins.Bind(static bin => Seq(new Vector2(bin.Low, (float)bin.Weight), new Vector2(bin.High, (float)bin.Weight))),
                        new(cuts[^1], 0f)]) { Closed = true }
                select new Series(key, label, figure) { HistogramInfo = accounted };
     }

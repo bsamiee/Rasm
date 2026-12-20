@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Forwarding;
 
-public sealed class ForwardingMethodTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix, CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ForwardingMethodTests : CSharpRuleTest<SingleReaderRule> {
     [Fact]
     public Task ReportsDirectCallsWhenEveryUseBindsTheSameOverload()
         => VerifyAnalyzerAsync(

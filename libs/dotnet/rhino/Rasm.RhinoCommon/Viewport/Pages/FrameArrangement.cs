@@ -14,10 +14,10 @@ public sealed partial class FrameAlignment {
 
     private readonly double _fraction;
 
-    public Vector3d Shift(BoundingBox frame, BoundingBox target) => target.PointAt(_fraction, _fraction, _fraction) - frame.PointAt(_fraction, _fraction, _fraction);
-
-    internal Vector3d Shift(BoundingBox frame, BoundingBox target, FrameAlignment down)
-        => (target.PointAt(_fraction, down._fraction, 0d) - frame.PointAt(_fraction, down._fraction, 0d)) with { Z = 0d };
+    internal Vector3d Shift(BoundingBox frame, BoundingBox target, FrameAlignment? down = null) {
+        double y = (down ?? this)._fraction;
+        return (target.PointAt(_fraction, y, 0d) - frame.PointAt(_fraction, y, 0d)) with { Z = 0d };
+    }
 }
 
 [SmartEnum]
@@ -27,7 +27,7 @@ public sealed partial class PaperAxis {
 
     private readonly Vector3d _direction;
 
-    public Vector3d Along(Vector3d offset) => _direction * (offset * _direction);
+    internal Vector3d Along(Vector3d offset) => _direction * (offset * _direction);
 }
 
 public closed record FrameArrangement {
@@ -74,19 +74,13 @@ public closed record FrameArrangement {
         };
 
     public static Seq<(TItem Item, BoundingBox Cell)> Cells<TItem>(BoundingBox region, Seq<Seq<TItem>> rows, Vector2d gutter = default)
-        => rows.IsEmpty ? [] : GridCells(region, rows, gutter, (region.Diagonal.Y - gutter.Y * (rows.Count - 1d)) / rows.Count);
-
-    private static Seq<(TItem Item, BoundingBox Cell)> GridCells<TItem>(BoundingBox region, Seq<Seq<TItem>> rows, Vector2d gutter, double height)
-        => rows.Map((row, index) => row.IsEmpty
-            ? Seq<(TItem, BoundingBox)>()
-            : RowCells(row, region, region.Max.Y - index * (height + gutter.Y),
-                (region.Diagonal.X - gutter.X * (row.Count - 1d)) / row.Count, height, gutter.X)).Flatten();
-
-    private static Seq<(TItem Item, BoundingBox Cell)> RowCells<TItem>(Seq<TItem> row, BoundingBox region, double top, double width, double height, double gutter)
-        => row.Map((item, index) => {
-            double left = region.Min.X + index * (width + gutter);
-            return (Item: item, Cell: new BoundingBox(left, top - height, region.Min.Z, left + width, top, region.Max.Z));
-        });
+        => rows.Map((row, y) => row.Map((item, x) => {
+            double dx = (region.Diagonal.X + gutter.X) / row.Count;
+            double dy = (region.Diagonal.Y + gutter.Y) / rows.Count;
+            double left = region.Min.X + x * dx;
+            double top = region.Max.Y - y * dy;
+            return (Item: item, Cell: new BoundingBox(left, top - dy + gutter.Y, region.Min.Z, left + dx - gutter.X, top, region.Max.Z));
+        })).Flatten();
 
     internal Fin<Unit> Validate(BoundingBox region)
         => Fault.Unless(region.IsValid && region.Diagonal is { X: > 0d, Y: > 0d }, RhinoReason.OutOfRange, region)

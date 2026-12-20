@@ -1,12 +1,12 @@
 #include "rhino/viewport/pipelines.h"
 
-#include <boost/scope/scope_exit.hpp>
 #include <boost/scope/scope_success.hpp>
 #include <magic_enum/magic_enum_flags.hpp>
 #include <rhinoSdkChannelAttributes.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <concepts>
 #include <cstddef>
@@ -43,9 +43,35 @@ constexpr std::size_t slot_count{16U};
 
 // --- [MODELS] --------------------------------------------------------------------------
 
+struct Pipeline final : Display_registration {
+    Pipeline(rhino_pipeline_callbacks held, rhino_pipeline_stage_flags replaces, rhino_pipeline_stage_flags observes)
+        : callbacks{held}, replaced{replaces}, observed{observes} {}
+
+    Pipeline(Pipeline&&) = delete;
+    auto operator=(Pipeline&&) -> Pipeline& = delete;
+
+    ~Pipeline();
+
+    values::Registration<rhino_pipeline_callbacks> callbacks;
+    const ON_ClassId* identity{};
+    rhino_pipeline_stage_flags replaced;
+    rhino_pipeline_stage_flags observed;
+};
+
+class Frame_start final : public CRhinoDisplayConduit, public Display_registration {
+public:
+    explicit Frame_start(rhino_frame_start_callbacks callbacks);
+
+    ~Frame_start() override;
+
+    auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool& terminate) -> bool override;
+
+    values::Registration<rhino_frame_start_callbacks> registration;
+};
+
 struct Slot {
     values::Unfair_lock gate{};
-    std::optional<const ON_ClassId&> identity{};
+    std::optional<ON_ClassId> identity{};
     std::weak_ptr<Pipeline> registered{};
 
     [[clang::no_destroy]] static constinit std::array<Slot, slot_count> table;
@@ -57,13 +83,10 @@ constinit std::array<Slot, slot_count> Slot::table{};
 
 class Staged_pipeline final : public CRhinoDisplayPipeline_OGL {
 public:
-    explicit Staged_pipeline(Slot& slot [[clang::lifetimebound]]) noexcept
-        : slot_{slot} {}
+    explicit Staged_pipeline(Slot& slot) noexcept
+        : identity_{*slot.identity}, registration_{slot.gate.run([&slot] { return slot.registered; })} {}
 
-    auto ClassId() const -> const ON_ClassId* override {
-        const auto identity = slot_.get().gate.run([this] { return slot_.get().identity; });
-        return identity ? &*identity : nullptr;
-    }
+    auto ClassId() const -> const ON_ClassId* override { return &identity_.get(); }
 
     // --- [STAGES]
 
@@ -117,22 +140,28 @@ private:
     auto staged(rhino_pipeline_stage_flags stage, std::optional<ON_BoundingBox&> box, Base base) noexcept -> Result {
         return values::contain([] static { return Result(); },
             [&] -> Result {
-                const std::shared_ptr<Pipeline> held = slot_.get().gate.run([this] { return slot_.get().registered.lock(); });
+                const values::Protected_region region;
+                const auto held = registration_.lock();
                 const auto dispatch = [&](const Pipeline& live) {
                     auto bounds = box.transform([](const ON_BoundingBox& stated) static { return std::bit_cast<rhino_bounding_box>(stated); });
                     return live.callbacks.ask(rhino_pipeline_stage{.pipeline = static_cast<CRhinoDisplayPipeline*>(this), .bounds = bounds ? &*bounds : nullptr, .stage = stage, .reserved = 0U})
+                        .and_then([&] { return values::require(live.live.load(std::memory_order_acquire), values::Rhino_error::missing); })
                         .transform([&] { std::ranges::for_each(box, [&bounds](ON_BoundingBox& stated) { stated = std::bit_cast<ON_BoundingBox>(*bounds); }); });
                 };
-                const auto flagged = [&](rhino_pipeline_stage_flags Pipeline::* stages) { return held != nullptr && magic_enum::enum_flags_test((*held).*stages, stage); };
+                const auto flagged = [&](rhino_pipeline_stage_flags Pipeline::* stages) {
+                    return held && held->live.load(std::memory_order_acquire) && magic_enum::enum_flags_test((*held).*stages, stage);
+                };
                 const auto observe = [&] -> Result {
-                    const auto observed = boost::scope::make_scope_success([&] { std::invoke_r<void>(dispatch, *held); }, flagged(&Pipeline::observed));
+                    const auto observed = boost::scope::make_scope_success(
+                        [&] { std::ranges::for_each(held->live.load(std::memory_order_acquire) ? values::borrowed(held.get()) : std::nullopt, dispatch); }, flagged(&Pipeline::observed));
                     return std::invoke(base);
                 };
                 return flagged(&Pipeline::replaced) ? static_cast<Result>(dispatch(*held).has_value()) : observe();
             });
     }
 
-    std::reference_wrapper<Slot> slot_;
+    std::reference_wrapper<const ON_ClassId> identity_;
+    std::weak_ptr<Pipeline> registration_;
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
@@ -158,15 +187,9 @@ auto identity_of(Slot& slot, std::size_t index, const ON_UUID& id) -> const ON_C
     const auto claim = [&] -> const ON_ClassId& {
         ON_String text;
         const std::string name = std::format("{} {}", ON_CLASS_RTTI(CRhinoDisplayPipeline_OGL).ClassName(), ON_UuidToString(id, text));
-        const ON_ClassId& registered =
-            values::Process_slots<std::optional<ON_ClassId>>::slot_for(id)->emplace(name.c_str(), ON_CLASS_RTTI(CRhinoDisplayPipeline_OGL).ClassName(), creators[index], text.Array());
-        slot.gate.run([&] { slot.identity = registered; });
-        return registered;
+        return slot.identity.emplace(name.c_str(), ON_CLASS_RTTI(CRhinoDisplayPipeline_OGL).ClassName(), creators[index], text.Array());
     };
-    const auto identity = slot.gate.run([&] { return slot.identity; });
-    return identity ? *identity : claim();
-}
-
+    return slot.identity ? *slot.identity : claim();
 }
 
 // --- [REGISTRATIONS]
@@ -181,18 +204,18 @@ Frame_start::~Frame_start() {
 auto Frame_start::ExecConduit(CRhinoDisplayPipeline& pipeline, UINT, bool&) -> bool {
     const values::Protected_region region;
     values::contain([&] {
-        const auto fill_of = [this](const CRhinoViewport& shown) {
+        const auto channel = values::borrowed(m_pChannelAttrs);
+        const auto fill_of = [&](const CRhinoViewport& shown) {
             rhino_frame_fill fill{};
             const rhino_frame_start frame{
                 .viewport = std::bit_cast<rhino_uuid>(shown.ViewportId()),
                 .fill = &fill,
-                .document = values::borrowed(shown.ParentView()).transform([](const CRhinoView& view) static { return CRhinoDoc::RuntimeSerialNumber(view.GetDocument()); }).value_or(0U),
+                .document = shown.DocumentRuntimeSerialNumber(),
                 .page_space = shown.View().m_view_type == ON::page_view_type,
                 .reserved = {}
             };
-            return registration.ask(frame) && fill.set ? std::optional{fill} : std::nullopt;
+            return registration.ask(frame) && fill.set && live.load(std::memory_order_acquire) && m_pChannelAttrs == &*channel ? std::optional{fill} : std::nullopt;
         };
-        const auto channel = values::borrowed(m_pChannelAttrs);
         const auto viewport = channel && live.load(std::memory_order_acquire) ? values::borrowed(pipeline.GetRhinoVP()) : std::nullopt;
         std::ranges::for_each(viewport.and_then(fill_of), [&channel](const rhino_frame_fill& fill) {
             channel->m_eFrameBufferFillMode = FBFM_GRADIENT_4_COLOR;
@@ -205,42 +228,49 @@ auto Frame_start::ExecConduit(CRhinoDisplayPipeline& pipeline, UINT, bool&) -> b
     return true;
 }
 
+Pipeline::~Pipeline() {
+    values::contain([this] {
+        std::ranges::for_each(values::borrowed(identity), [](const ON_ClassId& registered) static {
+            UnregisterDisplayPipeline(&registered);
+            reset_pipelines();
+        });
+    });
+}
+
+}
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
 auto add_frame_start(Displays& displays, rhino_frame_start_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
     return values::require_callbacks(callbacks).and_then([&] {
-        return displays.frame_starts.add([&](rhino_handle) {
+        return displays.registrations.add([&] {
             auto conduit = std::make_shared<Frame_start>(callbacks);
             conduit->Enable();
             return values::require(conduit->IsEnabled(), values::Rhino_error::declined).transform([&] {
                 conduit->registration.adopt();
+                conduit->live.store(true, std::memory_order_release);
                 return std::move(conduit);
             });
         });
     });
 }
 
-Pipeline::~Pipeline() {
-    values::contain([this] {
-        UnregisterDisplayPipeline(&identity.get());
-        reset_pipelines();
-    });
-}
-
 auto register_pipeline(Displays& displays, const rhino_pipeline& pipeline, rhino_pipeline_callbacks callbacks) -> std::expected<rhino_handle, values::Rhino_error> {
     const auto id = std::bit_cast<ON_UUID>(pipeline.id);
     const ON_ClassId* const existing = ON_ClassId::ClassId(id);
-    const auto slot = std::ranges::find_if(Slot::table, [existing](const Slot& held) { return held.gate.run([&] { return held.identity ? &*held.identity == existing : existing == nullptr; }); });
+    const auto slot = std::ranges::find_if(Slot::table, [existing](const Slot& held) { return held.identity ? &*held.identity == existing : existing == nullptr; });
     const auto vacant = [&] { return slot->gate.run([&] { return slot->registered.expired(); }); };
     return values::build_from(
         [&](const ON_wString& name, rhino_pipeline_stage_flags replaced, rhino_pipeline_stage_flags observed) {
-            return displays.pipelines.add([&](rhino_handle) {
+            return displays.registrations.add([&] {
                 const ON_ClassId& identity = identity_of(*slot, static_cast<std::size_t>(std::ranges::distance(Slot::table.begin(), slot)), id);
+                auto held = std::make_shared<Pipeline>(callbacks, replaced, observed);
+                slot->gate.run([&] { slot->registered = held; });
                 return values::require(RegisterDisplayPipeline(&identity, id, name, pipeline.wireframe, pipeline.shaded), values::Rhino_error::declined).transform([&] {
-                    auto unregister = boost::scope::make_scope_exit([&identity] noexcept { values::contain([&identity] { UnregisterDisplayPipeline(&identity); }); });
-                    auto held = std::make_shared<Pipeline>(values::Registration{callbacks}, identity, replaced, observed);
-                    unregister.set_active(false);
-                    slot->gate.run([&] { slot->registered = held; });
+                    held->identity = &identity;
                     reset_pipelines();
                     held->callbacks.adopt();
+                    held->live.store(true, std::memory_order_release);
                     return held;
                 });
             });

@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Absence;
 
-public sealed class SentinelTests : CodeFixVerifier<SentinelRule, CSharpCodeFix, CSharpCodeFixTest<SentinelRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class SentinelTests : CSharpRuleTest<SentinelRule> {
     [Fact]
     public Task OnlyTheSentinelThatReachesTheStoredMemberRepresentsAbsence()
         => VerifyAnalyzerAsync(

@@ -1,9 +1,10 @@
+using Rasm.RhinoCommon.Widgets.Drawing;
 using System.Numerics;
 using Arches.Masonry;
 using BitFaster.Caching;
 using BitFaster.Caching.Lru;
 using MathNet.Numerics;
-using Rasm.Geometry;
+using Rasm.Geometry.Curves;
 using Rasm.Skia.Editing.Quantities;
 using SuperLinq;
 
@@ -12,11 +13,11 @@ namespace Arches.Profiles;
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal closed record Mark {
-    public static (double On, double Off) Drawn { get; } = (5d, 4d);
-    public static (double On, double Off) RunOn { get; } = (2d, 4d);
+    public static DashPattern Drawn { get; } = DashPattern.Of(5d, 4d);
+    public static DashPattern RunOn { get; } = DashPattern.Of(2d, 4d);
 
     public Option<string> Caption { get; init; }
-    public Option<(double On, double Off)> Dash { get; init; }
+    public Option<DashPattern> Dash { get; init; }
     public double Width { get; init; } = 1.1d;
     public Option<double> Opacity { get; init; }
     public bool Whole { get; init; }
@@ -47,7 +48,7 @@ internal static class SettingOut {
     public static Complex Reflect(Complex at, double side) => new(side * at.Real, at.Imaginary);
 
     public static Seq<Complex> Arc(PlanarCircle circle, double from, double to)
-        => toSeq(Generate.LinearSpaced(49, from, to)).Map(angle => circle.Center + Complex.FromPolarCoordinates(circle.Radius, angle)).Strict();
+        => toSeq(Generate.LinearSpacedMap(49, from, to, angle => circle.Center + Complex.FromPolarCoordinates(circle.Radius, angle)));
 
     public static Mark Opening(CircularArc arc) {
         (double middle, double half) = ((arc.End - arc.Center).Phase, double.Abs(arc.Sweep));
@@ -56,27 +57,18 @@ internal static class SettingOut {
 
     // --- [HORSESHOES]
 
-    public static Seq<Mark> Rest(PlanarCircle circle)
-        => [
-            new Mark.Trace(Arc(circle, -Fallen(circle), Fallen(circle) - double.Pi)) { Dash = Mark.RunOn, Whole = true },
-            Widest(circle),
+    public static Seq<Mark> Horseshoe(PlanarCircle circle, bool pointed = false) {
+        double fall = double.Asin(double.Clamp(circle.Center.Imaginary / circle.Radius, -1d, 1d));
+        return [
+            .. !pointed || circle.Center.Imaginary > ArchProfile.Tolerance ? Seq<Mark>(new Mark.Trace(pointed
+                ? Arc(circle, double.Pi, double.Pi + fall) : Arc(circle, -fall, fall - double.Pi)) { Dash = Mark.RunOn, Whole = !pointed }) : [],
+            new Mark.Trace(circle.Center - circle.Radius, -Complex.Conjugate(circle.Center) + circle.Radius) { Dash = Mark.Drawn, Whole = true },
             .. Returned(circle),
         ];
+    }
 
-    public static Seq<Mark> Returning(PlanarCircle circle)
-        => [
-            .. circle.Center.Imaginary > ArchProfile.Tolerance
-                ? Seq<Mark>(new Mark.Trace(Arc(circle, double.Pi, double.Pi + Fallen(circle))) { Dash = Mark.RunOn })
-                : [],
-            Widest(circle),
-            .. Returned(circle),
-        ];
-
-    private static double Fallen(PlanarCircle circle) => double.Asin(double.Clamp(circle.Center.Imaginary / circle.Radius, -1d, 1d));
-
-    public static Seq<Mark> Returned(PlanarCircle circle) => [new Mark.Measure(-Strokes.Foot, new(0.5, circle.Center.Imaginary)) { Caption = "Returns", Away = 18d, Whole = true }];
-
-    private static Mark.Trace Widest(PlanarCircle circle) => new(circle.Center - circle.Radius, -Complex.Conjugate(circle.Center) + circle.Radius) { Dash = Mark.Drawn, Whole = true };
+    public static Seq<Mark> Returned(PlanarCircle circle)
+        => [new Mark.Measure(-Strokes.Foot, new(-Strokes.Foot.Real, circle.Center.Imaginary)) { Caption = "Returns", Away = 18d, Whole = true }];
 
     // --- [GOTHIC]
 
@@ -129,7 +121,7 @@ internal static class SettingOut {
 
     public static Seq<Mark> Chain(ArchProfile profile)
         => [new Mark.Trace(profile.Line.Sampled().Map(Complex.Conjugate).Strict())
-            { Dash = (0.1d, 4.5d), Width = 2.4d, Caption = "Chain", Length = 2d * profile.Line.Length, Whole = true }];
+            { Dash = DashPattern.Of(0.1d, 4.5d), Width = 2.4d, Caption = "Chain", Length = 2d * profile.Line.Length, Whole = true }];
 
     public static Seq<Mark> Strings(ArchProfile profile) {
         Complex tip = new(0d, 2d * profile.Rise);
@@ -196,22 +188,17 @@ internal static class SettingOut {
 
     // --- [GUIDES]
 
-    public static Seq<Mark> Marks(Arch arch) {
-        return arch.Shape.Type.Focus.IsSome ? RadialStones()
-            : arch.Shape.Type.Construction(arch.Shape.Profile);
+    public static Seq<Mark> Marks(Arch arch)
+        => arch.Shape.Type.Focus.IsNone ? arch.Shape.Type.Construction(arch.Shape.Profile)
+            : Radial(arch.Section.IfNone(() => new RingSection(arch.Shape, ArchRing.Shares(arch.Shape) with { Count = 1 })));
 
-        Seq<Mark> RadialStones() {
-            RingSection section = arch.Section.IfNone(() => new RingSection(arch.Shape, ArchRing.Shares(arch.Shape) with { Count = 1 }));
-            return section.Aim.Map(aim =>
-                section.Beds.Map<Mark>((along, joint) => new Mark.Trace(section.Inner(along), aim) {
-                    Opacity = joint > 0 && joint < section.Ring.Count ? Some(0.34d) : None, Whole = true,
-                })
-                + Seq<Mark>(
-                    new Mark.Point(aim) { Caption = "Every joint aims here", Whole = true },
-                    new Mark.Trace(Strokes.Foot, -Strokes.Foot) { Dash = Mark.Drawn, Whole = true },
-                    new Mark.Angle(-Strokes.Foot, double.Pi, double.Pi + section.Ring.Slope) { Whole = true })).IfNone([]);
-        }
-    }
+    private static Seq<Mark> Radial(RingSection section)
+        => section.Aim.Map(aim => section.Beds.Map<Mark>((along, joint) => new Mark.Trace(section.Inner(along), aim) {
+            Opacity = joint > 0 && joint < section.Ring.Count ? Some(0.34d) : None, Whole = true,
+        }) + Seq<Mark>(
+            new Mark.Point(aim) { Caption = "Every joint aims here", Whole = true },
+            new Mark.Trace(Strokes.Foot, -Strokes.Foot) { Dash = Mark.Drawn, Whole = true },
+            new Mark.Angle(-Strokes.Foot, double.Pi, double.Pi + section.Ring.Slope) { Whole = true })).IfNone([]);
 
     public static (
         Seq<(CircularArc Arc, bool Enclosing, Seq<Complex> FrontEnds, Seq<Complex> BackEnds)> Arcs,

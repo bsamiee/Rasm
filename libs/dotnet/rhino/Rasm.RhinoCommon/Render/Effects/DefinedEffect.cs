@@ -37,11 +37,9 @@ public interface IEffectRegistration {
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistration
-    where TSelf : DefinedEffect<TSelf, TState>, IDefinesEffect<TState>, new() where TState : notnull {
+    where TSelf : DefinedEffect<TSelf, TState>, IDefined<EffectDefinition<TState>>, new() where TState : notnull {
 
     // --- [STATE]
-
-    private static readonly RenderChannel s_rgba = new RenderChannel.Standard(RenderWindow.StandardChannels.RGBA);
 
     private static readonly Atom<Option<EffectDefinition<TState>>> s_prepared = Atom(Option<EffectDefinition<TState>>.None);
 
@@ -63,7 +61,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     internal static Fin<EffectDefinition<TState>> PreparedDefinition() => s_prepared.Value.Match(Some: Fin.Succ, None: ValidateDefinition);
 
     private static Fin<EffectDefinition<TState>> ValidateDefinition()
-        => from declared in Try.lift(TSelf.DefineEffect).Run()
+        => from declared in Try.lift(static () => TSelf.Definition).Run()
            from built in Try.lift(() => declared with { Codec = declared.Codec }).Run()
            from written in Try.lift(() => EffectList.Encoded(built.Default, built.Codec)).Run()
            from read in EffectList.Decoded(written, built.Codec)
@@ -73,15 +71,17 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
 
     private static readonly LanguageExt.Ref<Seq<Guid>> s_refused = Ref(Seq<Guid>());
 
-    public sealed override Guid[] RequiredChannels => [.. s_rgba.Id.Cons(_definition.Needs(_held.Value.State).Map(static channel => channel.Id)).Distinct()];
+    public sealed override Guid[] RequiredChannels => [.. RenderChannel.Rgba.Id.Cons(_definition.Needs(_held.Value.State).Map(static channel => channel.Id)).Distinct()];
 
     public sealed override bool CanExecute(PostEffectPipeline pipeline) {
         Guid rendering = pipeline.RenderingId;
         TState state = Tracking(rendering);
         return base.CanExecute(pipeline) && _definition.Runs(state)
-            && ((OperatingSystem.IsMacOS() && pipeline.GPUAllowed && _definition.Gpu.IsSucc) || _definition.Cpu.IsSome
-                || Refused(pipeline.GPUAllowed, rendering));
+            && (Accelerated(pipeline) || _definition.Cpu.IsSome || Refused(pipeline.GPUAllowed, rendering));
     }
+
+    [SupportedOSPlatformGuard("macos")]
+    private bool Accelerated(PostEffectPipeline pipeline) => OperatingSystem.IsMacOS() && pipeline.GPUAllowed && _definition.Gpu.IsSucc;
 
     private static bool Refused(bool gpuAllowed, Guid rendering)
         => Session.Run(s_refused.Exchange(held => held.Exists(id => id == rendering) ? held : rendering.Cons(held.Take(63)).Strict())
@@ -93,48 +93,48 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
     private TState Tracking(Guid rendering) => _held.Swap(held => (held.State, Conversions.Present(rendering))).State;
 
     private IO<Unit> Processed(PostEffectPipeline pipeline, Rectangle rect, TState state) {
-        Seq<RenderChannel> needs = _definition.Needs(state).Distinct().Strict();
-        Seq<RenderChannel.Standard> standards = needs.Choose(static channel =>
-            channel is RenderChannel.Standard standard && standard.Id != s_rgba.Id ? Some(standard) : None);
-        Seq<RenderChannel.Custom> customs = needs.Choose(static channel => channel is RenderChannel.Custom custom ? Some(custom) : None);
+        Guid rgba = RenderChannel.Rgba.Id;
+        Seq<RenderChannel> needs = _definition.Needs(state).Filter(channel => channel.Id != rgba).Distinct().Strict();
+        Seq<RenderChannel.Standard> standards = toSeq(needs.OfType<RenderChannel.Standard>());
+        Seq<RenderChannel.Custom> customs = toSeq(needs.OfType<RenderChannel.Custom>());
         Seq<RenderChannel.Custom> writes = _definition.Writes(state).Distinct().Strict();
         EffectProgress progress = new(pipeline, rect.Height);
         return (from valid in IO.lift(() => Fault.Unless(RenderRegion.Fits(rect, pipeline.Dimensions()), RhinoReason.OutOfRange, rect))
                 from native in IO.lift(() => Fault.Unless((customs.IsEmpty && writes.IsEmpty) || Native.Available, RhinoReason.Unsupported, typeof(TSelf)))
                 from unique in IO.lift(Fault.Unless(writes.Map(static channel => channel.Id).Distinct().Count == writes.Count
-                    && writes.ForAll(static channel => channel.Id != s_rgba.Id && channel.Id != Guid.Empty), RhinoReason.Invalid, writes))
+                    && writes.ForAll(channel => channel.Id != rgba && channel.Id != Guid.Empty), RhinoReason.Invalid, writes))
                 from started in progress.Report(0d)
-                from staging in Staged(pipeline)
-                from read in use(Calls.Of(() => pipeline.GetChannelForRead(s_rgba.Id)))
-                from write in use(Calls.Of(() => pipeline.GetChannelForWrite(s_rgba.Id)))
+                from frame in Frame(pipeline, rect, progress.Report)
+                from read in use(Calls.Of(() => pipeline.GetChannelForRead(rgba)))
+                from write in use(Calls.Of(() => pipeline.GetChannelForWrite(rgba)))
                 from custom in Guides(pipeline, customs, (opened, channel) => IO.lift(() => RenderChannel.Pixels(channel, Pipelines.Source(opened, channel), rect)))
                 from fills in IO.lift(writes.Traverse(channel => RenderChannel.Blank(channel, rect).Map(pixels => (channel.Id, pixels)))
                     .As().Map(static rows => toHashMap(rows)))
-                from ran in OperatingSystem.IsMacOS() && pipeline.GPUAllowed && _definition.Gpu.IsSucc
-                    ? Gpu(staging, read, write, custom, fills)
-                    : Cpu(staging, read, write, custom, fills)
+                from ran in Accelerated(pipeline)
+                    ? Gpu(frame, read, write, custom, fills)
+                    : Cpu(frame, read, write, custom, fills)
                 from outputs in ran ? writes.MapM(channel => Filled(channel, fills[channel.Id])) : IO.pure(Seq<PostEffectChannel>())
                 from accepted in progress.Accepted
                 from committed in when(ran, IO.lift(() => write.Cons(outputs).Iter(static channel => channel.Commit()))).As()
                 select unit).Ensuring(IO.lift(progress.Close)).Bracket();
 
         [SupportedOSPlatform("macos")]
-        IO<bool> Gpu(Staging staging, PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
+        IO<bool> Gpu(EffectFrame frame, PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
             => from gpu in IO.lift(_definition.Gpu)
                from source in use(IO.lift(() => Pipelines.Texture(read)))
                from target in use(IO.lift(() => Pipelines.Texture(write)))
                from guides in Guides(pipeline, standards, static (opened, _) => use(IO.lift(() => Pipelines.Texture(opened))))
-               from buffer in Scopes.Acquired(gpu(state, Framed(pipeline, rect, staging, source, target, guides, custom, fills, progress.Report)))
+               from buffer in Scopes.Acquired(gpu(state, frame, new(source, target, guides, custom, fills)))
                from completed in buffer.Traverse(static held => PassEncoder.Completed(held).Uninterrupted).As()
                select buffer.IsSome;
 
-        IO<bool> Cpu(Staging staging, PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
+        IO<bool> Cpu(EffectFrame frame, PostEffectChannel read, PostEffectChannel write, HashMap<Guid, Memory2D<byte>> custom, HashMap<Guid, Memory2D<byte>> fills)
             => from cpu in IO.lift(_definition.Cpu.ToFin(Fault.Of(RhinoReason.Unsupported, (typeof(TSelf), pipeline.GPUAllowed))))
                from target in Calls.Of(write.CPU)
                from samples in Rgba(read)
                let output = new Memory2D<float>(samples.Span.ToArray())
                from guides in Guides(pipeline, standards, (opened, _) => Rgba(opened))
-               from ran in cpu(state, Framed(pipeline, rect, staging, samples, output, guides, custom, fills, progress.Report))
+               from ran in cpu(state, frame, new(samples, output, guides, custom, fills))
                from written in IO.lift(() => RenderChannel.Written(target, rect, output))
                select true;
 
@@ -157,10 +157,7 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
                select held.Map(value => (channel.Id, value));
     }
 
-    private sealed record Staging(Option<RhinoDoc> Document, Option<CameraView> Camera, Option<CameraView> PreviousCamera,
-        Option<NodaTime.Duration> Time, PipelinePosition Position);
-
-    private IO<Staging> Staged(PostEffectPipeline pipeline)
+    private IO<EffectFrame> Frame(PostEffectPipeline pipeline, Rectangle region, Func<double, IO<Unit>> report)
         => from id in IO.lift(() => pipeline.RenderingId)
            from native in RenderSession.Find(id)
            let document = native.Bind(static found => found.Document)
@@ -173,24 +170,16 @@ public abstract class DefinedEffect<TSelf, TState> : PostEffect, IEffectRegistra
            from workflow in document.Traverse(static doc => EffectList.Workflow(doc)).As()
            from position in IO.lift(PipelinePosition.Of(PostEffectType, Id, toSeq(pipeline.ExecutionOrder()),
                workflow.Bind(static held => held.Gamma), workflow.Map(static held => held.ToneMapper)))
-           select new Staging(document, camera, previous.Flatten(), observed.Bind(static run => run.Job.Time), position);
-
-    private static EffectFrame<TPixels> Framed<TPixels>(
-        PostEffectPipeline pipeline, Rectangle rect, Staging staging, TPixels read, TPixels write, HashMap<Guid, TPixels> guides, HashMap<Guid, Memory2D<byte>> custom,
-        HashMap<Guid, Memory2D<byte>> fills, Func<double, IO<Unit>> report)
-        => new(rect, pipeline.Dimensions(), read, write, staging.Position) {
-            Guides = guides,
-            CustomGuides = custom,
-            CustomWrites = fills,
-            Rendering = pipeline.IsRendering,
-            MaxLuminance = pipeline.GetMaxLuminance(),
-            Session = pipeline.RenderingId,
-            Document = staging.Document,
-            Camera = staging.Camera,
-            PreviousCamera = staging.PreviousCamera,
-            Time = staging.Time,
-            Report = report,
-        };
+           select new EffectFrame(region, pipeline.Dimensions(), position) {
+               Rendering = pipeline.IsRendering,
+               MaxLuminance = pipeline.GetMaxLuminance(),
+               Session = id,
+               Document = document,
+               Camera = camera,
+               PreviousCamera = previous.Flatten(),
+               Time = observed.Bind(static run => run.Job.Time),
+               Report = report,
+           };
 
     private sealed class EffectProgress(PostEffectPipeline pipeline, int height) {
         private readonly Lock _gate = new();

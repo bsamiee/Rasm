@@ -7,63 +7,41 @@ namespace Rasm.RhinoCommon.Modeling.Benchmarks.Analysis;
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 [BenchmarkCategory("Analysis")]
-public class TopologyGraphBenchmarks : IDisposable {
+public class TopologyGraphBenchmarks {
     private const double Extent = 100d;
 
-    private Mesh? _mesh;
+    private RhinoBenchHost.Scope? _scope;
     private IO<TopologyGraph>? _build;
-    private int _expectedVertices;
-    private int _expectedEdges;
-    private double _expectedWeight;
-    private ulong _expected;
+    private IO<Unit>? _verify;
 
     [Params(32, 64, 128, 256)]
     public int Divisions { get; init; }
 
+    [BenchmarkCancellation]
+    public CancellationToken Cancellation { get; init; }
+
     [GlobalSetup]
-    public void Prepare() {
-        Mesh mesh = DeterministicFixtures.CreateGridMesh(Divisions, Divisions, extent: Extent);
-        _mesh = mesh;
-        try {
-            (_expectedVertices, _expectedEdges, _expectedWeight) = (Divisions * Divisions, 2 * Divisions * (Divisions - 1), 2d * Extent * (Divisions - 1));
+    public void Prepare()
+        => _scope = RhinoBenchHost.OpenSession(use(() => DeterministicFixtures.CreateGridMesh(Divisions, Divisions, extent: Extent)), (mesh, cancellation) => {
             _build = TopologyGraph.Of(ModelGrid.Model, mesh, dual: true);
-            _expected = Digest();
-        } catch {
-            Dispose();
-            throw;
-        }
-    }
+            ulong expected = Digest(RhinoBenchHost.Run(_build, cancellation));
+            _verify = _build.Bind(topology => IO.lift(() => DigestValidator.RequireEqual(nameof(Build), expected, Digest(topology))));
+        }, Cancellation).Scope;
 
     [Benchmark]
-    public TopologyGraph Build() => RhinoBenchHost.Run(DigestValidator.Required(_build), CancellationToken.None);
+    public TopologyGraph Build() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_build));
 
     [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(nameof(Build), _expected, Digest());
-        } finally {
-            Dispose();
-        }
-    }
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 
-    public void Dispose() {
-        Dispose(disposing: true);
-        GC.SuppressFinalize(this);
-    }
-
-    protected virtual void Dispose(bool disposing) {
-        using Mesh? mesh = disposing ? Interlocked.Exchange(ref _mesh, value: null) : null;
-    }
-
-    private ulong Digest() {
-        TopologyGraph topology = Build();
+    private ulong Digest(TopologyGraph topology) {
         Seq<Seq<int>> components = topology.Components;
         double totalWeight = topology.Graph.Edges.Sum(topology.Weight);
-        DigestValidator.Require(nameof(Build), topology.Graph.VertexCount == _expectedVertices
-            && topology.Graph.EdgeCount == _expectedEdges
+        DigestValidator.Require(nameof(Build), topology.Graph.VertexCount == Divisions * Divisions
+            && topology.Graph.EdgeCount == 2 * Divisions * (Divisions - 1)
             && components.Count is 1
-            && components[0].Count == _expectedVertices
-            && double.Abs(totalWeight - _expectedWeight) <= ModelGrid.Model.Absolute);
+            && components[0].Count == topology.Graph.VertexCount
+            && double.Abs(totalWeight - 2d * Extent * (Divisions - 1)) <= ModelGrid.Model.Absolute);
         ulong[] edges = [
             (ulong)topology.Graph.VertexCount,
             (ulong)topology.Graph.EdgeCount,

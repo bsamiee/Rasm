@@ -1,7 +1,6 @@
 #include <RhinoSdkRenderOverlays.h>
 
 #include <algorithm>
-#include <array>
 #include <cstddef>
 #include <expected>
 #include <functional>
@@ -24,19 +23,7 @@ namespace {
 
 // --- [CONSTANTS] -----------------------------------------------------------------------
 
-static_assert(mirrors(std::array{
-    values::Row{.encoded = rhino_overlay_features_flags_points, .decoded = ROF_POINTS},
-    values::Row{.encoded = rhino_overlay_features_flags_lights, .decoded = ROF_LIGHTS},
-    values::Row{.encoded = rhino_overlay_features_flags_mesh_wires, .decoded = ROF_MESHWIRES},
-    values::Row{.encoded = rhino_overlay_features_flags_isocurves, .decoded = ROF_ISOS},
-    values::Row{.encoded = rhino_overlay_features_flags_edges, .decoded = ROF_EDGES},
-    values::Row{.encoded = rhino_overlay_features_flags_text, .decoded = ROF_TEXT},
-    values::Row{.encoded = rhino_overlay_features_flags_curves, .decoded = ROF_CURVES},
-    values::Row{.encoded = rhino_overlay_features_flags_annotations, .decoded = ROF_ANNOTATIONS},
-    values::Row{.encoded = rhino_overlay_features_flags_subd_wires, .decoded = ROF_SUBDWIRES},
-    values::Row{.encoded = rhino_overlay_features_flags_section_fill, .decoded = ROF_SECTION_FILL},
-    values::Row{.encoded = rhino_overlay_features_flags_section_boundary, .decoded = ROF_SECTION_BOUNDARY}
-}));
+static_assert(matching_flags<rhino_overlay_features_flags, ERenderOverlayFeatures>);
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 

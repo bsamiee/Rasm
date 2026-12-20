@@ -19,7 +19,7 @@
     <ItemGroup Label="Metal" Condition="'$(EmbedMetalLibrary)' == 'true'">
         <MetalSource Include="**/*.metal" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(MetalSource)" Condition="'$(EnableDefaultItems)' == 'true'" />
         <Metal Remove="@(MetalSource)" />
-        <MetalHeader Include="$(_NativeIncludeRoot)graphics/shading/**/*.h;$(_NativeIncludeRoot)graphics/effects/**/*.h;$(_NativeIncludeRoot)graphics/imaging/**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(MetalHeader)" Condition="'@(MetalSource)' != ''" />
+        <MetalHeader Include="$(_NativeIncludeRoot)graphics/**/*.h" Exclude="$(_NativeIncludeRoot)graphics/denoising/**;$(_NativeIncludeRoot)graphics/vector/**;$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(MetalHeader)" Condition="'@(MetalSource)' != ''" />
         <MetalHeader Include="**/*.h" Exclude="$(DefaultItemExcludes);$(DefaultExcludesInProjectFolder);@(MetalHeader)" Condition="'@(MetalSource)' != '' and '$(EnableDefaultItems)' == 'true'" />
         <EmbeddedResource Include="$(_MetalLibrary)" LogicalName="$(AssemblyName).metallib" WithCulture="false" Condition="'@(MetalSource)' != '' and '$(_MetalHost)' == 'true'" />
         <FileWrites Include="$(_MetalLibrary);$(IntermediateOutputPath)metal.inputs" Condition="'@(MetalSource)' != ''" />

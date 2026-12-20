@@ -78,56 +78,89 @@ internal static class TextChanges {
 
     // --- [COMPOSITION]
 
-    internal static ImmutableArray<Edit> Merge(IEnumerable<ImmutableArray<Edit>> groups, CancellationToken token)
-        => CombineRemovals(groups.Aggregate(ImmutableList<Edit>.Empty, (accepted, group) => token.IsCancellationRequested ? throw new OperationCanceledException(token)
-            : group.Any(edit => accepted.Any(other => Conflict(edit, group, other, accepted, token))) ? accepted
-            : accepted.AddRange(group)), token);
+    internal static ImmutableQueue<(T Item, TextSpan Span)> Place<T>(IEnumerable<(T Item, TextSpan Span, int Length)> items)
+        => items.Aggregate((Shift: 0, Positions: ImmutableQueue<(T, TextSpan)>.Empty), static (state, item) => (
+            state.Shift + item.Length - item.Span.Length, state.Positions.Enqueue((item.Item, new TextSpan(item.Span.Start + state.Shift, item.Length))))).Positions;
 
-    internal static ImmutableArray<TextChange> ToTextChanges(SyntaxTree tree, ImmutableArray<Edit> edits, CancellationToken token)
-        => ToTextChanges(edits, [tree], token).Single().Changes;
+    internal static string Expand(string text, char marker, IEnumerable<string> values)
+        => string.Concat(text.Split(marker).Zip(values.Append(""), static (literal, value) => literal + value));
 
-    internal static IEnumerable<(SyntaxTree Tree, ImmutableArray<TextChange> Changes)> ToTextChanges(ImmutableArray<Edit> edits, CancellationToken token)
-        => ToTextChanges(edits, trees: null, token);
+    internal static TextChange Render(Edit edit, CancellationToken token)
+        => new(edit.Target.SourceSpan, edit switch {
+            Edit.Removal => "",
+            Edit.Replacement { Operands.IsEmpty: true } replacement => replacement.Text,
+            Edit.Replacement replacement => Expand(replacement.Text, Edit.Operand,
+                replacement.Operands.Select(operand => operand.SourceTree!.GetText(token).ToString(operand.SourceSpan))),
+        });
 
-    private static IEnumerable<(SyntaxTree Tree, ImmutableArray<TextChange> Changes)> ToTextChanges(
-        ImmutableArray<Edit> edits, IEnumerable<SyntaxTree>? trees, CancellationToken token) {
-        ILookup<SyntaxTree, Edit> byTree = edits.ToLookup(static edit => edit.Target.SourceTree!);
-        Dictionary<Location, string> rendered = [];
-        HashSet<Location> active = [];
-        string Render(Edit edit)
-            => edit switch {
-                Edit.Removal => "",
-                Edit.Replacement { Operands.IsEmpty: true } replacement => replacement.Text,
-                Edit.Replacement replacement => RenderReplacement(replacement),
-            };
+    internal static ImmutableArray<Edit> Substitute(ImmutableArray<Edit> edits, Func<Edit.Replacement, Location, Edit.Replacement> bind, CancellationToken token)
+        => Compose(edits, edits.Where(edit => !IsCopied(edit, edits)), bind, token);
 
-        string RenderReplacement(Edit.Replacement edit) {
-            token.ThrowIfCancellationRequested();
-            if (rendered.TryGetValue(edit.Target, out string? text)) return text;
+    internal static ImmutableArray<Edit> Merge(ImmutableArray<ImmutableArray<Edit>> groups, CancellationToken token) {
+        token.ThrowIfCancellationRequested();
+        ImmutableArray<Edit> requested = [.. groups.SelectMany(static group => group)];
+        if (requested.All(static edit => edit is Edit.Replacement copy && copy.Operands.All(operand => Contains(copy.Target, operand))) && !HasOverlap(requested)) return requested;
 
-            active.Add(edit.Target);
-            string[] literals = edit.Text.Split(Edit.Operand);
-            string result = string.Concat(edit.Operands.Select((operand, index) => literals[index] + RenderOperand(operand)).Append(literals[^1]));
-            active.Remove(edit.Target);
-            return rendered[edit.Target] = result;
-        }
-
-        string RenderOperand(Location operand) {
-            SourceText text = operand.SourceTree!.GetText(token);
-            ImmutableArray<Edit> inside = [.. byTree[operand.SourceTree!].Where(edit => !active.Contains(edit.Target) && Contains(operand, edit.Target))];
-            return inside.IsEmpty ? text.ToString(operand.SourceSpan)
-                : text.GetSubText(operand.SourceSpan).WithChanges(Outermost(inside, operand.SourceSpan.Start)).ToString();
-        }
-
-        IEnumerable<TextChange> Outermost(ImmutableArray<Edit> nested, int offset)
-            => from edit in nested
-               where !nested.Any(outer => outer.Target != edit.Target && Contains(outer.Target, edit.Target))
-               let span = edit.Target.SourceSpan
-               orderby span.Start, span.Length
-               select new TextChange(new TextSpan(span.Start - offset, span.Length), Render(edit));
-
-        return (trees ?? byTree.Select(static group => group.Key)).Select(tree => (Tree: tree, Changes: Outermost([.. byTree[tree]], 0).ToImmutableArray()));
+        ImmutableList<ImmutableArray<Edit>> accepted = groups.Aggregate(ImmutableList<ImmutableArray<Edit>>.Empty, (prior, group)
+            => token.IsCancellationRequested ? throw new OperationCanceledException(token)
+                : prior.Any(other => Conflict(group, other, token)) ? prior : prior.Add(group));
+        ImmutableArray<Edit> edits = CombineRemovals([.. accepted.SelectMany(static group => group)], token);
+        return Compose(edits, Outermost(edits), static (replacement, _) => replacement, token);
     }
+
+    private static ImmutableArray<Edit> Compose(
+        ImmutableArray<Edit> edits, IEnumerable<Edit> roots, Func<Edit.Replacement, Location, Edit.Replacement> bind, CancellationToken token) {
+        if (edits.Length < 2) return edits is [Edit.Replacement only] ? [bind(only, only.Target)] : edits;
+
+        ILookup<SyntaxTree, Edit> byTree = edits.ToLookup(static edit => edit.Target.SourceTree!);
+
+        Edit Resolve(Edit edit, Location destination, ImmutableHashSet<Location> active) {
+            token.ThrowIfCancellationRequested();
+            if (edit is not Edit.Replacement source) return edit;
+
+            Edit.Replacement replacement = bind(source, destination);
+            if (replacement.Operands.IsEmpty) return replacement;
+
+            Edit.Replacement Splice(Location operand) {
+                ImmutableArray<Edit> inside = [.. byTree[operand.SourceTree!].Where(inner => !active.Contains(inner.Target) && Contains(operand, inner.Target))];
+                if (inside.IsEmpty) return new(operand, Edit.Operand.ToString(), [operand]);
+
+                ImmutableArray<Edit> nested = [
+                    .. Outermost(inside).Where(inner => !IsCopied(inner, inside)).OrderBy(static inner => inner.Target.SourceSpan)
+                        .Select(inner => Resolve(inner, destination, active.Add(inner.Target))),
+                ];
+                ImmutableArray<(Location? Gap, Edit.Replacement? Part)> pieces = [
+                    .. from index in Enumerable.Range(0, nested.Length + 1)
+                       let start = index is 0 ? operand.SourceSpan.Start : nested[index - 1].Target.SourceSpan.End
+                       let next = index < nested.Length ? nested[index] : null
+                       let end = next?.Target.SourceSpan.Start ?? operand.SourceSpan.End
+                       select (start < end ? Location.Create(operand.SourceTree!, TextSpan.FromBounds(start, end)) : null, next as Edit.Replacement),
+                ];
+                return Assemble(operand, string.Concat(pieces.Select(static piece => (piece.Gap is null ? "" : Edit.Operand.ToString()) + piece.Part?.Text)),
+                    pieces.SelectMany(static piece => piece.Gap is null ? piece.Part?.Operands ?? [] : (piece.Part?.Operands ?? []).Insert(0, piece.Gap)),
+                    [.. pieces.Select(static piece => piece.Part).OfType<Edit.Replacement>()]);
+            }
+
+            ImmutableArray<Edit.Replacement> copies = [.. replacement.Operands.Select(Splice)];
+            string text = Expand(replacement.Text, Edit.Operand, copies.Select(static copy => copy.Text));
+            return text.Length is 0 ? new Edit.Removal(edit.Target)
+                : Assemble(edit.Target, text, copies.SelectMany(static copy => copy.Operands), copies.Insert(0, replacement));
+        }
+
+        return [.. roots.Select(edit => Resolve(edit, edit.Target, [edit.Target]))];
+    }
+
+    private static Edit.Replacement Assemble(Location target, string text, IEnumerable<Location> operands, ImmutableArray<Edit.Replacement> sources)
+        => new(target, text, [.. operands]) {
+            Members = [.. sources.SelectMany(static source => source.Members)],
+            Rebound = [.. sources.SelectMany(static source => source.Rebound)],
+        };
+
+    private static IEnumerable<Edit> Outermost(ImmutableArray<Edit> edits)
+        => edits.Where(edit => !edits.Any(other => other.Target != edit.Target && Contains(other.Target, edit.Target)));
+
+    private static bool IsCopied(Edit inner, ImmutableArray<Edit> group)
+        => group.OfType<Edit.Replacement>().Any(outer => !ReferenceEquals(outer, inner) && outer.Operands.Any(operand => Contains(operand, inner.Target)));
 
     // --- [OVERLAPS]
 
@@ -136,17 +169,26 @@ internal static class TextChanges {
             ? outer.SourceSpan.Start < inner.SourceSpan.Start && inner.SourceSpan.Start < outer.SourceSpan.End
             : outer.SourceSpan.Contains(inner.SourceSpan));
 
-    internal static bool Overlap(Location left, Location right)
+    internal static bool HasOverlap(ImmutableArray<Edit> edits)
+        => edits.Length > 1 && edits.GroupBy(static edit => edit.Target.SourceTree).Any(static group => {
+            ImmutableArray<Location> targets = [.. group.Select(static edit => edit.Target).OrderBy(static location => location.SourceSpan)];
+            return targets.Zip(targets.Skip(1), Overlap).Any(static overlap => overlap);
+        });
+
+    private static bool Overlap(Location left, Location right)
         => left == right || Contains(left, right) || Contains(right, left) || (left.SourceTree == right.SourceTree && left.SourceSpan.OverlapsWith(right.SourceSpan));
 
-    private static bool Conflict(Edit edit, ImmutableArray<Edit> group, Edit other, ImmutableList<Edit> accepted, CancellationToken token)
-        => Overlap(edit.Target, other.Target) && !(edit is Edit.Removal && other is Edit.Removal)
-            && (edit.Target == other.Target || (!(Contains(edit.Target, other.Target) && IsInsideOperand(other, group, token))
-            && !(Contains(other.Target, edit.Target) && IsInsideOperand(edit, accepted, token))));
+    private static bool Conflict(ImmutableArray<Edit> left, ImmutableArray<Edit> right, CancellationToken token) {
+        bool Carries(Edit outer, Edit inner, ImmutableArray<Edit> group)
+            => Contains(outer.Target, inner.Target) && group.OfType<Edit.Replacement>().Any(copy => copy.Operands.Any(operand => Contains(operand, inner.Target)
+                && (operand != inner.Target || (inner is Edit.Replacement && IsPrimaryExpression(Render(inner, token).NewText!)))));
+        return left.Any(first => right.Any(second => Overlap(first.Target, second.Target) && first != second && !(first is Edit.Removal && second is Edit.Removal)
+            && (first.Target == second.Target || !(Carries(first, second, left) || Carries(second, first, right)))));
+    }
 
-    private static ImmutableArray<Edit> CombineRemovals(ImmutableList<Edit> edits, CancellationToken token)
+    private static ImmutableArray<Edit> CombineRemovals(ImmutableArray<Edit> edits, CancellationToken token)
         => [
-            .. edits.OfType<Edit.Replacement>(),
+            .. edits.OfType<Edit.Replacement>().Distinct(),
             .. edits.OfType<Edit.Removal>().GroupBy(static edit => edit.Target.SourceTree!).SelectMany(tree => CombineAdjacent(tree, token)),
         ];
 
@@ -198,11 +240,6 @@ internal static class TextChanges {
             ? removal
             : run;
     }
-
-    private static bool IsInsideOperand(Edit inner, IEnumerable<Edit> group, CancellationToken token)
-        => group.OfType<Edit.Replacement>().Any(outer => outer.Target != inner.Target && outer.Operands.Any(operand => Contains(operand, inner.Target)
-            && (operand != inner.Target || (inner is Edit.Replacement replacement && IsPrimaryExpression(string.Concat(replacement.Text.Split(Edit.Operand).Zip(
-                replacement.Operands.Select(location => location.SourceTree!.GetText(token).ToString(location.SourceSpan)).Append(""), static (literal, copy) => literal + copy)))))));
 
     private static bool IsPrimaryExpression(string text)
         => SyntaxFactory.ParseExpression(text + ".x") is MemberAccessExpressionSyntax { Expression.Span: var span } && span == new TextSpan(0, text.Length);

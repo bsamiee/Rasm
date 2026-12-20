@@ -17,7 +17,7 @@ static inline auto gaussian_weight(const T squared, const float sigma) -> T {
 
 static inline auto karis_weight(const float4 color) -> float { return 1.0F / (1.0F + metal::max(rec709_luma(color.rgb), 0.0F)); }
 
-static inline auto blur_average(const metal::float2x4 sum) -> float4 { return sum[0] / metal::max(sum[1], float4(FLT_MIN)); }
+static inline auto blur_average(const metal::float2x4 sum) -> float4 { return safe_div(float4(sum[0]), float4(sum[1])); }
 
 template <typename Tap>
 [[gnu::always_inline]] static inline auto blur_cubic(const Tap tap, const float2 grid, const float2 interval) -> float4 {
@@ -58,7 +58,7 @@ template <bool Upsample, typename Tap>
 template <bool Upsample, typename Tap>
 [[gnu::always_inline]] static inline auto blur_kawase(const Tap tap, const float2 position, const float2 spacing) -> float4 {
     const auto ring = kawase_ring<Upsample>([&](const float2 offset, const float weight) { return tap(position + offset, weight); }, -spacing);
-    return blur_average(Upsample ? ring : ring + tap(position, 4.0F));
+    return blur_average(ring + (Upsample ? metal::float2x4(0.0F) : tap(position, 4.0F)));
 }
 
 template <typename Sum, typename Spoke, typename Term>

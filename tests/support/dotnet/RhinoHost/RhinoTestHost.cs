@@ -58,8 +58,7 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
 
     public static async Task<T> RunAsync<T>(IO<T> effect) => (await RunSafeAsync(effect).ConfigureAwait(false)).ThrowIfFail();
 
-    public static IO<T> Bound<T>(IO<T> body)
-        => (IO.lift(static () => new RhinoProcess.HostSkin()).Bind(static skin => RhinoProcess.Bound(skin)).OnMainThread >> body.OnMainThread).Bracket();
+    public static IO<T> Bound<T>(IO<T> body) => (RhinoProcess.Bound().OnMainThread >> body.OnMainThread).Bracket();
 
     public static IO<T> Native<T>(IO<T> body) => (RhinoProcess.Native.OnMainThread >> body.OnMainThread).Bracket();
 

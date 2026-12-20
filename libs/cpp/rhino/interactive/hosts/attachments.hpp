@@ -67,7 +67,7 @@ auto focus(State& state, std::uint32_t document, scene::Clock::time_point now) -
 
 auto focused_input(unsigned int document) -> std::optional<Focused_input>;
 
-auto parse_value(const scene::List& list, std::uint32_t component, std::uint32_t format_index, const ON_wString& text, std::optional<const CRhinoDoc&> document)
+auto parse_value(const scene::List& list, const scene::Rows& rows, std::uint32_t component, std::uint32_t format_index, const ON_wString& text, std::optional<const CRhinoDoc&> document)
     -> std::expected<double, scene::Parse_error>;
 
 auto widgets_of(const State& state, const CRhinoObject& object) -> std::vector<rhino_handle>;

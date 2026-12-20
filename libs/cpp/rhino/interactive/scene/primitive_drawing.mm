@@ -190,17 +190,19 @@ auto point_style(const Look& look, bool visible) -> std::optional<ERhinoPointSty
 }
 
 auto draw_curve(CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, const Ink& ink, const Look& look, std::optional<CRhinoCacheHandle&> cache) -> void {
-    const std::array pattern{pixel_length(look, look.dash_on), pixel_length(look, look.dash_off)};
-    const bool dashed = pattern[0] > 0.0F && pattern[1] > 0.0F;
+    const auto pattern = look.dash.pixels(look.dpi) | std::ranges::to<std::vector>();
+    const float cycle = std::ranges::fold_left(pattern, 0.0F, std::plus{});
+    const bool dashed = cycle > 0.0F;
     const float thickness = pixel_length(look, look.width) + ink.spread;
     const rhino_style& row = look.row;
     const bool tapered = magic_enum::enum_flags_test(row.flags, rhino_style_flags_taper);
+    const bool dots = dashed && std::ranges::any_of(pattern | std::views::stride(2), [](float length) static { return length <= 0.0F; });
     const rhino_pen stated{
-        .pattern = dashed ? pattern.data() : nullptr,
-        .pattern_count = dashed ? pattern.size() : 0U,
+        .pattern = nullptr,
+        .pattern_count = 0U,
         .color = {.argb = values::argb_of(ink.color)},
         .halo = {.argb = ink.halo ? values::argb_of(*ink.halo->stroke) : 0U},
-        .cap = std::to_underlying(dashed ? ON::LineCapStyle::Flat : ON::LineCapStyle::Round),
+        .cap = std::to_underlying(dashed && !dots ? ON::LineCapStyle::Flat : ON::LineCapStyle::Round),
         .join = std::to_underlying(ON::LineJoinStyle::Round),
         .thickness_space = std::to_underlying(ON::coordinate_system::screen_cs),
         .pattern_offset = 0.0F,
@@ -215,9 +217,35 @@ auto draw_curve(CRhinoDisplayPipeline& pipeline, const ON_Curve& curve, const In
         .pattern_world_lengths = false,
         .reserved = {}
     };
-    const auto styled = (dashed || ink.halo || tapered) && pipeline.Engine() != nullptr ? viewport::make_pen(stated).value_or(nullptr) : nullptr;
     auto* const handle = cache ? &*cache : nullptr;
-    styled ? pipeline.Engine()->DrawCurve(curve, *styled, handle) : pipeline.DrawCurve(curve, ink.color, thickness, handle);
+    const auto paint = [&](CRhinoDisplayEngine& engine) {
+        const auto drawn = [&](std::span<const float> lengths, float offset, CRhinoCacheHandle* held) {
+            rhino_pen request = stated;
+            request.pattern = lengths.empty() ? nullptr : lengths.data();
+            request.pattern_count = lengths.size();
+            request.pattern_offset = offset;
+            const auto inked = [&](const CRhinoDisplayPen& pen) {
+                engine.DrawCurve(curve, pen, held);
+                return true;
+            };
+            return viewport::make_pen(request).transform([&](const auto& pen) { return pen && inked(*pen); }).value_or(false);
+        };
+        constexpr std::size_t pen_capacity = 8U;
+        const auto multiple = [&] {
+            float offset = 0.0F;
+            auto pairs = std::views::zip(pattern | std::views::stride(2), pattern | std::views::drop(1) | std::views::stride(2));
+            return std::ranges::fold_left(pairs, false, [&](bool painted, const auto& pair) {
+                const auto& [dash, gap] = pair;
+                const bool next = drawn(std::array{dash, cycle - dash}, -offset, nullptr);
+                offset += dash + gap;
+                return painted || next;
+            });
+        };
+        return !dashed ? drawn({}, 0.0F, handle) : pattern.size() <= pen_capacity ? drawn(pattern, 0.0F, handle) : multiple();
+    };
+    const auto engine = values::borrowed(pipeline.Engine());
+    const bool styled = (dashed || ink.halo || tapered) && engine && paint(*engine);
+    std::ranges::for_each(styled ? std::nullopt : std::optional{ink.color}, [&](ON_Color color) { pipeline.DrawCurve(curve, color, thickness, handle); });
 }
 
 auto draw_span(const Stroke& stroke, const ON_Interval& span, std::invocable<const ON_Curve&> auto draw) -> void {
@@ -406,7 +434,7 @@ auto draw_geometry(
     const auto outline = look.width > 0.0 ? painted(look.stroke, look.opacity) : std::nullopt;
     const auto solid = values::borrowed(built.solid.get());
     const auto draw_silhouette = [&](Solid& held, const ON_Color& color) {
-        const auto form = render_form(held, built.filled, document_of(reader.evaluation()));
+        const auto form = render_form(held, built.filled, document_of(reader.evaluation().view));
         const auto created = [&held](const ON_Brep& source) {
             auto object = std::make_unique<CRhinoBrepObject>();
             object->SetBrep(std::make_unique<ON_Brep>(source).release());
@@ -415,14 +443,24 @@ auto draw_geometry(
         };
         const auto silhouette = held.silhouette ? values::borrowed(held.silhouette.get()) : form.and_then(created);
         std::ranges::for_each(silhouette, [&](const CRhinoObject& object) {
-            const auto dashed = [&] {
+            auto lengths = look.dash.pixels<double>(1.0);
+            auto spans = lengths | std::ranges::to<std::vector>();
+            std::partial_sum(spans.begin(), spans.end(), spans.begin());
+            const double cycle = spans.empty() ? 0.0 : spans.back();
+            const auto rasterized = [&] {
                 constexpr unsigned int width = std::numeric_limits<UINT>::digits;
-                const auto period = static_cast<unsigned int>(std::clamp(std::round((look.dash_on + look.dash_off) * look.dpi), 2.0, static_cast<double>(width)));
-                const auto dash = static_cast<unsigned int>(std::clamp(std::round(look.dash_on * look.dpi), 1.0, static_cast<double>(period - 1U)));
-                return std::ranges::fold_left(
-                    std::views::indices(width) | std::views::stride(period), 0U, [mask = (1U << dash) - 1U](UINT bits, unsigned int index) { return bits | (mask << index); });
+                const auto period = static_cast<unsigned int>(std::clamp(std::round(cycle * look.dpi), 2.0, static_cast<double>(width)));
+                const auto pixel = [&](double at) { return static_cast<UINT>(std::round(at / cycle * static_cast<double>(period))); };
+                auto intervals = std::views::zip(lengths | std::views::stride(2), spans | std::views::stride(2));
+                const UINT mask = std::ranges::fold_left(intervals, 0U, [&](UINT bits, const auto& interval) {
+                    const auto& [span, end] = interval;
+                    const UINT from = std::min(pixel(end - span), period - 1U);
+                    const UINT to = std::clamp(pixel(end), from + 1U, period);
+                    return bits | ((std::numeric_limits<UINT>::max() >> (width - (to - from))) << from);
+                });
+                return std::ranges::fold_left(std::views::indices(width) | std::views::stride(period), 0U, [mask](UINT bits, UINT index) { return bits | (mask << index); });
             };
-            const UINT pattern = look.dash_on > 0.0 && look.dash_off > 0.0 ? dashed() : std::numeric_limits<UINT>::max();
+            const UINT pattern = cycle > 0.0 ? rasterized() : std::numeric_limits<UINT>::max();
             draw_layers(pipeline, halo_of(look), Layer{.spread = 0.0F, .stroke = color, .accent = color}, [&](const Layer& layer) {
                 pipeline.DrawSilhouette(&object, pixel_length(look, look.width) + layer.spread, *layer.stroke, pattern);
             });
@@ -439,7 +477,7 @@ auto draw_geometry(
     const bool faces = row.display == rhino_geometry_display_faces;
     const std::optional<ON_Color> wires = faces ? std::nullopt : outline;
     const auto draw_form = [&](Solid& held) {
-        const auto rendered = material ? render_form(held, built.filled, document_of(reader.evaluation())) : std::nullopt;
+        const auto rendered = material ? render_form(held, built.filled, document_of(reader.evaluation().view)) : std::nullopt;
         std::ranges::for_each(rendered, [&](const ON_Brep& brep) { shaded([&] { pipeline.DrawShadedBrep(&brep, &*material, &built.filled); }); });
         std::ranges::for_each(
             values::borrowed(held.form.get()), [&](const ON_Brep& form) { std::ranges::for_each(wires, [&](const ON_Color& wire) { pipeline.DrawBrep(&form, wire, 1, false, &held.wires); }); });
@@ -530,17 +568,14 @@ auto draw(Scene& state, const Reader& reader, std::uint32_t primitive, std::uint
             });
         },
         [&](const rhino_field& field) { draw_effect(state, reader, field, look, occlusion, view, pipeline); },
-        [&](const rhino_burst& burst) { draw_effect(state, reader, burst, look, view, pipeline); },
+        [&](const rhino_burst& burst) { draw_effect(state, reader, burst, built.anchor, look, view, pipeline); },
         [&](const rhino_inset& inset) {
             std::ranges::for_each(accepted(reader, primitive, Claim::inset) | std::views::filter([copy](const Candidate& held) { return held.run == copy; }),
                 [&](const Candidate& held) { draw_effect(state, reader, inset, held, look, view, pipeline); });
         },
-        [&](const rhino_image& image) {
-            std::ranges::for_each(values::borrowed(pipeline.Engine()),
-                [&](const CRhinoDisplayEngine& engine) { blit(reader.rows(), image, pipeline, rectangle_of(image_box_of(reader, image, engine.WorldToScreen(true))), look); });
-        },
+        [&](const rhino_image& image) { blit(reader.rows(), image, pipeline, rectangle_of(built.image_box(view.device * pipeline.ModelTransform(), look.dpi)), look); },
         [&](const rhino_uuid& item) {
-            std::ranges::for_each(object_of(values::borrowed<const CRhinoDoc>(pipeline.GeometrySource()), item), [&](const CRhinoObject& object) {
+            std::ranges::for_each(object_of(document_of(view), item), [&](const CRhinoObject& object) {
                 const ON_Xform placed = pipeline.ModelTransform();
                 pipeline.DrawObject(&object, &placed, painted(look.stroke, look.opacity).value_or(ON_Color::UnsetColor));
             });

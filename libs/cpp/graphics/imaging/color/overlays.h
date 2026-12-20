@@ -48,3 +48,27 @@ typedef struct Isolation_parameters {
 static_assert(sizeof(Hatch_geometry) == 16U && alignof(Hatch_geometry) == 4U);
 static_assert(sizeof(Contours_parameters) == 104U && alignof(Contours_parameters) == 8U);
 static_assert(sizeof(Isolation_parameters) == 80U && alignof(Isolation_parameters) == 8U);
+
+#ifdef __METAL_VERSION__
+
+// --- [OPERATIONS] ----------------------------------------------------------------------
+
+static inline auto hatch_coverage(const Hatch_geometry geometry, const float2 point, const float pitch) -> float {
+    const auto covered = [&] {
+        const float duty = metal::saturate(geometry.duty);
+        const float2 normal = rotation(geometry.turn) * float2(1.0F);
+        const float phase = metal::fract(metal::fract(metal::dot(point, normal) / pitch) + geometry.phase);
+        const float width = geometry.filter_width * metal::dot(metal::abs(normal), float2(1.0F)) / pitch;
+        const auto filtered = [&] {
+            const float span = metal::fract(width);
+            const float start = metal::fract(phase - metal::fract(width * 0.5F));
+            const float before_wrap = metal::min(span, 1.0F - start);
+            const float ink = metal::clamp(duty - start, 0.0F, before_wrap) + metal::min(span - before_wrap, duty);
+            return metal::saturate(duty + (ink - span * duty) / width);
+        };
+        return width <= FLT_EPSILON ? float(phase < duty) : metal::isfinite(width) ? filtered() : duty;
+    };
+    return pitch > 0.0F ? covered() : 0.0F;
+}
+
+#endif

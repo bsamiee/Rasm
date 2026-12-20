@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.ComponentModel.DataAnnotations;
 using PolyType.Abstractions;
 using Rasm.RhinoCommon.Documents;
 using Rasm.Skia.Editing.Properties;
@@ -7,12 +8,12 @@ namespace Rasm.Grasshopper.Ports;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class OptionPorts {
-    internal static Inlet Of<T>(Slot slot) where T : notnull
+internal sealed class OptionPorts(Slot slot) : IShapeReader<Inlet> {
+    public Inlet Read<T>() where T : notnull
         => !slot.Holds(typeof(T)) && StateShape.Of<T>().Source is IObjectTypeShape<T> { Constructor.IsPublic: true } shape
             && shape.Constructor.Accept(new OptionsConstructor<T>(slot.Within(typeof(T)), shape)) is Inlet inlet
             ? inlet
-            : Inlet.Failed(PortSet.Missing(slot, typeof(T)));
+            : Inlet.Failed(slot.Missing(typeof(T)));
 
     private delegate TBuffer Apply<TBuffer>(TBuffer buffer);
 
@@ -42,7 +43,7 @@ internal static class OptionPorts {
             OptionProperty<T, TBuffer> read = new(slot, Make([]), arguments);
             Seq<OptionPort<TBuffer>> writable = toSeq(shape.Properties).Choose(property => Optional(property.Accept(read) as OptionPort<TBuffer>)).Strict();
             Seq<OptionPort<TBuffer>> offered = writable.Filter(static option => option.Inlet.Errors.IsEmpty).Strict();
-            return new Inlet(PortSet.Placed(offered.Bind(static option => option.Inlet.Ports), new Placement.Optional(slot.Category(typeof(T)))),
+            return new Inlet(Slot.Placed(offered.Bind(static option => option.Inlet.Ports), new Placement.Optional(slot.Category(typeof(T)))),
                 at => offered.Traverse(option => option.Inlet.Read(at).Bind(value => Optional(value).Traverse(option.Assign).As())).As()
                     .Map(object? (options) => {
                         Seq<Apply<TBuffer>> initialize = options.Somes().Strict();
@@ -67,9 +68,9 @@ internal static class OptionPorts {
                     .Map(assign => {
                         Slot field = slot.Under(typeof(T), propertyShape.Name) with {
                             Fallback = Optional<object>(propertyShape.GetGetter()(ref example)),
-                            Range = Slot.RangeOf(propertyShape.MemberInfo),
+                            Range = Slot.RangeOf(propertyShape.AttributeProvider.GetCustomAttribute<RangeAttribute>(inherit: true)),
                         };
-                        return (object)new OptionPort<TBuffer>(PortSet.Plain(propertyShape.PropertyType.Type, field),
+                        return (object)new OptionPort<TBuffer>(Inlet.Plain(propertyShape.PropertyType.Type, field),
                             value => value is TPropertyType typed
                                 ? Fin.Succ<Apply<TBuffer>>(buffer => {
                                     assign(ref buffer, typed);

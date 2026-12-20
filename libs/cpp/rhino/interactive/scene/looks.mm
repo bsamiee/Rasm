@@ -73,6 +73,11 @@ auto style_fields(const Reader& reader, const rhino_style& row, rhino_style_stat
 auto resolve_look(const Reader& reader, const rhino_style& row, rhino_style_state state, std::optional<double> entry = std::nullopt) -> Look {
     const auto field = style_fields(reader, row, state, entry);
     const auto corner = [&field](std::size_t at) { return field([at](const rhino_state_style& styled) { return static_cast<double>(std::span{styled.corners}[at]); }); };
+    const auto dash_of = [&](rhino_style_state from) {
+        const std::span states{row.states};
+        return reader.rows().dash_of(states[from].dash).or_else([&] { return reader.rows().dash_of(states[rhino_style_state_idle].dash); }).value_or(std::span<const double>{});
+    };
+    const auto lengths = dash_of(state);
     return {
         .row = std::cref(row),
         .fill = field(&rhino_state_style::fill),
@@ -87,8 +92,7 @@ auto resolve_look(const Reader& reader, const rhino_style& row, rhino_style_stat
         .font_size = field(&rhino_state_style::font_size),
         .dpi = reader.evaluation().dpi,
         .halo_width = field(&rhino_state_style::halo_width),
-        .dash_on = field(&rhino_state_style::dash_on),
-        .dash_off = field(&rhino_state_style::dash_off)
+        .dash = {.lengths = lengths, .previous = entry ? dash_of(reader.list().changes[reader.part()].from) : lengths, .transition = entry.value_or(1.0)}
     };
 }
 

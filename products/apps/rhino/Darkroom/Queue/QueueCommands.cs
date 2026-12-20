@@ -1,17 +1,19 @@
 using System.Globalization;
 using Darkroom.Looks;
+using Darkroom.Queue.Planning;
+using Darkroom.Queue.Runs;
 using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.RhinoCommon.UI;
-using Rasm.Traversals;
-using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
+using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
-using Rhino;
+using Rasm.Traversals;
 using Rhino.DocObjects;
+using Rhino;
 
 namespace Darkroom.Queue;
 
@@ -97,18 +99,14 @@ internal static class QueueCommands {
                 static (menu, view) => menu with { Draft = Selected(menu, view) }) with {
                 Face = static (menu, view) => new Item<RenderView>((menu.Draft with { View = view, Name = None }).Label),
             },
-            Row.Choose<Menu, QueuedRender>("Edit", static menu => menu.Queue.Entries,
-                static (menu, entry) => menu with { Draft = entry }) with { Face = Entry },
+            EntryCommand("Edit", static (menu, entry) => menu with { Draft = entry }),
             Row.Change<Menu>("Save", static menu => menu with { Queue = menu.Queue.Replaced(menu.Draft) }),
-            Row.Choose<Menu, QueuedRender>("Remove", static menu => menu.Queue.Entries,
-                static (menu, entry) => menu with { Queue = menu.Queue.Removed(entry.Id) }) with { Face = Entry },
-            Row.Choose<Menu, QueuedRender>("Switch", static menu => menu.Queue.Entries,
-                static (menu, entry) => menu with { Queue = menu.Queue.Replaced(entry with { Active = !entry.Active }) }) with { Face = Entry },
-            Row.Choose<Menu, QueuedRender>("Duplicate", static menu => menu.Queue.Entries,
-                static (menu, entry) => menu with { Queue = menu.Queue.Duplicated(entry.Id) }) with { Face = Entry },
+            EntryCommand("Remove", static (menu, entry) => menu with { Queue = menu.Queue.Removed(entry.Id) }),
+            EntryCommand("Switch", static (menu, entry) => menu with { Queue = menu.Queue.Replaced(entry with { Active = !entry.Active }) }),
+            EntryCommand("Duplicate", static (menu, entry) => menu with { Queue = menu.Queue.Duplicated(entry.Id) }),
             .. Enum.GetValues<AnimationProperties.CaptureTypes>().Where(static kind => kind is not AnimationProperties.CaptureTypes.None)
                 .Select(kind => Row.Run<Menu>(kind.ToString(), menu => RenderQueue.AddedAnimation(doc, kind, menu.Draft).Map(unit))),
-            Row.Run<Menu>("Preflight", menu => QueueRun.Preflight(doc, menu.Queue).Bind(found =>
+            Row.Run<Menu>("Preflight", menu => QueueChecks.Preflight(doc, menu.Queue).Bind(found =>
                 found.Found.IsEmpty ? CommandRun.Tell(DarkroomWords.Write(LocalText.Culture, "Night.RenderCount", ("count", menu.Queue.Entries.Count(static entry => entry.Active))))
                     : found.Found.IterM(static finding => CommandRun.Tell(finding.Reason.Message)))),
             Row.Change<Menu>(nameof(RunAct.Now), static menu => menu with { Act = Some<RunAct>(new RunAct.Now(menu.Draft)) }),
@@ -125,18 +123,21 @@ internal static class QueueCommands {
             Row.Change<Menu>(nameof(RunAct.Continue), static menu => menu with { Act = Some<RunAct>(new RunAct.Continue()) }),
             Row.Change<Menu>(nameof(RunAct.Resume), static menu => menu with { Act = Some<RunAct>(new RunAct.Resume()) }),
             Row.Choose<Menu, QueuedRender>(nameof(RunAct.Retry), static menu => menu.Retryable,
-                static (menu, entry) => menu with { Act = Some<RunAct>(new RunAct.Retry(entry.Id)) }) with { Face = Entry },
+                static (menu, entry) => menu with { Act = Some<RunAct>(new RunAct.Retry(entry.Id)) }) with { Face = static (_, entry) => new(EntryTitle(entry)) },
             Row.Change<Menu>(nameof(RunAct.Stop), static menu => menu with { Act = Some<RunAct>(new RunAct.Stop()) }),
         ];
 
     private static QueuedRender Selected(Menu menu, RenderView view)
         => menu.Draft with { View = view, SourceId = menu.Queue.Sources.Find(source => source.View == view).Bind(static source => source.Id) };
 
-    private static Item<QueuedRender> Entry(Menu menu, QueuedRender entry) => new(entry.Active ? entry.Label : DarkroomWords.Write(LocalText.Culture, "Views.Disabled", ("view", entry.Label)));
+    private static Command<Menu> EntryCommand(string name, Func<Menu, QueuedRender, Menu> edit)
+        => Row.Choose<Menu, QueuedRender>(name, static menu => menu.Queue.Entries, edit) with { Face = static (_, entry) => new(EntryTitle(entry)) };
+
+    private static string EntryTitle(QueuedRender entry) => entry.Active ? entry.Label : DarkroomWords.Write("Views.Disabled", ("view", entry.Label));
 
     private static IO<Unit> Shown(RenderQueue queue)
         => IO.lift(() => queue.Entries.ToIterable().Iter((entry, index) => RhinoApp.WriteLine(DarkroomWords.Write(LocalText.Culture, "Views.Listed",
-            ("index", index + 1), ("view", entry.Active ? entry.Label : DarkroomWords.Write(LocalText.Culture, "Views.Disabled", ("view", entry.Label))))))).OnMainThread;
+            ("index", index + 1), ("view", EntryTitle(entry)))))).OnMainThread;
 
     // --- [MODELS]
 

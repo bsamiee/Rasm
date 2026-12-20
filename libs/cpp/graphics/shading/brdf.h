@@ -30,11 +30,12 @@ static_assert(__builtin_offsetof(metal_brdf_parameters, reserved) == 52U);
 #endif
 
 #ifdef __METAL_VERSION__
-#include <metal_stdlib>
-
+#include "geometry.h"
 #include "optics.h"
 
 namespace shading {
+
+constexpr constant float dielectric_f0 = 0.04F;
 
 struct Brdf_lobes {
     metal::float3x3 frame;
@@ -52,30 +53,8 @@ struct Brdf_lobes {
     float coat_width_squared;
 };
 
-static inline auto thin_film_reflectance(const float angle, const float3 optical) -> float3 {
-    const float cosine = metal::saturate(angle);
-    const float film_index = metal::max(1.001F, optical.y);
-    const float substrate_index = metal::max(1.001F, optical.z);
-    const float sine_squared = 1.0F - cosine * cosine;
-    const float film_cosine = metal::sqrt(1.0F - sine_squared / (film_index * film_index));
-    const float base_cosine = metal::sqrt(1.0F - sine_squared / (substrate_index * substrate_index));
-    const float2 front = float2(cosine, film_index * cosine);
-    const float2 film = float2(film_index * film_cosine, film_cosine);
-    const float2 back = float2(substrate_index * base_cosine, film_index * base_cosine);
-    const float2 boundary = float2(film.x, substrate_index * film_cosine);
-    const float2 first = (front - film) / (front + film);
-    const float2 second = (boundary - back) / (boundary + back);
-    const float2 sum_squared = first * first + second * second;
-    const float2 product = first * second;
-    const float path = 2.0F * film_index * optical.x * film_cosine;
-    const auto wavelength = [&](const uint band) {
-        const float lambda = optical_cie_d65_lambdas[band];
-        const float sigma = math_tau * path * optical_bandwidths[band] / (lambda * lambda);
-        const float phase = 2.0F * metal::fast::exp(-0.5F * sigma * sigma) * metal::fast::cospi(2.0F * path / lambda);
-        const float2 power = metal::saturate((sum_squared + product * phase) / (1.0F + product * product + product * phase));
-        return optical_cie_d65_weights[band] * (0.5F * (power.x + power.y));
-    };
-    return integrate_bands(wavelength, metal::make_integer_sequence<uint, optical_band_count>{});
+static inline auto thin_film_reflectance(const float cosine, const float3 optical) -> float3 {
+    return film_reflectance(cosine, float2(optical.x, metal::max(optical.y, 1.0F)), metal::max(optical.z, 1.0F), 0.0F, [](const float coated, const float) { return coated; });
 }
 
 static inline auto ggx_normal_distribution(const float3 half_vector, const float2 roughness) -> float {
@@ -84,39 +63,17 @@ static inline auto ggx_normal_distribution(const float3 half_vector, const float
     return half_vector.z > 0.0F ? M_1_PI_F / (roughness.x * roughness.y * quadratic * quadratic) : 0.0F;
 }
 
-static inline auto ggx_smith_visibility(const float3 view, const float3 light, const float2 alpha) -> float {
-    const float first = light.z * metal::fast::length(view * float3(alpha, 1.0F));
-    const float second = metal::max(view.z, 0.0F) * metal::fast::length(light * float3(alpha, 1.0F));
-    return 0.5F / metal::max(first + second, 1e-5F);
+static inline auto projected_smith(const float view_cosine, const float view_length, const float3 light, const float2 alpha) -> float {
+    const float light_length = metal::length(light * float3(alpha, 1.0F));
+    return safe_div(0.5F * light.z, metal::fma(light.z, view_length, view_cosine * light_length));
 }
 
-static inline auto ggx_isotropic_lobe(const float3 normal, const float3 view, const float3 base, const float roughness, const float4 source) -> float3 {
-#pragma METAL fp math_mode(safe)
-    const float3 light = safe_normalize(source.xyz);
-    const float n_dot_l = metal::dot(normal, light);
-    const auto lit = [&]() -> float3 {
-        const float3 half_vec = safe_normalize(view + light);
-        const float n_dot_v = metal::max(metal::dot(normal, view), 1e-4F);
-        const float n_dot_h = metal::saturate(metal::dot(normal, half_vec));
-        const float v_dot_h = metal::saturate(metal::dot(view, half_vec));
-        const float alpha = metal::max(0.02F, roughness * roughness);
-        const float broad = metal::min(metal::fast::sqrt(alpha * alpha + source.w * source.w), 1.0F);
-        const float a2 = broad * broad;
-        const float denom = n_dot_h * n_dot_h * (a2 - 1.0F) + 1.0F;
-        const float ndf = a2 * M_1_PI_F / metal::max(denom * denom, 1e-5F);
-        const float vis = 0.5F / metal::max(n_dot_l * metal::fast::sqrt(n_dot_v * n_dot_v * (1.0F - a2) + a2) + n_dot_v * metal::fast::sqrt(n_dot_l * n_dot_l * (1.0F - a2) + a2), 1e-5F);
-        const float3 fresnel = fresnel_schlick(v_dot_h, float3(0.04F));
-        const float3 diffuse = base * M_1_PI_F * (1.0F - fresnel);
-        return (diffuse + fresnel * (ndf * vis)) * metal::min(n_dot_l, 1.0F);
-    };
-    return n_dot_l > 0.0F ? lit() : float3(0.0F);
-}
-
-static inline auto make_brdf_lobes(const float3 normal, const float3 tangent, const float3 view, const metal_brdf_parameters material, const float dielectric_f0 = 0.04F) -> Brdf_lobes {
-    const metal::float3x3 frame = metal::float3x3(tangent, metal::cross(normal, tangent), normal);
-    const auto width = [](const float roughness) { return metal::max(0.0025F, roughness * roughness); };
+static inline auto make_brdf_lobes(
+    const float3 normal, const float3 tangent, const float3 view, const metal_brdf_parameters material, const float reflectance = dielectric_f0, const float minimum_alpha = 0.0025F) -> Brdf_lobes {
+    const metal::float3x3 frame = basis(normal, tangent);
+    const auto width = [&](const float roughness) { return metal::max(minimum_alpha, roughness * roughness); };
     const float alpha = width(material.roughness);
-    const float aspect = metal::sqrt(1.0F - 0.9F * metal::abs(material.anisotropy));
+    const float aspect = metal::sqrt(1.0F - 0.9F * metal::saturate(metal::abs(material.anisotropy)));
     const float2 stretched = material.anisotropy >= 0.0F ? float2(alpha / aspect, alpha * aspect) : float2(alpha * aspect, alpha / aspect);
     const float cloth_alpha = metal::max(0.2F, material.roughness);
     const float3 base(material.base_color);
@@ -125,13 +82,13 @@ static inline auto make_brdf_lobes(const float3 normal, const float3 tangent, co
     const float coat_alpha = width(material.coat_roughness);
     return {
         frame,
-        view * frame,
+        unit(view) * frame,
         metal::saturate(base),
         base * ((1.0F - metalness) * M_1_PI_F),
         metal::sqrt(metal::saturate(base)) * (sheen * (2.0F + 1.0F / cloth_alpha) * (0.5F * M_1_PI_F)),
-        float4(material.film_thickness, material.film_ior, material.substrate_ior, material.film_strength),
+        float4(material.film_thickness, material.film_ior, material.substrate_ior, metal::saturate(material.film_strength)),
         stretched * stretched,
-        dielectric_f0,
+        metal::saturate(reflectance),
         metalness,
         sheen,
         0.5F / cloth_alpha,
@@ -141,77 +98,86 @@ static inline auto make_brdf_lobes(const float3 normal, const float3 tangent, co
 }
 
 template <typename T>
-static inline auto film_adjusted_fresnel(const Brdf_lobes surface, const float cosine, const T f0, const T index, const T extinction) -> float3 {
-    const T bare = fresnel_schlick(cosine, f0);
-    return surface.film.w > 0.0F && surface.film.x > 0.0F && surface.film.y > 1.0F
-               ? metal::mix(float3(bare), film_interface_reflectance(cosine, surface.film.xy, index, extinction, bare), surface.film.w)
-               : float3(bare);
+static inline auto film_adjusted_fresnel(const float4 film, const float cosine, const T f0, const T index, const bool conductor) -> float3 {
+    const T bare = metal::select(T(0.0F), fresnel_schlick(cosine, f0), f0 > 0.0F);
+    const auto coated = [&] {
+        const T extinction = conductor ? metal::sqrt(4.0F * f0 / metal::max(1.0F - f0, FLT_EPSILON)) : T(0.0F);
+        return metal::mix(float3(bare), film_interface_reflectance(cosine, film.xy, index, extinction, bare), film.w);
+    };
+    return film.w > 0.0F && film.x > 0.0F && film.y > 1.0F ? coated() : float3(bare);
 }
 
 static inline auto dielectric_reflection(const Brdf_lobes surface, const float cosine) -> float3 {
-    return surface.metalness < 1.0F ? film_adjusted_fresnel(surface, cosine, surface.dielectric_f0, metal::max(surface.film.z, 1.0F), 0.0F) : float3(0.0F);
+    return surface.metalness < 1.0F ? film_adjusted_fresnel(surface.film, cosine, surface.dielectric_f0, metal::max(surface.film.z, 1.0F), false) : float3(0.0F);
 }
 
 static inline auto base_reflection(const Brdf_lobes surface, const float cosine, const float3 dielectric) -> float3 {
-    const auto conductor = [&] {
-        const float3 f0 = surface.conductor_f0;
-        const float3 extinction = metal::sqrt(4.0F * f0 / metal::max(1.0F - f0, FLT_EPSILON));
-        return film_adjusted_fresnel(surface, cosine, f0, float3(1.0F), extinction);
-    };
-    return surface.metalness > 0.0F ? metal::mix(dielectric, conductor(), surface.metalness) : dielectric;
+    return surface.metalness > 0.0F ? metal::mix(dielectric, film_adjusted_fresnel(surface.film, cosine, surface.conductor_f0, float3(1.0F), true), surface.metalness) : dielectric;
 }
 
-static inline auto coat_reflection(const float cosine) -> float { return fresnel_schlick(cosine, 0.04F); }
-
-static inline auto substrate_throughput(const Brdf_lobes surface, const float light_cosine) -> float {
-    return metal::mix(1.0F, (1.0F - coat_reflection(surface.view.z)) * (1.0F - coat_reflection(light_cosine)), surface.coat);
+static inline auto diffuse_throughput(const float view, const float light, const float f0) -> float {
+    const float forward = f0 > 0.0F ? 1.0F - fresnel_schlick(view, f0) : 1.0F;
+    const float reverse = f0 > 0.0F ? 1.0F - fresnel_schlick(light, f0) : 1.0F;
+    const float mean = f0 > 0.0F ? (1.0F - f0) * (20.0F / 21.0F) : 1.0F;
+    return safe_div(forward * reverse, mean);
 }
 
-static inline auto cloth_throughput(const Brdf_lobes surface, const float light_cosine) -> float {
-    const float grazing = metal::saturate(1.0F - metal::min(surface.view.z, light_cosine));
-    return 1.0F - surface.sheen * grazing * grazing;
+static inline auto layer_throughput(const Brdf_lobes surface, const float light) -> float2 {
+    const float grazing = metal::saturate(1.0F - metal::min(surface.view.z, light));
+    const float below_cloth = 1.0F - surface.sheen * grazing * grazing;
+    const float coat_transmission = (1.0F - fresnel_schlick(surface.view.z, dielectric_f0)) * (1.0F - fresnel_schlick(light, dielectric_f0));
+    return below_cloth * float2(metal::mix(1.0F, coat_transmission, surface.coat), surface.coat);
 }
 
-static inline auto cloth_reflection(const Brdf_lobes surface, const float light_cosine, const float half_cosine) -> float3 {
-    const float visibility = 4.0F * (light_cosine + surface.view.z - light_cosine * surface.view.z);
-    return surface.sheen > 0.0F ? surface.cloth * metal::fast::powr(metal::saturate(1.0F - half_cosine * half_cosine), surface.cloth_exponent) / metal::max(visibility, FLT_EPSILON) : float3(0.0F);
+static inline auto diffuse_and_sheen(const Brdf_lobes surface, const float3 light, const float3 half_vector, const float3 dielectric, const float substrate) -> float3 {
+    const float throughput = diffuse_throughput(surface.view.z, light.z, surface.dielectric_f0);
+    const float3 body = surface.diffuse * metal::min(float3(throughput), 1.0F - dielectric);
+    const float sin_squared = metal::saturate(metal::length_squared(half_vector.xy));
+    const float projected = safe_div(0.25F * light.z, metal::fma(-light.z, surface.view.z, light.z + surface.view.z));
+    const float3 cloth = surface.sheen > 0.0F ? surface.cloth * (metal::powr(sin_squared, surface.cloth_exponent) * projected) : float3(0.0F);
+    return metal::fma(body, float3(substrate * light.z), cloth);
 }
 
 static inline auto evaluate_brdf_lobe(const Brdf_lobes surface, const float4 source) -> float3 {
     const float3 view = surface.view;
-    const float3 light = safe_normalize(source.xyz) * surface.frame;
+    const float3 light = unit(source.xyz) * surface.frame;
     const auto facing = [&] {
         const float3 half_vector = safe_normalize(view + light);
         const float vo_h = metal::saturate(metal::dot(view, half_vector));
         const float3 dielectric = dielectric_reflection(surface, vo_h);
+        const float2 layers = layer_throughput(surface, light.z);
         const auto specular = [&](const float3 reflectance, const float2 width_squared) {
             const float2 alpha = metal::min(metal::sqrt(width_squared + source.w * source.w), 1.0F);
-            return reflectance * (ggx_normal_distribution(half_vector, alpha) * ggx_smith_visibility(view, light, alpha));
+            const float view_length = metal::length(view * float3(alpha, 1.0F));
+            return reflectance * (ggx_normal_distribution(half_vector, alpha) * projected_smith(view.z, view_length, light, alpha));
         };
-        const float3 base = surface.diffuse * (1.0F - dielectric) + specular(base_reflection(surface, vo_h, dielectric), surface.width_squared);
-        const float3 coat = surface.coat > 0.0F ? specular(float3(surface.coat * coat_reflection(vo_h)), float2(surface.coat_width_squared)) : float3(0.0F);
-        const float3 reflected = cloth_reflection(surface, light.z, half_vector.z) + cloth_throughput(surface, light.z) * (coat + substrate_throughput(surface, light.z) * base);
-        return reflected * metal::min(light.z, 1.0F);
+        const float3 base = specular(layers.x * base_reflection(surface, vo_h, dielectric), surface.width_squared);
+        const float3 coat = surface.coat > 0.0F ? specular(float3(layers.y * fresnel_schlick(vo_h, dielectric_f0)), float2(surface.coat_width_squared)) : float3(0.0F);
+        return base + coat + diffuse_and_sheen(surface, light, half_vector, dielectric, layers.x);
     };
     return light.z > 0.0F && view.z > 0.0F ? facing() : float3(0.0F);
 }
 
-template <typename Integrand>
-static inline auto hemisphere_quadrature(const Integrand sample) -> float3 {
-    constexpr uint sectors = 4U;
+static inline auto ggx_isotropic_lobe(const float3 normal, const float3 view, const float3 base, const float roughness, const float4 source) -> float3 {
+    return evaluate_brdf_lobe(make_brdf_lobes(normal, float3(0.0F), view, {.base_color = packed_float3(base), .roughness = roughness}, dielectric_f0, 0.02F), source);
+}
+
+template <typename Integrand, uint... Index>
+static inline auto hemisphere_quadrature(const Integrand sample, metal::integer_sequence<uint, Index...>) -> float3 {
     constexpr uint rings = 2U;
-    const auto tap = [&](const uint i) {
-        const float ring = float(i / sectors);
-        const float angle = math_tau / float(sectors) * (float(i % sectors) + ring / float(rings));
-        return sample(bearing(angle), (ring + 0.5F) / float(rings));
+    constexpr uint sectors = sizeof...(Index) / rings;
+    const auto tap = [&](const uint index) {
+        const float ring = float(index / sectors);
+        return sample(bearing(math_tau * (float(index % sectors) + 0.5F * ring) / float(sectors)), (ring + 0.5F) / float(rings));
     };
-    return integrate_bands(tap, metal::make_integer_sequence<uint, sectors * rings>{}) / float(sectors * rings);
+    return (... + tap(Index)) / float(sizeof...(Index));
 }
 
 template <typename Radiance>
 static inline auto environment_brdf_lobe(const Brdf_lobes surface, const Radiance incoming) -> float3 {
     const float3 view = surface.view;
     const auto reflected = [&] {
+        constexpr auto samples = metal::make_integer_sequence<uint, 8U>{};
         const auto incident = [&](const float3 light) { return incoming(surface.frame * light); };
         const auto microsurface = [&](const float2 alpha, const auto reflectance) {
             const float3 stretched = view * float3(alpha, 1.0F);
@@ -224,26 +190,28 @@ static inline auto environment_brdf_lobe(const Brdf_lobes surface, const Radianc
                 const float vo_h = metal::saturate(metal::dot(view, half_vector));
                 const float3 light = metal::reflect(-view, half_vector);
                 const auto lit = [&] {
-                    const float visibility = 2.0F * light.z * (view.z + length) * ggx_smith_visibility(view, light, alpha);
-                    return incident(light) * reflectance(light.z, vo_h) * (visibility * cloth_throughput(surface, light.z));
+                    const float visibility = 2.0F * (view.z + length) * projected_smith(view.z, length, light, alpha);
+                    return incident(light) * reflectance(layer_throughput(surface, light.z), vo_h) * visibility;
                 };
                 return light.z > 0.0F ? lit() : float3(0.0F);
-            });
+            }, samples);
         };
         const auto diffuse = [&] {
             return hemisphere_quadrature([&](const float2 azimuth, const float fraction) {
                 const float3 light(azimuth * metal::sqrt(fraction), metal::sqrt(1.0F - fraction));
                 const float3 half_vector = safe_normalize(view + light);
                 const float cosine = metal::saturate(metal::dot(view, half_vector));
-                const float3 body = surface.diffuse * (1.0F - dielectric_reflection(surface, cosine));
-                return (M_PI_F * incident(light)) * (cloth_reflection(surface, light.z, half_vector.z) + cloth_throughput(surface, light.z) * substrate_throughput(surface, light.z) * body);
-            });
+                const float3 response = diffuse_and_sheen(surface, light, half_vector, dielectric_reflection(surface, cosine), layer_throughput(surface, light.z).x);
+                return incident(light) * (M_PI_F / light.z) * response;
+            }, samples);
         };
-        const float3 body = microsurface(metal::min(metal::sqrt(surface.width_squared), 1.0F), [&](const float light_cosine, const float half_cosine) {
-            return substrate_throughput(surface, light_cosine) * base_reflection(surface, half_cosine, dielectric_reflection(surface, half_cosine));
+        const float3 body = microsurface(metal::min(metal::sqrt(surface.width_squared), 1.0F), [&](const float2 layers, const float half_cosine) {
+            return layers.x * base_reflection(surface, half_cosine, dielectric_reflection(surface, half_cosine));
         });
         const auto coated = [&] {
-            return microsurface(float2(metal::sqrt(surface.coat_width_squared)), [&](const float, const float half_cosine) { return float3(surface.coat * coat_reflection(half_cosine)); });
+            return microsurface(float2(metal::min(metal::sqrt(surface.coat_width_squared), 1.0F)), [&](const float2 layers, const float half_cosine) {
+                return float3(layers.y * fresnel_schlick(half_cosine, dielectric_f0));
+            });
         };
         const float3 diffuse_and_cloth = surface.metalness < 1.0F || surface.sheen > 0.0F ? diffuse() : float3(0.0F);
         return body + diffuse_and_cloth + (surface.coat > 0.0F ? coated() : float3(0.0F));

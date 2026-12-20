@@ -9,43 +9,17 @@ namespace Taraz.Rhino.RhinoCommon;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class ConstructedPlugInRule() : CompilationStartAnalyzer(Descriptors.ConstructedPlugIn) {
+public sealed class HostRegistrationRule() : CompilationStartAnalyzer(Descriptors.ConstructedPlugIn, Descriptors.UnusableRegistration) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
-        if (sdk.PlugIn is not { } plugIn) return [];
+        INamedTypeSymbol? plugIn = host.Type("T:Rhino.PlugIns.PlugIn");
+        if (plugIn is null && sdk.Document is null && sdk.Conduit is null) return [];
 
         INamedTypeSymbol? systemType = host.Type(typeof(Type));
         ImmutableArray<ISymbol> activators = [
             .. host.Members($"O:{typeof(Activator).FullName}.{nameof(Activator.CreateInstance)}").OfType<IMethodSymbol>()
                 .Where(method => method.TypeParameters.Length is 1 || (method.Parameters is [{ Type: var first }, ..] && IsSame(first, systemType))),
         ];
-
-        bool IsPlugIn(ITypeSymbol? type)
-            => type is not null && TraverseBreadthFirst<ITypeSymbol>([type], static constrained
-                => constrained is ITypeParameterSymbol parameter ? parameter.ConstraintTypes : [], SymbolEqualityComparer.Default)
-                .Any(constraint => InheritsFrom(constraint, plugIn));
-
-        return [
-            new AnalyzerAction.Operation([OperationKind.ObjectCreation, OperationKind.TypeParameterObjectCreation], (creation, _)
-                => IsPlugIn(creation.Type) ? [Diagnostic.Create(Descriptors.ConstructedPlugIn, creation.Syntax.GetLocation(), creation.Syntax)] : []),
-            new AnalyzerAction.MemberReference(activators, (operation, analysis)
-                => operation is IInvocationOperation call
-                    && ((call.TargetMethod.TypeArguments is [var argument] && IsPlugIn(argument))
-                        || (Argument(call, 0) is { } value && (SkipConversions(value) is ITypeOfOperation direct
-                            ? IsPlugIn(direct.TypeOperand)
-                            : host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value) is { IsEmpty: false } origins
-                                && origins.All(origin => origin is ITypeOfOperation { TypeOperand: var type } && IsPlugIn(type)))))
-                    ? [Diagnostic.Create(Descriptors.ConstructedPlugIn, call.Syntax.GetLocation(), call.Syntax)]
-                    : []),
-        ];
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class UnusableRegistrationRule() : CompilationStartAnalyzer(Descriptors.UnusableRegistration) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        RhinoCommonSymbols sdk = host.Table(static start => new RhinoCommonSymbols(start));
-        if (sdk.Document is null && sdk.Conduit is null) return [];
 
         ImmutableArray<ISymbol> load = host.Members("M:Rhino.PlugIns.PlugIn.OnLoad(System.String@)");
         ImmutableArray<ISymbol> successes = host.Members("F:Rhino.PlugIns.LoadReturnCode.Success");
@@ -57,6 +31,15 @@ public sealed class UnusableRegistrationRule() : CompilationStartAnalyzer(Descri
             "T:Rhino.DocObjects.Custom.CustomPointObject");
         INamedTypeSymbol? guid = host.Type(typeof(Guid));
         INamedTypeSymbol? identifier = host.Type(typeof(GuidAttribute));
+
+        bool IsPlugIn(ITypeSymbol? type)
+            => type is ITypeParameterSymbol parameter
+                ? TraverseBreadthFirst<ITypeSymbol>(parameter.ConstraintTypes, static constrained => constrained is ITypeParameterSymbol parent ? parent.ConstraintTypes : [], SymbolEqualityComparer.Default)
+                    .Any(constraint => InheritsFrom(constraint, plugIn))
+                : InheritsFrom(type, plugIn);
+
+        ImmutableArray<IOperation> Types(IOperation value, OperationAnalysisContext analysis)
+            => SkipConversions(value) is ITypeOfOperation direct ? [direct] : host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value);
 
         bool IsPanelConstructor(IMethodSymbol constructor)
             => constructor.DeclaredAccessibility is Accessibility.Public && constructor.Parameters switch {
@@ -99,12 +82,24 @@ public sealed class UnusableRegistrationRule() : CompilationStartAnalyzer(Descri
                 && type.GetMembers().All(static member => member.IsStatic || member is not (IFieldSymbol or IPropertySymbol or IEventSymbol)));
 
         return [
+            new AnalyzerAction.Operation([OperationKind.ObjectCreation, OperationKind.TypeParameterObjectCreation], (creation, _) => creation switch {
+                _ when IsPlugIn(creation.Type) => [Diagnostic.Create(Descriptors.ConstructedPlugIn, creation.Syntax.GetLocation(), creation.Syntax)],
+                IObjectCreationOperation { Constructor.IsImplicitlyDeclared: true, Type: INamedTypeSymbol type, Initializer: var initializer } when InheritsFrom(type, sdk.Conduit)
+                    && ExplicitParent(creation) is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation }
+                    && HasNoState(type) && initializer?.Initializers.Any(step
+                        => step is not ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var property }, Value.ConstantValue.Value: false }
+                        || !IsOneOf(property, enabled)) is not true
+                    => [Diagnostic.Create(Descriptors.UnusableRegistration, creation.Syntax.GetLocation(), creation.Syntax, type.Name, "is discarded without enabling it", "never draws it")],
+                _ => [],
+            }),
+            new AnalyzerAction.MemberReference(activators, (operation, analysis)
+                => operation is IInvocationOperation call && ((call.TargetMethod.TypeArguments is [var argument] && IsPlugIn(argument))
+                    || (Argument(call, 0) is { } value && Types(value, analysis) is { IsEmpty: false } origins
+                        && origins.All(origin => origin is ITypeOfOperation { TypeOperand: var type } && IsPlugIn(type))))
+                    ? [Diagnostic.Create(Descriptors.ConstructedPlugIn, call.Syntax.GetLocation(), call.Syntax)] : []),
             new AnalyzerAction.MemberReference(host.Members("O:Rhino.UI.Panels.RegisterPanel", "O:Rhino.UI.PanelSystem.Register"), (operation, analysis)
                 => operation is IInvocationOperation call && Argument(call, 1) is { } value
-                    ? (SkipConversions(value) is ITypeOfOperation direct
-                            ? [direct]
-                            : host.Flow(value, analysis.GetControlFlowGraph(), analysis.CancellationToken).ReachingDefinitions(value).OfType<ITypeOfOperation>())
-                        .Select(static type => type.TypeOperand).OfType<INamedTypeSymbol>().Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
+                    ? Types(value, analysis).OfType<ITypeOfOperation>().Select(static type => type.TypeOperand).OfType<INamedTypeSymbol>().Distinct<INamedTypeSymbol>(SymbolEqualityComparer.Default)
                         .Select(panel => PanelDefect(panel) is { } defect
                             ? Diagnostic.Create(Descriptors.UnusableRegistration, value.Syntax.GetLocation(),
                                 DisplayName(call.TargetMethod), panel.Name, defect, "rejects or cannot create the panel")
@@ -129,18 +124,6 @@ public sealed class UnusableRegistrationRule() : CompilationStartAnalyzer(Descri
                     ? [Diagnostic.Create(Descriptors.UnusableRegistration, call.Syntax.GetLocation(), $"{type.Name}.{method.Name}",
                         call.Syntax, "reads the document copy of the object", "cannot add it because it asks for the description first")]
                     : []),
-            .. sdk.Conduit is not null
-                ? [new AnalyzerAction.Operation([OperationKind.ObjectCreation], (operation, _)
-                    => operation is IObjectCreationOperation { Constructor.IsImplicitlyDeclared: true, Type: INamedTypeSymbol type, Initializer: var initializer } creation
-                        && InheritsFrom(type, sdk.Conduit)
-                        && ExplicitParent(creation) is IExpressionStatementOperation or ISimpleAssignmentOperation { Target: IDiscardOperation }
-                        && HasNoState(type) && initializer?.Initializers.Any(step
-                            => step is not ISimpleAssignmentOperation { Target: IPropertyReferenceOperation { Property: var property }, Value.ConstantValue.Value: false }
-                            || !IsOneOf(property, enabled)) is not true
-                        ? [Diagnostic.Create(Descriptors.UnusableRegistration, creation.Syntax.GetLocation(), creation.Syntax, type.Name,
-                            "is discarded without enabling it", "never draws it")]
-                        : [])]
-                : Array.Empty<AnalyzerAction>(),
         ];
     }
 }

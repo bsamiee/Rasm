@@ -29,36 +29,39 @@ public closed partial record Transfer : IConvertible<string> {
 
     private static (double White, double Peak, double Black, double HlgWhite) Levels(DynamicRange range) => (range.WhiteLuminance, range.MaxLuminance, range.MinLuminance, range.HlgWhiteLevel);
 
-    public ColorTransform Encode
+    public ColorTransform Encode => Transform(decode: false);
+
+    public ColorTransform Decode => Transform(decode: true);
+
+    private ColorTransform Transform(bool decode)
         => this switch {
             Linear => ColorTransform.Of([]),
-            Gamma gamma => new ColorTransform.Exponent(gamma.Offset > 0f ? ExponentStyle.MonCurveRev : ExponentStyle.BasicRev, new(gamma.Exponent), new(gamma.Offset)),
-            Log { Lower.IsNone: true } log => new ColorTransform.Log(log.Curve),
-            Log or Pq or Hlg or AcesCc => new ColorTransform.Transfer(this),
+            Gamma gamma => new ColorTransform.Exponent((gamma.Offset > 0f, decode) switch {
+                (true, true) => ExponentStyle.MonCurveFwd,
+                (true, false) => ExponentStyle.MonCurveRev,
+                (false, true) => ExponentStyle.BasicFwd,
+                (false, false) => ExponentStyle.BasicRev,
+            }, new(gamma.Exponent), new(gamma.Offset)),
+            Log { Lower.IsNone: true } log => new ColorTransform.Log(log.Curve, Inverted: decode),
+            Log or Pq or Hlg or AcesCc => new ColorTransform.Transfer(this, Inverted: decode),
         };
 
-    public ColorTransform Decode
-        => this switch {
-            Linear => ColorTransform.Of([]),
-            Gamma gamma => new ColorTransform.Exponent(gamma.Offset > 0f ? ExponentStyle.MonCurveFwd : ExponentStyle.BasicFwd, new(gamma.Exponent), new(gamma.Offset)),
-            Log { Lower.IsNone: true } log => new ColorTransform.Log(log.Curve, Inverted: true),
-            Log or Pq or Hlg or AcesCc => new ColorTransform.Transfer(this, Inverted: true),
-        };
+    internal (Func<float, float> Light, Func<float, float> Signal) Response => s_responses(this);
 
-    internal Option<(Func<float, float> Light, Func<float, float> Signal)> Response => s_responses(this);
-
-    private static readonly Func<Transfer, Option<(Func<float, float> Light, Func<float, float> Signal)>> s_responses =
-        memo<Transfer, Option<(Func<float, float>, Func<float, float>)>>(static transfer => transfer switch {
-            Gamma gamma => IccCurve.Of(gamma).Map(static curve => ((Func<float, float>)curve.Light, (Func<float, float>)curve.Signal)),
-            Pq { Range: var range } => Some<(Func<float, float>, Func<float, float>)>((signal => (float)RgbModels.Rec2100Pq.ToLinear(signal, range),
-                light => (float)RgbModels.Rec2100Pq.FromLinear(light, range))),
-            Hlg { Range: var range } => Some<(Func<float, float>, Func<float, float>)>((signal => (float)RgbModels.Rec2100Hlg.ToLinear(signal, range),
-                light => (float)RgbModels.Rec2100Hlg.FromLinear(light, range))),
-            AcesCc => Some<(Func<float, float>, Func<float, float>)>((static signal => (float)RgbModels.Acescc.ToLinear(signal),
-                static light => (float)RgbModels.Acescc.FromLinear(light))),
-            Log log => Some(log.Functions),
-            Linear => Some<(Func<float, float>, Func<float, float>)>((identity, identity)),
+    private static readonly Func<Transfer, (Func<float, float> Light, Func<float, float> Signal)> s_responses
+        = memo(static (Func<float, float> Light, Func<float, float> Signal) (Transfer transfer) => transfer switch {
+            Gamma gamma => GammaResponse(gamma),
+            Pq { Range: var range } => (signal => (float)RgbModels.Rec2100Pq.ToLinear(signal, range), light => (float)RgbModels.Rec2100Pq.FromLinear(light, range)),
+            Hlg { Range: var range } => (signal => (float)RgbModels.Rec2100Hlg.ToLinear(signal, range), light => (float)RgbModels.Rec2100Hlg.FromLinear(light, range)),
+            AcesCc => (static signal => (float)RgbModels.Acescc.ToLinear(signal), static light => (float)RgbModels.Acescc.FromLinear(light)),
+            Log log => log.Functions,
+            Linear => (identity, identity),
         });
+
+    private static (Func<float, float> Light, Func<float, float> Signal) GammaResponse(Gamma gamma) {
+        IccCurve curve = IccCurve.Of(gamma);
+        return (curve.Light, curve.Signal);
+    }
 
     // --- [TEXT]
 
@@ -76,8 +79,7 @@ public closed partial record Transfer : IConvertible<string> {
             Gamma gamma => gamma.Key.IfNone(() => gamma.Offset is 0f
                 ? string.Create(CultureInfo.InvariantCulture, $"{GammaForm}:{gamma.Exponent}")
                 : string.Create(CultureInfo.InvariantCulture, $"{GammaForm}:{gamma.Exponent}:{gamma.Offset}")),
-            Pq => string.Create(CultureInfo.InvariantCulture, $"{PqForm}:{Luminance.White}:{Luminance.Peak}:{Luminance.Black}:{Luminance.HlgWhite}"),
-            Hlg => string.Create(CultureInfo.InvariantCulture, $"{HlgForm}:{Luminance.White}:{Luminance.Peak}:{Luminance.Black}:{Luminance.HlgWhite}"),
+            Pq or Hlg => string.Create(CultureInfo.InvariantCulture, $"{(this is Pq ? PqForm : HlgForm)}:{Luminance.White}:{Luminance.Peak}:{Luminance.Black}:{Luminance.HlgWhite}"),
             AcesCc => "acescc",
             Log log => log.Key,
         };
@@ -87,8 +89,8 @@ public closed partial record Transfer : IConvertible<string> {
             : value.Split(':') switch {
                 [GammaForm, .. { Length: 1 or 2 } levels] => toSeq(levels).Traverse(Number<float>).As()
                     .Bind(static read => Gamma.Of(read[0], read.Tail.Head.IfNone(0f))).Map(static Transfer (gamma) => gamma),
-                [PqForm, .. { Length: >= 1 and <= 4 } levels] => from range in Display(levels) from pq in Pq.Of(range) select (Transfer)pq,
-                [HlgForm, .. { Length: >= 1 and <= 4 } levels] => from range in Display(levels) from hlg in Hlg.Of(range) select (Transfer)hlg,
+                [(PqForm or HlgForm) and var form, .. { Length: >= 1 and <= 4 } levels] => Display(levels)
+                    .Bind(range => form is PqForm ? Pq.Of(range).Map(static Transfer (pq) => pq) : Hlg.Of(range).Map(static Transfer (hlg) => hlg)),
                 [GammaForm or PqForm or HlgForm, ..] => Fault.Of(ImagingReason.Malformed, value),
                 _ => Fault.Of(ImagingReason.Missing, value),
             };

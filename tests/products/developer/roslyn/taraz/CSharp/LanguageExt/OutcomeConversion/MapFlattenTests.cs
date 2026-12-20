@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
-public sealed class MapFlattenTests : CodeFixVerifier<MapFlattenRule, CSharpCodeFix, CSharpCodeFixTest<MapFlattenRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class MapFlattenTests : CSharpRuleTest<MapFlattenRule> {
     [Fact]
     public Task RewritesAOneArgumentMapThenFlattenToBindAndKeepsIndexedOrForeignMap()
         => VerifyCodeFixAsync(

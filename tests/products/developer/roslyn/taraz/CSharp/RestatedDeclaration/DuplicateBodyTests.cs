@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
-public sealed class DuplicateBodyTests : CodeFixVerifier<DuplicateBodyRule, CSharpCodeFix, CSharpCodeFixTest<DuplicateBodyRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class DuplicateBodyTests : CSharpRuleTest<DuplicateBodyRule> {
     [Fact]
     public Task MatchesRenamedBindingsAndResolvedCalls()
         => VerifyAnalyzerAsync(

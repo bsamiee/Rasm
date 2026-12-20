@@ -1,5 +1,6 @@
 using System.Globalization;
 using NodaTime;
+using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 
 namespace Rasm.Storage.Records;
@@ -22,26 +23,14 @@ public sealed partial class StreamKey {
         => Fault.Unless(IsValid, StorageReason.Invalid, (Type: typeof(StreamKey), Value: this)).Map(_ => this);
 
     public static Fin<StreamKey> Parse(string value)
-        => Validate(value, CultureInfo.InvariantCulture, out StreamKey? item) is { } fault
-            ? fault
-            : item is { } held
-                ? held
-                : Fault.Of(StorageReason.Invalid, (Type: typeof(StreamKey), Value: value));
+        => value switch {
+            [StringEscape, .. var unescaped] => Events.Stream(unescaped),
+            _ when Guid.TryParse(value, CultureInfo.InvariantCulture, out Guid id) => Events.Stream(id),
+            _ => Events.Stream(value),
+        };
 
     public static Fault<StorageReason>? Validate(string? value, IFormatProvider? provider, out StreamKey? item) {
-        (Fault<StorageReason>? rejection, item) = Fault.Validate(
-            value,
-            static Fin<StreamKey> (text) => text switch {
-                _ when string.IsNullOrWhiteSpace(text) => Fault.Of(StorageReason.Invalid, (Type: typeof(StreamKey), Value: text)),
-                [StringEscape, .. var unescaped] => string.IsNullOrWhiteSpace(unescaped)
-                    ? Fault.Of(StorageReason.Invalid, (Type: typeof(StreamKey), Value: text))
-                    : new StreamKey(unescaped),
-                _ when Guid.TryParse(text, CultureInfo.InvariantCulture, out Guid id) => id == Guid.Empty
-                    ? Fault.Of(StorageReason.Invalid, (Type: typeof(StreamKey), Value: text))
-                    : new StreamKey(id),
-                _ => new StreamKey(text),
-            },
-            StorageReason.Invalid);
+        (Fault<StorageReason>? rejection, item) = Fault.Validate(value, Parse, StorageReason.Invalid);
         return rejection;
     }
 
@@ -74,7 +63,7 @@ public static class Events {
         where T : class
         => (
                 Fault.Unless(stream.IsValid && !events.IsEmpty, StorageReason.Invalid, (Stream: stream, Events: typeof(T), events.Count)),
-                Precondition.Validate(when, PreconditionSubset.EventAppend),
+                Precondition.Appending(when),
                 Fault.Unless(
                     !when.Exists(rule => rule is Precondition.AtVersion { Version: var version } && version > long.MaxValue - events.Count),
                     StorageReason.Invalid,
@@ -86,28 +75,14 @@ public static class Events {
 
     public static Operation<Seq<RecordedEvent<T>>> Read<T>(Option<StreamKey> stream = default, Seq<(string Kind, string Value)> tags = default, long fromSequence = 0,
         Option<int> limit = default) where T : class
-        => (
-                Fault.Unless(
-                    stream.ForAll(static key => key.IsValid) && fromSequence >= 0 && limit.ForAll(static count => count >= 1),
-                    StorageReason.Invalid,
-                    (Stream: stream, FromSequence: fromSequence, Limit: limit)),
-                ValidTags(tags))
-            .Apply(static (_, distinct) => distinct)
+        => (ValidRead(stream, tags, fromSequence), Fault.Unless(limit.ForAll(static count => count >= 1), StorageReason.Invalid, (Stream: stream, Limit: limit)))
+            .Apply(static (distinct, _) => distinct)
             .As()
             .Reading((target, distinct) => target.ReadEvents<T>(stream, distinct, fromSequence, limit));
 
     public static Operation<EventPage<T>> ReadPage<T>(int pageSize, Option<StreamKey> stream = default, Seq<(string Kind, string Value)> tags = default,
         long afterSequence = 0) where T : class
-        => (
-                Fault.Unless(
-                    stream.ForAll(static key => key.IsValid) && pageSize >= 1 && pageSize < int.MaxValue && afterSequence >= 0,
-                    StorageReason.Invalid,
-                    (Stream: stream, PageSize: pageSize, AfterSequence: afterSequence)),
-                ValidTags(tags))
-            .Apply(static (_, distinct) => distinct)
-            .As()
-            .Reading((target, distinct) => target.ReadEvents<T>(stream, distinct, afterSequence, Some(pageSize + 1))
-                .Then(rows => IO.lift(Paged(rows, pageSize, afterSequence))));
+        => Page<T>(pageSize, stream, afterSequence, ValidPage(pageSize, stream, tags, afterSequence));
 
     public static IO<EventHistoryOutcome<TState>> ConsumeHistory<T, TState>(
         Store store,
@@ -118,58 +93,43 @@ public static class Events {
         Seq<(string Kind, string Value)> tags = default,
         long afterSequence = 0,
         Option<int> maxPages = default,
-        Option<long> maxEvents = default) where T : class {
-        Fin<Seq<(string Kind, string Value)>> valid = (
-                Fault.Unless(
-                    stream.ForAll(static key => key.IsValid)
-                        && pageSize >= 1
-                        && pageSize < int.MaxValue
-                        && afterSequence >= 0
-                        && maxPages.ForAll(static limit => limit >= 1)
-                        && maxEvents.ForAll(static limit => limit >= 1),
-                    StorageReason.Invalid,
-                    (Stream: stream, PageSize: pageSize, AfterSequence: afterSequence, MaxPages: maxPages, MaxEvents: maxEvents)),
-                ValidTags(tags))
-            .Apply(static (_, distinct) => distinct)
+        Option<long> maxEvents = default) where T : class
+        => IO.lift((
+                ValidPage(pageSize, stream, tags, afterSequence),
+                Fault.Unless(maxPages.ForAll(static count => count >= 1) && maxEvents.ForAll(static count => count >= 1), StorageReason.Invalid, (maxPages, maxEvents)))
+            .Apply(static (distinct, _) => distinct)
+            .As()).Bind(distinct => +Monad.recur<IO, (EventHistoryOutcome<TState> Outcome, int Pages), EventHistoryOutcome<TState>>(
+                (new EventHistoryOutcome<TState>(initial, afterSequence, 0L, EndOfHistory: false), 0),
+                state =>
+                    from page in store.Run(Page<T>((int)long.Min(pageSize, maxEvents.IfNone(long.MaxValue) - state.Outcome.EventsRead), stream, state.Outcome.LastSequence, distinct))
+                    from next in page.Events.FoldM(state.Outcome.State, fold)
+                    let outcome = new EventHistoryOutcome<TState>(next, page.NextSequence, state.Outcome.EventsRead + page.Events.Count, EndOfHistory: !page.HasMore)
+                    let pages = state.Pages + 1
+                    select outcome.EndOfHistory || maxPages.Exists(cap => pages >= cap) || maxEvents.Exists(cap => outcome.EventsRead >= cap)
+                        ? Next.Done<(EventHistoryOutcome<TState> Outcome, int Pages), EventHistoryOutcome<TState>>(outcome)
+                        : Next.Loop<(EventHistoryOutcome<TState> Outcome, int Pages), EventHistoryOutcome<TState>>((outcome, pages))));
+
+    private static Operation<EventPage<T>> Page<T>(int size, Option<StreamKey> stream, long sequence, Fin<Seq<(string Kind, string Value)>> tags) where T : class
+        => tags.Reading((target, distinct) => target.ReadEvents<T>(stream, distinct, sequence, Some(size + 1)))
+            .MapFin(rows => {
+                Seq<RecordedEvent<T>> slice = rows.Take(size).Strict();
+                return Fault.Unless(
+                    rows.Zip(rows.Tail).ForAll(static pair => pair.First.Sequence < pair.Second.Sequence)
+                        && rows.Head.ForAll(first => first.Sequence > sequence),
+                    StorageReason.Corrupt,
+                    (Row: typeof(T), AfterSequence: sequence, rows.Count))
+                    .Map(_ => new EventPage<T>(slice, slice.Last.Map(static item => item.Sequence).IfNone(sequence), rows.Count > size));
+            });
+
+    private static Fin<Seq<(string Kind, string Value)>> ValidPage(int size, Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long sequence)
+        => (ValidRead(stream, tags, sequence), Fault.Unless(size is >= 1 and < int.MaxValue, StorageReason.Invalid, (Stream: stream, PageSize: size)))
+            .Apply(static (distinct, _) => distinct)
             .As();
 
-        return IO.lift(valid).Bind(distinct => Monad.recur<IO, (TState State, long Cursor, int Pages, long Read), EventHistoryOutcome<TState>>(
-            (initial, afterSequence, 0, 0L),
-            state => {
-                int take = maxEvents.Match(
-                    Some: cap => (int)long.Min(pageSize, cap - state.Read),
-                    None: () => pageSize);
-                return take <= 0 || maxPages.Exists(cap => state.Pages >= cap)
-                    ? IO.pure(Next.Done<(TState State, long Cursor, int Pages, long Read), EventHistoryOutcome<TState>>(
-                        new EventHistoryOutcome<TState>(state.State, state.Cursor, state.Read, EndOfHistory: false)))
-                    : from page in store.Run(ReadPage<T>(take, stream, distinct, state.Cursor))
-                      from nextState in page.Events.FoldM(state.State, fold)
-                      let nextRead = state.Read + page.Events.Count
-                      let nextPages = state.Pages + 1
-                      let reachedBound = maxPages.Exists(cap => nextPages >= cap) || maxEvents.Exists(cap => nextRead >= cap)
-                      select !page.HasMore || page.Events.IsEmpty
-                          ? Next.Done<(TState State, long Cursor, int Pages, long Read), EventHistoryOutcome<TState>>(
-                              new EventHistoryOutcome<TState>(nextState, page.NextSequence, nextRead, EndOfHistory: true))
-                          : reachedBound
-                              ? Next.Done<(TState State, long Cursor, int Pages, long Read), EventHistoryOutcome<TState>>(
-                                  new EventHistoryOutcome<TState>(nextState, page.NextSequence, nextRead, EndOfHistory: false))
-                              : Next.Loop<(TState State, long Cursor, int Pages, long Read), EventHistoryOutcome<TState>>(
-                                  (nextState, page.NextSequence, nextPages, nextRead));
-            }).As());
-    }
-
-    private static Fin<EventPage<T>> Paged<T>(Seq<RecordedEvent<T>> rows, int pageSize, long afterSequence) where T : class {
-        bool ordered = rows.Fold(
-            (Valid: true, Previous: afterSequence),
-            static (state, item) => (state.Valid && item.Sequence > state.Previous, item.Sequence)).Valid;
-        if (!ordered)
-            return Fault.Of(StorageReason.Corrupt, (Row: typeof(T), AfterSequence: afterSequence, rows.Count));
-
-        bool hasMore = rows.Count > pageSize;
-        Seq<RecordedEvent<T>> slice = hasMore ? rows.Take(pageSize).Strict() : rows;
-        long nextSequence = slice.Last.Map(static item => item.Sequence).IfNone(afterSequence);
-        return new EventPage<T>(slice, nextSequence, hasMore);
-    }
+    private static Fin<Seq<(string Kind, string Value)>> ValidRead(Option<StreamKey> stream, Seq<(string Kind, string Value)> tags, long sequence)
+        => (Fault.Unless(stream.ForAll(static key => key.IsValid) && sequence >= 0, StorageReason.Invalid, (Stream: stream, FromSequence: sequence)), ValidTags(tags))
+            .Apply(static (_, distinct) => distinct)
+            .As();
 
     private static Fin<Seq<(string Kind, string Value)>> ValidTags(Seq<(string Kind, string Value)> tags)
         => Fault

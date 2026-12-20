@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text.Json;
 using Rasm.Imaging.Pixels;
 
 namespace Rasm.Imaging.Procedural;
@@ -7,12 +8,12 @@ namespace Rasm.Imaging.Procedural;
 
 [SmartEnum<string>]
 public sealed partial class GridPattern {
-    public static readonly GridPattern Lines = new("lines");
-    public static readonly GridPattern Checker = new("checker");
-    public static readonly GridPattern Brick = new("brick");
-    public static readonly GridPattern Dots = new("dots");
-    public static readonly GridPattern Hexagon = new("hexagon");
-    public static readonly GridPattern Triangle = new("triangle");
+    public static readonly GridPattern Lines = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Lines)));
+    public static readonly GridPattern Checker = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Checker)));
+    public static readonly GridPattern Brick = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Brick)));
+    public static readonly GridPattern Dots = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Dots)));
+    public static readonly GridPattern Hexagon = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Hexagon)));
+    public static readonly GridPattern Triangle = new(JsonNamingPolicy.KebabCaseLower.ConvertName(nameof(Triangle)));
 }
 
 public sealed record BrickPattern(float RowHeight, float BrickWidth, float Offset, int OffsetFrequency, float Squash, int SquashFrequency, float MortarSize, float Band) {
@@ -34,13 +35,14 @@ public sealed record BrickPattern(float RowHeight, float BrickWidth, float Offse
         double magnitude = double.Abs(horizontal) + double.Abs(vertical) + double.Abs(axis.Z);
         double roundoff = 4d * (float.BitIncrement(1f) - 1d);
         double error = (magnitude * roundoff + 5d * float.ScaleB(1f, -126)) / (1d - roundoff);
-        float low = Down((double)Down(double.Min(horizontal, 0d) + double.Min(vertical, 0d) + axis.Z - error) / span);
-        float high = Up((double)Up(double.Max(horizontal, 0d) + double.Max(vertical, 0d) + axis.Z + error) / span);
-        const float Limit = -(float)int.MinValue;
-        return span > 0f && float.IsNormal(span) && float.IsFinite(offset) && Down((double)low + float.Min(offset, 0f)) > -Limit
-            && Up((double)high + float.Max(offset, 0f)) < Limit;
+        return span > 0f && float.IsNormal(span) && Within(1d) && Within(-1d);
 
-        static float Down(double value) => (float)value is var nearest && nearest > value ? float.BitDecrement(nearest) : nearest;
+        bool Within(double sign) {
+            double edge = double.Max(sign * horizontal, 0d) + double.Max(sign * vertical, 0d) + sign * axis.Z;
+            float index = Up((double)Up(edge + error) / span);
+            return Up(index + double.Max(sign * offset, 0d)) < -(float)int.MinValue;
+        }
+
         static float Up(double value) => (float)value is var nearest && nearest < value ? float.BitIncrement(nearest) : nearest;
     }
 }

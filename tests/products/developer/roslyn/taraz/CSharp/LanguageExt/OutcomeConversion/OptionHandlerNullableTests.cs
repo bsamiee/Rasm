@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
-public sealed class OptionHandlerNullableTests : CodeFixVerifier<OptionHandlerRule, CSharpCodeFix, CSharpCodeFixTest<OptionHandlerRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class OptionHandlerNullableTests : CSharpRuleTest<OptionHandlerRule> {
     [Fact]
     public Task ValueAndReferenceOptionsNeedDifferentNullConversions()
         => VerifyCodeFixAsync(

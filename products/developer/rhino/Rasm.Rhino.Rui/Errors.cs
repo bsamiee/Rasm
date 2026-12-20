@@ -1,3 +1,7 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Reflection;
+
 namespace Rasm.Rhino.Rui;
 
 // --- [ERRORS] --------------------------------------------------------------------------
@@ -25,4 +29,23 @@ internal sealed partial class RuiReason : IFaultReason {
     public static readonly RuiReason Linked = new("RUI0012", "links to a toolbar from a menu, which cannot show a toolbar flyout");
 
     public string Message { get; }
+
+    internal static (string Code, string Message)[] Diagnostics(Error error)
+        => [.. error.FoldM(static leaf => Seq((leaf is Fault<RuiReason> fault ? fault.Reason.IfNone(Failed).Key : Failed.Key, Described(leaf)))).As()];
+
+    private static readonly Option<string> s_repository = Repository(typeof(RuiReason).Assembly);
+
+    private static string Described(Error error) => string.Join(": ", Seq(error.Messages().ReplaceLineEndings(": ")) + Origin(error).ToSeq());
+
+    private static Option<string> Origin(Error error)
+        => from thrown in error.Causes().Choose(static cause => cause.Exception).Last
+           let frame = toSeq(new StackTrace(thrown, fNeedFileInfo: true).GetFrames())
+               .Choose(static frame => Optional(frame.GetMethod()).Map(method => (Frame: frame, Method: method)))
+               .Find(static held => Repository(held.Method.Module.Assembly).Exists(url => s_repository.Exists(own => string.Equals(own, url, StringComparison.Ordinal))))
+           select string.Join(" at ", Seq(thrown.GetType().FullName ?? thrown.GetType().Name) + frame.Map(static held => string.Join(" in ",
+               Seq($"{held.Method.DeclaringType}.{held.Method.Name}")
+               + Optional(held.Frame.GetFileName()).Map(file => string.Create(CultureInfo.InvariantCulture, $"{file}:line {held.Frame.GetFileLineNumber()}")).ToSeq())).ToSeq());
+
+    private static Option<string> Repository(Assembly assembly)
+        => toSeq(assembly.GetCustomAttributes<AssemblyMetadataAttribute>()).Find(static held => held.Key is "RepositoryUrl").Bind(static held => Optional(held.Value));
 }

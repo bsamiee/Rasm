@@ -1,5 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
+using System.Collections;
 using System.Globalization;
 using System.Numerics;
 using System.Numerics.Tensors;
@@ -37,7 +38,7 @@ public sealed partial class LutFormat {
             parts.Lattice.Map(lattice => string.Create(CultureInfo.InvariantCulture,
                 $"{Lut3DSize} {lattice.Size}\n{Bounded(Some(Lut3DInputRange).Filter(_ => both), lattice.DomainMinimum, lattice.DomainMaximum)}")).IfNone(""))
         select parts.Curve.Map(curve => new Section(head, curve.Data.Length, 3, at => curve.Data[at])).ToSeq()
-            + parts.Lattice.Map(lattice => new Section(both ? "" : head, lattice.Data.Length, 3, at => lattice.Data[at])).ToSeq());
+            + parts.Lattice.Map(lattice => new Section(both ? "" : head, lattice.Data.Length, 3, at => lattice.Data[at])).ToSeq(), shaped: true);
     public static readonly LutFormat Spi1d = Text("spi1d", ParseSpi1d, RenderSpi1d);
     public static readonly LutFormat Spi3d = Text("spi3d", static text =>
         from scan in Scan.Of(text, [SpiLut])
@@ -54,7 +55,7 @@ public sealed partial class LutFormat {
         let matrix = Homogeneous(values, 4)
         select (ColorTransform)new ColorTransform.Affine(matrix with { Translation = matrix.Translation / ushort.MaxValue }), RenderSpiMatrix);
     public static readonly LutFormat Autodesk = Text("3dl", Parse3dl, Render3dl);
-    public static readonly LutFormat CineSpace = Text("csp", ParseCsp, RenderCsp);
+    public static readonly LutFormat CineSpace = Text("csp", ParseCsp, RenderCsp, shaped: true);
     public static readonly LutFormat Clf = ProcessList(ProcessLists.Dialect.Clf);
     public static readonly LutFormat Ctf = ProcessList(ProcessLists.Dialect.Ctf);
     public static readonly LutFormat ColorCorrection = Correction("cc", []);
@@ -78,7 +79,7 @@ public sealed partial class LutFormat {
             fields.Iter(field => BinaryPrimitives.WriteInt32LittleEndian(file.AsSpan(field.Offset), field.Value));
             MemoryMarshal.Cast<float, Vector3>(lattice.Data).Into(MemoryMarshal.Cast<byte, uint>(file.AsSpan(DdsHeader)), default(SharedExponent));
             return file;
-        }).Bind(bytes => ImageFile.Sent(stream, bytes))));
+        }).Bind(bytes => ImageFile.Sent(stream, bytes))), writesShapedLattice: false);
 
     private const string Dds = "dds";
     private const int DdsHeader = 148;
@@ -109,6 +110,8 @@ public sealed partial class LutFormat {
 
     public Func<ColorTransform, string, FileMetadata, Fin<Func<Stream, IO<Unit>>>> Encode { get; }
 
+    internal bool WritesShapedLattice { get; }
+
     public static IO<ColorTransform> Read(string path)
         => (from bytes in IO.liftAsync(env => File.ReadAllBytesAsync(path, env.Token))
             let extension = Path.GetExtension(path)
@@ -125,12 +128,12 @@ public sealed partial class LutFormat {
     // --- [PROCESS_LISTS]
 
     private static LutFormat ProcessList(ProcessLists.Dialect dialect)
-        => Xml(dialect.Key, document => ProcessLists.Read(document, dialect), (table, name) => ProcessLists.Written(table, name, dialect));
+        => Xml(dialect.Key, document => ProcessLists.Read(document, dialect), (table, name) => ProcessLists.Written(table, name, dialect), shaped: true);
 
     private static LutFormat Correction(string key, Seq<string> ancestors) => Xml(key, ProcessLists.Corrected, (table, name) => ProcessLists.Correction(table, name, ancestors));
 
-    private static LutFormat Xml(string key, Func<XDocument, Fin<ColorTransform>> read, Func<ColorTransform, string, Option<XElement>> write)
-        => new(key, $".{key}", bytes => ProcessLists.Loaded(bytes).Bind(read), (table, name, _) => Written(write(table, name), key, ProcessLists.Saved));
+    private static LutFormat Xml(string key, Func<XDocument, Fin<ColorTransform>> read, Func<ColorTransform, string, Option<XElement>> write, bool shaped = false)
+        => new(key, $".{key}", bytes => ProcessLists.Loaded(bytes).Bind(read), (table, name, _) => Written(write(table, name), key, ProcessLists.Saved), shaped);
 
     // --- [CUBE]
 
@@ -195,21 +198,20 @@ public sealed partial class LutFormat {
             })));
 
     private static Fin<float[]> Placed(float[] rows, int size, Func<int, Option<int>> line) {
-        float[] samples = GC.AllocateUninitializedArray<float>(rows.Length / 2);
-        samples.AsSpan().Fill(float.NaN);
-        _ = Parallel.For(0, rows.Length / 6, row => Node(row).Iter(node => rows.AsSpan(6 * row + 3, 3).CopyTo(samples.AsSpan(3 * node))));
-        return TensorPrimitives.IsNaNAny(samples) ? Malformed() : samples;
+        int count = rows.Length / 6;
+        float[] samples = GC.AllocateUninitializedArray<float>(3 * count);
+        BitArray placed = new(count);
+        for (int row = 0; row < count; row++) {
+            Vector3 index = new(rows.AsSpan(6 * row, 3));
+            int node = Vector3.Clamp(Vector3.Truncate(index), Vector3.Zero, new Vector3(size - 1)) == index
+                ? ((int)index.Z * size + (int)index.Y) * size + (int)index.X : -1;
+            if (node < 0 || placed[node]) return Fault.Of(ImagingReason.Malformed, index, line(row + 2));
 
-        Error Malformed() {
-            int row = Enumerable.Range(0, rows.Length / 6).GroupBy(Node).SelectMany(static held => held.Skip(held.Key.IsSome ? 1 : 0)).Min();
-            return Fault.Of(ImagingReason.Malformed, new Vector3(rows.AsSpan(6 * row, 3)), line(row + 2));
+            placed[node] = true;
+            rows.AsSpan(6 * row + 3, 3).CopyTo(samples.AsSpan(3 * node));
         }
 
-        Option<int> Node(int row)
-            => new Vector3(rows.AsSpan(6 * row, 3)) switch {
-                var index when Vector3.Clamp(Vector3.Truncate(index), Vector3.Zero, new Vector3(size - 1)) == index => ((int)index.Z * size + (int)index.Y) * size + (int)index.X,
-                _ => None,
-            };
+        return samples;
     }
 
     private static Option<Seq<Section>> RenderSpiMatrix(ColorTransform table, string name)
@@ -287,8 +289,9 @@ public sealed partial class LutFormat {
                    held => held.Inputs[0] + (level - held.Outputs[0]) * (held.Inputs[1] - held.Inputs[0]) / (held.Outputs[1] - held.Outputs[0])))
                let domain = linear ? (reached(0f), reached(1f)) : s_unitDomain
                from body in cube ? Lattice(size, rows, domain) : Curve(rows, domain)
-               from shaper in Some(prelut.Channels.Map(static held => Sampled(held.Inputs, held.Outputs)))
-                   .Filter(_ => !linear && prelut.Channels.Exists(static held => !held.Inputs.AsSpan().SequenceEqual(held.Outputs)))
+               from shaper in Some(prelut.Channels)
+                   .Filter(channels => !linear && channels.Exists(static held => !held.Inputs.AsSpan().SequenceEqual(held.Outputs)))
+                   .Map(static channels => channels.Map(static held => Sampled(held.Inputs, held.Outputs)).Strict())
                    .Traverse(curves => Curve(Rows(ushort.MaxValue + 1, (row, channel) => curves[channel][row]),
                        (Across(prelut.Channels, static held => held.Inputs[0]), Across(prelut.Channels, static held => held.Inputs[^1]))))
                    .As()
@@ -348,7 +351,7 @@ public sealed partial class LutFormat {
     // --- [IMAGES]
 
     private static LutFormat Lookup(string key, Func<int, Option<int>> width, Func<int, int, int> run)
-        => new(key, ".png",
+        => new(key, RasterCodec.Png.Suffix,
             bytes => Try.lift(() => SixLabors.ImageSharp.Image.Load<RgbaVector>(bytes.Span)).Run()
                 .MapFail(error => Fault.Of(ImagingReason.Refused, key, inner: error)).Bind(image => {
                     using Image<RgbaVector> owned = image;
@@ -375,7 +378,7 @@ public sealed partial class LutFormat {
                             .AsSpan2D(edge, 4)[.., ..3]));
                 }))
                     .Bind(frame => new ImageFile.Raster(frame, Alpha: false, new RasterCodec.Png(Wide: true))
-                        .Write(metadata with { Fields = metadata.Fields.AddOrUpdate("Title", name) }, stream))));
+                        .Write(metadata with { Fields = metadata.Fields.AddOrUpdate("Title", name) }, stream))), writesShapedLattice: false);
 
     private static Fin<ColorTransform> ParseDds(ReadOnlyMemory<byte> bytes) {
         return from _ in Fault.Unless(bytes.Length >= DdsHeader && bytes.Span.StartsWith("DDS "u8) && bytes.Span[84..].StartsWith("DX10"u8),
@@ -462,16 +465,23 @@ public sealed partial class LutFormat {
         return reordered;
     }
 
+    internal static int TransposedIndex(int index, int edge) {
+        (int vertex, int component) = int.DivRem(index, 3);
+        (int outer, int other) = int.DivRem(vertex, edge * edge);
+        (int middle, int inner) = int.DivRem(other, edge);
+        return 3 * ((inner * edge + middle) * edge + outer) + component;
+    }
+
     // --- [TEXT]
 
-    private static LutFormat Text(string key, Func<Memory<char>, Fin<ColorTransform>> parse, Func<ColorTransform, string, Option<Seq<Section>>> render)
+    private static LutFormat Text(string key, Func<Memory<char>, Fin<ColorTransform>> parse, Func<ColorTransform, string, Option<Seq<Section>>> render, bool shaped = false)
         => new(key, $".{key}",
             bytes => {
                 using StreamReader reader = new(bytes.AsStream());
                 using MemoryOwner<char> text = MemoryOwner<char>.Allocate(bytes.Length);
                 return parse(text.Memory[..reader.ReadBlock(text.Span)]);
             },
-            (table, name, _) => Written(render(table, name), key, static (sections, stream) => Section.Written(sections, (text, token) => stream.WriteAsync(text, token))));
+            (table, name, _) => Written(render(table, name.ReplaceLineEndings(" ")), key, static (sections, stream) => Section.Written(sections, (text, token) => stream.WriteAsync(text, token))), shaped);
 
     internal static string Spaced(Vector3 value) => string.Create(CultureInfo.InvariantCulture, $"{value.X} {value.Y} {value.Z}");
 

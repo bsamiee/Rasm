@@ -30,11 +30,6 @@ namespace rhino::interactive::hosts {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-struct Indexed_field {
-    scene::Field field;
-    std::size_t index;
-};
-
 struct Binding {
     ON_UUID owner;
     unsigned int document;
@@ -100,6 +95,7 @@ private:
         unsigned int viewport;
         unsigned int frame;
         ON_2fPoint at;
+        ON_SHA1_Hash projection;
 
         auto operator==(const Mouse_key&) const -> bool = default;
     };
@@ -111,9 +107,9 @@ private:
 
     auto hit(const Overlay& owner, const CRhinoViewport& viewport, const Pointer_position& pointer, scene::Clock::time_point now) -> std::optional<Pointer_hit>;
 
-    auto on_pointer(const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now, auto work, std::invocable auto... built_in) -> void;
+    auto on_pointer(const CRhinoMouseEventArgs& mouse, auto work, std::invocable auto... built_in) -> void;
 
-    auto scroll(const CRhinoMouseEventArgs& mouse, scene::Clock::time_point now, std::invocable auto built_in, std::invocable<NSEvent*, Scroll_phase> auto decode) -> void;
+    auto scroll(const CRhinoMouseEventArgs& mouse, std::invocable auto built_in, std::invocable<NSEvent*, Scroll_phase> auto decode) -> void;
 
     auto on_key(Key_delivery delivery, unsigned int key, unsigned int flags, scene::Clock::time_point now) -> bool;
 
@@ -126,7 +122,7 @@ private:
 
 class Entry final : public CRhinoUserInterfaceTextBox, public values::Protected_region::Retire_node {
 public:
-    Entry(std::weak_ptr<Overlay> overlay, Part part, gestures::Hold held, scene::Field field, std::optional<std::size_t> index = std::nullopt) noexcept;
+    Entry(std::weak_ptr<Overlay> overlay, const Held_part& part, gestures::Hold held, scene::Field field) noexcept;
     Entry(Entry&&) = delete("an entry is a UI object Rhino holds at its address");
     auto operator=(Entry&&) -> Entry& = delete("an entry is a UI object Rhino holds at its address");
     ~Entry() override = default;
@@ -147,7 +143,7 @@ public:
 
     auto close(Overlay& overlay) -> void;
 
-    auto target() const noexcept -> Part { return target_; }
+    auto target() const noexcept -> Part_reference { return target_; }
 
 private:
     struct Reading {
@@ -167,10 +163,10 @@ private:
 
     auto step(double steps) -> void;
 
-    Part target_;
+    Part_reference target_;
     gestures::Hold held_;
+    std::shared_ptr<const scene::Rows> source_;
     scene::Field field_;
-    std::optional<std::size_t> index_;
     std::weak_ptr<Overlay> overlay_;
     ON_wString refusal_;
     bool asked_{};
@@ -191,23 +187,40 @@ public:
 
     auto shows(const CRhinoViewport& viewport) const -> bool;
 
-    auto lists() const [[clang::lifetimebound]] { return attached | std::views::transform(&Attached::list); }
+    auto lists() const {
+        return std::views::indices(attached_ ? attached_->size() : 0U)
+               | std::views::transform([attached = attached_](std::size_t index) -> const Attached& { return *(*attached)[index]; })
+               | std::views::filter([](const Attached& held) { return held.list != nullptr; })
+               | std::views::transform([](const Attached& held) { return held.list; });
+    }
 
     auto list_of(rhino_handle list) const -> std::shared_ptr<scene::List>;
 
     auto navigated() const -> bool {
-        return std::ranges::any_of(lists(), [](const std::shared_ptr<scene::List>& list) { return list->interaction.focused.has_value(); });
+        return focus.and_then([this](const Part_reference& part) { return part_of(part); })
+            .transform([](const Held_part& part) { return part.list->interaction.focused == part.index; })
+            .value_or(false);
     }
 
     auto part_of(Part part) const -> std::optional<Held_part> { return Held_part::at(list_of(part.list), part.part); }
+
+    auto part_of(const Part_reference& part) const -> std::optional<Held_part> {
+        const auto list = list_of(part.at.list);
+        return list ? part.index_in(*list).and_then([&](std::uint32_t index) { return Held_part::at(list, index); }) : std::nullopt;
+    }
+
+    auto focused() const -> std::optional<Part> {
+        return focus.and_then([this](const Part_reference& target) { return part_of(target); }).transform(&Held_part::part);
+    }
 
     auto has_secondary(const std::optional<Pointer_hit>& hit) const -> bool {
         return hit.and_then([this](const Pointer_hit& at) { return part_of(at.target); }).transform([](const Held_part& held) { return held.row().secondary.count != 0U; }).value_or(false);
     }
 
-    auto fields(Part part) const [[clang::lifetimebound]] {
+    auto fields(Part part, unsigned int viewport = 0U) const [[clang::lifetimebound]] {
         const auto held = part_of(part);
-        const auto serial = viewport_for(*this, focus_document).transform([](const CRhinoViewport& viewport) { return viewport.RuntimeSerialNumber(); }).value_or(binding.viewport);
+        const auto selected = [&] { return viewport_for(*this, focus_document).transform([](const CRhinoViewport& active) { return active.RuntimeSerialNumber(); }).value_or(binding.viewport); };
+        const auto serial = viewport != 0U ? viewport : selected();
         const auto view = held.and_then([serial](const Held_part& row) { return row.list->evaluation(serial); });
         const auto labels = view ? std::span<const scene::Candidate>{view->candidates} : std::span<const scene::Candidate>{};
         const double scale = view ? 1.0 / view->dpi : 1.0;
@@ -218,26 +231,18 @@ public:
                | std::views::transform(&scene::Anchor::fields)
                | std::views::join
                | std::views::filter([held](const scene::Field& field) { return !scene::is_locked(*held->rows, field.component); })
-               | std::views::enumerate
-               | std::views::transform([unscaled = ON_Xform::DiagonalTransformation(scale, scale, 1.0)](const auto& indexed) {
-                     const auto& [index, field] = indexed;
-                     auto scaled = field;
-                     scaled.box = ON_BoundingBox{unscaled * field.box.m_min, unscaled * field.box.m_max};
-                     return Indexed_field{.field = std::move(scaled), .index = static_cast<std::size_t>(index)};
+               | std::views::transform([unscaled = ON_Xform::DiagonalTransformation(scale, scale, 1.0)](scene::Field field) {
+                     field.box = ON_BoundingBox{unscaled * field.box.m_min, unscaled * field.box.m_max};
+                     return field;
                  });
     }
 
-    auto field_at(Part part, std::size_t index) const -> std::optional<Indexed_field>;
+    auto field_for(Part part, std::uint32_t component, unsigned int viewport) const -> std::optional<scene::Field>;
 
     auto with_list(rhino_handle list, std::invocable<scene::List&> auto work) const -> void {
         const std::shared_ptr<scene::List> held = list_of(list);
         std::ranges::for_each(values::borrowed(held.get()), std::move(work));
     }
-
-    struct Attached {
-        std::shared_ptr<scene::List> list;
-        std::size_t count;
-    };
 
     std::weak_ptr<scene::Scene> display;
     std::weak_ptr<const Overlays> siblings;
@@ -246,12 +251,19 @@ public:
     std::shared_ptr<Canvas> canvas;
     std::shared_ptr<Entry> entry;
     Gesture gesture;
-    std::optional<Part> focus;
+    std::optional<Part_reference> focus;
     std::optional<Pointer_position> pointer;
     __weak NSEvent* _Nullable consumed_key{};
     scene::Clock::time_point last_at{};
     unsigned int focus_document{};
-    std::vector<Attached> attached;
+
+private:
+    struct Attached {
+        std::shared_ptr<scene::List> list;
+        std::size_t count;
+    };
+
+    std::shared_ptr<const std::vector<std::shared_ptr<Attached>>> attached_{};
 };
 
 // --- [HOSTS]
@@ -288,7 +300,8 @@ auto adopt(const Binding& binding, const std::shared_ptr<CRhinoUserInterfaceObje
 
 auto retire(CRhinoUserInterfaceObject& object) -> bool;
 
-auto enter_value(Overlay& overlay, CRhinoDoc& document, Part part, std::optional<wchar_t> typed, scene::Clock::time_point now, std::optional<Indexed_field> offered = std::nullopt)
+auto enter_value(
+    Overlay& overlay, CRhinoDoc& document, Part part, std::optional<wchar_t> typed, scene::Clock::time_point now, std::optional<scene::Field> offered = std::nullopt, unsigned int viewport = 0U)
     -> std::expected<void, values::Rhino_error>;
 
 auto add_ui_object(scene::Scene& display, Overlays& overlays, rhino_handle list, const rhino_overlay& overlay, scene::Clock::time_point now) -> std::expected<rhino_handle, values::Rhino_error>;

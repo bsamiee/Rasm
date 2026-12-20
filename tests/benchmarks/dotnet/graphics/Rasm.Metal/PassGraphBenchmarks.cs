@@ -7,15 +7,9 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
+using Rasm.Metal.Passes;
 
 namespace Rasm.Metal.Benchmarks;
-
-// --- [TYPES] ---------------------------------------------------------------------------
-
-public enum PassGraphRegime {
-    Fused,
-    RetainedLook,
-}
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
@@ -30,44 +24,40 @@ public class PassGraphBenchmarks {
     [Params(4, 12, 24)]
     public int Stages { get; init; }
 
-    [ParamsAllValues]
-    public PassGraphRegime Regime { get; init; }
+    [Params(false, true)]
+    public bool RetainsIntermediates { get; init; }
 
     [GlobalSetup]
     public void Prepare() {
-        (_pass, _readings) = Regime switch {
-            PassGraphRegime.Fused => (FusedChain(Stages), Seq<PixelPass.Measured>()),
-            PassGraphRegime.RetainedLook => RetainedLook(Stages),
-        };
-        PassGraph probe = new(static source => throw new InvalidOperationException(source.ToString()), None);
-        Seq<(Node Node, bool Required)> identified = probe.Identified(_pass, _readings).ThrowIfFail();
-        DigestValidator.Require(nameof(Compile), identified.Count is 1 && identified[0].Required == (Regime is PassGraphRegime.RetainedLook));
+        (_pass, _readings) = RetainsIntermediates ? RetainedLook(Stages) : (FusedChain(Stages), []);
+        PassGraph probe = Lower(_pass);
+        Seq<(Node Node, bool Required)> identified = probe.Identified();
+        DigestValidator.Require(nameof(Compile), identified.Count is 1 && identified[0].Required == RetainsIntermediates);
         _contents = HashMap((identified[0].Node.Digest, (UInt128)DeterministicLcg.DefaultSeed));
-        Seq<Node> compiled = probe.Compiled(_pass, _contents, static _ => None, _readings).ThrowIfFail();
+        Seq<Node> compiled = probe.Compiled(_contents, static _ => None);
         _expectedNodes = compiled.Count;
-        DigestValidator.Require(nameof(Compile), Regime switch {
-            PassGraphRegime.Fused => _expectedNodes is 2,
-            PassGraphRegime.RetainedLook => _expectedNodes > Stages,
-        });
+        DigestValidator.Require(nameof(Compile), RetainsIntermediates ? _expectedNodes > Stages : _expectedNodes is 2);
         _expectedDigest = DigestValidator.RequireNonZeroDigest(
             nameof(Compile), DigestValidator.HashSpan([.. compiled.Map(static node => node.Digest)]));
     }
 
     [Benchmark]
-    public int Compile() {
-        PassGraph graph = new(static source => throw new InvalidOperationException(source.ToString()), None);
-        _ = graph.Identified(DigestValidator.Required(_pass), _readings).ThrowIfFail();
-        return graph.Compiled(DigestValidator.Required(_pass), _contents, static _ => None, _readings).ThrowIfFail().Count;
-    }
+    public int Compile() => Compiled().Count;
 
     [GlobalCleanup]
     public void Verify() {
-        PassGraph graph = new(static source => throw new InvalidOperationException(source.ToString()), None);
-        _ = graph.Identified(DigestValidator.Required(_pass), _readings).ThrowIfFail();
-        Seq<Node> compiled = graph.Compiled(DigestValidator.Required(_pass), _contents, static _ => None, _readings).ThrowIfFail();
+        Seq<Node> compiled = Compiled();
         DigestValidator.RequireEqual(nameof(Compile), _expectedNodes, compiled.Count);
         DigestValidator.RequireEqual(
             nameof(Compile), _expectedDigest, DigestValidator.HashSpan([.. compiled.Map(static node => node.Digest)]));
+    }
+
+    private PassGraph Lower(PixelPass root) => PassGraph.Lowered(root, _readings, static source => throw new InvalidOperationException(source.ToString())).ThrowIfFail();
+
+    private Seq<Node> Compiled() {
+        PassGraph graph = Lower(DigestValidator.Required(_pass));
+        _ = graph.Identified();
+        return graph.Compiled(_contents, static _ => None);
     }
 
     private static PixelPass FusedChain(int stages) {

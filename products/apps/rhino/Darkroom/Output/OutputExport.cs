@@ -6,6 +6,7 @@ using Darkroom.Looks;
 using Rasm.Storage.Files;
 using Rasm.Imaging.Color;
 using Rasm.Imaging.Effects;
+using Rasm.Imaging.Effects.Optics;
 using Rasm.Imaging.Files;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
@@ -14,6 +15,7 @@ using Rasm.Imaging.Quantization;
 using Rasm.Imaging.Tone;
 using Rasm.Imaging.Warping;
 using Rasm.Metal;
+using Rasm.Metal.Pipelines;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Files;
@@ -33,8 +35,6 @@ using Wacton.Unicolour;
 namespace Darkroom.Output;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-internal sealed record ReferenceChoice(ReferencePreset Preset, Option<ReferenceDistribution> Distribution = default, [property: Range(0, int.MaxValue)] int Seed = 0);
 
 internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f, [property: Range(0f, 16f)] float High = 8f,
     [property: Range(2, 65536)] int Samples = 4096) {
@@ -60,7 +60,9 @@ internal sealed record LegendChoice([property: Range(-24f, 0f)] float Low = -16f
 }
 
 internal closed record OutputExport {
-    internal sealed record Lut(EffectLut Table) : OutputExport;
+    internal sealed record Lut(EffectLut Table) : OutputExport {
+        internal static Lut Default { get; } = new(new EffectLut().BoundedBy(PixelExtent.Validated(TexturePool.MaximumExtent, TexturePool.MaximumExtent).ThrowIfFail()));
+    }
     internal sealed record StMap : OutputExport;
     internal sealed record Reference(ReferenceChoice Choice) : OutputExport;
     internal sealed record Legend(LegendChoice Choice) : OutputExport;
@@ -91,7 +93,7 @@ internal closed record OutputExport {
                 select written,
         });
 
-    public IO<Seq<string>> OmittedForLut(RhinoDoc doc, EffectChain stack) => this is Lut ? LutGraph(doc, stack).Map(graph => Omitted(stack, graph)) : IO.pure(Seq<string>());
+    public IO<Seq<string>> OmittedForLut(RhinoDoc doc, EffectChain stack) => this is Lut ? LutGraph(doc, stack).Map(Omitted) : IO.pure(Seq<string>());
 
     public IO<Unit> WriteTo(RhinoDoc doc, EffectChain stack, FilePath path, FileWriteMode mode) => FilePublication.Write(path, stream => Encoded(doc, stack, stream), mode);
 
@@ -102,11 +104,10 @@ internal closed record OutputExport {
         => this switch {
             Lut { Table: var table } =>
                 from graph in LutGraph(doc, stack)
-                from reported in report.Traverse(tell => Omitted(stack, graph) is { IsEmpty: false } omitted ? tell(omitted) : unitIO).As()
+                from reported in report.Traverse(tell => Omitted(graph) is { IsEmpty: false } omitted ? tell(omitted) : unitIO).As()
                 from baked in table.Baked(graph)
                 from metadata in OutputTarget.Metadata(doc)
-                from plugin in IO.lift(static () => Session.PlugIn)
-                from encode in IO.lift(table.Format.Encode(baked, plugin.Name, metadata))
+                from encode in IO.lift(table.Format.Encode(baked, metadata.Software.IfNone(string.Empty), metadata))
                 from written in encode(stream)
                 select written,
             StMap =>
@@ -114,21 +115,22 @@ internal closed record OutputExport {
                 from shown in IO.lift(window.Map(view.Cropped).IfNone(() => view))
                 from extent in IO.lift(PixelExtent.Validated(shown.Pixels.Width, shown.Pixels.Height))
                 from coordinates in Coordinates(view, stack, extent, window)
-                from metadata in OutputTarget.Metadata(doc, Some(shown))
-                let mapped = metadata with { Fields = metadata.Fields.Add(nameof(StMap), "R=U G=V B=valid A=valid; pixel centers; lower-left UV origin") }
-                from written in new ImageFile.Exr([new ExrLayer<PixelFrame>(None, coordinates, ExrChannels.Rgba)], OutputDepth.Float32, ExrCompression.Zip, Multipart: false)
-                    .Write(mapped, stream)
+                from written in Exr(doc, stream, coordinates, ExrChannels.Rgba, metadata => metadata with {
+                    Fields = metadata.Fields.Add(nameof(StMap), "R=U G=V B=valid A=valid; pixel centers; lower-left UV origin"),
+                }, Some(shown))
                 select written,
             Reference { Choice: var choice } =>
                 from extent in Framed(doc)
-                from frame in ReferenceScene.Rendered(choice, extent)
-                from metadata in OutputTarget.Metadata(doc)
-                from written in new ImageFile.Exr(
-                    [new ExrLayer<PixelFrame>(None, frame, ExrChannels.Rgb)],
-                    OutputDepth.Float32, ExrCompression.Zip, Multipart: false).Write(ReferenceScene.Described(choice, metadata), stream)
+                from frame in choice.Rendered(extent)
+                from written in Exr(doc, stream, frame, ExrChannels.Rgb, choice.Described)
                 select written,
             Legend => IO.fail<Unit>(Fault.Of(DarkroomReason.Missing, this)),
         };
+
+    private static IO<Unit> Exr(RhinoDoc doc, Stream stream, PixelFrame pixels, ExrChannels channels, Func<FileMetadata, FileMetadata> described,
+        Option<CameraView> camera = default)
+        => OutputTarget.Metadata(doc, camera).Bind(metadata => new ImageFile.Exr([new ExrLayer<PixelFrame>(None, pixels, channels)],
+            OutputDepth.Float32, ExrCompression.Zip, Multipart: false).Write(described(metadata), stream));
 
     internal static Seq<Effect<LensProfile>> Lenses(EffectChain stack)
         => toSeq(stack.Effects.OfType<Effect<LensProfile>>()).Filter(static lens => lens.Runs).Strict();
@@ -177,10 +179,7 @@ internal closed record OutputExport {
            from graph in stack.Graph(new PixelPass.Frame(), context, run.Files)
            select graph;
 
-    private static Seq<string> Omitted(EffectChain stack, EffectGraph graph) {
-        HashSet<Guid> included = toHashSet(graph.Steps.Choose(step => Conversions.Present(step.Effect.Kind.Stage <= graph.Through && step.Color.IsSome, step.Effect.Id)));
-        return stack.Effects.Filter(effect => effect.Runs && !included.Contains(effect.Id)).Map(static effect => effect.Kind.Name).Distinct().Strict();
-    }
+    private static Seq<string> Omitted(EffectGraph graph) => graph.Omitted.Map(static effect => effect.Kind.Name).Distinct().Strict();
 
     private static IO<Unit> Printed(RhinoDoc doc, EffectChain stack, LegendChoice choice)
         => from run in DarkroomEffect.Definition.Run(Some(doc), stack)
@@ -194,7 +193,7 @@ internal closed record OutputExport {
     // --- [COMMANDS]
 
     public static Seq<CommandDefinition> Commands { get; } = [
-        Asked("DarkroomExportLut", "Export.LutPrompt", new EffectLut(), static table => new Lut(table)),
+        Asked("DarkroomExportLut", "Export.LutPrompt", Lut.Default.Table, static table => new Lut(table)),
         Asked("DarkroomExportStMap", "Export.StMapPrompt", new StMap(), static map => map),
         Asked("DarkroomExportReference", "Export.ReferencePrompt", new ReferenceChoice(ReferencePreset.Softbox), static choice => new Reference(choice)),
         Asked("DarkroomFalseColorLegend", "Export.LegendPrompt", new LegendChoice(), static choice => new Legend(choice)),

@@ -1,6 +1,4 @@
 using System.Diagnostics;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -19,28 +17,6 @@ using Rasm.Traversals;
 namespace Rasm.Databases;
 
 // --- [MODELS] --------------------------------------------------------------------------
-
-internal sealed record NoticePayload([property: JsonPropertyName("k")] string Value, [property: JsonPropertyName("o")] ChangeKind Kind) {
-    internal static string Encoded(string value, ChangeKind kind) => JsonSerializer.Serialize(new NoticePayload(value, kind), NoticeJson.Default.NoticePayload);
-
-    internal static ChangeNotice Decoded(string channel, string payload, Instant at)
-        => payload is ""
-            ? new ChangeNotice(channel, "", ChangeKind.Invalidated, None, at)
-            : Try.lift(() => JsonSerializer.Deserialize(payload, NoticeJson.Default.NoticePayload))
-                .Run()
-                .ToOption()
-                .Bind(Optional)
-                .Filter(static held => Enum.IsDefined(held.Kind))
-                .Map(held => held.Kind switch {
-                    ChangeKind.Channel => new ChangeNotice(channel, "", held.Kind, held.Value, at),
-                    ChangeKind.Upserted or ChangeKind.Deleted or ChangeKind.Invalidated or ChangeKind.Renamed => new ChangeNotice(channel, held.Value, held.Kind, None, at),
-                })
-                .IfNone(() => new ChangeNotice(channel, "", ChangeKind.Channel, payload, at));
-}
-
-[JsonSourceGenerationOptions(UseStringEnumConverter = true, RespectNullableAnnotations = true, RespectRequiredConstructorParameters = true)]
-[JsonSerializable(typeof(NoticePayload))]
-internal sealed partial class NoticeJson : JsonSerializerContext;
 
 public closed record HostedStoreStatus {
     public sealed record Pending : HostedStoreStatus;
@@ -72,46 +48,29 @@ public interface IHostedStoreReadiness {
 
 // --- [TELEMETRY] -----------------------------------------------------------------------
 
-file sealed record TelemetryContribution(
-    Seq<string> TraceSources = default,
-    Seq<string> Meters = default,
-    bool NpgsqlTracing = false,
-    bool NpgsqlMetrics = false,
-    bool RedisTracing = false,
-    bool FusionTracing = false,
-    bool FusionTraceMemory = false,
-    bool FusionTraceDistributed = false,
-    bool FusionTraceBackplane = false,
-    bool FusionMetrics = false,
-    bool FusionMetricMemory = false,
-    bool FusionMetricDistributed = false,
-    bool FusionMetricBackplane = false);
+file readonly record struct CacheLevels(bool Memory, bool Distributed, bool Backplane) {
+    internal CacheLevels Combined(CacheLevels other) => new(Memory || other.Memory, Distributed || other.Distributed, Backplane || other.Backplane);
+}
 
-file sealed record HostedProvider(Func<IServiceProvider, Option<CacheTiers>, StoreAddress> Bind, TelemetryContribution Telemetry);
+file sealed record TelemetryPlan(Seq<string> TraceSources = default, Seq<string> Meters = default, bool Postgres = false,
+    bool Redis = false, Option<CacheLevels> CacheTraces = default, Option<CacheLevels> CacheMetrics = default) {
+    internal TelemetryPlan Combined(TelemetryPlan other)
+        => new((TraceSources + other.TraceSources).Distinct().Strict(), (Meters + other.Meters).Distinct().Strict(),
+            Postgres || other.Postgres, Redis || other.Redis, Levels(CacheTraces, other.CacheTraces), Levels(CacheMetrics, other.CacheMetrics));
 
-file sealed record HostedStoreEntry(IHostedStoreReadiness Readiness);
+    private static Option<CacheLevels> Levels(Option<CacheLevels> left, Option<CacheLevels> right)
+        => left.Match(Some: first => Some(right.Fold(first, static (basis, additional) => basis.Combined(additional))), None: () => right);
+}
+
+file sealed record HostedProvider(Func<IServiceProvider, Option<CacheTiers>, StoreAddress> Bind, TelemetryPlan Telemetry);
 
 file sealed class TelemetryRegistry {
-    private readonly System.Collections.Generic.HashSet<string> _sources = [with(StringComparer.Ordinal)];
-    private readonly System.Collections.Generic.HashSet<string> _meters = [with(StringComparer.Ordinal)];
-    private bool _npgsqlTracing;
-    private bool _npgsqlMetrics;
-    private bool _redisTracing;
-    private bool _fusionTracing;
-    private bool _fusionTraceMemory;
-    private bool _fusionTraceDistributed;
-    private bool _fusionTraceBackplane;
-    private bool _fusionMetrics;
-    private bool _fusionMetricMemory;
-    private bool _fusionMetricDistributed;
-    private bool _fusionMetricBackplane;
+    private TelemetryPlan _plan = new();
 
-    internal static TelemetryRegistry For(IServiceCollection services) {
-        for (int index = 0; index < services.Count; index++) {
-            if (services[index] is { ServiceType: var type, ImplementationInstance: TelemetryRegistry existing } && type == typeof(TelemetryRegistry))
-                return existing;
-        }
+    internal static TelemetryRegistry For(IServiceCollection services)
+        => services.Select(static descriptor => descriptor.ImplementationInstance).OfType<TelemetryRegistry>().FirstOrDefault() ?? Create(services);
 
+    private static TelemetryRegistry Create(IServiceCollection services) {
         TelemetryRegistry created = new();
         _ = services
             .AddSingleton(created)
@@ -120,54 +79,31 @@ file sealed class TelemetryRegistry {
         return created;
     }
 
-    internal void Register(IServiceCollection services, string executionSource, TelemetryContribution plan) {
-        _ = _sources.Add(executionSource);
-        foreach (string source in plan.TraceSources)
-            _ = _sources.Add(source);
-        foreach (string meter in plan.Meters)
-            _ = _meters.Add(meter);
-        _npgsqlTracing |= plan.NpgsqlTracing;
-        _npgsqlMetrics |= plan.NpgsqlMetrics;
-        _fusionTracing |= plan.FusionTracing;
-        _fusionTraceMemory |= plan.FusionTraceMemory;
-        _fusionTraceDistributed |= plan.FusionTraceDistributed;
-        _fusionTraceBackplane |= plan.FusionTraceBackplane;
-        _fusionMetrics |= plan.FusionMetrics;
-        _fusionMetricMemory |= plan.FusionMetricMemory;
-        _fusionMetricDistributed |= plan.FusionMetricDistributed;
-        _fusionMetricBackplane |= plan.FusionMetricBackplane;
-        if (plan.RedisTracing && !_redisTracing) {
-            _redisTracing = true;
-            _ = services.ConfigureOpenTelemetryTracerProvider(static builder => builder.AddRedisInstrumentation());
-        }
+    internal void Register(IServiceCollection services, string executionSource, TelemetryPlan plan) {
+        _ = plan.Redis && !_plan.Redis
+            ? services.ConfigureOpenTelemetryTracerProvider(static builder => builder.AddRedisInstrumentation())
+            : services;
+        _plan = _plan.Combined(plan with { TraceSources = plan.TraceSources.Add(executionSource) });
     }
 
     private void ConfigureTracing(TracerProviderBuilder builder) {
-        foreach (string source in _sources)
-            _ = builder.AddSource(source);
-        if (_npgsqlTracing)
-            _ = builder.AddNpgsql();
-        if (_fusionTracing) {
-            _ = builder.AddFusionCacheInstrumentation(options => {
-                options.IncludeMemoryLevel = _fusionTraceMemory;
-                options.IncludeDistributedLevel = _fusionTraceDistributed;
-                options.IncludeBackplane = _fusionTraceBackplane;
-            });
-        }
+        _ = builder.AddSource([.. _plan.TraceSources]);
+        _ = _plan.Postgres ? builder.AddNpgsql() : builder;
+        _ = _plan.CacheTraces.Iter(levels => builder.AddFusionCacheInstrumentation(options => {
+            options.IncludeMemoryLevel = levels.Memory;
+            options.IncludeDistributedLevel = levels.Distributed;
+            options.IncludeBackplane = levels.Backplane;
+        }));
     }
 
     private void ConfigureMetrics(MeterProviderBuilder builder) {
-        foreach (string meter in _meters)
-            _ = builder.AddMeter(meter);
-        if (_npgsqlMetrics)
-            _ = builder.AddNpgsqlInstrumentation();
-        if (_fusionMetrics) {
-            _ = builder.AddFusionCacheInstrumentation(options => {
-                options.IncludeMemoryLevel = _fusionMetricMemory;
-                options.IncludeDistributedLevel = _fusionMetricDistributed;
-                options.IncludeBackplane = _fusionMetricBackplane;
-            });
-        }
+        _ = builder.AddMeter([.. _plan.Meters]);
+        _ = _plan.Postgres ? builder.AddNpgsqlInstrumentation() : builder;
+        _ = _plan.CacheMetrics.Iter(levels => builder.AddFusionCacheInstrumentation(options => {
+            options.IncludeMemoryLevel = levels.Memory;
+            options.IncludeDistributedLevel = levels.Distributed;
+            options.IncludeBackplane = levels.Backplane;
+        }));
     }
 }
 
@@ -337,7 +273,7 @@ public static class StoreHosting {
 
     extension(IServiceProvider provider) {
         public Seq<HostedStoreReadiness> GetHostedStoreReadiness()
-            => toSeq(provider.GetServices<HostedStoreEntry>().Select(static entry => entry.Readiness.Snapshot())).Strict();
+            => toSeq(provider.GetServices<HostedStoreBinding>().Select(static entry => entry.Snapshot())).Strict();
     }
 
     extension(IServiceCollection services) {
@@ -365,50 +301,36 @@ public static class StoreHosting {
             object registration = new();
             object bindingKey = new();
             ExecutionPolicy execution = policy.Fold(new ExecutionPolicy(Trace: s_source), static (seed, stated) => stated with { Trace = stated.Trace || seed.Trace });
+            static Option<CacheLevels> CacheSignal(ValkeyAddress address)
+                => address.Mode is ValkeyMode.Cache ? Some(new CacheLevels(Memory: false, Distributed: true, Backplane: false)) : None;
+
             HostedProvider descriptor = address switch {
                 PostgresAddress postgres => new HostedProvider(
                     (provider, _) => postgres with { Loggers = Optional(provider.GetService<ILoggerFactory>()) },
-                    new TelemetryContribution(
-                        TraceSources: [s_marten.ActivitySource.Name],
-                        Meters: [s_marten.Meter.Name],
-                        NpgsqlTracing: true,
-                        NpgsqlMetrics: true)),
+                    new TelemetryPlan([s_marten.ActivitySource.Name], [s_marten.Meter.Name], Postgres: true)),
                 IClickHouseHostedAddress clickHouse => new HostedProvider(
                     (provider, _) => clickHouse.WithLoggers(Optional(provider.GetService<ILoggerFactory>())),
-                    new TelemetryContribution(TraceSources: [clickHouse.ActivitySourceName])),
-                ValkeyAddress { Mode: ValkeyMode.Cache } valkey => new HostedProvider(
-                    (provider, _) => valkey with {
-                        Loggers = Optional(provider.GetService<ILoggerFactory>()),
-                        Tracing = Optional(provider.GetService<StackExchangeRedisInstrumentation>()),
-                    },
-                    new TelemetryContribution(
-                        RedisTracing: true,
-                        FusionTracing: true,
-                        FusionTraceDistributed: true,
-                        FusionMetrics: true,
-                        FusionMetricDistributed: true)),
+                    new TelemetryPlan(TraceSources: [clickHouse.ActivitySourceName])),
                 ValkeyAddress valkey => new HostedProvider(
                     (provider, _) => valkey with {
                         Loggers = Optional(provider.GetService<ILoggerFactory>()),
                         Tracing = Optional(provider.GetService<StackExchangeRedisInstrumentation>()),
                     },
-                    new TelemetryContribution(RedisTracing: true)),
+                    new TelemetryPlan(
+                        Redis: true,
+                        CacheTraces: CacheSignal(valkey),
+                        CacheMetrics: CacheSignal(valkey))),
                 TieredCacheAddress tiered => new HostedProvider(
                     (provider, shared) => tiered with {
                         Shared = shared,
                         Loggers = Optional(provider.GetService<ILoggerFactory>()),
                         Tracing = Optional(provider.GetService<StackExchangeRedisInstrumentation>()),
                     },
-                    new TelemetryContribution(
-                        RedisTracing: tiered.Distributed.IsSome || tiered.Invalidation.IsSome,
-                        FusionTracing: true,
-                        FusionTraceDistributed: true,
-                        FusionTraceBackplane: tiered.Invalidation.IsSome,
-                        FusionMetrics: true,
-                        FusionMetricMemory: true,
-                        FusionMetricDistributed: tiered.Distributed.IsSome,
-                        FusionMetricBackplane: tiered.Invalidation.IsSome)),
-                _ => new HostedProvider((_, _) => address, new TelemetryContribution()),
+                    new TelemetryPlan(
+                        Redis: tiered.Distributed.IsSome || tiered.Invalidation.IsSome,
+                        CacheTraces: new CacheLevels(Memory: false, Distributed: true, tiered.Invalidation.IsSome),
+                        CacheMetrics: new CacheLevels(Memory: true, tiered.Distributed.IsSome, tiered.Invalidation.IsSome))),
+                _ => new HostedProvider((_, _) => address, new TelemetryPlan()),
             };
             TelemetryRegistry.For(services).Register(services, execution.Trace.IfNone(s_source).Name, descriptor.Telemetry);
 
@@ -425,7 +347,7 @@ public static class StoreHosting {
                 .AddKeyedSingleton(bindingKey, (provider, _) => new HostedStoreBinding(key, provider.GetRequiredKeyedService<StoreHost>(registration)))
                 .AddSingleton<IHostedService>(provider => provider.GetRequiredKeyedService<HostedStoreBinding>(bindingKey))
                 .AddKeyedSingleton<IHostedStoreReadiness>(name, (provider, _) => provider.GetRequiredKeyedService<HostedStoreBinding>(bindingKey))
-                .AddSingleton(provider => new HostedStoreEntry(provider.GetRequiredKeyedService<HostedStoreBinding>(bindingKey)))
+                .AddSingleton(provider => provider.GetRequiredKeyedService<HostedStoreBinding>(bindingKey))
                 .AddKeyedSingleton(name, (provider, _) => provider.GetRequiredKeyedService<StoreHost>(registration).ResolveStore());
 
             if (exposeHybrid)

@@ -49,11 +49,11 @@ public sealed record PipelineDefinition(Guid Id, string Name) {
 
     public unsafe IO<Unit> Register()
         => Native.Register(this, this, (session, context, handle) => Native.Sent(Name, name => {
-            (rhino_pipeline_stage_flags observed, rhino_pipeline_stage_flags replaced) = toSeq(Stages.Keys).Fold(
+            (rhino_pipeline_stage_flags observed, rhino_pipeline_stage_flags replaced) = Stages.AsIterable().Fold(
                 (Observed: rhino_pipeline_stage_flags.none, Replaced: rhino_pipeline_stage_flags.none),
-                (flags, stage) => Stages[stage].Action switch {
-                    StageAction.Observe => (flags.Observed | (rhino_pipeline_stage_flags)stage.Key, flags.Replaced),
-                    StageAction.Replace => (flags.Observed, flags.Replaced | (rhino_pipeline_stage_flags)stage.Key),
+                (flags, entry) => entry.Value.Action switch {
+                    StageAction.Observe => (flags.Observed | (rhino_pipeline_stage_flags)entry.Key.Key, flags.Replaced),
+                    StageAction.Replace => (flags.Observed, flags.Replaced | (rhino_pipeline_stage_flags)entry.Key.Key),
                 });
             rhino_pipeline pipeline = new() {
                 id = Id,

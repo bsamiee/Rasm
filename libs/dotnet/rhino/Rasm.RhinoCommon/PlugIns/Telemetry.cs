@@ -45,8 +45,7 @@ file sealed class CommandWindowLoggerProvider : ILoggerProvider {
 
     private readonly Channel<string> _lines = Channel.CreateBounded<string>(new BoundedChannelOptions(capacity: 256) { SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest });
     private readonly CancellationTokenSource _stopping = new();
-    private readonly Atom<(bool Cancelling, bool Cancelled, bool Ended, bool ClaimCancel, bool Release)> _lifecycle =
-        Atom((Cancelling: false, Cancelled: false, Ended: false, ClaimCancel: false, Release: false));
+    private readonly Task _drain;
 
     public CommandWindowLoggerProvider() {
         CancellationToken stopping = _stopping.Token;
@@ -57,7 +56,7 @@ file sealed class CommandWindowLoggerProvider : ILoggerProvider {
                              .RunAsync(linked.Token))
                          select drained).Bracket()
             | @catch(static error => error.IsCancellation, static _ => unitIO);
-        _ = DrainAsync(pump);
+        _drain = Session.StartAsync(pump, nameof(CommandWindowLoggerProvider));
     }
 
     // --- [LOGGERS]
@@ -67,26 +66,13 @@ file sealed class CommandWindowLoggerProvider : ILoggerProvider {
     // --- [RELEASE]
 
     public void Dispose() {
-        _ = _lines.Writer.TryComplete();
-        if (!_lifecycle.Swap(static prior => (Cancelling: true, prior.Cancelled, prior.Ended, ClaimCancel: !prior.Cancelling, Release: false)).ClaimCancel)
-            return;
-
-        _stopping.Cancel();
-        if (_lifecycle.Swap(static prior => (prior.Cancelling, Cancelled: true, prior.Ended, ClaimCancel: false, Release: prior.Ended)).Release)
-            _stopping.Dispose();
+        if (_lines.Writer.TryComplete())
+            _ = StopAsync();
     }
 
-    private void Complete() {
-        if (_lifecycle.Swap(static prior => (prior.Cancelling, prior.Cancelled, Ended: true, ClaimCancel: false, Release: prior.Cancelled && !prior.Ended)).Release)
-            _stopping.Dispose();
-    }
-
-    private async Task DrainAsync(IO<Unit> pump) {
-        try {
-            _ = await Session.StartAsync(pump, nameof(CommandWindowLoggerProvider)).ConfigureAwait(false);
-        } finally {
-            Complete();
-        }
+    private async Task StopAsync() {
+        using (_stopping)
+            await Task.WhenAll(_stopping.CancelAsync(), _drain).ConfigureAwait(false);
     }
 }
 
@@ -114,7 +100,7 @@ internal static class Telemetry {
                 logger => Session.Open(host, assembly, logger)), nameof(Session.Open))
             .Bind(owner => owner.Run(configure(owner).Scoped(), nameof(Session.Open)).Match<Fin<HostSession>>(
                 Succ: _ => owner,
-                Fail: error => Session.Run(owner.Close).Match<Fin<HostSession>>(Succ: _ => error, Fail: cleanup => error + cleanup)));
+                Fail: error => owner.Shutdown().Match<Fin<HostSession>>(Succ: _ => error, Fail: cleanup => error + cleanup)));
 
     internal static IO<Unit> Realized => IO.lift(static () => Session.Logger.Bind(static logger => Conversions.Cast<SessionLogger>(logger)).Bind(static held => held.Composed)).Map(unit);
 

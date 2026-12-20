@@ -4,6 +4,7 @@ using Grasshopper2.UI.TabbedPanel;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
+using Rasm.Traversals;
 
 namespace Rasm.Grasshopper.Workspace;
 
@@ -16,8 +17,6 @@ public sealed record MenuShortcut(string Menu, Option<string> SubMenu, string Te
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 public static class RibbonTabs {
-    private const string DefaultTabFolder = "ComponentTabs";
-
     // --- [RULESETS]
 
     public static IO<SettingsFolder> SettingsFolder(TabControl tabs)
@@ -37,8 +36,7 @@ public static class RibbonTabs {
 
     public static IO<NamedRules> LoadRuleSet(TabControl tabs, string name)
         => IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(name), RhinoReason.Invalid, name)
-            .Bind(_ => Try.lift(() => NamedRules.Load(ResolveFolder(tabs), RuleFileName(name))).Run()
-                .MapFail(error => Fault.Of(RhinoReason.Unreadable, name, inner: error)))).OnMainThread;
+            .Bind(_ => Read(ResolveFolder(tabs), tabs.DefaultRules ?? Rules.Empty, name))).OnMainThread;
 
     public static IO<Unit> SaveRuleSet(TabControl tabs, NamedRules rules)
         => IO.lift(() => Fault.Unless(!string.IsNullOrWhiteSpace(rules.Name) && !rules.Predefined, RhinoReason.Invalid, rules.Name)
@@ -64,28 +62,19 @@ public static class RibbonTabs {
             })).OnMainThread;
 
     public static IO<Unit> ApplyRules(TabControl tabs, Rules rules)
-        => IO.lift(() => Optional(tabs.Organisation).ToFin(Fault.Of(RhinoReason.Missing, nameof(TabControl.Organisation)))
-            .Bind(organisation => {
-                SettingsFolder folder = ResolveFolder(tabs);
-                Rules fallback = Optional(tabs.DefaultRules).IfNone(static () => Rules.Empty);
-                return Try.lift(() => {
-                    tabs.Organisation = organisation.Apply(rules, cited => StringComparer.OrdinalIgnoreCase.Equals(cited, NamedRules.DefaultRules)
-                        ? fallback
-                        : Try.lift(() => NamedRules.Load(folder, RuleFileName(cited)).Rules).Run().IfFail(Rules.Empty));
-                }).Run().MapFail(error => Fault.Of(RhinoReason.Declined, nameof(TabControl.Organisation), inner: error));
-            })).OnMainThread;
+        => IO.lift(() =>
+            from current in Conversions.Required(tabs.Organisation, subject: nameof(TabControl.Organisation))
+            from expanded in Expand(ResolveFolder(tabs), tabs.DefaultRules ?? Rules.Empty, rules)
+            from applied in Try.lift(() => { tabs.Organisation = current.Apply(expanded, static _ => Rules.Empty); }).Run()
+                .MapFail(error => Fault.Of(RhinoReason.Declined, nameof(TabControl.Organisation), inner: error))
+            select unit).OnMainThread;
 
     public static IO<Unit> ReloadRules(TabControl tabs, Option<string> ruleSetName = default)
         => IO.lift(() => {
-            SettingsFolder folder = ResolveFolder(tabs);
-            string requested = ruleSetName.IfNone(static () => Editor.InitialLayout);
-            Rules fallback = Optional(tabs.DefaultRules).IfNone(static () => Rules.Empty);
-            return string.IsNullOrWhiteSpace(requested)
-                || StringComparer.OrdinalIgnoreCase.Equals(requested, NamedRules.DefaultRules)
-                ? fallback
-                : StringComparer.OrdinalIgnoreCase.Equals(requested, NamedRules.NothingRules)
-                    ? Rules.Empty
-                    : Try.lift(() => NamedRules.Load(folder, RuleFileName(requested)).Rules).Run().IfFail(fallback);
+            string name = ruleSetName.IfNone(static () => Editor.InitialLayout);
+            Rules fallback = tabs.DefaultRules ?? Rules.Empty;
+            return string.IsNullOrWhiteSpace(name) ? fallback
+                : Read(ResolveFolder(tabs), fallback, name).Map(static entry => entry.Rules).IfFail(fallback);
         }).OnMainThread.Bind(rules => ApplyRules(tabs, rules));
 
     public static IO<Unit> RegisterSoftReload(
@@ -120,10 +109,7 @@ public static class RibbonTabs {
     public static IO<Unit> ClearMarker(TabControl tabs) => IO.lift(() => { tabs.ClearMarker(); }).OnMainThread;
 
     public static IO<Unit> WithMarker(TabControl tabs, Guid itemId)
-        => Scopes.Acquired(
-                IO.lift(() => { tabs.DrawMarker(itemId); }).OnMainThread,
-                _ => ClearMarker(tabs))
-            .Map(unit);
+        => Scopes.Acquired(DrawMarker(tabs, itemId), _ => ClearMarker(tabs));
 
     public static IO<Unit> Configure(TabControl tabs, Action<TabControl> configure)
         => IO.lift(() => { configure(tabs); }).OnMainThread;
@@ -151,33 +137,37 @@ public static class RibbonTabs {
         }).OnMainThread;
 
     public static IO<int> SetMenuShortcuts(EditorMainMenu menu, Map<string, Eto.Forms.Keys> overrides)
-        => ShortcutItems(menu).Bind(items => IO.lift(() => {
-            Seq<(Eto.Forms.MenuItem Item, Eto.Forms.Keys Shortcut)> targets = items
-                .Choose(entry => (overrides.Find(entry.Key) || overrides.Find(entry.Text)).Map(shortcut => (entry.Item, shortcut)))
-                .Strict();
-            _ = targets.Iter(static pair => { pair.Item.Shortcut = pair.Shortcut; });
-            return targets.Count;
-        }).OnMainThread);
+        => Shortcuts(menu, overrides, static (item, shortcut) => IO.lift(() => { item.Shortcut = shortcut; }));
 
     public static IO<Unit> ApplyMenuShortcuts(EditorMainMenu menu, Map<string, Eto.Forms.Keys> overrides)
-        => Scopes.Acquired(
-                ShortcutItems(menu).Bind(items => IO.lift(() => {
-                    Seq<(Eto.Forms.MenuItem Item, Eto.Forms.Keys Prior, Eto.Forms.Keys Next)> changes = items
-                        .Choose(entry => (overrides.Find(entry.Key) || overrides.Find(entry.Text))
-                            .Map(shortcut => (entry.Item, entry.Shortcut, shortcut)))
-                        .Strict();
-                    _ = changes.Iter(static change => { change.Item.Shortcut = change.Next; });
-                    return changes;
-                }).OnMainThread),
-                static changes => IO.lift(() => {
-                    _ = changes.Iter(static change => { change.Item.Shortcut = change.Prior; });
-                }).OnMainThread)
-            .Map(unit);
+        => Shortcuts(menu, overrides, static (item, shortcut) => Scopes.Changed(() => item.Shortcut, value => item.Shortcut = value, shortcut)).Map(unit);
 
     // --- [INTERNAL]
 
-    private static SettingsFolder ResolveFolder(TabControl tabs)
-        => Optional(tabs.SettingsFolder).IfNone(static () => new SettingsFolder(DefaultTabFolder));
+    private static IO<int> Shortcuts(EditorMainMenu menu, Map<string, Eto.Forms.Keys> overrides, Func<Eto.Forms.MenuItem, Eto.Forms.Keys, IO<Unit>> apply)
+        => ShortcutItems(menu).Bind(items => items.Choose(entry => (overrides.Find(entry.Key) || overrides.Find(entry.Text))
+            .Map(shortcut => apply(entry.Item, shortcut))).MapM(identity).Map(static applied => applied.Count).OnMainThread);
+
+    internal static SettingsFolder ResolveFolder(TabControl? tabs) => tabs?.SettingsFolder ?? new SettingsFolder("ComponentTabs");
+
+    internal static Fin<Rules> Expand(SettingsFolder folder, Rules defaults, Rules rules, Seq<string> parents = default) {
+        Fin<Seq<Rule>> Select(Rule rule) {
+            string name = rule.Argument;
+            return rule.Kind != RuleKind.Cite ? FinSucc(Seq(rule))
+                : parents.Exists(parent => StringComparer.OrdinalIgnoreCase.Equals(RuleFileName(parent), RuleFileName(name)))
+                    ? Fault.Of(RhinoReason.Invalid, string.Join(" → ", parents.Add(name)))
+                    : Read(folder, defaults, name).Bind(next => Expand(folder, defaults, next.Rules, parents.Add(name)))
+                        .Map(static expanded => toSeq(expanded.All));
+        }
+
+        return rules.CiteCount is 0 ? FinSucc(rules)
+            : toSeq(rules.All).Traverse(Select).As().Map(static groups => Rules.Empty.Add([.. groups.Bind(static group => group)]));
+    }
+
+    private static Fin<NamedRules> Read(SettingsFolder folder, Rules defaults, string name)
+        => Try.lift(() => StringComparer.OrdinalIgnoreCase.Equals(name, NamedRules.DefaultRules) ? new NamedRules(name, defaults)
+            : StringComparer.OrdinalIgnoreCase.Equals(name, NamedRules.NothingRules) ? new NamedRules(name, Rules.Empty)
+            : NamedRules.Load(folder, RuleFileName(name))).Run().MapFail(error => Fault.Of(RhinoReason.Unreadable, name, inner: error));
 
     private static string RuleFileName(string name)
         => name.EndsWith(NamedRules.Extension, StringComparison.OrdinalIgnoreCase)

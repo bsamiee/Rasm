@@ -2,6 +2,7 @@ using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.Traversals;
+using Rasm.Storage.Digests;
 using Rhino;
 using Rhino.DocObjects;
 using Rhino.DocObjects.Tables;
@@ -304,7 +305,7 @@ public static unsafe partial class DocumentEvents {
     : static (_, attributes, seed) => ArchivedAttributes(attributes, seed);
 
     private static uint ArchivedAttributes(ObjectAttributes attributes, uint seed) {
-        UInt128 digest = EditStage.Hash(attributes);
+        UInt128 digest = ComponentContent.Hash(attributes);
         return RhinoMath.CRC32(RhinoMath.CRC32(seed, unchecked((int)(ulong)(digest >> 64))), unchecked((int)(ulong)digest));
     }
 
@@ -349,7 +350,7 @@ public static unsafe partial class DocumentEvents {
         uint drafting = uint.CreateTruncating(ContentKeys.Of(nameof(SceneInvalidation.Drafting), hash => hash
             .Number(doc.Linetypes.LinetypeScale)
             .Rows(toSeq(doc.Linetypes.Concat<ModelComponent>(doc.DimStyles).Concat(doc.HatchPatterns).Concat(doc.SectionStyles)
-                .Where(static row => !row.IsDeleted).OrderBy(static row => row.Id)), static (held, row) => held.Id(row.Id).Integer(EditStage.Hash(row)))));
+                .Where(static row => !row.IsDeleted).OrderBy(static row => row.Id)), static (held, row) => held.Id(row.Id).Integer(ComponentContent.Hash(row)))));
         return toHashMap(Seq((SceneInvalidation.Light, lighting), (SceneInvalidation.Environment, environment),
             (SceneInvalidation.Sun, uint.CreateTruncating(sun.Hash)), (SceneInvalidation.Skylight, sky), (SceneInvalidation.Ground, Ground(doc, ground)),
             (SceneInvalidation.RenderSettings, rendering), (SceneInvalidation.Clipping, clipping), (SceneInvalidation.Drafting, drafting)));

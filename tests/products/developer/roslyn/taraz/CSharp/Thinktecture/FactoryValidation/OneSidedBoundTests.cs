@@ -3,11 +3,12 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Thinktecture.FactoryValidation;
 
-public sealed class OneSidedBoundTests {
+public sealed class OneSidedBoundTests : CSharpRuleTest<OneSidedBoundRule> {
     [Fact]
     public Task ReportsAFloatingValueBoundedOnlyFromBelowOrOnlyFromAbove()
-        => new CSharpCodeFixTest<OneSidedBoundRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyGeneratedAsync(
+            MetadataReferences.Generators,
+            """
         using Thinktecture;
 
         [ComplexValueObject]
@@ -19,14 +20,13 @@ public sealed class OneSidedBoundTests {
             static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double {|TRZ1107:absolute|}, ref float {|TRZ1107:offset|}) =>
                 validationError = absolute > 0d && 1f > offset ? null : new ValidationError("outside");
         }
-        """,
-            Generators = MetadataReferences.Generators,
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """);
 
     [Fact]
     public Task StaysSilentOnTwoSidedFiniteCheckedOrIntegralValuesAndOutsideTheHook()
-        => new CSharpCodeFixTest<OneSidedBoundRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyGeneratedAsync(
+            MetadataReferences.Generators,
+            """
         using Thinktecture;
 
         [ComplexValueObject]
@@ -52,14 +52,13 @@ public sealed class OneSidedBoundTests {
             internal static partial bool ValidateFactoryArguments(ref int other, ref double value);
             internal static partial bool ValidateFactoryArguments(ref int other, ref double value) => value > other;
         }
-        """,
-            Generators = MetadataReferences.Generators,
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """);
 
     [Fact]
     public Task RequiresEveryAcceptedPathToRejectInfinities()
-        => new CSharpCodeFixTest<OneSidedBoundRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyGeneratedAsync(
+            MetadataReferences.Generators,
+            """
         using Thinktecture;
 
         [ValueObject<double>]
@@ -90,14 +89,13 @@ public sealed class OneSidedBoundTests {
             static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref double value) =>
                 validationError = value > double.PositiveInfinity ? null : new ValidationError("outside");
         }
-        """,
-            Generators = MetadataReferences.Generators,
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """);
 
     [Fact]
     public Task ExcludingNaNStillAdmitsPositiveInfinityAtAnInclusiveUpperBound()
-        => new CSharpCodeFixTest<OneSidedBoundRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyGeneratedAsync(
+            MetadataReferences.Generators,
+            """
             using Thinktecture;
 
             [ComplexValueObject]
@@ -109,7 +107,5 @@ public sealed class OneSidedBoundTests {
                     validationError = !double.IsNaN(inclusive) && inclusive > 0 && inclusive <= double.PositiveInfinity
                         && exclusive > 0 && exclusive < double.PositiveInfinity ? null : new ValidationError("outside");
             }
-            """,
-            Generators = MetadataReferences.Generators,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 }

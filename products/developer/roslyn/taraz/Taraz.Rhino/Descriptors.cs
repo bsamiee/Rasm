@@ -74,7 +74,8 @@ internal static partial class Descriptors {
         "TRZ2024", nameof(Rhino.RhinoCommon),
         "Dispatch UI work from the worker branch",
         "`{0}` runs on a worker path, dispatch this call to the Rhino UI thread",
-        "Use `RhinoApp.IsOnMainThread` to identify the main thread. A call that needs the UI thread must run inside the dispatched action. A guard outside a callback does not determine its thread.");
+        "Use `RhinoApp.IsOnMainThread` to identify the main thread. A call that needs the UI thread must run inside the dispatched action. A guard outside a callback does not determine its thread.",
+        [WellKnownDiagnosticTags.CompilationEnd]);
 
     public static readonly DiagnosticDescriptor UnattendedDialog = Create(
         "TRZ2025", nameof(Rhino.RhinoCommon),
@@ -263,8 +264,7 @@ internal static partial class Descriptors {
         "TRZ2201", nameof(Rhino.Eto),
         "Restyle only fonts you own",
         "`{0}` holds the shared font from `{1}`, create an owned font before changing its style",
-        "SystemFonts and Fonts cache each font and share it with the rest of Rhino, so a style set on one changes every control that draws with it. " +
-        "Resolution-independent text needs a font Grasshopper or the caller constructs.");
+        "Eto shares its cached fonts across controls. Grasshopper also shares the standard `Sans` and `Mono` fonts. Create an owned font before changing its style.");
 
     public static readonly DiagnosticDescriptor BackgroundControl = Create(
         "TRZ2202", nameof(Rhino.Eto),
@@ -399,7 +399,7 @@ internal static partial class Descriptors {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class RhinoTemplateRule() : TemplateAnalyzer(Descriptors.DefinitionInUse, Descriptors.VectorAngle, Descriptors.CurveDirection);
+public sealed class RhinoTemplateRule() : TemplateAnalyzer(Descriptors.DefinitionInUse, Descriptors.CurveDirection);
 
 [ExportCodeFixProvider(LanguageNames.CSharp, Name = nameof(RhinoCodeFix))]
 public sealed class RhinoCodeFix() : TextChangeCodeFixProvider();

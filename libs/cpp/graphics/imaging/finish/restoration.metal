@@ -12,7 +12,11 @@ constexpr metal::sampler restoration_uv(metal::coord::normalized, metal::address
 
 [[kernel]] void deband(const metal::texture2d<float, metal::access::write> output [[texture(0)]], const metal::texture2d<float> source [[texture(1)]], const constant Deband& settings [[buffer(0)]]) {
     const uint2 pixel = grid_position();
-    output.write(finishing::deband([&](const float2 point) { return source.sample(restoration_pixel, point); }, float2(pixel) + 0.5F, int2(pixel), settings), pixel);
+    const auto tap = [&](const float2 point) { return source.sample(restoration_pixel, point); };
+    const float2 center = float2(pixel) + 0.5F;
+    const float4 original = tap(center);
+    const bool active = original.a > 0.0F && (settings.radius > 0.0F || settings.dither != 0.0F);
+    output.write(active ? finishing::deband(tap, center, int2(pixel), settings) : original, pixel);
 }
 
 [[kernel]] void antialias(const metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -52,9 +56,9 @@ constexpr metal::sampler restoration_uv(metal::coord::normalized, metal::address
     const float4 color = standard.sample(restoration_uv, uv);
     const auto decoded = [&] {
         const float3 sampled = unpremultiply(gain.sample(restoration_uv, uv)).rgb;
-        return finishing::gain_applied(color, settings.channels == 1U ? float3(sampled.r) : sampled, settings);
+        return finishing::gain_applied(color, gain_channels(sampled, settings.channels), settings);
     };
-    output.write(settings.weight > 0.0F ? decoded() : color, pixel);
+    output.write(settings.weight > 0.0F && color.a > 0.0F ? decoded() : color, pixel);
 }
 
 [[kernel]] void light_leak(const metal::texture2d<float, metal::access::write> output [[texture(0)]], const constant Light_leak& settings [[buffer(0)]]) {
@@ -72,9 +76,10 @@ constexpr metal::sampler restoration_uv(metal::coord::normalized, metal::address
     const uint2 pixel = grid_position();
     const float2 point = float2(pixel) + 0.5F;
     const float2 texel = 1.0F / float2(texture_extent(output));
-    const auto sampled = [&](const float2 at) { return relief.sample(restoration_uv, at * texel).rg; };
-    const float2 bend = settings.relief == 0U   ? float2(0.0F)
-                        : settings.relief == 1U ? 0.5F * central_difference([&](const float2 at) { return sampled(at).x; }, point, 1.0F)
-                                                : sampled(point) * 2.0F - 1.0F;
-    output.write(finishing::line_engraving(source.read(pixel), point, bend, 1.0F, palette.read(uint2(0U, 0U)), palette.read(uint2(1U, 0U)), settings), pixel);
+    const float4 color = source.read(pixel);
+    const auto printed = [&] {
+        const float2 bend = engraving_relief(point, settings, [&](const float2 at) { return relief.sample(restoration_uv, at * texel); });
+        return finishing::line_engraving(color, point, bend, 1.0F, palette.read(uint2(0U, 0U)), palette.read(uint2(1U, 0U)), settings);
+    };
+    output.write(color.a > 0.0F ? printed() : color, pixel);
 }

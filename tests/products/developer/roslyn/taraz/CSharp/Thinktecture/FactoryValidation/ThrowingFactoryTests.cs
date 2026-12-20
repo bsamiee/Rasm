@@ -3,11 +3,12 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Thinktecture.FactoryValidation;
 
-public sealed class ThrowingFactoryTests {
+public sealed class ThrowingFactoryTests : CSharpRuleTest<ThrowingFactoryRule> {
     [Fact]
     public Task ReportsGeneratedThrowingFactoriesOnCallerData()
-        => new CSharpCodeFixTest<ThrowingFactoryRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyGeneratedAsync(
+            MetadataReferences.Generators,
+            """
         using LanguageExt;
         using Thinktecture;
         using static LanguageExt.Prelude;
@@ -68,14 +69,13 @@ public sealed class ThrowingFactoryTests {
 
             internal static Option<Progress> Checked(long value, long total) => Progress.Validate(value, total, out Progress? item) is null ? Optional(item) : None;
         }
-        """,
-            Generators = MetadataReferences.Generators,
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """);
 
     [Fact]
     public Task ReportsThrowingOperationsInsideFactoryValidation()
-        => new CSharpCodeFixTest<ThrowingFactoryRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyGeneratedAsync(
+            MetadataReferences.Generators,
+            """
         using System;
         using System.Globalization;
         using Thinktecture;
@@ -140,14 +140,13 @@ public sealed class ThrowingFactoryTests {
             static partial void ValidateFactoryArguments(ref ValidationError? validationError, ref int amount) =>
                 validationError = Cents.Validate(amount, null, out Cents? _);
         }
-        """,
-            Generators = MetadataReferences.Generators,
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """);
 
     [Fact]
     public Task AThrowHelperIsRecognizedByItsContractAndNotByItsDeclaringType()
-        => new CSharpCodeFixTest<ThrowingFactoryRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyGeneratedAsync(
+            MetadataReferences.Generators,
+            """
             using System;
             using System.Diagnostics.CodeAnalysis;
             using Thinktecture;
@@ -168,7 +167,5 @@ public sealed class ThrowingFactoryTests {
                     if (value < 0) {|TRZ1104:Guard.Reject()|};
                 }
             }
-            """,
-            Generators = MetadataReferences.Generators,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 }

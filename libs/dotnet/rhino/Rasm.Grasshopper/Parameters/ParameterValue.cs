@@ -12,7 +12,9 @@ namespace Rasm.Grasshopper.Parameters;
 
 // --- [TYPES] ---------------------------------------------------------------------------
 
-internal interface IParameterModifiers {
+internal interface IDeclaredParameter : IDragAware {
+    public bool CanDrag { get; }
+
     public bool HasActiveModifiers { get; }
 }
 
@@ -21,7 +23,7 @@ internal interface IParameterModifiers {
 public static class ParameterValue {
     public static bool IsDriven(this AbstractParameter parameter)
         => parameter.Inputs.Count > 0 || parameter.ExpressionEnabled || !parameter.Modifiers.IsEmpty
-            || parameter is IParameterModifiers { HasActiveModifiers: true };
+            || parameter is IDeclaredParameter { HasActiveModifiers: true };
 
     public static Fin<Unit> Edit<T>(Parameter<T> parameter, Func<Tree<T>, Fin<Tree<T>>> change, VerbNoun name, Guid gesture = default) where T : notnull
         => Edited(parameter, change, name, gesture).Map(static _ => unit);

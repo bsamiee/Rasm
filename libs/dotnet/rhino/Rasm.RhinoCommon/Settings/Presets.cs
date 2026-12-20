@@ -1,9 +1,11 @@
 using MathNet.Numerics;
 using NodaTime;
-using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns;
+using Rasm.Storage.Documents;
+using Rasm.Storage.Files;
+using Rasm.Storage.Watching;
 using Rasm.Traversals;
 using Rhino.UI;
 
@@ -35,21 +37,28 @@ public closed record PresetTier {
             => store.Run(Document.List(Collection)).Map(static rows => rows.Choose(static row =>
                 PresetName.Validated(row.Key).ToOption().Map(name => (name, row.Revision))).Strict());
 
-        internal IO<Preset> Read(Store store, PresetName name, Revision revision)
-            => store.Run(Document.Get<ValueSet>(Collection, name, ValueSetContext.Default.ValueSet))
-                .Map(found => found switch {
-                    Envelope<Stored<ValueSet>, Stored<EncodedBytes>>.Decoded { Value: var entry }
-                        => new Preset(name, entry.Value) { Tier = Some(this), Revision = Some(entry.Revision) },
-                    Envelope<Stored<ValueSet>, Stored<EncodedBytes>>.Newer { Raw: var entry }
-                        => new Preset(name, Fault.Of(RhinoReason.Unreadable, (name, entry.SchemaVersion))) { Tier = Some(this), Revision = Some(entry.Revision) },
-                    Envelope<Stored<ValueSet>, Stored<EncodedBytes>>.Absent
-                        => new Preset(name, Fault.Of(RhinoReason.Missing, name)) { Tier = Some(this), Revision = Some(revision) },
-                })
-                | @catch(static error => !error.IsCancellation, error => IO.pure(new Preset(name, error) { Tier = Some(this), Revision = Some(revision) }));
+        internal IO<Seq<Preset>> Read(Store store) {
+            IO<Seq<Preset>> listed = store.Run(Document.ListValues<ValueSet>(Collection, ValueSetContext.Default.ValueSet))
+                .Map(rows => rows.Choose(entry => PresetName.Validated(entry.Key).ToOption().Map(name => ReadEntry(name, entry))).Strict());
+            return listed | @catch(static error => !error.IsCancellation, _ => Names(store).Bind(names => names.MapM(row =>
+                store.Run(Document.Read<ValueSet>(Collection, row.Name, ValueSetContext.Default.ValueSet)).Map(entry => ReadEntry(row.Name, entry, row.Revision))
+                    | @catch(static error => !error.IsCancellation, error => IO.pure(At(row.Name, error, row.Revision))))));
+
+            Preset ReadEntry(PresetName name, DocumentEntry<ValueSet> entry, Option<Revision> prior = default)
+                => entry switch {
+                    DocumentEntry<ValueSet>.Decoded { Stored: var item } => At(name, item.Value, item.Revision),
+                    DocumentEntry<ValueSet>.Corrupt broken => At(name, broken.Error, broken.Metadata.Revision),
+                    DocumentEntry<ValueSet>.Newer newer => At(name, Fault.Of(RhinoReason.Unreadable, (name, newer.Raw.SchemaVersion)), newer.Raw.Revision),
+                    DocumentEntry<ValueSet>.Older older => At(name, Fault.Of(RhinoReason.Unreadable, (name, older.Raw.SchemaVersion)), older.Raw.Revision),
+                    DocumentEntry<ValueSet>.Missing => At(name, Fault.Of(RhinoReason.Missing, name), prior),
+                };
+        }
+
+        private Preset At(PresetName name, Fin<ValueSet> values, Option<Revision> revision) => new(name, values) { Tier = Some(this), Revision = revision };
 
         internal IO<Preset> Put(Store store, PresetName name, ValueSet values, Precondition condition)
             => store.Run(Document.Put(Collection, name, values, ValueSetContext.Default.ValueSet, Some(condition)))
-                .Map(revision => new Preset(name, values) { Tier = Some(this), Revision = Some(revision) })
+                .Map(revision => At(name, values, revision))
                 .MapFail(error => StorageReason.Taken.IsCauseOf(error) ? Fault.Of(RhinoReason.Taken, name, inner: error) : error);
 
         internal IO<Unit> Remove(Store store, Preset preset)
@@ -122,8 +131,7 @@ public sealed record PresetBinding(
     private IO<Seq<Preset>> Listing(PresetTier tier)
         => tier switch {
             PresetTier.Stock { Presets: var presets } => IO.pure(presets),
-            PresetTier.Stored stored => stored.Address.Use(Now, store =>
-                stored.Names(store).Bind(names => names.MapM(row => stored.Read(store, row.Name, row.Revision)))),
+            PresetTier.Stored stored => stored.Address.Use(Now, stored.Read),
         };
 
     public IO<Source<Unit>> Changed
@@ -131,16 +139,11 @@ public sealed record PresetBinding(
                 .Bind(store => store.Run(ChangeNotice.Watch(tier.Collection))))
             .Map(static sources => sources.IsEmpty ? Source.empty<Unit>() : Source.merge(sources).Map(static _ => unit));
 
-    public IO<Option<Preset>> Current(PresetShelf shelf)
-        => from captured in Shown
-           from locks in Locked
-           select shelf.Current(captured, locks);
+    private IO<(ValueSet Values, HashSet<EntryKey> Locks)> Selection => Shown.Bind(values => Locked.Map(locks => (values, locks)));
 
-    public IO<ValueDiff> Apply(Preset preset)
-        => from captured in Shown
-           from locks in Locked
-           from diff in Apply(preset, captured, locks)
-           select diff;
+    public IO<Option<Preset>> Current(PresetShelf shelf) => Selection.Map(held => shelf.Current(held.Values, held.Locks));
+
+    public IO<ValueDiff> Apply(Preset preset) => Selection.Bind(held => Apply(preset, held.Values, held.Locks));
 
     private IO<ValueDiff> Apply(Preset preset, ValueSet captured, HashSet<EntryKey> locks)
         => IO.lift(preset.Values).Bind(values => values.Addressed(captured.Targets, locks) switch {
@@ -150,13 +153,12 @@ public sealed record PresetBinding(
 
     public IO<ValueDiff> Stepped(int steps)
         => from shelf in Shelf
-           from captured in Shown
-           from locks in Locked
+           from held in Selection
            let listed = shelf.Listed
-           let current = shelf.Current(captured, locks)
-           let at = current.Map(held => listed.TakeWhile(preset => preset.Name != held.Name).Count).IfNone(steps > 0 ? -1 : 0)
+           let current = shelf.Current(held.Values, held.Locks)
+           let at = current.Map(selected => listed.TakeWhile(preset => preset.Name != selected.Name).Count).IfNone(steps > 0 ? -1 : 0)
            from diff in listed.At((int)Euclid.Modulus((long)at + steps, int.Max(listed.Count, 1))).Match(
-               Some: preset => Apply(preset, captured, locks),
+               Some: preset => Apply(preset, held.Values, held.Locks),
                None: static () => IO.pure(ValueDiff.Unchanged))
            select diff;
 
@@ -211,7 +213,7 @@ public sealed record PresetBinding(
                from free in IO.lift(Available(names))
                from current in IO.lift(source.Traverse(original => original.Condition.Met(
                    names.Find(row => row.Name == original.Name).Map(static row => row.Revision), original.Name)).As())
-               from others in stores.Tail.MapM(other => other.Address.Use(IO.pure(at), connection => other.Names(connection).Bind(rows => IO.lift(Available(rows)))))
+               from others in stores.Tail.IterM(other => other.Address.Use(IO.pure(at), connection => other.Names(connection).Bind(rows => IO.lift(Available(rows)))))
                from created in Publish(store).Uninterrupted
                select created;
 

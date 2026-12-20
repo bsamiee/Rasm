@@ -36,6 +36,17 @@ static inline auto line_coverage(const float distance, const float footprint, co
     return sdf_aa_stroke(distance / scale, width, 1.0F);
 }
 
+static inline auto strip_coverage(const float position, const float footprint, const float diameter) -> float {
+    const float duty = metal::saturate(diameter);
+    const auto average = [&] {
+        const float tail = metal::fract(footprint);
+        const float start = metal::fract(position - metal::round(position) + 0.5F - 0.5F * footprint);
+        const auto mass = [&](const float at) { return metal::floor(at) * duty + metal::clamp(metal::fract(at) - 0.5F * (1.0F - duty), 0.0F, duty); };
+        return metal::saturate(duty + (mass(start + tail) - mass(start) - duty * tail) / footprint);
+    };
+    return footprint > FLT_EPSILON ? average() : float(periodic_distance(position) <= 0.5F * duty);
+}
+
 static inline auto isoline(const float2 field, const float2 widths, const float index_step) -> float {
     const float2 steps(1.0F, index_step);
     const float2 distances = periodic_distance(field.x / steps) * steps;
@@ -68,7 +79,7 @@ static inline auto projected_marks(const float3 normal, const float sharpness, c
     const auto blended = [&] {
         const float3 ratio = facing / peak;
         const float3 power = metal::select(float3(0.0F), metal::powr(metal::max(ratio, FLT_MIN), float3(sharpness)), ratio > 0.0F);
-        const float3 weight = metal::max(power - 1e-3F, 0.0F);
+        const float3 weight = metal::max(power - FLT_EPSILON, 0.0F);
         const auto at = [&](const uint axis, const float share) { return share > 0.0F ? mark(axis) * share : 0.0F; };
         return (at(0U, weight.x) + at(1U, weight.y) + at(2U, weight.z)) / metal::dot(weight, float3(1.0F));
     };
@@ -83,8 +94,7 @@ static inline auto hatched(const float4 paper, const float4 style, const float2 
     const auto marks = [=](const float2 point, const float2 footprint) {
         const auto wobble = [&](const float2 at, const uint seed) { return style.z > 0.0F ? style.z * gradient_noise(at, seed) : 0.0F; };
         const auto stroke = [](const float position, const float span, const float diameter) {
-            const float coverage = line_coverage(periodic_distance(position), span, diameter / metal::max(span, 1e-6F));
-            return Filter == metal_hatch_filter_code_area ? metal::mix(coverage, metal::saturate(diameter), metal::smoothstep(0.35F, 0.75F, span)) : coverage;
+            return Filter == metal_hatch_filter_code_area ? strip_coverage(position, span, diameter) : line_coverage(periodic_distance(position), span, diameter / metal::max(span, FLT_MIN));
         };
         const float primary = stroke(point.y + wobble(float2(point.x * 0.5F, metal::floor(point.y + 0.5F)), 19U), footprint.y, 2.0F * width);
         const float secondary = second > 0.0F ? stroke(point.x + wobble(float2(metal::floor(point.x + 0.5F), point.y * 0.5F), 43U), footprint.x, 2.0F * width * second) : 0.0F;
@@ -100,9 +110,7 @@ static inline auto dotted(const float4 paper, const float4 style, const float to
         const float radius = style.w * metal::fast::sqrt(level);
         const float edge = metal::min(0.5F, metal::max(footprint.x, footprint.y));
         const float disk = field_coverage(distance - radius, metal::max(edge, 1e-6F));
-        const float chord = metal::sqrt(metal::max(radius * radius - 0.25F, 0.0F));
-        const float clipped = radius > 0.5F ? 4.0F * (radius * radius * metal::acos(0.5F / radius) - 0.5F * chord) : 0.0F;
-        const float mean = metal::saturate(M_PI_F * radius * radius - clipped);
+        const float mean = disc_coverage(2.0F * radius, 1.0F);
         return metal::mix(disk, mean, metal::smoothstep(0.2F, 0.5F, edge));
     };
     return level > 0.0F && style.w > 0.0F ? print_layers(paper.xy, paper.zw, style.x, aspect_floor, marks) : 0.0F;

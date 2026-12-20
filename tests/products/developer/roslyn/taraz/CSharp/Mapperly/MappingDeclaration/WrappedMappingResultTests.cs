@@ -4,13 +4,12 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Mapperly.MappingDeclaration;
 
-public sealed class WrappedMappingResultTests {
+public sealed class WrappedMappingResultTests : CSharpRuleTest<MappingDeclarationRule> {
     [Fact]
     public Task MapperDiscoveryAppliesToBothInputsAndResultsButExcludesIgnoredMethods()
-        => new CSharpCodeFixTest<WrappedMappingResultRule, CSharpCodeFix> {
-            Generators = [typeof(MapperGenerator)],
-            TestCode =
-                """
+        => VerifyGeneratedAsync(
+            [typeof(MapperGenerator)],
+            """
             using LanguageExt;
             using Riok.Mapperly.Abstractions;
 
@@ -48,6 +47,5 @@ public sealed class WrappedMappingResultTests {
                 [UserMapping]
                 internal static int Count({|TRZ1302:Fin<int>|} input) => input.IfFail(0);
             }
-            """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 }

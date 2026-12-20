@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.ResourceRelease;
 
-public sealed class DisposablePropertyTests : CodeFixVerifier<DisposablePropertyRule, CSharpCodeFix, CSharpCodeFixTest<DisposablePropertyRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class DisposablePropertyTests : CSharpRuleTest<DisposablePropertyRule> {
     [Fact]
     public Task AGetterMustNotLeaveTheCallerOwningAFreshResource()
         => VerifyAnalyzerAsync(

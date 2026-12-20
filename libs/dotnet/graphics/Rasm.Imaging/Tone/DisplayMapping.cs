@@ -2,7 +2,9 @@ using System.Collections.Generic;
 using System.Numerics;
 using CommunityToolkit.HighPerformance;
 using CommunityToolkit.HighPerformance.Helpers;
+using MathNet.Numerics.Statistics;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Files;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Warping;
@@ -26,35 +28,59 @@ public closed record DisplayMapping {
 
     public sealed record Identifiers : DisplayMapping;
 
-    private static readonly ColorEncoding s_linear = ColorEncoding.Srgb with { Transfer = new Transfer.Linear() };
+    private static readonly ColorEncoding s_linear = ColorMetadata.LinearSrgb.Encoding;
     private static readonly PixelContent s_signal = new PixelContent.Colors(AlphaConvention.Associated, Some(ColorEncoding.Srgb));
     private static readonly PixelExtent s_sampleGrid = PixelExtent.Validated(96, 96).ThrowIfFail();
+    private static readonly FrozenDictionary<PlaneRole, DisplayMapping> s_planes = new (DisplayMapping Mapping, PlaneRole[] Roles)[] {
+        (new Distance(), [PlaneRole.Depth, PlaneRole.SpecularHitDistance]), (new Distance(Reciprocal: true), [PlaneRole.InverseDepth]),
+        (new Normal(), [PlaneRole.Normal]), (new Coordinates(), [PlaneRole.Position]), (new Identifiers(), [PlaneRole.ObjectId, PlaneRole.MaterialId]),
+        (new Color(None) { Unstated = s_linear }, [PlaneRole.Albedo, PlaneRole.DiffuseAlbedo, PlaneRole.SpecularAlbedo]),
+    }.SelectMany(static row => row.Roles.Select(role => (Role: role, row.Mapping))).ToFrozenDictionary(static row => row.Role, static row => row.Mapping);
 
     public static DisplayMapping For(PixelFrame frame) => frame.Content switch {
-        PixelContent.Colors { Stated: var encoding } => new Color(encoding.Bind(static source => source.Transfer is Transfer.Linear or Transfer.Pq or Transfer.Hlg
-            ? Some(ViewTransform.PbrNeutral) : None)),
+        PixelContent.Colors { Stated: var encoding } => ColorProof(encoding),
         PixelContent.Values => new Coordinates(),
     };
+
+    public static DisplayMapping For(ExrPlane plane)
+        => plane.Name.Map(ExrPlane.Component).Map(PlaneRole.Parse).Bind(static role => Optional(s_planes.GetValueOrDefault(role)))
+            .IfNone(() => (plane.Components, plane.Content) switch {
+                (["Z" or "DEPTH"], _) => new Distance(),
+                (["X", "Y", "Z"], _) => new Coordinates(),
+                ([var one], PixelContent.Values) => ForChannel(one),
+                (_, PixelContent.Colors { Stated: var encoding }) => ColorProof(encoding, s_linear),
+                (_, PixelContent.Values) => new Coordinates(),
+            });
+
+    public static Scalar ForChannel(string channel, Option<DisplayMapping> layer = default)
+        => new(ChannelSource.InputRed, ExrPlane.Component(channel) is "A" or "ALPHA" or "OPACITY"
+            || layer.Exists(static display => display is Coordinates { Interval.IsSome: true }) ? Some(new LevelRange(0f, 1f)) : None);
+
+    private static Color ColorProof(Option<ColorEncoding> stated, Option<ColorEncoding> unstated = default)
+        => new((stated || unstated).Filter(static source => source.Transfer is Transfer.Linear or Transfer.Pq or Transfer.Hlg or Transfer.Log or Transfer.AcesCc)
+            .Map(static _ => ViewTransform.PbrNeutral)) { Unstated = unstated };
 
     public IO<PixelPass> Preview(PixelFrame frame, PixelExtent bound) {
         PixelExtent extent = frame.Extent.Fitted(bound);
         return this switch {
             Color image => IO.pure(Picture(image, frame, extent)),
-            Distance distance => Rasterized(DistanceSignal(distance, frame)),
-            Normal => Rasterized(static sample => NormalSignal(sample.AsVector3())),
-            Coordinates coordinates => Rasterized(PositionSignal(coordinates, frame)),
-            Scalar scalar => Rasterized(ScalarSignal(scalar, frame)),
-            Identifiers => Rasterized(static sample => Identity(sample.X)),
+            Distance distance => Rasterized(frame.View, DistanceSignal(distance, frame)),
+            Normal => Rasterized(frame.View, static sample => NormalSignal(sample.AsVector3())),
+            Coordinates coordinates => Rasterized(frame.View, PositionSignal(coordinates, frame)),
+            Scalar scalar => Rasterized(frame.View, ScalarSignal(scalar, frame)),
+            Identifiers => frame.UInt32Samples.Match(
+                Some: identifiers => Rasterized(identifiers, Identity),
+                None: () => Rasterized(frame.View, static sample => Identity(sample.X))),
         };
 
-        IO<PixelPass> Rasterized(Func<Vector4, Vector4> map)
+        IO<PixelPass> Rasterized<T>(ReadOnlyMemory2D<T> source, Func<T, Vector4> map)
             => PixelFrame.Filled(extent, s_signal, canvas => IO.lift(() =>
-                ParallelHelper.For2D(..extent.Height, ..extent.Width, new Raster(frame, extent, map, canvas)))).Map(PixelPass.Of);
+                ParallelHelper.For2D(..extent.Height, ..extent.Width, new Raster<T>(frame, extent, source, map, canvas)))).Map(PixelPass.Of);
     }
 
     private static PixelPass Picture(Color image, PixelFrame frame, PixelExtent extent) {
         ColorEncoding source = (frame.Content.Encoding || image.Unstated).IfNone(ColorEncoding.Srgb);
-        ColorEncoding linear = source with { Transfer = s_linear.Transfer };
+        ColorEncoding linear = ColorEncoding.Linear(source.Gamut);
         bool same = frame.Extent == extent && image.Exposure is 0f && image.Formation.IsNone;
         PixelPass pixels = PixelPass.Of(frame);
         return same ? pixels.Converted(source, ColorEncoding.Srgb)
@@ -104,10 +130,15 @@ public closed record DisplayMapping {
     }
 
     private static Vector4 Identity(float value) => value switch {
-        0f => new Vector4(0f, 0f, 0f, 1f),
+        0f => Gray(0f),
         > 0f and < float.PositiveInfinity when float.IsInteger(value) => IdColor(BitConverter.SingleToUInt32Bits(value)),
         _ => Vector4.Zero,
     };
+
+    private static Vector4 Identity(uint value) {
+        float legacy = value;
+        return value is 0u ? Gray(0f) : IdColor((double)legacy == value ? BitConverter.SingleToUInt32Bits(legacy) : value);
+    }
 
     private static Vector4 IdColor(uint code) {
         uint mixed = unchecked((code ^ (code >> 16)) * 0x7FEB352Du);
@@ -116,7 +147,7 @@ public closed record DisplayMapping {
         return new Vector4(new Vector3(0.25f) + rgb * (0.75f / byte.MaxValue), 1f);
     }
 
-    private static bool Finite(Vector3 value) => float.IsFinite(value.X) && float.IsFinite(value.Y) && float.IsFinite(value.Z);
+    private static bool Finite(Vector3 value) => Vector3.AllWhereAllBitsSet(Vector3.IsFinite(value));
 
     private static Vector4 Gray(float value) => new(value, value, value, 1f);
 
@@ -124,9 +155,10 @@ public closed record DisplayMapping {
         => interval.High > interval.Low ? (float)double.Clamp((value - interval.Low) / (interval.High - interval.Low), 0d, 1d) : 0.5f;
 
     private static (double Low, double High) RangeOf(IEnumerable<double> values)
-        => values.Where(double.IsFinite).Order().ToArray() switch {
+        => values.Where(double.IsFinite).ToArray() switch {
             [] => (0d, 0d),
-            var ranked => (ranked[ranked.Length / 50], ranked[^(ranked.Length / 50 + 1)]),
+            var ranked => (ArrayStatistics.OrderStatisticInplace(ranked, ranked.Length / 50 + 1),
+                ArrayStatistics.OrderStatisticInplace(ranked, ranked.Length - ranked.Length / 50)),
         };
 
     private static IEnumerable<Vector4> Samples(PixelFrame frame) {
@@ -145,12 +177,12 @@ public closed record DisplayMapping {
 
     private static int At(int index, int count, int size) => (int)((2L * index + 1L) * size / (2L * count));
 
-    private readonly struct Raster(PixelFrame frame, PixelExtent extent, Func<Vector4, Vector4> map, Memory2D<Vector4> output) : IAction2D {
+    private readonly struct Raster<T>(PixelFrame frame, PixelExtent extent, ReadOnlyMemory2D<T> samples, Func<T, Vector4> map, Memory2D<Vector4> output) : IAction2D {
         public void Invoke(int i, int j) {
             long x = (long)At(j, extent.Width, frame.Extent.Width) - frame.Origin.X;
             long y = (long)At(i, extent.Height, frame.Extent.Height) - frame.Origin.Y;
             output.Span[i, j] = x >= 0 && x < frame.Size.Width && y >= 0 && y < frame.Size.Height
-                ? map(frame.View.Span[(int)y, (int)x]) : Vector4.Zero;
+                ? map(samples.Span[(int)y, (int)x]) : Vector4.Zero;
         }
     }
 }

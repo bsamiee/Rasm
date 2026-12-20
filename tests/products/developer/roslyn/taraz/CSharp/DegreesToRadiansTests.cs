@@ -1,9 +1,8 @@
-using Microsoft.CodeAnalysis.Testing;
 using Xunit;
 
 namespace Taraz.Tests.CSharp;
 
-public sealed class DegreesToRadiansTests : CodeFixVerifier<TemplateRule, CSharpCodeFix, CSharpCodeFixTest<TemplateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class DegreesToRadiansTests : CSharpRuleTest<TemplateRule> {
     [Fact]
     public Task ConvertingAComputedAngleKeepsItsPrecisionAndEvaluatesItOnce()
         => VerifyCodeFixAsync(

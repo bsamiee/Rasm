@@ -2,14 +2,12 @@ using System.Collections.Generic;
 using System.Drawing;
 using System.Globalization;
 using System.Numerics;
-using System.Text.Json;
 using System.Text.RegularExpressions;
 using IniParser.Model;
 using IniParser.Model.Configuration;
 using IniParser.Parser;
 using Rasm.Storage.Files;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino.Display;
@@ -47,7 +45,7 @@ public sealed partial class TechnicalLine {
 public sealed record TechnicalStyle(TechnicalLine Line, Option<Color> Fixed, int Thickness) {
     private const string Section = @"Objects\Technical";
 
-    public static (Seq<Step<DisplayModeDescription>> Steps, HashMap<ModeKey, ModeValue> Keys) Edits(Seq<TechnicalStyle> styles) {
+    public static DisplayModeAppearance Edits(Seq<TechnicalStyle> styles) {
         HashMap<TechnicalLine, TechnicalStyle> selected = HashMap<TechnicalLine, TechnicalStyle>().AddOrUpdateRange(styles.Map(static style => (style.Line, style)));
         Seq<TechnicalStyle> lines = toSeq(selected.Values).Strict();
         int mask = lines.Filter(static style => style.Fixed.IsSome).Sum(static style => style.Line.Bit);
@@ -63,7 +61,7 @@ public sealed record TechnicalStyle(TechnicalLine Line, Option<Color> Fixed, int
                 return valid && visibility.ForAll(held => held.Line.Shown(attributes) == held.Visible);
             }),
         };
-        return ([visible],
+        return new([visible],
             HashMap<ModeKey, ModeValue>((new(Section, "TechnicalUsageMask"), new ModeValue.Whole(mask)))
                 .AddOrUpdateRange(lines.Bind(static style => style.Fixed
                     .Map(color => (new ModeKey(Section, $"{style.Line.Prefix}Color"), (ModeValue)new ModeValue.Colour(color)))
@@ -224,8 +222,6 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
 
     internal ModeTable With(ModeTable over) => new(Rows.AddOrUpdateRange(over.Rows.AsIterable()));
 
-    internal ModeTable Restricted(ModeTable keys) => new(Rows.Filter((key, _) => keys.Rows.ContainsKey(key)));
-
     // --- [OWNERSHIP]
 
     internal ModeTable Owned => new(Rows.Filter(static (key, _) => key != ModeKey.Order && key != ModeKey.DerivedFrom));
@@ -235,33 +231,14 @@ public sealed partial record ModeTable(HashMap<ModeKey, string> Rows) {
             .With(new ModeTable(Rows.Filter((key, value) => previous.Rows.Find(key) != Some(value))));
 }
 
-internal closed record ModeRecord {
-    internal sealed record Baseline(ModeTable Table) : ModeRecord;
-    internal sealed record Legacy(ModeTable Table) : ModeRecord;
-
-    public static string Encode(ModeTable baseline) => JsonSerializer.Serialize(new Profile { Rows = baseline.Ordered }, DictionaryCodec.Options);
-
-    public static Fin<ModeRecord> Decode(string stored)
-        => stored.AsSpan().TrimStart().StartsWith("[", StringComparison.Ordinal)
-            ? DictionaryCodec.Decoded(nameof(ModeRecord), () => JsonSerializer.Deserialize<ModeRow[]>(stored, DictionaryCodec.Options))
-                .Map<ModeRecord>(static rows => new Legacy(ModeTable.Of(rows)))
-            : DictionaryCodec.Decoded(nameof(ModeRecord), () => JsonSerializer.Deserialize<Profile>(stored, DictionaryCodec.Options))
-                .Map<ModeRecord>(static profile => new Baseline(ModeTable.Of(profile.Rows)));
-
-    private sealed record Profile {
-        public required ModeRow[] Rows { get; init; }
-    }
+internal sealed record ModeProfile(ModeRow[] Rows) {
+    internal ModeTable Table => ModeTable.Of(Rows);
 }
 
 internal sealed record ModePatch(ModeTable Table, HashMap<ModeKey, ModeValue> Keys) {
     public static Fin<ModePatch> Of(HashMap<ModeKey, ModeValue> keys, Option<FolderPath> package = default)
         => toSeq<(ModeKey Key, ModeValue Value)>(keys).Traverse(row => row.Value.Formatted(package).Map(text => (row.Key, text))).As()
             .Map(rows => new ModePatch(new ModeTable(toHashMap(rows)), keys));
-
-    private bool Matches(ModeTable live, ModeKey key, string text)
-        => live.Rows.Find(key).Exists(held => Keys.Find(key).Match(
-            Some: value => value.Holds(held, text),
-            None: () => string.Equals(held, text, StringComparison.Ordinal)));
 
     public ModePatch Applying(ModeTable current, ModeTable target)
         => new(target, Keys.Filter((key, _) => target.Rows.Find(key) != current.Rows.Find(key))
@@ -270,12 +247,10 @@ internal sealed record ModePatch(ModeTable Table, HashMap<ModeKey, ModeValue> Ke
                     .Bind(held => target.Rows.Find(held).Bind(parseGuid).Map(id => (held, (ModeValue)new ModeValue.Id(id)))))));
 
     public Fin<Unit> Verify(Guid id, ModeTable live)
-        => toSeq(Keys.Keys)
-            .Filter(key => !Matches(live, key, Table.Rows[key]))
-            .Strict() switch {
-                { IsEmpty: true } => unit,
-                var rejected => Fault.Of(RhinoReason.Declined, (id, Keys: rejected)),
-            };
+        => toSeq(Keys.Filter((key, value) => !Table.Rows.Find(key).Exists(text => live.Rows.Find(key).Exists(held => value.Holds(held, text)))).Keys).Strict() switch {
+            { IsEmpty: true } => unit,
+            var rejected => Fault.Of(RhinoReason.Declined, (id, Keys: rejected)),
+        };
 }
 
 internal readonly record struct ModeRow(string? Section, string Name, string Value) {

@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.ErrorIdentity;
 
-public sealed class ErrorTypeTestTests : CodeFixVerifier<ErrorTypeTestRule, CSharpCodeFix, CSharpCodeFixTest<ErrorTypeTestRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ErrorTypeTestTests : CSharpRuleTest<ErrorTypeTestRule> {
     [Fact]
     public Task AnErrorMayContainSeveralFailuresUntilALeafHasBeenSelected()
         => VerifyAnalyzerAsync(

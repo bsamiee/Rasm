@@ -1,4 +1,6 @@
 using NodaTime;
+using Rasm.Storage.Documents;
+using Rasm.Storage.Serialization;
 using Rasm.Testing;
 using Xunit;
 

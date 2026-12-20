@@ -2,11 +2,12 @@
 #error "Objective-C++ sources compile with -fobjc-arc"
 #endif
 
-#import <Foundation/NSString.h>
+#import <Foundation/NSObject.h>
 #import <MetalFX/MTLFXSpatialScaler.h>
 #import <MetalFX/MTLFXTemporalScaler.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#import <objc/runtime.h>
 
 #include <memory>
 #include <utility>
@@ -18,15 +19,16 @@
 TEST_CASE("MetalFX descriptor creation transfers exactly one owned reference to the caller", "[abi][metal][interop]") {
     const auto [create, descriptor_class] = GENERATE(table<decltype(&metal_fx_spatial_descriptor_create), Class>(
         {{metal_fx_spatial_descriptor_create, [MTLFXSpatialScalerDescriptor class]}, {metal_fx_temporal_descriptor_create, [MTLFXTemporalScalerDescriptor class]}}));
-    CAPTURE(NSStringFromClass(descriptor_class).UTF8String);
+    CAPTURE(class_getName(descriptor_class));
     __weak NSObject* observed = nil;
     @autoreleasepool {
         std::unique_ptr<const metal_error, std::constant_wrapper<metal_error_destroy>> error;
-        const void* raw = nullptr;
+        void* retained = nullptr;
         @autoreleasepool {
-            raw = create(std::out_ptr(error));
+            retained = create(std::out_ptr(error));
         }
-        NSObject* const descriptor __attribute__((objc_precise_lifetime)) = (__bridge_transfer NSObject*)raw;
+        NSObject* const descriptor __attribute__((objc_precise_lifetime)) = (__bridge_transfer NSObject*)retained;
+        INFO(metal_error_message_read(error.get()));
         REQUIRE(error == nullptr);
         REQUIRE(descriptor != nil);
         REQUIRE([descriptor isKindOfClass:descriptor_class]);

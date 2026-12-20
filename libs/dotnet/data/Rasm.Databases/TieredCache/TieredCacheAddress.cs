@@ -3,10 +3,23 @@ using Microsoft.Extensions.Logging;
 using NodaTime;
 using OpenTelemetry.Instrumentation.StackExchangeRedis;
 using Rasm.Databases.Valkey;
+using Rasm.Storage.Caching;
+using Rasm.Storage.Serialization;
+using StackExchange.Redis;
 
 namespace Rasm.Databases.TieredCache;
 
 // --- [MODELS] --------------------------------------------------------------------------
+
+internal abstract record RegisteredCodec(string Region, string Identity) {
+    internal abstract Type ValueType { get; }
+}
+
+internal sealed record RegisteredCodec<TValue>(string Region, string Identity, StoreCodec<TValue> Codec) : RegisteredCodec(Region, Identity) {
+    internal override Type ValueType => typeof(TValue);
+
+    internal CodecKind Kind => Codec.Kind;
+}
 
 public sealed record TieredCacheAddress(
     string Name,
@@ -20,7 +33,7 @@ public sealed record TieredCacheAddress(
 
     public Option<long> MemorySizeLimit { get; init; } = DefaultMemorySizeLimit;
 
-    public Option<ValkeyConnectionOptions> Connection { get; init; }
+    public Option<Action<ConfigurationOptions>> ConfigureConnection { get; init; }
 
     public bool AllowAdHocCodecs { get; init; }
 
@@ -46,9 +59,8 @@ public sealed record TieredCacheAddress(
         Fin<Unit> basics = (
                 Fault.Unless(!string.IsNullOrWhiteSpace(Name), StorageReason.Invalid, this),
                 Fault.Unless(MemorySizeLimit.ForAll(static limit => limit >= 1L), StorageReason.Invalid, (Name, MemorySizeLimit)),
-                DefaultPolicy.Traverse(static policy => policy.Validated()).As().Map(static _ => unit),
-                Connection.Traverse(static stated => stated.Validated()).As().Map(static _ => unit))
-            .Apply(static (_, _, _, _) => unit)
+                DefaultPolicy.Traverse(static policy => policy.Validated()).As().Map(static _ => unit))
+            .Apply(static (_, _, _) => unit)
             .As();
         return basics.Bind(_ => ValidateCodecs()).Map(_ => this);
     }

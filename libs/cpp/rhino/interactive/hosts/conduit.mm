@@ -167,9 +167,8 @@ constexpr auto bounds_channels = CSupportChannels::SC_CALCBOUNDINGBOX | CSupport
 constexpr auto draw_channels = CSupportChannels::SC_POSTDRAWOBJECTS | CSupportChannels::SC_DRAWFOREGROUND;
 
 auto channels_of(const Settings& spec, bool draws) -> UINT {
-    const UINT list = draws ? draw_channels | (spec.has(rhino_conduit_flags_exclusive) ? bounds_channels : 0U) : 0U;
     const UINT attributes = (spec.lighting ? CSupportChannels::SC_SETUPLIGHTING : 0U) | (spec.depth || !spec.clipping.empty() ? CSupportChannels::SC_CALCCLIPPINGPLANES : 0U);
-    return list | attributes | spec.look_channels;
+    return (draws ? draw_channels : 0U) | attributes | spec.look_channels;
 }
 
 constexpr auto refresh_frame = [](const CRhinoViewport& viewport) static {
@@ -213,12 +212,37 @@ public:
     auto excludes(const CRhinoViewport& viewport) const -> bool override { return settings_.has(rhino_conduit_flags_exclusive) && shows(viewport); }
 
     auto ExecConduit(CRhinoDisplayPipeline& pipeline, UINT channel, bool&) -> bool override {
-        return (channel & CSupportChannels::SC_OBJECT_BASED_CHANNEL) != 0U ? execute_object(pipeline, channel) : execute_frame(pipeline, channel, scene::Clock::now());
+        static constexpr values::Correspondence handlers{
+            values::Row{.encoded = CSupportChannels::SC_POSTDRAWOBJECTS, .decoded = &Conduit::draw<scene::Depth::tested>},
+            values::Row{.encoded = CSupportChannels::SC_DRAWFOREGROUND, .decoded = &Conduit::draw<scene::Depth::front>},
+            values::Row{.encoded = CSupportChannels::SC_CALCBOUNDINGBOX, .decoded = &Conduit::include_bounds},
+            values::Row{.encoded = CSupportChannels::SC_SETUPLIGHTING, .decoded = &Conduit::light},
+            values::Row{.encoded = CSupportChannels::SC_CALCCLIPPINGPLANES, .decoded = &Conduit::clip}
+        };
+        const bool objects = (channel & CSupportChannels::SC_OBJECT_BASED_CHANNEL) != 0U;
+        const auto deliver = [&] {
+            const auto viewport = values::borrowed(pipeline.GetRhinoVP());
+            const auto attributes = viewport && shows(*viewport) ? values::borrowed(m_pChannelAttrs) : std::nullopt;
+            std::ranges::for_each(attributes, [&](CChannelAttributes& attrs) {
+                const auto draw_object = [&](const CRhinoObject& held) {
+                    const auto handle = channel == CSupportChannels::SC_OBJECTCULLING ? &Conduit::place : &Conduit::restyle;
+                    std::invoke(handle, this, pipeline, attrs, held);
+                };
+                return handlers.decode(channel)
+                    .transform([&](auto handle) { std::invoke(handle, this, pipeline, *viewport, attrs); })
+                    .or_else([&](values::Rhino_error) -> std::expected<void, values::Rhino_error> {
+                        std::ranges::for_each(values::borrowed(objects ? attrs.m_pObject : nullptr), draw_object);
+                        return {};
+                    });
+            });
+            return true;
+        };
+        return objects ? values::unpooled_catch([](rhino_status) static noexcept { return true; }, deliver) : values::contain(true, deliver);
     }
 
     auto rebind(const CRhinoViewport& from, const CRhinoViewport& to) -> std::expected<void, values::Rhino_error> override {
         return values::require(covers(settings_.document, to), values::Rhino_error::mismatched)
-            .and_then([&] { return values::require(ReplaceBinding(from, to), values::Rhino_error::declined); })
+            .and_then([&] { return values::require(settings_.has(rhino_conduit_flags_exclusive) ? ReplaceBinding(from.VP(), to.VP()) : ReplaceBinding(from, to), values::Rhino_error::declined); })
             .transform([&] {
                 const std::array viewports{std::cref(from), std::cref(to)};
                 std::ranges::for_each(viewports | std::views::take(settings_.look_channels == 0U ? 0UZ : viewports.size()), refresh_frame);
@@ -252,41 +276,6 @@ private:
         SetObjectFilter(objects);
     }
 
-    auto dispatch(CRhinoDisplayPipeline& pipeline, std::invocable<const CRhinoViewport&, CChannelAttributes&> auto work) const -> void {
-        std::ranges::for_each(values::borrowed(pipeline.GetRhinoVP()), [&](const CRhinoViewport& viewport) {
-            const auto attrs = shows(viewport) ? values::borrowed(m_pChannelAttrs) : std::nullopt;
-            std::ranges::for_each(attrs, [&](CChannelAttributes& attributes) { std::invoke(work, viewport, attributes); });
-        });
-    }
-
-    auto execute_object(CRhinoDisplayPipeline& pipeline, UINT channel) -> bool {
-        return values::unpooled_catch([](rhino_status) static noexcept { return true; },
-            [&] {
-                const auto handler = channel == CSupportChannels::SC_OBJECTCULLING ? &Conduit::place : &Conduit::restyle;
-                dispatch(pipeline, [&](const CRhinoViewport&, CChannelAttributes& attrs) {
-                    std::ranges::for_each(values::borrowed(attrs.m_pObject), [&](const CRhinoObject& object) { std::invoke(handler, this, pipeline, attrs, object); });
-                });
-                return true;
-            });
-    }
-
-    auto execute_frame(CRhinoDisplayPipeline& pipeline, UINT channel, scene::Clock::time_point now) -> bool {
-        static constexpr values::Correspondence handlers{
-            values::Row{.encoded = CSupportChannels::SC_POSTDRAWOBJECTS, .decoded = &Conduit::draw<scene::Depth::tested>},
-            values::Row{.encoded = CSupportChannels::SC_DRAWFOREGROUND, .decoded = &Conduit::draw<scene::Depth::front>},
-            values::Row{.encoded = CSupportChannels::SC_CALCBOUNDINGBOX, .decoded = &Conduit::include_bounds<CSupportChannels::SC_CALCBOUNDINGBOX>},
-            values::Row{.encoded = CSupportChannels::SC_VIEWEXTENTS, .decoded = &Conduit::include_bounds<CSupportChannels::SC_VIEWEXTENTS>},
-            values::Row{.encoded = CSupportChannels::SC_SETUPLIGHTING, .decoded = &Conduit::light},
-            values::Row{.encoded = CSupportChannels::SC_CALCCLIPPINGPLANES, .decoded = &Conduit::clip}
-        };
-        return values::contain(true, [&] {
-            dispatch(pipeline, [&](const CRhinoViewport& viewport, CChannelAttributes& attrs) {
-                return handlers.decode(channel).transform([&](auto handler) { std::invoke(handler, this, pipeline, viewport, attrs, now); });
-            });
-            return true;
-        });
-    }
-
     // --- [OBJECTS]
 
     auto looks_at(const CRhinoObject& object, auto (Look::*acts)() const->bool) const {
@@ -315,36 +304,32 @@ private:
     // --- [FRAMES]
 
     template <scene::Depth At>
-    auto draw(CRhinoDisplayPipeline& pipeline, const CRhinoViewport&, CChannelAttributes&, scene::Clock::time_point now) -> void {
+    auto draw(CRhinoDisplayPipeline& pipeline, const CRhinoViewport&, CChannelAttributes&) -> void {
+        const auto now = scene::Clock::now();
         std::ranges::for_each(scene::access_of(state_, list()), [&](const scene::List_access& shown) { shown.draw(pipeline, {.depth = At}, now); });
     }
 
-    template <UINT Channel>
-    auto include_bounds(CRhinoDisplayPipeline& pipeline, const CRhinoViewport& viewport, CChannelAttributes& attrs, scene::Clock::time_point now) -> void {
-        constexpr bool extents = Channel == CSupportChannels::SC_VIEWEXTENTS;
-        const auto moved = [&](int index) {
-            return values::borrowed(pipeline.GetObjectTransform(index)).and_then([&](const ON_Xform& motion) {
-                return values::borrowed(pipeline.GetObject(index)).and_then([&](const CRhinoObject& object) -> std::optional<ON_BoundingBox> {
-                    const Pose pose = pose_of(object);
-                    auto box = pose.visible && pose.motion == motion ? object.BoundingBox(&viewport) : ON_BoundingBox::EmptyBoundingBox;
-                    return box.IsValid() && box.Transform(motion) ? std::optional{box} : std::nullopt;
-                });
+    auto include_bounds(CRhinoDisplayPipeline& pipeline, const CRhinoViewport& viewport, CChannelAttributes& attrs) -> void {
+        const auto moved = [&](const CRhinoObject& object) -> std::optional<ON_BoundingBox> {
+            const Pose pose = pose_of(object);
+            return (pose.visible ? pose.motion : std::nullopt).and_then([&](const ON_Xform& motion) {
+                auto box = object.BoundingBox(&viewport);
+                return box.IsValid() && box.Transform(motion) ? std::optional{box} : std::nullopt;
             });
         };
-        const auto placed = !extents && (settings_.look_channels & CSupportChannels::SC_CALCBOUNDINGBOX) != 0U ? pipeline.GetObjectCount() : 0;
-        const auto shown = !extents || settings_.has(rhino_conduit_flags_extents) ? scene::access_of(state_, list()) : std::nullopt;
-        std::ranges::for_each(shown, [&](const scene::List_access& held) { attrs.m_BoundingBox.Union(scene::bounds_of(*held.list, pipeline, now)); });
-        std::ranges::for_each(std::views::indices(placed) | std::views::transform(moved) | std::views::join, [&attrs](const ON_BoundingBox& box) { attrs.m_BoundingBox.Union(box); });
+        const auto object = [&](int index) { return values::borrowed(pipeline.GetObject(index)); };
+        std::ranges::for_each(std::views::indices(pipeline.GetObjectCount()) | std::views::transform(object) | std::views::join | std::views::transform(moved) | std::views::join,
+            [&attrs](const ON_BoundingBox& box) { attrs.m_BoundingBox.Union(box); });
     }
 
-    auto light(CRhinoDisplayPipeline&, const CRhinoViewport&, CChannelAttributes& attrs, scene::Clock::time_point) -> void {
+    auto light(CRhinoDisplayPipeline&, const CRhinoViewport&, CChannelAttributes& attrs) -> void {
         std::ranges::for_each(settings_.lighting, [&attrs](const Lighting& lighting) {
             attrs.m_eLightingScheme = lighting.scheme;
             attrs.m_Lights = lighting.lights;
         });
     }
 
-    auto clip(CRhinoDisplayPipeline&, const CRhinoViewport& viewport, CChannelAttributes& attrs, scene::Clock::time_point) -> void {
+    auto clip(CRhinoDisplayPipeline&, const CRhinoViewport& viewport, CChannelAttributes& attrs) -> void {
         const bool perspective = viewport.VP().IsPerspectiveProjection();
         const auto& inherited = viewport.View().m_clipping_planes;
         const bool needs_inherited = !settings_.clipping.empty() && attrs.m_ClippingPlanes.Count() == 0;
@@ -383,6 +368,16 @@ public:
     }
 
 private:
+    auto for_lists(std::predicate<const std::shared_ptr<scene::Host>&> auto visible, std::invocable<scene::List&> auto work) const -> void {
+        ankerl::unordered_dense::set<const scene::List*> visited;
+        std::ranges::for_each(state_.hosts.entries() | std::views::values | std::views::filter(std::move(visible)), [&](const auto& host) {
+            return state_.lists.find(host->list()).transform([&](const std::shared_ptr<scene::List>& list) {
+                const auto fresh = values::borrowed(visited.emplace(list.get()).second ? list.get() : nullptr);
+                std::ranges::for_each(fresh, work);
+            });
+        });
+    }
+
     auto bound(CRhinoDisplayPipeline& pipeline, UINT channel, scene::Clock::time_point now) -> void {
         std::ranges::for_each(values::borrowed(m_pChannelAttrs), [&](CChannelAttributes& attrs) {
             std::ranges::for_each(values::borrowed(pipeline.GetRhinoVP()), [&](const CRhinoViewport& viewport) {
@@ -390,24 +385,15 @@ private:
                 auto hosts = state_.hosts.entries() | std::views::values;
                 const bool exclusive = std::ranges::any_of(hosts, [&viewport](const auto& host) { return host->excludes(viewport); });
                 const auto showing = [&](const auto& host) { return (!exclusive || host->excludes(viewport)) && std::invoke(shows, *host, viewport); };
-                std::ranges::for_each(hosts | std::views::filter(showing), [&](const auto& host) {
-                    return state_.lists.find(host->list()).transform([&](const std::shared_ptr<scene::List>& list) { attrs.m_BoundingBox.Union(scene::bounds_of(*list, pipeline, now)); });
-                });
+                for_lists(showing, [&](scene::List& list) { attrs.m_BoundingBox.Union(scene::bounds_of(list, pipeline, now)); });
             });
         });
     }
 
     auto print(CRhinoDisplayPipeline& pipeline, scene::Clock::time_point now) -> void {
         const auto captured = captures(pipeline) ? state_.weak_from_this().lock() : nullptr;
-        std::ranges::for_each(values::borrowed(captured.get()), [&](scene::Scene& state) {
-            ankerl::unordered_dense::set<const scene::List*> drawn;
-            const auto outputs = [&](const auto& host) { return host->outputs(pipeline); };
-            std::ranges::for_each(state.hosts.entries() | std::views::values | std::views::filter(outputs), [&](const auto& host) {
-                return state.lists.find(host->list()).and_then([&](const std::shared_ptr<scene::List>& list) {
-                    return drawn.emplace(list.get()).second ? scene::draw(*list, state, pipeline, scene::Selection{}, now) : std::expected<void, values::Rhino_error>{};
-                });
-            });
-        });
+        std::ranges::for_each(values::borrowed(captured.get()),
+            [&](scene::Scene& state) { for_lists([&](const auto& host) { return host->outputs(pipeline); }, [&](scene::List& list) { return scene::draw(list, state, pipeline, {}, now); }); });
     }
 
     scene::Scene& state_;

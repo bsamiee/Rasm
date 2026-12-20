@@ -4,11 +4,17 @@ using System.Numerics;
 using CsCheck;
 using Rasm.Testing;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls;
+using Rasm.Skia.Controls.Collections;
+using Rasm.Skia.Controls.Commands;
+using Rasm.Skia.Controls.Fields;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Sequences;
+using Rasm.Skia.Controls.SourceCode;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Graph;
 using Rasm.Skia.Input;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
@@ -375,7 +381,9 @@ public sealed class ControlsTests(RasterFixture ui) {
         PlotPlane.Cartesian plane = new(new Axis.Linear(AxisRange.Validated(0f, 400f).ThrowIfFail()), new Axis.Linear(AxisRange.Validated(0f, 300f).ThrowIfFail()));
         Seq<GraphNode> nodes = [
             new(n1, n1.Identifier) { Outputs = [new Port(outPort, new DataSeries(0))] },
-            new(n2, n2.Identifier) { Inputs = [new Port(inSingle, new DataSeries(0)), new Port(inMany, new DataSeries(0)) { Many = true }, new Port(inOther, new DataSeries(1))] },
+            new(n2, n2.Identifier) {
+                Inputs = [new Port(inSingle, new DataSeries(0)), new Port(inMany, new DataSeries(0)) { Cardinality = new PortCardinality.Unlimited() }, new Port(inOther, new DataSeries(1))],
+            },
             new(n3, n3.Identifier) { Outputs = [new Port(outPort, new DataSeries(0))] },
         ];
         NodeGraph Make(Seq<Wire> current)
@@ -390,7 +398,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Seq<IO<Unit>> accepted = graph.Bind(static view => view.Behavior.Drop.ToSeq())
             .Choose(drop => drop.Accepted(fromN3, None, Placement.Inside).ToOption()).Strict();
         accepted.Iter(static effect => effect.Run());
-        Seq<Seq<Wire>> changes = rewired.Value.Choose(static edit => edit.Value);
+        Seq<Seq<Wire>> changes = rewired.Value.Map(edit => edit.Change(wires).ThrowIfFail());
         Assert.Equal([[originalMany, new Wire(new Socket(n3, outPort), new Socket(n2, inSingle))],
             wires.Add(new Wire(new Socket(n3, outPort), new Socket(n2, inMany)))],
             changes.OrderBy(static change => change.Count));
@@ -904,11 +912,9 @@ public sealed class ControlsTests(RasterFixture ui) {
     [Fact]
     public void AnUnnamedReadOnlyTimelineSharesTheStripScrollWithoutAddingAVerticalScroller() {
         Context context = ui.Context;
-        Lane<ClipItem> lane = new(new Key.Named("track"), "", [new ClipItem("beat", new Cue.Point(0.5f))]);
         Seq<Key> strip = [new Key.Ordinal(1u), new Key.Ordinal(2u)];
-        Timeline<ClipItem> timeline = new(PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
-            new Bound<Seq<Lane<ClipItem>>>(lane.Key, "Lane", Some(Seq(lane)), static _ => unitIO),
-            static item => new Key.Named(item.Id), Lens<ClipItem, Cue>.New(static item => item.Cue, static cue => item => item with { Cue = cue })) {
+        Timeline<ClipItem> timeline = Timeline.ReadOnly(new Key.Named("track"), "Lane", PlotPlane.Track.Unit(PhysicalAxis.Horizontal),
+            Seq(new ClipItem("beat", new Cue.Point(0.5f))), static item => new Key.Named(item.Id), static item => item.Cue) with {
             Follows = Some(strip),
             Ends = Some(("Start", "End")),
         };

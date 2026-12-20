@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
 using Grasshopper2.Doc;
+using Grasshopper2.Extensions;
 using Grasshopper2.Parameters;
 using Grasshopper2.Types.Assistant;
 using Grasshopper2.UI.Canvas;
@@ -10,6 +11,7 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rhino;
 
 namespace Rasm.Grasshopper.Parameters;
@@ -33,28 +35,25 @@ public abstract record Grip<T> where T : notnull {
 
     internal abstract Option<GripMatch<T>> HitPart(T value, DragRay ray);
 
-    internal DragHit? Nearest(
-        Parameter<T> parameter, IDragAware owner, Tree<T> tree, DragRay ray, Func<MetaData, bool> hidden, bool transforms, Func<bool> writable) {
+    internal DragHit? Nearest<TParameter>(TParameter parameter, DragRay ray, Func<MetaData, bool> hidden) where TParameter : Parameter<T>, IDeclaredParameter {
+        Tree<T> tree = parameter.PersistentData;
+        bool transforms = parameter.TypeAssistant is { ZupportsTransform: true };
         Seq<(Site Site, T Value)> visible = toSeq(tree.EnumerateLeaves())
             .Choose(leaf => Optional(leaf.Pear).Filter(pear => !hidden(pear.Meta)).Map(pear => (leaf.Site, pear.Item)))
             .Strict();
-        Option<(Site Site, T Value, GripMatch<T> Match)> nearest = visible
-            .Choose(row => Hit(row.Value, ray, transforms).Map(target => (row.Site, row.Value, Match: target)))
-            .Fold(Option<(Site Site, T Value, GripMatch<T> Match)>.None, static (known, next) =>
-                known.Exists(current => !next.Match.CloserThan(current.Match)) ? known : Some(next));
-        return nearest.Filter(_ => ReferenceEquals(tree, parameter.PersistentData)).Bind(found =>
-            Try.lift(() => ray.CreateHitAt(owner, found.Match.Point, found.Site, found.Match.Kind)).Run()
+        return GripMatch<T>.Closest(visible, row => Hit(row.Value, ray, transforms)).Filter(_ => ReferenceEquals(tree, parameter.PersistentData)).Bind(found =>
+            Try.lift(() => ray.CreateHitAt(parameter, found.Match.Point, found.Source.Site, found.Match.Kind)).Run()
                 .Match(Succ: created => Optional(created).Filter(hit => ReferenceEquals(hit.Tree, tree)).Map(hit => {
-                    hit.Tag = found.Match.Edit.Map(edit => new GripDrag<T>(parameter, tree, hit.Site, hit.PointOnShape, edit, writable)).ValueUnsafe();
+                    hit.Tag = found.Match.Edit.Map(edit => new GripDrag<T>(parameter, tree, hit.Site, hit.PointOnShape, edit)).ValueUnsafe();
                     Seq<Point3d> hints = ray.PickMode is DragPickingMode.AllObjects
                         ? visible.Bind(row => Handles(row.Value)).Filter(point => !point.Equals(found.Match.Point))
                         : found.Match.Hints;
                     hit.AddPoints(PointKind.Hinting, [.. hints]);
-                    Seq<Curve> guideCurves = Guides.Map(guides => guides(found.Value)).IfNone([]) + found.Match.GuideCurves;
+                    Seq<Curve> guideCurves = Guides.Map(guides => guides(found.Source.Value)).IfNone([]) + found.Match.GuideCurves;
                     hit.AddCurves(PointKind.Hinting, [.. guideCurves]);
                     Seq<Curve> activeCurves = ray.PickMode is DragPickingMode.AllObjects
                         ? Active.Map(curves => visible.Bind(row => curves(row.Value))).IfNone([])
-                        : Active.Map(curves => curves(found.Value)).IfNone([]) + found.Match.ActiveCurves;
+                        : Active.Map(curves => curves(found.Source.Value)).IfNone([]) + found.Match.ActiveCurves;
                     hit.AddCurves(PointKind.Active, [.. activeCurves]);
                     return hit;
                 }), Fail: error => ReferenceEquals(tree, parameter.PersistentData)
@@ -87,16 +86,14 @@ public sealed record Grip<T, TPart>(
 
     internal override Option<GripMatch<T>> HitPart(T value, DragRay ray) {
         Seq<GripPoint<TPart>> points = Points(value).Strict();
-        return points.Choose(grip => GripMatch<T>.At(ray, grip.Point, ray.PointRadius, grip.Kind).Map(match => (Grip: grip, Match: match)))
-            .Fold(Option<(GripPoint<TPart> Grip, GripMatch<T> Match)>.None, static (known, next) =>
-                known.Exists(current => !next.Match.CloserThan(current.Match)) ? known : Some(next))
+        return GripMatch<T>.Closest(points, grip => GripMatch<T>.At(ray, grip.Point, ray.PointRadius, grip.Kind))
             .Map(found => found.Match with {
-                Hints = points.Filter(grip => grip.Point.IsValid && !grip.Point.Equals(found.Grip.Point)).Map(static grip => grip.Point),
-                GuideCurves = PartGuides.Map(guides => guides(value, found.Grip.Part)).IfNone([]),
-                ActiveCurves = PartActive.Map(active => active(value, found.Grip.Part)).IfNone([]),
-                Edit = Some(new GripChange<T>(point => Move(value, found.Grip.Part, point),
-                    () => Request.Map(request => request(value, found.Grip)).IfNone(static () => new PointRequest()),
-                    Preview.Map<Func<T, Widget>>(preview => proposed => preview(proposed, found.Grip.Part)))),
+                Hints = points.Filter(grip => grip.Point.IsValid && !grip.Point.Equals(found.Source.Point)).Map(static grip => grip.Point),
+                GuideCurves = PartGuides.Map(guides => guides(value, found.Source.Part)).IfNone([]),
+                ActiveCurves = PartActive.Map(active => active(value, found.Source.Part)).IfNone([]),
+                Edit = Some(new GripChange<T>(point => Move(value, found.Source.Part, point),
+                    () => Request.Map(request => request(value, found.Source)).IfNone(static () => new PointRequest()),
+                    Preview.Map<Func<T, Widget>>(preview => proposed => preview(proposed, found.Source.Part)))),
             });
     }
 }
@@ -109,7 +106,10 @@ internal readonly record struct GripMatch<T>(Point3d Point, double Depth, double
     internal Seq<Curve> ActiveCurves { get; init; }
     internal Option<GripChange<T>> Edit { get; init; }
 
-    internal bool CloserThan(GripMatch<T> other) => Pixels < other.Pixels || (Pixels == other.Pixels && Depth < other.Depth);
+    internal static Option<(TSource Source, GripMatch<T> Match)> Closest<TSource>(Seq<TSource> choices, Func<TSource, Option<GripMatch<T>>> hit)
+        => choices.Choose(source => hit(source).Map(match => (Source: source, Match: match)))
+            .Fold(Option<(TSource Source, GripMatch<T> Match)>.None, static (held, next) => held.Exists(prior =>
+                prior.Match.Pixels < next.Match.Pixels || prior.Match.Pixels == next.Match.Pixels && prior.Match.Depth <= next.Match.Depth) ? held : Some(next));
 
     internal static Option<GripMatch<T>> At(DragRay ray, Point3d point, double radius, PointKind kind)
         => from valid in Conversions.Present(point).Filter(_ => ray.Ray.IsValid)
@@ -122,10 +122,6 @@ internal readonly record struct GripMatch<T>(Point3d Point, double Depth, double
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal interface IGripSource : IDragAware {
-    public bool CanDrag { get; }
-}
-
 internal interface IGripDrag {
     public bool Current { get; }
 
@@ -133,12 +129,12 @@ internal interface IGripDrag {
 }
 
 internal sealed class GripDrag<T>(
-    Parameter<T> owner, Tree<T> pressed, Site site, Point3d anchor, GripChange<T> edit, Func<bool> writable) : IGripDrag where T : notnull {
+    Parameter<T> owner, Tree<T> pressed, Site site, Point3d anchor, GripChange<T> edit) : IGripDrag where T : notnull {
     private readonly Document? _document = owner.Document;
     private Tree<T> _latest = pressed;
 
     public bool Current => ReferenceEquals(_document, owner.Document) && _document is { State: not (DocumentState.Closing or DocumentState.Closed) }
-        && writable() && ReferenceEquals(_latest, owner.PersistentData);
+        && owner is IDeclaredParameter { CanDrag: true } && ReferenceEquals(_latest, owner.PersistentData);
 
     internal bool Move(Vector3d motion)
         => Current && motion.IsValid && Try.lift(() => Proposed(_latest, anchor + motion)).Run().Match(
@@ -162,11 +158,6 @@ internal sealed class GripDrag<T>(
     public IO<bool> Edit(RhinoDoc model, Guid viewport)
         => IO.lift(edit.Request).Bind(request => GripTool.Move(model, viewport, anchor, request,
             edit.Preview.Map<Func<PointMove, Widget>>(draw => move => Current ? ValueAt(move.At).Match(Succ: draw, Fail: static _ => Widget.Empty) : Widget.Empty),
-            at => IO.lift(() =>
-                from available in Fault.Unless(Current && ReferenceEquals(_latest, pressed), RhinoReason.Declined, (owner.InstanceId, site))
-                from next in Proposed(pressed, at)
-                from written in ReferenceEquals(pressed, next)
-                    ? Fin.Succ(unit) : ParameterValue.Edit(owner, before => ReferenceEquals(before, pressed) && Current
-                        ? Fin.Succ(next) : Fault.Of(RhinoReason.Declined, (owner.InstanceId, site)), new VerbNoun("Move", owner.Nomen.Name))
-                select !ReferenceEquals(pressed, next))));
+            at => ParameterValue.Apply(owner, current => ReferenceEquals(current, pressed) && Current
+                ? Proposed(current, at) : Fault.Of(RhinoReason.Declined, (owner.InstanceId, site)), new VerbNoun("Move", owner.Nomen.Name))));
 }

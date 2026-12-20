@@ -17,14 +17,19 @@ template <auto& Threshold>
     const auto entry = cached_table(palette, entries, index, size.x * size.y);
     const uint colors = table_size(entries);
     const uint2 position = grid_position(origin);
-    const float4 color = unpremultiply_translucent(input.read(position));
+    const float4 color = input.read(position);
     const auto quantized = [&] {
-        const float spread = palette_spread(colors);
-        const float max_code = 1.0F / metal::max(spread, 1.0F / 255.0F);
-        const float3 lift = parameters.strength != 0.0F ? spread * parameters.strength * Threshold(parameters.dither, position, metal::saturate(color.rgb) * max_code, max_code) : float3(0.0F);
-        return premultiply_translucent(float4(nearest_color(entry, colors, color.rgb + lift), color.a));
+        const float unit = translucency(color.a);
+        const float3 straight = color.rgb / unit;
+        const auto shifted = [&] {
+            const float spread = palette_spread(colors);
+            const float3 lift = Threshold(parameters.dither, position, metal::saturate(straight) / spread, 1.0F / spread);
+            return metal::fma(lift, float3(parameters.strength * spread), straight);
+        };
+        const float3 nearest = nearest_color(entry, colors, parameters.strength > 0.0F ? shifted() : straight);
+        return float4(nearest * unit, color.a);
     };
-    output.write(color.a == 0.0F ? color : quantized(), position);
+    output.write(color.a > 0.0F ? quantized() : color, position);
 }
 
 INSTANTIATE_KERNEL("palette_ordered", palette_dithered, ordered_offset);
@@ -48,9 +53,9 @@ INSTANTIATE_KERNEL("palette_blue_noise", palette_dithered, noise_threshold<blue_
         metal::threadgroup_barrier(metal::mem_flags::mem_threadgroup);
         each(lane, size, width, [&](const uint index) {
             const float4 pixel = samples.read(uint2(index % extent.x, index / extent.x));
-            each(0U, uint(pixel.a != 0.0F), 1U, [&](const uint) {
+            each(0U, uint(pixel.a > 0.0F), 1U, [&](const uint) {
                 const uint slot = nearest_entry(count, [&](const uint at) { return metal::distance_squared(pixel.rgb, palette[at].rgb); });
-                const float4 value = float4(pixel.rgb, 1.0F) * pixel.a;
+                const float4 value = float4(pixel.rgb, 1.0F) * metal::saturate(pixel.a);
                 each(0U, 4U, 1U, [&](const uint channel) { metal::atomic_fetch_add_explicit(&bins[slot][channel], value[channel], metal::memory_order_relaxed); });
             });
         });
@@ -78,6 +83,6 @@ INSTANTIATE_KERNEL("palette_blue_noise", palette_dithered, noise_threshold<blue_
     const uint lanes = size.x * size.y;
     const auto weight = cached_table(weights, parameters.dither.weights, lane, lanes);
     const auto entry = cached_table(palette, entries, lane, lanes);
-    const uint colors = table_size(entries);
-    diffused(output, input, parameters.dither, weight, parameters.strength, [=](const float3 value) { return nearest_color(entry, colors, value); }, carry, group, lane, lanes);
+    const auto quantized = [=](const float3 value) { return nearest_color(entry, table_size(entries), value); };
+    diffused(output, input, parameters.dither, weight, parameters.strength, quantized, carry, group, lane, lanes);
 }

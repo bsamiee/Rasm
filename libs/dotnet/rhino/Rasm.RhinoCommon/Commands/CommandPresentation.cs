@@ -66,10 +66,7 @@ public sealed record Condition<TSubject>(Func<TSubject, IO<bool>> Holds) {
     public bool Menus { get; init; }
 
     public static Condition<TSubject> operator &(Condition<TSubject> left, Condition<TSubject> right)
-        => new(subject => left.Holds(subject).Bind(held => held switch {
-            true => right.Holds(subject),
-            false => IO.pure(value: false),
-        })) {
+        => new(subject => left.Holds(subject).Bind(held => held ? right.Holds(subject) : IO.pure(value: false))) {
             Changed = subject => left.Changed(subject) + right.Changed(subject),
             Menus = left.Menus && right.Menus,
         };
@@ -86,8 +83,8 @@ public closed record CommandItem<TAction>(CommandPresentation Presentation) wher
         => this switch {
             Run run => [run],
             Choice choice => choice.Members.Choose(Inherit),
-            Menu menu => (CommandItem.Leading(menu.Primary, menu.Alternate, Presentation.Platforms) + menu.Groups.Flatten().Bind(static item => item.Runs)).Choose(Inherit),
-            Link link => CommandItem.Leading(link.Primary, link.Alternate, Presentation.Platforms).Choose(Inherit),
+            Menu menu => menu.Leading(Presentation.Platforms, Enabled) + menu.Groups.Flatten().Bind(static item => item.Runs).Choose(Inherit),
+            Link link => link.Leading(Presentation.Platforms, Enabled),
         };
 
     public (Option<Run> Primary, Option<Run> Alternate) DirectPresses(HostPlatforms platform)
@@ -103,9 +100,21 @@ public closed record CommandItem<TAction>(CommandPresentation Presentation) wher
             return (primary, alternate.Filter(Eligible) | primary.Bind(static run => run.Alternate).Filter(Eligible));
         }, None: static () => (Option<Run>.None, Option<Run>.None));
 
-    public Option<Run> Inherit(Run run)
-        => run.Presentation.Platforms.Within(Presentation.Platforms)
-            .Map(platforms => run.Within(Enabled).Within(platforms));
+    public Option<Run> Inherit(Run run) => run.Scoped(Presentation.Platforms, Enabled);
+
+    internal Seq<Run> Leading(HostPlatforms scope, Option<Condition<Option<RhinoDoc>>> enabled = default) {
+        (Option<Run> primary, Option<Run> alternate) = this switch {
+            Menu menu => (menu.Primary, menu.Alternate),
+            Link link => (link.Primary, link.Alternate),
+            Run or Choice => (None, None),
+        };
+        Option<Run> left = primary.Bind(run => run.Scoped(scope, enabled));
+        return alternate.Bind(run => run.Scoped(scope, enabled)).Match(
+            Some: press => left.Map(run => run with {
+                Alternate = run.Alternate.Bind(fallback => fallback.Presentation.Platforms.Without(press.Presentation.Platforms).Map(fallback.Within)),
+            }).ToSeq().Add(left.Map(run => run.NamedAlternate(press)).IfNone(press) with { Alternate = None }),
+            None: () => left.ToSeq());
+    }
 
     public sealed record Run(CommandPresentation Presentation, TAction Action) : CommandItem<TAction>(Presentation) {
         public Option<Condition<Option<RhinoDoc>>> Marked { get; init; }
@@ -122,10 +131,16 @@ public closed record CommandItem<TAction>(CommandPresentation Presentation) wher
                 Alternate = Alternate.Map(press => press.Within(outer)),
             };
 
-        public Run Within(HostPlatforms platforms)
+        public Run Within(HostPlatforms platforms) => Within(platforms, None);
+
+        internal Option<Run> Scoped(HostPlatforms outer, Option<Condition<Option<RhinoDoc>>> enabled)
+            => Presentation.Platforms.Within(outer).Map(platforms => Within(platforms, enabled));
+
+        internal Run Within(HostPlatforms platforms, Option<Condition<Option<RhinoDoc>>> enabled)
             => this with {
                 Presentation = Presentation with { Platforms = platforms },
-                Alternate = Alternate.Bind(press => press.Presentation.Platforms.Within(platforms).Map(press.Within)),
+                Enabled = Condition.Within(Enabled, enabled),
+                Alternate = Alternate.Bind(press => press.Scoped(platforms, enabled)),
             };
 
         public Run NamedAlternate(Run alternate)
@@ -153,22 +168,14 @@ public closed record CommandItem<TAction>(CommandPresentation Presentation) wher
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-internal static class CommandItem {
-    internal static Seq<CommandItem<TAction>.Run> Leading<TAction>(Option<CommandItem<TAction>.Run> primary, Option<CommandItem<TAction>.Run> alternate, HostPlatforms scope)
-        where TAction : notnull {
-        Option<CommandItem<TAction>.Run> left = primary.Bind(run => run.Presentation.Platforms.Within(scope).Map(run.Within));
-        Option<CommandItem<TAction>.Run> right = alternate.Bind(run => run.Presentation.Platforms.Within(scope).Map(run.Within));
-        return right.Match(
-            Some: press => left.Map(run => run with {
-                Alternate = run.Alternate.Bind(fallback => fallback.Presentation.Platforms.Without(press.Presentation.Platforms).Map(fallback.Within)),
-            }).ToSeq().Add(left.Map(run => run.NamedAlternate(press)).IfNone(press) with { Alternate = None }),
-            None: () => left.ToSeq());
-    }
-}
-
 public static class Condition {
     public static Condition<TSubject> Over<TSubject, T>(Func<TSubject, Preference<T>> store, Func<T, bool> holds) where T : notnull
-        => new(subject => store(subject).Read.Map(holds)) { Changed = subject => HostEvent.Of(store(subject).State.Changed) };
+        => new(subject => store(subject).Read.Map(holds)) { Changed = subject => store(subject).Signal };
+
+    internal static Condition<Option<TSubject>> WhenAvailable<TSubject, T>(Func<TSubject, Preference<T>> store, Func<T, bool> holds) where T : notnull
+        => new(subject => subject.Map(value => store(value).Read.Map(holds)).IfNone(IO.pure(value: false))) {
+            Changed = subject => subject.Map(value => store(value).Signal).IfNone(HostEvent.Empty<Unit>()),
+        };
 
     internal static IO<bool> Applies<TSubject>(Option<Condition<TSubject>> condition, TSubject subject) => condition.Map(held => held.Holds(subject)).IfNone(IO.pure(value: true));
 

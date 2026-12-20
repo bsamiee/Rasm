@@ -4,7 +4,6 @@ using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Surfaces;
-using Rhino;
 using Rhino.Runtime;
 
 namespace Rasm.RhinoCommon.Modeling.Analysis;
@@ -31,43 +30,32 @@ public closed record CurvatureSubject {
 
     public IO<Seq<Option<SurfaceCurvature>>> Run(Conditions conditions)
         => this switch {
-            OnSurface of => Calls.OnGeometry([of.Surface], IO.lift(() => of.At.Traverse(of.Surface.Within).As().Map(points => points
-                .Map(uv => of.Surface.IsAtSingularity(uv.X, uv.Y, exact: false)
-                    || (of.Surface is BrepFace face && face.IsPointOnFace(uv.X, uv.Y, conditions.Tolerances.Absolute) is PointFaceRelation.Exterior)
-                    ? None
-                    : Checked(of.Surface.CurvatureAt(uv.X, uv.Y), of.Surface is BrepFace { OrientationIsReversed: true }))
-                .Strict()))),
-            OnSubD of => Calls.OnGeometry([of.SubD], IO.lift(() => of.At.Map(parameter => Checked(SurfaceCurvature.CreateFromSubD(of.SubD, parameter, of.Extraordinary))).Strict())),
+            OnSurface of => Calls.OnGeometry([of.Surface], Scopes.Transfer(of.At.Map((uv, index) => IO.lift(() => of.Surface.Within(uv, index).Map(at =>
+                of.Surface.IsAtSingularity(at.X, at.Y, exact: false)
+                    || (of.Surface is BrepFace face && face.IsPointOnFace(at.X, at.Y, conditions.Tolerances.Absolute) is PointFaceRelation.Exterior)
+                    ? Option<SurfaceCurvature>.None
+                    : Checked(of.Surface.CurvatureAt(at.X, at.Y), of.Surface is BrepFace { OrientationIsReversed: true })))))),
+            OnSubD of => Calls.OnGeometry([of.SubD], Scopes.Transfer(of.At.Map(parameter => IO.lift(() =>
+                Checked(SurfaceCurvature.CreateFromSubD(of.SubD, parameter, of.Extraordinary)))))),
             OnMesh of => Calls.OnGeometry([of.Mesh], IO.lift(() => of.Mesh.HasPrincipalCurvatures
                 ? Principal(of.Mesh, negate: false)
                 : Native.Available ? Computed(of.Mesh, of.Laplacian) : Approximated(of.Mesh))),
         };
 
-    private static Option<SurfaceCurvature> Checked(SurfaceCurvature? curvature, bool reverse = false) {
-        return curvature switch {
+    private static Option<SurfaceCurvature> Checked(SurfaceCurvature? curvature, bool reverse = false)
+        => curvature switch {
             null => None,
             { IsSet: true } when reverse => Reversed(curvature),
             { IsSet: true } => Some(curvature),
             _ => fun(curvature.Dispose)().Return(Option<SurfaceCurvature>.None),
         };
 
-        static Option<SurfaceCurvature> Reversed(SurfaceCurvature source) {
-            using SurfaceCurvature held = source;
-            double strongest = -held.Kappa(0);
-            double weakest = -held.Kappa(1);
-            Vector3d across = held.Direction(0);
-            SurfaceCurvature? owned = null;
-            try {
-                owned = held.UVPoint.IsValid && Plane.CreateFromFrame(held.Point, across, Vector3d.CrossProduct(across, held.Normal)) is { IsValid: true } frame
-                    ? SurfaceCurvature.Create(strongest, weakest, held.UVPoint, frame)
-                    : SurfaceCurvature.CreateFromPrincipalCurvatures(strongest, weakest);
-                Option<SurfaceCurvature> result = Optional(owned).Filter(static value => value.IsSet);
-                owned = result.IsSome ? null : owned;
-                return result;
-            } finally {
-                owned?.Dispose();
-            }
-        }
+    private static Option<SurfaceCurvature> Reversed(SurfaceCurvature source) {
+        using SurfaceCurvature held = source;
+        Vector3d across = held.Direction(0);
+        return Checked(held.UVPoint.IsValid && Plane.CreateFromFrame(held.Point, across, Vector3d.CrossProduct(across, held.Normal)) is { IsValid: true } frame
+            ? SurfaceCurvature.Create(-held.Kappa(0), -held.Kappa(1), held.UVPoint, frame)
+            : SurfaceCurvature.CreateFromPrincipalCurvatures(-held.Kappa(0), -held.Kappa(1)));
     }
 
     private static Seq<Option<SurfaceCurvature>> Principal(Mesh mesh, bool negate)
@@ -80,8 +68,8 @@ public closed record CurvatureSubject {
                from mean in Values(CurvatureStyle.MeanCurvature)
                from complete in Fault.Unless(gaussian.Count == mesh.Vertices.Count && mean.Count == gaussian.Count, RhinoReason.Mismatched, (gaussian.Count, mean.Count))
                select gaussian.Zip(mean, static (k, h) =>
-                   from product in Conversions.Present(k).Filter(RhinoMath.IsValidDouble)
-                   from average in Conversions.Present(h).Filter(RhinoMath.IsValidDouble)
+                   from product in Conversions.Present(k)
+                   from average in Conversions.Present(h)
                    from curvature in Checked(SurfaceCurvature.CreateFromGaussianAndMeanCurvatures(product, -average))
                    select curvature).Strict();
     }
@@ -105,9 +93,9 @@ public sealed record WallThickness([property: Range(double.Epsilon, double.MaxVa
                Fault.Unless(Maximum is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, Maximum),
                SharpAngle.Traverse(static angle => Fault.Unless(angle is > 0d and <= double.Pi, RhinoReason.OutOfRange, angle)).As()).Apply(static (_, _) => unit).As())
            from token in cancelToken
-           from measured in Calls.OnGeometry(meshes.Map(static GeometryBase (mesh) => mesh), IO.lift(() => Conversions.Rows(SharpAngle.Match(
+           from measured in Calls.OnGeometry([.. meshes], IO.lift(() => Conversions.Rows(SharpAngle.Match(
                Some: angle => Mesh.ComputeThickness(meshes, Maximum, angle, token),
                None: () => Mesh.ComputeThickness(meshes, Maximum, token)))))
-           from completed in IO.lift(token.IsCancellationRequested ? Fin.Fail<Unit>(Errors.Cancelled) : unit)
+           from completed in token.Active
            select measured;
 }

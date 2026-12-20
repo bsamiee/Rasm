@@ -9,7 +9,6 @@ using Grasshopper2.Parameters;
 using Grasshopper2.Parameters.Standard;
 using Grasshopper2.Types.Linguistic;
 using Grasshopper2.Types.Numeric;
-using GrasshopperIO;
 using Rasm.Grasshopper.Documents;
 using Rasm.Grasshopper.Parameters;
 using Rasm.Grasshopper.Ports;
@@ -56,25 +55,24 @@ public sealed record Indexing(Seq<int> Values, IndexModifier Modifier) {
 internal sealed record IterationPreview(int Index, Action<DisplayBag, CancellationToken> Draw);
 
 internal sealed class IterationWrites {
-    private readonly Atom<Option<Seq<Action>>> _pending = Atom(Some(Seq<Action>()));
+    private ImmutableQueue<Action>? _pending = ImmutableQueue<Action>.Empty;
 
-    internal Unit Add(Action write) => ignore(_pending.Swap(held => held.Map(writes => writes.Add(write))));
+    internal Unit Add(Action write) => ignore(ImmutableInterlocked.Update(ref _pending, static (queue, next) => queue?.Enqueue(next), write));
 
-    internal Unit Reject() => ignore(_pending.Swap(static _ => None));
+    internal Unit Reject() => ignore(Interlocked.Exchange(ref _pending, null));
 
     internal Unit Commit(CancellationToken token) {
         token.ThrowIfCancellationRequested();
-        return _pending.Value.Iter(static writes => writes.Iter(static write => write()));
+        return toSeq(Interlocked.Exchange(ref _pending, null) ?? ImmutableQueue<Action>.Empty).Iter(static write => write());
     }
 }
 
 internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<RhinoDoc> document, Component owner, PortSet ports) {
     private readonly Lazy<Option<(LengthUnit Units, double Absolute, double Relative, double Angle)>> _units = new(() => document.Map(static model =>
         (model.ModelUnits, model.ModelAbsoluteTolerance, model.ModelRelativeTolerance, model.ModelAngleToleranceRadians)));
-    private readonly Lazy<(HashMap<(Side Side, Name Key), int> Indices, HashMap<Name, Seq<int>> Series, HashMap<int, Port> Outputs)> _layout =
-        new(() => Laid(owner, ports));
-    private readonly Atom<Fin<Unit>> _ready = Atom(Fin.Succ(unit));
-    private readonly Atom<Seq<Message>> _notices = Atom(Seq<Message>());
+    private readonly Atom<(Fin<Unit> Ready, Seq<Message> Notices)> _phase = Atom((Fin.Succ(unit), Seq<Message>()));
+    private readonly Atom<HashMap<Widgets.WidgetInstances, Seq<object>>> _widgets = Atom(HashMap<Widgets.WidgetInstances, Seq<object>>());
+    private readonly Atom<Seq<IterationPreview>> _previews = Atom(Seq<IterationPreview>());
     private readonly Atom<Seq<(int Iteration, string Text)>> _labels = Atom(Seq<(int, string)>());
     private readonly Atom<HashMap<int, Paths>> _paths = Atom(HashMap<int, Paths>());
 
@@ -83,12 +81,9 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
     internal Option<(LengthUnit Units, double Absolute, double Relative, double Angle)> Units => _units.Value;
     internal Option<Widgets.PoseFrame> Frame { get; init; }
     internal Option<AnimationFrame> Animation { get; init; }
-    internal FleetingCustomData Published { get; } = new();
-    internal Fin<Unit> Ready => _ready.Value;
-    internal Seq<Message> Notices => _notices.Value;
-    internal HashMap<(Side Side, Name Key), int> Indices => _layout.Value.Indices;
-    internal HashMap<Name, Seq<int>> Series => _layout.Value.Series;
-    internal HashMap<int, Port> Outputs => _layout.Value.Outputs;
+    internal Fin<Unit> Ready => _phase.Value.Ready;
+    internal Seq<Message> Notices => _phase.Value.Notices;
+    internal ParameterLayout Layout { get; } = new(owner, ports);
 
     internal string Caption
         => Ready.IsFail ? string.Empty : string.Join(", ", _labels.Value
@@ -100,28 +95,25 @@ internal sealed class ComponentRun(Solution solution, EnvIO environment, Option<
 
     internal Unit Labelled(int iteration, string text) => ignore(_labels.Swap(held => held.Add((iteration, text))));
 
-    internal Fin<T> Step<T>(Func<IO<T>> phase) {
-        Fin<T> stepped = Ready.Bind(_ => Run(phase));
-        _ = _ready.Swap(ready => ready.Bind(_ => stepped.Map(static _ => unit)));
-        return stepped;
+    internal void Stage(Widgets.WidgetInstances source, object row)
+        => _ = _widgets.Swap(held => held.AddOrUpdate(source, held.Find(source).IfNone([]).Add(row)));
+
+    internal void Preview(IterationPreview preview) => _ = _previews.Swap(held => held.Add(preview));
+
+    internal Unit Publish(FleetingCustomData target) {
+        _ = Conversions.Present(!_widgets.Value.IsEmpty, _widgets.Value).Iter(rows => target.Set(nameof(Widgets.WidgetInstances), rows));
+        return Conversions.Present(!_previews.Value.IsEmpty, _previews.Value)
+            .Iter(rows => target.Set(nameof(IterationPreview), toSeq(rows.OrderBy(static row => row.Index)).Strict()));
     }
 
-    private Fin<T> Run<T>(Func<IO<T>> phase)
-        => Session.Run(IO.lift(phase).Flatten().Scoped(Some(Environment)) | @catch(error => Noted<T>(error)));
+    internal Fin<T> Step<T>(Func<IO<T>> phase)
+        => Ready.Bind(_ => Session.Run(IO.lift(phase).Flatten().Scoped(Some(Environment))).MapFail(Rejected));
 
-    private IO<T> Noted<T>(Error error)
-        => when(SolveNotice.Cancels(error), IO.lift(() => { solution.Cancel(); })).As()
-            >> _notices.SwapIO(held => held + SolveNotice.Of(error).Choose(notice => notice.Native(solution.Id))).Map(unit)
-            >> IO.fail<T>(error);
-
-    private static (HashMap<(Side Side, Name Key), int> Indices, HashMap<Name, Seq<int>> Series, HashMap<int, Port> Outputs) Laid(Component owner, PortSet ports) {
-        Seq<(Name Key, int Index)> inputs = toSeq(owner.Parameters.Inputs).Map(static (parameter, index) => (Wire.Keyed(parameter), index)).Strict();
-        HashMap<(Side Side, Name Key), int> indices = toHashMap(inputs.Map<((Side, Name), int)>(static row => ((Side.Input, row.Key), row.Index))
-            + toSeq(owner.Parameters.Outputs).Map<((Side, Name), int)>(static (parameter, index) => ((Side.Output, Wire.Keyed(parameter)), index)));
-        return (indices,
-            toHashMap(toSeq(inputs.Where(static row => row.Key.IsIndexed).GroupBy(static row => row.Key.Label, StringComparer.Ordinal))
-                .Map(static group => (new Name(group.Key), toSeq(group.Select(static row => row.Index)).Strict()))),
-            toHashMap(ports.Outputs.Choose(port => indices.Find((Side.Output, port.Key)).Map(index => (index, port)))));
+    internal Error Rejected(Error error) {
+        _ = Conversions.Present(SolveNotice.Cancels(error), solution).Iter(static current => current.Cancel());
+        Seq<Message> notices = SolveNotice.Of(error).Choose(notice => notice.Native(solution.Id)).Strict();
+        _ = _phase.Swap(held => (held.Ready.Bind(_ => Fin.Fail<Unit>(error)), held.Notices + notices));
+        return error;
     }
 }
 
@@ -162,9 +154,7 @@ public sealed class Solving : IProgress<double> {
 
     internal HashMap<string, Widgets.WidgetInstances> Widgets => _host.Widgets;
 
-    internal Fin<int> Located(Port port, Side side) => _run.Indices.Find((side, port.Key)).ToFin(Fault.Of(RhinoReason.Missing, (port.Key, side)));
-
-    internal Seq<int> Repeated(Name key) => _run.Series.Find(key).IfNone([]);
+    internal ParameterLayout Layout => _run.Layout;
 
     internal Unit Write(Action write) => _writes.Add(write);
 
@@ -177,11 +167,11 @@ public sealed class Solving : IProgress<double> {
             _ => () => Access.SetTree(index, tree),
         });
 
-    internal Unit Publish(object row) => Write(() => _run.Published.Add(row));
+    internal Unit Publish<T>(Widgets.WidgetInstances<T> source, Widgets.Instance<T> row) where T : notnull => Write(() => _run.Stage(source, row));
 
-    internal Unit Preview(Action<DisplayBag, CancellationToken> draw) => Publish(new IterationPreview(Index, draw));
+    internal Unit Preview(Action<DisplayBag, CancellationToken> draw) => Write(() => _run.Preview(new IterationPreview(Index, draw)));
 
-    internal Unit Commit() => _writes.Commit(Token);
+    internal Unit Commit() => ignore(Try.lift(() => _writes.Commit(Token)).Run().MapFail(_run.Rejected));
 
     internal Option<T> Pinned<T>(Guid id) where T : notnull
         => Conversions.Present(Access.GetItem(id, out T value), value).Match(Some: static held => Some(held), None: () => Pin<T>(id));
@@ -197,8 +187,8 @@ public sealed class Solving : IProgress<double> {
     public bool Changed(LambdaExpression member)
         => Ports.Inputs.Filter(PortSet.Matching(member))
             .Exists(port => port.Placement is Placement.Repeated
-                ? Repeated(port.Key).Exists(Access.HasInputChanged)
-                : Located(port, Side.Input).Exists(Access.HasInputChanged));
+                ? Layout.Repeated(port.Key).Exists(Access.HasInputChanged)
+                : Layout.Located(port, Side.Input).Exists(Access.HasInputChanged));
 
     internal Fin<Conditions> Conditions
         => from tolerances in Tolerance

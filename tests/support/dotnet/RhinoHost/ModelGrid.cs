@@ -10,13 +10,13 @@ public static class ModelGrid {
     public static Tolerances Model { get; } = Tolerances.Validated(RhinoMath.DefaultDistanceToleranceMillimeters, 0.01, RhinoMath.DefaultAngleTolerance).ThrowIfFail();
 
 #if CSCHECK
-    public static Gen<double> Coordinate { get; } = Gen.Int[-100_000, 100_000].Select(static units => units * Model.Absolute);
+    public static Gen<double> Coordinate { get; } = Steps(-100_000, 100_000);
 
     public static Gen<Point3d> Point { get; } = Coordinate.Select(Coordinate, Coordinate, static (x, y, z) => new Point3d(x, y, z));
 
     public static Gen<Vector3d> Offset { get; } = Point.Select(static point => new Vector3d(point));
 
-    public static Gen<double> Size { get; } = Gen.Int[1_000, 50_000].Select(static units => units * Model.Absolute);
+    public static Gen<double> Size { get; } = Steps(1_000, 50_000);
 
     public static Gen<double> Fraction { get; } = Gen.Int[0, 1000].Select(static step => step / 1000d);
 
@@ -46,5 +46,7 @@ public static class ModelGrid {
 
     public static Gen<Transform> Mirror { get; } = Direction.Select(Coordinate,
         static (normal, distance) => Transform.Mirror(Point3d.Origin + distance * normal, normal));
+
+    private static Gen<double> Steps(int minimum, int maximum) => Gen.Int[minimum, maximum].Select(static units => units * Model.Absolute);
 #endif
 }

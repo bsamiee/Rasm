@@ -3,14 +3,17 @@
 #include "graphics/effects/enhancement.h"
 #include "graphics/imaging/finish/enhancement.h"
 #include "graphics/imaging/grid.h"
-#include "graphics/shading/color.h"
 #include "graphics/shading/sampling.h"
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 namespace {
 
-inline auto luminance(const float4 color, const float3 coefficients) -> float { return metal::dot(coefficients, color.rgb) / translucency(color.a); }
+template <typename Sample>
+static inline auto dark_measure(const int32_t stride, const uint2 position, const Sample sample) -> float4 {
+    const float level = enhancement::darkest(stride, [&](const int2 offset) { return sample(int2(position) + offset); });
+    return float4(level, 0.0F, 0.0F, 1.0F);
+}
 
 }
 
@@ -22,8 +25,8 @@ inline auto luminance(const float4 color, const float3 coefficients) -> float { 
     constant Guided_moments& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
-    each(position.y, parameters.rows, parameters.rows, [&](const uint) {
-        const auto level = [&](const float4 color) { return luminance(color, float3(parameters.luminance)); };
+    each(0U, uint(position.y < parameters.rows), 1U, [&](const uint) {
+        const auto level = [&](const float4 color) { return enhancement::guide_level(color, parameters.luminance); };
         enhancement::guided_moments(output, input, guide, position, parameters.rows, 4U, parameters.external_guide != 0U, level);
     });
 }
@@ -33,7 +36,7 @@ inline auto luminance(const float4 color, const float3 coefficients) -> float { 
     constant Guided_average& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
-    const float2 step(1U - parameters.column, parameters.column);
+    const float2 step = parameters.column == 0U ? float2(1.0F, 0.0F) : float2(0.0F, 1.0F);
     output.write(enhancement::guided_average(input, position, parameters.rows, parameters.radius, step, parameters.tolerance), position);
 }
 
@@ -43,7 +46,7 @@ inline auto luminance(const float4 color, const float3 coefficients) -> float { 
     constant Guided_reconstruction& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
-    const float level = luminance(guide.read(position), float3(parameters.luminance));
+    const float level = enhancement::guide_level(guide.read(position), parameters.luminance);
     output.write(enhancement::guided_reconstruction(fitted, position, texture_extent(output), parameters.rows, 4U, level), position);
 }
 
@@ -54,8 +57,8 @@ inline auto luminance(const float4 color, const float3 coefficients) -> float { 
     constant Dark_channel& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
-    const auto level = [&](const int2 offset) { return enhancement::dark_channel(clamped(input, int2(position) + offset), float3(parameters.air)); };
-    output.write(float4(enhancement::darkest(parameters.stride, level), 0.0F, 0.0F, 1.0F), position);
+    const auto level = [&](const int2 at) { return enhancement::dark_channel(clamped(input, at), float3(parameters.air)); };
+    output.write(dark_measure(parameters.stride, position, level), position);
 }
 
 [[kernel]] void dark_minimum(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -63,8 +66,7 @@ inline auto luminance(const float4 color, const float3 coefficients) -> float { 
     constant int32_t& stride [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
-    const auto level = [&](const int2 offset) { return clamped(input, int2(position) + offset).r; };
-    output.write(float4(enhancement::darkest(stride, level), 0.0F, 0.0F, 1.0F), position);
+    output.write(dark_measure(stride, position, [&](const int2 at) { return clamped(input, at).r; }), position);
 }
 
 [[kernel]] void depth_haze(metal::texture2d<float, metal::access::write> output [[texture(0)]],
@@ -85,7 +87,10 @@ inline auto luminance(const float4 color, const float3 coefficients) -> float { 
     constant Remove_haze& parameters [[buffer(0)]],
     constant metal_grid_origin& origin [[buffer(1)]]) {
     const uint2 position = grid_position(origin);
-    output.write(enhancement::dehazed(input.read(position), haze.read(position).r, float3(parameters.air), parameters.strength, parameters.minimum_transmission), position);
+    const float4 color = input.read(position);
+    const auto cleared = [&] { return enhancement::dehazed(color, haze.read(position).r, float3(parameters.air), parameters.strength, parameters.minimum_transmission); };
+    const bool affected = color.a > 0.0F && parameters.strength > 0.0F && parameters.minimum_transmission < 1.0F;
+    output.write(affected ? cleared() : color, position);
 }
 
 // --- [DETAIL_PYRAMID] ------------------------------------------------------------------
@@ -108,14 +113,15 @@ inline auto luminance(const float4 color, const float3 coefficients) -> float { 
         const struct {
             float2 band;
             const device uchar* record;
-        } start{float2(0.0F, luminance(original, float3(parameters.luminance))), step_after<Detail_pyramid>(buffer)};
+        } start{float2(0.0F, enhancement::guide_level(original, parameters.luminance)), step_after<Detail_pyramid>(buffer)};
         const float change = fold(0U, parameters.levels, 1U, start, [&](const uint, const auto held) {
             const Detail_level band = parameters_of<Detail_level>(held.record);
             constexpr metal_wrap_mode_code edge = metal_wrap_mode_code_clamp;
-            const float coarse = luminance(bilinear(band.picture, uv * float2(texture_extent(band.picture)), edge, edge), float3(parameters.luminance));
+            const float coarse = enhancement::guide_level(bilinear(band.picture, uv * float2(texture_extent(band.picture)), edge, edge), parameters.luminance);
             return decltype(start){float2(held.band.x + enhancement::detail_band(held.band.y - coarse, coarse, band.gain, parameters), coarse), next_record(held.record)};
         }).band.x;
-        return enhancement::detailed(original, change);
+        return change != 0.0F ? enhancement::detailed(original, change) : original;
     };
-    output.write(original.a == 0.0F || parameters.levels == 0U ? original : applied(), position);
+    const bool active = original.a > 0.0F && parameters.levels > 0U && (parameters.shadows != 0.0F || parameters.highlights != 0.0F);
+    output.write(active ? applied() : original, position);
 }

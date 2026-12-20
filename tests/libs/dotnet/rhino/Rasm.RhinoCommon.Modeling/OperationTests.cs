@@ -26,7 +26,7 @@ public sealed class OperationTests : IProgress<double> {
         using PolylineCurve first = new([Point3d.Origin, new(4, 0, 0), new(4, 3, 0), new(8, 3, 0)]);
         using PolylineCurve last = new([Point3d.Origin, new(4, 0, 0), new(4, 7, 0), new(8, 7, 0)]);
         using Batch<Shapes<Curve>> batch = await RhinoHost.RunAsync(
-            Operations.Each(new CurveEdit.ChamferCorners(1d, 1d), Reporting, [touching, first, touching, last]));
+            new CurveEdit.ChamferCorners(1d, 1d).Each(Reporting, [touching, first, touching, last]));
         Assert.Equal(Seq(0, 2), batch.Refused.Map(static row => row.Source));
         Assert.All(batch.Refused, static row => Assert.Equal(Some(RhinoReason.OutOfRange), row.Error.Single<Fault<RhinoReason>>().Reason));
         Assert.Equal(Seq(1, 3), batch.Made.Map(static row => row.Source));
@@ -46,7 +46,7 @@ public sealed class OperationTests : IProgress<double> {
             Conversions.Present(point.X is >= 7d, stop).Iter(static source => source.Cancel());
             return point + Vector3d.ZAxis;
         });
-        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Operations.Each(new Deformed<Curve>(move), Reporting, [first, second]).RunAsync(stop.Token).AsTask());
+        _ = await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new Deformed<Curve>(move).Each(Reporting, [first, second]).RunAsync(stop.Token).AsTask());
         Assert.True(stop.IsCancellationRequested);
         Assert.Equal(0.5d, Assert.Single(_reports));
         Assert.Equal(Point3d.Origin, first.PointAtStart);
@@ -59,7 +59,7 @@ public sealed class OperationTests : IProgress<double> {
         using LineCurve bad = new(new Point3d(-8, 1, 0), new Point3d(-2, 0, 0));
         FormatException cause = new();
         Deformed<Curve> move = new(new Morph.Function(point => point.X < 0d ? throw cause : point + Vector3d.ZAxis));
-        using Batch<Shapes<Curve>> batch = await RhinoHost.RunAsync(Operations.Each(move, ModelGrid.Model, [bad, good]));
+        using Batch<Shapes<Curve>> batch = await RhinoHost.RunAsync(move.Each(ModelGrid.Model, [bad, good]));
         (int source, Error error) = Assert.Single(batch.Refused);
         Assert.Equal(0, source);
         Assert.Same(cause, error.ToException());

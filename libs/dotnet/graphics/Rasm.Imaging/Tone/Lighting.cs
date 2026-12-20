@@ -85,7 +85,7 @@ public sealed record PaletteEntry(Vector3 Color, Vector2 Position, float Share) 
 public sealed record LightingReading {
     public LightingReading(MeasuredValue.Lighting measured)
         => (Key, Gels) = (
-            LightingKey.Items.First(key => key.Holds(measured)),
+            toSeq(LightingKey.Items).Find(key => key.Holds(measured)).IfNone(LightingKey.LowKey),
             toSeq(measured.Clusters.Take(2)
                 .Filter(static entry => new Unicolour(ColourSpace.Rgb, entry.Color.X, entry.Color.Y, entry.Color.Z).Hsb.S >= 0.18d)
                 .OrderByDescending(entry => Vector2.Dot(entry.Position * new Vector2(1f, -1f), measured.Direction))));

@@ -1,4 +1,7 @@
 using System.Globalization;
+using Eto;
+using Eto.Drawing;
+using Eto.Forms;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -8,9 +11,9 @@ using Rasm.RhinoCommon.Documents.Objects;
 using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.Render.Views;
 using Rasm.RhinoCommon.Settings;
-using Rasm.Traversals;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.Commands;
 using Rhino.Display;
@@ -57,21 +60,19 @@ public closed record HostView {
             Window window => HostedWindow.Present(window, doc),
             Dialog dialog => dialog.Ask(doc),
             Popover popover => Calls.Of(() => RhinoEtoApp.MainWindowForDocument(doc)).Bind(owner =>
-                Windows.Popped(popover, owner, Some(new Eto.Drawing.RectangleF(owner.PointFromScreen(Eto.Forms.Mouse.Position), Eto.Drawing.SizeF.Empty)), Some(doc))),
+                Windows.Popped(popover, owner, Some(new RectangleF(owner.PointFromScreen(Mouse.Position), SizeF.Empty)), Some(doc))),
             Page page => page.Kind.Open(doc, page.Presentation.Name),
             PropertiesPage => new HostPanel(PanelIds.ObjectProperties).Show(doc),
             Section or Tab or Pane or ContentSection => IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, Identity)),
         }).OnMainThread;
 
     public sealed record Panel : HostView {
-        public Option<PanelType> Kind { get; init; }
+        public PanelType Kind { get; init; } = PanelType.PerDoc;
         public DockPlacement Placement { get; init; } = new DockPlacement.Last();
-        public Option<Eto.Drawing.Size> MinimumSize { get; init; }
+        public Option<Size> MinimumSize { get; init; }
         public Func<RhinoDoc, PanelClose, IO<Unit>> Closing { get; init; } = static (_, _) => unitIO;
 
-        public PanelType PanelKind => Kind.IfNone(PanelType.PerDoc);
-
-        public HostPanel Host => new(Identity.GUID) { Kind = PanelKind };
+        public HostPanel Host => new(Identity.GUID) { Kind = Kind };
 
         public CommandDefinition Command
             => new(Presentation.Name, new CommandInput.Document(run => run.Mode switch {
@@ -91,33 +92,14 @@ public closed record HostView {
                 .Ask(doc)
                 .Bind(mode => mode.Traverse(chosen => Show(doc, chosen)).As().Map(static _ => unit));
 
-        public IO<Unit> Show(Panels.FloatPanelMode mode)
-            => (HostPanel.IsApplication(PanelKind)
-                ? ShowApplication(mode)
-                : IO.lift(static () => Conversions.Required(RhinoDoc.ActiveDoc)).Bind(doc => Show(doc, mode))).OnMainThread;
+        public IO<Unit> Show(Panels.FloatPanelMode mode) => Host.Present(Placement, mode);
 
-        public IO<Unit> Show(RhinoDoc doc, Panels.FloatPanelMode mode)
-            => (HostPanel.IsApplication(PanelKind)
-                ? ShowApplication(mode)
-                : (Placement, mode) switch {
-                    (DockPlacement.Floating, _) => Host.Float(doc, mode),
-                    (_, Panels.FloatPanelMode.Show) => Host.Place(doc, Placement),
-                    (_, Panels.FloatPanelMode.Hide) => Host.Close(doc),
-                    (_, Panels.FloatPanelMode.Toggle) => Host.Visible(doc, isSelectedTab: true).Bind(shown => Show(doc, shown ? Panels.FloatPanelMode.Hide : Panels.FloatPanelMode.Show)),
-                }).OnMainThread;
-
-        private IO<Unit> ShowApplication(Panels.FloatPanelMode mode)
-            => (Placement, mode) switch {
-                (DockPlacement.Floating, _) => Host.Float(mode),
-                (_, Panels.FloatPanelMode.Show) => Host.Place(Placement),
-                (_, Panels.FloatPanelMode.Hide) => Host.Close(),
-                (_, Panels.FloatPanelMode.Toggle) => Host.Visible(isSelectedTab: true).Bind(shown => ShowApplication(shown ? Panels.FloatPanelMode.Hide : Panels.FloatPanelMode.Show)),
-            };
+        public IO<Unit> Show(RhinoDoc doc, Panels.FloatPanelMode mode) => Host.Present(Placement, mode, Some(doc));
     }
 
     public sealed record Window : HostView {
-        public Func<Eto.Forms.Form.IHandler> Handler { get; init; } = static () => Eto.Platform.Instance.Create<Eto.Forms.Form.IHandler>();
-        public Option<Action<Eto.Forms.Form>> Configure { get; init; }
+        public Func<Form.IHandler> Handler { get; init; } = static () => Platform.Instance.Create<Form.IHandler>();
+        public Option<Action<Form>> Configure { get; init; }
     }
 
     public sealed record Dialog : HostView {
@@ -130,10 +112,10 @@ public closed record HostView {
     }
 
     public sealed record Popover : HostView {
-        public Eto.Forms.PopoverPosition Position { get; init; } = Eto.Forms.PopoverPosition.Bottom;
-        public Eto.Forms.PopoverBehavior Behavior { get; init; } = Eto.Forms.PopoverBehavior.Transient;
+        public PopoverPosition Position { get; init; } = PopoverPosition.Bottom;
+        public PopoverBehavior Behavior { get; init; } = PopoverBehavior.Transient;
 
-        public IO<Unit> At(Eto.Forms.Control owner, Option<Eto.Drawing.RectangleF> frame) => Windows.Popped(this, owner, frame);
+        public IO<Unit> At(Control owner, Option<RectangleF> frame) => Windows.Popped(this, owner, frame);
     }
 
     public sealed record Section : HostView {
@@ -169,17 +151,9 @@ public closed record HostView {
     }
 }
 
-public abstract record Child {
-    public abstract IO<Mounted> Mount(RowScope scope);
+public delegate IO<Mounted> Child(RowScope scope);
 
-    public static Child Hosted(Func<RowScope, IO<Eto.Forms.Control>> open) => new HostedChild(open);
-
-    private sealed record HostedChild(Func<RowScope, IO<Eto.Forms.Control>> Open) : Child {
-        public override IO<Mounted> Mount(RowScope scope) => Open(scope).Map(static control => new Mounted(control) { Fills = true });
-    }
-}
-
-public sealed record Mounted(Eto.Forms.Control Content) {
+public sealed record Mounted(Control Content) {
     public bool Fills { get; init; }
     public IO<Unit> Listen { get; init; } = unitIO;
     public IO<Unit> Reread { get; init; } = unitIO;
@@ -187,7 +161,7 @@ public sealed record Mounted(Eto.Forms.Control Content) {
     public HostEvent<Unit> Edited { get; init; } = HostEvent.Empty<Unit>();
     public Func<RhinoDoc, IO<Unit>> Scripted { get; init; } = static _ => unitIO;
 
-    internal static Mounted Joined(Eto.Forms.Control stack, Seq<Mounted> parts)
+    internal static Mounted Joined(Control stack, Seq<Mounted> parts)
         => new(stack) {
             Fills = parts.Exists(static part => part.Fills),
             Listen = parts.IterM(static part => part.Listen),

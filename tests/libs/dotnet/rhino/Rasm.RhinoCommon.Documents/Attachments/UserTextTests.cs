@@ -2,6 +2,7 @@ using LanguageExt.ClassInstances;
 using NodaTime;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Storage.Documents;
 using Rhino.DocObjects;
 using Rhino.FileIO;
 using Xunit;

@@ -1,8 +1,6 @@
 using System.Data;
 using System.Globalization;
-using System.Linq.Expressions;
 using System.Runtime.CompilerServices;
-using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using LinqToDB;
 using LinqToDB.Async;
@@ -11,37 +9,18 @@ using LinqToDB.DataProvider.SQLite;
 using LinqToDB.Mapping;
 using Microsoft.Data.Sqlite;
 using NodaTime;
+using Rasm.Sqlite.Connections;
+using Rasm.Sqlite.Schema;
+using Rasm.Sqlite.Search;
 using Rasm.Storage.Files;
 using Rasm.Storage.Records;
+using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 using SQLitePCL;
 
 namespace Rasm.Sqlite;
 
 // --- [SERVICES] ------------------------------------------------------------------------
-
-internal sealed record SqliteDatabase(SqliteAddress Address, SqlDialect Dialect, SqliteSchema Schema, JsonSerializerOptions Json, SqliteConnection Writer,
-    string Reader, int BusyTimeoutMs) : IAsyncDisposable {
-    internal Microsoft.VisualStudio.Threading.AsyncSemaphore WriterGate { get; } = new(1);
-
-    internal Microsoft.VisualStudio.Threading.AsyncSemaphore ReaderGate { get; } = new(Address.MaxReaders);
-
-    internal DataOptions Options { get; } = new DataOptions().UseMappingSchema(Schema.Mapping)
-        .UseBulkCopyMaxParametersForBatch(raw.sqlite3_limit(Writer.Handle, raw.SQLITE_LIMIT_VARIABLE_NUMBER, -1));
-
-    internal static Fin<sqlite3> Handle(SqliteConnection connection)
-        => Optional(connection.Handle).Filter(static held => !held.IsClosed && !held.IsInvalid)
-            .ToFin(Fault.Of(StorageReason.Unavailable, typeof(SqliteConnection)));
-
-    public ValueTask DisposeAsync()
-        => new(SqliteInterpreter.OffUi(IO.liftAsync(env => WriterGate.EnterAsync(env.Token)).Using(
-                _ => IO.liftVAsync(() => Writer.DisposeAsync().ToUnit()),
-                static lease => IO.lift(lease.Dispose)))
-            .Ensuring(IO.lift(WriterGate.Dispose))
-            .Ensuring(IO.lift(ReaderGate.Dispose))
-            .RunSafeAsync()
-            .AsTask());
-}
 
 internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database, Option<(DataConnection Db, Scope Scope)> ambient)
     : SqlInterpreter(now, database.Dialect, database, ambient) {
@@ -102,13 +81,9 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
     private IO<Unit> Prepared(DataConnection db)
         => from vacuum in db.Executed("PRAGMA auto_vacuum = INCREMENTAL;")
            from journal in when(Database.Address.Path.IsSome,
-               from current in IO.lift(() => db.Execute<string>("PRAGMA journal_mode;"))
-               from updated in string.Equals(current, "wal", StringComparison.OrdinalIgnoreCase)
-                   ? IO.pure(current)
-                   : IO.lift(() => db.Execute<string>("PRAGMA journal_mode = WAL;"))
-               from enabled in guard<Error>(string.Equals(updated, "wal", StringComparison.OrdinalIgnoreCase),
-                   () => Fault.Of(StorageReason.Unavailable, (Expected: "wal", Actual: updated)))
-               select unit).As()
+               IO.lift(() => db.Execute<string>("PRAGMA main.journal_mode = WAL;"))
+                   .Bind(mode => IO.lift(Fault.Unless(string.Equals(mode, "wal", StringComparison.OrdinalIgnoreCase),
+                       StorageReason.Unavailable, (Expected: "wal", Actual: mode))))).As()
            from synchronous in (Database.Address.Synchronous || Some(SqliteSynchronous.Normal).Filter(_ => Database.Address.Path.IsSome))
                .Traverse(level => db.Executed($"PRAGMA synchronous = {level};")).As()
            from checkpoint in Database.Address.WalAutoCheckpointPages
@@ -136,12 +111,9 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
 
     protected override IO<T> Opened<T>(SqlAccess access, Option<IsolationLevel> isolation, Func<DataConnection, IO<T>> body)
         => OffUi(access switch {
-            SqlAccess.Read => IO.liftAsync(env => Database.ReaderGate.EnterAsync(env.Token)).Using(
-                _ => Connected(Database.Reader, Database.Schema.Vec0, Database.BusyTimeoutMs).Using(open => Transact(open, isolation, deferred: true, body)),
-                static lease => IO.lift(lease.Dispose)),
-            SqlAccess.Write or SqlAccess.Direct => IO.liftAsync(env => Database.WriterGate.EnterAsync(env.Token)).Using(
-                _ => Transact(Database.Writer, isolation, deferred: false, body),
-                static lease => IO.lift(lease.Dispose)),
+            SqlAccess.Read => SqliteDatabase.Enter(Database.ReaderGate,
+                Connected(Database.Reader, Database.Schema.Vec0, Database.BusyTimeoutMs).Using(open => Transact(open, isolation, deferred: true, body))),
+            SqlAccess.Write or SqlAccess.Direct => SqliteDatabase.Enter(Database.WriterGate, Transact(Database.Writer, isolation, deferred: false, body)),
         });
 
     private IO<T> Transact<T>(SqliteConnection open, Option<IsolationLevel> isolation, bool deferred, Func<DataConnection, IO<T>> body)
@@ -184,58 +156,12 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                from target in FilePublication.Identity(destination, follow: true)
                from distinct in guard<Error>(!live.Exists(source => source.IsSome && source == target),
                    () => Fault.Of(StorageReason.Invalid, (Operation: nameof(Backup), Destination: destination)))
-               from sourceHandle in IO.lift(() => SqliteDatabase.Handle((SqliteConnection)db.OpenDbConnection()))
+               let source = (SqliteConnection)db.OpenDbConnection()
+               from sourceHandle in IO.lift(SqliteDatabase.Handle(source))
                from published in FilePublication.WritePath(
                    destination,
-                   staged => CopyBackup(sourceHandle, staged, pagesPerStep, Database.BusyTimeoutMs))
+                   staged => SqliteBackup.Copy(sourceHandle, source.Database, staged, pagesPerStep, Database.BusyTimeoutMs))
                select published;
-    }
-
-    private static IO<Unit> CopyBackup(sqlite3 sourceHandle, FilePath staged, int pagesPerStep, int busyBudgetMs) {
-        string destinationSource = new SqliteConnectionStringBuilder { DataSource = staged.To(), Mode = SqliteOpenMode.ReadWriteCreate, Pooling = false }.ConnectionString;
-        return IO.lift(() => new SqliteConnection(destinationSource)).Using(destination =>
-            from opened in IO.lift(destination.Open)
-            from destHandle in IO.lift(SqliteDatabase.Handle(destination))
-            from copied in IO.liftAsync(async env => {
-                using sqlite3_backup backup = raw.sqlite3_backup_init(destHandle, "main", sourceHandle, "main");
-                if (backup.IsInvalid)
-                    SqliteException.ThrowExceptionForRC(raw.sqlite3_errcode(destHandle), destHandle);
-                bool completed = false;
-                try {
-                    int waitedMs = 0;
-                    while (true) {
-                        env.Token.ThrowIfCancellationRequested();
-                        int rc = raw.sqlite3_backup_step(backup, pagesPerStep);
-                        if (rc is raw.SQLITE_DONE) {
-                            completed = true;
-                            break;
-                        }
-
-                        if (rc is raw.SQLITE_OK) {
-                            waitedMs = 0;
-                            continue;
-                        }
-
-                        if (rc is raw.SQLITE_BUSY or raw.SQLITE_LOCKED) {
-                            if (busyBudgetMs <= 0 || waitedMs >= busyBudgetMs)
-                                SqliteException.ThrowExceptionForRC(rc, destHandle);
-                            int pause = int.Min(50, busyBudgetMs - waitedMs);
-                            await Task.Delay(pause, env.Token).ConfigureAwait(false);
-                            waitedMs += pause;
-                            continue;
-                        }
-
-                        SqliteException.ThrowExceptionForRC(rc, destHandle);
-                    }
-                } finally {
-                    int finishRc = raw.sqlite3_backup_finish(backup);
-                    if (completed)
-                        SqliteException.ThrowExceptionForRC(finishRc, destHandle);
-                }
-
-                return unit;
-            })
-            select copied);
     }
 
     internal Fin<IO<IO<(int LogPages, int CheckpointedPages)>>> Checkpoint(SqliteCheckpoint mode, Option<Scope> scope)
@@ -407,94 +333,14 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                 search.table.RowId,
                 search.table.Lexical.ToSeq().Bind(static index => index.Columns.Map(static entry => entry.Column)),
                 search.predicate,
-                (rowId, lexemes, depth) => Worded(search.table, rowId, lexemes, search.predicate, depth),
-                (rowId, embedding, depth) => Embedded(search.table, rowId, embedding, search.predicate, mode.VectorSearch, depth),
+                (rowId, lexemes, depth) => IndexQueries.Worded(search.table, rowId, lexemes, search.predicate, depth),
+                (rowId, embedding, depth) => IndexQueries.Embedded(Database.Schema.Vec0.IsSome, search.table, rowId, embedding, search.predicate, mode.VectorSearch, depth),
                 search.table.Vector.Map(static vector => vector.Metric)));
 
     protected override Fin<IO<IO<Unit>>> RebuildIndex<TRow>()
         => from table in Database.Schema.Table(typeof(TRow))
            from indexed in Fault.Unless(table.Lexical.IsSome || table.Vector.IsSome, StorageReason.Invalid, (Table: table.Descriptor.Name.Name, Row: typeof(TRow)))
            from vectorReady in Fault.Unless(table.Vector.IsNone || Database.Schema.Vec0.IsSome, StorageReason.Unavailable, (Row: typeof(TRow), Extension: "vec0"))
-           from plan in Session(SqlAccess.Write, (db, _) => Rebuild(db, table), Some(IsolationLevel.Serializable))
+           from plan in Session(SqlAccess.Write, (db, _) => IndexQueries.Rebuild(db, table), Some(IsolationLevel.Serializable))
            select plan;
-
-    private static IO<Unit> Rebuild(DataConnection db, SqliteTable table) {
-        return from words in table.Lexical.Traverse(Reindex).As()
-               from vectors in table.Vector.ToSeq().Bind(vector => vector.Refill(table.Descriptor.Name.Name, table.RowId)).MapM(db.Executed)
-               select unit;
-
-        IO<Unit> Reindex(SqliteLexical lexical) => IO.liftAsync(env => db.FTS5RebuildAsync(lexical.Rows(db), env.Token).ToUnit());
-    }
-
-    // --- [LEXICAL]
-
-    private static Fin<Func<DataConnection, IO<Seq<(long Row, double Score)>>>> Worded<TRow>(SqliteTable table, Expression<Func<TRow, long>> rowId,
-        Seq<(string Text, bool IsPhrase, bool IsExcluded)> lexemes, Option<Expression<Func<TRow, bool>>> predicate, int depth) where TRow : class
-        => from index in table.Lexical.ToFin(Fault.Of(StorageReason.Unsupported, (Row: table.Descriptor.ObjectType, Index: nameof(SqliteTable.Lexical))))
-           let match = string.Join(' ', lexemes
-               .OrderBy(static lexeme => lexeme.IsExcluded)
-               .Select(static lexeme => lexeme.IsExcluded ? $"NOT {lexeme.Text.Quoted()}" : lexeme.Text.Quoted()))
-           select new Func<DataConnection, IO<Seq<(long Row, double Score)>>>(db => IO
-               .liftAsync(env => predicate
-                   .Map(test => db.GetTable<TRow>().Where(test).Select(rowId))
-                   .Fold(
-                       index.Rows(db).Where(row => Sql.Ext.SQLite().Match(row, match)),
-                       static (matches, rows) => matches.Where(row => rows.Contains(row.RowId)))
-                   .Select(StoreMapping.Project(index.Score, static (row, score) => new { row.RowId, Score = score }))
-                   .OrderByDescending(static hit => hit.Score)
-                   .ThenBy(static hit => hit.RowId)
-                   .Take(depth)
-                   .ToArrayAsync(env.Token))
-               .Map(static found => toSeq(found).Map(static hit => (hit.RowId, hit.Score))));
-
-    // --- [VECTOR]
-
-    private Fin<Func<DataConnection, IO<Seq<(long Row, double Score)>>>> Embedded<TRow>(SqliteTable table, Expression<Func<TRow, long>> rowId,
-        ReadOnlyMemory<float> embedding, Option<Expression<Func<TRow, bool>>> predicate, VectorSearchMode searchMode, int depth) where TRow : class
-        => from index in table.Vector.ToFin(Fault.Of(StorageReason.Unsupported, (Row: table.Descriptor.ObjectType, Index: nameof(SqliteTable.Vector))))
-           from loaded in Fault.Unless(Database.Schema.Vec0.IsSome, StorageReason.Unavailable, (Row: table.Descriptor.ObjectType, Extension: "vec0"))
-           from sized in Fault.Unless(embedding.Length == index.Dimensions, StorageReason.Invalid, (Row: table.Descriptor.ObjectType, index.Dimensions, embedding.Length))
-           let query = SqliteStorage.Bytes(embedding)
-           let vector = index.Column.Value<TRow, byte[]>()
-           let present = index.Column.IsNotNull<TRow>()
-           let distance = $"vec_distance_{index.Distance}({{0}}, {{1}})"
-           let scan = searchMode is VectorSearchMode.Exact || predicate.IsSome || depth > 4096
-           select new Func<DataConnection, IO<Seq<(long Row, double Score)>>>(db => IO
-               .liftAsync(env => (scan
-                       ? predicate
-                           .Fold(db.GetTable<TRow>().AsQueryable(), static (rows, test) => rows.Where(test))
-                           .Where(present)
-                           .Select(StoreMapping.Project(rowId, vector, (id, cell) => new { RowId = id, Distance = Sql.Expr<double>(distance, cell, query) }))
-                           .OrderBy(static row => row.Distance)
-                           .ThenBy(static row => row.RowId)
-                           .Take(depth)
-                       : db.GetTable<VectorRow>().TableName(index.Name)
-                           .Where(row => Sql.Expr<bool>($"{row.Embedding} MATCH {query}") && row.K == depth)
-                           .OrderBy(static row => row.Distance)
-                           .Select(static row => new { row.RowId, row.Distance }))
-                   .ToArrayAsync(env.Token))
-               .Map(found => toSeq(found).Map(hit => (hit.RowId, SearchIndex.Similarity(index.Metric, hit.Distance)))));
-}
-
-file sealed class SqliteInterrupt : IDisposable {
-    private readonly sqlite3? _handle;
-    private readonly CancellationTokenRegistration _registration;
-
-    internal SqliteInterrupt(SqliteConnection connection, CancellationToken token) {
-        token.ThrowIfCancellationRequested();
-        if (token.CanBeCanceled && connection.Handle is { IsClosed: false, IsInvalid: false } handle) {
-            _handle = handle;
-            raw.sqlite3_progress_handler(handle, 1_000, static state => state is CancellationToken cancel && cancel.IsCancellationRequested ? 1 : 0, token);
-            _registration = token.UnsafeRegister(static state => {
-                if (state is sqlite3 { IsClosed: false, IsInvalid: false } active)
-                    raw.sqlite3_interrupt(active);
-            }, handle);
-        }
-    }
-
-    public void Dispose() {
-        _registration.Dispose();
-        if (_handle is { IsClosed: false, IsInvalid: false } handle)
-            raw.sqlite3_progress_handler(handle, 0, func: null, v: null);
-    }
 }

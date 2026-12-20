@@ -35,27 +35,25 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
             }));
 
     private IO<MeshBooleanShapes> Managed(Conditions conditions, Operands<Mesh> meshes)
-        => (from options in Cutting.Options(conditions, () => new MeshBooleanOptions { RequestReport = true, ResolveSelfIntersections = ResolveSelfIntersections })
-            from answered in Operation.Map(
-                union: IO.lift(() => (Meshes: Mesh.CreateBooleanUnion(meshes.All, options, out Result result, out int[][] map), Result: result, Map: map)),
-                intersection: IO.lift(() => (
-                    Meshes: Mesh.CreateBooleanIntersection(meshes.First, meshes.Second, options, out Result result, out int[][] map), Result: result, Map: map)),
-                difference: IO.lift(() => (
-                    Meshes: Mesh.CreateBooleanDifference(meshes.First, meshes.Second, options, out Result result, out int[][] map), Result: result, Map: map)),
-                split: IO.lift(() => (Meshes: Mesh.CreateBooleanSplit(meshes.First, meshes.Second, options, out Result result, out int[][] map), Result: result, Map: map)))
-            let openCutEnds = toSeq(options.OpenCutEnds ?? [])
-            let diagnostics = Diagnostics(openCutEnds, Conversions.Present(options.TextLog.ToString()))
-            from ended in IO.lift(answered.Result.ToFin(Operation)
-                .MapFail(error => Conversions.Rows(answered.Meshes).Iter(static mesh => mesh.Dispose()).Return(WithFindings(error, diagnostics))))
-            from result in Operands<Mesh>.Mapped(() => (answered.Meshes, answered.Map))
-            let shapes = new MeshBooleanShapes(result.Values) {
-                Sources = result.Sources,
-                Open = toSeq(options.OpenResults ?? []),
-                Unmerged = toSeq(options.UnmergedResultPairs ?? []).Map(static pair => (pair.I, pair.J)).Strict(),
-                Failed = toSeq(options.FailedInputPairs ?? []).Map(static pair => (pair.I, pair.J)).Strict(),
-                OpenCutEnds = openCutEnds,
-            }
-            select shapes with { Findings = diagnostics + shapes.Unused(meshes.All.Count) }).Bracket();
+        => Cutting.Options(conditions, () => new MeshBooleanOptions { RequestReport = true, ResolveSelfIntersections = ResolveSelfIntersections }).Bind(options =>
+            (from answer in Shapes.Captured(Operation.Map<Func<(Mesh[] Meshes, Result Result, int[][] Map)>>(
+                 union: () => (Mesh.CreateBooleanUnion(meshes.All, options, out Result result, out int[][] map), result, map),
+                 intersection: () => (Mesh.CreateBooleanIntersection(meshes.First, meshes.Second, options, out Result result, out int[][] map), result, map),
+                 difference: () => (Mesh.CreateBooleanDifference(meshes.First, meshes.Second, options, out Result result, out int[][] map), result, map),
+                 split: () => (Mesh.CreateBooleanSplit(meshes.First, meshes.Second, options, out Result result, out int[][] map), result, map)), static made => made.Meshes ?? [])
+             let openCutEnds = Conversions.Rows(options.OpenCutEnds)
+             let diagnostics = Diagnostics(openCutEnds, Conversions.Present(options.TextLog.ToString()))
+             from ended in IO.lift(answer.Result.ToFin(Operation).MapFail(error => WithFindings(error, diagnostics)))
+             from pieces in Calls.Many(() => answer.Meshes, minimum: 0)
+             from sources in IO.lift(Shapes<Mesh>.Owners(answer.Map, pieces.Count))
+             let shapes = new MeshBooleanShapes(pieces) {
+                 Sources = sources,
+                 Open = Conversions.Rows(options.OpenResults),
+                 Unmerged = Conversions.Rows(options.UnmergedResultPairs).Map(static pair => (pair.I, pair.J)).Strict(),
+                 Failed = Conversions.Rows(options.FailedInputPairs).Map(static pair => (pair.I, pair.J)).Strict(),
+                 OpenCutEnds = openCutEnds,
+             }
+             select shapes with { Findings = diagnostics + shapes.Unused(meshes.All.Count) }).BracketFail()).Bracket();
 
     private IO<MeshBooleanShapes> Split(Conditions conditions, Operands<Mesh> meshes) {
         MeshCut.ByMeshes cut = new(meshes.Second) { Cutting = Cutting };
@@ -71,8 +69,8 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
             from second in Pointed(meshes.Second)
             from made in use(static () => new SimpleArrayMeshPointer())
             from token in cancelToken
-            from facts in IO.lift(() => {
-                Fin<Seq<rhino_mesh_boolean_fact>> outcome = Native.Cancelable(cancellation => Native.Rows<rhino_mesh_boolean_fact, rhino_mesh_boolean_fact>(
+            let read = Shapes.Captured(() => (
+                Facts: Native.Cancelable(cancellation => Native.Rows<rhino_mesh_boolean_fact, rhino_mesh_boolean_fact>(
                     Operation,
                     static fact => fact,
                     rows => {
@@ -92,20 +90,18 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
                             (void*)first.ConstPointer(), meshes.Second.IsEmpty ? null : (void*)second.ConstPointer(), &request, (void*)made.NonConstPointer(), *rows);
                     },
                     meshes.First,
-                    meshes.Second), token).BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error);
-                Mesh[] created = made.ToNonConstArray();
-                return outcome.Map(rows => (Rows: rows, Meshes: created))
-                    .MapFail(error => Conversions.Rows(created).Iter(static mesh => mesh.Dispose()).Return(error));
-            })
-            let report = facts.Rows.ToLookup(static fact => fact.kind)
-            let openCutEnds = toSeq(report[rhino_mesh_boolean_fact_kind.open_cut_end]).Map(static fact => fact.point).Strict()
-            let diagnostics = Diagnostics(openCutEnds, None)
-            let sources = report[rhino_mesh_boolean_fact_kind.contributor].ToLookup(static fact => fact.first, static fact => fact.second)
-            from shapes in (from held in Scopes.Acquired(Calls.Many(() => facts.Meshes, minimum: 0))
+                    meshes.Second), token), Meshes: made.ToNonConstArray()), static result => result.Meshes ?? [])
+            from shapes in (from result in read
+                            from facts in IO.lift(result.Facts.BindFail(error => token.IsCancellationRequested ? Errors.Cancelled : error))
+                            let report = facts.ToLookup(static fact => fact.kind)
+                            let openCutEnds = toSeq(report[rhino_mesh_boolean_fact_kind.open_cut_end]).Map(static fact => fact.point).Strict()
+                            let diagnostics = Diagnostics(openCutEnds, None)
                             from accepted in IO.lift(Fault.Unless(!report.Contains(rhino_mesh_boolean_fact_kind.declined), RhinoReason.Declined, Operation)
                                 .MapFail(error => WithFindings(error, diagnostics)))
                             from changed in IO.lift(Fault.Unless(!report.Contains(rhino_mesh_boolean_fact_kind.unchanged), RhinoReason.Nothing, Operation)
                                 .MapFail(error => WithFindings(error, diagnostics)))
+                            from held in Calls.Many(() => result.Meshes, minimum: 0)
+                            let sources = report[rhino_mesh_boolean_fact_kind.contributor].ToLookup(static fact => fact.first, static fact => fact.second)
                             let built = new MeshBooleanShapes(held) {
                                 Sources = held.Map((_, index) => toSeq(sources[index]).Strict()).Strict(),
                                 OpenCutEnds = openCutEnds,
@@ -117,14 +113,10 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
             select shapes).Bracket();
 
     private static Seq<Finding> Diagnostics(Seq<Point3d> openCutEnds, Option<string> log)
-        => (log.Map(static Finding (text) => new Finding.Log(text)).ToSeq()
-            + (openCutEnds.IsEmpty ? Seq<Finding>() : Seq<Finding>(new Finding.Located(DefectKind.BadIntersections, openCutEnds)))).Strict();
+        => log.Map(static Finding (text) => new Finding.Log(text)).ToSeq() + Finding.Locations((DefectKind.BadIntersections, openCutEnds));
 
     private static Error WithFindings(Error error, Seq<Finding> findings)
-        => findings.IsEmpty
-            ? error
-            : Error.Many(error, Fault.Of(
-                error is { Count: 1, Head: Fault<RhinoReason> { Reason.IsSome: true } fault } ? fault.Reason.IfNone(RhinoReason.Declined) : RhinoReason.Declined, findings));
+        => findings.IsEmpty ? error : Fault.Contextualize(error, error is Fault<RhinoReason> fault ? fault.Reason.IfNone(RhinoReason.Declined) : RhinoReason.Declined, findings);
 
     private static IO<SimpleArrayMeshPointer> Pointed(Seq<Mesh> meshes)
         => use(static () => new SimpleArrayMeshPointer()).Bind(array => IO.lift(() => meshes.Iter(mesh => array.Add(mesh, asConst: true))).Map(_ => array));

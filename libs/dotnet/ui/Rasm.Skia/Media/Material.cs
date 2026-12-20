@@ -6,10 +6,6 @@ using SkiaSharp;
 
 namespace Rasm.Skia.Media;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-internal delegate SKRuntimeEffect? Compiler(string sksl, out string errors);
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record Material {
@@ -50,9 +46,9 @@ public closed record Material {
     }
 
     public sealed record Drawn : Material {
-        private readonly RuntimeEffect _effect;
+        private readonly RuntimeEffect<SKShader> _effect;
 
-        private Drawn(RuntimeEffect effect) => _effect = effect;
+        private Drawn(RuntimeEffect<SKShader> effect) => _effect = effect;
 
         internal override PaintInputs Inputs => _effect.Inputs;
 
@@ -60,12 +56,11 @@ public closed record Material {
         public static Fin<Drawn> Validated(string sksl, HashMap<string, ColorValue> colors = default, HashMap<string, StyleLength> lengths = default,
             HashMap<string, Material> children = default, HashMap<string, Func<SKRuntimeEffectUniform>> uniforms = default,
             HashMap<string, SKRuntimeEffectChild> nativeChildren = default)
-            => RuntimeEffect.Validated(SKRuntimeEffect.CreateShader, static (program, values, effects) => program.ToShader(values, effects),
+            => RuntimeEffect<SKShader>.Validated(SKRuntimeEffect.CreateShader, static (program, values, effects, local) => program.ToShader(values, effects, local),
                 sksl, colors, lengths, children, uniforms, nativeChildren).Map(static effect => new Drawn(effect));
 
         internal override Option<SKShader> Shader(PaintTarget target)
-            => _effect.Bound(target, SKMatrix.CreateTranslation(-target.Frame.Left, -target.Frame.Top),
-                (program, uniforms, children) => program.ToShader(uniforms, children, SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top)));
+            => _effect.Bound(target, SKMatrix.CreateTranslation(target.Frame.Left, target.Frame.Top));
     }
 
     public sealed record Hatch(ColorValue Color, float Angle, float Spacing, float Width) : Material {
@@ -120,7 +115,7 @@ public closed record Material {
         public SKShaderTileMode Tile { get; init; } = SKShaderTileMode.Clamp;
         public Option<Matrix3x2> Transform { get; init; }
 
-        internal override PaintInputs Inputs => new(Timed: Icon is Icon.Art { Animated: true }, Pointing: false, [Icon]);
+        internal override PaintInputs Inputs => new() { Arts = [Icon] };
 
         internal override Option<SKShader> Shader(PaintTarget target)
             => target.Art(Icon).Map(picture => picture.ToShader(Tile, Tile, SKFilterMode.Linear, Placed(target.Frame, picture.CullRect, Transform), picture.CullRect));
@@ -172,8 +167,6 @@ public closed record GradientShape {
 }
 
 internal sealed record PaintTarget(SKRect Frame, Func<ColorValue, Option<SKColorF>> Resolve, Func<StyleLength, float> Length, Func<Icon, Option<SKPicture>> Art) {
-    internal static readonly PaintTarget s_probe = new(SKRect.Create(1f, 1f), static _ => None, static _ => 0f, static _ => None);
-
     internal Corners Corners { get; init; } = Corners.Square;
     internal float Clock { get; init; }
     internal Option<SKPoint> Pointer { get; init; }
@@ -187,123 +180,4 @@ internal readonly record struct PaintInputs(bool Timed, bool Pointing, Seq<Icon>
         => parts.Fold(default(PaintInputs), static (left, right) => new(left.Timed || right.Timed, left.Pointing || right.Pointing, left.Arts + right.Arts) {
             RequestsHeadroom = left.RequestsHeadroom || right.RequestsHeadroom,
         });
-}
-
-[SmartEnum<string>(SkipIComparable = true)]
-[KeyMemberEqualityComparer<ComparerAccessors.StringOrdinal, string>]
-internal sealed partial class Uniform {
-    private static readonly SKPoint s_away = new(float.PositiveInfinity, float.PositiveInfinity);
-
-    public static readonly Uniform Size = new("size", static target => target.Frame.Size);
-    public static readonly Uniform Clock = new("time", static target => target.Clock);
-    public static readonly Uniform Radii = new("corners", static target => target.Corners.Radii);
-    public static readonly Uniform Pointer = new("pointer", static target => target.Pointer.Map(at => at - target.Frame.Location).IfNone(s_away));
-    public static readonly Uniform Luma = new("luma", static target => new SKPoint3(target.Boundary.Luma.X, target.Boundary.Luma.Y, target.Boundary.Luma.Z));
-    public static readonly Uniform Primaries = new("primaries", static target => target.Boundary.Primaries);
-    public static readonly Uniform Headroom = new("headroom", static target => target.Boundary.Headroom);
-
-    [UseDelegateFromConstructor]
-    internal partial SKRuntimeEffectUniform Value(PaintTarget target);
-}
-
-internal sealed record RuntimeEffect {
-
-    // --- [STATE]
-
-    private RuntimeEffect(SKRuntimeEffect program, Seq<Uniform> reads, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths, HashMap<string, Material> children,
-        HashMap<string, Func<SKRuntimeEffectUniform>> uniforms, HashMap<string, SKRuntimeEffectChild> nativeChildren)
-        => (Program, Reads, Colors, Lengths, Children, Uniforms, NativeChildren, Inputs) = (program, reads, colors, lengths, children, uniforms, nativeChildren,
-            PaintInputs.Of(children.Values.ToSeq().Map(static child => child.Inputs)
-                .Add(new(!uniforms.IsEmpty || reads.Exists(static read => read == Uniform.Clock), reads.Exists(static read => read == Uniform.Pointer), []) {
-                    RequestsHeadroom = reads.Exists(static read => read == Uniform.Headroom),
-                })));
-
-    private SKRuntimeEffect Program { get; }
-    private Seq<Uniform> Reads { get; }
-    private HashMap<string, ColorValue> Colors { get; }
-    private HashMap<string, StyleLength> Lengths { get; }
-    private HashMap<string, Material> Children { get; }
-    private HashMap<string, Func<SKRuntimeEffectUniform>> Uniforms { get; }
-    private HashMap<string, SKRuntimeEffectChild> NativeChildren { get; }
-    internal PaintInputs Inputs { get; }
-
-    // --- [VALIDATION]
-
-    internal static Fin<RuntimeEffect> Validated<T>(Compiler compile, Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build,
-        string sksl, HashMap<string, ColorValue> colors, HashMap<string, StyleLength> lengths, HashMap<string, Material> children,
-        HashMap<string, Func<SKRuntimeEffectUniform>> uniforms, HashMap<string, SKRuntimeEffectChild> nativeChildren) where T : SKObject
-        => compile(sksl, out string errors) switch {
-            null => Fault.Of(SkiaReason.Refused, errors),
-            var program => new RuntimeEffect(program, toSeq(program.Uniforms)
-                .Choose(static name => Uniform.TryGet(name, out Uniform? read) ? Some(read) : None).Strict(), colors, lengths, children, uniforms, nativeChildren).Checked(build),
-        };
-
-    private Fin<RuntimeEffect> Checked<T>(Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build) where T : SKObject {
-        Seq<string> uniforms = Colors.Keys.ToSeq() + Lengths.Keys.ToSeq() + Uniforms.Keys.ToSeq();
-        Seq<string> children = Children.Keys.ToSeq() + NativeChildren.Keys.ToSeq();
-        Seq<string> duplicates = Duplicates(uniforms + Reads.Map(static read => read.Key)) + Duplicates(children);
-        return (Absent(uniforms.Filter(name => !Program.Uniforms.Contains(name, StringComparer.Ordinal))
-                    + children.Filter(name => !Program.Children.Contains(name, StringComparer.Ordinal))),
-                Absent(toSeq(Program.Uniforms).Filter(name => !Uniform.TryGet(name, out _) && !uniforms.Contains(name, StringComparer.Ordinal))
-                    + toSeq(Program.Children).Filter(name => !children.Contains(name, StringComparer.Ordinal))),
-                Fault.Unless(duplicates.IsEmpty, SkiaReason.Refused, duplicates),
-                Fault.Unless(ChildrenAvailable, SkiaReason.Refused, children))
-            .Apply(static (_, _, _, _) => unit).As().Bind(_ =>
-                Try.lift(() => {
-                    using SKRuntimeEffectUniforms values = new(Program);
-                    using SKRuntimeEffectChildren effects = new(Program);
-                    using SKShader placeholder = SKShader.CreateColor(SKColors.Transparent);
-                    Written(values, PaintTarget.s_probe, Colors.Keys.ToSeq().Map(static name => (name, new SKColorF())));
-                    Children.Keys.ToSeq().Iter(name => effects[name] = placeholder);
-                    NativeChildren.Iter((name, child) => effects[name] = child);
-                    using T? result = build(Program, values, effects);
-                    return result is not null;
-                }).Run().MapFail(error => Fault.Of(SkiaReason.Refused, uniforms + children, inner: error))
-                .Bind(matched => Fault.Unless(matched, SkiaReason.Refused, children)))
-            .Map(_ => this)
-            .MapFail(refused => Program.Using(_ => refused));
-
-        static Seq<string> Duplicates(Seq<string> names) => toSeq(names.CountBy(static name => name, StringComparer.Ordinal)
-            .Where(static count => count.Value > 1).Select(static count => count.Key));
-    }
-
-    private static Fin<Unit> Absent(Seq<string> names) => Fault.Unless(names.IsEmpty, SkiaReason.Missing, names);
-
-    // --- [BINDING]
-
-    private bool ChildrenAvailable => NativeChildren.Values.All(static child => child.Value is { } effect && effect.Handle != IntPtr.Zero);
-
-    internal Option<T> Bound<T>(PaintTarget target, SKMatrix local, Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build) where T : SKObject
-        => ChildrenAvailable
-            ? Colors.AsIterable().ToSeq().Traverse(pair => target.Resolve(pair.Value).Map(color => (Name: pair.Key, Color: color))).As()
-                .Bind(colors => Built(target, local, colors, build))
-            : None;
-
-    private Option<T> Built<T>(PaintTarget target, SKMatrix local, Seq<(string Name, SKColorF Color)> colors,
-        Func<SKRuntimeEffect, SKRuntimeEffectUniforms, SKRuntimeEffectChildren, T> build) where T : SKObject {
-        using SKRuntimeEffectUniforms uniforms = new(Program);
-        using SKRuntimeEffectChildren children = new(Program);
-        Written(uniforms, target, colors);
-        NativeChildren.Iter((name, child) => children[name] = child);
-        return BindChildren(Children.AsIterable().ToSeq().Map(static pair => (pair.Key, pair.Value)));
-
-        Option<T> BindChildren(Seq<(string Key, Material Value)> bindings)
-            => bindings.Head.Match(
-                Some: pair => pair.Value.Shader(target).Bind(shader => shader.Using(owned => local.IsIdentity
-                    ? Installed(pair.Key, owned, bindings.Tail)
-                    : owned.WithLocalMatrix(local).Using(placed => Installed(pair.Key, placed, bindings.Tail)))),
-                None: () => Optional(build(Program, uniforms, children)));
-
-        Option<T> Installed(string name, SKShader shader, Seq<(string Key, Material Value)> remaining) {
-            children[name] = shader;
-            return BindChildren(remaining);
-        }
-    }
-
-    private Unit Written(SKRuntimeEffectUniforms uniforms, PaintTarget target, Seq<(string Name, SKColorF Color)> colors) {
-        Reads.Iter(uniform => uniforms[uniform.Key] = uniform.Value(target));
-        colors.Iter(color => uniforms[color.Name] = color.Color);
-        Uniforms.Iter((name, value) => uniforms[name] = value());
-        return Lengths.Iter((name, length) => uniforms[name] = target.Length(length));
-    }
 }

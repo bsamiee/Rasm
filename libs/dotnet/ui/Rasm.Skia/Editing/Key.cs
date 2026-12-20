@@ -17,6 +17,9 @@ public closed record Key {
 
     public Key Under(Key outer) => new Path([outer, this]);
 
+    internal static Path Composed(params Seq<Key> parts)
+        => new(parts.Bind(static part => Seq(new Position(part is Path path ? (uint)path.Segments.Count + 1u : 0u), part)));
+
     internal bool Ends(Seq<Key> path) => new Path(path) == this || path.Last == Some(this);
 
     public Key Caption() => new Path([this, new Named(nameof(Caption))]);

@@ -53,6 +53,8 @@ public closed partial record OutputFolder : IConvertible<string> {
 [ObjectFactory<string>(UseForSerialization = SerializationFrameworks.SystemTextJson)]
 [ValidationError<Fault<StorageReason>>]
 public closed partial record Stem : IConvertible<string> {
+    private const string TitleFallback = "/" + nameof(DocumentName.FallbackToTitle);
+
     public sealed record DocumentName : Stem {
         public bool FallbackToTitle { get; init; }
     }
@@ -61,9 +63,11 @@ public closed partial record Stem : IConvertible<string> {
 
     [MethodShape]
     public static Fin<Stem> Validated(string value)
-        => Conversions.Present(value).Match(
-            Some: static named => NamePart.From(named).Map<Stem>(static part => new Literal(part)),
-            None: static () => new DocumentName());
+        => value switch {
+            TitleFallback => new DocumentName { FallbackToTitle = true },
+            "" => new DocumentName(),
+            _ => NamePart.From(value).Map(static Stem (part) => new Literal(part)),
+        };
 
     public static Fault<StorageReason>? Validate(string? value, IFormatProvider? provider, out Stem? item) {
         (Fault<StorageReason>? rejection, item) = Fault.Validate(value, Validated, StorageReason.Invalid);
@@ -72,6 +76,7 @@ public closed partial record Stem : IConvertible<string> {
 
     public string ToValue()
         => this switch {
+            DocumentName { FallbackToTitle: true } => TitleFallback,
             DocumentName => "",
             Literal { Value: var part } => part.To(),
         };
@@ -80,10 +85,8 @@ public closed partial record Stem : IConvertible<string> {
 
     public Fin<NamePart> Of(Option<FilePath> document, Option<string> title)
         => this switch {
-            DocumentName { FallbackToTitle: true } => document.Match(
-                Some: static path => NamePart.From(Path.GetFileNameWithoutExtension(path.To())),
-                None: () => title.ToFin(Fault.Of(RhinoReason.Missing, this)).Bind(static name => NamePart.From(Path.GetFileNameWithoutExtension(name)))),
-            DocumentName => document.ToFin(Fault.Of(RhinoReason.Missing, this)).Bind(static path => NamePart.From(Path.GetFileNameWithoutExtension(path.To()))),
+            DocumentName name => (document.Map(static path => path.To()) || title.Filter(_ => name.FallbackToTitle))
+                .ToFin(Fault.Of(RhinoReason.Missing, this)).Bind(static path => NamePart.From(Path.GetFileNameWithoutExtension(path))),
             Literal { Value: var part } => part,
         };
 }

@@ -11,6 +11,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Quantization;
+using Rasm.Metal.Commands;
 using Rasm.Metal.Frames;
 using Rasm.Metal.Pipelines;
 using Rasm.Traversals;
@@ -102,13 +103,9 @@ internal static class CoreImageRendering {
         long samples = (long)count * 64;
         long pixels = (long)extent.Width * extent.Height;
         return from strip in IO.lift(PixelExtent.Validated(count, 1))
-               from sampled in pixels <= samples
-                   ? IO.pure((Image: input, Extent: extent))
-                   : (from coarseExtent in IO.lift(Sampled(extent, (int)samples))
-                      from coarse in scope.Scratch(coarseExtent)
-                      from scaled in scope.Encode(MPSImageEdgeMode.Clamp, static d => new MPSImageBilinearScale(d), input, coarse)
-                      select (Image: (MPSImage)coarse, Extent: coarseExtent))
-               from clustered in ClusterMeans(scope, sampled.Image, sampled.Extent, Statistics.Region(sampled.Extent), count, stored: true)
+               from coarse in IO.lift(() => pixels <= samples ? extent : Sampled(extent, (int)samples))
+               from sampled in Resampling.Bilinear(scope, input, coarse)
+               from clustered in ClusterMeans(scope, sampled, coarse, Statistics.Region(coarse), count, stored: true)
                from entries in scope.Scratch(strip)
                from occupied in scope.Execute(new OccupiedMeans(count), [clustered.Means], [entries])
                select (MPSImage)entries;

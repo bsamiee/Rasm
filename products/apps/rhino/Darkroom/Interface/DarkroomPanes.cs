@@ -1,23 +1,31 @@
+using Darkroom.Interface.Files;
+using Darkroom.Interface.Views;
 using System.Globalization;
 using System.Numerics;
-using Darkroom.Queue;
-using Rasm.Drafting;
+using Darkroom.Interface.Filmstrips;
+using Darkroom.Interface.Grading;
+using Darkroom.Interface.Lighting;
+using Darkroom.Interface.Picture;
+using Darkroom.Queue.Planning;
+using Darkroom.Queue.Runs;
+using Rasm.Drafting.Sheets;
 using Rasm.Imaging.Effects;
-using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Render.Frames;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
-using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.UI.StockDialogs;
 using Rasm.RhinoCommon.UI.Styling;
+using Rasm.RhinoCommon.UI;
 using Rasm.RhinoCommon.Viewport;
-using Rasm.Skia;
 using Rasm.Skia.Accessibility;
-using Rasm.Skia.Controls;
-using Rasm.Skia.Editing;
+using Rasm.Skia.Controls.Commands;
+using Rasm.Skia.Controls.Forms;
+using Rasm.Skia.Controls.Images;
 using Rasm.Skia.Editing.Quantities;
 using Rasm.Skia.Editing.Values;
+using Rasm.Skia.Editing;
 using Rasm.Skia.Interfaces;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Media;
@@ -25,9 +33,10 @@ using Rasm.Skia.Mounting;
 using Rasm.Skia.Parts;
 using Rasm.Skia.Plotting;
 using Rasm.Skia.Styling;
-using Rhino;
+using Rasm.Skia;
 using Rhino.Render;
 using Rhino.UI;
+using Rhino;
 using SkiaSharp;
 using Wacton.Unicolour;
 
@@ -110,54 +119,38 @@ internal static class DarkroomPanes {
             ],
         }),
     ]);
-    private static readonly UnitLine s_divider = new(UnitPoint.Bottom, UnitPoint.Top);
     private static readonly Sizing s_cornerWidth = new Sizing.Fixed(new Metric.Points(150f));
     private static readonly Sizing s_cornerHeight = new Sizing.Fixed(new Metric.Points(102f));
     private static readonly Sizing s_lens = new Sizing.Fixed(new Metric.Points(165f));
 
-    public static Pane<DarkroomState> Tiles { get; } = new(nameof(Tiles), new Place.Floating(UnitPoint.TopTrailing) { Region = Region.Active },
-        new Group<DarkroomState> {
-            Content = static (state, session, theme, _) => [
-                Row.Show<DarkroomState>(nameof(Tiles), room => Rail(room, state.Format.Culture, session, theme)),
-            ],
-        }) {
+    public static Pane<DarkroomState> Tiles { get; } = Overlay(nameof(Tiles), new Place.Floating(UnitPoint.TopTrailing) { Region = Region.Active },
+        static (room, state, session, theme) => Some(Rail(room, state.Format.Culture, session, theme))) with {
         Style = new(StyleRole.Flex),
         Tier = Tier.Strip,
         WhileHidden = true,
         Shown = static (_, session) => session.Panel != PanelState.Closed,
     };
 
-    public static Pane<DarkroomState> Title { get; } = new(nameof(Title), new Place.Floating(UnitPoint.Start) { Region = Region.Active },
-        new Group<DarkroomState> {
-            Content = static (state, session, _, _) => [
-                new Display<DarkroomState>((room, _) => ViewportNote(room, session, state.Format.Culture)
-                    .Map<View>(static note => new View.Text(note))),
-            ],
-        }) {
+    public static Pane<DarkroomState> Title { get; } = Overlay(nameof(Title), new Place.Floating(UnitPoint.Start) { Region = Region.Active },
+        static (room, state, session, _) => ViewportNote(room, session, state.Format.Culture).Map<View>(static note => new View.Text(note))) with {
         Tier = Tier.Tag,
-        Shown = static (room, session) => session.Panel != PanelState.Closed && !session.Hidden
-            && ((session.Tool == DarkroomInterface.Picture && room.View.Held<PictureTool.Frame>().IsSome)
-                || room.View.Plain || room.StoppedBanner || SceneLighting.HasOlderPicture(room) || (ModelReference(room, session) && room.View.Proof.IsNone)
-                || (room.Run.Running && room.Now.Frames > 1)),
+        Shown = static (room, session) => session.Panel != PanelState.Closed && !session.Hidden,
     };
 
-    public static Pane<DarkroomState> Focus { get; } = new(nameof(Focus), new Place.Floating(UnitPoint.Center) { Overlaps = true },
-        new Group<DarkroomState> {
-            Content = static (_, session, theme, _) => [
-                new Display<DarkroomState>((room, _) => Proof(room, session).Bind(proof =>
-                    from target in session.Stage.Regions.Filter(static region => region.Window.IsNone).Choose(region =>
-                        room.Picture.Projected(region.Key, proof.Spot).Map(point => new Vector2(region.Frame.Left, region.Frame.Top)
-                            + point.Vector * new Vector2(region.Frame.Width, region.Frame.Height))).Head
-                    let bounds = SKRect.Inflate(session.Stage.Bounds, -theme.Points(Gap.Float), -theme.Points(Gap.Float))
-                    where bounds.Contains(target.X, target.Y)
-                    select Lead(bounds, proof.Edge, proof.Frame, target, theme.Control / 2f))),
-            ],
-        }) {
+    public static Pane<DarkroomState> Focus { get; } = Overlay(nameof(Focus), new Place.Floating(UnitPoint.Center) { Overlaps = true },
+        static (room, _, session, theme) =>
+            from proof in Proof(room, session)
+            from target in session.Stage.Regions.Filter(static region => region.Window.IsNone).Choose(region =>
+                room.Picture.Projected(region.Key, proof.Spot).Map(point => new Vector2(region.Frame.Left, region.Frame.Top)
+                    + point.Vector * new Vector2(region.Frame.Width, region.Frame.Height))).Head
+            let bounds = SKRect.Inflate(session.Stage.Bounds, -theme.Points(Gap.Float), -theme.Points(Gap.Float))
+            where bounds.Contains(target.X, target.Y)
+            select Lead(bounds, proof.Edge, proof.Frame, target, theme.Control / 2f)) with {
         Width = Sizing.Fill,
         Height = Sizing.Fill,
         Style = new(StyleRole.Flex),
         Shown = static (room, session) => session.Panel == PanelState.Docked && session.Tool == DarkroomInterface.Picture
-            && !session.Hidden && room.CanPreview && Proof(room, session).IsSome,
+            && !session.Hidden && room.CanPreview,
     };
 
     private static Option<(UnitPoint Edge, SKRect Frame, UnitPoint Spot)> Proof(DarkroomState room, SessionView session)
@@ -190,20 +183,14 @@ internal static class DarkroomPanes {
     private static ViewStyle Traced(float width, ColorValue ink)
         => ViewStyle.Unpainted with { Shape = new Shape.Capsule(), Lengths = [(StyleLength.Stroke, new Metric.Points(width))], Strokes = Seq(new Stroke(ink)) };
 
-    public static Pane<DarkroomState> Words { get; } = new(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
-        new Group<DarkroomState> {
-            Content = static (state, session, theme, _) => [
-                Row.Show<DarkroomState>(nameof(Words), room => new View.Flex(PhysicalAxis.Horizontal,
-                    Pill(room, state, session, theme).Filter(row => row.Shown(room)).Map(row => row is Display<DarkroomState>
-                        ? new View.Layers(Form.Button(row, state)) { Align = UnitPoint.Center, Style = new(s_caption) }
-                        : Form.Button(row, state))) {
-                    Align = UnitPoint.Center,
-                    Wraps = true,
-                    Style = new(s_words) { Rules = s_buttons },
-                    Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
-                }),
-            ],
-        }) {
+    public static Pane<DarkroomState> Words { get; } = Overlay(nameof(Words), new Place.Floating(UnitPoint.Bottom) { Region = Region.Active },
+        static (room, state, session, theme) => Some<View>(new View.Flex(PhysicalAxis.Horizontal,
+            Pill(room, state, session, theme).Filter(row => row.Shown(room)).Map(row => row is Display<DarkroomState>
+                ? new View.Layers(Form.Button(row, state)) { Align = UnitPoint.Center, Style = new(s_caption) }
+                : Form.Button(row, state))) {
+            Align = UnitPoint.Center, Wraps = true, Style = new(s_words) { Rules = s_buttons },
+            Spoken = Accessible.Derived with { Role = AccessRole.Toolbar, Orientation = PhysicalAxis.Horizontal },
+        })) with {
         Style = new(StyleRole.Flex),
         Tier = Tier.Strip,
         Shown = static (room, session) => session.Panel != PanelState.Closed && !session.Hidden
@@ -212,54 +199,45 @@ internal static class DarkroomPanes {
                 || (session.Tool != DarkroomInterface.Picture && session.Tool != DarkroomInterface.Render)),
     };
 
-    public static Pane<DarkroomState> Corner { get; } = new(nameof(Corner), new Place.Floating(UnitPoint.BottomTrailing) { Region = Region.Active },
-        new Group<DarkroomState> {
-            Content = static (state, session, _, _) => [
-                new Display<DarkroomState>((room, _) => room.Picture.Frame.Map<View>(frame => room.StackFor(session).Match<View>(
-                    Succ: stack => CornerPrint(room, frame, stack, state.Format.Culture),
-                    Fail: error => GradeRefusal(room, error, state.Format.Culture)))),
-            ],
-        }) {
+    public static Pane<DarkroomState> Corner { get; } = Overlay(nameof(Corner), new Place.Floating(UnitPoint.BottomTrailing) { Region = Region.Active },
+        static (room, state, session, _) => room.Picture.Frame.Map<View>(_ => room.StackFor(session).Match<View>(
+            Succ: stack => CornerPrint(room, stack, state.Format.Culture),
+            Fail: error => GradeRefusal(room, error, state.Format.Culture)))) with {
         Width = s_cornerWidth,
         Height = s_cornerHeight,
         Tier = Tier.Card,
         Shown = static (room, session) => session.Panel == PanelState.Closed && room.Picture.Frame.IsSome,
     };
 
-    public static Pane<DarkroomState> Files { get; } = new(nameof(Files), new Place.Floating(UnitPoint.Center) { Region = Region.Active, Overlaps = true },
-        FileRows.Exploded) {
-        Width = Sizing.Fill,
-        Height = Sizing.Fill,
-        Style = s_backdrop,
-        Tier = Tier.Card,
-        Shown = static (room, session) => session.Panel != PanelState.Closed && !room.Walled && session.Tool == DarkroomInterface.Files
-            && FileRows.HasProof(room, session),
-    };
+    public static Pane<DarkroomState> Files { get; } = Veiled(nameof(Files), ProofRows.Exploded,
+        static (room, session) => !room.Walled && session.Tool == DarkroomInterface.Files && ProofRows.HasProof(room, session));
 
-    public static Pane<DarkroomState> Wall { get; } = new(nameof(Wall), new Place.Floating(UnitPoint.Center) { Region = Region.Active, Overlaps = true },
-        ViewRows.Wall) {
-        Width = Sizing.Fill,
-        Height = Sizing.Fill,
-        Style = s_backdrop,
-        Tier = Tier.Card,
-        Shown = static (room, session) => session.Panel != PanelState.Closed && !room.View.PlacingCamera && room.Walled,
-    };
+    public static Pane<DarkroomState> Wall { get; } = Veiled(nameof(Wall), QueueSession.Wall,
+        static (room, _) => !room.View.PlacingCamera && room.Walled);
 
-    public static Pane<DarkroomState> Loupe { get; } = new(nameof(Loupe), new Place.Pointer { Offset = new Metric.Points(18f) },
-        new Group<DarkroomState> {
-            Content = static (state, session, _, _) => [
-                new Display<DarkroomState>((room, _) => from frame in room.Picture.Frame
-                    from center in session.Spot.Bind(room.Picture.Projected)
-                    select room.StackFor(session).Match<View>(Succ: stack => Lens(room, session, frame, room.Shown(session, stack), center, state.Format.Culture),
-                        Fail: error => GradeRefusal(room, error, state.Format.Culture))),
-            ],
-        }) {
+    private static Pane<DarkroomState> Veiled(string name, Group<DarkroomState> content, Func<DarkroomState, SessionView, bool> visible)
+        => new(name, new Place.Floating(UnitPoint.Center) { Region = Region.Active, Overlaps = true }, content) {
+            Width = Sizing.Fill, Height = Sizing.Fill, Style = s_backdrop, Tier = Tier.Card,
+            Shown = (room, session) => session.Panel != PanelState.Closed && visible(room, session),
+        };
+
+    public static Pane<DarkroomState> Loupe { get; } = Overlay(nameof(Loupe), new Place.Pointer { Offset = new Metric.Points(18f) },
+        static (room, state, session, _) => from frame in room.Picture.Frame
+                                            from center in session.Spot.Bind(room.Picture.Projected)
+                                            select room.StackFor(session).Match(
+                                                Succ: stack => Lens(room, session, frame, room.Shown(session, stack), center, state.Format.Culture),
+                                                Fail: error => GradeRefusal(room, error, state.Format.Culture))) with {
         Tier = Tier.Card,
         Width = s_lens,
         Height = s_lens,
         Shown = static (room, session) => room.View.Loupe && !room.Walled && !room.Walking && !session.Hidden && session.Panel != PanelState.Closed
-            && session.Tool != DarkroomInterface.Files && room.Picture.Frame.IsSome && session.Spot.Bind(room.Picture.Projected).IsSome,
+            && session.Tool != DarkroomInterface.Files,
     };
+
+    private static Pane<DarkroomState> Overlay(string name, Place place, Func<DarkroomState, Snapshot<DarkroomState>, SessionView, SolvedTheme, Option<View>> draw)
+        => new(name, place, new Group<DarkroomState> {
+            Content = (state, session, theme, _) => [new Display<DarkroomState>((room, _) => draw(room, state, session, theme)) { Key = new Key.Named(name) }],
+        });
 
     // --- [PICTURES]
 
@@ -308,7 +286,7 @@ internal static class DarkroomPanes {
             Style = new(StyleRole.Caption) { States = [StyleState.Refused] },
         };
 
-    private static View.Layers CornerPrint(DarkroomState room, GradedFrame frame, EffectChain stack, CultureInfo culture) {
+    private static View.Layers CornerPrint(DarkroomState room, EffectChain stack, CultureInfo culture) {
         string caption = CameraName(room);
         string help = DarkroomWords.Write(culture, "Corner.Hint");
         Seq<View> words = [
@@ -319,8 +297,7 @@ internal static class DarkroomPanes {
                 }).ToSeq(),
         ];
         return new View.Layers(
-            new LivePicture(new ItemPicture.Live((frame, room.Picture.Revision, stack),
-                size => RenderPicture.Frame(PictureCache.Of(room.Document), room, stack, None, size))).Grown(),
+            new LivePicture(RenderPicture.Thumbnail(room, stack)).Grown(),
             new View.Flex(PhysicalAxis.Vertical, words) { Align = UnitPoint.Bottom }.Grown()) {
             Behavior = Behavior.None with {
                 Help = new View.Text(help),
@@ -368,7 +345,7 @@ internal static class DarkroomPanes {
         View bare = Button("Bare", DarkroomWords.Write(culture, session.Hidden ? "Rail.ShowControls" : "Rail.Bare"), Some(ToggleBare(room.Document)), []) with {
             Style = new(s_restore) { Rules = s_buttons },
         };
-        bool grading = room.Picture.Frame.IsSome && !room.RenderingPreview && !room.Run.Running && !room.Run.Paused;
+        bool grading = room.Picture.Frame.IsSome && !room.RenderingPreview && !room.Run.InProgress;
         View Tool<TTool>(string icon, string label, TTool tool, bool docked = false) where TTool : PictureTool
             => Button(icon, DarkroomWords.Write(culture, label),
                 room.Picture.Frame.Filter(_ => grading && (!docked || !room.Walking))
@@ -384,7 +361,7 @@ internal static class DarkroomPanes {
                 });
         Seq<View> tools = [
             Tool("Light", "Rail.Light", new PictureTool.Light()),
-            Tool("Compare", "Rail.Compare", new PictureTool.Compare(new FrameKey.Line(s_divider), new CompareSide.Plain())),
+            Tool("Compare", "Rail.Compare", new PictureTool.Compare(new FrameKey.Line(new UnitLine(UnitPoint.Bottom, UnitPoint.Top)), new CompareSide.Plain())),
             Tool("Levels", "Rail.Stops", new PictureTool.Stops()),
             Tool("Layers", "Rail.Layers", new PictureTool.Layers(), docked: true),
             Tool("Frame", "Rail.Frame", new PictureTool.Frame(room.View.Region.IsSome ? new FrameRatio.Crop() : new FrameRatio.Whole())),
@@ -393,11 +370,7 @@ internal static class DarkroomPanes {
         float length = (tools.Count + 2) * theme.Control + (tools.Count - 1) * theme.Points(Gap.Inner) + 2f * separation;
         float floatingHeight = session.Stage.Regions.Head.Map(static region => region.Frame.Height).IfNone(session.Stage.Bounds.Height);
         PhysicalAxis axis = floatingHeight < length + 2f * theme.Points(Gap.Float) ? PhysicalAxis.Horizontal : PhysicalAxis.Vertical;
-        Operation<DarkroomState> render = (room.Run.Running || room.Run.Paused, room.RenderingPreview) switch {
-            (true, _) => Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Run.OpenQueue"), static held => ViewRows.Page(held, DarkroomInterface.Views)),
-            (_, true) => Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Rail.RenderStatus"), static held => ViewRows.Page(held, DarkroomInterface.Render)),
-            _ => EffectRows.RenderAction(room, culture),
-        };
+        Operation<DarkroomState> render = RenderRows.Primary(room, culture);
         Seq<Command<Unit>> renderMenu = room.Picture.Frame.IsSome ? [
             Row.Run<Unit>(DarkroomWords.Write(culture, "Rail.Plain"),
                 _ => DarkroomState.Write(room.Document, view => view with { Plain = !view.Plain, ModelReference = None })),
@@ -412,7 +385,7 @@ internal static class DarkroomPanes {
             }
             : new View.Flex(axis,
             Button("Render", render.Name.IfNone(() => DarkroomWords.Write(culture, "Picture.RenderEmpty")),
-                render.Shown(room) ? render.Effect(room).ToOption() : None, room.Run.Running || room.Run.Paused || room.RenderingPreview
+                render.Shown(room) ? render.Effect(room).ToOption() : None, room.Run.InProgress || room.RenderingPreview
                     ? [StyleState.Chosen] : [], renderMenu),
             new View.Flex(axis, tools) { Gap = Gap.Inner },
             ModelReference(room, session)
@@ -444,7 +417,7 @@ internal static class DarkroomPanes {
 
     private static Seq<Row<DarkroomState>> Pill(DarkroomState room, Snapshot<DarkroomState> state, SessionView session, SolvedTheme theme) {
         CultureInfo culture = state.Format.Culture;
-        return room.View.ViewportComparison.Map(styles => DarkroomStrip.BandWords(room, styles, state))
+        return room.View.ViewportComparison.Map(styles => ComparisonStrip.Rows(room, styles, state))
             .IfNone(() => (room.Walking, room.StoppedBanner) switch {
                 (true, _) => [
                     Said(DarkroomWords.Write(culture, "Pill.WalkedAway")),
@@ -455,229 +428,20 @@ internal static class DarkroomPanes {
                     Said(DarkroomWords.Write(culture, "Pill.Stopped"), DarkroomWords.Write(culture, "Pill.StoppedHint")),
                     Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Pill.Continue"), static held => QueueRun.Act(held.Document, new RunAct.Now(held.Now))),
                     new Operation<DarkroomState>(held => held.Picture.Frame.ToFin(Fault.Of(RhinoReason.Missing, nameof(PictureReading.Frame)))
-                        .Map(frame => Keep(held, frame, culture))) { Name = DarkroomWords.Write(culture, "Pill.Keep") },
+                        .Map(frame => RenderRows.Keep(held, frame, culture))) { Name = DarkroomWords.Write(culture, "Pill.Keep") },
                 ],
                 (false, false) => room.View.Tool.Filter(_ => session.Tool == DarkroomInterface.Picture && room.Picture.Active.IsNone).Bind(tool => tool switch {
-                    PictureTool.Changes => Some(Changes(room, culture)),
-                    PictureTool.Strip strip => Some(DarkroomStrip.BandWords(room, strip.Bands, state, theme)),
-                    PictureTool.Part or PictureTool.Vary => Some(PicturePart.Words(room)),
+                    PictureTool.Changes => Some(RenderRows.Changes(room, culture)),
+                    PictureTool.Strip strip => Some(ComparisonStrip.Rows(room, strip.Bands, state, theme)),
+                    PictureTool.Part mask => room.Stack.Find(mask.Effect).Map(effect => MaskTool.Rows(room, mask, effect)),
+                    PictureTool.Vary vary => room.Stack.Find(vary.Effect).Map(effect => VariationTool.Rows(room, vary, effect)),
                     PictureTool.HuePick pick => Some(Seq<Row<DarkroomState>>(Said(DarkroomWords.Write(culture, "Picture.PickHue"),
                         room.Stack.Find(pick.Effect).Map(static effect => effect.Kind.Name)), Done(culture))),
-                    PictureTool.Compare compare => Some(Compare(room, compare, state)),
-                    PictureTool.Frame frame => Some(Framing(room, frame, state)),
+                    PictureTool.Compare compare => Some(CompareControls.Rows(room, compare, state)),
+                    PictureTool.Frame frame => Some(FrameControls.Rows(room, frame, state)),
                     PictureTool.Light or PictureTool.Stops or PictureTool.Layers => None,
-                }).IfNone(() => ActiveRender(room, culture)),
+                }).IfNone(() => RenderRows.ActiveRender(room, culture)),
             });
-    }
-
-    internal static Seq<Row<DarkroomState>> ActiveRender(DarkroomState room, CultureInfo culture)
-        => room.Picture.Active.Map(active => {
-            bool paused = active.State.Status is RenderStatus.Paused;
-            string caption = DarkroomWords.Write(culture, active.State.Status switch {
-                RenderStatus.Waiting or RenderStatus.Initializing => "Pill.Preparing",
-                RenderStatus.Paused => "Run.Paused",
-                _ => "Pill.Rendering",
-            });
-            Row<DarkroomState> Control(string label, Func<RenderSession, IO<Unit>> act)
-                => Row.Run<DarkroomState>(DarkroomWords.Write(culture, label), _ =>
-                    RenderSession.Find(active.Id).Bind(found => found.Map(act).IfNone(unitIO)));
-            Display<DarkroomState> words = Row.Show<DarkroomState>(caption, _ => new View.Text(caption) {
-                Role = TypeRole.Heading,
-                MaxLines = 1,
-                Spoken = Accessible.Derived with { Role = AccessRole.Status, Label = caption, Live = AccessLive.Polite },
-            });
-            Row<DarkroomState> stop = Control("Pill.Stop", static render => render.Stop);
-            return paused || active.State.CanPause
-                ? Seq(words, Control(paused ? "Pill.Continue" : "Run.Pause", render => render.SetPaused(!paused)), stop)
-                : Seq(words, stop);
-        }).IfNone([]);
-
-    private static IO<Unit> Keep(DarkroomState room, GradedFrame frame, CultureInfo culture)
-        => from draft in IO.lift(() => room.Now)
-           let entry = room.Queue.Equivalent(draft).IfNone(() => draft with { Active = false })
-           from saved in KeptFrames.Keep(entry.Id, room.View.Moment, frame, room.Run.Settings.KeptSide, frame.Stamp)
-           from added in unless(room.Queue.Entries.Exists(held => held.Id == entry.Id), RenderQueue.Of(room.Document).Write(new Commit<RenderQueue>(
-               DarkroomWords.Write(culture, "Undo.View.Added", ("view", entry.Label)),
-               queue => queue.Added(entry)))).As()
-           from shown in DarkroomState.Write(room.Document, view => view with {
-               Entry = Some(entry.Id),
-               PinnedPrints = [],
-               DismissedStop = room.Picture.Stopped.Map(static stopped => stopped.Id),
-           })
-           select unit;
-
-    internal static Option<string> ChannelName(RenderChannel channel, CultureInfo culture)
-        => channel switch {
-            RenderChannel.Standard { Channel: RenderWindow.StandardChannels.NormalXYZ } => Some(DarkroomWords.Write(culture, "Compare.Normal")),
-            RenderChannel.Standard { Channel: RenderWindow.StandardChannels.ObjectIds } => Some(DarkroomWords.Write(culture, "Files.Layer.Objects")),
-            RenderChannel.Standard { Channel: RenderWindow.StandardChannels.MaterialIds } => Some(DarkroomWords.Write(culture, "Files.Layer.Materials")),
-            RenderChannel.Standard or RenderChannel.Custom => None,
-        };
-
-    private static Seq<Row<DarkroomState>> Compare(DarkroomState room, PictureTool.Compare compare, Snapshot<DarkroomState> state) {
-        CultureInfo culture = state.Format.Culture;
-        string model = DarkroomWords.Write(culture, "Pill.Model");
-        DarkroomState Adjust(DarkroomState held, Func<PictureTool.Compare, PictureTool.Compare> change)
-            => held.View.Held<PictureTool.Compare>().Map(active => held.Tooled(Some<PictureTool>(change(active)))).IfNone(held);
-        Row<DarkroomState> Sided(string name, CompareSide side)
-            => Row.Change<DarkroomState>(name, held => Adjust(held, active => active with { Against = side })) with {
-                Emphasis = side == compare.Against ? Emphasis.Primary : Emphasis.Standard,
-            };
-        Seq<RenderChannel> present = room.Picture.Frame.Map(static frame => frame.Channels).IfNone([]);
-        Seq<Row<DarkroomState>> channels = present.Choose(channel =>
-            ChannelName(channel, culture).Map(label => Sided(label, new CompareSide.Channel(channel))));
-        Seq<(string Label, FrameKey Key)> axes = [
-            ("Compare.LeftRight", compare.By is FrameKey.Line vertical && PictureTool.Compare.IsVertical(vertical) ? vertical : new FrameKey.Line(s_divider)),
-            ("Compare.TopBottom", compare.By is FrameKey.Line horizontal && !PictureTool.Compare.IsVertical(horizontal)
-                ? horizontal : new FrameKey.Line(new UnitLine(UnitPoint.Leading, UnitPoint.Trailing))),
-            ("Pill.Light", compare.By is FrameKey.Light ? compare.By : new FrameKey.Light()),
-            .. room.Picture.Frame.Bind(static frame => frame.DepthRange)
-            .Map(depth => ("Pill.Distance", Key: compare.By is FrameKey.Distance ? compare.By
-                : new FrameKey.Distance(room.Picture.Frame.Bind(frame => frame.DistanceAt(room.View.Spot))
-                    .Filter(distance => distance >= depth.Near && distance <= depth.Far)
-                    .IfNone(() => UnitsNet.Length.FromMeters((depth.Near.Meters + depth.Far.Meters) / 2d))))).ToSeq(),
-        ];
-        Seq<Row<DarkroomState>> dividers = axes.Map<Row<DarkroomState>>(choice => Row.Change<DarkroomState>(DarkroomWords.Write(culture, choice.Label),
-            held => Adjust(held, active => active with { By = choice.Key })) with {
-            Emphasis = choice.Key == compare.By ? Emphasis.Primary : Emphasis.Standard,
-        });
-        string method = DarkroomWords.Write(culture, axes.Find(choice => choice.Key == compare.By).Map(static choice => choice.Label)
-            .IfNone("Compare.LeftRight"));
-        string channelLabel = (compare.Against is CompareSide.Channel selectedChannel ? ChannelName(selectedChannel.Source, culture) : None)
-            .IfNone(() => DarkroomWords.Write(culture, "Compare.Channels"));
-        return [
-            Said(DarkroomWords.Write(culture, "Pill.Compare")),
-            Sided(DarkroomWords.Write(culture, "Pill.Render"), new CompareSide.Plain()),
-            .. room.Picture.RegisteredPrevious.IsSome ? Seq(Sided(DarkroomWords.Write(culture, "Pill.Last"), new CompareSide.Prior())) : [],
-            .. room.Picture.LiveViewport.Map<Row<DarkroomState>>(viewport => Row.Run<DarkroomState>(model, held =>
-                from current in ViewportComparison.CurrentOf(held.Document, new ViewportTarget.Active())
-                from selected in when(current.ViewportId == viewport, DarkroomState.Write(held.Document, view =>
-                    Adjust(held with { View = view }, active => active with {
-                        Against = new CompareSide.Model(current.Mode.Id, current.ViewportId),
-                    }).View)).As()
-                select unit) with {
-                    Emphasis = compare.Against is CompareSide.Model ? Emphasis.Primary : Emphasis.Standard,
-                }).ToSeq(),
-            .. channels.IsEmpty ? [] : Seq<Row<DarkroomState>>(MenuFor(new Key.Named(nameof(RenderChannel)), channelLabel, channels, state)),
-            MenuFor(new Key.Named(nameof(FrameKey)), method, dividers, state),
-            Done(culture),
-        ];
-    }
-
-    private static Seq<Row<DarkroomState>> Framing(DarkroomState room, PictureTool.Frame frame, Snapshot<DarkroomState> state) {
-        CultureInfo culture = state.Format.Culture;
-        Seq<FrameRatio> ratios = [new FrameRatio.Whole(), new FrameRatio.Crop(), FrameRatio.ThreeTwo, FrameRatio.SixteenNine, FrameRatio.TwoOne, FrameRatio.Square];
-        string safe = DarkroomWords.Write(culture, "Frame.Safe");
-        RenderSize chosen = room.Now.Size;
-        Option<(double Density, UnitSystem Unit)> print = chosen is RenderSize.Fixed fixedSize ? fixedSize.Print : None;
-        bool metric = FrameRatio.RegionOf(culture).IsMetric;
-        Seq<FrameRatio.Paper> papers = toSeq(SheetSize.Standard.Items.OrderBy(paper => paper.Convention == DraftingConvention.Iso != metric))
-            .Bind(paper => toSeq(SheetOrientation.Items).Map(orientation => print.Match(
-                Some: held => new FrameRatio.Paper(paper, orientation, held.Density),
-                None: () => new FrameRatio.Paper(paper, orientation))));
-        string Name(FrameRatio ratio)
-            => ratio switch {
-                FrameRatio.Whole => DarkroomWords.Write(culture, "Frame.Whole"),
-                FrameRatio.Crop => DarkroomWords.Write(culture, "Frame.Crop"),
-                FrameRatio.Proportion { Wide: 1, Tall: 1 } => DarkroomWords.Write(culture, "Frame.Square"),
-                FrameRatio.Proportion { Wide: var wide, Tall: var tall } => DarkroomWords.Write(culture, "Frame.Ratio", ("wide", wide), ("tall", tall)),
-                FrameRatio.Paper { Size.Name: var name, Orientation: var orientation } => DarkroomWords.Write(culture,
-                    orientation == SheetOrientation.Portrait ? "Frame.Portrait" : "Frame.Landscape", ("sheet", name)),
-            };
-        System.Drawing.Size view = room.Picture.Frame.Map(static picture => picture.Camera.Pixels).IfNone(System.Drawing.Size.Empty);
-        double aspect = frame.Ratio is FrameRatio.Crop
-            ? room.View.Region.Filter(_ => view.Width > 0 && view.Height > 0).Map(rect => {
-                Vector2 share = rect.High.Vector - rect.Low.Vector;
-                return (double)view.Width * share.X / (view.Height * share.Y);
-            }).Filter(static value => double.IsFinite(value) && value > 0d).IfNone(() => frame.Ratio.AspectAt(view))
-            : frame.Ratio.AspectAt(view);
-        IO<Unit> Choose(DarkroomState held, FrameRatio ratio)
-            => (ratio, held.Now.Size) switch {
-                (FrameRatio.Paper paper, RenderSize.Fixed current) when current.Print.IsSome
-                    => Sized(held, paper.RenderSize with { Print = current.Print.Map(value => (paper.Dpi, value.Unit)) }, culture),
-                (FrameRatio.Paper paper, _) => Sized(held, paper.RenderSize, culture),
-                (FrameRatio.Crop, _) => unitIO,
-                (_, RenderSize.Fixed current) => Sized(held, current with { Pixels = FrameRatio.Extent(current.Pixels.Width, ratio.AspectAt(view)) }, culture),
-                (_, RenderSize.Viewport) => unitIO,
-            }
-                >> DarkroomState.Write(held.Document, draft => (held with { View = draft }).Tooled(Some<PictureTool>(frame with { Ratio = ratio })).View);
-        Seq<Row<DarkroomState>> sizes = FrameRatio.Presets(aspect).Map<Row<DarkroomState>>(preset =>
-            Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Frame.Width", ("width", preset.Pixels.Width)), held => Sized(held, preset with { Print = print }, culture)) with {
-                Emphasis = chosen is RenderSize.Fixed current && current.Pixels == preset.Pixels ? Emphasis.Primary : Emphasis.Standard,
-            });
-        Seq<Row<DarkroomState>> sheets = papers.Map<Row<DarkroomState>>(paper => Row.Run<DarkroomState>(Name(paper), held => Choose(held, paper)) with {
-            Emphasis = frame.Ratio == paper && chosen is RenderSize.Fixed output && output.Pixels == paper.Pixels ? Emphasis.Primary : Emphasis.Standard,
-        });
-        string size = chosen is RenderSize.Fixed selected
-            ? DarkroomWords.Write(culture, "Frame.Width", ("width", selected.Pixels.Width))
-            : DarkroomWords.Write(culture, "Frame.Size");
-        string UnitName(UnitSystem unit) => Localization.UnitSystemName(unit, capitalize: true, singular: false, abbreviate: false);
-        return [
-            Said(DarkroomWords.Write(culture, "Pill.Frame")),
-            .. ratios.Map<Row<DarkroomState>>(ratio => Row.Run<DarkroomState>(Name(ratio), held => Choose(held, ratio)) with {
-                Emphasis = ratio == frame.Ratio ? Emphasis.Primary : Emphasis.Standard,
-            }),
-            MenuFor(new Key.Named(nameof(FrameRatio.Paper)), frame.Ratio is FrameRatio.Paper sheet ? Name(sheet) : DarkroomWords.Write(culture, "Frame.Paper"), sheets, state),
-            MenuFor(new Key.Named(nameof(RenderSize)), size, Seq<Row<DarkroomState>>(Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Frame.ViewportSize"),
-                held => Sized(held, new RenderSize.Viewport(), culture)) with {
-                Emphasis = chosen is RenderSize.Viewport ? Emphasis.Primary : Emphasis.Standard,
-            }) + sizes, state),
-            .. chosen is RenderSize.Fixed fixedOutput ? Seq<Row<DarkroomState>>(Row.Run<DarkroomState>(
-                print.Map(held => DarkroomWords.Write(culture, "Frame.DensityValue", ("density", held.Density)))
-                    .IfNone(() => DarkroomWords.Write(culture, "Frame.Density")), held =>
-                from defaults in RenderSettingsSource.Read(held.Document, static settings => IO.lift(() => (settings.ImageDpi, settings.ImageUnitSystem)))
-                let density = print.IfNone(defaults)
-                from changed in new ValueDialog<double>(LocalText.Of(DarkroomWords.Write(culture, "Frame.Density")),
-                    new ValueKind<double>.Number(Scale.Free.Above(1d))) { Initial = Some(density.Density) }.Ask(Some(held.Document))
-                from sized in frame.Ratio is FrameRatio.Paper paper ? Choose(held, paper with { Dpi = changed })
-                    : Sized(held, fixedOutput with { Print = Some((changed, density.Unit)) }, culture)
-                select unit),
-                MenuFor(new Key.Named(nameof(UnitSystem)), print.Map(value => UnitName(value.Unit)).IfNone(() => DarkroomWords.Write(culture, "Frame.PrintUnits")),
-                    Seq(UnitSystem.Inches, UnitSystem.Centimeters).Map<Row<DarkroomState>>(unit =>
-                        Row.Run<DarkroomState>(UnitName(unit), held =>
-                            from defaults in RenderSettingsSource.Read(held.Document, static settings => IO.lift(() => settings.ImageDpi))
-                            from saved in Sized(held, fixedOutput with { Print = Some((print.Map(static value => value.Density).IfNone(defaults), unit)) }, culture)
-                            select saved) with {
-                            Emphasis = print.Exists(value => value.Unit == unit) ? Emphasis.Primary : Emphasis.Standard,
-                        }), state)) : [],
-            Row.Change<DarkroomState>(safe, held => held.Tooled(Some<PictureTool>(frame with { SafeFrames = !frame.SafeFrames }))) with {
-                Emphasis = frame.SafeFrames ? Emphasis.Primary : Emphasis.Standard,
-            },
-            Done(culture),
-        ];
-    }
-
-    private static IO<Unit> Sized(DarkroomState room, RenderSize size, CultureInfo culture)
-        => unless(room.Now.Size == size, room.Chosen.Match(
-            Some: entry => RenderQueue.Of(room.Document).Write(new Commit<RenderQueue>(
-                DarkroomWords.Write(culture, "Undo.View.Size", ("view", entry.Label), ("size", size switch {
-                    RenderSize.Fixed { Pixels: var pixels } => DarkroomWords.Write(culture, "Views.PixelSize", ("w", pixels.Width), ("h", pixels.Height)),
-                    RenderSize.Viewport => DarkroomWords.Write(culture, "Frame.ViewportSize"),
-                })),
-                queue => queue.Entries.Find(live => live.Id == entry.Id).ToFin(Fault.Of(DarkroomReason.Missing, entry.Id))
-                    .Map(live => queue.Replaced(live with { Size = size })))),
-            None: () => DarkroomState.Write(room.Document, view => view with { Size = Some(size) }))).As();
-
-    private static Seq<Row<DarkroomState>> Changes(DarkroomState room, CultureInfo culture) {
-        Option<NodaTime.Duration> total = room.Run.Time(room.Now);
-        string All()
-            => total.Map(span => DarkroomWords.Write(culture, "Pill.RenderAllButton", ("span", DarkroomWords.FormatSpan(span, culture))))
-            .IfNone(() => DarkroomWords.Write(culture, "Pill.All"));
-        Option<(RenderRegion.Share Region, KeptGeneration Source)> patch =
-            from frame in room.Picture.Frame
-            from source in room.Picture.Kept
-            where room.Now is { Size: RenderSize.Viewport, Overscan: 0d, Region: RenderRegion.Full, Series.IsNone: true }
-                && room.View.Entry == Some(source.Entry)
-                && !room.Picture.Changes.Global
-            from area in RenderRegion.Around(frame.Camera, room.Picture.Changes.Bounds, padPixels: 0, minimumPixels: 1)
-            select (area, source);
-        return [
-            Said(DarkroomWords.Write(culture, "Pill.ChangesTitle", ("count", room.Picture.Changes.Count))),
-            .. patch.Map<Row<DarkroomState>>(plan => Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Pill.Patch"), held =>
-                QueueRun.Act(held.Document, new RunAct.Patch(held.Now, plan.Source, plan.Region)))).ToSeq(),
-            Row.Run<DarkroomState>(All(), static held => QueueRun.Act(held.Document, new RunAct.Now(held.Now with { Region = new RenderRegion.Full() }))),
-            Row.Change<DarkroomState>(DarkroomWords.Write(culture, "Pill.Leave"), static held => held.Tooled(None)),
-        ];
     }
 
     internal static Display<DarkroomState> Said(string caption, Option<string> detail = default)
@@ -705,5 +469,5 @@ internal static class DarkroomPanes {
             Spoken = Accessible.Derived with { Role = AccessRole.PopUpButton, Label = label },
         });
 
-    private static Update<DarkroomState> Done(CultureInfo culture) => Row.Change<DarkroomState>(DarkroomWords.Write(culture, "Pill.Done"), static room => room.Tooled(None));
+    internal static Update<DarkroomState> Done(CultureInfo culture) => Row.Change<DarkroomState>(DarkroomWords.Write(culture, "Pill.Done"), static room => room.Tooled(None));
 }

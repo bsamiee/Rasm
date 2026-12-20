@@ -55,11 +55,15 @@ public sealed class HistoryKey<T> where T : notnull {
 
     // --- [COMPOSITION]
 
-    public HistoryKey<T> At(int slot)
-        => new(
-            _slots,
-            (_, doc, record, value) => IO.lift(Fault.Unless(slot >= 0, RhinoReason.OutOfRange, slot)) >> _write(slot, doc, record, value),
-            (_, context) => IO.lift(Fault.Unless(slot >= 0, RhinoReason.OutOfRange, slot)) >> _read(slot, context));
+    public HistoryKey<T> At(int slot) {
+        return new(
+            Address(0).Map(start => start + _slots).IfFail(_slots),
+            (offset, doc, record, value) => IO.lift(Address(offset)).Bind(start => _write(start, doc, record, value)),
+            (offset, context) => IO.lift(Address(offset)).Bind(start => _read(start, context)));
+
+        Fin<int> Address(int offset)
+            => Fault.Unless(slot >= 0 && slot <= int.MaxValue - _slots - offset, RhinoReason.OutOfRange, (offset, slot)).Map(_ => offset + slot);
+    }
 
     public HistoryKey<Option<T>> Optional
         => new(

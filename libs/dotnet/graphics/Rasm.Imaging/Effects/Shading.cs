@@ -36,7 +36,7 @@ public sealed record AmbientOcclusion([property: Range(0f, 4f)] float Strength =
     [Range(0f, 64f)] public float NormalPower { get; init; } = 8f;
     [Range(1, 8)] public int FilterStride { get; init; } = 2;
 
-    public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : new() { Guides = [GuideRole.Depth, GuideRole.Normal] };
+    public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : new() { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Strength is 0f ? Option<EffectResult>.None :
@@ -48,7 +48,7 @@ public sealed record AmbientOcclusion([property: Range(0f, 4f)] float Strength =
             from camera in context.View
             from depth in context.Required(GuideRole.Depth)
             let surface = new PixelPass.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity))
-            select Some(context.Layer(new Shading.Occlusion(camera, surface, context.Guide(GuideRole.Normal), input, this)));
+            select Some(context.Picture(new Shading.Occlusion(camera, surface, context.Guide(GuideRole.Normal), input, this)));
 }
 
 [Description("Adds sun shadows from surfaces visible in the render")]
@@ -74,7 +74,7 @@ public sealed record SunShadow([property: Range(0f, 1f)] float Strength = 0.65f)
     [Range(1, 16)] public int Samples { get; init; } = 3;
     public int Seed { get; init; }
 
-    public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : new() { Guides = [GuideRole.Depth, GuideRole.Normal] };
+    public EffectNeeds Needs => Strength is 0f ? EffectNeeds.None : new() { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => Strength is 0f ? Option<EffectResult>.None : (Direction || context.Lights.Bind(static lights => lights.Sun.Map(static sun => sun.AsVector3())))
@@ -89,5 +89,5 @@ public sealed record SunShadow([property: Range(0f, 1f)] float Strength = 0.65f)
            from camera in context.View
            from depth in context.Required(GuideRole.Depth)
            let surface = new PixelPass.Positional(depth, new PositionalOperation.WorldPosition(camera, Matrix4x4.Identity))
-           select context.Layer(new Shading.Shadow(camera, surface, context.Guide(GuideRole.Normal), input, direction, this));
+           select context.Picture(new Shading.Shadow(camera, surface, context.Guide(GuideRole.Normal), input, direction, this));
 }

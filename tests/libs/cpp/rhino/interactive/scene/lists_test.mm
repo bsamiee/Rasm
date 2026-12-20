@@ -87,8 +87,9 @@ struct Display : test::Library_session {
     auto operator=(Display&&) -> Display& = delete("pools refer to scene storage");
 
     auto expect(rhino_status status) -> void {
-        REQUIRE(rhino_display_list_refusal_read(ownership.get(), &list, &refusal) == rhino_status_done);
+        const auto result = rhino_display_list_add(ownership.get(), &list, test::display_callbacks, &handle, &refusal);
         CAPTURE(refusal.pool, refusal.row);
+        CHECK(result == status);
         CHECK(refusal.status == status);
     }
 };
@@ -203,19 +204,19 @@ TEST_CASE_METHOD(Display, "A placement chain follows its last source and rejects
     test::set_pool(list, rhino_display_pool_parts, parts);
     SECTION("Closing the chain cannot publish a handle") {
         handle.pool = max_index;
-        CHECK(rhino_display_list_add(ownership.get(), &list, test::display_callbacks, &handle) == rhino_status_circular);
+        CHECK(rhino_display_list_add(ownership.get(), &list, test::display_callbacks, &handle, nullptr) == rhino_status_circular);
         CHECK(handle.pool == 0U);
     }
     SECTION("The first point follows the last part after an edit") {
         operations.back() = operand(0U);
         parts.front().primitives.count = 1U;
         test::set_pool(list, rhino_display_pool_primitives, points);
-        REQUIRE(rhino_display_list_add(ownership.get(), &list, test::display_callbacks, &handle) == rhino_status_done);
+        REQUIRE(rhino_display_list_add(ownership.get(), &list, test::display_callbacks, &handle, nullptr) == rhino_status_done);
         rhino_bounding_box bounds{};
         REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, &bounds) == rhino_status_done);
         REQUIRE_THAT(bounds.min.x, Catch::Matchers::WithinAbs(scene.values.front(), 0.0));
         const auto moved = -scene.values.front();
-        REQUIRE(rhino_display_list_values_set(ownership.get(), handle, 0U, &moved, 1U, {}) == rhino_status_done);
+        REQUIRE(rhino_display_list_values_set(ownership.get(), handle, 0U, &moved, 1U, {}, nullptr) == rhino_status_done);
         REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, &bounds) == rhino_status_done);
         CHECK_THAT(bounds.min.x, Catch::Matchers::WithinAbs(moved, 0.0));
         CHECK_THAT(bounds.max.x, Catch::Matchers::WithinAbs(moved, 0.0));
@@ -254,13 +255,13 @@ TEST_CASE_METHOD(Display, "A retained curve survives changes to the caller's geo
     test::set_pool(list, rhino_display_pool_parts, parts);
     test::set_pool(list, rhino_display_pool_primitives, primitives);
     test::set_pool(list, rhino_display_pool_geometries, geometry);
-    REQUIRE(rhino_display_list_add(ownership.get(), &list, test::display_callbacks, &handle) == rhino_status_done);
+    REQUIRE(rhino_display_list_add(ownership.get(), &list, test::display_callbacks, &handle, nullptr) == rhino_status_done);
     REQUIRE((edged ? brep.Transform(ON_Xform::TranslationTransformation(17.0, 19.0, 23.0)) : line.SetEndPoint(ON_3dPoint{17.0, 19.0, 23.0})));
     geometry.front() = nullptr;
-    REQUIRE(rhino_display_list_define(ownership.get(), handle, &list) == rhino_status_done);
+    REQUIRE(rhino_display_list_define(ownership.get(), handle, &list, nullptr) == rhino_status_done);
     const std::array<const void*, 2> missing{};
     test::set_pool(list, rhino_display_pool_geometries, missing);
-    CHECK(rhino_display_list_define(ownership.get(), handle, &list) == rhino_status_out_of_range);
+    CHECK(rhino_display_list_define(ownership.get(), handle, &list, nullptr) == rhino_status_out_of_range);
     rhino_bounding_box bounds{};
     REQUIRE(rhino_display_list_bounds_read(ownership.get(), handle, &bounds) == rhino_status_done);
     CHECK(std::bit_cast<ON_3dPoint>(bounds.min) == held.m_min);
@@ -500,19 +501,19 @@ TEST_CASE_METHOD(Display, "A failed edit leaves the last complete coordinate cha
     test::set_pool(list, rhino_display_pool_operations, operations);
     test::set_pool(list, rhino_display_pool_primitives, primitives);
     test::set_pool(list, rhino_display_pool_parts, parts);
-    REQUIRE(rhino_display_list_add(ownership.get(), &list, test::display_callbacks, &handle) == rhino_status_done);
-    REQUIRE(rhino_display_list_values_set(ownership.get(), handle, axis, &value, 1U, {}) == rhino_status_done);
+    REQUIRE(rhino_display_list_add(ownership.get(), &list, test::display_callbacks, &handle, nullptr) == rhino_status_done);
+    REQUIRE(rhino_display_list_values_set(ownership.get(), handle, axis, &value, 1U, {}, nullptr) == rhino_status_done);
     SECTION("A range crosses the last component") {
         const std::array update{7.0, 8.0};
-        CHECK(rhino_display_list_values_set(ownership.get(), handle, 2U, update.data(), update.size(), {}) == rhino_status_out_of_range);
+        CHECK(rhino_display_list_values_set(ownership.get(), handle, 2U, update.data(), update.size(), {}, nullptr) == rhino_status_out_of_range);
     }
     SECTION("The last coordinate is invalid") {
         const std::array update{6.0, nonfinite};
-        CHECK(rhino_display_list_values_set(ownership.get(), handle, 0U, update.data(), update.size(), {}) == rhino_status_invalid);
+        CHECK(rhino_display_list_values_set(ownership.get(), handle, 0U, update.data(), update.size(), {}, nullptr) == rhino_status_invalid);
     }
     SECTION("A replacement has no scale") {
         list.scale = 0.0;
-        CHECK(rhino_display_list_define(ownership.get(), handle, &list) == rhino_status_out_of_range);
+        CHECK(rhino_display_list_define(ownership.get(), handle, &list, nullptr) == rhino_status_out_of_range);
     }
     auto expected = scene.values;
     expected[axis] = value;

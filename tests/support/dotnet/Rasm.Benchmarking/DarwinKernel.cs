@@ -66,7 +66,8 @@ internal static partial class DarwinKernel {
         int count = 0;
         nuint size = sizeof(int);
         return (SysctlByName("hw.nperflevels", &count, ref size, 0, 0), size, count) switch {
-            (0, sizeof(int), 1 or 2) => RequirePerformanceCores(count),
+            (0, sizeof(int), > 1) => count,
+            (0, sizeof(int), 1) => RequirePerformanceCores(count),
             (0, _, _) => Error.New("Darwin returned an unsupported CPU performance-level layout."),
             _ => ErrnoFailure("sysctlbyname(hw.nperflevels)"),
         };

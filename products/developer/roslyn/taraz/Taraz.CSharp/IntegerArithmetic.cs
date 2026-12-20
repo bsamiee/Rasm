@@ -1,7 +1,6 @@
 using System.Collections;
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Numerics;
 using System.Xml;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
@@ -98,15 +97,11 @@ internal static class Numeric {
             : null;
 
     internal static bool? Pattern(IPatternOperation pattern, double? value, Func<IOperation, double?> number)
-        => pattern switch {
-            IDiscardPatternOperation or IDeclarationPatternOperation { MatchesNull: true } => true,
-            IConstantPatternOperation constant => Compare(BinaryOperatorKind.Equals, value, number(constant.Value)),
+        => TypePatterns.Matches(pattern, part => part switch {
+            IConstantPatternOperation constant when value is { } input && number(constant.Value) is { } expected => input.Equals(expected),
             IRelationalPatternOperation relation => Compare(relation.OperatorKind, value, number(relation.Value)),
-            INegatedPatternOperation negated => !Pattern(negated.Pattern, value, number),
-            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.And } both => Pattern(both.LeftPattern, value, number) & Pattern(both.RightPattern, value, number),
-            IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either => Pattern(either.LeftPattern, value, number) | Pattern(either.RightPattern, value, number),
             _ => null,
-        };
+        });
 
     internal static bool? Condition(IOperation condition, ISymbol variable, double value) {
         double? Bound(IOperation operand) => Constant(operand) ?? (double.IsNaN(value) ? 0d : null);
@@ -214,66 +209,6 @@ public sealed class IntegralParityRule() : CompilationStartAnalyzer(Descriptors.
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class WidenedProductRule() : CompilationStartAnalyzer(Descriptors.WidenedProduct) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        RuntimeSymbols runtime = host.Table(static start => new RuntimeSymbols(start));
-        ImmutableArray<ISymbol> sizes = host.Members("O:System.Runtime.CompilerServices.Unsafe.SizeOf");
-        int Bits(ITypeSymbol? type)
-            => type?.SpecialType switch {
-                SpecialType.System_SByte => 7,
-                SpecialType.System_Byte => 8,
-                SpecialType.System_Int16 => 15,
-                SpecialType.System_UInt16 or SpecialType.System_Char => 16,
-                SpecialType.System_Int32 => 31,
-                SpecialType.System_UInt32 => 32,
-                SpecialType.System_Int64 or SpecialType.System_IntPtr => 63,
-                SpecialType.System_UInt64 or SpecialType.System_UIntPtr => 64,
-                _ when IsSame(type, runtime.Int128) => 127,
-                _ when IsSame(type, runtime.UInt128) => 128,
-                _ => 0,
-            };
-        bool IsSize(IOperation operand) => operand is ISizeOfOperation || (operand is IInvocationOperation call && IsOneOf(call.TargetMethod, sizes));
-        bool IsProductPast(int bits, IOperation operand, IOperation factor)
-            => !IsSize(operand) && !IsSize(factor) && factor.ConstantValue switch {
-                { HasValue: false } => Bits(operand.Type) + Bits(factor.Type) > bits,
-                { Value: IConvertible number and not char } when new BigInteger(number.ToDecimal(CultureInfo.InvariantCulture)) is var scale
-                    => ((BigInteger.One << Bits(operand.Type)) - (Numeric.IsUnsigned(operand.Type) ? 1 : 0)) * BigInteger.Abs(scale)
-                        > (BigInteger.One << bits) - (Numeric.IsUnsigned(operand.Type) == (scale.Sign < 0) ? 0 : 1),
-                _ => false,
-            };
-        bool Overflows(IBinaryOperation result, int bits)
-            => (SkipConversions(result.LeftOperand), SkipConversions(result.RightOperand)) is var (left, right) && Bits(left.Type) is var operandBits
-            && result.OperatorKind switch {
-                BinaryOperatorKind.Multiply => left.ConstantValue.HasValue ? IsProductPast(bits, right, left) : IsProductPast(bits, left, right),
-                BinaryOperatorKind.LeftShift => right.ConstantValue is { HasValue: true, Value: int count } ? operandBits + (count & ((bits - 1) | 31)) > bits : operandBits > 0,
-                _ => false,
-            };
-        return [
-            new AnalyzerAction.Operation([OperationKind.Conversion], (operation, analysis)
-                => operation is IConversionOperation {
-                    Type: { } target, SemanticModel: { } model,
-                    Operand: IBinaryOperation { OperatorMethod: null, IsLifted: false, ConstantValue.HasValue: false, Type: { } narrow } result,
-                }
-                    && Bits(narrow) is > 0 and var bits
-                    && (target.SpecialType is SpecialType.System_Double or SpecialType.System_Decimal
-                        ? result is { OperatorKind: BinaryOperatorKind.Multiply, LeftOperand.ConstantValue.HasValue: false, RightOperand.ConstantValue.HasValue: false }
-                        : Bits(target) > bits + 1)
-                    && Overflows(result, bits) && !IsCapturedAsSyntax(operation, host)
-                        ? [
-                            Descriptors.WidenedProduct.With(
-                                result.Syntax.GetLocation(), model,
-                                operation.Syntax is CastExpressionSyntax { Type: var castType, Expression: ParenthesizedExpressionSyntax { Expression: BinaryExpressionSyntax binary } }
-                                    && binary == result.Syntax
-                                        ? [Edits.Replace(operation.Syntax, $"({castType}){binary.Left} {binary.OperatorToken} {binary.Right}")]
-                                        : [],
-                                analysis.CancellationToken, result.Syntax, narrow.ToDisplayString(s_displayFormat), target.ToDisplayString(s_displayFormat)),
-                        ]
-                        : []),
-        ];
-    }
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
 public sealed class UnorderedComparisonRule() : CompilationStartAnalyzer(Descriptors.UnorderedComparison) {
     internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
         INamedTypeSymbol? contract = host.Type("T:System.Numerics.IFloatingPointIeee754`1");
@@ -312,7 +247,7 @@ public sealed class UnorderedComparisonRule() : CompilationStartAnalyzer(Descrip
                        where outcome is not null
                        select (variable, condition, outcome is true ? whenTrue : whenFalse, outcome is true ? whenFalse : whenTrue),
                 ISwitchExpressionOperation { Value: var value, Arms: var arms } when Variable(SkipConversions(value)) is { } variable && IsFloatingPoint(variable)
-                    && arms.FirstOrDefault(static arm => arm.Guard is null && Numeric.Pattern(arm.Pattern, double.NaN, static _ => 0d) is true) is { } matching
+                    && arms.FirstOrDefault(static arm => arm.Guard is null && Numeric.Pattern(arm.Pattern, double.NaN, Numeric.Constant) is true) is { } matching
                     => from arm in arms.TakeWhile(arm => arm != matching)
                        where arm.Pattern.DescendantsAndSelf().Any(Numeric.IsRelational)
                        select (variable, (IOperation)arm.Pattern, (IOperation?)matching.Value, (IOperation?)arm.Value),
@@ -412,97 +347,6 @@ public sealed class CheckedRangeFoldRule() : CompilationStartAnalyzer(Descriptor
             (SpecialType.System_SByte or SpecialType.System_Int16 or SpecialType.System_Int32, SpecialType.System_UInt32 or SpecialType.System_UInt64 or SpecialType.System_UIntPtr)
             or (SpecialType.System_Int64 or SpecialType.System_IntPtr, SpecialType.System_UInt64 or SpecialType.System_UIntPtr)
             ? value : null;
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class LateRangeTestRule() : CompilationStartAnalyzer(Descriptors.LateRangeTest) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        RuntimeSymbols runtime = host.Table(static start => new RuntimeSymbols(start));
-        INamedTypeSymbol? exception = host.Type(typeof(Exception));
-        ImmutableArray<ISymbol> roundings = [
-            .. new[] { typeof(Math).FullName, "System.MathF", typeof(double).FullName, typeof(float).FullName, "System.Half", typeof(decimal).FullName }.SelectMany(owner => host.Members(
-                $"O:{owner}.{nameof(Math.Round)}", $"O:{owner}.{nameof(Math.Floor)}", $"O:{owner}.{nameof(Math.Ceiling)}", $"O:{owner}.{nameof(Math.Truncate)}")),
-        ];
-        IOperation? RoundedOperand(IOperation definition) => definition is IInvocationOperation call && IsOneOf(call.TargetMethod, roundings) ? Receiver(call) : Numeric.ScaledOperand(definition);
-
-        return [
-            new AnalyzerAction.Operation([OperationKind.Conversion], (operation, analysis)
-                => operation is IConversionOperation {
-                    IsImplicit: false, ConstantValue.HasValue: false, Operand: { Type: { } sourceType } source, Type: { } targetType,
-                } conversion
-                    && (targetType.SpecialType is (>= SpecialType.System_SByte and <= SpecialType.System_UInt64) or SpecialType.System_IntPtr or SpecialType.System_UIntPtr
-                        || IsSame(targetType, runtime.Int128) || IsSame(targetType, runtime.UInt128))
-                    && (conversion.OperatorMethod is null
-                        ? conversion.IsChecked && sourceType.SpecialType is SpecialType.System_Double or SpecialType.System_Single
-                        : sourceType.SpecialType is SpecialType.System_Decimal || (conversion.IsChecked && IsSame(sourceType, runtime.Half)))
-                    && Usages(conversion) is { IsEmpty: false } reads && !reads.Any(IsWrite)
-                    && reads.Select(RangeTest).FirstOrDefault(static test => test is not null) is { } test
-                    && !IsCapturedAsSyntax(conversion, host) && FirstAncestor<ITryOperation>(conversion, static attempt => !attempt.Catches.IsEmpty) is null
-                    && host.Flow(conversion, analysis.GetControlFlowGraph(), analysis.CancellationToken) is var flow
-                    && flow.ReachingDefinitions(source, RoundedOperand).OfType<IParameterReferenceOperation>().FirstOrDefault() is { Parameter: var parameter }
-                    && source.DescendantsAndSelf().Select(Variable).OfType<ISymbol>().Append(parameter).ToImmutableArray() is var variables
-                    && !variables.Any(variable => Numeric.IsValidated(conversion, variable, exception))
-                    && !flow.Guarded(conversion, (condition, _) => condition.DescendantsAndSelf().Any(part => IsOneOf(Variable(part), variables)))
-                        ? [Diagnostic.Create(Descriptors.LateRangeTest, conversion.Syntax.GetLocation(), conversion.Syntax, test.Syntax, parameter.Name)]
-                        : []),
-        ];
-    }
-
-    private static IOperation? RangeTest(IOperation read)
-        => ExplicitParent(read) switch {
-            IIsPatternOperation { Pattern: var pattern } test when pattern.DescendantsAndSelf().Where(Numeric.IsRelational).Skip(1).Any() => test,
-            IBinaryOperation comparison when Numeric.IsRelational(comparison)
-                && Iterate<IOperation>(comparison, static part => ExplicitParent(part) is IUnaryOperation { OperatorKind: UnaryOperatorKind.Not }
-                    or IBinaryOperation { OperatorKind: BinaryOperatorKind.ConditionalAnd or BinaryOperatorKind.ConditionalOr } ? ExplicitParent(part) : null).Last() is var test
-                && test.DescendantsAndSelf().OfType<IBinaryOperation>().Any(other => other != comparison && Numeric.IsRelational(other)
-                    && (OperationShape.Equivalent(SkipConversions(other.LeftOperand), read) || OperationShape.Equivalent(SkipConversions(other.RightOperand), read))) => test,
-            _ => null,
-        };
-}
-
-[DiagnosticAnalyzer(LanguageNames.CSharp)]
-public sealed class EnumRangeRule() : CompilationStartAnalyzer(Descriptors.EnumRange) {
-    internal override IEnumerable<AnalyzerAction> Actions(CompilationStart host, CancellationToken token) {
-        ImmutableArray<(ISymbol Method, decimal Least, decimal Greatest)> conversions = [
-            .. from row in new (string Name, decimal Least, decimal Greatest)[] {
-                   (nameof(Convert.ToSByte), sbyte.MinValue, sbyte.MaxValue), (nameof(Convert.ToByte), byte.MinValue, byte.MaxValue),
-                   (nameof(Convert.ToInt16), short.MinValue, short.MaxValue), (nameof(Convert.ToUInt16), ushort.MinValue, ushort.MaxValue),
-                   (nameof(Convert.ToInt32), int.MinValue, int.MaxValue), (nameof(Convert.ToUInt32), uint.MinValue, uint.MaxValue),
-                   (nameof(Convert.ToInt64), long.MinValue, long.MaxValue), (nameof(Convert.ToUInt64), ulong.MinValue, ulong.MaxValue),
-               }
-               from method in host.Members(
-                   $"M:{typeof(Convert).FullName}.{row.Name}({typeof(object).FullName})",
-                   $"M:{typeof(Convert).FullName}.{row.Name}({typeof(object).FullName},{typeof(IFormatProvider).FullName})")
-               select (method, row.Least, row.Greatest),
-        ];
-        ImmutableArray<ISymbol> widths = host.Members(
-            $"O:{typeof(Enum).FullName}.{nameof(Enum.GetUnderlyingType)}", $"M:{typeof(Enum).FullName}.{nameof(Enum.GetTypeCode)}",
-            $"M:{typeof(Type).FullName}.{nameof(Type.GetEnumUnderlyingType)}", $"O:{typeof(Type).FullName}.{nameof(Type.GetTypeCode)}",
-            $"O:{typeof(Convert).FullName}.{nameof(Convert.GetTypeCode)}",
-            "O:System.Runtime.CompilerServices.Unsafe.SizeOf");
-
-        return [
-            new AnalyzerAction.MemberReference([.. conversions.Select(static row => row.Method)], (operation, analysis)
-                => operation is IInvocationOperation { TargetMethod: var method } call
-                    && Argument(call, 0) is { } value && SkipConversions(value).Type is { } type
-                    && conversions.First(row => IsSame(row.Method, method)) is var (_, least, greatest)
-                    && (type switch {
-                        INamedTypeSymbol { EnumUnderlyingType: not null } declared => declared.GetMembers().OfType<IFieldSymbol>()
-                            .FirstOrDefault(member => member.ConstantValue is IConvertible constant
-                                && constant.ToDecimal(CultureInfo.InvariantCulture) is var number && (number < least || number > greatest))?.Name,
-                        { SpecialType: SpecialType.System_Enum } or ITypeParameterSymbol when IsAnyEnum(type) && IsExternallyVisible(analysis.ContainingSymbol)
-                            && !Root(call).Descendants().OfType<IInvocationOperation>().Any(other => IsOneOf(other.TargetMethod, widths)) => least < 0m ? "ulong.MaxValue" : "-1",
-                        _ => null,
-                    }) is { } outside
-                    && !IsCapturedAsSyntax(call, host) && FirstAncestor<ITryOperation>(call, static attempt => !attempt.Catches.IsEmpty) is null
-                        ? [Diagnostic.Create(Descriptors.EnumRange, call.Syntax.GetLocation(), call.Syntax, type.ToDisplayString(s_displayFormat), outside)]
-                        : []),
-        ];
-    }
-
-    private static bool IsAnyEnum(ITypeSymbol type)
-        => type is { SpecialType: SpecialType.System_Enum }
-        || (type is ITypeParameterSymbol { ConstraintTypes: var constraints } && constraints.Any(static constraint => constraint.SpecialType is SpecialType.System_Enum));
 }
 
 [DiagnosticAnalyzer(LanguageNames.CSharp)]

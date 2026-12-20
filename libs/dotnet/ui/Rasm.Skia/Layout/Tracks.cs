@@ -407,7 +407,7 @@ internal static partial class Layouts {
     }
 
     internal static bool Listed(LayoutPass pass, LayoutNode layout)
-        => layout.Bearing(NodeTrait.Listing).ForAll(path => pass.Prior.Find(path).ForAll(held => held.View.Case<View.List>()
+        => layout.Bearing(NodeTrait.Listing).ForAll(node => pass.Prior.Find(node.Path).ForAll(held => held.View.Case<View.List>()
             .ForAll(list => Visible(pass with { Mirrors = held.Mirrors }, held, list).Map(static row => row.Key) == held.Members.Choose(static member => member.Path.Last))));
 
     internal static Option<SKRect> Reserved(LayoutNode layout, View.List list, Key key) {

@@ -15,11 +15,6 @@ using Xunit;
 
 namespace Rasm.Rhino.Rui.Tests;
 
-// --- [TYPES] ---------------------------------------------------------------------------
-
-[CollectionDefinition(nameof(BuildDiagnostics), DisableParallelization = true)]
-public sealed class BuildDiagnostics;
-
 // --- [MODELS] --------------------------------------------------------------------------
 
 internal abstract class PlotPlugIn : IDefined<PlugInDefinition> {
@@ -38,24 +33,17 @@ internal sealed class PlotHandler : PlotPlugIn {
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Collection(nameof(BuildDiagnostics))]
 public sealed class ProgramTests(Fixtures fixtures) {
 
     // --- [DIAGNOSTICS]
 
     [Fact]
     public void AnIncompleteInvocationReportsAnArgumentErrorThatMSBuildCanLocate() {
-        TextWriter previous = Console.Error;
         using StringWriter diagnostic = new(CultureInfo.InvariantCulture);
-        try {
-            Console.SetError(diagnostic);
 
-            Assert.Equal(1, Program.Main(["Plot.csproj"]));
+        Assert.Equal(1, Program.Run(["Plot.csproj"], diagnostic));
 
-            Assert.StartsWith($"{AppDomain.CurrentDomain.FriendlyName} : error RUI0001 : ", diagnostic.ToString(), StringComparison.Ordinal);
-        } finally {
-            Console.SetError(previous);
-        }
+        Assert.StartsWith($"{AppDomain.CurrentDomain.FriendlyName} : error RUI0001 : ", diagnostic.ToString(), StringComparison.Ordinal);
     }
 
     // --- [PUBLICATION]

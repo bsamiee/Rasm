@@ -40,13 +40,16 @@ public static class StandardObserver {
         public Fin<Arr<(float Wavelength, Vector3 Matching)>> ColorMatching => s_resources.Find(observer).ToFin(Fault.Of(ImagingReason.Missing, observer.Name)).Bind(s_spectra);
 
         public Fin<Arr<Vector2>> Locus
-            => Try.lift<Arr<Vector2>>(() => {
-                Configuration equalEnergy = new(xyzConfig: new XyzConfiguration(Illuminant.E, observer));
-                return [.. Cmf.RequiredWavelengths
-                    .Select(wavelength => new Unicolour(equalEnergy, new Spd(wavelength, interval: 0, 1d)).Chromaticity)
-                    .Where(static xy => double.IsFinite(xy.X) && double.IsFinite(xy.Y))
-                    .Select(static xy => new Vector2((float)xy.X, (float)xy.Y))];
-            }).Run().MapFail(cause => Fault.Of(ImagingReason.Missing, observer.Name, inner: cause));
+            => s_resources.Find(observer).Match(
+                Some: resource => s_spectra(resource).Map(static Arr<Vector2> (rows) => [.. toSeq(rows).Choose(static row =>
+                    Vector3.Sum(row.Matching) is > 0f and var total ? Some(new Vector2(row.Matching.X, row.Matching.Y) / total) : None)]),
+                None: () => Try.lift<Arr<Vector2>>(() => {
+                    Configuration equalEnergy = new(xyzConfig: new XyzConfiguration(Illuminant.E, observer));
+                    return [.. Cmf.RequiredWavelengths
+                        .Select(wavelength => new Unicolour(equalEnergy, new Spd(wavelength, interval: 0, 1d)).Chromaticity)
+                        .Where(static xy => double.IsFinite(xy.X) && double.IsFinite(xy.Y))
+                        .Select(static xy => new Vector2((float)xy.X, (float)xy.Y))];
+                }).Run().MapFail(cause => Fault.Of(ImagingReason.Missing, observer.Name, inner: cause)));
     }
 
     extension(Wacton.Unicolour.Temperature temperature) {

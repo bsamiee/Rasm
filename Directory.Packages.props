@@ -102,10 +102,10 @@
 
     <ItemGroup Label="Memory and Concurrency">
         <PackageVersion Include="CommunityToolkit.HighPerformance"                        Version="8.4.2" />                             <!-- Pooled buffer owners, 2D spans and memory, and string pooling for image and mesh data -->
-        <PackageVersion Include="DotNext"                                                 Version="6.17.1" />                            <!-- Value delegates, buffer writers, and span helpers the BCL lacks -->
-        <PackageVersion Include="DotNext.IO"                                              Version="6.17.1" />                            <!-- Binary reading and writing over streams and pipes with no intermediate arrays -->
-        <PackageVersion Include="DotNext.Threading"                                       Version="6.17.1" />                            <!-- Async locks, resettable events, and triggers with cancellation -->
-        <PackageVersion Include="DotNext.Unsafe"                                          Version="6.17.1" />                            <!-- Unmanaged memory owners for buffers shared with native code -->
+        <PackageVersion Include="DotNext"                                                 Version="6.18.0" />                            <!-- Value delegates, buffer writers, and span helpers the BCL lacks -->
+        <PackageVersion Include="DotNext.IO"                                              Version="6.18.0" />                            <!-- Binary reading and writing over streams and pipes with no intermediate arrays -->
+        <PackageVersion Include="DotNext.Threading"                                       Version="6.18.0" />                            <!-- Async locks, resettable events, and triggers with cancellation -->
+        <PackageVersion Include="DotNext.Unsafe"                                          Version="6.18.0" />                            <!-- Unmanaged memory owners for buffers shared with native code -->
         <PackageVersion Include="Microsoft.IO.RecyclableMemoryStream"                     Version="4.0.1" />                             <!-- Memory streams over pooled blocks for repeated encoding and export -->
         <PackageVersion Include="Microsoft.VisualStudio.Threading.Only"                   Version="18.13.4" />                           <!-- Joinable tasks, async locks, and main-thread switching for applications with a UI thread -->
     </ItemGroup>
@@ -815,6 +815,7 @@
         <PackageVersion Include="SkiaSharp.Resources"                                     Version="4.159.0" />                           <!-- Resource providers resolving Skottie image and font assets -->
         <PackageVersion Include="SkiaSharp.Skottie"                                       Version="4.159.0" />                           <!-- Lottie animation loading, seeking, and rendering over Skia -->
         <PackageVersion Include="Svg.Controls.Skia.Avalonia"                              Version="12.2.0.1" />                          <!-- SVG image display controls and markup extensions -->
+        <PackageVersion Include="Svg.Animation"                                           Version="5.2.5" />                             <!-- SVG timelines and animation bindings -->
         <PackageVersion Include="Svg.Custom"                                              Version="5.2.5" />                             <!-- SVG document model under Svg.Skia -->
         <PackageVersion Include="Svg.Model"                                               Version="5.2.5" />                             <!-- Converts an SVG document into drawing commands -->
         <PackageVersion Include="Svg.Skia"                                                Version="5.2.5" />                             <!-- Renders SVG files on a Skia canvas -->
@@ -825,6 +826,7 @@
     <ItemGroup Label="Testing">
         <PackageVersion Include="BenchmarkDotNet"                                         Version="[0.16.0-nightly.20261217.711]" />     <!-- Time and allocation benchmarks from the nightly feed, an exact range since SemVer sorts nightly below preview -->
         <PackageVersion Include="BenchmarkDotNet.Annotations"                             Version="[0.16.0-nightly.20261217.711]" />     <!-- Benchmark attributes for projects that run no benchmarks -->
+        <PackageVersion Include="Perfolizer"                                             Version="0.7.5" />
         <PackageVersion Include="CsCheck"                                                 Version="5.0.2" />                             <!-- Property-based testing with shrinking, concurrency, and performance checks -->
         <PackageVersion Include="Microsoft.CodeAnalysis.Analyzer.Testing"                 Version="5.15.0-1.26614.118" />                <!-- Runs an analyzer over marked-up source and checks its diagnostics -->
         <PackageVersion Include="Microsoft.CodeAnalysis.CodeFix.Testing"                  Version="5.15.0-1.26614.118" />                <!-- Applies a code fix and checks the resulting source -->

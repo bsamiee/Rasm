@@ -1,6 +1,6 @@
 using System.Drawing;
 using System.Numerics;
-using Rasm.Drafting;
+using Rasm.Drafting.Linework;
 using Rasm.RhinoCommon.Documents.Editing;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Tables;
@@ -143,18 +143,24 @@ public sealed class Linetypes : CurrentTable<Linetype> {
 
     // --- [SHAPES]
 
-    public static unsafe IO<Seq<LinetypeShape>> Shapes(Linetype linetype)
+    public static IO<Seq<LinetypeShape>> Shapes(Linetype linetype)
+        => Scopes.Acquired(IO.lift(() => ReadShapes(linetype)), static shapes => IO.lift(() => Calls.Disposed(shapes.Map(static shape => shape.Geometry)))).OnMainThread;
+
+    internal static unsafe Fin<Seq<LinetypeShape>> ReadShapes(Linetype linetype)
         => Native.Available
-            ? Scopes.Acquired(
-                IO.lift(() => Native.Rows<rhino_linetype_shape, (Option<GeometryBase> Geometry, double Offset)>(
-                        linetype.Name,
-                        static row => (Optional(Interop.CreateFromNativePointer((nint)row.geometry)), row.local_offset),
-                        rows => DocumentNative.rhino_linetype_shapes_read((void*)Native.ConstPointer(linetype), *rows),
-                        linetype)
-                    .Bind(rows => Calls.Each(rows, (row, index) => Conversions.Required(row.Geometry, index, linetype.Name).Map(held => new LinetypeShape(held, row.Offset)))
-                        .MapFail(error => Calls.Disposed(rows.Choose(static row => row.Geometry)).Return(error)))),
-                static shapes => IO.lift(() => Calls.Disposed(shapes.Map(static shape => shape.Geometry)))).OnMainThread
-            : IO.fail<Seq<LinetypeShape>>(Native.Unavailable);
+            ? Native.Rows<rhino_linetype_shape, (Option<GeometryBase> Geometry, double Offset)>(
+                    linetype.Name,
+                    static row => (Optional(Interop.CreateFromNativePointer((nint)row.geometry)), row.local_offset),
+                    rows => DocumentNative.rhino_linetype_shapes_read((void*)Native.ConstPointer(linetype), *rows),
+                    linetype)
+                .Bind(rows => Calls.Each(rows, (row, index) => Conversions.Required(row.Geometry, index, linetype.Name).Map(held => new LinetypeShape(held, row.Offset)))
+                    .MapFail(error => Calls.Disposed(rows.Choose(static row => row.Geometry)).Return(error)))
+            : Native.Unavailable;
+
+    internal static T WithShapes<T>(Linetype linetype, Func<Seq<LinetypeShape>, T> read, Func<Error, T> unavailable)
+        => ReadShapes(linetype).Match(rows => {
+            try { return read(rows); } finally { _ = Calls.Disposed(rows.Map(static row => row.Geometry)); }
+        }, unavailable);
 
     // --- [STANDARD]
 

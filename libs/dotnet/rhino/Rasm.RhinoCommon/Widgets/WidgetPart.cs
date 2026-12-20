@@ -1,4 +1,6 @@
 using Rasm.RhinoCommon.Input;
+using Rasm.RhinoCommon.Widgets.Drawing;
+using Rasm.RhinoCommon.Widgets.Interaction;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
 using Rasm.Skia.Styling;
@@ -62,6 +64,7 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     public Option<string> Tooltip { get; init; }
 
     public Option<Key> HoverInstance { get; init; }
+    public Option<Key> FocusKey { get; init; }
     public Option<Scalar> Shown { get; init; }
     public Option<WidgetPart> Group { get; init; }
     public Option<(Scalar Count, ScalarPoint Offset, Scalar Rotation)> Repeat { get; init; }
@@ -70,14 +73,24 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     internal Option<Guid> Viewport { get; init; }
 
     internal Seq<Bound> Fields
-        => (Primitives.Choose(static primitive => Optional(primitive as Primitive.Label)).Map(static label => label.Readout) + Readout.ToSeq())
-            .Bind(static readout => readout.Runs.Choose(static run => Optional(run as ReadoutRun.Field)).Map(static bound => bound.Of));
+        => (toSeq(Primitives.OfType<Primitive.Label>().Select(static label => label.Readout)) + Readout.ToSeq())
+            .Bind(static readout => toSeq(readout.Runs.OfType<ReadoutRun.Field>().Select(static field => field.Of)));
 
     public static WidgetPart Anchored(Point3d at) => new() { Frame = new PartFrame.Model(new Plane(at, Vector3d.ZAxis)) };
 
     public static WidgetPart Crosshair(ScalarPoint at, Scalar radius)
         => new(new Primitive.Path(new ScalarPoint(-radius, 0d, 0d), new ScalarPoint(radius, 0d, 0d)),
             new Primitive.Path(new ScalarPoint(0d, -radius, 0d), new ScalarPoint(0d, radius, 0d))) { Frame = new PartFrame.Facing(at) };
+
+    public static WidgetPart Plate(ScalarPoint at, Vector2d middle, Vector2d size)
+        => Plate(at, new ScalarPoint(middle.X, middle.Y, 0d), (size.X, size.Y));
+
+    public static WidgetPart Plate(ScalarPoint at, ScalarPoint middle, (Scalar Width, Scalar Height) size)
+        => new(Primitive.Path.Rectangle(
+            new ScalarPoint(middle.X - size.Width / 2d, middle.Y - size.Height / 2d, middle.Z),
+            new ScalarPoint(middle.X + size.Width / 2d, middle.Y + size.Height / 2d, middle.Z)) with { ScreenRectangle = true }) {
+            Role = WidgetRole.Readout, Frame = new PartFrame.Facing(at), Style = new WidgetStyle { Width = Some<Scalar>(0d), Reveal = WidgetReveal.Always },
+        };
 
     public WidgetPart While(Scalar shown) => this with { Shown = Some(Shown.Map(held => held * shown).IfNone(shown)) };
 
@@ -101,22 +114,21 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
         => placed * Primitives.Filter(static primitive => primitive is not Primitive.Geometry)
             .Bind(primitive => primitive.Positions(scope)).Head.IfNone(Point3d.Origin);
 
-    internal IO<Option<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)>> Held(RhinoDoc doc, ScalarScope scope, PickMoment moment,
-        Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme = default)
-        => Input switch {
-            PartInput.Hold { Drag: var drag } => drag.Requested(doc, scope, Anchor(scope), moment, together, theme).Map(Some),
-            PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Enclose or PartInput.Carry =>
-                IO.pure(Option<(PointRequest, Func<PointPick, IO<Unit>>)>.None),
-        };
+    private Option<Drag> Dragged => Input is PartInput.Hold hold ? hold.Drag : None;
 
-    internal IO<Unit> Moved(ScalarScope scope, Point3d to, EditPhase phase)
-        => Input switch {
-            PartInput.Hold { Drag: var drag } => drag.Moved(scope, Anchor(scope), to, phase),
-            PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Enclose or PartInput.Carry => unitIO,
-        };
+    internal IO<Option<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)>> Held(RhinoDoc doc, ScalarScope scope, PickMoment moment,
+        Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme = default, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback = default)
+        => Dragged.Traverse(drag => drag.Requested(doc, scope, Anchor(scope), moment, together, theme, feedback)).As();
+
+    internal IO<Unit> Moved(ScalarScope scope, Point3d to, EditPhase phase, Option<Func<Seq<(Key Key, Seq<double> Values)>, IO<Unit>>> feedback = default)
+        => Dragged.Map(drag => drag.Moved(scope, Anchor(scope), to, phase, feedback: feedback)).IfNone(unitIO);
 
     internal Option<Key> Keyed
         => (Input is PartInput.Press press ? press.Key : None) || (Input.Held || Step).Map(static bound => bound.Key);
+
+    internal Option<Key> StableTarget
+        => FocusKey || (Keyed || (Scroll || Fields.Head).Map(static field => field.Key))
+            .Map(key => HoverInstance.Map(instance => instance.Under(key)).IfNone(key)) || HoverInstance;
 
     internal Option<Key> HoverKey {
         get {
@@ -126,7 +138,7 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
     }
 
     internal bool SharesTarget(WidgetPart next)
-        => HoverKey == next.HoverKey && ((Input, next.Input) switch {
+        => (FocusKey | next.FocusKey).IsSome ? FocusKey == next.FocusKey : HoverKey == next.HoverKey && ((Input, next.Input) switch {
             (PartInput.Choose first, PartInput.Choose second) => first.Of.Key == second.Of.Key && first.Value.Equals(second.Value),
             (PartInput.Press first, PartInput.Press second) => first.Key.IsSome || second.Key.IsSome ? first.Key == second.Key : first.Run == second.Run,
             _ => ReferenceEquals(Identity, next.Identity) || (Input == next.Input && Secondary == next.Secondary && Click == next.Click),

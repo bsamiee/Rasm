@@ -51,7 +51,7 @@ public abstract class Table<T> where T : ModelComponent {
 
     protected virtual Option<Action<RhinoDoc, Seq<int>>> Sort => None;
 
-    protected virtual bool Unchanged(T live, T staged) => EditStage.Same(live, staged);
+    protected virtual bool Unchanged(T live, T staged) => ComponentContent.Same(live, staged);
 
     protected virtual Fin<Seq<RowSpec<T>>> Arranged(Seq<RowSpec<T>> rows)
         => Calls.Each(rows, static (row, index) => Fault.Unless(ModelComponent.IsValidComponentName(row.Key), RhinoReason.Unqualified, row.Key, index).Map(_ => row));

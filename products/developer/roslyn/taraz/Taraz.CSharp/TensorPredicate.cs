@@ -35,27 +35,23 @@ public sealed class TensorPredicateRule() : CompilationStartAnalyzer(Descriptors
         if (predicates.IsEmpty) return [];
 
         LanguageExtSymbols package = host.Table(static start => new LanguageExtSymbols(start));
-        INamedTypeSymbol? enumerable = host.Type(typeof(Enumerable));
         INamedTypeSymbol? immutable = host.Type(typeof(ImmutableArray<>));
-        INamedTypeSymbol? immutableQueries = host.Type(typeof(ImmutableArrayExtensions));
-        ImmutableArray<IMethodSymbol> spanCopies = [
-            .. host.Members("T:System.Span`1", "T:System.ReadOnlySpan`1").OfType<INamedTypeSymbol>().SelectMany(static span => GetMethods(span, nameof(ReadOnlySpan<>.ToArray))),
-        ];
-        ImmutableArray<IMethodSymbol> all = [
-            .. GetMethods(enumerable, nameof(Enumerable.All)), .. GetMethods(immutableQueries, nameof(ImmutableArrayExtensions.All)),
-            .. GetMethods(package.Seq, "ForAll").Where(static method => !IsInSource(method)),
-        ];
-        ImmutableArray<IMethodSymbol> any = [
-            .. GetMethods(enumerable, nameof(Enumerable.Any)).Concat(GetMethods(immutableQueries, nameof(ImmutableArrayExtensions.Any))).Where(static method => method.Parameters.Length is 2),
-            .. GetMethods(package.Seq, "Exists").Where(static method => !IsInSource(method)),
-        ];
+        ImmutableArray<ISymbol> spanCopies = host.Members("M:System.Span`1.ToArray", "M:System.ReadOnlySpan`1.ToArray");
+        ImmutableArray<IMethodSymbol> Queries(string query, string sequence)
+            => [
+                .. GetMethods(host.Type(typeof(Enumerable)), query).Concat(GetMethods(host.Type(typeof(ImmutableArrayExtensions)), query))
+                    .Where(static method => method.Parameters.Length is 2),
+                .. GetMethods(package.Seq, sequence).Where(static method => !IsInSource(method)),
+            ];
+        ImmutableArray<IMethodSymbol> all = Queries(nameof(Enumerable.All), "ForAll");
+        ImmutableArray<IMethodSymbol> any = Queries(nameof(Enumerable.Any), "Exists");
         ImmutableArray<IMethodSymbol> factories = [
             .. GetMethods(package.Prelude, "Seq").Where(static method => !IsInSource(method) && method.TypeParameters is [var element] && method.Parameters.Length > 1
                 && method.Parameters.All(parameter => IsSame(parameter.Type, element))),
         ];
 
-        bool IsContiguous(IOperation source)
-            => MemberType(ReferencedSymbol(source)) is { } type
+        bool IsContiguous(IOperation source, bool isAll)
+            => MemberType(isAll ? SourceOperations.ReadOnlyVariable(source) : ReferencedSymbol(source)) is { } type
             && (type is IArrayTypeSymbol { IsSZArray: true, NullableAnnotation: NullableAnnotation.NotAnnotated } || IsSame(type, immutable));
 
         bool? AcceptsEmpty(IOperation receiver, bool isAll)
@@ -65,11 +61,11 @@ public sealed class TensorPredicateRule() : CompilationStartAnalyzer(Descriptors
             } switch {
                 IInvocationOperation creation when IsOneOf(creation.TargetMethod, factories) => false,
                 IInvocationOperation { Instance: var span, TargetMethod: var method } when IsOneOf(method, spanCopies)
-                    && (!isAll || span is ILocalReferenceOperation or IParameterReferenceOperation) => isAll,
+                    && (!isAll || (span is not null && SourceOperations.ReadOnlyVariable(span) is not null)) => isAll,
                 IArrayCreationOperation { DimensionSizes: [{ ConstantValue: { HasValue: true, Value: int length } }] } when !isAll || length > 0 => false,
                 ICollectionExpressionOperation { Type: IArrayTypeSymbol, Elements: var elements }
                     when (!isAll || !elements.IsEmpty) && elements.All(static element => element is not ISpreadOperation) => false,
-                var source when IsContiguous(source) => isAll,
+                var source when IsContiguous(source, isAll) => isAll,
                 _ => null,
             };
 

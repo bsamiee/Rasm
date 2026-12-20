@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.MutableState;
 
-public sealed class MutableStateTests : CodeFixVerifier<MutableStateRule, CSharpCodeFix, CSharpCodeFixTest<MutableStateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class MutableStateTests : CSharpRuleTest<MutableStateRule> {
     [Fact]
     public Task ReportsASettableMemberAndWritableStaticState()
         => VerifyAnalyzerAsync(

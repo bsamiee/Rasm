@@ -37,15 +37,14 @@ public sealed record PipelinePosition(PostEffectType Stage) {
 
     // --- [READS]
 
-    public static Fin<PipelinePosition> Of(PostEffectType stage, Guid effect, Seq<Guid> order, Option<float> gamma, Option<Guid> toneMapper)
-        => from encoding in gamma.Filter(_ => order.Exists(static id => id == PostEffectUuids.Gamma))
-               .Traverse(static exponent => Transfer.Gamma.Of(exponent)).As()
-               .Map(static found => found.Map<Transfer>(static held => held))
-           let applied = order.Exists(id => id == effect) && order.TakeWhile(id => id != effect).Exists(static id => id == PostEffectUuids.Gamma)
-           select new PipelinePosition(stage) {
-               Applied = encoding.Filter(_ => applied),
-               Pending = encoding.Filter(_ => !applied),
-               Forms = stage is not PostEffectType.Early
-                   || toneMapper.Exists(id => id == PostEffectUuids.ToneMapper_Clamp && order.Exists(listed => listed == id)),
-           };
+    public static Fin<PipelinePosition> Of(PostEffectType stage, Guid effect, Seq<Guid> order, Option<float> gamma, Option<Guid> toneMapper) {
+        int at = order.AsSpan().IndexOf(PostEffectUuids.Gamma);
+        bool applied = at >= 0 && order.AsSpan().IndexOf(effect) > at;
+        return gamma.Filter(_ => at >= 0).Traverse(static exponent => Transfer.Gamma.Of(exponent).Map<Transfer>(static value => value)).As()
+            .Map(encoding => new PipelinePosition(stage) {
+                Applied = encoding.Filter(_ => applied),
+                Pending = encoding.Filter(_ => !applied),
+                Forms = stage is not PostEffectType.Early || toneMapper.Exists(id => id == PostEffectUuids.ToneMapper_Clamp && order.Contains(id)),
+            });
+    }
 }

@@ -3,11 +3,12 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Thinktecture.KeyLookup;
 
-public sealed class SpanKeyLookupTests {
+public sealed class SpanKeyLookupTests : CSharpRuleTest<SpanKeyLookupRule> {
     [Fact]
     public Task ReportsCopiesOnlyWhenTheGeneratedLookupUsesAnAlternateComparer()
-        => new CSharpCodeFixTest<SpanKeyLookupRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyGeneratedAsync(
+            MetadataReferences.Generators,
+            """
         using System;
         using System.Collections.Generic;
         using Thinktecture;
@@ -47,17 +48,13 @@ public sealed class SpanKeyLookupTests {
             internal static bool Written(System.Text.StringBuilder key) => Word.TryGet(key.ToString(), out _);
             private static bool TryGet(string key, out Word? item) => Word.TryGet(key, out item);
         }
-        """,
-            Generators = MetadataReferences.Generators,
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """);
 
     [Fact]
     public Task FixAllPreservesTheSliceAndTheGeneratedValidationOverload()
-        => new CSharpCodeFixTest<SpanKeyLookupRule, CSharpCodeFix> {
-            Generators = MetadataReferences.Generators,
-            NumberOfFixAllIterations = 1,
-            TestCode =
-                """
+        => VerifyGeneratedAsync(
+            MetadataReferences.Generators,
+            """
             using System;
             using Thinktecture;
 
@@ -72,8 +69,7 @@ public sealed class SpanKeyLookupTests {
                 internal static ValidationError? Read(ReadOnlySpan<char> key) => Word.Validate({|TRZ1109:key.ToString()|}, provider: null, out _);
             }
             """,
-            FixedCode =
-                """
+            """
             using System;
             using Thinktecture;
 
@@ -88,5 +84,5 @@ public sealed class SpanKeyLookupTests {
                 internal static ValidationError? Read(ReadOnlySpan<char> key) => Word.Validate(key, provider: null, out _);
             }
             """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            fixAllIterations: 1);
 }

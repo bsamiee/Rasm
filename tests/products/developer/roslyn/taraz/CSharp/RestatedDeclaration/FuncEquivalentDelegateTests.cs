@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
-public sealed class FuncEquivalentDelegateTests : CodeFixVerifier<FuncEquivalentDelegateRule, CSharpCodeFix, CSharpCodeFixTest<FuncEquivalentDelegateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class FuncEquivalentDelegateTests : CSharpRuleTest<FuncEquivalentDelegateRule> {
     [Fact]
     public Task ReportsADelegateAnActionOrFuncRestates()
         => VerifyAnalyzerAsync(

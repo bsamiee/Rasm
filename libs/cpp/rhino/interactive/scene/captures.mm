@@ -15,6 +15,7 @@
 #include <functional>
 #include <iterator>
 #include <limits>
+#include <map>
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -54,9 +55,8 @@ struct Styled {
 };
 
 struct Subjects {
-    std::weak_ptr<const Rows> rows;
-    std::optional<std::vector<Styled<ON_UUID>>> objects;
-    std::optional<std::vector<Styled<std::uint32_t>>> geometry;
+    std::vector<Styled<ON_UUID>> objects;
+    std::vector<Styled<std::uint32_t>> geometry;
 };
 
 struct Exposure {
@@ -132,14 +132,12 @@ auto subjects_in(const std::vector<Item>& pool, std::span<const rhino_inset_laye
     return taken.size() == subjects.size() ? ordered() : std::nullopt;
 }
 
-auto subjects_of(const Reader& reader, const rhino_inset& inset) -> Subjects {
-    const Rows& rows = reader.rows();
+auto subjects_of(const Rows& rows, const rhino_inset& inset) -> std::optional<Subjects> {
     const auto layers = slice(rows.inset_layers, inset.layers);
-    return {
-        .rows = reader.list().rows,
-        .objects = subjects_in<ON_UuidHasher>(rows.objects, layers, inset.objects, &rhino_inset_layer::objects),
-        .geometry = subjects_in<ankerl::unordered_dense::hash<std::uint32_t>>(rows.inset_geometry, layers, inset.geometry, &rhino_inset_layer::geometry)
-    };
+    return subjects_in<ON_UuidHasher>(rows.objects, layers, inset.objects, &rhino_inset_layer::objects).and_then([&](std::vector<Styled<ON_UUID>> objects) {
+        return subjects_in<ankerl::unordered_dense::hash<std::uint32_t>>(rows.inset_geometry, layers, inset.geometry, &rhino_inset_layer::geometry)
+            .transform([&](std::vector<Styled<std::uint32_t>> geometry) { return Subjects{.objects = std::move(objects), .geometry = std::move(geometry)}; });
+    });
 }
 
 auto draft_of(const Geometry& geometry, const ON_Xform& model, const ON_3dmObjectAttributes& attributes) -> std::unique_ptr<CRhinoObject> {
@@ -277,38 +275,38 @@ auto exposure_of(const Reader& reader, const rhino_inset& inset, const Candidate
     const ON_Xform model = parent.ModelTransform();
     const int side = ON_Round(candidate.anchor.box.Diagonal().x);
     const auto target = given(inset.viewport);
-    const auto& current = reader.evaluation().frame;
+    const Evaluation& scene = reader.evaluation();
+    const View& view = scene.view;
+    const auto document = document_of(view);
+    const CRhinoViewport* const active = parent.GetRhinoVP();
     const auto selected = [&] -> std::optional<const CRhinoViewport&> {
-        const auto found = viewport::capture_viewport(*current->view.document, inset.viewport);
+        const auto found = viewport::capture_viewport(*document, inset.viewport);
         return found ? std::optional<const CRhinoViewport&>{found->get()} : std::nullopt;
     };
-    const CRhinoViewport* const active = parent.GetRhinoVP();
-    const auto source = target && current && current->view.document ? selected() : values::borrowed(active);
+    const auto source = target && document ? selected() : values::borrowed(active);
     const bool shared = source && &*source == active;
     const auto mode = given(inset.mode).or_else([&] { return source && !shared ? given(source->View().m_display_mode_id) : std::nullopt; });
     const auto display = values::borrowed(mode ? CRhinoDisplayAttrsMgr::FindDisplayAttrs(*mode) : parent.DisplayAttrs());
     const auto layers = slice(reader.rows().inset_layers, inset.layers);
     auto sections = sections_of(reader, inset, model);
     auto modes = modes_of(layers);
-    const bool stated =
-        viewport::drawable({side, side}) && source && current && current->view.viewport && current->view.document && display && sections && modes && subjects.objects && subjects.geometry;
+    const bool stated = viewport::drawable({side, side}) && source && scene.frame && view.viewport && document && display && sections && modes;
     const auto layer_of = [layers](const auto& subject) { return subject.layer.transform([layers](std::size_t index) -> const rhino_inset_layer& { return layers[index]; }); };
     const auto expose = [&] {
-        const CRhinoDoc& document = *current->view.document;
-        auto authored = *subjects.objects
+        auto authored = subjects.objects
                         | std::views::transform([&](const auto& subject) {
-                              return values::borrowed(CRhinoObject::FromId(document.RuntimeSerialNumber(), subject.item)).transform([&](const CRhinoObject& object) {
+                              return values::borrowed(CRhinoObject::FromId(document->RuntimeSerialNumber(), subject.item)).transform([&](const CRhinoObject& object) {
                                   return Styled{.item = std::cref(object), .layer = layer_of(subject)};
                               });
                           })
                         | std::views::join
                         | std::ranges::to<std::vector>();
-        auto geometry = *subjects.geometry
+        auto geometry = subjects.geometry
                         | std::views::transform([&](const auto& subject) { return Styled{.item = std::cref(reader.rows().geometries[subject.item]), .layer = layer_of(subject)}; })
                         | std::ranges::to<std::vector>();
         const bool selection = magic_enum::enum_flags_test(inset.flags, rhino_inset_flags_selection);
-        const bool restricted = selection || !subjects.objects->empty() || !subjects.geometry->empty();
-        auto objects = selection ? with_selection(document, *source, std::move(authored)) : std::move(authored);
+        const bool restricted = selection || !subjects.objects.empty() || !subjects.geometry.empty();
+        auto objects = selection ? with_selection(*document, *source, std::move(authored)) : std::move(authored);
         const auto axes = places_of(reader, inset.camera_axes);
         const ON_3dPoint center = model * place_of(reader, inset.center);
         const auto align = [&] {
@@ -319,14 +317,14 @@ auto exposure_of(const Reader& reader, const rhino_inset& inset, const Candidate
             const auto box_of = [&](const auto& row) { return transformed(row.item.get().visit([](const auto& shape) static { return shape->BoundingBox(); })); };
             const ON_BoundingBox bounds = std::ranges::fold_left(
                 std::views::concat(objects | std::views::transform([&source](const auto& row) { return row.item.get().BoundingBox(&*source); }), geometry | std::views::transform(box_of)),
-                restricted ? ON_BoundingBox::EmptyBoundingBox : document.BoundingBox(false, false, true),
+                restricted ? ON_BoundingBox::EmptyBoundingBox : document->BoundingBox(false, false, true),
                 united);
             return aligned(ON_Plane{center, model * ON_3dVector{axes.front()}, model * ON_3dVector{axes.back()}}, 0.5 * side / (candidate.zoom * reader.evaluation().dpi), side, bounds);
         };
         const auto frame = [&] {
             const auto painter = shared ? std::nullopt : values::borrowed(source->DisplayPipeline());
-            const double dpi = painter ? dpi_of(*painter) : current->view.dpi;
-            return framed(shared ? *current->view.viewport : source->VP(), center, 0.5 * side / candidate.zoom * dpi / current->view.dpi, side);
+            const double dpi = painter ? dpi_of(*painter) : view.dpi;
+            return framed(shared ? *view.viewport : source->VP(), center, 0.5 * side / candidate.zoom * dpi / view.dpi, side);
         };
         return (restricted && objects.empty() && geometry.empty() ? std::nullopt
                 : axes.empty()                                    ? frame()
@@ -335,7 +333,7 @@ auto exposure_of(const Reader& reader, const rhino_inset& inset, const Candidate
                 double scale{};
                 return camera.GetWorldToScreenScale(center, &scale) && ON_IsValidPositiveNumber(scale) ? std::optional{Exposure{
                                                                                                              .source = *source,
-                                                                                                             .document = document,
+                                                                                                             .document = *document,
                                                                                                              .display = *display,
                                                                                                              .rows = reader.list().rows,
                                                                                                              .modes = *std::move(modes),
@@ -382,9 +380,10 @@ auto shows(const Shot& shot, const Exposure& exposure, const ON_SHA1_Hash& conte
            && std::ranges::equal(shot.attributes, exposure.objects, {}, {}, attributes_of) && std::ranges::equal(shot.materials, exposure.objects, {}, {}, material_of);
 }
 
-auto shot_of(const Exposure& exposure, const ON_SHA1_Hash& content, unsigned int serial) -> std::unique_ptr<Shot> {
+auto shot_of(const Exposure& exposure, const ON_SHA1_Hash& content, unsigned int serial) -> Shot {
     const CRhinoAppSettings& settings = RhinoApp().AppSettings();
-    return std::make_unique<Shot>(exposure.display.get(),
+    return Shot{
+        exposure.display.get(),
         std::ranges::to<std::vector<CDisplayPipelineAttributes>>(exposure.modes),
         exposure.document.get().Properties().RenderSettings().PostEffects(),
         settings.AppearanceSettings(),
@@ -392,7 +391,8 @@ auto shot_of(const Exposure& exposure, const ON_SHA1_Hash& content, unsigned int
         exposure.objects | std::views::transform(attributes_of) | std::ranges::to<std::vector>(),
         exposure.objects | std::views::transform(material_of) | std::ranges::to<std::vector>(),
         content,
-        serial);
+        serial
+    };
 }
 
 // --- [TEXTURES]
@@ -429,8 +429,9 @@ auto upload(id<MTLDevice> device, MTLPixelFormat format, int width, int height, 
 struct Capture {
     struct Renderer {
         viewport::Offscreen target{};
+        std::weak_ptr<const Rows> rows{};
         std::optional<Subjects> subjects{};
-        std::vector<std::unique_ptr<Shot>> shots{};
+        std::map<std::uint32_t, Shot> shots{};
 
         auto raster(const Exposure& exposure, CRhinoDisplayPipeline& parent, Shot& shot) -> std::expected<void, values::Rhino_error>;
 
@@ -528,24 +529,30 @@ auto Capture::Renderer::raster(const Exposure& exposure, CRhinoDisplayPipeline& 
 }
 
 auto Capture::Renderer::render(const Reader& reader, const rhino_inset& inset, const Candidate& candidate, CRhinoDisplayPipeline& parent) -> std::optional<Inset_image> {
-    const auto collect = [&] -> const Subjects& {
+    const auto authored = reader.list().rows;
+    std::ranges::for_each(rows.lock() == authored ? std::nullopt : std::optional{std::cref(*authored)}, [&](const Rows& stated) {
         shots.clear();
-        return subjects.emplace(subjects_of(reader, inset));
-    };
-    const Subjects& stated = subjects && subjects->rows.lock() == reader.list().rows ? *subjects : collect();
-    return exposure_of(reader, inset, candidate, parent, stated).and_then([&](const Exposure& exposure) -> std::optional<Inset_image> {
-        shots.resize(reader.placement().copies);
-        auto& slot = shots[candidate.run];
+        rows = authored;
+        subjects = subjects_of(stated, inset);
+    });
+    shots.erase(shots.lower_bound(reader.placement().copies), shots.end());
+    return subjects.and_then([&](const Subjects& stated) { return exposure_of(reader, inset, candidate, parent, stated); }).and_then([&](const Exposure& exposure) -> std::optional<Inset_image> {
         const unsigned int serial = reader.evaluation().frame->serial;
         const ON_SHA1_Hash content = content_of(exposure);
         const auto channel = values::borrowed(parent.ChannelAttrs());
         const bool overlay = &exposure.source.get() == parent.GetRhinoVP() && channel && !channel->m_bFramebufferCleared;
-        const bool fresh = slot && (slot->serial == serial || overlay) && slot->texture.device == parent.GetMetalDevice() && shows(*slot, exposure, content);
-        const auto draw = [&] {
-            auto next = shot_of(exposure, content, serial);
-            return raster(exposure, parent, *next).transform([&] { slot = std::move(next); }).has_value();
+        const auto slot = shots.find(candidate.run);
+        const auto fresh = [&] {
+            const Shot& shot = slot->second;
+            return (shot.serial == serial || overlay) && shot.texture.device == parent.GetMetalDevice() && shows(shot, exposure, content);
         };
-        return fresh || draw() ? std::optional{Inset_image{.texture = slot->texture, .scale = exposure.scale, .bottom_up = slot->bottom_up}} : std::nullopt;
+        const auto exposed = [&](const Shot& held) { return Inset_image{.texture = held.texture, .scale = exposure.scale, .bottom_up = held.bottom_up}; };
+        const auto draw = [&] -> std::optional<Inset_image> {
+            auto next = shot_of(exposure, content, serial);
+            const auto result = raster(exposure, parent, next).transform([&] { return exposed(shots.insert_or_assign(candidate.run, std::move(next)).first->second); });
+            return result ? std::optional{*result} : std::nullopt;
+        };
+        return slot != shots.end() && fresh() ? std::optional{exposed(slot->second)} : draw();
     });
 }
 

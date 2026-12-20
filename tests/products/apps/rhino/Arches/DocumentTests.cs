@@ -1,7 +1,9 @@
+using Arches.Arcades;
 using Arches.Masonry;
+using Arches.Placement;
 using Arches.Profiles;
-using Arches.Widgets;
-using Rasm.Geometry;
+using Arches.Viewport;
+using Rasm.Geometry.Curves;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -10,6 +12,7 @@ using Rasm.RhinoCommon.Modeling;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Quantities;
+using Rasm.Storage.Documents;
 using Rhino;
 using Rhino.Collections;
 using Rhino.DocObjects;
@@ -56,12 +59,12 @@ public sealed class DocumentTests(Fixtures fixtures) {
         Brep original = Assert.IsType<Brep>(item.Geometry);
         Assert.Equal(6.5, original.GetBoundingBox(accurate: true).Max.Y, ModelGrid.Model.Absolute);
         Assert.True(original.AttachedDictionary.TryGetDictionary(Arch.Definition.Codec.Name, out ArchivableDictionary stored));
-        Arch opened = Assert.IsType<Rasm.Storage.Envelope<Arch, ArchivableDictionary>.Decoded>(Arch.Definition.Codec.FromDictionary(stored).ThrowIfFail()).Value;
+        Arch opened = Assert.IsType<Envelope<Arch, ArchivableDictionary>.Decoded>(Arch.Definition.Codec.FromDictionary(stored).ThrowIfFail()).Value;
         Assert.Equal(ArcCorner.Round, opened.Ring.ToFin().ThrowIfFail().Corner);
         Arch refitted = opened.Rowed(opened.Row with { Bays = 3 }).ThrowIfFail();
         RhinoHost.PointsClose(new(0d, 0d, 0d), refitted.Span.End, ModelGrid.Model.Absolute);
         RhinoHost.PointsClose(new(20d, 0d, 0d), refitted.Stood[^1].Span.End, ModelGrid.Model.Absolute);
-        ArchState changed = ArchGuides.Ring.Written(new ArchState(opened, [], 1d), 2d).ThrowIfFail();
+        ArchState changed = ArchParameters.Ring.Written(new ArchState(opened, [], 1d), 2d).ThrowIfFail();
         using GeometryBase geometry = await RhinoHost.RunAsync(Arch.Definition.Build(ModelGrid.Model, changed.Arch));
         Brep thickened = Assert.IsType<Brep>(geometry);
         using Shapes<Brep> blocks = new(toSeq(thickened.GetConnectedComponents()));
@@ -115,7 +118,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
             from selected in Calls.Accepted(() => doc.Objects.Select(original) && doc.Objects.Select(copy))
             from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(copy)), RhinoQuantities.Of(doc)))
             from opening in store.Now
-            let span = ArchGuides.Span.In(opening)
+            let span = ArchParameters.Span.In(opening)
             from begun in span.Write(EditPhase.Begin, 4d)
             from committed in span.Write(EditPhase.Commit, 7d)
             from ends in IO.lift(() => {
@@ -137,7 +140,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
             from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(id)), RhinoQuantities.Of(doc)))
             from opening in store.Now
-            let crown = ArchGuides.Rise.In(opening)
+            let crown = ArchParameters.Rise.In(opening)
             from begun in crown.Write(EditPhase.Begin, 3d)
             from down in crown.Write(EditPhase.Preview, 2d)
             from flipped in crown.Write(EditPhase.Preview, -1d)
@@ -172,7 +175,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
             let format = RhinoQuantities.Of(doc)
             from store in Scopes.Acquired(Store.Open(ArchState.Selected(doc, Some(first)), format))
             from opening in store.Now
-            let crown = ArchGuides.Rise.In(opening)
+            let crown = ArchParameters.Rise.In(opening)
             from begun in crown.Write(EditPhase.Begin, 2d)
             let history = RhinoApp.CommandHistoryWindowText.Length
             from moved in crown.Write(EditPhase.Preview, 3d)

@@ -13,7 +13,7 @@ namespace Rasm.Skia.Editing.Quantities;
 // --- [MODELS] --------------------------------------------------------------------------
 
 public closed record Notation {
-    internal Option<UnitInfo> UnitInfo
+    public Option<UnitInfo> UnitInfo
         => this switch {
             Angle { Unit: var unit } => Registered(UnitKey.ForUnit(unit)),
             Physical { Unit: var unit } => Registered(unit),
@@ -56,6 +56,9 @@ public closed record Notation {
     public sealed record Number(int Decimals = 2) : Notation {
         public bool Signed { get; init; }
         public string Suffix { get; init; } = "";
+
+        internal string Bare(string text)
+            => Suffix.Length > 0 && text.EndsWith(Suffix, StringComparison.Ordinal) ? text[..^Suffix.Length].TrimEnd() : text;
     }
 
     public sealed record Spatial(int Power = 1) : Notation {
@@ -159,10 +162,8 @@ public sealed partial record QuantityFormat(CultureInfo Culture) {
                 => Finite(span.TotalSeconds, original),
             _ => Percent(text).Match(
                 Some: amount => EvaluateNumeric(amount, original).Bind(value => Finite(value * Scale.Percent.Step * (IsRatio(notation) ? 1d : whole), original)),
-                None: () => ParsedOrEvaluated(notation, unit,
-                    notation is Notation.Number { Suffix.Length: > 0, Suffix: var suffix } && text.EndsWith(suffix, StringComparison.Ordinal)
-                        ? text[..^suffix.Length].TrimEnd()
-                        : text, original).Bind(value => Finite(value * factor, original))),
+                None: () => ParsedOrEvaluated(notation, unit, notation is Notation.Number number ? number.Bare(text) : text, original)
+                    .Bind(value => Finite(value * factor, original))),
         };
     }
 

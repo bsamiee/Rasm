@@ -84,7 +84,7 @@ internal sealed class ThinktectureSymbols(CompilationStart host) {
             PrimaryAttribute(type) is { } attribute && InheritsFrom(attribute.AttributeClass, AdHoc)
                 ? [.. type.GetMembers().OfType<IPropertySymbol>()
                     .Where(property => !property.IsStatic && property.Name.StartsWith("As", StringComparison.Ordinal) && IsGenerated(property)).Select(static property => property.Type)]
-            : IsSmartEnum(type) ? [.. type.GetMembers().OfType<IFieldSymbol>().Where(item => item.IsStatic && IsSame(item.Type, type))]
+            : IsSmartEnum(type) ? [.. type.GetMembers().OfType<IFieldSymbol>().Where(item => item.IsStatic && SymbolEqualityComparer.Default.Equals(item.Type, type))]
             : IsRegularUnion(type) ? [.. type.UnionCaseTypes, .. type.GetTypeMembers().Where(nested => !IsSame(nested, type) && InheritsFrom(nested, type))]
             : []);
 

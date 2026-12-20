@@ -5,7 +5,7 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.AtomTransition;
 
-public sealed class ReadThenSwapTests : CodeFixVerifier<ReadThenSwapRule, CSharpCodeFix, CSharpCodeFixTest<ReadThenSwapRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ReadThenSwapTests : CSharpRuleTest<ReadThenSwapRule> {
     [Fact]
     public Task RequiresAnEarlierReadOfTheSameAtomReachingTheSwap()
         => VerifyAnalyzerAsync(

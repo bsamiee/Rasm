@@ -118,9 +118,8 @@ public static class Contents {
     private static IO<T> Changing<T>(RhinoDoc doc, IO<T> body)
         => (Scopes.Acquired(IO.lift(() => doc.RenderMaterials.BeginChange(RenderContent.ChangeContexts.Program)), _ => IO.lift(doc.RenderMaterials.EndChange)) >> body).Bracket();
 
-    internal static IO<RenderContent> Kept(RenderContent content) => IO.lift(() => GC.SuppressFinalize(content)).Map(_ => content);
-
-    internal static bool Custom(RenderContent content) => content.GetType().Assembly != typeof(RenderContent).Assembly && content.CppPointer != nint.Zero;
+    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_AutoDelete")]
+    internal static extern void SetOwnership(RenderContent content, bool owned);
 
     // --- [SOURCES]
 
@@ -136,7 +135,7 @@ public static class Contents {
                 }),
             ContentSource.Type or ContentSource.Library or ContentSource.Xml or ContentSource.Copy or ContentSource.Instance or ContentSource.Basic or ContentSource.Physical
                 or ContentSource.Image or ContentSource.Raster or ContentSource.Environment or ContentSource.Sky =>
-                    Scopes.Acquired(Create(doc, source), content => Discard(source, content)),
+                    Scopes.Acquired(Create(doc, source)),
         }
             from covered in IO.lift(() => Fault.Unless(Covers(kinds, top), RhinoReason.Mismatched, (kinds, top.Id)))
             from found in IO.lift(() => slots.FoldM(top, static (content, slot) => Conversions.Required(content.FindChild(slot), subject: (content.Id, slot))).As())
@@ -144,11 +143,14 @@ public static class Contents {
             select found).BracketFail().OnMainThread;
 
     public static IO<RenderContent> Create(RhinoDoc doc, ContentSource source, Option<string> name = default)
-        => (from created in Scopes.Acquired(source switch {
+        => Scopes.Transfer(source switch {
             ContentSource.Existing or ContentSource.Named or ContentSource.Indexed => Resolve(doc, s_kinds, source).Bind(static found => Calls.Of(found.MakeCopy)),
             ContentSource.Type { TypeId: var id } => Calls.Of(() => RenderContentType.NewContentFromTypeId(id, doc)),
             ContentSource.Library { File: var file } => Calls.Of(() => RenderContent.LoadFromFile(file.To())),
-            ContentSource.Xml { Text: var text } => Calls.Of(() => RenderContent.FromXml(text, doc)),
+            ContentSource.Xml { Text: var text } => Calls.Of(() => RenderContent.FromXml(text, doc)).Map(static content => {
+                SetOwnership(content, owned: true);
+                return content;
+            }),
             ContentSource.Copy { Content: var content } => Calls.Of(content.MakeCopy),
             ContentSource.Instance { Content: var content } => Calls.Of(content.MakeGroupInstance),
             ContentSource.Basic { Material: var material } => Calls.Of<RenderContent>(() => RenderMaterial.CreateBasicMaterial(material, doc)),
@@ -158,15 +160,13 @@ public static class Contents {
                     .Bind(native => native ? Calls.Of(material.MakeCopy)
                         : Scopes.Acquired(Calls.Of(() => material.ConvertToPhysicallyBased(textures)?.Material))
                             .Bind(physical => Calls.Of<RenderContent>(() => RenderMaterial.FromMaterial(physical, doc))).Bracket()),
-            ContentSource.Image { File: var file } => (from simulated in use(() => new SimulatedTexture(doc))
-                                                       from assigned in IO.lift(() => ignore(simulated.Filename = file.To()))
-                                                       from bitmap in Calls.Of<RenderContent>(() => RenderTexture.NewBitmapTexture(simulated, doc))
-                                                       select bitmap).Bracket(),
+            ContentSource.Image { File: var file } => use(() => new SimulatedTexture(doc) { Filename = file.To() })
+                .Bind(simulated => Calls.Of<RenderContent>(() => RenderTexture.NewBitmapTexture(simulated, doc))).Bracket(),
             ContentSource.Raster { Pixels: var pixels } => Calls.Of<RenderContent>(() => RenderTexture.NewBitmapTexture(pixels, doc)),
             ContentSource.Environment { Simulation: var simulation } => Calls.Of<RenderContent>(() => RenderEnvironment.NewBasicEnvironment(simulation, doc)),
             ContentSource.Sky => Calls.Of(() => RenderContentType.NewContentFromTypeId(ContentUuids.BasicEnvironmentType, doc)),
-        }, content => Discard(source, content))
-            from associated in IO.lift(() => Optional(created).Filter(static content => content.DocumentAssoc is null).Iter(content => content.DocumentAssoc = doc))
+        }, created =>
+            from associated in IO.lift(() => created.DocumentAssoc ??= doc)
             from named in name.Traverse(title => IO.lift(() => created.SetName(title, renameEvents: false, ensureNameUnique: false))).As()
             from configured in source is ContentSource.Sky { DocumentSun: var sun, Intensity: var intensity }
                 ? from environment in IO.lift(() => Conversions.Cast<RenderEnvironment>(created, source))
@@ -179,25 +179,7 @@ public static class Contents {
                       Step.Write<RenderContent>(texture => new ParameterOwner.Content(texture).Write(gain.Parameter, intensity)))
                   select unit
                 : unitIO
-            select created).BracketFail().OnMainThread;
-
-    private static IO<Unit> Discard(ContentSource source, RenderContent content)
-        => IO.lift(Fin<Unit> () => (content.TopLevel, content.DocumentOwner, source is ContentSource.Xml) switch {
-            (true, null, true) when !Custom(content) => DiscardXml(content),
-            (true, null, _) => fun(content.Dispose)(),
-            _ => unit,
-        }).OnMainThread;
-
-    private static unsafe Fin<Unit> DiscardXml(RenderContent content)
-        => Native.Available
-            ? Native.Value<byte>(content.Id, _ => HostNative.rhino_content_discard((void*)content.CppPointer), content).Map(static _ => unit)
-            : fun(() => {
-                SetOwnership(content, owned: true);
-                content.Dispose();
-            })();
-
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "set_AutoDelete")]
-    private static extern void SetOwnership(RenderContent content, bool owned);
+            select created).OnMainThread;
 
     internal static IO<(string Parameter, double Value)> Gain(RenderContent texture, Option<Seq<string>> named = default) {
         ParameterOwner.Content owner = new(texture);
@@ -281,7 +263,7 @@ public static class Contents {
 
     public static Step<RenderContent> Child(ContentSource source, string slot, params Seq<Step<RenderContent>> edits)
         => new(target => (from doc in IO.lift(() => Conversions.Required(target.DocumentAssoc, subject: (target.Id, slot)))
-                          from child in Scopes.Acquired(Create(doc, source), content => Discard(source, content))
+                          from child in Scopes.Acquired(Create(doc, source))
                           from ready in edits.IsEmpty ? IO.pure(child) : Changed(child, RenderContent.ChangeContexts.Program, edits)
                           from set in Calls.Accepted(() => target.SetChild(ready, slot))
                           select target).BracketFail().OnMainThread, (Source: source, Slot: slot));

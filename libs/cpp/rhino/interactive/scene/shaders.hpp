@@ -57,6 +57,7 @@ struct Render_pass {
         std::vector<Piece> pieces;
         std::vector<Stroke_point> points;
         std::vector<Gradient_stop> stops;
+        std::vector<Dash_gap> dashes;
     };
 
     std::shared_ptr<Shaders> shaders;
@@ -73,15 +74,13 @@ struct Render_pass {
 
 auto render_pass_of(Scene& state, CRhinoDisplayPipeline& pipeline) -> std::optional<Render_pass>;
 
-auto bind_rows(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes) -> std::optional<id<MTLRenderCommandEncoder>>;
+auto bind_rows(id<MTLRenderCommandEncoder> encoder, std::span<const std::byte> bytes, NSUInteger index) -> std::optional<id<MTLRenderCommandEncoder>>;
 
 auto draw_surface(id<MTLRenderCommandEncoder> encoder, const std::array<Surface_vertex, 4>& corners) -> void;
 
 auto packed(const ON_3dPoint& point) -> packed_float3;
 
 auto rgba(const ON_Color& color) -> simd_float4;
-
-auto clip_xform_of(const View& view) -> std::optional<ON_Xform>;
 
 auto clipped(const ON_4dPoint& transformed) -> simd_float4;
 

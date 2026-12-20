@@ -3,6 +3,7 @@ using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Pixels;
 using Rasm.Imaging.Procedural;
 using Rasm.Imaging.Warping;
+using Rasm.Metal.Passes;
 
 namespace Rasm.Metal.Pipelines;
 
@@ -17,15 +18,19 @@ internal static class WarpMaps {
            let arguments = Parameters.Of(bind => new Warped_parameters {
                share = warped.Share.Parameters(plane => bind(plane)), samples = (uint)samples.Count,
            })
-           select arguments.Record(samples.Map(static sample => sample.Record)).Called(ShaderCalls.Named(warped)) with {
-               WorkUnits = samples.Sum(static sample => sample.Work),
-           };
+           select arguments.Record(samples.Map(static sample => sample.Record)).Called(warped, taps: samples.Sum(static sample => sample.Work));
 
     internal static Fin<Work> Encode(ProceduralField.STMap field)
         => from map in Lower(field.Map)
            let arguments = Parameters.Of(new St_map_parameters { width = (uint)field.Source.Width, height = (uint)field.Source.Height })
-           let dispatch = arguments.Record(Parameters.NoArguments.Record(map.Steps)).Called(ShaderCalls.Named(field))
-           select (Work)new Work.Kernel(dispatch with { WorkUnits = map.Work });
+           select (Work)new Work.Kernel(arguments.Record(Parameters.NoArguments.Record(map.Steps)).Called(field, taps: map.Work));
+
+    private static Trampoline<Seq<CoordinateMap>> Components(Seq<CoordinateMap> pending, Seq<CoordinateMap> steps)
+        => pending switch {
+            [] => Trampoline.Pure(steps),
+            [CoordinateMap.Composed pair, ..] => Trampoline.More(() => Components(pair.First.Cons(pair.Second.Cons(pending.Tail)), steps)),
+            [var next, ..] => Trampoline.More(() => Components(pending.Tail, next.Cons(steps))),
+        };
 
     private static Fin<(Seq<Parameters> Steps, long Work, long FinalReads)> Lower(CoordinateMap map) {
         Sampling sampling = map.Sampling;
@@ -36,10 +41,8 @@ internal static class WarpMaps {
             across = map.Wrap.Across.Code(), down = map.Wrap.Down.Code(), reach = sampling.Reach,
         };
         return map switch {
-            CoordinateMap.Composed composed =>
-                from second in Lower(composed.Second)
-                from first in Lower(composed.First)
-                select (second.Steps + first.Steps, second.Work + first.Work, first.FinalReads),
+            CoordinateMap.Composed composed => Components([composed], []).Run().TraverseM(Lower).As()
+                .Map(parts => (parts.Bind(static part => part.Steps), parts.Sum(static part => part.Work), parts[^1].FinalReads)),
             CoordinateMap.STMap st => (Seq(Parameters.Of(bind => new St_map_map_parameters {
                 map = header with { kind = Coordinate_map_code.st_map }, coordinates = bind(st.Coordinates),
             })), 4L, window),

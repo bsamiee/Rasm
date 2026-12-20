@@ -8,6 +8,9 @@ using Eto.Forms;
 using Foundation;
 using Metal;
 using ObjCRuntime;
+using Rasm.Eto.Accessibility;
+using Rasm.Eto.Rendering;
+using Rasm.Skia;
 using Rasm.Skia.Accessibility;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Values;
@@ -44,9 +47,6 @@ internal sealed class AppKitPaneView : NSView {
 
     private const int MaxDamageRects = 16;
 
-    private static readonly SKColorSpace s_displayP3 = SKColorSpace.CreateRgb(SKColorSpaceTransferFn.Srgb, SKColorSpaceXyz.DisplayP3);
-    private static readonly SKColorSpace s_linearP3 = SKColorSpace.CreateRgb(SKColorSpaceTransferFn.Linear, SKColorSpaceXyz.DisplayP3);
-
     private static readonly HashMap<char, ConsoleKey> s_named = HashMap(
         ('\r', ConsoleKey.Enter), ('\u0003', ConsoleKey.Enter), ('\t', ConsoleKey.Tab), ('\u0019', ConsoleKey.Tab), ('\u001b', ConsoleKey.Escape), (' ', ConsoleKey.Spacebar),
         ('\u007f', ConsoleKey.Backspace), ((char)NSFunctionKey.Delete, ConsoleKey.Delete),
@@ -60,17 +60,14 @@ internal sealed class AppKitPaneView : NSView {
     private readonly CALayer _mask = new() { BackgroundColor = new CGColor(0, 1) };
     private Option<CALayer> _fallbackLayer;
     private Option<(CAMetalDisplayLink Link, DisplayLinkProxy Proxy)> _metalLink;
-    private Option<GraphiteDevice.SceneBacking> _gpuBacking;
-    private Option<(GraphiteDevice.BackingKey Key, SKSurface Surface, bool Initialized)> _cpuBacking;
+    private readonly RetainedSurface _surface = new();
     private PlacedControls<(Control Control, NSView Clip, NSView View)> _placed;
     private Seq<TouchShape> _touches;
     private Option<(Painting Painting, ResourceLease Lease)> _pending;
     private Option<(Painting Painting, ResourceLease Lease)> _current;
     private Option<AppKitBackdrop> _backdrop;
-    private Option<AccessibilityTree> _tree;
-    private HashMap<Key, AppKitAccessibility> _elements;
-    private Seq<NSObject> _spoken;
-    private Seq<NSAccessibilityElement> _spokenOrdered;
+    private AppKitAccessibilityTree? _accessibility;
+    private AppKitAccessibilityTree Accessibility => _accessibility ??= new(this, Sent);
     private Option<(AppKitTextInput Client, NSTextInputContext Context)> _entering;
     private Option<(PointerButton Button, NSEvent Event)> _dragged;
     private Option<SKPoint> _hovered;
@@ -139,12 +136,6 @@ internal sealed class AppKitPaneView : NSView {
     public override bool WantsUpdateLayer => true;
 
     public override CALayer MakeBackingLayer() => _metal;
-
-    internal static (MTLPixelFormat Pixels, NSString Space, SKColorType Color, SKColorSpace? Skia) Formatted(bool extended)
-        => extended switch {
-            false => (MTLPixelFormat.BGRA8Unorm, CGColorSpaceNames.DisplayP3, SKColorType.Bgra8888, s_displayP3),
-            true => (MTLPixelFormat.RGBA16Float, CGColorSpaceNames.ExtendedLinearDisplayP3, SKColorType.RgbaF16, s_linearP3),
-        };
 
     // --- [CLOCK_AND_BACKING]
 
@@ -224,33 +215,20 @@ internal sealed class AppKitPaneView : NSView {
         _fullDamage = true;
         _damage = [];
         _dirty |= _pending.IsSome || _current.IsSome;
-        if (releaseSurfaces) {
-            ReleaseBackings();
-        } else {
-            _gpuBacking.Iter(static backing => backing.Initialized = false);
-            _cpuBacking = _cpuBacking.Map(static backing => (backing.Key, backing.Surface, false));
-        }
+        if (releaseSurfaces) ReleaseBackings();
+        else _surface.Invalidate();
 
         return unit;
     }
 
-    private void ReleaseBackings() {
-        Option<GraphiteDevice.SceneBacking> gpu = _gpuBacking;
-        _gpuBacking = None;
-        _ = GraphiteDevice.ReleaseBacking(gpu);
-        _cpuBacking.Iter(static backing => backing.Surface.Dispose());
-        _cpuBacking = None;
-    }
+    private void ReleaseBackings() => GraphiteDevice.ReleaseSurface(_surface);
 
     internal Unit EnterRasterFallback(Error error, Option<Action<Error>> faulted) {
         if (!RasterFallback) {
             _ = PaneHost.Recorded(nameof(AppKitPaneView), error, faulted);
             RasterFallback = true;
             DetachMetalLink();
-            Option<GraphiteDevice.SceneBacking> gpu = _gpuBacking;
-            _gpuBacking = None;
-            _ = GraphiteDevice.ReleaseBacking(gpu);
-            InvalidateBacking(releaseSurfaces: false);
+            InvalidateBacking(releaseSurfaces: true);
         }
 
         return unit;
@@ -306,7 +284,7 @@ internal sealed class AppKitPaneView : NSView {
     internal void Painted(Painting painting, Seq<SKRect> damage) {
         if ((_pending.IsNone && _current.IsNone) || painting.Extended != _extended) {
             _extended = painting.Extended;
-            (MTLPixelFormat pixels, NSString space, _, _) = Formatted(painting.Extended);
+            (MTLPixelFormat pixels, NSString space, _) = AppKitPixels.Format(painting.Extended);
             using CGColorSpace? colors = CGColorSpace.CreateWithName(space);
             _metal.PixelFormat = pixels;
             _metal.ColorSpace = colors;
@@ -322,10 +300,7 @@ internal sealed class AppKitPaneView : NSView {
     }
 
     private void AccumulateDamage(Seq<SKRect> incoming) {
-        bool hasInitialized = RasterFallback
-            ? _cpuBacking.Exists(static held => held.Initialized)
-            : _gpuBacking.Exists(static held => held.Initialized);
-        if (incoming.IsEmpty || _fullDamage || !hasInitialized) {
+        if (incoming.IsEmpty || _fullDamage || !_surface.Initialized) {
             _fullDamage = true;
             _damage = [];
             return;
@@ -383,122 +358,69 @@ internal sealed class AppKitPaneView : NSView {
         ignore(Entered(None));
         _pending.Iter(static held => held.Lease.Dispose());
         _pending = None;
-        _elements.Iter(static (_, held) => held.Dispose());
-        _elements = [];
-        (_spoken, _spokenOrdered) = ([], []);
+        _accessibility?.Clear();
         return unit;
     }
 
     // --- [PRESENTATION]
 
-    internal Option<GraphiteDevice.FrameWork> PrepareGpuFrame(
+    internal Fin<Option<GraphiteDevice.FrameWork>> PrepareGpuFrame(
         GraphiteDevice device,
         Option<ICAMetalDrawable> suppliedDrawable,
         Func<bool, Painter> painter,
-        Func<SKRect, Option<(SKImage Image, SKRect Frame)>> underlay) {
-        if (!Stale) {
-            suppliedDrawable.Iter(static drawable => drawable.Dispose());
-            return None;
-        }
+        Func<SKRect, Option<(SKImage Image, SKRect Frame)>> underlay)
+        => Try.lift(Option<GraphiteDevice.FrameWork> () => {
+            ICAMetalDrawable? acquired = suppliedDrawable.ValueUnsafe();
+            try {
+                if (!Stale) return None;
+                if (!device.Device.Equals(_metal.Device)) _metal.Device = device.Device;
+                _metal.PresentsWithTransaction = false;
 
-        if (!device.Device.Equals(_metal.Device)) _metal.Device = device.Device;
-        _metal.PresentsWithTransaction = false;
-
-        int expectedWidth = (int)_metal.DrawableSize.Width;
-        int expectedHeight = (int)_metal.DrawableSize.Height;
-        if (expectedWidth <= 0 || expectedHeight <= 0) {
-            suppliedDrawable.Iter(static drawable => drawable.Dispose());
-            return None;
-        }
-
-        Option<ICAMetalDrawable> acquired = suppliedDrawable.Match(
-            Some: drawable => (int)drawable.Texture.Width == expectedWidth && (int)drawable.Texture.Height == expectedHeight
-                ? Some(drawable)
-                : fun(() => {
-                    drawable.Dispose();
+                CGSize expected = _metal.DrawableSize;
+                if (expected.Width <= 0 || expected.Height <= 0) return None;
+                acquired ??= _metal.NextDrawable();
+                if (acquired is not { } drawable) return None;
+                int width = (int)drawable.Texture.Width;
+                int height = (int)drawable.Texture.Height;
+                if (width != (int)expected.Width || height != (int)expected.Height) {
                     InvalidateBacking(releaseSurfaces: false);
-                })().Return(Option<ICAMetalDrawable>.None),
-            None: () => Optional(_metal.NextDrawable()));
-
-        return acquired.Bind(drawable => {
-            int width = (int)drawable.Texture.Width;
-            int height = (int)drawable.Texture.Height;
-            CGRect bounds = Bounds;
-            if (width <= 0 || height <= 0 || bounds.Width <= 0 || bounds.Height <= 0) {
-                drawable.Dispose();
-                return Option<GraphiteDevice.FrameWork>.None;
-            }
-
-            if (PromoteSnapshot().Map(static held => held.Painting).ValueUnsafe() is not { } painting) {
-                drawable.Dispose();
-                return None;
-            }
-
-            (_, NSString spaceName, SKColorType color, SKColorSpace? space) = Formatted(painting.Extended);
-            bool nativeBackdrop = _backdrop.IsSome;
-            Seq<SKRect> drawDamage = _fullDamage ? [] : _damage;
-            float scaleX = width / (float)bounds.Width;
-            float scaleY = height / (float)bounds.Height;
-            SKRect localClip = SKRect.Create(_clip.Location - _frame.Location, _clip.Size);
-            SKPoint frameLocation = _frame.Location;
-            Seq<SKRect> areas = _sampling.Choose(shape => shape.Sampling(localClip)).Strict();
-            GraphiteDevice.BackingKey backingKey = new(device.Generation, width, height, color, spaceName.ToString(), painting.Extended, nativeBackdrop);
-            Painter activePainter = painter(painting.Extended);
-
-            Fin<Seq<ResourceLease>> Record(GraphiteDevice currentDevice, SKCanvas drawableCanvas) {
-                Option<(SKImage Image, SKRect Frame)> backdrop =
-                    from area in areas.Head.Map(first => areas.Tail.Fold(first, SKRect.Union))
-                    from held in underlay(SKRect.Create(area.Location + frameLocation, area.Size))
-                    select (held.Image, SKRect.Create(held.Frame.Location - frameLocation, held.Frame.Size));
-                using SKImage? backdropImage = backdrop.Map(static held => held.Image).ValueUnsafe();
-                ResourceLease snapshot = painting.Retain();
-                return currentDevice.AcquireBacking(_gpuBacking, backingKey, space).Bind(Prepared).MapFail(error => {
-                    snapshot.Dispose();
-                    return error;
-                });
-
-                Fin<Seq<ResourceLease>> Prepared(GraphiteDevice.SceneBacking backing) {
-                    _gpuBacking = Some(backing);
-                    Seq<SKRect> effectiveDamage = backing.Initialized ? drawDamage : [];
-                    return backing.Surface.ToFin(Fault.Of(SkiaReason.Refused, backingKey)).Bind(Painted);
-
-                    Fin<Seq<ResourceLease>> Painted(SKSurface surface) {
-                        SKCanvas canvas = surface.Canvas;
-                        using SKAutoCanvasRestore restored = new(canvas);
-                        canvas.Scale(scaleX, scaleY);
-                        canvas.Translate(-(float)bounds.X, -(float)bounds.Y);
-                        return activePainter.DrawRetained(canvas, painting, effectiveDamage, backdrop, nativeBackdrop).RunSafe().Bind(Blit);
-
-                        Fin<Seq<ResourceLease>> Blit(ResourceLease drawn) {
-                            return Try.lift(Copied).Run().MapFail(error => {
-                                drawn.Dispose();
-                                return error;
-                            });
-
-                            Seq<ResourceLease> Copied() {
-                                using SKPaint copy = new() { BlendMode = SKBlendMode.Src };
-                                drawableCanvas.Clear(SKColors.Transparent);
-                                surface.Draw(drawableCanvas, 0f, 0f, copy);
-                                backing.Initialized = true;
-                                return Seq(snapshot, drawn);
-                            }
-                        }
-                    }
+                    return None;
                 }
-            }
 
-            return Some(new GraphiteDevice.FrameWork(
-                drawable,
-                color,
-                space,
-                Record,
-                Shown,
-                failed => {
+                CGRect bounds = Bounds;
+                if (bounds.Width <= 0 || bounds.Height <= 0 || PromoteSnapshot().Map(static held => held.Painting).ValueUnsafe() is not { } painting)
+                    return None;
+
+                SKImageInfo format = AppKitPixels.Format(painting.Extended, new SKSizeI(width, height)).Image;
+
+                Fin<Seq<ResourceLease>> Record(SKCanvas drawableCanvas) {
+                    SKRect localClip = SKRect.Create(_clip.Location - _frame.Location, _clip.Size);
+                    Seq<SKRect> areas = _sampling.Choose(shape => shape.Sampling(localClip)).Strict();
+                    Option<(SKImage Image, SKRect Frame)> backdrop =
+                        from area in areas.Head.Map(first => areas.Tail.Fold(first, SKRect.Union))
+                        from held in underlay(SKRect.Create(area.Location + _frame.Location, area.Size))
+                        select (held.Image, SKRect.Create(held.Frame.Location - _frame.Location, held.Frame.Size));
+                    using SKImage? backdropImage = backdrop.Map(static held => held.Image).ValueUnsafe();
+                    ResourceLease snapshot = painting.Retain();
+                    return Try.lift(Fin<ResourceLease> () => PaintFrame(painting, format, bounds, painter, device.Generation,
+                        info => SKSurface.Create(device.Recorder, info), backdrop, surface => {
+                            using SKPaint copy = new() { BlendMode = SKBlendMode.Src };
+                            drawableCanvas.Clear(SKColors.Transparent);
+                            surface.Draw(drawableCanvas, 0f, 0f, copy);
+                            return unit;
+                        })).Run().Map(drawn => Seq(snapshot, drawn)).MapFail(error => fun(snapshot.Dispose)().Return(error));
+                }
+
+                GraphiteDevice.FrameWork owned = new(drawable, format.ColorType, format.ColorSpace, Record, Shown, failed => {
                     Finished(failed);
                     _held.Iter(static held => ignore(held.Host.SyncPacing()));
-                }));
-        });
-    }
+                });
+                acquired = null;
+                return Some(owned);
+            } finally {
+                acquired?.Dispose();
+            }
+        }).Run();
 
     internal Fin<Unit> PresentRaster(Func<bool, Painter> painter) {
         if (!Stale) return unit;
@@ -507,60 +429,37 @@ internal sealed class AppKitPaneView : NSView {
         int height = (int)_metal.DrawableSize.Height;
         if (width <= 0 || height <= 0 || bounds.Width <= 0 || bounds.Height <= 0) return unit;
         if (PromoteSnapshot().Map(static held => held.Painting).ValueUnsafe() is not { } painting) return unit;
-        using ResourceLease snapshotLease = painting.Retain();
-        (_, NSString spaceName, SKColorType color, SKColorSpace? space) = Formatted(painting.Extended);
-        bool nativeBackdrop = _backdrop.IsSome;
-        GraphiteDevice.BackingKey key = new(0L, width, height, color, spaceName.ToString(), painting.Extended, nativeBackdrop);
-        (SKSurface backing, bool initialized) = _cpuBacking
-            .Filter(held => held.Key == key)
-            .Map(static held => (held.Surface, held.Initialized))
-            .IfNone(() => {
-                _cpuBacking.Iter(static old => old.Surface.Dispose());
-                SKSurface created = SKSurface.Create(new SKImageInfo(width, height, color, SKAlphaType.Premul, space))
-                    ?? throw new InvalidOperationException(nameof(SKSurface.Create));
-                _cpuBacking = Some((key, created, false));
-                return (created, false);
+        using ResourceLease snapshot = painting.Retain();
+        SKImageInfo format = AppKitPixels.Format(painting.Extended, new SKSizeI(width, height)).Image;
+        return PaintFrame(painting, format, bounds, painter, 0L, static info => SKSurface.Create(info), None,
+            surface => AppKitPixels.Read(surface, painting.Extended, Published))
+            .Map(lease => {
+                lease.Dispose();
+                (_dirty, _fullDamage, _damage) = (false, false, []);
+                return unit;
             });
-        Seq<SKRect> effectiveDamage = _fullDamage || !initialized ? [] : _damage;
-        float scaleX = width / (float)bounds.Width;
-        float scaleY = height / (float)bounds.Height;
-        using (new SKAutoCanvasRestore(backing.Canvas)) {
-            backing.Canvas.Scale(scaleX, scaleY);
-            backing.Canvas.Translate(-(float)bounds.X, -(float)bounds.Y);
-            return painter(painting.Extended).DrawRetained(backing.Canvas, painting, effectiveDamage, None, nativeBackdrop).RunSafe()
-                .Bind<Unit>(drawLease => {
-                    using (drawLease) {
-                        _cpuBacking = Some((key, backing, true));
-                        using SKPixmap? pixmap = backing.PeekPixels();
-                        using CGColorSpace? colors = CGColorSpace.CreateWithName(spaceName);
-                        if (pixmap is null || colors is null) return Fault.Of(SkiaReason.Refused, key);
-                        using CGImage cg = CreateCgImage(pixmap, colors, painting.Extended);
-                        CALayer layer = _fallbackLayer.IfNone(() => {
-                            CALayer created = new() { Frame = _metal.Bounds, ContentsScale = _scale, ContentsGravity = CALayer.GravityTopLeft.ToString() };
-                            _metal.InsertSublayer(created, 0);
-                            _fallbackLayer = Some(created);
-                            return created;
-                        });
-                        layer.Frame = _metal.Bounds;
-                        layer.ContentsScale = _scale;
-                        layer.Contents = cg;
-                        (_dirty, _fullDamage, _damage) = (false, false, []);
-                        return unit;
-                    }
-                });
+
+        Unit Published(CGImage image) {
+            CALayer layer = _fallbackLayer.IfNone(() => {
+                CALayer created = new() { ContentsGravity = CALayer.GravityTopLeft.ToString() };
+                _metal.InsertSublayer(created, 0);
+                _fallbackLayer = Some(created);
+                return created;
+            });
+            layer.Frame = _metal.Bounds;
+            layer.ContentsScale = _scale;
+            layer.Contents = image;
+            return unit;
         }
     }
 
-    internal static CGImage CreateCgImage(SKPixmap pixels, CGColorSpace colors, bool extended) {
-        (int component, int pixel, CGBitmapFlags flags) = extended switch {
-            false => (8, 32, CGBitmapFlags.PremultipliedFirst | CGBitmapFlags.ByteOrder32Little),
-            true => (16, 64, CGBitmapFlags.PremultipliedLast | CGBitmapFlags.FloatComponents | CGBitmapFlags.ByteOrder16Little),
-        };
-        using NSData bytes = NSData.FromBytes(pixels.GetPixels(), (nuint)pixels.BytesSize64);
-        using CGDataProvider provider = new(bytes);
-        return new CGImage(pixels.Width, pixels.Height, component, pixel, pixels.RowBytes,
-            colors, flags, provider, decode: null, shouldInterpolate: false, CGColorRenderingIntent.Default);
-    }
+    private Fin<ResourceLease> PaintFrame(
+        Painting painting, SKImageInfo format, CGRect bounds, Func<bool, Painter> painter,
+        long generation, Func<SKImageInfo, SKSurface?> create, Option<(SKImage Image, SKRect Frame)> backdrop,
+        Func<SKSurface, Fin<Unit>> present)
+        => _surface.Present(generation, format, new SKRect((float)bounds.Left, (float)bounds.Top, (float)bounds.Right, (float)bounds.Bottom),
+            _fullDamage ? [] : _damage, create,
+            (canvas, damage) => painter(painting.Extended).DrawRetained(canvas, painting, damage, backdrop, _backdrop.IsSome).RunSafe(), present);
 
     private Option<(Painting Painting, ResourceLease Lease)> PromoteSnapshot() {
         _pending.Iter(next => {
@@ -594,138 +493,31 @@ internal sealed class AppKitPaneView : NSView {
 
     // --- [ACCESSIBILITY]
 
-    internal Unit Spoke(AccessibilityTree tree, Seq<AccessibilityNotice> notices) {
-        Seq<AccessibilityNode> nodes = tree.Flattened.Strict();
-        Option<NSView> NativeOf(AccessibilityNode node)
-            => (node.NativeControl.Bind(_placed.Controls.Find) || _placed.Controls.Find(node.Key).Filter(_ => node.IsNative))
-                .Map(static slot => slot.Control.View);
-
-        HashMap<Key, AppKitAccessibility> kept = toHashMap(nodes
-            .Filter(node => NativeOf(node).IsNone)
-            .DistinctBy(static node => node.FullPath)
-            .Select(node => (
-                node.FullPath,
-                _elements.Find(node.FullPath).Filter(existing => existing.Matches(node.Role))
-                    .IfNone(() => new AppKitAccessibility(this, node.FullPath, node.Role, Sent)))));
-
-        NSObject ElementOf(AccessibilityNode node)
-            => NativeOf(node).Map(static NSObject (view) => view)
-                .IfNone(() => kept.Find(node.FullPath).Map(static NSObject (held) => held).IfNone(this));
-
-        HashMap<Key, AccessibilityNode> nodesByPath = toHashMap(nodes.DistinctBy(static node => node.FullPath).Select(static node => (node.FullPath, node)));
-        HashMap<Key, AccessibilityNode> nodesByKey = toHashMap(nodes.DistinctBy(static node => node.Key).Select(static node => (node.Key, node)));
-        HashMap<Key, AccessibilityNode> parentsByPath = toHashMap(nodes.Bind(static node => node.Children.Map(child => (child.FullPath, node))));
-        HashMap<Key, NSObject> byKey = toHashMap(nodes.DistinctBy(static node => node.Key).Select(node => (node.Key, ElementOf(node))));
-
-        Option<NSObject> ResolveElement(Key key)
-            => nodesByPath.Find(key).Map(ElementOf) || byKey.Find(key);
-
-        Option<AccessibilityNode> ResolveNode(Key key)
-            => nodesByPath.Find(key) || nodesByKey.Find(key);
-
-        HashMap<Key, Seq<AccessibilityNode>> titledByPath = toHashMap(nodes
-            .Choose(node => node.Spoken.LabelledBy.Bind(ResolveNode).Map(label => (Label: label.FullPath, Node: node)))
-            .GroupBy(static held => held.Label)
-            .Select(static group => (group.Key, toSeq(group.Select(static held => held.Node)).Strict())));
-
-        Option<TextSession> entering = _entering.Bind(static held => held.Client.Session);
-        _elements.Filter((path, existing) => !kept.Find(path).Exists(next => ReferenceEquals(next, existing)))
-            .Iter(static (_, gone) => gone.Dispose());
-
-        (_tree, _elements, _spoken, _spokenOrdered) = (
-            tree,
-            kept,
-            tree.Roots.Map(ElementOf).Strict(),
-            toSeq(tree.Roots.OrderBy(static root => root.LogicalOrder))
-                .Choose(root => kept.Find(root.FullPath).Map(static NSAccessibilityElement (held) => held)).Strict());
-
-        nodes.Iter(node => kept.Find(node.FullPath).Iter(element => {
-            Seq<NSObject> children = node.Children.Map(ElementOf).Strict();
-            Seq<NSAccessibilityElement> navChildren = toSeq(node.Children.OrderBy(static child => child.LogicalOrder))
-                .Choose(child => kept.Find(child.FullPath).Map(static NSAccessibilityElement (held) => held)).Strict();
-            Option<NSObject> title = node.Spoken.LabelledBy.Bind(ResolveElement);
-            Seq<NSObject> titles = titledByPath.Find(node.FullPath).IfNone([]).Map(ElementOf).Strict();
-            Seq<NSObject> linked = node.Spoken.Relations.ToSeq().Bind(static rel =>
-                rel.Controls.ToSeq() + rel.DescribedBy.ToSeq() + rel.ErrorMessage.ToSeq() + rel.Owns)
-                .Choose(ResolveElement).Distinct().Strict();
-            Seq<NSObject> sharedFocus = node.Spoken.Relations.Bind(static rel => rel.ActiveDescendant).Bind(ResolveElement).ToSeq().Strict();
-            Seq<NSObject> selectedChildren = node.Children
-                .Filter(static child => child.Phase.Has(StyleState.Chosen) || child.Spoken.Collection.Exists(static col => col.Selected))
-                .Map(ElementOf).Strict();
-            Seq<AccessibilityNode> rowNodes = node.Role == AccessRole.Grid
-                ? node.Children.Filter(static child => child.Role == AccessRole.Row).Strict()
-                : [];
-            Seq<NSObject> rows = rowNodes.Map(ElementOf).Strict();
-            Seq<NSObject> visibleRows = rowNodes.Filter(static row => row.VisibleFrame.IsSome).Map(ElementOf).Strict();
-            Seq<NSObject> selectedRows = rowNodes
-                .Filter(static row => row.Phase.Has(StyleState.Chosen) || row.Spoken.Collection.Exists(static col => col.Selected))
-                .Map(ElementOf).Strict();
-            Seq<AccessibilityNode> gridCells = node.Role == AccessRole.Grid
-                ? rowNodes.Bind(static row => row.Children).Strict()
-                : [];
-            Seq<NSObject> columnHeaders = gridCells
-                .Filter(static cell => cell.Spoken.Grid.Exists(static grid => grid.IsHeader && grid.RowIndex == Some(0)))
-                .Map(ElementOf).Strict();
-            Seq<NSObject> rowHeaders = gridCells
-                .Filter(static cell => cell.Spoken.Grid.Exists(static grid => grid.IsHeader && grid.ColumnIndex == Some(0)))
-                .Map(ElementOf).Strict();
-            Func<int, int, Option<NSObject>> cellAt = node.Role == AccessRole.Grid
-                ? (col, row) => (rowNodes.At(row).Bind(held => held.Children.At(col))
-                    || gridCells.Find(cell => cell.Spoken.Grid.Exists(grid => grid.RowIndex == Some(row) && grid.ColumnIndex == Some(col))))
-                    .Map(ElementOf)
-                : static (_, _) => None;
-            AppKitAccessibility.Context context = new(
-                parentsByPath.Find(node.FullPath).Map(ElementOf).IfNone(this),
-                children,
-                navChildren,
-                title,
-                titles,
-                linked,
-                sharedFocus,
-                selectedChildren,
-                rows,
-                visibleRows,
-                selectedRows,
-                columnHeaders,
-                rowHeaders,
-                cellAt,
-                entering,
-                tree.Format);
-            _ = element.Voiced(node, context);
-        }));
-
-        return notices.Iter(notice => ignore(AppKitAccessibility.Posted(notice, this, ResolveElement, ResolveNode)));
-    }
+    internal Unit PublishAccessibility(AccessibilityTree tree, Seq<AccessibilityNotice> notices)
+        => Accessibility.Publish(tree, notices, _entering.Bind(static held => held.Client.Session),
+            toHashMap(_placed.Controls.AsIterable().Select(static entry => (entry.Key, entry.Value.Control.View))));
 
     public override NSObject[]? AccessibilityChildren {
-        get => [.. _spoken];
+        get => [.. Accessibility.Children];
         set => base.AccessibilityChildren = value;
     }
 
     public override NSAccessibilityElement[]? AccessibilityChildrenInNavigationOrder {
-        get => [.. _spokenOrdered];
+        get => [.. Accessibility.Navigation];
         set => base.AccessibilityChildrenInNavigationOrder = value;
     }
 
-    public override NSObject GetAccessibilityHitTest(CGPoint point) {
-        if (Window is not { } window) return base.GetAccessibilityHitTest(point);
-        CGPoint local = ConvertPointFromView(window.ConvertPointFromScreen(point), aView: null);
-        SKPoint panePoint = new((float)local.X, (float)local.Y);
-        return _spoken.Rev().Choose(child => child switch {
-            AppKitAccessibility ax => ax.HitTest(panePoint, point),
-            NSView native when !native.IsHiddenOrHasHiddenAncestor && native.Bounds.Contains(native.ConvertPointFromView(local, this))
-                => Optional(native.GetAccessibilityHitTest(point)) || Some<NSObject>(native),
-            _ => Option<NSObject>.None,
-        }).Head.IfNone(() => base.GetAccessibilityHitTest(point));
-    }
+    public override NSObject GetAccessibilityHitTest(CGPoint point)
+        => Accessibility.HitTest(point).IfNone(() => base.GetAccessibilityHitTest(point));
 
     // --- [PLACED_AND_TEXT]
 
-    internal IO<Unit> Placed(PaneChange.Placed placed) => _placed.Reconciled(placed, _tree).Bind(next => IO.lift(() => {
-        bool changed = _placed.Controls.Count != next.Controls.Count || next.Controls.Exists((key, _) => !_placed.Controls.ContainsKey(key));
-        _placed = next;
-        return _tree.Filter(_ => changed).Iter(tree => ignore(Spoke(tree, [])));
-    }));
+    internal IO<Unit> Placed(PaneChange.Placed placed)
+        => _placed.Reconciled(placed, Accessibility.Tree).Bind(next => IO.lift(() => {
+            bool changed = _placed.Controls.Count != next.Controls.Count || next.Controls.Exists((key, _) => !_placed.Controls.ContainsKey(key));
+            _placed = next;
+            return changed ? PublishAccessibility(Accessibility.Tree, []) : unit;
+        }));
 
     internal Unit Entered(Option<TextSession> session) {
         Option<(AppKitTextInput Client, NSTextInputContext Context)> kept = _entering.Filter(open => session.Exists(next =>
@@ -758,7 +550,7 @@ internal sealed class AppKitPaneView : NSView {
 
                 return (client, context);
             }));
-        return unit;
+        return Accessibility.SyncText(session);
     }
 
     [SupportedOSPlatform("macos15.4")]
@@ -1057,11 +849,10 @@ internal sealed class AppKitPaneView : NSView {
                 layer.RemoveFromSuperLayer();
                 layer.Dispose();
             });
-            _elements.Iter(static (_, held) => held.Dispose());
+            _accessibility?.Clear();
             _backdrop.Iter(static held => held.Dispose());
             (_entering, _backdrop, _pending, _current, _fallbackLayer) = (None, None, None, None, None);
-            _elements = [];
-            (_spoken, _spokenOrdered, _damage, _shapes, _sampling) = ([], [], [], [], []);
+            (_damage, _shapes, _sampling) = ([], [], []);
         }
 
         base.Dispose(disposing);

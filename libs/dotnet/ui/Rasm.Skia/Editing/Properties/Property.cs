@@ -1,8 +1,6 @@
 using System.Collections.Concurrent;
-using System.Globalization;
 using System.Linq.Expressions;
 using Rasm.Skia.Editing.Quantities;
-using Rasm.Skia.Styling;
 
 namespace Rasm.Skia.Editing.Properties;
 
@@ -15,11 +13,21 @@ public abstract record Property<TState>(Key Key, string Name) where TState : not
 
     public abstract Seq<TState> Across(TState state, int count);
 
+    public abstract Bound In(Snapshot<TState> state, bool primary = false);
+
+    internal abstract StateShape Shape { get; }
+
+    public abstract Option<double> Number(TState state);
+
+    public abstract Option<Scale> Measure(TState state);
+
     public abstract string Said(TState state, QuantityFormat format);
 
     public abstract Option<Fin<TState>> Changed(TState state, Func<double, double> change);
 
     public abstract TResult Open<TResult>(IShapeReader<TResult> reader);
+
+    public abstract Property<TOuter> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull;
 }
 
 public sealed record Property<TState, T> : Property<TState> where TState : notnull where T : notnull {
@@ -32,7 +40,9 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
     public Func<TState, Domain<T>> Domain { get; init; } = static _ => new Domain<T>.Any();
     public Option<Func<TState, Option<T>>> Default { get; init; }
 
-    public Bound<T> In(Snapshot<TState> state) {
+    internal override StateShape Shape => StateShape.Of<T>();
+
+    public override Bound<T> In(Snapshot<TState> state, bool primary = false) {
         Option<TState> first = state.Targets.Head;
         Seq<Option<T>> values = state.Targets.Map(Read);
         Option<T> value = values.Head.Bind(static current => current);
@@ -40,7 +50,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
         Seq<T> samples = mixed ? values.Choose(static current => current) : [];
         Option<T> sharedDefault = state.Default.Bind(Read);
         Option<T> DefaultAt(TState target) => sharedDefault || Default.Bind(read => read(target));
-        return new(Key, Name, mixed ? None : value, edit => {
+        return new(Key, Name, mixed && !primary ? None : value, edit => {
             Edit<TState> lifted = edit.In(Read, (target, next) => Written(target, next, state.Targets, edit.Phase));
             return state.Edited(this, edit.Phase == EditPhase.Preview || edit.Phase == EditPhase.Begin
                 ? lifted with {
@@ -88,6 +98,10 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
                 .Map(static mark => mark.Name).Filter(static name => name.Length > 0).ToSeq());
         }).IfNone(Name);
 
+    public override Option<double> Number(TState state) => Read(state).Bind(Domain<T>.Number);
+
+    public override Option<Scale> Measure(TState state) => Domain(state) is Domain<T>.Measured measured ? Some(measured.Scale) : None;
+
     public override Option<Fin<TState>> Changed(TState state, Func<double, double> change)
         => from value in Read(state)
            from number in Domain<T>.Number(value)
@@ -101,7 +115,7 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
             Default = Default.Map<Func<TState, Option<TOther>>>(rest => state => rest(state).Map(read)),
         };
 
-    public Property<TOuter, T> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write) where TOuter : notnull
+    public override Property<TOuter, T> Under<TOuter>(Func<TOuter, Option<TState>> read, Func<TOuter, TState, Fin<TOuter>> write)
         => new(Key, Name, outer => read(outer).Bind(Read)) {
             Help = Help,
             Write = Write.Map<Func<TOuter, T, Fin<TOuter>>>(own => (outer, value) =>
@@ -123,120 +137,6 @@ public sealed record Property<TState, T> : Property<TState> where TState : notnu
     public override Seq<TState> Across(TState state, int count) => Domain(state).Spread(Read(state), count).Choose(value => Written(state, value).ToOption());
 
     public override TResult Open<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
-}
-
-public abstract record Bound(Key Key, string Name) {
-    private static readonly QuantityFormat s_invariant = new(CultureInfo.InvariantCulture);
-
-    public Option<string> Help { get; init; }
-    public bool Settable { get; init; }
-    public bool Mixed { get; init; }
-    public Option<Error> Refused { get; init; }
-    public QuantityFormat Format { get => Formatted(s_invariant); init => DisplayFormat = Some(value); }
-    internal Option<QuantityFormat> DisplayFormat { get; init; }
-    internal double CoordinateScale { get; init; } = 1d;
-
-    internal QuantityFormat Formatted(QuantityFormat fallback) => DisplayFormat.IfNone(fallback).Rescaled(CoordinateScale);
-
-    public abstract bool Changed { get; }
-
-    public abstract Option<string> Text { get; }
-
-    public abstract IO<Unit> Reset { get; }
-
-    public HashSet<StyleState> Marks
-        => toHashSet(Seq((Holds: Changed, State: StyleState.Changed), (Holds: Mixed, State: StyleState.Mixed), (Holds: Refused.IsSome, State: StyleState.Refused))
-            .Filter(static mark => mark.Holds)
-            .Map(static mark => mark.State));
-
-    public static View Blank { get; } = new View.Layers { Style = new(StyleRole.Checkmark) { States = [StyleState.Mixed] } };
-
-    public abstract IO<Unit> Stepped(int steps, Gear gear);
-
-    public abstract TResult Read<TResult>(IShapeReader<TResult> reader);
-}
-
-public closed record FieldValue<T> where T : notnull {
-    public sealed record Uniform(T Value) : FieldValue<T>;
-    public sealed record Mixed(Seq<T> Samples, Option<T> Reference) : FieldValue<T> {
-        public Option<(double Low, double High)> Range
-            => Samples.Choose(Domain<T>.Number).Filter(double.IsFinite)
-                .Fold((Low: double.PositiveInfinity, High: double.NegativeInfinity),
-                    static (ends, value) => (double.Min(ends.Low, value), double.Max(ends.High, value))) switch {
-                        (double.PositiveInfinity, _) => None,
-                        var ends => Some(ends),
-                    };
-    }
-
-    public sealed record Absent : FieldValue<T>;
-}
-
-public sealed record Bound<T>(Key Key, string Name, Option<T> Value, Func<Edit<T>, IO<Unit>> Edited) : Bound(Key, Name) where T : notnull {
-    public Domain<T> Domain { get; init; } = new Domain<T>.Any();
-    public Option<T> Default { get; init; }
-    internal Option<T> Reference { get; init; }
-    internal Seq<T> Samples { get; init; }
-    internal Option<IO<Unit>> Restored { get; init; }
-
-    public FieldValue<T> ValueState
-        => Value.Match<FieldValue<T>>(Some: static value => new FieldValue<T>.Uniform(value),
-            None: () => Mixed ? new FieldValue<T>.Mixed(Samples, Reference) : new FieldValue<T>.Absent());
-
-    public override bool Changed => Default.Exists(rest => Some(rest) != Value);
-
-    public override Option<string> Text => Value.Map(value => Domain.Written(Format, value));
-
-    public override IO<Unit> Reset => Restored.IfNone(() => Default.Map(rest => Write(EditPhase.Commit, rest)).IfNone(unitIO));
-
-    public override IO<Unit> Stepped(int steps, Gear gear)
-        => steps is 0 || !Settable || Domain is not Domain<T>.Measured
-            ? unitIO
-            : Edited(new Edit<T>(EditPhase.Step, value => Domain.Nudged(value, steps, gear).IfNone(() => value)));
-
-    public IO<Unit> Write(EditPhase phase, T value) => Edited(Edit.To(phase, value));
-
-    public Bound<TInner> Focused<TInner>(Func<T, Option<TInner>> read, Func<T, TInner, Fin<T>> write) where TInner : notnull
-        => new(Key, Name, Value.Bind(read), edit => Edited(edit.In(read, write))) {
-            Help = Help,
-            Settable = Settable,
-            Mixed = Mixed,
-            Refused = Refused,
-            DisplayFormat = DisplayFormat,
-            CoordinateScale = CoordinateScale,
-            Default = Default.Bind(read),
-            Reference = Reference.Bind(read),
-            Samples = Samples.Choose(read),
-        };
-
-    public Bound<T> Above(Bound<T> low) => Scaled(scale => low.Value.Bind(Domain<T>.Number).Map(end => scale.Above(end)).IfNone(scale));
-
-    public Bound<T> Below(Bound<T> high) => Scaled(scale => high.Value.Bind(Domain<T>.Number).Map(end => scale.Below(end)).IfNone(scale));
-
-    public Bound<T> Within(double low, double high) => Scaled(scale => scale.Within(low, high));
-
-    private Bound<T> Scaled(Func<Scale, Scale> change)
-        => this with {
-            Domain = new Domain<T>.Measured(change(Domain switch {
-                Domain<T>.Measured { Scale: var scale } => scale,
-                Domain<T>.Any or Domain<T>.Offered or Domain<T>.Text or Domain<T>.File => Scale.Free,
-            })),
-        };
-
-    public Bound<T> Rescaled(double factor)
-        => Domain.Times(factor).Map(times => Focused(value => Domain<T>.Multiplied(value, times).ToOption(), (_, value) => Domain<T>.Multiplied(value, 1d / times)) with {
-            Domain = Domain.Rescaled(times),
-            CoordinateScale = CoordinateScale * factor,
-        }).IfNone(this);
-
-    public Bound<T> InBaseCoordinates() => Rescaled(1d / CoordinateScale);
-
-    public override TResult Read<TResult>(IShapeReader<TResult> reader) => reader.Read<T>();
-
-    public bool Equals([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] Bound<T>? other)
-        => other is not null && base.Equals(other) && Value == other.Value && Default == other.Default && Domain == other.Domain
-            && Reference == other.Reference && Samples == other.Samples;
-
-    public override int GetHashCode() => HashCode.Combine(base.GetHashCode(), Value, Default, Domain, Reference, Samples);
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

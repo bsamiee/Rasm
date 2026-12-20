@@ -71,7 +71,7 @@ public closed record FaceCurve : IOperation<Surface, Shapes<Curve>> {
                 select Shapes<Curve>.Sourced(pieces, static made => new Shapes<Curve>(made)),
             Pulled pulled => surface is BrepFace face
                 ? Calls.Many(() => Curve.PullToBrepFace(pulled.Space, face, conditions.Tolerances.Absolute)).Map(static curves => new Shapes<Curve>(curves))
-                : IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, (surface.ObjectType, typeof(BrepFace)))),
+                : IO.fail<Shapes<Curve>>(Fault.Of(RhinoReason.Mismatched, (surface.ObjectType, ComponentIndexType.BrepFace))),
             Geodesic path => One(Calls.Of(() => surface.ShortPath(path.From, path.To, conditions.Tolerances.Absolute))),
             Through through => One(Calls.Of<Curve>(() => surface.InterpolatedCurveOnSurface(through.Points, conditions.Tolerances.Absolute))),
             Lifted lifted => One(Calls.Of(() => surface.Pushup(lifted.Parameters, conditions.Tolerances.Absolute, lifted.Domain.IfNone(Interval.Unset)))),

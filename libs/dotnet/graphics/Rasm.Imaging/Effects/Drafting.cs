@@ -45,7 +45,7 @@ public closed record SurfacePrint : IEffect<SurfacePrint>, IDomains<SurfacePrint
     [Description("Minimum projected aspect when choosing the mark scale")]
     public Option<Fraction> MinimumProjectionAspect { get; init; }
 
-    public EffectNeeds Needs => new() { Guides = [GuideRole.Depth, GuideRole.Normal] };
+    public EffectNeeds Needs => new() { Guides = [GuideRole.Depth], OptionalGuides = [GuideRole.Normal] };
 
     public Fin<Option<EffectResult>> Pass(PixelPass input, EffectContext context)
         => from camera in context.View

@@ -1,9 +1,7 @@
 #import <MetalFX/MTLFXSpatialScaler.h>
 #import <MetalFX/MTLFXTemporalScaler.h>
-#import <objc/runtime.h>
 
 #include <expected>
-#include <format>
 
 #include "graphics/denoising/denoiser.h"
 #include "graphics/denoising/errors.hpp"
@@ -12,9 +10,9 @@ namespace {
 
 template <typename Descriptor>
 auto create_descriptor() -> std::expected<void* _Nullable, metal_error> {
-    const id descriptor = [Descriptor new];
+    Descriptor* const descriptor = [Descriptor new];
     return descriptor != nil ? std::expected<void* _Nullable, metal_error>{(__bridge_retained void*)descriptor}
-                             : graphics::denoising::failure(std::format("{} allocation returned nil", class_getName([Descriptor class])));
+                             : graphics::denoising::failure("MetalFX could not initialize the scaler descriptor");
 }
 
 }

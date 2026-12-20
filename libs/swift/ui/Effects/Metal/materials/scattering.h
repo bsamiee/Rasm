@@ -1,6 +1,6 @@
 #pragma once
 
-#include "graphics/effects/materials/field.h"
+#include "graphics/materials/field.h"
 
 // --- [MODELS] --------------------------------------------------------------------------
 
@@ -12,7 +12,9 @@ struct Illuminated_field {
 
     auto lights() const -> const device shader_finish_light* { return reinterpret_cast<const device shader_finish_light*>(step_after(studio())); }
 
-    auto material(const bool lit = true) const -> Material_field { return {finish, lit ? step_after<shader_finish_light>(lights(), studio().lights) : payload}; }
+    auto material(const bool lit = true, const float meters_per_unit = 1.0F) const -> Material_field {
+        return {finish, lit ? step_after<shader_finish_light>(lights(), studio().lights) : payload, meters_per_unit};
+    }
 };
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

@@ -86,23 +86,20 @@ public closed record VideoSource {
                });
 
     private static IO<Unit> Watched(Func<(ViewRecorder? Product, string Message)> start, Func<IO<(int Frames, NodaTime.Duration Elapsed)>, IO<Unit>> during)
-        => Scopes.Acquired(IO.lift(() => Open(start())).OnMainThread, static recorder => IO.lift(recorder.Dispose).OnMainThread)
-            .Bind(recorder => Run(
-                IO.lift(() => during(IO.lift(() => (recorder.FrameCount, recorder.Duration.ToDuration())).OnMainThread)).Flatten(),
-                IO.lift(() => recorder.Stop() ? Fin.Succ(unit) : Refused(nameof(ViewRecorder), recorder.ErrorMessage)).OnMainThread))
-            .Bracket();
+        => IO.lift(() => Open(start())).OnMainThread.Using(
+            recorder => during(IO.lift(() => (recorder.FrameCount, recorder.Duration.ToDuration())).OnMainThread),
+            static recorder => IO.lift(() => recorder.Stop() ? Fin.Succ(unit) : Refused(nameof(ViewRecorder), recorder.ErrorMessage))
+                .Ensuring(IO.lift(recorder.Dispose)).OnMainThread);
 
     private static IO<Unit> Framed(ViewportRef row, FilePath staged, VideoSettings settings, Drawn drawn)
         => from frames in use(() => new Frames(staged, settings, drawn.Sampling))
-           let id = row.Viewport.Id
-           from recorded in Run(
-               (from linked in HostEvent.Of<PostProcessFrameBufferEventArgs>(
+           from recorded in (from linked in HostEvent.Of<PostProcessFrameBufferEventArgs>(
                        static handler => DisplayPipeline.PostProcessFrameBuffer += handler,
                        static handler => DisplayPipeline.PostProcessFrameBuffer -= handler)
-                   .Choose(args => Conversions.Present(args.Viewport.Id == id, args)).Subscribe(frames.Append).OnMainThread
+                   .Choose(args => Conversions.Present(args.Viewport.Id == row.Id, args)).Subscribe(frames.Append).OnMainThread
                 from redrawn in IO.lift(row.View.Redraw).OnMainThread
                 from ran in drawn.During(frames.Progress)
-                select ran).Bracket(), frames.Finish)
+                select ran).Bracket().Ensuring(frames.Finish)
            select recorded;
 
     private static IO<Unit> Written(RhinoDoc doc, FilePath staged, VideoSettings settings, IterableNE<PictureSource> sources)
@@ -111,13 +108,11 @@ public closed record VideoSource {
             from opening in first
             let size = VideoSize(settings, opening.Bitmap.Size)
             from writer in use(IO.lift(() => Open((Writer(staged, settings, size, out string message), message))).OnMainThread)
-            from recorded in Run(Appended(writer, opening.Bitmap).Bracket()
-                >> shots.Tail.MapM(shot => shot.Bind(picture => Appended(writer, picture.Bitmap)).Bracket()).Map(unit), IO.lift(() => Finished(writer)))
+            from recorded in (Appended(writer, opening.Bitmap).Bracket()
+                >> shots.Tail.IterM(shot => shot.Bind(picture => Appended(writer, picture.Bitmap)).Bracket())).Ensuring(IO.lift(() => Finished(writer)))
             select recorded).Bracket();
 
     // --- [WRITERS]
-
-    private static IO<Unit> Run(IO<Unit> record, IO<Unit> finish) => IO.env.Bind(scope => Calls.Each(Seq(record.Scoped(Some(scope)), finish)).Map(unit).Uninterrupted);
 
     private static Fin<T> Open<T>((T? Product, string Message) opened) where T : class => opened.Product is { } product ? product : Refused(typeof(T).Name, opened.Message);
 

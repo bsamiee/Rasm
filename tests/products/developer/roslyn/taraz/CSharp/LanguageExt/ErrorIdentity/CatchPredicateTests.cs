@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.ErrorIdentity;
 
-public sealed class CatchPredicateTests : CodeFixVerifier<CatchPredicateRule, CSharpCodeFix, CSharpCodeFixTest<CatchPredicateRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class CatchPredicateTests : CSharpRuleTest<CatchPredicateRule> {
     [Fact]
     public Task RecoveryStillTestsThePredicateWhenFailureIsAlreadyAvailable()
         => VerifyCodeFixAsync(
@@ -78,17 +77,15 @@ public sealed class CatchPredicateTests : CodeFixVerifier<CatchPredicateRule, CS
 
     [Fact]
     public Task ReportsWithoutAFixACatchReadByAMemberAccess()
-        => new CSharpCodeFixTest<CatchPredicateRule, CSharpCodeFix> {
-            TestCode = """
+        => VerifyUnfixedAsync(
+            """
         using LanguageExt;
         using LanguageExt.Common;
 
         internal static class FailureChecks {
             internal static IO<int> Chained(Error failure) => {|TRZ1013:IO.fail<int>(failure).Catch(static _ => false, static _ => IO.pure(0))|}.Map(static value => value + 1);
         }
-        """,
-            FixedState = { InheritanceMode = StateInheritanceMode.AutoInheritAll },
-        }.RunAsync(TestContext.Current.CancellationToken);
+        """);
 
     [Fact]
     public Task KeepsCatchWhenTheEffectHasNoEligibleFailureOrThePredicateAlwaysMatches()

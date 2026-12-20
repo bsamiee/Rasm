@@ -1,6 +1,7 @@
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Intersections;
 
 namespace Rasm.RhinoCommon.Modeling.Planar;
@@ -44,9 +45,8 @@ public sealed record RailOutlines(Seq<Line> Cuts) : IOperation<(Curve Inner, Cur
                              from outer in Scopes.Acquired(Between(rails.Outer, row.Last.At.Outer, row.First.At.Outer, backward: aligned))
                              from end in Scopes.Acquired(Calls.Of<Curve>(() => new LineCurve(row.Last.Cut)))
                              from start in Scopes.Acquired(Calls.Of<Curve>(() => new LineCurve(row.First.Cut.To, row.First.Cut.From)))
-                             from joined in Calls.Many(() => Curve.JoinCurves([inner, end, outer, start],
-                                 conditions.Tolerances.Absolute, preserveDirection: true), minimum: 0)
-                             from closed in Scopes.Transfer(new Shapes<Curve>(joined).Only,
+                             from joined in new CurveCombination.Joined { PreserveDirection = true }.Run(conditions, [inner, end, outer, start])
+                             from closed in Scopes.Transfer(joined.Only,
                                  curve => IO.lift(Fault.Unless(curve.IsClosed, RhinoReason.Declined, row.Span, row.Index).Map(_ => curve)))
                              select closed).Bracket()))
            select new Shapes<Curve>(outlines) { Sources = selected.Map(static span => Seq(span.From, span.To)).Strict() };

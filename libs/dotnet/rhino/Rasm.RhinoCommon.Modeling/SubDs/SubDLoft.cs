@@ -38,20 +38,13 @@ public closed record SubDLoft : IOperation<Seq<Curve>, Shapes<SubD>> {
                 Sections loft => IO.lift(Fault.Unless(loft.Divisions > 0, RhinoReason.OutOfRange, loft.Divisions))
                     .Bind(_ => Lowered(sections))
                     .Bind(profiles => Calls.Of(() => SubD.CreateFromLoft(profiles, Closed, Corners, loft.Creases, loft.Divisions))),
+                OnRail { Placing: ProfilePlacing.At or ProfilePlacing.OnBoth } or OnRail { Rail.Alignment: Alignment.Surface } =>
+                    IO.fail<SubD>(Fault.Of(RhinoReason.Unsupported, this)),
                 OnRail { Rail: var rail, Placing: var placing } =>
-                    from frame in IO.lift(rail.Alignment switch {
-                        Alignment.Freeform => (Roadlike: false, Up: Vector3d.Unset),
-                        Alignment.Roadlike { Up: var up } => Fault.Unless(up.IsValid && !up.IsZero, RhinoReason.Invalid, up).Map(_ => (Roadlike: true, Up: up)),
-                        Alignment.Frenet or Alignment.Surface => Fault.Of(RhinoReason.Unsupported, (rail.Alignment, this)),
-                    })
-                    from shapes in placing switch {
-                        ProfilePlacing.AsDrawn => IO.pure(sections),
-                        ProfilePlacing.Driven => placing.Stations(conditions, rail, sections).Map(static stations => stations.Map(static station => station.Profile).Strict()),
-                        ProfilePlacing.At or ProfilePlacing.OnBoth => IO.fail<Seq<Curve>>(Fault.Of(RhinoReason.Unsupported, (placing, this))),
-                    }
+                    from frame in IO.lift(() => rail.ForSweep)
                     from path in rail.Path.Nurbs
-                    from profiles in Lowered(shapes)
-                    from made in Calls.Of(() => SubD.CreateFromSweep(path, profiles, Closed, Corners, frame.Roadlike, frame.Up))
+                    from made in placing.WithProfiles(conditions, rail, sections, (shapes, _) => Lowered(shapes)
+                        .Bind(profiles => Calls.Of(() => SubD.CreateFromSweep(path, profiles, Closed, Corners, frame.Frame is SweepFrame.Roadlike, frame.Up))))
                     select made,
                 OnRails sweep =>
                     from first in sweep.First.Nurbs

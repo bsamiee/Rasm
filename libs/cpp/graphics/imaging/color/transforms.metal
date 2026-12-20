@@ -23,23 +23,11 @@ inline auto stepped(const float4 color, const device uchar* const step, float3 (
     return float4(applied(color.rgb, parameters_of<Parameters>(step)...), color.a);
 }
 
-template <typename... Parameters>
-inline auto stepped(const float4 color, const device uchar* const step, float4 (&applied)(float4, Parameters...)) -> float4 {
-    return applied(color, parameters_of<Parameters>(step)...);
-}
-
 inline auto affine_applied(const float3 color, const Affine_parameters parameters) -> float3 { return (transform(parameters.matrix) * float4(color, 1.0F)).rgb; }
 
 template <bool Inverted>
 inline auto aces_applied(const float3 color, const Aces_parameters parameters) -> float3 {
     return aces_output<Inverted>(parameters.rendering, parameters.tables, color);
-}
-
-inline auto film_transformed(const float4 color, const Film_parameters parameters) -> float4 { return metal::all(color == 0.0F) ? color : float4(film_applied(color.rgb, parameters), color.a); }
-
-template <bool Premultiply>
-inline auto alpha_applied(const float4 color) -> float4 {
-    return Premultiply ? premultiply_translucent(color) : unpremultiply_translucent(color);
 }
 
 // --- [COMPOSITION] ---------------------------------------------------------------------
@@ -87,9 +75,14 @@ INSTANTIATE_RGB(photoreceptor);
 INSTANTIATE_RGB(aces_fitted);
 INSTANTIATE_STITCHABLE("aces_forward", color_step, aces_applied<false>);
 INSTANTIATE_STITCHABLE("aces_inverse", color_step, aces_applied<true>);
-INSTANTIATE_STITCHABLE("film", color_step, film_transformed);
-INSTANTIATE_STITCHABLE("unpremultiply", color_step, alpha_applied<false>);
-INSTANTIATE_STITCHABLE("premultiply", color_step, alpha_applied<true>);
+
+[[stitchable]] auto film(const float4 color, const uint2, const uint2, const device uchar* const step) -> float4 {
+    return metal::all(color == 0.0F) ? color : float4(film_applied(color.rgb, parameters_of<Film_parameters>(step)), color.a);
+}
+
+[[stitchable]] auto unpremultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return unpremultiply_translucent(color); }
+
+[[stitchable]] auto premultiply(const float4 color, const uint2, const uint2, const device uchar* const) -> float4 { return premultiply_translucent(color); }
 
 [[kernel]] void color_program(metal::texture2d<float, metal::access::write> output [[texture(0)]],
     metal::texture2d<float, metal::access::read> input [[texture(1)]],
@@ -115,8 +108,7 @@ INSTANTIATE_STITCHABLE("premultiply", color_step, alpha_applied<true>);
     };
 
     const auto executed = fold(0U, step_count, 1U, Stage{input.read(position), steps}, [&](const uint index, const Stage prior) {
-        const auto record = index == 0U ? steps : next_record(prior.record);
-        return Stage{table[step_indices[index]](prior.color, position, extent, record), record};
+        return Stage{table[step_indices[index]](prior.color, position, extent, prior.record), next_record(prior.record)};
     });
     output.write(executed.color, position);
 }
@@ -150,5 +142,5 @@ INSTANTIATE_KERNEL("color_aces", color_transform, Aces_parameters);
 
 [[kernel]] void aces_rendering(metal::texture2d<float, metal::access::write> output [[texture(0)]], constant Aces_rendering& rendering [[buffer(0)]]) {
     const uint2 position = grid_position();
-    output.write(aces_table_entry(rendering, position), position);
+    output.write(aces_table_entry(rendering, position, output.get_width()), position);
 }

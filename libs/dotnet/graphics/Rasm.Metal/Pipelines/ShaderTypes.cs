@@ -2,6 +2,7 @@ using System.Numerics;
 using MetalFX;
 using Rasm.Imaging;
 using Rasm.Imaging.Color;
+using Rasm.Imaging.Effects;
 using Rasm.Imaging.Filtering;
 using Rasm.Imaging.Grade;
 using Rasm.Imaging.Pixels;
@@ -17,7 +18,7 @@ namespace Rasm.Metal.Pipelines;
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-[Mapper(RequiredMappingStrategy = RequiredMappingStrategy.Target, PropertyNameMappingStrategy = PropertyNameMappingStrategy.CaseInsensitive)]
+[Mapper(RequiredMappingStrategy = RequiredMappingStrategy.Target, PropertyNameMappingStrategy = PropertyNameMappingStrategy.SnakeCase)]
 public static partial class ShaderTypes {
 
     // --- [FLAGS]
@@ -34,31 +35,34 @@ public static partial class ShaderTypes {
     internal static Blending_mode_code Code(this BlendingMode item)
         => item.Map(
             normal: Blending_mode_code.normal, multiply: Blending_mode_code.multiply, screen: Blending_mode_code.screen, overlay: Blending_mode_code.overlay,
-            darken: Blending_mode_code.darken,
-            lighten: Blending_mode_code.lighten, colorDodge: Blending_mode_code.color_dodge, colorBurn: Blending_mode_code.color_burn, hardLight: Blending_mode_code.hard_light,
-            softLight: Blending_mode_code.soft_light, difference: Blending_mode_code.difference, exclusion: Blending_mode_code.exclusion, hue: Blending_mode_code.hue,
-            saturation: Blending_mode_code.saturation, color: Blending_mode_code.color, luminosity: Blending_mode_code.luminosity, add: Blending_mode_code.add,
-            subtract: Blending_mode_code.subtract, divide: Blending_mode_code.divide, linearLight: Blending_mode_code.linear_light, dissolve: Blending_mode_code.dissolve,
-            linearBurn: Blending_mode_code.linear_burn, darkerColor: Blending_mode_code.darker_color, lighterColor: Blending_mode_code.lighter_color,
-            vividLight: Blending_mode_code.vivid_light,
-            pinLight: Blending_mode_code.pin_light, hardMix: Blending_mode_code.hard_mix);
+            darken: Blending_mode_code.darken, lighten: Blending_mode_code.lighten, colorDodge: Blending_mode_code.color_dodge, colorBurn: Blending_mode_code.color_burn,
+            hardLight: Blending_mode_code.hard_light, softLight: Blending_mode_code.soft_light, difference: Blending_mode_code.difference, exclusion: Blending_mode_code.exclusion,
+            hue: Blending_mode_code.hue, saturation: Blending_mode_code.saturation, color: Blending_mode_code.color, luminosity: Blending_mode_code.luminosity,
+            add: Blending_mode_code.add, subtract: Blending_mode_code.subtract, divide: Blending_mode_code.divide, linearLight: Blending_mode_code.linear_light,
+            dissolve: Blending_mode_code.dissolve, linearBurn: Blending_mode_code.linear_burn, darkerColor: Blending_mode_code.darker_color, lighterColor: Blending_mode_code.lighter_color,
+            vividLight: Blending_mode_code.vivid_light, pinLight: Blending_mode_code.pin_light, hardMix: Blending_mode_code.hard_mix);
 
     internal static Channel_source_code Code(this ChannelSource item) => (Channel_source_code)item.Key;
 
     internal static Hue_curve_kind_code Code(this HueCurveKind item)
-        => item.Map(
-            hueHue: Hue_curve_kind_code.hue_hue, hueSat: Hue_curve_kind_code.hue_sat, hueLum: Hue_curve_kind_code.hue_lum, lumSat: Hue_curve_kind_code.lum_sat,
-            satSat: Hue_curve_kind_code.sat_sat, lumLum: Hue_curve_kind_code.lum_lum, satLum: Hue_curve_kind_code.sat_lum, hueFx: Hue_curve_kind_code.hue_fx);
+        => item.Map(hueHue: Hue_curve_kind_code.hue_hue, hueSat: Hue_curve_kind_code.hue_sat, hueLum: Hue_curve_kind_code.hue_lum,
+            lumSat: Hue_curve_kind_code.lum_sat, satSat: Hue_curve_kind_code.sat_sat, lumLum: Hue_curve_kind_code.lum_lum,
+            satLum: Hue_curve_kind_code.sat_lum, hueFx: Hue_curve_kind_code.hue_fx);
 
     public static metal_wave_profile_code Code(this WaveProfile item)
         => item.Map(sine: metal_wave_profile_code.sine, saw: metal_wave_profile_code.saw, triangle: metal_wave_profile_code.triangle, square: metal_wave_profile_code.square);
 
     public static metal_spot_function_code Code(this SpotFunction item)
-        => item.Map(
-            round: metal_spot_function_code.round, ellipse: metal_spot_function_code.ellipse, diamond: metal_spot_function_code.diamond, square: metal_spot_function_code.square,
-            line: metal_spot_function_code.line, wavyLine: metal_spot_function_code.wavy_line, cross: metal_spot_function_code.cross);
+        => item.Map(round: metal_spot_function_code.round, ellipse: metal_spot_function_code.ellipse, diamond: metal_spot_function_code.diamond,
+            square: metal_spot_function_code.square, line: metal_spot_function_code.line, wavyLine: metal_spot_function_code.wavy_line, cross: metal_spot_function_code.cross);
 
     // --- [CASES]
+
+    internal static metal_pixel_alpha Code(this PixelContent content)
+        => content switch {
+            PixelContent.Colors colors => colors.Alpha.Map(straight: metal_pixel_alpha.straight, associated: metal_pixel_alpha.premultiplied, opaque: metal_pixel_alpha.opaque),
+            PixelContent.Values => metal_pixel_alpha.opaque,
+        };
 
     internal static Level_channel_code Code(this EdgeSource value)
         => value switch {
@@ -204,12 +208,8 @@ public static partial class ShaderTypes {
             },
         };
 
-    extension(VaryingNumber number) {
-        internal float Magnitude => float.Abs(float.MaxMagnitude(number.Value, number.Value * number.Least));
-
-        internal metal_varying_parameters Parameters(Func<PixelPass, metal_table_texture> bind)
-            => new() { coverage = number.Coverage.Map(bind).IfNone(default(metal_table_texture)), value = number.Value, least = number.Least };
-    }
+    internal static metal_varying_parameters Parameters(this VaryingNumber number, Func<PixelPass, metal_table_texture> bind)
+        => new() { coverage = number.Coverage.Map(bind).IfNone(default(metal_table_texture)), value = number.Value, least = number.Least };
 
     public static metal_camera_parameters Parameters(this Camera camera) => new() { view_to_world = camera.ViewToWorld, lens = camera.Lens.Parameters() };
 
@@ -245,24 +245,35 @@ public static partial class ShaderTypes {
 
     internal static partial Affine_parameters Parameters(this ColorTransform.Affine source);
 
-    internal static Range_parameters Parameters(this ColorTransform.Range range)
-        => range.Minimum.Match(
-            Some: bottom => range.Maximum.Match(
-                Some: top => {
-                    float gain = top.In == bottom.In ? 0f : (top.Out - bottom.Out) / (top.In - bottom.In);
-                    return new Range_parameters {
-                        gain = gain, offset = bottom.Out - bottom.In * gain, low = range.Clamps ? float.MinNumber(bottom.Out, top.Out) : float.NegativeInfinity,
-                        high = range.Clamps ? float.MaxNumber(bottom.Out, top.Out) : float.PositiveInfinity,
-                    };
-                },
-                None: () => new Range_parameters { gain = 1f, offset = bottom.Out - bottom.In, low = bottom.Out, high = float.PositiveInfinity }),
-            None: () => range.Maximum.Match(
-                Some: static top => new Range_parameters { gain = 1f, offset = top.Out - top.In, low = float.NegativeInfinity, high = top.Out },
-                None: static () => new Range_parameters { gain = 1f, low = float.NegativeInfinity, high = float.PositiveInfinity }));
+    internal static Range_parameters Parameters(this ColorTransform.Range range) {
+        (float input, float output) = (range.Minimum || range.Maximum).IfNone(default((float, float)));
+        float gain = (from bottom in range.Minimum
+                      from top in range.Maximum
+                      select top.In == bottom.In ? 0f : (top.Out - bottom.Out) / (top.In - bottom.In)).IfNone(1f);
+        float low = range.Minimum.Map(static bound => bound.Out).IfNone(float.NegativeInfinity);
+        float high = range.Maximum.Map(static bound => bound.Out).IfNone(float.PositiveInfinity);
+        return new Range_parameters {
+            gain = gain, offset = output - input * gain, low = range.Clamps ? float.MinNumber(low, high) : float.NegativeInfinity,
+            high = range.Clamps ? float.MaxNumber(low, high) : float.PositiveInfinity,
+        };
+    }
 
-    [MapProperty(nameof(PrimaryCorrection.ClampBlack), nameof(Primary_parameters.clamp_black))]
-    [MapProperty(nameof(PrimaryCorrection.ClampWhite), nameof(Primary_parameters.clamp_white))]
     internal static partial Primary_parameters Parameters(this PrimaryCorrection source, Vector3 luminance);
+
+    [MapProperty(nameof(ColorTransform.Film.Return), nameof(Film_parameters.returned))]
+    internal static partial Film_parameters Parameters(this ColorTransform.Film source);
+
+    internal static partial Match_apply Parameters(this Matching.Apply source);
+
+    internal static partial Gain_decode Parameters(this Gain_encode source, float weight, uint channels);
+
+    internal static partial Deband Parameters(this Finishing.Debanding source);
+
+    internal static partial Antialias Parameters(this Finishing.Antialiasing source, uint encoded);
+
+    internal static partial metal_light_leak_parameters Parameters(this LightLeak source, float angle, float time, float exposure);
+
+    internal static partial Engraving Parameters(this Finishing.Engraving source, uint relief);
 
     internal static partial Tone_curve_segmented_parameters Parameters(this ToneCurveShape.Segmented source, Tone_curve_parameters tone_curve);
 
@@ -270,27 +281,36 @@ public static partial class ShaderTypes {
 
     internal static partial Mark_parameters Parameters(this FilmMark source);
 
+    internal static partial metal_scatter_parameters Parameters(this PointScatter source,
+        metal_varying_parameters density, metal_varying_parameters size, metal_varying_parameters gain, uint flying);
+
+    [MapProperty(nameof(PositionalOperation.DamageMarks.CurlOctaves), nameof(Damage_marks.strand_octaves))]
+    [MapProperty(nameof(PositionalOperation.DamageMarks.Run), nameof(Damage_marks.scratch_run))]
+    internal static partial Damage_marks Parameters(this PositionalOperation.DamageMarks source, Spot_parameters specks, Spot_parameters dirt, Spot_parameters blotches, Vector4 window);
+
+    internal static partial Raster_parameters Parameters(this PositionalOperation.Raster source, uint interlaced);
+
+    internal static partial Grid_layer Parameters(this BrickPattern source, Matrix3x2 frame, metal_seed_parameters seed, Grid_pattern_code pattern, float color_spread);
+
     [MapProperty(nameof(ProceduralField.Bolt.BranchAngle), nameof(Bolt_path.spread))]
     internal static partial Bolt_path Parameters(this ProceduralField.Bolt source);
 
-    [MapProperty(nameof(ProceduralField.GlitchOffsets.TearPeriod), nameof(Glitch_offsets.tear_period))]
     internal static partial Glitch_offsets Parameters(this ProceduralField.GlitchOffsets source, metal_scatter_parameters blocks);
 
     internal static partial Glitch_corruption Parameters(this ProceduralField.GlitchCorruption source, metal_scatter_parameters blocks);
 
-    [MapProperty(nameof(ProceduralField.VideoSync.WrinkleBand), nameof(Video_sync.wrinkle_band))]
-    [MapProperty(nameof(ProceduralField.VideoSync.SwitchBand), nameof(Video_sync.switch_band))]
-    [MapProperty(nameof(ProceduralField.VideoSync.HeadPeak), nameof(Video_sync.head_peak))]
     internal static partial Video_sync Parameters(this ProceduralField.VideoSync source);
+
+    internal static partial Shape_layer Parameters(this ProceduralField.ShapeLayer source, metal_noise_source_parameters gate, uint inverted);
+
+    internal static partial Shape_layer Parameters(this ProceduralField.ShapeCopies source, Matrix3x2 frame, metal_noise_source_parameters gate, uint inverted);
 
     internal static partial Reference_scene Parameters(this ReferenceLighting source);
 
-    [MapProperty(nameof(PositionalOperation.Snow.HumPhase), nameof(Snow_parameters.hum_phase))]
     internal static partial Snow_parameters Parameters(this PositionalOperation.Snow source, metal_varying_parameters density);
 
     internal static partial Pose_shake_parameters Parameters(this PoseShake source);
 
-    [MapProperty(nameof(Displacement.Twirl.ArmOffset), nameof(Twirl_parameters.arm_offset))]
     internal static partial Twirl_parameters Parameters(this Displacement.Twirl source);
 
     internal static partial Bulge_parameters Parameters(this Displacement.Bulge source);
@@ -299,7 +319,6 @@ public static partial class ShaderTypes {
 
     internal static partial Phosphor_mask_parameters Parameters(this PhosphorMask source);
 
-    [MapProperty(nameof(ImageFilter.Lines.WidthByStrength), nameof(Lines_parameters.width_by_strength))]
     internal static partial Lines_parameters Parameters(this ImageFilter.Lines source, metal_varying_parameters width);
 
     [UserMapping]

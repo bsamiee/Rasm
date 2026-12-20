@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.EffectExecution;
 
-public sealed class ThrownFailureInLiftTests : CodeFixVerifier<ThrownFailureInLiftRule, CSharpCodeFix, CSharpCodeFixTest<ThrownFailureInLiftRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ThrownFailureInLiftTests : CSharpRuleTest<ThrownFailureInLiftRule> {
     [Fact]
     public Task KeepsNestedOptionsInTheFailureChannelAndReportsActualUnwrapping()
         => VerifyAnalyzerAsync(

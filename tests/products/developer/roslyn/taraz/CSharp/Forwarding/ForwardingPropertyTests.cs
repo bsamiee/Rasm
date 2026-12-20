@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.Forwarding;
 
-public sealed class ForwardingPropertyTests : CodeFixVerifier<SingleReaderRule, CSharpCodeFix, CSharpCodeFixTest<SingleReaderRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class ForwardingPropertyTests : CSharpRuleTest<SingleReaderRule> {
     [Fact]
     public Task EveryReaderMustBeAbleToReachTheForwardedMember()
         => VerifyAnalyzerAsync(

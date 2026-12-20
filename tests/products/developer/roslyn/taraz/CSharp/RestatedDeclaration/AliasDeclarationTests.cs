@@ -1,11 +1,10 @@
 using Microsoft.CodeAnalysis;
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.RestatedDeclaration;
 
-public sealed class AliasDeclarationTests : CodeFixVerifier<AliasDeclarationRule, CSharpCodeFix, CSharpCodeFixTest<AliasDeclarationRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class AliasDeclarationTests : CSharpRuleTest<AliasDeclarationRule> {
     [Fact]
     public Task ReportsAliasesAcrossScopesAndTypeShapes()
         => VerifyAnalyzerAsync(

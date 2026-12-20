@@ -4,6 +4,9 @@ using Amazon.S3;
 using Amazon.S3.Model;
 using Amazon.S3.Transfer;
 using NodaTime;
+using Rasm.S3.Objects;
+using Rasm.S3.Publication;
+using Rasm.S3.Transfers;
 using Rasm.Storage.Files;
 
 namespace Rasm.S3;
@@ -22,7 +25,7 @@ public enum S3Profile {
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Option<AWSCredentials> Credentials = default) : StoreAddress {
+public sealed record S3Address(Uri Endpoint, string Bucket, string? Region, Option<AWSCredentials> Credentials = default) : StoreAddress {
     public Option<string> Prefix { get; init; }
 
     public Option<IAmazonS3> Client { get; init; }
@@ -51,13 +54,11 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Optio
     public TimeSpan StageLeaseDuration { get; init; } = TimeSpan.FromMinutes(1);
 
     public static S3Address Borrow(IAmazonS3 client, string bucket, Option<string> prefix = default) {
-        string region = client.Config.AuthenticationRegion is { Length: > 0 } auth
+        Amazon.Runtime.Endpoints.Endpoint resolved = client.DetermineServiceOperationEndpoint(new ListObjectsV2Request { BucketName = bucket });
+        string? region = client.Config.AuthenticationRegion is { Length: > 0 } auth
             ? auth
-            : client.Config.RegionEndpoint?.SystemName ?? "us-east-1";
-        Uri endpoint = client.Config.ServiceURL is { Length: > 0 } url && Uri.TryCreate(url, UriKind.Absolute, out Uri? service)
-            ? service
-            : new Uri($"https://s3.{region}.amazonaws.com");
-        return new S3Address(endpoint, bucket, region) {
+            : resolved.AuthSchemes?.FirstOrDefault()?.SigningRegion ?? client.Config.RegionEndpoint?.SystemName;
+        return new S3Address(new Uri(resolved.URL), bucket, region) {
             Client = Some(client),
             Prefix = prefix,
             ForcePathStyle = client.Config is not AmazonS3Config { ForcePathStyle: false },
@@ -89,12 +90,11 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Optio
                 .Apply((valid, _) => store.Objects.Abort(valid, uploadId).Map(IO.pure))
                 .As());
 
-    protected override IO<StoreInterpreter> Connect(IO<Instant> now)
-        => use(IO.lift(() => (
-                (Endpoint.IsAbsoluteUri && Enum.TryParse(Endpoint.Scheme, ignoreCase: true, out Protocol scheme) ? Some(scheme) : None)
-                    .ToFin(Fault.Of(StorageReason.Invalid, (Member: nameof(Endpoint), Value: Endpoint))),
+    protected override IO<StoreInterpreter> Connect(IO<Instant> now) {
+        return use(IO.lift(() => (
+                ProtocolFor(Endpoint),
                 Fault.Unless(!string.IsNullOrWhiteSpace(Bucket), StorageReason.Invalid, (Member: nameof(Bucket), Value: Bucket)),
-                Fault.Unless(!string.IsNullOrWhiteSpace(Region), StorageReason.Invalid, (Member: nameof(Region), Value: Region)),
+                Fault.Unless(Client.IsSome || !string.IsNullOrWhiteSpace(Region), StorageReason.Invalid, (Member: nameof(Region), Value: Region)),
                 NormalizePrefix(Prefix),
                 ValidateTuning(),
                 Fault.Unless(StageLeaseDuration.TotalSeconds >= 3 && StageLeaseDuration.TotalMilliseconds <= int.MaxValue,
@@ -109,7 +109,7 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Optio
                         AmazonS3Config client = new();
                         ConfigureClient.Iter(overrideConfig => overrideConfig(client));
                         client.ServiceURL = Endpoint.AbsoluteUri;
-                        client.AuthenticationRegion = Region;
+                        Optional(Region).Iter(region => client.AuthenticationRegion = region);
                         Credentials.Iter(credentials => client.DefaultAWSCredentials = credentials);
                         client.ForcePathStyle = ForcePathStyle;
                         client.RequestChecksumCalculation = RequestChecksumCalculation;
@@ -120,6 +120,14 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Optio
             .As()))
             .Bind(bucket => bucket.Open().Map<StoreInterpreter>(_ => new S3Interpreter(now, bucket, new S3StageBackend(bucket, now))))
             .BracketFail();
+
+        static Fin<Protocol> ProtocolFor(Uri endpoint)
+            => endpoint switch {
+                { IsAbsoluteUri: true } when string.Equals(endpoint.Scheme, Uri.UriSchemeHttp, StringComparison.Ordinal) => Protocol.HTTP,
+                { IsAbsoluteUri: true } when string.Equals(endpoint.Scheme, Uri.UriSchemeHttps, StringComparison.Ordinal) => Protocol.HTTPS,
+                _ => Fault.Of(StorageReason.Invalid, (Member: nameof(Endpoint), Value: endpoint)),
+            };
+    }
 
     private Fin<Unit> ValidateTuning()
         => (Fault.Unless(PartSizeBytes.ForAll(static size => size is >= S3Upload.MinimumPartSize and <= S3Upload.MaximumPartSize), StorageReason.Invalid, PartSizeBytes),

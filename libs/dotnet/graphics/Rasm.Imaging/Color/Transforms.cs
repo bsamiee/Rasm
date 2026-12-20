@@ -320,13 +320,13 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
 
     public static LutSpace Of(ColorEncoding signal) => new(signal, ColorTransform.Of([]), ColorTransform.Of([]));
 
-    public static LutSpace Of(Gamut gamut, LogCurve allocation) => new(new(gamut, new Transfer.Linear()), new ColorTransform.Log(allocation), new ColorTransform.Log(allocation, Inverted: true));
+    public static LutSpace Of(Gamut gamut, LogCurve allocation) => new(ColorEncoding.Linear(gamut), new ColorTransform.Log(allocation), new ColorTransform.Log(allocation, Inverted: true));
 
     public static LutSpace Rational(Gamut gamut) {
         LogCurve forward = new(2f, Vector3.One, Vector3.Zero, Vector3.One, Vector3.One);
         LogCurve reverse = new(2f, -Vector3.One, Vector3.Zero, -Vector3.One, Vector3.One);
         return new(
-            new(gamut, new Transfer.Linear()),
+            ColorEncoding.Linear(gamut),
             ColorTransform.Of([new ColorTransform.Log(forward), new ColorTransform.Log(reverse, Inverted: true)]),
             ColorTransform.Of([
                 new ColorTransform.Log(reverse),
@@ -337,7 +337,7 @@ public sealed record LutSpace(ColorEncoding Encoding, ColorTransform Into, Color
 
     public static LutSpace AgX(Lut3D compensation)
         => new(
-            new(Gamut.EGamut, new Transfer.Linear()),
+            ColorEncoding.Linear(Gamut.EGamut),
             ColorTransform.Of([Filmic.Into, new ColorTransform.Cube(compensation, LutInterpolation.Tetrahedral), Filmic.Back, s_formed]),
             s_unformed);
 

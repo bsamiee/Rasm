@@ -1,8 +1,11 @@
 using System.Collections.Generic;
 using System.Numerics;
+using System.Runtime.CompilerServices;
+using NetTopologySuite.Algorithm;
+using NetTopologySuite.Geometries;
+using NetTopologySuite.LinearReferencing;
 using QuikGraph;
 using QuikGraph.Algorithms;
-using Rasm.Skia.Controls;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
@@ -12,7 +15,10 @@ namespace Rasm.Skia.Graph;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-public sealed record PortAnchor(Socket Socket, Port Port, PortDirection Direction, Vector2 Anchor, Vector2 OutwardTangent, Vector2 Unit);
+public sealed record PortAnchor(Socket Socket, Port Port, PortDirection Direction, Vector2 Anchor, Vector2 OutwardTangent, Vector2 Unit) {
+    internal Option<Key> CollapsedFrame { get; init; }
+    internal Key Obstacle => CollapsedFrame.IfNone(Socket.Node);
+}
 
 public sealed record ObstacleBox(Key Owner, SKRect Bounds);
 
@@ -36,6 +42,8 @@ public closed record RoutedWire(Key WireId, Socket From, Socket To) {
         float HitWidth,
         Option<Vector2> LabelAt) : RoutedWire(WireId, From, To) {
 
+        private static readonly ConditionalWeakTable<Routed, Coordinate[]> s_probes = [];
+
         internal float HitRadius => float.Max(0f, HitWidth) * 0.5f;
 
         public Seq<Vector2> Polyline(int samplesPerSpan = 16) {
@@ -55,24 +63,13 @@ public closed record RoutedWire(Key WireId, Socket From, Socket To) {
                 + 3f * u * t * t * points[start + 2] + t * t * t * points[start + 3];
         }
 
-        public float DistanceTo(Vector2 point) {
-            if (!Figure.Placeable(point))
-                return float.PositiveInfinity;
-
-            Seq<Vector2> line = Polyline(12);
-            return line.Count switch {
-                0 => float.PositiveInfinity,
-                1 => Vector2.Distance(line[0], point),
-                _ => MathF.Sqrt(line.Zip(line.Tail, (a, b) => {
-                    Vector2 step = b - a;
-                    float t = step.LengthSquared() switch {
-                        > 0f and var square => float.Clamp(Vector2.Dot(point - a, step) / square, 0f, 1f),
-                        _ => 0f,
-                    };
-                    return Vector2.DistanceSquared(a + t * step, point);
-                }).Min(float.PositiveInfinity)),
-            };
-        }
+        public float DistanceTo(Vector2 point)
+            => !Figure.Placeable(point) ? float.PositiveInfinity : s_probes.GetValue(this,
+                static path => [.. path.Polyline().Map(static at => new Coordinate(at.X, at.Y))]) switch {
+                    [] => float.PositiveInfinity,
+                    [var vertex] => (float)vertex.Distance(new Coordinate(point.X, point.Y)),
+                    var line => (float)DistanceComputer.PointToSegmentString(new Coordinate(point.X, point.Y), line),
+                };
 
         public bool Hits(Vector2 point, float slop) {
             float reach = HitRadius + slop;
@@ -113,7 +110,7 @@ public static class GraphRouter {
             Extent(wire.Clearance, defaultClearance), Extent(wire.HitWidth, defaultHitWidth));
 
     private static float Extent(float value, float fallback)
-        => value is > 0f and < float.PositiveInfinity ? value : float.Max(1f, fallback);
+        => value is > 0f and < float.PositiveInfinity ? value : fallback is > 0f and < float.PositiveInfinity ? fallback : 1f;
 
     public static RoutedWire RoutePreview(
         Key previewId, PortAnchor start, Vector2 pointer, Option<PortAnchor> snapTarget,
@@ -123,7 +120,7 @@ public static class GraphRouter {
             : RouteWaypoints(previewId, start, snapTarget.IfNone(() => start with {
                 Anchor = pointer,
                 OutwardTangent = Normalized(start.Anchor - pointer, -start.OutwardTangent),
-            }), [], obstacles, mode, float.Max(1f, clearance), float.Max(1f, hitWidth));
+            }), [], obstacles, mode, Extent(clearance, 1f), Extent(hitWidth, 1f));
 
     private static RoutedWire RouteWaypoints(
         Key id, PortAnchor start, PortAnchor end, Seq<Vector2> relays, SpatialIndex<ObstacleBox> obstacles, RouteMode mode, float clearance, float hitWidth)
@@ -131,54 +128,45 @@ public static class GraphRouter {
             ? new RoutedWire.NoRoute(id, start.Socket, end.Socket, SkiaReason.Range)
             : mode.Switch(
                 (id, start, end, relays, obstacles, clearance, hitWidth),
-                cubic: static s => Cubic(s.id, s.start.Socket, s.end.Socket, s.start.Anchor, s.start.OutwardTangent,
-                    s.end.Anchor, s.end.OutwardTangent, s.relays, s.clearance, s.hitWidth),
-                orthogonal: static s => Orthogonal(s.id, s.start.Socket, s.end.Socket, s.start.Anchor, s.start.OutwardTangent,
-                    s.end.Anchor, s.end.OutwardTangent, s.relays, s.clearance, s.hitWidth),
-                obstacleAvoiding: static s => ObstacleAvoiding(s.id, s.start.Socket, s.end.Socket, s.start.Anchor, s.start.OutwardTangent,
-                    s.end.Anchor, s.end.OutwardTangent, s.relays, s.obstacles, s.clearance, s.hitWidth));
+                cubic: static s => Cubic(s.id, s.start, s.end, s.relays, s.clearance, s.hitWidth),
+                orthogonal: static s => Polygon(s.id, s.start, s.end, Turns(s.start, s.end, s.relays, s.clearance), s.hitWidth),
+                obstacleAvoiding: static s => Avoiding(s.start, s.end, s.relays, s.obstacles, s.clearance)
+                    .Map<RoutedWire>(points => Polygon(s.id, s.start, s.end, points, s.hitWidth))
+                    .IfNone(() => new RoutedWire.NoRoute(s.id, s.start.Socket, s.end.Socket, SkiaReason.Unfit)));
 
-    public static RoutedWire.Routed Cubic(
-        Key wireId, Socket from, Socket to, Vector2 start, Vector2 startTangent, Vector2 end, Vector2 endTangent,
-        Seq<Vector2> relays, float clearance, float hitWidth) {
-        Seq<Vector2> stops = [start, .. relays.Filter(Figure.Placeable), end];
+    private static RoutedWire.Routed Cubic(Key id, PortAnchor start, PortAnchor end, Seq<Vector2> relays, float clearance, float hitWidth) {
+        Seq<Vector2> stops = [start.Anchor, .. relays.Filter(Figure.Placeable), end.Anchor];
         int spans = stops.Count - 1;
         Seq<Vector2> controls = [
-            start,
+            start.Anchor,
             .. Enumerable.Range(0, spans).SelectMany(index => {
                 Vector2 a = stops[index];
                 Vector2 b = stops[index + 1];
                 float handle = float.Max(clearance, Vector2.Distance(a, b) * 0.42f);
-                Vector2 outgoing = index is 0 ? startTangent : b - stops[index - 1];
-                Vector2 incoming = index + 1 == spans ? endTangent : a - stops[index + 2];
+                Vector2 outgoing = index is 0 ? start.OutwardTangent : b - stops[index - 1];
+                Vector2 incoming = index + 1 == spans ? end.OutwardTangent : a - stops[index + 2];
                 return Seq(a + Normalized(outgoing, b - a) * handle, b + Normalized(incoming, a - b) * handle, b);
             }),
         ];
         Vector2 middle = RoutedWire.Routed.CubicAt(controls, spans / 2, int.IsEvenInteger(spans) ? 0f : 0.5f);
-        return new RoutedWire.Routed(wireId, from, to, controls, startTangent, endTangent, IsCubic: true, BoundsOf(controls), hitWidth, middle);
+        return new RoutedWire.Routed(id, start.Socket, end.Socket, controls, start.OutwardTangent, end.OutwardTangent, IsCubic: true, BoundsOf(controls), hitWidth, middle);
     }
 
-    public static RoutedWire.Routed Orthogonal(
-        Key wireId, Socket from, Socket to, Vector2 start, Vector2 startTangent, Vector2 end, Vector2 endTangent,
-        Seq<Vector2> relays, float clearance, float hitWidth) {
-        Seq<Vector2> stops = Stops(start, startTangent, end, endTangent, relays, clearance);
+    private static Seq<Vector2> Turns(PortAnchor start, PortAnchor end, Seq<Vector2> relays, float clearance) {
+        Seq<Vector2> stops = Stops(start, end, relays, clearance);
         Seq<Vector2> bends = stops.Zip(stops.Tail).Map((pair, index) => {
-            PhysicalAxis along = Dominant(index is 0 ? startTangent : pair.Second - pair.First);
+            PhysicalAxis along = Dominant(index is 0 ? start.OutwardTangent : pair.Second - pair.First);
             float middle = along.Of((pair.First + pair.Second) * 0.5f);
             return Seq(along.With(pair.First, middle), along.With(pair.Second, middle), pair.Second);
         }).Flatten();
-        return Routed(wireId, from, to, startTangent, endTangent, [start, stops[0], .. bends, end], hitWidth);
+        return [start.Anchor, stops[0], .. bends, end.Anchor];
     }
 
-    public static RoutedWire ObstacleAvoiding(
-        Key wireId, Socket from, Socket to, Vector2 start, Vector2 startTangent, Vector2 end, Vector2 endTangent,
-        Seq<Vector2> relays, SpatialIndex<ObstacleBox> obstacles, float clearance, float hitWidth) {
-        Seq<Vector2> stops = Stops(start, startTangent, end, endTangent, relays, clearance);
-        Option<Seq<Vector2>> path = stops.Zip(stops.Tail)
-            .FoldM(Seq(start), (points, leg) => RouteLeg(leg.First, leg.Second).Map(segment => points + segment)).As();
-        return path.Match<RoutedWire>(
-            Some: points => Routed(wireId, from, to, startTangent, endTangent, points.Add(end), hitWidth),
-            None: () => new RoutedWire.NoRoute(wireId, from, to, SkiaReason.Unfit));
+    private static Option<Seq<Vector2>> Avoiding(PortAnchor start, PortAnchor end, Seq<Vector2> relays, SpatialIndex<ObstacleBox> obstacles, float clearance) {
+        Seq<Vector2> stops = Stops(start, end, relays, clearance);
+        return stops.Zip(stops.Tail)
+            .FoldM(Seq(start.Anchor), (points, leg) => RouteLeg(leg.First, leg.Second).Map(segment => points + segment)).As()
+            .Map(points => points.Add(end.Anchor));
 
         Option<Seq<Vector2>> RouteLeg(Vector2 a, Vector2 b) {
             float margin = float.Max(clearance * 3f, Vector2.Distance(a, b) * 0.5f);
@@ -187,7 +175,7 @@ public static class GraphRouter {
             bool CoversStop(SKRect box) => box.Contains(a) || box.Contains(b);
             Seq<SKRect> solids = obstacles.Query(corridor).Choose(obstacle => {
                 SKRect box = SKRect.Inflate(obstacle.Bounds.Standardized, inset, inset);
-                return (obstacle.Owner == from.Node || obstacle.Owner == to.Node) && CoversStop(box) ? None : Some(box);
+                return (obstacle.Owner == start.Obstacle || obstacle.Owner == end.Obstacle) && CoversStop(box) ? None : Some(box);
             }).Strict();
             if (solids.Exists(CoversStop))
                 return None;
@@ -230,7 +218,7 @@ public static class GraphRouter {
 
             GridState root = At(a, Dominant(b - a));
             TryFunc<GridState, IEnumerable<SEquatableEdge<GridState>>> search = vertices
-                .ToAdjacencyGraph(Neighbors, allowParallelEdges: false)
+                .ToDelegateVertexAndEdgeListGraph(Neighbors)
                 .ShortestPathsAStar(Cost, state => Distance(state, b), root);
             Seq<Seq<SEquatableEdge<GridState>>> routes = toSeq(PhysicalAxis.Items).Choose(along =>
                 search(At(b, along), out IEnumerable<SEquatableEdge<GridState>>? edges) && edges is not null ? Some(toSeq(edges).Strict()) : None);
@@ -238,11 +226,11 @@ public static class GraphRouter {
         }
     }
 
-    private static Seq<Vector2> Stops(Vector2 start, Vector2 startTangent, Vector2 end, Vector2 endTangent, Seq<Vector2> relays, float clearance)
+    private static Seq<Vector2> Stops(PortAnchor start, PortAnchor end, Seq<Vector2> relays, float clearance)
         => [
-            start + Normalized(startTangent, end - start) * clearance,
+            start.Anchor + Normalized(start.OutwardTangent, end.Anchor - start.Anchor) * clearance,
             .. relays.Filter(Figure.Placeable),
-            end + Normalized(endTangent, start - end) * clearance,
+            end.Anchor + Normalized(end.OutwardTangent, start.Anchor - end.Anchor) * clearance,
         ];
 
     private static PhysicalAxis Dominant(Vector2 direction)
@@ -259,29 +247,25 @@ public static class GraphRouter {
     private static SKRect BoundsOf(Seq<Vector2> points)
         => GraphBounds.Enclosing(points.Map(static point => SKRect.Create(point, SKSize.Empty))).IfNone(SKRect.Empty);
 
-    private static RoutedWire.Routed Routed(
-        Key wireId, Socket from, Socket to, Vector2 startTangent, Vector2 endTangent, Seq<Vector2> points, float hitWidth) {
-        Seq<Vector2> line = points.Fold(Seq<Vector2>(), static (kept, next) => {
-            if (kept.IsEmpty)
-                return Seq(next);
-            Vector2 step = next - kept[^1];
-            if (step.LengthSquared() <= CoordinateTolerance * CoordinateTolerance)
-                return kept;
-            if (kept.Count is 1)
-                return kept.Add(next);
-
-            Vector2 previous = kept[^1] - kept[^2];
-            float cross = previous.X * step.Y - previous.Y * step.X;
-            return float.Abs(cross) <= CoordinateTolerance && Vector2.Dot(previous, step) > 0f
-                ? kept.Init.Add(next) : kept.Add(next);
+    private static RoutedWire.Routed Polygon(Key id, PortAnchor start, PortAnchor end, Seq<Vector2> points, float hitWidth) {
+        Seq<Vector2> line = points.Fold(Seq<Vector2>(), static (kept, next) => kept switch {
+            [] => Seq(next),
+            [.., var last] when Vector2.DistanceSquared(last, next) <= CoordinateTolerance * CoordinateTolerance => kept,
+            [.., var previous, var last] when Continues(last - previous, next - last) => kept.Init.Add(next),
+            _ => kept.Add(next),
         });
-        Seq<(Vector2 A, Vector2 B, float Length)> segments = line.Zip(line.Tail, static (a, b) => (a, b, Vector2.Distance(a, b))).Strict();
-        float half = segments.Sum(static segment => segment.Length) * 0.5f;
-        Seq<float> offsets = segments.Scan(0f, static (distance, segment) => distance + segment.Length);
-        Option<Vector2> middle = segments.Zip(offsets).Find(pair => pair.Second + pair.First.Length >= half)
-            .Map(pair => Vector2.Lerp(pair.First.A, pair.First.B, (half - pair.Second) / pair.First.Length)) || line.Head;
-        return new RoutedWire.Routed(wireId, from, to, line, startTangent, endTangent, IsCubic: false, BoundsOf(line), hitWidth, middle);
+        Option<Vector2> middle = line.Count <= 1 ? line.Head : Some(Midpoint(GeometryFactory.Default.CreateLineString(
+            [.. line.Map(static point => new Coordinate(point.X, point.Y))])));
+        return new RoutedWire.Routed(id, start.Socket, end.Socket, line, start.OutwardTangent, end.OutwardTangent, IsCubic: false, BoundsOf(line), hitWidth, middle);
+
+        static Vector2 Midpoint(LineString lineString) {
+            Coordinate middle = new LengthIndexedLine(lineString).ExtractPoint(lineString.Length / 2d);
+            return new((float)middle.X, (float)middle.Y);
+        }
     }
+
+    private static bool Continues(Vector2 before, Vector2 after)
+        => float.Abs(before.X * after.Y - before.Y * after.X) <= CoordinateTolerance && Vector2.Dot(before, after) > 0f;
 
     private readonly record struct GridState(int X, int Y, PhysicalAxis Along);
 }

@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp.LanguageExt;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.LanguageExt.OutcomeConversion;
 
-public sealed class RedundantNarrowingTests : CodeFixVerifier<RedundantNarrowingRule, CSharpCodeFix, CSharpCodeFixTest<RedundantNarrowingRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class RedundantNarrowingTests : CSharpRuleTest<RedundantNarrowingRule> {
     [Fact]
     public Task OnlyAnIdentityNarrowingOnTheConcreteCarrierCanDisappear() {
         const string OtherNarrowing = """

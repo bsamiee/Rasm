@@ -66,19 +66,20 @@ public sealed class DocumentEvaluation {
     public Seq<string> Outputs => _outputs.Map(static output => output.Name).Strict();
 
     public IO<(Map<string, ITree> Outputs, SolutionReport Report)> Evaluate(Map<string, ITree> values, RhinoDoc? model = null)
-        => from assigned in IO.lift(() => {
-            Option<string> missing = values.ToSeq().Map(static row => row.Key).Find(name => !_inputs.ContainsKey(name));
-            return Fault.Unless(missing.IsNone, RhinoReason.Missing, missing).Map(_ => toSeq(_inputs)
-                .Map(row => (row.Value.Parameter, Tree: values.Find(row.Key).IfNone(row.Value.Fallback)))
-                .Filter(static row => !ReferenceEquals(row.Parameter.PersistentDataWeak, row.Tree))
-                .Iter(static row => {
-                    row.Parameter.PersistentDataWeak = row.Tree;
-                    row.Parameter.Expire();
-                }));
-        }).OnMainThread
-           from report in Solutions.Solve(_host, SolutionMode.Headless, model, frame: null)
-           from evaluated in IO.lift(() => Read(report))
-           select evaluated;
+        => DocumentEdit.Exclusive(_host,
+            from assigned in IO.lift(() => {
+                Option<string> missing = values.ToSeq().Map(static row => row.Key).Find(name => !_inputs.ContainsKey(name));
+                return Fault.Unless(missing.IsNone, RhinoReason.Missing, missing).Map(_ => toSeq(_inputs)
+                    .Map(row => (row.Value.Parameter, Tree: values.Find(row.Key).IfNone(row.Value.Fallback)))
+                    .Filter(static row => !ReferenceEquals(row.Parameter.PersistentDataWeak, row.Tree))
+                    .Iter(static row => {
+                        row.Parameter.PersistentDataWeak = row.Tree;
+                        row.Parameter.Expire();
+                    }));
+            }).OnMainThread
+            from report in Solutions.Solve(_host, SolutionMode.Headless, model, frame: null)
+            from evaluated in IO.lift(() => Read(report)).OnMainThread
+            select evaluated);
 
     private Fin<(Map<string, ITree> Outputs, SolutionReport Report)> Read(SolutionReport report) {
         SolutionId revision = report.Id;

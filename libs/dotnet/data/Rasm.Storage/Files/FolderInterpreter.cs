@@ -1,52 +1,21 @@
-using System.Collections.Generic;
-using System.IO.Enumeration;
-using System.Text.Json.Serialization.Metadata;
-using System.Threading.Channels;
 using NodaTime;
+using Rasm.Storage.Digests;
+using Rasm.Storage.Documents;
+using Rasm.Storage.Serialization;
 using Rasm.Traversals;
 
 namespace Rasm.Storage.Files;
 
 // --- [MODELS] --------------------------------------------------------------------------
 
-internal sealed record SidecarEntry(Revision Revision, Option<int> SchemaVersion, Instant UpdatedAt, long ByteCount, long Written, ContentDigest Digest, BlobHeaders Headers) {
-    public Option<(ulong VolumeId, ulong FileId)> FileId { get; init; }
-
-    internal BlobMeta Describe(string key) => new(key, ByteCount, Some(Digest), Revision, UpdatedAt, Headers);
-
-    internal Stored<T> Describe<T>(string key, T value) => new(key, value, Revision, UpdatedAt, ByteCount, SchemaVersion);
-}
-
-internal sealed record Sidecar(SidecarEntry Current, Option<SidecarEntry> Prior) {
-    internal static StoreCodec<Sidecar> Codec { get; } = StoreCodec.Json<Sidecar>(StoreCodec.JsonOptions(new DefaultJsonTypeInfoResolver()));
-
-    internal IO<Option<SidecarEntry>> Match(FileStream stream, long bytes, long written, Option<(ulong VolumeId, ulong FileId)> actualId) {
-        Seq<SidecarEntry> matches = Current.Cons(Prior.ToSeq()).Filter(entry => entry.ByteCount == bytes && entry.Written == written);
-        return matches.IsEmpty
-            ? IO.pure(Option<SidecarEntry>.None)
-            : matches.Find(entry => actualId.IsSome && entry.FileId == actualId)
-                .Match(
-                    Some: static entry => IO.pure(Some(entry)),
-                    None: () => matches.Map(static entry => entry.Digest.Kind).Distinct().FoldM(
-                        Option<SidecarEntry>.None,
-                        (found, kind) => found.IsSome
-                            ? IO.pure(found)
-                            : FolderInterpreter.HashedStream(stream, kind)
-                                .Map(hash => matches.Find(entry => entry.ByteCount == hash.ByteCount && entry.Digest == hash.Digest))));
-    }
-}
-
-// --- [SERVICES] ------------------------------------------------------------------------
-
 internal sealed partial class FolderInterpreter : StoreInterpreter {
     private static readonly Atom<HashMap<string, (Lazy<SemaphoreSlim> Gate, int Users)>> s_gates = Atom(HashMap<string, (Lazy<SemaphoreSlim> Gate, int Users)>());
-    private static readonly IComparer<string> s_reverseOrdinal = Comparer<string>.Create(static (left, right) => string.CompareOrdinal(right, left));
 
     private readonly FolderAddress _address;
     private readonly AtomHashMap<FilePath, StageLock> _stages;
-    private readonly Option<Atom<LanguageExt.HashSet<FolderPath>>> _batch;
+    private readonly Option<Atom<HashSet<FolderPath>>> _batch;
 
-    internal FolderInterpreter(IO<Instant> now, FolderAddress address, AtomHashMap<FilePath, StageLock> stages, Option<Atom<LanguageExt.HashSet<FolderPath>>> batch)
+    internal FolderInterpreter(IO<Instant> now, FolderAddress address, AtomHashMap<FilePath, StageLock> stages, Option<Atom<HashSet<FolderPath>>> batch)
         : base(now) {
         (_address, _stages, _batch) = (address, stages, batch);
         Staging = new FolderStaging(this);
@@ -171,14 +140,8 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
         })
             from positioned in IO.lift(() => content.Position = offset)
             select (Meta: held.Describe(key), Content: read switch {
-                BlobRead.Verified => new DigestStream(
-                    content,
-                    held.Digest.Kind,
-                    limit: held.ByteCount < long.MaxValue ? Some(held.ByteCount + 1) : None,
-                    expected: held.Digest,
-                    expectedLength: held.ByteCount),
-                BlobRead.Range { Length: var length } => length.Fold<Stream>(content, static (opened, count) => new BlobStream(opened, count)),
-                BlobRead.Full => content,
+                BlobRead.Range { Length: var length } => length.Fold<Stream>(content, static (opened, count) => new RangeStream(opened, count)),
+                BlobRead.Full or BlobRead.Verified => content,
             }))
             .IfFail(error => IO.liftVAsync(() => content.DisposeAsync().ToUnit()).Uninterrupted
                 .MapFail(cleanup => error + cleanup)
@@ -242,87 +205,6 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
         => FilePublication.Answered(_address.Root, Listed(
             _address.Root, SearchOption.AllDirectories, static name => Some((Key: name, Part: unit)), page, static (key, _, _, _, entry) => IO.pure(entry.Describe(key)))).Map(IO.pure);
 
-    internal Fin<IO<IO<long>>> ScanBlobs(Page page, Func<BlobMeta, IO<bool>> visit, int batchSize)
-        => (page.Validated(), Fault.Unless(batchSize > 0, StorageReason.Invalid, batchSize))
-            .Apply((valid, _) => FilePublication.Answered(_address.Root,
-                IO.lift(() => _address.Confined(_address.Root))
-                    .Bind(_ => valid.Limit.Exists(static count => count is 0)
-                        ? IO.pure(0L)
-                        : +Monad.recur((Cursor: valid.After, Visited: 0L), state => {
-                            int take = valid.Limit.Map(max => (int)long.Min(batchSize, max - state.Visited)).IfNone(batchSize);
-                            return take <= 0
-                                ? IO.pure(Next.Done<(Option<string> Cursor, long Visited), long>(state.Visited))
-                                : Listed(
-                                        _address.Root,
-                                        SearchOption.AllDirectories,
-                                        static name => Some((Key: name, Part: unit)),
-                                        new Page(valid.Prefix, state.Cursor, Some(take)),
-                                        static (key, _, _, _, entry) => IO.pure(entry.Describe(key)))
-                                    .Bind(batch => batch.IsEmpty
-                                        ? IO.pure(Next.Done<(Option<string> Cursor, long Visited), long>(state.Visited))
-                                        : VisitBatch(batch, visit, state.Visited)
-                                            .Map(step => !step.Keep || batch.Count < take || valid.Limit.Exists(max => step.Visited >= max)
-                                                ? Next.Done<(Option<string> Cursor, long Visited), long>(step.Visited)
-                                                : Next.Loop<(Option<string> Cursor, long Visited), long>((Some(batch[^1].Key), step.Visited))));
-                        }))).Map(IO.pure))
-            .As();
-
-    internal Fin<IO<IO<long>>> ScanBlobsUnordered(Option<string> prefix, Func<BlobMeta, IO<bool>> visit, Option<int> limit)
-        => Fault.Unless(limit.ForAll(static count => count >= 0), StorageReason.Invalid, limit)
-            .Map(_ => FilePublication.Answered(_address.Root,
-                IO.lift(() => _address.Confined(_address.Root))
-                    .Bind(_ => limit.Exists(static count => count is 0)
-                        ? IO.pure(0L)
-                        : IO.liftVAsync(async env => {
-                            long visited = 0;
-                            try {
-                                foreach (string file in EnumerateFiles(_address.Root, SearchOption.AllDirectories, prefix, None)) {
-                                    env.Token.ThrowIfCancellationRequested();
-                                    string key = Path.GetRelativePath(_address.Root, file).Replace(Path.DirectorySeparatorChar, '/');
-                                    if (!prefix.ForAll(stated => key.StartsWith(stated, StringComparison.Ordinal)))
-                                        continue;
-
-                                    Option<BlobMeta> found = await ReadListedItem(
-                                            (Key: key, Part: unit, File: file),
-                                            static (stored, _, _, _, entry) => IO.pure(entry.Describe(stored)))
-                                        .RunAsync(env).ConfigureAwait(false);
-                                    if (found.ValueUnsafe() is not { } meta)
-                                        continue;
-
-                                    bool keep = await visit(meta).RunAsync(env).ConfigureAwait(false);
-                                    visited = checked(visited + 1);
-                                    if (!keep || limit.Exists(max => visited >= max))
-                                        break;
-                                }
-                            } catch (DirectoryNotFoundException) {
-                                return visited;
-                            }
-
-                            return visited;
-                        }))).Map(IO.pure));
-
-    private static IO<(long Visited, bool Keep)> VisitBatch(Seq<BlobMeta> batch, Func<BlobMeta, IO<bool>> visit, long initial)
-        => batch.FoldWhileM(
-            (Visited: initial, Keep: true),
-            (acc, meta) => visit(meta).Map(keep => {
-                long next = checked(acc.Visited + 1);
-                return keep
-                    ? Next.Loop<(long Visited, bool Keep), (long Visited, bool Keep)>((next, true))
-                    : Next.Done<(long Visited, bool Keep), (long Visited, bool Keep)>((next, false));
-            }));
-
-    // --- [NOTICES]
-
-    protected internal override Fin<IO<IO<WatchSubscription>>> OpenWatch(string channel, Option<string> prefix)
-        => _address.ResolvedFolder(channel).Map(folder => WatchSubscription.FromSource(channel, prefix,
-            from _ in FilePublication.OffUi(FilePublication.Answered(folder, IO.lift(() => _address.Confined(folder)).Bind(_ => IO.lift(() => Directory.CreateDirectory(folder)))))
-            from watcher in use(() => new FileWatcher(folder, prefix))
-            from started in IO.lift(watcher.Started)
-            select new Source<ChangeNotice>(
-                from notice in started.Notices.runSource
-                from at in Now
-                select new ChangeNotice(channel, notice.Key, notice.Kind, notice.Data, at))).Map(IO.pure));
-
     // --- [ENTRIES]
 
     private static Fin<Unit> Tested(Option<Precondition> when, Option<SidecarEntry> current, object subject)
@@ -366,108 +248,26 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
             Option<(T Row, SidecarEntry Entry)>.None,
             (found, row) => iff(found.IsSome, IO.pure(found), Entry(path(row)).Map(entry => entry.Map(held => (Row: row, Entry: held)))).As());
 
-    private static FileSystemEnumerable<string> EnumerateFiles(FolderPath folder, SearchOption depth, Option<string> prefix, Option<string> after)
-        => new(
-            folder,
-            static (ref entry) => entry.ToFullPath(),
-            new EnumerationOptions {
-                RecurseSubdirectories = depth is SearchOption.AllDirectories,
-                IgnoreInaccessible = false,
-                AttributesToSkip = FileAttributes.None,
-            }) {
-            ShouldIncludePredicate = static (ref entry) => !entry.IsDirectory && !FolderAddress.Hidden(entry.FileName),
-            ShouldRecursePredicate = (ref entry) => !FolderAddress.Hidden(entry.FileName)
-                && !entry.Attributes.HasFlag(FileAttributes.ReparsePoint)
-                && Path.GetRelativePath(folder, entry.ToFullPath()).Replace(Path.DirectorySeparatorChar, '/') + '/' is var reach
-                && prefix.ForAll(stated => stated.StartsWith(reach, StringComparison.Ordinal) || reach.StartsWith(stated, StringComparison.Ordinal))
-                && after.ForAll(cursor => cursor.StartsWith(reach, StringComparison.Ordinal) || string.CompareOrdinal(reach, cursor) > 0),
-        };
-
-    private IO<Seq<TItem>> Listed<TPart, TItem>(FolderPath folder, SearchOption depth, Func<string, Option<(string Key, TPart Part)>> keyed, Page page,
-        Func<string, TPart, FilePath, FileStream, SidecarEntry, IO<TItem>> item) {
-        return IO.lift(() => _address.Confined(folder)).Bind(_ => page.Limit.Match(
-            Some: limit => limit <= 0 ? IO.pure(Seq<TItem>()) : ListedBounded(folder, depth, Keyed, page.Prefix, page.After, limit, item),
-            None: () => FilePublication.OffUi(IO.lift(() => toSeq(EnumerateFiles(folder, depth, page.Prefix, page.After)).Strict())
-                    | @catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure(Seq<string>())))
-                .Bind(files => toSeq(page.Ordered(files.Choose(Keyed), static row => row.Key)).ChooseM(row => ReadListedItem(row, item)))));
-
-        Option<(string Key, TPart Part, string File)> Keyed(string file)
-            => keyed(Path.GetRelativePath(folder, file).Replace(Path.DirectorySeparatorChar, '/')).Map(held => (held.Key, held.Part, File: file));
-    }
-
-    private IO<Seq<TItem>> ListedBounded<TPart, TItem>(FolderPath folder, SearchOption depth, Func<string, Option<(string Key, TPart Part, string File)>> keyed,
-        Option<string> prefix, Option<string> after, int limit, Func<string, TPart, FilePath, FileStream, SidecarEntry, IO<TItem>> item)
-        => +Monad.recur((Cursor: after, Collected: Seq<TItem>()), state => {
-            int remaining = limit - state.Collected.Count;
-            return remaining <= 0
-                ? IO.pure(Next.Done<(Option<string> Cursor, Seq<TItem> Collected), Seq<TItem>>(state.Collected))
-                : FilePublication.OffUi(IO.lift(() => SelectBoundedCandidates(folder, depth, keyed, prefix, state.Cursor, remaining))
-                        | @catch(static error => error.HasException<DirectoryNotFoundException>(), static _ => IO.pure((Rows: Seq<(string Key, TPart Part, string File)>(), HasMore: false))))
-                    .Bind(candidates => candidates.Rows.IsEmpty
-                        ? IO.pure(Next.Done<(Option<string> Cursor, Seq<TItem> Collected), Seq<TItem>>(state.Collected))
-                        : candidates.Rows.FoldM(state.Collected, (acc, row) => ReadListedItem(row, item).Map(found => found.Fold(acc, static (held, value) => held.Add(value))))
-                            .Map(next => next.Count >= limit || !candidates.HasMore
-                                ? Next.Done<(Option<string> Cursor, Seq<TItem> Collected), Seq<TItem>>(next)
-                                : Next.Loop<(Option<string> Cursor, Seq<TItem> Collected), Seq<TItem>>((Some(candidates.Rows[^1].Key), next))));
-        });
-
-    private static (Seq<(string Key, TPart Part, string File)> Rows, bool HasMore) SelectBoundedCandidates<TPart>(FolderPath folder, SearchOption depth,
-        Func<string, Option<(string Key, TPart Part, string File)>> keyed, Option<string> prefix, Option<string> after, int limit) {
-        PriorityQueue<(string Key, TPart Part, string File), string> heap = new(limit, s_reverseOrdinal);
-        bool hasMore = false;
-        foreach (string file in EnumerateFiles(folder, depth, prefix, after)) {
-            if (keyed(file).ToNullable() is not { } row
-                || !prefix.ForAll(stated => row.Key.StartsWith(stated, StringComparison.Ordinal))
-                || !after.ForAll(cursor => string.CompareOrdinal(row.Key, cursor) > 0))
-                continue;
-
-            if (heap.Count < limit) {
-                heap.Enqueue(row, row.Key);
-            } else {
-                _ = heap.EnqueueDequeue(row, row.Key);
-                hasMore = true;
-            }
-        }
-
-        (string Key, TPart Part, string File)[] ordered = new (string, TPart, string)[heap.Count];
-        for (int index = ordered.Length - 1; index >= 0; index--)
-            ordered[index] = heap.Dequeue();
-        return (toSeq(ordered), hasMore);
-    }
-
-    private IO<Option<TItem>> ReadListedItem<TPart, TItem>((string Key, TPart Part, string File) row, Func<string, TPart, FilePath, FileStream, SidecarEntry, IO<TItem>> item)
-        => IO.lift(FilePath.From(row.File)).Bind(path => OpenPinned(path)
-                .Bind(opened => opened.Traverse(held => item(row.Key, row.Part, path, held.Stream, held.Entry)).As())
-                .Bracket())
-            | @catch(FilePublication.Missing, static _ => IO.pure(Option<TItem>.None));
-
     // --- [WRITES]
 
     internal IO<Unit> WriteStaged(StageEntry entry, StagedSource source)
         => from path in IO.lift(FilePath.From(Path.Join(_address.Root.To(), entry.StagedKey)))
            from confined in IO.lift(() => _address.Confined(path))
            from created in FilePublication.OffUi(FilePublication.Answered(path.Folder, IO.lift(() => Directory.CreateDirectory(path.Folder))))
-           from written in source switch {
-               StagedSource.Bytes { Data: var data } => FilePublication.Write(path, FilePublication.Writing(data), FileWriteMode.Overwrite, Contained),
-               StagedSource.Writer { Encode: var encode } => FilePublication.Write(path, encode, FileWriteMode.Overwrite, Contained),
-               StagedSource.Input { Open: var open } => FilePublication.Write(path,
-                   dest => open().Using(src => IO.liftAsync(env => src.CopyToAsync(dest, env.Token).ToUnit())), FileWriteMode.Overwrite, Contained),
-               StagedSource.File { Path: var file } => FilePublication.Write(path, Copied(file.Opened()), FileWriteMode.Overwrite, Contained),
-               StagedSource.PathWriter { Write: var write, Suffix: var suffix } => FilePublication.WritePath(path, write, FileWriteMode.Overwrite, Contained, suffix),
-           }
+           from written in source.Lower(
+               (encode, headers) => headers.Match(
+                   Some: held => Digested(path.Folder, DigestKind.Xxh128, encode, staged => Placed(
+                           staged, path, IO.pure(Option<(FilePath Path, SidecarEntry Entry)>.None), None, None, held))
+                       .Map(static _ => unit),
+                   None: () => FilePublication.Write(path, encode, FileWriteMode.Overwrite, Contained)),
+               native => FilePublication.WritePath(path, native.Write, FileWriteMode.Overwrite, Contained, native.Suffix))
            select written;
 
     private static Func<Stream, IO<Unit>> Copied<T>(IO<T> opened) where T : Stream
         => stream => opened.Bind(source => IO.liftAsync(env => source.CopyToAsync(stream, env.Token).ToUnit())).Bracket();
 
     private static Func<Stream, IO<Unit>> CopiedVerified(FileStream source, SidecarEntry pinned)
-        => destination => IO.lift(() => new DigestStream(
-                source,
-                pinned.Digest.Kind,
-                limit: pinned.ByteCount < long.MaxValue ? Some(pinned.ByteCount + 1) : None,
-                expected: pinned.Digest,
-                leaveOpen: true,
-                expectedLength: pinned.ByteCount))
+        => destination => IO.lift(() => DigestStream.Verifying(source, pinned.Digest, pinned.ByteCount))
             .Using(verified => IO.lift(() => source.Position = 0)
                 .Bind(_ => IO.liftAsync(env => verified.CopyToAsync(destination, env.Token).ToUnit()))
                 .Bind(_ => IO.lift(verified.Complete()))
@@ -535,13 +335,10 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
                     staged.Path,
                     target,
                     when.Exists(static held => held is Precondition.Absent) ? FileWriteMode.CreateNew : FileWriteMode.Overwrite,
-                    Flushing)
-                .IfFail(error => previousSidecar.Match(
+                    Flushing,
+                    Some(previousSidecar.Match(
                         Some: kept => FilePublication.Write(meta, kept, Sidecar.Codec, FileWriteMode.Overwrite, Contained),
-                        None: () => FilePublication.OffUi(IO.lift(() => File.Delete(meta)) | @catch(FilePublication.Missing, static _ => IO.pure(unit))))
-                    .Uninterrupted
-                    .MapFail(cleanup => error + cleanup)
-                    .Bind(_ => IO.fail<Unit>(error)))
+                        None: () => FilePublication.OffUi(IO.lift(() => File.Delete(meta)) | @catch(FilePublication.Missing, static _ => IO.pure(unit))))))
             from superseded in found.Filter(held => held.Path != target)
                 .Traverse(held => Deleted(held.Path) >> Settled(target.Folder)).As()
             select entry);
@@ -573,105 +370,7 @@ internal sealed partial class FolderInterpreter : StoreInterpreter {
     private IO<Unit> Touched(FolderPath folder) => _batch.Traverse(held => held.SwapIO(folders => folders.TryAdd(folder))).As().Map(static _ => unit);
 
     private IO<T> Batched<T>(Func<FolderInterpreter, IO<T>> staged)
-        => IO.lift(static () => Atom(default(LanguageExt.HashSet<FolderPath>)))
+        => IO.lift(static () => Atom(default(HashSet<FolderPath>)))
             .Bind(touched => staged(new FolderInterpreter(Now, _address, _stages, Some(touched)))
                 .Ensuring(touched.ValueIO.Bind(folders => FilePublication.Flushed(toSeq(folders), _address.Durability))));
-}
-
-file sealed class FileWatcher(FolderPath folder, Option<string> prefix) : IDisposable {
-    private const int Capacity = 256;
-
-    private readonly Lock _gate = new();
-    private readonly Channel<Unit> _ready = Channel.CreateBounded<Unit>(new BoundedChannelOptions(1) {
-        SingleReader = true,
-        FullMode = BoundedChannelFullMode.DropWrite,
-    });
-    private readonly FileSystemWatcher _watcher = new(folder) {
-        IncludeSubdirectories = true,
-        NotifyFilter = NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size,
-    };
-
-    private Seq<(string Key, ChangeKind Kind, Option<string> Data)> _pending;
-    private bool _completed;
-
-    internal Source<(string Key, ChangeKind Kind, Option<string> Data)> Notices => new(
-        (from ready in Source.lift(_ready).runSource
-         from pending in IO.lift(Take)
-         select pending)
-        .Filter(static pending => !pending.IsEmpty)
-        .Bind(static pending => pending.FoldMap(Source.pure).runSource));
-
-    public void Dispose() {
-        _watcher.Dispose();
-        lock (_gate) {
-            _pending = [];
-            _completed = true;
-            _ = _ready.Writer.TryComplete();
-        }
-    }
-
-    internal FileWatcher Started() {
-        _watcher.Created += (_, change) => ignore(Directory.Exists(change.FullPath)
-            ? Posted(Key(change.FullPath), ChangeKind.Invalidated, None)
-            : Posted(Scoped(Key(change.FullPath)), ChangeKind.Upserted, None));
-        _watcher.Changed += (_, change) => Posted(Scoped(Key(change.FullPath)).Filter(_ => !Directory.Exists(change.FullPath)), ChangeKind.Upserted, None);
-        _watcher.Deleted += (_, change) => Removed(Key(change.FullPath));
-        _watcher.Renamed += (_, change) => ignore((Key(change.FullPath), Key(change.OldFullPath)) switch {
-            (var key, var old) when Directory.Exists(change.FullPath) => Posted(key || old, ChangeKind.Invalidated, key.Bind(_ => old)),
-            (var key, var old) => (Scoped(key), Scoped(old)) switch {
-                ( { IsSome: true } next, { IsSome: true } prior) => Posted(next, ChangeKind.Renamed, prior),
-                ( { IsSome: true } next, _) => Posted(next, ChangeKind.Upserted, None),
-                _ => Removed(old),
-            },
-        });
-        _watcher.Error += (_, failure) => ignore(failure.GetException() switch {
-            InternalBufferOverflowException => Enqueue(("", ChangeKind.Invalidated, None)),
-            var thrown => Fail(thrown),
-        });
-        _watcher.EnableRaisingEvents = true;
-        return this;
-    }
-
-    private Seq<(string Key, ChangeKind Kind, Option<string> Data)> Take() {
-        lock (_gate) {
-            Seq<(string Key, ChangeKind Kind, Option<string> Data)> ready = _pending;
-            _pending = [];
-            return ready;
-        }
-    }
-
-    private Unit Enqueue((string Key, ChangeKind Kind, Option<string> Data) notice) {
-        lock (_gate) {
-            if (_completed)
-                return unit;
-
-            _pending = _pending.Count >= Capacity
-                ? [("", ChangeKind.Invalidated, None)]
-                : _pending.Add(notice);
-            _ = _ready.Writer.TryWrite(unit);
-            return unit;
-        }
-    }
-
-    private Unit Fail(Exception thrown) {
-        lock (_gate) {
-            _completed = true;
-            _ = _ready.Writer.TryComplete(thrown);
-            return unit;
-        }
-    }
-
-    private Option<string> Key(string path)
-        => Some(Path.GetRelativePath(folder, path).Replace(Path.DirectorySeparatorChar, '/'))
-            .Filter(static relative => !FolderAddress.Concealed(relative))
-            .Map(static relative => FolderAddress.Document(relative).Map(static document => document.Key).IfNone(relative));
-
-    private Option<string> Scoped(Option<string> key) => key.Filter(name => prefix.ForAll(stated => name.StartsWith(stated, StringComparison.Ordinal)));
-
-    private Unit Removed(Option<string> key)
-        => key.Exists(name => prefix.Exists(stated => stated.StartsWith(name + '/', StringComparison.Ordinal)))
-            ? Posted(key, ChangeKind.Invalidated, None)
-            : Posted(Scoped(key), ChangeKind.Deleted, None);
-
-    private Unit Posted(Option<string> key, ChangeKind kind, Option<string> data) => key.Iter(held => ignore(Enqueue((held, kind, data))));
 }

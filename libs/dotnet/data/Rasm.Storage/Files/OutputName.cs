@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Numerics;
 using System.Text;
 using LanguageExt.Traits.Domain;
+using Rasm.Storage.Serialization;
 
 namespace Rasm.Storage.Files;
 
@@ -90,8 +91,7 @@ public sealed partial class OutputConvention {
     internal string Composed(NamePart stem, OutputName name, Option<OutputVersion> version)
         => string.Concat([
             string.Join(Separator, [
-                stem.To(),
-                .. name.Scope.Map(static part => part.To()),
+                Lead(stem, name.Scope),
                 .. version.ToSeq().Map(held => VersionMark + held.To().ToString(s_digits[VersionDigits], CultureInfo.InvariantCulture)),
                 .. name.Parts.Map(static part => part.To()),
             ]),
@@ -105,25 +105,23 @@ public sealed partial class OutputConvention {
                 Path: folder[part, name.Extension]));
 
     internal Fin<HashMap<(NamePart Stem, Seq<NamePart> Scope), OutputVersion>> Versions(Seq<(NamePart Stem, Seq<NamePart> Scope)> scopes, Seq<string> entries) {
-        if (scopes.IsEmpty)
-            return HashMap<(NamePart Stem, Seq<NamePart> Scope), OutputVersion>();
-
-        FrozenDictionary<string, OutputVersion> latest = entries.AsEnumerable<string>()
-            .SelectMany(Versions)
+        Seq<((NamePart Stem, Seq<NamePart> Scope) Scope, string Lead)> scoped = scopes.Map(scope => (Scope: scope, Lead: Lead(scope.Stem, scope.Scope))).Strict();
+        FrozenSet<string> selected = scoped.Map(static row => row.Lead).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        FrozenDictionary<string, OutputVersion> latest = (selected.Count is 0 ? [] : entries).AsEnumerable()
+            .SelectMany(entry => Versions(entry, selected))
             .AggregateBy(static row => row.Scope, OutputVersion.MinValue, static (top, row) => row.Version.To() > top.To() ? row.Version : top, StringComparer.OrdinalIgnoreCase)
             .ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
-        return scopes.Traverse(scope => Next(scope.Stem, scope.Scope, latest).Map(version => (scope, version))).As().Map(static versions => toHashMap(versions));
+        return scoped.Traverse(row => (latest.TryGetValue(row.Lead, out OutputVersion? top) ? top.Next() : OutputVersion.MinValue)
+            .Map(version => (row.Scope, version))).As().Map(static versions => toHashMap(versions));
     }
 
-    private Fin<OutputVersion> Next(NamePart stem, Seq<NamePart> scope, FrozenDictionary<string, OutputVersion> latest) {
-        string lead = string.Join(Separator, [stem.To(), .. scope.Map(static part => part.To())]);
-        return latest.TryGetValue(lead, out OutputVersion? top) ? top.Next() : OutputVersion.MinValue;
-    }
+    private string Lead(NamePart stem, Seq<NamePart> scope) => string.Join(Separator, [stem.To(), .. scope.Map(static part => part.To())]);
 
-    private IEnumerable<(string Scope, OutputVersion Version)> Versions(string entry)
+    private IEnumerable<(string Scope, OutputVersion Version)> Versions(string entry, FrozenSet<string> selected)
         => Enumerable.Range(0, entry.Length)
-            .Where(index => entry[index] == Separator && entry.AsSpan(index + 1).StartsWith(VersionMark, StringComparison.OrdinalIgnoreCase))
-            .SelectMany(index => Parsed(entry, index).ToSeq().AsEnumerable());
+            .Where(index => entry[index] == Separator && selected.GetAlternateLookup<ReadOnlySpan<char>>().Contains(entry.AsSpan(0, index))
+                && entry.AsSpan(index + 1).StartsWith(VersionMark, StringComparison.OrdinalIgnoreCase))
+            .SelectMany(index => Parsed(entry, index).ToSeq());
 
     private Option<(string Scope, OutputVersion Version)> Parsed(string entry, int index) {
         ReadOnlySpan<char> rest = entry.AsSpan(index + 1 + VersionMark.Length);

@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Rasm.Storage.Tests.Contracts;
 
-public abstract class SearchTests(string tokenizer) {
+public abstract class SearchTests(string tokenizer, VectorIndexKind index, VectorQuantization quantization) {
     internal sealed record Sheet(int Id, string Title, string Body);
     internal sealed record Point(int Id, bool Visible, ReadOnlyMemory<float> Coordinates);
 
@@ -21,7 +21,7 @@ public abstract class SearchTests(string tokenizer) {
         .HasAttribute(new TableAttribute("passages") { IsColumnAttributeRequired = false }).HasPrimaryKey(static row => row.Id), [
             new SchemaSpec<Passage>.Bm25("text_index", [(ColumnRef.Of(static (Passage row) => row.Body), 1d)], tokenizer),
             new SchemaSpec<Passage>.Vector("meaning", ColumnRef.Of(static (Passage row) => row.Embedding), 2, VectorMetric.L2,
-                VectorIndexKind.Hnsw, VectorQuantization.Float32),
+                index, quantization),
         ]);
 
     protected static StoreSchema Points(VectorIndexKind kind, VectorQuantization quantization, int dimensions)
@@ -56,7 +56,7 @@ public abstract class SearchTests(string tokenizer) {
     [Fact]
     public async Task AFilteredNearestNeighborCanLieBeyondEveryUnfilteredCandidate() {
         CancellationToken token = TestContext.Current.CancellationToken;
-        StoreAddress address = await AddressAsync(Points(VectorIndexKind.Hnsw, VectorQuantization.Float32, 8));
+        StoreAddress address = await AddressAsync(Points(index, quantization, dimensions: 8));
         await using Store store = await address.Open(Now).RunAsync(token);
         Seq<Point> points = toSeq(Enumerable.Range(1, 64).Select(static id => new Point(id, id >= 60, new float[] { id, 0, 0, 0, 0, 0, 0, 0 })));
         _ = await store.Run(Tables.Write(WriteMode.Insert, points)).RunAsync(token);
@@ -104,7 +104,7 @@ public abstract class SearchTests(string tokenizer) {
     [InlineData(float.NegativeInfinity)]
     [InlineData(float.PositiveInfinity)]
     public async Task NonFiniteCoordinatesAreRefusedBeforeRanking(float coordinate) {
-        StoreAddress address = await AddressAsync(Points(VectorIndexKind.Hnsw, VectorQuantization.Float32, 2));
+        StoreAddress address = await AddressAsync(Points(index, quantization, dimensions: 2));
         await using Store store = await address.Open(Now).RunAsync(TestContext.Current.CancellationToken);
         _ = Expect.FailedReason(store.Check(SearchIndex.Query<Point>(new SearchMode.Vector(new float[] { 1, coordinate }), 1)), StorageReason.Invalid);
     }

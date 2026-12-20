@@ -24,25 +24,25 @@
 
     <Target Name="ResolveRhinoToolbarBuild" DependsOnTargets="ResolvePackageAssets">
         <ItemGroup Condition="'$(RhinoToolbarSdkDirectory)' == ''">
-            <_RhinoToolbarSdkAssembly Include="@(RuntimeCopyLocalItems->WithMetadataValue('NuGetPackageId', 'RhinoCommon'))" />
-            <_RhinoToolbarSdkAssembly Include="@(ResolvedCompileFileDefinitions->WithMetadataValue('NuGetPackageId', 'RhinoCommon'))" />
+            <_RhinoToolbarReference Include="@(RuntimeCopyLocalItems->WithMetadataValue('NuGetPackageId', 'RhinoCommon'))" />
+            <_RhinoToolbarReference Include="@(ResolvedCompileFileDefinitions->WithMetadataValue('NuGetPackageId', 'RhinoCommon'))" />
         </ItemGroup>
         <ItemGroup Condition="'$(RhinoToolbarSdkDirectory)' != ''">
-            <_RhinoToolbarSdkAssembly Include="$(RhinoToolbarSdkDirectory)/RhinoCommon.dll;$(RhinoToolbarSdkDirectory)/Rhino.UI.dll;$(RhinoToolbarSdkDirectory)/Eto.dll" />
+            <_RhinoToolbarReference Include="$(RhinoToolbarSdkDirectory)/RhinoCommon.dll;$(RhinoToolbarSdkDirectory)/Rhino.UI.dll;$(RhinoToolbarSdkDirectory)/Eto.dll" />
         </ItemGroup>
+        <ItemGroup>
+            <_RhinoToolbarReference Include="@(ReferenceCopyLocalPaths->WithMetadataValue('Extension', '.dll'));@(ReferencePath);@(ReferenceCopyLocalPaths->WithMetadataValue('AssetType', 'native'))" />
+            <_RhinoToolbarTool Include="@(RhinoToolbarWriter);@(RhinoToolbarWriter->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json')" />
+        </ItemGroup>
+        <WriteLinesToFile File="$(_RhinoToolbarReferences)" Lines="@(_RhinoToolbarReference->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
         <PropertyGroup>
             <_RhinoToolbarOutput Condition="!Exists('$(_RhinoToolbarFile)') and Exists('$(_RhinoToolbarAbsent)')">$(_RhinoToolbarAbsent)</_RhinoToolbarOutput>
             <_RhinoToolbarOutput Condition="'$(_RhinoToolbarOutput)' == ''">$(_RhinoToolbarFile)</_RhinoToolbarOutput>
         </PropertyGroup>
     </Target>
 
-    <Target Name="WriteRhinoToolbars" AfterTargets="CoreCompile" DependsOnTargets="ResolveRhinoToolbarBuild" Condition="'$(_HasRhinoToolbars)' == 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="@(IntermediateAssembly);@(_RhinoToolbarSdkAssembly);@(ReferencePath);@(ReferenceCopyLocalPaths);@(RhinoToolbarWriter);@(RhinoToolbarWriter->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json');$(MSBuildProjectFullPath);$(MSBuildThisFileFullPath)" Outputs="$(_RhinoToolbarOutput)">
-        <WriteLinesToFile File="$(_RhinoToolbarReferences)" Lines="@(_RhinoToolbarSdkAssembly->'%(FullPath)');@(ReferenceCopyLocalPaths->WithMetadataValue('Extension', '.dll')->'%(FullPath)');@(ReferencePath->'%(FullPath)');@(ReferenceCopyLocalPaths->WithMetadataValue('AssetType', 'native')->'%(FullPath)')" Overwrite="true" WriteOnlyWhenDifferent="true" />
-        <ItemGroup>
-            <_RhinoToolbarRuntime Include="@(ReferenceCopyLocalPaths->WithMetadataValue('Filename', 'LanguageExt.Core')->WithMetadataValue('Extension', '.dll'))" /> <!-- The writer's entry runs on LanguageExt before its load context reads the plug-in references, so the plug-in's copy sits beside it -->
-            <_RhinoToolbarRuntime Include="@(ReferencePath->WithMetadataValue('Filename', 'LanguageExt.Core'))" Condition="'@(_RhinoToolbarRuntime)' == ''" />
-        </ItemGroup>
-        <Copy SourceFiles="@(RhinoToolbarWriter);@(RhinoToolbarWriter->'%(RootDir)%(Directory)%(Filename).runtimeconfig.json');@(_RhinoToolbarRuntime)" DestinationFolder="$(_RhinoToolbarTools)" SkipUnchangedFiles="true" />
+    <Target Name="WriteRhinoToolbars" AfterTargets="CoreCompile" DependsOnTargets="ResolveRhinoToolbarBuild" Condition="'$(_HasRhinoToolbars)' == 'true' and '$(DesignTimeBuild)' != 'true'" Inputs="@(IntermediateAssembly);@(_RhinoToolbarReference);$(_RhinoToolbarReferences);@(_RhinoToolbarTool);$(MSBuildAllProjects);$(MSBuildThisFileFullPath)" Outputs="$(_RhinoToolbarOutput)">
+        <Copy SourceFiles="@(_RhinoToolbarTool)" DestinationFolder="$(_RhinoToolbarTools)" SkipUnchangedFiles="true" />
         <Exec Command="&quot;$(_RhinoToolbarHost)&quot; &quot;@(RhinoToolbarWriter->'$(_RhinoToolbarTools)%(Filename)%(Extension)')&quot; &quot;$(MSBuildProjectFullPath)&quot; &quot;@(IntermediateAssembly->'%(FullPath)')&quot; &quot;$(_RhinoToolbarFile)&quot; &quot;$(_RhinoToolbarReferences)&quot;" StandardOutputImportance="low" />
         <Touch Files="$(_RhinoToolbarAbsent)" AlwaysCreate="true" Condition="!Exists('$(_RhinoToolbarFile)')" />
         <Delete Files="$(_RhinoToolbarAbsent)" Condition="Exists('$(_RhinoToolbarFile)') and Exists('$(_RhinoToolbarAbsent)')" />
@@ -54,7 +54,7 @@
             <FileWrites Include="$(_RhinoToolbarReferences)" Condition="Exists('$(_RhinoToolbarReferences)')" />
             <FileWrites Include="$(_RhinoToolbarFile)" Condition="Exists('$(_RhinoToolbarFile)')" />
             <FileWrites Include="$(_RhinoToolbarAbsent)" Condition="Exists('$(_RhinoToolbarAbsent)')" />
-            <FileWrites Include="$(_RhinoToolbarTools)*" />
+            <FileWrites Include="@(_RhinoToolbarTool->'$(_RhinoToolbarTools)%(Filename)%(Extension)')" />
         </ItemGroup>
     </Target>
 </Project>

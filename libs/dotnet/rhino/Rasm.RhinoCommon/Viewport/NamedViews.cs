@@ -329,7 +329,7 @@ public sealed class NamedViews : NamedTable {
             (view, scaling) => Moved(view, scaling) >> Saved(doc, view.Name, view, nameof(NamedChange.Import)));
 
     private static IO<Unit> Archived(RhinoDoc doc, Seq<NamedEntry> entries, File3dm archive)
-        => entries.MapM(entry => Read(doc, entry.Name, view => IO.lift(() => archive.AllNamedViews.Add(view)))).Map(unit);
+        => entries.IterM(entry => Read(doc, entry.Name, view => IO.lift(() => archive.AllNamedViews.Add(view))));
 
     private static IO<Unit> Moved(ViewInfo view, Transform xform)
         => from dilation in IO.lift(Dilation(xform))

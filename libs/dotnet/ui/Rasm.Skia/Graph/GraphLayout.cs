@@ -4,7 +4,6 @@ using GraphShape;
 using GraphShape.Algorithms.Layout;
 using GraphShape.Algorithms.OverlapRemoval;
 using QuikGraph;
-using Rasm.Skia.Controls;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Layout;
 using Rasm.Skia.Plotting;
@@ -86,6 +85,9 @@ public sealed class SolvedGraphLayout {
         PortIndex = SpatialIndex.Of(toSeq(ports.Values).Map(static port => (SKRect.Create(port.Anchor, SKSize.Empty), port.Socket)));
         WireIndex = SpatialIndex.Of(toSeq(wires.Values).Choose(static wire => wire is RoutedWire.Routed routed
             ? Some((SKRect.Inflate(routed.Bounds, routed.HitRadius, routed.HitRadius), routed)) : None));
+        Unrouted = toSeq(wires.Values).OfType<RoutedWire.NoRoute>().SelectMany(static wire =>
+            wire.From.Node == wire.To.Node ? Seq((wire.From.Node, wire)) : Seq((wire.From.Node, wire), (wire.To.Node, wire)))
+            .ToLookup(static entry => entry.Node, static entry => entry.wire);
         Bounds = GraphBounds.Enclosing(Shown.Map(static placed => placed.Box) + Frames.Map(static frame => frame.Box));
     }
 
@@ -93,6 +95,7 @@ public sealed class SolvedGraphLayout {
     internal HashMap<Key, Wire> Connections { get; }
     internal ILookup<Socket, Wire> Attached { get; }
     internal HashMap<Key, int> Degrees { get; }
+    private ILookup<Key, RoutedWire.NoRoute> Unrouted { get; }
 
     public long Revision => Snapshot.Revision;
     public HashMap<Key, Vector2> Positions { get; }
@@ -111,12 +114,9 @@ public sealed class SolvedGraphLayout {
     public Seq<PlacedGraphNode> VisibleNodes(SKRect viewport)
         => NodeIndex.Query(viewport).Choose(Nodes.Find).Strict();
 
-    public Seq<RoutedWire> VisibleWires(SKRect viewport) {
-        HashSet<Key> visibleNodes = toHashSet(NodeIndex.Query(viewport));
-        HashSet<Key> seen = toHashSet(WireIndex.Query(viewport).Map(static routed => routed.WireId));
-        return toSeq(Wires.Values).Filter(wire => seen.Contains(wire.WireId)
-            || (wire is RoutedWire.NoRoute && (visibleNodes.Contains(wire.From.Node) || visibleNodes.Contains(wire.To.Node)))).Strict();
-    }
+    public Seq<RoutedWire> VisibleWires(SKRect viewport)
+        => WireIndex.Query(viewport).Map<RoutedWire>(static wire => wire) +
+            toSeq(NodeIndex.Query(viewport).AsEnumerable().SelectMany(key => Unrouted[key]).DistinctBy(static wire => wire.WireId)).Map<RoutedWire>(static wire => wire);
 
     public Option<Key> HitNode(Vector2 world, float slop = 0f, Option<SKRect> clip = default)
         => Probe(world, slop, clip).Bind(box => NodeIndex.QueryEntries(box).Rev()
@@ -159,15 +159,14 @@ public static class GraphBounds {
 
     public static HashMap<Key, Vector2> Distributed(HashMap<Key, SKRect> boxes, Seq<Key> targets, PhysicalAxis axis) {
         Seq<(Key Key, SKRect Box)> ordered = toSeq(Targets(boxes, targets).OrderBy(item => axis.Of(item.Box.Location))).Strict();
-        if (ordered.Count <= 2)
-            return toHashMap(ordered.Map(static item => (item.Key, new Vector2(item.Box.Left, item.Box.Top))));
+        return ordered.Count <= 2 ? toHashMap(ordered.Map(static item => (item.Key, new Vector2(item.Box.Location.X, item.Box.Location.Y)))) : Placed();
 
-        float start = axis.Of(ordered[0].Box.Location);
-        float end = axis.End(ordered[^1].Box);
-        float totalExtent = ordered.Sum(item => axis.Of(item.Box.Size));
-        float gap = (end - start - totalExtent) / (ordered.Count - 1);
-        Seq<float> positions = ordered.Scan(start, (cursor, item) => cursor + axis.Of(item.Box.Size) + gap);
-        return toHashMap(ordered.Zip(positions, (item, at) => (item.Key, axis.With(item.Box.Location, at))));
+        HashMap<Key, Vector2> Placed() {
+            float start = axis.Of(ordered[0].Box.Location);
+            float gap = (axis.End(ordered[^1].Box) - start - ordered.Sum(item => axis.Of(item.Box.Size))) / (ordered.Count - 1);
+            return toHashMap(ordered.Zip(ordered.Scan(start, (cursor, item) => cursor + axis.Of(item.Box.Size) + gap),
+                (item, at) => (item.Key, axis.With(item.Box.Location, at))));
+        }
     }
 
     private static Seq<(Key Key, SKRect Box)> Targets(HashMap<Key, SKRect> boxes, Seq<Key> targets)
@@ -251,9 +250,9 @@ internal sealed record LayoutRequest(
                 : raw;
             return new PlacedFrame(group.Frame, frame, group.Frame.Collapsed, group.Members);
         })).Strict();
-        HashMap<Key, SKRect> collapsed = frames.Filter(static frame => frame.Collapsed)
-            .Bind(static frame => frame.Members.Map(member => (member, frame.Box)))
-            .Fold(HashMap<Key, SKRect>(), static (map, pair) => map.TryAdd(pair.member, pair.Box));
+        HashMap<Key, PlacedFrame> collapsed = frames.Filter(static frame => frame.Collapsed)
+            .Bind(static frame => frame.Members.Map(member => (member, frame)))
+            .Fold(HashMap<Key, PlacedFrame>(), static (map, pair) => map.TryAdd(pair.member, pair.frame));
 
         Seq<PlacedGraphNode> nodes = Snapshot.Nodes.Map(node => {
             SKRect box = boxes[node.Key];
@@ -271,7 +270,7 @@ internal sealed record LayoutRequest(
         }).Strict();
 
         HashMap<Socket, PortAnchor> ports = nodes.Bind(node => collapsed.Find(node.Node.Key).Match(
-            Some: frame => node.Ports.Map(port => port with { Anchor = At(frame, port.Unit) }),
+            Some: frame => node.Ports.Map(port => port with { Anchor = At(frame.Box, port.Unit), CollapsedFrame = frame.Frame.Key }),
             None: () => node.Ports)).Fold(HashMap<Socket, PortAnchor>(), static (map, port) => map.TryAdd(port.Socket, port));
         Seq<ObstacleBox> solids = nodes.Filter(static node => !node.HiddenByCollapsedGroup).Map(static node => new ObstacleBox(node.Node.Key, node.Box))
             + frames.Filter(static frame => frame.Collapsed).Map(static frame => new ObstacleBox(frame.Frame.Key, frame.Box));
@@ -382,7 +381,7 @@ public sealed class GraphLayoutSession : IDisposable {
 
     public SolvedGraphLayout Resolve(
         GraphSnapshot snapshot, Vector2 cell, PlotPlane plane, PhysicalAxis flow,
-        Option<HashMap<Key, Vector2>> explicitPositions, GraphLayoutOptions options, Action? onSolved = null) {
+        Option<HashMap<Key, Vector2>> explicitPositions, GraphLayoutOptions options, Option<Action> onSolved = default) {
         LayoutRequest request = GraphLayoutSolver.Request(snapshot, cell, plane, flow, explicitPositions, options);
         lock (_gate) {
             if (request.TryGetCached(out SolvedGraphLayout? hit) && hit is not null) {
@@ -392,24 +391,32 @@ public sealed class GraphLayoutSession : IDisposable {
                 _current = request.Solve();
             } else if (!_shutdown.IsCancellationRequested && _pending != request) {
                 _pending = request;
-                _ = Task.Run(() => {
-                    lock (_gate)
-                        if (!ReferenceEquals(_pending, request))
-                            return;
-
-                    SolvedGraphLayout solved = request.Solve();
-                    lock (_gate) {
-                        if (!ReferenceEquals(_pending, request))
-                            return;
-                        _pending = null;
-                        _current = solved;
-                    }
-
-                    onSolved?.Invoke();
-                }, _shutdown.Token);
+                _ = Task.Run(Publish, _shutdown.Token);
             }
 
             return _current;
+        }
+
+        void Publish() {
+            try {
+                lock (_gate)
+                    if (!ReferenceEquals(_pending, request))
+                        return;
+
+                SolvedGraphLayout solved = request.Solve();
+                lock (_gate) {
+                    if (!ReferenceEquals(_pending, request))
+                        return;
+                    _pending = null;
+                    _current = solved;
+                }
+            } finally {
+                lock (_gate)
+                    if (ReferenceEquals(_pending, request))
+                        _pending = null;
+            }
+
+            onSolved.Iter(static notify => notify());
         }
     }
 

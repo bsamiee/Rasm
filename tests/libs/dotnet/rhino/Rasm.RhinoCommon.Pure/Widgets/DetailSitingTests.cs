@@ -1,4 +1,4 @@
-using Rasm.RhinoCommon.Widgets;
+using Rasm.RhinoCommon.Widgets.Details;
 using Rhino.Geometry;
 using Xunit;
 

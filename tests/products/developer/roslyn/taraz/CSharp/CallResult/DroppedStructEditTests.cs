@@ -1,10 +1,9 @@
-using Microsoft.CodeAnalysis.Testing;
 using Taraz.CSharp;
 using Xunit;
 
 namespace Taraz.Tests.CSharp.CallResult;
 
-public sealed class DroppedStructEditTests : CodeFixVerifier<DroppedStructEditRule, CSharpCodeFix, CSharpCodeFixTest<DroppedStructEditRule, CSharpCodeFix>, DefaultVerifier> {
+public sealed class DroppedStructEditTests : CSharpRuleTest<DroppedStructEditRule> {
     [Fact]
     public Task ReportsAWritingStructMethodCalledOnACopy()
         => VerifyAnalyzerAsync(

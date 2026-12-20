@@ -3,7 +3,7 @@ using System.Runtime.CompilerServices;
 using Arches.Commands;
 using Arches.Masonry;
 using Arches.Profiles;
-using Arches.Widgets;
+using Arches.Viewport;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Display.Conduits;
 using Rasm.RhinoCommon.Documents.Editing;
@@ -107,8 +107,8 @@ internal abstract class ArchesPlugIn : IDefined<PlugInDefinition> {
         Commands = toSeq(ArchFamily.Items).Map(static family => ArchPlacement.Definitions[family]) + ArchIncrements.Definition.Cons(s_actions),
         Load = [
             ArchIncrements.Load,
-            DocumentEvents.Each(static doc => ArchState.Follow(doc) >> RetainLooks(doc)),
-            ArchParts.Definition.Show(new WidgetSource<ArchState>.Following(
+            DocumentEvents.Each(static doc => Arch.Definition.Observe(doc) >> RetainLooks(doc)),
+            ArchWidget.Definition.Show(new WidgetSource<ArchState>.Following(
                 static owner => Arch.Definition.State(owner).IsSucc,
                 static (doc, id) => new WidgetSource<ArchState>.State(ArchState.Selected(doc, Some(id)), new WidgetHost.Overlay { Document = Some(doc), Owner = Some(id) }) {
                     Presence = IO.pure(WidgetPresence.Shown with { Waits = true }),

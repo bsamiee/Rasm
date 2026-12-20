@@ -19,6 +19,14 @@ internal sealed class ComparerContracts(CompilationStart host) {
     private readonly ImmutableArray<ISymbol> _defaults = host.Members(
         "P:System.Collections.Generic.EqualityComparer`1.Default", "P:System.Collections.Generic.Comparer`1.Default", "P:System.StringComparer.Ordinal");
 
+    internal static ImmutableArray<IOperation> Operands(IInvocationOperation call)
+        => (call.Instance, Argument(call, 0), Argument(call, 1)) switch {
+            ( { } receiver, { } other, null) => [receiver, other],
+            ( { Type.SpecialType: SpecialType.System_String } text, { } other, _) => [text, other],
+            (_, { } left, { } right) => [left, right],
+            _ => [],
+        };
+
     internal bool IsDefault(IOperation comparer) => SkipConversions(comparer) is IMemberReferenceOperation { Member: var member } && IsOneOf(member, _defaults);
 
     internal IArgumentOperation? ComparerArgument(IEnumerable<IArgumentOperation> arguments)
@@ -106,7 +114,7 @@ public sealed class ValueEqualityRule() : CompilationStartAnalyzer(Descriptors.V
                 ITupleBinaryOperation tuples => NonNullTypes(tuples.LeftOperand, tuples.RightOperand),
                 IInvocationOperation { TargetMethod: var method } call
                     when (method.Name is nameof(Equals) || !method.ExplicitInterfaceImplementations.IsEmpty) && OverriddenOrImplementedMembers(method).Any(member => IsOneOf(member, _equals))
-                    => NonNullTypes([.. call.Arguments.Select(static argument => argument.Value), .. call.Instance is { } instance ? [instance] : ImmutableArray<IOperation>.Empty]),
+                    => NonNullTypes(ComparerContracts.Operands(call)),
                 IInvocationOperation { Instance: IPropertyReferenceOperation { Property: var property }, Arguments: var arguments } when IsOneOf(property, _defaultComparers)
                     => NonNullTypes([.. arguments.Select(static argument => argument.Value)]),
                 IInvocationOperation { Instance.Type: INamedTypeSymbol { TypeArguments: [var key, ..] } collection } when IsOneOf(collection, _hashedCollections) => [key],

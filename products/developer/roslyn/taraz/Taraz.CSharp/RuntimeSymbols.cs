@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Concurrent;
 using System.Collections.Immutable;
 using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.FlowAnalysis;
 using Microsoft.CodeAnalysis.Operations;
 using Taraz.CSharp.LanguageExt;
 
@@ -171,25 +172,41 @@ internal sealed class RuntimeSymbols(CompilationStart host) {
 
     // --- [VALUES]
 
+    internal int IntegerBits(ITypeSymbol? type)
+        => type?.SpecialType switch {
+            SpecialType.System_SByte => 7,
+            SpecialType.System_Byte => 8,
+            SpecialType.System_Int16 => 15,
+            SpecialType.System_UInt16 or SpecialType.System_Char => 16,
+            SpecialType.System_Int32 => 31,
+            SpecialType.System_UInt32 => 32,
+            SpecialType.System_Int64 or SpecialType.System_IntPtr => 63,
+            SpecialType.System_UInt64 or SpecialType.System_UIntPtr => 64,
+            _ when IsSame(type, Int128) => 127,
+            _ when IsSame(type, UInt128) => 128,
+            _ => 0,
+        };
+
     internal static bool IsTotal(IOperation expression)
-        => expression.DescendantsAndSelf().All(static operation => operation.ConstantValue.HasValue || operation switch {
+        => expression.ConstantValue.HasValue || expression switch {
             ILocalReferenceOperation { Local.RefKind: RefKind.None } or IParameterReferenceOperation { Parameter.RefKind: RefKind.None }
-                or IDefaultValueOperation or ITypeOfOperation or ISizeOfOperation or IParenthesizedOperation or ITupleOperation or IConditionalOperation or ICoalesceOperation => true,
+                or IInstanceReferenceOperation or IDefaultValueOperation or ITypeOfOperation or ISizeOfOperation or INameOfOperation => true,
             IConversionOperation {
-                OperatorMethod: null, IsChecked: false, Conversion: { IsIdentity: true } or { IsImplicit: true },
-                Operand.Type.TypeKind: not TypeKind.Dynamic,
-            } => true,
-            IUnaryOperation { OperatorMethod: null, IsChecked: false, Type: { TypeKind: not TypeKind.Dynamic, SpecialType: not SpecialType.System_Decimal } } => true,
+                OperatorMethod: null, IsChecked: false, Conversion: { IsUnion: false, IsImplicit: var implicitConversion }, IsTryCast: var tryCast,
+                Operand: { Type.TypeKind: not TypeKind.Dynamic } source,
+            } => (implicitConversion || tryCast) && IsTotal(source),
+            IUnaryOperation { OperatorMethod: null, IsChecked: false, Type: { TypeKind: not TypeKind.Dynamic, SpecialType: not SpecialType.System_Decimal }, Operand: var operand }
+                => IsTotal(operand),
             IBinaryOperation {
                 OperatorKind: BinaryOperatorKind.Add, OperatorMethod: null,
                 LeftOperand.Type.SpecialType: SpecialType.System_String, RightOperand.Type.SpecialType: SpecialType.System_String,
-            } => true,
-            IBinaryOperation {
+            } or IBinaryOperation {
                 OperatorMethod: null, IsChecked: false, OperatorKind: not (BinaryOperatorKind.Divide or BinaryOperatorKind.Remainder),
                 Type: { TypeKind: not TypeKind.Dynamic, SpecialType: not (SpecialType.System_Decimal or SpecialType.System_String) },
-            } => true,
+            } or IParenthesizedOperation or ICoalesceOperation { ValueConversion.IsIdentity: true } or ITupleOperation or IConditionalOperation or IIsTypeOperation or IIsNullOperation
+                => expression.ChildOperations.All(IsTotal),
             _ => false,
-        });
+        };
 
     internal bool IsPlainData(ITypeSymbol? type)
         => type switch {

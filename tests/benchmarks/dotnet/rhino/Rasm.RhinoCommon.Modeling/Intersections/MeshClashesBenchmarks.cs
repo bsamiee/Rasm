@@ -1,6 +1,8 @@
 using BenchmarkDotNet.Attributes;
 using Rasm.Benchmarking;
+using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Modeling.Intersections;
+using Rasm.Traversals;
 using Rhino.Geometry.Intersect;
 
 namespace Rasm.RhinoCommon.Modeling.Benchmarks.Intersections;
@@ -16,9 +18,9 @@ public enum ClashDensity {
 
 [BenchmarkCategory("Intersections")]
 public class MeshClashesBenchmarks {
-    private Seq<Mesh> _meshes;
+    private RhinoBenchHost.Scope? _scope;
     private IO<Seq<MeshClash>>? _clashes;
-    private ulong _expected;
+    private IO<Unit>? _verify;
 
     [Params(64, 256, 1_024, 4_096)]
     public int Meshes { get; init; }
@@ -26,49 +28,38 @@ public class MeshClashesBenchmarks {
     [ParamsAllValues]
     public ClashDensity Density { get; init; }
 
+    [BenchmarkCancellation]
+    public CancellationToken Cancellation { get; init; }
+
     [GlobalSetup]
     public void Prepare() {
         bool paired = Density is ClashDensity.Paired;
-        _meshes = toSeq(DeterministicFixtures.CreateClosedMeshBoxes(paired ? Meshes / 2 : Meshes, subdivisions: 2, perturbation: 0d));
-        try {
-            _meshes = paired ? _meshes + _meshes.Map(static mesh => {
-                Mesh copy = mesh.DuplicateMesh();
-                DigestValidator.Require(nameof(Density), copy.Translate(new Vector3d(0.75d, 0.5d, 0.25d)));
-                return copy;
-            }).Strict() : _meshes;
-            _clashes = new MeshClashes(ModelGrid.Model.Absolute) { MaximumEvents = Meshes }
-                .Run(new Sets<Mesh>.Within(_meshes));
-            _expected = Digest();
-        } catch {
-            Release();
-            throw;
-        }
+        IO<Seq<Mesh>> setup =
+            from originals in Scopes.Acquired(IO.lift(() => toSeq(DeterministicFixtures.CreateClosedMeshBoxes(paired ? Meshes / 2 : Meshes, subdivisions: 2, perturbation: 0d))))
+            from copies in paired
+                ? originals.MapM(static mesh => use(mesh.DuplicateMesh).Bind(copy =>
+                    IO.lift(() => DigestValidator.Require(nameof(Density), copy.Translate(new Vector3d(0.75d, 0.5d, 0.25d)))).Map(_ => copy)))
+                : IO.pure(Seq<Mesh>())
+            select originals + copies;
+        _scope = RhinoBenchHost.OpenSession(setup, (meshes, cancellation) => {
+            _clashes = new MeshClashes(ModelGrid.Model.Absolute) { MaximumEvents = Meshes }.Run(new Sets<Mesh>.Within(meshes));
+            ulong expected = Digest(meshes, RhinoBenchHost.Run(_clashes, cancellation));
+            _verify = _clashes.Bind(found => IO.lift(() => DigestValidator.RequireEqual(nameof(Find), expected, Digest(meshes, found))));
+        }, Cancellation).Scope;
     }
 
     [Benchmark]
-    public Seq<MeshClash> Find() => RhinoBenchHost.Run(DigestValidator.Required(_clashes), CancellationToken.None);
+    public Seq<MeshClash> Find() => DigestValidator.Required(_scope).Run(DigestValidator.Required(_clashes));
 
     [GlobalCleanup]
-    public void Verify() {
-        try {
-            DigestValidator.RequireEqual(nameof(Find), _expected, Digest());
-        } finally {
-            Release();
-        }
-    }
+    public void Verify() => RhinoBenchHost.CloseSession(ref _scope, _verify);
 
-    private void Release() {
-        _meshes.Iter(static mesh => mesh.Dispose());
-        _meshes = [];
-    }
-
-    private ulong Digest() {
-        Seq<MeshClash> found = Find();
+    private ulong Digest(Seq<Mesh> meshes, Seq<MeshClash> found) {
         int pairs = Density switch {
             ClashDensity.Paired => Meshes / 2,
             ClashDensity.Disjoint => 0,
         };
-        HashMap<Mesh, int> indices = toHashMap(_meshes.Map(static (mesh, index) => (mesh, index)));
+        HashMap<Mesh, int> indices = toHashMap(meshes.Map(static (mesh, index) => (mesh, index)));
         DigestValidator.Require(nameof(Find), found.Count == pairs && found.ForAll(static clash => clash.ClashPoint.IsValid)
             && found.Map(clash => {
                 int a = indices[clash.MeshA];

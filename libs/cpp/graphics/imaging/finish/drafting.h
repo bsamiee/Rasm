@@ -3,6 +3,10 @@
 #include "../../shading/primitives.h"
 #include "../../shading/projections.h"
 
+#ifdef __METAL_VERSION__
+#include "graphics/shading/lines.h"
+#endif
+
 // --- [MODELS] --------------------------------------------------------------------------
 
 typedef struct Surface_print {
@@ -14,6 +18,9 @@ typedef struct Surface_print {
     uint32_t dots;
     uint32_t has_normals;
     metal_print_projection projection;
+#ifdef __METAL_VERSION__
+    auto mark() const constant -> metal_surface_mark_code { return dots != 0U ? metal_surface_mark_code_dots : metal_surface_mark_code_hatch; }
+#endif
 } Surface_print;
 
 typedef struct Isoline_band {

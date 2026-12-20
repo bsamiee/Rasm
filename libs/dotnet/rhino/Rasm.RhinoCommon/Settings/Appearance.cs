@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Eto.Drawing;
 using Eto.Forms;
 using Rasm.RhinoCommon.Documents;
+using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.Skia.Editing;
 using Rhino;
@@ -57,7 +58,7 @@ public static class Appearance {
     private const string IToolbarSettings = "Rhino.UI.Internal.TabPanels.IToolbarSettings, Rhino.UI";
     private const string ToolbarButtonSettings = "Rhino.UI.Internal.TabPanels.ToolbarButtonSettings, Rhino.UI";
     private const string TabPanelDockSites = "Rhino.UI.Internal.TabPanels.TabPanelDockSites, Rhino.UI";
-    private const string PresentationStyleCallback = "Rhino.UI.Internal.DockBars.CommandLine.GetPresentationStyle";
+    private static readonly NamedCallback s_presentationStyle = new("Rhino.UI.Internal.DockBars.CommandLine.GetPresentationStyle");
 
     private static object ToolbarButtons => Buttons(Instance(owner: null));
 
@@ -115,14 +116,9 @@ public static class Appearance {
 
     // --- [MODES]
 
-    public static Preference<bool> DarkMode { get; } =
-        Preference.Of(
-            IO.lift(static () => HostUtils.RunningInDarkMode).OnMainThread,
-            static dark => Calls.Accepted(() => dark switch {
-                true => AppearanceSettings.SetToDarkMode(),
-                false => AppearanceSettings.SetToLightMode(),
-            }).OnMainThread,
-            Some(AppSettings.Changed));
+    public static Preference<bool> DarkMode { get; } = AppSettings.Of(
+        IO.lift(static () => HostUtils.RunningInDarkMode),
+        static dark => Calls.Accepted(() => dark ? AppearanceSettings.SetToDarkMode() : AppearanceSettings.SetToLightMode()));
 
     // --- [CHROME]
 
@@ -140,7 +136,7 @@ public static class Appearance {
                                Change(static () => AppearanceSettings.ShowViewportTitles, static value => AppearanceSettings.ShowViewportTitles = value, options.ViewportTitles),
                                Change(static () => AppearanceSettings.ShowOsnapBar, static value => AppearanceSettings.ShowOsnapBar = value, options.ObjectSnapBar),
                                Change(static () => AppearanceSettings.ShowSelectionFilterBar, static value => AppearanceSettings.ShowSelectionFilterBar = value, options.SelectionFilterBar),
-                               Change(static () => AppearanceSettings.ShowLayoutDropShadow, static value => AppearanceSettings.ShowLayoutDropShadow = value, options.LayoutShadow))
+                               AppSettings.ShowLayoutDropShadow.Swap(options.LayoutShadow))
                            select unit).OnMainThread,
         Some(AppSettings.Changed.PerTurn().Signal()));
 
@@ -166,44 +162,31 @@ public static class Appearance {
 
     // --- [PROMPT]
 
-    public static Preference<CommandPromptLocation> PromptLocation { get; } =
-        Preference.Of(
-            ReadPromptLocation(),
-            static location => from admitted in CommandMode($"_Location=_{location.Name}")
-                               from observed in ReadPromptLocation()
-                               from completed in IO.lift(Fault.Unless(observed == location, RhinoReason.Unfinished, (location, observed)))
-                               select unit,
-            Some(SettingsNode.Application.Saved));
+    public static Preference<CommandPromptLocation> PromptLocation { get; } = Prompt(
+        s_presentationStyle.Call<CommandPromptLocation>(static _ => { },
+            static args => args.TryGetInt("mode", out int mode) && CommandPromptLocation.TryGet(mode, out CommandPromptLocation? location) ? Some(location) : None)
+            .MapFail(static error => RhinoReason.Declined.IsCauseOf(error) ? Fault.Of(RhinoReason.Unsupported, s_presentationStyle.Name, inner: error) : error),
+        static location => $"_Location=_{location.Name}");
 
-    private static readonly Preference<Option<CommandPromptStyle>> s_promptStyle =
-        Stored<CommandPromptStyle>(SettingsNode.Options, nameof(CommandPromptStyle));
+    private static readonly Preference<Option<CommandPromptStyle>> s_promptStyle = Stored<CommandPromptStyle>(SettingsNode.Options, nameof(CommandPromptStyle));
 
-    public static Preference<CommandPromptStyle> PromptStyle { get; } =
-        Preference.Of(
-            ReadPromptStyle(),
-            static style => from known in IO.lift(Conversions.Known(style))
-                            from admitted in CommandMode($"_Style=_{known}")
-                            from observed in ReadPromptStyle()
-                            from completed in IO.lift(Fault.Unless(observed == known, RhinoReason.Unfinished, (known, observed)))
-                            select unit,
+    public static Preference<CommandPromptStyle> PromptStyle { get; } = Prompt(
+        s_promptStyle.Read.Bind(static stored => stored.Match(
+            Some: static style => IO.lift(Conversions.Known(style)),
+            None: static () => PromptLocation.Read.Map(static location => location.Style))),
+        static style => Conversions.Known(style).Map(static known => $"_Style=_{known}"));
+
+    private static Preference<T> Prompt<T>(IO<T> read, Func<T, Fin<string>> option) where T : notnull
+        => Preference.Of(read,
+            value => from admitted in IO.lift(option(value)).Bind(CommandMode)
+                     from observed in read
+                     from completed in IO.lift(Fault.Unless(Preference.Same(observed, value), RhinoReason.Unfinished, (value, observed)))
+                     select unit,
             Some(SettingsNode.Application.Saved));
 
     public static Preference<bool> AutocompleteCommands { get; } = Preference.Of(s_appearance, new Key.Named(nameof(AutocompleteCommands)), fallback: true);
 
     public static Preference<bool> FuzzyAutocomplete { get; } = Preference.Of(s_appearance, new Key.Named(nameof(FuzzyAutocomplete)), fallback: true);
-
-    private static IO<CommandPromptLocation> ReadPromptLocation()
-        => (from args in use(static () => new NamedParametersEventArgs())
-            from executed in IO.lift(() => Fault.Unless(HostUtils.ExecuteNamedCallback(PresentationStyleCallback, args), RhinoReason.Unsupported, PresentationStyleCallback))
-            from location in IO.lift(() => args.TryGetInt("mode", out int mode) && CommandPromptLocation.TryGet(mode, out CommandPromptLocation? held)
-                ? (Fin<CommandPromptLocation>)held
-                : Fault.Of(RhinoReason.Missing, PresentationStyleCallback))
-            select location).Bracket().OnMainThread;
-
-    private static IO<CommandPromptStyle> ReadPromptStyle()
-        => s_promptStyle.Read.Bind(static stored => stored.Match(
-            Some: static style => IO.lift(Conversions.Known(style)),
-            None: static () => ReadPromptLocation().Map(static location => location.Style)));
 
     private static IO<Unit> CommandMode(string option)
         => (from eligible in IO.lift(static () => (
@@ -303,34 +286,28 @@ public static class Appearance {
 
     // --- [ICONS]
 
-    public static Preference<int> TabIconSize { get; } =
-        Preference.Of(
-            Calls.Scoped(static () => Rhino.UI.Toolbar.TabSize.Height).OnMainThread,
-            static size => (IO.lift(() => Fault.Unless(size is >= IconMinimum and <= IconMaximum, RhinoReason.OutOfRange, size))
-                >> Calls.Scoped(() => TabPanelIconSize(owner: null, size))).OnMainThread,
-            Some(SettingsNode.Application.Saved));
+    public static Preference<int> TabIconSize { get; } = SizeSetting(
+        static () => Rhino.UI.Toolbar.TabSize.Height, static size => TabPanelIconSize(owner: null, size));
 
-    public static Preference<int> ToolBarImageSize { get; } =
-        Preference.Of(
-            Calls.Scoped(static () => Rhino.UI.Toolbar.BitmapSize.Height).OnMainThread,
-            static size => (IO.lift(() => Fault.Unless(size is >= IconMinimum and <= IconMaximum, RhinoReason.OutOfRange, size))
-                >> Calls.Scoped(() => { Rhino.UI.Toolbar.BitmapSize = new System.Drawing.Size(size, size); })
-                >> Calls.Scoped(static () => RefreshIcons(owner: null))).OnMainThread,
-            Some(SettingsNode.Application.Saved));
+    public static Preference<int> ToolBarImageSize { get; } = SizeSetting(
+        static () => Rhino.UI.Toolbar.BitmapSize.Height, static size => {
+            Rhino.UI.Toolbar.BitmapSize = new System.Drawing.Size(size, size);
+            RefreshIcons(owner: null);
+        });
 
-    public static Preference<int> ButtonPadding { get; } = Button(GetButtonPadding, SetButtonPadding, PaddingMinimum, PaddingMaximum);
+    public static Preference<int> ButtonPadding { get; } = SizeSetting(
+        static () => GetButtonPadding(ToolbarButtons), static size => SetButtonPadding(ToolbarButtons, size), PaddingMinimum, PaddingMaximum);
 
-    public static Preference<int> PanelButtonSize { get; } = Button(GetPanelButtonSize, SetPanelButtonSize, IconMinimum, PanelIconMaximum);
+    public static Preference<int> PanelButtonSize { get; } = SizeSetting(
+        static () => GetPanelButtonSize(ToolbarButtons), static size => SetPanelButtonSize(ToolbarButtons, size), maximum: PanelIconMaximum);
 
     public static Preference<Option<int>> OSnapIconSize { get; } = Stored<int>(SettingsNode.Application);
 
     public static Preference<Option<int>> SelectionFilterIconSize { get; } = Stored<int>(SettingsNode.Application);
 
-    private static Preference<int> Button(Func<object, int> read, Action<object, int> write, int minimum, int maximum)
-        => Preference.Of(
-            Calls.Scoped(() => read(ToolbarButtons)).OnMainThread,
-            size => (IO.lift(() => Fault.Unless(size >= minimum && size <= maximum, RhinoReason.OutOfRange, size))
-                >> Calls.Scoped(() => write(ToolbarButtons, size))).OnMainThread,
+    private static Preference<int> SizeSetting(Func<int> read, Action<int> write, int minimum = IconMinimum, int maximum = IconMaximum)
+        => Preference.Of(Calls.Scoped(read).OnMainThread,
+            size => (IO.lift(Fault.Unless(size >= minimum && size <= maximum, RhinoReason.OutOfRange, size)) >> Calls.Scoped(() => write(size))).OnMainThread,
             Some(SettingsNode.Application.Saved));
 
     // --- [DENSITY]

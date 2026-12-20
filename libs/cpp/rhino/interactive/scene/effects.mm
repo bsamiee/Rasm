@@ -44,17 +44,17 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_field& field, c
         [encoder setFragmentBytes:&tint length:sizeof(tint) atIndex:2U];
         draw_surface(encoder, {corner(field.left, field.bottom), corner(field.right, field.bottom), corner(field.left, field.top), corner(field.right, field.top)});
     };
-    std::ranges::for_each(clip_xform_of(view), [&](const ON_Xform& clip) {
+    std::ranges::for_each(view.projection.clip, [&](const ON_Xform& clip) {
         const auto ready = render_pass_of(state, pipeline)
                                .and_then([&](const Render_pass& pass) { return pass.bound((__bridge id<MTLFunction>)field.program, occlusion); })
-                               .and_then([&](id<MTLRenderCommandEncoder> encoder) { return bind_rows(encoder, std::as_bytes(std::span{scalars})); });
+                               .and_then([&](id<MTLRenderCommandEncoder> encoder) { return bind_rows(encoder, std::as_bytes(std::span{scalars}), 1U); });
         std::ranges::for_each(ready, [&](id<MTLRenderCommandEncoder> encoder) { fill(clip, encoder); });
     });
 }
 
-auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
+auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, const ON_3dPoint& at, const Look& look, const View& view, CRhinoDisplayPipeline& pipeline) -> void {
     const auto& starts = reader.list().bursts;
-    const auto start = starts.find(burst.seed);
+    const auto start = starts.find({reader.part(), burst.seed});
     const auto& frame = reader.evaluation().frame;
     const auto progress =
         start != starts.end() && !reader.evaluation().complete && frame && burst.count > 0U ? std::optional{static_cast<float>(Clock::elapsed(start->second, frame->at) / burst.span)} : std::nullopt;
@@ -72,7 +72,7 @@ auto draw_effect(Scene& state, const Reader& reader, const rhino_burst& burst, c
         });
     };
     std::ranges::for_each(progress.and_then([](float elapsed) static { return elapsed < 1.0F ? std::optional{elapsed} : std::nullopt; }),
-        [&](float elapsed) { std::ranges::for_each(screen_point(view.device, pipeline.ModelTransform() * place_of(reader, burst.at)), [&](const ON_2dPoint& origin) { scatter(origin, elapsed); }); });
+        [&](float elapsed) { std::ranges::for_each(screen_point(view.device, pipeline.ModelTransform() * at), [&](const ON_2dPoint& origin) { scatter(origin, elapsed); }); });
 }
 
 }

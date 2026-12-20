@@ -21,7 +21,9 @@ public sealed record SensorGate(double WidthMillimeters, double HeightMillimeter
 }
 
 public closed record CameraLens {
-    public sealed record Parallel(double Extent, bool Reflected = false) : CameraLens;
+    public sealed record Parallel(double Extent, bool Reflected = false) : CameraLens {
+        public Vector3d Scale { get; init; } = new(1d, 1d, 1d);
+    }
 
     public sealed record Perspective(double Radians) : CameraLens;
 
@@ -51,29 +53,35 @@ public closed record CameraLens {
 
     internal Fin<Unit> Valid
         => this switch {
-            Parallel lens => Fault.Unless(lens.Extent is > 0d and < double.PositiveInfinity, RhinoReason.OutOfRange, lens),
+            Parallel lens => Fault.Unless(lens.Extent is > 0d and < double.PositiveInfinity && lens.Scale.IsValid
+                && double.Abs(lens.Scale.X) > RhinoMath.ZeroTolerance && double.Abs(lens.Scale.Y) > RhinoMath.ZeroTolerance
+                && lens.Scale.Z > RhinoMath.ZeroTolerance, RhinoReason.OutOfRange, lens),
             TwoPoint { Up.IsValid: false } lens => Fault.Of(RhinoReason.Invalid, lens.Up),
             Perspective or TwoPoint => Fault.Unless(RadiansOf.Exists(static angle => angle is > 0d and < double.Pi / 2d), RhinoReason.OutOfRange, this),
         };
 
     internal Fin<Unit> Project(ViewportInfo camera, double distance)
-        => (this is not Parallel { Reflected: true } && camera.GetViewScale() is [var x, var y, < 0d and var z]
-            ? Try.lift(() => camera.SetViewScale(x, y, -z)).Run()
-            : unit).Bind(_ => this switch {
-                Parallel parallel =>
-                    from changed in Fault.Unless(parallel.Reflected ? camera.ChangeToParallelReflectedProjection() : camera.ChangeToParallelProjection(symmetricFrustum: true),
-                        RhinoReason.Declined, parallel)
-                    let aspect = camera.FrustumAspect
-                    let width = parallel.Extent * double.Max(1d, aspect)
-                    let height = parallel.Extent * double.Max(1d, 1d / aspect)
-                    from framed in Fault.Unless(camera.SetFrustum(-width, width, -height, height, camera.FrustumNear, camera.FrustumFar), RhinoReason.Declined, (width, height))
-                    select framed,
-                Perspective perspective => Fault.Unless(camera.ChangeToPerspectiveProjection(distance, symmetricFrustum: true, camera.Camera35mmLensLength),
-                    RhinoReason.Declined, perspective)
-                    .Map(_ => ignore(camera.CameraAngle = perspective.Radians)),
-                TwoPoint twoPoint => Fault.Unless(camera.ChangeToTwoPointPerspectiveProjection(distance, twoPoint.Up, camera.Camera35mmLensLength), RhinoReason.Declined, twoPoint)
-                    .Map(_ => ignore(camera.CameraAngle = twoPoint.Radians)),
-            });
+        => this switch {
+            Parallel lens =>
+                from changed in Fault.Unless(camera.ChangeToParallelProjection(symmetricFrustum: true), RhinoReason.Declined, lens)
+                let aspect = camera.FrustumAspect
+                let width = lens.Extent * double.Max(1d, aspect)
+                let height = lens.Extent * double.Max(1d, 1d / aspect)
+                from framed in Fault.Unless(camera.SetFrustum(-width, width, -height, height, camera.FrustumNear, camera.FrustumFar), RhinoReason.Declined, (width, height))
+                from scaled in Try.lift(() => camera.SetViewScale(lens.Scale.X, lens.Scale.Y, lens.Reflected ? -lens.Scale.Z : lens.Scale.Z)).Run()
+                select scaled,
+            Perspective lens => Fault.Unless(camera.ChangeToPerspectiveProjection(distance, symmetricFrustum: true, camera.Camera35mmLensLength), RhinoReason.Declined, lens)
+                .Map(_ => ignore(camera.CameraAngle = lens.Radians)),
+            TwoPoint lens => Fault.Unless(camera.ChangeToTwoPointPerspectiveProjection(distance, lens.Up, camera.Camera35mmLensLength), RhinoReason.Declined, lens)
+                .Map(_ => ignore(camera.CameraAngle = lens.Radians)),
+        };
+
+    internal static CameraLens Of(ViewportInfo camera, Plane frame)
+        => camera.IsParallelProjection && camera.GetViewScale() is [var x, var y, var z]
+            ? new Parallel(camera.FrustumMinimumDiameter / 2d, z < 0d) { Scale = new Vector3d(x, y, double.Abs(z)) }
+            : camera.IsTwoPointPerspectiveProjection || (camera.IsCameraUpLocked && !camera.IsFrustumTopBottomSymmetric)
+                ? new TwoPoint(camera.CameraAngle, frame.YAxis)
+                : new Perspective(camera.CameraAngle);
 
     internal CameraLens Framing(FrustumWindow window)
         => this switch {
@@ -86,7 +94,7 @@ public closed record CameraLens {
 
     internal Option<T> Paired<T>(CameraLens other, Func<Parallel, Parallel, T> parallel, Func<Perspective, Perspective, T> perspective, Func<TwoPoint, TwoPoint, T> twoPoint)
         => this switch {
-            Parallel near => Optional(other as Parallel).Filter(far => far.Reflected == near.Reflected).Map(far => parallel(near, far)),
+            Parallel near => Optional(other as Parallel).Filter(far => far.Reflected == near.Reflected && near.Scale == far.Scale).Map(far => parallel(near, far)),
             Perspective near => Optional(other as Perspective).Map(far => perspective(near, far)),
             TwoPoint near => Optional(other as TwoPoint).Map(far => twoPoint(near, far)),
         };
@@ -100,18 +108,17 @@ public closed record CameraLens {
                     Func<double, Vector3d> turned = Turned(near.Up, far.Up);
                     return progress => new TwoPoint(double.Lerp(near.Radians, far.Radians, progress), turned(progress));
                 })
-            .IfNone(() => progress => progress switch {
-                > 0d => to,
-                _ => this,
-            });
+            .IfNone(() => progress => progress > 0d ? to : this);
 
     private static Func<double, Vector3d> Turned(Vector3d from, Vector3d to) {
-        Vector3d cross = Vector3d.CrossProduct(from, to);
-        double angle = Vector3d.VectorAngle(from, to);
-        Vector3d axis = cross.IsTiny() ? new Plane(Point3d.Origin, from).XAxis : cross;
-        return RhinoMath.IsValidDouble(angle)
-            ? progress => Transform.Rotation(progress * angle, axis, Point3d.Origin) * from
-            : static _ => Vector3d.Unset;
+        return from.Unitize() && to.Unitize() ? Turn() : static _ => Vector3d.Unset;
+
+        Func<double, Vector3d> Turn() {
+            Vector3d cross = Vector3d.CrossProduct(from, to);
+            double angle = double.Atan2(cross.Length, from * to);
+            Vector3d axis = cross.Unitize() ? cross : new Plane(Point3d.Origin, from).XAxis;
+            return progress => Transform.Rotation(progress * angle, axis, Point3d.Origin) * from;
+        }
     }
 }
 
@@ -121,7 +128,7 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
 
     public bool Matches(CameraPose other, Tolerances tolerances)
         => tolerances.Matches(Frame, other.Frame)
-        && (Target - other.Target).SquareLength <= tolerances.Absolute * tolerances.Absolute
+        && Target.DistanceTo(other.Target) <= tolerances.Absolute
         && Lens.Paired(
                 other.Lens,
                 parallel: (near, far) => double.Abs(near.Extent - far.Extent) <= tolerances.Absolute,
@@ -143,7 +150,8 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
             from frame in Fault.Unless(Quaternion.Slerp(start, nearest, progress).GetRotation(out Plane turned), RhinoReason.Invalid, progress).Map(_ => turned)
             let target = targets.PointAt(progress)
             let delta = offsets.PointAt(progress)
-            select new CameraPose(frame with { Origin = target + (frame.PointAt(delta.X, delta.Y, delta.Z) - frame.Origin) }, target, lens(progress));
+            let basis = frame with { Origin = target }
+            select new CameraPose(frame with { Origin = basis.PointAt(delta.X, delta.Y, delta.Z) }, target, lens(progress));
     }
 
     public Fin<Seq<CameraPose>> Frames(CameraPose to, int count, Func<double, double> progress) {
@@ -152,19 +160,18 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
             .Bind(_ => toSeq(MathNet.Numerics.Generate.LinearSpaced(count, 0d, 1d)).Traverse(share => at(progress(share))).As());
     }
 
-    private Point3d Local => Transform.PlaneToPlane(Frame with { Origin = Target }, Plane.WorldXY) * Frame.Origin;
+    private Point3d Local => (Frame with { Origin = Target }).RemapToPlaneSpace(Frame.Origin, out Point3d local) ? local : Point3d.Unset;
 
     // --- [CAMERAS]
 
     public Fin<CameraPose> Aimed(Point3d location, Point3d target, Vector3d up) {
         Vector3d back = location - target;
-        Vector3d across = Vector3d.CrossProduct(up, back);
-        Plane frame = across.IsTiny()
-            ? new Plane(location, back)
-            : new Plane(location, across, Vector3d.CrossProduct(back, across));
-        return Fault.Unless(location.IsValid && target.IsValid && back.IsValid && !back.IsTiny()
-                && up.IsValid && !up.IsTiny() && frame.IsValid, RhinoReason.Invalid, (location, target, up))
-            .Map(_ => this with { Frame = frame, Target = target });
+        return from valid in Fault.Unless(location.IsValid && target.IsValid && back.Unitize() && up.Unitize(), RhinoReason.Invalid, (location, target, up))
+               let across = Vector3d.CrossProduct(up, back)
+               let plane = Lens is CameraLens.TwoPoint ? new Plane(location, across, up)
+                   : across.IsTiny() ? new Plane(location, back) : new Plane(location, across, Vector3d.CrossProduct(back, across))
+               from frame in Conversions.Present(plane).ToFin(Fault.Of(RhinoReason.Invalid, (location, target, up)))
+               select this with { Frame = frame, Target = target, Lens = Lens is CameraLens.TwoPoint two ? two with { Up = frame.YAxis } : Lens };
     }
 
     internal CameraPose Rotated(Transform rotation)
@@ -179,8 +186,8 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
         => from valid in Fault.Unless(Frame.IsValid && Target.IsValid, RhinoReason.Invalid, (Frame, Target))
            from lens in Lens.Valid
            from unlocked in Try.lift(camera.UnlockCamera).Run()
-           from directed in Fault.Unless(camera.SetCameraDirection(-Frame.ZAxis), RhinoReason.Declined, Frame.ZAxis)
-           from aimed in Fault.Unless(camera.SetCameraUp(Frame.YAxis), RhinoReason.Declined, Frame.YAxis)
+           let turn = Transform.Rotation(camera.CameraX, camera.CameraY, camera.CameraZ, Frame.XAxis, Frame.YAxis, Frame.ZAxis)
+           from aimed in Fault.Unless(camera.SetCameraLocation(Point3d.Origin) && camera.TransformCamera(turn), RhinoReason.Declined, Frame)
            from projected in Lens.Project(camera, -Frame.DistanceTo(Target))
            from located in Fault.Unless(camera.SetCameraLocation(Frame.Origin), RhinoReason.Declined, Frame.Origin)
            select ignore(camera.TargetPoint = Target);
@@ -191,37 +198,22 @@ public sealed record CameraPose(Plane Frame, Point3d Target, CameraLens Lens) {
            from framed in Fault.Unless(camera.IsValidFrustum, RhinoReason.Invalid, camera.FrustumAspect)
            let target = Conversions.Present(camera.TargetPoint).IfNone(() => camera.FrustumCenterPoint(camera.TargetDistance(useFrustumCenterFallback: true)))
            from aimed in Fault.Unless(target.IsValid, RhinoReason.Invalid, target)
-           select new CameraPose(frame, target, (camera.IsParallelProjection, camera.IsTwoPointPerspectiveProjection) switch {
-               (true, _) => new CameraLens.Parallel(camera.FrustumMinimumDiameter / 2d, camera.GetViewScale() is [_, _, < 0d]),
-               (false, true) => new CameraLens.TwoPoint(camera.CameraAngle, camera.CameraUp),
-               (false, false) => new CameraLens.Perspective(camera.CameraAngle),
-           });
+           select new CameraPose(frame, target, CameraLens.Of(camera, frame));
 
     public static IO<Seq<Guid>> Move(RhinoDoc doc, ViewportSet viewports, Func<RhinoViewport, IO<CameraPose>> pose, Redraw redraw)
-        => Viewports.Edit(doc, viewports, viewport =>
-            from posed in pose(viewport)
-            from camera in use(() => new ViewportInfo(viewport))
-            from written in IO.lift(posed.Write(camera))
-            from applied in Record(viewport, camera)
-            select unit, redraw);
+        => Viewports.Edit(doc, viewports, viewport => pose(viewport).Bind(next => IO.lift(() => Edit(viewport, next.Write, record: true))), redraw);
 
-    internal static IO<Unit> Record(RhinoViewport viewport, ViewportInfo camera)
-        => from unlocked in IO.lift(Fault.Unless(!viewport.LockedProjection, RhinoReason.Declined, viewport.Name))
-           from pushed in IO.lift(viewport.PushViewProjection)
-           from applied in IO.lift(() => Applied(viewport, camera)) | @catch(error => Calls.Accepted(viewport.PopViewProjection)
-               .MapFail(failure => Error.Many(Seq(error, failure))) >> IO.fail<Unit>(error))
-           select applied;
-
-    internal static Fin<Unit> Edit(RhinoViewport viewport, Func<ViewportInfo, Fin<Unit>> edit) {
+    internal static Fin<Unit> Edit(RhinoViewport viewport, Func<ViewportInfo, Fin<Unit>> edit, bool record = false) {
         using ViewportInfo camera = new(viewport);
-        return edit(camera).Bind(_ => Applied(viewport, camera));
+        return edit(camera).Bind(_ => Applied(viewport, camera, record));
     }
 
-    internal static Fin<Unit> Applied(RhinoViewport viewport, ViewportInfo camera)
-        => Fault.Unless(!viewport.LockedProjection, RhinoReason.Declined, viewport.Name)
-            .Bind(_ => Fault.Unless(viewport.SetViewProjection(camera, updateTargetLocation: false), RhinoReason.Declined, viewport.Name))
-            .Map(_ => {
-                viewport.SetCameraTarget(camera.TargetPoint, updateCameraLocation: false);
-                return unit;
-            });
+    internal static Fin<Unit> Applied(RhinoViewport viewport, ViewportInfo camera, bool record = false)
+        => from unlocked in Fault.Unless(!viewport.LockedProjection, RhinoReason.Declined, viewport.Name)
+           from pushed in record ? Try.lift(viewport.PushViewProjection).Run() : Fin.Succ(unit)
+           from applied in Try.lift(() => Fault.Unless(viewport.SetViewProjection(camera, updateTargetLocation: false), RhinoReason.Declined, viewport.Name).Map(_ => {
+               viewport.SetCameraTarget(camera.TargetPoint, updateCameraLocation: false);
+               return unit;
+           })).Run().MapFail(error => !record || viewport.PopViewProjection() ? error : Error.Many(error, Fault.Of(RhinoReason.Declined, viewport.Name)))
+           select applied;
 }

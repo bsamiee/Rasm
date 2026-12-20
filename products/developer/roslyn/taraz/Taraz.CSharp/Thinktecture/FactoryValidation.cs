@@ -46,7 +46,7 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
     private static SyntaxNode? RuntimeValue(IOperation operation, IEnumerable<IOperation> arguments, DataFlow flow, ImmutableArray<ISymbol> sequenceConstructors)
         => operation switch {
             IMethodReferenceOperation when HasConstantInputs(operation, flow, sequenceConstructors) => null,
-            IMethodReferenceOperation when LanguageExtSymbols.DelegateArgument(operation) is { Parent: IInvocationOperation call } argument
+            IMethodReferenceOperation when SourceOperations.DelegateArgument(operation) is { Parent: IInvocationOperation call } argument
                 && Receiver(call) is { } receiver && receiver != argument.Value => receiver.Syntax,
             IMethodReferenceOperation => operation.Syntax,
             _ => TraverseBreadthFirst(arguments, value => flow.ReachingDefinitions(value).SelectMany(origin => origin == value ? Sources(value) : [origin]))
@@ -71,7 +71,7 @@ public sealed class ThrowingFactoryRule() : CompilationStartAnalyzer(Descriptors
         };
 
     private static bool HasConstantInputs(IOperation callback, DataFlow flow, ImmutableArray<ISymbol> sequenceConstructors)
-        => LanguageExtSymbols.DelegateArgument(callback) is { Parent: IInvocationOperation call } argument
+        => SourceOperations.DelegateArgument(callback) is { Parent: IInvocationOperation call } argument
         && call.Arguments.Where(other => other != argument).Select(static other => other.Value).Prepend(call.Instance).OfType<IOperation>().ToImmutableArray()
             is { IsEmpty: false } inputs
         && inputs.All(input => flow.ReachingDefinitions(input).All(origin => IsConstantSequence(origin, sequenceConstructors)));
@@ -201,13 +201,8 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
         };
 
     private static bool HasRelationalAt(IPatternOperation pattern, int index)
-        => pattern switch {
-            IRecursivePatternOperation { DeconstructionSubpatterns: var parts } when index < parts.Length
-                => parts[index].DescendantsAndSelf().Any(Numeric.IsRelational),
-            IBinaryPatternOperation binary => HasRelationalAt(binary.LeftPattern, index) || HasRelationalAt(binary.RightPattern, index),
-            INegatedPatternOperation negated => HasRelationalAt(negated.Pattern, index),
-            _ => false,
-        };
+        => TypePatterns.Components(pattern).OfType<IRecursivePatternOperation>()
+            .Any(part => index < part.DeconstructionSubpatterns.Length && part.DeconstructionSubpatterns[index].DescendantsAndSelf().Any(Numeric.IsRelational));
 
     // --- [TABLES]
 
@@ -315,23 +310,14 @@ public sealed class OneSidedBoundRule() : CompilationStartAnalyzer(Descriptors.O
             };
 
         private bool? Matches(IOperation subject, IPatternOperation pattern)
-            => (SkipConversions(subject), pattern) switch {
-                (ITupleOperation { Elements: var elements }, IRecursivePatternOperation { DeconstructionSubpatterns: var parts, PropertySubpatterns.IsEmpty: true })
-                    when elements.Length == parts.Length
-                    => elements.Zip(parts, Matches).Aggregate((bool?)true, static (all, part) => all & part),
-                (_, IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.And } both) => Matches(subject, both.LeftPattern) & Matches(subject, both.RightPattern),
-                (_, IBinaryPatternOperation { OperatorKind: BinaryOperatorKind.Or } either) => Matches(subject, either.LeftPattern) | Matches(subject, either.RightPattern),
-                (_, INegatedPatternOperation negated) => !Matches(subject, negated.Pattern),
-                ( { Type.SpecialType: SpecialType.System_Boolean }, _)
-                    => Numeric.Pattern(pattern, ToNumber(Condition(subject)), static constant => ToNumber(constant.ConstantValue.Value as bool?)),
+            => SkipConversions(subject) switch {
+                ITupleOperation { Elements: var elements } => TypePatterns.Matches(pattern, part
+                    => part is IRecursivePatternOperation { DeconstructionSubpatterns: var parts, PropertySubpatterns.IsEmpty: true } && elements.Length == parts.Length
+                        ? elements.Zip(parts, Matches).Aggregate((bool?)true, static (all, match) => all & match)
+                        : null),
+                { Type.SpecialType: SpecialType.System_Boolean } => TypePatterns.Matches(pattern, part
+                    => part is IConstantPatternOperation { Value.ConstantValue.Value: bool expected } ? Condition(subject) ^ !expected : null),
                 _ => Numeric.Pattern(pattern, Number(subject), Numeric.Constant),
-            };
-
-        private static double? ToNumber(bool? truth)
-            => truth switch {
-                true => 1d,
-                false => 0d,
-                null => null,
             };
 
         private double? Number(IOperation operation)

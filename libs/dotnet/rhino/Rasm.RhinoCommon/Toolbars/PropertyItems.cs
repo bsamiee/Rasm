@@ -1,6 +1,5 @@
 using System.Globalization;
 using Rasm.RhinoCommon.Commands;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Settings;
 using Rasm.Skia.Editing;
 using Rasm.Skia.Editing.Properties;
@@ -18,9 +17,7 @@ public sealed partial class ItemArrangement {
     public static readonly ItemArrangement FlyoutPerGroup = new(static (whole, rows) =>
         [Clusters(rows).Map<CommandItem<Macro>>(cluster => new CommandItem<Macro>.Choice(cluster.Group.IfNone(whole.Presentation), cluster.Runs))]);
     public static readonly ItemArrangement FlyoutUnderCommand = new(static (whole, rows) =>
-        [[new CommandItem<Macro>.Menu(whole.Presentation, Clusters(rows).Map(static cluster => cluster.Runs.Map<CommandItem<Macro>>(static run => run))) {
-            Primary = Some(whole),
-        }]]);
+        [[new CommandItem<Macro>.Menu(whole.Presentation, Buttons.Arranged(whole, rows)) { Primary = Some(whole) }]]);
 
     [UseDelegateFromConstructor]
     internal partial Seq<Seq<CommandItem<Macro>>> Arranged(CommandItem<Macro>.Run whole, Seq<(Option<CommandPresentation> Group, CommandItem<Macro>.Run Run)> rows);
@@ -30,9 +27,6 @@ public sealed partial class ItemArrangement {
 }
 
 public sealed record PropertyItems<TState, T>(CommandDefinition Command, Property<TState, T> Property) where TState : notnull where T : notnull {
-    private readonly Option<Func<T, CommandPresentation>> _presented;
-    private readonly Option<CommandPresentation> _whole;
-
     public ItemArrangement Arrangement { get; init; } = ItemArrangement.Buttons;
     public Seq<Assignment<TState>> Fixed { get; init; }
     public Seq<Assignment<TState>> Alternate { get; init; }
@@ -42,23 +36,22 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
     public Option<Condition<Option<RhinoDoc>>> Enabled { get; init; }
 
     public Func<T, CommandPresentation> Presented {
-        get
-            => _presented.IfNone(() => value => new CommandPresentation((StateShape.Of<T>(), value) switch {
-                (StateShape.Choice or StateShape.Cases, _) => Item.Named(unit, value).Name,
-                (_, bool) => Property.Name,
-                (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe, _)
-                    => string.Create(CultureInfo.InvariantCulture, $"{value}"),
-            }) { Platforms = Command.Presentation.Platforms });
-        init => _presented = Some(value);
+        get => field ?? (value => new CommandPresentation((StateShape.Of<T>(), value) switch {
+            (StateShape.Choice or StateShape.Cases, _) => Item.Named(unit, value).Name,
+            (_, bool) => Property.Name,
+            (StateShape.Value or StateShape.Record or StateShape.Sequence or StateShape.Mapping or StateShape.Maybe, _)
+                => string.Create(CultureInfo.InvariantCulture, $"{value}"),
+        }) { Platforms = Command.Presentation.Platforms });
+        init;
     }
 
     public CommandPresentation Whole {
-        get => _whole.IfNone(() => new CommandPresentation($"{Command.EnglishName}.{Property.Key.Identifier}") {
+        get => field ?? new CommandPresentation($"{Command.EnglishName}.{Property.Key.Identifier}") {
             Caption = Property.Name,
             Help = Property.Help,
             Platforms = Command.Presentation.Platforms,
-        });
-        init => _whole = Some(value);
+        };
+        init;
     }
 
     public Func<T, Option<CommandPresentation>> Grouped { get; init; } = static _ => None;
@@ -68,6 +61,7 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
     public Seq<Seq<CommandItem<Macro>>> Groups {
         get {
             CommandPresentation whole = Whole;
+            Func<T, CommandPresentation> present = Presented;
             Seq<Assignment<TState>> fixedSteps = LastByProperty(Fixed);
             Seq<Assignment<TState>> alternates = LastByProperty(Alternate);
             Seq<Assignment<TState>> shared = fixedSteps.Filter(step => step.Property.Key != Property.Key).Strict();
@@ -80,7 +74,7 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
             return whole.Platforms.Within(Command.Presentation.Platforms).Match(
                 Some: scope => Arrangement.Arranged(WithAlternate(whole with { Platforms = scope }, fixedSteps, alternates, None),
                     values.Choose(value => {
-                        CommandPresentation item = Presented(value);
+                        CommandPresentation item = present(value);
                         return item.Platforms.Within(scope).Map(platform =>
                             (Grouped(value), WithAlternate(item with { Platforms = platform }, shared.Add(Property.To(value)), alternates, Some(value))));
                     })),
@@ -91,16 +85,11 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
     public Fin<Seq<Seq<CommandItem<Macro>>>> CheckedGroups {
         get {
             Seq<Seq<CommandItem<Macro>>> groups = Groups.Strict();
-            Seq<MacroStep.Assign> assigns = groups.Flatten()
+            Seq<MacroStep.Assign> assigns = toSeq(groups.Flatten()
                 .Bind(static item => item.Runs)
                 .Bind(static run => run.Cons(run.Alternate.ToSeq()))
                 .Bind(static run => run.Action.Steps)
-                .Choose(static step => step switch {
-                    MacroStep.Assign assign => Some(assign),
-                    MacroStep.Literal or MacroStep.Pause or MacroStep.Enter => None,
-                })
-                .Distinct()
-                .Strict();
+                .OfType<MacroStep.Assign>()).Distinct().Strict();
             return assigns.Traverse(Command.Accepts).As().Map(_ => groups);
         }
     }
@@ -122,18 +111,14 @@ public sealed record PropertyItems<TState, T>(CommandDefinition Command, Propert
 
     private static Option<T> Typed(object? item) => item is T value ? Some(value) : None;
 
-    private CommandItem<Macro>.Run Run(CommandPresentation presented, Seq<Assignment<TState>> assigned)
-        => new(presented, Shaped(Macro.Of(Command, assigned.Map<MacroStep>(static assignment => assignment.Step)))) {
+    private CommandItem<Macro>.Run Run(CommandPresentation presented, Seq<Assignment<TState>> assigned) {
+        bool Holds(TState state) => assigned.ForAll(assignment => assignment.Holds(state));
+        return new(presented, Shaped(Macro.Of(Command, assigned.Map<MacroStep>(static assignment => assignment.Step)))) {
             Enabled = Enabled,
-            Marked = assigned.IsEmpty
-                ? None
-                : DocumentMarks.Map(read => new Condition<Option<RhinoDoc>>(doc =>
-                    doc.Match(Some: open => read(open).Read.Map(state => assigned.ForAll(assignment => assignment.Holds(state))), None: static () => IO.pure(value: false))) {
-                    Changed = doc => doc.Match(Some: open => HostEvent.Of(read(open).State.Changed), None: static () => HostEvent.Empty<Unit>()),
-                    Menus = true,
-                })
-                    | Marks.Map(marks => Condition.Over((Option<RhinoDoc> _) => marks, state => assigned.ForAll(assignment => assignment.Holds(state))) with { Menus = true }),
+            Marked = assigned.IsEmpty ? None : (DocumentMarks.Map(read => Condition.WhenAvailable(read, Holds))
+                || Marks.Map(marks => Condition.Over((Option<RhinoDoc> _) => marks, Holds))).Map(static rule => rule with { Menus = true }),
         };
+    }
 }
 
 // --- [OPERATIONS] ----------------------------------------------------------------------

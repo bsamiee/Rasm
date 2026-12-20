@@ -4,13 +4,12 @@ using Xunit;
 
 namespace Taraz.Tests.CSharp.Mapperly.MappingDeclaration;
 
-public sealed class MemberPathMappingTests {
+public sealed class MemberPathMappingTests : CSharpRuleTest<MappingDeclarationRule> {
     [Fact]
     public Task OnlyTheSelectedUnmodifiedProjectionCanBecomeAMemberPath()
-        => new CSharpCodeFixTest<MemberPathMappingRule, CSharpCodeFix> {
-            Generators = [typeof(MapperGenerator)],
-            TestCode =
-                """
+        => VerifyGeneratedAsync(
+            [typeof(MapperGenerator)],
+            """
             using Riok.Mapperly.Abstractions;
 
             internal sealed record Name(string Value);
@@ -37,8 +36,7 @@ public sealed class MemberPathMappingTests {
                 private static string Trimmed(Entry source) => source.Label.Value.Trim();
             }
             """,
-            FixedCode =
-                """
+            """
             using Riok.Mapperly.Abstractions;
 
             internal sealed record Name(string Value);
@@ -58,15 +56,13 @@ public sealed class MemberPathMappingTests {
 
                 private static string Trimmed(Entry source) => source.Label.Value.Trim();
             }
-            """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 
     [Fact]
     public Task KeepsDifferentNullAndConversionPolicies()
-        => new CSharpCodeFixTest<MemberPathMappingRule, CSharpCodeFix> {
-            Generators = [typeof(MapperGenerator)],
-            TestCode =
-                """
+        => VerifyGeneratedAsync(
+            [typeof(MapperGenerator)],
+            """
             using Riok.Mapperly.Abstractions;
 
             internal sealed record OptionalName(string Value);
@@ -105,6 +101,5 @@ public sealed class MemberPathMappingTests {
                 [UserMapping(Default = true)]
                 private static string Normalize(string text) => text.ToUpperInvariant();
             }
-            """,
-        }.RunAsync(TestContext.Current.CancellationToken);
+            """);
 }

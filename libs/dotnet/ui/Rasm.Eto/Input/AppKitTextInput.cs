@@ -21,6 +21,24 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     // --- [STATE]
 
+    private static readonly HashMap<string, (ConsoleKey Key, KeyModifiers Modifiers)> s_navigation =
+        toHashMap(Seq<(ConsoleKey Key, KeyModifiers Modifiers, Seq<string> Selectors)>(
+            (ConsoleKey.LeftArrow, KeyModifiers.None, ["moveLeft", "moveBackward"]),
+            (ConsoleKey.RightArrow, KeyModifiers.None, ["moveRight", "moveForward"]),
+            (ConsoleKey.UpArrow, KeyModifiers.None, ["moveUp"]),
+            (ConsoleKey.DownArrow, KeyModifiers.None, ["moveDown"]),
+            (ConsoleKey.LeftArrow, KeyModifiers.Option, ["moveWordLeft", "moveWordBackward"]),
+            (ConsoleKey.RightArrow, KeyModifiers.Option, ["moveWordRight", "moveWordForward"]),
+            (ConsoleKey.LeftArrow, KeyModifiers.Primary, ["moveToBeginningOfLine", "moveToLeftEndOfLine", "moveToBeginningOfParagraph"]),
+            (ConsoleKey.RightArrow, KeyModifiers.Primary, ["moveToEndOfLine", "moveToRightEndOfLine", "moveToEndOfParagraph"]),
+            (ConsoleKey.UpArrow, KeyModifiers.Primary, ["moveToBeginningOfDocument"]),
+            (ConsoleKey.DownArrow, KeyModifiers.Primary, ["moveToEndOfDocument"]),
+            (ConsoleKey.PageUp, KeyModifiers.None, ["pageUp"]),
+            (ConsoleKey.PageDown, KeyModifiers.None, ["pageDown"]))
+            .Bind(entry => entry.Selectors.Bind(name => Seq(
+                ($"{name}:", (entry.Key, entry.Modifiers)),
+                ($"{name}AndModifySelection:", (entry.Key, entry.Modifiers | KeyModifiers.Shift))))));
+
     private readonly Option<(NSView Pane, Func<InputEvent, bool> Sent, Func<NSEvent, bool> Struck)> _held;
     private bool _settled;
 
@@ -223,56 +241,36 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
         }
     }
 
-    private bool DispatchedSelector(TextSession session, string name) {
-        bool editable = !session.ReadOnly;
-        return name switch {
-            "moveLeft:" or "moveBackward:" => Sent(new InputEvent.Pressed(ConsoleKey.LeftArrow)),
-            "moveRight:" or "moveForward:" => Sent(new InputEvent.Pressed(ConsoleKey.RightArrow)),
-            "moveLeftAndModifySelection:" or "moveBackwardAndModifySelection:" => Sent(new InputEvent.Pressed(ConsoleKey.LeftArrow) { Modifiers = KeyModifiers.Shift }),
-            "moveRightAndModifySelection:" or "moveForwardAndModifySelection:" => Sent(new InputEvent.Pressed(ConsoleKey.RightArrow) { Modifiers = KeyModifiers.Shift }),
-            "moveWordLeft:" or "moveWordBackward:" => Sent(new InputEvent.Pressed(ConsoleKey.LeftArrow) { Modifiers = KeyModifiers.Option }),
-            "moveWordRight:" or "moveWordForward:" => Sent(new InputEvent.Pressed(ConsoleKey.RightArrow) { Modifiers = KeyModifiers.Option }),
-            "moveWordLeftAndModifySelection:" or "moveWordBackwardAndModifySelection:"
-                => Sent(new InputEvent.Pressed(ConsoleKey.LeftArrow) { Modifiers = KeyModifiers.Option | KeyModifiers.Shift }),
-            "moveWordRightAndModifySelection:" or "moveWordForwardAndModifySelection:"
-                => Sent(new InputEvent.Pressed(ConsoleKey.RightArrow) { Modifiers = KeyModifiers.Option | KeyModifiers.Shift }),
-            "moveToBeginningOfLine:" or "moveToLeftEndOfLine:" or "moveToBeginningOfParagraph:" => Sent(new InputEvent.Pressed(ConsoleKey.LeftArrow) { Modifiers = KeyModifiers.Primary }),
-            "moveToEndOfLine:" or "moveToRightEndOfLine:" or "moveToEndOfParagraph:" => Sent(new InputEvent.Pressed(ConsoleKey.RightArrow) { Modifiers = KeyModifiers.Primary }),
-            "moveToBeginningOfLineAndModifySelection:" or "moveToLeftEndOfLineAndModifySelection:" or "moveToBeginningOfParagraphAndModifySelection:"
-                => Sent(new InputEvent.Pressed(ConsoleKey.LeftArrow) { Modifiers = KeyModifiers.Primary | KeyModifiers.Shift }),
-            "moveToEndOfLineAndModifySelection:" or "moveToRightEndOfLineAndModifySelection:" or "moveToEndOfParagraphAndModifySelection:"
-                => Sent(new InputEvent.Pressed(ConsoleKey.RightArrow) { Modifiers = KeyModifiers.Primary | KeyModifiers.Shift }),
-            "moveUp:" => Sent(new InputEvent.Pressed(ConsoleKey.UpArrow)),
-            "moveDown:" => Sent(new InputEvent.Pressed(ConsoleKey.DownArrow)),
-            "moveUpAndModifySelection:" => Sent(new InputEvent.Pressed(ConsoleKey.UpArrow) { Modifiers = KeyModifiers.Shift }),
-            "moveDownAndModifySelection:" => Sent(new InputEvent.Pressed(ConsoleKey.DownArrow) { Modifiers = KeyModifiers.Shift }),
-            "pageUp:" or "scrollPageUp:" => Sent(new InputEvent.Pressed(ConsoleKey.PageUp)),
-            "pageDown:" or "scrollPageDown:" => Sent(new InputEvent.Pressed(ConsoleKey.PageDown)),
-            "pageUpAndModifySelection:" => Sent(new InputEvent.Pressed(ConsoleKey.PageUp) { Modifiers = KeyModifiers.Shift }),
-            "pageDownAndModifySelection:" => Sent(new InputEvent.Pressed(ConsoleKey.PageDown) { Modifiers = KeyModifiers.Shift }),
-            "moveToBeginningOfDocument:" => Sent(new InputEvent.Pressed(ConsoleKey.UpArrow) { Modifiers = KeyModifiers.Primary }),
-            "moveToEndOfDocument:" => Sent(new InputEvent.Pressed(ConsoleKey.DownArrow) { Modifiers = KeyModifiers.Primary }),
-            "moveToBeginningOfDocumentAndModifySelection:" => Sent(new InputEvent.Pressed(ConsoleKey.UpArrow) { Modifiers = KeyModifiers.Primary | KeyModifiers.Shift }),
-            "moveToEndOfDocumentAndModifySelection:" => Sent(new InputEvent.Pressed(ConsoleKey.DownArrow) { Modifiers = KeyModifiers.Primary | KeyModifiers.Shift }),
-            "deleteBackward:" or "deleteBackwardByDecomposingPreviousCharacter:" when editable => Sent(new InputEvent.Pressed(ConsoleKey.Backspace)),
-            "deleteForward:" when editable => Sent(new InputEvent.Pressed(ConsoleKey.Delete)),
-            "deleteWordBackward:" when editable => Sent(new InputEvent.Pressed(ConsoleKey.Backspace) { Modifiers = KeyModifiers.Option }),
-            "deleteWordForward:" when editable => Sent(new InputEvent.Pressed(ConsoleKey.Delete) { Modifiers = KeyModifiers.Option }),
-            "deleteToBeginningOfLine:" or "deleteToBeginningOfParagraph:" when editable => Sent(new InputEvent.Pressed(ConsoleKey.Backspace) { Modifiers = KeyModifiers.Primary }),
+    private bool DispatchedSelector(TextSession session, string name)
+        => s_navigation.Find(name).Match(
+            Some: command => Pressed(command.Key, command.Modifiers),
+            None: () => Command(session, name, editable: !session.ReadOnly));
+
+    private bool Pressed(ConsoleKey key, KeyModifiers modifiers = KeyModifiers.None)
+        => Sent(new InputEvent.Pressed(key) { Modifiers = modifiers });
+
+    private bool Command(TextSession session, string name, bool editable)
+        => name switch {
+            "scrollPageUp:" => Pressed(ConsoleKey.PageUp),
+            "scrollPageDown:" => Pressed(ConsoleKey.PageDown),
+            "deleteBackward:" or "deleteBackwardByDecomposingPreviousCharacter:" when editable => Pressed(ConsoleKey.Backspace),
+            "deleteForward:" when editable => Pressed(ConsoleKey.Delete),
+            "deleteWordBackward:" when editable => Pressed(ConsoleKey.Backspace, KeyModifiers.Option),
+            "deleteWordForward:" when editable => Pressed(ConsoleKey.Delete, KeyModifiers.Option),
+            "deleteToBeginningOfLine:" or "deleteToBeginningOfParagraph:" when editable => Pressed(ConsoleKey.Backspace, KeyModifiers.Primary),
             "deleteToEndOfLine:" or "deleteToEndOfParagraph:" when editable => DeleteToEndOfLine(session),
-            "insertNewline:" or "insertNewlineIgnoringFieldEditor:" when editable => Sent(new InputEvent.Pressed(ConsoleKey.Enter)),
+            "insertNewline:" or "insertNewlineIgnoringFieldEditor:" when editable => Pressed(ConsoleKey.Enter),
             "insertLineBreak:" when editable => session.Rules.Lines > 1
                 ? Sent(new InputEvent.Inserted("\n") { Field = session.Field, Revision = session.Revision })
-                : Sent(new InputEvent.Pressed(ConsoleKey.Enter)),
-            "insertTab:" => Sent(new InputEvent.Pressed(ConsoleKey.Tab)),
-            "insertBacktab:" => Sent(new InputEvent.Pressed(ConsoleKey.Tab) { Modifiers = KeyModifiers.Shift }),
-            "cancelOperation:" => Sent(new InputEvent.Pressed(ConsoleKey.Escape)),
+                : Pressed(ConsoleKey.Enter),
+            "insertTab:" => Pressed(ConsoleKey.Tab),
+            "insertBacktab:" => Pressed(ConsoleKey.Tab, KeyModifiers.Shift),
+            "cancelOperation:" => Pressed(ConsoleKey.Escape),
             "selectAll:" => Sent(new InputEvent.Pressed('a') { Modifiers = KeyModifiers.Primary }),
             "undo:" when editable && session.CanUndo => Sent(new InputEvent.Pressed('z') { Modifiers = KeyModifiers.Primary }),
             "redo:" when editable && session.CanRedo => Sent(new InputEvent.Pressed('z') { Modifiers = KeyModifiers.Primary | KeyModifiers.Shift }),
             _ => false,
         };
-    }
 
     private bool DeleteToEndOfLine(TextSession session) {
         (int start, int end) = session.Selection.Range;
