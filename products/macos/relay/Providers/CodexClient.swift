@@ -41,7 +41,7 @@ actor CodexClient: ProviderClient {
     private let locations: FileLocations
     private let environment: [Environment.Key: String]
     private let logger = Logger(label: String(reflecting: CodexClient.self))
-    private var servers: [URL: (connection: Connection<CodexProtocol.Method, AccountError>, task: Task<Void, Never>, login: Data?)] = [:]
+    private var servers: [URL: (connection: Connection<CodexProtocol.Method, AccountError>, task: Task<Void, Never>, login: Data?, executable: Inode)] = [:]
     private var loginStorage = LoginStorage.unchecked
 
     init(locations: FileLocations, environment: [Environment.Key: String]) {
@@ -281,11 +281,12 @@ actor CodexClient: ProviderClient {
 
     private func connection(for home: URL) async throws(AccountError) -> Connection<CodexProtocol.Method, AccountError> {
         let login = try CodexLogin.file(in: home).contents()
+        let executable = try await resolveExecutable()
+        let inode = try AccountError.catching(as: { (code: Errno) in .file(FileError(.system(code, at: executable))) }, { () throws(Errno) in try executable.stat().inode })
         switch servers[home] {
-        case let server? where server.login == login && !server.connection.isClosed: return server.connection
+        case let server? where server.login == login && server.executable == inode && !server.connection.isClosed: return server.connection
         default: await stopServer(home)
         }
-        let executable = try await resolveExecutable()
         try home.createDirectory()
         let invocation = invocation(["app-server"], executable: executable, home: home)
         let ready = Deferred<Result<Connection<CodexProtocol.Method, AccountError>, AccountError>>()
@@ -329,7 +330,7 @@ actor CodexClient: ProviderClient {
         }
         switch outcome {
         case .success(let connection):
-            servers[home] = (connection, task, login)
+            servers[home] = (connection, task, login, inode)
             return connection
         case .failure(let error):
             task.cancel()

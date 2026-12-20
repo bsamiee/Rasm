@@ -139,7 +139,7 @@ const plugin = Plugin({
                                 const closure = references.reach([node]);
                                 const releases = Array.flatMapNullishOr(unreleased.reach([node]), Struct.get('releases'));
                                 const inputs = Array.dedupe(closure.flatMap(Struct.get('inputs')));
-                                const build = node.publishable ? 'publish' : 'build';
+                                const build = node.publishable ? (['-t:Publish', '-p:_IsPublishing=true'] as const) : (['-t:Build'] as const);
                                 const hosted = node.testHost !== null;
                                 const runtimeHost = node.testHost ?? node.benchHost;
                                 const containers = node.packages.some(({ id }) => id === 'Testcontainers') ? { channels: ['containers'] as const } : {};
@@ -196,13 +196,13 @@ const plugin = Plugin({
                                                         ...compile(['default'], ({ configuration, outputs, published, documents }) => {
                                                             const modes = closure.map((each) => ({ file: each.file, platform: each.platform, configuration: (each.declared.find((mode) => mode.configuration.toLowerCase() === configuration.toLowerCase()) ?? each.evaluated).configuration }));
                                                             return {
-                                                                command: [build, '--configuration', configuration, '--no-restore'],
+                                                                command: ['msbuild', ...build, `-p:Configuration=${configuration}`],
                                                                 outputs: [...outputs.map(escapeGlob), ...published.map(escapeGlob), ...documents],
                                                                 solution: modes.every((mode) => mode.configuration === configuration) ? {} : Record.fromIterableWith(modes, (mode) => [mode.file, `${mode.configuration}|${mode.platform}`] as const),
                                                             };
                                                         }),
                                                         dependsOn: prerequisites,
-                                                        metadata: { description: `Runs dotnet ${build} on ${node.name}` },
+                                                        metadata: { description: `${node.publishable ? 'Publishes' : 'Builds'} ${node.name} with MSBuild` },
                                                     },
                                                 },
                                                 {
@@ -296,7 +296,10 @@ const plugin = Plugin({
                                                               verb: 'pack',
                                                               release: node.released,
                                                               target: {
-                                                                  ...compile(['default', '{projectRoot}/README.md'], ({ configuration, packed }) => ({ command: ['pack', '--no-build', '--configuration', configuration], outputs: [posix.join(escapeGlob(packed || node.root), '*.nupkg')] })),
+                                                                  ...compile(['default', '{projectRoot}/README.md'], ({ configuration, packed }) => ({
+                                                                      command: ['msbuild', '-t:Pack', '-p:_IsPacking=true', '-p:NoBuild=true', `-p:Configuration=${configuration}`],
+                                                                      outputs: [posix.join(escapeGlob(packed || node.root), '*.nupkg')],
+                                                                  })),
                                                                   dependsOn: [buildName],
                                                                   metadata: { description: `Packs ${node.name} into a NuGet package` },
                                                               },

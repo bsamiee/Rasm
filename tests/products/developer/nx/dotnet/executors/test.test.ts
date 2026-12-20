@@ -33,7 +33,7 @@ public sealed class Tests {
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 const it = test.extend('built', { scope: 'file' }, async ({ fileWorkspace }) => {
-    execFileSync(...fileWorkspace.write(FIXTURE).spawned('dotnet', ['build', PROJECT, '-c', 'Release'], { stdio: 'inherit' }));
+    execFileSync(...fileWorkspace.write(FIXTURE).spawned('dotnet', ['msbuild', PROJECT, '-restore', '-p:Configuration=Release'], { stdio: 'inherit' }));
     return { workspace: fileWorkspace, graph: await fileWorkspace.graph(plugin) };
 });
 

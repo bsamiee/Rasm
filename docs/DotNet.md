@@ -246,13 +246,13 @@ Facts the files cannot show:
 
 | [INDEX] | [TARGET]             | [PROJECTS]                                 | [RUNS]                                                        |
 | :-----: | :------------------- | :----------------------------------------- | :------------------------------------------------------------ |
-|  [01]   | `build`              | Every project                              | Batched `dotnet build`, or `dotnet publish` if publishable    |
+|  [01]   | `build`              | Every project                              | Batched MSBuild `Build`, or `Publish` if publishable          |
 |  [02]   | `check`              | Every project                              | Build, C# and VB IDE diagnostics, declared check targets      |
 |  [03]   | `fix`                | C# and Visual Basic projects               | `dotnet format` applies formatting, style, and analyzer fixes |
 |  [04]   | `test`               | `IsTestProject` without `TestHost`         | `dotnet test`, cached                                         |
 |  [05]   | `test-host`          | `IsTestProject` with `TestHost`            | `dotnet test`, uncached and serial                            |
 |  [06]   | `bench`              | Exe referencing BenchmarkDotNet            | BenchmarkDotNet compared with the merge base                  |
-|  [07]   | `pack`               | Packable, or publishable `.rhp` and `.gha` | `dotnet pack` to a `.nupkg`, or a Yak archive                 |
+|  [07]   | `pack`               | Packable, or publishable `.rhp` and `.gha` | MSBuild `Pack` to a `.nupkg`, or a Yak archive                |
 |  [08]   | `install`            | Publishable `.rhp` and `.gha`              | `yak install` into Rhino                                      |
 |  [09]   | `nx-release-publish` | Release projects                           | `dotnet nuget push` or `yak push`                             |
 |  [10]   | `restore`            | Each solution, or a project in none        | Uncached `dotnet restore` per configuration, locked in CI     |

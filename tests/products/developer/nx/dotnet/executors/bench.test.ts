@@ -72,7 +72,7 @@ describe('@rasm/nx-dotnet:bench executor', () => {
                 '[ -f missing-trace ] || printf trace > "$ARTIFACTS_DIR/results/Rhino.nettrace"',
                 'case "$PWD" in "$FIXTURE_HEAD") echo head ;; *) echo base ;; esac >> "$FIXTURE_ORDER"',
             ].join('\n'),
-            ...Record.fromIterableWith(['npm', 'npx', 'pnpm'], (name) => [name, [`case "$1" in store) echo "$FIXTURE_STORE"; exit 0 ;; esac`, `printf '%s|${name} %s\\n' "$PWD" "$*" >> "$FIXTURE_PREPARED"`].join('\n')] as const),
+            ...Record.fromIterableWith(['npm', 'npx', 'pnpm'], (name) => [name, [`case "$*" in store*) echo "$FIXTURE_STORE"; exit 0 ;; *--version) exit 0 ;; esac`, `printf '%s|${name} %s\\n' "$PWD" "$*" >> "$FIXTURE_PREPARED"`].join('\n')] as const),
         });
         vi.stubEnv('FIXTURE_HEAD', join(workspace.root, folder));
         vi.stubEnv('FIXTURE_ORDER', processOrder);

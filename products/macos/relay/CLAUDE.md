@@ -103,7 +103,7 @@ Relay drives `codex app-server` over JSON lines on stdio, one server per `CODEX_
 - After a write, `account/read` on the active home must name the incoming account, else the switch fails on its card
 - `codex login` and a sign-out revoke the login their home holds at OpenAI, ending every saved copy, so accounts are added and renewed through Relay
 - Usage reads refused with an internal error ask `account/read` to refresh, and no account beside `requiresOpenaiAuth` marks the login as ended
-- Servers restart when their home's `auth.json` changes, as a running server keeps the login it started with
+- Servers restart when their home's `auth.json` or the `codex` executable changes, as a running server keeps the login and build it started with
 - Sign-in runs in a fresh home, subscribes before `account/login/start`, and cancels a pending login by its returned `loginId`
 - Usage reads prefer weekly limits:
   - Partial responses keep omitted meters as previous readings for the same user and workspace

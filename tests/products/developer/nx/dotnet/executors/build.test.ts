@@ -30,7 +30,7 @@ const declared = (dependencies: Record.ReadonlyRecord<string, readonly string[]>
     ...BUILD_CHECK,
     ...Record.mapEntries(dependencies, (implicitDependencies, name) => [
         `${name}/project.json`,
-        Formatter.formatJson({ name, implicitDependencies, targets: { build: { executor: '@rasm/nx-dotnet:build', dependsOn: ['^build'], options: { project: `${name}/${name}.csproj`, command: ['build', '--configuration', configurations[name] ?? 'Debug'] } } } }),
+        Formatter.formatJson({ name, implicitDependencies, targets: { build: { executor: '@rasm/nx-dotnet:build', dependsOn: ['^build'], options: { project: `${name}/${name}.csproj`, command: ['msbuild', '-restore', '-t:Build', `-p:Configuration=${configurations[name] ?? 'Debug'}`] } } } }),
     ]),
 });
 
@@ -91,9 +91,9 @@ describe('configurations and outputs', () => {
     test.for([
         { verb: 'publish', stated: '    <OutputType>Exe</OutputType>\n    <IsPublishable>true</IsPublishable>\n    <PublishDir>$(MSBuildProjectDirectory)/dist/</PublishDir>\n', source: 'return 0;\n', target: 'build', written: /^apps\/Tool\/dist\/Tool\.dll$/v },
         { verb: 'pack', stated: '    <IsPackable>true</IsPackable>\n    <Version>1.2.0</Version>\n', source: 'namespace Tool;\n\npublic static class Marker;\n', target: 'pack', written: /^apps\/Tool\/bin\/Debug\/Tool\.1\.2\.0\.nupkg$/v },
-    ])('writes what dotnet $verb produces within the outputs $target declares', async ({ stated, source, target, written }, { workspace }) => {
+    ])('writes what MSBuild $verb produces within the outputs $target declares', async ({ stated, source, target, written }, { workspace }) => {
         const graph = await workspace.write({ 'apps/Tool/Tool.csproj': project(stated), 'apps/Tool/Tool.cs': source }).graph(plugin);
-        execFileSync(...workspace.spawned('dotnet', ['build', 'apps/Tool/Tool.csproj', '--configuration', 'Debug'], { stdio: 'ignore' }));
+        execFileSync(...workspace.spawned('dotnet', ['msbuild', 'apps/Tool/Tool.csproj', '-restore', '-p:Configuration=Debug'], { stdio: 'ignore' }));
         const before = workspace.files();
 
         const { success } = await workspace.execute(build, { graph, project: 'Tool', target });

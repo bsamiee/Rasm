@@ -153,13 +153,18 @@
                 };
               };
 
-              interactive.packages = [
-                pkgs.yq-go
-                pkgs.sd
-                pkgs.git-lfs
-                pkgs.gh-token
-              ]
-              ++ lib.optional isDarwin pkgs.local.metal-analyzer;
+              interactive = {
+                packages = [
+                  pkgs.yq-go
+                  pkgs.sd
+                  pkgs.git-lfs
+                  pkgs.gh-token
+                ]
+                ++ lib.optional isDarwin pkgs.local.metal-analyzer;
+                variables = lib.optionalAttrs isDarwin {
+                  METAL_ANALYZER_CACHE_DIR = "@root@/.cache/.build/metal-analyzer";
+                };
+              };
 
               lint = {
                 requires = [ "base" ];
@@ -295,6 +300,9 @@
                 };
                 setup = lib.optionalAttrs isDarwin {
                   workloads = ''
+                    TMPDIR=$(mktemp -d)
+                    export TMPDIR
+                    trap 'rm -rf -- "$TMPDIR"' EXIT
                     dotnet workload install macos wasm-tools-net11 --from-rollback-file .config/dotnet/workloads.json \
                       --source https://api.nuget.org/v3/index.json \
                       --source https://pkgs.dev.azure.com/dnceng/public/_packaging/dotnet${lib.versions.major (builtins.head versions.dotnet)}/nuget/v3/index.json
