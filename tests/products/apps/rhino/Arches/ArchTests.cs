@@ -74,7 +74,7 @@ public sealed class ArchTests {
     public void ReflectingAScaledRingKeepsTheMappedSpringingsAndPlacesTheDepthOnTheMappedSide()
         => Gen.Int[2, 5].Select(Gen.Int[2, 7], ModelGrid.Offset).Sample(static (across, through, offset) => {
             ArchSpan span = ArchSpan.Validated(new(-3d, 1d, 4d), new(9d, 1d, 4d), Vector3d.ZAxis).ThrowIfFail();
-            ArchRing original = new(1d, 2d) { Count = 7, KeyWidth = 1.4, KeyProjection = 0.2, Joint = 0.015, LeftJamb = 0.15 };
+            ArchRing original = new(1d, 2d) { Count = 7, KeyWidth = 1.4, Keystone = true, Projection = 0.2, Joint = 0.015, LeftJamb = 0.15 };
             Arch arch = new(ArchShape.First(ArchType.Segmental).Risen(-0.25), span) {
                 Stilt = 0.7, Ring = original, Wall = new ArchWall(6d, 2d) { Source = Guid.NewGuid() },
             };
@@ -133,7 +133,7 @@ public sealed class ArchTests {
         => Gen.Int[4, 20].Sample(static length => {
             ArchSpan span = ArchSpan.Validated(new(1d, 2d, 3d), new(1d, 12d, 3d), Vector3d.XAxis).ThrowIfFail();
             Arch arch = new(ArchShape.First(ArchType.Parabolic).Risen(0.4), span) {
-                Ring = new ArchRing(0.3, 0.5) { Foot = 0.45, Joint = 0.014 }, Stilt = 1.2,
+                Ring = new ArchRing(0.3, 0.5) { Taper = 1.5, Joint = 0.014 }, Stilt = 1.2,
             };
             ArchState state = ArchParameters.Span.Written(new ArchState(arch, [], 1d), length).ThrowIfFail();
             Assert.Equal(span.Start, state.Arch.Span.Start);
@@ -178,7 +178,7 @@ public sealed class ArchTests {
     public void RepeatingInAnotherUnitSystemScalesStoneSizesButKeepsMortarInPhysicalUnits() {
         PlacementSession first = PlacementSession.First(ArchFamily.Circular) with { Stones = true, Metres = 0.001 };
         Arch prior = new(ArchShape.First(ArchType.Semicircular), ArchSpan.Create(Point3d.Origin, new(10000d, 0d, 0d), Vector3d.ZAxis)) {
-            Ring = new ArchRing(700d, 2500d) { Joint = 12d, Foot = 980d, Count = 7 },
+            Ring = new ArchRing(700d, 2500d) { Joint = 12d, Taper = 1.4, Count = 7 },
         };
         PlacementSession again = first.Remembered(prior) with {
             Site = new PlacementSite.Springing(new ArchGround(Point3d.Origin,

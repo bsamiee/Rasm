@@ -228,7 +228,11 @@ internal static class ArchParameters {
             with { Landmarks = new Landmark(0d, "A line").Cons(Standing.KnownPlaces(state)) });
 
     public static Property<ArchState, double> Foot { get; } = Length(
-        Stone(static ring => ring.Foot),
+        Stone(static ring => ring.Foot) with {
+            Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, foot) => state.Fitted(state.Arch with {
+                Ring = state.Arch.Ring.Map(ring => ring with { Taper = foot / ring.Crown }),
+            })),
+        },
         static state => Scale.Length.Within(Limit.Of(state.Ring / 4d, ArchReason.FootBreaks), Widest(state, 1d)) with {
             Landmarks = [new(state.Ring, "As at the crown"), new(1.5 * state.Ring, "Half as thick again")],
         });
@@ -278,7 +282,7 @@ internal static class ArchParameters {
         Stone(static ring => ring.KeyProjection) with {
             Write = Some<Func<ArchState, double, Fin<ArchState>>>(static (state, height) =>
                 (state.Stone.Keystone ? state : Keystone.Written(state, value: true)).Bind(keyed => keyed.Fitted(keyed.Arch with {
-                    Ring = keyed.Arch.Ring.Map(ring => ring with { KeyProjection = height }),
+                    Ring = keyed.Arch.Ring.Map(ring => ring with { Projection = height / ring.Crown }),
                 }))),
         },
         static state => {

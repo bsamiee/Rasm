@@ -28,7 +28,7 @@ internal sealed record ArchRing(double Crown, double Depth) {
 
     [JsonIgnore]
     [Display(Name = "Ring at the foot")]
-    public double Foot { get => Crown * Taper; init => Taper = Crown > 0d ? value / Crown : 1d; }
+    public double Foot => Crown * Taper;
 
     // --- [STONES]
 
@@ -53,7 +53,7 @@ internal sealed record ArchRing(double Crown, double Depth) {
 
     [JsonIgnore]
     [Display(Name = "Above the ring")]
-    public double KeyProjection { get => Keystone ? Crown * Projection : 0d; init => (Keystone, Projection) = (true, Crown > 0d ? value / Crown : 0d); }
+    public double KeyProjection => Keystone ? Crown * Projection : 0d;
 
     // --- [JAMBS]
 

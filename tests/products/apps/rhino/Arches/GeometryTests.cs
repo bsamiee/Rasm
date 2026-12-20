@@ -47,7 +47,7 @@ public sealed class GeometryTests {
     [InlineData(1d)]
     public async Task ADoubleKeystoneOccupiesTheMiddleSixtyDegreesAndOnlyItProjects(double projection) {
         Arch arch = Springings.Semicircle with {
-            Ring = new ArchRing(1d, 2d) { Count = 4, KeyWidth = 2d, KeyProjection = projection },
+            Ring = new ArchRing(1d, 2d) { Count = 4, KeyWidth = 2d, Keystone = true, Projection = projection },
         };
         using GeometryBase geometry = await RhinoHost.RunAsync(ArchObjects.Definition.Build(ModelGrid.Model, arch));
         Brep body = Assert.IsType<Brep>(geometry);
@@ -88,7 +88,7 @@ public sealed class GeometryTests {
 
     [Fact]
     public async Task TheWallClearsTheProjectingKeyWithoutRemovingMasonryAboveItsNeighbors() {
-        Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 5, KeyWidth = 2d, KeyProjection = 1d } };
+        Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 5, KeyWidth = 2d, Keystone = true, Projection = 1d } };
         using Shapes<Brep> openings = await RhinoHost.RunAsync(ArchGeometry.Voids(ModelGrid.Model, arch, new Interval(0d, 2d)));
         Brep cut = Assert.Single(openings.Values);
         Assert.True(cut.IsPointInside(new(0d, 6.5, -1d), ModelGrid.Model.Absolute, strictlyIn: true));
@@ -123,7 +123,7 @@ public sealed class GeometryTests {
     public void GothicBackAndRaisedKeyMeetOnTheChosenCompassArc(double taper) {
         ArchShape shape = ArchShape.First(ArchType.Equilateral);
         Assert.All(ArcCorner.Items, corner => {
-            RingSection section = new(shape, new ArchRing(0.1, 0.2) { Taper = taper, Corner = corner, KeyProjection = 0.05 });
+            RingSection section = new(shape, new ArchRing(0.1, 0.2) { Taper = taper, Corner = corner, Keystone = true, Projection = 0.5 });
             Assert.All(Seq(0d, 0.05), raised => {
                 double thickness = 0.1 + raised;
                 double peak = corner == ArcCorner.Round ? double.Sqrt(3d) / 2d + thickness : double.Sqrt(double.Pow(1d + thickness, 2d) - 0.25);
@@ -154,7 +154,7 @@ public sealed class GeometryTests {
     [Fact]
     public async Task AKeelWithARaisedKeystonePastItsHollowHaunchBuildsExactSolids() {
         Arch arch = new(ArchShape.First(ArchType.Keel), Springings.Span) {
-            Ring = new ArchRing(2d, 1d) { Count = 13, Keystone = true, KeyProjection = 1.5 },
+            Ring = new ArchRing(2d, 1d) { Count = 13, Keystone = true, Projection = 0.75 },
         };
         RingSection section = arch.Section.ToFin().ThrowIfFail();
         const double CrownRadius = 0.5 + 0.35;
@@ -190,7 +190,7 @@ public sealed class GeometryTests {
     [Fact]
     public void SwitchingAKeystonedLancetIntoAnOgeeClampsItsProjectionInsideTheHollowCenter() {
         Arch lancet = new(ArchShape.First(ArchType.Lancet), Springings.Span) {
-            Ring = new ArchRing(4d, 1d) { Count = 13, Keystone = true, KeyProjection = 2d },
+            Ring = new ArchRing(4d, 1d) { Count = 13, Keystone = true, Projection = 0.5 },
         };
         Arch ogee = lancet with { Shape = ArchShape.First(ArchType.ThreeCenteredOgee) };
         RingSection section = ogee.Section.ToFin().ThrowIfFail();
@@ -218,7 +218,7 @@ public sealed class GeometryTests {
     [Fact]
     public Task TaperedVoussoirsHaveTheVolumeSweptBetweenTheirTwoRadialBeds()
         => Gen.Int[2, 8].Select(Gen.Int[12, 20]).SampleAsync(async (half, tenths) => {
-            Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Foot = tenths / 10d, Count = 2 * half } };
+            Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Taper = tenths / 10d, Count = 2 * half } };
             using Shapes<Brep> blocks = await RhinoHost.RunAsync(ArchGeometry.Stones(ModelGrid.Model, arch));
             Assert.Equal(2 * half, blocks.Values.Count);
             Assert.All(blocks.Values, (block, index) => {

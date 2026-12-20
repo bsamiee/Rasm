@@ -35,7 +35,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             from units in Scopes.Changed(() => doc.ModelUnitSystem, value => doc.ModelUnitSystem = value, UnitSystem.Millimeters)
             from view in Calls.Of(() => doc.Views.ActiveView)
             from framed in Calls.Accepted(() => view.ActiveViewport.ZoomBoundingBox(new BoundingBox(-span, -span, -span, span, span, span)))
-            let source = StateSource.Held(new ArchState(arch, [], RhinoMath.UnitScale(doc.ModelUnitSystem, UnitSystem.Meters)) { Menu = new ProfileMenu(arch.Shape.Type.Family) })
+            let source = StateSource.Held(new ArchState(arch, [], RhinoMath.UnitScale(doc.ModelUnitSystem, UnitSystem.Meters)) { Menu = new ProfileMenu(arch.Shape.Type.Family, Row: int.MaxValue) })
             from menu in atomIO(Widget.Empty)
             let author = ArchWidget.Definition with {
                 InViewport = ArchWidget.Definition.InViewport.Map<Func<WidgetState<ArchState>, ViewportRef, Widget>>(draw =>
@@ -44,9 +44,7 @@ public sealed class InterfaceTests(Fixtures fixtures) {
             from shown in author.Show(new WidgetSource<ArchState>.State(source, new WidgetHost.Overlay {
                 Document = Some(doc), View = new ViewScope.One(new ViewportTarget.Id(view.ActiveViewportID)),
             }))
-            let label = Assert.Single(menu.Value.Parts, static part => part.Primitives.Exists(static item =>
-                item is Primitive.Label { Readout.Runs: [ReadoutRun.Text { Content: "Add stones" }] }))
-            from owner in IO.lift(label.Group.ToFin())
+            let owner = Assert.Single(menu.Value.Parts, static part => part.FocusKey == Some(ArchParameters.Ring.Key) && part.Input is PartInput.Press)
             from pressed in Assert.IsType<PartInput.Press>(owner.Input).Run.Ran([], arch.Top)
             from targets in source.Read
             select Assert.Single(targets)));
@@ -233,10 +231,10 @@ public sealed class InterfaceTests(Fixtures fixtures) {
     public void AReachableLandmarkHasTheSameGeometryInBothUnitSystems(string type) {
         ArchShape shape = ArchShape.First(ArchType.Get(type));
         ArchState metres = new(new Arch(shape, Springings.Span) {
-            Ring = new ArchRing(0.75, 1d) { Foot = 1.125, Keystone = true }, Row = new Arcade(2),
+            Ring = new ArchRing(0.75, 1d) { Taper = 1.5, Keystone = true }, Row = new Arcade(2),
         }, [], 1d);
         ArchState millimetres = new(new Arch(shape, Springings.Span.Reaching(10000d).ThrowIfFail()) {
-            Ring = new ArchRing(750d, 1000d) { Foot = 1125d, Keystone = true }, Row = new Arcade(2),
+            Ring = new ArchRing(750d, 1000d) { Taper = 1.5, Keystone = true }, Row = new Arcade(2),
         }, [], 0.001);
         Property<ArchState, double>[] offered = [.. ArchParts.All.OfType<Handle<ArchState, double>>()
             .Where(handle => handle.Offered(metres)).Select(static handle => handle.Member)];

@@ -331,7 +331,7 @@ public sealed class CommandTests(Fixtures fixtures, CommandSession session) : IC
             from assigned in Calls.Accepted(() => doc.ModelUnits == length || doc.AdjustLengthUnits(modelUnits: true, length, scale: false))
             let metre = LengthUnit.Scale(in LengthUnit.Meters, in length)
             from span in IO.lift(ArchSpan.Validated(new Point3d(-5d * metre, 0d, 0d), new Point3d(5d * metre, 0d, 0d), Vector3d.ZAxis))
-            let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, metre / 2d) { Count = 5, KeyWidth = 2d, KeyProjection = metre }) }
+            let arch = new Arch(ArchShape.First(ArchType.Semicircular), span) { Ring = Some(new ArchRing(metre, metre / 2d) { Count = 5, KeyWidth = 2d, Keystone = true, Projection = 1d }) }
             from id in ArchObjects.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
             from separated in Macro.Of(ArchEditing.Stones).Run(doc)

@@ -60,7 +60,7 @@ internal static class QueueStore {
 
     private static IO<Store> StoreFor(QueueSettings settings) {
         IO<Option<Store>> current = s_store.ValueIO;
-        IO<Store> opened = Open(settings).Transferring(store => s_store.SwapIO(_ => Some(store)).Map(_ => store)).Uninterrupted;
+        IO<Store> opened = Open(settings).Transferring(store => s_store.Exchange(_ => Some(store)).Map(_ => store)).Uninterrupted;
         IO<Store> waiting = (Scopes.Acquired(Session.Waited(token => s_opening.WaitAsync(token).ToUnit()),
             static _ => IO.lift(() => ignore(s_opening.Release()))) >> current.Bind(held => held.Match(
                 Some: IO.pure, None: () => opened))).Bracket();

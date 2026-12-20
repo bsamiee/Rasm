@@ -139,6 +139,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
             let arch = new Arch(ArchShape.First(ArchType.Semicircular), span)
             from id in ArchObjects.Definition.Add(doc, arch)
             from selected in Calls.Accepted(() => doc.Objects.Select(id))
+            let prior = doc.GetUndoRecords().Select(static record => record.SerialNumber).ToArray()
             from store in Scopes.Acquired(Rasm.Skia.Editing.Store.Open(ArchState.Selected(doc, Some(id)), RhinoQuantities.Of(doc)))
             from opening in store.Now
             let crown = ArchParameters.Rise.In(opening)
@@ -154,7 +155,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
                 Assert.Equal(opening.Targets, cleared.Targets);
                 Curve original = Assert.IsType<Curve>(Assert.IsType<RhinoObject>(doc.Objects.FindId(id), exactMatch: false).Geometry, exactMatch: false);
                 RhinoHost.PointsClose(new(3d * metre, 3d * metre, 0d), original.PointAtNormalizedLength(0.5), doc.ModelAbsoluteTolerance);
-                Assert.Empty(doc.GetUndoRecords());
+                Assert.Equal(prior, doc.GetUndoRecords().Select(static record => record.SerialNumber));
             })
             select discarded).Bracket().OnMainThread);
     }
@@ -173,6 +174,7 @@ public sealed class DocumentTests(Fixtures fixtures) {
             from first in ArchObjects.Definition.Add(doc, gothic)
             from second in ArchObjects.Definition.Add(doc, circular)
             from picked in Calls.Accepted(() => doc.Objects.Select(second) && doc.Objects.Select(first))
+            let prior = doc.GetUndoRecords().Select(static record => record.SerialNumber).ToArray()
             let format = RhinoQuantities.Of(doc)
             from store in Scopes.Acquired(Rasm.Skia.Editing.Store.Open(ArchState.Selected(doc, Some(first)), format))
             from opening in store.Now
@@ -188,7 +190,9 @@ public sealed class DocumentTests(Fixtures fixtures) {
                     state => Assert.Equal(2.5 * metre, state.Arch.Top.Y, doc.ModelAbsoluteTolerance));
                 Assert.Equal(equilateral * metre, Extent(doc, first).Y, doc.ModelAbsoluteTolerance);
                 Assert.Equal(2.5 * metre, Extent(doc, second).Y, doc.ModelAbsoluteTolerance);
-                return (Assert.Single(doc.GetUndoRecords()).Description, History: RhinoApp.CommandHistoryWindowText[history..]);
+                var records = doc.GetUndoRecords();
+                Assert.Equal(prior, records.Skip(1).Select(static record => record.SerialNumber));
+                return (records[0].Description, History: RhinoApp.CommandHistoryWindowText[history..]);
             })
             from undone in UndoRecords.Undo(doc)
             from restored in IO.lift(() => {

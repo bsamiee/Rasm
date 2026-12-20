@@ -388,10 +388,15 @@ public static class Session {
 
     internal static IO<ForkHandle<T>> StartFork<T>(IO<T> body, EnvIO scope) {
         return IO.lift(() => Reserve(nameof(StartFork)).Map(held => held.Match(
-            Some: owner => Forked(EnqueueAsync(owner, () => RanAsync(Tracking(owner, body), scope)).JoinAsync),
+            Some: owner => Forked(EnqueueAsync(owner, () => RunOwnedAsync(owner)).JoinAsync),
             None: () => s_threading.IsValueCreated
                 ? Forked(s_threading.Value.Factory.RunAsync(DeferredAsync).JoinAsync)
                 : Forked(Task.Run(() => RanAsync(body, scope)).WaitAsync))));
+
+        async Task<Fin<T>> RunOwnedAsync(HostSession owner) {
+            await using CancellationTokenRegistration stopping = owner.Scope.Token.Register(scope.Source.Cancel);
+            return await RanAsync(Tracking(owner, body), scope).ConfigureAwait(false);
+        }
 
         async Task<Fin<T>> DeferredAsync() {
             await Task.Yield().ConfigureAwait(false);

@@ -15,9 +15,13 @@ using Xunit;
 namespace Arches.Tests;
 
 public sealed class StandingTests {
+    private static ArchSpan Span { get; } = ArchSpan.Create(Springings.Span.Start, Springings.Span.End, -Vector3d.YAxis);
+
+    private static Arch Semicircle => new(ArchShape.First(ArchType.Semicircular), Span);
+
     [Fact]
     public async Task AForceMarkerResolvesTheSolvedBedOnItsOwnBayAndOwner() {
-        Arch arch = Springings.Semicircle with { Ring = new ArchRing(1.4d, 1d) { Count = 13, Keystone = true, KeyWidth = 1.5d } };
+        Arch arch = Semicircle with { Ring = new ArchRing(1.4d, 1d) { Count = 13, Keystone = true, KeyWidth = 1.5d } };
         RingSection section = arch.Section.ToFin().ThrowIfFail();
         Standing solution = (await SolvedAsync(arch)).ThrowIfFail();
         Guid owner = Guid.NewGuid();
@@ -40,7 +44,7 @@ public sealed class StandingTests {
     [InlineData(0.3048d)]
     public async Task AFlatArchReportsTheLeastThrustInTheMiddleThirdEvenWhenTheUpperBoundIsUnbounded(double metres) {
         ArchShape shape = ArchShape.First(ArchType.Flat);
-        ArchSpan span = Springings.Span.Reaching(4d / metres).ThrowIfFail();
+        ArchSpan span = Span.Reaching(4d / metres).ThrowIfFail();
         Arch arch = new(shape, span) { Ring = ArchRing.Shares(shape).Sized(span.Length, metres) };
         CancellationToken token = TestContext.Current.CancellationToken;
         MasonryRing ring = arch.Section.ToFin().Bind(section => section.Masonry(arch.Above, token)).ThrowIfFail();
@@ -55,7 +59,7 @@ public sealed class StandingTests {
 
     [Fact]
     public async Task NinetyNineDryVoussoirsLoseEquilibriumAtThePublishedLeastThickness() {
-        Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 99 } };
+        Arch arch = Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 99 } };
         ArchState state = new(arch, [], 1d);
         _ = await Standing.Places(state).RunAsync(TestContext.Current.CancellationToken);
         Scale scale = Assert.IsType<Domain<double>.Measured>(ArchParameters.Ring.Domain(state)).Scale;
@@ -77,8 +81,8 @@ public sealed class StandingTests {
 
     [Fact]
     public async Task TheMiddleThirdMarkCarriesTheActualKeyAndTaperInsideEveryBedsCentralThird() {
-        ArchState state = new(Springings.Semicircle with {
-            Ring = new ArchRing(1d, 2d) { Count = 13, Taper = 1.4, KeyWidth = 1.75, KeyProjection = 0.5 },
+        ArchState state = new(Semicircle with {
+            Ring = new ArchRing(1d, 2d) { Count = 13, Taper = 1.4, KeyWidth = 1.75, Keystone = true, Projection = 0.5 },
         }, [], 1d);
         Scale scale = Assert.IsType<Domain<double>.Measured>(ArchParameters.Ring.Domain(state)).Scale;
         Landmark middle = Assert.Single(scale.Landmarks, static mark => mark.Name is "Middle third");
@@ -100,7 +104,7 @@ public sealed class StandingTests {
     public Task SimultaneousRingEditsBalanceTheWeightAndMomentOfEachSeparateArch()
         => Gen.Int[7, 24].Select(Gen.Int[7, 11]).SampleAsync(async (pairs, percent) => {
             int count = 2 * pairs;
-            Arch first = Springings.Semicircle with { Ring = new ArchRing(percent / 10d, 1d) { Count = count } };
+            Arch first = Semicircle with { Ring = new ArchRing(percent / 10d, 1d) { Count = count } };
             Arch second = first with { Ring = new ArchRing(1.5, 3d) { Count = 2 * count } };
             Standing[] results = await Fixtures.TogetherAsync(
                 async () => (await SolvedAsync(first)).ThrowIfFail(),
@@ -130,7 +134,7 @@ public sealed class StandingTests {
 
     [Fact]
     public async Task TheLeastThicknessUnderAWallIsTheBoundaryForThatLoadAlone() {
-        Arch arch = Springings.Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 31 }, Wall = Some(new ArchWall(9d, 2d)) };
+        Arch arch = Semicircle with { Ring = new ArchRing(1d, 2d) { Count = 31 }, Wall = Some(new ArchWall(9d, 2d)) };
         ArchState loaded = new(arch, [], 1d);
         ArchState bare = new(arch with { Wall = None }, [], 1d);
         CancellationToken token = TestContext.Current.CancellationToken;
@@ -147,8 +151,8 @@ public sealed class StandingTests {
 
     [Fact]
     public async Task GrowingTheWallAddsOnlyTheStripAboveTheSameLoadedRing() {
-        Arch arch = Springings.Semicircle with { Ring = new ArchRing(2d, 2d) { Count = 40 }, Stilt = 1.5 };
-        using Brep wall = Brep.CreateFromBox(new BoundingBox(-10d, 0d, -2d, 10d, 10d, 0d));
+        Arch arch = Semicircle with { Ring = new ArchRing(2d, 2d) { Count = 40 }, Stilt = 1.5 };
+        using Brep wall = Brep.CreateFromBox(new BoundingBox(-10d, 0d, 0d, 10d, 2d, 10d));
         Assert.NotNull(wall);
         ArchWall fit = WallFit.Around(wall, arch, ModelGrid.Model).ToFin().ThrowIfFail();
         Arch loaded = arch with { Wall = Some(fit) };
@@ -168,20 +172,20 @@ public sealed class StandingTests {
 
     [Fact]
     public async Task AThinHorseshoeCannotAdvertiseSupportInTheMiddleThird() {
-        Arch arch = new(ArchShape.First(ArchType.Horseshoe), Springings.Span) { Ring = new ArchRing(10d / 12d, 1d) };
+        Arch arch = new(ArchShape.First(ArchType.Horseshoe), Span) { Ring = new ArchRing(10d / 12d, 1d) };
         Assert.False((await SolvedAsync(arch)).ToOption().Exists(static solution => solution.Stands));
         Assert.DoesNotContain(await Standing.Places(new ArchState(arch, [], 1d)).RunAsync(TestContext.Current.CancellationToken), static mark => mark.Name is "Middle third");
     }
 
     [Fact]
     public async Task ATurnedOverArchCannotStandUnderDownwardGravity() {
-        Arch hanging = Springings.Semicircle with { Shape = ArchShape.First(ArchType.Semicircular).Risen(-0.5), Ring = new ArchRing(1.5, 2d) };
+        Arch hanging = Semicircle with { Shape = ArchShape.First(ArchType.Semicircular).Risen(-0.5), Ring = new ArchRing(1.5, 2d) };
         Option<Standing> impossible = (await SolvedAsync(hanging)).ToOption();
         Assert.True(impossible.IsNone);
         Assert.Equal("Cannot stand alone", Standing.Sentence(hanging, impossible));
         Assert.Empty(await Standing.Places(new ArchState(hanging, [], 1d)).RunAsync(TestContext.Current.CancellationToken));
 
-        Arch shallow = new(ArchShape.First(ArchType.Segmental).Risen(-0.3), Springings.Span) { Ring = new ArchRing(0.8, 2d) };
+        Arch shallow = new(ArchShape.First(ArchType.Segmental).Risen(-0.3), Span) { Ring = new ArchRing(0.8, 2d) };
         Standing wedged = (await SolvedAsync(shallow)).ThrowIfFail();
         Assert.False(wedged.Stands);
         Assert.True(wedged.Weight > 0d);
@@ -191,7 +195,7 @@ public sealed class StandingTests {
 
     [Fact]
     public async Task AWalledHorseshoeCountsOnlyUpwardSpandrelLoadWithoutFailingOverhangingFeet() {
-        Arch walled = new(ArchShape.First(ArchType.Horseshoe), Springings.Span) {
+        Arch walled = new(ArchShape.First(ArchType.Horseshoe), Span) {
             Ring = new ArchRing(1.5, 2d) { Count = 15 },
             Wall = Some(new ArchWall(12d, 2d)),
         };
