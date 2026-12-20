@@ -15,9 +15,10 @@ dependencies = [
     "openimageio",               # Wrap modes and EXR type descriptors
     "psdtags",                   # Independent layered TIFF layer names of written documents
     "pytest",                    # Benchmark discovery, parametrization, and fixtures
-    "rasm-imaging[denoise]",     # Comparison, metering, lighting, color, LUT, file, geometry, and sampling operations
+    "rasm-lighting",
+    "rasm-rasters[denoise]",
+    "rasm-render-jobs",
     "rasm-records",              # Results the integration fields answer in and content hashes of seeded draws and EXR parts
-    "rasm-rendering",            # Render queues, progress forecasts, NREL SPA solar geometry, and lighting references
     "rasm-testing[arrays,ocio]", # Seeded plates, array digests, the session OCIO config, and settled outcomes
     "tifffile",                  # Independent TIFF composite readback of written documents
 ]

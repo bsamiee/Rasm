@@ -11,8 +11,8 @@ import numpy
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.analysis.comparison import box_ssim, Comparison, DifferencePlate, Metric, Severity, Threshold
-from rasm.imaging.color.processors import DisplayView
+from rasm.rasters.analysis.comparison import box_ssim, Comparison, DifferencePlate, Metric, Severity, Threshold
+from rasm.rasters.color.viewing import DisplayView
 from rasm.records.faults import Reason
 from rasm.testing.arrays import synthetic_hdr_grid
 from rasm.testing.bench import clear_type_lookup_cache, memory_footprint, memory_footprint_budget

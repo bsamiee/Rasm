@@ -14,15 +14,16 @@ from expression import Ok
 import numpy
 import pytest
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.render.sessions.dispatch import QueueRun
-from rasm.blender.render.sessions.members import Category
-from rasm.blender.render.sessions.planning import Observed, ranged, RenderScope
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink, emission_plane
 from rasm.blender_host.pixels import pixel_at, read_exr
 from rasm.blender_host.plugin import CallOp, Installed
-from rasm.rendering.batch.targets import JobFile
+from rasm.render_jobs.workers.targets import JobFile
+from rasm.render_sessions.queues.dispatch import QueueRun
+from rasm.render_sessions.queues.plans import ranged, RenderScope
+from rasm.render_sessions.queues.progress import Observed
+from rasm.render_sessions.setups.members import Category
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
 from rasm.testing.outcomes import settled
@@ -65,12 +66,14 @@ def test_queue_pipeline(
     settings.enabled, settings.value = True, 1.0
 
     sink = attach_exr_compositor_sink(camera_scene)
-    queue_type = installed("rasm.blender.render.sessions.dispatch").QueueRun
+    queue_type = installed("rasm.render_sessions.queues.dispatch").QueueRun
     queue: QueueRun[Category] = next(row for row in installed("render.workflow").rows if isinstance(row, queue_type))
     preferences = settled(queue.preference.read(identity))
     dispatcher = settled(queue.bound(identity))
     host = dispatcher.state.host
-    supervision, jobs, run_host = map(installed, ("rasm.rendering.batch.supervision", "rasm.rendering.batch.queue", "rasm.rendering.batch.host"))
+    supervision = installed("rasm.render_jobs.workers.supervision")
+    ending = installed("rasm.render_jobs.queues.progress").Ending
+    run_command = installed("rasm.render_jobs.workers.commands").RunCommand
     supervised = partial(supervision.Run, target=supervision.LocalMachine(retries=0, sampled=False))
     blender = bpy.context.preferences
     assert blender is not None
@@ -83,7 +86,7 @@ def test_queue_pipeline(
 
     def released() -> None:
         settled(dispatcher.state.close())
-        settled(host.pruned(lambda _: ()))
+        settled(host.files.pruned(lambda _: ()))
 
     def observation() -> Observed:
         return settled(dispatcher.observation(bpy.context)).value
@@ -123,7 +126,7 @@ def test_queue_pipeline(
             _, process = preparing
             assert process.wait(timeout=60) == 0
             observed = observation()
-            binary, *args = host.argv(run_host.RunCommand.SUPERVISE, supervised(queue=observed.sent.value.issued[0]))
+            binary, *args = host.argv(run_command.SUPERVISE, supervised(queue=observed.sent.value.issued[0]))
             dispatched = perf_counter_ns()
             settled(host.run(observed.plan, (binary, "--offline-mode", *args), lambda child: Ok(child.wait(timeout=600)), owned=True))
             elapsed.append((epoch, dispatched - started, perf_counter_ns() - dispatched))
@@ -137,7 +140,7 @@ def test_queue_pipeline(
             assert tuple(base.frames.numbers) == base.raw_frames == frames == tuple(denoised.frames.numbers)
             assert (denoised.raw_source, denoised.prerequisites) == (0, (0,))
             ((progress, _),) = observed.progress.to_list()
-            assert progress.ending is jobs.Ending.SUCCEEDED
+            assert progress.ending is ending.SUCCEEDED
             assert tuple((mark.job, mark.frame) for mark in progress.marks) == sent.queue.steps
             paths = sorted((folder / "composite" / Path(denoised.file).stem).glob("*.exr"))
             published = tuple(path.stat().st_mtime_ns - epoch for path in paths)

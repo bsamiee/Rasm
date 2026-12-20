@@ -1,4 +1,4 @@
-"""Benchmarks of `rasm.imaging.analysis.metering`: covered samples, exposure meters, histograms, and chromaticity scopes of RGBA plates."""
+"""Covered samples, exposure meters, histograms, and chromaticity scopes of RGBA plates."""
 
 from collections.abc import Callable
 from functools import partial
@@ -9,8 +9,9 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.analysis.metering import Chromaticity, Histogram, Meter, Samples
-from rasm.imaging.color.processors import DisplayView
+from rasm.rasters.analysis.metering import Meter, Samples
+from rasm.rasters.analysis.scopes import Chromaticity, Histogram
+from rasm.rasters.color.viewing import DisplayView
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled

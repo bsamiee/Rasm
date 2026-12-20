@@ -1,0 +1,182 @@
+"""View layer collection restrictions and isolation."""
+
+from collections.abc import Mapping
+from contextlib import ExitStack
+from enum import auto, Enum
+from types import MappingProxyType
+from typing import Annotated, Final
+
+import bpy
+from expression import Ok, Option, option, Some
+from expression.collections import Block
+
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.operators import Operator
+from rasm.addons.commands.placements import Placement
+from rasm.addons.commands.results import Answer, Done, Unchanged
+from rasm.addons.lifecycle.identity import Identity
+from rasm.datablocks.ids.blocks import retained, tracked
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.enums import choices, enum_choices
+from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.values import Value
+from rasm.editors.layout.buttons import operator_button
+from rasm.editors.layout.controls import Property
+from rasm.editors.layout.members import Member
+from rasm.editors.layout.rows import Layout, RowContent
+from rasm.editors.layout.sections import Section
+from rasm.editors.layout.tables import TreeTable
+from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.render_outputs.view_layers.selection import layer_of
+from rasm.scene_editing.objects.collections import walked
+
+
+class Extent(Enum):
+    """Collections a restriction edit reaches."""
+
+    ONE = auto()
+    CHILDREN = auto()
+    ISOLATE = auto()
+
+
+RESTRICTIONS: Final[Mapping[str, Descriptor[bpy.types.BoolProperty]]] = MappingProxyType({
+    prop.identifier: Descriptor(root=bpy.types.LayerCollection, prop=prop) for prop in bpy.types.LayerCollection.bl_rna.properties if isinstance(prop, bpy.types.BoolProperty) and not prop.is_readonly
+})
+FLAGS: Final = choices((member.prop.identifier, member.prop.name, member.prop.description) for member in RESTRICTIONS.values())
+
+
+class CollectionState(bpy.types.PropertyGroup):
+    """Restriction value of a collection in one view layer."""
+
+    layer: Annotated[str, bpy.props.StringProperty(name="View Layer", description="View layer the edit writes")]
+    collection: Annotated[int, bpy.props.IntProperty(name="Collection", description="Session identifier of the collection the edit writes")]
+    flag: Annotated[str, bpy.props.EnumProperty(name="Restriction", description="Restriction the edit writes", items=FLAGS)]
+    value: Annotated[bool, bpy.props.BoolProperty(name="Value", description="Restriction value written")]
+    extent: Annotated[str, bpy.props.EnumProperty(name="Extent", description="Collections the edit reaches", items=enum_choices(Extent))]
+
+
+class Splitting(bpy.types.PropertyGroup):
+    """Split of top-level collections into layers."""
+
+    others: Annotated[str, bpy.props.EnumProperty(name="Others", description="Restriction other top-level collections take in a new layer", items=FLAGS, default="indirect_only")]
+
+
+def applied_restriction(scene: bpy.types.Scene, *, layer: str, collection: int, flag: Descriptor[bpy.types.BoolProperty], value: bool, extent: Extent) -> Outcome[int]:
+    """Writes a restriction value onto the collection with session identifier in the named layer, returning changed layer collection count."""
+
+    def wrote(held: bpy.types.ViewLayer, target: bpy.types.LayerCollection, ancestors: tuple[bpy.types.LayerCollection, ...]) -> Outcome[int]:
+        root = held.layer_collection
+        writes: tuple[tuple[bpy.types.LayerCollection, bool], ...]
+        match extent:
+            case Extent.ONE:
+                writes = ((target, value),)
+            case Extent.CHILDREN:
+                writes = tuple((node, value) for node, _ in walked(target))
+            case Extent.ISOLATE:
+                lineage = frozenset((*ancestors, target))
+                writes = tuple((node, value == (node in lineage or target in parents)) for node, parents in walked(root) if parents)
+        return accumulated(flag.write(node, state) for node, state in writes if node != root).map(lambda prior: sum(each.is_some() for each in prior))
+
+    def located(held: bpy.types.ViewLayer) -> Outcome[int]:
+        return (
+            Block
+            .of_seq((node, ancestors) for node, ancestors in walked(held.layer_collection) if node.collection.session_uid == collection)
+            .try_head()
+            .to_result_with(lambda: Fault.of(Reason.ABSENT, held.layer_collection, member=collection))
+            .bind(lambda path: wrote(held, *path))
+        )
+
+    return layer_of(scene, layer).bind(located)
+
+
+def collection_grid(context: bpy.types.Context) -> tuple[tuple[str, ...], tuple[tuple[int, bpy.types.Collection, tuple[Option[bpy.types.LayerCollection], ...]], ...]]:
+    """Returns the context scene's layer names and collection branches, one cell per view layer in scene order."""
+    layers = tuple(layer for scene in option.of_optional(context.scene).to_list() for layer in scene.view_layers)
+    cells = tuple({node.collection.session_uid: node for node, _ in reversed(tuple(walked(layer.layer_collection)))} for layer in layers)
+    return tuple(layer.name for layer in layers), tuple(
+        (len(ancestors) - 1, node.collection, tuple(option.of_optional(held.get(node.collection.session_uid)) for held in cells))
+        for root in layers[:1]
+        for node, ancestors in walked(root.layer_collection)
+        if ancestors
+    )
+
+
+def seeded_extent(_properties: CollectionState, event: bpy.types.Event, _identity: Identity) -> dict[str, Value]:
+    """Seeds the restriction extent from held modifiers, Ctrl to isolate and Shift to include children."""
+    return {"extent": (Extent.ISOLATE if event.ctrl else Extent.CHILDREN if event.shift else Extent.ONE).name}
+
+
+@Operator.of(CollectionState, options=frozenset({"INTERNAL", "UNDO"}), seed=Some(seeded_extent))
+def collection_state(call: Call[CollectionState]) -> Outcome[Answer]:
+    """Set collection restriction, Ctrl to isolate, Shift to include children."""
+    held = call.properties
+    return (
+        rooted(bpy.types.Scene, call.context)
+        .bind(lambda scene: applied_restriction(scene, layer=held.layer, collection=held.collection, flag=RESTRICTIONS[held.flag], value=held.value, extent=Extent[held.extent]))
+        .map(lambda count: Done(notes=(("INFO", f"Wrote {count} collection flags"),)) if count else Unchanged(reason="Collection flags hold requested value"))
+    )
+
+
+@Operator.of(Splitting)
+def view_layer_split(call: Call[Splitting]) -> Outcome[Answer]:
+    """Add a view layer per top-level collection no layer isolates, the others under the chosen flag, removing every added layer on fault."""
+    flag = RESTRICTIONS[call.properties.others]
+
+    def split(scene: bpy.types.Scene) -> Outcome[Answer]:
+        isolated = frozenset(
+            only.collection
+            for layer in scene.view_layers
+            for active in (tuple(child for child in layer.layer_collection.children if flag.read(child) is False),)
+            if len(active) == 1
+            for only in active
+        )
+        with ExitStack() as rollback:
+
+            def made(collection: bpy.types.Collection) -> Outcome[str]:
+                def configure(layer: bpy.types.ViewLayer) -> Outcome[str]:
+                    return applied_restriction(scene, layer=layer.name, collection=collection.session_uid, flag=flag, value=False, extent=Extent.ISOLATE).map(lambda _: layer.name)
+
+                return tracked(rollback, scene.view_layers.remove, Ok(scene.view_layers.new(collection.name))).bind(configure)
+
+            added = retained(accumulated(made(collection) for collection in scene.collection.children if collection not in isolated), rollback)
+        return added.map(lambda names: Done(notes=tuple(("INFO", f"Added {name}") for name in names)) if names else Unchanged(reason="Each top-level collection has a layer isolating it"))
+
+    return rooted(bpy.types.Scene, call.context).bind(split)
+
+
+def restriction_rows(identity: Identity) -> Outcome[tuple[RowContent, ...]]:
+    """Builds the restriction grid, each cell pressing the restriction command of its layer and collection."""
+
+    def toggled(line: bpy.types.UILayout, layer: str, cell: bpy.types.LayerCollection, collection: bpy.types.Collection) -> Outcome[None]:
+        line.active = cell.is_visible
+        return accumulated(
+            operator_button(
+                line,
+                identity,
+                Placement(collection_state, {"layer": layer, "collection": collection.session_uid, "flag": member.prop.identifier, "value": not on}),
+                {"text": "", "icon": member.prop.icon, "depress": on},
+            )
+            for member in RESTRICTIONS.values()
+            for on in (bool(member.read(cell)),)
+        ).map(lambda _: None)
+
+    return Ok((TreeTable(tree=collection_grid, cell=toggled, marks=(Property(target=Member(root=bpy.types.Collection, path=("hide_render",)), keywords={"text": "", "icon_only": True}),)),))
+
+
+COLLECTIONS: Final = Section(key="collection_states", title=Some("Collections"), rows=(Layout(builder=Some(restriction_rows), prerequisites=(collection_state,)),))
+
+
+__all__ = [
+    "COLLECTIONS",
+    "FLAGS",
+    "RESTRICTIONS",
+    "CollectionState",
+    "Extent",
+    "Splitting",
+    "applied_restriction",
+    "collection_grid",
+    "collection_state",
+    "restriction_rows",
+    "seeded_extent",
+    "view_layer_split",
+]

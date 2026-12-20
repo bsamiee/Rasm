@@ -5,8 +5,8 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.color.processors import DisplayView
-from rasm.imaging.geometry.frames import Raster, Region
+from rasm.rasters.color.viewing import DisplayView
+from rasm.rasters.geometry.frames import Raster, Region
 from rasm.testing.arrays import synthetic_hdr_grid
 
 # --- [COMPOSITION] ----------------------------------------------------------------------

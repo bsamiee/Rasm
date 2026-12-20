@@ -10,20 +10,25 @@ from expression import Ok, Option, Some
 import msgspec
 import numpy
 
-from rasm.blender.data.rna.descriptors import Descriptor
-from rasm.blender.nodes.content import Ramp
-from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
-from rasm.blender.nodes.items import MenuItem
-from rasm.blender.nodes.matrices import cell
-from rasm.blender.nodes.stock import StockInput
-from rasm.blender.nodes.terms import Expr, math, mixed, rgba, Scalar, switched, vector
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix
-from rasm.blender.render.compositor.filters import blurred, filtered
-from rasm.blender.render.compositor.inputs import FRAME_SCALE, GraphInputs, path_key
-from rasm.blender.render.compositor.masks import centered_stroke, stroke_field
-from rasm.blender.render.compositor.optics import camera_info
-from rasm.blender.render.layers.passes import CryptomatteKind, DEPTH, PassRequest
+from rasm.compositing.effects.camera_inputs import FRAME_SCALE
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import path_key
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.operations.filters import blurred, filtered
+from rasm.compositing.operations.masks import centered_stroke, stroke_field
+from rasm.compositing.operations.optics import camera_info
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.nodes.controls.ramps import Ramp
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, Scalar, vector
+from rasm.nodes.geometry.matrices import cell
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.stock import StockInput
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
+from rasm.render_outputs.view_layers.passes import CryptomatteKind, DEPTH, PassRequest
 
 # --- [TYPES] ----------------------------------------------------------------------------
 

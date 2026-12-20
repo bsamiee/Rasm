@@ -9,16 +9,18 @@ from bl_ui.space_node import NODE_PT_active_node_generic
 import bpy
 from expression import option
 
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
-from rasm.blender.data.rna.paths import rooted
-from rasm.blender.render.compositor.effects import Entry
-from rasm.blender.render.compositor.inputs import entered, path_key
-from rasm.blender.render.review.calibration import Calibrated, ChartCalibration
-from rasm.blender.render.review.editing import ChartEditing
-from rasm.blender.ui.elements.panels import Beside, Panel
-from rasm.blender.ui.layout.rows import OperatorButton
-from rasm.blender.ui.resources.icons import Icons
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.operators import Empty, Operator
+from rasm.addons.commands.results import Answer, Done
+from rasm.compositing.effects.inputs import entered, path_key
+from rasm.compositing.effects.records import Entry
+from rasm.datablocks.rna.paths import rooted
+from rasm.editors.elements.panels import Beside, Panel
+from rasm.editors.layout.buttons import OperatorButton
+from rasm.editors.resources.icons import Icons
 from rasm.records.faults import joined, Outcome
+from rasm.render_sessions.calibration.charts import Calibrated, ChartCalibration
+from rasm.render_sessions.calibration.editing import ChartEditing
 
 from ..catalog import effect_chain
 from ..effects.grade.colorimetry import MIXER, Primaries, primaries, REMAP

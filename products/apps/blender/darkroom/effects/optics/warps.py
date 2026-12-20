@@ -11,25 +11,32 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
-from rasm.blender.data.lifecycle.identity import Identity, Key
-from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.nodes.expressions import EXPRESSIONS
-from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, Socket
-from rasm.blender.nodes.items import MenuItem
-from rasm.blender.nodes.matrices import composed, inverted, transformed
-from rasm.blender.nodes.terms import Expr, math, switched, Term, vector, xyz
-from rasm.blender.nodes.textures import evolving, Noise
-from rasm.blender.render.compositor.coordinates import Border, BORDERS, dimensions, extended, PIN_ROWS, pin_rows, pinned, shorter
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, precise
-from rasm.blender.render.compositor.inputs import captured, CompositorOwner, DerivedInputs, FRAME_SCALE, GraphInputs, path_key, Step, value, valued
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clock, LENGTH, OPENING, origin, RATE, SEED, shutter, ShutterPoses, timing, trailed
-from rasm.blender.render.compositor.optics import camera_info, reaimed, seen, to_camera_space
-from rasm.blender.render.compositor.stack_graph import AFFINE
-from rasm.blender.scene.cameras import camera_type
-from rasm.imaging.geometry.frames import Homography, Quad
-from rasm.imaging.geometry.panoramas import Equirectangular, folded, from_polar, Panoramas, to_polar
-from rasm.imaging.sampling.tiles import stream
+from rasm.addons.lifecycle.identity import Identity
+from rasm.compositing.effects.camera_inputs import FRAME_SCALE
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import captured, CompositorOwner, DerivedInputs, path_key, Step, value, valued
+from rasm.compositing.effects.installation import CompositorEffect, precise
+from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.operations.coordinates import Border, BORDERS, dimensions, extended, PIN_ROWS, pin_rows, pinned, shorter
+from rasm.compositing.operations.motion import CLOCK, Clock, clock, LENGTH, OPENING, origin, RATE, SEED, shutter, ShutterPoses, timing, trailed
+from rasm.compositing.operations.optics import camera_info, reaimed, seen, to_camera_space
+from rasm.compositing.stacks.graph import AFFINE
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.rna.values import Value
+from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.terms import Expr, math, Term, vector, xyz
+from rasm.nodes.expressions.textures import evolving, Noise
+from rasm.nodes.geometry.matrices import composed, inverted, transformed
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.records import item_key
+from rasm.rasters.geometry.frames import Homography, Quad
+from rasm.rasters.geometry.panoramas import Equirectangular, folded, from_polar, Panoramas, to_polar
+from rasm.rasters.sampling.tiles import stream
 from rasm.records.faults import accumulated, combined, Fault, Outcome, paired, Reason
+from rasm.scene_editing.cameras.settings import camera_type
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 

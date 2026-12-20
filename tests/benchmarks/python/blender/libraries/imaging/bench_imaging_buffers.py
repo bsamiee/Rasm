@@ -1,4 +1,4 @@
-"""Benchmarks of `rasm.imaging.files.buffers`: straight display plates coded to integer depths by rounding and by Floyd-Steinberg diffusion, and plates crossing into OpenImageIO buffers and back."""
+"""Straight display plates coded to integer depths by rounding and by Floyd-Steinberg diffusion, and plates crossing into OpenImageIO buffers and back."""
 
 from collections.abc import Callable
 from typing import Literal
@@ -8,7 +8,7 @@ from numpy.typing import NDArray
 import OpenImageIO
 import pytest
 
-from rasm.imaging.files.buffers import associated, Coding, Depth, IntegerDepth, pixels, unassociated
+from rasm.rasters.files.buffers import associated, Coding, Depth, IntegerDepth, pixels, unassociated
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled

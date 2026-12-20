@@ -12,25 +12,31 @@ import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 
-from rasm.blender.nodes.expressions import EXPRESSIONS
-from rasm.blender.nodes.interface import decoded, Interface, InterfacePanel, Socket
-from rasm.blender.nodes.items import MenuItem
-from rasm.blender.nodes.terms import Component, Expr, math, mixed, rgba, Scalar, switched, Term, vector, where, xyz
-from rasm.blender.nodes.textures import WhiteNoise
-from rasm.blender.render.compositor.color_ops import from_ycc, ycc
-from rasm.blender.render.compositor.coordinates import Border, extended, uv_mapped
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise, Prepared, Stage
-from rasm.blender.render.compositor.filters import blurred
-from rasm.blender.render.compositor.inputs import FRAME_SCALE, GraphInputs, path_key, toggled, value
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED
-from rasm.blender.render.outputs.framing import capacity
-from rasm.imaging.color.colorimetry import ycbcr_weights
-from rasm.imaging.files.buffers import associated, Depth, located, pixels, rescaled, resized, unassociated
-from rasm.imaging.files.formats import generations, Subsampling
-from rasm.imaging.geometry.arithmetic import Elementwise, gaussian, Namespace
-from rasm.imaging.sampling.tiles import stream
+from rasm.compositing.color.transforms import from_ycc, ycc
+from rasm.compositing.effects.camera_inputs import FRAME_SCALE
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import path_key, toggled, value
+from rasm.compositing.effects.installation import CompositorEffect, precise
+from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
+from rasm.compositing.operations.coordinates import Border, extended, uv_mapped
+from rasm.compositing.operations.filters import blurred
+from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin, SEED
+from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.choices import switched, where
+from rasm.nodes.expressions.terms import Component, Expr, math, mixed, rgba, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.textures import WhiteNoise
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.records import decoded
+from rasm.rasters.color.colorimetry import ycbcr_weights
+from rasm.rasters.files.buffers import associated, Depth, located, pixels, rescaled, resized, unassociated
+from rasm.rasters.files.formats import generations, Subsampling
+from rasm.rasters.geometry.arithmetic import Elementwise, gaussian, Namespace
+from rasm.rasters.sampling.tiles import stream
 from rasm.records.faults import accumulated, combined, joined, Outcome
 from rasm.records.fields import Count
+from rasm.render_outputs.framing.regions import capacity
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -125,7 +131,7 @@ class Compression(msgspec.Struct, frozen=True, kw_only=True):
         return resized(source, rescaled(spec, self.coded_width), filtername="box").bind(cycled).bind(lambda image: resized(image, spec, filtername="triangle")) if self.coded_width else cycled(source)
 
 
-class Emulation(CompositorRecord, frozen=True, kw_only=True):
+class Emulation(StagedEffect, frozen=True, kw_only=True):
     """Coded, transmitted, taped, received, and displayed video path, the coding rendered on the CPU before the graph reads it."""
 
     @override

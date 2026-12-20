@@ -1,4 +1,4 @@
-"""Benchmarks of `rasm.imaging.sampling.integration`: pixel footprint means and film speckle populations integrated over frame rasters."""
+"""Pixel footprint means and film speckle populations integrated over frame rasters."""
 
 from collections.abc import Callable
 
@@ -6,8 +6,8 @@ from expression import Ok
 import numpy
 from numpy.typing import NDArray
 
-from rasm.imaging.geometry.frames import Raster
-from rasm.imaging.sampling.integration import footprint, Population, Precision
+from rasm.rasters.geometry.frames import Raster
+from rasm.rasters.sampling.integration import footprint, Population, Precision
 from rasm.records.faults import Outcome
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted

@@ -13,22 +13,24 @@ import msgspec
 import PyOpenColorIO
 import pytest
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.errors import HostReason
-from rasm.blender.render.outputs.formats import code_step, OutputFormat, rounds_straight, validate_hdr_video, VideoFormat
-from rasm.blender.render.outputs.framing import capacity, FrameSize, Framing, RenderRegion, Whole
-from rasm.blender.render.outputs.paths import OutputPath, ScenePaths
-from rasm.blender.render.outputs.proxies import LongestSide, proxied, restored, Scaled
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.plugin import BlendFile, Registered
-from rasm.imaging.files.buffers import Depth
-from rasm.imaging.files.formats import Storage
-from rasm.imaging.files.images import ImageFile
-from rasm.imaging.geometry.frames import Region
+from rasm.datablocks.errors import HostReason
+from rasm.image_data.sources.proxies import LongestSide, proxied, restored, Scaled
+from rasm.rasters.files.buffers import Depth
+from rasm.rasters.files.formats import Storage
+from rasm.rasters.files.images import ImageFile
+from rasm.rasters.geometry.frames import Region
 from rasm.records.faults import Reason
-from rasm.rendering.errors import RenderReason
-from rasm.rendering.outputs import Output
+from rasm.render_jobs.outputs import Output
+from rasm.render_outputs.errors import OutputReason
+from rasm.render_outputs.formats.images import code_step, OutputFormat, rounds_straight
+from rasm.render_outputs.formats.video import validate_hdr_video, VideoFormat
+from rasm.render_outputs.framing.overscan import FrameSize
+from rasm.render_outputs.framing.regions import capacity, Framing, RenderRegion, Whole
+from rasm.render_outputs.paths.templates import OutputPath, ScenePaths
 from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
@@ -192,7 +194,7 @@ def test_output_format_refuses_preview_and_validates_hdr_video(scene: bpy.types.
     scene.render.image_settings.media_type = "VIDEO"
     scene.render.image_settings.color_depth = "8"
     scene.render.ffmpeg.codec = "H264"
-    expected = Error(RenderReason.UNSUPPORTED_FORMAT) if scene.view_settings.is_hdr else Ok(None)
+    expected = Error(OutputReason.UNSUPPORTED_FORMAT) if scene.view_settings.is_hdr else Ok(None)
     assert validate_hdr_video(scene).map_error(lambda faults: faults[0].reason) == expected
     assert isinstance(VideoFormat.stored(scene.render.ffmpeg), VideoFormat)
 
@@ -223,10 +225,10 @@ def test_output_format_held_restoration_and_proxies(identity: Identity, scene: b
     settled(ImageFile(pixels=pixels, colorspace="sRGB").written(src, Storage(depth=Depth.UINT8), {}, ocio_config))
 
     img = bpy.data.images.load(str(src))
-    proxy_path = settled(proxied(img, identity, LongestSide(pixels=6), ocio_config))
+    proxy_path = settled(proxied(img, identity.manifest.id, LongestSide(pixels=6), ocio_config))
     assert proxy_path.is_some()
     assert Path(proxy_path.value).exists()
     assert Path(img.filepath) == Path(proxy_path.value)
 
-    settled(restored(img, identity))
+    settled(restored(img, identity.manifest.id))
     assert Path(img.filepath) == src

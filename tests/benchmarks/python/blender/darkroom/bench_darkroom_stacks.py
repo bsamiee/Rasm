@@ -4,12 +4,12 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 import pytest
 
-from rasm.blender.render.compositor.catalog import OfferedEffects
-from rasm.blender.render.compositor.layers import LayerStack
-from rasm.blender.render.compositor.stacks import LayerStackService
 from rasm.blender_host.bench.scenes import digest_node_tree
 from rasm.blender_host.plugin import Installed
 from rasm.blender_host.telemetry import no_datablock_leaks
+from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.stacks.layers import LayerStack
+from rasm.compositing.stacks.service import LayerStackService
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled
 
@@ -23,12 +23,10 @@ EDITS = (pytest.param(0, id="edit=none"), pytest.param(1, id="edit=effect"))
 
 @pytest.mark.parametrize("removed", EDITS)
 @pytest.mark.parametrize("layers", LAYERS)
-def test_layer_stacks_reconciled(
-    benchmark: BenchmarkFixture, installed: Installed, camera_scene: bpy.types.Scene, offered: OfferedEffects, stacks: LayerStackService, layers: int, removed: int
-) -> None:
+def test_layer_stacks_reconciled(benchmark: BenchmarkFixture, installed: Installed, camera_scene: bpy.types.Scene, offered: SceneEffects, stacks: LayerStackService, layers: int, removed: int) -> None:
     """Measures one stack rebuild into its compositor group, the stack before it rebuilt in setup, the group matching the one the same rebuild leaves untimed."""
-    model = installed("rasm.blender.render.compositor.layers")
-    entry = installed("rasm.blender.render.compositor.effects").Entry
+    model = installed("rasm.compositing.stacks.layers")
+    entry = installed("rasm.compositing.effects.records").Entry
     effects = tuple(entry(offered.keyed[key].record()) for key in ("exposure", "primary", "curves"))
 
     tree = settled(stacks.made(camera_scene, bpy.context))

@@ -1,7 +1,7 @@
 """Darkroom extension registration."""
 
-from rasm.blender.data.lifecycle.registration import Registration
-from rasm.blender.ui.elements.panels import PreferencesPage
+from rasm.addons.registration.declarations import Registration
+from rasm.editors.elements.preferences import PreferencesPage
 
 from . import sidebar
 from .catalog import effect_chain

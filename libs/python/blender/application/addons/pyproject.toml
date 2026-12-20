@@ -1,0 +1,39 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-addons"
+version           = "0.1.0"
+description       = "Blender add-on registration, commands, keymaps, settings and lifecycle"
+classifiers       = ["Private :: Do Not Upload"]
+import-names      = ["rasm.addons"]
+import-namespaces = ["rasm"]
+requires-python   = "==3.13.*"
+
+dependencies = [
+    "expression>=7.0",
+    "msgspec>=0.23.0",
+    "opentelemetry-api",
+    "opentelemetry-sdk",
+    "opentelemetry-semantic-conventions",
+    "rasm-datablocks",
+    "rasm-records",
+    "rasm-telemetry[otlp-grpc,otlp-http,process]",
+    "structlog",
+]
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-addons"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/addons" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../../pyproject.toml"

@@ -1,4 +1,4 @@
-"""Benchmarks of `rasm.rendering.batch.queue`: saved render queues decoded, frame steps expanded, and one progress poll decoded into its remaining renders and forecast."""
+"""Saved render queues decoded, frame steps expanded, and one progress poll decoded into its remaining renders and forecast."""
 
 import datetime
 from functools import partial
@@ -8,7 +8,8 @@ import msgspec
 import numpy
 import pytest
 
-from rasm.rendering.batch.queue import FixedCamera, Forecast, Frames, FrameTime, Job, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue
+from rasm.render_jobs.queues.inventory import FixedCamera, Frames, Job, RENDER_QUEUE_DECODER, RenderQueue
+from rasm.render_jobs.queues.progress import Forecast, FrameTime, Progress, PROGRESS_DECODER
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted, traced
 

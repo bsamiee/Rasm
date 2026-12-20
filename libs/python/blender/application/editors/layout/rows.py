@@ -1,0 +1,183 @@
+"""Realize conditional row declarations under native layouts."""
+
+from collections.abc import Callable, Iterable, Mapping
+from functools import partial
+from types import MappingProxyType
+from typing import Concatenate, Final, Literal, Protocol, runtime_checkable
+
+import bpy
+from expression import NOTHING, Ok, Option, Some
+import msgspec
+from typing_extensions import TypedDict
+
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.registration.declarations import acquired_rows, Acquisitions, Declaration
+from rasm.datablocks.rna.conditions import Condition, satisfied
+from rasm.datablocks.rna.paths import rna_definition, Struct
+from rasm.datablocks.rna.values import Scalar
+from rasm.records.faults import accumulated, Outcome
+
+type RowDraw = Callable[[bpy.types.UILayout, Struct, bpy.types.Context], None]
+
+type Keywords = Mapping[str, Scalar]
+
+type LayoutOwner = bpy.types.Panel | bpy.types.Menu | bpy.types.Header | bpy.types.AddonPreferences
+
+type LayoutContainer = Callable[[bpy.types.UILayout], bpy.types.UILayout]
+
+type RowContent = Row | RowDraw
+
+type ContextMember = Callable[[Struct, bpy.types.Context], Option[Struct | str]]
+
+
+class LayoutStyle(TypedDict, closed=True, total=False):
+    """Native dimensions, emphasis, and activation defaults for a layout."""
+
+    ui_units_x: float
+    ui_units_y: float
+    scale_x: float
+    scale_y: float
+    active_default: bool
+    activate_init: bool
+    emboss: Literal["NORMAL", "NONE", "PULLDOWN_MENU", "PIE_MENU", "NONE_OR_STATUS"]
+
+
+@runtime_checkable
+class Row(Protocol):
+    """Layout declaration realizing its draw once per extension identity, registering what it holds when it is `Registrable`."""
+
+    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+        """Realizes the draw or every refusal."""
+        ...
+
+
+FUNCTIONS: Final = rna_definition(bpy.types.UILayout).functions
+
+
+class ConditionalRow(msgspec.Struct, frozen=True, kw_only=True):
+    """Row with an optional availability condition, drawn inactive while it fails."""
+
+    condition: Option[Condition] = NOTHING
+
+    def conditioned(self, draw: RowDraw) -> RowDraw:
+        """Wraps draw in a column inactive while the condition fails."""
+
+        def dimmed(layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+            column = layout.column()
+            column.active = column.active and satisfied(self.condition, context, Some(holder))
+            draw(column, holder, context)
+
+        return dimmed if self.condition.is_some() else draw
+
+
+class Layout(ConditionalRow, frozen=True, kw_only=True):
+    """Rows with optional layout styling and context members for their controls."""
+
+    rows: tuple[RowContent, ...] = ()
+    builder: Option[Callable[[Identity], Outcome[tuple[RowContent, ...]]]] = NOTHING
+    container: Option[LayoutContainer] = NOTHING
+    published: Mapping[str, ContextMember] = MappingProxyType({})
+    visible: Option[Condition] = NOTHING
+    prerequisites: tuple[Declaration, ...] = ()
+    style: LayoutStyle | None = None
+
+    @property
+    def children(self) -> tuple[RowContent, ...]:
+        """Rows declared as a tuple."""
+        return self.rows
+
+    def acquisitions(self, _identity: Identity, /) -> Acquisitions:
+        """Acquires the declared rows that register what they hold."""
+        return acquired_rows(self.children)
+
+    def drawn(self, identity: Identity, /) -> Outcome[RowDraw]:
+        """Realizes the rows once into the container draw."""
+        container = self.container.to_optional()
+        style = tuple((self.style or {}).items())
+
+        def opened(draw: RowDraw, layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+            if satisfied(self.visible, context, Some(holder)):
+                inner = layout if container is None else container(layout)
+                for name, value in style:
+                    setattr(inner, name, value)
+                publish_context(self.published, inner, holder, context)
+                draw(inner, holder, context)
+
+        dynamic = self.builder.map(lambda build: build(identity)).default_value(Ok(()))
+        return dynamic.bind(lambda rows: realized((*self.rows, *rows), identity)).map(lambda draw: partial(opened, draw))
+
+
+def publish_context(members: Mapping[str, ContextMember], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+    """Publishes live strings and RNA pointers as layout context members."""
+    for name, member in members.items():
+        value = member(holder, context).to_optional()
+        if isinstance(value, str):
+            layout.context_string_set(name, value)
+        elif value is not None:
+            layout.context_pointer_set(name, value)
+
+
+def native_row[**P](widget: Callable[Concatenate[bpy.types.UILayout, P], object], /, *args: P.args, **kwargs: P.kwargs) -> RowDraw:
+    """Binds a draw function that calls native RNA methods on the live layout instance."""
+
+    def drawn(layout: bpy.types.UILayout, _holder: Struct, _context: bpy.types.Context) -> None:
+        widget(layout, *args, **kwargs)
+
+    return drawn
+
+
+def realized(rows: Iterable[RowContent], identity: Identity, *, order: Callable[[bpy.types.Context], Iterable[int]] | None = None) -> Outcome[RowDraw]:
+    """Realizes rows into one draw, with optional context-dependent ordering and selection by index."""
+
+    def drawn(row: RowContent) -> Outcome[RowDraw]:
+        match row:
+            case Row():
+                found = row.drawn(identity)
+                return found.map(row.conditioned) if isinstance(row, ConditionalRow) else found
+            case Callable():
+                return Ok(row)
+
+    draws = accumulated(map(drawn, rows))
+    if order is None:
+        return draws.map(lambda parts: parts[0] if len(parts) == 1 else partial(joined_draws, parts))
+
+    def ordered(parts: tuple[RowDraw, ...], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+        joined_draws((parts[index] for index in order(context) if 0 <= index < len(parts)), layout, holder, context)
+
+    return draws.map(lambda parts: partial(ordered, parts))
+
+
+def layout_method(draw: RowDraw) -> Callable[[LayoutOwner, bpy.types.Context], None]:
+    """Returns a host draw method drawing over the context as holder in the owner's layout."""
+
+    def method(owner: LayoutOwner, context: bpy.types.Context) -> None:
+        if (layout := owner.layout) is not None:
+            draw(layout, context, context)
+
+    return method
+
+
+def joined_draws(draws: Iterable[RowDraw], layout: bpy.types.UILayout, holder: Struct, context: bpy.types.Context) -> None:
+    """Draws in row order over one holder."""
+    for draw in draws:
+        draw(layout, holder, context)
+
+
+__all__ = [
+    "FUNCTIONS",
+    "ConditionalRow",
+    "ContextMember",
+    "Keywords",
+    "Layout",
+    "LayoutContainer",
+    "LayoutOwner",
+    "LayoutStyle",
+    "Row",
+    "RowContent",
+    "RowDraw",
+    "joined_draws",
+    "layout_method",
+    "native_row",
+    "publish_context",
+    "realized",
+]

@@ -7,19 +7,24 @@ from expression import Ok, Option, option, Some
 import msgspec
 import PyOpenColorIO
 
-from rasm.blender.data.lifecycle.identity import Identity, Key
-from rasm.blender.data.rna.paths import Struct
-from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
-from rasm.blender.nodes.items import MenuItem
-from rasm.blender.nodes.stock import StockInput
-from rasm.blender.nodes.terms import Expr, math, switched, vector, xyz
-from rasm.blender.render.compositor import color_ops, grading
-from rasm.blender.render.compositor.color_ops import AXES, color_balance
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix
-from rasm.blender.render.compositor.grading import Zone
-from rasm.blender.render.compositor.inputs import entry_input, GraphInputs
-from rasm.blender.render.compositor.masks import luminance
-from rasm.blender.ui.layout.rows import RowDraw
+from rasm.addons.lifecycle.identity import Identity
+from rasm.compositing.color import grading, transforms
+from rasm.compositing.color.grading import Zone
+from rasm.compositing.color.transforms import AXES, color_balance
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import entry_input
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.operations.masks import luminance
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.rna.paths import Struct
+from rasm.editors.layout.rows import RowDraw
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.terms import Expr, math, vector, xyz
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.stock import StockInput
 from rasm.records.faults import Outcome
 
 from .colorimetry import TEMPERATURE, white_balance, WHITE_POINT_INPUTS, WHITE_POINT_TYPE
@@ -125,7 +130,7 @@ class Primary(CompositorRecord, frozen=True, kw_only=True):
         tint, stops = map(shell.input, GAIN.inputs)
         offset, added = map(shell.input, OFFSET.inputs)
         slope, pivot = map(shell.input, CONTRAST.inputs)
-        linear = color_ops.primary(
+        linear = transforms.primary(
             shell.color,
             offset=vector("ADD", vector("SUBTRACT", offset, (1.0, 1.0, 1.0)), added),
             exposure=xyz(*(math("LOGARITHM", tint[axis], 2.0) + stops for axis in AXES)),

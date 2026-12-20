@@ -9,30 +9,30 @@ from numpy import float32
 from numpy.typing import NDArray
 import pytest
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.render.compositor.catalog import OfferedEffects
-from rasm.blender.render.compositor.stack_editor import LayerStackExtension
-from rasm.blender.render.compositor.stacks import LayerStackService
-from rasm.blender.render.previews.tiles import EffectTiles
-from rasm.blender.render.sessions.execution import RenderCall
-from rasm.blender.render.sessions.staging import StagedRender
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.pixels import read_exr
 from rasm.blender_host.plugin import Installed
 from rasm.blender_host.sampling import effect_placement, EffectPlacement, preview_sampler, PreviewSampler
+from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.stacks.registration import LayerStacks
+from rasm.compositing.stacks.service import LayerStackService
+from rasm.render_sessions.execution.render import RenderCall
+from rasm.render_sessions.staging.render import StagedRender
+from rasm.render_sessions.tiles.previews import EffectTiles
 from rasm.testing.outcomes import settled
 
 # --- [FIXTURES] -------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="session")
-def offered(installed: Installed) -> OfferedEffects:
+def offered(installed: Installed) -> SceneEffects:
     """Returns the installed effect catalog."""
-    rows: OfferedEffects = installed("catalog").effect_chain.rows
+    rows: SceneEffects = installed("catalog").effect_chain.rows
     return rows
 
 
 @pytest.fixture(scope="session")
-def place(installed: Installed, offered: OfferedEffects, identity: Identity) -> EffectPlacement:
+def place(installed: Installed, offered: SceneEffects, identity: Identity) -> EffectPlacement:
     """Binds effect placement to the installed registration."""
     return effect_placement(installed, identity, offered)
 
@@ -47,7 +47,7 @@ def exposed(installed: Installed, place: EffectPlacement) -> Callable[[bpy.types
 
 @pytest.fixture
 def studio_grade(
-    exposed: Callable[[bpy.types.Scene, float], bpy.types.SceneCompositorEffect], offered: OfferedEffects, place: EffectPlacement, camera_scene: bpy.types.Scene
+    exposed: Callable[[bpy.types.Scene, float], bpy.types.SceneCompositorEffect], offered: SceneEffects, place: EffectPlacement, camera_scene: bpy.types.Scene
 ) -> Callable[[], tuple[bpy.types.SceneCompositorEffect, ...]]:
     """Returns the exposure, glare and primary grade shared by the studio renders."""
     placed = partial(place, camera_scene)
@@ -59,7 +59,7 @@ def studio_grade(
 def render_studio(installed: Installed, identity: Identity, camera_scene: bpy.types.Scene) -> Callable[[], frozenset[str]]:
     """Binds a still render using the installed catalog's staged renderer."""
     render: StagedRender = installed("catalog").effect_chain.render
-    call: RenderCall = installed("rasm.blender.render.sessions.execution").RenderCall(review=False)
+    call: RenderCall = installed("rasm.render_sessions.execution.render").RenderCall(review=False)
     return lambda: settled(render.rendered(identity, camera_scene, call))
 
 
@@ -88,8 +88,8 @@ def tiles(installed: Installed) -> EffectTiles:
 @pytest.fixture
 def stacks(installed: Installed, identity: Identity) -> LayerStackService:
     """Binds the catalog's layer stacks for the installed extension."""
-    extension: LayerStackExtension = installed("catalog").effect_chain.stacks
-    return settled(extension.bound(identity))
+    declaration: LayerStacks = installed("catalog").effect_chain.stacks
+    return settled(declaration.bound(identity))
 
 
 @pytest.fixture

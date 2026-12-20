@@ -1,4 +1,4 @@
-"""Preview `fingerprinted()` hashing/invalidation, `RenderHistory` volatile-EXR-metadata invariance & `selected()` isolation, and `Charting`/`ChartCalibration` recovery."""
+"""Preview `content_fingerprint()` hashing/invalidation, `RenderHistory` volatile-EXR-metadata invariance & `selected()` isolation, and `Charting`/`ChartCalibration` recovery."""
 
 import datetime
 from pathlib import Path
@@ -9,23 +9,24 @@ import numpy
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.rna.snapshots import Snapshot
-from rasm.blender.render.outputs.frames import CompletedRender
-from rasm.blender.render.previews.fingerprints import fingerprinted, Revisions
-from rasm.blender.render.previews.queue import Backlog, Job, Rank
-from rasm.blender.render.review.calibration import Aim, ChartCalibration
-from rasm.blender.render.review.charts import Charting, PlacedChart
-from rasm.blender.render.review.editing import ChartEditing
-from rasm.blender.render.review.history import RenderHistory
-from rasm.blender.render.review.scopes import compositing_log_window, DEFAULT_TONE_WINDOW
-from rasm.blender.ui.elements.panels import PreferencesPage
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.plugin import Registered
-from rasm.imaging.color.calibration import PublishedChart
-from rasm.imaging.color.processors import DisplayView
-from rasm.imaging.files.images import emitted, Subimage
-from rasm.imaging.files.multilayer import Multilayer
+from rasm.datablocks.snapshots.records import Snapshot
+from rasm.editors.elements.preferences import PreferencesPage
+from rasm.rasters.color.charts import PublishedChart
+from rasm.rasters.color.viewing import DisplayView
+from rasm.rasters.files.images import emitted, Subimage
+from rasm.rasters.files.multilayer import Multilayer
 from rasm.records.faults import Outcome, Reason
+from rasm.render_sessions.calibration.charts import Aim, ChartCalibration
+from rasm.render_sessions.calibration.editing import ChartEditing
+from rasm.render_sessions.calibration.patches import Charting, PlacedChart
+from rasm.render_sessions.capture.frames import CompletedRender
+from rasm.render_sessions.previews.fingerprints import content_fingerprint
+from rasm.render_sessions.previews.pending import PendingPreviews, PreviewJob, PreviewPriority
+from rasm.render_sessions.previews.revisions import SceneRevisions
+from rasm.render_sessions.review.history import RenderHistory
+from rasm.render_sessions.review.tone_response import compositing_log_window, DEFAULT_TONE_WINDOW
 from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
@@ -33,16 +34,16 @@ from rasm.testing.outcomes import refused, settled
 
 
 def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothing(scene: bpy.types.Scene, tmp_path: Path) -> None:
-    """`fingerprinted()` is deterministic on Mesh/NodeTree/Image, invalidates on geometry/node/pixel edits, and returns `NOTHING` for `FILE_PATH` references and zero-size/transient images."""
+    """`content_fingerprint()` is deterministic on Mesh/NodeTree/Image, invalidates on geometry/node/pixel edits, and returns `NOTHING` for `FILE_PATH` references and zero-size/transient images."""
     mesh = bpy.data.meshes.new("HashMesh")
     mesh.from_pydata([(0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0)], [], [(0, 1, 2)])
     mesh.update()
-    original = settled(fingerprinted(mesh)).value
-    assert settled(fingerprinted(mesh)) == Some(original)
+    original = settled(content_fingerprint(mesh)).value
+    assert settled(content_fingerprint(mesh)) == Some(original)
 
     mesh.vertices[0].co.z = 0.5
     mesh.update()
-    assert settled(fingerprinted(mesh)).value != original
+    assert settled(content_fingerprint(mesh)).value != original
 
     obj = bpy.data.objects.new("HashObj", mesh)
     scene.collection.objects.link(obj)
@@ -53,9 +54,9 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
     subsurf = obj.modifiers.new(name="Subsurf", type="SUBSURF")
     assert isinstance(subsurf, bpy.types.SubsurfModifier)
     subsurf.levels = 1
-    before_subsurf = settled(fingerprinted(obj, before_modifier=Some(subsurf.name))).value
+    before_subsurf = settled(content_fingerprint(obj, before_modifier=Some(subsurf.name))).value
     bevel.width = 0.25
-    assert settled(fingerprinted(obj, before_modifier=Some(subsurf.name))).value != before_subsurf
+    assert settled(content_fingerprint(obj, before_modifier=Some(subsurf.name))).value != before_subsurf
 
     tree = bpy.data.node_groups.new("HashTree", "CompositorNodeTree")
     assert tree is not None
@@ -63,19 +64,19 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
     val_in = math_node.inputs[0]
     assert isinstance(val_in, bpy.types.NodeSocketFloat)
     val_in.default_value = 1.0
-    nodes = settled(fingerprinted(tree)).value
+    nodes = settled(content_fingerprint(tree)).value
     val_in.default_value = 2.0
-    assert settled(fingerprinted(tree)).value != nodes
+    assert settled(content_fingerprint(tree)).value != nodes
 
     img = bpy.data.images.new("HashImg", width=2, height=2, alpha=True, float_buffer=True)
     img.pixels.foreach_set(numpy.full(16, 0.25, dtype=numpy.float32))
-    pixels = settled(fingerprinted(img)).value
+    pixels = settled(content_fingerprint(img)).value
     img.pixels.foreach_set(numpy.full(16, 0.75, dtype=numpy.float32))
-    assert settled(fingerprinted(img)).value != pixels
+    assert settled(content_fingerprint(img)).value != pixels
 
     seq_img = bpy.data.images.new("SeqImg", width=2, height=2)
     seq_img.source = "SEQUENCE"
-    assert settled(fingerprinted(seq_img)) == NOTHING
+    assert settled(content_fingerprint(seq_img)) == NOTHING
 
     mat = bpy.data.materials.new("FilePathMat")
     assert mat.node_tree is not None
@@ -83,7 +84,7 @@ def test_fingerprinted_determinism_invalidation_and_transient_or_filepath_nothin
     assert isinstance(script_node, bpy.types.ShaderNodeScript)
     script_node.mode = "EXTERNAL"
     script_node.filepath = str(tmp_path / "external_shader.osl")
-    assert settled(fingerprinted(mat.node_tree)) == NOTHING
+    assert settled(content_fingerprint(mat.node_tree)) == NOTHING
 
 
 def test_render_history_deduplicates_identical_renders_and_isolates_selected(registered: Registered, tmp_path: Path, ocio_config: PyOpenColorIO.Config) -> None:
@@ -167,20 +168,20 @@ def test_charting_and_chart_calibration_recover_synthetic_matrix_and_clear_stale
 
 def test_hot_fingerprint_backlog_cancellation_and_tone_window_fallback(scene: bpy.types.Scene) -> None:
     """Preview revisions advance, backlog generations expire, and the tone window falls back."""
-    revisions = Revisions()
+    revisions = SceneRevisions()
     first = revisions.fingerprint(scene)
     revisions.advance(scene)
     second = revisions.fingerprint(scene)
     assert second.revision > first.revision
     assert first != second
 
-    backlog = Backlog()
+    backlog = PendingPreviews()
 
-    def feed(_identity: Identity, _context: bpy.types.Context) -> Outcome[tuple[Job, ...]]:
+    def feed(_identity: Identity, _context: bpy.types.Context) -> Outcome[tuple[PreviewJob, ...]]:
         return Ok(())
 
     feed_id = backlog.register_feed(feed)
-    backlog.merged(((feed, (Job(place="tile", key="v1", rank=Rank.SHOWN, run=lambda: Ok(None)),)),))
+    backlog.merged(((feed, (PreviewJob(place="tile", key="v1", rank=PreviewPriority.SHOWN, run=lambda: Ok(None)),)),))
     gen1 = backlog.generations[feed_id]
     assert backlog.is_current((feed_id, gen1))
     backlog.bump_generation(feed)

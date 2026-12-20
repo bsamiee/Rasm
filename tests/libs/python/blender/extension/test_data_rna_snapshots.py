@@ -7,14 +7,18 @@ from expression import NOTHING, Some
 import numpy
 import pytest
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.rna.descriptors import Descriptor, stored, written
-from rasm.blender.data.rna.paths import id_path, PropertyRows
-from rasm.blender.data.rna.restoration import BeforeAfter
-from rasm.blender.data.rna.snapshots import assigned, Snapshot
-from rasm.blender.settings.attachments import Attachment
-from rasm.blender.settings.recovery import Recovery
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.plugin import Registered
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.edits import assigned
+from rasm.datablocks.rna.limits import quantized_floats, storable_text
+from rasm.datablocks.rna.paths import id_path, PropertyRows
+from rasm.datablocks.rna.values import stored
+from rasm.datablocks.rna.writes import written
+from rasm.datablocks.snapshots.records import Snapshot
+from rasm.datablocks.snapshots.recovery import Recovery
+from rasm.datablocks.snapshots.restoration import BeforeAfter
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -71,15 +75,15 @@ def test_descriptor_float32_equality_and_string_nul_and_utf8_byte_bounds(scene: 
     val = float(numpy.float32(1.2345679))
     assert gamma.equal(val, 1.2345679012345678)
     assert not gamma.equal(val, 1.2345)
-    refused(Descriptor.quantized(gamma.prop, -10.0), Reason.OUTSIDE)
+    refused(quantized_floats(gamma.prop, -10.0), Reason.OUTSIDE)
 
     name_prop = Descriptor.of(bpy.types.ID, ("name",), bpy.types.StringProperty).prop
     assert name_prop.length_max > 0
-    refused(Descriptor.validated(name_prop, "bad\x00name"), Reason.OUTSIDE)
+    refused(storable_text(name_prop, "bad\x00name"), Reason.OUTSIDE)
     too_long_utf8 = "\u00e9" * (name_prop.length_max // 2 + 1)
-    refused(Descriptor.validated(name_prop, too_long_utf8), Reason.OUTSIDE)
+    refused(storable_text(name_prop, too_long_utf8), Reason.OUTSIDE)
     exact_fit = "a" * (name_prop.length_max - 1)
-    assert settled(Descriptor.validated(name_prop, exact_fit)) == exact_fit
+    assert settled(storable_text(name_prop, exact_fit)) == exact_fit
 
     assert settled(written(scene, ("frame_start",), 5)) == Some(1)
     assert settled(written(scene, ("frame_start",), 5)) == NOTHING
@@ -158,7 +162,7 @@ def test_snapshot_refines_light_subtype_resizes_collections_and_projects_locks(r
 
 def test_recovery_three_way_revert_preserves_user_edits_and_recovers_crash(identity: Identity, scene: bpy.types.Scene) -> None:
     """`Recovery` reverts untouched values, preserves post-apply user edits, and restores all `before` values when `after=None`."""
-    recovery = Recovery.before_after(identity, "snap_recovery")
+    recovery = Recovery.before_after(identity.manifest.id, "snap_recovery")
     scene.frame_start, scene.frame_end = 10, 100
     target = Snapshot.of(bpy.types.Scene, {("frame_start",): 20, ("frame_end",): 200})
 

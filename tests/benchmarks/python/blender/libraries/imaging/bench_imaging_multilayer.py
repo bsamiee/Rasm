@@ -11,10 +11,10 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.imaging.analysis.denoising import denoise
-from rasm.imaging.files.buffers import Depth
-from rasm.imaging.files.formats import Dwa, Storage
-from rasm.imaging.files.multilayer import Multilayer, Pass, PassRole
+from rasm.rasters.analysis.denoising import denoise
+from rasm.rasters.files.buffers import Depth
+from rasm.rasters.files.formats import Dwa, Storage
+from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
 from rasm.records.stores import ContentHash
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes

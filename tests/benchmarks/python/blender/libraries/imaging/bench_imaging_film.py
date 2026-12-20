@@ -1,4 +1,4 @@
-"""Benchmarks of `rasm.imaging.color.film`: photochemical development of scene-linear plates and the tetrahedral table baked from it."""
+"""Photochemical development of scene-linear plates and the tetrahedral table baked from it."""
 
 from collections.abc import Callable
 from functools import partial
@@ -8,9 +8,9 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.color.film import Film
-from rasm.imaging.color.luts import Lattice, Logarithmic
-from rasm.imaging.color.processors import converted
+from rasm.rasters.color.film import Film
+from rasm.rasters.color.lattices import Lattice, Logarithmic
+from rasm.rasters.color.processors import converted
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled

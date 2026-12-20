@@ -16,8 +16,8 @@ from opentelemetry.sdk.trace import TracerProvider
 import pytest
 
 from rasm.records.faults import Outcome, Reason
-from rasm.rendering.batch.notices import Cancelled, Completed, Endpoint, Estimated, Failed, Listener, Notice, published, Started, Test
-from rasm.rendering.batch.queue import Forecast
+from rasm.render_jobs.queues.notices import Cancelled, Completed, Endpoint, Estimated, Failed, Listener, Notice, published, Started, Test
+from rasm.render_jobs.queues.progress import Forecast
 from rasm.testing.hosting import Answer, Hosted, Received
 from rasm.testing.outcomes import refused, settled
 

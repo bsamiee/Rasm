@@ -14,24 +14,28 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.commands.operators import Answer, Call, Done, Operator, Unchanged
-from rasm.blender.data.ids.ownership import Mark
-from rasm.blender.data.lifecycle.identity import Identity, Key
-from rasm.blender.data.rna.paths import rooted
-from rasm.blender.nodes.addressing import OwnedNodes
-from rasm.blender.nodes.content import CurveAxes, CurvePoints, Points
-from rasm.blender.nodes.interface import item_key
-from rasm.blender.nodes.terms import Expr, math, rgba, Scalar
-from rasm.blender.render.compositor.color_ops import hsy, logarithmic
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix
-from rasm.blender.render.compositor.entries import Named
-from rasm.blender.render.compositor.inputs import GraphInputs, grouped
-from rasm.blender.render.compositor.luts import curved
-from rasm.blender.render.compositor.viewers import READ
-from rasm.imaging.analysis.metering import Samples
-from rasm.imaging.color.processors import converted, lin_to_log, luma
-from rasm.imaging.files.images import ImageFile
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.operators import Operator
+from rasm.addons.commands.results import Answer, Done, Unchanged
+from rasm.addons.lifecycle.identity import Identity
+from rasm.compositing.color.luts import curved
+from rasm.compositing.color.transforms import hsy, logarithmic
+from rasm.compositing.effects.entries import Named
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import grouped
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.datablocks.ids.marks import Key, Mark
+from rasm.datablocks.rna.paths import rooted
+from rasm.nodes.controls.curves import CurveAxes, CurvePoints, Points
+from rasm.nodes.expressions.terms import Expr, math, rgba, Scalar
+from rasm.nodes.interfaces.records import item_key
+from rasm.nodes.trees.ownership import OwnedNodes
+from rasm.rasters.analysis.metering import Samples
+from rasm.rasters.color.processors import converted, lin_to_log, luma
+from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, Fault, joined, Outcome, Reason
+from rasm.render_sessions.editors.viewers import READ
 
 from .colorimetry import unread
 
@@ -321,7 +325,7 @@ def revised(identity: Identity, scene: bpy.types.Scene, entry: bpy.types.SceneCo
     def selected(mark: Mark) -> Option[CompositorEffect[Curves] | CompositorEffect[HueCurves]]:
         return option.of_optional(next((effect for effect in (curves, hue_curves) if any(owner.key == mark.key for owner in effect.ownerships)), None))
 
-    effect = option.of_optional(entry.node_group).bind(partial(Mark.read, identity)).bind(selected).to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="curve grade"))
+    effect = option.of_optional(entry.node_group).bind(partial(Mark.read, identity.manifest.id)).bind(selected).to_result_with(partial(Fault.of, Reason.ABSENT, entry, member="curve grade"))
     return effect.bind(lambda held: held.revised(identity, scene, entry, change))
 
 
@@ -359,7 +363,7 @@ def take_curve_edits(call: Call[Named]) -> Outcome[Answer]:
 
         return (
             grouped(entry)
-            .map(lambda tree: OwnedNodes.of(tree, identity))
+            .map(lambda tree: OwnedNodes.of(tree, identity.manifest.id))
             .bind(lambda nodes: accumulated(knots(nodes, rows) for rows in _editor_channels(record.rows)))
             .bind(lambda found: rebuilt(record, tuple(chain.from_iterable(found))))
         )

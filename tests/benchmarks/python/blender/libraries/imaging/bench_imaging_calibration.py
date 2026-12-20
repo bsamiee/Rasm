@@ -1,4 +1,4 @@
-"""Benchmarks of `rasm.imaging.color.calibration`: patch means of a perspective-placed chart and Cheung 2004 matrix fits over published charts."""
+"""Patch means of a perspective-placed chart and Cheung 2004 matrix fits over published charts."""
 
 from collections.abc import Callable
 
@@ -9,9 +9,10 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.color.calibration import Calibration, ChartPlacement, Colors, PublishedChart
-from rasm.imaging.color.processors import REC709_SCENE
-from rasm.imaging.geometry.frames import Homography, Quad
+from rasm.rasters.color.calibration import Calibration, Colors
+from rasm.rasters.color.charts import ChartPlacement, PublishedChart
+from rasm.rasters.color.processors import REC709_SCENE
+from rasm.rasters.geometry.frames import Homography, Quad
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled

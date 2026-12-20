@@ -1,4 +1,4 @@
-"""RNA snapshots of `rasm.blender.data` over animated objects and a nested settings collection: capture, the projection of a wanted state over the present one under locked members, and its restore."""
+"""RNA snapshots over animated objects and a nested settings collection: capture, the projection of a wanted state over the present one under locked members, and its restore."""
 
 from dataclasses import dataclass
 from functools import partial
@@ -8,14 +8,15 @@ import bpy
 from expression import Option, Some
 import pytest
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.rna.descriptors import Descriptor
-from rasm.blender.data.rna.paths import PropertyRows
-from rasm.blender.data.rna.snapshots import assigned, Snapshot
-from rasm.blender.settings.attachments import Attachment
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.bench.scenes import build_instanced_field, digest_scene_geometry
 from rasm.blender_host.plugin import Registered
 from rasm.blender_host.telemetry import datablock_counts
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.edits import assigned
+from rasm.datablocks.rna.paths import PropertyRows
+from rasm.datablocks.snapshots.records import Snapshot
 from rasm.records.stores import content_hash
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled

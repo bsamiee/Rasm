@@ -11,17 +11,21 @@ from bl_ui.properties_data_camera import DATA_PT_lens
 import bpy
 from expression import Error, Ok, Some
 
-from rasm.blender.commands.native import dotted
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator, Unchanged
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.lifecycle.registration import Resource
-from rasm.blender.data.rna.descriptors import Value, written
-from rasm.blender.data.rna.enums import enum_choices
-from rasm.blender.data.rna.paths import RnaPath, Struct
-from rasm.blender.scene.cameras import viewport_camera
-from rasm.blender.ui.layout.rows import Layout
-from rasm.blender.ui.screens.areas import AreaRef, EditorState, Located
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.operators import Empty, Operator
+from rasm.addons.commands.results import Answer, Done, Unchanged
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.registration.resources import Resource
+from rasm.datablocks.operators import dotted
+from rasm.datablocks.rna.enums import enum_choices
+from rasm.datablocks.rna.paths import RnaPath, Struct
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import written
+from rasm.editors.layout.rows import Layout
+from rasm.editors.screens.areas import AreaRef, Located
+from rasm.editors.screens.arrangements import EditorState
 from rasm.records.faults import Fault, Outcome, Reason
+from rasm.scene_editing.viewport.capture import viewport_camera
 
 
 class Style(Enum):

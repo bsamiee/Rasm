@@ -1,4 +1,4 @@
-"""Benchmarks of `rasm.imaging.analysis.comparison`: signal, SSIM, and FLIP measures of a plate pair across cache tiers, strided views, and subnormal values."""
+"""Signal, SSIM, and FLIP measures of a plate pair across cache tiers, strided views, and subnormal values."""
 
 from collections.abc import Callable
 from functools import partial
@@ -8,8 +8,8 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.analysis.comparison import Comparison, Metric
-from rasm.imaging.color.processors import REC709_SCENE
+from rasm.rasters.analysis.comparison import Comparison, Metric
+from rasm.rasters.color.processors import REC709_SCENE
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled

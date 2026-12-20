@@ -22,13 +22,15 @@ import pytest
 
 from rasm.records.faults import Reason
 from rasm.records.stores import content_hash, RecordFile
-from rasm.rendering.batch import supervision
-from rasm.rendering.batch.host import HostCommands, Program, RunFile
-from rasm.rendering.batch.processes import traced_environment
-from rasm.rendering.batch.queue import Ending, Forecast, Frames, FrameTime, Job, Liveness, MarkedCamera, Marker, observed, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderFrames, RenderQueue
-from rasm.rendering.batch.supervision import LocalMachine, Run
-from rasm.rendering.batch.targets import JobFile, Renderon
-from rasm.rendering.errors import RenderReason
+from rasm.render_jobs.errors import JobReason
+from rasm.render_jobs.queues.files import RunFile
+from rasm.render_jobs.queues.inventory import Frames, Job, MarkedCamera, Marker, RENDER_QUEUE_DECODER, RenderFrames, RenderQueue
+from rasm.render_jobs.queues.progress import Ending, Forecast, FrameTime, Liveness, observed, Progress, PROGRESS_DECODER
+from rasm.render_jobs.workers import supervision
+from rasm.render_jobs.workers.commands import HostCommands, Program
+from rasm.render_jobs.workers.processes import traced_environment
+from rasm.render_jobs.workers.supervision import LocalMachine, Run
+from rasm.render_jobs.workers.targets import JobFile, Renderon
 from rasm.testing.outcomes import refused, settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
@@ -266,7 +268,7 @@ def test_renderon_refuses_prerequisites_and_negative_frames_and_accumulates_both
     queue = RenderQueue(jobs=(make_job(frames=Frames(start=-5, end=-1, step=1)), make_job(frames=Frames(start=1, end=2, step=1), prerequisites=(0,))), blender="5.0", extension="0.1")
     faults = refused(Renderon().sent(queue, host), Reason.OUTSIDE)
     assert tuple((fault.reason, fault.member) for fault in faults) == ((Reason.OUTSIDE, "jobs without prerequisites"), (Reason.OUTSIDE, "nonnegative absolute frames"))
-    assert not host.path(queue.stem, RunFile.RENDERON).exists()
+    assert not host.files.path(queue.stem, RunFile.RENDERON).exists()
 
 
 def _captured_submission(render_worker: Callable[[str], HostCommands], target: LocalMachine | Renderon, queue: RenderQueue) -> tuple[HostCommands, str, str]:
@@ -286,8 +288,8 @@ def test_local_machine_sent_writes_queue_and_launches_detached_supervisor(render
     queue = RenderQueue(jobs=(make_job(frames=Frames(start=1, end=2, step=1)),), blender="5.0", extension="0.1")
     target = LocalMachine(retries=2, sampled=False)
     host, written, payload = _captured_submission(render_worker, target, queue)
-    assert written == str(host.path(queue.stem, RunFile.LOG))
-    path = host.path(queue.stem, RunFile.QUEUE)
+    assert written == str(host.files.path(queue.stem, RunFile.LOG))
+    path = host.files.path(queue.stem, RunFile.QUEUE)
     assert RENDER_QUEUE_DECODER.decode(path.read_bytes()) == queue
     assert msgspec.json.Decoder(Run).decode(base64.b64decode(payload)) == Run(queue=str(path), target=target)
 
@@ -297,7 +299,7 @@ def test_renderon_launches_detached_supervisor_when_executable_is_set(render_wor
     """A configured executable receives a Program pointing to the written Renderon queue."""
     queue = RenderQueue(jobs=(make_job(frames=Frames(start=1, end=2, step=1)),), blender="5.0", extension="0.1")
     host, written, payload = _captured_submission(render_worker, Renderon(executable="/opt/b-renderon"), queue)
-    assert written == str(host.path(queue.stem, RunFile.RENDERON))
+    assert written == str(host.files.path(queue.stem, RunFile.RENDERON))
     assert msgspec.json.Decoder(Program).decode(base64.b64decode(payload)) == Program(key=queue.stem, argv=("/opt/b-renderon", "-sq", written))
 
 
@@ -330,14 +332,14 @@ def test_job_file_writes_into_override_folder_and_relays_command_output(make_job
 def test_worked_refuses_absent_and_dead_control(make_job: partial[Job], host: HostCommands) -> None:
     """`supervision.worked` refuses runs without a control address or targeting a closed port."""
     queue = RenderQueue(jobs=(make_job(),), blender="5.0", extension="0.1")
-    run_without_control = Run(queue=str(host.path(queue.stem, RunFile.QUEUE)), target=LocalMachine())
+    run_without_control = Run(queue=str(host.files.path(queue.stem, RunFile.QUEUE)), target=LocalMachine())
     assert len(refused(supervision.worked(run_without_control, queue, host, lambda _: Ok(None)), Reason.UNMET)) == 1
 
     with socket.socket() as unused:
         unused.bind(("127.0.0.1", 0))
         closed_port = unused.getsockname()[1]
     dead_run = msgspec.json.decode(msgspec.json.encode({"queue": run_without_control.queue, "target": {"kind": "LocalMachine"}, "control": {"port": closed_port, "attempt": str(uuid4())}}), type=Run)
-    assert len(refused(supervision.worked(dead_run, queue, host, lambda _: Ok(None)), RenderReason.UNREACHABLE)) == 1
+    assert len(refused(supervision.worked(dead_run, queue, host, lambda _: Ok(None)), JobReason.UNREACHABLE)) == 1
 
 
 def test_host_run_maps_unwritable_log_missing_binary_and_bounded_tail(host: HostCommands, tmp_path: Path) -> None:

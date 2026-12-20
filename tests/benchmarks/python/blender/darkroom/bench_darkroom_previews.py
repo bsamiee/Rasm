@@ -7,11 +7,11 @@ from numpy import float32
 from numpy.typing import NDArray
 import pytest
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.render.compositor.catalog import OfferedEffects
-from rasm.blender.render.previews.tiles import EffectTiles
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.plugin import Installed
 from rasm.blender_host.telemetry import no_datablock_leaks
+from rasm.compositing.effects.registration import SceneEffects
+from rasm.render_sessions.tiles.previews import EffectTiles
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, digest_bytes
 from rasm.testing.outcomes import settled
@@ -25,12 +25,12 @@ TILES = (pytest.param(4, id="tiles=4"), pytest.param(16, id="tiles=16"))
 
 @pytest.mark.usefixtures("sampler")
 @pytest.mark.parametrize("count", TILES)
-def test_preview_tiles(benchmark: BenchmarkFixture, installed: Installed, identity: Identity, camera_scene: bpy.types.Scene, offered: OfferedEffects, tiles: EffectTiles, count: int) -> None:
+def test_preview_tiles(benchmark: BenchmarkFixture, installed: Installed, identity: Identity, camera_scene: bpy.types.Scene, offered: SceneEffects, tiles: EffectTiles, count: int) -> None:
     """Measure a batch of warm thumbnail renders at Blender's native preview size."""
     effects = tuple(islice((rank[0] for row in zip_longest(*(phase.ranked for phase in offered.phases)) for rank in row if rank), count))
     assert len(effects) == count
-    recipes = installed("rasm.blender.render.compositor.recipes")
-    entry = installed("rasm.blender.render.compositor.effects").Entry
+    recipes = installed("rasm.compositing.effects.recipes")
+    entry = installed("rasm.compositing.effects.records").Entry
     records = tuple(recipes.Valued(entry(settled(effect.seeded(camera_scene)))) for effect in effects)
     side = bpy.app.render_preview_size
 

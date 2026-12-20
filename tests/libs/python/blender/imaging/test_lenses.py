@@ -7,7 +7,7 @@ from hypothesis import given, strategies
 import numpy
 import pytest
 
-from rasm.imaging.geometry.lenses import Aperture, fringed, Radial, ThinLens
+from rasm.rasters.geometry.lenses import Aperture, fringed, Radial, ThinLens
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

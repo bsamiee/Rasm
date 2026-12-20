@@ -1,0 +1,45 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-rasters"
+version           = "0.1.0"
+description       = "Color, image formation, file formats, sampling, projections and image analysis"
+classifiers       = ["Private :: Do Not Upload"]
+import-names      = ["rasm.rasters"]
+import-namespaces = ["rasm"]
+requires-python   = "==3.13.*"
+
+dependencies = [
+    "expression>=7.0",
+    "imagecodecs",
+    "msgspec>=0.23.0",
+    "numpy",
+    "opencolorio",
+    "openexr",
+    "openimageio",
+    "optype",
+    "psdtags",
+    "rasm-records",
+    "scipy",
+    "tifffile",
+]
+
+[project.optional-dependencies]
+denoise = ["mitsuba-oidn"]
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-rasters"]
+exclude                    = ["*", "!*.py", "!*.tsv", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/rasters" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../../pyproject.toml"

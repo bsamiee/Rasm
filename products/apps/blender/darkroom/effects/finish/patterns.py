@@ -11,23 +11,27 @@ import msgspec
 import numpy
 import PyOpenColorIO
 
-from rasm.blender.data.lifecycle.identity import Key
-from rasm.blender.data.rna.descriptors import Descriptor
-from rasm.blender.nodes.content import Ramp
-from rasm.blender.nodes.groups import grouped
-from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
-from rasm.blender.nodes.items import MenuItem
-from rasm.blender.nodes.stock import StockInput
-from rasm.blender.nodes.terms import Expr, math, mixed, rgba, Scalar, switched, vector, where, xyz
-from rasm.blender.nodes.textures import MapRange, Noise, Voronoi, WhiteNoise
-from rasm.blender.render.compositor.color_ops import hsy, with_alpha
-from rasm.blender.render.compositor.coordinates import dimensions, PixelGrid, shorter, uv_mapped
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
-from rasm.blender.render.compositor.filters import block_mean, blurred
-from rasm.blender.render.compositor.inputs import GraphInputs, path_key
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED
-from rasm.blender.render.compositor.shapes import rotated
-from rasm.imaging.sampling.tiles import stream
+from rasm.compositing.color.transforms import hsy, with_alpha
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import path_key
+from rasm.compositing.effects.installation import CompositorEffect, precise
+from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
+from rasm.compositing.operations.coordinates import dimensions, PixelGrid, shorter, uv_mapped
+from rasm.compositing.operations.filters import block_mean, blurred
+from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin, SEED
+from rasm.compositing.operations.shapes import rotated
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.nodes.controls.ramps import Ramp
+from rasm.nodes.expressions.choices import switched, where
+from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, Scalar, vector, xyz
+from rasm.nodes.expressions.textures import MapRange, Noise, Voronoi, WhiteNoise
+from rasm.nodes.graphs.groups import grouped
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.stock import StockInput
+from rasm.rasters.sampling.tiles import stream
 from rasm.records.faults import joined, Outcome
 
 # --- [CONSTANTS] ------------------------------------------------------------------------

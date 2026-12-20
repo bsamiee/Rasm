@@ -1,4 +1,4 @@
-"""Overlay drawing of `rasm.blender.ui` per redraw of a 3D View in `-c viewport`: framed labels a registered overlay draws through its region callback."""
+"""Overlay drawing per redraw of a 3D View in `-c viewport`: framed labels a registered overlay draws through its region callback."""
 
 from collections import abc
 import math
@@ -10,12 +10,15 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.blender.ui.drawing.canvas import Canvas, captured, FontStyle, Rect
-from rasm.blender.ui.drawing.handlers import draw_handler, Overlay
-from rasm.blender.ui.screens.areas import AreaQuery
 from rasm.blender_host.events import UiPump
 from rasm.blender_host.plugin import Registered
 from rasm.blender_host.telemetry import datablock_counts
+from rasm.editors.drawing.canvas import Canvas
+from rasm.editors.drawing.fonts import FontStyle
+from rasm.editors.drawing.framebuffer import captured
+from rasm.editors.drawing.handlers import draw_handler, Overlay
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.screens.areas import AreaQuery
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled

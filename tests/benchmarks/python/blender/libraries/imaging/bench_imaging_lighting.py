@@ -1,11 +1,11 @@
-"""Benchmarks of `rasm.imaging.analysis.lighting`: key, fill, rim, palette, and mood reading of a studio plate."""
+"""Key, fill, rim, palette, and mood reading of a studio plate."""
 
 from collections.abc import Callable
 
 import numpy
 import PyOpenColorIO
 
-from rasm.imaging.analysis.lighting import Lighting, LightingReading
+from rasm.rasters.analysis.lighting import Lighting, LightingReading
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled

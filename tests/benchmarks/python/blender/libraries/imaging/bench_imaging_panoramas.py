@@ -1,4 +1,4 @@
-"""Benchmarks of `rasm.imaging.geometry.panoramas`: every pixel of an oriented perspective view mapped into its source panorama, per projection and view size."""
+"""Every pixel of an oriented perspective view mapped into its source panorama, per projection and view size."""
 
 from collections.abc import Callable
 from functools import partial
@@ -8,7 +8,7 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.imaging.geometry.panoramas import Equirectangular, FisheyeEquisolid, Panini, Panoramas, PanoramaView, Rectilinear
+from rasm.rasters.geometry.panoramas import Equirectangular, FisheyeEquisolid, Panini, Panoramas, PanoramaView, Rectilinear
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
 

@@ -9,13 +9,14 @@ import bpy
 import numpy
 import pytest
 
-from rasm.blender.render.sessions.planning import RenderScope
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.pixels import assert_pixels_close, read_exr
 from rasm.blender_host.plugin import Installed
 from rasm.records.stores import RecordFile
-from rasm.rendering.batch.queue import Progress, RenderQueue
-from rasm.rendering.batch.supervision import LocalMachine
+from rasm.render_jobs.queues.inventory import RenderQueue
+from rasm.render_jobs.queues.progress import Progress
+from rasm.render_jobs.workers.supervision import LocalMachine
+from rasm.render_sessions.queues.plans import RenderScope
 from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -33,9 +34,9 @@ def test_sparse_and_dense_temporal_deliveries_match_across_layers_and_stereo_vie
     """Sparse and dense delivery pixels match across two layers and stereo views."""
     layer = bpy.context.view_layer
     assert layer is not None
-    succeeded = installed("rasm.rendering.batch.queue").Ending.SUCCEEDED
-    scope = installed("rasm.blender.render.sessions.planning").RenderScope.SCENE
-    machine = installed("rasm.rendering.batch.supervision").LocalMachine(retries=0, sampled=False)
+    succeeded = installed("rasm.render_jobs.queues.progress").Ending.SUCCEEDED
+    scope = installed("rasm.render_sessions.queues.plans").RenderScope.SCENE
+    machine = installed("rasm.render_jobs.workers.supervision").LocalMachine(retries=0, sampled=False)
 
     configure_cycles_cpu(camera_scene, threads=2)
     quad, _ = motion_scene

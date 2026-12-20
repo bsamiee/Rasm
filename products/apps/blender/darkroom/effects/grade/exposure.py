@@ -9,27 +9,32 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.data.ids.evaluation import playback, SceneSample
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.rna.animation import Animation, Keys, numeric, sampled
-from rasm.blender.data.rna.paths import id_path, RnaPath, Struct
-from rasm.blender.nodes.addressing import InterfaceKeys
-from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
-from rasm.blender.nodes.terms import Expr, math, mixed, rgba, Term, where, xyz
-from rasm.blender.nodes.textures import Noise
-from rasm.blender.render.color.spaces import EXPOSURE
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, precise
-from rasm.blender.render.compositor.entries import Enabled
-from rasm.blender.render.compositor.filters import bilateral
-from rasm.blender.render.compositor.inputs import entered, entry_input, GraphInputs, path_key
-from rasm.blender.render.compositor.masks import BLEND, luminance, OPACITY
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, origin, SEED
-from rasm.blender.render.compositor.viewers import READ
-from rasm.imaging.analysis.metering import Samples
-from rasm.imaging.color.processors import GRAY
-from rasm.imaging.files.images import ImageFile
-from rasm.imaging.sampling.tiles import stream
+from rasm.addons.lifecycle.identity import Identity
+from rasm.compositing.effects.entries import Enabled
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import entered, entry_input, path_key
+from rasm.compositing.effects.installation import CompositorEffect, precise
+from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.operations.blending import BLEND, OPACITY
+from rasm.compositing.operations.filters import bilateral
+from rasm.compositing.operations.masks import luminance
+from rasm.compositing.operations.motion import CLOCK, Clock, clocked, origin, SEED
+from rasm.datablocks.animation.curves import Animation, Keys, numeric, sampled
+from rasm.datablocks.evaluation.depsgraph import playback, SceneSample
+from rasm.datablocks.rna.paths import id_path, RnaPath, Struct
+from rasm.image_data.color.views import EXPOSURE
+from rasm.nodes.expressions.choices import where
+from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, Term, xyz
+from rasm.nodes.expressions.textures import Noise
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.keys import InterfaceKeys
+from rasm.nodes.interfaces.ports import Socket
+from rasm.rasters.analysis.metering import Samples
+from rasm.rasters.color.processors import GRAY
+from rasm.rasters.files.images import ImageFile
+from rasm.rasters.sampling.tiles import stream
 from rasm.records.faults import accumulated, combined, Fault, Outcome, Reason
+from rasm.render_sessions.editors.viewers import READ
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -117,7 +122,7 @@ def _products(
     keys = (STOPS.key, path_key(BLEND, OPACITY))
 
     def samples(entry: bpy.types.SceneCompositorEffect) -> Outcome[tuple[tuple[float, ...], ...]]:
-        return InterfaceKeys.of_owner(entry, identity).bind(
+        return InterfaceKeys.of_owner(entry, identity.manifest.id).bind(
             lambda interface: accumulated((*(interface.bound(entry, key).bind(lambda owner: read(owner, ("value",))) for key in keys), read(entry, (enabled.value,))))
         )
 

@@ -6,8 +6,8 @@ from expression import option
 import numpy
 import PyOpenColorIO
 
-from rasm.imaging.color.authoring import ConfigBuild
-from rasm.imaging.color.processors import converted
+from rasm.rasters.color.authoring import ConfigBuild
+from rasm.rasters.color.processors import converted
 from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

@@ -11,10 +11,20 @@ dependencies = [
     "opencolorio",               # Configs and transforms of compositor colors
     "openimageio",               # Readback of rendered and written images
     "pytest",                    # Fixtures, parameters, and raised refusals inside Blender
+    "rasm-addons",
+    "rasm-blend-files[usd]",
+    "rasm-compositing",
+    "rasm-datablocks",
+    "rasm-editors",
+    "rasm-image-data",
+    "rasm-materials",
+    "rasm-nodes",
+    "rasm-rasters",
+    "rasm-render-jobs",
+    "rasm-render-outputs",
+    "rasm-render-sessions",
+    "rasm-scene-editing",
     "rasm-blender-host",         # Host lifecycle, registration, and pixel matchers inside Blender
-    "rasm-extension[render]",    # Library under test: data, nodes, render, scene, lighting, and interface
-    "rasm-imaging",              # LUT lattices, processors, and homographies the compositor matches
     "rasm-records",              # Faults and outcomes of refused operations
-    "rasm-rendering",            # Batch supervision arguments of registered data
     "rasm-testing[arrays,ocio]", # Seeded plates, array digests, the session OCIO config, and settled outcomes
 ]

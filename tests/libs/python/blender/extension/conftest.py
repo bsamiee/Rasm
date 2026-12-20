@@ -10,10 +10,10 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.blender.nodes.terms import Expr
-from rasm.blender.render.compositor.effects import CompositorRecord, Mix
-from rasm.blender.render.compositor.inputs import GraphInputs
 from rasm.blender_host.plugin import BlendFile
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.nodes.expressions.terms import Expr
 from rasm.records.faults import Outcome
 
 

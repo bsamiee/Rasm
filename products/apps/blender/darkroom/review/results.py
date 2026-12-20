@@ -15,41 +15,51 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.commands.keymaps import Chord, Keymap
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
-from rasm.blender.commands.placements import Placement
-from rasm.blender.data.ids.references import Handle
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.lifecycle.registration import Acquisitions, Declaration, Resource, Subscription
-from rasm.blender.data.rna.enums import enum_choices
-from rasm.blender.data.rna.paths import rooted
-from rasm.blender.data.rna.properties import annotated
-from rasm.blender.data.rna.snapshots import assigned
-from rasm.blender.render.color.spaces import current_view, working_space
-from rasm.blender.render.outputs.frames import CompletedRender, Consume
-from rasm.blender.render.outputs.results import active_render_slot, ResultRead
-from rasm.blender.render.previews.queue import PreviewQueue
-from rasm.blender.render.review.scopes import ScopeKind, ScopeOverlay, ScopeSample
-from rasm.blender.render.review.viewer import HistoryBrowser
-from rasm.blender.settings.attachments import Attachment
-from rasm.blender.ui.drawing.canvas import Align, ColorTransfer, image_transfer, programs
-from rasm.blender.ui.drawing.handlers import Overlay, Signal
-from rasm.blender.ui.elements.menus import Append
-from rasm.blender.ui.elements.panels import Beside, Panel
-from rasm.blender.ui.images.compare import Mode
-from rasm.blender.ui.images.views import coverage, draw_masks, image_editor, overlaid, RenderView, RESULT
-from rasm.blender.ui.layout.members import Member
-from rasm.blender.ui.layout.rows import even, Layout, native_row, Property
-from rasm.blender.ui.layout.sections import Section
-from rasm.blender.ui.resources.icons import Icon
-from rasm.blender.ui.resources.previews import image_texture, Texture, uploaded
-from rasm.blender.ui.resources.theme import Color, Metrics
-from rasm.blender.ui.screens.areas import render_viewer_image
-from rasm.imaging.analysis.metering import ClippedCounts, Clipping, Samples, StopHistogram
-from rasm.imaging.color.processors import converted_image, DisplayView
-from rasm.imaging.files.buffers import rgba
-from rasm.imaging.files.images import ImageFile
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.operators import Empty, Operator
+from rasm.addons.commands.placements import Placement
+from rasm.addons.commands.results import Answer, Done
+from rasm.addons.input.keymaps import Chord, Keymap
+from rasm.addons.lifecycle.callbacks import Subscription
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.registration.declarations import Acquisitions, Declaration
+from rasm.addons.registration.resources import Resource
+from rasm.addons.settings.attachments import Attachment
+from rasm.compositing.color.displays import scene_view
+from rasm.datablocks.ids.references import Handle
+from rasm.datablocks.rna.edits import assigned
+from rasm.datablocks.rna.enums import enum_choices
+from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.properties import annotated
+from rasm.editors.drawing.fonts import Align
+from rasm.editors.drawing.handlers import Overlay, Signal
+from rasm.editors.drawing.image_transfer import ColorTransfer, image_transfer
+from rasm.editors.drawing.programs import programs
+from rasm.editors.elements.menus import Append
+from rasm.editors.elements.panels import Beside, Panel
+from rasm.editors.images.compare import Mode
+from rasm.editors.images.render_viewer import render_viewer_image
+from rasm.editors.images.views import coverage, draw_masks, image_editor, overlaid, RenderView, RESULT
+from rasm.editors.layout.containers import even
+from rasm.editors.layout.controls import Property
+from rasm.editors.layout.members import Member
+from rasm.editors.layout.rows import Layout, native_row
+from rasm.editors.layout.sections import Section
+from rasm.editors.resources.icons import Icon
+from rasm.editors.resources.textures import image_texture, Texture, uploaded
+from rasm.editors.resources.theme import Color, Metrics
+from rasm.image_data.color.views import working_space
+from rasm.rasters.analysis.metering import ClippedCounts, Samples
+from rasm.rasters.analysis.scopes import Clipping, StopHistogram
+from rasm.rasters.color.viewing import converted_image, DisplayView
+from rasm.rasters.files.buffers import rgba
+from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import accumulated, combined, joined, Outcome
+from rasm.render_sessions.capture.frames import CompletedRender, Consume
+from rasm.render_sessions.capture.results import active_render_slot, ResultRead
+from rasm.render_sessions.previews.scheduling import PreviewQueue
+from rasm.render_sessions.review.viewer import HistoryBrowser
+from rasm.render_sessions.scopes.overlay import ScopeKind, ScopeOverlay, ScopeSample
 
 from ..catalog import effect_chain
 from ..effects.grade.exposure import gain
@@ -235,7 +245,7 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
 
             return joined(lambda file, encoding: decode(file, encoding).bind(partial(store, file)), completed.read(), completed.encoding)
 
-        return combined(lambda view, working: partial(kept, view, working), current_view(identity, scene, reader=effect_chain.stacks.view), working_space().space_name(config))
+        return combined(lambda view, working: partial(kept, view, working), scene_view(identity, scene, reader=effect_chain.stack_editor.view), working_space().space_name(config))
 
     @staticmethod
     def read[S](identity: Identity, on: Callable[[Charted], bool], drawn: Callable[[Charted, CapturedFrame], Outcome[Option[S]]]) -> Outcome[Option[S]]:
@@ -357,7 +367,7 @@ class FrameCharts(msgspec.Struct, frozen=True, kw_only=True):
 charts: Final = FrameCharts()
 scopes: Final = charts.section
 history: Final = HistoryBrowser(
-    icon="SPLIT_VERTICAL", view=lambda identity, scene: combined(DisplayView.exposed, current_view(identity, scene, reader=effect_chain.stacks.view), gain(identity, scene))
+    icon="SPLIT_VERTICAL", view=lambda identity, scene: combined(DisplayView.exposed, scene_view(identity, scene, reader=effect_chain.stack_editor.view), gain(identity, scene))
 )
 rows: Final = (
     charts,

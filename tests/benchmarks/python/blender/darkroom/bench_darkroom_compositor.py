@@ -8,9 +8,9 @@ import gpu
 import numpy
 import pytest
 
-from rasm.blender.render.compositor.catalog import OfferedEffects
 from rasm.blender_host.pixels import assert_non_black, assert_pixels_close
 from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
+from rasm.compositing.effects.registration import SceneEffects
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture
 
@@ -33,7 +33,7 @@ DEVICES = (pytest.param("CPU", id="device=cpu"), pytest.param("GPU", id="device=
 def test_compositor_stacks(
     benchmark: BenchmarkFixture,
     request: pytest.FixtureRequest,
-    offered: OfferedEffects,
+    offered: SceneEffects,
     place: EffectPlacement,
     exposed: Callable[[bpy.types.Scene, float], bpy.types.SceneCompositorEffect],
     sampler: PreviewSampler,

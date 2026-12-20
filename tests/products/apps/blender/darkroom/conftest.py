@@ -5,40 +5,41 @@ from contextlib import ExitStack
 from pathlib import Path
 
 import bpy
-import msgspec
 import numpy
 from numpy.typing import NDArray
 import OpenImageIO
 import PyOpenColorIO
 import pytest
 
-from rasm.blender.data.lifecycle.identity import Identity, Key
-from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.render.compositor.catalog import OfferedEffects
-from rasm.blender.render.compositor.effects import Stage
-from rasm.blender.render.sessions.planning import RenderScope
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.scenes import emission_plane
 from rasm.blender_host.plugin import CallOp, Installed
 from rasm.blender_host.sampling import effect_placement, EffectPlacement
-from rasm.imaging.sampling.integration import Precision
+from rasm.compositing.effects.records import Stage
+from rasm.compositing.effects.registration import SceneEffects
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.rna.values import Value
+from rasm.rasters.sampling.integration import Precision
 from rasm.records.stores import RecordFile
-from rasm.rendering.batch.host import RunCommand
-from rasm.rendering.batch.queue import Progress, RenderQueue
-from rasm.rendering.batch.supervision import LocalMachine, Run
+from rasm.render_jobs.queues.inventory import RenderQueue
+from rasm.render_jobs.queues.progress import Progress
+from rasm.render_jobs.workers.commands import RunCommand
+from rasm.render_jobs.workers.supervision import LocalMachine, Run
+from rasm.render_sessions.queues.plans import RenderScope
 from rasm.testing.outcomes import settled
 
 # --- [FIXTURES] ---------------------------------------------------------------------------
 
 
 @pytest.fixture(scope="session")
-def offered(installed: Installed) -> OfferedEffects:
+def offered(installed: Installed) -> SceneEffects:
     """Returns the installed effect catalog."""
-    rows: OfferedEffects = installed("catalog").effect_chain.rows
+    rows: SceneEffects = installed("catalog").effect_chain.rows
     return rows
 
 
 @pytest.fixture(scope="session")
-def place_effect(installed: Installed, identity: Identity, offered: OfferedEffects) -> EffectPlacement:
+def place_effect(installed: Installed, identity: Identity, offered: SceneEffects) -> EffectPlacement:
     """Places installed effects on the live scene supplied by the case."""
     return effect_placement(installed, identity, offered)
 
@@ -48,9 +49,9 @@ def build_stage(
     installed: Installed, identity: Identity, ocio_config: PyOpenColorIO.Config, camera_scene: bpy.types.Scene
 ) -> Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage]:
     """Creates a CPU preparation stage for the test's scene and raster."""
-    frames = installed("rasm.imaging.geometry.frames")
-    stage: type[Stage] = installed("rasm.blender.render.compositor.effects").Stage
-    default_precision = installed("rasm.imaging.sampling.integration").Precision()
+    frames = installed("rasm.rasters.geometry.frames")
+    stage: type[Stage] = installed("rasm.compositing.effects.records").Stage
+    default_precision = installed("rasm.rasters.sampling.integration").Precision()
 
     def built(plane: NDArray[numpy.float32], values: Mapping[Key, Value], precision: Precision | None, /) -> Stage:
         raster = frames.Raster(bounds=frames.Region(), shape=plane.shape[:2])
@@ -64,18 +65,18 @@ def prepare_queue(
     installed: Installed, identity: Identity, blender_artifacts: Path, call_op: CallOp
 ) -> Iterator[Callable[[Path, RenderScope, LocalMachine], tuple[RenderQueue, tuple[str, ...], RecordFile[Progress]]]]:
     """Owns the preference mutations and preparation subprocess for one case."""
-    queue_kind = installed("rasm.blender.render.sessions.dispatch").QueueRun
+    queue_kind = installed("rasm.render_sessions.queues.dispatch").QueueRun
     row = next(row for row in installed("render.workflow").rows if isinstance(row, queue_kind))
     dispatcher = settled(row.bound(identity))
-    target = installed("rasm.rendering.batch.targets").JobFile
-    run_type: type[Run] = installed("rasm.rendering.batch.supervision").Run
-    command_kind: type[RunCommand] = installed("rasm.rendering.batch.host").RunCommand
+    target = installed("rasm.render_jobs.workers.targets").JobFile
+    run_type: type[Run] = installed("rasm.render_jobs.workers.supervision").Run
+    command_kind: type[RunCommand] = installed("rasm.render_jobs.workers.commands").RunCommand
     preferences = bpy.context.preferences
     assert preferences is not None
     paths = preferences.filepaths
     options = settled(row.preference.read(identity))
     state = dispatcher.state
-    host = msgspec.structs.replace(state.host, arguments=("--offline-mode", *state.host.arguments))
+    host = state.host
 
     with ExitStack() as cleanup:
         cleanup.callback(bpy.ops.wm.save_userpref)

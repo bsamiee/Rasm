@@ -6,14 +6,17 @@ from typing import Final
 import bpy
 from expression import Error, Ok, Some
 
-from rasm.blender.commands.invocations import Open
-from rasm.blender.commands.operators import Answer, Call, Empty, Operator, tallied
-from rasm.blender.data.ids.images import loaded, Tag
-from rasm.blender.data.rna.descriptors import written
-from rasm.blender.data.rna.paths import rooted
-from rasm.blender.files.interchange import dropped_in, Interchange
-from rasm.blender.render.compositor.effects import Entry
-from rasm.imaging.color.luts import LutFormat
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.file_browser import Open
+from rasm.addons.commands.operators import Empty, Operator
+from rasm.addons.commands.results import Answer, tallied
+from rasm.blend_files.interchange.handlers import dropped_in, Interchange
+from rasm.compositing.effects.records import Entry
+from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.writes import written
+from rasm.image_data.sources.files import loaded
+from rasm.image_data.sources.tags import Tag
+from rasm.rasters.files.luts import LutFormat
 from rasm.records.faults import Fault, Outcome, Reason
 
 from .catalog import effect_chain

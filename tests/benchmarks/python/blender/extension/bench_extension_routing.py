@@ -1,4 +1,4 @@
-"""View layer pass routing of `rasm.blender.render`: the routing group reconciled into Render Layers and File Output nodes across view layers, finding it in place or widening it from diffuse to every pass."""
+"""View layer pass routing: the routing group reconciled into Render Layers and File Output nodes across view layers, finding it in place or widening it from diffuse to every pass."""
 
 from collections.abc import Callable
 import datetime
@@ -8,14 +8,14 @@ import bpy
 from expression import Ok, Some
 import pytest
 
-from rasm.blender.data.rna.descriptors import written
-from rasm.blender.render.layers.pass_files import FileSplit
-from rasm.blender.render.layers.passes import Derived, Family
-from rasm.blender.render.layers.routing import RoutingRow
-from rasm.blender.render.outputs.paths import OutputPath, ScenePaths
 from rasm.blender_host.bench.scenes import digest_node_tree
 from rasm.blender_host.plugin import Registered
 from rasm.blender_host.telemetry import datablock_counts
+from rasm.compositing.render_layers.pass_files import FileSplit
+from rasm.compositing.render_layers.routing import RoutingRow
+from rasm.datablocks.rna.writes import written
+from rasm.render_outputs.paths.templates import OutputPath, ScenePaths
+from rasm.render_outputs.view_layers.passes import Derived, Family
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled
 

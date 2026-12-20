@@ -1,4 +1,4 @@
-"""Benchmarks of `rasm.imaging.color.processors`: plates formed for a display view, and captured working-space color converted to a canonical scene space through the interchange role with OCIO processor caches cold and warm."""
+"""Plates formed for a display view, and captured working-space color converted to a canonical scene space through the interchange role with OCIO processor caches cold and warm."""
 
 from copy import deepcopy
 
@@ -7,8 +7,9 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.color.processors import captured_scene_source, converted, converted_image, DisplayView, REC709_SCENE
-from rasm.imaging.files.images import ImageFile
+from rasm.rasters.color.processors import converted, REC709_SCENE
+from rasm.rasters.color.viewing import captured_scene_source, converted_image, DisplayView
+from rasm.rasters.files.images import ImageFile
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled

@@ -10,9 +10,12 @@ import bpy
 from expression import NOTHING, Ok, Option, Some
 import pytest
 
-from rasm.blender.commands.modal import Gesture, Modal, Travel
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
-from rasm.blender.data.lifecycle.registration import Registration
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.operators import Empty, Operator
+from rasm.addons.commands.results import Answer, Done
+from rasm.addons.input.gestures import Gesture, Travel
+from rasm.addons.input.modal import Modal
+from rasm.addons.registration.declarations import Registration
 from rasm.blender_host.events import UiPump
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled

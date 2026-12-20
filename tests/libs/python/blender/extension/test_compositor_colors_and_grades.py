@@ -1,4 +1,4 @@
-"""Compositor color math and grading oracles (`ycc`, `preserved`, `nonnegative`, `cdl`, `primary`, `gamut_compression`, `st2084`, `eetf`, `logarithmic`, `hsy`, `tone`, `tabled`, `curved`) verified against PyOpenColorIO and `rasm.imaging.color.colorimetry`."""
+"""Compositor color transforms, grading and interpolation against OpenColorIO and colorimetric references."""
 
 from collections.abc import Callable
 
@@ -9,18 +9,19 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.nodes.sampling import column, sampled
-from rasm.blender.nodes.terms import Expr, rgba, xyz
-from rasm.blender.render.compositor import color_ops, grading, luts
-from rasm.blender.render.compositor.color_ops import from_ycc, hsy, logarithmic, matrixed, nonnegative, preserved, ycc
-from rasm.blender.render.compositor.effects import Mix
-from rasm.blender.render.compositor.inputs import GraphInputs
-from rasm.blender.render.compositor.luts import curved
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.imaging.color.colorimetry import st2084_eotf, st2084_oetf
-from rasm.imaging.color.luts import Lattice
-from rasm.imaging.color.processors import lin_to_log
+from rasm.compositing.color import grading, luts, transforms
+from rasm.compositing.color.luts import curved
+from rasm.compositing.color.transforms import from_ycc, hsy, logarithmic, matrixed, nonnegative, preserved, ycc
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.records import Mix
+from rasm.nodes.expressions.terms import Expr, rgba, xyz
+from rasm.nodes.geometry.fields import column
+from rasm.nodes.geometry.sampling import sampled
+from rasm.rasters.color.colorimetry import st2084_eotf, st2084_oetf
+from rasm.rasters.color.lattices import Lattice
+from rasm.rasters.color.processors import lin_to_log
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
 
@@ -52,11 +53,11 @@ def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -
 
     mat_tx = PyOpenColorIO.MatrixTransform([1.1, 0.1, -0.05, 0.0, -0.05, 0.95, 0.1, 0.0, 0.02, -0.08, 1.08, 0.0, 0.0, 0.0, 0.0, 1.0], [0.02, -0.01, 0.03, 0.0])
     config = PyOpenColorIO.Config.CreateRaw()
-    m_vals = settled(color_ops.matrix_values(config, mat_tx))
+    m_vals = settled(transforms.matrix_values(config, mat_tx))
     red, green, blue, offset = (xyz(*msgspec.convert(m_vals[channel], tuple[float, float, float])) for channel in ("red", "green", "blue", "offset"))
     mat_out = matrixed(c, (red, green, blue), offset)
 
-    out_ycc, out_nn, out_pres, out_mat = settled(sampled(identity, {"c": rgb, "neg": neg_rgb, "sh": shaped, "hue": numpy.ones(len(rgb), dtype=numpy.float32)}, ycc_rt, nn, pres, mat_out))
+    out_ycc, out_nn, out_pres, out_mat = settled(sampled(identity.manifest.id, {"c": rgb, "neg": neg_rgb, "sh": shaped, "hue": numpy.ones(len(rgb), dtype=numpy.float32)}, ycc_rt, nn, pres, mat_out))
 
     numpy.testing.assert_allclose(out_ycc, rgb, atol=1e-5)
     assert float(out_nn.min()) >= -1e-6
@@ -75,7 +76,7 @@ def test_ycc_nonnegative_preserved_and_matrixed_invariants(identity: Identity) -
 
 
 def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(identity: Identity) -> None:
-    """`color_ops.cdl`, `primary`, `gamut_compression`, `st2084`, and `eetf` match PyOpenColorIO and `rasm.imaging.color.colorimetry` reference implementations."""
+    """Primary grading, gamut mapping and HDR transfer agree with their reference transforms."""
     config = PyOpenColorIO.Config.CreateRaw()
     rgb = numpy.array([[0.05, 0.18, 0.6], [0.8, 0.2, 0.05], [1.4, -0.15, 0.3], [0.18, 0.18, 0.18]], dtype=numpy.float32)
     pos_rgb = numpy.array([[0.01, 0.1, 0.5], [0.001, 0.18, 1.0], [0.25, 0.75, 0.95], [0.0, 0.0, 0.0]], dtype=numpy.float32)
@@ -84,14 +85,14 @@ def test_cdl_primary_gamut_compression_and_st2084_match_ocio_and_colour_oracles(
     col_c = rgba(c["X"], c["Y"], c["Z"])
     p = column("p", bpy.types.NodeSocketVector)
 
-    cdl_expr = color_ops.cdl(c, xyz(1.2, 0.9, 1.05), xyz(0.03, -0.02, 0.01), xyz(1.1, 0.95, 1.02), 1.15)
-    prim_expr = color_ops.primary(c, offset=(0.02, -0.01, 0.01), exposure=(0.4, -0.2, 0.1), contrast=(1.2, 1.0, 0.85), pivot=Some(0.25), saturation=1.1)
-    rgc_expr = color_ops.gamut_compression(col_c, limits=(xyz(1.147)["X"], xyz(1.264)["X"], xyz(1.312)["X"]), thresholds=(xyz(0.815)["X"], xyz(0.803)["X"], xyz(0.880)["X"]), power=xyz(1.2)["X"])
-    pq_fwd = color_ops.st2084(p, PyOpenColorIO.TRANSFORM_DIR_FORWARD)
-    pq_rt = color_ops.st2084(pq_fwd, PyOpenColorIO.TRANSFORM_DIR_INVERSE)
-    eetf_out = color_ops.eetf(pq_fwd, source=4000.0, target=1000.0)
+    cdl_expr = transforms.cdl(c, xyz(1.2, 0.9, 1.05), xyz(0.03, -0.02, 0.01), xyz(1.1, 0.95, 1.02), 1.15)
+    prim_expr = transforms.primary(c, offset=(0.02, -0.01, 0.01), exposure=(0.4, -0.2, 0.1), contrast=(1.2, 1.0, 0.85), pivot=Some(0.25), saturation=1.1)
+    rgc_expr = transforms.gamut_compression(col_c, limits=(xyz(1.147)["X"], xyz(1.264)["X"], xyz(1.312)["X"]), thresholds=(xyz(0.815)["X"], xyz(0.803)["X"], xyz(0.880)["X"]), power=xyz(1.2)["X"])
+    pq_fwd = transforms.st2084(p, PyOpenColorIO.TRANSFORM_DIR_FORWARD)
+    pq_rt = transforms.st2084(pq_fwd, PyOpenColorIO.TRANSFORM_DIR_INVERSE)
+    eetf_out = transforms.eetf(pq_fwd, source=4000.0, target=1000.0)
 
-    out_cdl, out_prim, out_rgc, out_pq_fwd, out_pq_rt, out_eetf = settled(sampled(identity, {"c": rgb, "p": pos_rgb}, cdl_expr, prim_expr, rgc_expr, pq_fwd, pq_rt, eetf_out))
+    out_cdl, out_prim, out_rgc, out_pq_fwd, out_pq_rt, out_eetf = settled(sampled(identity.manifest.id, {"c": rgb, "p": pos_rgb}, cdl_expr, prim_expr, rgc_expr, pq_fwd, pq_rt, eetf_out))
 
     cdl_tx = PyOpenColorIO.CDLTransform(slope=[1.2, 0.9, 1.05], offset=[0.03, -0.02, 0.01], power=[1.1, 0.95, 1.02], sat=1.15)
     cdl_tx.setStyle(PyOpenColorIO.CDL_NO_CLAMP)

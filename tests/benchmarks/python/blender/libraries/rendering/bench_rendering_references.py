@@ -1,10 +1,11 @@
-"""Benchmarks of `rasm.rendering.lighting.references`: seeded lighting references drawn and rasterized per distribution and size."""
+"""Seeded lighting references drawn and rasterized per distribution and size."""
 
 import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.rendering.lighting.references import ReferenceDistribution, ReferenceImage
+from rasm.lighting.references.distributions import ReferenceDistribution
+from rasm.lighting.references.images import ReferenceImage
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled

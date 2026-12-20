@@ -14,14 +14,16 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, Some
 import msgspec
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.lifecycle.registration import Registration, Resource, SceneHandler
-from rasm.blender.data.lifecycle.registries import CliCommand
-from rasm.blender.data.lifecycle.scheduler import Scheduler, WorkStep
-from rasm.blender.data.lifecycle.telemetry import Telemetry
-from rasm.blender.errors import HostReason
-from rasm.blender.settings.attachments import Attachment
+from rasm.addons.lifecycle.callbacks import SceneHandler
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.lifecycle.scheduler import Scheduler, WorkStep
+from rasm.addons.lifecycle.telemetry import Telemetry
+from rasm.addons.registration.declarations import Registration
+from rasm.addons.registration.registries import CliCommand
+from rasm.addons.registration.resources import Resource
+from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.plugin import BlendFile, Registered
+from rasm.datablocks.errors import HostReason
 from rasm.records.faults import Fault, Outcome, Reason
 from rasm.testing.outcomes import refused, settled
 

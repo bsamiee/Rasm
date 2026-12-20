@@ -9,29 +9,37 @@ from expression import Ok, Option, Some
 import OpenImageIO
 import pytest
 
-from rasm.blender.commands.operators import Call, Done, Empty
-from rasm.blender.data.rna.descriptors import written
-from rasm.blender.render.compositor.catalog import OfferedEffects, Phase
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Entry, Prepared, Stage
-from rasm.blender.render.outputs.paths import ScenePaths
-from rasm.blender.render.sessions.execution import RenderCall
-from rasm.blender.render.sessions.members import Category
-from rasm.blender.render.sessions.planning import FollowUp, FollowUpSettings, JobScope, Plan
-from rasm.blender.render.sessions.preflight import Preflight, preflight_ocio
-from rasm.blender.render.sessions.sets import render_set_add, render_set_convert, render_set_lock, render_set_restore, render_set_unsync, RenderSet
-from rasm.blender.render.sessions.setups import EffectSetups
-from rasm.blender.render.sessions.staging import StagedRender
-from rasm.blender.settings.attachments import Attachment
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.operators import Empty
+from rasm.addons.commands.results import Done
+from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.plugin import CallOp, Registered
-from rasm.imaging.files.buffers import pixels
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.order import Phase
+from rasm.compositing.effects.records import Entry, Prepared, Stage, StagedEffect
+from rasm.compositing.effects.registration import SceneEffects
+from rasm.datablocks.rna.writes import written
+from rasm.rasters.files.buffers import pixels
 from rasm.records.faults import Outcome, Reason
-from rasm.rendering.batch.queue import FixedCamera, MarkedCamera, Marker
+from rasm.render_jobs.queues.inventory import FixedCamera, MarkedCamera, Marker
+from rasm.render_outputs.paths.templates import ScenePaths
+from rasm.render_sessions.execution.preflight import Preflight, preflight_ocio
+from rasm.render_sessions.execution.render import RenderCall
+from rasm.render_sessions.queues.follow_up import FollowUp, FollowUpSettings
+from rasm.render_sessions.queues.plans import JobScope, Plan
+from rasm.render_sessions.setups.conversion import render_set_convert
+from rasm.render_sessions.setups.copies import render_set_add, render_set_restore
+from rasm.render_sessions.setups.effects import EffectSetups
+from rasm.render_sessions.setups.members import Category
+from rasm.render_sessions.setups.sets import RenderSet
+from rasm.render_sessions.setups.synchronization import render_set_lock, render_set_unsync
+from rasm.render_sessions.staging.render import StagedRender
 from rasm.testing.outcomes import refused, settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class _CpuBoostRecord(CompositorRecord, frozen=True, kw_only=True):
+class _CpuBoostRecord(StagedEffect, frozen=True, kw_only=True):
     """Test effect with a CPU `prepared` stage scaling captured pixels by `factor` and recording each invocation."""
 
     runs: ClassVar[list[tuple[tuple[int, ...], float]]] = []
@@ -59,7 +67,7 @@ def test_staged_render_runs_cpu_stage_and_restores_scene_and_entries(registered:
     settled(written(scene.render, ("engine",), "BLENDER_WORKBENCH"))
     scene.render.resolution_x, scene.render.resolution_y, scene.render.resolution_percentage = 8, 8, 100
     boost = CompositorEffect(_CpuBoostRecord)
-    offered = OfferedEffects(phases=(Phase(key="cpu", members=(boost,)),))
+    offered = SceneEffects(phases=(Phase(key="cpu", members=(boost,)),))
     staged = StagedRender(rows=offered)
     active = registered((offered, staged))
 
@@ -129,7 +137,7 @@ def test_followup_planning_respects_camera_cuts_and_refuses_invalid_scene_states
 
 def test_render_set_sync_unsync_lock_and_copies_layers_conversion(registered: Registered, call_op: CallOp, scene: bpy.types.Scene) -> None:
     """`RenderSet` copies member scenes, respects sync locks, syncs and unsyncs categories cleanly, and converts `COPIES <-> LAYERS`."""
-    offered = OfferedEffects(phases=(Phase(key="cpu", members=(CompositorEffect(_CpuBoostRecord),)),))
+    offered = SceneEffects(phases=(Phase(key="cpu", members=(CompositorEffect(_CpuBoostRecord),)),))
     cat = Category(key="frame_cat", settings=(("render", "resolution_x"), ("render", "resolution_y")), root=bpy.types.Scene)
     render_set = RenderSet(capture=EffectSetups(effects=offered), categories=(cat,))
     active = registered((offered, render_set))

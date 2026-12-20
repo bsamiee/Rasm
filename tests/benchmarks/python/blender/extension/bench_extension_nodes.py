@@ -1,4 +1,4 @@
-"""Node group construction and reconciliation of `rasm.blender.nodes`: a cold nested build, a pass finding nothing to change beside unowned groups, and a ten-percent change."""
+"""Node group construction and reconciliation: a cold nested build, a pass finding nothing to change beside unowned groups, and a ten-percent change."""
 
 from functools import partial, reduce
 from itertools import cycle
@@ -6,15 +6,17 @@ from itertools import cycle
 import bpy
 import pytest
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.nodes.graph import End, RESULT
-from rasm.blender.nodes.groups import built, placed
-from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
-from rasm.blender.nodes.reconcile import made, NodeGroup
-from rasm.blender.nodes.terms import Expr, group_input, math
-from rasm.blender.nodes.trees import nested
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.scenes import digest_node_tree
 from rasm.blender_host.telemetry import datablock_counts
+from rasm.nodes.expressions.placement import group_input, place_group
+from rasm.nodes.expressions.terms import Expr, math
+from rasm.nodes.graphs.groups import build_group
+from rasm.nodes.graphs.topology import End, NodeGroup, RESULT
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.trees.reconciliation import install_group
+from rasm.nodes.trees.traversal import nested
 from rasm.records.stores import content_hash
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled
@@ -38,7 +40,7 @@ def _nested(key: str, nodes: int, depth: int, sockets: int, /, *, mutated: bool 
         offset = int(mutated and at == 0)
         inputs = tuple(Socket(key=f"param_{i:03d}", name=f"Param {i:03d}", kind=bpy.types.NodeSocketFloat, default_value=float(i + offset)) for i in range(sockets))
         values = tuple(group_input(socket.key) for socket in inputs)
-        head = values[0] if child is None else placed(child, {socket.key: value for socket, value in zip(inputs, values, strict=True)}, output.key).keyed("nested")
+        head = values[0] if child is None else place_group(child, {socket.key: value for socket, value in zip(inputs, values, strict=True)}, output.key).keyed("nested")
         panels = tuple(InterfacePanel(key=f"panel_{start}", inputs=inputs[start : start + panel]) for start in range(0, sockets, panel))
         count = quotient + (at < remainder) - 2 - (child is not None)
 
@@ -49,7 +51,7 @@ def _nested(key: str, nodes: int, depth: int, sockets: int, /, *, mutated: bool 
             return math(operation, previous, factor, bias).keyed(f"math_{index:03d}")
 
         result = reduce(step, zip(range(count), cycle((*values[1:], values[0])), strict=False), head)
-        return settled(built(f"{key}_{at}", Interface(outputs=(output,), panels=panels), {output.key: result}, bpy.types.GeometryNodeTree))
+        return settled(build_group(f"{key}_{at}", Interface(outputs=(output,), panels=panels), {output.key: result}, bpy.types.GeometryNodeTree))
 
     inner = level(None, depth - 1)
     return reduce(level, reversed(range(depth - 1)), inner)
@@ -79,7 +81,7 @@ def test_made(benchmark: BenchmarkFixture, identity: Identity, nodes: int, depth
     before = datablock_counts()
 
     tree = benchmark.pedantic(
-        lambda: settled(made(group, identity)),
+        lambda: settled(install_group(group, identity.manifest.id)),
         setup=lambda: bpy.data.batch_remove(ids=tuple(tree for tree in bpy.data.node_groups if tree.session_uid not in original)),
         rounds=_ROUNDS,
         warmup_rounds=1,
@@ -94,10 +96,10 @@ def test_reconciled_unchanged(benchmark: BenchmarkFixture, identity: Identity, n
     for index in range(groups):
         bpy.data.node_groups.new(f"Bystander {index:03d}", "GeometryNodeTree")
     group = _nested("unchanged", nodes, depth, sockets)
-    tree = settled(made(group, identity))
+    tree = settled(install_group(group, identity.manifest.id))
     expected = _fingerprint(tree)
     before = datablock_counts()
-    reconcile = partial(made, group, identity)
+    reconcile = partial(install_group, group, identity.manifest.id)
 
     assert settled(benchmark(reconcile)) == tree
     assert _fingerprint(tree) == expected
@@ -108,14 +110,14 @@ def test_reconciled_unchanged(benchmark: BenchmarkFixture, identity: Identity, n
 def test_reconciled(benchmark: BenchmarkFixture, identity: Identity, nodes: int, depth: int, sockets: int) -> None:
     """Measures a ten-percent operation change and new top-level defaults, the base group restored in setup."""
     base, mutated = _nested("changed", nodes, depth, sockets), _nested("changed", nodes, depth, sockets, mutated=True)
-    tree = settled(made(base, identity))
+    tree = settled(install_group(base, identity.manifest.id))
     expected = _fingerprint(tree)
     before = datablock_counts()
 
     def restored() -> None:
-        settled(made(base, identity))
+        settled(install_group(base, identity.manifest.id))
 
-    assert benchmark.pedantic(lambda: settled(made(mutated, identity)), setup=restored, rounds=_ROUNDS, warmup_rounds=1) == tree
+    assert benchmark.pedantic(lambda: settled(install_group(mutated, identity.manifest.id)), setup=restored, rounds=_ROUNDS, warmup_rounds=1) == tree
     digest = _fingerprint(tree)
     assert digest != expected
     assert datablock_counts() == before

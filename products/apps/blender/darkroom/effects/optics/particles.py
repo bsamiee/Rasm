@@ -17,23 +17,26 @@ import scipy
 from scipy.sparse import csr_array
 from scipy.spatial import cKDTree
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.nodes.interface import decoded, fielded, Interface, InterfacePanel, item_key
-from rasm.blender.nodes.sampling import POSITION, sampled, W
-from rasm.blender.nodes.textures import Noise
-from rasm.blender.render.color.spaces import working_space
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise, Prepared, Stage
-from rasm.blender.render.compositor.emission import colored, Emission, emission, Incandescence, spectra, SPECTRUM, Spectrum, spectrum, Tint
-from rasm.blender.render.compositor.inputs import path_key, toggled
-from rasm.blender.render.compositor.motion import Clock, origin, rate, Shutter
-from rasm.blender.render.compositor.optics import IRIS
-from rasm.blender.render.compositor.procedural import based, bases, Basis, drawn, Perlin, Voronoi
-from rasm.imaging.color.processors import WorkingSpace
-from rasm.imaging.files.buffers import located, pixels
-from rasm.imaging.geometry.frames import Region
-from rasm.imaging.geometry.lenses import Aperture, fringed
-from rasm.imaging.sampling.integration import Estimate, Population, Precision
-from rasm.imaging.sampling.tiles import Seed, stream, uniforms
+from rasm.addons.lifecycle.identity import Identity
+from rasm.compositing.effects.inputs import path_key, toggled
+from rasm.compositing.effects.installation import CompositorEffect, precise
+from rasm.compositing.effects.records import EffectScale, Mix, Prepared, Stage, StagedEffect
+from rasm.compositing.operations.emission import colored, Emission, emission, Incandescence, spectra, SPECTRUM, Spectrum, spectrum, Tint
+from rasm.compositing.operations.motion import Clock, origin, rate, Shutter
+from rasm.compositing.operations.optics import IRIS
+from rasm.compositing.operations.procedural import based, bases, Basis, drawn, Perlin, Voronoi
+from rasm.image_data.color.views import working_space
+from rasm.nodes.expressions.textures import Noise
+from rasm.nodes.geometry.fields import POSITION, W
+from rasm.nodes.geometry.sampling import sampled
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel, record_interface
+from rasm.nodes.interfaces.records import decoded, item_key
+from rasm.rasters.color.processors import WorkingSpace
+from rasm.rasters.files.buffers import located, pixels
+from rasm.rasters.geometry.frames import Region
+from rasm.rasters.geometry.lenses import Aperture, fringed
+from rasm.rasters.sampling.integration import Estimate, Population, Precision
+from rasm.rasters.sampling.tiles import Seed, stream, uniforms
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason
 from rasm.records.fields import AtLeastOne, Finite, NonNegative, Positive, Unit
 from rasm.records.stores import content_hash
@@ -43,7 +46,7 @@ from .._cache import PLANES, sampled_plane
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class Particles(CompositorRecord, frozen=True, kw_only=True):
+class Particles(StagedEffect, frozen=True, kw_only=True):
     """Rain, snow, sparks, dust, and stars laid out in depth order."""
 
     # --- [SETTINGS]
@@ -275,7 +278,7 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
             if not wind or not len(indices):
                 return Ok(positions)
             return (
-                sampled(identity, {"position": numpy.pad(global_positions / depths, ((0, 0), (0, 1))), "w": self.evolution * times / rate}, *wind)
+                sampled(identity.manifest.id, {"position": numpy.pad(global_positions / depths, ((0, 0), (0, 1))), "w": self.evolution * times / rate}, *wind)
                 .map(lambda fields: numpy.stack(fields, axis=-1, dtype=numpy.float64))
                 .filter_with(lambda fields: bool(numpy.isfinite(fields).all()), partial(Fault.of, Reason.OUTSIDE, item_key(type(self), Particles.wind), member="finite density"))
                 .map(lambda fields: positions + self.turbulence * depths * (2.0 * fields - 1.0))
@@ -288,7 +291,7 @@ class Particles(CompositorRecord, frozen=True, kw_only=True):
         def modulated(indices: NDArray[numpy.intp], times: NDArray[numpy.float64]) -> Outcome[NDArray[numpy.float64]]:
             if flicker is None or not len(indices):
                 return Ok(numpy.ones(len(indices), dtype=numpy.float64))
-            return sampled(identity, {"position": keys[indices].astype(numpy.float64), "w": scintillation_time + self.scintillation.speed / rate * (times - held)}, flicker).map(
+            return sampled(identity.manifest.id, {"position": keys[indices].astype(numpy.float64), "w": scintillation_time + self.scintillation.speed / rate * (times - held)}, flicker).map(
                 lambda fields: 1.0 - twinkle * fields[0].astype(numpy.float64)
             )
 
@@ -404,7 +407,7 @@ WIND: Final = bases(item_key(Particles.wind), DEFAULTS.wind, "Texture displacing
 particles: Final = CompositorEffect(
     Particles,
     interface=Interface(
-        inputs=fielded(DEFAULTS).inputs,
+        inputs=record_interface(DEFAULTS).inputs,
         panels=(
             POPULATION,
             COVERAGE,

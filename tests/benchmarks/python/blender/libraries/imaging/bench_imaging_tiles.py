@@ -1,4 +1,4 @@
-"""Benchmarks of `rasm.imaging.sampling.tiles`: seamless Gaussian grain tiles, diffraction pupil kernels, and frame-sized speck fields."""
+"""Seamless Gaussian grain tiles, diffraction pupil kernels, and frame-sized speck fields."""
 
 from collections.abc import Callable
 from functools import partial
@@ -8,9 +8,9 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.geometry.frames import Raster, Region
-from rasm.imaging.geometry.lenses import Aperture
-from rasm.imaging.sampling.tiles import gaussian_tile, Pupil, rng, Specks
+from rasm.rasters.geometry.frames import Raster, Region
+from rasm.rasters.geometry.lenses import Aperture
+from rasm.rasters.sampling.tiles import gaussian_tile, Pupil, rng, Specks
 from rasm.records.stores import content_hash
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted

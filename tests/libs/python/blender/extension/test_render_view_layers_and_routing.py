@@ -8,15 +8,17 @@ from expression import Ok, Some
 from expression.collections import seq
 import pytest
 
-from rasm.blender.data.rna.descriptors import written
-from rasm.blender.data.rna.enums import flagged
-from rasm.blender.render.layers.freestyle import FREESTYLE, freestyle_copy
-from rasm.blender.render.layers.passes import Family, PassFlags, PassRequest, required
-from rasm.blender.render.layers.routing import RoutingRow
-from rasm.blender.render.layers.view_layers import collection_state, LAYER_TAG, LAYERS, view_layer_override, view_layer_rename, view_layer_solo, view_layer_split, view_layer_tint
-from rasm.blender.render.outputs.paths import OutputPath, ScenePaths
 from rasm.blender_host.plugin import BlendFile, CallOp, Registered
+from rasm.compositing.render_layers.routing import RoutingRow
+from rasm.datablocks.rna.enums import flagged
+from rasm.datablocks.rna.writes import written
 from rasm.records.faults import Reason
+from rasm.render_outputs.paths.templates import OutputPath, ScenePaths
+from rasm.render_outputs.view_layers.collections import collection_state, view_layer_split
+from rasm.render_outputs.view_layers.freestyle import FREESTYLE, freestyle_copy
+from rasm.render_outputs.view_layers.passes import Family, PassFlags, PassRequest, required
+from rasm.render_outputs.view_layers.tags import LAYER_TAG
+from rasm.render_sessions.editors.view_layers import LAYERS, view_layer_override, view_layer_rename, view_layer_solo, view_layer_tint
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

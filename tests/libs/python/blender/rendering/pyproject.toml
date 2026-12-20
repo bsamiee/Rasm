@@ -12,8 +12,10 @@ dependencies = [
     "hypothesis",                 # Generated notice durations
     "msgspec",                    # Decode ntfy publish requests
     "pytest",                     # Fixtures, parameters, and raised refusals
+    "rasm-lighting",
+    "rasm-rasters",
+    "rasm-render-jobs",
     "rasm-records",               # Faults returned from failed notice delivery
-    "rasm-rendering",             # Render notices and publishing
     "rasm-testing[hosting,ocio]", # HTTP server a test hosts, its answers, the requests it received, and the exception a refused outcome raises
 
     # --- [PROTOCOL]
@@ -25,5 +27,4 @@ dependencies = [
 
     "numpy",                      # Light placement reference planes
     "opencolorio",                # Scene-linear colorspace used by light placement
-    "rasm-imaging",               # Reads lighting from scene-linear references
 ]

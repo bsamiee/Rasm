@@ -8,15 +8,15 @@ from expression import Ok, Some
 import numpy
 import pytest
 
-from rasm.blender.data.lifecycle.registration import DepsgraphHandler
-from rasm.blender.data.rna import conditions
-from rasm.blender.data.rna.animation import Animation, Driven, Keys, Modifier, sampled
-from rasm.blender.data.rna.conditions import Job, Present, Setting
-from rasm.blender.data.rna.descriptors import Descriptor
-from rasm.blender.data.rna.enums import choices
-from rasm.blender.data.rna.properties import Callbacks
-from rasm.blender.settings.attachments import Attachment
+from rasm.addons.lifecycle.callbacks import DepsgraphHandler
+from rasm.addons.registration.forms import Callbacks
+from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.plugin import Registered
+from rasm.datablocks.animation.curves import Animation, Driven, Keys, Modifier, sampled
+from rasm.datablocks.ids import scopes
+from rasm.datablocks.rna.conditions import Job, Present, Setting
+from rasm.datablocks.rna.descriptors import Descriptor
+from rasm.datablocks.rna.enums import choices
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -154,12 +154,12 @@ def test_conditions_algebra_and_scopes_skip_runtime_scenes(scene: bpy.types.Scen
         runtime_scene = bpy.data.scenes.new("HiddenRuntime")
         cleanup.callback(bpy.data.scenes.remove, runtime_scene)
         runtime_scene.is_runtime_data = True
-        found = settled(conditions.Scenes().owners(bpy.context))
+        found = settled(scopes.Scenes().owners(bpy.context))
         assert scene in found
         assert extra_scene in found
         assert runtime_scene not in found
 
-        layers = settled(conditions.ViewLayers().owners(bpy.context))
+        layers = settled(scopes.ViewLayers().owners(bpy.context))
         assert scene.view_layers[0] in layers
         assert runtime_scene.view_layers[0] not in layers
-        refused(conditions.Scenes(names=("NoSuchScene",)).owners(bpy.context), Reason.ABSENT)
+        refused(scopes.Scenes(names=("NoSuchScene",)).owners(bpy.context), Reason.ABSENT)

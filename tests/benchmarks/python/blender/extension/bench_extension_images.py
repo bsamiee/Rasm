@@ -1,13 +1,13 @@
-"""Pixel transfer between float Blender images and float32 planes through the `rasm.blender.data` read and fill, from an in-cache plate to a 4K plate past the cache."""
+"""Pixel transfer between float Blender images and float32 planes during readback and upload, from an in-cache plate to a 4K plate past the cache."""
 
 from functools import partial
 
 import numpy
 import pytest
 
-from rasm.blender.data.ids.images import filled, pixels, read_pixels_into
 from rasm.blender_host.bench.scenes import build_hdr_plate_image
 from rasm.blender_host.telemetry import datablock_counts
+from rasm.image_data.pixels.arrays import filled, pixels, read_pixels_into
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled

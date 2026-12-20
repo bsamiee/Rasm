@@ -13,27 +13,35 @@ import numpy
 from numpy.typing import NDArray
 import PyOpenColorIO
 
-from rasm.blender.commands.invocations import Open, Save
-from rasm.blender.commands.operators import Answer, Call, Done, Operator, Unchanged
-from rasm.blender.data.lifecycle.identity import Identity, Key
-from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.data.rna.enums import choices, enum_choices, EnumItem
-from rasm.blender.data.rna.paths import rooted
-from rasm.blender.data.rna.properties import Callbacks
-from rasm.blender.nodes.interface import Interface, Socket
-from rasm.blender.nodes.terms import Expr
-from rasm.blender.render.color.luts import extension, reloaded, Writing
-from rasm.blender.render.color.spaces import ColorSpace
-from rasm.blender.render.compositor import color_ops
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, FromFile, Mix, Prepared, Stage
-from rasm.blender.render.compositor.entries import Named
-from rasm.blender.render.compositor.inputs import captured, entered, GraphInputs, path_key, value, valued
-from rasm.blender.render.compositor.luts import latticed, tabled, TILES
-from rasm.blender.render.compositor.workspace import FilePath
-from rasm.imaging.color.luts import corrections, cube_split, Lattice, LutFormat, Rational
-from rasm.imaging.color.processors import bracketed, converted, processor
-from rasm.imaging.files.buffers import located, pixels
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.file_browser import Open, Save
+from rasm.addons.commands.operators import Operator
+from rasm.addons.commands.results import Answer, Done, Unchanged
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.registration.forms import Callbacks
+from rasm.compositing.color import transforms
+from rasm.compositing.color.luts import latticed, tabled, TILES
+from rasm.compositing.effects.entries import Named
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import captured, entered, path_key, value, valued
+from rasm.compositing.effects.installation import CompositorEffect, FromFile
+from rasm.compositing.effects.records import CompositorRecord, Mix, Prepared, Stage, StagedEffect
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.rna.enums import choices, enum_choices, EnumItem
+from rasm.datablocks.rna.paths import rooted
+from rasm.datablocks.rna.values import Value
+from rasm.image_data.color.views import ColorSpace
+from rasm.nodes.expressions.terms import Expr
+from rasm.nodes.interfaces.declarations import Interface
+from rasm.nodes.interfaces.ports import Socket
+from rasm.rasters.color.lattices import cube_split, Lattice, Rational
+from rasm.rasters.color.processors import bracketed, converted, processor
+from rasm.rasters.files.buffers import located, pixels
+from rasm.rasters.files.luts import corrections, LutFormat
 from rasm.records.faults import accumulated, combined, Fault, joined, Outcome, Reason, typed
+from rasm.render_sessions.calibration.lut_cache import reloaded
+from rasm.render_sessions.calibration.luts import extension, Writing
+from rasm.render_sessions.editors.fields import FilePath
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -67,7 +75,7 @@ class CDL(CompositorRecord, frozen=True, kw_only=True):
     @override
     def graph(self, shell: GraphInputs) -> Outcome[Expr]:
         slope, offset, power = map(shell.input, SOP)
-        return Ok(color_ops.cdl(shell.color, slope, offset, power, shell.input(SATURATION)))
+        return Ok(transforms.cdl(shell.color, slope, offset, power, shell.input(SATURATION)))
 
     @property
     @override
@@ -88,7 +96,7 @@ class Exported(Writing):
     source: Annotated[str, bpy.props.EnumProperty(name="Source", items=enum_choices(Source))]
 
 
-class Lookup(CompositorRecord, frozen=True, kw_only=True):
+class Lookup(StagedEffect, frozen=True, kw_only=True):
     """LUT file applied in its declared colorspace, the operations before its first 3D table sampled on a rational lattice of the stated size, or applied by the CPU render while no size is stated."""
 
     source: FilePath

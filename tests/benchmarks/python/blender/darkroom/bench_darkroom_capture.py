@@ -10,10 +10,10 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.blender.data.rna.snapshots import assigned
 from rasm.blender_host.bench.devices import available_backends, configure_cycles_device, resolve_backend
 from rasm.blender_host.bench.scenes import build_architectural_studio
 from rasm.blender_host.pixels import assert_non_black
+from rasm.datablocks.rna.edits import assigned
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled

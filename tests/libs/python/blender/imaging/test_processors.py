@@ -8,28 +8,12 @@ import numpy
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.color import processors
-from rasm.imaging.color.colorimetry import WhitePoint
-from rasm.imaging.color.processors import (
-    basis,
-    bracketed,
-    captured_scene_source,
-    converted,
-    converted_image,
-    curve_transform,
-    DisplayView,
-    GRAY,
-    hdr,
-    lin_to_log,
-    luma,
-    pq,
-    processor,
-    REC709_SCENE,
-    rendering_basis,
-    WorkingSpace,
-)
-from rasm.imaging.errors import ImagingReason
-from rasm.imaging.files.images import ImageFile
+from rasm.rasters.color import processors
+from rasm.rasters.color.colorimetry import WhitePoint
+from rasm.rasters.color.processors import basis, bracketed, converted, curve_transform, GRAY, hdr, lin_to_log, luma, pq, processor, REC709_SCENE, rendering_basis, WorkingSpace
+from rasm.rasters.color.viewing import captured_scene_source, converted_image, DisplayView
+from rasm.rasters.errors import RasterReason
+from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -189,7 +173,7 @@ def test_working_space_interop_id_and_display_view_white_balance_and_curve_lut(o
     numpy.testing.assert_allclose(settled(curved_then_exposed.form(ocio_config, plane, working=aces)), settled(twice_curve.form(ocio_config, plane, working=aces)), atol=1e-4)
 
     bad_lut = view(curve_lut=numpy.array([0.0], dtype=numpy.float32))
-    assert len(refused(bad_lut.processor(ocio_config, working=aces), ImagingReason.SHAPE_MISMATCH)) == 1
+    assert len(refused(bad_lut.processor(ocio_config, working=aces), RasterReason.SHAPE_MISMATCH)) == 1
 
 
 def test_distinct_curve_interiors_on_one_config(ocio_config: PyOpenColorIO.Config) -> None:

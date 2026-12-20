@@ -8,9 +8,12 @@ import numpy
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.analysis.lighting import Lighting, LightingReading, PaletteEntry
-from rasm.rendering.errors import RenderReason
-from rasm.rendering.lighting.rigs import AmbientLight, Arranged, Disk, Light, LightRole, Matched, PlacedLight, Point, Rig, RIGS, Spot, Sun
+from rasm.lighting.errors import LightingReason
+from rasm.lighting.rigs.emitters import AmbientLight, Disk, Light, LightRole, Point, Spot, Sun
+from rasm.lighting.rigs.layouts import Arranged, Matched
+from rasm.lighting.rigs.placement import PlacedLight, Rig
+from rasm.lighting.rigs.presets import RIGS
+from rasm.rasters.analysis.lighting import Lighting, LightingReading, PaletteEntry
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -206,13 +209,13 @@ def test_color_strength_and_saturation_transform_light_colors(ocio_config: PyOpe
     ],
 )
 def test_scaling_overflow_returns_overflow_fault(ocio_config: PyOpenColorIO.Config, rig: Rig, radius: float) -> None:
-    """Float64 overflow in reach, light irradiance, or world strength returns a `RenderReason.OVERFLOW` fault."""
-    assert refused(rig.placements(ocio_config, radius, NOTHING), RenderReason.OVERFLOW)[0].reason is RenderReason.OVERFLOW
+    """Float64 overflow in reach, light irradiance, or world strength returns a `LightingReason.OVERFLOW` fault."""
+    assert refused(rig.placements(ocio_config, radius, NOTHING), LightingReason.OVERFLOW)[0].reason is LightingReason.OVERFLOW
 
 
 def test_placed_light_power_overflow_returns_overflow_fault() -> None:
-    """Float64 overflow in radiant power computation returns a `RenderReason.OVERFLOW` fault."""
-    assert len(refused(PlacedLight(light=Light(emitter=Point()), reach=1e200, irradiance=1e200).power, RenderReason.OVERFLOW)) == 1
+    """Float64 overflow in radiant power computation returns a `LightingReason.OVERFLOW` fault."""
+    assert len(refused(PlacedLight(light=Light(emitter=Point()), reach=1e200, irradiance=1e200).power, LightingReason.OVERFLOW)) == 1
 
 
 # --- [PRESETS]

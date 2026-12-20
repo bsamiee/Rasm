@@ -8,7 +8,7 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.imaging.analysis.temporal import reconstruct, TemporalDenoise, TemporalFrame
+from rasm.rasters.analysis.temporal import reconstruct, TemporalDenoise, TemporalFrame
 from rasm.testing.arrays import uniform_rgba
 from rasm.testing.outcomes import settled
 

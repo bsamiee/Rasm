@@ -12,14 +12,16 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
-from rasm.blender.data.lifecycle.identity import Identity, Key
-from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.render.compositor.catalog import OfferedEffects
-from rasm.blender.render.compositor.effects import CompositorEffect, Stage
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.pixels import assert_pixels_close
 from rasm.blender_host.plugin import Installed
 from rasm.blender_host.sampling import EffectPlacement, PreviewSampler
-from rasm.imaging.sampling.integration import Precision
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.records import Stage, StagedEffect
+from rasm.compositing.effects.registration import SceneEffects
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.rna.values import Value
+from rasm.rasters.sampling.integration import Precision
 from rasm.testing.arrays import swatch_row, uniform_rgba
 from rasm.testing.outcomes import refused, settled
 
@@ -49,9 +51,9 @@ def test_exposure_gain_later_levels_and_local_exposure_invariants(
 ) -> None:
     """`gain` computes opacity-weighted products, `later` keys downstream frames, `Levels` maps black/white stops, and `LocalExposure` preserves uniform fields while boosting local clarity."""
     exposure_mod = installed("effects.grade.exposure")
-    masks = installed("rasm.blender.render.compositor.masks")
+    masks = installed("rasm.compositing.operations.blending")
     place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 1.0})
-    place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 2.0, installed("rasm.blender.render.compositor.inputs").path_key(masks.BLEND, masks.OPACITY): 0.5})
+    place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 2.0, installed("rasm.compositing.effects.inputs").path_key(masks.BLEND, masks.OPACITY): 0.5})
     disabled = place_effect(camera_scene, exposure_mod.exposure, values={exposure_mod.STOPS.key: 4.0})
     disabled.enable_for_render = False
 
@@ -89,7 +91,7 @@ def test_primary_saturation_zones_white_balance_primaries_and_gamut_compression_
     installed: Installed, identity: Identity, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """`Primary`, `Zones`, `Saturation`, `WhiteBalance`, `Primaries`, `GamutCompression`, and `tone_deck` satisfy OCIO CPU oracles and Blender 5.4 node contracts."""
-    processors = installed("rasm.imaging.color.processors")
+    processors = installed("rasm.rasters.color.processors")
 
     exposure_mod = installed("effects.grade.exposure")
     primary_mod = installed("effects.grade.primary")
@@ -168,7 +170,7 @@ def test_primary_saturation_zones_white_balance_primaries_and_gamut_compression_
 def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
     installed: Installed,
     identity: Identity,
-    offered: OfferedEffects,
+    offered: SceneEffects,
     place_effect: EffectPlacement,
     camera_scene: bpy.types.Scene,
     sampler: PreviewSampler,
@@ -176,8 +178,8 @@ def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
     ocio_config: PyOpenColorIO.Config,
 ) -> None:
     """`CDL` matches OCIO's `CDLTransform` in `ROLE_COLOR_TIMING`, and `Lookup` applies a generated 3D `.cube` LUT accurately through the compositor."""
-    color_luts = installed("rasm.imaging.color.luts")
-    processors = installed("rasm.imaging.color.processors")
+    color_luts = installed("rasm.rasters.files.luts")
+    processors = installed("rasm.rasters.color.processors")
 
     luts_mod = installed("effects.grade.luts")
     plane = swatch_row(((0.18, 0.18, 0.18, 1.0), (0.6, 0.25, 0.1, 1.0), (0.05, 0.4, 0.8, 1.0)))
@@ -192,7 +194,7 @@ def test_cdl_and_lookup_cube_lut_match_ocio_cpu_oracles(
     assert_pixels_close(cdl_out[0, :, :3], expected_cdl, rtol=2e-3, atol=3e-3, label="cdl-vs-ocio")
 
     cube_path = tmp_path / "channel_scale.cube"
-    lattice = color_luts.Lattice(size=5)
+    lattice = installed("rasm.rasters.color.lattices").Lattice(size=5)
     grid = settled(lattice.samples())
     scaled = numpy.stack((grid[..., 0] * 0.5, grid[..., 1] * 0.75, grid[..., 2] * 0.25), axis=-1).astype(numpy.float32)
     lut_format = next(fmt for fmt in color_luts.LutFormat.bakeable() if fmt.extension == "cube")
@@ -231,7 +233,7 @@ def test_curves_and_hue_curves_match_ocio_spline_grades(
     installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """`Curves` and `HueCurves` match `GradingRGBCurveTransform` and `GradingHueCurveTransform` in the compositor."""
-    processors = installed("rasm.imaging.color.processors")
+    processors = installed("rasm.rasters.color.processors")
 
     curves_mod = installed("effects.grade.curves")
     knot = curves_mod.Knot
@@ -260,7 +262,7 @@ def test_neutral_tone_mapper_matches_khronos_pbr_neutral_specification_oracle(
     installed: Installed, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """`Neutral` matches Blender 5.4's bundled `luts/pbrNeutral.cube` in Linear Rec.709 and agrees with the Khronos PBR Neutral specification oracle across SDR and HDR."""
-    processors = installed("rasm.imaging.color.processors")
+    processors = installed("rasm.rasters.color.processors")
 
     tone_mod = installed("effects.formation.tone")
     entry = place_effect(camera_scene, tone_mod.neutral)
@@ -298,13 +300,13 @@ def test_neutral_tone_mapper_matches_khronos_pbr_neutral_specification_oracle(
 
 
 def test_tony_offline_and_film_stocks_map_monotonic_tones_and_match_film_oracle(
-    installed: Installed, identity: Identity, offered: OfferedEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
+    installed: Installed, identity: Identity, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """Bundled offline `Tony` and runtime-baked `Film` stocks apply directly in the compositor without downloads or OCIO config installs."""
-    processors = installed("rasm.imaging.color.processors")
+    processors = installed("rasm.rasters.color.processors")
 
     tone_mod = installed("effects.formation.tone")
-    film_mod = installed("rasm.imaging.color.film")
+    film_mod = installed("rasm.rasters.color.film")
     probes = (0.0, 0.04, 0.18, 1.0, 4.0, 16.0)
     plane = swatch_row(tuple((value, value, value, 1.0) for value in probes))
 
@@ -376,7 +378,7 @@ def test_tone_curves_pin_anchor_and_preserve_monotonic_tones(
 def test_tone_curves_refuse_undefined_mapping(
     installed: Installed,
     build_stage: Callable[[NDArray[numpy.float32], Mapping[Key, Value], Precision | None], Stage],
-    effect: Callable[[ModuleType], CompositorEffect],
+    effect: Callable[[ModuleType], CompositorEffect[StagedEffect]],
     color: float,
     values: dict[str, Value],
 ) -> None:
@@ -394,7 +396,7 @@ def test_piecewise_power_preserves_monotonic_tones(installed: Installed, place_e
 
 
 def test_formation_unforms_and_restores_scene_view_and_peak_mapping_applies_bt2390_eetf(
-    installed: Installed, identity: Identity, offered: OfferedEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
+    installed: Installed, identity: Identity, offered: SceneEffects, place_effect: EffectPlacement, camera_scene: bpy.types.Scene, sampler: PreviewSampler, ocio_config: PyOpenColorIO.Config
 ) -> None:
     """Placing `Formation` unforms scene `view_settings` to the display's data view and restores it on removal; `PeakMapping` preserves below-knee PQ codes and rolls off highlights."""
     display_mod = installed("effects.formation.display")
@@ -404,7 +406,7 @@ def test_formation_unforms_and_restores_scene_view_and_peak_mapping_applies_bt23
 
     assert settled(display_mod.formed_view(identity, camera_scene)) == NOTHING
     entry = place_effect(camera_scene, display_mod.formation)
-    data_view = installed("rasm.imaging.color.processors").DisplayView.data(ocio_config, display.display_device)
+    data_view = installed("rasm.rasters.color.viewing").DisplayView.data(ocio_config, display.display_device)
     assert data_view.is_some()
     assert view.view_transform == data_view.value.view
     assert view.exposure == 0.0

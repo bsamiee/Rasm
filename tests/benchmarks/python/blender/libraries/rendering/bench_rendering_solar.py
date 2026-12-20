@@ -1,4 +1,4 @@
-"""Benchmarks of `rasm.rendering.lighting.solar`: NREL SPA positions over a day and a year of minutes, solar days, and a year of sun paths."""
+"""NREL SPA positions over a day and a year of minutes, solar days, and a year of sun paths."""
 
 from calendar import isleap
 import datetime
@@ -9,7 +9,7 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.rendering.lighting.solar import Daylight, Polar, Site, SolarDay, SunPaths, SunPosition
+from rasm.lighting.solar import Daylight, Polar, Site, SolarDay, SunPaths, SunPosition
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted, traced
 from rasm.testing.outcomes import settled

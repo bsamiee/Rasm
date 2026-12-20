@@ -7,9 +7,10 @@ import numpy
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.color import processors
-from rasm.imaging.color.luts import corrections, cube_split, Lattice, Logarithmic, LutFormat, LutOutput, Rational, Shaper, Uniform
-from rasm.imaging.color.processors import converted
+from rasm.rasters.color import processors
+from rasm.rasters.color.lattices import cube_split, Lattice, Logarithmic, Rational, Shaper, Uniform
+from rasm.rasters.color.processors import converted
+from rasm.rasters.files.luts import corrections, LutFormat, LutOutput
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 

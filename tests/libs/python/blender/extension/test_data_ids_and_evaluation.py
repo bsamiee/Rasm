@@ -10,16 +10,19 @@ from mathutils import Matrix, Vector
 import numpy
 import pytest
 
-from rasm.blender.data.ids.evaluation import hit, instances, meshed, Update
-from rasm.blender.data.ids.images import aspect, ImageTag, load_imbuf, pixels, read_pixels_into, Tag
-from rasm.blender.data.ids.references import Handle, holder, IdName, retained
-from rasm.blender.data.lifecycle.events import Change
-from rasm.blender.data.lifecycle.registration import DepsgraphHandler
-from rasm.blender.data.rna.descriptors import written
-from rasm.blender.errors import HostReason
+from rasm.addons.lifecycle.callbacks import DepsgraphHandler
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import digest_scene_geometry
 from rasm.blender_host.plugin import Registered
+from rasm.datablocks.errors import HostReason
+from rasm.datablocks.evaluation.depsgraph import instances
+from rasm.datablocks.evaluation.meshes import hit, meshed
+from rasm.datablocks.evaluation.updates import Change, Update
+from rasm.datablocks.ids.references import Handle, holder, IdName, retained
+from rasm.datablocks.rna.writes import written
+from rasm.image_data.pixels.arrays import aspect, pixels, read_pixels_into
+from rasm.image_data.pixels.buffers import load_imbuf
+from rasm.image_data.sources.tags import ImageTag, Tag
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 

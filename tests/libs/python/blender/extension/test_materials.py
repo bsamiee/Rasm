@@ -8,21 +8,26 @@ from expression import Some
 import numpy
 import pytest
 
-from rasm.blender.data.ids.evaluation import attribute_values, meshed
-from rasm.blender.data.ids.images import pixels
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.materials import shading
-from rasm.blender.materials.baking import Bake, baked_maps, Field
-from rasm.blender.materials.closures import surface, uv_frame
-from rasm.blender.materials.deposition import deposition, runoff
-from rasm.blender.materials.surfaces import relief, SurfaceFields
-from rasm.blender.materials.textures import Textured
-from rasm.blender.nodes.addressing import InterfaceKeys
-from rasm.blender.nodes.groups import executed, grouped, modified
-from rasm.blender.nodes.terms import Scalar, Term
-from rasm.blender.nodes.trees import tree_of
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.scenes import digest_node_tree, emission_plane
 from rasm.blender_host.pixels import write_exr
+from rasm.datablocks.evaluation.geometry import attribute_values
+from rasm.datablocks.evaluation.meshes import meshed
+from rasm.image_data.pixels.arrays import pixels
+from rasm.materials.baking.cycles import bake_maps
+from rasm.materials.baking.passes import Bake, ShaderField
+from rasm.materials.shading import presets
+from rasm.materials.surfaces.fields import relief, SurfaceFields
+from rasm.materials.surfaces.normals import uv_frame
+from rasm.materials.surfaces.outputs import install_surface
+from rasm.materials.texture_maps.sets import Textured
+from rasm.materials.weathering.deposition import deposition
+from rasm.materials.weathering.runoff import runoff
+from rasm.nodes.expressions.terms import Scalar, Term
+from rasm.nodes.geometry.modifiers import attach_modifier, execute_tool
+from rasm.nodes.graphs.groups import grouped
+from rasm.nodes.interfaces.keys import InterfaceKeys
+from rasm.nodes.trees.editing import tree_of
 from rasm.testing.outcomes import settled
 
 
@@ -33,7 +38,7 @@ def test_unlit_fields_keep_per_material_images_and_native_openpbr(identity: Iden
     def authored(material: bpy.types.Material, color: bpy.types.Image) -> bpy.types.ShaderNodeTree:
         fields = SurfaceFields.sampled(color, properties, direction=direction, film=film, uv_map="Weave")
         normal, _ = relief(scene.unit_settings.scale_length, bump_m=fields.height_m)
-        return settled(tree_of(settled(surface(material, fields.shader(normal=normal, inputs={"Specular IOR": 1.58}), identity))))
+        return settled(tree_of(settled(install_surface(material, fields.shader(normal=normal, inputs={"Specular IOR": 1.58}), identity.manifest.id))))
 
     first = bpy.data.materials.new("First")
     second = bpy.data.materials.new("Second")
@@ -57,8 +62,8 @@ def test_texture_set_retains_one_tiled_image_and_its_editable_bindings(identity:
     for path, roughness in zip(paths, (0.25, 0.65), strict=True):
         write_exr(path, numpy.full((4, 4, 3), roughness, dtype=numpy.float32))
     setup, _ = settled(Textured.from_paths(paths))
-    tree = settled(tree_of(settled(shading.material(setup, identity))))
-    assert settled(shading.stored(identity).read(tree)) == Some(setup)
+    tree = settled(tree_of(settled(presets.material(setup, identity))))
+    assert settled(presets.stored(identity).read(tree)) == Some(setup)
     (image,) = (node.image for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeTexImage))
     assert image is not None
     assert image.colorspace_settings.is_data
@@ -82,7 +87,7 @@ def receiver_uv(scene: bpy.types.Scene) -> Receiver:
     return receiver, material, uv
 
 
-def test_bake_reads_named_uv_and_restores_shared_material(identity: Identity, scene: bpy.types.Scene, receiver_uv: Receiver) -> None:
+def test_bake_reads_named_uv_and_restores_shared_material(scene: bpy.types.Scene, receiver_uv: Receiver) -> None:
     """A bake on a nonactive UV must leave the artist's shared mesh, material and render engine intact."""
     receiver, material, uv = receiver_uv
     mesh = receiver.data
@@ -93,8 +98,8 @@ def test_bake_reads_named_uv_and_restores_shared_material(identity: Identity, sc
     before = digest_node_tree(settled(tree_of(material))), scene.render.engine
     target = bpy.data.images.new("Coordinates", 16, 16, float_buffer=True, is_data=True)
     coordinates, _ = uv_frame(uv.name)
-    bake = Bake(image=target, source=Field(identity=identity, value=coordinates))
-    (result,) = settled(baked_maps(bpy.context, receiver, (bake,), uv_map=uv.name))
+    bake = Bake(image=target, source=ShaderField(value=coordinates))
+    (result,) = settled(bake_maps(bpy.context, receiver, (bake,), uv_map=uv.name))
     plane = settled(pixels(result))
     extent = numpy.asarray(target.size)
     numpy.testing.assert_array_equal(numpy.floor(plane[..., :2] * extent), numpy.indices(plane.shape[:2])[::-1].transpose(1, 2, 0))
@@ -113,11 +118,11 @@ def test_bake_resolves_signed_output_after_artist_renames_a_shared_panel_key(ide
 
     receiver, material, uv = receiver_uv
     depth = -0.01425
-    tree = settled(tree_of(settled(surface(material, cut(depth), identity))))
+    tree = settled(tree_of(settled(install_surface(material, cut(depth), identity.manifest.id))))
     group = next(node for node in tree.nodes if isinstance(node, bpy.types.ShaderNodeGroup))
-    keys = settled(InterfaceKeys.of_node(group, identity))
+    keys = settled(InterfaceKeys.of_node(group, identity.manifest.id))
     settled(keys.socket("height_m", side="OUTPUT")).name = "Wear"
-    maps = settled(baked_maps(bpy.context, receiver, {"height_m": Bake(image=(26, 13))}, uv_map=uv.name, identity=identity, groups={material: group}))
+    maps = settled(bake_maps(bpy.context, receiver, {"height_m": Bake(image=(26, 13))}, uv_map=uv.name, namespace=identity.manifest.id, groups={material: group}))
     numpy.testing.assert_allclose(settled(pixels(maps["height_m"]))[..., :3], depth)
 
 
@@ -134,7 +139,7 @@ def test_deposited_mask_stays_on_receiver(identity: Identity, linked: Callable[[
     source = panel("Source", -2.0, 2.0, 1.0)
     shield = panel("Shield", -2.0, 0.0, 0.5)
     setup: dict[str, bpy.types.Object | tuple[float, ...] | float | str] = {"source": source, "blocker": shield, "reach": (0.0, 0.0, -2.0), "falloff": 1.0}
-    modifier = settled(modified(deposition.group, wall, identity, setup | {"attribute": "exposure"}))
+    modifier = settled(attach_modifier(deposition.group, wall, identity.manifest.id, setup | {"attribute": "exposure"}))
     tree = modifier.node_group
     assert isinstance(tree, bpy.types.GeometryNodeTree)
 
@@ -144,7 +149,7 @@ def test_deposited_mask_stays_on_receiver(identity: Identity, linked: Callable[[
 
     assert samples() == pytest.approx((0.0, 0.5, 0.5, 0.0))
     with bpy.context.temp_override(active_object=wall, object=wall, selected_objects=[wall], selected_editable_objects=[wall]):
-        settled(executed(tree, identity, setup | {"attribute": "deposit"}))
+        settled(execute_tool(tree, identity.manifest.id, setup | {"attribute": "deposit"}))
     shield.location.z = 1.0
     assert samples() == pytest.approx((0.5,) * 4)
     wall.location.x = 8.0
@@ -168,10 +173,10 @@ def test_runoff_divides_between_intakes(identity: Identity, linked: Callable[[bp
         track.points.add(1)
         track.points.foreach_set("co", (x, 0.0, 0.45, 1.0, x, 0.0, 0.0, 1.0))
     settled(
-        modified(
+        attach_modifier(
             runoff.group,
             wall,
-            identity,
+            identity.manifest.id,
             {"source": source, "release": (0.0, 0.2, 0.0), "gravity": (0.0, 0.0, -1.0), "attribute": "film", "guides": linked(tracks), "intake": 0.25, "breakup": 0.0, "uptake": 1.0},
         )
     )

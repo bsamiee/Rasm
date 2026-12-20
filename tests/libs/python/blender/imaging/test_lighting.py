@@ -6,9 +6,9 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.analysis.lighting import Lighting, LightingMood, LightingReading, PaletteEntry
-from rasm.imaging.color.processors import WorkingSpace
-from rasm.imaging.geometry.frames import Region
+from rasm.rasters.analysis.lighting import Lighting, LightingMood, LightingReading, PaletteEntry
+from rasm.rasters.color.processors import WorkingSpace
+from rasm.rasters.geometry.frames import Region
 from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

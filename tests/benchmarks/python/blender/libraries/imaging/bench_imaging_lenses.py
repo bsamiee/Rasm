@@ -1,4 +1,4 @@
-"""Benchmarks of `rasm.imaging.geometry.lenses`: radial distortion removed from every frame position."""
+"""Radial distortion removed from every frame position."""
 
 from collections.abc import Callable
 from functools import partial
@@ -6,8 +6,8 @@ from functools import partial
 import numpy
 from numpy.typing import NDArray
 
-from rasm.imaging.geometry.lenses import Radial
-from rasm.imaging.geometry.panoramas import ImagePoint
+from rasm.rasters.geometry.lenses import Radial
+from rasm.rasters.geometry.panoramas import ImagePoint
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
 

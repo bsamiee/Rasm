@@ -1,0 +1,38 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-nodes"
+version           = "0.1.0"
+description       = "Node expressions, interfaces, tree editing, graph reconciliation and Geometry Nodes"
+classifiers       = ["Private :: Do Not Upload"]
+import-names      = ["rasm.nodes"]
+import-namespaces = ["rasm"]
+requires-python   = "==3.13.*"
+
+dependencies = [
+    "expression>=7.0",
+    "msgspec>=0.23.0",
+    "numpy",
+    "opencolorio",
+    "rasm-datablocks",
+    "rasm-image-data",
+    "rasm-records",
+    "typing-inspection",
+]
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-nodes"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/nodes" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../../pyproject.toml"

@@ -8,23 +8,26 @@ from expression import Error, Ok, Some
 import numpy
 import PyOpenColorIO
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
-from rasm.blender.nodes.items import MenuItem
-from rasm.blender.nodes.matrices import matrix, transformed
-from rasm.blender.nodes.stock import StockInput
-from rasm.blender.nodes.terms import Expr, rgba, xyz
-from rasm.blender.render.color.spaces import ColorSpace, tint_of
-from rasm.blender.render.compositor import color_ops
-from rasm.blender.render.compositor.color_ops import AXES, color_balance, converted_color, matrixed
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix
-from rasm.blender.render.compositor.inputs import entered, GraphInputs
-from rasm.blender.render.compositor.viewers import READ
-from rasm.imaging.analysis.metering import Samples
-from rasm.imaging.color.colorimetry import WhitePoint
-from rasm.imaging.color.processors import bracketed, color_space, optimized_group, processor
-from rasm.imaging.files.images import ImageFile
+from rasm.addons.lifecycle.identity import Identity
+from rasm.compositing.color import transforms
+from rasm.compositing.color.transforms import AXES, color_balance, converted_color, matrixed
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import entered
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.image_data.color.views import ColorSpace, tint_of
+from rasm.nodes.expressions.terms import Expr, rgba, xyz
+from rasm.nodes.geometry.matrices import matrix, transformed
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.stock import StockInput
+from rasm.rasters.analysis.metering import Samples
+from rasm.rasters.color.colorimetry import WhitePoint
+from rasm.rasters.color.processors import bracketed, color_space, optimized_group, processor
+from rasm.rasters.files.images import ImageFile
 from rasm.records.faults import Fault, Faults, Outcome, Reason
+from rasm.render_sessions.editors.viewers import READ
 
 # --- [CONSTANTS] ------------------------------------------------------------------------
 
@@ -116,7 +119,7 @@ class GamutCompression(CompositorRecord, frozen=True, kw_only=True):
         limits, thresholds = zip(*(tuple(map(shell.input, panel.inputs)) for panel in CHANNELS), strict=True)
         cyan_limit, magenta_limit, yellow_limit = limits
         cyan_threshold, magenta_threshold, yellow_threshold = thresholds
-        custom = color_ops.gamut_compression(shell.color, limits=(cyan_limit, magenta_limit, yellow_limit), thresholds=(cyan_threshold, magenta_threshold, yellow_threshold), power=shell.input(POWER))
+        custom = transforms.gamut_compression(shell.color, limits=(cyan_limit, magenta_limit, yellow_limit), thresholds=(cyan_threshold, magenta_threshold, yellow_threshold), power=shell.input(POWER))
         return reference_gamut_compression(shell.config, self.space, shell.color).map(lambda reference: shell.menu(GAMUT_MODE, cases={ACES_REFERENCE: reference, CUSTOM_GAMUT: custom}))
 
     @property
@@ -153,7 +156,7 @@ def reference_gamut_compression(config: PyOpenColorIO.Config, space: str, enteri
                 return Ok(matrix_step(color, operation))
             case PyOpenColorIO.FixedFunctionTransform() if operation.getStyle() == ACES_RGC_FUNCTION:
                 lim_c, lim_m, lim_y, thr_c, thr_m, thr_y, power = operation.getParams()
-                return Ok(color_ops.gamut_compression(color, limits=(lim_c, lim_m, lim_y), thresholds=(thr_c, thr_m, thr_y), power=power))
+                return Ok(transforms.gamut_compression(color, limits=(lim_c, lim_m, lim_y), thresholds=(thr_c, thr_m, thr_y), power=power))
             case _:
                 return Error(Fault.of(Reason.OUTSIDE, ACES_RGC_LOOK, type(operation).__name__, member="MatrixTransform or FIXED_FUNCTION_ACES_GAMUT_COMP_13"))
 

@@ -14,31 +14,36 @@ import numpy
 import OpenImageIO
 import PyOpenColorIO
 
-from rasm.blender.data.ids.images import Tag
-from rasm.blender.data.ids.ownership import Ownership, Saved
-from rasm.blender.data.lifecycle.identity import Identity, Key
-from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.data.rna.enums import choices
-from rasm.blender.data.rna.snapshots import Snapshot
-from rasm.blender.nodes.images import Generated
-from rasm.blender.nodes.interface import Interface, Socket
-from rasm.blender.nodes.items import MenuItem, MenuItems
-from rasm.blender.nodes.terms import Expr, mixed, switched, vector
-from rasm.blender.render.compositor.color_ops import space_item
-from rasm.blender.render.compositor.coordinates import dimensions, PixelGrid, uv_mapped
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, EffectScale, Mix, precise
-from rasm.blender.render.compositor.holds import Holds
-from rasm.blender.render.compositor.inputs import captured, chosen, CompositorOwner, DerivedInputs, GraphInputs, valued
-from rasm.blender.render.outputs.formats import code_step, rounds_straight
-from rasm.blender.render.outputs.receipts import Written
-from rasm.blender.render.outputs.results import Finish
-from rasm.blender.settings.attachments import Attachment
-from rasm.imaging.files.buffers import blue_noise_tpdf, Coding, Depth, IntegerDepth
-from rasm.imaging.files.formats import Format, Storage
-from rasm.imaging.files.images import ImageFile, read_file
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.settings.attachments import Attachment
+from rasm.compositing.color.transforms import space_item
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.holds import Holds
+from rasm.compositing.effects.inputs import captured, chosen, CompositorOwner, DerivedInputs, valued
+from rasm.compositing.effects.installation import CompositorEffect, precise
+from rasm.compositing.effects.records import CompositorRecord, EffectScale, Mix
+from rasm.compositing.operations.coordinates import dimensions, PixelGrid, uv_mapped
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.ids.ownership import Ownership, Saved
+from rasm.datablocks.rna.enums import choices
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.snapshots.records import Snapshot
+from rasm.image_data.sources.tags import Tag
+from rasm.nodes.controls.images import Generated
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.terms import Expr, mixed, vector
+from rasm.nodes.interfaces.declarations import Interface
+from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.ports import Socket
+from rasm.rasters.files.buffers import blue_noise_tpdf, Coding, Depth, IntegerDepth
+from rasm.rasters.files.formats import Format, Storage
+from rasm.rasters.files.images import ImageFile, read_file
 from rasm.records.faults import accumulated, Fault, Outcome, Reason
 from rasm.records.stores import content_hash
-from rasm.rendering.outputs import Output
+from rasm.render_jobs.outputs import Output
+from rasm.render_outputs.files.receipts import Written
+from rasm.render_outputs.formats.images import code_step, rounds_straight
+from rasm.render_sessions.capture.results import Finish
 
 from ..formation.display import displayed_frame
 

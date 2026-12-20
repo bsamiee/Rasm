@@ -10,8 +10,8 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.color import colorimetry, processors
-from rasm.imaging.color.colorimetry import WhitePoint
+from rasm.rasters.color import colorimetry, processors
+from rasm.rasters.color.colorimetry import WhitePoint
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 

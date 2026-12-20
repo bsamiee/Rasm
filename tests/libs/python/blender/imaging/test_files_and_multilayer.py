@@ -18,19 +18,21 @@ import PyOpenColorIO
 import pytest
 import tifffile
 
-from rasm.imaging.color.processors import basis, REC709_SCENE
-from rasm.imaging.files import formats, images
-from rasm.imaging.files.buffers import Coding, Depth
-from rasm.imaging.files.documents import Document, LayerGroup, LinearRaw, PixelLayer
-from rasm.imaging.files.formats import Codec, Deflate, Format, Plain, Storage
-from rasm.imaging.files.images import ImageFile, read_codes, read_file
-from rasm.imaging.files.multilayer import IdLifetime, IdManifest, Matte, Multilayer, Pass, PassRole
-from rasm.imaging.geometry.lenses import Optics
+from rasm.rasters.color.processors import basis, REC709_SCENE
+from rasm.rasters.files import formats, images
+from rasm.rasters.files.buffers import Coding, Depth
+from rasm.rasters.files.cryptomatte import Matte
+from rasm.rasters.files.documents import Document, LayerGroup, LinearRaw, PixelLayer
+from rasm.rasters.files.formats import Codec, Deflate, Format, Plain, Storage
+from rasm.rasters.files.images import ImageFile, read_codes, read_file
+from rasm.rasters.files.manifests import IdLifetime, IdManifest
+from rasm.rasters.files.multilayer import Multilayer, Pass, PassRole
+from rasm.rasters.geometry.lenses import Optics
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
 if sys.platform == "darwin":
-    from rasm.imaging.files.materialx import baked
+    from rasm.textures.materialx.rendering import baked
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 

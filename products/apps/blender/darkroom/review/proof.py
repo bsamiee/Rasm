@@ -9,20 +9,25 @@ import bpy
 from expression import Error, NOTHING, Ok, Option, option, Some
 import msgspec
 
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
-from rasm.blender.data.lifecycle.identity import Identity, Key
-from rasm.blender.data.rna.paths import rooted
-from rasm.blender.nodes.interface import Socket
-from rasm.blender.render.compositor.effects import CompositorEffect, EffectScale
-from rasm.blender.render.compositor.inputs import entered, entry_value, snapshot
-from rasm.blender.render.previews.tiles import Tiled, TileEdit
-from rasm.blender.settings.attachments import Attachment
-from rasm.blender.ui.drawing.handlers import Refresh
-from rasm.blender.ui.images.slices import SlicePicture, SliceView
-from rasm.blender.ui.resources.theme import Metrics
-from rasm.blender.ui.screens.areas import AreaRef, Located
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.operators import Empty, Operator
+from rasm.addons.commands.results import Answer, Done
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.settings.attachments import Attachment
+from rasm.compositing.effects.inputs import entered, entry_value, snapshot
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.records import EffectScale
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.rna.paths import rooted
+from rasm.editors.drawing.handlers import Refresh
+from rasm.editors.resources.theme import Metrics
+from rasm.editors.screens.areas import AreaRef, Located
+from rasm.nodes.interfaces.ports import Socket
 from rasm.records.faults import Fault, joined, Outcome, Reason
 from rasm.records.stores import content_hash, ContentHash
+from rasm.render_sessions.tiles.rendering import Tiled, TileEdit
+from rasm.scene_editing.viewport.comparison import SliceView
+from rasm.scene_editing.viewport.slices import SlicePicture
 
 from ..catalog import effect_chain
 from .viewer import displayed_slot
@@ -170,13 +175,16 @@ def current(identity: Identity, context: bpy.types.Context, captured_key: Conten
 def look_candidates(_identity: Identity, scene: bpy.types.Scene) -> Outcome[tuple[Candidate[str | None], ...]]:
     """Pinned model of the current stack, then every stock look across all pages."""
     effects = scene.compositor_effects
-    return Ok(((None, "Model", effects[-1].name if effects else (), EffectScale.BROAD, True), *((name, name, look, EffectScale.BROAD, False) for name, look in effect_chain.stacks.looks.items())))
+    return Ok((
+        (None, "Model", effects[-1].name if effects else (), EffectScale.BROAD, True),
+        *((name, name, look, EffectScale.BROAD, False) for name, look in effect_chain.stack_editor.looks.items()),
+    ))
 
 
 def choose_look(identity: Identity, context: bpy.types.Context, key: tuple[str | None, ContentHash]) -> Outcome[None]:
     """Applies the chosen look at full strength in one undo step, the pinned model keeping the current stack."""
     stem, captured_key = key
-    return current(identity, context, captured_key).bind(lambda _: Ok(None) if stem is None else effect_chain.stacks.applied_look(identity, context, stem, 100).map(lambda _: None))
+    return current(identity, context, captured_key).bind(lambda _: Ok(None) if stem is None else effect_chain.stack_editor.applied_look(identity, context, stem, 100).map(lambda _: None))
 
 
 # --- [STRIP]

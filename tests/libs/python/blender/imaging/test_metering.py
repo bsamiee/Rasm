@@ -8,10 +8,12 @@ import numpy
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.analysis.metering import Bands, Chromaticity, ChromaticProfile, ClippedCounts, Clipping, Histogram, Meter, Reach, Samples, StopHistogram, TileTones, Vectorscope
-from rasm.imaging.color import colorimetry
-from rasm.imaging.color.processors import DisplayView, GRAY, WorkingSpace
-from rasm.imaging.geometry.frames import Region
+from rasm.rasters.analysis.metering import ClippedCounts, Meter, Reach, Samples, TileTones
+from rasm.rasters.analysis.scopes import Bands, Chromaticity, ChromaticProfile, Clipping, Histogram, StopHistogram, Vectorscope
+from rasm.rasters.color import colorimetry
+from rasm.rasters.color.processors import GRAY, WorkingSpace
+from rasm.rasters.color.viewing import DisplayView
+from rasm.rasters.geometry.frames import Region
 from rasm.testing.outcomes import settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------

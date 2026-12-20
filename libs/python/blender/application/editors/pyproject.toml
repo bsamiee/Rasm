@@ -1,0 +1,39 @@
+# --- [PROJECT] --------------------------------------------------------------------------
+
+[project]
+name              = "rasm-editors"
+version           = "0.1.0"
+description       = "Blender editor contexts, panels, layouts and GPU drawing"
+classifiers       = ["Private :: Do Not Upload"]
+import-names      = ["rasm.editors"]
+import-namespaces = ["rasm"]
+requires-python   = "==3.13.*"
+
+dependencies = [
+    "expression>=7.0",
+    "msgspec>=0.23.0",
+    "numpy",
+    "rasm-addons",
+    "rasm-datablocks",
+    "rasm-rasters",
+    "rasm-records",
+    "typing-extensions",
+    "uniseg>=0.10.1",
+]
+
+# --- [BUILD_SYSTEM] ---------------------------------------------------------------------
+
+[build-system]
+requires      = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build]
+dev-mode-dirs              = ["../../../../../.config/python/rasm-editors"]
+exclude                    = ["*", "!*.py", "!py.typed"]
+targets.wheel.only-include = ["."]
+targets.wheel.sources      = { "." = "rasm/editors" }
+
+# --- [RUFF] -----------------------------------------------------------------------------
+
+[tool.ruff]
+extend = "../../../../../pyproject.toml"

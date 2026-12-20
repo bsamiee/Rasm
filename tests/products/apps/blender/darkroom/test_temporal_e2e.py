@@ -8,22 +8,22 @@ from typing import TypedDict
 
 import anyio
 import bpy
-from expression import Some
 from expression.extra.result import catch
 import msgspec
 import numpy
 import pytest
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.render.sessions.planning import RenderScope
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.devices import configure_cycles_cpu
 from rasm.blender_host.bench.scenes import attach_exr_compositor_sink
 from rasm.blender_host.pixels import assert_pixels_close, pixel_at, read_exr
 from rasm.blender_host.plugin import Installed
 from rasm.records.stores import RecordFile
-from rasm.rendering.batch.processes import terminate_child
-from rasm.rendering.batch.queue import Progress, RenderQueue
-from rasm.rendering.batch.supervision import LocalMachine
+from rasm.render_jobs.queues.inventory import RenderQueue
+from rasm.render_jobs.queues.progress import Progress
+from rasm.render_jobs.workers.processes import terminate_child
+from rasm.render_jobs.workers.supervision import LocalMachine
+from rasm.render_sessions.queues.plans import RenderScope
 from rasm.testing.outcomes import settled
 
 # --- [TYPES] ----------------------------------------------------------------------------
@@ -51,11 +51,11 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
     """Dispatches a sparse temporal queue, cancels after job 0, corrupts two raw receipts, resumes with auto-repair, and verifies witness pixels."""
     layer = bpy.context.view_layer
     assert layer is not None
-    ending = installed("rasm.rendering.batch.queue").Ending
-    scope = installed("rasm.blender.render.sessions.planning").RenderScope.LAYER
-    request = installed("rasm.rendering.batch.control").Request.STOP
-    command_kind = installed("rasm.rendering.batch.host").RunCommand.RENDER
-    machine = installed("rasm.rendering.batch.supervision").LocalMachine(retries=0)
+    ending = installed("rasm.render_jobs.queues.progress").Ending
+    scope = installed("rasm.render_sessions.queues.plans").RenderScope.LAYER
+    request = installed("rasm.render_jobs.queues.control").Request.STOP
+    command_kind = installed("rasm.render_jobs.workers.commands").RunCommand.RENDER
+    machine = installed("rasm.render_jobs.workers.supervision").LocalMachine(retries=0)
 
     _, samples = motion_scene
     frames = range(min(samples), max(samples) + 1, 2)
@@ -92,10 +92,10 @@ def test_sparse_temporal_queue_prepares_cancels_repairs_corrupted_receipts_and_d
         async def stop_after_base_job() -> None:
             with anyio.fail_after(60.0):
                 while supervisor.poll() is None:
-                    match settled(progress.found()):
-                        case Some(current) if tuple((mark.job, mark.frame) for mark in current.marks) == expected_marks:
-                            settled(current.requested(request))
-                            return
+                    current = settled(progress.found()).to_optional()
+                    if current is not None and tuple((mark.job, mark.frame) for mark in current.marks) == expected_marks:
+                        settled(current.requested(request))
+                        return
                     await anyio.sleep(0.01)
             pytest.fail(f"Supervisor exited before cancellation at {progress.path}: {progress.found()}\n{interrupted.read_text(encoding='utf-8')}")
 

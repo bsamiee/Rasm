@@ -11,8 +11,8 @@ import OpenImageIO
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.files import buffers
-from rasm.imaging.files.buffers import applied, checked, Coding, Depth, fitted, located, pixels, premultiplied, rgba, unassociated
+from rasm.rasters.files import buffers
+from rasm.rasters.files.buffers import applied, checked, Coding, Depth, fitted, located, pixels, premultiplied, rgba, unassociated
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 

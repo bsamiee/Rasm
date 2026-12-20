@@ -1,4 +1,4 @@
-"""Node expression DAG algebra (`Expr`, `where`, `menus`, matrices, `@grouped`, `EXPRESSIONS`) verified against NumPy via `nodes.sampled()`, plus `fielded`/`decoded` round-trips."""
+"""Node expression DAG algebra (`Expr`, `where`, `menus`, matrices, `@grouped`, `EXPRESSIONS`) verified against NumPy via `nodes.sampled()`, plus `record_interface`/`decoded` round-trips."""
 
 from enum import auto, Enum
 from typing import Annotated
@@ -7,15 +7,18 @@ import bpy
 import msgspec
 import numpy
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.nodes.expressions import EXPRESSIONS
-from rasm.blender.nodes.groups import grouped
-from rasm.blender.nodes.interface import decoded, fielded
-from rasm.blender.nodes.items import MenuItem
-from rasm.blender.nodes.matrices import cell, composed, inverted, matrix, transformed
-from rasm.blender.nodes.sampling import column, sampled
-from rasm.blender.nodes.terms import equal, Expr, math, menus, mixed, rgba, switched, vector, where, xyz
-from rasm.blender.nodes.textures import MapRange
+from rasm.addons.lifecycle.identity import Identity
+from rasm.nodes.expressions.array_api import EXPRESSIONS
+from rasm.nodes.expressions.choices import equal, menus, switched, where
+from rasm.nodes.expressions.terms import Expr, math, mixed, rgba, vector, xyz
+from rasm.nodes.expressions.textures import MapRange
+from rasm.nodes.geometry.fields import column
+from rasm.nodes.geometry.matrices import cell, composed, inverted, matrix, transformed
+from rasm.nodes.geometry.sampling import sampled
+from rasm.nodes.graphs.groups import grouped
+from rasm.nodes.interfaces.declarations import record_interface
+from rasm.nodes.interfaces.menus import MenuItem
+from rasm.nodes.interfaces.records import decoded
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -84,7 +87,7 @@ def test_expr_arithmetic_vector_color_and_where_nan_suppression_match_numpy(iden
     col_expr = rgba(x, y, x + y, 0.5)
 
     out_poly, out_vec, out_safe, out_nan, out_off, out_vwhere, out_eq, out_mix, out_sw, out_col = settled(
-        sampled(identity, {"x": xs, "y": ys, "v": vecs, "g": gate_arr, "off": off_values}, poly, vec_out, safe_branch, nan_dropped, off, vec_where, eq_expr, mix_expr, sw_expr, col_expr)
+        sampled(identity.manifest.id, {"x": xs, "y": ys, "v": vecs, "g": gate_arr, "off": off_values}, poly, vec_out, safe_branch, nan_dropped, off, vec_where, eq_expr, mix_expr, sw_expr, col_expr)
     )
 
     numpy.testing.assert_allclose(out_poly, (xs * ys - (xs + 2.0) / ys) + numpy.mod(numpy.abs(xs), 1.5) + xs, rtol=1e-4, atol=1e-5)
@@ -124,7 +127,7 @@ def test_matrices_expressions_namespace_menus_and_grouped_match_numpy(identity: 
     selected = menus(m_b, {m_a: (10.0, 20.0), m_b: (30.0, 40.0)})
     grp_out = _quadratic(a)
 
-    out_xf, out_rt, out_dir, out_diag, out_api, out_m1, out_m2, out_grp = settled(sampled(identity, {"p": pts, "a": angles}, xf_p, rt_p, dir_p, diag, api_expr, *selected, grp_out))
+    out_xf, out_rt, out_dir, out_diag, out_api, out_m1, out_m2, out_grp = settled(sampled(identity.manifest.id, {"p": pts, "a": angles}, xf_p, rt_p, dir_p, diag, api_expr, *selected, grp_out))
 
     expected_xf = (pts @ m_vals[:3, :3].T) + m_vals[:3, 3]
     numpy.testing.assert_allclose(out_xf, expected_xf, rtol=1e-4, atol=1e-5)
@@ -143,14 +146,14 @@ def test_stock_node_links_keep_unlisted_field_values(identity: Identity) -> None
     values = numpy.array([-0.5, 0.5, 2.5], dtype=numpy.float32)
     limits = numpy.array([8.0, 6.0, 4.0], dtype=numpy.float32)
     mapped = MapRange(from_max=2.0, to_min=2.0).node(column("values"), linked={MapRange.to_max: column("limits")}.get)
-    (output,) = settled(sampled(identity, {"values": values, "limits": limits}, mapped))
+    (output,) = settled(sampled(identity.manifest.id, {"values": values, "limits": limits}, mapped))
     numpy.testing.assert_allclose(output, 2.0 + (limits - 2.0) * numpy.clip(values / 2.0, 0.0, 1.0))
 
 
 def test_fielded_and_decoded_roundtrip_nested_structs_enums_and_refuse_invalid() -> None:
-    """`fielded` derives sockets and nested panels from a `msgspec.Struct` and `decoded` reconstructs updated records while refusing out-of-range values."""
+    """`record_interface` derives sockets and nested panels from a `msgspec.Struct` and `decoded` reconstructs updated records while refusing out-of-range values."""
     seed = _OuterRecord()
-    iface = fielded(seed)
+    iface = record_interface(seed)
     assert tuple(socket.key for socket in iface.inputs) == ("mix", "steps", "mode", "offset")
     assert tuple(panel.key for panel in iface.panels) == ("inner",)
 

@@ -8,9 +8,9 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.color.film import Film, FilmStock
-from rasm.imaging.color.luts import Lattice, Logarithmic
-from rasm.imaging.color.processors import converted
+from rasm.rasters.color.film import Film, FilmStock
+from rasm.rasters.color.lattices import Lattice, Logarithmic
+from rasm.rasters.color.processors import converted
 from rasm.records.faults import Reason
 from rasm.testing.arrays import synthetic_hdr_grid
 from rasm.testing.bench import clear_type_lookup_cache, memory_footprint, memory_footprint_budget

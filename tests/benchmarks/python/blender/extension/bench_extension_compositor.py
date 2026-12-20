@@ -1,4 +1,4 @@
-"""Compositor stacks of `rasm.blender.render`: a layer stack of 1 or 32 layers read from and written into its node group, and an offered grade placed at its rank among a scene's entries."""
+"""Compositor stacks: a layer stack of 1 or 32 layers read from and written into its node group, and an offered grade placed at its rank among a scene's entries."""
 
 from functools import partial
 import math
@@ -8,18 +8,20 @@ import bpy
 from expression import Ok
 import pytest
 
-from rasm.blender.nodes.sockets import new_group
-from rasm.blender.nodes.terms import Expr
-from rasm.blender.render.compositor.catalog import OfferedEffects, Phase
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Entry
-from rasm.blender.render.compositor.inputs import GraphInputs
-from rasm.blender.render.compositor.layers import LayerStack, RenderPass, StackLayer
-from rasm.blender.render.compositor.stack_editor import LayerStackExtension, VIEW
-from rasm.blender.render.compositor.stacks import LayerStackService
-from rasm.blender.settings.attachments import Attachment
+from rasm.addons.settings.attachments import Attachment
 from rasm.blender_host.bench.scenes import digest_node_tree
 from rasm.blender_host.plugin import Registered
 from rasm.blender_host.telemetry import datablock_counts
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.order import Phase
+from rasm.compositing.effects.records import CompositorRecord, Entry
+from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.stacks.layers import LayerStack, RenderPass, StackLayer
+from rasm.compositing.stacks.registration import LayerStacks, VIEW
+from rasm.compositing.stacks.service import LayerStackService
+from rasm.nodes.expressions.terms import Expr
+from rasm.nodes.trees.editing import new_group
 from rasm.records.faults import Outcome
 from rasm.testing.bench import BenchmarkFixture, counted, digest_bytes
 from rasm.testing.outcomes import settled
@@ -52,9 +54,9 @@ class _Finish(CompositorRecord, frozen=True):
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _offered() -> OfferedEffects:
+def _offered() -> SceneEffects:
     """Offers a repeatable grade followed by a finish singleton."""
-    return OfferedEffects(phases=(Phase(key="grade", members=(CompositorEffect(_Grade, pointwise=True),)), Phase(key="finish", members=((CompositorEffect(_Finish, pointwise=True),),))))
+    return SceneEffects(phases=(Phase(key="grade", members=(CompositorEffect(_Grade, pointwise=True),)), Phase(key="finish", members=((CompositorEffect(_Finish, pointwise=True),),))))
 
 
 # --- [COMPOSITION] ----------------------------------------------------------------------
@@ -64,10 +66,10 @@ def _offered() -> OfferedEffects:
 def stack(request: pytest.FixtureRequest, registered: Registered, scene: bpy.types.Scene) -> tuple[LayerStackService, bpy.types.NodeTree, LayerStack]:
     """Registers the stack's native storage without scheduling scene edits for the detached group."""
     offered = _offered()
-    extension = LayerStackExtension(rows=offered)
-    layered = extension.layered
+    stacks = LayerStacks(rows=offered)
+    layered = stacks.layered
     storage = Attachment(key=layered.key, form=layered.form, owner=layered.owner)
-    service = settled(extension.bound(registered((storage, VIEW))))
+    service = settled(stacks.bound(registered((storage, VIEW))))
     view = scene.view_layers[0].name
     record = LayerStack(tuple(StackLayer(f"layer_{index}", f"Layer {index:02d}", RenderPass(layer=view), (Entry(_Grade(gain=1.0 + index * 0.05)),)) for index in range(1, request.param + 1)))
     return service, settled(new_group(bpy.types.CompositorNodeTree, "Layer Storage")), record

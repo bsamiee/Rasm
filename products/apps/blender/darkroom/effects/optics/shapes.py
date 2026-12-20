@@ -10,20 +10,16 @@ import bpy
 from expression import Some
 import msgspec
 
-from rasm.blender.nodes.content import Ramp
-from rasm.blender.nodes.groups import Group, grouped
-from rasm.blender.nodes.interface import Interface, InterfacePanel, item_key, Socket
-from rasm.blender.nodes.items import MenuItem, MenuItems
-from rasm.blender.nodes.terms import Expr, math, mixed, Scalar, switched, Term, vector, xyz
-from rasm.blender.nodes.textures import MapRange, Noise
-from rasm.blender.render.compositor.color_ops import with_alpha
-from rasm.blender.render.compositor.coordinates import Border, BORDERS, folded, FrameSpace, shorter
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Mix, precise
-from rasm.blender.render.compositor.emission import Emission, emission, emitted, Tint
-from rasm.blender.render.compositor.inputs import GraphInputs, path_key, Step
-from rasm.blender.render.compositor.motion import CLOCK, Clock, clocked, hashed, SEED
-from rasm.blender.render.compositor.procedural import bases, Basis, Perlin, textured
-from rasm.blender.render.compositor.shapes import (
+from rasm.compositing.color.transforms import with_alpha
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.inputs import path_key, Step
+from rasm.compositing.effects.installation import CompositorEffect, precise
+from rasm.compositing.effects.records import CompositorRecord, Mix
+from rasm.compositing.operations.coordinates import Border, BORDERS, folded, FrameSpace, shorter
+from rasm.compositing.operations.emission import Emission, emission, emitted, Tint
+from rasm.compositing.operations.motion import CLOCK, Clock, clocked, hashed, SEED
+from rasm.compositing.operations.procedural import bases, Basis, Perlin, textured
+from rasm.compositing.operations.shapes import (
     angular,
     Bounded,
     box,
@@ -47,7 +43,16 @@ from rasm.blender.render.compositor.shapes import (
     triangle,
     turned,
 )
-from rasm.imaging.sampling.tiles import stream
+from rasm.nodes.controls.ramps import Ramp
+from rasm.nodes.expressions.choices import switched
+from rasm.nodes.expressions.terms import Expr, math, mixed, Scalar, Term, vector, xyz
+from rasm.nodes.expressions.textures import MapRange, Noise
+from rasm.nodes.graphs.groups import Group, grouped
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.interfaces.records import item_key
+from rasm.rasters.sampling.tiles import stream
 from rasm.records.faults import Outcome
 
 # --- [TYPES] ----------------------------------------------------------------------------

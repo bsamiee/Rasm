@@ -7,21 +7,31 @@ version = "0.0.0"         # `blender_manifest.toml` holds the version nx release
 dependencies = [
     # --- [CORE]
 
-    "expression",                  # Results, options, and collections of every stage and panel
-    "msgspec",                     # Records and tagged unions for stage settings, looks, and review results
-    "rasm-extension[pack,render]", # Compositor, render queue, packing, and interface over Blender's bpy API
-    "rasm-imaging",                # Image science every stage drives
-    "rasm-records",                # Fault model, field domains, and record files
-    "rasm-rendering",              # Output naming of render passes
+    "expression",                 # Results, options, and collections of every stage and panel
+    "msgspec",                    # Records and tagged unions for stage settings, looks, and review results
+    "rasm-addons",
+    "rasm-blend-files[pack,usd]",
+    "rasm-compositing",
+    "rasm-datablocks",
+    "rasm-editors",
+    "rasm-image-data[commands]",
+    "rasm-materials",
+    "rasm-nodes",
+    "rasm-rasters",
+    "rasm-render-jobs",
+    "rasm-render-outputs",
+    "rasm-render-sessions",
+    "rasm-scene-editing",
+    "rasm-records",               # Fault model, field domains, and record files
 
     # --- [MATHEMATICS]
 
-    "numpy",                       # Arrays for image planes, curves, and metering
-    "scipy",                       # Glare kernels and particle neighbour queries
+    "numpy",                      # Arrays for image planes, curves, and metering
+    "scipy",                      # Glare kernels and particle neighbour queries
 
     # --- [IMAGING]
 
-    "cachetools>=8.0.5",           # Byte-accounted retention of sampled image planes
-    "opencolorio",                 # Color processing, display transforms, and LUT baking
-    "openimageio",                 # Image IO and buffer operations for finish and particle stages
+    "cachetools>=8.0.5",          # Byte-accounted retention of sampled image planes
+    "opencolorio",                # Color processing, display transforms, and LUT baking
+    "openimageio",                # Image IO and buffer operations for finish and particle stages
 ]

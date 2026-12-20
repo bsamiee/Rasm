@@ -26,7 +26,7 @@ Library paths read `libs/<language>/<category>/<package>/<domain>/<module>`, eac
 - Categories take the term practitioners use for a field, one term across every language, and hold package folders with no manifest or source
 - Packages join the narrowest category whose field contains their own, and a package of a field no category contains opens that field's category
 - Fields nested in a category rise to their own once they hold packages practitioners name apart from the parent field (typography out of graphics)
-- Hosts whose API packages call take a category named for the host, each package naming a subsystem or concern of it
+- Host API packages group under their host. A host with its own interpreter and workspace can group its packages by field at `<language>/<host>/<category>/<package>`
 - Platforms holding many host applications take one group level, `<platform>/<set>/<package>`, each set named by the platform's own term
 - Package folders take the concept word alone, as the category states the field
 

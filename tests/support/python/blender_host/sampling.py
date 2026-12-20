@@ -13,23 +13,26 @@ from expression.collections import seq
 import numpy
 from numpy.typing import NDArray
 
-from rasm.blender.data.ids.ownership import tracked
-from rasm.blender.data.lifecycle.identity import Identity, Key
-from rasm.blender.data.lifecycle.registration import Registration
-from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.data.rna.snapshots import Snapshot
-from rasm.blender.nodes.sockets import new_group
-from rasm.blender.nodes.trees import linked_sockets
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Entry, Mix
-from rasm.blender.render.compositor.entries import added_entry
-from rasm.blender.render.compositor.inputs import entered
-from rasm.blender.render.previews.runtime import CameraPose, PreviewScene
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.registration.declarations import Registration
 from rasm.blender_host.telemetry import record_pre_teardown_peak
+from rasm.compositing.effects.entries import added_entry
+from rasm.compositing.effects.inputs import entered
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.records import CompositorRecord, Entry, Mix
+from rasm.datablocks.ids.blocks import tracked
+from rasm.datablocks.ids.marks import Key
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.snapshots.records import Snapshot
+from rasm.nodes.trees.editing import new_group
+from rasm.nodes.trees.links import linked_sockets
 from rasm.records.faults import accumulated
+from rasm.render_sessions.previews.rig import CameraPose
+from rasm.render_sessions.previews.runtime import PreviewScene
 from rasm.testing.outcomes import settled
 
 if TYPE_CHECKING:
-    from rasm.blender.render.compositor.catalog import OfferedEffects
+    from rasm.compositing.effects.registration import SceneEffects
 
 
 class EffectPlacement(Protocol):
@@ -40,7 +43,7 @@ class EffectPlacement(Protocol):
         ...
 
 
-def effect_placement(installed: Callable[[str], ModuleType], identity: Identity, offered: "OfferedEffects", /) -> EffectPlacement:
+def effect_placement(installed: Callable[[str], ModuleType], identity: Identity, offered: "SceneEffects", /) -> EffectPlacement:
     """Binds the catalog and the installed entry and input operations once."""
     entry = getattr(installed(Entry.__module__), Entry.__name__)
     write = getattr(installed(entered.__module__), entered.__name__)
@@ -65,7 +68,7 @@ class PreviewSampler:
     @property
     def runtime(self) -> bpy.types.Scene:
         """Reused runtime scene allocated by the preview service."""
-        return settled(self.preview.scene.created(self.identity, bpy.data.scenes.new, "Preview"))
+        return settled(self.preview.scene.created(self.identity.manifest.id, bpy.data.scenes.new, "Preview"))
 
     def device(self, device: Literal["CPU", "GPU"], /) -> None:
         """Sets compositor device on the source and reused runtime scene."""

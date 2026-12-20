@@ -8,15 +8,19 @@ from expression import Some
 from mathutils import Vector
 import pytest
 
-from rasm.blender.data.ids.evaluation import evaluated_depsgraph, geometry, hit, Instance, instances, meshed
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.nodes.graph import RESULT
-from rasm.blender.nodes.groups import built
-from rasm.blender.nodes.interface import Interface, Socket
-from rasm.blender.nodes.reconcile import made
-from rasm.blender.nodes.terms import Expr, group_input
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.scenes import build_instanced_field, digest_scene_geometry
 from rasm.blender_host.telemetry import datablock_counts
+from rasm.datablocks.evaluation.depsgraph import evaluated_depsgraph, Instance, instances
+from rasm.datablocks.evaluation.geometry import geometry
+from rasm.datablocks.evaluation.meshes import hit, meshed
+from rasm.nodes.expressions.placement import group_input
+from rasm.nodes.expressions.terms import Expr
+from rasm.nodes.graphs.groups import build_group
+from rasm.nodes.graphs.topology import RESULT
+from rasm.nodes.interfaces.declarations import Interface
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.trees.reconciliation import install_group
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted
 from rasm.testing.outcomes import settled
@@ -107,8 +111,8 @@ def test_modifier_evaluated(benchmark: BenchmarkFixture, identity: Identity, sce
     mesh_input = Socket(key="source", name="Geometry", kind=kind)
     output = Socket(key=RESULT, name="Geometry", kind=kind)
     subdivision = Expr.of(bpy.types.GeometryNodeSubdivideMesh, group_input(mesh_input.key, kind), level, socket="Mesh", socket_type=kind)
-    group = settled(built("subdivision", Interface(inputs=(mesh_input,), outputs=(output,)), {output.key: subdivision}, bpy.types.GeometryNodeTree))
-    tree = settled(made(group, identity))
+    group = settled(build_group("subdivision", Interface(inputs=(mesh_input,), outputs=(output,)), {output.key: subdivision}, bpy.types.GeometryNodeTree))
+    tree = settled(install_group(group, identity.manifest.id))
     assert isinstance(tree, bpy.types.GeometryNodeTree)
 
     modifier = target.modifiers.new("Subdivision", "NODES")

@@ -16,13 +16,13 @@ import msgspec
 import numpy
 from numpy.typing import NDArray
 
-from rasm.blender.data.ids.ownership import copied_block
-from rasm.blender.data.rna.descriptors import Value, written
-from rasm.blender.data.rna.paths import rna_definition
-from rasm.blender.nodes.reconcile import valued
-from rasm.blender.nodes.sockets import new_group
-from rasm.blender.nodes.trees import created, tree_of
-from rasm.blender.scene.cameras import matrix_rows
+from rasm.datablocks.evaluation.transforms import matrix_rows
+from rasm.datablocks.ids.blocks import copied_block
+from rasm.datablocks.rna.paths import rna_definition
+from rasm.datablocks.rna.values import Value
+from rasm.datablocks.rna.writes import written
+from rasm.nodes.trees.editing import created, new_group, tree_of
+from rasm.nodes.trees.reconciliation import valued
 from rasm.testing.arrays import synthetic_hdr_grid
 from rasm.testing.outcomes import settled
 

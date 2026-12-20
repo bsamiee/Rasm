@@ -1,4 +1,4 @@
-"""Benchmarks of `rasm.imaging.color.luts`: graded transforms baked to cube files, and composite transforms split at their first cube."""
+"""Graded transforms baked to cube files, and composite transforms split at their first cube."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -9,9 +9,10 @@ from numpy.typing import NDArray
 import PyOpenColorIO
 import pytest
 
-from rasm.imaging.color import processors
-from rasm.imaging.color.luts import cube_split, Lattice, LutFormat, LutOutput
-from rasm.imaging.color.processors import converted
+from rasm.rasters.color import processors
+from rasm.rasters.color.lattices import cube_split, Lattice
+from rasm.rasters.color.processors import converted
+from rasm.rasters.files.luts import LutFormat, LutOutput
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture, counted, written
 from rasm.testing.outcomes import settled

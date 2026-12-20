@@ -4,12 +4,14 @@ from collections.abc import Mapping
 from types import MappingProxyType
 from typing import Final
 
-from rasm.blender.data.rna.descriptors import Value
-from rasm.blender.render.compositor.effects import CompositorEffect, Entry
-from rasm.blender.render.compositor.inputs import path_key, snapshot
-from rasm.blender.render.compositor.layers import Adjustment, LayerStack, StackLayer
-from rasm.blender.render.compositor.masks import BLEND, ELLIPSE_ITEM, OPACITY
-from rasm.blender.render.compositor.recipes import Valued
+from rasm.compositing.effects.inputs import path_key, snapshot
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.recipes import Valued
+from rasm.compositing.effects.records import Entry
+from rasm.compositing.operations.blending import BLEND, OPACITY
+from rasm.compositing.operations.masks import ELLIPSE_ITEM
+from rasm.compositing.stacks.layers import Adjustment, LayerStack, StackLayer
+from rasm.datablocks.rna.values import Value
 
 from ..effects.finish import edges, patterns
 from ..effects.formation.tone import film, NOSTALGIA_STOCK, STOCK

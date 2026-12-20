@@ -1,4 +1,4 @@
-"""Benchmarks of `rasm.imaging.files.documents`: 1920x1080 layered TIFF documents written per layer count, and render color written as Linear Raw DNG frames."""
+"""1920x1080 layered TIFF documents written per layer count, and render color written as Linear Raw DNG frames."""
 
 from collections.abc import Callable
 from pathlib import Path
@@ -11,9 +11,9 @@ import PyOpenColorIO
 import pytest
 import tifffile
 
-from rasm.imaging.color.processors import basis, REC709_SCENE
-from rasm.imaging.files.documents import Document, LayerGroup, LinearRaw, PixelLayer
-from rasm.imaging.geometry.lenses import Optics
+from rasm.rasters.color.processors import basis, REC709_SCENE
+from rasm.rasters.files.documents import Document, LayerGroup, LinearRaw, PixelLayer
+from rasm.rasters.geometry.lenses import Optics
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid
 from rasm.testing.bench import BenchmarkFixture, counted, written
 from rasm.testing.outcomes import settled

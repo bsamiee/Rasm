@@ -6,18 +6,21 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.blender.data.ids.evaluation import meshed
-from rasm.blender.data.ids.ownership import Ownership, Saved
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.rna.snapshots import assigned
-from rasm.blender.nodes.addressing import InterfaceKeys, owned
-from rasm.blender.nodes.content import CurvePoints, Ramp, Stop
-from rasm.blender.nodes.graph import End, Graph, INPUTS, Link, Node
-from rasm.blender.nodes.images import Generated
-from rasm.blender.nodes.interface import Interface, InterfacePanel, Socket
-from rasm.blender.nodes.items import MenuItem, MenuItems
-from rasm.blender.nodes.reconcile import made, NodeGroup
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.bench.scenes import digest_node_tree
+from rasm.datablocks.evaluation.meshes import meshed
+from rasm.datablocks.ids.ownership import Ownership, Saved
+from rasm.datablocks.rna.edits import assigned
+from rasm.nodes.controls.curves import CurvePoints
+from rasm.nodes.controls.images import Generated
+from rasm.nodes.controls.ramps import Ramp, Stop
+from rasm.nodes.graphs.topology import End, Graph, INPUTS, Link, Node, NodeGroup
+from rasm.nodes.interfaces.declarations import Interface, InterfacePanel
+from rasm.nodes.interfaces.keys import InterfaceKeys
+from rasm.nodes.interfaces.menus import MenuItem, MenuItems
+from rasm.nodes.interfaces.ports import Socket
+from rasm.nodes.trees.ownership import owned
+from rasm.nodes.trees.reconciliation import install_group
 from rasm.records.stores import content_hash
 from rasm.testing.outcomes import settled
 
@@ -67,7 +70,7 @@ def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(i
 
     original = Socket(key="first", kind=bpy.types.NodeSocketVector, default_value=(1.0, 2.0, 3.0))
     alternate = Socket(key="second", kind=bpy.types.NodeSocketVector, default_value=(9.0, 8.0, 7.0))
-    tree = settled(made(_translate_group((original, alternate), original.key), identity))
+    tree = settled(install_group(_translate_group((original, alternate), original.key), identity.manifest.id))
 
     bystander = tree.nodes.new(bpy.types.NodeFrame.__name__)
     bystander.label = "User's node"
@@ -82,7 +85,7 @@ def test_geometry_reconciliation_preserves_modifier_inputs_and_bystander_nodes(i
 
     assert _triangle_vertices(moving, bpy.context.evaluated_depsgraph_get()) == {(4, -2, 8), (6, -2, 8), (4, 2, 8)}
 
-    assert settled(made(_translate_group((alternate, original), alternate.key), identity)) == tree
+    assert settled(install_group(_translate_group((alternate, original), alternate.key), identity.manifest.id)) == tree
     reconciled_inputs = _inputs_of(tree)
     assert list(reconciled_inputs) == ["Geometry", "Second", "First"]
     assert reconciled_inputs == initial_inputs
@@ -107,8 +110,8 @@ def test_interface_keys_exceed_63_bytes_and_preserve_nested_panels_and_toggles(i
         ),
     )
 
-    tree = settled(made(group, identity))
-    keys = InterfaceKeys.of(tree, identity)
+    tree = settled(install_group(group, identity.manifest.id))
+    keys = InterfaceKeys.of(tree, identity.manifest.id)
     outer_panel = settled(keys.item(outer.key, bpy.types.NodeTreeInterfacePanel))
     inner_panel = settled(keys.item(inner.key, bpy.types.NodeTreeInterfacePanel))
     value = settled(keys.item(long_key, bpy.types.NodeTreeInterfaceSocketFloat))
@@ -121,8 +124,8 @@ def test_interface_keys_exceed_63_bytes_and_preserve_nested_panels_and_toggles(i
     socket_ids = keys.sockets
     assert socket_ids[inner.key] == toggle.identifier
 
-    assert settled(made(group, identity)) == tree
-    reconciled = InterfaceKeys.of(tree, identity)
+    assert settled(install_group(group, identity.manifest.id)) == tree
+    reconciled = InterfaceKeys.of(tree, identity.manifest.id)
     assert reconciled.keys == keys.keys
     assert reconciled.sockets == socket_ids
 
@@ -152,22 +155,22 @@ def test_multi_input_link_sort_order_reconciles_top_to_bottom(identity: Identity
         )
 
     def link_order(tree: bpy.types.NodeTree) -> tuple[str, ...]:
-        nodes = owned(tree, identity)
+        nodes = owned(tree, identity.manifest.id)
         by_node: dict[bpy.types.Node | None, str] = {node: key for key, node in nodes.items()}
         socket = nodes["join"].inputs["Geometry"]
         assert socket.links is not None
         links = sorted(socket.links, key=lambda link: link.multi_input_sort_id, reverse=True)
         return tuple(by_node[link.from_node] for link in links)
 
-    tree = settled(made(join_group(("a", "b", "c")), identity))
+    tree = settled(install_group(join_group(("a", "b", "c")), identity.manifest.id))
     assert link_order(tree) == ("a", "b", "c")
     ordered = digest_node_tree(tree)
 
-    settled(made(join_group(("c", "a", "b")), identity))
+    settled(install_group(join_group(("c", "a", "b")), identity.manifest.id))
     assert link_order(tree) == ("c", "a", "b")
     assert digest_node_tree(tree) != ordered
 
-    settled(made(join_group(("a", "b", "c")), identity))
+    settled(install_group(join_group(("a", "b", "c")), identity.manifest.id))
     assert digest_node_tree(tree) == ordered
 
 
@@ -195,8 +198,8 @@ def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edi
 
     original_order = (first_item, second_item, third_item)
     reordered = (third_item, first_item, second_item)
-    tree = settled(made(build_group(original_order, ramp_v1, curves_v1), identity))
-    nodes = owned(tree, identity)
+    tree = settled(install_group(build_group(original_order, ramp_v1, curves_v1), identity.manifest.id))
+    nodes = owned(tree, identity.manifest.id)
     menu_node = nodes["menu"]
     assert isinstance(menu_node, bpy.types.GeometryNodeMenuSwitch)
     assert menu_node.outputs is not None
@@ -214,7 +217,7 @@ def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edi
     curve_node.mapping.curves[0].points[1].location.y = 0.375
     curve_node.mapping.update()
 
-    settled(made(build_group(reordered, ramp_v1, curves_v1), identity))
+    settled(install_group(build_group(reordered, ramp_v1, curves_v1), identity.manifest.id))
     expected_sockets = tuple((item.name, ids_before[item.name]) for item in reordered)
     assert menu_node.inputs is not None
     assert tuple((socket.name, socket.identifier) for socket in menu_node.outputs if isinstance(socket, bpy.types.NodeSocketBool)) == expected_sockets
@@ -225,7 +228,7 @@ def test_menu_items_preserve_identifiers_and_edited_content_preserves_manual_edi
     assert ramp_node.color_ramp.elements[1].position == pytest.approx(0.72, abs=1e-5)
     assert settled(CurvePoints.read(curve_node)).maps[0][1] == (0.5, 0.375)
 
-    settled(made(build_group(reordered, ramp_v2, curves_v2), identity))
+    settled(install_group(build_group(reordered, ramp_v2, curves_v2), identity.manifest.id))
     assert len(ramp_node.color_ramp.elements) == 2
     assert settled(Ramp.read(ramp_node)).stops[0].color == pytest.approx((0.1, 0.1, 0.1), abs=1e-4)
     assert settled(CurvePoints.read(curve_node)).maps == curves_v2.maps
@@ -244,16 +247,16 @@ def test_generated_image_reuses_same_datablock_across_reconciles(identity: Ident
     gen = Generated(ownership=Ownership(kind=bpy.types.Image, key="gen_probe", saved=Saved.NEVER), content=content_hash(Generated, "probe", arrays=(plane,)), name="GenProbe", plane=make_plane)
     group = NodeGroup(key="gen_group", name="Gen Group", graph=Graph(kind=bpy.types.CompositorNodeTree, nodes={"img": Node(kind=bpy.types.CompositorNodeImage, content=Some(gen))}))
 
-    tree = settled(made(group, identity))
-    image_node = owned(tree, identity)["img"]
+    tree = settled(install_group(group, identity.manifest.id))
+    image_node = owned(tree, identity.manifest.id)["img"]
     assert isinstance(image_node, bpy.types.CompositorNodeImage)
     first_img = image_node.image
     assert first_img is not None
     assert first_img.packed_file is not None
     assert calls == 1
 
-    settled(made(group, identity))
-    reconciled_node = owned(tree, identity)["img"]
+    settled(install_group(group, identity.manifest.id))
+    reconciled_node = owned(tree, identity.manifest.id)["img"]
     assert isinstance(reconciled_node, bpy.types.CompositorNodeImage)
     assert reconciled_node.image == first_img
     assert calls == 1

@@ -753,9 +753,9 @@ import bpy
 import pytest
 from pytest_socket import SocketBlockedError
 
-from rasm.blender.data.lifecycle.identity import Identity
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.telemetry import no_datablock_leaks
-from rasm.blender.settings.attachments import Attachment
+from rasm.addons.settings.attachments import Attachment
 from rasm.testing.outcomes import settled
 
 

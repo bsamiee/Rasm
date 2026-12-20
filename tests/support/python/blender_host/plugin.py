@@ -17,9 +17,8 @@ from expression import Error, Ok, Option
 import msgspec
 import pytest
 
-from rasm.blender.commands.native import called, Setting
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.data.lifecycle.registration import Registration, RegistrationRow
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.registration.declarations import Registration, RegistrationRow
 from rasm.blender_host.archive import enabled_module, read_manifest
 from rasm.blender_host.bench.cycles_log import CyclesMetrics, parse_cycles_log
 from rasm.blender_host.bootstrap import collect_ui_cases
@@ -27,6 +26,7 @@ from rasm.blender_host.events import UiPump
 from rasm.blender_host.runner import GpuBackend, RunMode
 from rasm.blender_host.sampling import effect_evaluator, preview_sampler, PreviewSampler
 from rasm.blender_host.telemetry import datablock_counts, datablock_leaks, record_pre_teardown_peak, reset_peak
+from rasm.datablocks.operators import called, Setting
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
 
@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     import numpy
     from numpy.typing import NDArray
 
-    from rasm.blender.render.compositor.effects import CompositorRecord, Mix
+    from rasm.compositing.effects.records import CompositorRecord, Mix
 
 # --- [TYPES] ----------------------------------------------------------------------------
 
@@ -236,7 +236,7 @@ def identity(addon: ModuleType) -> Iterator[Identity]:
 
 @pytest.fixture(scope="session")
 def installed(addon: ModuleType) -> Installed:
-    """Returns the importer of a module by its path inside the installed extension, `catalog` or a vendored library's `rasm.blender.render` alike."""
+    """Imports application and library modules from the installed extension."""
     package = addon.__name__
 
     def imported(name: str, /) -> ModuleType:

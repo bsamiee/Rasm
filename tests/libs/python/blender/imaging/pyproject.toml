@@ -16,7 +16,8 @@ dependencies = [
     "openimageio",                     # Independent readback of written images and multilayer files
     "psdtags",                         # Independent layer records of written layered documents
     "pytest",                          # Fixtures, parameters, and raised refusals
-    "rasm-imaging[metal]",
+    "rasm-rasters",
+    "rasm-textures[metal]",
     "rasm-records",                    # Faults and reasons of refused operations
     "rasm-testing[arrays,bench,ocio]", # Session OCIO config, seeded plates, memray memory budgets, and outcome settlement
     "scipy",                           # Rotation and rigid transform oracles of panorama projections

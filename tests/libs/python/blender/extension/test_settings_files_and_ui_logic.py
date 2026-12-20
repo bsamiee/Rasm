@@ -8,15 +8,18 @@ import bpy
 from expression import NOTHING, Ok, Some
 import msgspec
 
-from rasm.blender.commands.keymaps import Button, Chord, Keymap, nesting, resolved
-from rasm.blender.commands.operators import Answer, Call, Done, Empty, Operator
-from rasm.blender.commands.placements import Placement
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.files.assets import bundled, UserLibrary
-from rasm.blender.files.sessions import Rebased, relinked
-from rasm.blender.settings.presets import Preset
-from rasm.blender.settings.storage import Stored
+from rasm.addons.commands.calls import Call
+from rasm.addons.commands.operators import Empty, Operator
+from rasm.addons.commands.placements import Placement
+from rasm.addons.commands.results import Answer, Done
+from rasm.addons.input.keymaps import Button, Chord, Keymap, nesting, resolved
+from rasm.addons.lifecycle.identity import Identity
+from rasm.addons.settings.presets import Preset
+from rasm.blend_files.assets.imports import bundled
+from rasm.blend_files.assets.libraries import UserLibrary
+from rasm.blend_files.storage.paths import Rebased, relinked
 from rasm.blender_host.plugin import BlendFile, Registered
+from rasm.datablocks.snapshots.storage import Stored
 from rasm.records.faults import Outcome, Reason
 from rasm.testing.outcomes import refused, settled
 
@@ -42,7 +45,7 @@ class _SamplePreset(msgspec.Struct, frozen=True, kw_only=True):
 
 def test_stored_msgpack_ext0_id_pointer_survives_rename_and_blend_reload(identity: Identity, scene: bpy.types.Scene, blend_file: BlendFile) -> None:
     """`Stored` encodes live `bpy.types.ID` pointers via MsgPack Ext 0 so pointers survive block renames and `.blend` save/reopen."""
-    store = Stored.keyed(identity, "ext0_probe", msgspec.msgpack.Decoder(_PointerPayload))
+    store = Stored.keyed(identity.manifest.id, "ext0_probe", msgspec.msgpack.Decoder(_PointerPayload))
     target = bpy.data.objects.new("OriginalTarget", None)
     scene.collection.objects.link(target)
 

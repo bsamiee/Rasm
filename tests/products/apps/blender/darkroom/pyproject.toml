@@ -15,10 +15,17 @@ dependencies = [
     "opencolorio",               # Configs and transforms of rendered plates
     "openimageio",               # Readback of rendered EXR passes
     "pytest",                    # Fixtures, parameters, and raised refusals inside Blender
+    "rasm-addons",
+    "rasm-compositing",
+    "rasm-datablocks",
+    "rasm-editors",
+    "rasm-image-data",
+    "rasm-nodes",
+    "rasm-rasters",
+    "rasm-render-jobs",
+    "rasm-render-outputs",
+    "rasm-render-sessions",
     "rasm-blender-host",         # Host lifecycle, scene builders, and pixel matchers inside Blender
-    "rasm-extension[render]",    # Extension compositor, render, and registration interfaces used by the suite
-    "rasm-imaging",              # Precision and raster contracts used by native stage builders
     "rasm-records",              # Faults of refused operations
-    "rasm-rendering",            # Render queues and batch supervision Darkroom drives
     "rasm-testing[arrays,ocio]", # Seeded plates, array digests, the session OCIO config, and settled outcomes
 ]

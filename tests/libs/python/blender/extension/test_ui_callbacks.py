@@ -8,13 +8,15 @@ import bpy
 from expression import Ok, Option, Some
 import pytest
 
-from rasm.blender.data.lifecycle.registration import Registration, Subscription, Timer
-from rasm.blender.ui.drawing.canvas import Canvas, Rect
-from rasm.blender.ui.drawing.handlers import Overlay, Signal
-from rasm.blender.ui.resources.theme import Metrics
-from rasm.blender.ui.screens.areas import AreaQuery
+from rasm.addons.lifecycle.callbacks import Subscription, Timer
+from rasm.addons.registration.declarations import Registration
 from rasm.blender_host.events import UiPump
 from rasm.blender_host.plugin import BlendFile
+from rasm.editors.drawing.canvas import Canvas
+from rasm.editors.drawing.handlers import Overlay, Signal
+from rasm.editors.drawing.rectangles import Rect
+from rasm.editors.resources.theme import Metrics
+from rasm.editors.screens.areas import AreaQuery
 from rasm.records.faults import Outcome
 from rasm.testing.outcomes import settled
 

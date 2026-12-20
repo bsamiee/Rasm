@@ -10,8 +10,8 @@ import msgspec
 import numpy
 import pytest
 
-from rasm.rendering.errors import RenderReason
-from rasm.rendering.lighting.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
+from rasm.lighting.errors import LightingReason
+from rasm.lighting.solar import Daylight, Polar, Site, SolarDay, Study, SunPaths, SunPosition
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -222,9 +222,9 @@ def test_study_daily_steps_keep_wall_clock_and_subday_steps_keep_elapsed_time(
 
 
 def test_study_moments_overflow_returns_overflow_fault() -> None:
-    """Stepping past datetime.MAXYEAR returns a `RenderReason.OVERFLOW` fault."""
+    """Stepping past datetime.MAXYEAR returns a `LightingReason.OVERFLOW` fault."""
     study = Study(start=datetime.datetime.combine(datetime.date(9999, 12, 31), datetime.time(12, 0)), step=datetime.timedelta(days=1), frames=3)
-    assert len(refused(study.moments(zoneinfo.ZoneInfo("UTC")), RenderReason.OVERFLOW)) == 1
+    assert len(refused(study.moments(zoneinfo.ZoneInfo("UTC")), LightingReason.OVERFLOW)) == 1
 
 
 def test_study_positions_honors_refraction_flag() -> None:

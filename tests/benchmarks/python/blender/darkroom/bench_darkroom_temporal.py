@@ -7,7 +7,7 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.blender.data.lifecycle.identity import Identity
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.pixels import assert_non_black
 from rasm.blender_host.plugin import Installed
 from rasm.testing.arrays import digest_array, synthetic_hdr_grid

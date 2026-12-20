@@ -9,13 +9,13 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.blender.render.sessions.planning import ranged
-from rasm.blender.ui.drawing.canvas import Canvas
-from rasm.blender.ui.drawing.offscreen import window_screenshot
-from rasm.blender.ui.screens.projection import camera_frame
 from rasm.blender_host.bench.scenes import build_turntable_scene
 from rasm.blender_host.events import UiPump
 from rasm.blender_host.pixels import assert_non_black
+from rasm.editors.drawing.canvas import Canvas
+from rasm.editors.screens.screenshots import window_screenshot
+from rasm.render_sessions.queues.plans import ranged
+from rasm.scene_editing.viewport.capture import camera_frame
 from rasm.testing.arrays import digest_array
 from rasm.testing.bench import BenchmarkFixture
 from rasm.testing.outcomes import settled

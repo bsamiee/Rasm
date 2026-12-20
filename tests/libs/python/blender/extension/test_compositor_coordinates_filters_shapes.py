@@ -12,17 +12,18 @@ import numpy
 from numpy.typing import NDArray
 import pytest
 
-from rasm.blender.data.lifecycle.identity import Identity
-from rasm.blender.nodes.sampling import column, sampled
-from rasm.blender.nodes.terms import Expr, rgba, vector, xyz
-from rasm.blender.render.compositor import filters, shapes
-from rasm.blender.render.compositor.coordinates import Border, extended, folded, FrameSpace, pin_rows, pinned
-from rasm.blender.render.compositor.effects import Mix
-from rasm.blender.render.compositor.filters import bilateral, block_mean
-from rasm.blender.render.compositor.inputs import GraphInputs
-from rasm.blender.render.compositor.shapes import Join
+from rasm.addons.lifecycle.identity import Identity
 from rasm.blender_host.pixels import assert_pixels_close
-from rasm.imaging.geometry.frames import Homography, Quad
+from rasm.compositing.effects.graph_inputs import GraphInputs
+from rasm.compositing.effects.records import Mix
+from rasm.compositing.operations import filters, shapes
+from rasm.compositing.operations.coordinates import Border, extended, folded, FrameSpace, pin_rows, pinned
+from rasm.compositing.operations.filters import bilateral, block_mean
+from rasm.compositing.operations.shapes import Join
+from rasm.nodes.expressions.terms import Expr, rgba, vector, xyz
+from rasm.nodes.geometry.fields import column
+from rasm.nodes.geometry.sampling import sampled
+from rasm.rasters.geometry.frames import Homography, Quad
 from rasm.testing.arrays import swatch_row
 from rasm.testing.outcomes import settled
 
@@ -54,7 +55,7 @@ def test_sdf_primitives_join_coverage_and_gradients_match_analytic_oracles(ident
         ("diamond", shapes.diamond(p, xyz(1.0)["X"]), (3,), (0.5,), 1e-5),
         ("rectangular", shapes.rectangular(p, xyz(0.5)["X"], xyz(0.5)["X"]), (1,), (1.0,), 1e-5),
     )
-    *values, d_heart, d_lat, d_grid, d_u, d_i, d_d = settled(sampled(identity, {"p": pts}, *(expr for _, expr, _, _, _ in cases), heart.distance, lat_d, grid.distance, *joined))
+    *values, d_heart, d_lat, d_grid, d_u, d_i, d_d = settled(sampled(identity.manifest.id, {"p": pts}, *(expr for _, expr, _, _, _ in cases), heart.distance, lat_d, grid.distance, *joined))
 
     def expected_measurement(pair: tuple[tuple[str, Expr, tuple[int, ...], tuple[float, ...], float], NDArray[numpy.float32]], /) -> None:
         (label, _, indices, expected, atol), values = pair
@@ -83,13 +84,13 @@ def test_folded_border_coordinates(identity: Identity, border: Border, expected:
     """Each border mode extends coordinates outside the image according to its domain policy."""
     coords = numpy.array([-0.25, 0.3, 1.25, 2.75], dtype=numpy.float32)
     folded_coord, mask = folded(border, column("u"))
-    out, visible = settled(sampled(identity, {"u": coords}, folded_coord, xyz(mask)["X"]))
+    out, visible = settled(sampled(identity.manifest.id, {"u": coords}, folded_coord, xyz(mask)["X"]))
     numpy.testing.assert_allclose(out, expected, atol=1e-5)
     numpy.testing.assert_allclose(visible, coverage, atol=1e-5)
 
 
 def test_pinned_homography_matches_rasm_imaging_homography(identity: Identity) -> None:
-    """`pinned(..., forward=True)` matches `rasm.imaging.Homography.to_image` on convex quad projections."""
+    """Forward corner pinning follows the homography of a convex quadrilateral."""
     quad = Quad(corners=((0.1, 0.15), (0.85, 0.2), (0.9, 0.9), (0.15, 0.8)))
     homography = settled(Homography.of(quad))
     rows = pin_rows(homography)
@@ -98,7 +99,7 @@ def test_pinned_homography_matches_rasm_imaging_homography(identity: Identity) -
     frac = column("f", bpy.types.NodeSocketVector)
     first, second, third = (xyz(*msgspec.convert(rows[name], tuple[float, float, float])) for name in ("first", "second", "third"))
     mapped = pinned(frac, (first, second, third), forward=True)
-    (out,) = settled(sampled(identity, {"f": uvs}, mapped))
+    (out,) = settled(sampled(identity.manifest.id, {"f": uvs}, mapped))
 
     ref = homography.value.to_image(uvs[:, :2].astype(numpy.float64))
     numpy.testing.assert_allclose(out[:, :2], ref, atol=1e-4)

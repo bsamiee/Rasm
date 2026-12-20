@@ -22,12 +22,14 @@ import pytest
 
 from rasm.records.faults import Outcome, Reason
 from rasm.records.stores import RecordFile
-from rasm.rendering.batch import supervision
-from rasm.rendering.batch.control import Request
-from rasm.rendering.batch.host import HostCommands, RunFile
-from rasm.rendering.batch.queue import Ending, Frames, FrameTime, Job, Liveness, Progress, PROGRESS_DECODER, RENDER_QUEUE_DECODER, RenderQueue
-from rasm.rendering.batch.supervision import LocalMachine, Run
-from rasm.rendering.errors import RenderReason
+from rasm.render_jobs.errors import JobReason
+from rasm.render_jobs.queues.control import Request
+from rasm.render_jobs.queues.files import RunFile
+from rasm.render_jobs.queues.inventory import Frames, Job, RENDER_QUEUE_DECODER, RenderQueue
+from rasm.render_jobs.queues.progress import Ending, FrameTime, Liveness, Progress, PROGRESS_DECODER
+from rasm.render_jobs.workers import supervision
+from rasm.render_jobs.workers.commands import HostCommands
+from rasm.render_jobs.workers.supervision import LocalMachine, Run
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -122,12 +124,12 @@ def test_stopping_live_worker_preserves_marks_and_resumes_unfinished_frames(loca
     interval = timedelta(minutes=1)
     supervise = partial(supervision.supervise, local_run, local_queue)
     with _supervising(records, partial(supervise, host, interval), Request.STOP) as completed:
-        assert worker_ready.wait(10), host.folder
+        assert worker_ready.wait(10), host.files.folder
         active = settled(records.read())
-        assert host.active(local_queue.stem)
-        assert len(refused(supervise(host, interval), RenderReason.LOCKED)) == 1
-        assert len(refused(local_run.started(local_queue, host), RenderReason.LOCKED)) == 1
-        assert len(refused(active.requested(Request.CANCEL_SHUTDOWN), RenderReason.UNREACHABLE)) == 1
+        assert host.files.active(local_queue.stem)
+        assert len(refused(supervise(host, interval), JobReason.LOCKED)) == 1
+        assert len(refused(local_run.started(local_queue, host), JobReason.LOCKED)) == 1
+        assert len(refused(active.requested(Request.CANCEL_SHUTDOWN), JobReason.UNREACHABLE)) == 1
         assert active.control is not None
         port, attempt = active.control.port, active.control.attempt
         assert _exchange(port, msgspec.json.encode((uuid4(), "stop")) + b"\n") == b"0"
@@ -139,7 +141,7 @@ def test_stopping_live_worker_preserves_marks_and_resumes_unfinished_frames(loca
 
     assert cancelled.ending is Ending.CANCELLED
     assert tuple(mark.frame for mark in cancelled.marks) == (7,)
-    refused(active.requested(Request.STOP), RenderReason.UNREACHABLE)
+    refused(active.requested(Request.STOP), JobReason.UNREACHABLE)
     assert receipt.read_bytes() == b"private receipt"
     resumed = settled(supervise(frame_worker("render()"), interval))
     assert resumed.ending is Ending.SUCCEEDED
@@ -171,7 +173,7 @@ def test_saved_pending_does_not_bypass_unfinished_prerequisite(local_queue: Rend
     producer = local_queue.jobs[0]
     consumer = msgspec.structs.replace(producer, prerequisites=(0,), raw_source=0, raw_frames=())
     queue = msgspec.structs.replace(local_queue, jobs=(producer, consumer))
-    run = msgspec.structs.replace(local_run, queue=str(host.path(queue.stem, RunFile.QUEUE)))
+    run = msgspec.structs.replace(local_run, queue=str(host.files.path(queue.stem, RunFile.QUEUE)))
     settled(run.progress(queue, host).written(Progress(queue=queue.key, pending=((1, 7), (1, 9)))))
 
     complete = settled(supervision.supervise(run, queue, host, timedelta(seconds=1)))
@@ -188,7 +190,7 @@ def test_supervise_retries_nonzero_crash_codes_up_to_retry_limit(local_queue: Re
     complete = settled(supervision.supervise(retrying, local_queue, host, timedelta(seconds=1)))
 
     assert complete.ending is Ending.SUCCEEDED
-    assert len(Path(host.folder, "attempts").read_text(encoding="utf-8").splitlines()) == 3
+    assert len((host.files.folder / "attempts").read_text(encoding="utf-8").splitlines()) == 3
 
 
 @pytest.mark.enable_socket
@@ -204,7 +206,7 @@ def test_supervise_refuses_exhausted_or_unrecoverable_worker_crashes(
     assert isinstance(fault.cause, subprocess.CalledProcessError)
     assert fault.cause.returncode == code
     assert f"worker-crash-{code}" in fault.cause.output
-    assert len(Path(host.folder, "attempts").read_text(encoding="utf-8").splitlines()) == attempts
+    assert len((host.files.folder / "attempts").read_text(encoding="utf-8").splitlines()) == attempts
 
 
 @pytest.mark.enable_socket
@@ -224,7 +226,7 @@ sys.stdin.buffer.read(1)
     host = render_worker(group_worker)
     job = make_job(file=str(tmp_path / "scene.blend"), frames=Frames(start=1, end=1, step=1), output_root=str(tmp_path))
     queue = RenderQueue(jobs=(job,), blender="test", extension="test")
-    run = Run(queue=str(host.path(queue.stem, RunFile.QUEUE)), target=LocalMachine(retries=0))
+    run = Run(queue=str(host.files.path(queue.stem, RunFile.QUEUE)), target=LocalMachine(retries=0))
     records = run.progress(queue, host)
     with _supervising(records, partial(supervision.supervise, run, queue, host, timedelta(minutes=1)), Request.STOP) as completed:
         assert worker_ready.wait(5)
@@ -254,13 +256,13 @@ def test_expired_queue_removes_only_its_snapshot_receipts(local_queue: RenderQue
 
     seq.iter(output)((snapshot, unrelated))
     changed = msgspec.structs.replace(local_queue, jobs=(producer, msgspec.structs.replace(producer, file=str(unrelated))))
-    path = host.path(changed.stem, RunFile.QUEUE)
-    settled(host.recorded(changed.stem, changed))
+    path = host.files.path(changed.stem, RunFile.QUEUE)
+    settled(host.files.recorded(changed))
 
-    assert host.pruned(lambda keys: tuple(key for key in keys if key != changed.stem)) == Ok(None)
+    assert host.files.pruned(lambda keys: tuple(key for key in keys if key != changed.stem)) == Ok(None)
     assert not path.exists()
     assert snapshot.with_suffix(".raw").is_dir()
-    assert host.pruned(lambda keys: tuple(key for key in keys if key != local_queue.stem)) == Ok(None)
+    assert host.files.pruned(lambda keys: tuple(key for key in keys if key != local_queue.stem)) == Ok(None)
     assert not snapshot.with_suffix(".raw").exists()
     assert snapshot.is_file()
     assert unrelated.with_suffix(".raw").is_dir()
@@ -277,9 +279,9 @@ def test_expiry_preserves_a_nested_retained_queue(local_queue: RenderQueue, host
     receipt.parent.mkdir()
     receipt.write_bytes(b"other queue")
     held = msgspec.structs.replace(local_queue, jobs=(msgspec.structs.replace(producer, file=str(nested), output_root=str(producer.raw_path)),))
-    settled(host.recorded(held.stem, held))
+    settled(host.files.recorded(held))
 
-    assert host.pruned(lambda _keys: (held.stem,)) == Ok(None)
+    assert host.files.pruned(lambda _keys: (held.stem,)) == Ok(None)
     assert receipt.read_bytes() == b"other queue"
 
 
@@ -289,10 +291,10 @@ def test_completed_queue_does_not_retain_another_completed_queues_receipts(local
     _snapshot(producer)
     producer.raw_path.mkdir()
     other = msgspec.structs.replace(local_queue, extension="other")
-    settled(host.recorded(other.stem, other))
-    settled(host.progress(other.stem).written(Progress(queue=other.key, ending=Ending.SUCCEEDED)))
+    settled(host.files.recorded(other))
+    settled(host.files.progress(other.stem).written(Progress(queue=other.key, ending=Ending.SUCCEEDED)))
 
-    assert host.completed(local_queue.stem, local_queue) == Ok(None)
+    assert host.files.completed(local_queue) == Ok(None)
     assert not producer.raw_path.exists()
 
 
@@ -300,15 +302,15 @@ def test_cleared_deletes_only_the_named_runs_files(local_queue: RenderQueue, hos
     """Clearing a finished stem deletes its queue, progress, and log files while keeping sibling runs intact."""
     stem = local_queue.stem
     other_stem = "a" * 32
-    kept = host.path(other_stem, RunFile.LOG)
+    kept = host.files.path(other_stem, RunFile.LOG)
     kept.write_text("kept", encoding="utf-8")
-    host.path(stem, RunFile.LOG).write_text("gone", encoding="utf-8")
-    host.path(stem, RunFile.PROGRESS).write_text("{}", encoding="utf-8")
+    host.files.path(stem, RunFile.LOG).write_text("gone", encoding="utf-8")
+    host.files.path(stem, RunFile.PROGRESS).write_text("{}", encoding="utf-8")
 
-    assert host.clear(stem) == Ok(None)
-    assert not host.path(stem, RunFile.QUEUE).exists()
-    assert not host.path(stem, RunFile.PROGRESS).exists()
-    assert not host.path(stem, RunFile.LOG).exists()
+    assert host.files.clear(stem) == Ok(None)
+    assert not host.files.path(stem, RunFile.QUEUE).exists()
+    assert not host.files.path(stem, RunFile.PROGRESS).exists()
+    assert not host.files.path(stem, RunFile.LOG).exists()
     assert kept.read_text(encoding="utf-8") == "kept"
 
 
@@ -342,7 +344,7 @@ def test_exception_in_finished_releases_lease_without_power_off(local_queue: Ren
 
     with pytest.raises(RuntimeError, match="finished callback failed"):
         supervision.supervise(completed_run, local_queue, host, timedelta(seconds=1), finished=abort, power_off=action)
-    assert not host.active(local_queue.stem)
+    assert not host.files.active(local_queue.stem)
     assert not calls
 
 
@@ -363,7 +365,7 @@ def test_cancelling_during_power_delay_skips_power_off_and_rejects_stop(
         assert active.ending is Ending.SUCCEEDED
         assert active.control is not None
         port, attempt = active.control.port, active.control.attempt
-        refused(active.requested(Request.STOP), RenderReason.UNREACHABLE)
+        refused(active.requested(Request.STOP), JobReason.UNREACHABLE)
         assert _exchange(port, msgspec.json.encode((attempt, "probe")) + b"\n") == b"0"
         assert _exchange(port, msgspec.json.encode((attempt, "stop")) + b"\n") == b"0"
         assert _exchange(port, msgspec.json.encode((uuid4(), "cancel_shutdown")) + b"\n") == b"0"
@@ -371,7 +373,7 @@ def test_cancelling_during_power_delay_skips_power_off_and_rejects_stop(
         progress = settled(completed(5))
 
     assert progress.ending is Ending.SUCCEEDED
-    refused(progress.requested(Request.CANCEL_SHUTDOWN), RenderReason.UNREACHABLE)
+    refused(progress.requested(Request.CANCEL_SHUTDOWN), JobReason.UNREACHABLE)
     assert not calls
 
 
@@ -399,14 +401,14 @@ def local_queue(tmp_path: Path, host: HostCommands, make_job: partial[Job]) -> R
         file=str(tmp_path / "snapshots" / ("1" * 32) / "0_Scene.blend"), scene="Scene", frames=frames, pixels=(256, 128), samples=None, output_root=str(tmp_path), raw_frames=tuple(frames.numbers)
     )
     queue = RenderQueue(jobs=(job,), blender="test", extension="test")
-    settled(host.recorded(queue.stem, queue))
+    settled(host.files.recorded(queue))
     return queue
 
 
 @pytest.fixture
 def local_run(local_queue: RenderQueue, host: HostCommands) -> Run:
     """Selects one local attempt against the persisted queue."""
-    return Run(queue=str(host.path(local_queue.stem, RunFile.QUEUE)), target=LocalMachine(retries=0))
+    return Run(queue=str(host.files.path(local_queue.stem, RunFile.QUEUE)), target=LocalMachine(retries=0))
 
 
 @pytest.fixture
@@ -430,9 +432,9 @@ import sys
 import msgspec
 
 from rasm.records.stores import RecordFile
-from rasm.rendering.batch.host import RunFile
-from rasm.rendering.batch.queue import FrameTime, PROGRESS_DECODER
-from rasm.rendering.batch.supervision import Run
+from rasm.render_jobs.queues.files import RunFile
+from rasm.render_jobs.queues.progress import FrameTime, PROGRESS_DECODER
+from rasm.render_jobs.workers.supervision import Run
 from rasm.testing.outcomes import settled
 
 def render(limit=None):

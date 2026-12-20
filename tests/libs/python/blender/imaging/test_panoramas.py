@@ -8,9 +8,9 @@ import numpy
 import pytest
 from scipy.spatial.transform import RigidTransform, Rotation
 
-from rasm.imaging.geometry.arithmetic import gaussian, periodic, smoothstep, WaveProfile
-from rasm.imaging.geometry.frames import Quad
-from rasm.imaging.geometry.panoramas import (
+from rasm.rasters.geometry.arithmetic import gaussian, periodic, smoothstep, WaveProfile
+from rasm.rasters.geometry.frames import Quad
+from rasm.rasters.geometry.panoramas import (
     Camera,
     CentralCylindrical,
     Equirectangular,

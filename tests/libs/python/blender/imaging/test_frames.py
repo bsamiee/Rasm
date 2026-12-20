@@ -8,9 +8,9 @@ from numpy.typing import NDArray
 import OpenImageIO
 import pytest
 
-from rasm.imaging.analysis.temporal import reconstruct, rgb_to_hsv, TemporalDenoise, TemporalFrame
-from rasm.imaging.errors import ImagingReason
-from rasm.imaging.geometry.frames import displaced, Homography, Quad, Raster, Region, slope, softened, StMap, tapped
+from rasm.rasters.analysis.temporal import reconstruct, rgb_to_hsv, TemporalDenoise, TemporalFrame
+from rasm.rasters.errors import RasterReason
+from rasm.rasters.geometry.frames import displaced, Homography, Quad, Raster, Region, slope, softened, StMap, tapped
 from rasm.testing.outcomes import refused, settled
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
@@ -164,4 +164,4 @@ def test_temporal_denoise_averages_static_frames_and_rejects_occlusions() -> Non
     numpy.testing.assert_array_equal(denoised[..., 3], base[..., 3])
 
     empty_frame = TemporalFrame(color=numpy.empty((0, 4, 4), dtype=numpy.float32), motion=numpy.empty((0, 4, 4), dtype=numpy.float32))
-    assert len(refused(reconstruct(TemporalDenoise(), empty_frame), ImagingReason.SHAPE_MISMATCH)) == 1
+    assert len(refused(reconstruct(TemporalDenoise(), empty_frame), RasterReason.SHAPE_MISMATCH)) == 1

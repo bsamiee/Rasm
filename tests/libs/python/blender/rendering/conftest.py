@@ -11,8 +11,9 @@ from typing import override
 import msgspec
 import pytest
 
-from rasm.rendering.batch.host import HostCommands, RunCommand
-from rasm.rendering.batch.queue import FixedCamera, Frames, Job
+from rasm.render_jobs.queues.files import QueueFiles
+from rasm.render_jobs.queues.inventory import FixedCamera, Frames, Job
+from rasm.render_jobs.workers.commands import HostCommands, RunCommand
 
 # --- [SERVICES] -------------------------------------------------------------------------
 
@@ -53,7 +54,7 @@ def make_job() -> partial[Job]:
 @pytest.fixture
 def host(tmp_path: Path) -> HostCommands:
     """Builds a host rooted in the test's temporary folder."""
-    return HostCommands(binary=sys.executable, folder=str(tmp_path), commands={command: command.value for command in RunCommand}, logs=lambda _: logging.NullHandler())
+    return HostCommands(binary=sys.executable, files=QueueFiles(folder=tmp_path), commands={command: command.value for command in RunCommand}, logs=lambda _: logging.NullHandler())
 
 
 @pytest.fixture
@@ -65,4 +66,4 @@ def worker_ready() -> Event:
 @pytest.fixture
 def render_worker(host: HostCommands, worker_ready: Event) -> Callable[[str], HostCommands]:
     """Binds a Python script to the host's regular command line and launch scope."""
-    return lambda source: msgspec.structs.replace(host, arguments=("-u", "-c", source), directory=Path(host.folder), logs=lambda _: _WorkerLog(worker_ready))
+    return lambda source: msgspec.structs.replace(host, arguments=("-u", "-c", source), directory=host.files.folder, logs=lambda _: _WorkerLog(worker_ready))

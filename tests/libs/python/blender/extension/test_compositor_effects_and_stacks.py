@@ -1,4 +1,4 @@
-"""Compositor `OfferedEffects` phases/rivals/holds/pinned/working-space conversion, `LayerStack` solo/matte/edits/nested service, and `recipes` lock projection."""
+"""Compositor `SceneEffects` phases/rivals/holds/pinned/working-space conversion, `LayerStack` solo/matte/edits/nested service, and `recipes` lock projection."""
 
 from copy import replace
 
@@ -6,56 +6,60 @@ import bpy
 from expression import NOTHING, Ok, Some
 import pytest
 
-from rasm.blender.data.rna.snapshots import Snapshot
-from rasm.blender.files.interchange import length
-from rasm.blender.nodes.interface import Interface, Socket
-from rasm.blender.render.compositor.catalog import OfferedEffects, Phase
-from rasm.blender.render.compositor.effects import CompositorEffect, CompositorRecord, Entry
-from rasm.blender.render.compositor.entries import Enabled, Toward
-from rasm.blender.render.compositor.holds import Holds
-from rasm.blender.render.compositor.inputs import captured, FRAME_METERS, valued
-from rasm.blender.render.compositor.layers import Adjustment, Edit, LayerStack, RenderPass, StackLayer, StackTarget
-from rasm.blender.render.compositor.recipes import recorded, Valued
-from rasm.blender.render.compositor.stack_editor import LayerStackExtension
 from rasm.blender_host.plugin import Registered
+from rasm.compositing.effects.camera_inputs import FRAME_METERS
+from rasm.compositing.effects.entries import Enabled, Toward
+from rasm.compositing.effects.holds import Holds
+from rasm.compositing.effects.inputs import captured, valued
+from rasm.compositing.effects.installation import CompositorEffect
+from rasm.compositing.effects.order import Phase
+from rasm.compositing.effects.recipes import recorded, Valued
+from rasm.compositing.effects.records import Entry, PassThrough
+from rasm.compositing.effects.registration import SceneEffects
+from rasm.compositing.stacks.layers import Adjustment, Edit, LayerStack, RenderPass, StackLayer, StackTarget
+from rasm.compositing.stacks.registration import LayerStacks
+from rasm.datablocks.rna.units import parse_length
+from rasm.datablocks.snapshots.records import Snapshot
+from rasm.nodes.interfaces.declarations import Interface
+from rasm.nodes.interfaces.ports import Socket
 from rasm.records.faults import Reason
 from rasm.testing.outcomes import refused, settled
 
 # --- [MODELS] ---------------------------------------------------------------------------
 
 
-class _FirstEffect(CompositorRecord, frozen=True, kw_only=True):
+class _FirstEffect(PassThrough, frozen=True, kw_only=True):
     """Phase 1 pointwise effect."""
 
 
-class _RivalA(CompositorRecord, frozen=True, kw_only=True):
+class _RivalA(PassThrough, frozen=True, kw_only=True):
     """Exclusive rival A in phase 2."""
 
     gain: float = 1.0
 
 
-class _RivalB(CompositorRecord, frozen=True, kw_only=True):
+class _RivalB(PassThrough, frozen=True, kw_only=True):
     """Exclusive rival B sharing phase 2 rank with `_RivalA`."""
 
 
-class _TailEffect(CompositorRecord, frozen=True, kw_only=True):
+class _TailEffect(PassThrough, frozen=True, kw_only=True):
     """Phase 3 non-pointwise effect holding a scene setting."""
 
 
 # --- [OPERATIONS] -----------------------------------------------------------------------
 
 
-def _offered_bundle() -> tuple[OfferedEffects, CompositorEffect, CompositorEffect, CompositorEffect, CompositorEffect]:
+def _offered_bundle() -> tuple[SceneEffects, CompositorEffect, CompositorEffect, CompositorEffect, CompositorEffect]:
     first = CompositorEffect(_FirstEffect, interface=Interface(inputs=(Socket(key="tint", kind=bpy.types.NodeSocketColor, default_value=(0.5, 0.25, 0.1, 1.0)),)), pointwise=True)
     rival_a = CompositorEffect(_RivalA, pointwise=True)
     rival_b = CompositorEffect(_RivalB, pointwise=True)
     tail = CompositorEffect(_TailEffect, holds=Holds(scene=Snapshot.of(bpy.types.Scene, {("render", "use_compositing"): True, ("render", "film_transparent"): True})))
-    offered = OfferedEffects(phases=(Phase(key="first", members=(first,)), Phase(key="rivals", members=((rival_a, rival_b),)), Phase(key="last", members=(tail,))))
+    offered = SceneEffects(phases=(Phase(key="first", members=(first,)), Phase(key="rivals", members=((rival_a, rival_b),)), Phase(key="last", members=(tail,))))
     return offered, first, rival_a, rival_b, tail
 
 
 def test_offered_effects_phase_rank_rivals_holds_and_ownership_modes(registered: Registered, scene: bpy.types.Scene) -> None:
-    """`OfferedEffects` enforces phase ranks, exclusive rivals, shared vs personal group ownership, `pointwise` filtering, and last-entry `Holds` release."""
+    """`SceneEffects` enforces phase ranks, exclusive rivals, shared vs personal group ownership, `pointwise` filtering, and last-entry `Holds` release."""
     offered, first, rival_a, rival_b, tail = _offered_bundle()
     active = registered((offered,))
 
@@ -72,12 +76,12 @@ def test_offered_effects_phase_rank_rivals_holds_and_ownership_modes(registered:
     scene.unit_settings.scale_length = 0.5
     scene.unit_settings.system = "IMPERIAL"
     settled(first.refreshed(active, scene, first_entry))
-    assert settled(length(scene, "2 ft 6 in")) == pytest.approx(1.524)
+    assert settled(parse_length(scene, "2 ft 6 in")) == pytest.approx(1.524)
     assert valued(settled(captured(active, first_entry)))[FRAME_METERS.key] == 0.5
 
     scene.unit_settings.system = "NONE"
     settled(first.refreshed(active, scene, first_entry))
-    assert settled(length(scene, " 3 / 2 ")) == 1.5
+    assert settled(parse_length(scene, " 3 / 2 ")) == 1.5
     assert valued(settled(captured(active, first_entry)))[FRAME_METERS.key] == 1.0
 
     assert [held.entry.name for held in offered.owned(active, scene)] == [first_entry.name, rival_entry.name, tail_entry.name]
@@ -138,9 +142,9 @@ def test_layer_stack_composited_solo_matte_and_edited_index_remapping() -> None:
 
 
 def test_layer_stack_service_builds_reconciles_and_collects_stages(registered: Registered, scene: bpy.types.Scene) -> None:
-    """`LayerStackExtension` creates, reads, writes, reconciles a live stack in the head compositor entry,."""
+    """The first compositor entry holds a live, editable stack."""
     offered, *_ = _offered_bundle()
-    stacks = LayerStackExtension(rows=offered)
+    stacks = LayerStacks(rows=offered)
     active = registered((offered, stacks))
     service = settled(stacks.bound(active))
 
