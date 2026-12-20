@@ -89,16 +89,17 @@ auto canceled(const scene::List& list, const gestures::Authority& authority) -> 
 }
 
 auto cancel(const std::shared_ptr<gestures::Authority>& authority, scene::Clock::time_point now) -> void {
-    const auto list = authority->finish() ? authority->list.lock() : nullptr;
+    const auto list = authority && authority->finish() ? authority->list.lock() : nullptr;
     std::ranges::for_each(values::borrowed(list.get()), [&](scene::List& held) {
         canceled(held, *authority);
         scene::settle(held, now);
     });
 }
 
-auto commit_steps(Overlay& overlay, Stepping stepping, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error> {
+auto commit_steps(const Overlay& overlay, Stepping stepping, scene::Clock::time_point now) -> std::expected<void, values::Rhino_error> {
     auto& edit = *stepping.state;
-    return edit.moved ? commit(overlay, std::move(edit.held), now) : (edit.held.reset(), std::expected<void, values::Rhino_error>{});
+    auto held = std::move(edit.held);
+    return edit.moved ? commit(overlay, std::move(held), now) : std::expected<void, values::Rhino_error>{};
 }
 
 auto dismissal_of(const Overlay& overlay, const ON_UUID& viewport) -> std::optional<Held_part> {
@@ -515,10 +516,10 @@ auto abandon(Overlay& overlay, scene::Clock::time_point now, bool interrupted) -
         captured.revoke();
     });
     ended.visit(values::Overloaded{
-        [&](const Waiting& waiting) { std::ranges::for_each(values::borrowed(waiting.authority ? &waiting : nullptr), [&](const Waiting& held) { cancel(held.authority, now); }); },
+        [&](const Waiting& waiting) { cancel(waiting.authority, now); },
         [&](const Pressing& pressed) {
             release(pressed, now);
-            std::ranges::for_each(values::borrowed(pressed.authority ? &pressed : nullptr), [&](const Pressing& held) { cancel(held.authority, now); });
+            cancel(pressed.authority, now);
         },
         [](const auto&) {}
     });
@@ -534,7 +535,9 @@ auto interrupt(const Overlays& overlays, const std::shared_ptr<scene::List>& lis
         std::ranges::for_each(snapshot, [&](const std::shared_ptr<Overlay>& overlay) {
             overlay->interrupt_scroll(list->handle, hold);
             const auto entry = overlay->entry;
-            std::ranges::for_each(values::borrowed(entry && entry->authority() == authority ? entry.get() : nullptr), [&](Entry& editing) { editing.close(*overlay, now); });
+            if (entry && entry->authority() == authority) {
+                entry->close(*overlay, now);
+            }
             abandon(*overlay, now, overlay->gesture.authority() == authority);
         });
     });
@@ -758,7 +761,7 @@ auto take_focus(Overlay& overlay, CRhinoDoc& document, Part part, CRhinoUserInte
         });
     });
     const auto reached = current() && navigated ? overlay.focused() : std::nullopt;
-    announce(reached ? readout_of(overlay.list_of(reached->list), reached->part, document, serial, now) : std::nullopt);
+    announce(reached.and_then([&](const Part& focused) { return readout_of(overlay.list_of(focused.list), focused.part, document, serial, now); }));
 }
 
 auto handle_mouse_down(
@@ -814,8 +817,9 @@ auto handle_mouse_down(
                 const auto authority = acquire();
                 overlay.gesture = Waiting{.target = held, .viewport = pointer.viewport, .authority = authority};
                 authority->announce();
-                std::ranges::for_each(values::borrowed(authority->active() && overlay.gesture.authority() == authority ? canvas.get() : nullptr),
-                    [&](Canvas& current) { current.RunCommand(mouse); });
+                if (authority->active() && overlay.gesture.authority() == authority) {
+                    canvas->RunCommand(mouse);
+                }
             });
         };
         const auto begin = [&] -> std::expected<void, values::Rhino_error> {
@@ -916,7 +920,9 @@ auto handle_mouse_move(Overlay& overlay, Hover_state& hovered, const CRhinoMouse
         };
         const auto threshold = RhinoApp().AppSettings().MouseSettings().m_mouse_move_grip_tol;
         const bool transverse = armed && frame && magic_enum::enum_flags_test(list->rows->parts[*part].flags, rhino_part_flags_transverse);
-        std::ranges::for_each(transverse && travel.Length() > threshold * frame->dpi ? choose() : std::nullopt, transfer);
+        if (transverse && travel.Length() > threshold * frame->dpi) {
+            std::ranges::for_each(choose(), transfer);
+        }
         abandon(overlay, now, !armed && overlay.gesture.authority() == pressed.authority);
     };
     std::ranges::for_each(captured, direct);
@@ -927,16 +933,13 @@ auto handle_mouse_move(Overlay& overlay, Hover_state& hovered, const CRhinoMouse
             return overlay.gesture.authority() == drag->held->authority && viewport::viewport_of(pointer.viewport)
                        .transform([&](const CRhinoViewport& current) { return admits(overlay, *drag, current); }).value_or(false);
         };
-        const auto sample = [&] {
-            drag->moved = true;
-            return solve(*drag, *view, mouse, pointer, now, owns).transform([&](const ON_Xform& transform) {
-                drag->solver->preview(transform);
-                scene::redraw(*drag->held->list);
-            });
-        };
         const bool admitted = view != nullptr && owns();
         if (admitted && drag->moving(pointer)) {
-            static_cast<void>(sample());
+            drag->moved = true;
+            if (const auto transform = solve(*drag, *view, mouse, pointer, now, owns)) {
+                drag->solver->preview(*transform);
+                scene::redraw(*drag->held->list);
+            }
         }
         abandon(overlay, now, !admitted && overlay.gesture.authority() == drag->held->authority);
         return admitted ? std::nullopt : hover_in(overlay, hovered, hit, now);
@@ -970,8 +973,9 @@ auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, const 
         const auto finish = [&] {
             std::ranges::for_each(take(), [&](gestures::Hold& held) {
                 const auto entry = overlay.entry;
-                std::ranges::for_each(values::borrowed(entry && entry->authority() == authority ? entry.get() : nullptr),
-                    [&](Entry& editing) { editing.close(overlay, now, true); });
+                if (entry && entry->authority() == authority) {
+                    entry->close(overlay, now, true);
+                }
                 return commit(overlay, std::move(held), now);
             });
         };
@@ -991,7 +995,7 @@ auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, const 
                     gestures::dismiss(std::move(held), now);
                     return click(overlay, mouse, *target, Activation::invoke, now, contact);
                 };
-                return offered ? invoke() : (held.reset(), std::expected<void, values::Rhino_error>{});
+                return offered ? invoke() : std::expected<void, values::Rhino_error>{};
             });
         };
         const bool admitted = view != nullptr && owns();
@@ -1023,20 +1027,24 @@ auto handle_mouse_up(Overlay& overlay, const CRhinoMouseEventArgs& mouse, const 
                 cancel(held.authority, now);
                 return values::require(stage_of(overlay.gesture) == Stage::idle && retains(overlay, *target), values::Rhino_error::declined).and_then(activate_here);
             };
-            std::ranges::for_each(!chooses && !opens_field ? std::optional{held.authority} : std::nullopt, [](const auto& ended) { ended->finish(); });
+            if (!chooses && !opens_field && !held.authority->finish()) {
+                return std::expected<void, values::Rhino_error>{std::unexpected{values::Rhino_error::declined}};
+            }
             const auto result = opens_field ? field() : activate_here();
-            std::ranges::for_each(capture && !capture->finished ? std::optional{capture} : std::nullopt, [&](const auto& opened) { cancel(opened, now); });
+            if (capture && !capture->finished) {
+                cancel(capture, now);
+            }
             return result;
         };
         const auto abandoned = [&] -> std::expected<void, values::Rhino_error> {
-            std::ranges::for_each(held.authority ? std::optional{held.authority} : std::nullopt, [&](const auto& authority) { cancel(authority, now); });
+            cancel(held.authority, now);
             return {};
         };
         return armed && held.authority->active() && !held.authority->superseded_press && retains(overlay, *target)
                    && stage_of(overlay.gesture) == Stage::idle ? invoke() : abandoned();
     };
     const auto down = is_primary(mouse) ? overlay.gesture.take<Pressing>() : std::nullopt;
-    std::ranges::for_each(std::move(down), press);
+    std::ranges::for_each(down, press);
     const auto drag = is_primary(mouse) && !down ? overlay.gesture.held<Solving>().transform([](const Solving& held) static { return held.state; }) : std::nullopt;
     std::ranges::for_each(drag, release_drag);
 }
@@ -1059,7 +1067,9 @@ auto step_scroll(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::optio
         const auto authority = current->held->authority;
         const auto owns = [&] { return authority->active() && overlay.gesture.authority() == authority; };
         const auto finish = [&] {
-            std::ranges::for_each(owns() ? overlay.gesture.take<Stepping>() : std::nullopt, [&](Stepping& edit) { return commit_steps(overlay, std::move(edit), now); });
+            if (owns()) {
+                std::ranges::for_each(overlay.gesture.take<Stepping>(), [&](Stepping& edit) { return commit_steps(overlay, std::move(edit), now); });
+            }
         };
         const auto update = [&] {
             current->sampling = true;
@@ -1106,9 +1116,14 @@ auto step_scroll(Overlay& overlay, const CRhinoMouseEventArgs& mouse, std::optio
     const bool continuing = active && scroll.phase != Scroll_phase::began;
     const auto target = continuing ? held_of(overlay.gesture).and_then(eligible_target) : pointed.and_then(eligible_target);
     const bool cancelled = scroll.phase == Scroll_phase::cancelled || (continuing && ((*active)->viewport != serial || !target));
-    std::ranges::for_each(cancelled && active ? active : std::nullopt, [&](const auto& held) { abandon(overlay, now, overlay.gesture.authority() == held->held->authority); });
-    std::ranges::for_each(cancelled ? std::nullopt : target, [&](const Held_part& held) {
-        std::ranges::for_each(continuing ? active : std::nullopt, [&](const auto& edit) { adjust(held, edit); });
+    if (cancelled) {
+        abandon(overlay, now, active && overlay.gesture.authority() == (*active)->held->authority);
+        return;
+    }
+    std::ranges::for_each(target, [&](const Held_part& held) {
+        if (continuing) {
+            adjust(held, *active);
+        }
         return !continuing && !ended ? begin(held) : std::expected<void, values::Rhino_error>{};
     });
 }
@@ -1120,8 +1135,12 @@ auto handle_run_command(Overlay& overlay, scene::Scene& display, CRhinoDoc& docu
     }).transform([&](const Waiting& waiting) {
         const auto authority = waiting.authority;
         const auto reference = waiting.target.reference();
-        const auto end = [&] { std::ranges::for_each(overlay.gesture.authority() == authority ? overlay.gesture.take<Running>() : std::nullopt, [](const Running&) {}); };
-        const auto finish = boost::scope::make_scope_exit([&] noexcept { end(); });
+        const auto end = [&] {
+            if (overlay.gesture.authority() == authority && overlay.gesture.held<Running>()) {
+                overlay.gesture = Gesture{};
+            }
+        };
+        const auto finish = boost::scope::make_scope_exit([&] noexcept { values::contain(end); });
         const auto* const view = mouse.Viewport();
         const bool owned = authority->active() && view != nullptr && view->RuntimeSerialNumber() == waiting.viewport && overlay.shows(*view) && mouse.Document() == &document;
         const auto current = [&] {
