@@ -55,7 +55,7 @@ public static class EtoAppearance {
         => IO.lift(() => PaneHost.OnUi(() => {
             CultureInfo culture = CultureInfo.CurrentUICulture;
             long version = s_version.Value;
-            Rasm.UI.Styling.Palette palette = new(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight));
+            UI.Styling.Palette palette = new(Tone(SystemColors.WindowBackground), Tone(SystemColors.ControlText), Tone(SystemColors.Highlight));
             HashSet<DisplayChoice> choices = Wpf(control) ? Chosen() : OperatingSystem.IsMacOS() ? AppKitAppearance.Choices : [];
             MeasuredMetrics metrics = Metrics(culture.Name, version);
             Atom<Option<CachedAppearance>> slot = s_controls.GetValue(control, static _ => Atom(Option<CachedAppearance>.None));

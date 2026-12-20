@@ -34,6 +34,7 @@
     <!-- [ITEMS] ───────────────────────────────────────────────────────────────────── -->
 
     <ItemGroup Label="Test Host" Condition="'$(NETCoreSdkRuntimeIdentifier)' == '$(MacOSRuntimeIdentifier)' and '$(IsTestApplication)' == 'true'">
+        <Compile Include="$(MSBuildThisFileDirectory)MainRunLoop.cs" Link="Host/MainRunLoop.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)MacOSTestHost.cs" Link="Host/MacOSTestHost.cs" />
         <Using Include="$(RootNamespace).SelfRegisteredExtensions" Static="true" />
     </ItemGroup>

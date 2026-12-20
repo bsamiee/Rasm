@@ -31,7 +31,7 @@ internal sealed record TreeWire(
         => new(name, tree.Branches.AsEnumerable().ToDictionary(static branch => branch.Key, static branch => branch.Value.Map(static slot => slot.ValueUnsafe()).ToArray()));
 
     public Fin<(string Name, GrasshopperTree<GrasshopperItem> Tree)> Decoded
-        => GrasshopperTree.OfBranches<GrasshopperItem>(toSeq(InnerTree).Map(static branch => (branch.Key, toSeq(branch.Value).Map(static slot => Optional(slot)))))
+        => GrasshopperTree.OfBranches(toSeq(InnerTree).Map(static branch => (branch.Key, toSeq(branch.Value).Map(static slot => Optional(slot)))))
             .Map(tree => (ParamName, tree));
 }
 

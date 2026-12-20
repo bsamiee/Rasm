@@ -56,10 +56,9 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
     private readonly NSView? _pane;
     private readonly Option<Key> _target;
     private readonly Func<InputEvent, bool> _sent;
-    private AccessRole _role = AccessRole.Group;
     private Seq<Act> _actions;
     private Seq<NSObject> _children;
-    private FrozenSet<string> _allowedSelectors = FrozenSet<string>.Empty;
+    private FrozenSet<string> _allowedSelectors = [];
     private Func<int, int, Option<NSObject>> _cellAt = static (_, _) => None;
     private Option<TextSession> _activeSession;
     private Option<string> _textContent;
@@ -73,13 +72,13 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
     private bool _focusable;
 
     internal AppKitAccessibility(NSView pane, Key target, AccessRole role, Func<InputEvent, bool> sent)
-        => (_pane, _target, _role, _sent) = (pane, Some(target), role, sent);
+        => (_pane, _target, Role, _sent) = (pane, Some(target), role, sent);
 
     internal AppKitAccessibility(NativeHandle handle) : base(handle) => _sent = static _ => false;
 
-    internal AccessRole Role => _role;
+    internal AccessRole Role { get; private set; } = AccessRole.Group;
 
-    internal bool Matches(AccessRole role) => _role == role;
+    internal bool Matches(AccessRole role) => Role == role;
 
     // --- [SPEECH]
 
@@ -98,7 +97,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
             : matchingSession.Map(static session => session.Selection.Range)
                 .IfNone(() => textPattern.Bind(static pattern => pattern.Selection).IfNone((0, 0)));
 
-        (AccessibilityParent, _frame, _visibleFrame, _actions, _role, _children, _cellAt, _activeSession, _textContent, _secret, _hasText) = (
+        (AccessibilityParent, _frame, _visibleFrame, _actions, Role, _children, _cellAt, _activeSession, _textContent, _secret, _hasText) = (
             context.Parent,
             new CGRect(node.Frame.Left, node.Frame.Top, node.Frame.Width, node.Frame.Height),
             node.VisibleFrame,
@@ -158,12 +157,12 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         AccessibilityPlaceholderValue = textPattern.Bind(static pattern => pattern.Placeholder).ValueUnsafe();
 
         if (_hasText) {
-            string current = textContent.IfNone("");
-            AccessibilityNumberOfCharacters = secret ? 0 : current.Length;
-            AccessibilitySelectedText = secret ? "" : SelectedSubstring(current, _selectedTextRange);
+            nint length = textContent.Map(static text => text.Length).IfNone(0);
+            AccessibilityNumberOfCharacters = length;
+            AccessibilitySelectedText = textContent.Map(text => SelectedSubstring(text, _selectedTextRange)).ValueUnsafe();
             base.AccessibilitySelectedTextRange = _selectedTextRange;
             AccessibilitySelectedTextRanges = [NSValue.FromRange(_selectedTextRange)];
-            AccessibilityVisibleCharacterRange = secret ? new NSRange(0, 0) : new NSRange(0, current.Length);
+            AccessibilityVisibleCharacterRange = new NSRange(0, length);
             AccessibilityInsertionPointLineNumber = secret
                 ? 0
                 : matchingSession.Bind(static session => session.Geometry.Map(geo => (nint)geo.CaretAt(session.Selection.Range.End, session.Selection.Affinity).Line)).IfNone(0);
@@ -211,7 +210,7 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
             .Filter(static row => row.Allow)
             .Map(static row => row.Name)
             .Strict();
-        return FrozenSet.ToFrozenSet(allowed, StringComparer.Ordinal);
+        return allowed.AsEnumerable().ToFrozenSet(StringComparer.Ordinal);
     }
 
     private static (NSString Role, Option<NSString> Subrole) RoleOf(AccessRole role, Option<AccessText> text, bool secret)
@@ -274,14 +273,12 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
 
     // --- [HIT_TESTING]
 
-    internal Option<NSObject> HitTest(SKPoint panePoint, CGPoint screenPoint) {
-        if (_visibleFrame.ForAll(clip => !clip.Contains(panePoint))) return None;
-        return _children.Rev().Choose(child => child switch {
+    internal Option<NSObject> HitTest(SKPoint panePoint, CGPoint screenPoint)
+        => _visibleFrame.Exists(clip => clip.Contains(panePoint)) ? _children.Rev().Choose(child => child switch {
             AppKitAccessibility element => element.HitTest(panePoint, screenPoint),
             NSView native => HitNative(native, panePoint, screenPoint),
             _ => None,
-        }).Head || Some<NSObject>(this);
-    }
+        }).Head || Some<NSObject>(this) : None;
 
     private Option<NSObject> HitNative(NSView native, SKPoint panePoint, CGPoint screenPoint) {
         if (_pane is null || native.IsHiddenOrHasHiddenAncestor) return None;
@@ -346,25 +343,16 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
             : _activeSession.Bind(session => session.Geometry.Map(geo =>
                 (nint)geo.CaretAt(int.Clamp((int)index, 0, session.Selection.Length), session.Selection.Affinity).Line)).IfNone(0);
 
-    public override NSRange GetAccessibilityRangeForLine(nint line) {
-        if (_secret || _textContent.IsNone) return new NSRange(0, 0);
-        string text = _textContent.IfNone("");
-        if (_activeSession.Bind(static session => session.Geometry).IsSome) {
-            return _activeSession.Bind(static session => session.Geometry).Map(geo => {
-                int target = (int)nint.Max(0, line);
-                int offset = 0;
-                for (int currentLine = 0; currentLine <= target && offset <= text.Length; currentLine++) {
-                    (int start, int end) = geo.LineRange(offset);
-                    if (currentLine == target) return new NSRange(start, int.Max(0, end - start));
-                    if (end >= text.Length) return new NSRange(start, int.Max(0, end - start));
-                    offset = end < text.Length && text[end] is '\n' ? end + 1 : int.Max(offset + 1, end);
-                }
+    public override NSRange GetAccessibilityRangeForLine(nint line)
+        => _textContent.Map(text => _activeSession.Bind(static session => session.Geometry)
+            .Map(geometry => LineRange(text, geometry, nint.Max(0, line), 0).Run())
+            .IfNone(new NSRange(0, text.Length))).IfNone(new NSRange(0, 0));
 
-                return new NSRange(text.Length, 0);
-            }).IfNone(new NSRange(0, text.Length));
-        }
-
-        return new NSRange(0, text.Length);
+    private static Trampoline<NSRange> LineRange(string text, TextGeometry geometry, nint remaining, int offset) {
+        (int start, int end) = geometry.LineRange(offset);
+        return remaining is 0 || end >= text.Length
+            ? Trampoline.Pure(new NSRange(start, int.Max(0, end - start)))
+            : Trampoline.More(() => LineRange(text, geometry, remaining - 1, text[end] is '\n' ? end + 1 : int.Max(offset + 1, end)));
     }
 
     public override NSRange GetAccessibilityRange(CGPoint point)
@@ -429,14 +417,15 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
         }
 
         Seq<NSString> notifications = Seq<(bool Emit, NSString Name)>(
-                ((details & AccessChangeKind.Label) is not AccessChangeKind.None, NSView.TitleChangedNotification),
-                ((details & (AccessChangeKind.Value | AccessChangeKind.Range | AccessChangeKind.Text | AccessChangeKind.Validation | AccessChangeKind.Live)) is not AccessChangeKind.None,
+                (details.HasFlag(AccessChangeKind.Label), NSView.TitleChangedNotification),
+                (details.HasFlag(AccessChangeKind.Value) || details.HasFlag(AccessChangeKind.Range) || details.HasFlag(AccessChangeKind.Text)
+                    || details.HasFlag(AccessChangeKind.Validation) || details.HasFlag(AccessChangeKind.Live),
                     NSView.ValueChangedNotification),
-                ((details & AccessChangeKind.Selection) is not AccessChangeKind.None, SelectionNotification(node)),
-                ((details & AccessChangeKind.Expanded) is not AccessChangeKind.None,
+                (details.HasFlag(AccessChangeKind.Selection), SelectionNotification(node)),
+                (details.HasFlag(AccessChangeKind.Expanded),
                     node.Bind(static held => held.Spoken.Expanded).IfNone(noneValue: false) ? NSView.RowExpandedNotification : NSView.RowCollapsedNotification),
-                ((details & AccessChangeKind.Grid) is not AccessChangeKind.None, NSView.RowCountChangedNotification),
-                ((details & (AccessChangeKind.Structure | AccessChangeKind.Geometry | AccessChangeKind.Role)) is not AccessChangeKind.None, NSView.LayoutChangedNotification))
+                (details.HasFlag(AccessChangeKind.Grid), NSView.RowCountChangedNotification),
+                (details.HasFlag(AccessChangeKind.Structure) || details.HasFlag(AccessChangeKind.Geometry) || details.HasFlag(AccessChangeKind.Role), NSView.LayoutChangedNotification))
             .Filter(static row => row.Emit)
             .Map(static row => row.Name)
             .Distinct()
@@ -471,8 +460,8 @@ internal sealed class AppKitAccessibility : NSAccessibilityElement {
             ? _allowedSelectors.Contains(selector.Name)
             : base.IsAccessibilitySelectorAllowed(selector);
 
-    private bool Selectable => _role == AccessRole.Radio || _role == AccessRole.Tab || _role == AccessRole.ListItem
-        || _role == AccessRole.TreeItem || _role == AccessRole.GridCell || _role == AccessRole.MenuItem;
+    private bool Selectable => Role == AccessRole.Radio || Role == AccessRole.Tab || Role == AccessRole.ListItem
+        || Role == AccessRole.TreeItem || Role == AccessRole.GridCell || Role == AccessRole.MenuItem;
 
     private bool Offers(Act act) => AccessibilityEnabled && _actions.Exists(action => action == act);
 

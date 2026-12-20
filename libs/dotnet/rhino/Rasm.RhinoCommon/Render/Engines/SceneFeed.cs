@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Runtime.CompilerServices;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Render.Content;
 using Rasm.RhinoCommon.Render.Materials;
 using Rasm.Traversals;
 using Rhino;
@@ -47,10 +48,20 @@ public sealed class SceneFeed : ChangeQueue {
     private SceneFeed(Guid plugIn, FeedSource.Preview source, FeedPolicy policy, Option<IO<Unit>> wake) : base(plugIn, source.Request) => (_policy, _wake) = (policy, wake);
 
     public static IO<SceneFeed> Of(FeedSource source, FeedPolicy policy, Option<IO<Unit>> wake = default)
-        => IO.lift(static () => Session.Product).Bind(product => use(() => source switch {
-            FeedSource.Document document => new SceneFeed(product, document, policy, wake),
-            FeedSource.Preview preview => new SceneFeed(product, preview, policy, wake),
-        }));
+        => from product in IO.lift(static () => Session.Product)
+           from feed in use(() => source switch {
+               FeedSource.Document document => new SceneFeed(product, document, policy, wake),
+               FeedSource.Preview preview => new SceneFeed(product, preview, policy, wake),
+           })
+           from changed in source switch {
+               FeedSource.Document { Value: var doc } when policy.NotifyChanges =>
+                   (ContentEvent.Family.Of<ContentEvent.Changed>().In(doc)
+                    .Choose(static change => Conversions.Present(change.Content is RenderEnvironment || change.Content.TopLevelParent is RenderEnvironment, unit))
+                    + ContentEvent.Family.Of<ContentEvent.EnvironmentChosen>().In(doc).Signal())
+                   .PerTurn().Within(_ => feed.Drain(environments: true)),
+               FeedSource.Document or FeedSource.Preview => unitIO,
+           }
+           select feed;
 
     private sealed record Batches(SceneBatch Collecting, Seq<EnvIO> Held, SceneBatch Pending, Seq<EnvIO> Published,
         HashMap<RenderSettings.EnvironmentUsage, Option<SceneEnvironment>> Environments) {
@@ -88,7 +99,7 @@ public sealed class SceneFeed : ChangeQueue {
     private Option<SceneEnvironment> Environment(Guid id)
         => Conversions.Present(id).Bind(instance => Optional(EnvironmentFromOriginalInstanceId(instance)).Map(content => {
             uint hash = content.RenderHash;
-            return new SceneEnvironment(instance, hash) { Instances = toSeq(OriginalInstanceIdsFromEnvironmentId(hash)).Strict() };
+            return new SceneEnvironment(instance, hash) { Instances = toSeq(OriginalInstanceIdsFromEnvironmentId(hash).Order()).Strict() };
         }));
 
     private IO<Unit> Signal => _wake.Traverse(static signal => signal).As().Map(static _ => unit);

@@ -663,19 +663,18 @@ internal static class DarkroomPanes {
         string All()
             => total.Map(span => DarkroomWords.Write(culture, "Pill.RenderAllButton", ("span", DarkroomWords.FormatSpan(span, culture))))
             .IfNone(() => DarkroomWords.Write(culture, "Pill.All"));
-        Option<(GradedFrame Frame, RenderRegion.Share Region)> patch =
+        Option<(RenderRegion.Share Region, KeptGeneration Source)> patch =
             from frame in room.Picture.Frame
+            from source in room.Picture.Kept
             where room.Now is { Size: RenderSize.Viewport, Overscan: 0d, Region: RenderRegion.Full, Series.IsNone: true }
+                && room.View.Entry == Some(source.Entry)
                 && !room.Picture.Changes.Global
-                    && room.Picture.LiveCamera.Exists(camera => camera.Pixels.Width == frame.Extent.Width && camera.Pixels.Height == frame.Extent.Height)
             from area in RenderRegion.Around(frame.Camera, room.Picture.Changes.Bounds, padPixels: 0, minimumPixels: 1)
-            select (frame, area);
+            select (area, source);
         return [
             Said(DarkroomWords.Write(culture, "Pill.ChangesTitle", ("count", room.Picture.Changes.Count))),
             .. patch.Map<Row<DarkroomState>>(plan => Row.Run<DarkroomState>(DarkroomWords.Write(culture, "Pill.Patch"), held =>
-                RenderSettingsSource.Read(held.Document, settings => use(() => settings.SafeFrame)
-                    .Bind(safe => IO.lift(plan.Region.Of(new System.Drawing.Size(plan.Frame.Extent.Width, plan.Frame.Extent.Height), safe))).Bracket())
-                    .Bind(region => QueueRun.Act(held.Document, new RunAct.Patch(held.Now, region))))).ToSeq(),
+                QueueRun.Act(held.Document, new RunAct.Patch(held.Now, plan.Source, plan.Region)))).ToSeq(),
             Row.Run<DarkroomState>(All(), static held => QueueRun.Act(held.Document, new RunAct.Now(held.Now with { Region = new RenderRegion.Full() }))),
             Row.Change<DarkroomState>(DarkroomWords.Write(culture, "Pill.Leave"), static held => held.Tooled(None)),
         ];

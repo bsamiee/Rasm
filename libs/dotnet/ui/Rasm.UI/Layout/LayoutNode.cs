@@ -76,6 +76,7 @@ internal sealed record LayoutPass(HashMap<Seq<Key>, LayoutNode> Prior,
     HashMap<Seq<Key>, HashSet<StyleState>> Live, Shaping Shaping, QuantityFormat Format, Tier Tier, float Width) {
     internal HashMap<Seq<Key>, SKRect> Shown { get; init; }
     internal HashSet<Seq<Key>> Changed { get; init; }
+    internal Option<Seq<Key>> Hovered { get; init; }
     internal bool Mirrors { get; init; } = Format.Culture.TextInfo.IsRightToLeft;
 }
 
@@ -493,7 +494,10 @@ internal static partial class Layouts {
                         with { Role = held.Element.Style.Role | Some(list.Rows) },
                     }, Ordinal: held.Index)),
                 View.Overflowing overflowing => Collapsible(overflowing),
-                View.Component component => Segments([component.Drawn(new Context(cascade.Theme, inner.Enclosing.Phase, pass.Tier, pass.Format, pass.Width) { Enclosing = inner })]),
+                View.Component component => Segments([component.Drawn(new Context(cascade.Theme, inner.Enclosing.Phase, pass.Tier, pass.Format, pass.Width) {
+                    Enclosing = inner,
+                    Hovered = pass.Hovered.Filter(hover => hover.StartsWith(path)).Map(hover => hover.Skip(path.Count).Strict()),
+                })]),
                 View.Flex or View.Grid or View.Scroll or View.Layers or View.Fitted or View.Opening or View.Plotted
                     or View.Mark or View.Text or View.Glyph or View.Image or View.Native => FixedMembers(node),
             }).Map(member => (Member: member, At: path.Add(member.Segment)))

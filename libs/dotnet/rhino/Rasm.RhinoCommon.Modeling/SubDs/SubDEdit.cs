@@ -220,7 +220,7 @@ public closed record SubDEdit : GeometryEdit<SubD> {
                     staged,
                     Seq(faceIndex),
                     new SubDCorrespondence.Exact(loop.Map(edge => (edge.ComponentIndex(), faceIndex)).Strict()))),
-            Bridge bridge => IO.lift(() => Paired(staged, bridge.From, bridge.To).Bind<SubDEditResult>(pair => {
+            Bridge bridge => IO.lift(() => Paired(staged, bridge.From, bridge.To).Bind(pair => {
                 HashSet<uint> existingEdges = report
                     ? toHashSet((pair.First + pair.Second)
                         .SelectMany(static edge => Seq(edge.VertexFrom, edge.VertexTo))

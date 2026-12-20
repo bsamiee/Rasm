@@ -63,11 +63,12 @@ public sealed class CSharpCodeFixTest<TAnalyzer, TCodeFix> : CSharpCodeFixTest<T
     protected override IEnumerable<Type> GetSourceGenerators() => Generators;
 
     protected override Task RunImplAsync(CancellationToken cancellationToken) {
-        foreach (ProjectState project in TestState.AdditionalProjects.Values.Prepend(TestState))
+        SolutionState[] states = [TestState, FixedState, BatchFixedState];
+        foreach (ProjectState project in states.SelectMany(static state => state.AdditionalProjects.Values).Prepend(TestState))
             project.AdditionalReferences.AddRange(References);
 
-        foreach (List<DiagnosticResult> expected in (List<DiagnosticResult>[])[TestState.ExpectedDiagnostics, FixedState.ExpectedDiagnostics, BatchFixedState.ExpectedDiagnostics])
-            foreach (ref DiagnosticResult result in CollectionsMarshal.AsSpan(expected))
+        foreach (SolutionState state in states)
+            foreach (ref DiagnosticResult result in CollectionsMarshal.AsSpan(state.ExpectedDiagnostics))
                 result = result.Spans.Length > 1 ? result : result.WithOptions(result.Options | DiagnosticOptions.IgnoreAdditionalLocations);
 
         return base.RunImplAsync(cancellationToken);

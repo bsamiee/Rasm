@@ -21,7 +21,6 @@ internal sealed class WpfTextInput : IDisposable {
     private readonly System.Windows.Input.TextCompositionEventHandler _committed;
     private Option<System.Windows.Input.TextComposition> _active;
     private Option<Key> _field;
-    private bool _composing;
     private bool _suppressing;
     private bool _disposed;
 
@@ -38,12 +37,6 @@ internal sealed class WpfTextInput : IDisposable {
     internal static Option<WpfTextInput> Attached(Drawable surface, Func<Option<TextSession>> current, Func<Key, InputEvent, bool> send)
         => Optional(surface.ControlObject as UIElement).Map(element => new WpfTextInput(element, current, send));
 
-    internal bool SupportsSelectedRangeQuery => false;
-
-    internal bool SupportsClauseAttributes => false;
-
-    internal bool Active => _composing;
-
     // --- [LIFECYCLE]
 
     internal Unit Synced(Option<TextSession> next) {
@@ -53,7 +46,7 @@ internal sealed class WpfTextInput : IDisposable {
         System.Windows.Input.InputMethod.SetIsInputMethodSuspended(_element, !imeAllowed && next.IsSome);
         Option<Key> nextField = next.Map(static session => session.Field);
         bool fieldChanged = _field != nextField;
-        bool clearedExternally = !fieldChanged && _composing && next.ForAll(static session => !session.Selection.HasMarkedText);
+        bool clearedExternally = !fieldChanged && _active.IsSome && next.ForAll(static session => !session.Selection.HasMarkedText);
         if (fieldChanged || clearedExternally) CompleteActive();
         _field = nextField;
         return unit;
@@ -68,7 +61,6 @@ internal sealed class WpfTextInput : IDisposable {
     private void CompleteActive() {
         Option<System.Windows.Input.TextComposition> active = _active;
         _active = None;
-        _composing = false;
         active.Iter(composition => {
             _suppressing = true;
             try {
@@ -81,49 +73,40 @@ internal sealed class WpfTextInput : IDisposable {
 
     // --- [EVENTS]
 
-    private void Updated(System.Windows.Input.TextCompositionEventArgs args) {
-        if (_disposed || _suppressing) return;
-        Option<TextSession> session = _current();
-        if (!session.Exists(static held => !held.ReadOnly && !held.Rules.Secret)) return;
-        string composed = args.TextComposition.CompositionText ?? "";
-        if (composed.Length is 0) return;
-        _active = Some(args.TextComposition);
-        _composing = true;
-        args.Handled = session.Exists(held => _send(held.Pane, new InputEvent.Composed(composed, composed.Length) {
-            Field = held.Field,
-            Revision = held.Revision,
-        }));
-    }
+    private void Updated(System.Windows.Input.TextCompositionEventArgs args)
+        => (from text in Optional(args.TextComposition.CompositionText)
+            where !_disposed && !_suppressing && text.Length > 0
+            from session in _current().Filter(static held => !held.ReadOnly && !held.Rules.Secret)
+            select (Text: text, Session: session)).Iter(held => {
+                _active = Some(args.TextComposition);
+                args.Handled = _send(held.Session.Pane, new InputEvent.Composed(held.Text, held.Text.Length) {
+                    Field = held.Session.Field,
+                    Revision = held.Session.Revision,
+                });
+            });
 
     private void Committed(System.Windows.Input.TextCompositionEventArgs args) {
         if (_disposed) return;
         if (_suppressing) {
             _active = None;
-            _composing = false;
             args.Handled = true;
             return;
         }
 
-        bool wasComposing = _composing;
+        bool wasComposing = _active.IsSome;
         _active = None;
-        _composing = false;
-        Option<TextSession> session = _current();
-        if (!session.Exists(static held => !held.ReadOnly)) return;
-        string text = args.Text ?? "";
-        if (text.Length is 1 && char.IsControl(text[0])) return;
-        if (text.Length > 0) {
-            args.Handled = session.Exists(held => _send(held.Pane, new InputEvent.Inserted(text) {
-                Field = held.Field,
-                Revision = held.Revision,
-                Unmark = wasComposing,
-            }));
-        } else if (wasComposing) {
-            args.Handled = session.Exists(held => _send(held.Pane, new InputEvent.Inserted("") {
-                Field = held.Field,
-                Revision = held.Revision,
-                Unmark = true,
-            }));
-        }
+        Option<string> written = args.Text switch {
+            { Length: 1 } text when char.IsControl(text[0]) => None,
+            { Length: > 0 } text => Some(text),
+            _ => wasComposing ? Some("") : None,
+        };
+        (from text in written
+         from session in _current().Filter(static held => !held.ReadOnly)
+         select (Text: text, Session: session)).Iter(held => args.Handled = _send(held.Session.Pane, new InputEvent.Inserted(held.Text) {
+             Field = held.Session.Field,
+             Revision = held.Session.Revision,
+             Unmark = wasComposing,
+         }));
     }
 
     // --- [RELEASE]

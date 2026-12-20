@@ -410,7 +410,7 @@ public sealed record NodeGraph(Seq<GraphNode> Nodes, Vector2 Cell, Part.Navigate
                let attached = snapshot.ConnectedTo(lifted.Socket)
                let moved = lifted.WireId.Bind(id => attached.Find(wire => wire.Identity == id && (end.Direction.CanReceive || ActiveWire == Some(id))))
                    || (!start.Direction.CanEmit && !end.Direction.CanEmit ? attached.Filter(wire => wire.To == lifted.Socket).Last : None)
-               let edit = moved.Match<GraphEdit>(
+               let edit = moved.Match(
                    Some: wire => end.Direction.CanReceive
                        ? new GraphEdit.Reconnect(wire.Identity, To: target)
                        : new GraphEdit.Reconnect(wire.Identity, From: target),

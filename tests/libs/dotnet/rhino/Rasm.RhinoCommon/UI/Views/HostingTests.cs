@@ -4,7 +4,6 @@ using Eto.Forms;
 using Rasm.RhinoCommon.Commands;
 using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
-using Rasm.RhinoCommon.PlugIns;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.UI.Editing;
@@ -103,9 +102,9 @@ public sealed class HostingTests {
         };
         return RhinoHost.RunAsync(RhinoHost.Headless(doc => RhinoHost.Native(
             from loaded in ViewCatalog.Load(new ViewCatalog([definition])) >> Scopes.Released(ViewCatalog.Load(new ViewCatalog([])))
+            let pages = new List<OptionsDialogPage>()
+            from listed in ViewCatalog.Pages(PageDialog.DocumentProperties, Some(doc), pages)
             from applied in IO.lift(() => {
-                List<OptionsDialogPage> pages = [];
-                PlugInBody.DocumentPropertiesDialogPages(doc, pages);
                 OptionsDialogPage page = Assert.Single(pages);
                 using IDisposable lifetime = Assert.IsType<IDisposable>(page, exactMatch: false);
                 Assert.True(page.OnActivate(active: true));

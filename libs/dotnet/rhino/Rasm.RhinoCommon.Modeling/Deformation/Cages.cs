@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using Rasm.Geometry;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.RhinoCommon.Modeling.Curves;
 using Rasm.RhinoCommon.Modeling.Placement;
 using Rhino;
 using Rhino.Runtime;
@@ -87,8 +88,11 @@ public closed record CageControl {
             Surfaces surfaces => [surfaces.Origin, surfaces.Target],
         };
         Seq<CageLocalizer> effective = this is Volume volume ? volume.Definition.Localizers + localizers : localizers;
-        return Calls.OnGeometry(guides, Scopes.Acquired(this is Curves { Origin: NurbsCurve origin, Target: NurbsCurve target } && effective.IsEmpty
-            ? Calls.Of(() => new MorphControl(origin, target))
+        return Calls.OnGeometry(guides, Scopes.Acquired(this is Curves { Origin: var origin, Target: var target } && effective.IsEmpty
+            ? (from nurbsOrigin in origin.Nurbs
+               from nurbsTarget in target.Nurbs
+               from control in Calls.Of(() => new MorphControl(nurbsOrigin, nurbsTarget))
+               select control).Bracket()
             : IO.lift(() => CageDefinition.ValidatedLocalizers(effective).Bind(validated => Shaped(validated, guides)))));
     }
 

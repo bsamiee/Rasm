@@ -157,7 +157,6 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
             stream,
             scope));
 
-    /// <summary>Writes the latest aggregate as JSON and returns whether it was found.</summary>
     public static Operation<bool> StreamLatestJson<TState>(StreamKey stream, Stream destination) where TState : class
         => Operation.For<PostgresInterpreter, bool>(Replay.Once, (postgres, scope) => postgres.Evented(SqlAccess.Read,
             (_, session, _) => IO.liftAsync(env => stream.Switch(state: (session.Events, Destination: destination, env.Token),
@@ -252,51 +251,43 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
                 select unit,
             scope));
 
-    /// <summary>Streams rows into PostgreSQL using binary COPY and completes only after the producer succeeds.</summary>
     public static Operation<ulong> ImportBinary<T>(Func<NpgsqlBinaryImporter, CancellationToken, ValueTask> produce, Seq<ColumnRef<T>> columns = default) where T : class
-        => Operation.For<PostgresInterpreter, ulong>(Replay.Once, (postgres, scope) => BinaryColumns(postgres.Sources.Mapping, columns, forImport: true)
-            .Bind(selected => {
-                string command = $"COPY {PostgresSources.Named(selected.Entity)} ({PostgresSources.Listed(selected.Columns)}) FROM STDIN (FORMAT BINARY)";
-                return postgres.Session(SqlAccess.Write, db => IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token))
-                    .Map(static open => (NpgsqlConnection)open)
-                    .Bind(connection => IO.liftAsync(env => connection.BeginBinaryImportAsync(command, env.Token)).Using(importer =>
-                        IO.liftVAsync(env => produce(importer, env.Token).ToUnit())
-                            .Bind(_ => IO.liftVAsync(env => {
-                                env.Token.ThrowIfCancellationRequested();
-                                return importer.CompleteAsync(env.Token);
-                            })))),
-                    Some(IsolationLevel.ReadCommitted), scope);
-            }));
+        => ImportBinary((importer, _) => IO.liftVAsync(env => produce(importer, env.Token).ToUnit()), columns);
 
-    /// <summary>Streams mapped entities into PostgreSQL using binary COPY and completes only after enumeration succeeds.</summary>
     public static Operation<ulong> ImportBinary<T>(IAsyncEnumerable<T> rows, Seq<ColumnRef<T>> columns = default) where T : class
+        => ImportBinary((importer, selected) => IO.liftVAsync(async env => {
+            Seq<(ColumnDescriptor Column, Option<string> DataTypeName, bool Textual)> bindings = selected
+                .Map(static column => {
+                    DbDataType dbType = column.GetDbDataType(completeDataType: true);
+                    return (Column: column, DataTypeName: BinaryTypeName(dbType), Textual: dbType.DataType is DataType.Text or DataType.VarChar or DataType.NVarChar or DataType.Char or DataType.NChar);
+                })
+                .Strict();
+            await foreach (T row in rows.WithCancellation(env.Token).ConfigureAwait(false)) {
+                await importer.StartRowAsync(env.Token).ConfigureAwait(false);
+                foreach ((ColumnDescriptor column, Option<string> typeName, bool textual) in bindings)
+                    await WriteBinaryCellAsync(importer, column, typeName, textual, row, env.Token).ConfigureAwait(false);
+            }
+
+            return unit;
+        }), columns);
+
+    private static Operation<ulong> ImportBinary<T>(Func<NpgsqlBinaryImporter, Seq<ColumnDescriptor>, IO<Unit>> produce, Seq<ColumnRef<T>> columns)
+        where T : class
         => Operation.For<PostgresInterpreter, ulong>(Replay.Once, (postgres, scope) => BinaryColumns(postgres.Sources.Mapping, columns, forImport: true)
             .Bind(selected => {
                 string command = $"COPY {PostgresSources.Named(selected.Entity)} ({PostgresSources.Listed(selected.Columns)}) FROM STDIN (FORMAT BINARY)";
-                Seq<(ColumnDescriptor Column, Option<string> DataTypeName, bool Textual)> bindings = selected.Columns
-                    .Map(static column => {
-                        DbDataType dbType = column.GetDbDataType(completeDataType: true);
-                        bool textual = dbType.DataType is DataType.Text or DataType.VarChar or DataType.NVarChar or DataType.Char or DataType.NChar;
-                        return (Column: column, DataTypeName: BinaryTypeName(dbType), Textual: textual);
-                    })
-                    .Strict();
-                return postgres.Session(SqlAccess.Write, db => IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token))
-                    .Map(static open => (NpgsqlConnection)open)
-                    .Bind(connection => IO.liftAsync(env => connection.BeginBinaryImportAsync(command, env.Token)).Using(importer =>
-                        IO.liftVAsync(async env => {
-                            await foreach (T row in rows.WithCancellation(env.Token).ConfigureAwait(false)) {
-                                await importer.StartRowAsync(env.Token).ConfigureAwait(false);
-                                foreach ((ColumnDescriptor column, Option<string> typeName, bool textual) in bindings)
-                                    await WriteBinaryCellAsync(importer, column, typeName, textual, row, env.Token).ConfigureAwait(false);
-                            }
+                return postgres.Session(SqlAccess.Write, Imported, Some(IsolationLevel.ReadCommitted), scope);
 
-                            env.Token.ThrowIfCancellationRequested();
-                            return await importer.CompleteAsync(env.Token).ConfigureAwait(false);
-                        }))),
-                    Some(IsolationLevel.ReadCommitted), scope);
+                IO<ulong> Imported(DataConnection db)
+                    => IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token)).Bind(Import);
+
+                IO<ulong> Import(DbConnection connection)
+                    => IO.liftAsync(env => ((NpgsqlConnection)connection).BeginBinaryImportAsync(command, env.Token)).Using(Copied);
+
+                IO<ulong> Copied(NpgsqlBinaryImporter importer)
+                    => produce(importer, selected.Columns).Bind(_ => IO.liftVAsync(env => importer.CompleteAsync(env.Token)));
             }));
 
-    /// <summary>Streams a table out of PostgreSQL using binary COPY while keeping the connection alive for the consumer.</summary>
     public static Operation<TResult> ExportBinary<T, TResult>(Func<NpgsqlBinaryExporter, CancellationToken, ValueTask<TResult>> consume,
         Seq<ColumnRef<T>> columns = default) where T : class
         => Operation.For<PostgresInterpreter, TResult>(Replay.Once, (postgres, scope) => BinaryColumns(postgres.Sources.Mapping, columns, forImport: false)
@@ -312,7 +303,6 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
                     scope: scope);
             }));
 
-    /// <summary>Streams a parameterized server query through an active NpgsqlDataReader without ad-hoc literal formatting.</summary>
     public static Operation<TResult> ExportQuery<T, TResult>(Func<IDataContext, IQueryable<T>> query, Func<NpgsqlDataReader, CancellationToken, ValueTask<TResult>> consume)
         => Operation.For<PostgresInterpreter, TResult>(Replay.Once, (postgres, scope) => postgres.Session(SqlAccess.Read, db => IO
             .lift(() => query(db).ToSqlQuery(new SqlGenerationOptions { InlineParameters = false }))
@@ -326,7 +316,6 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
                     .Bind(open => IO.liftVAsync(env => consume(open, env.Token))))),
             scope: scope));
 
-    /// <summary>Writes UTF-8 JSON lines to the supplied stream and returns the number of records.</summary>
     public static Operation<long> CopyJson<T>(Stream destination, Option<Filter<T>> where = default) where T : class
         => Operation.For<PostgresInterpreter, long>(Replay.Once, (postgres, scope) => where
             .Traverse(filter => filter.Predicate(postgres.Sources.Mapping)).As()
@@ -336,7 +325,6 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
                 None: () => Exported(db, static rows => rows.GetTable<T>().AsQueryable(), CopyFormat.JsonLines, destination, static chunk => chunk.Span.Count((byte)'\n'))),
                 scope: scope)));
 
-    /// <summary>Writes PostgreSQL COPY output for a query and returns the number of bytes written.</summary>
     public static Operation<long> Copy<T>(Func<IDataContext, IQueryable<T>> query, Stream destination, CopyFormat format)
         => Operation.For<PostgresInterpreter, long>(Replay.Once, (postgres, scope) => Fault.Unless(Enum.IsDefined(format), DataReason.Invalid, format)
             .Bind(_ => postgres.Session(SqlAccess.Read, db => Exported(db, query, format, destination, static chunk => chunk.Length), scope: scope)));
@@ -370,8 +358,8 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
     private static Option<string> BinaryTypeName(DbDataType dbType) {
         if (dbType.DbType is { Length: > 0 } name) {
             int open = name.IndexOf('(', StringComparison.Ordinal);
-            int close = open >= 0 ? name.IndexOf(')', open) : -1;
-            return Some(open >= 0 && close > open ? $"{name[..open].TrimEnd()}{name[(close + 1)..]}".Trim() : name.Trim());
+            int close = open >= 0 ? name.IndexOf(')', open, StringComparison.Ordinal) : -1;
+            return Some(open >= 0 && close > open ? (name[..open].TrimEnd() + name[(close + 1)..]).Trim() : name.Trim());
         }
 
         return dbType.DataType switch {
@@ -381,7 +369,7 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
         };
     }
 
-    private static Task WriteBinaryCellAsync<T>(NpgsqlBinaryImporter importer, ColumnDescriptor column, Option<string> typeName, bool textual, T row, CancellationToken token) {
+    private static Task WriteBinaryCellAsync<T>(NpgsqlBinaryImporter importer, ColumnDescriptor column, Option<string> typeName, bool textual, T row, CancellationToken token) where T : class {
         object? raw = column.GetProviderValue(row);
         if (raw is null or DBNull)
             return importer.WriteNullAsync(token);
@@ -393,12 +381,12 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
             ReadOnlyMemory<float> embedding => new Vector(embedding),
             ImmutableArray<byte> bytes => ImmutableCollectionsMarshal.AsArray(bytes) ?? [],
             ushort value => (int)value,
-            uint value when !typeName.Exists(static name => name.AsSpan(name.LastIndexOf('.') + 1) is var simple
+            uint value when !typeName.Exists(static name => name.AsSpan(name.LastIndexOf('.', StringComparison.Ordinal) + 1) is var simple
                 && (simple.Equals("oid", StringComparison.OrdinalIgnoreCase)
                     || simple.Equals("xid", StringComparison.OrdinalIgnoreCase)
                     || simple.Equals("cid", StringComparison.OrdinalIgnoreCase)
                     || simple.StartsWith("reg", StringComparison.OrdinalIgnoreCase))) => (long)value,
-            ulong value when !typeName.Exists(static name => name.AsSpan(name.LastIndexOf('.') + 1) is var simple
+            ulong value when !typeName.Exists(static name => name.AsSpan(name.LastIndexOf('.', StringComparison.Ordinal) + 1) is var simple
                 && (simple.Equals("xid8", StringComparison.OrdinalIgnoreCase)
                     || simple.Equals("pg_lsn", StringComparison.OrdinalIgnoreCase))) => (decimal)value,
             _ => unboxed,
@@ -410,22 +398,22 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
 
     private static IO<long> Exported<T>(DataConnection db, Func<IDataContext, IQueryable<T>> build, CopyFormat format, Stream destination,
         Func<ReadOnlyMemory<byte>, int> measure)
-        => IO.lift(() => build(db).ToSqlQuery(new SqlGenerationOptions { InlineParameters = false })).Bind(query => (query.Parameters.Count, format) switch {
-            (0, _) => from connection in IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token)).Map(static open => (NpgsqlConnection)open)
-                      let options = format switch {
-                          CopyFormat.Binary => "FORMAT binary",
-                          CopyFormat.Csv => "FORMAT csv, HEADER, ENCODING 'UTF8'",
-                          CopyFormat.JsonLines => "FORMAT json, ENCODING 'UTF8'",
-                          CopyFormat.JsonArray => "FORMAT json, FORCE_ARRAY, ENCODING 'UTF8'",
-                      }
-                      let command = $"COPY ({query.Sql}) TO STDOUT ({options})"
-                      from copied in format is CopyFormat.Binary
-                          ? IO.liftAsync(env => connection.BeginRawBinaryCopyAsync(command, env.Token)).Using(exported => Copied(exported, destination, measure))
-                          : IO.liftAsync(env => connection.BeginTextExportAsync(command, env.Token)).Using(exported => Copied(exported.BaseStream, destination, measure))
-                      select copied,
-            (> 0, CopyFormat.JsonLines) => StreamJsonExport(db, query, destination, array: false, countRows: false),
-            (> 0, CopyFormat.JsonArray) => StreamJsonExport(db, query, destination, array: true, countRows: false),
-            (> 0, CopyFormat.Binary or CopyFormat.Csv) => IO.fail<long>(Fault.Of(DataReason.Unsupported,
+        => IO.lift(() => build(db).ToSqlQuery(new SqlGenerationOptions { InlineParameters = false })).Bind(query => (query.Parameters.Count is 0, format) switch {
+            (true, _) => from connection in IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token)).Map(static open => (NpgsqlConnection)open)
+                         let options = format switch {
+                             CopyFormat.Binary => "FORMAT binary",
+                             CopyFormat.Csv => "FORMAT csv, HEADER, ENCODING 'UTF8'",
+                             CopyFormat.JsonLines => "FORMAT json, ENCODING 'UTF8'",
+                             CopyFormat.JsonArray => "FORMAT json, FORCE_ARRAY, ENCODING 'UTF8'",
+                         }
+                         let command = $"COPY ({query.Sql}) TO STDOUT ({options})"
+                         from copied in format is CopyFormat.Binary
+                             ? IO.liftAsync(env => connection.BeginRawBinaryCopyAsync(command, env.Token)).Using(exported => Copied(exported, destination, measure))
+                             : IO.liftAsync(env => connection.BeginTextExportAsync(command, env.Token)).Using(exported => Copied(exported.BaseStream, destination, measure))
+                         select copied,
+            (false, CopyFormat.JsonLines) => StreamJsonExport(db, query, destination, array: false, countRows: false),
+            (false, CopyFormat.JsonArray) => StreamJsonExport(db, query, destination, array: true, countRows: false),
+            (false, CopyFormat.Binary or CopyFormat.Csv) => IO.fail<long>(Fault.Of(DataReason.Unsupported,
                 (Format: format, Row: typeof(T), Parameters: toSeq(query.Parameters).Map(static param => param.Name).Strict()))),
         });
 
@@ -455,7 +443,7 @@ public sealed record PostgresAddress(PostgresConnections Connections) : StoreAdd
                         bytes += s_newline.Length;
                     }
 
-                    rows += 1L;
+                    rows++;
                 }
 
                 if (array) {

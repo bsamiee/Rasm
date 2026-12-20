@@ -1,4 +1,3 @@
-using CoreFoundation;
 using Xunit.MicrosoftTestingPlatform;
 using Xunit.Sdk;
 using Xunit.v3;
@@ -10,13 +9,9 @@ namespace Rasm.Testing;
 // --- [COMPOSITION] ---------------------------------------------------------------------
 
 internal static class MacOSTestHost {
-    private static async Task<int> Main(string[] args) {
-        using NSMachPort port = new();
-        port.ScheduleInRunLoop(NSRunLoop.Main, NSRunLoopMode.Default);
-        CFRunLoop loop = CFRunLoop.Main;
+    private static Task<int> Main(string[] args) {
         Task<int> run = Task.Run(() => TestPlatformTestFramework.RunAsync(args, static (builder, arguments) => builder.AddSelfRegisteredExtensions(arguments)), CancellationToken.None);
-        run.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => DispatchQueue.MainQueue.DispatchAsync(loop.Stop));
-        loop.Run();
-        return await run.ConfigureAwait(false);
+        MainRunLoop.Pump(run);
+        return run;
     }
 }

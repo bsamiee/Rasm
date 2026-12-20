@@ -110,7 +110,7 @@ public static class HiddenLineObjects {
             new Redraw.Silent()).Map(static committed => committed.Value).OnMainThread;
 
     private static Option<ClippingPlaneObject> ResolveClipper(HiddenLine line, Seq<ClippingPlaneObject> clippers)
-        => line.ClipSource.Match<Option<ClippingPlaneObject>>(
+        => line.ClipSource.Match(
             Some: source => source switch {
                 ClipSource.ByPlane plane => Some(plane.Clipper),
                 ClipSource.ByIndex indexed => clippers.At(indexed.Index),

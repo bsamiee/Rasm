@@ -383,26 +383,28 @@ internal static class SelectionFrames {
 }
 
 internal sealed class CommandBody(CommandDefinition definition) {
-    private readonly Atom<Option<PlugIn>> _owner = Atom(Option<PlugIn>.None);
+    private readonly Atom<Option<(PlugIn PlugIn, Option<HostSession> Session)>> _owner = Atom(Option<(PlugIn, Option<HostSession>)>.None);
 
     public CommandDefinition Definition { get; } = definition;
 
     public Fin<Guid> Bind(PlugIn owner, Command command) {
-        ignore(_owner.Swap(_ => Some(owner)));
+        Option<HostSession> session = Session.Assembly.Bind(Session.For)
+            .ToOption().Filter(bound => bound.PlugIn.Exists(plugIn => ReferenceEquals(plugIn, owner)));
+        ignore(_owner.Swap(_ => Some((owner, session))));
         Guid id = command.Id;
         return Fault.Unless(id != Guid.Empty, RhinoReason.Invalid, (Definition.EnglishName, id)).Map(_ => id);
     }
 
     public string LocalName(Command command)
         => (Optional(command.PlugIn).Map(static plugIn => plugIn.GetType().Assembly)
-                || _owner.Value.Map(static plugIn => plugIn.GetType().Assembly)
+                || _owner.Value.Map(static owner => owner.PlugIn.GetType().Assembly)
                 || Session.Assembly.ToOption())
             .Bind(assembly => Conversions.Present(Localization.LocalizeCommandName(Definition.EnglishName, assembly)))
             .IfNone(Definition.EnglishName);
 
     public string HelpUrl
         => Conversions.Unset(Definition.Help.Map(static string (topic) => topic)
-            || _owner.Value.Bind(static plugIn => Conversions.Present(PlugIn.GetPlugInInfo(plugIn.Id)?.WebSite))
+            || _owner.Value.Bind(static owner => Conversions.Present(PlugIn.GetPlugInInfo(owner.PlugIn.Id)?.WebSite))
             || Session.Product.ToOption().Bind(static product => Optional(PlugIn.GetPlugInInfo(product))).Bind(static info => Conversions.Present(info.WebSite)));
 
     public string HelpUrlFor(HelpRequest request)
@@ -411,29 +413,32 @@ internal sealed class CommandBody(CommandDefinition definition) {
     public Guid Id(Command command, Assembly assembly, Func<Guid> inherited)
         => (Definition.Id.Bind(Conversions.Present)
                 || (Optional(command.PlugIn).Bind(static plugIn => Conversions.Present(plugIn.Id))
-                    || _owner.Value.Bind(static plugIn => Conversions.Present(plugIn.Id))
+                    || _owner.Value.Bind(static owner => Conversions.Present(owner.PlugIn.Id))
                     || Session.Product.ToOption()
                     || Conversions.Identified(assembly).ToOption())
                     .Bind(owner => Definition.ResolveId(owner).ToOption()))
             .IfNone(inherited);
 
     public Unit Help()
-        => ignore(Session.Run((Definition.Help.Map(static topic => topic.Show)
+        => ignore(Executed((Definition.Help.Map(static topic => topic.Show)
                 || Definition.HelpUrl
                     .Bind(static resolve => resolve(new HelpRequest(Localization.CurrentLanguageId, EmbeddedBrowser: false, SearchLocalHelp: true)).Bind(Conversions.Present))
                     .Map(static url => Calls.Accepted(() => RhinoHelp.Show(url)).OnMainThread))
-            .IfNone(() => IO.lift(() => _owner.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(PlugIn))) | Session.PlugIn)
-                .Bind(static host => Calls.Accepted(() => host.DisplayHelp(windowHandle: 0)))), Definition.EnglishName));
+            .IfNone(() => IO.lift(() => _owner.Value.Map(static owner => owner.PlugIn).ToFin(Fault.Of(RhinoReason.Unavailable, typeof(PlugIn))) | Session.PlugIn)
+                .Bind(static host => Calls.Accepted(() => host.DisplayHelp(windowHandle: 0))))));
 
     public bool Replay(ReplayHistoryData data, Func<ReplayHistoryData, bool> inherited)
-        => Session.Run(Definition.History.Map(history => history.Replay(data).Map(static _ => true)).IfNone(() => IO.lift(() => inherited(data))), Definition.EnglishName)
+        => Executed(Definition.History.Map(history => history.Replay(data).Map(static _ => true)).IfNone(() => IO.lift(() => inherited(data))))
             .IfFail(alternative: false);
 
     public Result Run(Command command, RhinoDoc doc, RunMode mode, Option<Func<CommandRun, IO<Unit>>> body)
-        => Session.Run(body.Match(
+        => Executed(body.Match(
                 Some: effect => unitIO.Bind(_ => effect(new CommandRun(doc, mode, command))),
-                None: () => IO.fail<Unit>(Definition.Mismatch(command))),
-                Definition.EnglishName)
+                None: () => IO.fail<Unit>(Definition.Mismatch(command))))
             .ToResult()
             .IfFail(Result.Failure);
+
+    private Fin<T> Executed<T>(IO<T> work)
+        => _owner.Value.Bind(static owner => owner.Session)
+            .Match(Some: owner => owner.Run(work, Definition.EnglishName), None: () => Session.Run(work, Definition.EnglishName));
 }

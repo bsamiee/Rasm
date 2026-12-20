@@ -86,15 +86,15 @@ public sealed class RedundantMemberMappingTests {
             """,
         }.RunAsync(TestContext.Current.CancellationToken);
 
-    public static TheoryData<PropertyNameMappingStrategy, string, string, string> Strategies
+    public static TheoryData<PropertyNameMappingStrategy, string, string, string, string> Strategies
         => new() {
-            { PropertyNameMappingStrategy.SnakeCase, "print_exposure", "print", "exposure" },
-            { PropertyNameMappingStrategy.UpperSnakeCase, "PRINT_EXPOSURE", "PRINT", "EXPOSURE" },
+            { PropertyNameMappingStrategy.SnakeCase, "print_exposure", "print", "exposure", "width" },
+            { PropertyNameMappingStrategy.UpperSnakeCase, "PRINT_EXPOSURE", "PRINT", "EXPOSURE", "WIDTH" },
         };
 
     [Theory]
     [MemberData(nameof(Strategies))]
-    public Task PreservesAPreferredNestedSnakeCaseSource(PropertyNameMappingStrategy strategy, string field, string container, string member)
+    public Task PreservesAPreferredNestedSnakeCaseSource(PropertyNameMappingStrategy strategy, string field, string container, string member, string width)
         => new CSharpCodeFixTest<RedundantMemberMappingRule, CSharpCodeFix> {
             Generators = [typeof(MapperGenerator)],
             TestCode =
@@ -104,16 +104,16 @@ public sealed class RedundantMemberMappingTests {
             internal sealed record Exposure(float PrintExposure, int Width);
             internal sealed record Alternate(float {{member}});
             internal sealed record Film(float PrintExposure, int Width, Alternate {{container}});
-            internal struct FilmParameters { public float {{field}}; public int width; }
+            internal struct FilmParameters { public float {{field}}; public int {{width}}; }
 
             [Mapper(RequiredMappingStrategy = RequiredMappingStrategy.Target, PropertyNameMappingStrategy = PropertyNameMappingStrategy.{{strategy}})]
             internal static partial class ParameterMaps {
                 [{|TRZ1303:MapProperty(nameof(Exposure.PrintExposure), nameof(FilmParameters.{{field}}))|}]
-                [MapProperty(nameof(Exposure.Width), nameof(FilmParameters.width))]
+                [{|TRZ1303:MapProperty(nameof(Exposure.Width), nameof(FilmParameters.{{width}}))|}]
                 internal static partial FilmParameters Map(Exposure source);
 
                 [MapProperty(nameof(Film.PrintExposure), nameof(FilmParameters.{{field}}))]
-                [MapProperty(nameof(Film.Width), nameof(FilmParameters.width))]
+                [{|TRZ1303:MapProperty(nameof(Film.Width), nameof(FilmParameters.{{width}}))|}]
                 internal static partial FilmParameters Map(Film source);
             }
             """,

@@ -156,18 +156,19 @@ public sealed unsafe record RenderSession {
             Some: camera => Frame.Size.Bind(size => IO.lift(camera.Pixels == size ? camera : camera.Sized(size))),
             None: () => NativeCamera).OnMainThread;
 
-    public IO<CameraView> Reframe(CameraView camera)
-        => from actual in Camera
-           let model = camera.In(actual.Unit)
-           from cropped in IO.lift(SourceRegion.Match(
-               Some: source => (model.Pixels == source.Viewport ? model : model.Sized(source.Viewport))
-                   .Bind(view => view.Cropped(source.Crop)),
-               None: Fin<CameraView> () => model))
-           from padded in IO.lift(Overscan > 0d
-               ? cropped.Sized(DataWindow.Size).Bind(view => view.Overscanned(Overscan)).Map(static view => view.Padded)
-               : cropped)
-           from framed in IO.lift(padded.Pixels == actual.Pixels ? padded : padded.Sized(actual.Pixels))
-           select framed;
+    public IO<CameraView> Reframe(CameraView camera) => Camera.Bind(actual => IO.lift(Reframe(camera, actual)));
+
+    internal Fin<CameraView> Reframe(CameraView camera, CameraView actual) {
+        CameraView model = camera.In(actual.Unit);
+        return from cropped in SourceRegion.Match(
+                   Some: source => (model.Pixels == source.Viewport ? model : model.Sized(source.Viewport)).Bind(view => view.Cropped(source.Crop)),
+                   None: Fin<CameraView> () => model)
+               from padded in Overscan > 0d
+                   ? cropped.Sized(DataWindow.Size).Bind(view => view.Overscanned(Overscan)).Map(static view => view.Padded)
+                   : cropped
+               from framed in padded.Pixels == actual.Pixels ? padded : padded.Sized(actual.Pixels)
+               select framed;
+    }
 
     private IO<CameraView> NativeCamera
         => (from document in IO.lift(() => Document.ToFin(Fault.Of(RhinoReason.Missing, _document)))

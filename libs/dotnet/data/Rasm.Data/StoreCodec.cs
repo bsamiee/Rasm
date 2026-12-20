@@ -604,7 +604,7 @@ file sealed class ArrConverter<T>(ITypeShape<T?> elementShape) : MessagePackConv
 
         context.DepthStep();
         int count = reader.ReadArrayHeader();
-        return count is 0 ? [] : CollectionIo.ReadArray(ref reader, context, count, context.GetConverter(elementShape), LanguageExt.Arr.create);
+        return count is 0 ? [] : CollectionIo.ReadArray(ref reader, context, count, context.GetConverter(elementShape), Arr.create);
     }
 
     public override void Write(ref MessagePackWriter writer, in Arr<T?> value, SerializationContext context) {

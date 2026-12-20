@@ -35,7 +35,7 @@ public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpC
         """);
 
     [Fact]
-    public Task QualifiesATypeTheFileDoesNotImportAndLeavesAnExtensionItCannotReach()
+    public Task QualifiesAnUnimportedTypeAndPreservesAReadWhenAnInstanceMethodShadowsTheExtension()
         => new CSharpCodeFixTest<TemplateRule, CSharpCodeFix> {
             TestCode = """
         using System;
@@ -46,6 +46,8 @@ public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpC
             public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
 
             internal Instant Offset() => {|TRZ3031:GetUtcNow().ToInstant()|};
+
+            internal Instant GetCurrentInstant() => Instant.MinValue;
         }
 
         internal static class Timeline {
@@ -63,6 +65,8 @@ public sealed class ClockProjectionTests : CodeFixVerifier<TemplateRule, CSharpC
                     public override DateTimeOffset GetUtcNow() => DateTimeOffset.UnixEpoch;
 
                     internal Instant Offset() => {|TRZ3031:GetUtcNow().ToInstant()|};
+
+                    internal Instant GetCurrentInstant() => Instant.MinValue;
                 }
 
                 internal static class Timeline {

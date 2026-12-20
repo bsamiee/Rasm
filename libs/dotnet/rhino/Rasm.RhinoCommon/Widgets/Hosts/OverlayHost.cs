@@ -95,6 +95,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
            select ((new ShownWidget(IO.lift(() => host.Bounds).OnMainThread, needs) {
                Targets = IO.lift(() => host.Shown.Targets(host.Scope)),
                Defined = IO.lift(() => host.Shown),
+               IsAdopting = () => host.Shown.AwaitingSamples,
                Painted = pipeline => IO.lift(() => host.Paint(pipeline)),
                Pressed = (doc, viewport, at) => host.Hit(viewport, new Point2d(at.X, at.Y), viewport.ParentView?.DisplayPipeline.DpiScale ?? 1d)
                    .Match(Some: hit => host.Run(doc, hit.Part, hit.Surface), None: static () => unitIO),
@@ -197,13 +198,19 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     private IO<Unit> Moved(WidgetPart part, Point3d to, EditPhase phase)
         => phase == EditPhase.Commit
             ? when(Matches(_pressed.Value, part), _source.Together(part.Moved(Scope, to, phase))
-                .Catch(error => CancelDrag >> IO.fail<Unit>(error)).Ensuring(_pressed.SwapIO(static _ => None).Map(unit))).As()
-            : when(Live(part), _pressed.SwapIO(_ => Some(part)).Bind(_ => _source.Together(part.Moved(Scope, to, phase)))).As();
+                .Catch(error => CancelDrag >> IO.fail<Unit>(error)).Ensuring(Released)).As()
+            : when(Live(part), Pressed(part) >> _source.Together(part.Moved(Scope, to, phase))).As();
+
+    private IO<Unit> Pressed(WidgetPart part)
+        => _pressed.SwapIO(_ => Some(part)).Map(unit)
+            >> _source.Captured.SwapIO(prior => part.Input is PartInput.Hold ? prior | part.HoverKey : None).Map(unit);
+
+    private IO<Unit> Released => _pressed.SwapIO(static _ => None).Map(unit) >> _source.Captured.SwapIO(static _ => None).Map(unit);
 
     private IO<Unit> CancelDrag
         => (from pressed in _pressed.ValueIO
             from canceled in pressed.Traverse(part => _source.Together(part.Moved(Scope, part.Anchor(Scope), EditPhase.Cancel))).As()
-                .Ensuring(_pressed.SwapIO(static _ => None).Map(unit))
+                .Ensuring(Released)
             select unit).OnMainThread;
 
     // --- [INPUT]
@@ -229,7 +236,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
             WidgetStyle style = Styles[part.Role, part.Series].Combine(part.Style);
             ScalarScope scope = Scope with { Proximity = at => viewport.WorldToClient(at.Anchor(Scope)).DistanceTo(pointer) / dpi };
             Point2d Client(Point3d point) => viewport.WorldToClient(placed * point);
-            Point3d anchor = Anchor(part, scope, placed);
+            Point3d anchor = part.Anchor(scope, placed);
             double Distance(Point2d first, Point2d last) {
                 Vector2d segment = last - first;
                 double length = segment.SquareLength;
@@ -294,14 +301,14 @@ internal sealed class OverlayHost<TState> where TState : notnull {
     }
 
     private IO<Unit> Run(RhinoDoc doc, WidgetPart part, Option<Point3d> surface)
-        => (from pressed in _pressed.SwapIO(_ => Some(part))
+        => (from pressed in Pressed(part)
             let prompt = (part.Tooltip | part.Input.Held.Map(static bound => bound.Name)).IfNone(typeof(TState).Name)
             from ran in part.Input switch {
                 PartInput.Press { Run: var edit } => edit.Ran([], surface.IfNone(() => part.Anchor(Scope))),
                 PartInput.Choose { Of: var bound, Value: var value } => IO.lift(BoundComponents.For(bound)
                     .Bind(codec => codec.Written(bound, [value], EditPhase.Commit))).Bind(static write => write),
                 PartInput.Hold => part.Held(doc, Scope, PickMoment.Release, _source.Together, _source.Theme.Value)
-                    .Map(held => Prompt.Of(prompt, held.Request, held.Commit).Ask(doc)).IfNone(unitIO),
+                    .Bind(held => held.Map(drag => Prompt.Of(prompt, drag.Request, drag.Commit).Ask(doc)).IfNone(unitIO)).Bracket(),
                 PartInput.Enclose { Members: var members } => Prompt.Of(prompt, new WindowRequest(WindowShape.Rectangle), IO<Unit> (WindowPick pick) =>
                     pick.At.Match(
                         Left: static IO<Unit> (System.Drawing.Point _) => unitIO,
@@ -313,7 +320,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                     picked.Head.Map(target => drop.Ran(picked, target.SelectionPoint())).IfNone(unitIO)).Ask(doc),
                 PartInput.Passive => unitIO,
             }
-            select ran).Ensuring(_pressed.SwapIO(static _ => None).Map(static _ => unit));
+            select ran).Ensuring(Released);
 
     // --- [DRAWING]
 
@@ -333,10 +340,6 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                     * Transform.Scale(Point3d.Origin, Scale * dpi / pixels),
             (PartFrame.Sized or PartFrame.Facing, _) => Fault.Of(RhinoReason.Unavailable, viewport.Id),
         });
-
-    private static Point3d Anchor(WidgetPart part, ScalarScope scope, Transform placed)
-        => placed * part.Primitives.Filter(static primitive => primitive is not Primitive.Geometry)
-            .Bind(primitive => primitive.Positions(scope)).Head.IfNone(Point3d.Origin);
 
     private bool Shows(RhinoViewport viewport)
         => Optional(viewport.ParentView).Exists(view => _source.Host is WidgetHost.Overlay overlay
@@ -532,7 +535,7 @@ internal sealed class OverlayHost<TState> where TState : notnull {
         return curve switch {
             null when through is [var point] => fun(() => pipeline.DrawPoint(point, stroke))(),
             null => unit,
-            Curve held => fun(() => pipeline.DrawCurve(held, stroke, width))().Return(held.IsClosed ? unit
+            var held => fun(() => pipeline.DrawCurve(held, stroke, width))().Return(held.IsClosed ? unit
                 : Arrowed(pipeline, path.Start, through.Tail.Head, through.Head, stroke)
                     .Return(Arrowed(pipeline, path.End, through.Init.Last, through.Last, stroke))),
         };
@@ -619,10 +622,11 @@ internal sealed class OverlayHost<TState> where TState : notnull {
                         : unit)).IfFail(unit)));
 
     private static Seq<double> Stepped(double step, (double From, double To) span)
-        => step > 0d && double.IsFinite(step)
-            ? toSeq(Range((int)double.Ceiling(double.Min(span.From, span.To) / step), (int)double.Floor(double.Max(span.From, span.To) / step)
-                - (int)double.Ceiling(double.Min(span.From, span.To) / step) + 1)).Map(index => index * step).Strict()
-            : [];
+        => (step, First: double.Ceiling(double.Min(span.From, span.To) / step), Last: double.Floor(double.Max(span.From, span.To) / step)) switch {
+            ( > 0d and < double.PositiveInfinity, >= long.MinValue and < long.MaxValue and var first, >= long.MinValue and < long.MaxValue and var last)
+                when first <= last => toSeq(Enumerable.Sequence((long)first, (long)last, 1L)).Map(index => index * step),
+            _ => [],
+        };
 
     private static Seq<double> Sided(RulerSide side) => Seq((rhino_ruler_flags.left, 1d), (rhino_ruler_flags.right, -1d)).Filter(row => side.Flags.HasFlag(row.Item1)).Map(static row => row.Item2);
 

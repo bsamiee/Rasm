@@ -294,7 +294,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
     internal Fin<IO<IO<TResult>>> Export<TResult>(string query, Option<string> format, Func<Stream, CancellationToken, ValueTask<TResult>> consume,
         QueryOptions? options, Option<Scope> scope) {
         Fin<string> validatedSql = Fault.Unless(!string.IsNullOrWhiteSpace(query), DataReason.Invalid, nameof(query))
-            .Bind(_ => format.Match<Fin<string>>(
+            .Bind(_ => format.Match(
                 Some: token => ClickHouseTypes.ValidateFormat(token).Bind(valid => {
                     string trimmed = query.TrimEnd();
                     return Fault.Unless(trimmed[^1] is not ';', DataReason.Invalid, (Query: query, Format: valid))
@@ -369,7 +369,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
 
     internal Fin<IO<IO<Seq<TRow>>>> SelectMode<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> filter, Seq<(ColumnRef<TRow> Column, SortOrder Order)> order,
         Option<int> limit, Option<Scope> scope) where TRow : class
-        => ReadMode<Seq<TRow>>(mode, () => SelectRows(filter, order, limit, scope), () => (ReplacingLayout<TRow>(mode),
+        => ReadMode(mode, () => SelectRows(filter, order, limit, scope), () => (ReplacingLayout<TRow>(mode),
                 Fault.Unless(limit.ForAll(static count => count >= 1) && order.ForAll(static key => Enum.IsDefined(key.Order)),
                     DataReason.Invalid, (Row: typeof(TRow), Limit: limit, Order: order)),
                 filter.Traverse(term => term.Predicate(database.Mapping)).As(),
@@ -388,7 +388,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
 
     internal Fin<IO<IO<Seq<TRow>>>> SelectMode<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> filter, Seq<RowSort<TRow>> order, Option<RowCursor<TRow>> after,
         Option<int> limit, Option<Scope> scope) where TRow : class
-        => ReadMode<Seq<TRow>>(mode, () => SelectRows(filter, order, after, limit, scope), () => SelectFinal(mode, filter, order, after, limit));
+        => ReadMode(mode, () => SelectRows(filter, order, after, limit, scope), () => SelectFinal(mode, filter, order, after, limit));
 
     private Fin<IO<IO<Seq<TRow>>>> SelectFinal<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> filter, Seq<RowSort<TRow>> order, Option<RowCursor<TRow>> after,
         Option<int> limit) where TRow : class {
@@ -460,7 +460,7 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
                 return Fault.Of(DataReason.Invalid, (Row: typeof(TRow), Expected: sort.Column.MemberName, Actual: column.MemberName));
             bool nullable = IsNullableColumn(descriptor);
             MemberExpression access = Expression.MakeMemberAccess(row, descriptor.MemberInfo);
-            return value.Match<Fin<(Expression Equal, Option<Expression> After)>>(
+            return value.Match(
                 Some: held => {
                     Type unwrapped = UnwrapOptionOrNullable(descriptor.MemberType);
                     Type leaf = SeekLeafType(descriptor);
@@ -588,11 +588,11 @@ internal sealed class ClickHouseInterpreter(IO<Instant> now, ClickHouseDatabase 
     }
 
     internal Fin<IO<IO<long>>> CountMode<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> where, Option<Scope> scope) where TRow : class
-        => ReadMode<long>(mode, () => CountRows(where, scope),
+        => ReadMode(mode, () => CountRows(where, scope),
             () => ReadFinal(mode, where, static (rows, token) => rows.LongCountAsync(token)));
 
     internal Fin<IO<IO<bool>>> ExistsMode<TRow>(ClickHouseReadMode mode, Option<Filter<TRow>> where, Option<Scope> scope) where TRow : class
-        => ReadMode<bool>(mode, () => ExistsRows(where, scope),
+        => ReadMode(mode, () => ExistsRows(where, scope),
             () => ReadFinal(mode, where, static (rows, token) => rows.AnyAsync(token)));
 
     private Fin<IO<IO<TResult>>> ReadFinal<TRow, TResult>(ClickHouseReadMode mode, Option<Filter<TRow>> where,

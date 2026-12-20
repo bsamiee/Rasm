@@ -307,7 +307,7 @@ public static class Definitions {
                  Seq<IO<GeometryBase>> geometries = geometry.Map(part => part is InstanceReferenceGeometry reference && reference.ParentIdefId == definition
                      ? IO.lift<GeometryBase>(() => new InstanceReferenceGeometry(reference.ParentIdefId, reference.Xform * origin))
                      : Calls.Copied(part));
-                 Seq<IO<ObjectAttributes>> attributes = parts.Map(static part => Calls.Of<ObjectAttributes>(part.Attributes.Duplicate));
+                 Seq<IO<ObjectAttributes>> attributes = parts.Map(static part => Calls.Of(part.Attributes.Duplicate));
                  return geometry.Exists(part => part is InstanceReferenceGeometry reference && reference.ParentIdefId == definition)
                      ? (from movedGeometry in Scopes.Acquired(Scopes.Transfer(geometries))
                         from copiedAttributes in Scopes.Acquired(Scopes.Transfer(attributes))

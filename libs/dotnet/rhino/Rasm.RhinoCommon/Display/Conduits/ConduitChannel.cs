@@ -324,29 +324,19 @@ public closed record ConduitChannel {
         public Seq<Action<DrawEventArgs>> Overlay { get; init; }
         public Seq<Pixels> Pixels { get; init; }
 
-        public HookPlan AddStage(FrameStage stage, Action<DrawEventArgs> draw, bool includeInCapture)
-            => stage.Map<Func<HookPlan>>(
-                beforeObjects: () => this with { BeforeObjects = BeforeObjects.Add(draw) },
-                beforeTransparentObjects: () => this with { BeforeTransparent = BeforeTransparent.Add(draw) },
-                afterObjects: () => this with { PostDrawObjects = PostDrawObjects.Add(draw) },
-                foreground: () => this with {
-                    Foreground = Foreground.Add(includeInCapture ? draw : args => {
-                        if (!FrameStage.Completes(args.Display))
-                            draw(args);
-                    }),
-                },
+        public HookPlan AddStage(FrameStage stage, Action<DrawEventArgs> draw, bool includeInCapture) {
+            Action<DrawEventArgs> WhenCaptured(bool capture) => args => (FrameStage.Completes(args.Display) == capture ? draw : null)?.Invoke(args);
+            Action<DrawEventArgs> active = includeInCapture ? draw : WhenCaptured(capture: false);
+            return stage.Map<Func<HookPlan>>(
+                beforeObjects: () => this with { BeforeObjects = BeforeObjects.Add(active) },
+                beforeTransparentObjects: () => this with { BeforeTransparent = BeforeTransparent.Add(active) },
+                afterObjects: () => this with { PostDrawObjects = PostDrawObjects.Add(active) },
+                foreground: () => this with { Foreground = Foreground.Add(active) },
                 overlay: () => this with {
-                    Foreground = includeInCapture
-                        ? Foreground.Add(args => {
-                            if (FrameStage.Completes(args.Display))
-                                draw(args);
-                        })
-                        : Foreground,
-                    Overlay = Overlay.Add(args => {
-                        if (!FrameStage.Completes(args.Display))
-                            draw(args);
-                    }),
+                    Foreground = includeInCapture ? Foreground.Add(WhenCaptured(capture: true)) : Foreground,
+                    Overlay = Overlay.Add(WhenCaptured(capture: false)),
                 })();
+        }
     }
 }
 

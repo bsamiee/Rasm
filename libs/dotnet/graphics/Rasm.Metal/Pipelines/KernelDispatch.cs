@@ -25,7 +25,7 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
         => (from pieces in IO.lift(Pieces(pipeline, slots[0], codedExtent))
             from arguments in Arguments(pipeline.Device, handles)
             from weights in inlineWeights.IsEmpty ? IO.pure<Action<IMTLComputeCommandEncoder>>(pass => inputBuffer.Iter(input => pass.SetBuffer(input, 0, 2)))
-                : Argument<float>(pipeline.Device, () => inlineWeights.Span, 2)
+                : Argument(pipeline.Device, () => inlineWeights.Span, 2)
             from issued in IO.lift(() => Issued(stream, pipeline, pieces, slots, optionalTextures, handles.Map(static handle => handle.Texture), arguments + weights))
             select issued).Bracket();
 
@@ -84,12 +84,12 @@ internal sealed record KernelDispatch(Assembly Library, string Function, Paramet
         int size = Parameters.Bytes.Length;
         int stride = Parameters.s_span;
         return handles.IsEmpty && size > 0 && size % stride is 0
-            ? Argument<byte>(device, Parameters.Bytes.AsSpan, 0)
+            ? Argument(device, Parameters.Bytes.AsSpan, 0)
             : use(() => MemoryOwner<byte>.Allocate(int.Max(1, (size + stride - 1) / stride) * stride, AllocationMode.Clear))
                 .Bind(bytes => {
                     Parameters.Bytes.AsSpan().CopyTo(bytes.Span);
                     handles.Iter(handle => BinaryPrimitives.WriteUInt64LittleEndian(bytes.Span[handle.Offset..], handle.Texture.GpuResourceId.Impl));
-                    return Argument<byte>(device, () => bytes.Span, 0);
+                    return Argument(device, () => bytes.Span, 0);
                 });
     }
 

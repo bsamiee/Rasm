@@ -76,7 +76,7 @@ internal sealed class AppKitHostView : NSView {
             NSNotificationCenter center = NSNotificationCenter.DefaultCenter;
             ignore(Seq(NSWindow.DidChangeScreenNotification, NSWindow.DidChangeScreenProfileNotification)
                 .Traverse(name => AppKitAppearance.Observing(center, name, _ => {
-                    _ = AppKitAppearance.Invalidate();
+                    ignore(AppKitAppearance.Invalidate());
                     _host.Iter(host => {
                         ignore(host.DisplayChanged(this));
                         ignore(host.Appeared());

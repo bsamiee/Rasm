@@ -112,40 +112,28 @@ internal sealed class TieredCacheInterpreter(
 
     // --- [EXECUTION]
 
-    private Fin<StoragePlan<TValue>> ResolvePlan<TValue>(string region, string key, Option<StoreCodec<TValue>> codec) {
-        if (tiered.Valkey.IsSome) {
-            return codec.Match<Fin<StoragePlan<TValue>>>(
+    private Fin<StoragePlan<TValue>> ResolvePlan<TValue>(string region, string key, Option<StoreCodec<TValue>> codec)
+        => tiered.Valkey.IsSome
+            ? codec.Match<Fin<StoragePlan<TValue>>>(
                 Some: stated => new StoragePlan<TValue>.Encoded(CacheTiers.Scoped(region, key), stated),
-                None: () => Fault.Of(DataReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Region: region, Value: typeof(TValue))));
-        }
-
-        if (tiered.FindCodec<TValue>(region) is { IsSome: true } found) {
-            return found.Match<Fin<StoragePlan<TValue>>>(
+                None: () => Fault.Of(DataReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Region: region, Value: typeof(TValue))))
+            : tiered.FindCodec<TValue>(region).Match(
                 Some: registration => codec.ForAll(stated => stated.Kind == registration.Kind)
                     ? new StoragePlan<TValue>.Registered(CacheTiers.RegisteredKey(region, registration.Identity, key), registration)
                     : Fault.Of(DataReason.Invalid, (Engine: typeof(TieredCacheInterpreter), Region: region, Expected: registration.Kind, Supplied: codec.Map(static c => c.Kind))),
-                None: () => Fault.Of(DataReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Region: region)));
-        }
+                None: () => !tiered.Cache.HasDistributedCache
+                    ? new StoragePlan<TValue>.Direct(CacheTiers.Scoped(region, key))
+                    : codec.Match<Fin<StoragePlan<TValue>>>(
+                        Some: stated => stated.Kind == CodecKind.Json
+                            ? new StoragePlan<TValue>.Direct(CacheTiers.Scoped(region, key))
+                            : tiered.AllowsAdHocCodecs
+                                ? new StoragePlan<TValue>.Encoded(CacheTiers.AdHocKey(region, stated.Kind, key), stated)
+                                : Fault.Of(DataReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Region: region, Codec: stated.Kind)),
+                        None: () => Fault.Of(DataReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Region: region, Value: typeof(TValue)))));
 
-        if (!tiered.Cache.HasDistributedCache)
-            return new StoragePlan<TValue>.Direct(CacheTiers.Scoped(region, key));
-
-        return codec.Match<Fin<StoragePlan<TValue>>>(
-            Some: stated => stated.Kind == CodecKind.Json
-                ? new StoragePlan<TValue>.Direct(CacheTiers.Scoped(region, key))
-                : tiered.AllowsAdHocCodecs
-                    ? new StoragePlan<TValue>.Encoded(CacheTiers.AdHocKey(region, stated.Kind, key), stated)
-                    : Fault.Of(DataReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Region: region, Codec: stated.Kind)),
-            None: () => Fault.Of(DataReason.Unsupported, (Engine: typeof(TieredCacheInterpreter), Region: region, Value: typeof(TValue))));
-    }
-
-    private (FusionCacheEntryOptions Entry, string[] Tags) EntryOptions(string region, Option<CacheEntryPolicy> merged) {
-        FusionCacheEntryOptions entry = merged.Fold(tiered.Cache.DefaultEntryOptions, CacheTiers.Entry);
-        string[] tags = merged.Match(
-            Some: stated => stated.Tags.IsEmpty ? [] : [.. stated.Tags.Map(tag => CacheTiers.Scoped(region, tag))],
-            None: static () => []);
-        return (entry, tags);
-    }
+    private (FusionCacheEntryOptions Entry, string[] Tags) EntryOptions(string region, Option<CacheEntryPolicy> merged)
+        => (merged.Fold(tiered.Cache.DefaultEntryOptions, CacheTiers.Entry),
+            merged.Map<string[]>(stated => [.. stated.Tags.Map(tag => CacheTiers.Scoped(region, tag))]).IfNone([]));
 
     private IO<CacheLookup<TValue>> Lookup<TValue>(StoragePlan<TValue> plan, bool allowStale)
         => plan switch {
@@ -155,18 +143,18 @@ internal sealed class TieredCacheInterpreter(
         };
 
     private IO<CacheLookup<TValue>> LookupStored<TStored, TValue>(string cacheKey, bool allowStale, Func<TStored, Fin<TValue>> decode)
-        => IO.liftAsync<Fin<CacheLookup<TValue>>>(async env => {
-                MaybeValue<TStored> fresh = await tiered.Cache.TryGetAsync<TStored>(cacheKey, options: tiered.FreshLookupOptions, token: env.Token).ConfigureAwait(false);
-                if (fresh.HasValue)
-                    return decode(fresh.Value).Map<CacheLookup<TValue>>(static value => new CacheLookup<TValue>.Fresh(value));
-                if (!allowStale)
-                    return new CacheLookup<TValue>.Miss();
+        => IO.liftAsync(async env => {
+            MaybeValue<TStored> fresh = await tiered.Cache.TryGetAsync<TStored>(cacheKey, options: tiered.FreshLookupOptions, token: env.Token).ConfigureAwait(false);
+            if (fresh.HasValue)
+                return decode(fresh.Value).Map<CacheLookup<TValue>>(static value => new CacheLookup<TValue>.Fresh(value));
+            if (!allowStale)
+                return new CacheLookup<TValue>.Miss();
 
-                MaybeValue<TStored> stale = await tiered.Cache.TryGetAsync<TStored>(cacheKey, options: tiered.StaleLookupOptions, token: env.Token).ConfigureAwait(false);
-                return stale.HasValue
-                    ? decode(stale.Value).Map<CacheLookup<TValue>>(static value => new CacheLookup<TValue>.Stale(value))
-                    : new CacheLookup<TValue>.Miss();
-            })
+            MaybeValue<TStored> stale = await tiered.Cache.TryGetAsync<TStored>(cacheKey, options: tiered.StaleLookupOptions, token: env.Token).ConfigureAwait(false);
+            return stale.HasValue
+                ? decode(stale.Value).Map<CacheLookup<TValue>>(static value => new CacheLookup<TValue>.Stale(value))
+                : new CacheLookup<TValue>.Miss();
+        })
             .MapFail(ValkeyConnection.Faulted)
             .Bind(IO.lift);
 
@@ -214,7 +202,7 @@ internal sealed class TieredCacheInterpreter(
                             static value => value,
                             static value => value),
                     StoragePlan<TValue>.Encoded { CacheKey: var cacheKey, Codec: var stated }
-                        => CachedConditional<EncodedBytes, TValue>(
+                        => CachedConditional(
                             cacheKey, region, key, factory, merged, entry, tags,
                             stated.Decode,
                             stated.Encode),

@@ -1,6 +1,5 @@
 using System.ComponentModel.DataAnnotations;
 using System.Diagnostics;
-using System.Drawing;
 using System.Runtime.CompilerServices;
 using System.Threading.Channels;
 using Darkroom.Interface;
@@ -62,7 +61,7 @@ internal sealed record QueueSettings : IDomains<QueueSettings> {
 internal closed record RunAct {
     internal sealed record Now(QueuedRender Entry) : RunAct;
 
-    internal sealed record Patch(QueuedRender Entry, Rectangle Region) : RunAct;
+    internal sealed record Patch(QueuedRender Entry, KeptGeneration Source, RenderRegion.Share Region) : RunAct;
 
     internal sealed record Pause : RunAct;
 
@@ -361,12 +360,7 @@ internal static partial class QueueRun {
     public static IO<Unit> Act(RhinoDoc doc, RunAct act)
         => act switch {
             RunAct.Now now => Previewed(doc, now.Entry),
-            RunAct.Patch patch => Previewed(doc, patch.Entry with {
-                Id = Guid.CreateVersion7(),
-                Region = new RenderRegion.Pixels(patch.Region),
-                Active = false,
-                Name = Some(DarkroomWords.Write(LocalText.Culture, "Pill.RegionName", ("view", patch.Entry.Label))),
-            }, Some(patch.Entry.Id)),
+            RunAct.Patch patch => Patched(doc, patch.Entry, patch.Source, patch.Region),
             RunAct.Start start => RenderQueue.Read(doc).Bind(queue => Started(doc, queue, start.Target)),
             RunAct.Resume => Read(doc).Bind(reading => IO.lift(reading.Work.Filter(_ => reading.CanResume)
                 .ToFin(Fault.Of(DarkroomReason.Missing, act))).Bind(item => Resumed(item.Id, item.Partition, reading.Settings))),
@@ -503,7 +497,7 @@ internal static partial class QueueRun {
 
     // --- [PREVIEWS]
 
-    private static IO<Unit> Previewed(RhinoDoc doc, QueuedRender draft, Option<Guid> positionFrom = default)
+    private static IO<Unit> Previewed(RhinoDoc doc, QueuedRender draft)
         => from camera in CameraRows.Stop(doc)
            from settings in Settings
            from queue in RenderQueue.Read(doc)
@@ -511,36 +505,62 @@ internal static partial class QueueRun {
            from view in DarkroomState.ViewOf(doc).Read
            from current in LookLibrary.ReadWithGrade(doc)
            from grade in current.Looks.Resolve(doc, entry.Look, current.Grade.Stack)
-           let source = positionFrom.IfNone(entry.Id)
-           let moment = int.Clamp(view.Head.Bind(held => held.CameraFrame.Filter(frame => frame.Entry == source).Map(static frame => frame.Frame)
-               || held.Entry.Filter(id => id == source).Map(_ => held.Moment)).IfNone(0), 0, int.Max(0, entry.Frames - 1))
+           let moment = int.Clamp(view.Head.Bind(held => held.CameraFrame.Filter(frame => frame.Entry == entry.Id).Map(static frame => frame.Frame)
+               || held.Entry.Filter(id => id == entry.Id).Map(_ => held.Moment)).IfNone(0), 0, int.Max(0, entry.Frames - 1))
            from job in entry.JobFor(doc)
            from selected in entry.PreviewMoment(doc, moment, job.Camera)
-           let prepared = job with {
-               Camera = selected.Moment.Camera || job.Camera,
-               Time = selected.Moment.Time,
-               Settings = job.Settings + selected.Moment.Settings,
-               PreviousCamera = selected.Previous || job.PreviousCamera
-           }
-           from findings in RenderFindings.Of(new RenderPlan(doc, [prepared], []), Some(RenderCheck.Standard(settings.DiskReserve)))
-           from accepted in IO.lift(findings.Accepted)
+           from accepted in Accept(doc, job.ForMoment(selected.Moment, selected.Previous), settings)
            from added in unless(queue.Entries.Exists(held => held.Id == entry.Id), RenderQueue.Of(doc).Write(new Rasm.UI.Editing.Commit<RenderQueue>(
                DarkroomWords.Write(LocalText.Culture, "Undo.View.Added", ("view", entry.Label)), current => current.Added(entry)))).As()
-           let render = from stamp in DocumentEvents.Stamp(doc)
-                        from kept in prepared.Run(doc, session => Kept(doc, entry, moment, prepared.Time, prepared.PreviousCamera, grade, settings, stamp, session)
-                            .Bind(_ => DarkroomState.Write(doc, view => view with { Entry = Some(entry.Id), Moment = moment, PinnedPrints = [] })))
-                        select unit
-           from started in IO.lift(() => ignore(Session.StartAsync(render.Bracket().Ensuring(s_beats.SwapIO(static count => count + 1).Map(unit)))))
+           from started in Preview(
+               from stamp in DocumentEvents.Stamp(doc)
+               from saved in job.Take(doc, selected.Moment, selected.Previous, take =>
+                   KeptFrames.Capture(take, entry.Id, settings.KeptSide, grade, Some(stamp)))
+               from shown in ShowPrint(doc, saved.Entry, moment)
+               select unit)
            select unit;
 
-    private static IO<Unit> Kept(RhinoDoc doc, QueuedRender entry, int moment, Option<NodaTime.Duration> time, Option<CameraView> previous,
-        EffectChain grade, QueueSettings settings, DocumentStamp stamp, RenderSession session)
-        => from run in DarkroomEffect.Definition.Run(Some(doc), grade)
-           from camera in session.Camera
-           from preceding in previous.Traverse(session.Reframe).As()
-           from graded in use(GradedFrame.Open(run with { Time = time, PreviousCamera = preceding }, session, camera))
-           from saved in KeptFrames.Keep(entry.Id, moment, graded, settings.KeptSide, Some(stamp))
-           select saved;
+    private static IO<Unit> Patched(RhinoDoc doc, QueuedRender entry, KeptGeneration source, RenderRegion.Share area)
+        => from camera in CameraRows.Stop(doc)
+           from settings in Settings
+           from matching in IO.lift(Fault.Unless(source.Entry == entry.Id, RhinoReason.Mismatched, (entry.Id, source)))
+           from started in Preview(
+               from found in KeptFrames.Find(doc, source, KeptSize.Print)
+               from prior in use(IO.lift(found.ToFin(Fault.Of(DarkroomReason.Missing, source))))
+               from region in RenderSettingsSource.Read(doc, settings => use(() => settings.SafeFrame)
+                   .Bind(safe => IO.lift(area.Of(prior.Camera.Pixels, safe))).Bracket())
+               from cropped in IO.lift(prior.Camera.Cropped(region))
+               let tile = entry.Job with {
+                   View = Some<RenderView>(new RenderView.Active()),
+                   Camera = Some(cropped),
+                   Size = Some<RenderSize>(new RenderSize.Fixed(region.Size)),
+                   Start = new RenderStart.Full(),
+                   Overscan = 0d,
+                   Closes = true,
+               }
+               from accepted in Accept(doc, tile, settings)
+               from stamp in DocumentEvents.Stamp(doc)
+               from merged in tile.Take(doc, new RenderMoment(Some(source.Moment), prior.Time), None, take =>
+                   from run in DarkroomEffect.Definition.Run(Some(doc), EffectChain.Empty)
+                   from rendered in use(GradedFrame.Open(run with { Working = prior.Working }, take))
+                   from saved in use(KeptFrames.Patch(source.Entry, source.Moment.To(), prior, rendered, region, settings.KeptSide, Some(stamp)))
+                   select unit)
+               from shown in ShowPrint(doc, source.Entry, source.Moment.To())
+               let share = (double)region.Width * region.Height / ((double)prior.Extent.Width * prior.Extent.Height)
+               from said in IO.lift(() => RhinoApp.WriteLine(DarkroomWords.Write(LocalText.Culture, "Pill.Repaired",
+                   ("share", share.ToString("P0", LocalText.Culture))))).OnMainThread
+               select unit)
+           select unit;
+
+    private static IO<Unit> Accept(RhinoDoc doc, RenderJob job, QueueSettings settings)
+        => RenderFindings.Of(new RenderPlan(doc, [job], []), Some(RenderCheck.Standard(settings.DiskReserve)))
+            .Bind(findings => IO.lift(findings.Accepted));
+
+    private static IO<Unit> ShowPrint(RhinoDoc doc, Guid entry, int moment)
+        => DarkroomState.Write(doc, view => view with { Entry = Some(entry), Moment = moment, PinnedPrints = [] });
+
+    private static IO<Unit> Preview(IO<Unit> render)
+        => IO.lift(() => ignore(Session.StartAsync(render.Bracket().Ensuring(s_beats.SwapIO(static count => count + 1).Map(unit)))));
 
     private static IO<Unit> HandedOver(RhinoDoc doc, QueueJob job, QueueTarget.OtherRhino other, QueueSettings settings)
         => from saved in when(other.Quits, QueueChecks.Saved).As()

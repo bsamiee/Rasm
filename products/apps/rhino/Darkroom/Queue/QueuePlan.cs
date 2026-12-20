@@ -12,7 +12,6 @@ using Rasm.Imaging.Effects;
 using Rasm.Imaging.Pixels;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Attachments;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Files;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Render.Frames;
@@ -276,12 +275,7 @@ internal sealed class QueuePlan(RhinoDoc document, Seq<QueuePlan.PlannedTake> en
            from frames in IO.lift(Fault.Unless(entry.Frames > 0, RhinoReason.OutOfRange, entry.Frames))
            from job in entry.JobFor(doc)
            select new RenderTake(job with { Closes = job.Start is not RenderStart.Region { Output: RegionOutput.Viewport } }, scope,
-               frame => (from stamp in DocumentEvents.Stamp(frame.Document)
-                         from run in DarkroomEffect.Definition.Run(Some(frame.Document), stack)
-                         from graded in use(GradedFrame.Open(run with { PreviousCamera = frame.PreviousCamera, Time = frame.Moment.Time }, frame.Session, frame.Camera))
-                         from kept in KeptFrames.Save(entry.Id, frame.Moment.Number.IfNone(SequenceNumber.MinValue), graded, side, Some(stamp))
-                         from saved in recorded is null ? unitIO : recorded(kept)
-                         select unit).Bracket()
+               frame => KeptFrames.Capture(frame, entry.Id, side, stack).Bind(kept => recorded is null ? unitIO : recorded(kept))
                >> (scope.IsSome
                    ? IO.lift(parts.Traverse(part => part.Target.Staged(FramePrint.Of(frame), stack, part.Parts, entry.PrintDensity)).As())
                    : IO.pure(Seq<StagedFile>())));

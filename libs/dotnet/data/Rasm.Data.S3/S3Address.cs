@@ -60,7 +60,7 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Optio
         return new S3Address(endpoint, bucket, region) {
             Client = Some(client),
             Prefix = prefix,
-            ForcePathStyle = client.Config is AmazonS3Config s3 ? s3.ForcePathStyle : true,
+            ForcePathStyle = client.Config is not AmazonS3Config { ForcePathStyle: false },
             RequestChecksumCalculation = client.Config.RequestChecksumCalculation,
             ResponseChecksumValidation = client.Config.ResponseChecksumValidation,
         };
@@ -130,17 +130,16 @@ public sealed record S3Address(Uri Endpoint, string Bucket, string Region, Optio
 
     private static Fin<string> NormalizePrefix(Option<string> prefix)
         => prefix.Match<Fin<string>>(
-            None: static () => "",
             Some: static raw => {
                 string trimmed = raw.TrimEnd('/');
                 return !string.IsNullOrWhiteSpace(raw)
                     && string.Equals(raw, raw.Trim(), StringComparison.Ordinal)
-                    && !trimmed.StartsWith('/')
-                    && trimmed.Length > 0
+                    && trimmed is [not '/', ..]
                     && Encoding.UTF8.GetByteCount(trimmed) < 1024
                     ? $"{trimmed}/"
                     : Fault.Of(DataReason.Invalid, (Member: nameof(Prefix), Value: raw));
-            });
+            },
+            None: static () => "");
 
     private static Fin<(string Key, string UploadId, Instant InitiatedAt)> Pending(Bucket objects, MultipartUpload upload)
         => upload switch {

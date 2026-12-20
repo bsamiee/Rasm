@@ -181,7 +181,7 @@ public static class Session {
         return (await ready.Task.WaitAsync(cancellation).ConfigureAwait(false)).ThrowIfFail();
     }
 
-    private static Fin<HostSession> Current => ResolvePrimary().ToFin(Fault.Of(RhinoReason.Unavailable, typeof(Session)));
+    internal static Fin<HostSession> Current => ResolvePrimary().ToFin(Fault.Of(RhinoReason.Unavailable, typeof(Session)));
 
     public static Fin<PlugIn> PlugIn => Current.Bind(static session => session.PlugIn);
 
@@ -329,7 +329,7 @@ public static class Session {
             HostSession? ambient = s_ambient.Value;
             return ambient is { Slot.IsClosingOrOpening: true }
                 ? Fault.Of(RhinoReason.Unavailable, operation)
-                : LiveLocked(ambient).Match<Fin<Option<HostSession>>>(
+                : LiveLocked(ambient).Match(
                     Some: bound => bound.Slot.BeginStart().ToFin(Fault.Of(RhinoReason.Unavailable, operation)).Map(static started => Some(started)),
                     None: () => s_slots.Exists(static slot => slot.IsClosingOrOpening)
                         ? Fault.Of(RhinoReason.Unavailable, operation) : Option<HostSession>.None);
@@ -415,7 +415,7 @@ public static class Session {
     }
 
     internal static IO<ForkHandle<T>> StartFork<T>(IO<T> body, EnvIO scope)
-        => IO.lift(() => s_threading.IsValueCreated ? JoinedFork(body, scope) : Forked<T>(Task.Run(() => RanAsync(body, scope)).WaitAsync));
+        => IO.lift(() => s_threading.IsValueCreated ? JoinedFork(body, scope) : Forked(Task.Run(() => RanAsync(body, scope)).WaitAsync));
 
     private static ForkHandle<T> JoinedFork<T>(IO<T> body, EnvIO scope) {
         JoinableTaskFactory factory = ResolvePrimary().Match(Some: static bound => bound.Starting, None: static () => s_threading.Value.Factory);
@@ -423,7 +423,7 @@ public static class Session {
             await Task.Yield().ConfigureAwait(false);
             return await RanAsync(body, scope).ConfigureAwait(false);
         });
-        return Forked<T>(joined.JoinAsync);
+        return Forked(joined.JoinAsync);
     }
 
     private static ForkHandle<T> Forked<T>(Func<CancellationToken, Task<Fin<T>>> wait)

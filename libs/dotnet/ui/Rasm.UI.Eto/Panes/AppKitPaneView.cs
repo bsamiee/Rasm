@@ -28,10 +28,6 @@ internal sealed class AppKitPaneView : NSView {
 
     // --- [MODELS]
 
-    private sealed record FrameSnapshot(long Generation, Painting Painting, ResourceLease Lease) : IDisposable {
-        public void Dispose() => Lease.Dispose();
-    }
-
     private sealed class DisplayLinkProxy(WeakReference<AppKitPaneView> owner) : CAMetalDisplayLinkDelegate {
         public override void NeedsUpdate(CAMetalDisplayLink link, CAMetalDisplayLinkUpdate update) {
             if (owner.TryGetTarget(out AppKitPaneView? pane)) {
@@ -68,8 +64,8 @@ internal sealed class AppKitPaneView : NSView {
     private Option<(GraphiteDevice.BackingKey Key, SKSurface Surface, bool Initialized)> _cpuBacking;
     private PlacedControls<(Control Control, NSView Clip, NSView View)> _placed;
     private Seq<TouchShape> _touches;
-    private Option<FrameSnapshot> _pending;
-    private Option<FrameSnapshot> _current;
+    private Option<(Painting Painting, ResourceLease Lease)> _pending;
+    private Option<(Painting Painting, ResourceLease Lease)> _current;
     private Option<AppKitBackdrop> _backdrop;
     private Option<AccessibilityTree> _tree;
     private HashMap<Key, AppKitAccessibility> _elements;
@@ -85,11 +81,9 @@ internal sealed class AppKitPaneView : NSView {
     private SKRect _clip;
     private float _opacity = 1f;
     private float _scale = 1f;
-    private long _snapshotGeneration;
     private bool _extended;
     private bool _fullDamage = true;
     private bool _wasHidden = true;
-    private bool _rasterFallback;
     private bool _contextActive;
     private bool _eraser;
     private bool _deep;
@@ -107,9 +101,9 @@ internal sealed class AppKitPaneView : NSView {
 
     internal bool Focused { get; set; }
 
-    internal bool RasterFallback => _rasterFallback;
+    internal bool RasterFallback { get; private set; }
 
-    internal bool HasMetalLink => _metalLink.IsSome && !_rasterFallback && CanDisplay;
+    internal bool HasMetalLink => _metalLink.IsSome && !RasterFallback && CanDisplay;
 
     internal bool CanDisplay
         => !_released && _opacity > 0f && !_clip.IsEmpty && !VisibleRect().IsEmpty
@@ -117,9 +111,12 @@ internal sealed class AppKitPaneView : NSView {
             && Window is { IsVisible: true, IsMiniaturized: false } window
             && window.OcclusionState.HasFlag(NSWindowOcclusionState.Visible);
 
-    internal bool Stale
-        => _dirty && !_presenting && (_pending.IsSome || _current.IsSome) && CanDisplay
-            && _metal.DrawableSize is { Width: >= 1, Height: >= 1 };
+    internal bool Stale {
+        get {
+            CGSize size = _metal.DrawableSize;
+            return _dirty && !_presenting && (_pending.IsSome || _current.IsSome) && CanDisplay && size.Width >= 1 && size.Height >= 1;
+        }
+    }
 
     internal NSView Root => _backdrop.Map(static NSView (held) => held.View).IfNone(this);
 
@@ -134,9 +131,8 @@ internal sealed class AppKitPaneView : NSView {
         }
     }
 
-    private Option<Painting> LatestPainting => (_pending || _current).Map(static held => held.Painting);
-
-    private SKRect Reach => LatestPainting.Filter(_ => _backdrop.IsNone).Map(static painting => painting.Bounds).IfNone(() => SKRect.Create(_frame.Size));
+    private SKRect Reach
+        => (_pending || _current).Filter(_ => _backdrop.IsNone).Map(static held => held.Painting.Bounds).IfNone(() => SKRect.Create(_frame.Size));
 
     public override bool IsFlipped => true;
 
@@ -155,7 +151,7 @@ internal sealed class AppKitPaneView : NSView {
     public override void ViewDidMoveToWindow() {
         base.ViewDidMoveToWindow();
         DetachMetalLink();
-        if (Window is not null && !_released && !_rasterFallback && OperatingSystem.IsMacOSVersionAtLeast(14, 0))
+        if (Window is not null && !_released && !RasterFallback && OperatingSystem.IsMacOSVersionAtLeast(14, 0))
             _metalLink = TryAttachMetalLink();
 
         if (Window is null) {
@@ -167,14 +163,19 @@ internal sealed class AppKitPaneView : NSView {
     }
 
     [SupportedOSPlatform("macos14.0")]
-    private Option<(CAMetalDisplayLink Link, DisplayLinkProxy Proxy)> TryAttachMetalLink()
-        => Try.lift(() => {
+    private unsafe Option<(CAMetalDisplayLink Link, DisplayLinkProxy Proxy)> TryAttachMetalLink()
+        => Optional(NSRunLoopMode.Common.GetConstant()).Bind(mode => Try.lift(() => {
+            NSRunLoop loop = NSRunLoop.Main;
+            Selector schedule = new("addToRunLoop:forMode:");
             CAMetalDisplayLink link = new(_metal) { PreferredFrameLatency = 1f, Paused = true };
             DisplayLinkProxy proxy = new(new WeakReference<AppKitPaneView>(this));
             link.Delegate = proxy;
-            link.AddToRunLoop(NSRunLoop.Main, NSRunLoopMode.Common);
+            delegate* unmanaged<nint, nint, nint, nint, void> add = (delegate* unmanaged<nint, nint, nint, nint, void>)link.GetMethodForSelector(schedule);
+            add(link.Handle, schedule.Handle, loop.Handle, mode.Handle);
+            GC.KeepAlive(mode);
+            GC.KeepAlive(loop);
             return (link, proxy);
-        }).Run().ToOption();
+        }).Run().ToOption());
 
     private void DetachMetalLink() {
         _metalLink.Iter(static held => {
@@ -196,13 +197,13 @@ internal sealed class AppKitPaneView : NSView {
             _wasHidden = true;
         }
 
-        bool shouldRun = visible && !_presenting && !_rasterFallback && (_dirty || hostRunning) && (_pending.IsSome || _current.IsSome || hostRunning);
+        bool shouldRun = visible && !_presenting && !RasterFallback && (_dirty || hostRunning) && (_pending.IsSome || _current.IsSome || hostRunning);
         _metalLink.Iter(held => held.Link.Paused = !shouldRun);
         return unit;
     }
 
     private void DisplayLinkUpdated(CAMetalDisplayLinkUpdate update) {
-        if (_released || _rasterFallback || !CanDisplay || _presenting) {
+        if (_released || RasterFallback || !CanDisplay || _presenting) {
             update.Drawable.Dispose();
             _metalLink.Iter(static held => held.Link.Paused = true);
             return;
@@ -210,7 +211,7 @@ internal sealed class AppKitPaneView : NSView {
 
         _held.Match(
             Some: held => held.Host.MetalLinkTick(this, update),
-            None: () => update.Drawable.Dispose());
+            None: update.Drawable.Dispose);
     }
 
     internal Unit DisplayChanged(bool floating, bool hasUnderlay) {
@@ -226,7 +227,7 @@ internal sealed class AppKitPaneView : NSView {
         if (releaseSurfaces) {
             ReleaseBackings();
         } else {
-            _gpuBacking.Iter(static backing => backing.Reset());
+            _gpuBacking.Iter(static backing => backing.Initialized = false);
             _cpuBacking = _cpuBacking.Map(static backing => (backing.Key, backing.Surface, false));
         }
 
@@ -242,9 +243,9 @@ internal sealed class AppKitPaneView : NSView {
     }
 
     internal Unit EnterRasterFallback(Error error, Option<Action<Error>> faulted) {
-        if (!_rasterFallback) {
+        if (!RasterFallback) {
             _ = PaneHost.Recorded(nameof(AppKitPaneView), error, faulted);
-            _rasterFallback = true;
+            RasterFallback = true;
             DetachMetalLink();
             Option<GraphiteDevice.SceneBacking> gpu = _gpuBacking;
             _gpuBacking = None;
@@ -303,7 +304,7 @@ internal sealed class AppKitPaneView : NSView {
     }
 
     internal void Painted(Painting painting, Seq<SKRect> damage) {
-        if (_pending.IsNone && _current.IsNone || painting.Extended != _extended) {
+        if ((_pending.IsNone && _current.IsNone) || painting.Extended != _extended) {
             _extended = painting.Extended;
             (MTLPixelFormat pixels, NSString space, _, _) = Formatted(painting.Extended);
             using CGColorSpace? colors = CGColorSpace.CreateWithName(space);
@@ -313,15 +314,15 @@ internal sealed class AppKitPaneView : NSView {
             InvalidateBacking(releaseSurfaces: false);
         }
 
-        FrameSnapshot next = new(++_snapshotGeneration, painting, painting.Retain());
-        _pending.Iter(static stale => stale.Dispose());
+        (Painting Painting, ResourceLease Lease) next = (painting, painting.Retain());
+        _pending.Iter(static stale => stale.Lease.Dispose());
         _pending = Some(next);
         AccumulateDamage(damage);
         _dirty = true;
     }
 
     private void AccumulateDamage(Seq<SKRect> incoming) {
-        bool hasInitialized = _rasterFallback
+        bool hasInitialized = RasterFallback
             ? _cpuBacking.Exists(static held => held.Initialized)
             : _gpuBacking.Exists(static held => held.Initialized);
         if (incoming.IsEmpty || _fullDamage || !hasInitialized) {
@@ -380,7 +381,7 @@ internal sealed class AppKitPaneView : NSView {
         _released = true;
         DetachMetalLink();
         ignore(Entered(None));
-        _pending.Iter(static held => held.Dispose());
+        _pending.Iter(static held => held.Lease.Dispose());
         _pending = None;
         _elements.Iter(static (_, held) => held.Dispose());
         _elements = [];
@@ -428,14 +429,11 @@ internal sealed class AppKitPaneView : NSView {
                 return Option<GraphiteDevice.FrameWork>.None;
             }
 
-            Option<FrameSnapshot> promoted = PromoteSnapshot();
-            if (promoted.IsNone) {
+            if (PromoteSnapshot().Map(static held => held.Painting).ValueUnsafe() is not { } painting) {
                 drawable.Dispose();
                 return None;
             }
 
-            FrameSnapshot snapshot = promoted.ValueUnsafe()!;
-            Painting painting = snapshot.Painting;
             (_, NSString spaceName, SKColorType color, SKColorSpace? space) = Formatted(painting.Extended);
             bool nativeBackdrop = _backdrop.IsSome;
             Seq<SKRect> drawDamage = _fullDamage ? [] : _damage;
@@ -448,36 +446,45 @@ internal sealed class AppKitPaneView : NSView {
             Painter activePainter = painter(painting.Extended);
 
             Fin<Seq<ResourceLease>> Record(GraphiteDevice currentDevice, SKCanvas drawableCanvas) {
-                ResourceLease inFlightSnapshotLease = painting.Retain();
                 Option<(SKImage Image, SKRect Frame)> backdrop =
                     from area in areas.Head.Map(first => areas.Tail.Fold(first, SKRect.Union))
                     from held in underlay(SKRect.Create(area.Location + frameLocation, area.Size))
                     select (held.Image, SKRect.Create(held.Frame.Location - frameLocation, held.Frame.Size));
                 using SKImage? backdropImage = backdrop.Map(static held => held.Image).ValueUnsafe();
-                return currentDevice.AcquireBacking(_gpuBacking, backingKey, space).Bind(backing => {
-                    _gpuBacking = Some(backing);
-                    Seq<SKRect> effectiveDamage = backing.Initialized ? drawDamage : [];
-                    return backing.Surface.ToFin(Fault.Of(UIReason.Refused, backingKey)).Bind(backingSurface => {
-                        using (new SKAutoCanvasRestore(backingSurface.Canvas)) {
-                            backingSurface.Canvas.Scale(scaleX, scaleY);
-                            backingSurface.Canvas.Translate(-(float)bounds.X, -(float)bounds.Y);
-                            return activePainter.DrawRetained(backingSurface.Canvas, painting, effectiveDamage, backdrop, nativeBackdrop).RunSafe()
-                                .Bind(drawLease => Try.lift(() => {
-                                    _ = backing.MarkInitialized();
-                                    using SKPaint copy = new() { BlendMode = SKBlendMode.Src };
-                                    drawableCanvas.Clear(SKColors.Transparent);
-                                    backingSurface.Draw(drawableCanvas, 0f, 0f, copy);
-                                    return Seq(inFlightSnapshotLease, drawLease);
-                                }).Run().MapFail(error => {
-                                    drawLease.Dispose();
-                                    return error;
-                                }));
-                        }
-                    });
-                }).MapFail(error => {
-                    inFlightSnapshotLease.Dispose();
+                ResourceLease snapshot = painting.Retain();
+                return currentDevice.AcquireBacking(_gpuBacking, backingKey, space).Bind(Prepared).MapFail(error => {
+                    snapshot.Dispose();
                     return error;
                 });
+
+                Fin<Seq<ResourceLease>> Prepared(GraphiteDevice.SceneBacking backing) {
+                    _gpuBacking = Some(backing);
+                    Seq<SKRect> effectiveDamage = backing.Initialized ? drawDamage : [];
+                    return backing.Surface.ToFin(Fault.Of(UIReason.Refused, backingKey)).Bind(Painted);
+
+                    Fin<Seq<ResourceLease>> Painted(SKSurface surface) {
+                        SKCanvas canvas = surface.Canvas;
+                        using SKAutoCanvasRestore restored = new(canvas);
+                        canvas.Scale(scaleX, scaleY);
+                        canvas.Translate(-(float)bounds.X, -(float)bounds.Y);
+                        return activePainter.DrawRetained(canvas, painting, effectiveDamage, backdrop, nativeBackdrop).RunSafe().Bind(Blit);
+
+                        Fin<Seq<ResourceLease>> Blit(ResourceLease drawn) {
+                            return Try.lift(Copied).Run().MapFail(error => {
+                                drawn.Dispose();
+                                return error;
+                            });
+
+                            Seq<ResourceLease> Copied() {
+                                using SKPaint copy = new() { BlendMode = SKBlendMode.Src };
+                                drawableCanvas.Clear(SKColors.Transparent);
+                                surface.Draw(drawableCanvas, 0f, 0f, copy);
+                                backing.Initialized = true;
+                                return Seq(snapshot, drawn);
+                            }
+                        }
+                    }
+                }
             }
 
             return Some(new GraphiteDevice.FrameWork(
@@ -499,15 +506,12 @@ internal sealed class AppKitPaneView : NSView {
         int width = (int)_metal.DrawableSize.Width;
         int height = (int)_metal.DrawableSize.Height;
         if (width <= 0 || height <= 0 || bounds.Width <= 0 || bounds.Height <= 0) return unit;
-        Option<FrameSnapshot> promoted = PromoteSnapshot();
-        if (promoted.IsNone) return unit;
-        FrameSnapshot snapshot = promoted.ValueUnsafe()!;
-        Painting painting = snapshot.Painting;
+        if (PromoteSnapshot().Map(static held => held.Painting).ValueUnsafe() is not { } painting) return unit;
         using ResourceLease snapshotLease = painting.Retain();
         (_, NSString spaceName, SKColorType color, SKColorSpace? space) = Formatted(painting.Extended);
         bool nativeBackdrop = _backdrop.IsSome;
         GraphiteDevice.BackingKey key = new(0L, width, height, color, spaceName.ToString(), painting.Extended, nativeBackdrop);
-        (SKSurface Surface, bool Initialized) backing = _cpuBacking
+        (SKSurface backing, bool initialized) = _cpuBacking
             .Filter(held => held.Key == key)
             .Map(static held => (held.Surface, held.Initialized))
             .IfNone(() => {
@@ -517,17 +521,17 @@ internal sealed class AppKitPaneView : NSView {
                 _cpuBacking = Some((key, created, false));
                 return (created, false);
             });
-        Seq<SKRect> effectiveDamage = _fullDamage || !backing.Initialized ? [] : _damage;
+        Seq<SKRect> effectiveDamage = _fullDamage || !initialized ? [] : _damage;
         float scaleX = width / (float)bounds.Width;
         float scaleY = height / (float)bounds.Height;
-        using (new SKAutoCanvasRestore(backing.Surface.Canvas)) {
-            backing.Surface.Canvas.Scale(scaleX, scaleY);
-            backing.Surface.Canvas.Translate(-(float)bounds.X, -(float)bounds.Y);
-            return painter(painting.Extended).DrawRetained(backing.Surface.Canvas, painting, effectiveDamage, None, nativeBackdrop).RunSafe()
-                .Bind(drawLease => {
+        using (new SKAutoCanvasRestore(backing.Canvas)) {
+            backing.Canvas.Scale(scaleX, scaleY);
+            backing.Canvas.Translate(-(float)bounds.X, -(float)bounds.Y);
+            return painter(painting.Extended).DrawRetained(backing.Canvas, painting, effectiveDamage, None, nativeBackdrop).RunSafe()
+                .Bind<Unit>(drawLease => {
                     using (drawLease) {
-                        _cpuBacking = Some((key, backing.Surface, true));
-                        using SKPixmap? pixmap = backing.Surface.PeekPixels();
+                        _cpuBacking = Some((key, backing, true));
+                        using SKPixmap? pixmap = backing.PeekPixels();
                         using CGColorSpace? colors = CGColorSpace.CreateWithName(spaceName);
                         if (pixmap is null || colors is null) return Fault.Of(UIReason.Refused, key);
                         using CGImage cg = CreateCgImage(pixmap, colors, painting.Extended);
@@ -541,7 +545,7 @@ internal sealed class AppKitPaneView : NSView {
                         layer.ContentsScale = _scale;
                         layer.Contents = cg;
                         (_dirty, _fullDamage, _damage) = (false, false, []);
-                        return FinSucc(unit);
+                        return unit;
                     }
                 });
         }
@@ -558,9 +562,9 @@ internal sealed class AppKitPaneView : NSView {
             colors, flags, provider, decode: null, shouldInterpolate: false, CGColorRenderingIntent.Default);
     }
 
-    private Option<FrameSnapshot> PromoteSnapshot() {
+    private Option<(Painting Painting, ResourceLease Lease)> PromoteSnapshot() {
         _pending.Iter(next => {
-            _current.Iter(static prior => prior.Dispose());
+            _current.Iter(static prior => prior.Lease.Dispose());
             _current = Some(next);
             _pending = None;
         });
@@ -1046,8 +1050,8 @@ internal sealed class AppKitPaneView : NSView {
             _released = true;
             DetachMetalLink();
             ignore(Entered(None));
-            _pending.Iter(static held => held.Dispose());
-            _current.Iter(static held => held.Dispose());
+            _pending.Iter(static held => held.Lease.Dispose());
+            _current.Iter(static held => held.Lease.Dispose());
             ReleaseBackings();
             _fallbackLayer.Iter(static layer => {
                 layer.RemoveFromSuperLayer();

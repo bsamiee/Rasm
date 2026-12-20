@@ -16,29 +16,14 @@ public sealed class GraphiteDevice : IDisposable {
     internal readonly record struct BackingKey(long DeviceGeneration, int Width, int Height, SKColorType Color, string SpaceName, bool Extended, bool NativeBackdrop);
 
     internal sealed class SceneBacking(BackingKey key, SKSurface surface) : IDisposable {
-        private Option<SKSurface> _surface = Some(surface);
-        private bool _initialized;
-
         internal BackingKey Key { get; } = key;
 
-        internal bool Initialized => _initialized;
-
-        internal Option<SKSurface> Surface => _surface;
-
-        internal Unit MarkInitialized() {
-            _initialized = true;
-            return unit;
-        }
-
-        internal Unit Reset() {
-            _initialized = false;
-            return unit;
-        }
+        internal bool Initialized { get; set; }
+        internal Option<SKSurface> Surface { get; private set; } = Some(surface);
 
         public void Dispose() {
-            Option<SKSurface> held = _surface;
-            _surface = None;
-            _initialized = false;
+            Option<SKSurface> held = Surface;
+            (Surface, Initialized) = (None, false);
             held.Iter(static surface => surface.Dispose());
         }
     }
@@ -115,7 +100,7 @@ public sealed class GraphiteDevice : IDisposable {
 
     internal Fin<SceneBacking> AcquireBacking(Option<SceneBacking> prior, BackingKey key, SKColorSpace? space)
         => prior.Filter(held => held.Key == key && held.Surface.IsSome).Match(
-            Some: static held => FinSucc(held),
+            Some: static held => held,
             None: () => {
                 prior.Iter(static held => held.Dispose());
                 return Try.lift(() => Optional(SKSurface.Create(Recorder, new SKImageInfo(key.Width, key.Height, key.Color, SKAlphaType.Premul, space))))
@@ -126,9 +111,8 @@ public sealed class GraphiteDevice : IDisposable {
 
     internal static Unit ReleaseBacking(Option<SceneBacking> backing) {
         if (backing.IsNone) return unit;
-        lock (s_gate) {
+        lock (s_gate)
             backing.Iter(static held => held.Dispose());
-        }
 
         return unit;
     }

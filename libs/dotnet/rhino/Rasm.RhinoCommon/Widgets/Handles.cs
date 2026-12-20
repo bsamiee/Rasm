@@ -153,6 +153,9 @@ public sealed record Handle(WidgetPart Grip) {
         Beside = Beside.Add((part with { Motions = Grip.Motions + part.Motions, Group = Grip.Group || Some(Grip) }).While(Grip.Shown.IfNone(1d))),
     };
 
+    public Handle Drawn(PartFrame frame, params Seq<Primitive> primitives)
+        => this with { Grip = Grip with { Frame = frame, Primitives = primitives, Motions = [] } };
+
     public Handle Drawn(GeometryBase shape) {
         WidgetPart drawn = Grip with {
             Role = shape is Point ? Grip.Role : WidgetRole.Edge,
@@ -434,10 +437,7 @@ public static class Handles {
             Ruled = false,
         };
         Scalar radius = drag.Mapped(value.Rows.ThrowIfFail()[0], value.Number()) / pointAt;
-        WidgetPart ring = Of(drag).Grip with {
-            Motions = [],
-            Frame = new PartFrame.Sized(plane),
-            Primitives = [new Primitive.Sector(Plane.WorldXY, radius, 0d, double.Tau)],
+        WidgetPart ring = Of(drag).Drawn(new PartFrame.Sized(plane), new Primitive.Sector(Plane.WorldXY, radius, 0d, double.Tau)).Grip with {
             Step = value,
         };
         return dashedBelow.Match(
@@ -464,10 +464,10 @@ public static class Handles {
         Seq<WidgetPart> middles = places.Map(static place => new WidgetPart { Frame = new PartFrame.Facing(place.Middle.IfNone(() => ScalarPoint.Of(place.Grip))) }).Strict();
         Seq<Scalar> covered = middles.Map(static middle => 1d - new Scalar.Seen(middle)).Strict();
         Scalar held = places.Fold((Scalar)0d, static (any, place) => any.Max(place.Grip.In(WidgetStyleState.Pressed)));
-        Scalar none = covered.Fold((Scalar)1d, static (all, behind) => all * behind);
+        Seq<Scalar> previous = covered.Scan((Scalar)1d, static (all, behind) => all * behind).Strict();
         return places.Map((place, index) => (place with { Beside = index is 0 ? place.Beside + middles : place.Beside }).While(
             place.Grip.In(WidgetStyleState.Pressed)
-                + (1d - held) * (covered.Take(index).Fold(1d - covered[index], static (free, behind) => free * behind) + (index is 0 ? none : (Scalar)0d)))).Strict();
+                + (1d - held) * (previous[index] * (1d - covered[index]) + (index is 0 ? previous[^1] : (Scalar)0d)))).Strict();
     }
 
     public static Seq<Handle> Together(Seq<Handle> row, Widget lit) {

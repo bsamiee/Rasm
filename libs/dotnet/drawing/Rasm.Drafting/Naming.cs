@@ -315,7 +315,7 @@ public sealed record StandardName : IComparable<StandardName> {
             None: () => toHashMap(Fields).Remove(field)));
 
     public Fin<StandardName> WithSequence(int value)
-        => Place.Match<Fin<StandardName>>(
+        => Place.Match(
             Some: place => {
                 int index = Standard.SequenceAt;
                 System.Range slot = _parts[index].Slot;

@@ -282,9 +282,12 @@ internal sealed record HostSurface(Compilation Compilation, ITypeSymbol Host, IL
     private bool? Exactness(ISymbol member, IParameterSymbol parameter)
         => (member, parameter.Type) switch {
             (IMethodSymbol { Arity: 0 }, { SpecialType: SpecialType.System_Delegate }) => false,
-            (IPropertySymbol { GetMethod: not null } property, INamedTypeSymbol { DelegateInvokeMethod: { Parameters.IsEmpty: true, ReturnsVoid: false } invoke })
+            (IPropertySymbol { GetMethod: { } getter } property,
+                INamedTypeSymbol { DelegateInvokeMethod: { Parameters.IsEmpty: true, ReturnsVoid: false, ReturnsByRef: false, ReturnsByRefReadonly: false } invoke })
+                when Visible(Compilation, getter)
                 => Spelling.Accepts(Compilation, property.Type, invoke.ReturnType) ? Spelling.Same(property.Type, invoke.ReturnType) : null,
-            (IPropertySymbol { GetMethod: not null } property, not INamedTypeSymbol { DelegateInvokeMethod: not null })
+            (IPropertySymbol { GetMethod: { } getter } property, not INamedTypeSymbol { DelegateInvokeMethod: not null })
+                when Visible(Compilation, getter)
                 => Spelling.Accepts(Compilation, property.Type, parameter.Type) ? Spelling.Same(property.Type, parameter.Type) : null,
             (IMethodSymbol { Arity: 0 } method, INamedTypeSymbol { DelegateInvokeMethod: { } invoke }) when Callable(method, invoke)
                 => Spelling.Same(method.ReturnType, invoke.ReturnType) && method.Parameters.Zip(invoke.Parameters, static (target, supplied) => Spelling.Same(target.Type, supplied.Type)).All(static exact => exact),
@@ -293,14 +296,16 @@ internal sealed record HostSurface(Compilation Compilation, ITypeSymbol Host, IL
 
     private bool Callable(IMethodSymbol method, IMethodSymbol invoke)
         => method.Parameters.Length == invoke.Parameters.Length
+            && method.ReturnsByRef == invoke.ReturnsByRef && method.ReturnsByRefReadonly == invoke.ReturnsByRefReadonly
             && (method.ReturnsVoid, invoke.ReturnsVoid) switch {
                 (true, true) => true,
+                (false, false) when method.ReturnsByRef || method.ReturnsByRefReadonly => Spelling.Same(method.ReturnType, invoke.ReturnType),
                 (false, false) => Spelling.Accepts(Compilation, method.ReturnType, invoke.ReturnType),
                 _ => false,
             }
             && method.Parameters.Zip(invoke.Parameters, (target, supplied) => target.RefKind == supplied.RefKind && target.RefKind switch {
-                RefKind.Ref or RefKind.Out => Spelling.Same(supplied.Type, target.Type),
-                _ => Spelling.Accepts(Compilation, supplied.Type, target.Type),
+                RefKind.None => Spelling.Accepts(Compilation, supplied.Type, target.Type),
+                _ => Spelling.Same(supplied.Type, target.Type),
             }).All(static fits => fits);
 
     // --- [OVERRIDES]

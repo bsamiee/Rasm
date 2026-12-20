@@ -30,7 +30,7 @@ internal sealed class LanguageExtSymbols(CompilationStart host, INamedTypeSymbol
     private readonly ConcurrentDictionary<string, ImmutableArray<IMethodSymbol>> _overloads = new(StringComparer.Ordinal);
     private readonly ImmutableArray<INamedTypeSymbol> _types = prelude is null
         ? []
-        : [.. prelude.ContainingNamespace.GetTypeMembers().SelectMany(static type => type.GetTypeMembers().Where(static nested => nested.IsExtension).Prepend(type))];
+        : [.. prelude.ContainingNamespace.GetTypeMembers().SelectMany(static type => type.GetTypeMembers().Where(static nested => nested.IsExtension).Append(type))];
 
     internal LanguageExtSymbols(CompilationStart host) : this(host, host.Type("T:LanguageExt.Prelude")) { }
 

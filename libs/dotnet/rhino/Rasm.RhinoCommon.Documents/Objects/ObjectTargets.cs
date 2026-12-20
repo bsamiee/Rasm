@@ -240,7 +240,7 @@ public closed record ObjectTarget {
     private static unsafe Fin<Seq<RhinoObject>> Read(RhinoDoc doc, ObjectEnumeratorSettings settings, Seq<int> layers = default) {
         Seq<int> indices = settings.LayerIndexFilter >= 0 ? Seq(settings.LayerIndexFilter) : layers;
         return Native.Available && settings is { ClassTypeFilter: null, NameFilter: "*", ViewportFilter: null or { ParentView: not null } }
-            ? Native.Pinned<int, Fin<Seq<uint>>>(indices, ptr => Native.Rows<uint, uint>(settings, identity, rows => {
+            ? Native.Pinned(indices, ptr => Native.Rows<uint, uint>(settings, identity, rows => {
                 rhino_object_filter query = new() {
                     layers = ptr,
                     layer_count = (nuint)indices.Count,

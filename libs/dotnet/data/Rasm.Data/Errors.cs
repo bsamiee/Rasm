@@ -63,7 +63,7 @@ public sealed partial class DataReason : IFaultReason {
             _ => false,
         };
 
-    internal static bool IsCancelled(Error error)
+    public static bool IsCancelled(Error error)
         => error switch {
             ManyErrors group => group.Errors.Exists(IsCancelled),
             Fault<DataReason> => false,

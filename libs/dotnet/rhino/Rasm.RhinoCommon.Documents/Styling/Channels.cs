@@ -169,7 +169,7 @@ public closed record SectionStyleChannel {
 
     public static IO<SectionStyleChannel> Read(ObjectAttributes attributes)
         => Scopes.Acquired(IO.lift(() => Optional(attributes.GetCustomSectionStyle()))).Map(custom =>
-            custom.Match<SectionStyleChannel>(
+            custom.Match(
                 Some: static style => new Custom(style),
                 None: () => attributes.SectionAttributesSource switch {
                     ObjectSectionAttributesSource.FromLayer => new ByLayer(),
@@ -226,7 +226,7 @@ public closed record MaterialLink {
     public sealed record SubObjectSlots(HashMap<ComponentIndex, Guid> Slots) : MaterialLink;
 
     public static IO<MaterialLink> Read(RhinoObject owner)
-        => IO.lift<MaterialLink>(() => owner.HasSubobjectMaterials
+        => IO.lift(() => owner.HasSubobjectMaterials
             ? new SubObjectSlots(toHashMap(Conversions.Rows(owner.SubobjectMaterialComponents)
                 .Choose(component => Optional(owner.GetRenderMaterial(component)).Map(material => (component, material.Id)))))
             : owner.Attributes.MaterialSource switch {

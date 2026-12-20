@@ -54,10 +54,10 @@ public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> 
         }).Cells;
         Seq<(Key Key, (Seq<TilePosition> Cells, float Height) Band)> bands = toSeq(cells.GroupAdjacent(static cell => cell.Band, (start, group) => {
             Seq<TilePosition> band = toSeq(group).Strict();
-            return (Grips.Keyed(start), (band, Extent(height, band.Max(static cell => cell.End) - start)));
+            return (Position(start), (band, Extent(height, band.Max(static cell => cell.End) - start)));
         })).Strict();
         HashMap<Key, (Seq<TilePosition> Cells, float Height)> byKey = toHashMap(bands);
-        Option<Key> anchor = Selection.Of(Chosen).Lead.Bind(lead => cells.Find(cell => cell.Key == lead)).Map(static cell => Grips.Keyed(cell.Band));
+        Option<Key> anchor = Selection.Of(Chosen).Lead.Bind(lead => cells.Find(cell => cell.Key == lead)).Map(static cell => Position(cell.Band));
         Part.Choose choose = new(cells.Map(static cell => cell.Key), Chosen);
         return choose.Drawn(member => new Scroll(PhysicalAxis.Vertical, new List(PhysicalAxis.Vertical, bands.Map(static band => band.Key),
             key => new Grid(tracks, byKey[key].Cells.Map(cell => member(Placed(cell, new SKSize(Extent(width, cell.Span.Columns), Extent(height, cell.Span.Rows)), context.Format), cell.Key))) {
@@ -71,6 +71,8 @@ public sealed record Board<T>(Seq<T> Items, Func<T, Item<T>> Face, Func<T, Key> 
         }.Grown());
 
         float Extent(float size, int count) => count * size + (count - 1) * gap;
+
+        static Key Position(int row) => new Key.Position((uint)row);
     }
 
     private View Placed(TilePosition cell, SKSize footprint, QuantityFormat format) {

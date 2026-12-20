@@ -112,6 +112,8 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public Option<Key> Hovered { get; }
 
+    public Option<Key> Captured { get; internal init; }
+
     internal Option<(Guid Viewport, Point2d Client)> Pointer { get; init; }
 
     public Option<Guid> PointerViewport
@@ -182,6 +184,8 @@ public sealed record WidgetState<TState> where TState : notnull {
 
     public bool Holds(Property<TState> property) => Observing(_scope.Held.Exists(held => held.Within(_scope.Keyed(property.Key))));
 
+    public bool Active(Property<TState> property) => Held ? Holds(property) : Hovered.Exists(key => key.Within(_scope.Keyed(property.Key)));
+
     internal Readout Reached<T>(Property<TState, T> property) where T : notnull
         => _scope.Targets.Choose(property.Read).Strict() switch {
             { Count: > 1 } values => values.Count(value => System.Collections.Generic.EqualityComparer<T>.Default.Equals(value, values[0])) switch {
@@ -237,11 +241,13 @@ public sealed record WidgetState<TState> where TState : notnull {
                 state => read(state).At(index),
                 (state, item) => write(state, read(state).Map((held, at) => at == index ? item : held).Strict()),
                 Some<Key>(new Key.Ordinal((uint)index))),
-            Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) { Inspecting = Inspecting, Pointer = Pointer, Transitions = Transitions });
+            Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) {
+            Inspecting = Inspecting, Pointer = Pointer, Captured = Captured, Transitions = Transitions,
+        });
 
     public WidgetState<TInner> Under<TInner>(Func<TState, Option<TInner>> read, Func<TState, TInner, Fin<TState>> write) where TInner : notnull
         => new(new WidgetState<TInner>.Lifted<TState>(_scope, read, write, None), Document, Units, Theme, Hovered, Session, _history, _shaping, _seen) {
-            Inspecting = Inspecting, Pointer = Pointer, Transitions = Transitions,
+            Inspecting = Inspecting, Pointer = Pointer, Captured = Captured, Transitions = Transitions,
         };
 
     // --- [SCOPES]

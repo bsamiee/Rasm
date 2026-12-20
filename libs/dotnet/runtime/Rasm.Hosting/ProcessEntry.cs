@@ -52,7 +52,7 @@ public static partial class ProcessEntry {
 
     public static ValueTask<int> RunAsync(TimeProvider time, Func<ProcessContext, IO<int>> program, ProcessOptions? options = null) {
         ProcessOptions selected = options ?? new();
-        return ValidatedName(selected).Match<ValueTask<int>>(
+        return ValidatedName(selected).Match(
             Succ: name => IO.liftVAsync(() => RunLifetimeAsync(time, program, selected, name)).Try().runFin.As()
                 .Map(outcome => outcome.IfFail(ReportStartup)).RunAsync(CancellationToken.None),
             Fail: static error => ValueTask.FromResult(ReportStartup(error)));

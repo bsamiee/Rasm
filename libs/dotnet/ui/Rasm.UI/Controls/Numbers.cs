@@ -455,7 +455,7 @@ internal sealed record Numbers<T>(Func<T, Seq<double>> Read, Func<T, Seq<double>
         Fin<string> Confirm(string text, Option<string> pending)
             => (bound.Value || bound.Reference).ToFin(Fault.Of(UIReason.Missing, bound.Key))
                 .Bind(value => format.Read(scale, Read(value), text))
-                .Bind<string>(parsed => {
+                .Bind(parsed => {
                     Seq<(double Number, Limit Stop)> limits = parsed.Map(number => (number, scale.Nearest(number)));
                     return limits.Choose(item => item.Stop.Refusal.Map(reason => Error.New(reason.Code,
                         Messages.Of(typeof(View).Assembly).Write(format.Culture, item.Number > item.Stop.At ? "Limit.Above" : "Limit.Below",

@@ -18,15 +18,17 @@ namespace Rasm.RhinoCommon.UI.Views;
 public sealed record ViewCatalog(Seq<HostView> Rows) {
     public Option<HelpTopic> Help { get; init; }
 
-    private static readonly Atom<Option<ViewCatalog>> s_loaded = Atom(Option<ViewCatalog>.None);
+    private static readonly AtomHashMap<Guid, ViewCatalog> s_loaded = AtomHashMap<Guid, ViewCatalog>();
 
-    internal static Fin<ViewCatalog> Current => s_loaded.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(ViewCatalog)));
+    internal static Fin<ViewCatalog> Current
+        => Session.Product.Bind(static product => s_loaded.Find(product).ToFin(Fault.Of(RhinoReason.Unavailable, product)));
 
     internal static IO<Unit> Load(ViewCatalog catalog)
-        => (from identified in IO.lift(catalog.Rows.Bind(Tree).Traverse(static view => Conversions.Identified(view.Identity)).As())
+        => (from owner in IO.lift(static () => Session.Product)
+            from identified in IO.lift(catalog.Rows.Bind(Tree).Traverse(static view => Conversions.Identified(view.Identity)).As())
             from registered in unless(RhinoApp.IsRunningHeadless, catalog.Registered).As()
-            from released in Scopes.Released(() => s_loaded.Swap(held => held.Exists(active => ReferenceEquals(active, catalog)) ? None : held))
-            from published in s_loaded.SwapIO(_ => Some(catalog))
+            from released in Scopes.Released(() => s_loaded.SwapKey(owner, current => current.Filter(held => !ReferenceEquals(held, catalog))))
+            from published in IO.lift(() => s_loaded.AddOrUpdate(owner, catalog))
             select unit).Scoped().OnMainThread;
 
     public static IO<Unit> ResetMessageBoxes

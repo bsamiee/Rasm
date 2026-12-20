@@ -200,10 +200,7 @@ internal sealed unsafe class DisplayList {
     }
 
     private T Settled<T>(Fin<T> outcome) where T : struct
-        => outcome.IfFail(error => {
-            _faults.Add(error);
-            return default;
-        });
+        => outcome.IfFail(error => Failing(error, default(T)));
 
     private uint First(Bound bound) => Run(bound).first;
 

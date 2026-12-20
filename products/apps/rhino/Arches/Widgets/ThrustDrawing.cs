@@ -301,7 +301,7 @@ internal static class ThrustDrawing {
         Joint bed = current.Governing.Joint;
         double third = (double)ThrustBand.MiddleThird;
         return Stroke(new Primitive.Path(arch.At(bed.Intrados), arch.At(bed.Extrados)), s_section with {
-            Stroke = Some<WidgetPaint>(s_ink),
+            Stroke = Some<WidgetPaint>(GuideDrawing.Active),
             Width = Some<Scalar>(1d),
             Opacity = Some(0.55d + 0.45d * strength),
         }) + Stroke(new Primitive.Path(arch.At(bed.At(-third)), arch.At(bed.At(third))), s_section with {
@@ -461,18 +461,23 @@ internal static class ThrustDrawing {
                 ViewportPlot focus = new(frame, points.Map((point, index) => new PlotPoint(point, (marks[index], captions[index]))).Strict()) {
                     Picking = new PlotPicking.Targets(),
                     Caption = (inspected.Bind(index => captions.At(index)).IfNone(hint),
-                        caption => Words(caption, margin, focused, text with { Ink = Some<WidgetPaint>(datum) }, leading: true)),
+                        caption => Words(caption, margin, focused, text with {
+                            Ink = Some<WidgetPaint>(inspected.IsSome ? GuideDrawing.Active : s_ink),
+                        }, leading: true)),
                 };
                 return new Widget(Seq(plate) + (axes + rule + segments + words).Map(part => part with { Frame = frame }))
                     + focus.Draw((point, index, near) => {
                         Standing.Bed bed = standing.Beds[index];
                         Scalar lit = inspected == Some(index) ? 1d : near;
+                        WidgetPaint ink = new WidgetPaint.Ramp(lit, [new GradientStop(0d, Ink(bed.Pressure)), new GradientStop(1d, GuideDrawing.Active)]);
                         WidgetPart spoke = Stroke(new Primitive.Path(pole, point.At), ray with {
-                            Stroke = Some<WidgetPaint>(Ink(bed.Pressure)),
+                            Stroke = Some(ink),
                             Width = Some(1d + lit),
                             Opacity = Some<Scalar>(0.65d + 0.35d * lit),
                         }).While(bed.IsBearing ? 1d : lit > 0d);
-                        return [spoke, marks[index] with { Style = MarkerStyle(bed.Pressure, bed.IsBearing, lit, s_chart) with { PickboxRadius = 11d } }];
+                        return [spoke, marks[index] with {
+                            Style = MarkerStyle(bed.Pressure, bed.IsBearing, lit, s_chart) with { Stroke = Some(ink), PickboxRadius = 11d },
+                        }];
                     });
             }
         }
@@ -508,18 +513,24 @@ internal static class ThrustDrawing {
             float h = (float)((height / 2d + breathingRoom) * dpi);
             SKRect Bounds(SKPoint at) => new(at.X - w, at.Y - h, at.X + w, at.Y + h);
             SKRect view = new(0f, (float)(24d * dpi), viewport.Size.Width, viewport.Size.Height);
-            float baseline = float.Lerp(face.Top, face.Bottom, 0.55f);
-            Seq<SKPoint> ends = [new(face.Right + w, baseline), new(face.Left - w, baseline)];
-            Seq<SKPoint> levels = [new(crown.X, face.Top - h - (float)(27d * dpi)), new(crown.X, face.Bottom + h)];
-            SKPoint opening = Screen(arch.Span.Frame.Origin + 0.4d * (arch.Top - arch.Span.Frame.Origin));
-            bool center = view.Contains(Bounds(opening)) && InOpening(Bounds(opening));
-            Seq<SKPoint> sites = row ? levels + ends : ends + levels;
-            Rhino.Geometry.Plane depth = new(arch.Top, viewport.CameraDirection);
-            return (center ? [opening, .. sites] : sites)
-                .Filter(at => view.Contains(Bounds(at)))
-                .Choose(at => viewport.GetFrustumLine(at.X, at.Y, out Line sight)
-                    && Rhino.Geometry.Intersect.Intersection.LinePlane(sight, depth, out double station) && station is >= 0d and <= 1d
-                        ? Some((sight.PointAt(station), Bounds(at))) : None).Head;
+            SKRect centers = SKRect.Inflate(view, -w, -h);
+            return centers.IsEmpty ? None : Placed();
+
+            Option<(Point3d Origin, SKRect Bounds)> Placed() {
+                float baseline = float.Clamp(float.Lerp(face.Top, face.Bottom, 0.55f), centers.Top, centers.Bottom);
+                float column = float.Clamp(crown.X, centers.Left, centers.Right);
+                Seq<SKPoint> ends = [new(face.Right + w, baseline), new(face.Left - w, baseline)];
+                Seq<SKPoint> levels = [new(column, face.Top - h - (float)(27d * dpi)), new(column, face.Bottom + h)];
+                SKPoint opening = Screen(arch.Span.Frame.Origin + 0.4d * (arch.Top - arch.Span.Frame.Origin));
+                bool center = view.Contains(Bounds(opening)) && InOpening(Bounds(opening));
+                Seq<SKPoint> sites = row ? levels + ends : ends + levels;
+                Rhino.Geometry.Plane depth = new(arch.Top, viewport.CameraDirection);
+                return (center ? [opening, .. sites] : sites)
+                    .Filter(at => view.Contains(Bounds(at)))
+                    .Choose(at => viewport.GetFrustumLine(at.X, at.Y, out Line sight)
+                        && Rhino.Geometry.Intersect.Intersection.LinePlane(sight, depth, out double station) && station is >= 0d and <= 1d
+                            ? Some((sight.PointAt(station), Bounds(at))) : None).Head;
+            }
         }
 
         bool InOpening(SKRect bounds) {

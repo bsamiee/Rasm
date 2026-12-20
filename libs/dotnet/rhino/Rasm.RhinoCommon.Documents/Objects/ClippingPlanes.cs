@@ -87,7 +87,7 @@ public static unsafe class ClippingPlanes {
                         .ToFin(Fault.Of(RhinoReason.Declined, nameof(ClippingPlaneSurface))))
                         .Bind(id => steps.IsEmpty
                             ? IO.pure(id)
-                            : ObjectEdits.Edit<ClippingPlaneSurface>(doc, new ObjectTarget.Ids([id]), _ => steps, Some(ObjectModes.Ignored)).Map(_ => id))),
+                            : ObjectEdits.Edit(doc, new ObjectTarget.Ids([id]), _ => steps, Some(ObjectModes.Ignored)).Map(_ => id))),
                 new Redraw.Silent()).Map(static committed => committed.Value)
             select created).OnMainThread;
 

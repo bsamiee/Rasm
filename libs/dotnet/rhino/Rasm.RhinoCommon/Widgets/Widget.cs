@@ -7,6 +7,7 @@ using Rasm.RhinoCommon.Input;
 using Rasm.RhinoCommon.UI.Styling;
 using Rasm.RhinoCommon.Viewport;
 using Rasm.RhinoCommon.Widgets.Hosts;
+using Rasm.Traversals;
 using Rasm.UI.Editing;
 using Rasm.UI.Editing.Properties;
 using Rasm.UI.Interfaces;
@@ -31,8 +32,9 @@ public sealed record Widget(params Seq<WidgetPart> Parts) : Monoid<Widget> {
     public bool Output { get; init; }
     internal Seq<(Guid View, System.Drawing.RectangleF Bounds, StateEdit Close)> Menus { get; init; }
     internal Seq<Sample> Samples { get; init; }
+    internal bool AwaitingSamples { get; init; }
 
-    internal sealed record Sample(object Identity, IO<object> Work, Option<object> Ready, Func<Option<object>, Widget> Project);
+    internal sealed record Sample((Type Type, object Identity) Key, IO<object> Work, Option<object> Ready, Func<Option<object>, Widget> Project);
 
     public static Widget Empty { get; } = new();
 
@@ -194,6 +196,7 @@ public closed record WidgetSource<TState> where TState : notnull {
         internal Atom<bool> Inspecting { get; } = Atom(value: false);
         internal Atom<Option<(Guid Viewport, Point2d Client)>> Pointer { get; } = Atom(Option<(Guid, Point2d)>.None);
         public Atom<Option<Key>> Hovered { get; init; } = Atom(Option<Key>.None);
+        internal Atom<Option<Key>> Captured { get; } = Atom(Option<Key>.None);
         internal Atom<Option<Key>>? SceneHover { get; init; }
         internal Atom<Option<Key>> ObservedHover => SceneHover ?? Hovered;
         public Atom<Option<SessionView>> Session { get; init; } = Atom(Option<SessionView>.None);
@@ -283,9 +286,9 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
 
     internal IO<ShownWidget> Shown(WidgetSource<TState>.State stated, RhinoDoc document, Store<TState> store)
         => (from started in IO.lift(() => Optional(Clock).Map(static clock => (Clock: clock, Stamp: clock.GetTimestamp())))
-            from made in atomIO(HashMap<object, (Seq<GeometryBase> Shapes, Option<object> Value)>())
+            from made in IO.lift(static () => Ref(HashMap<(Type, object), (Seq<GeometryBase> Shapes, Option<object> Value)>()))
             let source = stated with { Together = store.Together }
-            from running in atomIO(HashMap<object, ForkIO<Unit>>())
+            from running in atomIO(HashMap<(Type, object), ForkIO<Unit>>())
             from retired in IO.lift(static () => Ref(Seq<GeometryBase>()))
             from released in Scopes.Released(() => (toSeq(made.Value.Values).Bind(static product => product.Shapes) + retired.Value).Iter(static geometry => geometry.Dispose()))
             let sweep = retired.Exchange(static _ => []).Bind(held => IO.lift(() => held.Iter(static geometry => geometry.Dispose()))).OnMainThread
@@ -362,10 +365,10 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
                     : unitIO))
                 : unitIO
             from pressed in Answered(document, source.Source, store)
+            from published in refreshed
             select hosted.Shown with {
                 Pictures = sampled,
                 Refreshed = store.Refresh() >> hosted.Refreshed,
-                IsAdopting = () => hosted.Shown.IsAdopting() || running.Value.Keys.Any(identity => !made.Value.ContainsKey(identity)),
                 Together = store.Together
             }).OnMainThread;
 
@@ -377,7 +380,8 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
         Shaping shaping,
         Atom<Option<SolvedTheme>> hosting,
         WidgetMotion transitions,
-        (Atom<HashMap<object, (Seq<GeometryBase> Shapes, Option<object> Value)>> Made, Atom<HashMap<object, ForkIO<Unit>>> Running, Ref<Seq<GeometryBase>> Retired) builds,
+        (Ref<HashMap<(Type, object), (Seq<GeometryBase> Shapes, Option<object> Value)>> Made, Atom<HashMap<(Type, object), ForkIO<Unit>>> Running,
+            Ref<Seq<GeometryBase>> Retired) builds,
         IO<Unit> refreshed,
         Option<Transform> motion,
         Widget echo)
@@ -391,11 +395,12 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
            from interfaced in source.Theme.ValueIO
            from hosted in hosting.ValueIO
            from hovered in source.Hovered.ValueIO
+           from captured in source.Captured.ValueIO
            from pointer in source.Pointer.ValueIO
            from inspecting in source.Inspecting.ValueIO
            from session in source.Session.ValueIO
            let state = new WidgetState<TState>(snapshot, source.Source.Write, document, units, interfaced | hosted, hovered, session, history, shaping) {
-               Inspecting = inspecting, Pointer = pointer, Transitions = transitions,
+               Inspecting = inspecting, Pointer = pointer, Captured = snapshot.Held.Bind(_ => captured), Transitions = transitions,
            }
            from moving in (from transform in motion
                            from draw in Transforming
@@ -434,47 +439,58 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
     private static IO<Widget> Built(
         Widget widget,
         Tolerances tolerances,
-        (Atom<HashMap<object, (Seq<GeometryBase> Shapes, Option<object> Value)>> Made, Atom<HashMap<object, ForkIO<Unit>>> Running, Ref<Seq<GeometryBase>> Retired) builds,
+        (Ref<HashMap<(Type, object), (Seq<GeometryBase> Shapes, Option<object> Value)>> Made, Atom<HashMap<(Type, object), ForkIO<Unit>>> Running,
+            Ref<Seq<GeometryBase>> Retired) builds,
         IO<Unit> refreshed)
-        => from cached in builds.Made.ValueIO
-           let expanded = Expanded(widget, cached, HashSet<object>())
+        => from cached in IO.lift(() => builds.Made.Value)
+           let expanded = Expanded(widget, cached, HashSet<(Type, object)>())
            let displayed = expanded.Drawing
            let shapes = displayed.Parts.Bind(static part => part.Primitives).Choose(static primitive => Optional(primitive as Primitive.Built))
-           let jobs = expanded.Samples.Map(static sample => (sample.Identity, Work: sample.Work.Map(static value => (Shapes: Seq<GeometryBase>(), Value: Some(value)))))
-               + shapes.Map(built => (built.Identity, Work: built.Make(new Conditions(tolerances) { Fidelity = Fidelity.Draft })
-                   .Map(static made => (Shapes: made, Value: Option<object>.None))))
-           let wanted = toSeq(jobs.DistinctBy(static job => job.Identity))
-           let identities = toHashSet(wanted.Map(static job => job.Identity))
-           let ready = toHashMap(toSeq(expanded.Samples.Filter(sample => !cached.ContainsKey(sample.Identity)).DistinctBy(static sample => sample.Identity))
-               .Choose(static sample => sample.Ready.Map(value => (sample.Identity, (Shapes: Seq<GeometryBase>(), Value: Some(value))))))
-           from stale in builds.Running.ValueIO.Map(running => toSeq(running.AsIterable()).Filter(row => !identities.Contains(row.Key)))
+           let conditions = new Conditions(tolerances) { Fidelity = Fidelity.Draft }
+           let jobs = expanded.Samples.Map(static sample => (sample.Key, Work: sample.Work.Map(static value => (Shapes: Seq<GeometryBase>(), Value: Some(value)))))
+               + shapes.Map(built => (Key: (Type: typeof(Primitive.Built), built.Identity), Work: IO.lift(() => built.Make(conditions)).Flatten()
+                   .Map(static made => (Shapes: made.Strict(), Value: Option<object>.None))))
+           let wanted = toSeq(jobs.DistinctBy(static job => job.Key)).Strict()
+           let identities = toHashSet(wanted.Map(static job => job.Key))
+           let ready = toHashMap(toSeq(expanded.Samples.DistinctBy(static sample => sample.Key))
+               .Choose(static sample => sample.Ready.Map(value => (sample.Key, (Shapes: Seq<GeometryBase>(), Value: Some(value))))))
+           from running in builds.Running.ValueIO
+           let stale = toSeq(running.AsIterable()).Filter(row => !identities.Contains(row.Key)).Strict()
            from cancelled in stale.Traverse(static row => row.Value.Cancel).As()
-           from forked in wanted.Filter(job => !cached.ContainsKey(job.Identity) && !ready.ContainsKey(job.Identity) && !builds.Running.Value.ContainsKey(job.Identity))
-               .Traverse(job => Scopes.Forked(job.Work.Bind(product => builds.Made.SwapIO(made => made.AddOrUpdate(job.Identity, product))).Bind(_ => refreshed))
-                   .Map(fork => (job.Identity, Fork: fork)))
-               .As()
-           from tracked in builds.Running.SwapIO(running => forked.Fold(running.RemoveRange(stale.Map(static row => row.Key)),
-               static (held, row) => held.AddOrUpdate(row.Identity, row.Fork)))
-           let expired = toSeq(cached.AsIterable()).Filter(row => !identities.Contains(row.Key))
-           from kept in builds.Made.SwapIO(held => held.AddOrUpdateRange(ready.AsIterable()).RemoveRange(expired.Map(static row => row.Key)))
-           from retiring in builds.Retired.Exchange(held => held + expired.Bind(static row => row.Value.Shapes))
+           from prior in builds.Made.Exchange(held => held.Filter((key, _) => identities.Contains(key)))
+           from retiring in builds.Retired.Exchange(held => held + toSeq(prior.AsIterable()).Filter(row => !identities.Contains(row.Key))
+               .Bind(static row => row.Value.Shapes))
+           from forked in wanted.Filter(job => !prior.ContainsKey(job.Key) && !ready.ContainsKey(job.Key) && !running.ContainsKey(job.Key))
+               .MapM(job => Forked(job, builds.Made, refreshed))
+           from tracked in builds.Running.SwapIO(active => active.RemoveRange(stale.Map(static row => row.Key))
+               .AddOrUpdateRange(forked))
            select displayed with {
                Samples = [],
+               AwaitingSamples = wanted.Exists(job => !cached.ContainsKey(job.Key) && !ready.ContainsKey(job.Key)),
                Parts = displayed.Parts.Map(part => part with {
                    Primitives = part.Primitives.Bind(primitive => primitive switch {
-                       Primitive.Built { Identity: var identity } => cached.Find(identity).Map(static product => product.Shapes).IfNone(Seq<GeometryBase>())
+                       Primitive.Built { Identity: var identity } => cached.Find((typeof(Primitive.Built), identity)).Map(static product => product.Shapes).IfNone(Seq<GeometryBase>())
                            .Map(static geometry => (Primitive)new Primitive.Geometry(geometry)),
                        _ => Seq(primitive),
                    }),
                }).Strict(),
            };
 
+    private static IO<((Type Type, object Identity) Key, ForkIO<Unit> Fork)> Forked(
+        ((Type Type, object Identity) Key, IO<(Seq<GeometryBase> Shapes, Option<object> Value)> Work) job,
+        Ref<HashMap<(Type, object), (Seq<GeometryBase> Shapes, Option<object> Value)>> results, IO<Unit> refreshed)
+        => Scopes.Forked(job.Work.Ensuring(outcome => results.Exchange(held => held.AddOrUpdate(job.Key, outcome.IfFail(default((Seq<GeometryBase>, Option<object>)))))
+            .Map(unit) >> IO.lift(() => outcome.Match(
+                Succ: static _ => unit,
+                Fail: static error => error.Is(Errors.Cancelled) ? unit : Session.Failed(error, nameof(Widget.Deferred)))) >> refreshed)
+            .Try().runFin.As().Map(unit)).Map(fork => (job.Key, fork));
+
     private static (Widget Drawing, Seq<Widget.Sample> Samples) Expanded(Widget widget,
-        HashMap<object, (Seq<GeometryBase> Shapes, Option<object> Value)> cached, HashSet<object> path)
-        => widget.Samples.Filter(sample => !path.Contains(sample.Identity)).Fold((Drawing: widget with { Samples = [] }, Samples: Seq<Widget.Sample>()),
+        HashMap<(Type, object), (Seq<GeometryBase> Shapes, Option<object> Value)> cached, HashSet<(Type, object)> path)
+        => widget.Samples.Filter(sample => !path.Contains(sample.Key)).Fold((Drawing: widget with { Samples = [] }, Samples: Seq<Widget.Sample>()),
             (current, sample) => {
-                (Widget drawing, Seq<Widget.Sample> samples) = Expanded(sample.Project(cached.Find(sample.Identity).Bind(static held => held.Value) | sample.Ready),
-                    cached, path.Add(sample.Identity));
+                (Widget drawing, Seq<Widget.Sample> samples) = Expanded(sample.Project(cached.Find(sample.Key).Bind(static held => held.Value) | sample.Ready),
+                    cached, path.Add(sample.Key));
                 return (current.Drawing + drawing, current.Samples.Add(sample) + samples);
             });
 
@@ -512,12 +528,7 @@ public sealed record WidgetDefinition<TState>(Func<WidgetState<TState>, Widget> 
             .PerTurn().Within(frames => motion.SwapIO(_ => frames.Last.Filter(static frame => !frame.IsIdentity)).Map(unit));
 
     private static IO<Widget> Moving(RhinoDoc document, WidgetHost.Overlay host, Func<RhinoViewport, Widget> draw)
-        => Viewports.Resolve(document, host.View switch {
-            ViewScope.Every => new ViewportSet.Every(ViewTypeFilter.All, Details: true),
-            ViewScope.Active => new ViewportSet.One(new ViewportTarget.Active()),
-            ViewScope.One { Target: var target } => new ViewportSet.One(target),
-        }).Map(views => Monoid.combine(views.Filter(view => host.Viewports.ForAll(shows => shows(view.View)))
-            .Map(view => draw(view.Viewport).In(view.Viewport)))).Bracket();
+        => WidgetHost.Resolve(host, document).Map(views => Monoid.combine(views.Map(view => draw(view.Viewport).In(view.Viewport)))).Bracket();
 
     private static IO<Unit> Witness(Store<TState> store, Atom<Widget> visible, RhinoDoc document, TimingCurve leave, Func<TState, TState, Widget> draw)
         => from first in store.Now
@@ -624,14 +635,15 @@ public sealed record WidgetRequest<TState>(WidgetDefinition<TState> Definition, 
 
     private IO<T> Held<T>(RhinoDoc doc, Asked<T> asked, Func<TState, IO<T>> answered, Property<TState> value, ShownWidget shown)
         => from widget in shown.Defined
-           from held in IO.lift((from part in widget.Parts.Find(part => part.Keyed == Some(value.Key) && part.Input is PartInput.Hold)
-                                 from bound in part.Input.Held
-                                 from drag in part.Held(doc, ScalarScope.Still, PickMoment.Press, shown.Together)
-                                 select (Part: part, Bound: bound, drag.Request, drag.Commit)).ToFin(Fault.Of(RhinoReason.Missing, value.Key)))
-           from begun in shown.Together(held.Part.Moved(ScalarScope.Still, held.Part.Anchor(ScalarScope.Still), EditPhase.Begin))
+           from target in IO.lift((from part in widget.Parts.Find(part => part.Keyed == Some(value.Key) && part.Input is PartInput.Hold)
+                                   from bound in part.Input.Held
+                                   select (Part: part, Bound: bound)).ToFin(Fault.Of(RhinoReason.Missing, value.Key)))
+           from requested in target.Part.Held(doc, ScalarScope.Still, PickMoment.Press, shown.Together)
+           from held in IO.lift(requested.ToFin(Fault.Of(RhinoReason.Missing, value.Key)))
+           from begun in shown.Together(target.Part.Moved(ScalarScope.Still, target.Part.Anchor(ScalarScope.Still), EditPhase.Begin))
            from answer in held.Request.Ask(
                doc,
-               asked with { Accepts = asked.Accepts with { Values = asked.Accepts.Values + held.Bound.Read(new Typing<T>(held.Bound, Now.Bind(answered))) } },
+               asked with { Accepts = asked.Accepts with { Values = asked.Accepts.Values + target.Bound.Read(new Typing<T>(target.Bound, Now.Bind(answered))) } },
                pick => held.Commit(pick).Bind(_ => Now).Bind(answered))
            select answer;
 

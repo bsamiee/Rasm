@@ -65,8 +65,9 @@ internal static class ArchParts {
             && group == s_stone ? Some((int)index) : None);
 
     internal static Option<int> HoveredBed(WidgetState<ArchState> widget) {
-        return widget.Hovered.Bind(key => key is Key.Path { Segments: [.., Key.Ordinal { Index: <= int.MaxValue and var index }] }
-            && HoveredStone(widget.Hovered).IsNone ? widget.Value.Arch.Ring.Bind(ring => Bed(key, (int)index, ring.Count)) : None);
+        Option<Key> target = widget.Held ? widget.Captured | widget.Hovered : widget.Hovered;
+        return HoveredStone(target).IsNone ? target.Bind(key => key is Key.Path { Segments: [.., Key.Ordinal { Index: <= int.MaxValue and var index }] }
+            ? widget.Value.Arch.Ring.Bind(ring => Bed(key, (int)index, ring.Count)) : None) : None;
 
         Option<int> Bed(Key key, int selected, int count) => key switch {
             _ when key.Within(widget.Of(ArchGuides.Foot).Key) => Some(selected is 0 ? 0 : count),
@@ -158,12 +159,14 @@ internal static class ArchParts {
         (Ray3d ray, Line bar) = ArchGuides.StiltGuide(arch);
         Point3d middle = bar.PointAt(0.5d);
         return [
-            Handles.Along(stilt, ray).Gripped(grip => grip with {
-                Rank = 5, Role = WidgetRole.Edge, Frame = new PartFrame.Model(Plane.WorldXY with { Origin = middle }), Motions = [],
-                Primitives = [new Primitive.Path(Point3d.Origin + (bar.From - middle), Point3d.Origin + (bar.To - middle))],
-                Style = grip.Style with { PickboxRadius = 7d, Reveal = WidgetReveal.Near(18d) },
-                Shown = Some(Fits(grip, arch, 0.88d, 44d)),
-            }),
+            Handles.Along(stilt, ray)
+                .Drawn(new PartFrame.Model(Plane.WorldXY with { Origin = middle }),
+                    new Primitive.Path(Point3d.Origin + (bar.From - middle), Point3d.Origin + (bar.To - middle)))
+                .Gripped(grip => grip with {
+                    Rank = 5, Role = WidgetRole.Edge,
+                    Style = grip.Style with { PickboxRadius = 7d, Reveal = WidgetReveal.Near(18d) },
+                    Shown = Some(Fits(grip, arch, 0.88d, 44d)),
+                }),
         ];
     }) with {
         Matched = Matches(static (arch, other) => Caught(other.Facing.PointAt(other.Length / 2d, 0d), arch.Facing.PointAt(-arch.Length / 2d, 0d), 1.4d, Mark.Drawn)),
@@ -208,8 +211,8 @@ internal static class ArchParts {
             return Handles.Of(pull.Times(taper)) with { Beside = [inside, outside] };
         }).IfNone(() => Handles.Of(pull));
         return [
-            handle.Gripped(grip => grip with {
-                Rank = 6, Role = WidgetRole.Edge, Frame = new PartFrame.Model(Plane.WorldXY with { Origin = gripOrigin }), Motions = [], Primitives = [edge],
+            handle.Drawn(new PartFrame.Model(Plane.WorldXY with { Origin = gripOrigin }), edge).Gripped(grip => grip with {
+                Rank = 6, Role = WidgetRole.Edge,
                 Style = grip.Style with { PickboxRadius = section.IsSome ? 7d : 8d, Reveal = WidgetReveal.Near(18d) },
                 Scroll = state.Value.Arch.Ring.Map<Bound>(_ => state.Of(ArchGuides.Count)), Tooltip = section.IsSome ? "Drag to size the ring · Scroll for stones · N types count" : "Pull outward to add stones",
                 Readout = grip.Readout.Map(readout => section.IsSome
@@ -322,15 +325,14 @@ internal static class ArchParts {
     private static Handle BedGrip(Bound value, Rail rail, Line bed, int rank, double thickness) {
         Point3d middle = bed.PointAt(0.5d);
         Vector3d half = bed.Direction / 2d;
-        return Handles.Of(new Motion.Along(value, rail)).Gripped(grip => grip with {
-            Role = WidgetRole.Edge,
-            Frame = new PartFrame.Model(Plane.WorldXY with { Origin = middle }),
-            Motions = [],
-            Primitives = [new Primitive.Path(Point3d.Origin - half, Point3d.Origin + half)],
-            Rank = rank,
-            Style = grip.Style with { PickboxRadius = 6d, Reveal = WidgetReveal.Near(15d) },
-            Shown = Some(thickness >= 9d * new Scalar.PointAt(grip)),
-        });
+        return Handles.Of(new Motion.Along(value, rail))
+            .Drawn(new PartFrame.Model(Plane.WorldXY with { Origin = middle }), new Primitive.Path(Point3d.Origin - half, Point3d.Origin + half))
+            .Gripped(grip => grip with {
+                Role = WidgetRole.Edge,
+                Rank = rank,
+                Style = grip.Style with { PickboxRadius = 6d, Reveal = WidgetReveal.Near(15d) },
+                Shown = Some(thickness >= 9d * new Scalar.PointAt(grip)),
+            });
     }
 
     private static readonly Handle<ArchState> s_stones = RingPart(ArchGuides.Thrust, static (_, arch, section, state) => {

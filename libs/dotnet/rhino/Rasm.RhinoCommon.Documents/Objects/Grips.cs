@@ -151,7 +151,7 @@ public static unsafe class Grips {
         => (from valid in IO.lift(() => Conversions.Known(commit))
             from found in owners.In(doc)
             let ids = found.Map(static owner => owner.Id).Strict()
-            from committed in IO.lift(() => Native.Pinned<Guid, Fin<Seq<Guid>>>(
+            from committed in IO.lift(() => Native.Pinned(
                 ids,
                 objects => Native.Rows<Guid, Guid>(
                     valid, static id => id, rows => DocumentNative.rhino_grips_commit(doc.RuntimeSerialNumber, objects, (nuint)ids.Count, (rhino_grip_commit)valid, *rows))))
@@ -177,7 +177,7 @@ public static unsafe class Grips {
     }
 
     public static IO<Unit> Drag(RhinoDoc doc, Seq<GripReference> grips, (Vector3d By, Line Pointer, Guid Viewport) motion)
-        => PerOwner(doc, grips, (owner, held) => Native.Pinned<int, Fin<byte>>(held, indices => Native.Value<byte>((owner.id, motion), _ => {
+        => PerOwner(doc, grips, (owner, held) => Native.Pinned(held, indices => Native.Value<byte>((owner.id, motion), _ => {
             rhino_grip_drag drag = new() {
                 owner = owner,
                 grips = indices,
@@ -201,19 +201,26 @@ public static unsafe class Grips {
                 Point3d location => IO.lift(Fault.Unless(location.IsValid, RhinoReason.Invalid, location).Map(_ => origins.Map(_ => location))),
                 SpaceMorph morph => IO.lift(() => origins.Map(morph.MorphPoint)),
                 Func<Seq<Point3d>, IO<Seq<Point3d>>> map => origins.IsEmpty ? IO.pure(origins) : map(origins),
+                null => IO.fail<Seq<Point3d>>(Fault.Of(RhinoReason.Invalid, nameof(motion))),
             };
-            return placement.Bind(mapped => IO.lift(() => {
+
+            Fin<Seq<GripObject>> ResolveCurrent() => serials.IsEmpty ? resolved : Resolved(doc, grips);
+
+            Fin<Unit> Apply(Seq<Point3d> mapped) {
                 Seq<Point3d> points = mapped.Strict();
                 return from matched in Fault.Unless(points.Count == resolved.Count, RhinoReason.Mismatched, (points.Count, resolved.Count))
                        from valid in Calls.Each(points, static (point, index) => Fault.Unless(point.IsValid, RhinoReason.Invalid, point, index))
-                       from current in serials.IsEmpty ? Fin.Succ(resolved) : Resolved(doc, grips)
+                       from current in ResolveCurrent()
                        from active in Fault.Unless(serials.IsEmpty || current.Map(static grip => grip.RuntimeSerialNumber) == serials, RhinoReason.Missing, grips)
                        select motion switch {
                            Transform transform => current.Iter(grip => grip.Move(transform)),
                            Vector3d delta => current.Iter(grip => grip.Move(delta)),
-                           _ => current.Zip(points).Iter(static target => target.First.Move(target.Second)),
+                           Point3d or SpaceMorph or Func<Seq<Point3d>, IO<Seq<Point3d>>> => current.Zip(points).Iter(static target => target.First.Move(target.Second)),
+                           null => unit,
                        };
-            }).OnMainThread);
+            }
+
+            return placement.Bind(mapped => IO.lift(() => Apply(mapped)).OnMainThread);
         }).OnMainThread;
 
     public static IO<Unit> UndoMove(RhinoDoc doc, Seq<GripReference> grips)
@@ -224,7 +231,7 @@ public static unsafe class Grips {
             ? unitIO.OnMainThread
             : Commits.Commit(doc, nameof(Delete),
                 PerOwner(doc, grips, (owner, held) => Native.Available
-                    ? Native.Pinned<int, Fin<byte>>(held, indices => Native.Value<byte>(owner.id, _ => DocumentNative.rhino_grips_delete(owner, indices, (nuint)held.Count)))
+                    ? Native.Pinned(held, indices => Native.Value<byte>(owner.id, _ => DocumentNative.rhino_grips_delete(owner, indices, (nuint)held.Count)))
                         .Map(static _ => unit)
                     : Conversions.Required(doc.Objects.FindId(owner.id), subject: owner.id)
                         .Bind(found => Fault.Unless(doc.Objects.DeleteGrips(found, held) > 0, RhinoReason.Declined, owner.id))),

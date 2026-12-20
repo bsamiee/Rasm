@@ -307,7 +307,7 @@ public sealed class InterfaceSession<TState> : IDisposable where TState : notnul
                (InputEvent.Pressed, true) => Unchanged(released.Next with { Pending = None }),
                (InputEvent.Released, true)
                    or (InputEvent.Pointer or InputEvent.Hover or InputEvent.Scroll or InputEvent.Magnify or InputEvent.Rotate or InputEvent.Composed or InputEvent.Inserted
-                       or InputEvent.Unfocused or InputEvent.FocusRequested or InputEvent.ScrollPosition or InputEvent.Assign
+                       or InputEvent.Unfocused or InputEvent.FocusRequested or InputEvent.SelectText or InputEvent.ScrollPosition or InputEvent.Assign
                        or InputEvent.Drop or InputEvent.Perform or InputEvent.Pasted or InputEvent.Picked, _) => Unchanged(released.Next),
            }
            select (answered.Next, settled.Dispatch.Combine(released.Dispatch).Combine(answered.Dispatch));

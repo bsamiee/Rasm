@@ -286,7 +286,7 @@ public sealed record CustomObjectDefinition<T>(
     private IO<Seq<RhinoObject>> ConstructParts(RhinoDoc doc, T state, Option<Fidelity> fidelity = default)
         => (from tolerances in Tolerances.Read(doc, Space.Model)
             let conditions = fidelity.Fold(new Conditions(tolerances), static (current, held) => current with { Fidelity = held })
-            from accepted in IO.lift(() => Accept.Match<Fin<T>>(Some: accept => accept(conditions, state), None: () => state))
+            from accepted in IO.lift(() => Accept.Match(Some: accept => accept(conditions, state), None: () => state))
             from encoded in IO.lift(() => Codec.ToDictionary(accepted))
             from shapes in Scopes.Acquired(Parts.Match(Some: parts => parts(conditions, accepted), None: () => Build(conditions, accepted).Map(static shape => Seq(shape))))
             from present in IO.lift(Fault.Unless(!shapes.IsEmpty, RhinoReason.Missing, Codec.Name))

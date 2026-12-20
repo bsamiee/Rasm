@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Globalization;
+using Eto.Forms;
 using Grasshopper2.Components;
 using Grasshopper2.Data;
 using Grasshopper2.Data.Meta;
@@ -65,7 +66,7 @@ public abstract record Port {
 
     internal abstract Fin<object?> Read(Solving at);
 
-    internal abstract Option<BarItem> Row(IDocumentObject owner);
+    internal abstract Option<BarControl> Row(IDocumentObject owner);
 
     internal bool Reaches(Type owner, Seq<string> chain)
         => !chain.IsEmpty && MemberPaths.Exists(path => path.Count - chain.Count is >= 0 and var start
@@ -142,12 +143,12 @@ public sealed record Port<T> : Port where T : notnull {
         };
     }
 
-    internal override Option<BarItem> Row(IDocumentObject owner)
+    internal override Option<BarControl> Row(IDocumentObject owner)
         => Placement is Placement.Panel
             ? Default.Bind(fallback => Session.Run(ObjectValue.Of(owner, Key, fallback, Nomen).Read).ToOption()).Bind(current => Faced(owner, current))
             : None;
 
-    private Option<BarItem> Faced(IDocumentObject owner, T current) {
+    private Option<BarControl> Faced(IDocumentObject owner, T current) {
         Fin<T> Read() => Session.Run(ObjectValue.Of(owner, Key, Default.IfNone(current), Nomen).Read);
         Fin<T> Write(T value, Func<T, bool> matches, Guid gesture) => from latest in Read()
                                                                       from unchanged in Fault.Unless(matches(latest), RhinoReason.Declined, Key)
@@ -161,11 +162,13 @@ public sealed record Port<T> : Port where T : notnull {
             ? typed.Presets
             : TypeDefinition.Declared<T>().Map(static defined => defined.Presets).IfNone([]);
         return current switch {
-            bool state => Some<BarItem>(Toggled(value => (bool)(object)Changed((T)(object)value, Guid.NewGuid()), state)),
-            _ when !presets.IsEmpty => Some<BarItem>(Chosen(value => Changed(value, Guid.NewGuid()), current, presets)),
-            _ => Slid(Read, Changed, current) || Typed(Read, (value, matches) => Write(value, matches, Guid.NewGuid()), current),
+            bool state => Some(Barred(Toggled(value => (bool)(object)Changed((T)(object)value, Guid.NewGuid()), state))),
+            _ when !presets.IsEmpty => Some(Barred(Chosen(value => Changed(value, Guid.NewGuid()), current, presets))),
+            _ => Slid(Read, Changed, current) || Typed(Read, (value, matches) => Write(value, matches, Guid.NewGuid()), current).Map(Barred),
         };
     }
+
+    private static BarControl Barred(BarItem row) => new(new Bar(row) { Style = BarStyle.Default.WithoutCategories() });
 
     private RadioToggle Toggled(Func<bool, bool> write, bool current) {
         Atom<bool> shown = Atom(current);
@@ -188,22 +191,26 @@ public sealed record Port<T> : Port where T : notnull {
         return choice;
     }
 
-    private Option<BarItem> Slid(Func<Fin<T>> read, Func<T, Guid, T> write, T current) {
+    private Option<BarControl> Slid(Func<Fin<T>> read, Func<T, Guid, T> write, T current) {
         Option<UiNumber> bounds = Hint.Filter(static limits => limits.HasLowerLimit && limits.HasUpperLimit);
         return from limits in bounds
                from number in Domain.Number(current).Filter(double.IsFinite)
                let initial = limits.WithValue(decimal.CreateSaturating(number))
                select fun(() => {
-                   Guid gesture = Guid.NewGuid();
+                   Option<Guid> gesture = None;
                    Atom<decimal> shown = Atom(initial.Value);
                    NumberSlider slider = new(Nomen, initial);
+                   BarControl control = Barred(slider);
+                   control.MouseDown += (_, args) => gesture = args.Buttons is MouseButtons.Primary ? Some(Guid.NewGuid()) : None;
+                   control.MouseUp += (_, _) => gesture = None;
+                   control.LostFocus += (_, _) => gesture = None;
                    slider.StateChanged += (_, offered) => _ = shown.Value == offered
                        ? unit
                        : fun(() => {
                            T accepted = read().Bind(prior => Domain.Numbered(Some(prior), (double)offered)
                                    .IfNone(() => Fault.Of(RhinoReason.OutOfRange, offered)))
                                .Match(
-                                   Succ: next => write(next, gesture),
+                                   Succ: next => write(next, gesture.IfNone(Guid.NewGuid)),
                                    Fail: error => Session.Failed(error).Return(read().IfFail(current)));
                            decimal display = Domain.Number(accepted)
                                .Filter(double.IsFinite)
@@ -212,7 +219,7 @@ public sealed record Port<T> : Port where T : notnull {
                            _ = shown.Swap(_ => display);
                            slider.Slider.Values.Assign(display);
                        })();
-                   return (BarItem)slider;
+                   return control;
                })();
     }
 

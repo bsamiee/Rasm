@@ -161,7 +161,7 @@ public sealed class LayerStates : NamedTable {
                 currentLayerId.Match(
                     Some: id => IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))
                         .Bind(open => Optional(open.Layers.FindId(id)).Filter(static layer => !layer.IsDeleted).Map(layer => (Open: open, layer.Index)))
-                        .Match<Fin<Unit>>(
+                        .Match(
                             Some: found => found.Open.Layers.CurrentLayerIndex == found.Index
                                 ? unit
                                 : Fault.Unless(found.Open.Layers.SetCurrentLayerIndex(found.Index, quiet: true), RhinoReason.Declined, id),
@@ -175,7 +175,7 @@ public sealed class LayerStates : NamedTable {
         => Hold(doc, new HoldScope(viewport.Map(static id => Seq(id)))).Map(static hold => new NamedWrite(hold.Revert, hold.Release));
 
     protected internal override Option<Func<RhinoDoc, FilePath, Option<Seq<StateName>>, IO<NamedWrite>>> Import
-        => Some<Func<RhinoDoc, FilePath, Option<Seq<StateName>>, IO<NamedWrite>>>(Imported);
+        => Some(Imported);
 
     // --- [WRITES]
 
@@ -206,7 +206,7 @@ public sealed class LayerStates : NamedTable {
             });
 
         static IO<Seq<string>> Stage(RhinoDoc headless, Seq<string> filed, Seq<StateName> wanted, string staged)
-            => IO.lift<Seq<string>>(() => toSeq(wanted.Map(static name => (string)name).Distinct(Table.Comparer))
+            => IO.lift(() => toSeq(wanted.Map(static name => (string)name).Distinct(Table.Comparer))
                     .Traverse(name => filed.Find(held => Table.Comparer.Equals(held, name)).ToFin(Table.Missing(name))).As())
                 .Bind(chosen => {
                     HashSet<string> keep = toHashSet(chosen);

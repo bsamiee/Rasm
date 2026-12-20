@@ -104,7 +104,7 @@ internal static class LightPoint {
 
     public static Widget Of(WidgetState<DarkroomState> room, GradedFrame frame, UnitPoint at) {
         Rectangle3d sheet = frame.Camera.Sheet;
-        Rhino.Geometry.Plane plane = sheet.Plane with { Origin = sheet.PointAt(at.Vector.X, 1d - at.Vector.Y) };
+        Rhino.Geometry.Plane plane = sheet.Plane with { Origin = sheet.PointAt(at) };
         DarkroomState state = room.Value;
         Option<FrameSample> sample = frame.At(at);
         QuantityFormat format = RhinoQuantities.Of(room.Document);

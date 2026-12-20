@@ -52,21 +52,7 @@ public static class StyleHolds {
                 layers.Iter(static entry => entry.Dispose());
                 objects.Iter(static entry => entry.Dispose());
             })
-            let revert = IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).OnMainThread.Bind(live => live.Match<IO<Unit>>(
-                Some: open => Calls.Each(Seq(
-                    Calls.Each(lights.Rev().Map(entry => SetLightEnabled(open, entry.Id, entry.Prior))).Map(unit),
-                    IO.lift(() => Calls.Each(objects.Rev(), (entry, index) =>
-                        Optional(open.Objects.FindId(entry.Id)).Match<Fin<Unit>>(
-                            Some: held => Fault.Unless(open.Objects.ModifyAttributes(held, entry.Snapshot, quiet: true), RhinoReason.Declined, entry.Id, index),
-                            None: static () => unit))).Map(unit),
-                    IO.lift(() => Calls.Each(layers.Rev(), (entry, index) =>
-                        Optional(open.Layers.FindId(entry.Id)).Filter(static layer => !layer.IsDeleted).Match<Fin<Unit>>(
-                            Some: held => {
-                                entry.Viewports.Filter(static row => !row.HadSettings).Iter(row => entry.Snapshot.DeletePerViewportSettings(row.Viewport));
-                                return Fault.Unless(open.Layers.Modify(entry.Snapshot, held.Index, quiet: true), RhinoReason.Declined, entry.Id, index);
-                            },
-                            None: static () => unit))).Map(unit))).Map(unit),
-                None: static () => unitIO))
+            let revert = Revert(serial, layers, objects, lights)
             from applied in (
                 from changedLayers in layers.IterM(entry => entry.Steps.IsEmpty
                     ? unitIO
@@ -83,6 +69,18 @@ public static class StyleHolds {
     public static IO<T> Within<T>(RhinoDoc doc, StyleOverride overrides, HoldScope scope, IO<T> body)
         => DocumentHold.Run(doc, scope, Acquire(doc, overrides, scope.Viewports), body);
 
+    private static IO<Unit> Revert(uint serial, Seq<LayerHold> layers, Seq<ObjectHold> objects, Seq<(Guid Id, bool Prior, bool Wanted)> lights) {
+        return IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).OnMainThread
+            .Bind(live => live.Map(Restore).IfNone(unitIO));
+
+        IO<Unit> Restore(RhinoDoc doc) {
+            IO<Unit> restoreLights = Calls.Each(lights.Rev().Map(entry => SetLightEnabled(doc, entry.Id, entry.Prior))).Map(unit);
+            IO<Unit> restoreObjects = IO.lift(() => Calls.Each(objects.Rev(), (entry, index) => entry.Restore(doc, index))).Map(unit);
+            IO<Unit> restoreLayers = IO.lift(() => Calls.Each(layers.Rev(), (entry, index) => entry.Restore(doc, index))).Map(unit);
+            return Calls.Each(Seq(restoreLights, restoreObjects, restoreLayers)).Map(unit);
+        }
+    }
+
     private static IO<Unit> SetLightEnabled(RhinoDoc doc, Guid id, bool enabled)
         => IO.lift(() => Conversions.Present(doc.Lights.Find(id, ignoreDeleted: true)).Bind(index => Optional(doc.Lights.FindIndex(index)))).Bind(found => found.Match(
             Some: live => live.LightGeometry.IsEnabled == enabled
@@ -92,12 +90,27 @@ public static class StyleHolds {
                     return Fault.Unless(doc.Lights.Modify(id, copy), RhinoReason.Declined, id);
                 })).Bracket(),
             None: static () => unitIO)).OnMainThread;
-}
 
-file sealed record LayerHold(Guid Id, Layer Snapshot, Seq<Step<Layer>> Steps, Seq<(Guid Viewport, bool HadSettings)> Viewports) : IDisposable {
-    public void Dispose() => Snapshot.Dispose();
-}
+    private sealed record LayerHold(Guid Id, Layer Snapshot, Seq<Step<Layer>> Steps, Seq<(Guid Viewport, bool HadSettings)> Viewports) : IDisposable {
+        internal Fin<Unit> Restore(RhinoDoc doc, int index) => doc.Layers.FindId(Id) switch {
+            { IsDeleted: false } held => Applied(doc, held.Index, index),
+            _ => unit,
+        };
 
-file sealed record ObjectHold(Guid Id, ObjectAttributes Snapshot, Seq<Step<ObjectAttributes>> Steps) : IDisposable {
-    public void Dispose() => Snapshot.Dispose();
+        private Fin<Unit> Applied(RhinoDoc doc, int layer, int index) {
+            Viewports.Filter(static row => !row.HadSettings).Iter(row => Snapshot.DeletePerViewportSettings(row.Viewport));
+            return Fault.Unless(doc.Layers.Modify(Snapshot, layer, quiet: true), RhinoReason.Declined, Id, index);
+        }
+
+        public void Dispose() => Snapshot.Dispose();
+    }
+
+    private sealed record ObjectHold(Guid Id, ObjectAttributes Snapshot, Seq<Step<ObjectAttributes>> Steps) : IDisposable {
+        internal Fin<Unit> Restore(RhinoDoc doc, int index) => doc.Objects.FindId(Id) switch {
+            { } held => Fault.Unless(doc.Objects.ModifyAttributes(held, Snapshot, quiet: true), RhinoReason.Declined, Id, index),
+            null => unit,
+        };
+
+        public void Dispose() => Snapshot.Dispose();
+    }
 }

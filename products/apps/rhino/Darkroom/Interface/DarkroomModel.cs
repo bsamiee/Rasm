@@ -124,7 +124,7 @@ internal static class DarkroomModel {
         Widget refusal = state.StackFor(session).Match<Widget>(
             Succ: static _ => Widget.Empty,
             Fail: error => new WidgetPart(new Primitive.Label(DarkroomWords.Refusal(error, RhinoQuantities.Of(state.Document), LocalText.Culture),
-                At(frame.Camera.Sheet, UnitPoint.Bottom)) { Places = LabelPlace.Near }) {
+                frame.Camera.Sheet.PointAt(UnitPoint.Bottom)) { Places = LabelPlace.Near }) {
                 Role = WidgetRole.Label,
                 Style = new WidgetStyle { Ink = Some(s_white), Reveal = WidgetReveal.Always },
             });
@@ -136,7 +136,7 @@ internal static class DarkroomModel {
         QuantityFormat format = RhinoQuantities.Of(room.Document);
         Notation.Number signed = new(0) { Signed = true };
         return new Widget(room.Value.Picture.Levels.ToSeq().Bind(static levels => levels.StopLabels)
-            .Map(mark => new WidgetPart(new Primitive.Label(format.Write(signed, mark.Stops), At(sheet, mark.At)) {
+            .Map(mark => new WidgetPart(new Primitive.Label(format.Write(signed, mark.Stops), sheet.PointAt(mark.At)) {
                 Places = LabelPlace.Near,
                 Priority = mark.Stops is 0 ? 1 : 0,
             }) {
@@ -170,27 +170,15 @@ internal static class DarkroomModel {
                     Tooltip = entry.Label, Input = new PartInput.Press(new StateEdit((_, _) => ViewRows.Stand(state, entry, Some(print.Source.Moment.To())))),
                 }));
 
-    internal static Widget Surface(Rectangle3d sheet, StateEdit click, Option<Key> key = default)
-        => new WidgetPart(new Primitive.Path(toSeq(sheet.ToPolyline()).Take(4).Map(static corner => (ScalarPoint)corner)) { Closed = true }) {
-            Input = new PartInput.Press(click) { Key = key },
-            Style = new WidgetStyle { Fill = Some(s_clear), Stroke = Some(s_clear) },
-        };
-
     internal static Widget PickSurface(WidgetState<DarkroomState> room, GradedFrame frame, Key key, string name,
         Func<DarkroomState, UnitPoint, Fin<DarkroomState>> picked) {
         Rectangle3d sheet = frame.Camera.Sheet;
         Option<PictureTool> tool = room.Value.View.Tool;
-        return Surface(sheet, new StateEdit((_, point) => room.Press(name, state =>
-            (from at in OnSheet(sheet, point)
+        return sheet.Pick(new StateEdit((_, point) => room.Press(name, state =>
+            (from at in sheet.CoordinatesAt(point)
              where state.View.Tool == tool && state.Picture.Frame.Exists(live => ReferenceEquals(live, frame))
              select picked(state, at)).IfNone(state)).Ran([], point)), key);
     }
-
-    private static Option<UnitPoint> OnSheet(Rectangle3d sheet, Point3d at)
-        => sheet.Plane.ClosestParameter(at, out double x, out double y) && sheet.Width > 0d && sheet.Height > 0d
-            ? (Fraction.Validated((float)sheet.X.NormalizedParameterAt(x)), Fraction.Validated((float)sheet.Y.NormalizedParameterAt(y)))
-                .Apply(static (across, up) => new UnitPoint(across, up.Complement)).As().ToOption()
-            : None;
 
     private static Widget Hue(WidgetState<DarkroomState> room, GradedFrame frame, PictureTool.HuePick pick) {
         CultureInfo culture = LocalText.Culture;
@@ -201,7 +189,7 @@ internal static class DarkroomModel {
         return surface + (from session in room.Session
                           from at in session.Spot.Bind(room.Value.Picture.Projected)
                           let word = SceneHue(frame, at).IsSome ? name : DarkroomWords.Write(culture, "Part.NoHue")
-                          select PicturePart.PickCaption(word, "", At(frame.Camera.Sheet, at))).IfNone(Widget.Empty);
+                          select PicturePart.PickCaption(word, "", frame.Camera.Sheet.PointAt(at))).IfNone(Widget.Empty);
     }
 
     internal static Option<Vector3> SceneHue(GradedFrame frame, UnitPoint point)
@@ -327,8 +315,6 @@ internal static class DarkroomModel {
 
     // --- [FRAME]
 
-    private static Point3d At(Rectangle3d sheet, UnitPoint at) => sheet.PointAt((float)at.X, 1d - (float)at.Y);
-
     private static Widget Frame(WidgetState<DarkroomState> room, CameraView camera, PictureTool.Frame tool) {
         Rectangle3d sheet = camera.Sheet;
         UnitRect bounds = tool.Ratio.Area(camera.Pixels).IfNone(new UnitRect(UnitPoint.Start, UnitPoint.BottomTrailing));
@@ -360,7 +346,7 @@ internal static class DarkroomModel {
             Vector2 start = Vector2.Clamp(center.Vector - span / 2f, Vector2.Zero, Vector2.One - span);
             return new UnitRect(UnitPoint.Clamped(start), UnitPoint.Clamped(start + span));
         });
-        WidgetPart pan = new(Box(low.X, low.Y, high.X, high.Y)) {
+        WidgetPart pan = new(sheet.Cropped(area).Outline()) {
             Style = new WidgetStyle { Fill = Some(s_clear), Stroke = Some(s_clear) },
             Input = sheet.Point(position).Grip.Input,
         };
@@ -380,7 +366,7 @@ internal static class DarkroomModel {
             double x = corner.X == area.Low.X ? length : -length;
             double y = corner.Y == area.Low.Y ? -length : length;
             return new WidgetPart(new Primitive.Path(new ScalarPoint(x, 0d, 0d), new ScalarPoint(0d, 0d, 0d), new ScalarPoint(0d, y, 0d))) {
-                Frame = new PartFrame.Sized(sheet.Plane with { Origin = At(sheet, corner) }),
+                Frame = new PartFrame.Sized(sheet.Plane with { Origin = sheet.PointAt(corner) }),
                 Style = new WidgetStyle { Width = Some<Scalar>(2d), Stroke = Some(s_white) },
             };
         }));

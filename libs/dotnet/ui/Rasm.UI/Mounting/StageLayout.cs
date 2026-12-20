@@ -166,12 +166,13 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
     private Fin<(StageLayout Next, Dispatch Dispatch)> Laid(Seq<PaneContent> asked, Pointers pointers, Func<StageLayout, HashSet<LiveState>> live, NodaTime.Duration now, bool resizing) {
         HashMap<Key, OpenedView> views = toHashMap(Openings.Layers(Map).Map(static view => (view.Pane, view)));
         HashSet<LiveState> states = live(this);
+        Option<Seq<Key>> hovered = pointers.Hover.Head;
         HashMap<Key, PaneContent> byPane = toHashMap(asked.Map(static content => (content.Pane, content)));
         ConcurrentDictionary<(Key Pane, float Width), LayoutNode> fitted = new();
         (Seq<PaneFrame> frames, HashMap<Key, UIReason> unfit) = PaneLayout.Of(Stage, Theme, Theme.Host.Format.Culture,
             asked.Map(content => Asking(views.Find(content.Pane), content, pointers, states, fitted)));
         return frames.Choose(frame => byPane.Find(frame.Pane).Map(content => Keyed(frame, content)))
-            .Traverse(held => Reconciled(held.Frame, held.Content, states, fitted).Map(laid => (held.Frame, held.Content, Laid: laid)))
+            .Traverse(held => Reconciled(held.Frame, held.Content, states, hovered, fitted).Map(laid => (held.Frame, held.Content, Laid: laid)))
             .As()
             .Map(laid => (this with { Unfit = unfit }).Framed(laid, pointers.Grip, now, resizing));
     }
@@ -179,7 +180,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
     private PaneAsk Asking(Option<OpenedView> opening, PaneContent content, Pointers pointers, HashSet<LiveState> live,
         ConcurrentDictionary<(Key Pane, float Width), LayoutNode> fitted) {
         Option<(SKRect At, Option<Key> Region)> source = Source(opening, content, pointers);
-        PaneAsk ask = new(content.Pane, content.Place, content.Tier, content.Width, width => Fitted(content, width, live, fitted)) {
+        PaneAsk ask = new(content.Pane, content.Place, content.Tier, content.Width, width => Fitted(content, width, live, pointers.Hover.Head, fitted)) {
             Height = content.Height,
             Source = source.Map(static held => held.At),
             Region = source.Bind(static held => held.Region),
@@ -204,20 +205,20 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                 Place.Panel or Place.Floating or Place.Modal => None,
             };
 
-    private SKSize Fitted(PaneContent content, float width, HashSet<LiveState> live, ConcurrentDictionary<(Key Pane, float Width), LayoutNode> fitted) {
+    private SKSize Fitted(PaneContent content, float width, HashSet<LiveState> live, Option<Seq<Key>> hovered, ConcurrentDictionary<(Key Pane, float Width), LayoutNode> fitted) {
         Option<PaneTree> prior = Trees.Find(content.Pane);
-        LayoutPass pass = Pass(prior, content, width, live);
+        LayoutPass pass = Pass(prior, content, width, live, hovered);
         Cascade root = Cascade.Root(Theme, prior.Map(static tree => tree.Colors).IfNone(() => Theme.Over(content.Tier, None)), content.Tier);
         LayoutNode built = Layouts.Built(pass, root, Seq(content.Pane), content.Content, prior.Map(static tree => tree.Layout));
         fitted[(content.Pane, width)] = built;
         return Layouts.Preferred(pass, built, new SKSize(width, Stage.Bounds.Height));
     }
 
-    private Fin<Reconciliation> Reconciled(PaneFrame frame, PaneContent content, HashSet<LiveState> live,
+    private Fin<Reconciliation> Reconciled(PaneFrame frame, PaneContent content, HashSet<LiveState> live, Option<Seq<Key>> hovered,
         Option<ConcurrentDictionary<(Key Pane, float Width), LayoutNode>> fitted = default) {
         Option<PaneTree> prior = Trees.Find(content.Pane);
         Cascade root = Cascade.Root(Theme, Theme.Over(content.Tier, Beneath(frame)), content.Tier);
-        LayoutPass pass = Pass(prior, content, frame.Frame.Width, live);
+        LayoutPass pass = Pass(prior, content, frame.Frame.Width, live, hovered);
         LayoutPass prepared = fitted.Bind(cache => cache.TryGetValue((content.Pane, frame.Frame.Width), out LayoutNode? prebuilt)
                 ? Some(prebuilt) : None)
             .Filter(prebuilt => prebuilt.Cascade.Equals(root))
@@ -226,7 +227,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
         return Reconciliation.Of(prior, content, root, frame.Frame.Size, prepared, Pictures);
     }
 
-    private LayoutPass Pass(Option<PaneTree> prior, PaneContent content, float width, HashSet<LiveState> live)
+    private LayoutPass Pass(Option<PaneTree> prior, PaneContent content, float width, HashSet<LiveState> live, Option<Seq<Key>> hovered)
         => prior.Fold(
             new LayoutPass(
                 [],
@@ -236,11 +237,12 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                 Shaping,
                 Theme.Host.Format,
                 content.Tier,
-                width),
+                width) { Hovered = hovered.Filter(path => path.Head == Some(content.Pane)) },
             static (pass, tree) => pass with {
                 Prior = tree.Index,
                 Shown = tree.Shown,
-                Changed = toHashSet((toHashSet(tree.Live.Keys).Union(pass.Live.Keys).ToSeq().Filter(path => tree.Live.Find(path) != pass.Live.Find(path))
+                Changed = toHashSet((toHashSet(tree.Pass.Live.Keys).Union(pass.Live.Keys).ToSeq().Filter(path => tree.Pass.Live.Find(path) != pass.Live.Find(path))
+                    + (tree.Pass.Hovered == pass.Hovered ? [] : Seq(tree.Pass.Hovered, pass.Hovered).Somes())
                     + tree.Window.Width.CompareTo(pass.Width) switch { 0 => [], _ => tree.Layout.Bearing(NodeTrait.Drawing) }).Bind(static path => path.Inits)),
             });
 
@@ -369,19 +371,19 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
                 .Indexed(), Dispatch.Empty.Damaging(change.Tree.Pane, change.Damage)),
         };
 
-    internal (StageLayout Next, Dispatch Dispatch) Relaid(Seq<Key> panes, Func<StageLayout, HashSet<LiveState>> live)
+    internal (StageLayout Next, Dispatch Dispatch) Relaid(Seq<Key> panes, Func<StageLayout, HashSet<LiveState>> live, Option<Seq<Key>> hovered)
         => panes.Fold((Next: this, Dispatch: Dispatch.Empty), (held, pane) =>
             (from frame in held.Next.Map.Frame(pane)
              from content in held.Next.Asked.Find(pane)
-             from laid in held.Next.Reconciled(frame, content, live(held.Next)).ToOption()
+             from laid in held.Next.Reconciled(frame, content, live(held.Next), hovered).ToOption()
              let applied = held.Next.Applied(laid)
              select (applied.Next, held.Dispatch.Combine(applied.Dispatch))).IfNone(held));
 
-    internal (StageLayout Next, Dispatch Dispatch) Listing(StageLayout prior, Func<StageLayout, HashSet<LiveState>> live) {
+    internal (StageLayout Next, Dispatch Dispatch) Listing(StageLayout prior, Func<StageLayout, HashSet<LiveState>> live, Option<Seq<Key>> hovered) {
         HashSet<LiveState> states = live(this);
         return Relaid(Frames.Choose(frame => Trees.Find(frame.Pane)).Filter(tree => !prior.Trees.Find(tree.Pane).Exists(held => ReferenceEquals(held, tree)))
-            .Filter(tree => Asked.Find(tree.Pane).Exists(content => !Layouts.Listed(Pass(Some(tree), content, tree.Window.Width, states), tree.Layout)))
-            .Map(static tree => tree.Pane), live);
+            .Filter(tree => Asked.Find(tree.Pane).Exists(content => !Layouts.Listed(Pass(Some(tree), content, tree.Window.Width, states, hovered), tree.Layout)))
+            .Map(static tree => tree.Pane), live, hovered);
     }
 
     internal (StageLayout Next, Dispatch Dispatch) Overlaid(HashMap<Seq<Key>, View> wanted)
@@ -519,6 +521,7 @@ internal sealed record StageLayout(Stage Stage, SolvedTheme Theme, Shaping Shapi
         Tween tween = Tweens.Pane(frame.Pane, new Tween(frame.Frame, Fraction.MaxValue), now);
         return new MountedPane(frame.Pane, frame.Plane, SKRect.Create(tween.Frame.Location, frame.Frame.Size), tween.Frame, (float)tween.Alpha,
             new Painting(shown.Layout, Shaping, now) {
+                PlacementIndex = shown.Places,
                 Shifts = shown.Shifts,
                 Scrollers = shown.Scrollers,
                 Tweens = Landing(Tweens.Tweened(shown, now, sampled.IsSome), shown.Pane),

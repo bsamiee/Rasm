@@ -319,7 +319,7 @@ file sealed class ComponentFacts(CompilationStart host, GrasshopperSymbols sdk, 
         return [
             .. operations.SelectMany(Fields),
             .. from owner in owners
-               from body in block.OperationBlocks.OfType<IConstructorBodyOperation>()
+               from body in block.OperationBlocks.Select(Root).OfType<IConstructorBodyOperation>().Distinct()
                where body.Initializer is not null
                from call in body.Initializer.DescendantsAndSelf().OfType<IInvocationOperation>().Where(static call => call.TargetMethod.MethodKind is MethodKind.Constructor).Take(1)
                select new Fact.ConstructorCall(owner, call.TargetMethod),

@@ -91,6 +91,13 @@ public closed record WidgetHost {
             Overlay or Grips or Drawn => None,
         };
 
+    internal static IO<Seq<ViewportRef>> Resolve(Overlay overlay, RhinoDoc document)
+        => Viewports.Resolve(document, overlay.View switch {
+            ViewScope.Every => new ViewportSet.Every(ViewTypeFilter.All, Details: true),
+            ViewScope.Active => new ViewportSet.One(new ViewportTarget.Active()),
+            ViewScope.One { Target: var target } => new ViewportSet.One(target),
+        }).Map(views => views.Filter(view => overlay.Viewports.ForAll(shows => shows(view.View))).Strict());
+
     // --- [NEEDS]
 
     internal WidgetNeeds Needs(Widget widget, bool deletesGrips) {

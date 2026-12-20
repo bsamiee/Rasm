@@ -311,37 +311,32 @@ internal sealed record BoundComponents<T>(
 
     private static (Scale Scale, ReadoutFormat Format) Stated(Scale scale) => (scale, scale.Notation);
 
-    internal static Option<BoundComponents<T>> Typed { get; } = Chosen();
+    internal static Option<BoundComponents<T>> Typed { get; } = Optional(Chosen() as BoundComponents<T>);
 
-    private static Option<BoundComponents<T>> Chosen()
+    private static BoundComponents Chosen()
         => typeof(T) switch {
             var flag when flag == typeof(bool) => Indexed,
             { IsEnum: true } => Indexed,
-            var span when span == typeof(Interval) => Spaced(2, static value => value is Interval held
-                ? Seq(held.T0, held.T1) : [], static values => new Interval(values[0], values[1])),
-            var point when point == typeof(Point3d) => Spaced(3, static value => value is Point3d held
-                ? Seq(held.X, held.Y, held.Z) : [], static values => new Point3d(values[0], values[1], values[2])),
-            var vector when vector == typeof(Vector3d) => Spaced(3, static value => value is Vector3d held
-                ? Seq(held.X, held.Y, held.Z) : [], static values => new Vector3d(values[0], values[1], values[2])),
-            var plane when plane == typeof(Plane) => Spaced(9,
-                static value => value is Plane held ? Seq(held.Origin.X, held.Origin.Y, held.Origin.Z,
-                    held.XAxis.X, held.XAxis.Y, held.XAxis.Z, held.YAxis.X, held.YAxis.Y, held.YAxis.Z) : [],
-                static values => new Plane(new Point3d(values[0], values[1], values[2]),
-                    new Vector3d(values[3], values[4], values[5]), new Vector3d(values[6], values[7], values[8]))),
-            var color when color == typeof(Unicolour) => Some(new BoundComponents<T>(4,
-                static (_, value) => value is Unicolour held ? Seq(double.DegreesToRadians(held.Hsb.H), held.Hsb.S, held.Hsb.B, held.Alpha.A) : [],
-                static (_, _, values) => (T)(object)new Unicolour(ColourSpace.Hsb, double.RadiansToDegrees(values[0]), values[1], values[2], values[3]),
-                static _ => [s_turn, s_unit, s_unit, s_unit])),
-            var share when share == typeof(System.Numerics.Vector2) => Some(new BoundComponents<T>(2,
-                static (_, value) => value is System.Numerics.Vector2 held ? Seq((double)held.X, held.Y) : [],
-                static (_, _, values) => (T)(object)new System.Numerics.Vector2((float)values[0], (float)values[1]),
-                static _ => [s_beyond, s_beyond])),
-            var at when at == typeof(UnitPoint) => Fractions(2, static value => value is UnitPoint held ? Points(held) : [], static values => (T)(object)Point(values, 0)),
-            var line when line == typeof(UnitLine) => Fractions(4, static value => value is UnitLine held ? Points(held.From) + Points(held.To) : [],
-                static values => (T)(object)new UnitLine(Point(values, 0), Point(values, 2))),
-            var area when area == typeof(UnitRect) => Fractions(4, static value => value is UnitRect held ? Points(held.Low) + Points(held.High) : [],
-                static values => (T)(object)new UnitRect(Point(values, 0), Point(values, 2))),
-            _ when Domain.Numbered<T>(None, 0d).IsSome => Some(new BoundComponents<T>(1,
+            var span when span == typeof(Interval) => Spatial<Interval>(2, static value => Seq(value.T0, value.T1), static values => new Interval(values[0], values[1])),
+            var point when point == typeof(Point3d) => Spatial<Point3d>(3, static value => Seq(value.X, value.Y, value.Z),
+                static values => new Point3d(values[0], values[1], values[2])),
+            var vector when vector == typeof(Vector3d) => Spatial<Vector3d>(3, static value => Seq(value.X, value.Y, value.Z),
+                static values => new Vector3d(values[0], values[1], values[2])),
+            var plane when plane == typeof(Plane) => Spatial<Plane>(9, static value => Seq(value.Origin.X, value.Origin.Y, value.Origin.Z,
+                value.XAxis.X, value.XAxis.Y, value.XAxis.Z, value.YAxis.X, value.YAxis.Y, value.YAxis.Z),
+                static values => new Plane(new Point3d(values[0], values[1], values[2]), new Vector3d(values[3], values[4], values[5]), new Vector3d(values[6], values[7], values[8]))),
+            var color when color == typeof(Unicolour) => Components<Unicolour>([s_turn, s_unit, s_unit, s_unit],
+                static value => Seq(double.DegreesToRadians(value.Hsb.H), value.Hsb.S, value.Hsb.B, value.Alpha.A),
+                static values => new Unicolour(ColourSpace.Hsb, double.RadiansToDegrees(values[0]), values[1], values[2], values[3])),
+            var share when share == typeof(System.Numerics.Vector2) => Components<System.Numerics.Vector2>([s_beyond, s_beyond],
+                static value => Seq((double)value.X, value.Y),
+                static values => new System.Numerics.Vector2((float)values[0], (float)values[1])),
+            var at when at == typeof(UnitPoint) => Fractions<UnitPoint>(2, Points, static values => Point(values, 0)),
+            var line when line == typeof(UnitLine) => Fractions<UnitLine>(4, static value => Points(value.From) + Points(value.To),
+                static values => new UnitLine(Point(values, 0), Point(values, 2))),
+            var area when area == typeof(UnitRect) => Fractions<UnitRect>(4, static value => Points(value.Low) + Points(value.High),
+                static values => new UnitRect(Point(values, 0), Point(values, 2))),
+            _ when Domain.Numbered<T>(None, 0d).IsSome => new BoundComponents<T>(1,
                 static (domain, value) => domain switch {
                     Domain<T>.Offered { Items: var items } => Index(items, value),
                     Domain<T>.Any or Domain<T>.Measured or Domain<T>.Text or Domain<T>.File => Domain.Number(value).ToSeq(),
@@ -355,15 +350,15 @@ internal sealed record BoundComponents<T>(
                     Domain<T>.Measured { Scale: var scale } => Stated(scale),
                     Domain<T>.Offered { Items: var items } => Counted(bound, items),
                     Domain<T>.Any or Domain<T>.Text or Domain<T>.File => Stated(Scale.Free),
-                }))),
+                })),
             _ => Indexed,
         };
 
-    private static Option<BoundComponents<T>> Indexed
-        => Some(new BoundComponents<T>(1,
+    private static BoundComponents<T> Indexed
+        => new(1,
             static (domain, value) => Index(Offered(domain), value),
             static (domain, _, values) => Picked(Offered(domain), values),
-            static bound => [Counted(bound, Offered(bound.Domain))]) { Represents = static domain => !Offered(domain).IsEmpty });
+            static bound => [Counted(bound, Offered(bound.Domain))]) { Represents = static domain => !Offered(domain).IsEmpty };
 
     private static Seq<T> Offered(Domain<T> domain)
         => (domain, typeof(T)) switch {
@@ -380,15 +375,18 @@ internal sealed record BoundComponents<T>(
     private static Fin<T> Picked(Seq<T> items, Seq<double> values) => items.Nearest(values[0]).ToFin(Fault.Of(RhinoReason.OutOfRange, values[0]));
 
     private static (Scale Scale, ReadoutFormat Format) Counted(Bound<T> bound, Seq<T> items)
-        => (Scale.Count.Within(0d, double.Max(0d, items.Count - 1d)), new ReadoutFormat.Named(items.Map(item => (bound with { Value = Some(item), Mixed = false }).Text).Somes()));
+        => (Scale.Count.Within(0d, double.Max(0d, items.Count - 1d)), new ReadoutFormat.Named(items.Map(item => bound.Domain.Written(bound.Format, item))));
 
-    private static Option<BoundComponents<T>> Spaced(int width, Func<T, Seq<double>> split, Func<Seq<double>, object> join)
-        => Some(new BoundComponents<T>(width, (_, value) => split(value), (_, _, values) => (T)join(values), _ => toSeq(Enumerable.Repeat(s_length, width))));
+    private static BoundComponents<TValue> Components<TValue>(Seq<(Scale, ReadoutFormat)> shape, Func<TValue, Seq<double>> split,
+        Func<Seq<double>, Fin<TValue>> join) where TValue : notnull
+        => new(shape.Count, (_, value) => split(value), (_, _, values) => join(values), _ => shape);
 
-    private static Option<BoundComponents<T>> Fractions(int width, Func<T, Seq<double>> split, Func<Seq<double>, T> join)
-        => Some(new BoundComponents<T>(width, (_, value) => split(value),
-            (_, _, values) => Fault.Unless(values.ForAll(static value => value is >= 0d and <= 1d), RhinoReason.OutOfRange, values).Map(_ => join(values)),
-            _ => toSeq(Enumerable.Repeat(s_unit, width))));
+    private static BoundComponents<TValue> Spatial<TValue>(int width, Func<TValue, Seq<double>> split, Func<Seq<double>, TValue> join) where TValue : notnull
+        => Components(toSeq(Enumerable.Repeat(s_length, width)), split, values => join(values));
+
+    private static BoundComponents<TValue> Fractions<TValue>(int width, Func<TValue, Seq<double>> split, Func<Seq<double>, TValue> join) where TValue : notnull
+        => Components(toSeq(Enumerable.Repeat(s_unit, width)), split,
+            values => Fault.Unless(values.ForAll(static value => value is >= 0d and <= 1d), RhinoReason.OutOfRange, values).Map(_ => join(values)));
 
     private static Seq<double> Points(UnitPoint at) => Seq((double)(float)at.X, (float)at.Y);
 
@@ -402,10 +400,12 @@ internal sealed record BoundComponents<T>(
         => values.Count == Width ? Join(domain, current, values) : Fault.Of(RhinoReason.Mismatched, (typeof(T), values.Count, Width));
 
     internal override Fin<Seq<ComponentRow>> Rows(Bound bound)
-        => bound is Bound<T> typed
-            ? Shapes(typed).Map((shape, index) => new ComponentRow(shape.Scale, shape.Format,
-                typed.Default.Bind(rest => Split(typed.Domain, rest).At(index)), typed.Settable)).Strict()
-            : Fault.Of(RhinoReason.Mismatched, (bound.GetType(), typeof(Bound<T>)));
+        => bound is Bound<T> typed ? Lower(typed) : Fault.Of(RhinoReason.Mismatched, (bound.GetType(), typeof(Bound<T>)));
+
+    private Seq<ComponentRow> Lower(Bound<T> bound) {
+        Seq<double> resting = bound.Default.Map(value => Split(bound.Domain, value)).IfNone([]);
+        return Shapes(bound).Map((shape, index) => new ComponentRow(shape.Scale, shape.Format, resting.At(index), bound.Settable)).Strict();
+    }
 
     internal override Seq<double> Values(Bound bound)
         => (bound is Bound<T> { Mixed: false } typed ? typed.Value.Map(value => Split(typed.Domain, value)).IfNone([]) : Seq<double>()) switch {

@@ -31,12 +31,6 @@ public static class HostLifecycle {
             static handler => RhinoApp.Closing -= handler,
             static deliver => (_, args) => deliver(args)).Signal();
 
-    public static HostEvent<EventArgs> RdkUnloading { get; } =
-        HostEvent.Of<EventHandler, EventArgs>(
-            static handler => RhinoApp.RdkPlugInUnloading += handler,
-            static handler => RhinoApp.RdkPlugInUnloading -= handler,
-            static deliver => (_, args) => deliver(args));
-
     public static HostEvent<PlugIn.UnknownUserDataEventArgs> UnknownUserData { get; } =
         HostEvent.Of<PlugIn.UnknownUserDataEventArgs>(
             static handler => PlugIn.UnknownUserData += handler,

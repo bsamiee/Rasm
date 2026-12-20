@@ -66,6 +66,13 @@ public sealed record StagedFile(Seq<NamePart> Parts, FileExtension Extension, Fu
 
 public sealed record TakeFrame(RhinoDoc Document, RenderMoment Moment, RenderSession Session, CameraView Camera) {
     public Option<CameraView> PreviousCamera { get; init; }
+
+    internal static IO<TakeFrame> Read(RhinoDoc doc, RenderJob job, RenderMoment moment, RenderSession session)
+        => from camera in session.Camera
+           from previous in IO.lift(job.PreviousCamera.Traverse(candidate => session.Reframe(candidate, camera)).As())
+           select new TakeFrame(doc, moment with { Time = job.Time }, session, camera) {
+               PreviousCamera = previous || moment.Camera.Map(_ => camera),
+           };
 }
 
 public sealed record RenderTake(RenderJob Job, Option<FileOutput> Output, Func<TakeFrame, IO<Seq<StagedFile>>> Files) {
@@ -202,12 +209,8 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
         => from opened in IO.lift(Clock.GetTimestamp)
            from announced in report(new BatchEvent.Rendering(index, moment))
            from started in IO.lift(Clock.GetTimestamp)
-           from shot in (take.Job with {
-               Camera = moment.Camera || take.Job.Camera,
-               Settings = take.Job.Settings + moment.Settings,
-               Time = moment.Time || take.Job.Time,
-               PreviousCamera = previous || take.Job.PreviousCamera,
-           }).Run(doc, session => Saved(doc, take, folder, moment, previous, session, current)).Bracket()
+           let job = take.Job.ForMoment(moment, previous)
+           from shot in job.Run(doc, session => Saved(doc, take, folder, moment, job, session, current)).Bracket()
            let timing = new FrameTiming(Elapsed(opened, started), Elapsed(started, shot.Rendered), Elapsed(shot.Rendered, shot.Committed))
            from held in current.Read
            let next = Advanced(take, held, moment, Some(timing))
@@ -216,13 +219,10 @@ public sealed record RenderBatch(Seq<RenderTake> Takes) {
            select advanced;
 
     private IO<(long Rendered, long Committed, Seq<FilePath> Files)> Saved(
-        RhinoDoc doc, RenderTake take, Option<FolderPath> folder, RenderMoment moment, Option<CameraView> previous, RenderSession session, TakeJournal current)
+        RhinoDoc doc, RenderTake take, Option<FolderPath> folder, RenderMoment moment, RenderJob job, RenderSession session, TakeJournal current)
         => from rendered in IO.lift(Clock.GetTimestamp)
-           from camera in session.Camera
-           from preceding in (previous || take.Job.PreviousCamera).Traverse(session.Reframe).As()
-           from files in take.Files(new TakeFrame(doc, moment with { Time = moment.Time || take.Job.Time }, session, camera) {
-               PreviousCamera = preceding || moment.Camera.Map(_ => camera),
-           })
+           from frame in TakeFrame.Read(doc, job, moment, session)
+           from files in take.Files(frame)
            from paths in (from output in take.Output
                           from path in folder
                           select Published(doc, output, path, moment, files, current)).IfNone(static () => IO.pure(Seq<FilePath>()))

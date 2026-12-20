@@ -202,7 +202,9 @@ internal static class ShellWriter {
                 }
 
                 private System.Reflection.Assembly? Resolved(System.Reflection.AssemblyName assemblyName)
-                    => resolver.ResolveAssemblyToPath(assemblyName) is { } path ? LoadFromAssemblyPath(path) : null;
+                    => (resolver.ResolveAssemblyToPath(assemblyName) ?? colocated?.ResolveAssemblyToPath(assemblyName)) is { } path
+                        ? LoadFromAssemblyPath(path)
+                        : null;
 
                 private System.Reflection.Assembly? Packaged(params string[] parts)
                     => System.Array.TrueForAll(parts, static part => string.Equals(System.IO.Path.GetFileName(part), part, System.StringComparison.Ordinal))

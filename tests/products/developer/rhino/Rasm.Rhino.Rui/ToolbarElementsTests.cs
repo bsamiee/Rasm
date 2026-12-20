@@ -55,10 +55,12 @@ public sealed class ToolbarElementsTests {
     [Fact]
     public void APlatformRestrictionReachesTheInnermostSidebarWithoutLeavingADanglingTab() {
         CommandItem<Macro>.Run item = new("Plot", new Macro("Print", []));
+        CommandItem<Macro>.Run windows = item with { Presentation = item.Presentation with { Platforms = HostPlatforms.Windows } };
         ToolbarDefinition output = new("Output", [[item]]);
+        ToolbarDefinition queue = new("Queue", [[windows]]);
         ToolbarDefinition tools = new("Tools", [[item]]);
         Guid sidebarTab = Guid.NewGuid();
-        ToolbarContainer sidebar = new("Side", IterableNE.create(new ToolbarTab(output) { Identity = Some(sidebarTab) }));
+        ToolbarContainer sidebar = new("Side", IterableNE.create(new ToolbarTab(output) { Identity = Some(sidebarTab) }, new ToolbarTab(queue)));
         ToolbarContainer owner = new(new Presentation("Layout") { Platforms = HostPlatforms.Mac }, IterableNE.create(new ToolbarTab(tools) { Sidebar = Some(sidebar) }));
 
         XDocument document = RuiDocument.Of(typeof(ToolbarElementsTests).Assembly, new RuiFile { Containers = [owner] }, []).ThrowIfFail();

@@ -5,6 +5,7 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.PlugIns.Licenses;
 using Rasm.RhinoCommon.UI.Views;
 using Rasm.Telemetry;
+using Rasm.Traversals;
 using Rhino;
 using Rhino.FileIO;
 using Rhino.PlugIns;
@@ -36,15 +37,14 @@ public sealed class PlugInBody {
     private readonly PlugInDefinition _definition;
     private readonly Seq<Registration> _registered;
 
+    internal HostSession Owner { get; }
+
     internal PlugInBody(PlugIn host, Assembly assembly, PlugInDefinition definition, HostMembers members, Seq<Registration> registered) {
         (_members, _definition, _registered) = (members, definition, registered);
-        _ = Session.Run(
-            Telemetry.Bind(host, assembly, definition.Instrumentation)
-            >> (Licensing.Held(members, definition.License)
-                >> HostLifecycle.Closing.Within(_ => IO.lift(Stop))
-                >> HostLifecycle.RdkUnloading.Within(_ => IO.lift(Stop))
-                >> IO.lift(() => new ShutdownGuard(Stop)).Bind(HostLifecycle.RegisterShutdownGuard)).Scoped(),
-            $"{nameof(PlugIn)}.{nameof(Session.Bind)}").ThrowIfFail();
+        Owner = Telemetry.Open(host, assembly, definition.Instrumentation, owner =>
+            Licensing.Held(owner, members, definition.License)
+            >> HostLifecycle.Closing.Within(_ => IO.lift(() => Stop(owner)))
+            >> IO.lift(() => new ShutdownGuard(() => Stop(owner))).Bind(HostLifecycle.RegisterShutdownGuard)).ThrowIfFail();
     }
 
     // --- [IDENTITY]
@@ -70,42 +70,42 @@ public sealed class PlugInBody {
     public bool IsTextureSupported(RenderTexture texture) => _definition.IsTextureSupported.ForAll(supported => supported(texture));
 
     public bool DisplayHelp(nint windowHandle)
-        => Session.Run(_definition.HelpWindow.Match(
+        => Owner.Run(_definition.HelpWindow.Match(
             Some: show => show(windowHandle).Map(static _ => true),
             None: () => _definition.Help.Traverse(static topic => topic.Show).As().Map(static help => help.IsSome))).IfFail(alternative: false);
 
     // --- [PAGES]
 
-    public static void ResetMessageBoxes() => ignore(Session.Run(ViewCatalog.ResetMessageBoxes));
+    public void ResetMessageBoxes() => ignore(Owner.Run(ViewCatalog.ResetMessageBoxes));
 
-    public static void OptionsDialogPages(ICollection<OptionsDialogPage> pages) => ignore(Session.Run(ViewCatalog.Pages(PageDialog.Options, None, pages)));
+    public void OptionsDialogPages(ICollection<OptionsDialogPage> pages) => ignore(Owner.Run(ViewCatalog.Pages(PageDialog.Options, None, pages)));
 
-    public static void DocumentPropertiesDialogPages(RhinoDoc doc, ICollection<OptionsDialogPage> pages) => ignore(Session.Run(ViewCatalog.Pages(PageDialog.DocumentProperties, Some(doc), pages)));
+    public void DocumentPropertiesDialogPages(RhinoDoc doc, ICollection<OptionsDialogPage> pages) => ignore(Owner.Run(ViewCatalog.Pages(PageDialog.DocumentProperties, Some(doc), pages)));
 
-    public static void ObjectPropertiesPages(ObjectPropertiesPageCollection collection) => ignore(Session.Run(ViewCatalog.ObjectPages(collection)));
+    public void ObjectPropertiesPages(ObjectPropertiesPageCollection collection) => ignore(Owner.Run(ViewCatalog.ObjectPages(collection)));
 
     // --- [DOCUMENTS]
 
     public bool ShouldCallWriteDocument(FileWriteOptions options)
-        => Session.Run(options.RhinoDoc is { } doc
+        => Owner.Run(options.RhinoDoc is { } doc
                 ? _definition.Chunks.IsEmpty
                     ? AttachedData.ShouldWrite(doc, options, _definition.Frames)
-                    : IO.lift(static () => Session.Product).Bind(plugInId => DocumentArchive.ShouldWrite(plugInId, doc, options, _definition.Chunks))
+                    : IO.lift(Owner.Product).Bind(plugInId => DocumentArchive.ShouldWrite(plugInId, doc, options, _definition.Chunks))
                 : IO.pure(value: false),
             nameof(ShouldCallWriteDocument)).IfFail(alternative: false);
 
     public void WriteDocument(RhinoDoc doc, BinaryArchiveWriter archive, FileWriteOptions options)
-        => ignore(Session.Run(
+        => ignore(Owner.Run(
             _definition.Chunks.IsEmpty
                 ? AttachedData.Write(doc, archive, options, _definition.Frames)
-                : IO.lift(static () => Session.Product).Bind(plugInId => DocumentArchive.Write(plugInId, doc, archive, options, _definition.Chunks)),
+                : IO.lift(Owner.Product).Bind(plugInId => DocumentArchive.Write(plugInId, doc, archive, options, _definition.Chunks)),
             nameof(WriteDocument)));
 
     public void ReadDocument(RhinoDoc doc, BinaryArchiveReader archive, FileReadOptions options)
-        => ignore(Session.Run(
+        => ignore(Owner.Run(
             _definition.Chunks.IsEmpty
                 ? AttachedData.Read(doc, archive, options, _definition.Frames)
-                : IO.lift(static () => Session.Product)
+                : IO.lift(Owner.Product)
                     .Bind(plugInId => DocumentArchive.Read(plugInId, doc, archive, options, _definition.Chunks))
                     .Bind(static diagnostics => diagnostics.IsEmpty ? unitIO : IO.fail<Unit>(Error.Many(diagnostics.Map(static diagnostic => diagnostic.Cause)))),
             nameof(ReadDocument)));
@@ -113,31 +113,23 @@ public sealed class PlugInBody {
     // --- [LIFECYCLE]
 
     public (LoadReturnCode Code, string Message) OnLoad()
-        => Session.Run(Telemetry.Realized, nameof(Telemetry.Realized)).Bind(_ =>
-            ProcessEnvironment.WithInherited(Session.Activities.Map(static source => source.Name).ToOption(), parent => Session.Run(
+        => Owner.Run(Telemetry.Realized, nameof(Telemetry.Realized)).Bind(_ =>
+            ProcessEnvironment.WithInherited(Some(Owner.Activities.Name), parent => Owner.Run(
                 from licensed in _definition.License.Traverse(license => Licensing.Request(_members, license)).As()
                 from applied in _definition.Apply(_registered)
                 select unit,
                 $"{nameof(PlugIn)}.{nameof(OnLoad)}", parent.TraceId != default ? Some(new TraceLink(parent)) : None))).Match(
             Succ: static _ => (LoadReturnCode.Success, ""),
-            Fail: error => Stop().Match(
+            Fail: error => Stop(Owner).Match(
                 Succ: _ => error.IsCancellation ? (LoadReturnCode.ErrorNoDialog, "") : (LoadReturnCode.ErrorShowDialog, error.Messages()),
                 Fail: cleanup => (LoadReturnCode.ErrorShowDialog, (error + cleanup).Messages())));
 
-    public void OnShutdown() => ignore(Stop());
+    public void OnShutdown() => ignore(Stop(Owner));
 
-    internal Fin<Unit> Stop() {
-        if (!_stopping.Swap(static state => state.Stopped ? (true, false) : (true, true)).Claimed)
-            return unit;
-
-        Fin<Unit> stopped = _definition.Stopping.IsEmpty
-            ? unit
-            : Session.Run(Calls.Each(_definition.Stopping).Map(unit), $"{nameof(PlugIn)}.{nameof(OnShutdown)}");
-        Fin<Unit> closed = Session.Run(Session.Close);
-        return stopped.Match(
-            Succ: _ => closed,
-            Fail: error => closed.Match(Succ: _ => stopped, Fail: cleanup => error + cleanup));
-    }
+    private Fin<Unit> Stop(HostSession owner)
+        => _stopping.Swap(static state => (true, !state.Stopped)).Claimed
+            ? owner.Run(Calls.Each(_definition.Stopping).Map(unit).Ensuring(owner.Close), $"{nameof(PlugIn)}.{nameof(OnShutdown)}")
+            : unit;
 }
 
 file sealed class ShutdownGuard(Func<Fin<Unit>> stop) : IDisposable {

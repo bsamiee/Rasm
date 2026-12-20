@@ -563,7 +563,7 @@ internal static class ClickHouseSchema {
                 Atom<Seq<string>> created = Atom(Seq<string>());
                 return (from pairs in tables.MapM(table => table.CreateTemporary(session).Bind(temp => created.SwapIO(held => held.Add(temp)).Map(_ => (Table: table, Temp: temp))))
                         let tempNames = pairs.Map(static pair => pair.Temp).ToArray()
-                        from columns in IO.liftAsync<SystemColumn[]>(env => session.GetTable<SystemColumn>()
+                        from columns in IO.liftAsync(env => session.GetTable<SystemColumn>()
                             .Where(column => column.Database == "" && Enumerable.Contains(tempNames, column.Table))
                             .ToArrayAsync(env.Token))
                         let byTemp = columns.ToLookup(static column => column.Table, static column => column.Shape, StringComparer.Ordinal)

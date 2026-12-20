@@ -83,13 +83,13 @@ public sealed class RhinoHost : IAsyncLifetime, INotifyTestLifecycleAsync {
         });
 
     public static IO<Fixture<RhinoDoc>> Document
-        => Usable >> (IO.env.Bind(static env => IO.lift(env.Token.ThrowIfCancellationRequested)) >> RhinoProcess.Opened(RhinoPlatform.Mode))
-            .Bind(doc => IO.lift(() => {
+        => Usable >> RhinoProcess.Opened(RhinoPlatform.Mode)
+            .Transferring(static doc => IO.lift(() => {
                 uint serial = doc.RuntimeSerialNumber;
                 return OwnedFixture(doc, result =>
                     when(IO.lift(() => result is TestResult.Failed || RhinoFaults.Current.Pending), Attached(serial)).As()
                         .Ensuring(WithLiveDocument(serial, _ => RhinoProcess.Closed(doc)).Map(unit)));
-            })).OnMainThread;
+            }), static doc => RhinoProcess.Closed(doc).OnMainThread).OnMainThread;
 
     internal static Fixture<T> OwnedFixture<T>(T value, Func<TestResult, IO<Unit>> settle) {
         ITestContext context = TestContext.Current;

@@ -55,7 +55,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
             Siting = new DetailSiting {
                 Reserved = Reserved,
                 Outlines = State.Beside.Add(State.Arch).Bind(static arch => arch.Stood).Map(static bay => bay.Contour),
-                KeepClear = [Viewport.WorldToClient(source)],
+                KeepClear = [Viewport.WorldToClient(source), .. widget.PointerIn(Viewport.Id).ToSeq()],
                 Toward = Some(new Vector2d(0d, 1d)),
             },
             CaptionPlacement = DetailCaption.Above,
@@ -64,8 +64,6 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
             Model = model,
         }.In(widget, Viewport).IfFail(Widget.Empty);
     }
-
-    private static bool Active(WidgetState<ArchState> widget, Property<ArchState> property) => widget.Held ? widget.Holds(property) : widget.Hovered.Exists(key => key.Within(property.Key));
 
     private bool Foreshortened(double pixels) {
         double span = State.Span * pixels / Dpi;
@@ -88,19 +86,18 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
 
     private Widget Chosen(WidgetState<ArchState> widget, double pixels, Option<(int Bay, Standing Solution)> solved) {
         bool foreshortened = Foreshortened(pixels);
-        bool left = Active(widget, ArchParts.Left.Value);
-        bool depth = Active(widget, ArchGuides.Depth);
-        bool row = Active(widget, ArchGuides.Bays) || Active(widget, ArchGuides.Pier);
-        Point2d Cursor() => (widget.Held || depth || row ? widget.PointerIn(Viewport.Id) : None)
-            .IfNone(() => Viewport.WorldToClient(State.Arch.Top));
+        bool left = widget.Active(ArchParts.Left.Value);
+        bool depth = widget.Active(ArchGuides.Depth);
+        bool row = widget.Active(ArchGuides.Bays) || widget.Active(ArchGuides.Pier);
+        Point2d Cursor() => widget.PointerIn(Viewport.Id).IfNone(() => Viewport.WorldToClient(State.Arch.Top));
         bool StartsAt(Point2d cursor) => cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.Start)) < cursor.DistanceTo(Viewport.WorldToClient(State.Arch.Span.End));
-        bool sectioned = Active(widget, ArchGuides.Ring) || Active(widget, ArchGuides.Foot);
+        bool sectioned = widget.Active(ArchGuides.Ring) || widget.Active(ArchGuides.Foot);
         bool stone = (widget.Inspecting || widget.Held || ArchParts.HoveredStone(widget.Hovered).IsNone)
             && Seq<Property<ArchState>>(ArchGuides.KeyProjection, ArchGuides.KeyWidth, ArchGuides.Count, ArchGuides.Joint, ArchGuides.Ring, ArchGuides.Foot)
-                .Exists(property => Active(widget, property));
+                .Exists(widget.Active);
         Option<(int Bay, int Bed)> plotBed = widget.Inspecting ? ThrustDrawing.SelectedBed(widget.Hovered, State.Owner)
             | (State.Thrust && !widget.Held ? ArchParts.HoveredBed(widget).Map(static bed => (Bay: 0, Bed: bed)) : None) : None;
-        return (Plan: left || depth || Active(widget, ArchParts.Right.Value), Full: widget.Inspecting || foreshortened) switch {
+        return (Plan: left || depth || widget.Active(ArchParts.Right.Value), Full: widget.Inspecting || foreshortened) switch {
             (true, _) when widget.Held || widget.Inspecting => JambPlan(),
             (true, _) => Widget.Empty,
             _ when plotBed.IsSome => (from picked in plotBed
@@ -110,11 +107,11 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
                                           | Standing.Known(bay).Bind(static result => result.ToOption())
                                       from bed in standing.AtBed(picked.Bed)
                                       select ForceDetail(widget, bay, section, picked.Bay, standing, bed)).IfNone(Widget.Empty),
-            (_, true) when Active(widget, ArchGuides.Tilt) => Moved(State.Placed, widget),
+            (_, true) when widget.Active(ArchGuides.Tilt) => Moved(State.Placed, widget),
             _ when row && (widget.Held || widget.Inspecting || foreshortened) && State.Arch.Row.Rail.IsSome => RowPlan(widget, Cursor()),
             _ when stone && (!foreshortened || sectioned) => State.Arch.Section.Map(section => Magnified(widget, section, Cursor(), foreshortened)).IfNone(Widget.Empty)
                 + (sectioned ? Standing.Prepare(State.Arch) : Widget.Empty),
-            (_, true) => Elevation(widget, Active(widget, ArchGuides.Span) ? StartsAt(Cursor()) ? State.Arch.Span.Start : State.Arch.Span.End : State.Arch.Top,
+            (_, true) => Elevation(widget, widget.Active(ArchGuides.Span) ? StartsAt(Cursor()) ? State.Arch.Span.Start : State.Arch.Span.End : State.Arch.Top,
                 widget.Inspecting || row ? State.Bays : 1,
                 stone ? State.Arch.Section.Map(section => Selected(widget, section, Cursor())) : None),
             _ => Widget.Empty,
@@ -187,7 +184,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
             (double Distance, int Index) nearest = plans.Map((plan, index) => (Distance: cursor.DistanceTo(Viewport.WorldToClient(plan.Front.PointAt(0.5d))), Index: index))
                 .MinBy(static candidate => candidate.Distance);
             int selected = nearest.Index;
-            bool pier = Active(widget, ArchGuides.Pier);
+            bool pier = widget.Active(ArchGuides.Pier);
             Seq<DetailMark> shells = plans.Map(DetailMark (plan, index) => {
                 bool active = index == selected;
                 ColorBinding ink = active && !pier ? s_active : s_ink;
@@ -208,9 +205,9 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
 
     private Widget Elevation(WidgetState<ArchState> widget, Point3d source, int count, Option<int> selected) {
         Arch arch = State.Arch;
-        bool rising = Active(widget, ArchGuides.Rise);
-        bool stilting = Active(widget, ArchGuides.Stilt);
-        bool spanning = Active(widget, ArchGuides.Span);
+        bool rising = widget.Active(ArchGuides.Rise);
+        bool stilting = widget.Active(ArchGuides.Stilt);
+        bool spanning = widget.Active(ArchGuides.Span);
         Seq<Arch> bays = arch.Stood.Take(count);
         Transform elevation = Transform.PlaneToPlane(new Rhino.Geometry.Plane(arch.Span.Frame.Origin, arch.Span.Frame.XAxis, arch.Up), Rhino.Geometry.Plane.WorldXY);
         Point2d Project(Point3d point) => new(elevation * point);
@@ -241,7 +238,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
             double rise = springing.DistanceTo(first.Top);
             Seq<DetailMark> measures = row
                 ? [Measured(At(first.Span.End), At(bays[1].Span.Start), 12d, Readout.Of($"Pier  {Readout.Length(first.Span.End.DistanceTo(bays[1].Span.Start))}"),
-                    Active(widget, ArchGuides.Pier))]
+                    widget.Active(ArchGuides.Pier))]
                 : [
                     .. first.Stilt > 0d ? Seq<DetailMark>(new DetailMark.Path([
                         At(from + first.Up * first.Stilt), At(to + first.Up * first.Stilt),
@@ -264,10 +261,10 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
     private int Selected(WidgetState<ArchState> widget, RingSection section, Point2d cursor) {
         int count = section.Ring.Count;
         double Distance(double station) => Viewport.WorldToClient(State.Arch.At(section.Across(station).Middle)).DistanceTo(cursor);
-        Option<int> face = ArchParts.HoveredStone(widget.Hovered).Filter(index => index < count);
+        Option<int> face = ArchParts.HoveredStone(widget.Held ? widget.Captured | widget.Hovered : widget.Hovered).Filter(index => index < count);
         Option<int> bed = ArchParts.HoveredBed(widget).Filter(index => index <= count);
-        bool joint = Active(widget, ArchGuides.Joint) && count > 1;
-        return (joint, Active(widget, ArchGuides.KeyProjection) || Active(widget, ArchGuides.KeyWidth), Active(widget, ArchGuides.Foot)) switch {
+        bool joint = widget.Active(ArchGuides.Joint) && count > 1;
+        return (joint, widget.Active(ArchGuides.KeyProjection) || widget.Active(ArchGuides.KeyWidth), widget.Active(ArchGuides.Foot)) switch {
             (true, _, _) => bed.Filter(index => index > 0 && index < count).IfNone(() => Range(1, count - 1).MinBy(index => Distance(section.Beds[index]))),
             (_, true, _) => section.Middle.IfNone(count / 2),
             (_, _, true) => face.IfNone(() => bed.Map(index => index is 0 ? 0 : count - 1).IfNone(() => Distance(0d) <= Distance(2d) ? 0 : count - 1)),
@@ -277,12 +274,12 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
     }
 
     private Widget Magnified(WidgetState<ArchState> widget, RingSection section, Point2d cursor, bool orthographic) {
-        bool key = Active(widget, ArchGuides.KeyProjection);
-        bool wide = Active(widget, ArchGuides.KeyWidth);
-        bool joint = Active(widget, ArchGuides.Joint);
-        bool foot = Active(widget, ArchGuides.Foot);
+        bool key = widget.Active(ArchGuides.KeyProjection);
+        bool wide = widget.Active(ArchGuides.KeyWidth);
+        bool joint = widget.Active(ArchGuides.Joint);
+        bool foot = widget.Active(ArchGuides.Foot);
         bool ring = widget.Inspecting && ArchParts.HoveredStone(widget.Hovered).IsSome;
-        bool block = ring || wide || Active(widget, ArchGuides.Count);
+        bool block = ring || wide || widget.Active(ArchGuides.Count);
         Point2d Project(Complex point) => Viewport.WorldToClient(State.Arch.At(point));
         int k = Selected(widget, section, cursor);
         (Seq<Complex> inner, Seq<Complex> outer) = section.StoneOutline(k);
@@ -542,7 +539,7 @@ internal sealed record ArchDetail(ArchState State, RhinoViewport Viewport, Seq<S
 
     private Widget Sectioned(WidgetState<ArchState> widget, Arch before) {
         bool turn = double.Abs(double.Ieee754Remainder(State.Heading - before.Span.Heading, double.Tau)) > RhinoMath.SqrtEpsilon;
-        bool upright = Active(widget, ArchGuides.Tilt) || before.Span.Tilt != State.Arch.Span.Tilt
+        bool upright = widget.Active(ArchGuides.Tilt) || before.Span.Tilt != State.Arch.Span.Tilt
             || double.Abs(before.Span.Start.Z - State.Arch.Span.Start.Z) > RhinoMath.SqrtEpsilon;
         Vector3d across = State.Arch.Span.Turning.Map(static plane => plane.XAxis).IfNone(Vector3d.XAxis);
         Point2d Project(Point3d point) => upright ? new Point2d((point - Point3d.Origin) * across, point.Z) : new Point2d(point.X, point.Y);

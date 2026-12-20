@@ -35,7 +35,7 @@ public sealed partial class HermiteSpline {
                 (double minX, double maxX) = AxisRange(span.Start.X, span.StartControl.X, span.EndControl.X, span.End.X);
                 (double minY, double maxY) = AxisRange(span.Start.Y, span.StartControl.Y, span.EndControl.Y, span.End.Y);
                 (double minZ, double maxZ) = AxisRange(span.Start.Z, span.StartControl.Z, span.EndControl.Z, span.End.Z);
-                return Geometry.Bounds.Of(new(minX, minY, minZ), new(maxX, maxY, maxZ));
+                return Bounds.Of(new(minX, minY, minZ), new(maxX, maxY, maxZ));
             }).Strict();
             return boxes.Tail.Fold(boxes[0], static (held, next) => held.Union(next));
         }
@@ -224,7 +224,7 @@ public sealed record RationalQuadratic {
             (double minX, double maxX) = AxisRange(Start.X, Apex.X, End.X);
             (double minY, double maxY) = AxisRange(Start.Y, Apex.Y, End.Y);
             (double minZ, double maxZ) = AxisRange(Start.Z, Apex.Z, End.Z);
-            return Geometry.Bounds.Of(new(minX, minY, minZ), new(maxX, maxY, maxZ));
+            return Bounds.Of(new(minX, minY, minZ), new(maxX, maxY, maxZ));
         }
     }
 
@@ -499,7 +499,7 @@ public sealed partial class BezierVolume {
             (Vector3D<double> min, Vector3D<double> max) = Controls.Tail.Fold(
                 (Min: Controls[0], Max: Controls[0]),
                 static (box, point) => (box.Min.Lower(point), box.Max.Upper(point)));
-            return Geometry.Bounds.Of(min, max);
+            return Bounds.Of(min, max);
         }
     }
 

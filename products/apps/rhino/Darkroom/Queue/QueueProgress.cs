@@ -291,6 +291,13 @@ internal static class KeptFrames {
     public static IO<Unit> Keep(Guid entry, int moment, GradedFrame frame, int side, Option<DocumentStamp> stamp = default)
         => IO.lift(SequenceNumber.From(moment)).Bind(number => Save(entry, number, frame, side, stamp)).Map(unit);
 
+    internal static IO<KeptGeneration> Capture(TakeFrame take, Guid entry, int side, EffectChain grade, Option<DocumentStamp> stamp = default)
+        => (from captured in stamp.Match(Some: IO.pure, None: () => DocumentEvents.Stamp(take.Document))
+            from run in DarkroomEffect.Definition.Run(Some(take.Document), grade)
+            from frame in use(GradedFrame.Open(run, take))
+            from kept in Save(entry, take.Moment.Number.IfNone(SequenceNumber.MinValue), frame, side, Some(captured))
+            select kept).Bracket();
+
     internal static IO<KeptGeneration> Save(Guid entry, SequenceNumber moment, GradedFrame frame, int side, Option<DocumentStamp> stamp = default)
         => from valid in IO.lift(Fault.Unless(side > 0, RhinoReason.OutOfRange, side))
            from folder in Folder

@@ -1,4 +1,3 @@
-using System.Collections.Generic;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 using NodaTime;
@@ -54,18 +53,15 @@ public sealed record TieredCacheAddress(
         return basics.Bind(_ => ValidateCodecs()).Map(_ => this);
     }
 
-    private Fin<Unit> ValidateCodecs() {
-        Dictionary<string, RegisteredCodec> identities = new(StringComparer.Ordinal);
-        Dictionary<(string Region, Type ValueType), RegisteredCodec> slots = [];
-        foreach (RegisteredCodec entry in Codecs) {
-            if (string.IsNullOrWhiteSpace(entry.Identity)
-                || !identities.TryAdd(entry.Identity, entry)
-                || !slots.TryAdd((entry.Region, entry.ValueType), entry))
-                return Fault.Of(DataReason.Invalid, (Name, entry.Region, entry.ValueType, entry.Identity));
-        }
-
-        return unit;
-    }
+    private Fin<Unit> ValidateCodecs()
+        => (Codecs.Find(static entry => string.IsNullOrWhiteSpace(entry.Identity))
+                || toSeq(Codecs.AsEnumerable().GroupBy(static entry => entry.Identity, StringComparer.Ordinal)
+                    .SelectMany(static group => group.Skip(1))
+                    .Concat(Codecs.AsEnumerable().GroupBy(static entry => (entry.Region, entry.ValueType))
+                        .SelectMany(static group => group.Skip(1)))).Head)
+            .Match<Fin<Unit>>(
+                Some: conflict => Fault.Of(DataReason.Invalid, (Name, conflict.Region, conflict.ValueType, conflict.Identity)),
+                None: static () => unit);
 
     protected override IO<StoreInterpreter> Connect(IO<Instant> now)
         => Shared.Match(

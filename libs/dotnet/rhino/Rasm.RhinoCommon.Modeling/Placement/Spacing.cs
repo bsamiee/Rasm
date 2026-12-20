@@ -138,7 +138,7 @@ public closed record Spacing {
                 : Intersection.CurveSurface(curve, new Interval(held.At, domain.T1), sphere, accuracy, accuracy);
             return hits is null
                 ? Some((Fin.Fail<double>(Fault.Of(RhinoReason.Declined, (origin, chord), held.Step)), (domain.T1, held.Step)))
-                : (toSeq(hits).Map(static hit => hit.ParameterA).Filter(t => t > held.At).Head
+                : (toSeq(hits).Map(static hit => hit.ParameterA).Filter(t => t > held.At && t <= domain.T1).Min<Seq, double>()
                     | Conversions.Present(double.Abs(origin.DistanceTo(curve.PointAtEnd) - chord) <= tolerances.Absolute, domain.T1))
                     .Map(t => (Fin.Succ(t), (t, held.Step + 1)));
         }

@@ -690,7 +690,7 @@ internal sealed class ComponentHost {
 
     private Unit Categorized(InputPanel panel, IGrouping<string, (Port Port, string Category)> group) {
         using IDisposable category = panel.BeginCategory(group.Key);
-        return toSeq(group).Choose(row => row.Port.Row(Owner)).Iter(row => panel.AddBar(drawCategoryLabels: false, row));
+        return toSeq(group).Choose(row => row.Port.Row(Owner)).Iter(panel.Add);
     }
 
     // --- [PLANS]

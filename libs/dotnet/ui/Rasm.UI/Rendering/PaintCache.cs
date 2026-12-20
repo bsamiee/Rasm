@@ -99,7 +99,10 @@ internal sealed class Slot<TKey, TValue> : IDisposable where TKey : notnull wher
         => Hold(_cache.ScopedGetOrAdd(key, _ => new Scoped<CacheEntry<TValue>>(Entry(make()))));
 
     internal Fin<TValue> GetOrAdd(TKey key, Func<Fin<TValue>> make)
-        => Try.lift(() => Hold(_cache.ScopedGetOrAdd(key, _ => new Scoped<CacheEntry<TValue>>(Entry(make().ThrowIfFail()))))).Run();
+        => Try.lift(() => Hold(Acquire(key, make))).Run();
+
+    internal Fin<TResult> Use<TResult>(TKey key, Func<Fin<TValue>> make, Func<TValue, TResult> project)
+        => Try.lift(() => Acquire(key, make).Using(lease => project(lease.Value.Value))).Run();
 
     internal Fin<TValue> GetOrAdd<TOwner>(TKey key, Func<TKey, Fin<TOwner>> acquire, Func<TOwner, Fin<TValue>> make)
         where TOwner : IDisposable
@@ -133,6 +136,9 @@ internal sealed class Slot<TKey, TValue> : IDisposable where TKey : notnull wher
             }
         });
     }
+
+    private Lifetime<CacheEntry<TValue>> Acquire(TKey key, Func<Fin<TValue>> make)
+        => _cache.ScopedGetOrAdd(key, _ => new Scoped<CacheEntry<TValue>>(Entry(make().ThrowIfFail())));
 
     private static TValue Hold(Lifetime<CacheEntry<TValue>> lease) {
         CacheEntry<TValue> entry = lease.Value;

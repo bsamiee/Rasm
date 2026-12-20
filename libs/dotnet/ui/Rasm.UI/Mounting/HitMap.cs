@@ -135,7 +135,7 @@ internal sealed record HitMap {
     private static bool Holds(PaneTree tree, LayoutNode layout, NodePlace place, SKPoint local, float reach) {
         SKRect frame = NodePlace.Absolute(layout.Frame, place.Origin);
         return layout.View.Style.Role.Match(
-            Some: _ => Outline.Of(tree.Outlines, layout, SKRect.Create(frame.Size), reach).Exists(outline => outline.Contains(local - frame.Location)),
+            Some: _ => Outline.Covers(tree.Outlines, layout, SKRect.Create(frame.Size), reach, local - frame.Location),
             None: () => SKRect.Inflate(frame, reach, reach).Contains(local));
     }
 

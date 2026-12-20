@@ -185,7 +185,7 @@ public sealed record TitleBlock {
         TitleField date = TitleField.Iso7200.DateOfIssue;
         Seq<TitleField> unknown = Seq(revision, date).Filter(field => !Fields.Exists(declared => declared.Equals(field)));
         return unknown.IsEmpty
-            ? Revision.Match<Fin<RevisionIndex>>(Some: static current => current.Next(), None: () => RevisionIndex.First(Alphabet))
+            ? Revision.Match(Some: static current => current.Next(), None: () => RevisionIndex.First(Alphabet))
                 .Map(next => new TitleBlock(Fields, Alphabet, Values.AddOrUpdate(revision, next).AddOrUpdate(date, issueDate)))
             : new DraftingReason.TitleUnknown(unknown);
     }
@@ -205,7 +205,7 @@ public sealed record TitleBlock {
     }
 
     private static Fin<Option<TitleValue>> ReadField(TitleField field, RevisionAlphabet alphabet, Option<string> value)
-        => value.Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match<Fin<Option<TitleValue>>>(
+        => value.Map(static text => text.Trim()).Filter(static text => text.Length > 0).Match(
             Some: text => field.Read(alphabet, text).Map(static held => Some(held)).MapFail(error => new DraftingReason.TitleInvalid(field, error)),
             None: () => field.Obligation switch {
                 Obligation.Optional => Option<TitleValue>.None,

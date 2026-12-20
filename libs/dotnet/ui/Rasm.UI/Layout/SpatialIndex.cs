@@ -1,6 +1,7 @@
 using NetTopologySuite.Geometries;
 using NetTopologySuite.Index.Strtree;
 using SkiaSharp;
+using SuperLinq;
 
 namespace Rasm.UI.Layout;
 
@@ -36,19 +37,26 @@ public sealed class SpatialIndex<T> where T : notnull {
         Envelope probe = new(point.X, point.X, point.Y, point.Y);
         return Count > 0 && float.IsFinite(point.X) && float.IsFinite(point.Y) && maxDistance >= 0f
             ? _tree.Match(
-                Some: tree => Some(tree.NearestNeighbour(probe, item: default, s_distance))
-                    .Filter(entry => EnvelopeOf(entry.Bounds).Distance(probe) <= maxDistance).Map(static entry => entry.Item),
-                None: () => Some((from item in _entries.Reverse()
-                                  select (item.Entry.Item, Distance: item.Bounds.Distance(probe))).MinBy(static item => item.Distance))
-                    .Filter(item => item.Distance <= maxDistance).Map(static item => item.Item))
+                Some: tree => {
+                    SpatialEntry<T> first = tree.NearestNeighbour(probe, item: default, s_distance);
+                    double distance = EnvelopeOf(first.Bounds).Distance(probe);
+                    return distance <= maxDistance
+                        ? toSeq(tree.Query(new Envelope(
+                                double.BitDecrement(point.X - distance), double.BitIncrement(point.X + distance),
+                                double.BitDecrement(point.Y - distance), double.BitIncrement(point.Y + distance)))
+                            .Where(entry => EnvelopeOf(entry.Bounds).Distance(probe) == distance)
+                            .MaxItemsBy(static entry => entry.Order)).Head.Map(static entry => entry.Item)
+                        : None;
+                },
+                None: () => Some(_entries.Select(entry => (entry.Entry, Distance: entry.Bounds.Distance(probe)))
+                        .MinBy(static entry => (entry.Distance, -entry.Entry.Order)))
+                    .Filter(entry => entry.Distance <= maxDistance).Map(static entry => entry.Entry.Item))
             : None;
     }
 
     private static STRtree<SpatialEntry<T>> Build(ImmutableArray<(Envelope Bounds, SpatialEntry<T> Entry)> entries) {
         STRtree<SpatialEntry<T>> tree = new();
-        foreach ((Envelope bounds, SpatialEntry<T> entry) in entries)
-            tree.Insert(bounds, entry);
-
+        toSeq(entries).Iter(entry => tree.Insert(entry.Bounds, entry.Entry));
         tree.Build();
         return tree;
     }

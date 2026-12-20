@@ -105,12 +105,16 @@ file sealed class CommandWindowLogger(string category, ChannelWriter<string> lin
 
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
-public static class Telemetry {
+internal static class Telemetry {
 
     // --- [BINDING]
 
-    public static IO<Unit> Bind(Either<Skin, PlugIn> host, Assembly assembly, Seq<string> instrumentation)
-        => Scopes.Transfer(() => new SessionLogger(Composed(host, assembly.GetName(), instrumentation)), logger => Session.Bind(host, assembly, logger));
+    internal static Fin<HostSession> Open(Either<Skin, PlugIn> host, Assembly assembly, Seq<string> instrumentation, Func<HostSession, IO<Unit>> configure)
+        => Session.Run(Scopes.Transfer(() => new SessionLogger(Composed(host, assembly.GetName(), instrumentation)),
+                logger => Session.Open(host, assembly, logger)), nameof(Session.Open))
+            .Bind(owner => owner.Run(configure(owner).Scoped(), nameof(Session.Open)).Match<Fin<HostSession>>(
+                Succ: _ => owner,
+                Fail: error => Session.Run(owner.Close).Match<Fin<HostSession>>(Succ: _ => error, Fail: cleanup => error + cleanup)));
 
     internal static IO<Unit> Realized => IO.lift(static () => Session.Logger.Bind(static logger => Conversions.Cast<SessionLogger>(logger)).Bind(static held => held.Composed)).Map(unit);
 

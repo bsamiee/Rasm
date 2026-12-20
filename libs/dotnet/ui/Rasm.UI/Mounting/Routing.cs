@@ -60,6 +60,12 @@ public sealed partial record Mount {
                 .Map(node => Traversed(node.Path))
                 .IfNone(() => VirtualTarget(pane, focus.Element)
                     .Map(target => Refocused(Some(target.Path), Some(target.Item)).Handled).IfNone(this)),
+            InputEvent.SelectText selection => (from node in Semantic(pane, selection.Element)
+                                                where node.TextPattern(Keys.Entering).IsSome
+                                                let focused = Refocused(Some(node.Path))
+                                                from edited in focused.Edited(focused.Laid.Map, node.Path,
+                                                    new Gesture.EditText(new TextEditCommand.Selection(selection.Start, selection.End)))
+                                                select edited).IfNone(this),
             InputEvent.ScrollPosition scroll => Semantic(pane, scroll.Element).Filter(static node => node.Role == AccessRole.ScrollArea)
                 .Bind(node => Offset(Laid.Map, node.Path, scroller => Some(scroller.Overflow.Max * (float)scroll.Position))).IfNone(this),
             InputEvent.Assign assign => Semantic(pane, assign.Element).Bind(node => Assigned(node, assign)).IfNone(this),

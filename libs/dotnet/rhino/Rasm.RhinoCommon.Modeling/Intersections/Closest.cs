@@ -4,7 +4,9 @@ using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Documents.Units;
 using Rasm.RhinoCommon.Modeling.Surfaces;
 using Rhino;
+using Rhino.Geometry.Intersect;
 using Rhino.Runtime;
+using SuperLinq;
 
 namespace Rasm.RhinoCommon.Modeling.Intersections;
 
@@ -132,6 +134,24 @@ public closed record Interior {
         public static Fin<Solid> Validated(Brep brep) => Fault.Unless(brep.IsSolid, RhinoReason.Invalid, brep.ObjectType).Map(_ => new Solid(brep));
 
         public static IO<Solid> Validated(SubD subd, SubDToBrepOptions options) => Scopes.Acquired(Calls.Of(() => subd.ToBrep(options))).Bind(static brep => IO.lift(Validated(brep))).BracketFail();
+
+        public Fin<Seq<Interval>> Intervals(Tolerances tolerances, Line axis, Interval parameters) {
+            Line span = new(axis.PointAt(parameters.T0), axis.PointAt(parameters.T1));
+            using LineCurve? path = parameters is { IsValid: true, IsIncreasing: true } && span.IsValid
+                ? new LineCurve(span, parameters.T0, parameters.T1)
+                : null;
+            double absolute = tolerances.Absolute;
+            double minimum = absolute / axis.Length;
+            return path switch {
+                null => Fault.Of(RhinoReason.Invalid, (axis, parameters)),
+                _ when Intersection.CurveBrep(path, Brep, absolute, tolerances.Angle, out double[] knots)
+                    => toSeq(knots.Where(parameter => parameters.IncludesParameter(parameter))
+                        .Append(parameters.T0).Append(parameters.T1).Distinct().Order()
+                        .Window(2, static pair => new Interval(pair[0], pair[1]))
+                        .Where(piece => piece.Length > minimum && Brep.IsPointInside(axis.PointAt(piece.Mid), absolute, strictlyIn: true))).Strict(),
+                _ => Fault.Of(RhinoReason.Declined, (Brep.ObjectType, span)),
+            };
+        }
     }
 
     public sealed record Closed : Interior {

@@ -296,6 +296,7 @@ public sealed record GumballRequest(GumballFrame Frame, Seq<Guid> Objects) : Req
             Point2d screen = window.X == RhinoMath.UnsetIntIndex || window.Y == RhinoMath.UnsetIntIndex ? viewport.WorldToClient(point) : new Point2d(window.X, window.Y);
             Conversions.Present(viewport.ClientToWorld(screen)).Iter(ray => ignore(conduit.UpdateGumball(point, ray)));
         }
+
         IO<T> Finished(GetPoint getter) => IO.lift(() => Fault.Unless(Picked(), RhinoReason.Declined, asked.Text))
             .Bind(_ => IO.lift(() => {
                 Optional(getter.View() ?? doc.Views.ActiveView).Filter(_ => !getter.GotDefault()).Iter(view => Update(view.ActiveViewport, getter.Point(), getter.Point2d()));

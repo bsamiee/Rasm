@@ -100,7 +100,7 @@ public closed partial record MachinePower {
             AwakeScope.System => ("systemd-inhibit", ["--what=sleep:idle", $"--who={program}", $"--why={reason}", "cat"]),
             AwakeScope.Display => ("gnome-session-inhibit", ["--inhibit=idle:suspend", $"--app-id={program}", $"--reason={reason}", "cat"]),
         };
-        return WithChild<T>(command.File, command.Arguments,
+        return WithChild(command.File, command.Arguments,
             static (process, output) => Exited(process, output).Bind<T>(_ => new HostingReason.Unstarted(Command(process.StartInfo))),
             async (process, environment) => await ReadyAsync(process, environment.Token).ConfigureAwait(false)
                 ? await WhileInhibitedAsync(process, body, environment).ConfigureAwait(false)

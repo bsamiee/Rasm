@@ -98,7 +98,7 @@ public closed record LightShape {
             Width = rotation * rectangle.Width,
         };
 
-    public Step<Light> Written() => Step.Write<Light>(light => IO.lift(() => Write(light))) with { Holds = Some<Func<Light, bool>>(Matches) };
+    public Step<Light> Written() => Step.Write<Light>(light => IO.lift(() => Write(light))) with { Holds = Some(Matches) };
 
     internal bool Matches(Light light) => Of(light).Exists(found => found.Exists(shape => shape == this));
 

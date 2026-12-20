@@ -102,7 +102,7 @@ public sealed class PassEncoder : IDisposable {
     }
 
     public static Fin<TextureLease> Mapped(TextureLease source)
-        => source.Retain().ToFin(Fault.Of(MetalReason.Missing, source.Shape)).Bind<TextureLease>(static held => {
+        => source.Retain().ToFin(Fault.Of(MetalReason.Missing, source.Shape)).Bind(static held => {
             switch (held.Texture) {
                 case { Buffer.StorageMode: MTLStorageMode.Shared }: return held;
                 default:
@@ -369,7 +369,7 @@ public sealed class PassEncoder : IDisposable {
                 pass.SetBuffer(offsets, 0, 0);
                 pass.SetBuffer(sites, 0, 1);
                 pass.SetBuffer(donors, 0, 2);
-                KernelDispatch.Inlined<uint>(pass, [uint.CreateSaturating((double)radius * radius)], 3);
+                KernelDispatch.Inlined(pass, [uint.CreateSaturating((double)radius * radius)], 3);
                 AtlasPass(pass, columns.Value, extent.Width, 1);
             }, properties)
             from completed in Completed(stream).Uninterrupted

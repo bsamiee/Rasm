@@ -134,7 +134,7 @@ public sealed class ComputeSession : IAsyncDisposable {
     public IO<bool> Health(Option<RequestIdentity> identity = default) => Send(HttpMethod.Get, "healthcheck", None, identity).Map(static reply => reply.Succeeded);
 
     public IO<bool> KeyAccepted(Option<RequestIdentity> identity = default)
-        => Send(HttpMethod.Get, "validate", None, identity).Bind(static reply => IO.lift<bool>(reply.Status switch {
+        => Send(HttpMethod.Get, "validate", None, identity).Bind(static reply => IO.lift(reply.Status switch {
             HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => false,
             _ => reply.Expected.Map(static _ => true),
         }));
@@ -207,9 +207,9 @@ public sealed class ComputeSession : IAsyncDisposable {
         => from valid in IO.lift(request.Source.Validated())
            from admitted in IO.lift(request.ValidateInputs)
            from solved in Sourced(valid, held => Send(HttpMethod.Post, "grasshopper", Some(JsonSerializer.SerializeToUtf8Bytes(SolveWire.Solve(request, held), ComputeWire.Default.SolveWire)), identity)
-               .Bind(reply => IO.lift<DefinitionSolveResult>(reply.Status switch {
+               .Bind(reply => IO.lift(reply.Status switch {
                    HttpStatusCode.OK => reply.Decoded(ComputeWire.Default.SolveWire).Bind(wire => wire.Decoded(request.Context, reply.Timings)),
-                   HttpStatusCode.InternalServerError => reply.Decoded(ComputeWire.Default.SolveWire).Bind(wire => wire.Decoded(request.Context, reply.Timings)).Match<Fin<DefinitionSolveResult>>(
+                   HttpStatusCode.InternalServerError => reply.Decoded(ComputeWire.Default.SolveWire).Bind(wire => wire.Decoded(request.Context, reply.Timings)).Match(
                        Succ: result => result.Errors.IsEmpty ? reply.Rejected : result.Succeeded,
                        Fail: _ => reply.Rejected),
                    _ => reply.Rejected,
@@ -222,7 +222,7 @@ public sealed class ComputeSession : IAsyncDisposable {
         => Send(HttpMethod.Post, "script/evaluate", Some(JsonSerializer.SerializeToUtf8Bytes(ScriptWire.Of(request), ComputeWire.Default.ScriptWire)), identity)
             .Bind(reply => IO.lift(reply.Succeeded
                 ? reply.Decoded(ComputeWire.Default.ScriptReplyWire).Map(wire => wire.Decoded(request.Language))
-                : reply.Decoded(ComputeWire.Default.ScriptFaultWire).Match<Fin<ScriptEvaluationResult>>(Succ: fault => fault.Decoded<ScriptEvaluationResult>(request.Language), Fail: _ => reply.Rejected)));
+                : reply.Decoded(ComputeWire.Default.ScriptFaultWire).Match(Succ: fault => fault.Decoded<ScriptEvaluationResult>(request.Language), Fail: _ => reply.Rejected)));
 
     // --- [POOL]
 

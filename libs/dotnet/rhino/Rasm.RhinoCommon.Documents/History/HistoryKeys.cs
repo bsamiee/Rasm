@@ -264,7 +264,7 @@ public static unsafe class HistoryKey {
         }));
 
     private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<PolyEdge> edges)
-        => Native.Pinned<rhino_curve_proxy, Fin<Unit>>(
+        => Native.Pinned(
             edges.Bind(static edge => edge.Segments).Map(segment => new rhino_curve_proxy {
                 curve = new rhino_object_component { @object = new rhino_object { document = doc.RuntimeSerialNumber, id = segment.Object }, component = segment.Component },
                 real_curve = segment.RealCurve,
@@ -274,7 +274,7 @@ public static unsafe class HistoryKey {
                 segment_trim = segment.SegmentTrim,
                 reversed = segment.Reversed,
             }),
-            segments => Native.Pinned<double, Fin<Unit>>(edges.Bind(static edge => edge.Parameters), parameters => Written(
+            segments => Native.Pinned(edges.Bind(static edge => edge.Parameters), parameters => Written(
                 record, slot, rhino_history_value_kind.poly_edges,
                 edges.Zip(
                     edges.Scan((Segments: 0, Parameters: 0), static (at, edge) => (at.Segments + edge.Segments.Count, at.Parameters + edge.Parameters.Count)),
@@ -287,7 +287,7 @@ public static unsafe class HistoryKey {
                     }))));
 
     private static Fin<Unit> Chained(HistoryRecord record, int slot, RhinoDoc doc, Seq<SubDChain> chains)
-        => Native.Pinned<int, Fin<Unit>>(chains.Bind(static chain => chain.Edges), edges => Written(
+        => Native.Pinned(chains.Bind(static chain => chain.Edges), edges => Written(
             record, slot, rhino_history_value_kind.subd_edge_chains,
             chains.Zip(
                 chains.Scan(0, static (at, chain) => at + chain.Edges.Count),
@@ -298,7 +298,7 @@ public static unsafe class HistoryKey {
                 })));
 
     private static Fin<Unit> Written<TRow>(HistoryRecord record, int slot, rhino_history_value_kind kind, Seq<TRow> rows, object? owner = null) where TRow : unmanaged
-        => Native.Pinned<TRow, Fin<byte>>(rows, pinned => Native.Value<byte>(
+        => Native.Pinned(rows, pinned => Native.Value<byte>(
                 (kind, slot), _ => DocumentNative.rhino_history_values_write((void*)record.Handle, kind, slot, pinned, (nuint)rows.Count), record, owner))
             .Map(static _ => unit);
 

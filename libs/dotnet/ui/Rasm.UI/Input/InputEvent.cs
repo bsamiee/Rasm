@@ -80,6 +80,8 @@ public closed record InputEvent {
 
     public sealed record FocusRequested(Key Element) : InputEvent;
 
+    public sealed record SelectText(Key Element, int Start, int End) : InputEvent;
+
     public sealed record ScrollPosition(Key Element, Fraction Position) : InputEvent;
 
     public sealed record Assign(Key Element, double Value) : InputEvent {

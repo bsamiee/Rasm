@@ -67,6 +67,7 @@ internal sealed record KeptCamera(KeptGeneration Source, CameraView Camera);
 internal sealed record PictureReading(Option<GradedFrame> Frame) {
     public Guid SourceId { get; init; }
     public long Revision { get; init; }
+    internal Option<KeptGeneration> Kept { get; init; }
     public Option<GradedFrame> Previous { get; init; }
     public Gamut Working { get; init; } = Gamut.StandardRgb;
     public Option<CameraView> LiveCamera { get; init; }
@@ -308,7 +309,7 @@ internal sealed record PictureReading(Option<GradedFrame> Frame) {
                         Option<(EffectChain Stack, Option<ScopeKind> Scope, PictureReading Picture)> current = cached.Filter(held => held.Picture.Revision == revision);
                         IO<PictureReading> rendered = graded.Proxy(RenderPicture.ProxySide, proxy =>
                             current.Map(static held => IO.pure(held.Picture)).IfNone(() => Plain(proxy, new PictureReading(frame) {
-                                Working = graded.Working, SourceId = id, Revision = revision,
+                                Working = graded.Working, SourceId = id, Revision = revision, Kept = kept,
                             })).Bind(plain => plain.Graded(proxy, stack, scope, includeTones: true)));
                         return current.Filter(held => held.Stack == stack && held.Scope == scope).Map(static held => IO.pure(held.Picture))
                             .IfNone(() => rendered.Bind(picture => _grade.SwapIO(_ => Some((stack, scope, picture))).Map(_ => picture)));

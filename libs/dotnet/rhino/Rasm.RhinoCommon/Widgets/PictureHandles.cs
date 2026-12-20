@@ -13,8 +13,29 @@ namespace Rasm.RhinoCommon.Widgets;
 
 public static class PictureHandles {
     private static readonly Seq<double> s_thirds = [0d, 1d / 3d, 0.5d, 2d / 3d, 1d];
+    private static readonly WidgetPaint s_transparent = new WidgetPaint.Hsv(0d, 0d, 0d, 0d);
 
     extension(Rectangle3d sheet) {
+        public Point3d PointAt(UnitPoint point) => sheet.PointAt((float)point.X, 1d - (float)point.Y);
+
+        public Option<UnitPoint> CoordinatesAt(Point3d point)
+            => sheet.Width > 0d && sheet.Height > 0d && sheet.Plane.ClosestParameter(point, out double x, out double y)
+                ? (Fraction.Validated((float)sheet.X.NormalizedParameterAt(x)), Fraction.Validated((float)sheet.Y.NormalizedParameterAt(y)))
+                    .Apply(static (across, up) => new UnitPoint(across, up.Complement)).As().ToOption()
+                : None;
+
+        public Rectangle3d Cropped(UnitRect region)
+            => new(sheet.Plane, new Interval(sheet.X.ParameterAt((float)region.Low.X), sheet.X.ParameterAt((float)region.High.X)),
+                new Interval(sheet.Y.ParameterAt(1d - (float)region.High.Y), sheet.Y.ParameterAt(1d - (float)region.Low.Y)));
+
+        public Primitive.Path Outline() => new(toSeq(Range(0, 4)).Map(index => (ScalarPoint)sheet.Corner(index))) { Closed = true };
+
+        public WidgetPart Pick(StateEdit edit, Option<Key> key = default)
+            => new(sheet.Outline()) {
+                Input = new PartInput.Press(edit) { Key = key },
+                Style = new WidgetStyle { Fill = Some(s_transparent), Stroke = Some(s_transparent) },
+            };
+
         public Handle Point(Bound<UnitPoint> at) => Handles.Of(sheet.Dragged(at));
 
         public Handle Point(Bound<Vector2> at) => Handles.Of(sheet.Dragged(at));

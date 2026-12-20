@@ -127,7 +127,7 @@ public sealed record GrasshopperTree<T>(Map<GrasshopperPath, Seq<Option<T>>> Bra
     public Seq<Option<T>> Flatten() => toSeq(Branches.Values).Bind(static items => items);
 
     public Fin<GrasshopperTree<T>> Graft()
-        => GrasshopperTree.OfBranches<T>(toSeq(Branches.Pairs).Bind(static pair => pair.Value switch {
+        => GrasshopperTree.OfBranches(toSeq(Branches.Pairs).Bind(static pair => pair.Value switch {
             { IsEmpty: true } => Seq((pair.Key, Seq<Option<T>>())),
             var items => items.Map((item, index) => (pair.Key.Child(index), Seq(item))),
         }));
@@ -213,7 +213,7 @@ public sealed class GrasshopperArchive : IEquatable<GrasshopperArchive> {
         => (from source in use(Decompressor)
             from target in use(static () => new MemoryStream())
             from scratch in use(static () => MemoryPool<byte>.Shared.Rent())
-            from bytes in Monad.recur<IO, Unit, ReadOnlyMemory<byte>>(unit, _ => ReadChunk(source, target, scratch.Memory, limit)).As()
+            from bytes in Monad.recur(unit, _ => ReadChunk(source, target, scratch.Memory, limit)).As()
             select bytes).Bracket();
 
     private static IO<Next<Unit, ReadOnlyMemory<byte>>> ReadChunk(Stream source, MemoryStream target, Memory<byte> scratch, int limit)

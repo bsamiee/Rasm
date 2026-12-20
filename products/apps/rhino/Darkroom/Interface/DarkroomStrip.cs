@@ -701,18 +701,15 @@ internal static class DarkroomStrip {
                 .Map(span => Band(camera, span.Band,
                     new UnitRect(new UnitPoint(At(span.Left), visible.Low.Y), new UnitPoint(At(span.Right), visible.High.Y)), filling.IsSome)));
             return filling.IsSome ? images
-                : images + Ruler(room, Area(camera.Sheet, visible), theme, spans, hover, frame.Map(static region => region.Width / region.Scale).IfNone(float.PositiveInfinity));
+                : images + Ruler(room, camera.Sheet.Cropped(visible), theme, spans, hover,
+                    frame.Map(static region => region.Width / region.Scale).IfNone(float.PositiveInfinity));
 
             Fraction At(float offset) => visible.Low.X.Toward(visible.High.X, offset).IfNone(visible.Low.X);
         }
     }
 
-    private static Rectangle3d Area(Rectangle3d sheet, UnitRect crop)
-        => new(sheet.Plane, new Rhino.Geometry.Interval(sheet.X.ParameterAt((float)crop.Low.X), sheet.X.ParameterAt((float)crop.High.X)),
-            new Rhino.Geometry.Interval(sheet.Y.ParameterAt((float)crop.High.Y.Complement), sheet.Y.ParameterAt((float)crop.Low.Y.Complement)));
-
     private static Widget Band(CameraView camera, Slice slice, UnitRect crop, bool filling) {
-        Rectangle3d area = Area(camera.Sheet, crop);
+        Rectangle3d area = camera.Sheet.Cropped(crop);
         string failed = DarkroomWords.Write(LocalText.Culture, "Strip.Unavailable");
         return slice.Pick.Match<Widget>(
             Succ: select => {
@@ -722,10 +719,10 @@ internal static class DarkroomStrip {
                         Clip = Some(crop),
                         Unavailable = Some((DarkroomWords.Write(LocalText.Culture, "Strip.Loading"), failed)),
                     }) { Input = filling ? new PartInput.Passive() : new PartInput.Press(click) { Key = slice.Id } },
-                    None: () => filling ? Widget.Empty : DarkroomModel.Surface(area, click, slice.Id));
+                    None: () => filling ? Widget.Empty : area.Pick(click, slice.Id));
             },
             Fail: error => crop.Low.X == crop.High.X ? Widget.Empty : new WidgetPart(
-                new Primitive.Path(toSeq(area.ToPolyline()).Take(4).Map(static corner => (ScalarPoint)corner)) { Closed = true },
+                area.Outline(),
                 new Primitive.Label(failed, area.Center)) {
                 Input = new PartInput.Passive(), Tooltip = error.Message,
                 Role = WidgetRole.Content, Style = new WidgetStyle { Fill = Some<WidgetPaint>(DarkroomPanes.Black.Color), OccludedOpacity = 1d },

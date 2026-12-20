@@ -22,12 +22,11 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     // --- [STATE]
 
     private readonly Option<(NSView Pane, Func<InputEvent, bool> Sent, Func<NSEvent, bool> Struck)> _held;
-    private readonly NSString[] _validAttributes;
     private bool _settled;
 
     internal AppKitTextInput(NSView pane, TextSession session, Func<InputEvent, bool> sent, Func<NSEvent, bool> struck) {
         (_held, Session) = ((pane, sent, struck), session);
-        _validAttributes = [
+        ValidAttributesForMarkedText = [
             NSStringAttributeKey.MarkedClauseSegment,
             NSStringAttributeKey.UnderlineStyle,
             NSStringAttributeKey.UnderlineColor,
@@ -35,7 +34,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
         ];
     }
 
-    internal AppKitTextInput(NativeHandle handle) : base(handle) => _validAttributes = [];
+    internal AppKitTextInput(NativeHandle handle) : base(handle) => ValidAttributesForMarkedText = [];
 
     internal Option<TextSession> Session { get; private set; }
 
@@ -55,7 +54,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
 
     public bool HasMarkedText => Session.Exists(static held => held.Selection.HasMarkedText);
 
-    public NSString[] ValidAttributesForMarkedText => _validAttributes;
+    public NSString[] ValidAttributesForMarkedText { get; }
 
     public NSAttributedString? GetAttributedSubstring(NSRange proposedRange, out NSRange actualRange) {
         Option<(int Start, int End)> range = Within(proposedRange).Filter(_ => Session.ForAll(static held => !held.Rules.Secret));
@@ -289,7 +288,7 @@ internal sealed class AppKitTextInput : NSObject, INSTextInputClient {
     private static Seq<ImeClause> Clauses(NSObject text, int length, (int Start, int End) selected) {
         if (length is 0 || text is not NSAttributedString attributed) return [];
         StrongBox<Seq<ImeClause>> collected = new(Seq<ImeClause>());
-        attributed.EnumerateAttributes(new NSRange(0, length), NSAttributedStringEnumeration.None, (NSDictionary attrs, NSRange range, ref bool _) => {
+        attributed.EnumerateAttributes(new NSRange(0, length), NSAttributedStringEnumeration.None, (attrs, range, ref _) => {
             int start = int.Clamp((int)range.Location, 0, length);
             int end = int.Clamp((int)(range.Location + range.Length), start, length);
             if (end <= start) return;

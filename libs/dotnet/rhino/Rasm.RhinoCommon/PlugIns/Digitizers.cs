@@ -30,15 +30,16 @@ public sealed class DigitizerBody {
     private readonly Ref<Option<Owned<Unit>>> _device = Ref(Option<Owned<Unit>>.None);
     private readonly DigitizerDefinition _definition;
     private readonly DigitizerPlugIn _host;
+    private readonly HostSession _owner;
 
-    internal DigitizerBody(DigitizerDefinition definition, DigitizerPlugIn host) => (_definition, _host) = (definition, host);
+    internal DigitizerBody(DigitizerDefinition definition, DigitizerPlugIn host, HostSession owner) => (_definition, _host, _owner) = (definition, host, owner);
 
     public UnitSystem DigitizerUnitSystem => _definition.Units;
 
     public double PointTolerance => _definition.PointTolerance;
 
     public bool EnableDigitizer(bool enable)
-        => Session.Run(
+        => _owner.Run(
             (Scopes.Clear(_device) >> when(enable, Scopes.Replace(_device,
                 IO.lift(Fault.Unless(PointTolerance is > 0 and < double.PositiveInfinity, RhinoReason.OutOfRange, PointTolerance))
                     >> IO.lift(Conversions.Known(DigitizerUnitSystem).Bind(static units => Fault.Unless(units is not UnitSystem.Unset, RhinoReason.Invalid, units)))
@@ -52,6 +53,7 @@ public static partial class PlugInShell {
     public static (PlugInBody PlugIn, DigitizerBody Digitizer) Digitizer<TDefinition>(DigitizerPlugIn host, HostMembers members, Seq<Registration> registered)
         where TDefinition : IDefined<DigitizerDefinition> {
         DigitizerDefinition definition = TDefinition.Definition;
-        return (new(host, typeof(TDefinition).Assembly, definition.PlugIn, members, registered), new(definition, host));
+        PlugInBody plugIn = new(host, typeof(TDefinition).Assembly, definition.PlugIn, members, registered);
+        return (plugIn, new DigitizerBody(definition, host, plugIn.Owner));
     }
 }

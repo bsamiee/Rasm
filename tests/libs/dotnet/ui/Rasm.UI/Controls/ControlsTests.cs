@@ -760,7 +760,7 @@ public sealed class ControlsTests(RasterFixture ui) {
         Seq<SKRect> few = Heights(Keys(2), rows);
         Seq<SKRect> shared = Heights(Keys(5), rows);
         Seq<SKRect> many = Heights(Keys(20), rows);
-        float natural = Heights(Keys(20), rows with { RowHeight = Sizing.Content }).Head.Map(static row => row.Height).IfNone(0f);
+        float natural = Heights(Keys(1), rows with { RowHeight = Sizing.Content })[0].Height;
 
         SKRect viewport = shared[5];
 
@@ -786,12 +786,13 @@ public sealed class ControlsTests(RasterFixture ui) {
         CollectionView<Key> moved = compact with { Chosen = Some(selection with { Value = Some<Selection>(new Selection.One(Some(keys[27]))) }) };
         Mount settled = Show(initial, moved, NodaTime.Duration.FromMilliseconds(10)).Advance(NodaTime.Duration.FromSeconds(1)).Next;
         SKRect row = Assert.Single(settled.Spoken[Pane].Flattened, node => Shows(node, keys[27])).Frame;
-        SKRect viewport = Assert.Single(settled.Spoken[Pane].Flattened, static node => node.Role == AccessRole.List).Frame;
+        SKRect viewport = Assert.Single(settled.Spoken[Pane].Flattened, static node => node.Role == AccessRole.List).VisibleFrame.IfNone(SKRect.Empty);
 
         Assert.Equal(72f, viewport.Height, 0.5f);
         Assert.True(row.Height > 0f && row.Height < natural);
         Assert.Equal(Assert.Single(initial.Spoken[Pane].Flattened, node => Shows(node, keys[0])).Frame.Height, row.Height, 0.5f);
-        Assert.True(viewport.Top <= row.Top && row.Bottom <= viewport.Bottom);
+        Assert.InRange(row.Top, viewport.Top, viewport.Bottom);
+        Assert.InRange(row.Bottom, row.Top, viewport.Bottom);
     }
 
     [Fact]
@@ -843,20 +844,22 @@ public sealed class ControlsTests(RasterFixture ui) {
     [Theory]
     [MemberData(nameof(ZeroWidthCards), DisableDiscoveryEnumeration = true)]
     public void AZeroTileWidthKeepsCardsInOneColumn(View cards) {
-        View.Grid grid = Flattened(cards, ui.Context).OfType<View.Grid>().First();
-        Assert.Single(grid.Columns.Sizes.Take(2));
-        Assert.Equal<Key>([new Key.Ordinal(0), new Key.Ordinal(1)], grid.Rows.Flatten().Choose(static view => view.Key));
+        Seq<View.Grid> grids = toSeq(Flattened(cards, ui.Context).OfType<View.Grid>()).Strict();
+        Assert.All(grids, static grid => Assert.Single(grid.Columns.Sizes));
+        Assert.Equal<Key>([new Key.Ordinal(0), new Key.Ordinal(1)], grids.Bind(static grid => grid.Rows.Flatten()).Choose(static view => view.Key));
     }
 
     [Fact]
     public void ZeroHeightFramesFallBackToSquareCards() {
-        CollectionView<Key> film = new(new Bound<Seq<Key>>(Pane, "Frames", Some(Seq(Pane)), static _ => unitIO),
+        Key card = new Key.Ordinal(0u);
+        CollectionView<Key> film = new(new Bound<Seq<Key>>(Pane, "Frames", Some(Seq(card)), static _ => unitIO),
             static key => new Item<Key>(key.Identifier), identity) {
             Arrangement = new Arrangement.Frames { Height = new Sizing.Fixed(new Metric.Points(0f)), Rest = new Sizing.Fixed(new Metric.Points(80f)) },
         };
 
-        View card = Flattened(film, ui.Context).First(view => view.Key == Some(Pane));
-        Assert.Equal(Some(Factor.Unit), card.Style.Rules.Styles[StyleRole.Card].Aspect);
+        SKRect frame = Assert.Single(ui.Open(film, new SKSize(240f, 160f)).Spoken[Pane].Flattened, node => Shows(node, card)).Frame;
+        Assert.True(frame.Width > 0f);
+        Assert.Equal(frame.Width, frame.Height, 0.5f);
     }
 
     [Fact]
@@ -971,7 +974,7 @@ public sealed class ControlsTests(RasterFixture ui) {
     }
 
     [Fact]
-    public void HoveringASiblingBorrowsWidthFromTheChosenFrameAndLeavesTheTailInPlace() {
+    public void HoveringASiblingWidensItAndKeepsTheChosenFrameWidth() {
         Seq<Key> keys = [new Key.Ordinal(0u), new Key.Ordinal(1u), new Key.Ordinal(2u)];
         CollectionView<Key> strip = new(new Bound<Seq<Key>>(new Key.Named("strip"), "Frames", Some(keys), static _ => unitIO),
             static key => new Item<Key>(key.Identifier), identity) {
@@ -989,8 +992,8 @@ public sealed class ControlsTests(RasterFixture ui) {
         Mount settled = over.Advance(NodaTime.Duration.FromSeconds(1)).Next;
 
         Assert.Equal(first.Width + 32f, Frame(settled, 0).Width, 0.5f);
-        Assert.Equal(Frame(start, 1).Width - 32f, Frame(settled, 1).Width, 0.5f);
-        Assert.Equal(Frame(start, 2), Frame(settled, 2));
+        Assert.Equal(Frame(start, 1).Width, Frame(settled, 1).Width, 0.5f);
+        Assert.Equal(Frame(start, 2).Left + 32f, Frame(settled, 2).Left, 0.5f);
         Mount left = settled.Receive(Pane, new InputEvent.Hover(None), NodaTime.Duration.FromMilliseconds(1010)).Next;
         Mount restored = left.Advance(NodaTime.Duration.FromSeconds(2)).Next;
         Assert.Equal(first, Frame(restored, 0));

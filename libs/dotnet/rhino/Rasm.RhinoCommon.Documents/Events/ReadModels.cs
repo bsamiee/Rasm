@@ -93,7 +93,7 @@ public sealed class LiveModel<TState> where TState : notnull {
 
     private IO<Unit> EnsureFresh(IO<TState> read, AsyncSemaphore gate)
         => Scopes.Acquired(IO.liftAsync(environment => gate.EnterAsync(environment.Token))).Bind(_ =>
-            Monad.recur<IO, int, Unit>(MaxRefreshAttempts, remaining => (_reading.Value.Stale, _watch.Value.Readers, remaining) switch {
+            Monad.recur(MaxRefreshAttempts, remaining => (_reading.Value.Stale, _watch.Value.Readers, remaining) switch {
                 (false, _, _) or (_, 0, _) => IO.pure(Next.Done<int, Unit>(unit)),
                 (_, _, 0) => IO.fail<Next<int, Unit>>(Fault.Of(RhinoReason.Busy, typeof(ReadModel<TState>))),
                 _ => RefreshCore(read).Map(_ => Next.Loop<int, Unit>(remaining - 1)),

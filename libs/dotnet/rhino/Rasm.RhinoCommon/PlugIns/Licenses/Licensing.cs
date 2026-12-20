@@ -52,12 +52,15 @@ public static class Licensing {
 
     // --- [STATE]
 
-    private static readonly Atom<Option<(HostMembers Members, Option<LicenseDefinition> License)>> s_bound = Atom(Option<(HostMembers Members, Option<LicenseDefinition> License)>.None);
+    private static readonly AtomHashMap<HostSession, (HostMembers Members, Option<LicenseDefinition> License)> s_bound =
+        AtomHashMap<HostSession, (HostMembers, Option<LicenseDefinition>)>();
 
-    internal static IO<Unit> Held(HostMembers members, Option<LicenseDefinition> license)
-        => Scopes.Acquired(s_bound.SwapIO(_ => Some((members, license))), static _ => s_bound.SwapIO(static _ => None).Map(unit)).Map(unit);
+    internal static IO<Unit> Held(HostSession owner, HostMembers members, Option<LicenseDefinition> license)
+        => Scopes.Released(() => s_bound.Remove(owner)) >> IO.lift(() => s_bound.AddOrUpdate(owner, (members, license)));
 
-    private static IO<(HostMembers Members, Option<LicenseDefinition> License)> Bound => IO.lift(static () => s_bound.Value.ToFin(Fault.Of(RhinoReason.Unavailable, typeof(HostMembers))));
+    private static IO<(HostMembers Members, Option<LicenseDefinition> License)> Bound
+        => IO.lift(static () => Session.Assembly.Bind(Session.For)
+            .Bind(static owner => s_bound.Find(owner).ToFin(Fault.Of(RhinoReason.Unavailable, owner.Assembly))));
 
     // --- [REQUESTS]
 
@@ -120,16 +123,17 @@ public static class Licensing {
     // --- [CALLBACKS]
 
     private static IO<(ValidateProductKeyDelegate Validate, OnLeaseChangedDelegate Lease)> Callbacks(LicenseDefinition license)
-        => from glyph in IO.lift(static () => Session.Assembly.Map(IconResource.PlugIn))
+        => from owner in IO.lift(static () => Session.Assembly.Bind(Session.For))
+           let glyph = IconResource.PlugIn(owner.Assembly)
            from icon in glyph.Traverse(static art => Icons.DrawingIcon(art, IconSlot.Banner)).As()
            select (Validate: (ValidateProductKeyDelegate)((productKey, out licenseData) => {
-               Fin<LicenseData> result = Session.Run(IO.lift(() => license.Validate(productKey)).Bind(identity), nameof(LicenseDefinition.Validate));
+               Fin<LicenseData> result = owner.Run(IO.lift(() => license.Validate(productKey)).Flatten(), nameof(LicenseDefinition.Validate));
                licenseData = result.IfFail(static error => new LicenseData { ErrorMessage = error.Messages() });
                return result.Match(Succ: static _ => ValidateResult.Success,
                    Fail: static error => error.IsCancellation ? ValidateResult.ErrorHideMessage : ValidateResult.ErrorShowMessage);
            }), Lease: (OnLeaseChangedDelegate)((args, out answer) => {
                answer = icon.ValueUnsafe();
-               _ = Session.Run(IO.lift(() => license.LeaseChanged(args.Lease is { LeaseId.Length: > 0 } lease ? Some(lease) : None)).Bind(identity),
+               _ = owner.Run(IO.lift(() => license.LeaseChanged(args.Lease is { LeaseId.Length: > 0 } lease ? Some(lease) : None)).Flatten(),
                    nameof(LicenseDefinition.LeaseChanged));
            }));
 }

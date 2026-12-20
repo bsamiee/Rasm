@@ -107,6 +107,7 @@
     <ItemGroup Label="Rhino for Mac" Condition="'$(TargetPlatformIdentifier)' == ''">
         <Compile Include="$(MSBuildThisFileDirectory)RhinoProfile.cs" Link="Host/RhinoProfile.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)Darwin.cs" Link="Host/Darwin.cs" Condition="'$(RhinoInProcess)' == 'true'" />
+        <Compile Include="$(MSBuildThisFileDirectory)../MacOSHost/MainRunLoop.cs" Link="Host/MainRunLoop.cs" Condition="'$(RhinoInProcess)' == 'true'" />
         <NxRuntimeInput Include="xcrun clang --version" Condition="'$(RhinoInProcess)' == 'true' and '$(_IsHostTargetFramework)' == 'true'" />
     </ItemGroup>
 

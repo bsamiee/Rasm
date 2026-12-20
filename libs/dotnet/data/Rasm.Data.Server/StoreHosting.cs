@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.Extensions.Caching.Hybrid;
@@ -64,11 +63,11 @@ public sealed record HostedStoreReadiness(Option<string> Key, HostedStoreStatus 
 }
 
 public interface IHostedStoreReadiness {
-    Option<string> Key { get; }
+    public Option<string> Key { get; }
 
-    HostedStoreStatus Status { get; }
+    public HostedStoreStatus Status { get; }
 
-    HostedStoreReadiness Snapshot();
+    public HostedStoreReadiness Snapshot();
 }
 
 // --- [TELEMETRY] -----------------------------------------------------------------------
@@ -93,8 +92,8 @@ file sealed record HostedProvider(Func<IServiceProvider, Option<CacheTiers>, Sto
 file sealed record HostedStoreEntry(IHostedStoreReadiness Readiness);
 
 file sealed class TelemetryRegistry {
-    private readonly System.Collections.Generic.HashSet<string> _sources = new(StringComparer.Ordinal);
-    private readonly System.Collections.Generic.HashSet<string> _meters = new(StringComparer.Ordinal);
+    private readonly System.Collections.Generic.HashSet<string> _sources = [with(StringComparer.Ordinal)];
+    private readonly System.Collections.Generic.HashSet<string> _meters = [with(StringComparer.Ordinal)];
     private bool _npgsqlTracing;
     private bool _npgsqlMetrics;
     private bool _redisTracing;
@@ -180,7 +179,8 @@ file sealed class StoreHost(Option<string> key, IO<(Store Store, Option<CacheTie
     private HostedStoreStatus _status = new HostedStoreStatus.Pending();
     private Option<Store> _store;
     private Option<CacheTiers> _tiers;
-    private Task? _starting;
+    private readonly Microsoft.VisualStudio.Threading.AsyncManualResetEvent _started = new(initialState: true);
+    private readonly Microsoft.VisualStudio.Threading.AsyncManualResetEvent _cancelled = new();
     private Task? _cancel;
     private Task? _teardown;
     private bool _capturedByContainer;
@@ -205,24 +205,21 @@ file sealed class StoreHost(Option<string> key, IO<(Store Store, Option<CacheTie
 
     internal HybridCache ResolveHybridCache() {
         lock (_gate) {
-            if (_status is HostedStoreStatus.Ready && _tiers.ValueUnsafe() is { } ready)
-                return ready.Hybrid;
-
-            throw Fault.Of(DataReason.Unavailable, (Host: typeof(StoreHost), Key: key, Status: _status)).ToException();
+            return _status is HostedStoreStatus.Ready && _tiers.ValueUnsafe() is { } ready
+                ? ready.Hybrid
+                : throw Fault.Of(DataReason.Unavailable, (Host: typeof(StoreHost), Key: key, Status: _status)).ToException();
         }
     }
 
     internal Task StartingAsync(CancellationToken cancellationToken) {
-        Task starting;
         lock (_gate) {
             if (_status is not HostedStoreStatus.Pending)
                 return Task.FromException(Fault.Of(DataReason.Invalid, (Host: typeof(StoreHost), Key: key, Status: _status)).ToException());
-            _status = new HostedStoreStatus.Starting();
-            starting = OpenAsync(cancellationToken);
-            _starting = starting;
-        }
 
-        return starting;
+            _status = new HostedStoreStatus.Starting();
+            _started.Reset();
+            return OpenAsync(cancellationToken);
+        }
     }
 
     private async Task OpenAsync(CancellationToken cancellationToken) {
@@ -241,7 +238,7 @@ file sealed class StoreHost(Option<string> key, IO<(Store Store, Option<CacheTie
             }
 
             if (!publish)
-                await DisposeOpenedAsync(Some(store), tiers, containerOwnsStore: false).ConfigureAwait(false);
+                _ = await DisposeOpenedAsync(Some(store), tiers, containerOwnsStore: false).ConfigureAwait(false);
         } catch (Exception thrown) {
             Error cause = thrown is ErrorException raised ? raised.ToError() : Error.New(thrown);
             lock (_gate) {
@@ -252,20 +249,25 @@ file sealed class StoreHost(Option<string> key, IO<(Store Store, Option<CacheTie
             throw;
         } finally {
             linked?.Dispose();
+            _started.Set();
+        }
+    }
+
+    private async Task CancelAsync() {
+        try {
+            await _lifetime.CancelAsync().ConfigureAwait(false);
+        } finally {
+            _cancelled.Set();
         }
     }
 
     internal Task WithdrawAsync() {
-        Task cancel;
         lock (_gate) {
             if (_status is HostedStoreStatus.Pending or HostedStoreStatus.Starting or HostedStoreStatus.Ready)
                 _status = new HostedStoreStatus.Stopping();
-            if (_teardown is { } existing)
-                return existing;
-            cancel = _cancel ??= _lifetime.CancelAsync();
-        }
 
-        return cancel;
+            return _teardown ?? (_cancel ??= CancelAsync());
+        }
     }
 
     internal Task TeardownAsync() {
@@ -278,21 +280,18 @@ file sealed class StoreHost(Option<string> key, IO<(Store Store, Option<CacheTie
             Option<Store> store = _store;
             Option<CacheTiers> tiers = _tiers;
             bool containerOwnsStore = _capturedByContainer;
-            Task? inFlight = _starting;
-            Task cancel = _cancel ??= _lifetime.CancelAsync();
+            _cancel ??= CancelAsync();
             _store = None;
             _tiers = None;
-            _teardown = CompleteTeardownAsync(cancel, inFlight, store, tiers, containerOwnsStore);
+            _teardown = CompleteTeardownAsync(store, tiers, containerOwnsStore);
             return _teardown;
         }
     }
 
-    private async Task CompleteTeardownAsync(Task cancel, Task? inFlight, Option<Store> store, Option<CacheTiers> tiers, bool containerOwnsStore) {
+    private async Task CompleteTeardownAsync(Option<Store> store, Option<CacheTiers> tiers, bool containerOwnsStore) {
         try {
-            await cancel.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            if (inFlight is not null)
-                await inFlight.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
-            await DisposeOpenedAsync(store, tiers, containerOwnsStore).ConfigureAwait(false);
+            await Task.WhenAll(_cancelled.WaitAsync(CancellationToken.None), _started.WaitAsync(CancellationToken.None)).ConfigureAwait(false);
+            _ = await DisposeOpenedAsync(store, tiers, containerOwnsStore).ConfigureAwait(false);
         } finally {
             _lifetime.Dispose();
             lock (_gate)
@@ -300,27 +299,12 @@ file sealed class StoreHost(Option<string> key, IO<(Store Store, Option<CacheTie
         }
     }
 
-    private static async Task DisposeOpenedAsync(Option<Store> store, Option<CacheTiers> tiers, bool containerOwnsStore) {
-        Exception? firstError = null;
-        if (!containerOwnsStore && store.ValueUnsafe() is { } ownedStore) {
-            try {
-                await ownedStore.DisposeAsync().ConfigureAwait(false);
-            } catch (Exception thrown) {
-                firstError = thrown;
-            }
-        }
-
-        if (tiers.ValueUnsafe() is { } ownedTiers) {
-            try {
-                await ownedTiers.DisposeAsync().ConfigureAwait(false);
-            } catch (Exception thrown) {
-                firstError ??= thrown;
-            }
-        }
-
-        if (firstError is not null)
-            ExceptionDispatchInfo.Capture(firstError).Throw();
-    }
+    private static ValueTask<Unit> DisposeOpenedAsync(Option<Store> store, Option<CacheTiers> tiers, bool containerOwnsStore)
+        => when(!containerOwnsStore,
+                store.Match(Some: static owned => IO.liftVAsync(() => owned.DisposeAsync().ToUnit()), None: static () => unitIO))
+            .As()
+            .Ensuring(tiers.Traverse(static owned => IO.liftVAsync(() => owned.DisposeAsync().ToUnit())).As())
+            .RunAsync(CancellationToken.None);
 
     public ValueTask DisposeAsync() => new(TeardownAsync());
 }
@@ -442,10 +426,10 @@ public static class StoreHosting {
                 .AddSingleton<IHostedService>(provider => provider.GetRequiredKeyedService<HostedStoreBinding>(bindingKey))
                 .AddKeyedSingleton<IHostedStoreReadiness>(name, (provider, _) => provider.GetRequiredKeyedService<HostedStoreBinding>(bindingKey))
                 .AddSingleton(provider => new HostedStoreEntry(provider.GetRequiredKeyedService<HostedStoreBinding>(bindingKey)))
-                .AddKeyedSingleton<Store>(name, (provider, _) => provider.GetRequiredKeyedService<StoreHost>(registration).ResolveStore());
+                .AddKeyedSingleton(name, (provider, _) => provider.GetRequiredKeyedService<StoreHost>(registration).ResolveStore());
 
             if (exposeHybrid)
-                _ = services.AddKeyedSingleton<HybridCache>(name, (provider, _) => provider.GetRequiredKeyedService<StoreHost>(registration).ResolveHybridCache());
+                _ = services.AddKeyedSingleton(name, (provider, _) => provider.GetRequiredKeyedService<StoreHost>(registration).ResolveHybridCache());
 
             return services;
         }

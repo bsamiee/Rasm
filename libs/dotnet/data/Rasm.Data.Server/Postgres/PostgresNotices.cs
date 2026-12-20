@@ -85,7 +85,8 @@ internal sealed class PostgresListener : IAsyncDisposable {
                     _ = _ready.TrySetException(error.ToException());
                     _raise(error);
                 }));
-        _ = await session.RunSafeAsync(_stop.Token).ConfigureAwait(false);
+        using EnvIO scope = EnvIO.New(token: _stop.Token);
+        _ = await session.RunSafeAsync(scope).ConfigureAwait(false);
     }
 
     private async Task StopAsync() {
@@ -124,21 +125,21 @@ internal sealed class PostgresFeed(LogicalReplicationConnection connection, stri
                 .Bind(static pending => pending.FoldMap(Source.pure).runSource)));
 
     private static IO<Option<ChangeNotice>> Next(Ref<Option<PostgresFeed>> open, Ref<Option<ReplicationIdentity>> established,
-        Func<Option<ReplicationIdentity>, IO<PostgresFeed>> connect)
-        => (from held in open.ValueIO
-            from feed in held.Match(
-                Some: IO.pure,
-                None: () => established.ValueIO.Bind(prior => connect(prior).Transferring(created => atomicIO(() => {
-                    _ = established.Swap(existing => existing || Some(created.Identity));
-                    _ = open.Swap(_ => Some(created));
-                    return created;
-                }))))
-            from notice in feed.Read()
-            select notice)
+        Func<Option<ReplicationIdentity>, IO<PostgresFeed>> connect) {
+        return open.ValueIO
+            .Bind(held => held.Match(Some: IO.pure, None: () => established.ValueIO.Bind(connect).Transferring(Publish)))
+            .Bind(static feed => feed.Read())
             .IfFail(error => Closed(open).Bind(_ => IO.fail<Option<ChangeNotice>>(error)))
             .RetryWhile(PostgresListener.Reconnecting, static error => error.Is(Errors.Closed) || error.Exception.Exists(static thrown => thrown is NpgsqlException {
                 IsTransient: true,
             } and not PostgresException { SqlState: PostgresErrorCodes.ConfigurationLimitExceeded or PostgresErrorCodes.ObjectNotInPrerequisiteState }));
+
+        IO<PostgresFeed> Publish(PostgresFeed created) => atomicIO(() => {
+            _ = established.Swap(existing => existing || Some(created.Identity));
+            _ = open.Swap(_ => Some(created));
+            return created;
+        });
+    }
 
     private IO<Option<ChangeNotice>> Read()
         => from arrived in IO.liftVAsync(_messages.MoveNextAsync)

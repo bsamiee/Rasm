@@ -129,7 +129,7 @@ internal static class PicturePart {
         return (from session in room.Session
                 from point in session.Spot.Bind(room.Value.Picture.Projected)
                 let mask = DarkroomModel.SceneHue(frame, point).Bind(rgb => WithHue(effect.Where, rgb))
-                select (press + PickCaption(mask.IsSome ? action : DarkroomWords.Write(culture, "Part.NoHue"), "", On(sheet, point)),
+                select (press + PickCaption(mask.IsSome ? action : DarkroomWords.Write(culture, "Part.NoHue"), "", sheet.PointAt(point)),
                     Preview(room.Value, frame, effect.Id, mask.IfNone(effect.Where))))
             .IfNone((press, Preview(room.Value, frame, effect.Id, effect.Where)));
     }
@@ -160,7 +160,7 @@ internal static class PicturePart {
         return At(room).Match<(Widget, Option<PictureKind>)>(
             Some: hit => {
                 DarkroomState current = room.Value;
-                Point3d at = frame.Camera.Sheet.PointAt((float)hit.Point.X, 1d - (float)hit.Point.Y);
+                Point3d at = frame.Camera.Sheet.PointAt(hit.Point);
                 Option<Guid> owner = Id(mode, hit.Sample);
                 bool shared = mode == PartBy.Material ? hit.Sample.SharedMaterialId : hit.Sample.SharedObjectId;
                 return owner.Match<(Widget, Option<PictureKind>)>(
@@ -629,13 +629,13 @@ internal static class PicturePart {
         Fraction last = Kept(Fraction.MaxValue);
         QuantityFormat format = RhinoQuantities.Of(room.Document);
         Widget Label(UnitPoint at, Fraction value) => new WidgetPart(new Primitive.Label(
-            format.Write(Scale.Percent.Notation, (float)value), On(sheet, at)) { Places = LabelPlace.Beside }) { Role = WidgetRole.Label };
+            format.Write(Scale.Percent.Notation, (float)value), sheet.PointAt(at)) { Places = LabelPlace.Beside }) { Role = WidgetRole.Label };
         return RampAxis(sheet, line, place, (float)first > (float)last) + Label(place.From, first) + Label(place.To, last);
     }
 
     private static Widget RampAxis(Rectangle3d sheet, Bound<UnitLine> line, UnitLine place, bool firstStrong) {
-        Point3d first = On(sheet, place.From);
-        Point3d last = On(sheet, place.To);
+        Point3d first = sheet.PointAt(place.From);
+        Point3d last = sheet.PointAt(place.To);
         Seq<Fraction> divisions = Fraction.Partition(9);
         Rail rail = new(new Primitive.Path(first, last), 0d, 1d);
         Bound<UnitPoint> Handle(bool from) => line.Focused(held => Some(from ? held.From : held.To), (held, point) => (from, point) switch {
@@ -651,8 +651,6 @@ internal static class PicturePart {
             }]) { Labeled = false, Side = RulerSide.Both, Major = 4d, Ends = true }) { Role = WidgetRole.Tick };
         return axis + RampGrip(sheet, Handle(from: true), firstStrong) + RampGrip(sheet, Handle(from: false), !firstStrong);
     }
-
-    private static Point3d On(Rectangle3d sheet, UnitPoint point) => sheet.PointAt((float)point.X, 1d - (float)point.Y);
 
     private static Handle RampGrip(Rectangle3d sheet, Bound<UnitPoint> point, bool strong)
         => sheet.Point(point).Gripped(grip => grip with {
@@ -686,7 +684,7 @@ internal static class PicturePart {
     private static Widget ViewEnds(WidgetState<DarkroomState> room, Rectangle3d sheet, Guid id, Key setting, UnitLine line)
         => Monoid.combine(Seq(line.From, line.To).Map((point, index) => {
             Bound<double> value = room.Of(Endpoint(id, setting, index));
-            Point3d at = sheet.PointAt((float)point.X, 1d - (float)point.Y);
+            Point3d at = sheet.PointAt(point);
             Plane plane = sheet.Plane with { Origin = at };
             Readout field = new(new ReadoutRun.Field(value, value.Domain is Domain<double>.Measured measured ? measured.Scale.Notation : Scale.Free.Notation));
             return (Widget)new WidgetPart(new Primitive.Label(field, new ScalarPoint(0d, 15d, 0d)) { Places = LabelPlace.Beside }) {

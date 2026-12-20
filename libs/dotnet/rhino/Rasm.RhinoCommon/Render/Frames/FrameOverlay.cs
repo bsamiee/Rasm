@@ -79,7 +79,7 @@ public static class FrameOverlay {
         => camera.Info().Bind(view => {
             using (view) {
                 viewport.Iter(id => view.Viewport.Id = id);
-                var (native, bytes, seed) = format.Layout;
+                (rhino_overlay_format native, int bytes, Option<ReadOnlyMemory2D<byte>> seed) = format.Layout;
                 return RenderChannel.Block(features, new Rectangle(System.Drawing.Point.Empty, camera.Pixels), bytes, seed, pixels => {
                     rhino_render_overlay overlay = new() {
                         view = RenderFrame.Viewed(view), mode = displayMode, document = doc.RuntimeSerialNumber,

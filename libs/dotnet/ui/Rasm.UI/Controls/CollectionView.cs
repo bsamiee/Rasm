@@ -149,7 +149,6 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         View Row(OutlineRow<(T Item, Item<T> Face)> row) => Element(context, row, Held([row.Item.Item]), list);
         AccessRole role = Children.IsSome ? AccessRole.Tree : AccessRole.List;
         List Window(List rows) => rows with {
-            VariableExtent = true,
             Estimate = Some(Estimate),
             Anchor = Selection.Of(Chosen).Lead,
             BoxSizing = BoxSizing.Content with { Width = Sizing.Fill },
@@ -161,10 +160,10 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         };
         bool fixedRows = list.Separators || list.RowHeight.Stretches;
         View scroll = !fixedRows && Added.IsNone && projection.Flat
-            ? Viewport(Window(choose.Listed(PhysicalAxis.Vertical, key => projection.ByKey.Find(key).Map(entry => Row(entry.Row)).IfNone(static () => new Layers()))) with {
+            ? Viewport(Window(choose.Listed(PhysicalAxis.Vertical, key => projection.ByKey.Find(key).Map(entry => Row(entry.Row)).IfNone(static () => new Layers())) with {
                 Behavior = Transfers(choose) with { Part = Disabled ? None : Some<Part>(choose) },
                 Spoken = Accessible.Derived with { Role = role },
-            })
+            }))
             : choose.Drawn(member => Viewport(new Flex(PhysicalAxis.Vertical, projection.Sectioned(section => fixedRows
                 ? new Flex(PhysicalAxis.Vertical, section.Map(row => Seq(member(Row(row), row.Key)))
                     .Intersperse(list.Separators ? Seq(Divider(PhysicalAxis.Vertical)) : []).Flatten()) {
@@ -413,7 +412,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
         Part.Choose choose = Chooser(shown);
         int count = shown.Keys.Count;
         Option<int> lead = Selection.Of(Chosen).Lead.Bind(shown.ByKey.Find).Map(static entry => entry.Index);
-        Option<int> over = Disabled ? None : Hover.Bind(shown.ByKey.Find).Map(static entry => entry.Index);
+        Option<int> over = Disabled ? None
+            : (Hover || context.Hovered.Bind(path => path.Find(shown.ByKey.ContainsKey))).Bind(shown.ByKey.Find).Map(static entry => entry.Index);
         float width = BoxSizing.Width.Based(context.Width, context.Width, theme);
         return frames.Compact.Match(
             Some: compact => context.Width < theme.Points(compact.BelowWidth)
@@ -438,6 +438,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
 
         View Strip(Arrangement.Frames film, SKSize size, Option<FrameComposition.Slices> slices) {
             bool preserve = film.PreserveWidths && Weight.IsNone;
+            bool square = film.Height.Definite(theme).Exists(static height => height is 0f);
             Option<View> addition = Addition.Filter(_ => slices.IsNone).Map(add => preserve ? add with {
                 BoxSizing = FixedSize(new SKSize(size.Height, size.Height)),
             } : add);
@@ -451,7 +452,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 },
                 None: () => Filmstrip(film, size, theme, weighted.Map(static item => item.Weight), lead, over, addition.IsSome));
             TrackPartition sampled = SamplePartition(partition, theme);
-            Seq<(float Start, float End)> spans = extent > 0f ? sampled.PixelSpans(0f, extent).Strict() : [];
+            Seq<(float Start, float End)> spans = extent <= 0f ? []
+                : (slices.IsSome ? sampled.PixelSpans(0f, extent) : sampled.Spans).Strict();
             Seq<float> widths = spans.Map(span => float.Max(1f, (span.End - span.Start) * extent)).Strict();
             SKSize footprint = slices.Match(
                 Some: slice => slice.SourceSize.IfNone(new SKSize(extent, size.Height)),
@@ -469,7 +471,7 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                 member(Tile(row, index, widths[index]), row.Key)) + addition.ToSeq()) {
                 BoxSizing = sizing,
                 Style = band,
-            }, TrackFor(shown.Rows, widths, spacing), film.Height, Transfers(choose), context));
+            }, TrackFor(shown.Rows, widths, spacing), square ? Sizing.Content : film.Height, Transfers(choose), context));
 
             View Tile(OutlineRow<(T Item, Item<T> Face)> row, int index, float length) {
                 bool active = lead == Some(index);
@@ -492,7 +494,8 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
                         .Union(slices.IsSome && hovered ? [StyleState.Hovered] : [])
                         .Union(Disabled ? [StyleState.Disabled] : []),
                 };
-                return Carded(row, index, FixedSize(new SKSize(length, size.Height)), style, film, overlay, footprint, film.Footprint,
+                BoxSizing tile = FixedSize(new SKSize(length, square ? length : size.Height)) with { Aspect = square ? Some(Factor.Unit) : None };
+                return Carded(row, index, tile, style, film, overlay, square ? new SKSize(length, length) : footprint, film.Footprint,
                     slices.Map(_ => Registered(row, spans[index], footprint, film.Footprint, PhysicalAxis.Horizontal)));
             }
         }
@@ -608,11 +611,11 @@ public sealed record CollectionView<T>(Bound<Seq<T>> Items, Func<T, Item<T>> Fac
             View frame = LivePicture.Pictured(picture, Pictures, size, policy);
             View shown = frame is LivePicture live ? live with { Rules = live.Rules with { Scale = scale } } : frame;
             AxisRange domain = along.Map(horizontal: new AxisRange(span.Start, span.End), vertical: new AxisRange(span.End, span.Start));
-            return s_unitPlane.WithDomain(along, domain).Map<View>(plane =>
+            return s_unitPlane.WithDomain(along, domain).Map(plane =>
                 new Plotted(plane, new Pinned(Vector2.Zero, shown.Grown()) { Span = Vector2.One }).Grown()).IfNone(shown.Grown);
         }
 
-        return face.Picture.Filter(_ => span.End > span.Start).Map<View>(picture => picture switch {
+        return face.Picture.Filter(_ => span.End > span.Start).Map(picture => picture switch {
             ItemPicture.Still still => new Image(still.Source) {
                 Rules = new ImageRules {
                     Fit = ImageFit.Cover,

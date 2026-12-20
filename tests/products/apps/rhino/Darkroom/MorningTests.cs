@@ -9,6 +9,7 @@ using Rasm.Imaging.Effects;
 using Rasm.RhinoCommon.Render.Sessions;
 using Rasm.RhinoCommon.Render.Settings;
 using Rasm.Traversals;
+using Rasm.UI.Editing;
 using Rasm.UI.Layout;
 using Rasm.UI.Mounting;
 using Rhino;
@@ -131,10 +132,11 @@ public sealed class MorningTests(Fixtures fixtures) {
         Guid first = Assert.Single(room.Stack.Effects.OfType<Effect<ImageFormation>>()).Id;
         Guid last = Assert.Single(room.Stack.Effects.OfType<Effect<OutputDither>>()).Id;
         QueuedRender shot = QueuedRender.Of(new RenderView.Active());
+        FilePath file = FilePath.From(await fixtures.PathAsync("Garden.exr")).ThrowIfFail();
         DarkroomView view = new() {
             Open = [first, last],
-            Inspecting = Some(FilePath.From(await fixtures.PathAsync("Garden.exr")).ThrowIfFail()),
-            Naming = Some(new LookDraft("Mist", LookPlace.Document)),
+            OutputProof = Some<OutputProof>(new OutputProof.Planned(file)),
+            Naming = Some(LookDraft.Of("Mist", LookPlace.Document, room.Stack)),
             Tool = Some<PictureTool>(new PictureTool.Strip(new TestStrip(new StripSource.Looks()))),
             Wall = new WallState.Every(None),
         };
@@ -146,22 +148,26 @@ public sealed class MorningTests(Fixtures fixtures) {
         Atom<bool> hidden = Atom(value: true);
         Stage stage = new(SKRect.Create(1280, 800), 1f);
         IO<Unit> reveal = hidden.SwapIO(static _ => false).Map(unit);
-        Option<IO<Unit>> Escape()
-            => (running with { View = current.Value }).Cancelled(new SessionView(stage, PanelState.Docked, DarkroomInterface.Picture, hidden.Value),
+        Option<IO<Unit>> Escape(Key page)
+            => (running with { View = current.Value }).Cancelled(new SessionView(stage, PanelState.Docked, page, hidden.Value),
                 hidden.Value ? Some(reveal) : None, change => current.SwapIO(change).Map(unit));
 
-        _ = await RhinoHost.RunAsync(Assert.Single(Escape().ToSeq()));
+        _ = await RhinoHost.RunAsync(Assert.Single(Escape(DarkroomInterface.Picture).ToSeq()));
         Assert.False(hidden.Value);
         Assert.Equal(view, current.Value);
         DarkroomView unnamed = view with { Naming = None };
-        DarkroomView uninspected = unnamed with { Inspecting = None };
+        DarkroomView uninspected = unnamed with { OutputProof = None };
         DarkroomView wall = uninspected with { Tool = None };
         DarkroomView picture = wall with { Wall = new WallState.Closed(running.Run.Work.Map(static work => work.Id)) };
-        Seq<DarkroomView> expected = [unnamed, uninspected, wall, picture, picture with { Open = [first] }, picture with { Open = [] }];
-        Seq<DarkroomView> steps = await RhinoHost.RunAsync(expected.MapM(_ =>
-            IO.lift(() => Assert.Single(Escape().ToSeq())).Flatten().Bind(_ => current.ValueIO)));
+        Key look = DarkroomInterface.Picture;
+        Seq<(Key Page, DarkroomView View)> expected = [
+            (look, unnamed), (DarkroomInterface.Files, uninspected), (look, wall),
+            (look, picture), (look, picture with { Open = [first] }), (look, picture with { Open = [] }),
+        ];
+        Seq<DarkroomView> steps = await RhinoHost.RunAsync(expected.MapM(step =>
+            IO.lift(() => Assert.Single(Escape(step.Page).ToSeq())).Flatten().Bind(_ => current.ValueIO)));
 
-        Assert.Equal(expected, steps);
-        Assert.True(Escape().IsNone);
+        Assert.Equal(expected.Map(static step => step.View), steps);
+        Assert.True(Escape(look).IsNone);
     }
 }

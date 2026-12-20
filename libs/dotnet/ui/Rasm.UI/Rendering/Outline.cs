@@ -26,13 +26,20 @@ internal abstract class Outline : IDisposable {
 
     internal static Traced Of(Action<SKPathBuilder> trace) => new(Built(trace));
 
-    internal static Fin<Outline> Keyed(Slot<OutlineKey, Outline> outlines, OutlineKey key)
-        => outlines.GetOrAdd(key, () => key switch {
-            { Shape: Shape.Rounded or Shape.Capsule, Turn: 0f } when key.Curve == CornerCurve.Circular => new Rounded(Radii(key.Corners, key.Frame, key.Offset)),
+    internal static Fin<Outline> Keyed(Slot<OutlineKey, Outline> outlines, OutlineKey key) => outlines.GetOrAdd(key, () => Built(key));
+
+    internal static bool Covers(Slot<OutlineKey, Outline> outlines, LayoutNode layout, SKRect frame, float reach, SKPoint at) {
+        OutlineKey key = OutlineKey.Of(layout.Style.Shape, layout, frame, reach);
+        return outlines.Use(key, () => Built(key), outline => outline.Contains(at)).IfFail(alternative: false);
+    }
+
+    private static Fin<Outline> Built(OutlineKey key)
+        => key switch {
+            { Shape: Shape.Rounded or Shape.Capsule, Turn: 0f } when key.Curve == CornerCurve.Circular => new Rounded(key),
             { Turn: 0f } => Lowered(key).Map(static path => (Outline)new Traced(path)),
             _ => Lowered(key).Map(path => (Outline)new Traced(path.Using(owned => Built(builder =>
                 builder.AddPath(owned, SKMatrix.CreateRotationDegrees(key.Turn, key.Frame.MidX, key.Frame.MidY)))))),
-        });
+        };
 
     // --- [DRAWING]
 
@@ -52,21 +59,23 @@ internal abstract class Outline : IDisposable {
 
     private Outline() { }
 
-    private sealed class Rounded(SKRoundRect shape) : Outline {
+    private sealed class Rounded(OutlineKey key) : Outline {
+        private readonly SKRoundRect _shape = Radii(key.Corners, key.Frame, key.Offset);
+
         internal override long ApproximateBytes => 192L;
 
-        internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawRoundRect(shape, paint);
+        internal override void Draw(SKCanvas canvas, SKPaint paint) => canvas.DrawRoundRect(_shape, paint);
 
-        internal override void Clip(SKCanvas canvas, SKClipOperation operation) => canvas.ClipRoundRect(shape, operation, antialias: true);
+        internal override void Clip(SKCanvas canvas, SKClipOperation operation) => canvas.ClipRoundRect(_shape, operation, antialias: true);
 
         internal override void Inset(SKCanvas canvas, SKRect reach, SKPaint paint) {
             using SKRoundRect far = new(reach);
-            canvas.DrawRoundRectDifference(far, shape, paint);
+            canvas.DrawRoundRectDifference(far, _shape, paint);
         }
 
-        internal override bool Contains(SKPoint at) => shape.Contains(new SKRect(at.X, at.Y, float.BitIncrement(at.X), float.BitIncrement(at.Y)));
+        internal override bool Contains(SKPoint at) => _shape.Contains(new SKRect(at.X, at.Y, float.BitIncrement(at.X), float.BitIncrement(at.Y)));
 
-        public override void Dispose() => shape.Dispose();
+        public override void Dispose() => _shape.Dispose();
     }
 
     internal sealed class Traced : Outline {

@@ -67,7 +67,8 @@ public sealed record AccessibilityTree(Seq<AccessibilityNode> Roots, QuantityFor
             toHashMap(Nodes.Map(static node => (node.FullPath, node)).DistinctBy(static pair => pair.FullPath)));
 
         internal Lazy<HashMap<Key, AccessibilityNode>> ByKey => field ??= new(() =>
-            toHashMap(Nodes.DistinctBy(static node => node.Key).Select(static node => (node.Key, node))));
+            toHashMap(Nodes.GroupBy(static node => node.Key)
+                .Where(static group => group.Exactly(1)).Select(static group => (group.Key, group.First()))));
 
         internal Lazy<HashMap<Key, AccessibilityNode>> Parents => field ??= new(() =>
             toHashMap(Nodes.Bind(static node => node.Children.Map(child => (child.Key, node))).DistinctBy(static pair => pair.Key)));
@@ -114,14 +115,14 @@ public closed record AccessibilityNotice {
         const AccessChangeKind LayoutChanges = AccessChangeKind.Structure | AccessChangeKind.Role | AccessChangeKind.Geometry;
         bool same = ReferenceEquals(was, now);
         Seq<(AccessibilityNode Node, Option<AccessChangeKind> Diff)> shown = same ? [] : now.Flattened.Map(node =>
-            (Node: node, Diff: (was.FindByPath(node.FullPath) || was.Find(node.Key)).Map(before => Changes(before, node)))).Strict();
+            (Node: node, Diff: was.FindByPath(node.FullPath).Map(before => Changes(before, node)))).Strict();
         Seq<(AccessibilityNode Node, AccessChangeKind Diff)> changed = shown.Choose(static row => row.Diff
             .Filter(static diff => diff is not AccessChangeKind.None).Map(diff => (row.Node, Diff: diff))).Strict();
         Seq<AccessibilityNotice> edits = changed.Bind(static row => {
             AccessChangeKind value = row.Diff & ~(LayoutChanges | AccessChangeKind.Selection);
-            Seq<AccessibilityNotice> values = value is AccessChangeKind.None ? [] : [new Changed(row.Node.Key, ElementChange.Value) { Details = value }];
+            Seq<AccessibilityNotice> values = value is AccessChangeKind.None ? [] : [new Changed(row.Node.FullPath, ElementChange.Value) { Details = value }];
             return row.Diff.HasFlag(AccessChangeKind.Selection)
-                ? values.Add(new Changed(row.Node.Key, ElementChange.Selection) { Details = AccessChangeKind.Selection })
+                ? values.Add(new Changed(row.Node.FullPath, ElementChange.Selection) { Details = AccessChangeKind.Selection })
                 : values;
         });
         Seq<AccessibilityNotice> layouts = changed.Filter(static row => (row.Diff & LayoutChanges) is not AccessChangeKind.None).Strict() switch {
@@ -130,12 +131,12 @@ public closed record AccessibilityNotice {
                 || was.Roots.Map(static node => node.FullPath) != now.Roots.Map(static node => node.FullPath)
                 => [new LayoutChanged(pane) { Details = AccessChangeKind.Structure }],
             { Count: > 4 } rows => [new LayoutChanged(pane) { Details = rows.Fold(AccessChangeKind.Structure, static (mask, row) => mask | (row.Diff & LayoutChanges)) }],
-            var rows => rows.Map<AccessibilityNotice>(static row => new LayoutChanged(row.Node.Key) { Details = row.Diff & LayoutChanges }),
+            var rows => rows.Map<AccessibilityNotice>(static row => new LayoutChanged(row.Node.FullPath) { Details = row.Diff & LayoutChanges }),
         };
         Seq<AccessibilityNotice> announcements = shown
             .Filter(static row => row.Node.Spoken.Live.Announces && row.Diff.ForAll(static diff =>
                 (diff & (AccessChangeKind.Label | AccessChangeKind.Value | AccessChangeKind.Live | AccessChangeKind.Validation)) is not AccessChangeKind.None))
-            .Choose(row => row.Node.Spoken.Spoken(format).Map<AccessibilityNotice>(text => new Announced(row.Node.Key, text, row.Node.Spoken.Live)));
+            .Choose(row => row.Node.Spoken.Spoken(format).Map<AccessibilityNotice>(text => new Announced(row.Node.FullPath, text, row.Node.Spoken.Live)));
         return edits + layouts + announcements;
     }
 

@@ -124,7 +124,7 @@ public static unsafe class Step {
 
     extension(GeometryBase geometry) {
         public Fin<Seq<ComponentIndex>> Within(Seq<ComponentIndex> components) {
-            return components.Head.Match<Fin<Seq<ComponentIndex>>>(
+            return components.Head.Match(
                 Some: first => components.ForAll(component => component.ComponentIndexType == first.ComponentIndexType)
                     ? Validate(geometry, components, Tested(geometry, first.ComponentIndexType), static component => component)
                     : ValidateMixed(geometry, components),

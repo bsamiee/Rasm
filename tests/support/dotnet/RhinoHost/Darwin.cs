@@ -2,10 +2,10 @@ using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using AppKit;
-using CoreFoundation;
 using Foundation;
 using ObjCRuntime;
 using Rasm.RhinoCommon.Documents.Host;
+using Rasm.Testing;
 using Rasm.Traversals;
 using Rhino;
 using Rhino.Runtime.InProcess;
@@ -36,20 +36,7 @@ internal static partial class RhinoPlatform {
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     internal static partial void Pump(RhinoCore core, Task work, string hostKind)
-        => _ = when(!work.IsCompleted, IO.lift(() => RunUntil(work, hostKind))).As().Run();
-
-    private static void RunUntil(Task work, string hostKind) {
-        using NSMachPort port = new();
-        port.ScheduleInRunLoop(NSRunLoop.Main, NSRunLoopMode.Default);
-        CFRunLoop loop = CFRunLoop.Main;
-        work.ConfigureAwait(false).GetAwaiter().UnsafeOnCompleted(() => DispatchQueue.MainQueue.DispatchAsync(loop.Stop));
-        IO<Next<Unit, Unit>> events = IO.lift(() => loop.RunInMode(CFRunLoop.ModeDefault, double.PositiveInfinity, returnAfterSourceHandled: false) switch {
-            CFRunLoopExitReason.Finished when !work.IsCompleted =>
-                throw new InvalidOperationException($"The Rhino Core Foundation run loop lost its event sources before the {hostKind} run completed."),
-            _ => Next.Loop<Unit, Unit>(unit),
-        });
-        _ = Monad.recur(unit, _ => work.IsCompleted ? IO.pure(Next.Done<Unit, Unit>(unit)) : events).As().Run();
-    }
+        => MainRunLoop.Pump(work);
 
     internal static partial void EndHostedProcess(int status) => Exit(status);
 

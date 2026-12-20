@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Collections.Generic;
 using System.Drawing;
+using BitFaster.Caching;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
 using Rhino;
@@ -371,15 +372,24 @@ public closed record AnalysisSamples {
         }
     }
 
+    internal Fin<double[]> ValuesFor(Mesh mesh, int part, LengthUnit units) {
+        double factor = Units
+            .Filter(source => !LengthUnit.IsNone(in source) && !LengthUnit.IsNone(in units))
+            .Map(source => LengthUnit.Scale(in source, in units))
+            .IfNone(1d);
+        double[] values = GC.AllocateUninitializedArray<double>(mesh.Vertices.Count);
+        return Fill(mesh, part, values, factor).Map(_ => values);
+    }
+
     private static double Scaled(double value, double factor) => RhinoMath.IsValidDouble(value) ? value * factor : double.NaN;
 }
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
 public sealed class AnalysisDrawLease : IDisposable {
-    private AnalysisMeshStorage? _storage;
+    private Lifetime<AnalysisMeshStorage>? _lifetime;
 
-    internal AnalysisDrawLease(AnalysisMeshStorage storage) => _storage = storage;
+    internal AnalysisDrawLease(Lifetime<AnalysisMeshStorage> lifetime) => _lifetime = lifetime;
 
     public AnalysisMeshKey Key => Active.Key;
     public AnalysisPalette Palette => Active.Palette;
@@ -389,104 +399,36 @@ public sealed class AnalysisDrawLease : IDisposable {
 
     private AnalysisMeshStorage Active {
         get {
-            AnalysisMeshStorage? storage = Volatile.Read(ref _storage);
-            ObjectDisposedException.ThrowIf(storage is null, this);
-            return storage;
+            Lifetime<AnalysisMeshStorage>? lifetime = Volatile.Read(ref _lifetime);
+            ObjectDisposedException.ThrowIf(lifetime is null, this);
+            return lifetime.Value;
         }
     }
 
-    public void Dispose() => Interlocked.Exchange(ref _storage, value: null)?.Release();
+    public void Dispose() => Interlocked.Exchange(ref _lifetime, value: null)?.Dispose();
 }
 
-internal sealed class AnalysisMeshStorage {
-    private readonly Lock _gate = new();
-    private int _users = 1;
-    private bool _retired;
-
-    internal AnalysisMeshStorage(
-        AnalysisMeshKey key, AnalysisPalette palette, ImmutableArray<Mesh> meshes, ImmutableArray<Color[]> buffers, BoundingBox bounds, AnalysisFieldStats stats) {
-        Key = key;
-        Palette = palette;
-        Meshes = meshes;
-        Buffers = buffers;
-        Bounds = bounds;
-        Stats = stats;
-    }
-
-    internal AnalysisMeshKey Key { get; }
-    internal AnalysisPalette Palette { get; private set; }
-    internal ImmutableArray<Mesh> Meshes { get; }
-    internal ImmutableArray<Color[]> Buffers { get; }
-    internal BoundingBox Bounds { get; }
-    internal AnalysisFieldStats Stats { get; }
-
-    internal Option<AnalysisDrawLease> TryAcquire() {
-        lock (_gate) {
-            if (_retired || _users <= 0)
-                return None;
-            _users++;
-            return new AnalysisDrawLease(this);
-        }
-    }
-
-    internal Option<Fin<AnalysisDrawLease>> TryRecolorAndAcquire(ImmutableArray<double[]> scalars, AnalysisPalette palette, ColorLookup lookup) {
-        lock (_gate) {
-            if (_retired || _users is not 1)
-                return None;
-            Fin<Unit> painted = AnalysisMeshOps.PaintMeshes(Meshes, scalars, Buffers, lookup);
-            if (painted.IsFail)
-                return Some<Fin<AnalysisDrawLease>>((Error)painted);
-            Palette = palette;
-            _users++;
-            return Some<Fin<AnalysisDrawLease>>(new AnalysisDrawLease(this));
-        }
-    }
-
-    internal void Retire() {
-        bool dispose;
-        lock (_gate) {
-            if (_retired)
-                return;
-            _retired = true;
-            _users--;
-            dispose = _users is 0;
-        }
-
-        if (dispose)
-            DisposeMeshes();
-    }
-
-    internal void Release() {
-        bool dispose;
-        lock (_gate) {
-            _users--;
-            dispose = _retired && _users is 0;
-        }
-
-        if (dispose)
-            DisposeMeshes();
-    }
-
-    private void DisposeMeshes() {
-        foreach (Mesh mesh in Meshes)
-            mesh.Dispose();
-    }
+internal sealed record AnalysisMeshStorage(
+    AnalysisMeshKey Key, AnalysisPalette Palette, ImmutableArray<Mesh> Meshes, BoundingBox Bounds, AnalysisFieldStats Stats) : IDisposable {
+    public void Dispose() => _ = toSeq(Meshes).Iter(static mesh => mesh.Dispose());
 }
 
-public sealed class AnalysisPrepared {
-    private readonly Lock _gate = new();
-    private readonly ImmutableArray<Mesh> _topology;
-    private int _users = 1;
-    private bool _retired;
+public sealed class AnalysisPrepared : IDisposable {
+    private sealed record Topology(ImmutableArray<Mesh> Meshes) : IDisposable {
+        public void Dispose() => _ = toSeq(Meshes).Iter(static mesh => mesh.Dispose());
+    }
+
+    private readonly Scoped<Topology> _topology;
 
     internal AnalysisPrepared(
         AnalysisMeshKey key, ImmutableArray<Mesh> topology, ImmutableArray<double[]> scalars, BoundingBox bounds, AnalysisFieldStats stats, LengthUnit units) {
         Key = key;
-        _topology = topology;
+        _topology = new(new Topology(topology));
         Scalars = scalars;
         Bounds = bounds;
         Stats = stats;
         Units = units;
+        HasTopology = !topology.IsDefaultOrEmpty;
     }
 
     public AnalysisMeshKey Key { get; }
@@ -495,8 +437,8 @@ public sealed class AnalysisPrepared {
     public LengthUnit Units { get; }
     public int PartCount => Scalars.Length;
 
-    internal bool HasTopology => !_topology.IsDefaultOrEmpty;
-    internal ImmutableArray<double[]> Scalars { get; }
+    internal bool HasTopology { get => field && !_topology.IsDisposed; private init; }
+    private ImmutableArray<double[]> Scalars { get; }
 
     internal bool MatchesMeshes(ReadOnlySpan<Mesh> targetMeshes) {
         if (targetMeshes.Length != Scalars.Length)
@@ -511,17 +453,7 @@ public sealed class AnalysisPrepared {
         if (targetMeshes.Length != Scalars.Length)
             return Fault.Of(RhinoReason.Mismatched, (targetMeshes.Length, Scalars.Length));
         for (int index = 0; index < targetMeshes.Length; index++) {
-            Mesh mesh = targetMeshes[index];
-            if (mesh is null)
-                return Fault.Of(RhinoReason.Missing, (Key.Geometry.Source, index));
-            double[] values = Scalars[index];
-            if (mesh.Vertices.Count != values.Length)
-                return Fault.Of(RhinoReason.Mismatched, (mesh.Vertices.Count, values.Length));
-            if (values.Length is 0)
-                continue;
-            Color[] colors = new Color[values.Length];
-            Fin<Unit> painted = lookup.Paint(values, colors)
-                .Bind(_ => Fault.Unless(mesh.VertexColors.SetColors(colors), RhinoReason.Declined, (Key.Geometry.Source, index)));
+            Fin<Unit> painted = AnalysisMeshOps.Paint(targetMeshes[index], Scalars[index], lookup, (Key.Geometry.Source, index));
             if (painted.IsFail)
                 return painted;
         }
@@ -532,91 +464,41 @@ public sealed class AnalysisPrepared {
     public Fin<AnalysisDrawLease> Paint(AnalysisPalette palette) => palette.Compile().Bind(lookup => Paint(palette, lookup));
 
     public Fin<AnalysisDrawLease> Paint(AnalysisPalette palette, ColorLookup lookup)
-        => BuildStorage(palette, lookup).Bind(storage => {
-            Option<AnalysisDrawLease> lease = storage.TryAcquire();
-            storage.Retire();
-            return lease.ToFin(Fault.Of(RhinoReason.Unavailable, Key));
+        => BuildStorage(palette, lookup).Map(storage => {
+            using Scoped<AnalysisMeshStorage> owned = new(storage);
+            return new AnalysisDrawLease(owned.CreateLifetime());
         });
 
     internal Fin<AnalysisMeshStorage> BuildStorage(AnalysisPalette palette, ColorLookup lookup) {
-        ImmutableArray<Mesh> topology;
-        lock (_gate) {
-            if (_retired || _users <= 0)
-                return Fault.Of(RhinoReason.Unavailable, Key);
-            _users++;
-            topology = _topology;
-        }
-
-        try {
-            if (topology.IsDefaultOrEmpty)
-                return Fault.Of(RhinoReason.Missing, Key);
-            Mesh[] copies = new Mesh[topology.Length];
-            Color[][] buffers = new Color[topology.Length][];
-            return Try.lift(Fin<AnalysisMeshStorage> () => {
-                for (int index = 0; index < topology.Length; index++) {
-                    Mesh? copy = topology[index].DuplicateMesh();
-                    if (copy is null)
-                        return Fault.Of(RhinoReason.Declined, (Key, index));
-                    copies[index] = copy;
-                    buffers[index] = new Color[Scalars[index].Length];
-                }
-
-                ImmutableArray<Mesh> owned = [.. copies];
-                ImmutableArray<Color[]> colorBuffers = [.. buffers];
-                return AnalysisMeshOps.PaintMeshes(owned, Scalars, colorBuffers, lookup)
-                    .Map(_ => new AnalysisMeshStorage(Key, palette, owned, colorBuffers, Bounds, Stats));
-            }).Run().MapFail(error => {
-                AnalysisMeshOps.DisposeRange(copies, copies.Length);
-                return error;
-            });
-        } finally {
-            bool dispose;
-            lock (_gate) {
-                _users--;
-                dispose = _retired && _users is 0;
-            }
-
-            if (dispose)
-                DisposeTopology();
-        }
+        using Lifetime<Topology>? held = _topology.TryCreateLifetime(out Lifetime<Topology>? lifetime) ? lifetime : null;
+        return held switch {
+            null => Fault.Of(RhinoReason.Unavailable, Key),
+            { Value.Meshes.IsDefaultOrEmpty: true } => Fault.Of(RhinoReason.Missing, Key),
+            { Value.Meshes: var meshes } => AnalysisMeshOps.Copies(meshes, Key, copies =>
+                PaintOnto(copies, lookup).Map(_ => new AnalysisMeshStorage(Key, palette, [.. copies], Bounds, Stats))),
+        };
     }
 
-    internal void Retire() {
-        bool dispose;
-        lock (_gate) {
-            if (_retired)
-                return;
-            _retired = true;
-            _users--;
-            dispose = _users is 0;
-        }
-
-        if (dispose)
-            DisposeTopology();
-    }
-
-    private void DisposeTopology() {
-        foreach (Mesh mesh in _topology)
-            mesh.Dispose();
-    }
+    public void Dispose() => _topology.Dispose();
 }
 
 public sealed class AnalysisMeshCache : IDisposable {
     private sealed class CachedEntry(AnalysisPrepared prepared, long lastUsed) {
         public AnalysisPrepared Prepared { get; } = prepared;
-        public AnalysisMeshStorage? Painted { get; private set; }
+        public Option<(AnalysisPalette Palette, Scoped<AnalysisMeshStorage> Scope)> Painted { get; private set; }
         public long LastUsed { get; private set; } = lastUsed;
 
         public void Touch(long tick) => LastUsed = tick;
 
         public void Retire() {
-            Painted?.Retire();
-            Prepared.Retire();
+            Painted.Iter(static painted => painted.Scope.Dispose());
+            Prepared.Dispose();
         }
 
-        public AnalysisMeshStorage? ReplacePainted(AnalysisMeshStorage next, long tick) {
-            AnalysisMeshStorage? prior = Painted;
-            Painted = next;
+        public Option<(AnalysisPalette Palette, Scoped<AnalysisMeshStorage> Scope)> ReplacePainted(
+            AnalysisPalette palette, Scoped<AnalysisMeshStorage> next, long tick) {
+            Option<(AnalysisPalette Palette, Scoped<AnalysisMeshStorage> Scope)> prior = Painted;
+            Painted = Some((palette, next));
             LastUsed = tick;
             return prior;
         }
@@ -654,24 +536,10 @@ public sealed class AnalysisMeshCache : IDisposable {
             ? RevisionFor(obj, existing, units)
             : GeometryRevision.Of(obj, units);
         AnalysisMeshKey key = new(revision, MeshingSignature.Of(effectiveMeshing), request);
-        return PrepareCore(key, () => {
-            if (existing is { Length: > 0 }) {
-                Mesh[] copies = new Mesh[existing.Length];
-                for (int index = 0; index < existing.Length; index++) {
-                    Mesh? copy = existing[index]?.DuplicateMesh();
-                    if (copy is null) {
-                        AnalysisMeshOps.DisposeRange(copies, index);
-                        return Fault.Of(RhinoReason.Declined, (obj.Id, index));
-                    }
-
-                    copies[index] = copy;
-                }
-
-                return copies;
-            }
-
-            return AnalysisMeshOps.Tessellate(obj.Geometry, effectiveMeshing);
-        }, sample, units, retainTopology: true, existing is { Length: > 0 } ? existing : null);
+        return PrepareCore(key, () => existing is { Length: > 0 }
+                ? AnalysisMeshOps.Copies<Mesh[]>(existing, obj.Id, static copied => copied)
+                : AnalysisMeshOps.Tessellate(obj.Geometry, effectiveMeshing),
+            sample, units, retainTopology: true, existing is { Length: > 0 } ? existing : null);
     }
 
     public Fin<AnalysisDrawLease> Acquire(
@@ -683,45 +551,44 @@ public sealed class AnalysisMeshCache : IDisposable {
         RhinoObject obj, string request, Func<Mesh, int, Fin<AnalysisSamples>> sample, AnalysisPalette palette, Option<MeshingParameters> meshing = default)
         => Prepare(obj, request, sample, meshing).Bind(prepared => Acquire(prepared, palette));
 
-    public Fin<AnalysisDrawLease> Acquire(AnalysisPrepared prepared, AnalysisPalette palette)
-        => palette.Compile().Bind(lookup => {
-            Option<Fin<AnalysisDrawLease>> hit = None;
+    public Fin<AnalysisDrawLease> Acquire(AnalysisPrepared prepared, AnalysisPalette palette) {
+        Option<AnalysisDrawLease> hit;
+        lock (_gate) {
+            if (_disposed)
+                return Fault.Of(RhinoReason.Unavailable, nameof(AnalysisMeshCache));
+            hit = prepared.HasTopology && _entries.TryGetValue(prepared.Key, out CachedEntry? entry) && ReferenceEquals(entry.Prepared, prepared)
+                ? entry.Painted.Filter(painted => painted.Palette == palette)
+                    .Map(painted => {
+                        entry.Touch(++_clock);
+                        return new AnalysisDrawLease(painted.Scope.CreateLifetime());
+                    })
+                : None;
+        }
+
+        return hit.Match<Fin<AnalysisDrawLease>>(
+            Some: static lease => lease,
+            None: () => palette.Compile().Bind<AnalysisDrawLease>(lookup => prepared.BuildStorage(palette, lookup).Bind<AnalysisDrawLease>(Publish)));
+
+        Fin<AnalysisDrawLease> Publish(AnalysisMeshStorage fresh) {
+            Scoped<AnalysisMeshStorage> scope = new(fresh);
+            Option<(AnalysisPalette Palette, Scoped<AnalysisMeshStorage> Scope)> stale;
+            AnalysisDrawLease lease;
             lock (_gate) {
-                if (_disposed)
+                if (_disposed) {
+                    scope.Dispose();
                     return Fault.Of(RhinoReason.Unavailable, nameof(AnalysisMeshCache));
-                if (_entries.TryGetValue(prepared.Key, out CachedEntry? entry)) {
-                    entry.Touch(++_clock);
-                    if (entry.Painted is { } existing)
-                        hit = (existing.Palette == palette ? existing.TryAcquire().Map(static Fin<AnalysisDrawLease> (lease) => lease) : None)
-                            | existing.TryRecolorAndAcquire(prepared.Scalars, palette, lookup);
                 }
+
+                lease = new(scope.CreateLifetime());
+                stale = prepared.HasTopology && _entries.TryGetValue(prepared.Key, out CachedEntry? entry) && ReferenceEquals(entry.Prepared, prepared)
+                    ? entry.ReplacePainted(palette, scope, ++_clock)
+                    : Some((palette, scope));
             }
 
-            return hit.IfNone(() => prepared.BuildStorage(palette, lookup).Bind(fresh => {
-                AnalysisMeshStorage? stale = null;
-                Option<AnalysisDrawLease> lease;
-                lock (_gate) {
-                    if (_disposed) {
-                        fresh.Retire();
-                        return Fault.Of(RhinoReason.Unavailable, nameof(AnalysisMeshCache));
-                    }
-
-                    lease = fresh.TryAcquire();
-                    if (lease.IsNone) {
-                        fresh.Retire();
-                        return Fault.Of(RhinoReason.Unavailable, prepared.Key);
-                    }
-
-                    if (_entries.TryGetValue(prepared.Key, out CachedEntry? entry))
-                        stale = entry.ReplacePainted(fresh, ++_clock);
-                    else
-                        fresh.Retire();
-                }
-
-                stale?.Retire();
-                return lease.ToFin(Fault.Of(RhinoReason.Unavailable, prepared.Key));
-            }));
-        });
+            stale.Iter(static painted => painted.Scope.Dispose());
+            return lease;
+        }
+    }
 
     public Fin<Unit> PaintExisting(
         RhinoObject obj, Mesh[] targetMeshes, string request, Func<Mesh, int, Fin<AnalysisSamples>> sample, ColorLookup lookup, Option<MeshingParameters> meshing = default) {
@@ -790,23 +657,9 @@ public sealed class AnalysisMeshCache : IDisposable {
                     return Fault.Of(RhinoReason.Missing, index);
                 }
 
-                Fin<double[]> measuredPart = sample(mesh, index).Bind(Fin<double[]> (field) => {
-                    double unitScale = field.Units
-                        .Filter(source => !LengthUnit.IsNone(in source) && !LengthUnit.IsNone(in units))
-                        .Map(source => LengthUnit.Scale(in source, in units))
-                        .IfNone(1d);
-                    int vertexCount = mesh.Vertices.Count;
-                    if (vertexCount is 0)
-                        return System.Array.Empty<double>();
-
-                    double[] scratch = ArrayPool<double>.Shared.Rent(vertexCount);
-                    try {
-                        return field.Fill(mesh, index, scratch.AsSpan(0, vertexCount), unitScale)
-                            .Map(_ => scratch.AsSpan(0, vertexCount).ToArray());
-                    } finally {
-                        ArrayPool<double>.Shared.Return(scratch);
-                    }
-                });
+                Fin<double[]> measuredPart = Try.lift(Fin<double[]> () => mesh.Vertices.Count is 0
+                    ? System.Array.Empty<double>()
+                    : sample(mesh, index).Bind(field => field.ValuesFor(mesh, index, units))).Run();
                 if (measuredPart.IsFail) {
                     if (retainTopology)
                         AnalysisMeshOps.DisposeRange(meshes, meshes.Length);
@@ -831,7 +684,7 @@ public sealed class AnalysisMeshCache : IDisposable {
             AnalysisPrepared returned;
             lock (_gate) {
                 if (_disposed) {
-                    created.Retire();
+                    created.Dispose();
                     return Fault.Of(RhinoReason.Unavailable, nameof(AnalysisMeshCache));
                 }
 
@@ -840,7 +693,7 @@ public sealed class AnalysisMeshCache : IDisposable {
                     && (expectedMeshes is null || existing.Prepared.MatchesMeshes(expectedMeshes))) {
                     existing.Touch(++_clock);
                     returned = existing.Prepared;
-                    created.Retire();
+                    created.Dispose();
                 } else {
                     if (_entries.TryGetValue(key, out CachedEntry? replaced))
                         retired.Add(replaced);
@@ -883,6 +736,23 @@ public sealed class AnalysisMeshCache : IDisposable {
 // --- [OPERATIONS] ----------------------------------------------------------------------
 
 internal static class AnalysisMeshOps {
+    internal static Fin<T> Copies<T>(IReadOnlyList<Mesh> meshes, object subject, Func<Mesh[], Fin<T>> use) {
+        Mesh[] copies = new Mesh[meshes.Count];
+        return Try.lift(Fin<T> () => {
+            for (int index = 0; index < copies.Length; index++) {
+                Mesh? copy = meshes[index]?.DuplicateMesh();
+                if (copy is null)
+                    return Fault.Of(RhinoReason.Declined, (subject, index));
+                copies[index] = copy;
+            }
+
+            return use(copies);
+        }).Run().MapFail(error => {
+            DisposeRange(copies, copies.Length);
+            return error;
+        });
+    }
+
     internal static Fin<Mesh[]> Tessellate(GeometryBase geometry, Option<MeshingParameters> meshing)
         => geometry switch {
             Mesh mesh => Optional(mesh.DuplicateMesh())
@@ -931,21 +801,17 @@ internal static class AnalysisMeshOps {
             _ => Fault.Of(RhinoReason.Unsupported, geometry.GetType()),
         };
 
-    internal static Fin<Unit> PaintMeshes(ImmutableArray<Mesh> meshes, ImmutableArray<double[]> scalars, ImmutableArray<Color[]> buffers, ColorLookup lookup) {
-        if (meshes.Length != scalars.Length || meshes.Length != buffers.Length)
-            return Fault.Of(RhinoReason.Mismatched, (meshes.Length, scalars.Length, buffers.Length));
-        for (int index = 0; index < meshes.Length; index++) {
-            double[] values = scalars[index];
-            if (values.Length is 0)
-                continue;
-            Color[] colors = buffers[index];
-            Fin<Unit> painted = lookup.Paint(values, colors)
-                .Bind(_ => Fault.Unless(meshes[index].VertexColors.SetColors(colors), RhinoReason.Declined, index));
-            if (painted.IsFail)
-                return painted;
-        }
+    internal static Fin<Unit> Paint(Mesh? mesh, double[] values, ColorLookup lookup, object subject)
+        => mesh switch {
+            null => Fault.Of(RhinoReason.Missing, subject),
+            { Vertices.Count: var count } when count != values.Length => Fault.Of(RhinoReason.Mismatched, (count, values.Length)),
+            { Vertices.Count: 0 } => unit,
+            _ => Painted(mesh, values, lookup, subject),
+        };
 
-        return unit;
+    private static Fin<Unit> Painted(Mesh mesh, double[] values, ColorLookup lookup, object subject) {
+        Color[] colors = GC.AllocateUninitializedArray<Color>(values.Length);
+        return lookup.Paint(values, colors).Bind(_ => Fault.Unless(mesh.VertexColors.SetColors(colors), RhinoReason.Declined, subject));
     }
 
     internal static void DisposeRange(Mesh[] meshes, int count) {

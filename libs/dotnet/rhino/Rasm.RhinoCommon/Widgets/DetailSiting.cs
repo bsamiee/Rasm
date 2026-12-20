@@ -125,15 +125,10 @@ internal sealed class LensOutline {
     private static Option<LensOutline> Cached(Curve clip, double pixels) {
         ICache<(uint Crc0, uint Crc1, double Pixels), Option<LensOutline>> cache = s_traced.GetOrAdd(clip, static _ =>
             new ConcurrentLruBuilder<(uint Crc0, uint Crc1, double Pixels), Option<LensOutline>>().WithCapacity(8).Build());
-        (uint, uint, double) key = (clip.DataCRC(0u), clip.DataCRC(1u), double.Round(pixels, 2, MidpointRounding.ToEven));
-        return cache.TryGet(key, out Option<LensOutline> hit) ? hit : Stored();
-
-        Option<LensOutline> Stored() {
-            Option<LensOutline> outline = Traced(clip, Subpixel / (2d * pixels))
-                .Bind(static polyline => Of(toSeq(polyline).Map(static at => new Vector2d(2d * at.X - 1d, 1d - 2d * at.Y))));
-            cache.AddOrUpdate(key, outline);
-            return outline;
-        }
+        return cache.GetOrAdd((clip.DataCRC(0u), clip.DataCRC(1u), double.Round(pixels, 2, MidpointRounding.ToEven)),
+            static (_, source) => Traced(source.Clip, Subpixel / (2d * source.Pixels))
+                .Bind(static polyline => Of(toSeq(polyline).Map(static at => new Vector2d(2d * at.X - 1d, 1d - 2d * at.Y)))),
+            (Clip: clip, Pixels: pixels));
     }
 
     private static Option<Polyline> Traced(Curve clip, double tolerance) {
@@ -228,7 +223,7 @@ internal sealed record DetailFootprint(double Radius, Option<LensOutline> Outlin
 
 internal sealed record DetailField(DetailFootprint Footprint, Box2d Room, double Margin) {
     private readonly record struct Standing(bool Encroaches, bool Overlaps, bool Crosses, bool Crowded, bool Trails, double Cost) {
-        internal (bool, bool, bool, bool, bool) Tier => (Encroaches, Overlaps, Crosses, Crowded, Trails);
+        internal (bool, bool, bool, bool, bool) Tier => (Encroaches, Overlaps, Trails, Crosses, Crowded);
     }
 
     internal Seq<(Vector2d From, Vector2d To)> Obstacles { get; init; }

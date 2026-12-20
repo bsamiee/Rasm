@@ -337,7 +337,7 @@ public sealed class MarkupStates : NamedTable {
     private static IO<Unit> RestoreMarkup(RhinoDoc doc, Option<Guid> id, Option<int> fallbackIndex, Func<MarkupTable, int, bool> apply)
         => IO.lift(() => (id.Bind(found => Conversions.Present(doc.Markups.Find(found, ignoreDeletedMarkups: true)))
                 || fallbackIndex.Filter(index => Optional(doc.Markups.FindIndex(index)).Exists(static row => !row.IsDeleted)))
-            .Match<Fin<Unit>>(
+            .Match(
                 Some: index => Fault.Unless(apply(doc.Markups, index), RhinoReason.Declined, index),
                 None: static () => unit));
 
@@ -370,14 +370,14 @@ file sealed record ObjectSnapshot(Guid Id, uint Serial, GeometryBase Geometry, O
     }
 
     internal Fin<Unit> Restore(RhinoDoc doc, int index)
-        => Optional(doc.Objects.FindId(Id)).Filter(IsLocal).Match<Fin<Unit>>(
+        => Optional(doc.Objects.FindId(Id)).Filter(IsLocal).Match(
             Some: found => (found.RuntimeSerialNumber == Serial
                     ? unit
                     : Fault.Unless(Geometry switch {
                         Light light => doc.Lights.Modify(Id, light),
                         _ => doc.Objects.Replace(Id, Geometry, ignoreModes: true),
                     }, RhinoReason.Declined, Id, index))
-                .Bind(_ => Optional(doc.Objects.FindId(Id)).Match<Fin<Unit>>(
+                .Bind(_ => Optional(doc.Objects.FindId(Id)).Match(
                     Some: current => Fault.Unless(doc.Objects.ModifyAttributes(current, Attributes, quiet: true), RhinoReason.Declined, Id, index),
                     None: static () => unit)),
             None: static () => unit);
@@ -398,23 +398,31 @@ file sealed class ObjectSnapshotStore(Seq<ObjectSnapshot> initial) {
         }
     }
 
-    internal IO<DocumentHold> Hold(RhinoDoc doc)
-        => IO.lift(() => doc.RuntimeSerialNumber).Bind(serial =>
-            Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), watcher =>
-                DocumentEvents.ObjectReplacing.WithHeadless(HeadlessSources.All).In(doc)
-                    .Subscribe(Capture).Scoped(Some(watcher))
-                    .Map(_ => {
-                        int detached = 0;
-                        IO<Unit> detach = IO.lift(() => {
-                            if (Interlocked.Exchange(ref detached, 1) is 0) watcher.Dispose();
-                        }).Uninterrupted;
-                        return new DocumentHold(
-                            detach >> IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Match<Fin<Unit>>(
-                                Some: open => Calls.Each(Entries, (entry, index) => entry.Restore(open, index)).Map(static _ => unit),
-                                None: static () => unit)).OnMainThread,
-                            detach >> IO.lift(DisposeAll).Uninterrupted);
-                    })))
+    internal IO<DocumentHold> Hold(RhinoDoc doc) {
+        return IO.lift(() => doc.RuntimeSerialNumber).Bind(Watch)
             .Catch(error => IO.lift(DisposeAll).Uninterrupted >> IO.fail<DocumentHold>(error)).As();
+
+        IO<DocumentHold> Watch(uint serial)
+            => Scopes.Transfer(static () => EnvIO.New(token: CancellationToken.None), watcher =>
+                DocumentEvents.ObjectReplacing.WithHeadless(HeadlessSources.All).In(doc)
+                    .Subscribe(Capture).Scoped(Some(watcher)).Map(_ => Held(serial, watcher)));
+    }
+
+    private DocumentHold Held(uint serial, EnvIO watcher) {
+        int detached = 0;
+        IO<Unit> detach = IO.lift(() => {
+            if (Interlocked.Exchange(ref detached, 1) is 0) watcher.Dispose();
+        }).Uninterrupted;
+        return new(
+            detach >> IO.lift(Restore).OnMainThread,
+            detach >> IO.lift(DisposeAll).Uninterrupted);
+
+        Fin<Unit> Restore()
+            => Optional(RhinoDoc.FromRuntimeSerialNumber(serial)).Match(Some: RestoreDocument, None: static () => unit);
+
+        Fin<Unit> RestoreDocument(RhinoDoc open)
+            => Calls.Each(Entries, (entry, index) => entry.Restore(open, index)).Map(unit);
+    }
 
     private void Capture(RhinoReplaceObjectEventArgs args) {
         if (args.OldRhinoObject is not { } old || !ObjectSnapshot.IsLocal(old)) return;

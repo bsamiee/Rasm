@@ -44,6 +44,8 @@ public closed partial record Part {
                     copy: static held => held.Select.Copied(held.Text),
                     selectAll: static held => held.Select.Spanning(held.Select.CurrentSelection(held.Text)).Stepped(static current => Some(WholeSelection(current.Text)))),
                 Gesture.EditText { Command: TextEditCommand.Move move } => Moved(text, move.Direction, move.Extend),
+                Gesture.EditText { Command: TextEditCommand.Selection selection } when !Secret
+                    => Spanning(CurrentSelection(text)).Stepped(current => Some(selection.Within(current))),
                 Gesture.Press or Gesture.Scroll or Gesture.Magnify or Gesture.Rotate or Gesture.Typed or Gesture.Composing or Gesture.EditText => None,
             });
 
@@ -152,6 +154,7 @@ public closed partial record Part {
                 Gesture.Composing composing when composing.Field.Exists(target => target != field) => Opened(aim),
                 Gesture.Composing composing => Session(aim, CurrentState.Compose(
                     composing.Marked, composing.Replaced, composing.Clauses, composing.Affinity, composing.Revision, Rules).State, []),
+                Gesture.EditText { Command: TextEditCommand.Selection } when Rules.Secret => None,
                 Gesture.EditText edit => Commanded(aim, edit.Command),
                 Gesture.Perform perform => perform.Act.SwitchPartially(
                     (Enter: this, Aim: aim, perform.Modifiers),
@@ -174,6 +177,7 @@ public closed partial record Part {
             TextEditorState state = CurrentState;
             return command switch {
                 TextEditCommand.Move move => EditedDraft((draft, set) => draft.Move(move.Direction, move.Extend, set, aim.Owner.Bounds.Height)),
+                TextEditCommand.Selection selection => EditedDraft((draft, _) => draft.Navigated(selection.Within(draft.Selection))),
                 TextEditCommand.Delete delete => EditedDraft((draft, set) => draft.Delete(delete.Forward, delete.ByWord, delete.ToLineEnd, set)),
                 TextEditCommand.Undo => Preview(aim, state.Undo()),
                 TextEditCommand.Redo => Preview(aim, state.Redo()),

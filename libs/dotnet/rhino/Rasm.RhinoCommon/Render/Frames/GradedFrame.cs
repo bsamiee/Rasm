@@ -159,6 +159,9 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
 
     // --- [OPENING]
 
+    public static IO<GradedFrame> Open(StackRun run, TakeFrame take, Option<DocumentStamp> stamp = default)
+        => Open(run with { Time = take.Moment.Time, PreviousCamera = take.PreviousCamera }, take.Session, take.Camera, stamp);
+
     public static IO<GradedFrame> Open(StackRun run, RenderSession session, CameraView camera, Option<DocumentStamp> stamp = default)
         => from size in session.Frame.Size
            from extent in IO.lift(PixelExtent.Validated(size.Width, size.Height))
@@ -344,8 +347,7 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
         => from valid in IO.lift(Fault.Unless(feather >= 0 && RenderRegion.Fits(region, new Size(Extent.Width, Extent.Height)),
                RhinoReason.OutOfRange, (region, Extent, feather)))
            from size in patch.Size
-           from fits in IO.lift(Fault.Unless(size == region.Size || size == new Size(Extent.Width, Extent.Height), RhinoReason.Mismatched, (size, region)))
-           let source = Conversions.Present(size != region.Size, region)
+           from source in IO.lift(PatchWindow(patch, size, region))
            from channels in patch.Channels
            from complete in IO.lift(Fault.Unless(channels.Holds(s_rgba) && Held.ForAll(role => channels.Holds(role.Channel)),
                RhinoReason.Missing, Channels.Filter(channel => !channels.Holds(channel))))
@@ -362,6 +364,17 @@ public sealed class GradedFrame : IDisposable, IRenderedFrame {
            from result in Made(_run, Camera, _window, blended, planes, stamp,
                Some(_owners.Union(owners, static (_, prior, added) => (prior + added).Distinct().Strict())))
            select result;
+
+    private Fin<Option<Rectangle>> PatchWindow(IRenderedFrame patch, Size size, Rectangle region)
+        => from camera in (size == region.Size, size == Camera.Pixels) switch {
+            (true, _) => Camera.Cropped(region),
+            (false, true) => Camera,
+            _ => Fault.Of(RhinoReason.Mismatched, (size, region)),
+        }
+           from registered in Fault.Unless(patch is not GradedFrame graded
+               || (graded.Working == Working && graded.Camera.SameFraming(camera.In(graded.Camera.Unit))),
+               RhinoReason.Mismatched, (camera, region))
+           select Conversions.Present(size != region.Size, region);
 
     private static Fin<Mask> Feathered(PixelExtent size, int feather) {
         Vector2 half = (new Vector2(size.Width, size.Height) - Vector2.One) / (2f * size.ShortSide);

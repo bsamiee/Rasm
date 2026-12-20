@@ -80,7 +80,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         _clock = clock;
         _docked = new AppKitHostView(this);
         Docked = new NativeControlHost(_docked);
-        _appearing = AppKitAppearance.Watch(IO.lift(Appeared), Some<Action<Error>>(ReportFailure)).Run();
+        _appearing = AppKitAppearance.Watch(IO.lift(Appeared), Some(ReportFailure)).Run();
         NSNotificationCenter center = NSNotificationCenter.DefaultCenter;
         ignore(AppKitAppearance.Observing(center, NSWindow.DidUpdateNotification, notification =>
             Optional(notification.Object as NSWindow).Filter(window => !_disposed && _views.Exists((key, view) =>
@@ -313,7 +313,7 @@ public sealed class AppKitPaneHost : IPaneHost {
             return Stacked();
         });
         Unit result = PaneHost.Observed(AppKitAppearance.Read(Staging, Shaping).Bind(read => IO.lift(() => ignore(Sent(new HostSignal.Appeared(read))))).RunSafe(),
-            nameof(Appeared), Some<Action<Error>>(ReportFailure));
+            nameof(Appeared), Some(ReportFailure));
         _ = SyncPacing();
         return result;
     }
@@ -400,10 +400,8 @@ public sealed class AppKitPaneHost : IPaneHost {
             return SyncPacing();
         }));
 
-    internal bool Sent(HostSignal signal) {
-        if (_disposed) return false;
-        return PaneHost.Observed(_answer(signal).RunSafe(), nameof(Sent), Some<Action<Error>>(ReportFailure)).IfFail(alternative: false);
-    }
+    internal bool Sent(HostSignal signal)
+        => !_disposed && PaneHost.Observed(_answer(signal).RunSafe(), nameof(Sent), Some(ReportFailure)).IfFail(alternative: false);
 
     internal Unit SyncPacing() {
         if (_disposed) {
@@ -470,10 +468,9 @@ public sealed class AppKitPaneHost : IPaneHost {
             .Filter(held => held.WindowNumber == theEvent.WindowNumber);
         if (window.Bind(static held => Optional(held.FirstResponder)).Exists(OwnsPlacedResponder)) return false;
         Option<Key> keyboard = window.Bind(windowed => (_entering || _focused).Filter(key => _panes.Find(key).Exists(pane => windowed.Equals(pane.View.Window)))
-            || toSeq(_panes.AsIterable().Where(pane => windowed.Equals(pane.Value.View.Window) && pane.Value.View.CanDisplay))
-                .OrderByDescending(static pane => pane.Value.Order).Head.Map(static pane => pane.Key)
-            || Optional(_panes.AsIterable().Where(pane => windowed.Equals(pane.Value.View.Window))
-                .MaxBy(static pane => pane.Value.Order).Key));
+            || toSeq(_panes.AsIterable().Where(pane => windowed.Equals(pane.Value.View.Window))
+                .OrderByDescending(static pane => pane.Value.View.CanDisplay)
+                .ThenByDescending(static pane => pane.Value.Order)).Head.Map(static pane => pane.Key));
         Option<(Key Pane, KeyName Key)> taken =
             from pane in keyboard
             from found in _panes.Find(pane)
@@ -554,7 +551,7 @@ public sealed class AppKitPaneHost : IPaneHost {
 
     public IO<Unit> Apply(Seq<PaneChange> changes)
         => IO.lift(() => PaneHost.OnMain(() => {
-            if (_disposed) return FinSucc(unit);
+            if (_disposed) return unit;
             _transactionDepth++;
             CATransaction.Begin();
             CATransaction.DisableActions = true;
@@ -650,28 +647,29 @@ public sealed class AppKitPaneHost : IPaneHost {
             (Host: this, Opened: opened),
             docked: static state => state.Host.Kept(state.Opened),
             above: static state => state.Host.Kept(state.Opened),
-            window: static state => Optional(state.Host.Staging.Window).ToFin(Fault.Of(UIReason.Refused, state.Opened.Pane)).Bind(parent => {
-                NSPanel panel = new(CGRect.Empty, NSWindowStyle.NonactivatingPanel, NSBackingStore.Buffered, deferCreation: true) {
-                    IsOpaque = false, BackgroundColor = NSColor.Clear, HasShadow = false,
-                };
-                panel.ReleaseWhenClosed(value: false);
-                AppKitHostView seat = new(state.Host);
-                panel.ContentView = seat;
-                state.Host._floated = state.Host._floated.AddOrUpdate(state.Opened.Pane, (panel, seat));
-                return state.Host.Kept(state.Opened).Bind(_ => Try.lift(() => {
-                    parent.AddChildWindow(panel, NSWindowOrderingMode.Above);
-                    return unit;
-                }).Run().MapFail(error => {
-                    state.Host._panes.Find(state.Opened.Pane).Iter(static held => held.View.Relinquish());
-                    state.Host._panes = state.Host._panes.Remove(state.Opened.Pane);
-                    state.Host._floated = state.Host._floated.Remove(state.Opened.Pane);
+            window: static state => state.Host.Windowed(state.Opened),
+            framed: static Fin<Unit> (state) => Fault.Of(UIReason.Refused, state.Opened.Plane)));
+
+    private Fin<Unit> Windowed(PaneChange.Opened opened)
+        => Optional(Staging.Window).ToFin(Fault.Of(UIReason.Refused, opened.Pane)).Bind(parent => {
+            NSPanel panel = new(CGRect.Empty, NSWindowStyle.NonactivatingPanel, NSBackingStore.Buffered, deferCreation: true) {
+                IsOpaque = false, BackgroundColor = NSColor.Clear, HasShadow = false,
+            };
+            panel.ReleaseWhenClosed(value: false);
+            AppKitHostView seat = new(this);
+            panel.ContentView = seat;
+            _floated = _floated.AddOrUpdate(opened.Pane, (panel, seat));
+            return Kept(opened).Bind(_ => Try.lift(() => fun(() => parent.AddChildWindow(panel, NSWindowOrderingMode.Above))()).Run())
+                .MapFail(error => {
+                    _panes.Find(opened.Pane).Iter(static held => held.View.Relinquish());
+                    _panes = _panes.Remove(opened.Pane);
+                    _floated = _floated.Remove(opened.Pane);
                     panel.Close();
                     seat.Dispose();
                     panel.Dispose();
                     return error;
-                }));
-            }),
-            framed: static Fin<Unit> (state) => Fault.Of(UIReason.Refused, state.Opened.Plane)));
+                });
+        });
 
     private Fin<Unit> Kept(PaneChange.Opened opened) {
         AppKitPaneView pane = new(this, opened.Pane);
@@ -750,13 +748,13 @@ public sealed class AppKitPaneHost : IPaneHost {
             EnvIO scope = EnvIO.New(token: _prefetching.Token);
             Fin<ForkIO<Unit>> forked = active.Prefetch(painting, scale, Some(invalidate))
                 .Try().Run().As()
-                .Map(result => PaneHost.Observed(result, nameof(Painter.Prefetch), Some<Action<Error>>(ReportFailure)))
+                .Map(result => PaneHost.Observed(result, nameof(Painter.Prefetch), Some(ReportFailure)))
                 .Ensuring(IO.lift(scope.Dispose))
                 .Fork()
                 .RunSafe(scope);
             forked.IfFail(error => {
                 scope.Dispose();
-                _ = PaneHost.Recorded(nameof(Painter.Prefetch), error, Some<Action<Error>>(ReportFailure));
+                _ = PaneHost.Recorded(nameof(Painter.Prefetch), error, Some(ReportFailure));
             });
         });
     }
@@ -779,10 +777,10 @@ public sealed class AppKitPaneHost : IPaneHost {
                     frame => entry.Region.Bind(key => _underlay(key, frame, device)))
                 .Match(
                     Some: work => device.Present([work]),
-                    None: static () => FinSucc(unit));
+                    None: static () => unit);
         });
         result.IfFail(error => {
-            _ = entry.View.EnterRasterFallback(error, Some<Action<Error>>(ReportFailure));
+            _ = entry.View.EnterRasterFallback(error, Some(ReportFailure));
             PresentRaster(entry.View);
         });
     }
@@ -801,8 +799,8 @@ public sealed class AppKitPaneHost : IPaneHost {
                 frame => entry.Region.Bind(key => _underlay(key, frame, device)))).Strict();
             return device.Present(frames);
         });
-        result.IfFail(error => gpu.Iter(entry => {
-            _ = entry.View.EnterRasterFallback(error, Some<Action<Error>>(ReportFailure));
+        _ = result.IfFail(error => gpu.Iter(entry => {
+            _ = entry.View.EnterRasterFallback(error, Some(ReportFailure));
             PresentRaster(entry.View);
         }));
     }
@@ -811,7 +809,7 @@ public sealed class AppKitPaneHost : IPaneHost {
         => ignore(PaneHost.Observed(
             pane.PresentRaster(extended => Painting(new PaintDevice.Raster(), extended)),
             nameof(PresentRaster),
-            Some<Action<Error>>(ReportFailure)));
+            Some(ReportFailure)));
 
     private Fin<NSImage> Pictured(Painting preview) {
         float scale = float.Max(1f, Scale);
@@ -827,7 +825,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                     using SKPixmap? pixmap = held.PeekPixels();
                     using CGColorSpace? colors = CGColorSpace.CreateWithName(name);
                     return (pixmap, colors) switch {
-                        ( { } data, { } gamut) => FinSucc(Imaged(data, gamut, preview.Extended,
+                        ( { } data, { } gamut) => Fin.Succ(Imaged(data, gamut, preview.Extended,
                             new CGSize(Math.Max(1d, preview.Bounds.Width), Math.Max(1d, preview.Bounds.Height)))),
                         _ => Fault.Of(UIReason.Refused, pixels),
                     };
@@ -862,7 +860,7 @@ public sealed class AppKitPaneHost : IPaneHost {
                 held.View.Dispose();
             });
             _panes.Iter(static (_, held) => {
-                _ = held.View.Close();
+                ignore(held.View.Close());
                 held.View.Relinquish();
             });
             _chorded = [];

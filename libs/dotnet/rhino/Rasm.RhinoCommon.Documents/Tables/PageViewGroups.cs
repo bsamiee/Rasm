@@ -76,7 +76,7 @@ public sealed class PageViewGroups : Table<PageViewGroup> {
                 from groups in order.MapM(address => Table.Find(doc, address))
                 from unique in IO.lift(() => Conversions.Unique(groups, static row => row.Id))
                 let indices = unique.Map(static row => row.Index).Strict()
-                from sorted in IO.lift(() => Native.Pinned<int, Fin<byte>>(indices, ptr => Native.Value<byte>(
+                from sorted in IO.lift(() => Native.Pinned(indices, ptr => Native.Value<byte>(
                     nameof(Reorder), _ => DocumentNative.rhino_page_view_groups_sort(doc.RuntimeSerialNumber, ptr, (nuint)indices.Count))))
                 select unit, new Redraw.Silent()).Map(static _ => unit).OnMainThread
             : IO.fail<Unit>(Fault.Of(RhinoReason.Unsupported, nameof(Reorder))).OnMainThread;

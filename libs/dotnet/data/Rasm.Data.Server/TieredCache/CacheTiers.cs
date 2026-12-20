@@ -36,9 +36,9 @@ internal sealed record RegisteredWireEnvelope(
     FusionCacheEntryMetadata? Metadata);
 
 internal interface IRegisteredCodecAdapter {
-    RegisteredWireEnvelope Marshal(object entry);
+    public RegisteredWireEnvelope Marshal(object entry);
 
-    object Unmarshal(RegisteredWireEnvelope envelope);
+    public object Unmarshal(RegisteredWireEnvelope envelope);
 }
 
 internal abstract class RegisteredCodec {
@@ -62,35 +62,28 @@ internal sealed class RegisteredCodec<TValue>(string region, string identity, St
 
     internal override Type ValueType => typeof(TValue);
 
-    internal override CodecKind Kind => codec.Kind;
+    internal override CodecKind Kind => Codec.Kind;
 
     internal StoreCodec<TValue> Codec { get; } = codec;
 
     internal override Type DistributedEntryType => typeof(FusionCacheDistributedEntry<RegisteredEntry<TValue>>);
 
-    internal override IRegisteredCodecAdapter CreateAdapter(Seq<RegisteredCodec> group) {
-        Dictionary<string, RegisteredCodec<TValue>> map = new(StringComparer.Ordinal);
-        foreach (RegisteredCodec item in group) {
-            if (item is RegisteredCodec<TValue> typed)
-                map[typed.Identity] = typed;
-        }
-
-        return new RegisteredCodecAdapter<TValue>(map.ToFrozenDictionary(StringComparer.Ordinal));
-    }
+    internal override IRegisteredCodecAdapter CreateAdapter(Seq<RegisteredCodec> group)
+        => new RegisteredCodecAdapter<TValue>(group.OfType<RegisteredCodec<TValue>>().ToFrozenDictionary(static item => item.Identity, StringComparer.Ordinal));
 }
 
 internal sealed class RegisteredCodecAdapter<TValue>(FrozenDictionary<string, RegisteredCodec<TValue>> byId) : IRegisteredCodecAdapter {
     public RegisteredWireEnvelope Marshal(object entry) {
         FusionCacheDistributedEntry<RegisteredEntry<TValue>> typed = (FusionCacheDistributedEntry<RegisteredEntry<TValue>>)entry;
         if (!byId.TryGetValue(typed.Value.CodecId, out RegisteredCodec<TValue>? registration))
-            throw Fault.Of(DataReason.Unreadable, (CodecId: typed.Value.CodecId, Type: typeof(TValue))).ToException();
+            throw Fault.Of(DataReason.Unreadable, (typed.Value.CodecId, Type: typeof(TValue))).ToException();
         EncodedBytes payload = registration.Codec.Encode(typed.Value.Value).ThrowIfFail();
         return new RegisteredWireEnvelope(typed.Value.CodecId, payload, typed.Timestamp, typed.LogicalExpirationTimestamp, typed.Tags, typed.Metadata);
     }
 
     public object Unmarshal(RegisteredWireEnvelope envelope) {
         if (!byId.TryGetValue(envelope.CodecId, out RegisteredCodec<TValue>? registration) || registration.Kind != envelope.Payload.Kind)
-            throw Fault.Of(DataReason.Unreadable, (CodecId: envelope.CodecId, Kind: envelope.Payload.Kind, Type: typeof(TValue))).ToException();
+            throw Fault.Of(DataReason.Unreadable, (envelope.CodecId, envelope.Payload.Kind, Type: typeof(TValue))).ToException();
         TValue value = registration.Codec.Decode(envelope.Payload).ThrowIfFail();
         return new FusionCacheDistributedEntry<RegisteredEntry<TValue>>(
             new RegisteredEntry<TValue>(envelope.CodecId, value),
@@ -137,7 +130,7 @@ internal sealed class CacheTiers : IAsyncDisposable {
         _ = options.DefaultEntryOptions.SetDurationInfinite();
         _ = options.TagsDefaultEntryOptions.SetDurationInfinite().SetDistributedCacheDurationInfinite().SetFailSafe(isEnabled: true, maxDuration: TimeSpan.MaxValue);
         MemoryCache? memory = null;
-        IFusionCache? cache = null;
+        FusionCache? cache = null;
         RedisCache? distributed = null;
         try {
             if (valkey.IsNone && address.MemorySizeLimit is { IsSome: true }) {
@@ -152,30 +145,11 @@ internal sealed class CacheTiers : IAsyncDisposable {
                 (entry.SetSkipMemoryCache().ReThrowDistributedCacheExceptions, entry.ReThrowSerializationExceptions) = (true, true)));
             cache = new FusionCache(options, memoryCache: memory, logger: loggers.CreateLogger<FusionCache>());
 
-            Dictionary<(string Region, Type ValueType), RegisteredCodec> registered = [];
-            Dictionary<string, List<string>> byRegion = new(StringComparer.Ordinal);
-            Dictionary<Type, List<RegisteredCodec>> byEntryType = [];
-            foreach (RegisteredCodec codec in address.Codecs) {
-                registered[(codec.Region, codec.ValueType)] = codec;
-                if (!byRegion.TryGetValue(codec.Region, out List<string>? ids)) {
-                    ids = [];
-                    byRegion[codec.Region] = ids;
-                }
-
-                ids.Add(codec.Identity);
-                if (!byEntryType.TryGetValue(codec.DistributedEntryType, out List<RegisteredCodec>? group)) {
-                    group = [];
-                    byEntryType[codec.DistributedEntryType] = group;
-                }
-
-                group.Add(codec);
-            }
-
-            _registered = registered.ToFrozenDictionary();
-            _regionCodecIds = byRegion.ToFrozenDictionary(static pair => pair.Key, static pair => pair.Value.ToImmutableArray(), StringComparer.Ordinal);
-            FrozenDictionary<Type, IRegisteredCodecAdapter> adapters = byEntryType.ToFrozenDictionary(
-                static pair => pair.Key,
-                static pair => pair.Value[0].CreateAdapter(toSeq(pair.Value)));
+            _registered = address.Codecs.ToFrozenDictionary(static codec => (codec.Region, codec.ValueType));
+            _regionCodecIds = address.Codecs.AsEnumerable().GroupBy(static codec => codec.Region, StringComparer.Ordinal)
+                .ToFrozenDictionary(static group => group.Key, static group => group.Select(static codec => codec.Identity).ToImmutableArray(), StringComparer.Ordinal);
+            FrozenDictionary<Type, IRegisteredCodecAdapter> adapters = address.Codecs.AsEnumerable().GroupBy(static codec => codec.DistributedEntryType)
+                .ToFrozenDictionary(static group => group.Key, static group => group.First().CreateAdapter(toSeq(group)));
 
             if (address.Distributed.ToNullable() is { } held) {
                 ValkeyConnection connection = valkey.IfNone(() => connections[held.Configuration]);
@@ -205,8 +179,8 @@ internal sealed class CacheTiers : IAsyncDisposable {
             _distributed = distributed;
             Cache = cache;
             Hybrid = new FusionHybridCache(cache);
-            FreshLookupOptions = cache.DefaultEntryOptions.Duplicate().SetAllowStaleOnReadOnly(false);
-            StaleLookupOptions = cache.DefaultEntryOptions.Duplicate().SetAllowStaleOnReadOnly(true);
+            FreshLookupOptions = cache.DefaultEntryOptions.Duplicate().SetAllowStaleOnReadOnly(allowStale: false);
+            StaleLookupOptions = cache.DefaultEntryOptions.Duplicate().SetAllowStaleOnReadOnly(allowStale: true);
         } catch {
             cache?.Dispose();
             distributed?.Dispose();
@@ -234,7 +208,7 @@ internal sealed class CacheTiers : IAsyncDisposable {
                 .Bind(valid => Fault
                     .Unless(valkey.IsNone || !valid.DefaultPolicy.Exists(static policy => policy.Size.IsSome),
                         DataReason.Unsupported,
-                        (Name: valid.Name, Policy: valid.DefaultPolicy))
+                        (valid.Name, Policy: valid.DefaultPolicy))
                     .Map(_ => valid)))
             .Bind(valid => IO.liftAsync(async env => {
                 Option<ILoggerFactory> loggerFactory = valid.Connection.Bind(static held => held.Loggers) || valid.Loggers;
@@ -266,7 +240,7 @@ internal sealed class CacheTiers : IAsyncDisposable {
             }));
 
     public async ValueTask DisposeAsync() {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        if (Interlocked.Exchange(ref _disposed, 1) is not 0)
             return;
 
         try {
@@ -288,39 +262,25 @@ internal sealed class CacheTiers : IAsyncDisposable {
 
     // --- [CODECS_KEYS]
 
-    internal Option<RegisteredCodec<TValue>> FindCodec<TValue>(string region) {
-        if (_registered.TryGetValue((region, typeof(TValue)), out RegisteredCodec? held) && held is RegisteredCodec<TValue> typed)
-            return Some(typed);
-        return None;
-    }
+    internal Option<RegisteredCodec<TValue>> FindCodec<TValue>(string region)
+        => _registered.TryGetValue((region, typeof(TValue)), out RegisteredCodec? held) && held is RegisteredCodec<TValue> typed
+            ? Some(typed)
+            : None;
 
-    internal Seq<string> KeysForRemoval(string region, string key) {
-        List<string> keys = [Scoped(region, key)];
-        if (_regionCodecIds.TryGetValue(region, out ImmutableArray<string> codecIds)) {
-            foreach (string codecId in codecIds)
-                keys.Add(RegisteredKey(region, codecId, key));
-        }
-
-        if (AllowsAdHocCodecs && Valkey.IsNone && _hasDistributed) {
-            keys.Add(AdHocKey(region, CodecKind.MsgPack, key));
-            keys.Add(AdHocKey(region, CodecKind.Cbor, key));
-        }
-
-        return toSeq(keys);
-    }
+    internal Seq<string> KeysForRemoval(string region, string key)
+        => Seq(Scoped(region, key))
+            + toSeq(_regionCodecIds.GetValueOrDefault(region, [])).Map(codecId => RegisteredKey(region, codecId, key))
+            + (AllowsAdHocCodecs && Valkey.IsNone && _hasDistributed
+                ? Seq(AdHocKey(region, CodecKind.MsgPack, key), AdHocKey(region, CodecKind.Cbor, key))
+                : []);
 
     // --- [ENTRIES]
 
     internal static Fin<Option<CacheEntryPolicy>> MergePolicy(Option<CacheEntryPolicy> defaults, Option<CacheEntryPolicy> current, bool allowSize) {
-        if (current.Exists(static policy => policy.Size.IsSome) && !allowSize)
-            return Fault.Of(DataReason.Unsupported, (Policy: current, Reason: "memory size requires an enabled memory cache"));
-        return defaults.Match(
-            Some: left => current.Match(
-                Some: right => Combine(left, right).Validated().Map(Some),
-                None: () => left.Validated().Map(Some)),
-            None: () => current.Match<Fin<Option<CacheEntryPolicy>>>(
-                Some: static right => right.Validated().Map(Some),
-                None: static () => Option<CacheEntryPolicy>.None));
+        Option<CacheEntryPolicy> policy = defaults.Bind(left => current.Map(right => Combine(left, right))) || current || defaults;
+        return Fault.Unless(allowSize || !policy.Exists(static entry => entry.Size.IsSome),
+                DataReason.Unsupported, (Policy: policy, Reason: "memory size requires an enabled memory cache"))
+            .Bind(_ => policy.Traverse(static entry => entry.Validated()).As());
 
         static CacheEntryPolicy Combine(CacheEntryPolicy left, CacheEntryPolicy right)
             => new(

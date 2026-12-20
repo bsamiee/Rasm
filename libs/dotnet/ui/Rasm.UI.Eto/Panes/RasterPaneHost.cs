@@ -44,8 +44,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
                     _held = made;
                     return (made, whole);
                 });
-            if (stale.IsEmpty) return unit;
-            return Rastered(target, format, stale, scale, paint).Map(_ => {
+            return stale.IsEmpty ? unit : Rastered(target, format, stale, scale, paint).Map(_ => {
                 graphics.ImageInterpolation = ImageInterpolation.None;
                 graphics.DrawImage(target, new RectangleF(PointF.Empty, logical));
                 return unit;
@@ -165,7 +164,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
             .Bind(_ => use(EtoAppearance.Watch(
                 Docked,
                 EtoAppearance.Read(Docked, Shaping).Bind(read => IO.lift(() => ignore(Sent(new HostSignal.Appeared(read))))),
-                Some<Action<Error>>(ReportFailure))))
+                Some(ReportFailure))))
             .Run(_scope));
     }
 
@@ -203,7 +202,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     [SupportedOSPlatform("windows")]
     private static Unit CancelWpfTextInput(Option<IDisposable> holder)
-        => holder.Iter(input => {
+        => holder.Iter(static input => {
             if (input is WpfTextInput wpf) ignore(wpf.Cancelled());
         });
 
@@ -331,10 +330,8 @@ public sealed partial class RasterPaneHost : IPaneHost {
 
     private void Kicked() => Docked.Invalidate(new Rectangle(Point.Empty, new Size(1, 1)), invalidateChildren: false);
 
-    private bool Sent(HostSignal signal) {
-        if (_disposed) return false;
-        return PaneHost.Observed(_answer(signal).RunSafe(), nameof(Sent), Some<Action<Error>>(ReportFailure)).IfFail(alternative: false);
-    }
+    private bool Sent(HostSignal signal)
+        => !_disposed && PaneHost.Observed(_answer(signal).RunSafe(), nameof(Sent), Some(ReportFailure)).IfFail(alternative: false);
 
     private Unit Staged() {
         if (_disposed) return unit;
@@ -349,16 +346,16 @@ public sealed partial class RasterPaneHost : IPaneHost {
         return ignore(Sent(new HostSignal.Staged(next)));
     }
 
-    private Unit Ticked() {
-        if (_disposed || !_frames || !ShownForFrames) return SyncRendering();
-        return ignore(Sent(new HostSignal.Ticked(NodaTime.Duration.FromTimeSpan(_clock.GetElapsedTime(0L)))));
-    }
+    private Unit Ticked()
+        => _frames && ShownForFrames
+            ? ignore(Sent(new HostSignal.Ticked(NodaTime.Duration.FromTimeSpan(_clock.GetElapsedTime(0L)))))
+            : SyncRendering();
 
     // --- [CHANGES]
 
     public IO<Unit> Apply(Seq<PaneChange> changes)
         => IO.lift(() => PaneHost.OnUi(() => {
-            if (_disposed) return FinSucc(unit);
+            if (_disposed) return unit;
             _applyingDepth++;
             try {
                 return changes.FoldM(unit, (_, change) => Applied(change)).RunSafe();
@@ -544,13 +541,13 @@ public sealed partial class RasterPaneHost : IPaneHost {
         EnvIO scope = EnvIO.New(token: _prefetching.Token);
         Fin<ForkIO<Unit>> forked = _painter.Prefetch(painting, scale, Some(invalidate))
             .Try().Run().As()
-            .Map(result => PaneHost.Observed(result, nameof(Painter.Prefetch), Some<Action<Error>>(ReportFailure)))
+            .Map(result => PaneHost.Observed(result, nameof(Painter.Prefetch), Some(ReportFailure)))
             .Ensuring(IO.lift(scope.Dispose))
             .Fork()
             .RunSafe(scope);
         forked.IfFail(error => {
             scope.Dispose();
-            _ = PaneHost.Recorded(nameof(Painter.Prefetch), error, Some<Action<Error>>(ReportFailure));
+            _ = PaneHost.Recorded(nameof(Painter.Prefetch), error, Some(ReportFailure));
         });
     }
 
@@ -656,7 +653,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
             _ = PaneHost.Observed(
                 _painter.Composite(canvas, frame.Painting, held.Pane.Opacity, held.Pane.Live).RunSafe(),
                 nameof(Painted),
-                Some<Action<Error>>(ReportFailure));
+                Some(ReportFailure));
         }));
     }
 
@@ -703,7 +700,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
                 _ = PaneHost.Observed(
                     _painter.Draw(canvas, preview, []).RunSafe(),
                     nameof(Lifted),
-                    Some<Action<Error>>(ReportFailure));
+                    Some(ReportFailure));
             }).MapFail(error => fun(made.Dispose)().Return(error)).Map(_ => made);
         }).As().Map(image => {
             Ended();
@@ -818,9 +815,6 @@ public sealed partial class RasterPaneHost : IPaneHost {
             @default: CursorType.Default, pointer: CursorType.Pointer, text: CursorType.IBeam, crosshair: CursorType.Crosshair, move: CursorType.SizeAll,
             grab: CursorType.Move, grabbing: CursorType.Move, columnResize: CursorType.VerticalSplit, rowResize: CursorType.HorizontalSplit, notAllowed: CursorType.NotAllowed));
 
-    private Option<Stylus> StylusOf(MouseEventArgs args)
-        => EtoAppearance.Wpf(Docked) ? WpfStylus(args) : None;
-
     [SupportedOSPlatform("windows")]
     private static Option<Stylus> WpfStylus(MouseEventArgs args)
         => System.Windows.Input.Stylus.CurrentStylusDevice is { } stylus
@@ -872,7 +866,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
         => Button(args.Buttons).Match(
             Some: button => Aimed(window, args.Location, button.Takes)
                 .Filter(aim => Sent(new HostSignal.Received(aim.Pane, new InputEvent.Pointer(phase, aim.At, button, clicks) {
-                    Stylus = StylusOf(args),
+                    Stylus = EtoAppearance.Wpf(Docked) ? WpfStylus(args) : None,
                     Modifiers = Modifiers(args.Modifiers),
                 })))
                 .Map(static aim => aim.Pane),
@@ -903,7 +897,7 @@ public sealed partial class RasterPaneHost : IPaneHost {
             Optional(surface.ParentWindow).Iter(parent => ignore(PaneHost.Observed(
                 backing.Drawn(args.Graphics, canvas => Painted(canvas, panes), args.ClipRectangle, surface.Size, parent.LogicalPixelSize),
                 nameof(Backing.Drawn),
-                Some<Action<Error>>(ReportFailure))));
+                Some(ReportFailure))));
             if (_frames && window.IsNone && !EtoAppearance.Wpf(surface) && !_nonWpfTickQueued) {
                 _nonWpfTickQueued = true;
                 _ = PaneHost.PostUi(() => {
@@ -917,9 +911,8 @@ public sealed partial class RasterPaneHost : IPaneHost {
         surface.SizeChanged += (_, _) => ignore(Staged());
         surface.GotFocus += (_, _) => ignore(Staged());
         surface.LostFocus += (_, _) => {
-            if (EtoAppearance.Wpf(surface)) {
+            if (EtoAppearance.Wpf(surface))
                 _ = CancelWpfTextInput(window.Bind(key => _panes.Find(key).Bind(static pane => pane.Window).Bind(static owned => owned.TextInput)) || _dockedTextInput);
-            }
 
             HashMap<Keys, (Key Pane, KeyName Name)> down = _down;
             _down = [];

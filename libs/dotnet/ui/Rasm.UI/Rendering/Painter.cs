@@ -21,7 +21,7 @@ public sealed record Painting {
 
     public Option<Seq<SKRect>> Placed(params Seq<Key> nodes) {
         Seq<LayoutNode> laid = Root.Preorder.Strict();
-        Placements places = new(toHashMap(laid.Map(static held => (held.Path, held))), [], SKRect.Create(Root.Frame.Size));
+        Placements places = PlacementIndex.IfNone(() => new Placements(toHashMap(laid.Map(static held => (held.Path, held))), [], SKRect.Create(Root.Frame.Size)));
         return nodes.Traverse(node => laid.Find(held => node.Ends(held.Path)).Bind(held => places.Frame(held.Path))).As();
     }
 
@@ -53,6 +53,7 @@ public sealed record Painting {
     internal LayoutNode Root { get; }
     internal Shaping Shaping { get; }
     internal NodaTime.Duration Now { get; }
+    internal Option<Placements> PlacementIndex { get; init; }
     internal HashMap<Seq<Key>, SKPoint> Shifts { get; init; }
     internal HashMap<Seq<Key>, Scroller> Scrollers { get; init; }
     internal HashMap<Seq<Key>, Tweened> Tweens { get; init; }

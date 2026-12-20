@@ -95,14 +95,18 @@ public sealed record WidgetPart(params Seq<Primitive> Primitives) {
         });
 
     internal Point3d Anchor(ScalarScope scope)
-        => Placed(scope).Map(moved => moved * Primitives.Filter(static primitive => primitive is not Primitive.Geometry)
-            .Bind(primitive => primitive.Positions(scope)).Head.IfNone(Point3d.Origin)).IfFail(Point3d.Origin);
+        => Placed(scope).Map(moved => Anchor(scope, moved)).IfFail(Point3d.Origin);
 
-    internal Option<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Held(RhinoDoc doc, ScalarScope scope, PickMoment moment,
+    internal Point3d Anchor(ScalarScope scope, Transform placed)
+        => placed * Primitives.Filter(static primitive => primitive is not Primitive.Geometry)
+            .Bind(primitive => primitive.Positions(scope)).Head.IfNone(Point3d.Origin);
+
+    internal IO<Option<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)>> Held(RhinoDoc doc, ScalarScope scope, PickMoment moment,
         Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme = default)
         => Input switch {
-            PartInput.Hold { Drag: var drag } => drag.Requested(doc, scope, Anchor(scope), moment, together, theme),
-            PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Enclose or PartInput.Carry => None,
+            PartInput.Hold { Drag: var drag } => drag.Requested(doc, scope, Anchor(scope), moment, together, theme).Map(Some),
+            PartInput.Passive or PartInput.Press or PartInput.Choose or PartInput.Enclose or PartInput.Carry =>
+                IO.pure(Option<(PointRequest, Func<PointPick, IO<Unit>>)>.None),
         };
 
     internal IO<Unit> Moved(ScalarScope scope, Point3d to, EditPhase phase)

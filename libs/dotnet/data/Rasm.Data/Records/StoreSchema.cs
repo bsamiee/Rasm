@@ -307,8 +307,10 @@ public static class StoreMapping {
     private static readonly MethodInfo s_greaterThan = StoreCodec.Family(ColumnSql.GreaterThan<object?, object?>);
     private static readonly MethodInfo s_lessThan = StoreCodec.Family(ColumnSql.LessThan<object?, object?>);
 
-    public static Expression<Func<TRow, TResult>> Compose<TRow, TValue, TResult>(Expression<Func<TRow, TValue>> selector, Expression<Func<TValue, TResult>> apply) where TRow : class
-        => Expression.Lambda<Func<TRow, TResult>>(apply.GetBody(selector.Body), selector.Parameters);
+    public static Expression<Func<TRow, TResult>> Compose<TRow, TValue, TResult>(Expression<Func<TRow, TValue>> selector, Expression<Func<TValue, TResult>> apply) where TRow : class {
+        ParameterExpression row = Expression.Parameter(typeof(TRow), selector.Parameters[0].Name);
+        return Expression.Lambda<Func<TRow, TResult>>(apply.GetBody(selector.GetBody(row)), row);
+    }
 
     public static Expression<Func<TRow, TResult>> Project<TRow, TValue, TResult>(Expression<Func<TRow, TValue>> selector, Expression<Func<TRow, TValue, TResult>> combine) where TRow : class
         => Expression.Lambda<Func<TRow, TResult>>(combine.GetBody(selector.Parameters[0], selector.Body), selector.Parameters);

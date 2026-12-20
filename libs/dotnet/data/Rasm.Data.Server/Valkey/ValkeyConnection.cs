@@ -1,8 +1,4 @@
-using System.Collections.Concurrent;
 using System.Collections.Generic;
-using System.Net;
-using System.Security.Cryptography;
-using System.Text;
 using System.Threading.Channels;
 using Microsoft.Extensions.Logging;
 using Nerdbank.MessagePack;
@@ -18,78 +14,6 @@ namespace Rasm.Data.Server.Valkey;
 
 // --- [SERVICES] ------------------------------------------------------------------------
 
-internal sealed class ValkeyScript {
-    private readonly ConcurrentDictionary<EndPoint, LoadedLuaScript> _loaded = new();
-    private volatile bool _loadSupported = true;
-
-    internal ValkeyScript(string body) {
-        Body = body;
-        Prepared = LuaScript.Prepare(body);
-        Sha1HexUtf8 = Encoding.ASCII.GetBytes(Convert.ToHexStringLower(SHA1.HashData(Encoding.UTF8.GetBytes(body))));
-    }
-
-    internal string Body { get; }
-
-    internal LuaScript Prepared { get; }
-
-    internal byte[] Sha1HexUtf8 { get; }
-
-    internal void InvalidateAll() => _loaded.Clear();
-
-    private async ValueTask<bool> EnsureLoadedAsync(ValkeyConnection connection, CancellationToken token) {
-        if (!_loadSupported)
-            return false;
-        foreach (IServer server in connection.Multiplexer.GetServers()) {
-            if (!server.IsConnected || server.IsReplica || _loaded.ContainsKey(server.EndPoint))
-                continue;
-            try {
-                LoadedLuaScript loaded = await Prepared.LoadAsync(server).WaitAsync(token).ConfigureAwait(false);
-                _loaded[server.EndPoint] = loaded;
-            } catch (RedisServerException thrown) when (IsLoadUnsupported(thrown)) {
-                _loadSupported = false;
-                _loaded.Clear();
-                return false;
-            }
-        }
-
-        return true;
-    }
-
-    internal async Task<RespResult> EvaluateDirectAsync(ValkeyConnection connection, RedisKey[] keys, RedisValue[] args, CancellationToken token) {
-        CommandFlags flags = _loadSupported ? CommandFlags.None : CommandFlags.NoScriptCache;
-        try {
-            return await connection.Database.Scripts.EvaluateAsync(Body, keys, args, flags, token).ConfigureAwait(false);
-        } catch (RedisServerException thrown) when (flags is CommandFlags.None && IsLoadUnsupported(thrown)) {
-            _loadSupported = false;
-            _loaded.Clear();
-            return await connection.Database.Scripts.EvaluateAsync(Body, keys, args, CommandFlags.NoScriptCache, token).ConfigureAwait(false);
-        }
-    }
-
-    internal async ValueTask<Task<RespResult>> QueueBatchAsync(ValkeyConnection connection, IBatch batch, RedisKey[] keys, RedisValue[] args, CancellationToken token) {
-        bool useHash = await EnsureLoadedAsync(connection, token).ConfigureAwait(false);
-        return useHash
-            ? batch.Scripts.EvaluateHashAsync(Sha1HexUtf8, keys, args, cancellationToken: CancellationToken.None).AsTask()
-            : batch.Scripts.EvaluateAsync(Body, keys, args, CommandFlags.NoScriptCache, CancellationToken.None).AsTask();
-    }
-
-    internal async Task<RespResult> ResolveBatchAsync(ValkeyConnection connection, Task<RespResult> queued, RedisKey[] keys, RedisValue[] args, CancellationToken token) {
-        try {
-            return await queued.WaitAsync(token).ConfigureAwait(false);
-        } catch (RedisServerException thrown) when (new FaultContext(thrown).ErrorKind is RedisErrorKind.NoScript) {
-            InvalidateAll();
-            return await EvaluateDirectAsync(connection, keys, args, token).ConfigureAwait(false);
-        }
-    }
-
-    private static bool IsLoadUnsupported(RedisServerException thrown)
-        => new FaultContext(thrown).ErrorKind switch {
-            RedisErrorKind.UnknownCommand => true,
-            RedisErrorKind.NoPermission or RedisErrorKind.NotPermitted => thrown.Message.Contains("script", StringComparison.OrdinalIgnoreCase),
-            _ => false,
-        };
-}
-
 internal sealed class ValkeyConnection : IAsyncDisposable {
 
     // --- [LIFECYCLE]
@@ -100,6 +24,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
     private readonly string? _channelPrefix;
     private long _connectionEpoch;
     private int _disposed;
+    private volatile bool _scriptCache = true;
 
     private ValkeyConnection(
         ConnectionMultiplexer multiplexer,
@@ -114,8 +39,6 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
         _traced = traced;
         _channelPrefix = (string?)parsedOptions.ChannelPrefix;
         PubSub = pubSub;
-        MutationScript = new ValkeyScript(Keyspace.MutationSource);
-        PruneScript = new ValkeyScript(Keyspace.PruneSource);
         Multiplexer.ConnectionRestored += OnConnectionRestored;
     }
 
@@ -124,10 +47,6 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
     internal IDatabase Database { get; }
 
     internal ValkeyPubSubMode PubSub { get; }
-
-    internal ValkeyScript MutationScript { get; }
-
-    internal ValkeyScript PruneScript { get; }
 
     internal long ConnectionEpoch => Volatile.Read(ref _connectionEpoch);
 
@@ -181,17 +100,24 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
            select opened;
 
     public async ValueTask DisposeAsync() {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0)
+        if (Interlocked.Exchange(ref _disposed, 1) is not 0)
             return;
         Multiplexer.ConnectionRestored -= OnConnectionRestored;
         _ = _traced.Iter(static held => held.Dispose());
         await Multiplexer.DisposeAsync().ConfigureAwait(false);
     }
 
-    private void OnConnectionRestored(object? sender, ConnectionFailedEventArgs args) {
-        _ = Interlocked.Increment(ref _connectionEpoch);
-        MutationScript.InvalidateAll();
-        PruneScript.InvalidateAll();
+    private void OnConnectionRestored(object? sender, ConnectionFailedEventArgs args) => Interlocked.Increment(ref _connectionEpoch);
+
+    internal async ValueTask<RespResult> EvaluateAsync(string script, RedisKey[] keys, RedisValue[] args, CancellationToken token) {
+        CommandFlags flags = _scriptCache ? CommandFlags.None : CommandFlags.NoScriptCache;
+        try {
+            return await Database.Scripts.EvaluateAsync(script, keys, args, flags, token).ConfigureAwait(false);
+        } catch (RedisServerException thrown) when (flags is CommandFlags.None
+            && thrown.Kind is RedisErrorKind.UnknownCommand or RedisErrorKind.NoPermission or RedisErrorKind.NotPermitted) {
+            _scriptCache = false;
+            return await Database.Scripts.EvaluateAsync(script, keys, args, CommandFlags.NoScriptCache, token).ConfigureAwait(false);
+        }
     }
 
     // --- [TOPOLOGY_POLICY]
@@ -201,7 +127,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
             ValkeyPubSubMode.Global => IO.pure(unit),
             ValkeyPubSubMode.Sharded => IO.lift(() => {
                 Seq<IServer> primaries = ConnectedPrimaries(Multiplexer);
-                bool validPrefix = _channelPrefix?.Contains('{', StringComparison.Ordinal) != true;
+                bool validPrefix = _channelPrefix?.Contains('{', StringComparison.Ordinal) is not true;
                 bool supported = validPrefix && !primaries.IsEmpty && primaries.ForAll(static server => server.ServerType is ServerType.Cluster && server.Features.ShardedPubSub);
                 return Fault.Unless(supported, DataReason.Unsupported, (Engine: typeof(ValkeyInterpreter), PubSub, Primaries: primaries.Count));
             }),
@@ -248,7 +174,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
                 static _ => IO.pure(Seq<Option<(string Policy, bool Evicts)>>()));
     }
 
-    private static Seq<IServer> ConnectedPrimaries(IConnectionMultiplexer multiplexer)
+    private static Seq<IServer> ConnectedPrimaries(ConnectionMultiplexer multiplexer)
         => toSeq(multiplexer.GetServers()).Filter(static server => server is { IsConnected: true, IsReplica: false }).Strict();
 
     private static IO<Option<(string Policy, bool Evicts)>> ReadEvictionPolicy(IServer server)
@@ -277,7 +203,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
         int open = keyPrefix.IndexOf('{', StringComparison.Ordinal);
         if (open < 0)
             return keyPrefix;
-        int close = keyPrefix.IndexOf('}', open + 1);
+        int close = keyPrefix.IndexOf('}', open + 1, StringComparison.Ordinal);
         return close > open + 1 ? keyPrefix : $"{{{Uri.EscapeDataString(keyPrefix)}}}:";
     }
 
@@ -344,26 +270,39 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
 
             EventHandler<ConnectionFailedEventArgs> restored = (_, _) => Enqueue(None);
             ChannelMessageQueue? queue = null;
-            Task? pump = null;
+            Microsoft.VisualStudio.Threading.AsyncManualResetEvent completed = new();
             try {
                 Multiplexer.ConnectionRestored += restored;
                 queue = await Multiplexer.GetSubscriber().SubscribeAsync(wire).WaitAsync(env.Token).ConfigureAwait(false);
                 Instant startedAt = await now.RunAsync(env).ConfigureAwait(false);
                 sink.Invalidate(startedAt);
                 queue.OnMessage(message => Enqueue(Some(message.Message.ToString())));
-                pump = Task.Run(PumpAsync, CancellationToken.None);
+                _ = Task.Run(() => FinishPumpAsync(completed), CancellationToken.None);
             } catch {
+                completed.Set();
                 await StopAsync().ConfigureAwait(false);
                 throw;
             }
 
             return IO.liftAsync(() => StopAsync().ToUnit());
 
+            async Task FinishPumpAsync(Microsoft.VisualStudio.Threading.AsyncManualResetEvent finished) {
+                try {
+                    IO<Unit> pumping = IO.liftAsync(() => PumpAsync().ToUnit())
+                        .MapFail(Faulted)
+                        .IfFail(error => IO.lift(() => sink.Fail(error)));
+                    _ = await pumping.RunAsync(CancellationToken.None).ConfigureAwait(false);
+                } finally {
+                    sink.Complete();
+                    finished.Set();
+                }
+            }
+
             async Task PumpAsync() {
                 List<Option<string>> batch = [];
                 try {
                     while (await signal.Reader.WaitToReadAsync(stopping.Token).ConfigureAwait(false)) {
-                        while (signal.Reader.TryRead(out _)) { }
+                        _ = signal.Reader.TryRead(out _);
                         batch.Clear();
                         lock (queueGate) {
                             while (pending.Count > 0)
@@ -377,11 +316,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
                                 None: () => sink.Invalidate(at));
                         }
                     }
-                } catch (OperationCanceledException) when (stopping.IsCancellationRequested) { } catch (Exception thrown) {
-                    sink.Fail(Faulted(Error.New(thrown)));
-                } finally {
-                    sink.Complete();
-                }
+                } catch (OperationCanceledException) when (stopping.IsCancellationRequested) { }
             }
 
             async Task StopAsync() {
@@ -401,8 +336,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
                         } catch (RedisException) { }
                     }
 
-                    if (pump is not null)
-                        await pump.ConfigureAwait(false);
+                    await completed.WaitAsync(CancellationToken.None).ConfigureAwait(false);
                     stopping.Dispose();
                 }
             }
@@ -420,7 +354,7 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
 
     private static Option<Error> UnwrappedFault(Exception thrown)
         => thrown switch {
-            ErrorException err when err.ToError() is Fault<DataReason> fault => Some<Error>(fault),
+            ErrorException err when err.ToError() is var original && original.IsType<Fault<DataReason>>() => Some(original),
             { InnerException: { } inner } => UnwrappedFault(inner),
             _ => None,
         };
@@ -431,7 +365,6 @@ internal sealed class ValkeyConnection : IAsyncDisposable {
             (FusionCacheSerializationException, _) => Optional(thrown.InnerException).Bind(Classified) || Some(DataReason.Corrupt),
             (SyntheticTimeoutException, _) => DataReason.TimedOut,
             (FusionCacheInvalidOptionsException, _) => DataReason.Invalid,
-            (RedisServerException partial, _) when partial.Message.Contains("partial mutation", StringComparison.Ordinal) => DataReason.Corrupt,
             (_, RedisErrorKind.WrongType) => DataReason.Corrupt,
             (_, RedisErrorKind.ConnectionFault or RedisErrorKind.Timeout or RedisErrorKind.Loading or RedisErrorKind.ReadOnly or RedisErrorKind.ClusterDown
                 or RedisErrorKind.MasterDown or RedisErrorKind.TryAgain or RedisErrorKind.NoReplicas or RedisErrorKind.Misconfigured

@@ -198,13 +198,16 @@ internal sealed record RuiDocument(Guid Id, Translations Text, HostPlatforms Tar
         Guid container = owner.Id(file);
         return (owner, allowed, (
             from held in toSeq(owner.Tabs).Map(static (tab, index) => (Tab: tab, Index: index))
-            from scope in held.Tab.Toolbar.Presentation.Platforms.Within(allowed).ToSeq()
+            from scope in Available(held.Tab, allowed).ToSeq()
             let sidebar = from row in held.Tab.Sidebar
                           from platform in row.Presentation.Platforms.Within(scope)
-                          where toSeq(row.Tabs).Exists(tab => tab.Toolbar.Presentation.Platforms.Within(platform).IsSome)
+                          where toSeq(row.Tabs).Exists(tab => Available(tab, platform).IsSome)
                           select (Container: row, Scope: platform)
             select new RuiTab(held.Tab.Id(container, held.Index), held.Tab, scope, sidebar)).Strict());
     }
+
+    private static Option<HostPlatforms> Available(ToolbarTab tab, HostPlatforms allowed)
+        => tab.Toolbar.Presentation.Platforms.Within(allowed).Filter(scope => ToolbarElements.Reachable(tab.Toolbar, scope));
 
     private static Seq<(Guid Id, ToolbarDefinition Toolbar, HostPlatforms Scope)> Reached(
         Seq<(Guid Id, ToolbarDefinition Toolbar, HostPlatforms Scope)> toolbars)

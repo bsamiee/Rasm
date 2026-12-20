@@ -185,6 +185,6 @@ internal static unsafe class Denoiser {
     private static IO<Transfer> Read(CommandScope scope, MPSImage image, PixelExtent extent)
         => from size in Plane(image)
            from matched in IO.lift(Fault.Unless(size == extent, MetalReason.Mismatch, (size, extent)))
-           from plane in Transfer.Borrowed(image.Texture).Match(Some: IO.pure<Transfer>, None: () => Transfer.Staged(scope, image.Texture, extent))
+           from plane in Transfer.Borrowed(image.Texture).Match(Some: IO.pure, None: () => Transfer.Staged(scope, image.Texture, extent))
            select plane;
 }

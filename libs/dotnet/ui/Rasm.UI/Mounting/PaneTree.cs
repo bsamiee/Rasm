@@ -22,7 +22,6 @@ internal sealed record PaneTree {
 
     // --- [STATE]
 
-    private readonly LayoutPass _pass;
     private readonly Lazy<Seq<(Seq<Key> Path, ItemPicture.Live Picture, SKSize Footprint, FootprintPolicy Policy, ImageFit Fit, SKRect Frame, SKRect Clip)>> _pictured;
     private readonly Lazy<(Seq<BackdropShape> Backdrops, HashMap<Key, (SKRect Frame, SKRect Clip)> Placed, Seq<(SKRect Reach, SKRect Bounds)> Sampling)> _hosting;
     private readonly Lazy<(HashMap<Seq<Key>, Scroller> Scrollers, HashMap<Seq<Key>, SKPoint> Shifts)> _scrolling;
@@ -30,7 +29,7 @@ internal sealed record PaneTree {
 
     internal PaneTree(Key pane, Tier tier, LayoutPass pass, LayoutNode layout, HashMap<Seq<Key>, LayoutNode> index, HashMap<Seq<Key>, float> offsets, HashMap<Seq<Key>, LayoutNode> fragments,
         Option<Slot<OutlineKey, Outline>> outlines = default) {
-        (Pane, Tier, _pass, Outlines, Layout, Index, Fragments) = (pane, tier, pass,
+        (Pane, Tier, Pass, Outlines, Layout, Index, Fragments) = (pane, tier, pass,
             outlines.IfNone(static () => new Slot<OutlineKey, Outline>(static value => value.Dispose())), layout, index, fragments);
         Offsets = toHashMap(Bearing(NodeTrait.Scrolling).Choose(held => Scroller.Of(held, None, offsets))
             .Filter(scroller => offsets.ContainsKey(scroller.Stored)).DistinctBy(static scroller => scroller.Stored)
@@ -41,6 +40,7 @@ internal sealed record PaneTree {
     internal Tier Tier { get; }
     internal Slot<OutlineKey, Outline> Outlines { get; }
     internal LayoutNode Layout { get; }
+    internal LayoutPass Pass { get; }
     internal HashMap<Seq<Key>, LayoutNode> Index { get; }
     internal Placements Places { get; private init; }
     internal HashMap<Seq<Key>, LayoutNode> Fragments { get; private init; }
@@ -90,7 +90,6 @@ internal sealed record PaneTree {
     internal PaneColors Colors => Layout.Cascade.Colors;
     internal SKRect Window => SKRect.Create(Layout.Frame.Size);
 
-    internal HashMap<Seq<Key>, HashSet<StyleState>> Live => _pass.Live;
     internal Seq<LayoutNode> Timed => Bearing(NodeTrait.Timed);
     internal Seq<LayoutNode> Expiring => Bearing(NodeTrait.Expiring);
     internal Seq<LayoutNode> Pointing => Bearing(NodeTrait.Pointing).Rev();
@@ -159,7 +158,7 @@ internal sealed record PaneTree {
 
     internal Reconciliation Fragment(Seq<Key> plot, Option<View> overlay) {
         Option<LayoutNode> was = Fragments.Find(plot);
-        Option<LayoutNode> now = from node in overlay from layout in Index.Find(plot) select Fragmented(_pass, layout, node, was);
+        Option<LayoutNode> now = from node in overlay from layout in Index.Find(plot) select Fragmented(Pass, layout, node, was);
         return new Reconciliation(this with { Fragments = now.Match(Some: laid => Fragments.AddOrUpdate(plot, laid), None: () => Fragments.Remove(plot)) },
             new Damage((was.ToSeq() + now.ToSeq()).Choose(laid => Damage.Reached(this, plot, laid))));
     }
@@ -176,7 +175,7 @@ internal sealed record PaneTree {
             (toSeq(frames.Keys) + toSeq(transforms.Keys) + toSeq(opacities.Keys) + toSeq(planes.Keys) + toSeq(figures.Keys))
             .Bind(static path => path.Inits));
         LayoutNode root = paths.IsEmpty ? Layout : Drawn(Layout).Cornered();
-        return ReferenceEquals(root, Layout) ? this : new PaneTree(Pane, Tier, _pass, root,
+        return ReferenceEquals(root, Layout) ? this : new PaneTree(Pane, Tier, Pass, root,
             toHashMap(root.Preorder.Map(static node => (node.Path, node))),
             Offsets, Fragments, Some(Outlines));
 
@@ -186,9 +185,9 @@ internal sealed record PaneTree {
             LayoutNode replotted = (from plotted in node.View.Case<View.Plotted>()
                                     from plane in planes.Find(node.Path)
                                     where plotted.Plane != plane
-                                    select Layouts.Framed(_pass, node with { View = plotted with { Plane = plane } }, node.Frame)).IfNone(node);
+                                    select Layouts.Framed(Pass, node with { View = plotted with { Plane = plane } }, node.Frame)).IfNone(node);
             LayoutNode framed = frames.Find(node.Path).Filter(frame => frame != replotted.Frame)
-                .Map(frame => frame.Size != replotted.Frame.Size ? Layouts.Framed(_pass, replotted, frame)
+                .Map(frame => frame.Size != replotted.Frame.Size ? Layouts.Framed(Pass, replotted, frame)
                     : replotted with { Frame = frame }).IfNone(replotted);
             Look style = framed.View.Style with {
                 Transform = transforms.Find(node.Path) | framed.View.Style.Transform,
@@ -212,7 +211,7 @@ internal sealed record PaneTree {
 
     internal PaneTree Flown(Key pane, LayoutNode node) {
         LayoutNode rooted = (node with { Frame = SKRect.Create(node.Frame.Size) }).Cornered();
-        return new PaneTree(pane, Tier, _pass, rooted,
+        return new PaneTree(pane, Tier, Pass, rooted,
             toHashMap(rooted.Preorder.Map(static held => (held.Path, held))), [], []);
     }
 
@@ -245,7 +244,7 @@ internal sealed record PaneTree {
 
     internal Option<SKRect> Visible(Seq<Key> path) => At(path).Map(static held => held.Place.Transform.MapRect(SKRect.Intersect(held.Frame, held.Place.Clip))).Filter(static shown => !shown.IsEmpty);
 
-    internal SKSize Preferred(SKSize offered) => Layouts.Preferred(_pass with { Prior = [] }, Layout, offered);
+    internal SKSize Preferred(SKSize offered) => Layouts.Preferred(Pass with { Prior = [] }, Layout, offered);
 
     internal Option<PlacedNode> FocusRing(Seq<Key> path) => At(path).Map(static held => held with { Style = held.Layout.Styled(StyleRole.FocusRing) });
 

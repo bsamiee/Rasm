@@ -15,6 +15,17 @@ namespace Rasm.UI.Input;
 internal closed record TextEditCommand {
     internal sealed record Move(TextMove Direction, bool Extend) : TextEditCommand;
 
+    internal sealed record Selection(int Start, int End) : TextEditCommand {
+        internal TextSelection Within(TextSelection text) {
+            Seq<int> boundaries = Shaping.GraphemeBreaks(text.Text);
+            int first = int.Min(Start, End);
+            int last = int.Max(Start, End);
+            int lower = boundaries.Rev().Find(boundary => boundary <= first).IfNone(0);
+            int upper = first == last ? lower : boundaries.Find(boundary => boundary >= last).IfNone(text.Length);
+            return text.WithRange(lower, upper, CaretAffinity.Trailing);
+        }
+    }
+
     internal sealed record Delete(bool Forward, bool ByWord, bool ToLineEnd) : TextEditCommand;
 
     internal sealed record Undo : TextEditCommand;

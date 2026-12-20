@@ -52,13 +52,17 @@ public static class Effects {
         public IO<T> Ensuring<TCleanup>(K<IO, TCleanup> cleanup) => body.Ensuring(_ => cleanup);
 
         public IO<T> Ensuring<TCleanup>(Func<Fin<T>, K<IO, TCleanup>> cleanup)
-            => IO.liftVAsync(scope => RunUncancelledAsync(IO.liftVAsync(() => body.RunAsync(scope)).Finished(cleanup), scope));
+            => IO.liftVAsync(scope => RunUncancelledAsync(IO.liftVAsync(() => body.RunAsync(scope)).Finished(cleanup, scope.Token), scope));
 
-        private IO<T> Finished<TCleanup>(Func<Fin<T>, K<IO, TCleanup>> cleanup)
-            => from outcome in body.As().Try().runFin.As()
-               from cleaned in IO.lift(() => cleanup(outcome).As()).Flatten().Try().runFin.As()
-               from result in IO.lift((outcome, cleaned).Apply(static (value, _) => value).As())
-               select result;
+        private IO<T> Finished<TCleanup>(Func<Fin<T>, K<IO, TCleanup>> cleanup, CancellationToken cancellationToken)
+            => (from outcome in body.As().Try().runFin.As()
+                from cleaned in IO.lift(() => cleanup(outcome).As()).Flatten().Try().runFin.As()
+                select (outcome, cleaned).Apply(static (value, _) => value).As())
+                .Bind(result => result.Match(
+                    Succ: IO.pure,
+                    Fail: error => cancellationToken.IsCancellationRequested && error == Errors.Cancelled
+                        ? IO.liftVAsync(() => ValueTask.FromCanceled<T>(cancellationToken))
+                        : IO.fail<T>(error)));
     }
 
     // --- [RESOURCES]
@@ -69,7 +73,7 @@ public static class Effects {
         public IO<TResult> Using<TResult>(Func<T, K<IO, TResult>> body, Func<T, Fin<TResult>, K<IO, Unit>> release)
             => IO.liftVAsync(scope => RunUncancelledAsync(
                 IO.liftVAsync(() => acquire.RunAsync(scope))
-                    .Bind(held => IO.liftVAsync(() => body(held).As().Bracket().RunAsync(scope)).Finished(outcome => release(held, outcome))),
+                    .Bind(held => IO.liftVAsync(() => body(held).As().Bracket().RunAsync(scope)).Finished(outcome => release(held, outcome), scope.Token)),
                 scope));
 
         public IO<TResult> Transferring<TResult>(Func<T, K<IO, TResult>> body, Func<T, K<IO, Unit>> release)

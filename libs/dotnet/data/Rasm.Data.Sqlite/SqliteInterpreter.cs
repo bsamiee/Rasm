@@ -157,13 +157,12 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
                 .IfNone(() => Database.Options.UseConnection(Dialect.Provider, open, disposeConnection: false))))
             .Using(db => IO.env.Bind(env => IO.lift(() => new SqliteInterrupt(open, env.Token)).Using(
                 _ => from value in body(db)
-                     from committed in transaction.Traverse(static held => IO.lift(commitEnv => {
-                         commitEnv.Token.ThrowIfCancellationRequested();
-                         held.Commit();
-                         return unit;
-                     })).As()
+                     from committed in transaction.Traverse(Commit).As()
                      select value,
                 static interrupt => IO.lift(interrupt.Dispose))));
+
+    private static IO<Unit> Commit(SqliteTransaction transaction)
+        => IO.token.Bind(token => IO.liftAsync(() => transaction.CommitAsync(token).ToUnit()));
 
     private static Option<SqliteException> Unwrapped(Exception thrown)
         => thrown switch {
@@ -256,48 +255,45 @@ internal sealed class SqliteInterpreter(IO<Instant> now, SqliteDatabase database
 
     internal Fin<IO<IO<TResult>>> ReadBlob<TRow, TResult>(ColumnRef<TRow> column, long rowId, Func<SqliteBlob, CancellationToken, ValueTask<TResult>> consume,
         Option<Scope> scope) where TRow : class
-        => from table in Database.Schema.Table(typeof(TRow))
-           from descriptor in table.BlobColumn(column, writable: false)
-           let tableName = table.Descriptor.Name.Name
-           let columnName = descriptor.ColumnName
-           let probe = $"SELECT typeof({columnName.Quoted()}) FROM {tableName.Quoted()} WHERE {table.RowId.Quoted()} = @rowId"
-           from plan in Session(SqlAccess.Read, (db, _) =>
-               from cellType in IO.liftAsync(env => db.QueryToArrayAsync<string>(probe, env.Token, new DataParameter("rowId", rowId, DataType.Int64)))
-               from found in guard<Error>(cellType.Length > 0, () => Fault.Of(DataReason.NotFound, (Table: tableName, Column: columnName, RowId: rowId)))
-               from isBlob in guard<Error>(string.Equals(cellType[0], "blob", StringComparison.Ordinal),
-                   () => Fault.Of(DataReason.Invalid, (Table: tableName, Column: columnName, RowId: rowId, Type: cellType[0])))
-               from value in IO.lift(() => new SqliteBlob((SqliteConnection)db.OpenDbConnection(), tableName, columnName, rowId, readOnly: true))
-                   .Using(blob => IO.liftVAsync(env => consume(blob, env.Token)))
-               select value, Some(IsolationLevel.Serializable), scope)
-           select plan;
+        => Blob(column, rowId, consume, writable: false, None, scope);
 
     internal Fin<IO<IO<TResult>>> WriteBlob<TRow, TResult>(ColumnRef<TRow> column, long rowId, Func<SqliteBlob, CancellationToken, ValueTask<TResult>> write,
         Option<long> allocateBytes, Option<Scope> scope) where TRow : class
-        => from table in Database.Schema.Table(typeof(TRow))
-           from descriptor in table.BlobColumn(column, writable: true)
-           from sized in Fault.Unless(allocateBytes.ForAll(static bytes => bytes is >= 0 and <= int.MaxValue), DataReason.Invalid,
-               (Row: typeof(TRow), Column: descriptor.MemberName, Bytes: allocateBytes))
-           let tableName = table.Descriptor.Name.Name
-           let columnName = descriptor.ColumnName
-           let allocate = $"UPDATE {tableName.Quoted()} SET {columnName.Quoted()} = zeroblob(@length) WHERE {table.RowId.Quoted()} = @rowId"
-           let probe = $"SELECT typeof({columnName.Quoted()}) FROM {tableName.Quoted()} WHERE {table.RowId.Quoted()} = @rowId"
-           from plan in Session(SqlAccess.Write, (db, _) => allocateBytes.Match(
-               Some: bytes => IO.liftAsync(env => db.ExecuteAsync(
-                       allocate,
-                       env.Token,
-                       new DataParameter("length", bytes, DataType.Int64),
-                       new DataParameter("rowId", rowId, DataType.Int64)))
-                   .Bind(updated => IO.lift(Fault.Unless(updated > 0, DataReason.NotFound, (Table: tableName, Column: columnName, RowId: rowId)))),
-               None: () =>
-                   from cellType in IO.liftAsync(env => db.QueryToArrayAsync<string>(probe, env.Token, new DataParameter("rowId", rowId, DataType.Int64)))
-                   from found in guard<Error>(cellType.Length > 0, () => Fault.Of(DataReason.NotFound, (Table: tableName, Column: columnName, RowId: rowId)))
-                   from isBlob in guard<Error>(string.Equals(cellType[0], "blob", StringComparison.Ordinal),
-                       () => Fault.Of(DataReason.Invalid, (Table: tableName, Column: columnName, RowId: rowId, Type: cellType[0])))
-                   select unit)
-               .Bind(_ => IO.lift(() => new SqliteBlob((SqliteConnection)db.OpenDbConnection(), tableName, columnName, rowId, readOnly: false))
-                   .Using(blob => IO.liftVAsync(env => write(blob, env.Token)))),
-               Some(IsolationLevel.Serializable), scope)
-           select plan;
+        => Blob(column, rowId, write, writable: true, allocateBytes, scope);
+
+    private Fin<IO<IO<TResult>>> Blob<TRow, TResult>(ColumnRef<TRow> column, long rowId, Func<SqliteBlob, CancellationToken, ValueTask<TResult>> consume,
+        bool writable, Option<long> allocateBytes, Option<Scope> scope) where TRow : class {
+        return from table in Database.Schema.Table(typeof(TRow))
+               from descriptor in table.BlobColumn(column, writable)
+               from sized in Fault.Unless(allocateBytes.ForAll(static bytes => bytes is >= 0 and <= int.MaxValue), DataReason.Invalid,
+                   (Row: typeof(TRow), Column: descriptor.MemberName, Bytes: allocateBytes))
+               from plan in Session(writable ? SqlAccess.Write : SqlAccess.Read, db => Stream(db, table, descriptor), Some(IsolationLevel.Serializable), scope)
+               select plan;
+
+        IO<TResult> Stream(DataConnection db, SqliteTable table, ColumnDescriptor descriptor) {
+            string tableName = table.Descriptor.Name.Name;
+            string columnName = descriptor.ColumnName;
+            DataParameter key = new("rowId", rowId, DataType.Int64);
+            return allocateBytes.Match(Some: Allocate, None: Existing)
+                .Bind(_ => IO.lift(() => new SqliteBlob((SqliteConnection)db.OpenDbConnection(), tableName, columnName, rowId, readOnly: !writable)).Using(Consume));
+
+            IO<Unit> Allocate(long bytes)
+                => IO.liftAsync(env => db.ExecuteAsync(
+                        $"UPDATE {tableName.Quoted()} SET {columnName.Quoted()} = zeroblob(@length) WHERE {table.RowId.Quoted()} = @rowId",
+                        env.Token, new DataParameter("length", bytes, DataType.Int64), key))
+                    .Bind(updated => IO.lift(Fault.Unless(updated > 0, DataReason.NotFound, (Table: tableName, Column: columnName, RowId: rowId))));
+
+            IO<Unit> Existing()
+                => from stored in IO.liftAsync(env => db.QueryToArrayAsync<string>(
+                       $"SELECT typeof({columnName.Quoted()}) FROM {tableName.Quoted()} WHERE {table.RowId.Quoted()} = @rowId", env.Token, key))
+                   from found in guard<Error>(stored.Length > 0, () => Fault.Of(DataReason.NotFound, (Table: tableName, Column: columnName, RowId: rowId)))
+                   from isBlob in guard<Error>(string.Equals(stored[0], "blob", StringComparison.Ordinal),
+                       () => Fault.Of(DataReason.Invalid, (Table: tableName, Column: columnName, RowId: rowId, Type: stored[0])))
+                   select unit;
+        }
+
+        IO<TResult> Consume(SqliteBlob blob) => IO.token.Bind(token => IO.liftVAsync(() => consume(blob, token)));
+    }
 
     // --- [SCHEMA]
 

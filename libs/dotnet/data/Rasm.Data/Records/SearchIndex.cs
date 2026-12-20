@@ -314,14 +314,14 @@ public closed record SearchMode {
             Vector => None,
         };
 
-    internal Option<ReadOnlyMemory<float>> Nearest
+    public Option<ReadOnlyMemory<float>> Nearest
         => this switch {
             Vector { Query: var embedding } => Some(embedding),
             Hybrid { Embedding: var embedding } => Some(embedding),
             Lexical => None,
         };
 
-    internal VectorSearchMode VectorSearch
+    public VectorSearchMode VectorSearch
         => this switch {
             Vector { Search: var search } => search,
             Hybrid { Search: var search } => search,

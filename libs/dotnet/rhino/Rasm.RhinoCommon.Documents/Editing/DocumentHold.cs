@@ -34,16 +34,22 @@ public sealed record DocumentHold(IO<Unit> Revert, IO<Unit> Release) {
         };
 
     internal static IO<T> Scoped<T>(
-        RhinoDoc doc, IO<DocumentHold> acquire, IO<T> body, Func<RhinoDoc, bool, Fin<T>, DocumentHold, IO<Unit>> finish)
-        => IO.env.Bind(scope => (
-            from state in IO.lift(() => (Serial: doc.RuntimeSerialNumber, doc.Modified)).OnMainThread
-            from hold in acquire.Scoped(Some(scope))
-            from outcome in IO.liftVAsync(() => body.RunAsync(scope)).Try().Run().As()
-            from cleaned in Calls.Each(Seq(
-                    IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(state.Serial))).OnMainThread
-                        .Bind(live => live.Match<IO<Unit>>(Some: open => finish(open, state.Modified, outcome, hold), None: static () => unitIO)),
-                    hold.Release)).Map(unit).Uninterrupted
-                .MapFail(failure => outcome.Match(_ => failure, original => Error.Many(Seq(original, failure))))
-            from result in IO.lift(outcome)
-            select result).Uninterrupted);
+        RhinoDoc doc, IO<DocumentHold> acquire, IO<T> body, Func<RhinoDoc, bool, Fin<T>, DocumentHold, IO<Unit>> finish) {
+        return IO.env.Bind(Held);
+
+        IO<T> Held(EnvIO scope)
+            => (from state in IO.lift(() => (Serial: doc.RuntimeSerialNumber, doc.Modified)).OnMainThread
+                from hold in acquire.Scoped(Some(scope))
+                from outcome in IO.liftVAsync(() => body.RunAsync(scope)).Try().Run().As()
+                from cleaned in Cleaned(state.Serial, state.Modified, outcome, hold)
+                from result in IO.lift(outcome)
+                select result).Uninterrupted;
+
+        IO<Unit> Cleaned(uint serial, bool modified, Fin<T> outcome, DocumentHold hold) {
+            IO<Unit> restore = IO.lift(() => Optional(RhinoDoc.FromRuntimeSerialNumber(serial))).OnMainThread
+                .Bind(live => live.Map(open => finish(open, modified, outcome, hold)).IfNone(unitIO));
+            return Calls.Each(Seq(restore, hold.Release)).Map(unit).Uninterrupted
+                .MapFail(failure => outcome.Match(_ => failure, original => Error.Many(Seq(original, failure))));
+        }
+    }
 }

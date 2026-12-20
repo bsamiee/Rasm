@@ -57,7 +57,7 @@ public closed partial record Transfer : IConvertible<string> {
             AcesCc => Some<(Func<float, float>, Func<float, float>)>((static signal => (float)RgbModels.Acescc.ToLinear(signal),
                 static light => (float)RgbModels.Acescc.FromLinear(light))),
             Log log => Some(log.Functions),
-            Linear => Some<(Func<float, float>, Func<float, float>)>((identity<float>, identity<float>)),
+            Linear => Some<(Func<float, float>, Func<float, float>)>((identity, identity)),
         });
 
     // --- [TEXT]

@@ -124,25 +124,17 @@ public sealed record ValkeyAddress(string Configuration, ValkeyMode Mode, string
 public sealed record StreamCursor(string Id, Option<long> ConnectionEpoch = default) {
     public static StreamCursor Start { get; } = new("0-0");
 
-    public Fin<StreamCursor> Validated() => Fault.Unless(TryParseId(Id, out _, out _), DataReason.Invalid, this).Map(_ => this);
+    public Fin<StreamCursor> Validated() => Fault.Unless(Position(Id).IsSome, DataReason.Invalid, this).Map(_ => this);
 
-    internal static bool TryParseId(string text, out long milliseconds, out long sequence) {
-        if (text is "0") {
-            milliseconds = 0L;
-            sequence = 0L;
-            return true;
-        }
-
-        int dash = text.IndexOf('-', StringComparison.Ordinal);
-        if (dash <= 0 || dash == text.Length - 1) {
-            milliseconds = 0L;
-            sequence = 0L;
-            return false;
-        }
-
-        return long.TryParse(text.AsSpan(0, dash), NumberStyles.None, CultureInfo.InvariantCulture, out milliseconds)
-            && long.TryParse(text.AsSpan(dash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out sequence);
-    }
+    internal static Option<(ulong Milliseconds, ulong Sequence)> Position(string text)
+        => text switch {
+            "0" => Some((0UL, 0UL)),
+            _ when text.IndexOf('-', StringComparison.Ordinal) is > 0 and var dash
+                && ulong.TryParse(text.AsSpan(0, dash), NumberStyles.None, CultureInfo.InvariantCulture, out ulong milliseconds)
+                && ulong.TryParse(text.AsSpan(dash + 1), NumberStyles.None, CultureInfo.InvariantCulture, out ulong sequence)
+                => Some((milliseconds, sequence)),
+            _ => None,
+        };
 }
 
 public sealed record StreamNotice(StreamCursor Cursor, string Key, ChangeKind Kind, Option<string> Data, Instant At);
@@ -162,13 +154,12 @@ public static class ValkeyStreams {
         => Operation.For<ValkeyInterpreter, StreamCursor>(
             Replay.Once,
             (engine, scope) => (
-                    Scope.Writable(scope),
                     Fault.Unless(scope.IsNone, DataReason.Unsupported, (Channel: channel, Scope: scope)),
                     Fault.Unless(
                         !string.IsNullOrWhiteSpace(channel) && Enum.IsDefined(kind) && maxLength.ForAll(static limit => limit >= 1L),
                         DataReason.Invalid,
                         (Channel: channel, Kind: kind, MaxLength: maxLength)))
-                .Apply(static (_, _, _) => unit)
+                .Apply(static (_, _) => unit)
                 .As()
                 .Bind(_ => engine.AppendStream(channel, key, kind, data, maxLength, approximate)));
 

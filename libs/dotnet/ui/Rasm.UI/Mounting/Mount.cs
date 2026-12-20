@@ -86,25 +86,24 @@ public sealed partial record Mount {
     }
 
     public (Mount Next, Dispatch Dispatch) Measured(Stage stage, SolvedTheme theme, NodaTime.Duration now) {
-        if (Stage == stage && Theme == theme) return (this, Dispatch.Empty);
-        Mount staged = Begun with { Laid = Laid with { Stage = stage, Theme = theme, Shaping = ReferenceEquals(theme.Host, Theme.Host) ? Laid.Shaping : theme.Host.Shaping } };
-        Mount settled = (Laid.Stage.Activity, stage.Activity, theme.Motion == MotionLevel.None) switch {
-            (_, _, true)
-                => staged with {
-                    Laid = staged.Laid.Revealed,
-                    Pointers = staged.Pointers with { Coasts = [], Flung = None },
+        return Stage == stage && Theme == theme ? (this, Dispatch.Empty) : Rearranged();
+
+        (Mount Next, Dispatch Dispatch) Rearranged() {
+            bool reduced = theme.Motion == MotionLevel.None;
+            bool resumed = Stage.Activity == Activity.Hidden && stage.Activity != Activity.Hidden;
+            StageLayout laid = Laid with { Stage = stage, Theme = theme, Shaping = ReferenceEquals(theme.Host, Theme.Host) ? Laid.Shaping : theme.Host.Shaping };
+            Mount staged = Begun with {
+                Laid = reduced || resumed ? laid.Revealed : laid,
+                Pointers = Pointers with {
+                    Coasts = reduced || resumed ? [] : Pointers.Coasts,
+                    Flung = reduced ? None : Pointers.Flung,
                 },
-            (var was, var next, false) when was == Activity.Hidden && next != Activity.Hidden
-                => staged with {
-                    Laid = staged.Laid.Revealed,
-                    Pointers = staged.Pointers with { Coasts = [] },
-                },
-            (var was, var next, false) when was == Activity.Active && next != Activity.Active
-                => (staged with { Keys = staged.Keys with { Pending = None, Entering = None } }).Cancel().Unheld(staged.Laid.Map),
-            _ => staged,
-        };
-        bool resizing = Laid.Stage.Bounds.Size != stage.Bounds.Size;
-        return Completed(settled.Arranged(now, resizing).IfFail(settled), now);
+            };
+            Mount settled = Stage.Activity == Activity.Active && stage.Activity != Activity.Active
+                ? (staged with { Keys = Keys with { Pending = None, Entering = None } }).Cancel().Unheld(staged.Laid.Map)
+                : staged;
+            return Completed(settled.Arranged(now, Stage.Bounds.Size != stage.Bounds.Size).IfFail(settled), now);
+        }
     }
 
     public (Mount Next, Dispatch Dispatch) Advance(NodaTime.Duration now) {
@@ -129,10 +128,10 @@ public sealed partial record Mount {
     private (Mount Next, Dispatch Dispatch) Completed(Mount routed, NodaTime.Duration now) {
         now = NodaTime.Duration.Max(now, Laid.LastTick);
         Mount opened = routed.Opening(this, now);
-        Mount revealed = opened.Laid.Trees.Values.ToSeq().Filter(tree => !Laid.Trees.Find(tree.Pane).Exists(was => ReferenceEquals(was, tree)))
-            .Fold(opened, (held, tree) => held.Revealing(tree, Laid.Trees.Find(tree.Pane)));
-        Mount listed = revealed.Arranging(revealed.Laid.Listing(Laid, revealed.Live));
-        Mount sampled = listed with { Laid = listed.Laid.Sampled(now) };
+        Mount revealed = Reveal(opened);
+        Mount listed = revealed.Arranging(revealed.Laid.Listing(Laid, revealed.Live, revealed.Pointers.Hover.Head));
+        Mount measured = ReferenceEquals(listed.Laid, revealed.Laid) ? listed : Reveal(listed);
+        Mount sampled = measured with { Laid = measured.Laid.Sampled(now) };
         Mount layered = (sampled.Routed(sampled.Pointers.Pruned(sampled.Laid.Map)) with { Keys = sampled.Keys.Pruned(sampled.Laid.Map, Laid.Map) }).Layering(this);
         (Keyboard keys, Seq<IO<Unit>> effects) = layered.Keys.Committed;
         Pointers pointers = layered.Pointers.Hovering(layered.Laid, Laid, Pointers).Nearing(layered.Laid, Laid, Pointers, keys.Focused);
@@ -153,6 +152,10 @@ public sealed partial record Mount {
         Mount overlaid = Laid.Trees == ready.Laid.Trees && Pointers.Nearest == pointers.Nearest && Pointers.Capture.IsNone && pointers.Capture.IsNone
             ? ready : ready.Arranging(ready.Laid.Overlaid(pointers.Overlays(ready.Laid.Map)));
         return overlaid.WithEffects(pointers.Watching(overlaid.Laid, Laid, Pointers)).Tweening(this, now).Emitted(this, now);
+
+        Mount Reveal(Mount mount)
+            => mount.Laid.Trees.Values.ToSeq().Filter(tree => !Laid.Trees.Find(tree.Pane).Exists(was => ReferenceEquals(was, tree)))
+                .Fold(mount, (held, tree) => held.Revealing(tree, Laid.Trees.Find(tree.Pane)));
     }
 
     private Mount Revealing(PaneTree tree, Option<PaneTree> prior) {
@@ -211,8 +214,10 @@ public sealed partial record Mount {
     private Mount Tweening(Mount prior, NodaTime.Duration now) {
         HashSet<LiveState> was = prior.Active(prior.Laid);
         HashSet<LiveState> active = Active(Laid);
-        Mount relaid = Arranging(Laid.Relaid(toSeq(was.Union(prior.Within(prior.Laid)).SymmetricExcept(active.Union(Within(Laid))))
-            .Choose(static state => state.Path.Head).Distinct(), Live));
+        Option<Seq<Key>> hovered = Pointers.Hover.Head;
+        Seq<Seq<Key>> changed = toSeq(was.Union(prior.Within(prior.Laid)).SymmetricExcept(active.Union(Within(Laid)))).Map(static state => state.Path)
+            + (hovered == prior.Pointers.Hover.Head ? [] : Seq(hovered, prior.Pointers.Hover.Head).Somes());
+        Mount relaid = Arranging(Laid.Relaid(changed.Choose(static path => path.Head).Distinct(), Live, hovered));
         Mount faded = relaid.Arranging(relaid.Laid.Faded(prior.Laid, was, active, now));
         StageLayout shown = ReferenceEquals(Laid.Map, faded.Laid.Map)
             && Laid.Tweens.Transitions == faded.Laid.Tweens.Transitions

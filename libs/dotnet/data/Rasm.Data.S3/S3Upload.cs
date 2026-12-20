@@ -2,7 +2,6 @@ using System.Buffers;
 using System.Globalization;
 using System.Net.Mime;
 using System.Security.Cryptography;
-using System.Text;
 using Amazon.Runtime;
 using Amazon.Runtime.Internal.Util;
 using Amazon.S3;
@@ -46,8 +45,6 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
             UploadBody.Stored => MaximumPartSize,
         };
 
-    private bool HasCustomHeaders => Headers.ContentType.IsSome || Headers.ContentEncoding.IsSome || !Headers.Metadata.IsEmpty;
-
     private Seq<(int Number, long Offset, long Length)> Parts {
         get {
             long size = long.Max(Store.PartSize, (Body.Length - 1) / MaximumParts + 1);
@@ -66,24 +63,6 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
         Headers.Metadata.Iter(fields.Add);
         Digests.Values.Iter(digest => fields.Add(ObjectMetadata.Name(digest.Kind), digest.ToValue()));
         return request;
-    }
-
-    private string MetadataFingerprint() {
-        using IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        AppendField(hash, "ct", ContentType);
-        Headers.ContentEncoding.Iter(encoding => AppendField(hash, "ce", encoding));
-        Headers.Metadata.Pairs.OrderBy(static pair => pair.Key, StringComparer.OrdinalIgnoreCase)
-            .Iter(pair => AppendField(hash, pair.Key.ToLowerInvariant(), pair.Value));
-        Digests.Values.OrderBy(static digest => digest.Kind.Key, StringComparer.Ordinal)
-            .Iter(digest => AppendField(hash, ObjectMetadata.Name(digest.Kind), digest.ToValue()));
-        return Convert.ToHexStringLower(hash.GetHashAndReset());
-    }
-
-    private static void AppendField(IncrementalHash hash, string name, string value) {
-        hash.AppendData(Encoding.UTF8.GetBytes(name));
-        hash.AppendData("\0"u8);
-        hash.AppendData(Encoding.UTF8.GetBytes(value));
-        hash.AppendData("\n"u8);
     }
 
     internal IO<Revision> Whole()
@@ -253,7 +232,13 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
             return IO.fail<Revision>(Fault.Of(DataReason.Invalid, (Key, Body.Length)));
 
         Option<UploadAttemptKey> attemptKey = resume.Map(r => new UploadAttemptKey(
-            Store.StorageKey(Key), r.Digest, MetadataFingerprint(), Optional(Store.Algorithm?.Value), Store.PartSize, r.Local.SourceIdentity));
+            Store.StorageKey(Key),
+            r.Digest,
+            Headers with {
+                ContentType = Some(ContentType),
+                Metadata = toMap(toSeq(Headers.Metadata.Pairs).Map(static pair => (pair.Key.ToUpperInvariant(), pair.Value))),
+            },
+            r.Local.SourceIdentity));
         return from token in IO.token
                let parts = Parts
                from revision in resume.Match(
@@ -290,21 +275,29 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
         };
 
     private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held, bool Owned)> Candidate(
-        UploadBody.Local local, Option<UploadAttemptKey> attemptKey, Seq<(int Number, long Offset, long Length)> parts)
-        => attemptKey.Bind(Store.FindOwnedUpload).Match(
-            Some: owned => Bucket.Found(Store.Pages(owned.UploadId, pages => pages.ListParts(new ListPartsRequest {
-                    BucketName = Store.Name, Key = Store.StorageKey(Key), UploadId = owned.UploadId,
-                }).Parts))
+        UploadBody.Local local, Option<UploadAttemptKey> attemptKey, Seq<(int Number, long Offset, long Length)> parts) {
+        return attemptKey.Bind(Store.FindOwnedUpload).Match(Some: Owned, None: Unowned);
+
+        IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held, bool Owned)> Unowned()
+            => Headers.ContentType.IsSome || Headers.ContentEncoding.IsSome || !Headers.Metadata.IsEmpty
+                ? Started(attemptKey)
+                : ResumeExternal(local, attemptKey, parts);
+
+        IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held, bool Owned)> Owned(OwnedUpload owned) {
+            IO<Unit> forget = IO.lift(() => attemptKey.Iter(key => Store.ForgetOwnedUpload(key, owned)));
+            return Bucket.Found(Store.Pages(owned.UploadId, pages => pages.ListParts(new ListPartsRequest {
+                BucketName = Store.Name, Key = Store.StorageKey(Key), UploadId = owned.UploadId,
+            }).Parts))
                 .Bind(listed => listed.Match(
-                    None: () => IO.lift(() => attemptKey.Iter(key => Store.ForgetOwnedUpload(key, owned)))
-                        .Bind(_ => HasCustomHeaders ? Started(attemptKey) : ResumeExternal(local, attemptKey, parts)),
-                    Some: heldParts => Store.Bounded(heldParts, part => VerifyPart(local, parts, part))
-                        .Bind(verified => verified.ForAll(static item => item.IsSome)
-                            ? IO.pure((owned.UploadId, owned.ChecksumType, Held: toHashMap(verified.Somes()), Owned: true))
-                            : IO.lift(() => attemptKey.Iter(key => Store.ForgetOwnedUpload(key, owned)))
-                                .Bind(_ => Store.Abort(Key, owned.UploadId).Uninterrupted.IfFail(unit))
-                                .Bind(_ => Started(attemptKey))))),
-            None: () => HasCustomHeaders ? Started(attemptKey) : ResumeExternal(local, attemptKey, parts));
+                    Some: held => Store.Bounded(held, part => VerifyPart(local, parts, part)).Bind(Resume),
+                    None: () => forget.Bind(_ => Unowned())));
+
+            IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held, bool Owned)> Resume(Seq<Option<(int Number, PartDetail Detail)>> verified)
+                => verified.ForAll(static item => item.IsSome)
+                    ? IO.pure((owned.UploadId, owned.ChecksumType, Held: toHashMap(verified.Somes()), Owned: true))
+                    : (forget >> Store.Abort(Key, owned.UploadId).Uninterrupted.IfFail(unit)).Bind(_ => Started(attemptKey));
+        }
+    }
 
     private IO<(string UploadId, Option<ChecksumType> ChecksumType, HashMap<int, PartDetail> Held, bool Owned)> ResumeExternal(
         UploadBody.Local local, Option<UploadAttemptKey> attemptKey, Seq<(int Number, long Offset, long Length)> parts) {
@@ -336,21 +329,16 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
         if (spec.Length != size)
             return IO.pure(Option<(int Number, PartDetail Detail)>.None);
 
-        Option<(CoreChecksumAlgorithm Algorithm, string Expected)> checksum = (Store.Algorithm?.Value) switch {
-            "CRC64NVME" => Optional(part.ChecksumCRC64NVME).Filter(static value => value.Length > 0).Map(static value => (CoreChecksumAlgorithm.CRC64NVME, value)),
-            "CRC32C" => Optional(part.ChecksumCRC32C).Filter(static value => value.Length > 0).Map(static value => (CoreChecksumAlgorithm.CRC32C, value)),
-            "CRC32" => Optional(part.ChecksumCRC32).Filter(static value => value.Length > 0).Map(static value => (CoreChecksumAlgorithm.CRC32, value)),
-            "SHA256" => Optional(part.ChecksumSHA256).Filter(static value => value.Length > 0).Map(static value => (CoreChecksumAlgorithm.SHA256, value)),
-            "SHA1" => Optional(part.ChecksumSHA1).Filter(static value => value.Length > 0).Map(static value => (CoreChecksumAlgorithm.SHA1, value)),
-            "SHA512" => Optional(part.ChecksumSHA512).Filter(static value => value.Length > 0).Map(static value => (CoreChecksumAlgorithm.SHA512, value)),
-            null => Optional(part.ChecksumCRC64NVME).Filter(static value => value.Length > 0).Map(static value => (CoreChecksumAlgorithm.CRC64NVME, value))
-                | Optional(part.ChecksumSHA256).Filter(static value => value.Length > 0).Map(static value => (CoreChecksumAlgorithm.SHA256, value))
-                | Optional(part.ChecksumCRC32C).Filter(static value => value.Length > 0).Map(static value => (CoreChecksumAlgorithm.CRC32C, value))
-                | Optional(part.ChecksumCRC32).Filter(static value => value.Length > 0).Map(static value => (CoreChecksumAlgorithm.CRC32, value))
-                | Optional(part.ChecksumSHA1).Filter(static value => value.Length > 0).Map(static value => (CoreChecksumAlgorithm.SHA1, value))
-                | Optional(part.ChecksumSHA512).Filter(static value => value.Length > 0).Map(static value => (CoreChecksumAlgorithm.SHA512, value)),
-            _ => None,
-        };
+        Option<(CoreChecksumAlgorithm Algorithm, string Expected)> checksum = Seq<(ChecksumAlgorithm Service, CoreChecksumAlgorithm Algorithm, string? Value)>(
+                (ChecksumAlgorithm.CRC64NVME, CoreChecksumAlgorithm.CRC64NVME, part.ChecksumCRC64NVME),
+                (ChecksumAlgorithm.SHA256, CoreChecksumAlgorithm.SHA256, part.ChecksumSHA256),
+                (ChecksumAlgorithm.CRC32C, CoreChecksumAlgorithm.CRC32C, part.ChecksumCRC32C),
+                (ChecksumAlgorithm.CRC32, CoreChecksumAlgorithm.CRC32, part.ChecksumCRC32),
+                (ChecksumAlgorithm.SHA1, CoreChecksumAlgorithm.SHA1, part.ChecksumSHA1),
+                (ChecksumAlgorithm.SHA512, CoreChecksumAlgorithm.SHA512, part.ChecksumSHA512))
+            .Filter(row => Store.Algorithm is null || row.Service == Store.Algorithm)
+            .Choose(static row => Optional(row.Value).Filter(static text => text.Length > 0).Map(text => (row.Algorithm, Expected: text)))
+            .Head;
 
         return checksum.Match(
             Some: check => VerifyAlgorithmChecksum(local, spec, part, check.Algorithm, check.Expected),
@@ -365,26 +353,22 @@ internal sealed record S3Upload(Bucket Store, string Key, UploadBody Body, BlobH
             from slice in use(() => new PartialWrapperStream(content, spec.Length))
             from hasher in use(() => CryptoUtilFactory.GetChecksumInstance(algorithm))
             from hash in IO.liftAsync(env => hasher.ComputeHashAsync(slice, env.Token))
-            select Some((Number: spec.Number, Detail: part))
+            select Some((spec.Number, Detail: part))
                 .Filter(_ => string.Equals(Convert.ToBase64String(hash), expectedBase64, StringComparison.Ordinal))).Bracket();
 
     private static IO<Option<(int Number, PartDetail Detail)>> VerifyMd5Part(UploadBody.Local local, (int Number, long Offset, long Length) spec, PartDetail part) {
-        if (part.ChecksumMD5 is { Length: > 0 } expectedBase64)
-            return (from content in local.Open(spec.Offset)
-                    from slice in use(() => new PartialWrapperStream(content, spec.Length))
-                    from md5 in IO.liftVAsync(env => MD5.HashDataAsync(slice, env.Token))
-                    select Some((Number: spec.Number, Detail: part))
-                        .Filter(_ => string.Equals(Convert.ToBase64String(md5), expectedBase64, StringComparison.Ordinal))).Bracket();
+        return (part.ChecksumMD5, part.ETag?.Trim('"')) switch {
+            ( { Length: > 0 } expectedBase64, _) => Verified(md5 => string.Equals(Convert.ToBase64String(md5), expectedBase64, StringComparison.Ordinal)),
+            (_, { Length: 32 } etag) when !etag.AsSpan().ContainsAnyExcept(s_hex) =>
+                Verified(md5 => string.Equals(Convert.ToHexStringLower(md5), etag, StringComparison.OrdinalIgnoreCase)),
+            _ => IO.pure(Option<(int Number, PartDetail Detail)>.None),
+        };
 
-        string? etag = part.ETag?.Trim('"');
-        if (etag is not { Length: 32 } || etag.AsSpan().ContainsAnyExcept(s_hex))
-            return IO.pure(Option<(int Number, PartDetail Detail)>.None);
-
-        return (from content in local.Open(spec.Offset)
+        IO<Option<(int Number, PartDetail Detail)>> Verified(Func<byte[], bool> matches)
+            => (from content in local.Open(spec.Offset)
                 from slice in use(() => new PartialWrapperStream(content, spec.Length))
                 from md5 in IO.liftVAsync(env => MD5.HashDataAsync(slice, env.Token))
-                select Some((Number: spec.Number, Detail: part))
-                    .Filter(_ => string.Equals(Convert.ToHexStringLower(md5), etag, StringComparison.OrdinalIgnoreCase))).Bracket();
+                select Some((spec.Number, Detail: part)).Filter(_ => matches(md5))).Bracket();
     }
 
     // --- [WRITES]

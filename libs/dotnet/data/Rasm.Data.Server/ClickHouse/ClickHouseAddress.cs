@@ -81,7 +81,7 @@ public closed record CodecStage {
             DoubleDelta => "DoubleDelta",
             Gorilla => "Gorilla",
             T64 => "T64",
-            Fpc { Level: var level, FloatSize: var size } => level.Match<Fin<string>>(
+            Fpc { Level: var level, FloatSize: var size } => level.Match(
                 Some: compression => compression is >= 1 and <= 28
                     ? size.Match<Fin<string>>(
                         Some: bytes => bytes is 4 or 8
@@ -428,7 +428,7 @@ public sealed record ClickHouseAddress(string Connection, Option<StoreSchema> Sc
 
         Fin<HashMap<Type, TableLayout>> ResolveLayouts(MappingSchema mapping)
             => toSeq(Layouts.AsIterable())
-                .Traverse<Fin, (Type Key, TableLayout Value)>(table => table.Value(mapping.GetEntityDescriptor(table.Key))
+                .Traverse(table => table.Value(mapping.GetEntityDescriptor(table.Key))
                     .Map(layout => (table.Key, Value: layout))).As().Map(static layouts => toHashMap(layouts));
 
         IO<ClickHouseClientSettings> Settings()

@@ -277,6 +277,7 @@ public closed record FootprintPolicy {
 
 public sealed record Context(SolvedTheme Theme, Phase Phase, Tier Tier, QuantityFormat Format, float Width) {
     internal Option<Cascade> Enclosing { get; init; }
+    internal Option<Seq<Key>> Hovered { get; init; }
 
     public SKSize Measure(View view, SKSize offered) {
         LayoutPass pass = new([], [], Theme.Host.Shaping, Format, Tier, float.Min(offered.Width, Width));

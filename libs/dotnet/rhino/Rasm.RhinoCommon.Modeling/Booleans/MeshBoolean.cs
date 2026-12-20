@@ -29,7 +29,7 @@ public sealed record MeshBoolean(SetOperation Operation) : IOperation<Operands<M
         => Calls.OnGeometry(meshes.Held, unitIO.Bind(_ => (
             Cutting.SplitAtCoplanar is HostSetting.Kept && Cutting.CreateNgons is HostSetting.Kept, Cutting.CompleteOpenCuts) switch {
                 (true, true) when Native.Available => Completed(conditions, meshes),
-                (true, _) => Managed(conditions, meshes),
+                (true, false) => Managed(conditions, meshes),
                 _ when Operation == SetOperation.Split && !ResolveSelfIntersections => Split(conditions, meshes),
                 _ => IO.fail<MeshBooleanShapes>(Fault.Of(RhinoReason.Unsupported, this)),
             }));

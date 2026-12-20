@@ -34,7 +34,7 @@ internal static class WriteConditions {
     }
 }
 
-internal sealed record UploadAttemptKey(string StorageKey, ContentDigest Digest, string MetadataFingerprint, Option<string> ChecksumAlgorithm, long PartSize, string SourceIdentity);
+internal sealed record UploadAttemptKey(string StorageKey, ContentDigest Digest, BlobHeaders Headers, string SourceIdentity);
 
 internal sealed record OwnedUpload(string UploadId, Option<ChecksumType> ChecksumType);
 
@@ -178,26 +178,13 @@ internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, S3StageBack
         return executed.Bind(outcomes => pending.ConditionalOutcomes.SwapIO(_ => toHashMap(outcomes))).Map(static _ => unit);
     }
 
-    private static Seq<Seq<(int Id, string Key, Revision Revision)>> DistinctRounds(Seq<(int Id, string Key, Revision Revision)> items) {
-        List<Seq<(int Id, string Key, Revision Revision)>> rounds = [];
-        Seq<(int Id, string Key, Revision Revision)> remaining = items;
-        while (!remaining.IsEmpty) {
-            System.Collections.Generic.HashSet<string> seen = new(StringComparer.Ordinal);
-            List<(int Id, string Key, Revision Revision)> current = [];
-            List<(int Id, string Key, Revision Revision)> deferred = [];
-            foreach ((int Id, string Key, Revision Revision) item in remaining) {
-                if (seen.Add(item.Key))
-                    current.Add(item);
-                else
-                    deferred.Add(item);
-            }
-
-            rounds.Add(toSeq(current));
-            remaining = toSeq(deferred);
-        }
-
-        return toSeq(rounds);
-    }
+    private static Seq<Seq<(int Id, string Key, Revision Revision)>> DistinctRounds(Seq<(int Id, string Key, Revision Revision)> items)
+        => toSeq(items.AsEnumerable().Index()
+            .GroupBy(static row => row.Item.Key, StringComparer.Ordinal)
+            .SelectMany(static key => key.Select(static (row, round) => (row.Index, row.Item, Round: round)))
+            .GroupBy(static row => row.Round)
+            .OrderBy(static round => round.Key)
+            .Select(static round => toSeq(round.OrderBy(static row => row.Index).Select(static row => row.Item)).Strict()));
 
     private static Fin<IO<IO<T>>> Plan<T>(Fin<IO<T>> plan) => plan.Map(static effect => effect.Map(IO.pure));
 
@@ -209,19 +196,25 @@ internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, S3StageBack
     protected override Fin<IO<IO<Option<(BlobMeta Meta, Stream Content)>>>> ReadBlob(string key, BlobRead read)
         => Plan(Objects.ValidKey(key).Map(valid => Objects.Read(valid, read).Map(static found => found.Map(static opened => (Meta: opened.Metadata.Blob, opened.Content)))));
 
-    internal Fin<IO<IO<Option<T>>>> Read<T>(string key, Revision revision, BlobRead read, Func<BlobMeta, Stream, IO<T>> consume, Option<Scope> scope)
-        => Plan((Objects.ValidKey(key),
+    internal Fin<IO<IO<Option<T>>>> Read<T>(string key, Revision revision, BlobRead read, Func<BlobMeta, Stream, IO<T>> consume, Option<Scope> scope) {
+        return Plan((Objects.ValidKey(key),
                 Fault.Unless(scope.IsNone || scope.Exists(static held => held is Scope.Batch), DataReason.Unsupported, (Engine: typeof(S3Address), Scope: scope)),
                 Fault.Unless(read is not BlobRead.Range range || (range.Offset >= 0 && range.Length.ForAll(static count => count > 0)),
                     DataReason.RangeNotSatisfiable, (key, read)),
                 Objects.Conditions.PinnedRead)
-            .Apply((valid, _, _, _) => Objects.Read(valid, read, Some(revision)).Bind(found => found.Traverse(opened => IO.pure(opened.Content).Using(content =>
-                from value in consume(opened.Metadata.Blob, content)
-                from verified in when(read is BlobRead.Verified,
-                    IO.liftAsync(env => content.CopyToAsync(Stream.Null, env.Token).ToUnit())
-                        .Bind(_ => content is DigestStream digest ? IO.lift(digest.Complete()).Map(static _ => unit) : unitIO)).As()
-                select value)).As()))
+            .Apply((valid, _, _, _) => Objects.Read(valid, read, Some(revision)).Bind(found => found.Traverse(Consume).As()))
             .As());
+
+        IO<T> Consume((ObjectMetadata Metadata, Stream Content) opened)
+            => IO.pure(opened.Content).Using(content =>
+                from value in consume(opened.Metadata.Blob, content)
+                from verified in when(read is BlobRead.Verified, Complete(content))
+                select value);
+
+        static IO<Unit> Complete(Stream content)
+            => IO.token.Bind(token => IO.liftAsync(() => content.CopyToAsync(Stream.Null, token).ToUnit()))
+                .Bind(_ => content is DigestStream digest ? IO.lift(digest.Complete()).Map(static _ => unit) : unitIO);
+    }
 
     protected override Fin<IO<IO<WriteOutcome<FileReceipt>>>> WriteBlob(BlobTarget target, BlobSource source, BlobHeaders headers, Option<Precondition> when)
         => Plan(S3Upload.Write(Objects, target, source, headers, when));
@@ -232,11 +225,11 @@ internal sealed class S3Interpreter(IO<Instant> now, Bucket objects, S3StageBack
                 when.IsNone ? unit : Objects.Conditions.Delete)
             .Apply((valid, condition, _) => batch.Match(
                 Some: pending => condition.Match(
-                    None: () => pending.ScheduleUnconditional(valid),
                     Some: held => held switch {
                         Precondition.Matching { Revision: var revision } => pending.ScheduleConditional(valid, revision),
                         Precondition.Absent or Precondition.Exists or Precondition.AtVersion => Objects.Delete(valid, condition).Map(IO.pure),
-                    }),
+                    },
+                    None: () => pending.ScheduleUnconditional(valid)),
                 None: () => Objects.Delete(valid, condition).Map(IO.pure)))
             .As();
 
@@ -375,12 +368,10 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
             .Bind(thrown => Reason(thrown, refusal.IfNone(DataReason.PreconditionFailed))
                 .Map(reason => (Reason: reason, Thrown: thrown)))
             .Match(
-                None: () => IO.fail<T>(error),
                 Some: mapped => (mapped.Reason == DataReason.Throttled || mapped.Reason == DataReason.Unavailable
                         ? RetryAfterHeader(mapped.Thrown)
                         : Option<RetryConditionHeaderValue>.None)
                     .Match(
-                        None: () => IO.fail<T>(Fault.Of(mapped.Reason, subject, inner: error)),
                         Some: parsed => parsed switch {
                             { Delta: { } delta } when delta > TimeSpan.Zero
                                 => IO.fail<T>(mapped.Reason.WithRetryAfter(subject, NodaTime.Duration.FromTimeSpan(delta), inner: error)),
@@ -388,7 +379,9 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
                                 ? IO.fail<T>(mapped.Reason.WithRetryAfter(subject, span, inner: error))
                                 : IO.fail<T>(Fault.Of(mapped.Reason, subject, inner: error))),
                             _ => IO.fail<T>(Fault.Of(mapped.Reason, subject, inner: error)),
-                        })));
+                        },
+                        None: () => IO.fail<T>(Fault.Of(mapped.Reason, subject, inner: error))),
+                None: () => IO.fail<T>(error)));
 
     internal static ErrorException? Translate(string key, Exception thrown)
         => Reason(thrown, DataReason.PreconditionFailed)
@@ -555,8 +548,8 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
               select deleted.IfNone(noneValue: false)
             : IO.lift(Conditions.Delete).Bind(_ =>
                 Send(key, (s3, token) => s3.DeleteObjectAsync(new DeleteObjectRequest {
-                        BucketName = Name, Key = StorageKey(key), IfMatch = condition.IfMatch,
-                    }, token), condition.Refusal)
+                    BucketName = Name, Key = StorageKey(key), IfMatch = condition.IfMatch,
+                }, token), condition.Refusal)
                     .Map(static _ => true)
                 | @catch(error => DataReason.Conflict.IsCauseOf(error) && IsHttp412(error),
                     error => Tested(key, None).Bind(found => IO.fail<bool>(found.IsSome ? error : Fault.Of(DataReason.NotFound, key, inner: error)))));
@@ -577,10 +570,10 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
 
     internal IO<Seq<(int Id, Option<Error> Failure)>> RemoveConditionalBatch((int Id, string Key, Revision Revision)[] batch)
         => Answered(Name, IO.liftAsync(env => client.DeleteObjectsAsync(new DeleteObjectsRequest {
-                BucketName = Name,
-                Objects = [.. batch.Select(item => new KeyVersion { Key = StorageKey(item.Key), ETag = item.Revision.To() })],
-                Quiet = false,
-            }, env.Token))
+            BucketName = Name,
+            Objects = [.. batch.Select(item => new KeyVersion { Key = StorageKey(item.Key), ETag = item.Revision.To() })],
+            Quiet = false,
+        }, env.Token))
                 .IfFail(Partial))
             .Bind(response => {
                 FrozenSet<string> deleted = toSeq(response.DeletedObjects ?? [])
@@ -740,7 +733,7 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
             .Bind(response => IO.lift(ObjectMetadata.Tag(probe, response.ETag)))
             .Bracket();
 
-    private IO<(bool Supported, Revision CurrentTag)> ProbeReplace(S3Upload create, Revision stale, Revision actual)
+    private static IO<(bool Supported, Revision CurrentTag)> ProbeReplace(S3Upload create, Revision stale, Revision actual)
         => Refused((create with { When = Some<Precondition>(new Precondition.Matching(stale)) }).Whole(), DataReason.Conflict)
             .Bind(rejected => rejected
                 ? (create with { Body = UploadBody.Of("x"u8.ToArray()), When = Some<Precondition>(new Precondition.Matching(actual)) }).Whole()
@@ -772,10 +765,10 @@ internal sealed class Bucket(S3Address address, Protocol protocol, TransferUtili
 
     private IO<BatchProbeOutcome> ProbeBatchDeleteRequest(string probe, Revision etag)
         => Answered(probe, IO.liftAsync(env => client.DeleteObjectsAsync(new DeleteObjectsRequest {
-                BucketName = Name,
-                Objects = [new KeyVersion { Key = StorageKey(probe), ETag = etag.To() }],
-                Quiet = false,
-            }, env.Token))
+            BucketName = Name,
+            Objects = [new KeyVersion { Key = StorageKey(probe), ETag = etag.To() }],
+            Quiet = false,
+        }, env.Token))
                 .IfFail(Partial))
             .Map(response => {
                 string storage = StorageKey(probe);

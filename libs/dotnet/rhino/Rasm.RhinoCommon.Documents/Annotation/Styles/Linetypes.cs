@@ -122,7 +122,7 @@ public sealed class Linetypes : CurrentTable<Linetype> {
     public static unsafe Step<Linetype> SetTaper(Seq<Point2d> points) {
         Seq<Point2d> ordered = points.Strict();
         return Step.Write<Linetype>(row => Native.Available
-            ? IO.lift(() => Native.Pinned<rhino_point2d, Fin<byte>>(ordered.Map(static pt => new rhino_point2d { x = pt.X, y = pt.Y }), pinned =>
+            ? IO.lift(() => Native.Pinned(ordered.Map(static pt => new rhino_point2d { x = pt.X, y = pt.Y }), pinned =>
                 Native.Value<byte>(ordered.Count, _ => DocumentNative.rhino_linetype_taper_set((void*)Native.NonConstPointer(row), pinned, (nuint)ordered.Count), row))).Map(unit)
             : ordered.Count switch {
                 0 => IO.lift(row.RemoveTaper),

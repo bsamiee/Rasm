@@ -7,7 +7,6 @@ using Eto.Forms;
 using Foundation;
 using Rasm.Data.Files;
 using Rasm.RhinoCommon.Documents;
-using Rasm.RhinoCommon.Documents.Events;
 using Rasm.RhinoCommon.Documents.Host;
 using Rasm.RhinoCommon.Settings;
 using Rasm.RhinoCommon.UI;
@@ -97,21 +96,13 @@ public sealed class SkinBody {
     private readonly Assembly _assembly;
     private readonly SkinDefinition _definition;
     private readonly SkinMembers _members;
-    private readonly Lazy<Fin<Unit>> _started;
+    private readonly Lazy<Fin<HostSession>> _started;
 
     internal SkinBody(Skin host, Assembly assembly, SkinDefinition definition, SkinMembers members) {
         (_assembly, _definition, _members) = (assembly, definition, members);
         ApplicationName = definition.ApplicationName
             .IfNone(() => assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title ?? assembly.GetName().Name ?? assembly.ManifestModule.Name);
-        _started = new(() => Session.Run(
-                Telemetry.Bind(host, assembly, [])
-                >> HostEvent.Of<EventHandler, EventArgs>(
-                    static handler => RhinoApp.Closing += handler,
-                    static handler => RhinoApp.Closing -= handler,
-                    static deliver => (_, args) => deliver(args))
-                    .Within(static _ => Session.Close)
-                    .Scoped(),
-                $"{nameof(Skin)}.{nameof(Session.Bind)}"));
+        _started = new(() => Telemetry.Open(host, assembly, [], owner => HostLifecycle.Closing.Within(_ => owner.Close)));
     }
 
     // --- [IDENTITY]
@@ -124,7 +115,7 @@ public sealed class SkinBody {
                 .IfFail(Option<System.Drawing.Bitmap>.None).ValueUnsafe()
             : null;
 
-    private Fin<T> Run<T>(IO<T> work, [CallerMemberName] string operation = "") => _started.Value.Bind(_ => Session.Run(work, operation));
+    private Fin<T> Run<T>(IO<T> work, [CallerMemberName] string operation = "") => _started.Value.Bind(owner => owner.Run(work, operation));
 
     // --- [LOADS]
 
@@ -222,7 +213,7 @@ public sealed class SkinBody {
             select unit))));
 
     public void ShowChooseRecent()
-        => ignore(_started.Value.Map(_ => Session.StartAsync(Chosen(_definition.ChooseRecent.IfNone(() =>
+        => ignore(_started.Value.Map(owner => owner.StartAsync(Chosen(_definition.ChooseRecent.IfNone(() =>
             from recent in _definition.Recent
             from chosen in new ValueDialog<FilePath>(LocalText.Of("Open Recent"), new ValueKind<FilePath>.Choice(recent)) {
                 Message = Some(LocalText.Of("Choose a file to open")),

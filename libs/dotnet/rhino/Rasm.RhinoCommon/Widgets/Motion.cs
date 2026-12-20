@@ -110,13 +110,11 @@ public sealed record Rail {
 
     // --- [PLACES]
 
-    internal Fin<Curve> Shaped(ScalarScope scope)
+    private Fin<Curve> Shaped()
         => Shape switch {
             RailShape.Geometry { Curve: { Disposed: false } curve } => curve,
-            RailShape.Path { Value: var path } => Optional(path.CurveThrough(path.Through.Map(place => place.Value(scope)).Strict()))
-                .ToFin(Fault.Of(RhinoReason.Missing, path.Through.Count < 2 ? path.Through.Count : path.Degree)),
             RailShape.Circular or RailShape.Stationed => Fixed(),
-            RailShape.Geometry => Fault.Of(RhinoReason.Unavailable, Shape),
+            RailShape.Geometry or RailShape.Path => Fault.Of(RhinoReason.Unavailable, Shape),
         };
 
     internal Curve Fixed() => _curve?.Value ?? throw new InvalidOperationException();
@@ -129,11 +127,21 @@ public sealed record Rail {
             _ => Fault.Of(RhinoReason.OutOfRange, (range, value)),
         };
 
-    internal Fin<T> OnCurve<T>(ScalarScope scope, Func<Curve, Fin<T>> read)
-        => Shaped(scope).Bind(curve => {
-            using Curve? owned = Shape is RailShape.Path ? curve : null;
-            return read(curve);
-        });
+    internal Fin<T> OnCurve<T>(ScalarScope scope, Func<Curve, Fin<T>> read) {
+        return Shape is RailShape.Path { Value: var path } ? WithPath(path) : Shaped().Bind(read);
+
+        Fin<T> WithPath(Primitive.Path path) {
+            using Curve? curve = Traced(path, scope);
+            return curve is null ? Fault.Of(RhinoReason.Missing, path) : read(curve);
+        }
+    }
+
+    private static Curve? Traced(Primitive.Path path, ScalarScope scope) => path.CurveThrough(path.Through.Map(place => place.Value(scope)).Strict());
+
+    internal IO<Option<GuideConstraint>> Constraint(ScalarScope scope)
+        => (Shape is RailShape.Path { Value: var path }
+            ? Scopes.Acquired(IO.lift(() => Optional(Traced(path, scope))))
+            : IO.lift(() => Shaped().ToOption())).Map(curve => curve.Map<GuideConstraint>(static geometry => new GuideConstraint.OnGeometry(geometry)));
 
     public Fin<Plane> At(double value, Option<ScalarScope> scope = default) {
         ScalarScope evaluated = scope.IfNone(ScalarScope.Still);
@@ -199,7 +207,8 @@ public closed record Motion {
         public Axes Axes { get; init; } = Axes.Z;
 
         internal Option<Circle> Turning(ScalarScope scope, Point3d at)
-            => Path(scope, at).Bind<Circle>(static path => path is GuideConstraint.OnCircle circle ? circle.Circle : None);
+            => Framed(scope).ToOption().Bind<Circle>(frame => Orbit(new Line(frame.Origin, Axes.Along(frame)[0]), at)
+                is GuideConstraint.OnCircle circle ? circle.Circle : None);
     }
 
     public sealed record Scale(Bound By, Plane Plane, Axes Axes) : Motion;
@@ -236,7 +245,7 @@ public closed record Motion {
 
     internal Plane Frame => Basis.Frame;
 
-    private bool MovesPlane => By is Bound<Plane> && this is Translate or Rotate or Scale;
+    internal bool MovesPlane => By is Bound<Plane> && this is Translate or Rotate or Scale;
 
     // --- [TRACKS]
 
@@ -358,20 +367,20 @@ public closed record Motion {
 
     private static Fin<Plane> Carried(Plane pose, Transform change) => pose.Transform(change) ? pose : Fault.Of(RhinoReason.Declined, change);
 
-    public Option<GuideConstraint> Path(ScalarScope scope, Point3d at)
-        => Framed(scope).ToOption().Bind(Option<GuideConstraint> (Plane frame) => this switch {
-            Translate { Axes: var axes } => Spanned(at, axes.Along(frame)),
-            Rotate { Axes: { Single: true } axes } => Orbit(new Line(frame.Origin, axes.Along(frame)[0]), at),
+    public IO<Option<GuideConstraint>> Path(ScalarScope scope, Point3d at)
+        => Framed(scope).ToOption().Map(frame => this switch {
+            Translate { Axes: var axes } => IO.pure(Spanned(at, axes.Along(frame))),
+            Rotate { Axes: { Single: true } axes } => IO.pure(Some(Orbit(new Line(frame.Origin, axes.Along(frame)[0]), at))),
             Rotate => at.DistanceTo(frame.Origin) switch {
-                > Rhino.RhinoMath.ZeroTolerance and var radius => new GuideConstraint.OnSphere(new Sphere(frame.Origin, radius)),
-                _ => None,
+                > Rhino.RhinoMath.ZeroTolerance and var radius => IO.pure(Some<GuideConstraint>(new GuideConstraint.OnSphere(new Sphere(frame.Origin, radius)))),
+                _ => IO.pure(Option<GuideConstraint>.None),
             },
             Scale { Axes.Single: false } when BoundComponents.For(By).ToOption().Exists(static codec => codec.Count is 1)
-                => at.DistanceTo(frame.Origin) > Rhino.RhinoMath.ZeroTolerance ? new GuideConstraint.OnLine(new Line(frame.Origin, at)) : None,
-            Scale { Axes: var axes } => Spanned(frame.Origin, axes.Along(frame)),
-            Along { Rail: var rail } => rail.Shaped(scope).ToOption().Map<GuideConstraint>(static curve => new GuideConstraint.OnGeometry(curve)),
-            Outward outward => outward.Station(scope, Some(at)).ToOption().Map<GuideConstraint>(station => new GuideConstraint.OnLine(new Line(at, station.ZAxis))),
-        });
+                => IO.pure(Conversions.Present<GuideConstraint>(at.DistanceTo(frame.Origin) > Rhino.RhinoMath.ZeroTolerance, new GuideConstraint.OnLine(new Line(frame.Origin, at)))),
+            Scale { Axes: var axes } => IO.pure(Spanned(frame.Origin, axes.Along(frame))),
+            Along { Rail: var rail } => rail.Constraint(scope),
+            Outward outward => IO.pure(outward.Station(scope, Some(at)).ToOption().Map<GuideConstraint>(station => new GuideConstraint.OnLine(new Line(at, station.ZAxis)))),
+        }).IfNone(static () => IO.pure(Option<GuideConstraint>.None));
 
     private static GuideConstraint Orbit(Line axis, Point3d at) {
         Point3d center = axis.ClosestPoint(at, limitToFiniteSegment: false);
@@ -478,13 +487,14 @@ public sealed record Drag(params Seq<Motion> Motions) {
 
     // --- [PATHS]
 
-    internal Option<GuideConstraint> Path(ScalarScope scope, Point3d at)
+    private IO<Option<GuideConstraint>> Path(ScalarScope scope, Point3d at)
         => Motions switch {
             [var motion] => motion.Path(scope, at),
-            [var first, ..] => Motions.Tail.Fold(Freedom(first.Path(scope, at), at), (held, motion) =>
+            [var first, ..] => first.Path(scope, at).Map(guide => Freedom(guide, at)).Bind(initial => Motions.Tail.FoldM(initial, (held, motion) =>
+                held.IsNone ? IO.pure(held) : motion.Path(scope, at).Map(guide =>
                 from left in held
-                from right in Freedom(motion.Path(scope, at), at)
-                from combined in (left, right) switch {
+                from right in Freedom(guide, at)
+                from aligned in (left, right) switch {
                     (GuideConstraint.OnLine a, GuideConstraint.OnLine b) => a.Line.Direction.IsParallelTo(b.Line.Direction) is not 0
                         ? Some(left) : new GuideConstraint.OnPlane(new Plane(at, a.Line.Direction, b.Line.Direction)),
                     (GuideConstraint.OnPlane a, GuideConstraint.OnLine b) when b.Line.Direction.IsPerpendicularTo(a.Plane.ZAxis) => left,
@@ -492,8 +502,8 @@ public sealed record Drag(params Seq<Motion> Motions) {
                     (GuideConstraint.OnPlane a, GuideConstraint.OnPlane b) when a.Plane.ZAxis.IsParallelTo(b.Plane.ZAxis) is not 0 => left,
                     _ => None,
                 }
-                select combined),
-            _ => None,
+                select aligned))),
+            _ => IO.pure(Option<GuideConstraint>.None),
         };
 
     private static Option<GuideConstraint> Freedom(Option<GuideConstraint> constraint, Point3d at)
@@ -511,9 +521,14 @@ public sealed record Drag(params Seq<Motion> Motions) {
 
     // --- [WRITES]
 
-    internal (PointRequest Request, Func<PointPick, IO<Unit>> Commit) Requested(
-        Rhino.RhinoDoc doc, ScalarScope scope, Point3d anchor, PickMoment moment, Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme) {
-        Option<GuideConstraint> path = Guide.Constraint || Path(scope, anchor);
+    internal IO<(PointRequest Request, Func<PointPick, IO<Unit>> Commit)> Requested(
+        Rhino.RhinoDoc doc, ScalarScope scope, Point3d anchor, PickMoment moment, Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme)
+        => Guide.Constraint.Match(Some: static guide => IO.pure(Some(guide)), None: () => Path(scope, anchor))
+            .Map(path => Request(doc, scope, anchor, moment, together, theme, path));
+
+    private (PointRequest Request, Func<PointPick, IO<Unit>> Commit) Request(
+        Rhino.RhinoDoc doc, ScalarScope scope, Point3d anchor, PickMoment moment, Func<IO<Unit>, IO<Unit>> together, Option<SolvedTheme> theme,
+        Option<GuideConstraint> path) {
         Point3d basis = Base.Map(place => place.Value(scope)).IfNone(anchor);
         Option<RhinoView> view = Optional(doc.Views.ActiveView);
         Option<Vector3d> along = path.Bind(constraint => constraint switch {
@@ -706,6 +721,7 @@ public sealed record SnapCurve(Rail Rail) {
         return Seq(plane.XAxis, -plane.XAxis, plane.YAxis, -plane.YAxis).Map(axis => project * axis)
             .Filter(static axis => axis.Length > Rhino.RhinoMath.ZeroTolerance)
             .Map(axis => arc.Center + arc.Radius / axis.Length * axis)
-            .Filter(point => point.DistanceTo(arc.ClosestPoint(point)) <= Rhino.RhinoMath.ZeroTolerance * arc.Radius);
+            .Filter(point => arc.ClosestPoint(point) is { IsValid: true } closest
+                && point.DistanceTo(closest) <= Rhino.RhinoMath.ZeroTolerance * arc.Radius);
     }
 }

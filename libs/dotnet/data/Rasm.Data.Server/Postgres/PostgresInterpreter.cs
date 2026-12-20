@@ -68,20 +68,24 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             (SqlAccess.Read, false) => (SqlAccess.Read, NpgsqlTransactionOptions.ReadOnly),
             (SqlAccess.Write or SqlAccess.Direct, _) => (access, NpgsqlTransactionOptions.None),
         };
-        return PostgresSources.Opened(Sources[route]).Using(
-            connection => when(route is SqlAccess.Read && Sources.Replicated, Sources.Written.ValueIO.Bind(written => written.Match(
-                    Some: fence => fence.Lsn > default(NpgsqlLogSequenceNumber)
-                        ? ReachedFence(connection, fence, Sources.Address.Limits.Statement)
-                        : unitIO,
-                    None: static () => unitIO)))
-                .Bind(_ => isolation.Match(
-                    Some: level => IO.liftVAsync(env => connection.BeginTransactionAsync(level, options, env.Token)).Using(transaction =>
-                        from result in IO.lift(() => new DataConnection(Sources.Options.UseTransaction(PostgresSources.Provider, transaction))).Using(body)
-                        from committed in IO.liftAsync(env => transaction.CommitAsync(env.Token).ToUnit())
-                        select result),
-                    None: () => Connected(connection).Using(body))),
-            (connection, outcome) => when(access is SqlAccess.Write && outcome.IsSucc && Sources.Replicated, Connected(connection).Using(Noted))
-                .As().Ensuring(IO.liftVAsync(() => connection.DisposeAsync().ToUnit())));
+        return PostgresSources.Opened(Sources[route]).Using(Open, Release);
+
+        IO<T> Open(NpgsqlConnection connection)
+            => when(route is SqlAccess.Read && Sources.Replicated,
+                    Sources.Written.ValueIO.Bind(fence => fence.Filter(static held => held.Lsn > default(NpgsqlLogSequenceNumber))
+                        .Fold(unitIO, (_, held) => ReachedFence(connection, held, Sources.Address.Limits.Statement))))
+                .As()
+                .Bind(_ => isolation.Match(Some: level => InTransaction(connection, level), None: () => Connected(connection).Using(body)));
+
+        IO<T> InTransaction(NpgsqlConnection connection, IsolationLevel level)
+            => IO.liftVAsync(env => connection.BeginTransactionAsync(level, options, env.Token)).Using(transaction =>
+                from result in IO.lift(() => new DataConnection(Sources.Options.UseTransaction(PostgresSources.Provider, transaction))).Using(body)
+                from committed in IO.liftAsync(env => transaction.CommitAsync(env.Token).ToUnit())
+                select result);
+
+        IO<Unit> Release(NpgsqlConnection connection, Fin<T> outcome)
+            => when(access is SqlAccess.Write && outcome.IsSucc && Sources.Replicated, Connected(connection).Using(Noted))
+                .As().Ensuring(IO.liftVAsync(() => connection.DisposeAsync().ToUnit()));
     }
 
     private IO<DataConnection> Connected(NpgsqlConnection connection)
@@ -98,19 +102,18 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
             scope));
 
     internal Fin<IO<IO<T>>> Locked<T>(Func<DataConnection, Instant, IO<T>> run, Option<Scope> scope = default)
-        => Session(
-            SqlAccess.Direct,
-            (db, at) =>
-                from connection in IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token)).Map(static open => (NpgsqlConnection)open)
-                from direct in PostgresSources.VerifyDirectSession(connection)
-                let key = unchecked((int)ContentKeys.Of("schema", hash => hash.Text(Sources.Address.DatabaseSchema)))
-                from value in Run(db, $"SET lock_timeout = '{Milliseconds(Sources.Address.Limits.Lock)}'; SET statement_timeout = 0; SET transaction_timeout = 0")
-                    .Bind(_ => IO.liftAsync(env => connection.GetGlobalLock(key, env.Token).ToUnit()).Using(
-                        _ => run(db, at).Bind(result => Noted(db).Map(_ => result)),
-                        _ => IO.liftAsync(() => connection.ReleaseGlobalLock(key, CancellationToken.None).ToUnit())))
-                    .Ensuring(Run(db, "RESET lock_timeout; RESET statement_timeout; RESET transaction_timeout"))
-                select value,
-            scope: scope);
+        => Session(SqlAccess.Direct, (db, at) => IO.liftAsync(env => db.OpenDbConnectionAsync(env.Token))
+            .Bind(open => Lock((NpgsqlConnection)open, db, held => run(held, at))), scope: scope);
+
+    private IO<T> Lock<T>(NpgsqlConnection connection, DataConnection db, Func<DataConnection, IO<T>> body)
+        => from direct in PostgresSources.VerifyDirectSession(connection)
+           let key = unchecked((int)ContentKeys.Of("schema", hash => hash.Text(Sources.Address.DatabaseSchema)))
+           from locked in Run(db, $"SET lock_timeout = '{Milliseconds(Sources.Address.Limits.Lock)}'; SET statement_timeout = 0; SET transaction_timeout = 0")
+               .Bind(_ => IO.liftAsync(env => connection.GetGlobalLock(key, env.Token).ToUnit()).Using(
+                   _ => body(db).Bind(result => Noted(db).Map(_ => result)),
+                   _ => IO.liftAsync(() => connection.ReleaseGlobalLock(key, CancellationToken.None).ToUnit())))
+               .Ensuring(Run(db, "RESET lock_timeout; RESET statement_timeout; RESET transaction_timeout"))
+           select locked;
 
     // --- [POSITIONS]
 
@@ -366,7 +369,7 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                     .Filter(static spec => spec.Quantization is not VectorQuantization.Int8)
                     .Find(candidate => candidate.Dimensions == embedding.Length)
                     .Map(static spec => spec.Metric));
-                return Searched<TRow, NpgsqlTid>(
+                return Searched(
                     mode,
                     limit,
                     Dialect.RowIdColumn,
@@ -452,16 +455,17 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                let exact = $"({{0}} {exactOp} {{1}})"
                let exactForced = $"(({{0}} {exactOp} {{1}}) + 0.0)"
                let masked = $"{PostgresSchema.Masked(spec, "{0}")} {(spec.Quantization is VectorQuantization.Bit ? "<~>" : exactOp)} {PostgresSchema.Masked(spec, "{1}")}"
-               let tuning = searchMode is VectorSearchMode.Exact
-                   ? Seq<(string Name, string Expression)>()
-                   : spec.Kind switch {
+               let tuning = searchMode switch {
+                   VectorSearchMode.Exact => Seq<(string Name, string Expression)>(),
+                   VectorSearchMode.Approximate => spec.Kind switch {
                        VectorIndexKind.Hnsw => Seq(("hnsw.ef_search", int.Clamp(depth, 40, 1000).ToString(CultureInfo.InvariantCulture)), ("hnsw.iterative_scan", "'relaxed_order'")),
                        VectorIndexKind.IvfFlat => Seq(
                            ("ivfflat.iterative_scan", "'relaxed_order'"),
                            ("ivfflat.probes", PostgresSchema.Probes(
                                SqlCheck.Regclass(PostgresSources.Qualified(entity, spec.Name)), SqlCheck.Regclass(PostgresSources.Named(entity).ToString()), depth))),
-                   }
-               let orderExpr = searchMode is VectorSearchMode.Exact ? exactForced : masked
+                   },
+               }
+               let orderExpr = searchMode switch { VectorSearchMode.Exact => exactForced, VectorSearchMode.Approximate => masked }
                select new Func<DataConnection, IO<Seq<(NpgsqlTid Row, double Score)>>>(db =>
                    from tuned in Tuned(db, tuning)
                    from found in IO.liftAsync(env => Kept(db, predicate)
@@ -501,10 +505,10 @@ internal sealed class PostgresInterpreter(IO<Instant> now, PostgresSources sourc
                     new DataParameter("slot", slot)))
                 from intact in existing.Length > 0
                     ? existing[0].Match(
-                        Some: reason => IO.fail<Unit>(Fault.Of(DataReason.Unavailable, (Slot: slot, Invalidation: reason))),
+                        Some: reason => IO.fail<Unit>(Fault.Of(DataReason.Unavailable, (slot, Invalidation: reason))),
                         None: static () => unitIO)
                     : established.Match(
-                        Some: prior => IO.fail<Unit>(Fault.Of(DataReason.Unavailable, (Slot: prior.Slot, Reason: "replication slot missing on reconnect"))),
+                        Some: prior => IO.fail<Unit>(Fault.Of(DataReason.Unavailable, (prior.Slot, Reason: "replication slot missing on reconnect"))),
                         None: () => IO.liftAsync(env => db.ExecuteAsync(
                                 "WITH started AS MATERIALIZED (SELECT pg_create_logical_replication_slot(@slot, 'pgoutput', false, false, true)"
                                 + " WHERE NOT EXISTS (SELECT 1 FROM pg_replication_slots WHERE slot_name = @slot))"

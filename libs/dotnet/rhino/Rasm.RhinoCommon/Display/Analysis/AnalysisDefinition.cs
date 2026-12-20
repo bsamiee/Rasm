@@ -1,7 +1,6 @@
-using System.Buffers;
-using System.Drawing;
 using Rasm.RhinoCommon.Documents;
 using Rasm.RhinoCommon.Documents.Host;
+using Rhino;
 using Rhino.Display;
 using Rhino.DocObjects;
 using Rhino.UI;
@@ -96,43 +95,32 @@ public abstract class DefinedAnalysisMode<TSelf> : VisualAnalysisMode where TSel
     protected sealed override void SetUpDisplayAttributes(RhinoObject obj, DisplayPipelineAttributes attributes)
         => Contain(() => _prepare(obj, attributes), nameof(SetUpDisplayAttributes));
 
-    protected sealed override void UpdateVertexColors(RhinoObject obj, Mesh[] meshes)
-        => _ = (_definition switch {
-            AnalysisDefinition.FalseColor mode => Try.lift(() => mode.Palette.Match(
-                    Some: static read => read(),
-                    None: () => new AnalysisPalette.Continuous(mode.Scale()))).Run()
-                .Bind(palette => _lookup.Swap(held => held.Filter(row => row.Palette == palette) || Some((Palette: palette, Lookup: new Lazy<Fin<ColorLookup>>(palette.Compile))))
-                    .Match(Some: static row => row.Lookup.Value, None: palette.Compile))
-                .Bind(lookup => {
-                    Func<Mesh, int, Fin<AnalysisSamples>> sampler = mode.Sample.Match<Func<Mesh, int, Fin<AnalysisSamples>>>(
-                        Some: read => (mesh, index) => read(obj, index, mesh),
-                        None: () => (_, _) => new AnalysisSamples.Computed((mesh, index, destination) => mode.Measure(obj, index, mesh, destination)));
-                    return mode.Cache.Match(
-                        Some: cache => cache.PaintExisting(obj, meshes, mode.Name.English, sampler, lookup),
-                        None: () => Calls.Each(toSeq(meshes), Painted).Map(static _ => unit));
-
-                    Fin<Unit> Painted(Mesh mesh, int index) => mesh switch {
-                        null => Fault.Of(RhinoReason.Missing, obj.Id, index),
-                        { Vertices.Count: 0 } => unit,
-                        _ => Filled(mesh, index, mesh.Vertices.Count),
-                    };
-
-                    Fin<Unit> Filled(Mesh mesh, int index, int count) {
-                        double[] scratch = ArrayPool<double>.Shared.Rent(count);
-                        try {
-                            scratch.AsSpan(0, count).Fill(double.NaN);
-                            Color[] colors = new Color[count];
-                            return sampler(mesh, index)
-                                .Bind(field => field.Fill(mesh, index, scratch.AsSpan(0, count)))
-                                .Bind(_ => lookup.Paint(scratch.AsSpan(0, count), colors))
-                                .Bind(_ => Fault.Unless(mesh.VertexColors.SetColors(colors), RhinoReason.Declined, obj.Id, index));
-                        } finally {
-                            ArrayPool<double>.Shared.Return(scratch);
-                        }
-                    }
-                }),
+    protected sealed override void UpdateVertexColors(RhinoObject obj, Mesh[] meshes) {
+        _ = Try.lift(Fin<Unit> () => _definition switch {
+            AnalysisDefinition.FalseColor mode => Painted(mode),
             AnalysisDefinition.Texture or AnalysisDefinition.Wireframe => unit,
-        }).IfFail(static error => Session.Failed(error, nameof(UpdateVertexColors)));
+        }).Run().IfFail(static error => Session.Failed(error, nameof(UpdateVertexColors)));
+
+        Fin<Unit> Painted(AnalysisDefinition.FalseColor mode) {
+            AnalysisPalette palette = mode.Palette.Match(Some: static read => read(), None: () => new AnalysisPalette.Continuous(mode.Scale()));
+            Func<Mesh, int, Fin<AnalysisSamples>> sample = mode.Sample.Match<Func<Mesh, int, Fin<AnalysisSamples>>>(
+                Some: read => (mesh, index) => read(obj, index, mesh),
+                None: () => (_, _) => new AnalysisSamples.Computed((mesh, index, destination) => mode.Measure(obj, index, mesh, destination)));
+            LengthUnit units = obj.Document?.ModelUnits ?? LengthUnit.None;
+            return _lookup.Swap(held => held.Filter(row => row.Palette == palette) || Some((Palette: palette, Lookup: new Lazy<Fin<ColorLookup>>(palette.Compile))))
+                .Match<Fin<ColorLookup>>(Some: static row => row.Lookup.Value, None: palette.Compile)
+                .Bind<Unit>(lookup => mode.Cache.Match(
+                    Some: cache => cache.PaintExisting(obj, meshes, mode.Name.English, sample, lookup),
+                    None: () => Calls.Each(toSeq(meshes), (mesh, index) => PaintPart(mesh, index, lookup)).Map(static _ => unit)));
+
+            Fin<Unit> PaintPart(Mesh? mesh, int index, ColorLookup lookup) => mesh switch {
+                null => Fault.Of(RhinoReason.Missing, obj.Id, index),
+                { Vertices.Count: 0 } => unit,
+                _ => sample(mesh, index).Bind(field => field.ValuesFor(mesh, index, units))
+                    .Bind(values => AnalysisMeshOps.Paint(mesh, values, lookup, (obj.Id, index))),
+            };
+        }
+    }
 
     // --- [DRAWING]
 

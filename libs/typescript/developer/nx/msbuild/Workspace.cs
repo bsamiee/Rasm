@@ -319,15 +319,13 @@ internal static partial class Workspace {
                     || item.EvaluatedInclude.Equals("Microsoft.Testing.Platform.MSBuild", StringComparison.OrdinalIgnoreCase)));
         string Placed(string output) => Relative(root, Path.GetFullPath(Path.Combine(folder, output)));
         static Seq<string> Written(ProjectInstance instance) {
-            string output = Path.GetFullPath(instance.GetPropertyValue("OutputPath"), instance.Directory);
-            string intermediate = Path.GetFullPath(instance.GetPropertyValue("IntermediateOutputPath"), instance.Directory);
-            string assets = Path.GetFullPath(instance.GetPropertyValue("ProjectAssetsFile"), instance.Directory);
-            Seq<string> folders = Seq(output, intermediate)
-                .Filter(folder => !Under(assets, folder) && !Under(Extensions(instance), folder));
-            return folders + Seq(instance.GetPropertyValue("TargetRefPath"))
-                .Filter(reference => reference.Length > 0 && Flag(instance, "ProduceReferenceAssembly"))
-                .Map(reference => Path.GetFullPath(reference, instance.Directory))
-                .Filter(reference => !folders.Exists(folder => Under(reference, folder)));
+            string assets = ProjectPath(instance, "ProjectAssetsFile");
+            string extensions = Extensions(instance);
+            Seq<string> folders = Seq(ProjectPath(instance, "OutputPath"), ProjectPath(instance, "IntermediateOutputPath"))
+                .Filter(folder => !Under(assets, folder) && !Under(extensions, folder)).Strict();
+            return Flag(instance, "ProduceReferenceAssembly") && instance.GetPropertyValue("TargetRefPath").Length > 0
+                ? folders + Seq(ProjectPath(instance, "TargetRefPath")).Filter(reference => !folders.Exists(folder => Under(reference, folder)))
+                : folders;
         }
 
         Mode Described(string configuration, Seq<ProjectInstance> held)
@@ -339,9 +337,9 @@ internal static partial class Workspace {
                 .Filter(static instance => instance.GetPropertyValue("OpenApiDocumentsDirectory").Length > 0 && !instance.GetPropertyValue("OpenApiGenerateDocumentsOnBuild").Equals("false", StringComparison.OrdinalIgnoreCase))
                 .Map(static instance => (
                     Instance: instance,
-                    Directory: instance.ExpandString("$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(OpenApiDocumentsDirectory)))"),
+                    Directory: ProjectPath(instance, "OpenApiDocumentsDirectory"),
                     Stem: FileName.Match(instance.GetPropertyValue("OpenApiGenerateDocumentsOptions")).Groups.GetValueOrDefault("name") is { Success: true } stem ? stem.Value : instance.GetPropertyValue("MSBuildProjectName")))
-                .Filter(documents => !Under(documents.Directory, documents.Instance.ExpandString("$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $(OutputPath)))")) && !instances.Exists(instance => Under(documents.Directory, Extensions(instance))))
+                .Filter(documents => !Under(documents.Directory, ProjectPath(documents.Instance, "OutputPath")) && !instances.Exists(instance => Under(documents.Directory, Extensions(instance))))
                 .Bind(static documents => Seq(Path.Combine(documents.Directory, $"{documents.Stem}.json"), Path.Combine(documents.Directory, $"{documents.Stem}_*.json")))
                 .Filter(documents => Under(documents, root))
                 .Map(Placed)
@@ -353,7 +351,7 @@ internal static partial class Workspace {
             from import in toSeq(instance.ImportPaths)
             where !Under(import, Extensions(instance))
             select import;
-        Seq<string> bases = Seq("BaseOutputPath", "BaseIntermediateOutputPath").Map(name => outer.ExpandString($"$([MSBuild]::NormalizeDirectory($(MSBuildProjectDirectory), $({name})))"));
+        Seq<string> bases = Seq("BaseOutputPath", "BaseIntermediateOutputPath").Map(name => ProjectPath(outer, name));
         Seq<string> inside = imports.Filter(import => Under(import, root)).Map(import => Relative(root, import));
         Seq<string> catalogs = instances
             .Map(static instance => instance.GetPropertyValue("DirectoryPackagesPropsPath"))
@@ -482,7 +480,10 @@ internal static partial class Workspace {
     private static ProjectInstance Load(string path, IDictionary<string, string> properties, EvaluationContext context, ProjectCollection collection)
         => ProjectInstance.FromFile(path, new ProjectOptions { GlobalProperties = properties, ProjectCollection = collection, EvaluationContext = context, LoadSettings = ProjectLoadSettings.DoNotEvaluateElementsWithFalseCondition });
 
-    private static string Extensions(ProjectInstance instance) => Path.GetFullPath(Path.Combine(instance.Directory, instance.GetPropertyValue("MSBuildProjectExtensionsPath")));
+    private static string ProjectPath(ProjectInstance instance, string property)
+        => instance.ExpandString($"$([MSBuild]::NormalizePath($(MSBuildProjectDirectory), $({property})))");
+
+    private static string Extensions(ProjectInstance instance) => ProjectPath(instance, "MSBuildProjectExtensionsPath");
 
     private static string LockFile(ProjectInstance instance)
         => Path.GetFullPath(Path.Combine(instance.Directory, instance.GetPropertyValue("NuGetLockFilePath") is { Length: > 0 } named ? named : PackagesLockFileFormat.LockFileName));

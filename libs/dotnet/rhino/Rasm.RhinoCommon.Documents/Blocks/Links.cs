@@ -255,7 +255,7 @@ public static class Links {
     // --- [LAYERS]
 
     public static unsafe IO<Seq<LinkedLayer>> Layers(RhinoDoc doc, Guid definition, Seq<Guid> nested = default)
-        => IO.lift(() => Native.Pinned<Guid, Fin<Seq<LinkedLayer>>>(nested, ids => Native.Rows<rhino_linked_layer, LinkedLayer>(
+        => IO.lift(() => Native.Pinned(nested, ids => Native.Rows<rhino_linked_layer, LinkedLayer>(
             definition, static row => new LinkedLayer(row.id, Look(row.authored), Look(row.current)), rows => DocumentNative.rhino_linked_layers_read(
                 doc.RuntimeSerialNumber, definition, ids, (nuint)nested.Count, *rows)))).OnMainThread;
 
